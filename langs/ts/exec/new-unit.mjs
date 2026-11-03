@@ -585,9 +585,10 @@ export async function runNew(opts) {
   if (!broken('new-test')) {
     let proposed;
     // (lane w9be) an exported caller of an unexported unit drawn as the unit is, the unit's own probes counting what it completes
-    const drawCaller = (caller) => callerCases({ candidate, caller, reading, project, options, ms, sources, seed, n, nullable, exactOptional, fakes });
+    const budget = { until: null }; const receiverBudget = () => { budget.until ??= Date.now() + RECEIVER_MS; return budget; }; // (lane w9bj) one wall for all of the unit's receiver draws
+    const drawCaller = (caller) => callerCases({ candidate, caller, reading, project, options, ms, sources, seed, n, nullable, exactOptional, fakes, budget: receiverBudget });
     // (lane w9bj) a member unit drawn on receivers a test builds (memberCases); LEAN_BREAK=new-test-receiver: none
-    const drawMember = spec.isMethod && declared && !broken('new-test-receiver') ? () => memberCases({ candidate, member: unit, spec, decl, declared, reading, project, options, ms, sources, seed, n, nullable, exactOptional, fakes }) : null;
+    const drawMember = spec.isMethod && declared && !broken('new-test-receiver') ? () => memberCases({ candidate, member: unit, spec, decl, declared, reading, project, options, ms, sources, seed, n, nullable, exactOptional, fakes, budget: receiverBudget() }) : null;
     try {
       const exported = exportKind(reading, unit);
       // (lane w9bg) the body's runs are a script's unit's cases; (lane w9bh) a script has no export, so its unit never goes to callers
@@ -627,14 +628,14 @@ function callCase(call) {
 // (its own declaration, the same seeds, the same admission) while the probes stay the unit's: each admitted call is a case
 // whose `reached` lists the statements of the unit the call completed through the caller. Nothing here is a record of the
 // caller's own: its faults and shapes are its own row's
-async function callerCases({ candidate, caller, reading, project, options, ms, sources, seed, n, nullable, exactOptional, fakes }) {
+async function callerCases({ candidate, caller, reading, project, options, ms, sources, seed, n, nullable, exactOptional, fakes, budget = null }) {
   let spec, decl = null;
   try { spec = specOf(candidate, caller, { project, loaded: reading }); } catch (e) { return { cases: [], reason: `its declaration could not be read: ${String(e?.message ?? e).slice(0, 80)}` }; }
   try { decl = declaration(reading.sf, caller, reading.checker); } catch { decl = null; }
   const declared = decl?.overloaded ? null : spec.declared;
   if (!declared) return { spec, cases: [], reason: decl?.overloaded ? 'overloaded' : 'its declaration was not read' };
   // (lane w9bj) a member caller is called on a receiver a test builds (memberCases)
-  if (spec.isMethod && !broken('new-test-receiver')) return memberCases({ candidate, member: caller, spec, decl, declared, reading, project, options, ms, sources, seed, n, nullable, exactOptional, fakes });
+  if (spec.isMethod && !broken('new-test-receiver')) return memberCases({ candidate, member: caller, spec, decl, declared, reading, project, options, ms, sources, seed, n, nullable, exactOptional, fakes, budget: budget ? budget() : null });
   const plan = edgePlan(declared), edges = Math.min(plan.length, Math.floor(n / 2));
   const cases = []; let graph = null, admittedCalls = 0;
   for (let i = 0; i < n; i++) {
@@ -693,7 +694,7 @@ async function callerCases({ candidate, caller, reading, project, options, ms, s
 // and a `replay` (not enumerable) the mutant loop runs the same draw with. LEAN_BREAK=new-test-receiver: no member is
 // drawn on a receiver, a member stays the member limit
 export const RECEIVER_DRAWS = 50000;
-export const RECEIVER_MS = 45000; // the wall each receiver kind's draws may take per member (design/constants.md), as KILL_MS bounds the mutants
+export const RECEIVER_MS = 30000; // the wall a unit's receiver draws may take, every member caller and kind together (design/w9bj-methods.md), as KILL_MS bounds the mutants
 const CTOR_SEED = 7; // the constructor's draws are seeded apart from the method's (the same seed would draw the same values for both)
 // how the module exports the class a member belongs to: its name, 'default', or false
 export function classExport(sf, cls) {
@@ -808,7 +809,9 @@ async function memberCall({ file, kind, spec, ctor, seed, i, step, options, ms, 
   const changed = Object.keys(after).some((k) => before[k] !== after[k]);
   return { env, loaded, observation, inputs, shown, answers, receiver, left, changed, sync, thenable };
 }
-async function memberCases({ candidate, member, spec, decl, declared, reading, project, options, ms, sources, seed, n, nullable, exactOptional, fakes }) {
+// `budget` (one per unit, shared by its member callers): `until`, the instant its receiver draws stop
+async function memberCases({ candidate, member, spec, decl, declared, reading, project, options, ms, sources, seed, n, nullable, exactOptional, fakes, budget = null }) {
+  budget ??= { until: Date.now() + RECEIVER_MS };
   const plan = edgePlan(declared), edges = Math.min(plan.length, Math.floor(n / 2));
   const exported = classExport(reading.sf, spec.className), hidden = hiddenMember(reading.sf, member);
   const info = { name: spec.member, isStatic: !!spec.isStatic, accessor: spec.accessor ?? null, hidden, class: spec.className, exported };
@@ -828,9 +831,10 @@ async function memberCases({ candidate, member, spec, decl, declared, reading, p
       if (why) { tally.skipped = 'every probed statement completed on a constructed receiver'; continue; }
     }
     graph = null; // each kind its own reach: an object of the prototype never runs the constructor
-    const t0 = Date.now();
+    // the constructed kind takes at most half of what is left when an object kind may follow; the object kind the rest
+    const now = Date.now(), until = kind === 'constructed' && !spec.branded ? now + Math.max(0, budget.until - now) / 2 : budget.until;
     for (let i = 0; i < n; i++) {
-      if (Date.now() - t0 > RECEIVER_MS) { tally.budget = `stopped after ${i} of ${n} draws at ${RECEIVER_MS / 1000} s`; break; }
+      if (Date.now() > until) { tally.budget = `stopped after ${i} of ${n} draws: the unit's receiver draws take ${RECEIVER_MS / 1000} s at most`; break; }
       const step = i < edges ? plan[i] : null;
       const args = { file: candidate, kind, spec, ctor, seed, i, step, options, ms, sources, nullable, exactOptional };
       let r; try { r = await memberCall(args); } catch (e) { tally.failed = (tally.failed ?? 0) + 1; tally.error ??= String(e?.message ?? e).slice(0, 120); continue; }

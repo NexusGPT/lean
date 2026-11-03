@@ -23,7 +23,9 @@ of the 23 unexported units w9be sent to their callers. On cline#13857, `mergePro
    - **constructed**: the class's constructor (its own, or the nearest one its `extends` chain declares in the same
      file; `new C()` when none) is called on arguments drawn from its declared parameter types (`inputsFor(ctor, seed +
      7, i, env, 'ctor')`: seeded apart from the method's draw, its fakes rooted at `ctor<k>`), and only when its types
-     admit them (declared.mjs `admitted`). Its requests of the world are entered as answers before the method's, so a
+     admit them (declared.mjs `admitted`). The arguments are drawn and judged before the module is loaded, so a draw
+     the constructor's types refuse costs no load (cline's CloudSessionManager and three.js's PointShadowNode refuse
+     nearly every draw). Its requests of the world are entered as answers before the method's, so a
      constructor that reads a file is answered as a call is and the test stubs it (Template.fill: `vi.mock("node:fs")`,
      then `new Template(...)`). A draw whose constructor throws has no receiver and is counted. The case's static reach
      is the member's plus the constructor's own run (reach.mjs `ownOwners`: the constructor's `this` is carried out to
