@@ -71,6 +71,18 @@
 //   new-test-through-order exec/new-test.mjs writeNewTest: a unit of a script goes to the script's runs, never to callers
 //                     (script.ts send: a script test, no `through`)
 //
+// (lane w9bj, design/w9bj-methods.md) a class member on a receiver a test builds (fixtures/new-unit-test/members.ts):
+//   new-test-receiver exec/new-unit.mjs memberCases/memberCall + exec/new-test.mjs callersOf/testText: the receiver is the
+//                     class's constructor on drawn admitted arguments (Meter.record: a config object; Template.fill: its
+//                     file read stubbed), else an object of the prototype holding the fields read (Shelf.count); a helper
+//                     only a member calls is tested through it (helpers.ts pad through Ticket.code, the check that was
+//                     "keeps the member limit"); the reason names what stops each receiver kind (members-timer.ts
+//                     Timer.since) and a member of an unexported class (members.ts slugOf, Index.add)
+//   new-test-receiver-reach exec/new-test.mjs writeNewTest/readsAt: a statement no receiver completes is reported with the
+//                     fields it reads, the rest is the bar (Session.describe: this.#token)
+//   new-test-static-and-getter exec/new-test.mjs calleeOf/callExpr: a static is called on its class (Meter.parse), a getter
+//                     read (Meter.remaining), a setter assigned (Meter.allowance)
+//
 //   node tests/new-unit-test.mjs           each check green
 //   node tests/new-unit-test.mjs --break   each check once with its mechanism switched off: every one must be red
 import { spawnSync } from 'node:child_process';
@@ -93,6 +105,7 @@ const coverageTest = (r) => records(r).find((x) => x.kind === 'new:coverage' && 
 const calc = path.join(fixtures, 'calc.ts'), handed = path.join(fixtures, 'handed.ts'), world = path.join(fixtures, 'world.ts'), joint = path.join(fixtures, 'joint.ts');
 const script = path.join(fixtures, 'script.ts'), scriptMain = path.join(fixtures, 'script-main.ts'), envFile = path.join(fixtures, 'env.ts');
 const helpers = path.join(fixtures, 'helpers.ts'), evidence = path.join(fixtures, 'evidence.ts'), through = path.join(fixtures, 'through.ts');
+const members = path.join(fixtures, 'members.ts'), membersTimer = path.join(fixtures, 'members-timer.ts'); // (lane w9bj)
 const cache = new Map();
 const run = (unit, file = calc, m = null, n = 24, project = null) => { const k = `${file}|${unit}|${m}|${n}|${project}`; if (!cache.has(k)) cache.set(k, lean(['--candidate', file, '--unit', unit, '--n', String(n)], m, project)); return cache.get(k); };
 // (lane w9au) the workspace fixture, read with the app package's own tsconfig
@@ -205,10 +218,11 @@ const checks = [
     const ok = !!t && JSON.stringify(t.through?.callers) === '["buildPrompt"]' && t.statements.listed === 6 && t.statements.missed.length === 0 && t.mutants?.killed >= 1 && t.check?.passed === t.cases && t.check.world === 0;
     return { ok, detail: t ? `reached ${t.statements.reached} of ${t.statements.listed}, mutants ${t.mutants?.killed}/${t.mutants?.planted}, check ${JSON.stringify(t.check)}` : coverageTest(r)?.reason ?? 'no record' };
   }],
-  [null, 'a helper only a class member calls keeps the member limit, and the reason names the member', () => {
-    const r = run('pad', helpers); const c = coverageTest(r);
-    const ok = !proposed(r) && !!c && /no exported function of its file calls it; called by Ticket\.code, a member the runner cannot call by name/.test(c.reason);
-    return { ok, detail: c?.reason ?? (proposed(r) ? 'a test was proposed' : 'no coverage record') };
+  // (lane w9bj) was 'a helper only a class member calls keeps the member limit': the member is now its caller
+  ['new-test-receiver', 'a helper only a class member calls is tested through it, on a receiver its constructor builds (pad through Ticket.code)', (m) => {
+    const r = run('pad', helpers, m); const t = proposed(r); const text = t?.text ?? '';
+    const ok = !!t && JSON.stringify(t.through?.callers) === '["Ticket.code"]' && /^import \{ Ticket \} from '\.\/helpers';$/m.test(text) && /const self = new Ticket\(-?\d+\);/.test(text) && /expect\(self\.code\(\)\)\.toEqual\("\d{4,}"\);/.test(text) && t.receiver?.kind === 'constructed' && t.statements.missed.length === 0 && t.mutants?.killed >= 1 && t.check?.passed === t.cases && t.check.world === 0;
+    return { ok, detail: t ? `through ${JSON.stringify(t.through?.callers)}, receiver ${JSON.stringify(t.receiver?.kinds)}, mutants ${t.mutants?.killed}/${t.mutants?.planted}, check ${JSON.stringify(t.check)}` : coverageTest(r)?.reason ?? 'no record' };
   }],
   [null, 'a `.js` specifier naming a `.ts` file is followed (TypeScript\'s own resolution): the unit gets a test', () => {
     const r = inApp('quad'); const t = proposed(r);
@@ -352,6 +366,59 @@ const checks = [
     const r = run('send', script, m); const t = proposed(r);
     const ok = !!t && !!t.script && !t.through && /import\('\.\/script'\)/.test(t.text);
     return { ok, detail: t ? `script ${JSON.stringify(t.script)}, through ${JSON.stringify(t.through ?? null)}` : coverageTest(r)?.reason ?? 'no record' };
+  }],
+  // (lane w9bj, design/w9bj-methods.md) class members on receivers a test builds (fixtures/new-unit-test/members.ts)
+  ['new-test-receiver', 'a method is called on a receiver its constructor builds from a drawn config object; the outcome and the receiver\'s fields are asserted (Meter.record)', (m) => {
+    const r = run('Meter.record', members, m); const t = proposed(r); const text = t?.text ?? '';
+    const ok = !!t && t.receiver?.kind === 'constructed' && t.receiver.class === 'Meter' && /^import \{ Meter \} from '\.\/members';$/m.test(text) && /const self = new Meter\(\{ [^}]*limit: [^,]+, unit: "[^"]*" \}\);/.test(text) && /expect\(self\.record\([^)]*\)\)\.toEqual\(/.test(text) && /expect\(\(\) => self\.record\([^)]*\)\)\.toThrow\("a negative amount"\);/.test(text) && /expect\(self\["used"\]\)\.toEqual\(/.test(text) && t.statements.missed.length === 0 && t.statements.reached === t.statements.listed && t.mutants?.killed >= 5 && t.check?.passed === t.cases && t.check.world === 0;
+    return { ok, detail: t ? `receiver ${JSON.stringify({ kind: t.receiver?.kind, kinds: t.receiver?.kinds, asserted: t.receiver?.asserted })}, reached ${t.statements.reached} of ${t.statements.listed}, mutants ${t.mutants?.killed}/${t.mutants?.planted}, check ${JSON.stringify(t.check)}` : coverageTest(r)?.reason ?? 'no record' };
+  }],
+  ['new-test-receiver', 'a constructor that reads a file: the read is stubbed with lean\'s answer before the receiver is built, and asserted (Template.fill)', (m) => {
+    const r = run('Template.fill', members, m); const t = proposed(r); const text = t?.text ?? '';
+    const ok = !!t && /vi\.mock\("node:fs", /.test(text) && /vi\.mocked\(stub_node_fs\.readFileSync\)\.mockReturnValueOnce\(/.test(text) && /const self = new Template\("[^"]*"\);/.test(text) && /expect\(stub_node_fs\.readFileSync\)\.toHaveBeenNthCalledWith\(1, /.test(text) && t.receiver?.kinds?.constructed >= 1 && t.statements.missed.length === 0 && t.check?.passed === t.cases && t.check.world === 0;
+    return { ok, detail: t ? `receiver ${JSON.stringify(t.receiver?.kinds)}, world ${JSON.stringify(t.world)}, check ${JSON.stringify(t.check)}` : coverageTest(r)?.reason ?? 'no record' };
+  }],
+  ['new-test-receiver', 'a constructor no draw reaches (its base\'s, in another module): the receiver is an object of the prototype holding the fields the method read (Shelf.count)', (m) => {
+    const r = run('Shelf.count', members, m); const t = proposed(r); const text = t?.text ?? '';
+    const ok = !!t && t.receiver?.kind === 'object' && JSON.stringify(t.receiver.fields) === '["items","limit"]' && /inherited from Store, a class of another module/.test(t.receiver.tried?.constructed?.refused ?? '') && /const input_this = \{ items: new Map\(\[[^\]]*\]\), limit: -?\d+ \};/.test(text) && /const self = Object\.assign\(Object\.create\(Shelf\.prototype\), input_this\);/.test(text) && t.statements.missed.length === 0 && t.check?.passed === t.cases;
+    return { ok, detail: t ? `receiver ${JSON.stringify({ kind: t.receiver?.kind, fields: t.receiver?.fields })}; ${(text.split('\n').find((l) => /input_this =/.test(l)) ?? '').trim()}` : coverageTest(r)?.reason ?? 'no record' };
+  }],
+  ['new-test-receiver', 'no receiver a test builds: the reason names what stopped each kind (a constructor asking the world where no stub answers; a private name)', (m) => {
+    const r = run('Timer.since', membersTimer, m); const c = coverageTest(r);
+    const ok = !proposed(r) && !!c && /names performance \(members-timer\.ts:7\)/.test(c.reason) && /receivers: constructed: 24 of 24 draws admitted; plain object: Timer holds a private name \(#\)/.test(c.reason);
+    return { ok, detail: c?.reason ?? 'no coverage record' };
+  }],
+  ['new-test-receiver', 'a helper only a member of an unexported class calls: the reason names the class', (m) => {
+    const r = run('slugOf', members, m); const c = coverageTest(r);
+    const ok = !proposed(r) && !!c && /called by Index\.add \(its class Index is not exported\)/.test(c.reason);
+    return { ok, detail: c?.reason ?? 'no coverage record' };
+  }],
+  ['new-test-receiver-reach', 'a branch only another method opens (a private field): the test holds the rest, the branch reported with the field it reads (Session.describe)', (m) => {
+    const r = run('Session.describe', members, m); const t = proposed(r);
+    const u = t?.receiver?.unreached ?? [];
+    const ok = !!t && u.length === 1 && JSON.stringify(u[0].reads) === '["this.#token"]' && t.statements.unreached.length === 1 && t.statements.missed.length === 0 && /const self = new Session\(\);/.test(t.text) && t.check?.passed === t.cases;
+    return { ok, detail: t ? `unreached ${JSON.stringify(u)}, statements ${JSON.stringify(t.statements)}` : coverageTest(r)?.reason ?? 'no record' };
+  }],
+  ['new-test-static-and-getter', 'a static member is called on its class, no receiver built (Meter.parse)', (m) => {
+    const r = run('Meter.parse', members, m); const t = proposed(r); const text = t?.text ?? '';
+    const ok = !!t && t.receiver?.kind === 'static' && /expect\(\(\) => Meter\.parse\("[^"]*"\)\)\.toThrow\("no unit in /.test(text) && /expect\(Meter\.parse\(/.test(text) && !/self/.test(text) && t.statements.missed.length === 0 && t.check?.passed === t.cases;
+    return { ok, detail: t ? `${(text.split('\n').find((l) => /Meter\.parse\(/.test(l) && /expect/.test(l)) ?? '').trim().slice(0, 120)}; check ${JSON.stringify(t.check)}` : coverageTest(r)?.reason ?? 'no record' };
+  }],
+  ['new-test-static-and-getter', 'a getter is read as a property (Meter.remaining)', (m) => {
+    const r = run('Meter.get_remaining', members, m); const t = proposed(r); const text = t?.text ?? '';
+    const ok = !!t && /expect\(self\.remaining\)\.toEqual\(-?\d+\);/.test(text) && !/self\.remaining\(/.test(text) && t.statements.missed.length === 0 && t.check?.passed === t.cases;
+    return { ok, detail: t ? `${(text.split('\n').find((l) => /self\.remaining/.test(l)) ?? '').trim()}; check ${JSON.stringify(t.check)}` : coverageTest(r)?.reason ?? 'no record' };
+  }],
+  ['new-test-static-and-getter', 'a setter is assigned; what it leaves on the receiver is asserted (Meter.allowance)', (m) => {
+    const r = run('Meter.set_allowance', members, m); const t = proposed(r); const text = t?.text ?? '';
+    const ok = !!t && /^    self\.allowance = [^;]+;$/m.test(text) && /expect\(\(\) => \{ self\.allowance = [^;]+; \}\)\.toThrow\("a negative allowance"\);/.test(text) && /expect\(self\["used"\]\)\.toEqual\(/.test(text) && t.statements.missed.length === 0 && t.check?.passed === t.cases;
+    return { ok, detail: t ? `${(text.split('\n').find((l) => /self\.allowance =/.test(l)) ?? '').trim()}; asserted ${t.receiver?.asserted}; check ${JSON.stringify(t.check)}` : coverageTest(r)?.reason ?? 'no record' };
+  }],
+  [null, 'two runs of the writer on a member are byte-equal (Meter.record; Template.fill; Shelf.count; Meter.parse; Meter.get_remaining; Session.describe)', () => {
+    const units = [['Meter.record', members], ['Template.fill', members], ['Shelf.count', members], ['Meter.parse', members], ['Meter.get_remaining', members], ['Session.describe', members]];
+    const pairs = units.map(([u, f]) => [u, proposed(lean(['--candidate', f, '--unit', u, '--n', '24'], null)), proposed(run(u, f))]);
+    const ok = pairs.every(([, a, b]) => !!a && !!b && a.text === b.text && JSON.stringify(a) === JSON.stringify(b));
+    return { ok, detail: pairs.map(([u, a, b]) => `${u}: ${a && b ? `${a.text.length} bytes ${a.text === b.text && JSON.stringify(a) === JSON.stringify(b) ? 'equal' : 'differ'}` : 'no record'}`).join('; ') };
   }],
   [null, 'two runs of the writer through a caller are byte-equal (normalise through key; readerAt through openDir)', () => {
     const pairs = [['normalise', helpers], ['readerAt', through]].map(([u, f]) => [proposed(lean(['--candidate', f, '--unit', u, '--n', '24'], null)), proposed(run(u, f))]);

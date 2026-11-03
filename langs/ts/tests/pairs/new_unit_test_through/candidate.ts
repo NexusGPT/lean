@@ -21,6 +21,6 @@ function slug(s: string): string {
 function pathOf(section: string, page: string): string { return `${slug(section)}/${slug(page)}`; }
 export function href(section: string, page: string): string { return `/${pathOf(section, page)}`; }
 
-// a helper only a class member calls: no test, the reason names the member
+// a helper only a class member calls: tested through the member, on a receiver its constructor builds (lane w9bj)
 function cents(n: number): number { return Math.round(n * 100); }
 export class Price { constructor(readonly value: number) {} inCents(): number { return cents(this.value); } }

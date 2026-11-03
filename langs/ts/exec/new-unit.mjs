@@ -6,12 +6,12 @@ import { createRequire, isBuiltin } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { ts, loadProgram, loadProgramOptions, parseProjectConfig, topLevelFunctions, resolveFrom } from '../common.mjs';
-import { sandbox, pickUnit, observe, workerSandbox, workerFlagsFrom, workerEnv, absentOutsideReads, scrubEnv, boundedChild, stderrCause, inUnitRun } from './run.mjs';
+import { sandbox, pickUnit, observe, guardedCall, workerSandbox, workerFlagsFrom, workerEnv, absentOutsideReads, scrubEnv, boundedChild, stderrCause, inUnitRun } from './run.mjs';
 import { guardSpawn, spawnRefusals } from './sandbox-list.mjs';
 import { Environment, BudgetError, render, programBuilt, escapeEntry } from './fake.mjs';
 import { admitted, member, mismatch, declaration, declaredThrow, edgePlan, edgeInput } from './declared.mjs';
 import { runTests, TEST_MODULES } from './new-tests.mjs';
-import { specOf, HANDED_CALL } from './spec.mjs';
+import { specOf, argsFor, HANDED_CALL } from './spec.mjs';
 import { inputsFor } from './gen.mjs';
 import { branchTable, reachTable, probeKeys, branchMarks, unitBranches } from './search.mjs';
 import { setProbes } from './run.mjs';
@@ -586,11 +586,13 @@ export async function runNew(opts) {
     let proposed;
     // (lane w9be) an exported caller of an unexported unit drawn as the unit is, the unit's own probes counting what it completes
     const drawCaller = (caller) => callerCases({ candidate, caller, reading, project, options, ms, sources, seed, n, nullable, exactOptional, fakes });
+    // (lane w9bj) a member unit drawn on receivers a test builds (memberCases); LEAN_BREAK=new-test-receiver: none
+    const drawMember = spec.isMethod && declared && !broken('new-test-receiver') ? () => memberCases({ candidate, member: unit, spec, decl, declared, reading, project, options, ms, sources, seed, n, nullable, exactOptional, fakes }) : null;
     try {
       const exported = exportKind(reading, unit);
       // (lane w9bg) the body's runs are a script's unit's cases; (lane w9bh) a script has no export, so its unit never goes to callers
       const script = exported === false && !broken('new-test-script') && isScript(reading.sf) ? await scriptCases({ abs, options, ms, sources, seed, runs: Math.min(n, SCRIPT_RUNS) }) : null;
-      proposed = await writeNewTest({ candidate: abs, sourceName: opts.sourceName ?? null, unit, spec: { ...spec, exported }, script, decl, declared, handedParams: spec.handedParams ?? null, nullable, cases, specifiers: [...fakes].filter((f) => !/^(?:module|global):/.test(f)), statements: newProbes?.statements ?? null, lines: newProbes?.lines ?? null, seed, n, ms, options, sources, load: (file, env, extra) => loadCandidate(file, env, options, ms, sources, extra), reading, project, drawCaller }); }
+      proposed = await writeNewTest({ candidate: abs, sourceName: opts.sourceName ?? null, unit, spec: { ...spec, exported }, script, decl, declared, handedParams: spec.handedParams ?? null, nullable, cases, specifiers: [...fakes].filter((f) => !/^(?:module|global):/.test(f)), statements: newProbes?.statements ?? null, lines: newProbes?.lines ?? null, seed, n, ms, options, sources, load: (file, env, extra) => loadCandidate(file, env, options, ms, sources, extra), reading, project, drawCaller, drawMember }); }
     catch (e) { proposed = { kind: 'new:coverage', phase: 'test', reason: `the test writer failed: ${String(e?.message ?? e).slice(0, 200)}` }; }
     if (proposed) book.add(proposed, `${proposed.kind} proposed`);
   }
@@ -631,6 +633,8 @@ async function callerCases({ candidate, caller, reading, project, options, ms, s
   try { decl = declaration(reading.sf, caller, reading.checker); } catch { decl = null; }
   const declared = decl?.overloaded ? null : spec.declared;
   if (!declared) return { spec, cases: [], reason: decl?.overloaded ? 'overloaded' : 'its declaration was not read' };
+  // (lane w9bj) a member caller is called on a receiver a test builds (memberCases)
+  if (spec.isMethod && !broken('new-test-receiver')) return memberCases({ candidate, member: caller, spec, decl, declared, reading, project, options, ms, sources, seed, n, nullable, exactOptional, fakes });
   const plan = edgePlan(declared), edges = Math.min(plan.length, Math.floor(n / 2));
   const cases = []; let graph = null, admittedCalls = 0;
   for (let i = 0; i < n; i++) {
@@ -667,6 +671,182 @@ async function callerCases({ candidate, caller, reading, project, options, ms, s
     if (c) cases.push(c);
   }
   return { spec, cases, admitted: admittedCalls };
+}
+
+// ----- (lane w9bj, design/w9bj-methods.md) a class member, called on a receiver a test builds -----
+// lean's draws call a method on a proxy receiver whose every field is a typed fake (run.mjs pickUnit); no test can make
+// that object, so no case of a method was ever restated. Here the receiver is one a test builds, in two kinds, each drawn
+// over the same draws as the unit's own arguments:
+//   constructed  the class's constructor called on arguments drawn from its own declared parameter types and admitted by
+//                them (declared.mjs admitted), its requests of the world entered before the method's (a constructor that
+//                reads a file is answered as a call is, and the test stubs it); the method is then called on the instance
+//   object       when the constructor admits no draw: a plain object of the class's prototype whose fields are drawn by
+//                their declared types as the method reads them, each read entered as an answer of the receiver
+//                (`get this.<field>`), so the test writes the object of the values the method read, its service fields'
+//                calls as mocks (the input stubs of lane w9al, rooted at `this`)
+//   static       a static member: no receiver, called on the class
+// The constructed cases come first (their index is the draw), then the object ones (RECEIVER_DRAWS plus the draw): the
+// test keeps a constructed case where one completes a statement, an object case only where none does. A kind no receiver
+// can take is never drawn; its reason is kept (`receivers`), and the writer's reason names it when no case is left.
+// Each case carries `receiver: { kind, class, args?, fields? }` and `left`, the receiver's own fields after the call (when the
+// member changes its receiver on some draw),
+// and a `replay` (not enumerable) the mutant loop runs the same draw with. LEAN_BREAK=new-test-receiver: no member is
+// drawn on a receiver, a member stays the member limit
+export const RECEIVER_DRAWS = 50000;
+const CTOR_SEED = 7; // the constructor's draws are seeded apart from the method's (the same seed would draw the same values for both)
+// how the module exports the class a member belongs to: its name, 'default', or false
+export function classExport(sf, cls) {
+  const mods = (n) => (ts.canHaveModifiers(n) ? ts.getModifiers(n) ?? [] : []);
+  for (const st of sf.statements) {
+    if (ts.isClassDeclaration(st) && st.name?.text === cls && mods(st).some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) return mods(st).some((m) => m.kind === ts.SyntaxKind.DefaultKeyword) ? 'default' : cls;
+    if (ts.isExportAssignment(st) && !st.isExportEquals && ts.isIdentifier(st.expression) && st.expression.text === cls) return 'default';
+    if (ts.isExportDeclaration(st) && st.exportClause && ts.isNamedExports(st.exportClause) && !st.moduleSpecifier) for (const el of st.exportClause.elements) if ((el.propertyName ?? el.name).text === cls) return el.name.text;
+  }
+  return false;
+}
+const classNode = (sf, cls) => sf.statements.find((st) => ts.isClassDeclaration(st) && st.name?.text === cls) ?? null;
+// a member no code outside the class may name: TypeScript's `private`/`protected` (the test reads it by its key, `self["m"]`)
+export function hiddenMember(sf, unit) {
+  const u = topLevelFunctions(sf).get(unit); const m = u?.node;
+  return !!m && ts.canHaveModifiers(m) && (ts.getModifiers(m) ?? []).some((x) => x.kind === ts.SyntaxKind.PrivateKeyword || x.kind === ts.SyntaxKind.ProtectedKeyword);
+}
+// the constructor a test calls: the class's own, or the nearest one its `extends` chain declares in the same file; a
+// class with no constructor and no base is built with none. `refused` names why no constructor is drawn
+function constructorOf({ candidate, reading, project, cls }) {
+  const units = topLevelFunctions(reading.sf);
+  for (let name = cls, seen = new Set(); name && !seen.has(name);) {
+    seen.add(name);
+    const node = classNode(reading.sf, name);
+    if (!node) return { refused: `its constructor is inherited from ${name}, a class of another module, which lean does not draw here` };
+    if ((node.modifiers ?? []).some((m) => m.kind === ts.SyntaxKind.AbstractKeyword)) return { refused: `${name} is abstract: no test constructs it` };
+    const own = node.members.find((m) => ts.isConstructorDeclaration(m) && m.body);
+    if (own) {
+      if (own.modifiers?.some((m) => m.kind === ts.SyntaxKind.PrivateKeyword || m.kind === ts.SyntaxKind.ProtectedKeyword)) return { refused: `the constructor of ${name} is not public` };
+      if (!units.get(`${name}.constructor`)) return { refused: `the constructor of ${name} is not a unit lean reads` };
+      let spec, decl = null;
+      try { spec = specOf(candidate, `${name}.constructor`, { project, loaded: reading }); } catch (e) { return { refused: `the constructor of ${name} could not be read: ${String(e?.message ?? e).slice(0, 80)}` }; }
+      try { decl = declaration(reading.sf, `${name}.constructor`, reading.checker); } catch { decl = null; }
+      if (decl?.overloaded || !spec.declared) return { refused: `the constructor of ${name} is ${decl?.overloaded ? 'overloaded' : 'not declared'}` };
+      return { spec, name };
+    }
+    if (node.members.some((m) => ts.isConstructorDeclaration(m))) return { refused: `the constructor of ${name} is declared without a body` };
+    const ext = node.heritageClauses?.find((h) => h.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
+    if (!ext) return { spec: null, name }; // no constructor anywhere: `new C()`
+    if (!ts.isIdentifier(ext)) return { refused: `its constructor is inherited from \`${ext.getText(reading.sf).slice(0, 40)}\`, which lean does not draw here` };
+    name = ext.text;
+  }
+  return { refused: 'its constructor chain loops' };
+}
+// one draw of a member on a receiver of the kind: the module loaded in a fresh environment seeded as the draw, the
+// receiver built, the arguments drawn and the call observed; `skip` when the draw is no call (a constructor's arguments
+// its types do not admit, a constructor that threw: the draw has no receiver)
+async function memberCall({ file, kind, spec, ctor, seed, i, step, options, ms, sources, nullable, exactOptional }) {
+  const env = new Environment(seed * 7919 + i); env.shapes = spec;
+  const loaded = await loadCandidate(path.resolve(file), env, options, ms, sources);
+  const Cls = (loaded.exports.__lean_units ?? {})[spec.className] ?? loaded.exports[spec.className];
+  if (typeof Cls !== 'function') return { skip: 'not callable', loaded };
+  await new Promise((r) => setImmediate(r));
+  env.trace.length = 0; env.pending.length = 0; env.calls.clear();
+  if (newProbes) env.siteState.hits = new Set(); // the statements the receiver's making and the call complete
+  env.callAnswers = new Map();
+  if (!broken('new-test-world')) env.answers = []; // the constructor's requests first, then the call's (fake.mjs answerOf)
+  const name = spec.member;
+  let self = null, base = null, receiver, picked;
+  if (kind === 'static') {
+    picked = pickUnit(loaded.exports, spec, env);
+    if (!picked) { env.answers = null; return { skip: 'not callable', loaded }; }
+    receiver = { kind, class: spec.className };
+  } else if (kind === 'constructed') {
+    let ctorArgs = [];
+    if (ctor.spec) {
+      env.shapes = ctor.spec; ctorArgs = inputsFor(ctor.spec, seed + CTOR_SEED, i, env, 'ctor'); env.shapes = spec;
+      if (admitted(ctor.spec.declared, ctorArgs, { nullable, exactOptional }) !== 'yes') { env.answers = null; return { skip: 'ctorNotAdmitted', loaded }; }
+    }
+    const ctorShown = ctorArgs.map((x) => render(x));
+    env.argPool = ctorArgs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake);
+    try { self = guardedCall(env, () => Reflect.construct(Cls, ctor.spec ? argsFor(ctor.spec, ctorArgs) : []), ms); }
+    catch (e) { env.answers = null; return { skip: 'ctorThrew', error: String(e?.message ?? e).slice(0, 120), loaded }; }
+    receiver = { kind, class: spec.className, args: ctorShown };
+  } else {
+    // the object: the prototype's own members are the class's; a field the method reads is drawn by its declared type
+    // (as pickUnit's proxy draws it) and entered as the receiver's answer; a field the call writes is the object's own
+    base = Object.create(Cls.prototype); const fields = [];
+    self = new Proxy(base, {
+      get(t, p) {
+        if (p === '__isFake') return false;
+        if (typeof p === 'symbol' || Object.hasOwn(t, p) || p in t) return Reflect.get(t, p, self);
+        env.record('get', `this.${p}`);
+        const v = env.member('this', p, spec.receiver);
+        if (!fields.includes(p)) fields.push(p);
+        if (env.answers && !env.loading) env.answers.push({ op: 'get', path: `this.${p}`, shown: { returns: render(v) } });
+        return v;
+      },
+      set(t, p, v) { return Reflect.set(t, p, v, self); },
+    });
+    receiver = { kind, class: spec.className, fields };
+  }
+  // a getter is read and a setter assigned (LEAN_BREAK=new-test-static-and-getter: each called, as a method is)
+  const access = !broken('new-test-static-and-getter');
+  if (!picked) picked = { call: (args) => (access && spec.accessor === 'get' ? self[name] : access && spec.accessor === 'set' ? ((self[name] = argsFor(spec, args)[0]), undefined) : self[name](...argsFor(spec, args))), receiver: null };
+  let sync = false, thenable = false;
+  const call = { ...picked, call: (args) => { let r; try { r = picked.call(args); } catch (e) { sync = true; throw e; } try { thenable = !!r && (typeof r === 'object' || typeof r === 'function') && typeof r.then === 'function'; } catch { /* a value that refuses its members */ } return r; } };
+  const drawn = inputsFor(spec, seed, i, env);
+  const inputs = step ? edgeInput(drawn, step) : drawn;
+  env.argPool = [...(env.argPool ?? []), ...inputs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake)];
+  const shown = inputs.map((x) => render(x));
+  const own = () => { const o = {}; const at = base ?? self; if (!at || kind === 'static') return o; for (const k of Object.keys(at)) { try { o[k] = JSON.stringify(render(at[k])); } catch { o[k] = '?'; } } return o; };
+  const before = kind === 'object' ? {} : own();
+  handedDraws(env, spec.handedParams);
+  const observation = await observe({ env, unit: call }, spec, inputs, ms);
+  const answers = env.answers ?? []; env.answers = null;
+  // the receiver's own fields after the call (`left`), and whether the call changed any of them
+  const after = own(), left = {};
+  for (const [k, v] of Object.entries(after)) { try { left[k] = JSON.parse(v); } catch { left[k] = { $deep: true }; } }
+  const changed = Object.keys(after).some((k) => before[k] !== after[k]);
+  return { env, loaded, observation, inputs, shown, answers, receiver, left, changed, sync, thenable };
+}
+async function memberCases({ candidate, member, spec, decl, declared, reading, project, options, ms, sources, seed, n, nullable, exactOptional, fakes }) {
+  const plan = edgePlan(declared), edges = Math.min(plan.length, Math.floor(n / 2));
+  const exported = classExport(reading.sf, spec.className), hidden = hiddenMember(reading.sf, member);
+  const info = { name: spec.member, isStatic: !!spec.isStatic, accessor: spec.accessor ?? null, hidden, class: spec.className, exported };
+  const cases = [], receivers = {}; let admittedCalls = 0, graph = null;
+  const ctor = spec.isStatic ? null : constructorOf({ candidate, reading, project, cls: spec.className });
+  const kinds = spec.isStatic ? ['static'] : ['constructed', 'object'];
+  for (const kind of kinds) {
+    const refused = kind === 'constructed' ? ctor.refused : kind === 'object' && spec.branded ? `${spec.className} holds a private name (#): only an instance its constructor makes carries it, and an object of its prototype does not` : null;
+    const tally = receivers[kind] = { draws: 0, admitted: 0, ...(refused ? { refused } : {}) };
+    if (refused) continue;
+    graph = null; // each kind its own reach: an object of the prototype never runs the constructor
+    for (let i = 0; i < n; i++) {
+      const step = i < edges ? plan[i] : null;
+      const args = { file: candidate, kind, spec, ctor, seed, i, step, options, ms, sources, nullable, exactOptional };
+      let r; try { r = await memberCall(args); } catch (e) { tally.failed = (tally.failed ?? 0) + 1; tally.error ??= String(e?.message ?? e).slice(0, 120); continue; }
+      tally.draws++;
+      for (const f of r.loaded?.fakes ?? []) fakes?.add(f);
+      if (r.skip) { tally[r.skip] = (tally[r.skip] ?? 0) + 1; if (r.error) tally.error ??= r.error; continue; }
+      if (graph === null) { // the member's reach, and a constructed receiver's constructor's own run (its observed requests aside)
+        let w = null; try { w = unitWorld(reading, member, r.loaded, options); if (w && kind === 'constructed' && ctor.spec) { const c = unitWorld(reading, `${ctor.name}.constructor`, r.loaded, options, { own: true }); w = c ? [...new Set([...w, ...c])] : null; } } catch { w = null; }
+        graph = w ?? graphWorld(r.loaded, sources);
+      }
+      const { observation, env } = r;
+      if (observation.harness) { tally.harness = observation.harness; break; }
+      if (admitted(declared, r.inputs, { nullable, exactOptional }) !== 'yes') { tally.notAdmitted = (tally.notAdmitted ?? 0) + 1; continue; }
+      tally.admitted++; admittedCalls++;
+      const world = broken('closed-call') ? [] : [...graph, ...observation.trace.map(({ op, path }) => `${op} ${path}`)];
+      const c = callCase({ i, step, shown: [...r.shown, ...(r.receiver.args ?? [])], env, observation, decl, threw: Object.hasOwn(observation.outcome, 'threw'), thenable: r.thenable, sync: r.sync, world, answers: r.answers, graph });
+      if (!c) continue;
+      // the callbacks lean drew for the constructor's arguments are the case's own too (shown beside the call's)
+      c.args = r.shown; c.i = (kind === 'object' ? RECEIVER_DRAWS : 0) + i; c.draw = i;
+      c.receiver = r.receiver; c.left = r.left; c.changed = r.changed;
+      Object.defineProperty(c, 'replay', { value: (file) => memberCall({ ...args, file }), enumerable: false });
+      cases.push(c);
+    }
+  }
+  // a member that changed its receiver on some draw: each case asserts the receiver's fields after the call (an unchanged
+  // receiver is then a fact too); one that never did asserts none
+  const writes = cases.some((c) => c.changed);
+  for (const c of cases) { if (!writes) delete c.left; delete c.changed; }
+  return { spec, cases, admitted: admittedCalls, receivers, member: info };
 }
 
 // the records of a unit no parent holds (design/w1h-new-units.md): `new:fault`, `new:shape`, `new:test`, `new:coverage`.
@@ -873,7 +1053,7 @@ function importSurface(spec, fromAbs, options) {
 // run may read that loading could have set is world too: a `let` or `var`, a constant or class whose initialiser runs
 // code at load, and any file of the reach holding a top-level statement that is no declaration. null: the unit's
 // declaration is not read, and the graph's rule (graphWorld) stands. LEAN_BREAK=unit-reach: the graph's rule always
-function unitWorld(reading, unit, loaded, options = null) {
+function unitWorld(reading, unit, loaded, options = null, { own = false } = {}) { // (lane w9bj) `own`: the unit's own run only (reach.mjs ownOwners), its start's carried code left to whoever runs it
   if (broken('unit-reach') || !reading?.checker || !reading.sf) return null;
   const u = topLevelFunctions(reading.sf).get(unit);
   const start = u?.node ? rootOf(u.node) ?? u.node : null;
@@ -891,7 +1071,7 @@ function unitWorld(reading, unit, loaded, options = null) {
   const out = [], walked = new Set(), roots = new Set(), files = new Set();
   const at = (n) => `${path.basename(n.getSourceFile().fileName)}:${n.getSourceFile().getLineAndCharacterOfPosition(n.getStart()).line + 1}`;
   const queue = [];
-  const enqueue = (root) => { if (!root || roots.has(root)) return; roots.add(root); const f = root.getSourceFile(); if (!sourceOf(f)) return; files.add(f); const owners = reachFor(f).owners(root); for (const o of owners ?? f.statements) queue.push(o); };
+  const enqueue = (root) => { if (!root || roots.has(root)) return; roots.add(root); const f = root.getSourceFile(); if (!sourceOf(f)) return; files.add(f); const owners = own && root === start ? reachFor(f).ownOwners(root) : reachFor(f).owners(root); for (const o of owners ?? f.statements) queue.push(o); };
   enqueue(start);
   while (queue.length && out.length < 3) {
     const o = queue.shift();

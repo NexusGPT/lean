@@ -180,6 +180,9 @@ export function makeReach(checker, sf) {
   // executes and the code its values may carry out; null when a dynamic name (eval, Function, Reflect, Proxy) reaches
   // the whole file
   reachOf.owners = (root) => { const { own, code, dynamic } = closure(root); return dynamic ? null : [...new Set([...own.owners, ...code.owners])]; };
+  // (lane w9bj) the declarations the root's own run executes, without the code its values carry out (a constructor's `this`:
+  // what the instance's holder later runs is that run's own reach, read on its own)
+  reachOf.ownOwners = (root) => { const { own, dynamic } = closure(root); return dynamic ? null : [...own.owners]; };
   // ----- an inherited method read on `this` (design/inherited-method.md) -----
   // `this.m(args)` where m is declared by a base class, in this file or another: the call runs the base method's body
   // on the receiver (ECMA-262 13.3.2 finds m on the prototype chain, 10.2.1 runs it). Lane A reads it as one transition
