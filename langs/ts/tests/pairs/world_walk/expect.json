@@ -1,0 +1,10 @@
+{
+ "why": "lane w9bs. A walk up a chain of links the world holds (each step the first link that is an object) never met an end: a fake answered a member with another fake at any depth, and on a full-world input with a fake always, so the walk ran until the 400-character path budget stopped the input, and the unit was ASK before any input whose walk is long showed the change. exec/fake.mjs answer: past FAKE_DEPTH reads (or FAKE_PATH characters) a member is a leaf (null), on every input, as the lists of a fake tree already end (listSize). The candidate caps the count at 8, a difference only a long walk shows (WITNESS; ASK under LEAN_BREAK=fake-finite-depth).",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": { "climb": "WITNESS" },
+ "break": [
+  { "mechanism": "fake-finite-depth", "b": { "climb": "ASK" } }
+ ]
+}

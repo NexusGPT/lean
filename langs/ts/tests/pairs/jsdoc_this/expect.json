@@ -1,0 +1,11 @@
+{
+ "why": "lane w9bs. A JavaScript function whose JSDoc declares its receiver (`@this {T}`, JavaScript's form of a TypeScript `this: T` parameter) ran with `this` undefined, so every input threw at its first read of `this` in both versions alike and a change behind it stayed PASS-bounded. exec/spec.mjs draws the receiver from T as the first slot, as a `this` parameter is drawn: clip swaps the order of a concatenation that reads the receiver (WITNESS; PASS-bounded under LEAN_BREAK=jsdoc-this). relay drops an Object.defineProperty on an object the world holds, between a call into the world and a delete in `finally`; the recording proxy recorded set and delete but no define, so both traces were equal. exec/fake.mjs records a define as the write it is (WITNESS; PASS-bounded under LEAN_BREAK=fake-define).",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": { "clip": "WITNESS", "relay": "WITNESS" },
+ "break": [
+  { "mechanism": "jsdoc-this", "b": { "clip": "PASS-bounded" } },
+  { "mechanism": "fake-define", "b": { "relay": "PASS-bounded" } }
+ ]
+}

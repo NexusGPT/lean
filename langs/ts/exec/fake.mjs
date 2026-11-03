@@ -30,6 +30,10 @@ import { broken } from '../break.mjs';
 export class BudgetError extends Error {}
 const EMPTY_LIST = Symbol('an empty list');
 const depthOf = (path) => (path.match(/[.\[(]/g) || []).length;
+// (lane w9bs) the depth, and the path length, past which a member the world answers is null (answer): above any chain of
+// reads a unit writes out, below the path budget (fake: 400 characters), so a walk ends at a leaf before the budget stops
+// the input. LEAN_BREAK=fake-finite-depth
+export const FAKE_DEPTH = 24, FAKE_PATH = 300;
 export const CB_DEPTH = 40; // the nesting of callbacks the world runs: a callback handed to a fake past it is not run (the tree ends there)
 export function makeRng(seed) {
   // the seed is scrambled first: two xorshift states from nearby seeds give nearly the same first outputs, so every
@@ -204,13 +208,15 @@ export class Environment {
     // a handle: varied answers are for what the unit itself asks at run time
     if (this.loading || (path.startsWith('module:') && !path.includes('('))) return this.fake(path);
     if (path.startsWith('drive#')) return this.drawn(path); // a read through a drive's argument draws like the argument
-    if (this.world) { const m = path.match(/\.([A-Za-z_$][\w$]*)$/); const v = m && this.world.keys.has(m[1]) ? this.world.keys.get(m[1]) : this.fake(path); this.cache.set(path, v); return v; } // a full-world input: every read a handle, a field named like a key the caller passed holds that key
+    const leaf = (depthOf(path) > FAKE_DEPTH || path.length > FAKE_PATH) && !broken('fake-finite-depth'); // (lane w9bs) a fake tree is finite, as its lists are (listSize): past FAKE_DEPTH reads a member is a leaf (null), on every input, so a walk along the world's links (`n = n.parentNode || n.host`) ends there, not at the path budget
+    if (this.world) { const m = path.match(/\.([A-Za-z_$][\w$]*)$/); const v = m && this.world.keys.has(m[1]) ? this.world.keys.get(m[1]) : leaf ? null : this.fake(path); this.cache.set(path, v); return v; } // a full-world input: every read a handle, a field named like a key the caller passed holds that key
     const h = createHash('sha256').update(`${this.seed}:answer:${path}`).digest();
     const u = h.readUInt32BE(0) / 4294967296;
     const d = depthOf(path);
     let v;
     const set = d === 0 ? undefined : this.worldSet?.get(path); // a world recipe's answer: one of the same menu, on both sides alike
     if (set !== undefined) v = set === 'fake' ? this.fake(path) : set.startsWith('lit:') ? JSON.parse(set.slice(4)) : set.startsWith('num:') ? Number(set.slice(4)) : WORLD_VALUES[set](); // `lit:<json>`: a literal a guard compares the read against (exec/compared.mjs), outside the menu; `num:<text>` a number JSON cannot hold (NaN, -0; exec/conversions.mjs)
+    else if (leaf) v = null;
     else if (d === 0 || u < 0.55) v = this.fake(path);
     else if (u < 0.65) v = null;
     else if (u < 0.72) v = undefined;
@@ -270,6 +276,9 @@ export class Environment {
       },
       set(t, prop, value) { env.record('set', `${path}.${String(prop)}`, [render(value)]); if (typeof prop === 'string') env.modelOf(`${path}.${prop}`)?.set?.(value); if (typeof value === 'function' && !value.__isFake && env.knownCallables) env.knownCallables.push({ path: `${path}.${String(prop)}`, fn: value }); return true; }, // a handler assigned to the environment: a program may call it later
       has(t, prop) { env.record('has', `${path}.${String(prop)}`); const m = typeof prop === 'string' ? env.modelOf(`${path}.${prop}`) : null; return m?.has ? !!m.has() : false; },
+      // (lane w9bs) a property defined on a world object (Object.defineProperty, Reflect.defineProperty) is a write the
+      // world sees, as `set` is: recorded with its value, or the accessors it installs. LEAN_BREAK=fake-define: unrecorded
+      defineProperty(t, prop, d) { if (!broken('fake-define')) env.record('define', `${path}.${String(prop)}`, [Object.hasOwn(d, 'value') ? render(d.value) : `accessor:${['get', 'set'].filter((k) => typeof d[k] === 'function').join(',')}`]); return Reflect.defineProperty(t, prop, d); },
       deleteProperty(t, prop) { env.record('delete', `${path}.${String(prop)}`); if (typeof prop === 'string') env.modelOf(`${path}.${prop}`)?.delete?.(); return true; },
       apply(t, thisArg, args) { return env.answers && !env.loading && !env.modelOf(path)?.quiet ? answerOf(env, { op: 'call', path, args }, () => handler.request(t, thisArg, args)) : handler.request(t, thisArg, args); }, // (lane w9al) a quiet model's call is no request: the real module computes the same
       request(t, thisArg, args) {

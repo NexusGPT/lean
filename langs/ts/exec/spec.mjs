@@ -424,7 +424,19 @@ export function specOf(file, unitName, opts = {}) {
       });
     } catch { return null; }
   };
-  return Object.defineProperty(Object.defineProperty({ unit: unitName, shaped, ...(known ? { known } : {}), ...(changed && changed.length ? { changed } : {}), ...(timers ? { timers } : {}), isMethod: !!u.cls, thisParam: !!(u.params[0] && ts.isIdentifier(u.params[0].name) && u.params[0].name.text === 'this'), className: u.className ?? null, isStatic: !!u.isStatic, accessor: u.accessor ?? null, member: u.method ?? null, isAsync: !!u.isAsync, params, returns, defs: usedDefs, literals: literals.slice(0, 40), strings: strings.slice(0, 40), regexes: regexes.slice(0, 12), receiver, imports, ...(metadataReaders.length ? { metadataReaders } : {}), ...(branded ? { branded } : {}) }, 'declared', { value: { params: declaredParams, returns, defs } }), 'handedParams', { value: handedParams }); // not enumerable: a spec's serialised form (records, caches) is unchanged
+  // (lane w9bs) a free function whose receiver its JSDoc declares (`@this {T}`, JavaScript's form of a TypeScript `this: T`
+  // parameter) draws its receiver from T, as the first slot a `this` parameter takes (run.mjs calls it with that slot as
+  // `this`); without it every run has `this` undefined and stops at the first read of it, in both versions alike. Added
+  // after the readings above, which index the declared parameters; a changed target's slot moves up by one.
+  // LEAN_BREAK=jsdoc-this: the receiver stays undefined
+  const tsThis = !!(u.params[0] && ts.isIdentifier(u.params[0].name) && u.params[0].name.text === 'this');
+  const jsThis = !u.cls && !tsThis && u.fn && !broken('jsdoc-this') ? ts.getJSDocThisTag(u.fn)?.typeExpression?.type : null;
+  if (jsThis) {
+    const s = spec(checker.getTypeFromTypeNode(jsThis)); mark(s); for (const k of used) usedDefs[k] ??= defs[k];
+    params.unshift({ name: 'this', optional: false, spec: s }); declaredParams.unshift({ name: 'this', optional: false, spec: s });
+    if (changed) changed = changed.map((tg) => ({ ...tg, at: { ...tg.at, param: tg.at.param + 1 } }));
+  }
+  return Object.defineProperty(Object.defineProperty({ unit: unitName, shaped, ...(known ? { known } : {}), ...(changed && changed.length ? { changed } : {}), ...(timers ? { timers } : {}), isMethod: !!u.cls, thisParam: tsThis || !!jsThis, className: u.className ?? null, isStatic: !!u.isStatic, accessor: u.accessor ?? null, member: u.method ?? null, isAsync: !!u.isAsync, params, returns, defs: usedDefs, literals: literals.slice(0, 40), strings: strings.slice(0, 40), regexes: regexes.slice(0, 12), receiver, imports, ...(metadataReaders.length ? { metadataReaders } : {}), ...(branded ? { branded } : {}) }, 'declared', { value: { params: declaredParams, returns, defs } }), 'handedParams', { value: handedParams }); // not enumerable: a spec's serialised form (records, caches) is unchanged
 }
 export const HANDED_CALL = Symbol('a call of the handed-out function'); // a step of a handedParams route
 

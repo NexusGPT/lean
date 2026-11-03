@@ -21,6 +21,7 @@ const jobs = Math.min(4, Math.max(1, Number(arg('--jobs') ?? 2)));
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-lib-break-'));
 
 const tasks = [];
+const sideFile = (d, side) => [side + '.tsx', side + '.ts', side + '.js'].map((f) => path.join(d, f)).find((f) => fs.existsSync(f)) ?? path.join(d, side + '.ts'); // as tests/run.mjs pairFile
 for (const name of fs.readdirSync(pairsDir).sort()) {
   if (only && name !== only) continue;
   const f = path.join(pairsDir, name, 'expect.json'); if (!fs.existsSync(f)) continue;
@@ -28,7 +29,7 @@ for (const name of fs.readdirSync(pairsDir).sort()) {
   const d = path.join(pairsDir, name);
   const project = exp.project ? ['--project', path.join(d, exp.project)] : ['--no-project'];
   for (const { mechanism: mech, unit, verdict: broken } of breakRows(exp).filter((r) => r.lane === 'B')) {
-    for (const env of [null, mech]) tasks.push({ name, unit, mech, env, want: env ? broken : exp.b[unit], args: ['--parent', path.join(d, 'parent.ts'), '--candidate', path.join(d, 'candidate.ts'), '--unit', unit, '--n', '30', ...project] });
+    for (const env of [null, mech]) tasks.push({ name, unit, mech, env, want: env ? broken : exp.b[unit], args: ['--parent', sideFile(d, 'parent'), '--candidate', sideFile(d, 'candidate'), '--unit', unit, '--n', '30', ...project] });
   }
 }
 const run = (t, i) => new Promise((resolve) => {

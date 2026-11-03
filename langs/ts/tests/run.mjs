@@ -86,7 +86,7 @@ const rows = []; // the rows of a `--pair` child (its result file)
 const addChildRow = (...a) => rows.push(row(...a));
 
 const sharedDir = path.join(root, 'fixtures/shared');
-const pairFile = (d, side) => fs.existsSync(path.join(d, side + '.tsx')) ? path.join(d, side + '.tsx') : path.join(d, side + '.ts');
+const pairFile = (d, side) => [side + '.tsx', side + '.ts', side + '.js'].map((f) => path.join(d, f)).find((f) => fs.existsSync(f)) ?? path.join(d, side + '.ts'); // a JavaScript pair (lane w9bs) is read as the checker reads a .js file
 // every file of a pair's folder: what a lane B run of the pair may read (a module the two sides import, a package.json, a
 // tsconfig), so its step-cache key changes when any of them does, not only when a side's own file does
 const pairFolderFiles = (d) => { const out = []; const walk = (x) => { for (const e of fs.readdirSync(x, { withFileTypes: true })) { const p = path.join(x, e.name); if (e.isDirectory()) { if (e.name !== 'node_modules') walk(p); } else out.push(p); } }; walk(d); return out.sort(); };
