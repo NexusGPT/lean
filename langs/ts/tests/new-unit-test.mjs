@@ -109,6 +109,16 @@ const checks = [
     const ok = d.admitted > 0 && d.closed > 0 && !proposed(r) && !!c && /an input the test cannot build/.test(c.reason);
     return { ok, detail: `admitted ${d.admitted} of ${d.drawn}, closed ${d.closed}; ${c?.reason ?? (proposed(r) ? 'a test was proposed' : 'no coverage record')}` };
   }],
+  ['w9av-cut-leaves', 'a primitive leaf past lean\'s depth bound is drawn and admitted as its primitive: the unit gets a test', (m) => {
+    const r = run('deepName', admitted, m, 12); const d = r.certificate?.newUnit?.declaration?.inputs ?? {}; const t = proposed(r);
+    const ok = d.admitted > 0 && d.closed > 0 && !!t && /expect\(deepName\(\{ a: \{ b: \{ c: \{ d: \{ e: \{[^}]*name: "[^"]*"/.test(t.text) && t.check?.passed === t.cases;
+    return { ok, detail: `admitted ${d.admitted} of ${d.drawn}, closed ${d.closed}; ${t ? t.text.split('\n').find((l) => /expect\(/.test(l))?.trim() : coverageTest(r)?.reason ?? 'no record'}` };
+  }],
+  ['w9av-unread-type', 'an object type lean reads no member of (an empty interface, a record past the depth bound) admits lean\'s handle', (m) => {
+    const r = run('tagged', admitted, m, 12); const d = r.certificate?.newUnit?.declaration?.inputs ?? {}; const c = coverageTest(r);
+    const ok = d.admitted > 0 && d.closed > 0 && !proposed(r) && !!c && /an input the test cannot build/.test(c.reason);
+    return { ok, detail: `admitted ${d.admitted} of ${d.drawn}, closed ${d.closed}; ${c?.reason ?? (proposed(r) ? 'a test was proposed' : 'no coverage record')}` };
+  }],
   [null, 'a handed-out function that asks the world gets no test, with the reason', () => {
     const r = run('reader', handed); const c = coverageTest(r);
     const ok = !proposed(r) && !!c && /a handed-out function whose outcome holds a value of the world/.test(c.reason);

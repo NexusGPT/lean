@@ -644,7 +644,7 @@ function exportKind(reading, unit) {
 function refusedParams(reach, declared, inputs, opts, reading, unit) {
   if (!reach.params) {
     let nodes = null; try { nodes = reading?.sf ? topLevelFunctions(reading.sf).get(unit)?.params ?? null : null; } catch { nodes = null; }
-    reach.params = declared.params.map((p, k) => ({ name: p.name ?? `arg${k}`, type: nodes?.[k]?.type ? nodes[k].type.getText(reading.sf).replace(/\s+/g, ' ').slice(0, 120) : null, kind: p.spec?.kind ?? null, yes: 0, no: 0, unknown: 0, at: new Map() }));
+    reach.params = declared.params.map((p, k) => ({ name: p.name ?? `arg${k}`, type: (() => { const n = nodes?.[k]; const tn = n ? n.type ?? ts.getJSDocType(n) : null; return tn ? tn.getText(reading.sf).replace(/\s+/g, ' ').slice(0, 120) : null; })(), kind: p.spec?.kind ?? null, yes: 0, no: 0, unknown: 0, at: new Map() }));
   }
   declared.params.forEach((p, k) => {
     const row = reach.params[k];

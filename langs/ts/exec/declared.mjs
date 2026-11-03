@@ -27,8 +27,12 @@ function own(v, k) {
 // checker's error type, a package type with no declarations in the checkout) names a value lean cannot read, as a
 // service or a class it cannot build does: lean's handle stands for it as an input, every read of it a request of the
 // world, so a call is closed only when the unit never reads it. A plain draw for it stays 'unknown'.
-// LEAN_BREAK=w9av-unresolved: the handle is 'unknown' too, and no input of such a parameter is admitted
-const unresolvedHandle = (spec) => spec.kind === 'opaque' && !!spec.unresolved && !broken('w9av-unresolved');
+// LEAN_BREAK=w9av-unresolved: the handle is 'unknown' too, and no input of such a parameter is admitted.
+// The same holds for an object type lean reads no member of: one past spec.mjs's depth or budget bound (`cut`), and a
+// named one with no members (`{}`, an empty interface, a class whose members come from a base lean cannot resolve).
+// LEAN_BREAK=w9av-unread-type: those stay 'unknown'. A unique symbol lean cannot name, an opaque of a primitive kind, a
+// type parameter and a list stay 'unknown': lean's handle is no value of them
+const unresolvedHandle = (spec) => spec.kind === 'opaque' && ((!!spec.unresolved && !broken('w9av-unresolved')) || ((!!spec.cut || !!spec.name) && !broken('w9av-unread-type')));
 // opts.nullable: the project reads without strictNullChecks, so null and undefined are values of every type;
 // opts.side 'input' | 'output': a lean fake drawn for a handle type (a function, a service, a class) is built to the
 // declaration as an input; as an output it is the world's value and says nothing of the unit
