@@ -23,14 +23,24 @@ export const CLOCK_ENV = 'LEAN_BUDGET_CLOCK';
 // the clock a mechanism runs under: 'cpu' when the variable asks for it and the mechanism is on, else 'wall'
 export const clockKind = (mechanism, env = process.env) => (env[CLOCK_ENV] === 'cpu' && !broken(mechanism) ? 'cpu' : 'wall');
 
+// Linux clock ticks per second, read without starting a process (a preview starts none, tests/fixtures/pr-intake): this
+// process's start in ticks since boot (/proc/self/stat field 22) over its start in seconds since boot (/proc/uptime
+// less process.uptime()); getconf where that reading fails
 let clkTck = 0;
-const CLK_TCK = () => clkTck || (clkTck = (() => { const r = spawnSync('getconf', ['CLK_TCK'], { encoding: 'utf8' }); return (r.status === 0 && Number(r.stdout.trim())) || 100; })());
+const CLK_TCK = () => clkTck || (clkTck = (() => {
+  try {
+    const ticks = Number(procStat('self').start), seconds = Number(fs.readFileSync('/proc/uptime', 'utf8').split(' ')[0]) - process.uptime();
+    const hz = Math.round(ticks / seconds);
+    if (seconds > 60 && hz >= 50 && hz <= 2000) return hz;
+  } catch { /* no reading: getconf */ }
+  const r = spawnSync('getconf', ['CLK_TCK'], { encoding: 'utf8' }); return (r.status === 0 && Number(r.stdout.trim())) || 100;
+})());
 const hasProc = () => process.platform === 'linux' && fs.existsSync('/proc/self/stat');
 // one /proc/<pid>/stat: the fields after the command name (which may hold spaces and parentheses)
 function procStat(pid) {
   let text; try { text = fs.readFileSync(`/proc/${pid}/stat`, 'utf8'); } catch { return null; }
   const f = text.slice(text.lastIndexOf(')') + 2).split(' ');
-  return { pid: Number(pid), ppid: Number(f[1]), pgrp: Number(f[2]), session: Number(f[3]), own: Number(f[11]) + Number(f[12]), reaped: Number(f[13]) + Number(f[14]), start: f[19] };
+  return { pid: pid === 'self' ? process.pid : Number(pid), ppid: Number(f[1]), pgrp: Number(f[2]), session: Number(f[3]), own: Number(f[11]) + Number(f[12]), reaped: Number(f[13]) + Number(f[14]), start: f[19] };
 }
 const psSeconds = (t) => { const [dd, rest] = String(t).includes('-') ? String(t).split('-') : ['0', String(t)]; return Number(dd) * 86400 + rest.split(':').map(Number).reduce((a, x) => a * 60 + x, 0); };
 function psTable() {
