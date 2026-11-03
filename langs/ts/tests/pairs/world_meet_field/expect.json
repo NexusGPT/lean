@@ -1,0 +1,9 @@
+{
+ "why": "The meets of the input search on a typed world answer (exec/search.mjs worldMeetChanges, exec/fake.mjs edited; design/w9bm-world-decided.md). Runner.restart goes on only when the path it computes from what the settings resolve equals the path of the program it started (a field of the receiver, a typed answer of the world); the candidate drops the log line past that gate. The two sides are drawn apart, so every draw returns false: PASS-bounded on 9168ebf6b2 and under LEAN_BREAK=w9bm-meet. With the meets the receiver's `started.path` takes the computed path (the primitive inside the typed answer, the same type): WITNESS (source: search).",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": { "Runner.restart": "WITNESS" },
+ "bUnder": { "LEAN_BREAK=w9bm-meet": { "Runner.restart": "PASS-bounded" } },
+ "break": [{ "mechanism": "w9bm-meet", "b": { "Runner.restart": "PASS-bounded" } }]
+}

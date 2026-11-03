@@ -1,0 +1,9 @@
+{
+ "why": "The meets of the input search (exec/search.mjs meetTable, meetMarks, meetValues, worldMeetChanges; design/w9bm-world-decided.md). Planner.plan keeps an item only when the rows the store answered hold its id (a lookup in a Map built from the world's rows) and the row's owner is the caller's (a comparison of a world answer with an argument); the candidate drops the kept item. The world answers the rows apart from the items' ids, so every draw takes the first gate's other way: PASS-bounded on 9168ebf6b2 and under LEAN_BREAK=w9bm-meet. With the meets, the lookup's argument records the Map's keys and the comparison its two values; a row's id answered by the world takes the item's id, then its owner the caller's: WITNESS (source: search) in a few tries.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": { "Planner.plan": "WITNESS" },
+ "bUnder": { "LEAN_BREAK=w9bm-meet": { "Planner.plan": "PASS-bounded" } },
+ "break": [{ "mechanism": "w9bm-meet", "b": { "Planner.plan": "PASS-bounded" } }]
+}

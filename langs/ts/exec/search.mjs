@@ -220,11 +220,134 @@ const sideFiles = new Map();
 function sideProbes(file, tag, sf, changed, reach) {
   const table = branchTable(sf);
   const statements = reach ? reachTable(sf, changed, table) : [];
+  let meets = [];
   if (reach) {
     const spans = [...topLevelFunctions(sf).values()].map((u) => u.node ?? u.fn).filter(Boolean).map((n) => [n.getStart(sf), n.end, sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1, sf.getLineAndCharacterOfPosition(n.end).line + 1]).filter(([, , a, b]) => touches([a, b], changed));
     for (const e of table) e.probe = spans.some(([a, b]) => e.start >= a && e.end <= b) || touches(e.cond, changed) || Object.values(e.arms).some((rs) => rs.some((r) => touches(r, changed)));
+    if (!broken('w9bm-meet')) meets = meetTable(sf, spans);
   }
-  return { tag, table, reach: statements, keys: probeKeys(tag, table, statements) };
+  return { tag, table, reach: statements, meets, keys: probeKeys(tag, table, statements) };
+}
+
+// ----- the meets (design/w9bm-world-decided.md): an equality whose two sides the draws make apart -----
+// A gate such as `row.owner !== owner`, `next.path !== this.started?.path` or `found.get(item.id)` compares two values
+// that come from different draws: a field of what the world answered against an argument, a value the unit computes
+// against a field of its receiver, an argument looked up among the keys of a collection built from the world's rows.
+// Each draw makes them apart, so the gate falls the same way on every input. The meet sites are every `===`, `!==`,
+// `==`, `!=` and every one-argument `.get`, `.has`, `.includes`, `.indexOf` call inside a top-level function a changed
+// line falls in; the probe (`state.m`) hands both values back unchanged and records, while the search runs, the
+// primitive pairs that did not meet (for a lookup: the argument and the collection's first primitive keys or elements)
+const MEET_OPS = new Set([ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken]);
+const MEET_LOOKUPS = new Set(['get', 'has', 'includes', 'indexOf']);
+export function meetTable(sf, spans) {
+  const out = [];
+  const visit = (n) => {
+    const s = n.getStart?.(sf) ?? n.pos;
+    if (spans.some(([a, b]) => s >= a && n.end <= b)) {
+      if (ts.isBinaryExpression(n) && MEET_OPS.has(n.operatorToken.kind)) out.push({ k: out.length, key: keyOf(n), kind: 'compare' });
+      else if (ts.isCallExpression(n) && n.arguments.length === 1 && !n.questionDotToken && ts.isPropertyAccessExpression(n.expression) && !n.expression.questionDotToken && ts.isIdentifier(n.expression.name) && MEET_LOOKUPS.has(n.expression.name.text) && n.expression.expression.kind !== ts.SyntaxKind.SuperKeyword && !ts.isSpreadElement(n.arguments[0])) out.push({ k: out.length, key: keyOf(n), kind: 'lookup' });
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return out;
+}
+// the meet marks: `a === b` becomes `a === state.m(file, k, a', b)`'s shape without a second evaluation: the left is
+// held by `state.ml(file, k, a)` and the right recorded with it by `state.m(file, k, b)`, so each side is evaluated once,
+// in its order; a lookup `c.get(x)` becomes `state.ml(file, k, c).get(state.m(file, k, x))` (the receiver held, then
+// the argument recorded against it). The values come back unchanged
+export function meetMarks(sites, abs, stateName) {
+  const byKey = new Map(sites.map((e) => [e.key, e]));
+  return (context) => {
+    const f = context.factory;
+    const call = (name, k, e) => f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(stateName), name), undefined, [f.createStringLiteral(abs), f.createNumericLiteral(k), e]);
+    const visit = (node) => {
+      const n = ts.visitEachChild(node, visit, context);
+      const o = ts.getOriginalNode(node);
+      const e = byKey.get(keyOf(o));
+      if (!e || n.kind !== o.kind) return n;
+      if (e.kind === 'compare' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('ml', e.k, n.left), n.operatorToken, call('m', e.k, n.right));
+      if (e.kind === 'lookup' && ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.arguments.length === 1) return f.updateCallExpression(n, f.updatePropertyAccessExpression(n.expression, call('ml', e.k, n.expression.expression), n.expression.name), n.typeArguments, [call('m', e.k, n.arguments[0])]);
+      return n;
+    };
+    return (sf) => ts.visitNode(sf, visit);
+  };
+}
+// the pairs a meet probe records (run.mjs siteState.m): a primitive is one a leaf can hold
+const meetPrimitive = (v) => v === null || v === undefined || ['string', 'number', 'boolean'].includes(typeof v);
+const MEET_KEYS = 3; // a collection's first primitive keys or elements a lookup's argument may take
+const isHandle = (x) => !!x && (typeof x === 'object' || typeof x === 'function') && x.__isFake === true;
+export function meetPairOf(held, v) {
+  if (held && typeof held === 'object' && held.collection) { // a lookup: the argument may take a primitive key; a key the world answered as a handle may be the argument
+    if (!meetPrimitive(v) || held.has(v)) return null;
+    const ks = [], at = []; for (const k of held.keys) { if (meetPrimitive(k) && !Object.is(k, v) && ks.length < MEET_KEYS) ks.push(k); else if (isHandle(k) && at.length < MEET_KEYS) at.push(String(k.__fakePath)); }
+    const out = [...(ks.length ? [{ a: v, bs: ks, lookup: true }] : []), ...at.map((p) => ({ a: undefined, at: p, bs: [v], lookup: true }))];
+    return out.length ? out : null;
+  }
+  const l = held.value, handle = isHandle;
+  if (handle(l) && meetPrimitive(v)) return { a: undefined, at: String(l.__fakePath), bs: [v] }; // a side the world answered as a handle: that answer may be the other side's value
+  if (handle(v) && meetPrimitive(l)) return { a: undefined, at: String(v.__fakePath), bs: [l] };
+  if (!meetPrimitive(l) || !meetPrimitive(v) || Object.is(l, v)) return null;
+  return { a: l, bs: [v] };
+}
+// The meet changes of a run (design/w9bm-world-decided.md): a leaf that holds one side of a pair that did not meet takes
+// the other side's value: an input leaf when its declared type admits the value (changesOf `meets`), a primitive inside
+// a value the world answered (a typed row, a receiver's field: run.mjs worldLeavesOf) when the value is of the same
+// type. A compared pair is met from either side; a lookup only by its argument. They go first (MEET_TIER), a few per
+// leaf. A world change is `{ at: ['world', path, ...keys], op: 'world', value }`: fake.mjs answers that path with the
+// value there, on both sides alike. LEAN_BREAK=w9bm-meet: no meet probe, no meet change
+export const MEET_TIER = -1;
+const MEET_PER_LEAF = 4;
+export function meetValues(meets, v, world = false) { // world: a leaf of the world's answers, where a key of a lookup may also take the argument
+  if (!meetPrimitive(v)) return [];
+  const out = [];
+  for (const m of meets) {
+    if (m.at !== undefined) continue; // a handle's pair is met at its own path (worldMeetChanges)
+    if (Object.is(m.a, v)) for (const b of m.bs) if (!out.some((x) => Object.is(x, b))) out.push(b);
+    if ((!m.lookup || world) && m.bs.some((b) => Object.is(b, v)) && !out.some((x) => Object.is(x, m.a))) out.push(m.a);
+    if (out.length >= MEET_PER_LEAF) break;
+  }
+  return out.slice(0, MEET_PER_LEAF);
+}
+// varied: the paths the world answered from its untyped menu (fake.mjs answer): any primitive is an answer there; a
+// primitive inside a typed answer takes only a value of its own type. After the input's own meets
+export function worldMeetChanges(leaves, meets, varied = new Set()) {
+  const out = [], add = (at, b) => { if (!out.some((c) => JSON.stringify(c.at) === JSON.stringify(at) && Object.is(c.value, b))) out.push({ at, op: 'world', value: b, tier: MEET_TIER + 1, meet: true }); };
+  for (const m of meets) if (m.at !== undefined && varied.has(m.at)) for (const b of m.bs) add(['world', m.at], b);
+  for (const { path: p, keys, value } of leaves) {
+    const untyped = !keys.length && varied.has(p);
+    for (const b of meetValues(meets, value, true)) if (untyped || (typeof b === typeof value && b !== null && value !== null)) add(['world', p, ...keys], b);
+  }
+  return out;
+}
+// The unblock changes of a run that threw (design/w9bm-world-decided.md): the run stopped at an answer the world gave
+// from its untyped menu (a member read as null and then called, an empty value read further) or at a seeded fault, so
+// the gates past it never ran. The answers it consumed that are no handle, latest first (what stopped it), each set to a
+// handle, and a seeded fault taken back: `{ at: ['world', path], op: 'world-kind', value: 'fake' | 'ok' }` (fake.mjs
+// answer, faultDraw; the world search's menu). A run such a change takes further (it consumed more of the world, or no
+// longer threw) is climbed though it reached no target yet (searchInputs `further`). LEAN_BREAK=w9bm-unblock: none
+export const UNBLOCK_PER_RUN = 3;
+export function unblockChanges(answered, threw) {
+  if (!threw || broken('w9bm-unblock')) return [];
+  const out = [];
+  for (let i = answered.length - 1; i >= 0 && out.length < UNBLOCK_PER_RUN; i--) {
+    const { path: p, kind } = answered[i];
+    if (kind === 'fake') continue;
+    out.push(p.startsWith('fault:') ? { at: ['world', p], op: 'world-kind', value: 'ok', tier: MEET_TIER, unblock: true } : { at: ['world', p], op: 'world-kind', value: 'fake', tier: MEET_TIER, unblock: true });
+  }
+  return out;
+}
+// what a meet probe holds of the left value: a real Map's or Set's keys, an array's elements (never a fake's), else the value
+export function meetHeld(v) {
+  if (v && typeof v === 'object' && !v.__isFake) {
+    const tag = Object.prototype.toString.call(v);
+    if (tag === '[object Map]' || tag === '[object Set]') { // the built-in methods read the internal slots, whatever realm made the collection; no code of the program runs
+      const keys = []; for (const k of (tag === '[object Map]' ? Map.prototype.keys.call(v) : Set.prototype.values.call(v))) { keys.push(k); if (keys.length >= 16) break; }
+      return { collection: true, keys, has: (x) => (tag === '[object Map]' ? Map.prototype.has.call(v, x) : Set.prototype.has.call(v, x)) };
+    }
+    if (Array.isArray(v)) { const keys = Array.prototype.slice.call(v, 0, 16); return { collection: true, keys, has: (x) => Array.prototype.includes.call(v, x) }; }
+  }
+  return { value: v };
 }
 // ----- the values of the changed lines (design/w9l-bounded-and-moves.md): reach, infect, propagate -----
 // The expressions of the unit whose value a changed line computes: a call's or a `new`'s arguments, an initialiser, the
@@ -337,13 +460,14 @@ function leafValues(s, v, defs, lits, aware = true) {
   return out;
 }
 const copyOf = (x, d = 0) => { if (d > 8) throw new Error('deep'); if (x === null || typeof x !== 'object') { if (typeof x === 'function') throw new Error('function'); return x; } if (x.__isFake) throw new Error('fake'); if (Array.isArray(x)) return x.map((y) => copyOf(y, d + 1)); if (!isPlain(x)) throw new Error('instance'); const o = Object.create(Object.getPrototypeOf(x)); for (const k of Object.keys(x)) o[k] = copyOf(x[k], d + 1); return o; };
-export function changesOf(inputs, params, defs, lits, { maxDepth = 5, aware = true, lists = false } = {}) { // lists (design/w9i-reach.md): an absent list may be made one element long, an empty one gains a literal of a target condition
+export function changesOf(inputs, params, defs, lits, { maxDepth = 5, aware = true, lists = false, meets = null } = {}) { // lists (design/w9i-reach.md): an absent list may be made one element long, an empty one gains a literal of a target condition
   const out = [];
   if (!aware) lits = { strings: [], numbers: [] };
   const valuesOf = (s, v, d, l) => leafValues(s, v, d, l, aware);
   const walk = (v, s, at, d) => {
     if (d > maxDepth) return;
     const opts = optionsOf(s, defs);
+    if (meets) for (const b of meetValues(meets, v)) if (fits(s, b, defs)) out.push({ at, op: 'set', value: b, tier: MEET_TIER, meet: true }); // a meet (design/w9bm-world-decided.md): the leaf holds one side of a gate's equality that did not meet, and takes the other's value
     for (const c of valuesOf(s, v, defs, lits)) out.push({ at, op: 'set', value: c.value, tier: c.tier, ...(!v && (v === null || typeof v !== 'object') ? { fromFalsy: true } : {}) }); // fromFalsy: the leaf held a falsy primitive (the world search's unmask)
     if (v === null || v === undefined) { // an absent dictionary the type admits present: one entry keyed by a literal of the unit, its value one the value type admits
       const dict = opts.find((o) => o.kind === 'dict'), val = dict && valuesOf(dict.value, undefined, defs, lits)[0];
@@ -385,6 +509,7 @@ export function changesOf(inputs, params, defs, lits, { maxDepth = 5, aware = tr
 }
 // one change applied to an input as drawn; false when its holder is no longer there (an earlier change removed it)
 export function applyChange(inputs, c) {
+  if (c.op === 'world' || c.op === 'world-kind') return true; // a world change (meetValues, unblockChanges) is the world's answer, set by fake.mjs, not the input's
   let holder = inputs;
   const keys = c.op === 'set' || c.op === 'delete' ? c.at.slice(0, -1) : c.at;
   for (const k of keys) { if (holder === null || typeof holder !== 'object' || holder.__isFake) return false; holder = holder[k]; }
@@ -404,11 +529,11 @@ export function applyChange(inputs, c) {
 }
 export function applyRecipe(inputs, recipe) { for (const c of recipe.changes) if (!applyChange(inputs, c)) return false; return true; }
 const valueText = (v) => (v === undefined ? 'undefined' : Object.is(v, -0) ? '-0' : typeof v === 'number' && !Number.isFinite(v) ? String(v) : JSON.stringify(v));
-const changeText = (c) => `${c.at.map((k, i) => (i === 0 ? `arg${k}` : typeof k === 'number' ? `[${k}]` : `.${k}`)).join('')} ${c.op}${c.op === 'set' || c.op === 'push' ? ' ' + valueText(c.value) : ''}`;
+const changeText = (c) => c.op === 'world-kind' ? `world ${c.at[1]} := ${c.value}` : c.op === 'world' ? `world ${c.at[1]}${c.at.slice(2).map((k) => (typeof k === 'number' ? `[${k}]` : `.${k}`)).join('')} = ${valueText(c.value)}` : `${c.at.map((k, i) => (i === 0 ? `arg${k}` : typeof k === 'number' ? `[${k}]` : `.${k}`)).join('')} ${c.op}${c.op === 'set' || c.op === 'push' ? ' ' + valueText(c.value) : ''}`;
 export const recipeText = (r) => ({ from: r.from, changes: r.changes.map(changeText) });
 const recipeKey = (r) => `${r.from}|${r.changes.map(changeText).join(';')}`;
 // a change on a leaf the recipe already changed replaces that change, so a kept input's next step is one leaf away from it
-const extend = (r, c) => { const k = JSON.stringify(c.at); const keep = r.changes.filter((x) => !(JSON.stringify(x.at) === k && ['set', 'delete'].includes(x.op) && ['set', 'delete'].includes(c.op))); return { from: r.from, changes: [...keep, c] }; };
+const extend = (r, c) => { const k = JSON.stringify(c.at); const keep = r.changes.filter((x) => !(JSON.stringify(x.at) === k && ['set', 'delete', 'world', 'world-kind'].includes(x.op) && ['set', 'delete', 'world', 'world-kind'].includes(c.op))); return { from: r.from, changes: [...keep, c] }; };
 
 // ----- the search -----
 export const SEARCH_SHARE = 0.25; // the share of the unit's seconds the search may take (design/w3c-search-inputs.md, design/constants.md)
@@ -434,7 +559,9 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
   // target branch not yet reached (they evaluated its condition), the most such branches first
   const other = (t) => (/[TF]$/.test(t) ? t.slice(0, -1) + (t.endsWith('T') ? 'F' : 'T') : null);
   const frontier = (hits) => (onDiff ? [...T].filter((t) => !reached.has(t) && hits.has(other(t))).length : 0);
-  const order = start.map((s, j) => ({ s, j, f: frontier(s.hits), g: gain(s.hits) })).sort((a, b) => b.f - a.f || b.g - a.g || a.j - b.j).map((x) => ({ recipe: { from: x.s.input, changes: [] }, base: hitKey(x.s.hits), ops: null }));
+  // (lane w9bm) among those, a drawn input whose run recorded a gate's pair that did not meet (run.mjs keepMeets) goes
+  // first: a meet change takes it to the gate's other outcome (LEAN_BREAK=w9bm-meet: no meets, the order as before)
+  const order = start.map((s, j) => ({ s, j, f: frontier(s.hits), m: s.meets ? 1 : 0, g: gain(s.hits) })).sort((a, b) => b.f - a.f || b.m - a.m || b.g - a.g || a.j - b.j).map((x) => ({ recipe: { from: x.s.input, changes: [] }, base: hitKey(x.s.hits), ops: null }));
   const stack = order.reverse(); // the best drawn input on top; a kept input goes on top of everything
   const seen = new Set(stack.map((e) => recipeKey(e.recipe)));
   const t0 = now();
@@ -451,13 +578,14 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
   };
   // a leaf whose changes moved no branch outcome of the entry (every probe, either side) twice is inert: its other changes
   // wait until every live leaf's are tried
-  const pick = (e) => { let fallback = null; for (const o of e.ops) { if (o.done) continue; if (!e.inert.has(o.leaf)) return o; fallback ??= o; } return fallback; };
+  // (lane w9bm) a meet change (meetValues) is made for the gate this entry's own run met: its leaf is never inert for it
+  const pick = (e) => { let fallback = null; for (const o of e.ops) { if (o.done) continue; if (!e.inert.has(o.leaf) || o.c.meet || o.c.unblock) return o; fallback ??= o; } return fallback; };
   // with onDiff (design/w9i-reach.md) a leaf found inert on one input is inert on every entry (inert: twice no probe
   // outcome that no input hit before), and when the top entry has live changes no more, the next entry down with a live
   // change goes first (its fallbacks wait too)
   const shared = onDiff ? { inert: new Set(), still: new Map(), seen: new Set(start.flatMap((x) => [...x.hits])) } : null;
   const open = async (e) => { if (!e.ops) { e.ops = await listFor(e); e.inert = shared?.inert ?? new Set(); e.still = shared?.still ?? new Map(); } };
-  const live = (e) => e.ops.find((o) => !o.done && !e.inert.has(o.leaf)) ?? null;
+  const live = (e) => e.ops.find((o) => !o.done && (!e.inert.has(o.leaf) || o.c.meet || o.c.unblock)) ?? null;
   while (stack.length) {
     if (tried >= maxInputs) return summary('input bound');
     if (now() - t0 > maxMs) return summary('wall-time bound');
@@ -480,6 +608,7 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
     if (shared) for (const h of r.hits ?? []) shared.seen.add(h);
     if (!moved) { const n = (e.still.get(o.leaf) ?? 0) + 1; e.still.set(o.leaf, n); if (n >= 2) e.inert.add(o.leaf); }
     const fresh = [...r.hits].filter((h) => T.has(h) && !reached.has(h));
+    if (!fresh.length && o.c.unblock && r.further && keep) { stack.push({ recipe, base: hitKey(r.hits), ops: null }); continue; } // (lane w9bm) an unblock change that took the run further is climbed: the gates past the answer that stopped it come next
     if (fresh.length) {
       fresh.forEach((h) => reached.add(h));
       kept.push({ recipe: recipeText(recipe), reached: fresh });

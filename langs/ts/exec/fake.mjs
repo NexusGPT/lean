@@ -63,6 +63,7 @@ export class Environment {
     this.scheduler = null;  // the race explorer's hold (program.mjs): every promise the world answers waits for its release; null is the default schedule
     this.handedLog = null;  // while a render is checked for purity, the world's writes to the objects it was handed (handedMark)
     this.worldSet = null;   // the world search (search.mjs searchWorld): path -> the kind of answer a recipe sets there, else the seeded one
+    this.worldEdits = null; // (lane w9bm) the input search's meet changes (search.mjs worldMeetChanges): path -> [{ keys, value }], a primitive inside that answer set, on both sides alike
     this.answered = [];     // the varied answers this run consumed, in order: [{ path, kind }] (the world search's moves)
     this.callAnswers = null; // (lane w9am) while a unit no parent holds is observed for a test: `<path>()#<k>` -> what a call of a fake answered and whether it wrote into what it was handed (new-unit.mjs callbackCalls)
     this.answers = null;    // (lane w9al) while a list, every request of the unit with what the world answered it, in request order (answerOf)
@@ -91,8 +92,20 @@ export class Environment {
     const sh = this.shapes ?? {};
     const h = createHash('sha256').update(`${this.seed}:typed:${path}`).digest().readUInt32BE(0);
     const g = generator(h, sh.defs ?? {}, sh.literals ?? [], 0, sh.strings ?? [], sh.regexes ?? []);
-    const v = optional && g.rng() < 0.3 ? undefined : g.gen(tspec, 0, this, path);
+    const v = this.edited(path, optional && g.rng() < 0.3 ? undefined : g.gen(tspec, 0, this, path));
     this.cache.set(path, v);
+    return v;
+  }
+  // (lane w9bm) an answer with the search's meet changes at its path applied (search.mjs worldMeetChanges): a primitive
+  // inside it (keys) or the answer itself (no keys) takes the value; a holder no longer there leaves it as it was
+  edited(path, v) {
+    const es = this.worldEdits?.get(path);
+    if (!es) return v;
+    for (const { keys, value } of es) {
+      if (!keys.length) { v = value; continue; }
+      let h = v; for (const k of keys.slice(0, -1)) { if (!h || typeof h !== 'object' || h.__isFake) { h = null; break; } h = h[k]; }
+      if (h && typeof h === 'object' && !h.__isFake) try { h[keys.at(-1)] = value; } catch { /* a frozen holder keeps its value */ }
+    }
     return v;
   }
   // A call into the world may change the objects it is handed (SEMANTICS.md, reachable mutation): on a seeded draw (the
@@ -204,7 +217,7 @@ export class Environment {
     // a handle: varied answers are for what the unit itself asks at run time
     if (this.loading || (path.startsWith('module:') && !path.includes('('))) return this.fake(path);
     if (path.startsWith('drive#')) return this.drawn(path); // a read through a drive's argument draws like the argument
-    if (this.world) { const m = path.match(/\.([A-Za-z_$][\w$]*)$/); const v = m && this.world.keys.has(m[1]) ? this.world.keys.get(m[1]) : this.fake(path); this.cache.set(path, v); return v; } // a full-world input: every read a handle, a field named like a key the caller passed holds that key
+    if (this.world) { const m = path.match(/\.([A-Za-z_$][\w$]*)$/); const v = this.edited(path, m && this.world.keys.has(m[1]) ? this.world.keys.get(m[1]) : this.fake(path)); this.cache.set(path, v); (this.untyped ??= new Set()).add(path); return v; } // a full-world input: every read a handle, a field named like a key the caller passed holds that key
     const h = createHash('sha256').update(`${this.seed}:answer:${path}`).digest();
     const u = h.readUInt32BE(0) / 4294967296;
     const d = depthOf(path);
@@ -219,8 +232,9 @@ export class Environment {
     else if (u < 0.90) v = 0;
     else if (u < 0.95) v = false;
     else v = true;
+    v = this.edited(path, v);
     this.cache.set(path, v);
-    if (d > 0) this.answered.push({ path, kind: worldKind(v) });
+    if (d > 0) { this.answered.push({ path, kind: worldKind(v) }); (this.untyped ??= new Set()).add(path); } // (lane w9bm) untyped: the paths answered from the untyped menu, where a meet may set any primitive
     return v;
   }
   // A drawn argument of a drive (exec/run.mjs driveWindow) and every answer read through it: about two times in five a
