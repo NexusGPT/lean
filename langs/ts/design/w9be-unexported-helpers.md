@@ -61,6 +61,10 @@ Nothing joined the two. runNew drew inputs only for the unit itself, and the wri
   for it. Measured on the fixture: the proposed `normalise` test (`key("", "")`) passes on that mutant. A "naked
   receiver" kind belongs to `mutate.mjs` and its fixtures (tests/mutants.mjs KINDS, mutants-fixture, the hard-mutants
   reference), outside this lane.
-- **Order.** The writer used to read a unit's own cases before its export. Now the export comes first: an unexported
+- **An expression body.** The probes count statements (search.mjs `reachTable`). A helper written as `const f = (x) =>
+  expr` has none, so no call is seen to reach it, and the refusal says so. On the census this is cline#13827
+  `runtimeEnvironment`. Probing a concise body belongs to the reach (search.mjs), which other lanes edit.
+- **Order.** Only the export test moved. A member is still refused by the member limit after its own cases are read,
+  as before, so the world reason shows first. The writer used to read a unit's own cases before its export. Now the export comes first: an unexported
   top-level unit goes to its callers whatever its own draws were. Its own cases cannot be restated by any test, because
   the runner cannot import it.
