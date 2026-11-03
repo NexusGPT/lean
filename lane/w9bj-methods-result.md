@@ -392,8 +392,8 @@ Before: `/root/da-bench/w9bj/census-before` (lean 4b1d25a936, the base: `--lean`
 `/root/da-bench/w9bj/census-final` (lean b4148e7320). The intermediate runs are kept as
 `/root/da-bench/w9bj/census-after` (7565c624d9, one PR lost to a GitHub fetch) and `census-7f3ebf60ec`. A PR whose
 checkout failed on GitHub's blob fetch (`could not fetch ... from promisor remote`, `ls-remote` fine) was run again,
-up to three times (`census-final.sh`). Svelte took one retry at the head. Counted the same way on both (rows with
-verdict NEW; the writer's record per row): `/root/ramwork/w9bj.work/compare.py`.
+up to three times (`evidence/census-final.sh`). Svelte took one retry at the head. Counted the same way on both (rows with
+verdict NEW; the writer's record per row): `/root/lanes/w9bj-methods/evidence/compare.py` (with the validator logs, the lean-alone records and the scripts; the RAM-disk work is removed).
 
 ```
 before: NEW units 113; proposed tests 0; member limit 15 (a helper only members call 10, a member unit refused as a member 5)
