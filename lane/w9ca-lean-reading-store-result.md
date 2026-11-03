@@ -128,3 +128,13 @@ without its ledger path), with `cmp`:
 
 So a byte-equal `cmp` of whole records between two runs needs a calm machine. Under load, the proposed test's 60 s
 mutant budget differs on its own. Step 4 compares fresh against fresh beside fresh against store.
+
+### cline#13799 parent → ~m1 through one store (`store-cline`, 136 KB), single runs
+
+The parent wrote one entry: the directive errors of the one file whose type directive changed (directives 27.3 s).
+~m1 read it (`lean store directive-errors hit`, 0 misses): directives 3.4 s, against 8.1 s for ~m1 without the store.
+With `wanted`, the typed reading is 2 ms on both sides, so it has nothing to store here.
+
+`cmp` of ~m1 with the store against ~m1 without it (`c4-m1-store` vs `c2-m1-new`): **rows byte-equal, directive records
+byte-equal**. The md differs only in its `Identity … lean <commit>` line: the result file was committed between the
+two runs (c7477b14da → fc00085872, no code change).
