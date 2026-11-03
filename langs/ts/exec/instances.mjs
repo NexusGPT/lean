@@ -61,7 +61,7 @@ export function instanceTests(fn) {
   const tests = [], reads = [];
   const walk = (n) => {
     if (isInstanceOf(n)) { const c = chainOf(n.left), t = operandText(n.right); if (c && t) tests.push({ param: c.param, path: c.path, cls: t }); }
-    if (ts.isPropertyAccessExpression(n) && ts.isIdentifier(n.name)) { const c = chainOf(n.expression); if (c) reads.push({ ...c, field: n.name.text }); }
+    if (ts.isPropertyAccessExpression(n) && ts.isIdentifier(n.name)) { const c = chainOf(n.expression); if (c) reads.push({ ...c, field: n.name.text, called: ts.isCallExpression(n.parent) && n.parent.expression === n && !n.parent.questionDotToken }); }
     ts.forEachChild(n, walk);
   };
   walk(fn.body);
@@ -69,7 +69,8 @@ export function instanceTests(fn) {
   const seen = new Set(), out = [];
   for (const t of tests) {
     const k = `${key(t)}|${t.cls}`; if (seen.has(k)) continue; seen.add(k);
-    out.push({ ...t, reads: [...new Set(reads.filter((r) => key(r) === key(t)).map((r) => r.field))].slice(0, 16) });
+    const mine = reads.filter((r) => key(r) === key(t)), fields = [...new Set(mine.map((r) => r.field))].slice(0, 16);
+    out.push({ ...t, reads: fields, calls: fields.filter((f) => mine.every((r) => r.field !== f || r.called)) }); // calls: a field the function only calls (`x.f()`, not `x.f?.()`, never read otherwise)
   }
   return out.slice(0, 8);
 }
@@ -121,6 +122,12 @@ const isPlainObject = (v) => !!v && typeof v === 'object' && !v.__isFake && !Arr
 // The values of `args` at each test's place made instances of its class, in place; `at(k, path)` names a field's draw
 // path (fake.mjs drawn). A holder on the way that is no object becomes one (`{ event }` handed a primitive). Answers
 // whether any value was made one
+// A field filled here is drawn before the function runs, so no statement of it is running: the fill answers by the
+// function's own text, not by the statement fake.mjs calledHere reads (which still holds whatever ran last, the unit's
+// return or the module's load). A field the function only calls is a handle, as lane w9bd answers a member the running
+// statement calls (fake.mjs calledHere, fake-callable-member); one it reads is drawn as a drive argument's field is
+// (design/w9bu-merge.md). LEAN_BREAK=w9bu-instance-fills: the field drawn as any lazy read, by the statement that ran last
+const fill = (env, path, called) => broken('w9bu-instance-fills') ? env.drawn(path) : called && !broken('fake-callable-member') ? env.fake(path) : env.drawn(path, false);
 export function giveInstances(env, args, tests, at) {
   if (broken(INSTANCE_BREAK) || !tests.length || !Array.isArray(args)) return false;
   let any = false;
@@ -134,7 +141,7 @@ export function giveInstances(env, args, tests, at) {
     const v = isPlainObject(drawn) ? drawn : {};
     try {
       Object.setPrototypeOf(v, C.prototype);
-      for (const f of t.reads) if (!Object.prototype.hasOwnProperty.call(v, f)) { const d = env.drawn(at(t, f)); Object.defineProperty(v, f, { value: d, writable: true, enumerable: true, configurable: true }); }
+      for (const f of t.reads) if (!Object.prototype.hasOwnProperty.call(v, f)) { const d = fill(env, at(t, f), (t.calls ?? []).includes(f)); Object.defineProperty(v, f, { value: d, writable: true, enumerable: true, configurable: true }); }
       holder[key] = v; any = true;
     } catch { /* a class whose prototype refuses (a frozen chain) */ }
   }

@@ -12,9 +12,10 @@ import { broken } from '../break.mjs';
 
 export const DRIVE_BREAK = 'reach-drive-callbacks';
 // a callback the built-ins call during the unit's own call (an array's or a string's method): it runs without the unit
-// returning, so it is no handed-out function
+// returning, so it is no handed-out function. The same predicate tells search.mjs valueSites whether a value runs the
+// change inside such a function itself (`own`, lane w9bd; one shape for both, design/w9bu-merge.md)
 const CALLED_NOW = new Set(['map', 'filter', 'forEach', 'reduce', 'reduceRight', 'some', 'every', 'find', 'findIndex', 'findLast', 'findLastIndex', 'flatMap', 'sort', 'toSorted', 'replace', 'replaceAll', 'from']);
-const calledNow = (fn) => {
+export const calledNow = (fn) => {
   let q = fn; while (q.parent && ts.isParenthesizedExpression(q.parent)) q = q.parent;
   const c = q.parent;
   if (!c || !ts.isCallExpression(c)) return false;

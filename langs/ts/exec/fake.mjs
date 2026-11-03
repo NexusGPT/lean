@@ -239,13 +239,13 @@ export class Environment {
   // numbers its source compares against, spec.mjs) or a plain edge (null, undefined, true, false, 0, '', an empty
   // list); chosen by the seed and the path only, so both sides are handed the same values, and another input (another
   // seed) hands other ones: a callback that compares against a constant meets that constant on some input.
-  drawn(path) {
+  drawn(path, here = true) { // here: whether a statement of the unit is reading it now (calledHere); a fill drawn before the function runs is not (instances.mjs)
     if (this.cache.has(path)) return this.cache.get(path);
     if (this.loading || depthOf(path) > 8) return this.fake(path);
     const sh = this.shapes ?? {};
     const pool = [...(sh.strings ?? []), ...(sh.literals ?? []), null, undefined, true, false, 0, '', EMPTY_LIST];
     const u = createHash('sha256').update(`${this.seed}:drawn:${path}`).digest().readUInt32BE(0) / 4294967296;
-    let v = u < 0.4 || this.calledHere(path) ? this.fake(path) : pool[Math.min(pool.length - 1, Math.floor(((u - 0.4) / 0.6) * pool.length))];
+    let v = u < 0.4 || (here && this.calledHere(path)) ? this.fake(path) : pool[Math.min(pool.length - 1, Math.floor(((u - 0.4) / 0.6) * pool.length))];
     if (v === EMPTY_LIST) v = [];
     this.cache.set(path, v);
     return v;

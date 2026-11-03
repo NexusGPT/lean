@@ -15,6 +15,7 @@ import { makeRng } from './fake.mjs';
 import { fits } from './spec.mjs';
 import { pathKey, comparedTable, changedConversions } from './compared.mjs';
 import { broken } from '../break.mjs';
+import { calledNow } from './drives.mjs';
 
 // ----- the branches: every condition of a file, with the lines each outcome governs -----
 // mode 'truthy': the outcome is the value's truthiness; 'nullish': whether the left of `??` is null or undefined (the
@@ -300,8 +301,12 @@ export function valueSites(sf, unit, changed) {
   // own (design/w9bd-early-exit.md): the value evaluates a changed line itself, one outside every function the value
   // only creates (an object literal whose method holds the change computes without running it; a property's name and
   // the punctuation on the line evaluate nothing); the world search's
-  // `executed` counts only these (run.mjs executedOf)
-  const ownOn = (n) => { let hit = false; const walk = (c) => { if (hit) return; if (c !== n && ts.isFunctionLike(c)) return; if (!c.getChildCount(sf)) { const inert = (c.kind >= ts.SyntaxKind.FirstPunctuation && c.kind <= ts.SyntaxKind.LastPunctuation) || ((ts.isPropertyAssignment(c.parent) || ts.isMethodDeclaration(c.parent)) && c.parent.name === c); if (!inert && changed.has(lineOf(c.getStart(sf)))) hit = true; return; } c.getChildren(sf).forEach(walk); }; walk(n); return hit; };
+  // `executed` counts only these (run.mjs executedOf). A function the value calls while it evaluates (an array's or a
+  // string's method's callback, an immediately invoked function: drives.mjs calledNow, the rule that tells a handed-out
+  // function, lane w9bf) runs with it, so a changed token in it is the value's own (design/w9bu-merge.md;
+  // LEAN_BREAK=w9bu-own-called-now: every nested function is one the value only creates)
+  const runsNow = (c) => !broken('w9bu-own-called-now') && calledNow(c);
+  const ownOn = (n) => { let hit = false; const walk = (c) => { if (hit) return; if (c !== n && ts.isFunctionLike(c) && !runsNow(c)) return; if (!c.getChildCount(sf)) { const inert = (c.kind >= ts.SyntaxKind.FirstPunctuation && c.kind <= ts.SyntaxKind.LastPunctuation) || ((ts.isPropertyAssignment(c.parent) || ts.isMethodDeclaration(c.parent)) && c.parent.name === c); if (!inert && changed.has(lineOf(c.getStart(sf)))) hit = true; return; } c.getChildren(sf).forEach(walk); }; walk(n); return hit; };
   const nodes = new Map(); const index = (n) => { nodes.set(valueKey(n), n); ts.forEachChild(n, index); }; index(node);
   return out.filter((e) => !e.cond || !inside(e)).map((e, k) => ({ k, key: e.key, own: ownOn(nodes.get(e.key)) }));
 }
