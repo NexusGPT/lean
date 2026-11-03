@@ -157,6 +157,10 @@ export const MECHANISMS = {
   'new-test-env': 'exec/new-test.mjs surfaceOf/stubsOf + exec/new-unit.mjs envRead: an environment variable the code reads (`process.env.NAME`) is a request no stub answers and `process` a world global; with the mechanism the test sets or deletes it as lean\'s process answered and puts it back (lane w9bg; tests/new-unit-test.mjs, env.ts greeting)',
   'new-test-source-name': 'exec/new-test.mjs placeOf + pr.mjs newUnitOpts + check.mjs --source-name: a proposed test is named after the file lean read, the temporary sibling `.lean_head_<pid>_<name>` pr.mjs writes, and imports it by that name, a file the checkout does not hold; with the mechanism it is named after the repository file and imports it (lane w9bg; tests/new-unit-test.mjs)',
   'new-test-output': 'exec/new-test.mjs isOutput: a console call (a script\'s output) is a request no stub answers; with the mechanism the test lets it print, as lean\'s console answers nothing (lane w9bg; tests/new-unit-test.mjs, script.ts: the run that completes)',
+  // lane w9bk (tests/w9bk-cpu-budget.mjs drives them): pr.mjs's whole-run budgets under LEAN_BUDGET_CLOCK=cpu
+  'budget-clock-cpu': 'pr.mjs prWorker + ci/group-clock.mjs budgetClock: `--time-budget` is wall seconds since the worker began even under LEAN_BUDGET_CLOCK=cpu, not CPU seconds of pr.mjs\'s process group (session or process group, a vanished process its last reading), so a load past the cores stops a run its CPU budget still admits (lane w9bk; tests/w9bk-cpu-budget.mjs)',
+  'budget-clock-worker': 'ci/supervise.mjs supervise: the ledger worker\'s deadline is a wall timer that kills the worker alone, not CPU seconds of the group with a far wall guard and a stall guard that kill the worker\'s whole tree (lane w9bk; tests/w9bk-cpu-budget.mjs)',
+  'budget-clock-report': 'pr.mjs prWorker/workerStop: the run\'s stop record carries no clock, no CPU or wall seconds, no load and no cores, so a CPU stop and a wall stop read alike (lane w9bk; tests/w9bk-cpu-budget.mjs)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';

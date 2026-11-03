@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
+import { clockKind, GroupClock, spentWords, loadNow, FAR_GUARD, CPU_POLL_MS, STALL_S, STALL_CPU_S } from './group-clock.mjs';
+import { killTree } from '../exec/capped.mjs';
 const hash = text => createHash('sha256').update(text).digest('hex');
 export const taskId = (file, unit, caller = false) => hash(JSON.stringify([file, unit, caller]));
 export function atomicJSON(file, value) {
@@ -81,7 +83,7 @@ export function reconcileTasks(dir, failure = { state: 'lost-worker' }) {
       artifact = completion.artifact; state = 'done';
     } catch (e) {
       if (e.code !== 'ENOENT') state = 'incomplete-artifact';
-      row = { file: task.file, unit: task.unit, lines: task.lines, editIds: task.editIds ?? [], caller: task.caller ?? false, verdict: 'ASK', coverage: `failed:${state}`, reason: state, advice: [] };
+      row = { file: task.file, unit: task.unit, lines: task.lines, editIds: task.editIds ?? [], caller: task.caller ?? false, verdict: 'ASK', coverage: `failed:${state}`, reason: failure.reason && state === failure.state ? failure.reason : state, advice: [] };
       const output = path.join(task.folder, 'terminal-row.json'); atomicJSON(output, row);
       artifact = { path: output, sha256: hash(fs.readFileSync(output)) };
     }
@@ -99,15 +101,48 @@ export function reconcileTasks(dir, failure = { state: 'lost-worker' }) {
   atomicJSON(path.join(dir, 'terminal.json'), result);
   return result;
 }
-export async function supervise(dir, { command, args, timeoutMs, env = process.env, cwd = dir }) {
+// The worker's deadline, timeoutMs. On the wall clock (the default) a timer kills the worker. Under LEAN_BUDGET_CLOCK=cpu
+// with `budget` ({ group, startedMs } of ci/group-clock.mjs; stallSeconds) it is CPU time of the run's process group
+// (lane w9bk): read every CPU_POLL_MS, the worker and every process under it are killed past timeoutMs of the group's
+// CPU, past FAR_GUARD times timeoutMs of wall (a group that burns no CPU and never ends), or when the group's CPU did
+// not advance by STALL_CPU_S in stallSeconds of wall (stalled: no budget it could reach would stop it). The outcome
+// names the clock and the guard: `worker-timeout (cpu 2900 s of 2900, wall 1950 s, load 131 on 32 cores)`.
+// LEAN_BREAK=budget-clock-worker: the wall timer alone, as before.
+export async function supervise(dir, { command, args, timeoutMs, env = process.env, cwd = dir, budget = null }) {
   const stdout = fs.openSync(path.join(dir, 'worker.stdout.log'), 'wx'), stderr = fs.openSync(path.join(dir, 'worker.stderr.log'), 'wx');
-  let child, timedOut = false;
+  let child, timedOut = false, stopped = null;
+  const cpu = budget && clockKind('budget-clock-worker', env) === 'cpu' ? new GroupClock(budget.group, { startedMs: budget.startedMs ?? Date.now() }) : null;
   const outcome = await new Promise(resolve => {
     child = spawn(command, args, { cwd, env, stdio: ['ignore', stdout, stderr] });
-    const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, timeoutMs);
-    child.once('spawn', () => atomicJSON(path.join(dir, 'worker.json'), { pid: child.pid, started: new Date().toISOString(), deadline: new Date(Date.now() + timeoutMs).toISOString(), timeoutMs }));
-    child.once('error', e => { clearTimeout(timer); resolve({ state: 'lost-worker', error: e.code }); });
-    child.once('exit', (code, signal) => { clearTimeout(timer); resolve({ state: timedOut ? 'timeout' : code === 0 ? 'incomplete-artifact' : 'crash', exit: code, signal }); });
+    const timers = [];
+    const clear = () => { for (const t of timers) { clearTimeout(t); clearInterval(t); } };
+    const wallTimer = (ms) => timers.push(setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, ms));
+    const deadlineS = timeoutMs / 1000, stallS = budget?.stallSeconds ?? STALL_S;
+    if (!cpu || cpu.sample(true).cpu === null) {
+      if (cpu) process.stderr.write('lean: no CPU reading of the process group; the worker deadline is wall-clock on this host\n');
+      wallTimer(timeoutMs);
+    } else {
+      const t0 = Date.now(); let anchor = { cpu: cpu.sample(true).cpu, at: t0 };
+      // one stop: the record names the guard, its words the clock's readings; the worker and its whole tree are killed
+      const stop = (guard, words) => {
+        if (stopped) return;
+        const s = cpu.sample(true), at = loadNow();
+        stopped = { clock: 'cpu', guard, reason: words(s, at), cpuSeconds: Math.round(s.cpu ?? 0), wallSeconds: Math.round(s.wall), ...at };
+        timedOut = true; clear(); killTree(child.pid);
+      };
+      const spent = (what) => (s, at) => spentWords(what, { cpu: s.cpu, wall: s.wall, budget: Math.round(deadlineS), ...at });
+      timers.push(setInterval(() => {
+        const s = cpu.sample();
+        if (s.cpu === null) { clear(); process.stderr.write('lean: the CPU reading of the process group failed; the worker deadline is wall-clock from here\n'); wallTimer(Math.max(0, timeoutMs - (Date.now() - t0))); return; }
+        if (s.cpu >= deadlineS) return stop('cpu', spent('worker-timeout'));
+        if (s.cpu - anchor.cpu >= STALL_CPU_S) anchor = { cpu: s.cpu, at: Date.now() };
+        else if (Date.now() - anchor.at >= stallS * 1000) stop('stall', (r, at) => `worker-stalled (cpu ${Math.round(r.cpu - anchor.cpu)} s in ${Math.round((Date.now() - anchor.at) / 1000)} s of wall, under ${STALL_CPU_S} s; cpu ${Math.round(r.cpu)} s of ${Math.round(deadlineS)}, wall ${Math.round(r.wall)} s, load ${Math.round(at.load)} on ${at.cores} cores)`);
+      }, Math.min(CPU_POLL_MS, stallS * 1000)));
+      timers.push(setTimeout(() => stop('far-wall', spent(`worker-timeout by the far wall guard, ${FAR_GUARD} times the deadline`)), timeoutMs * FAR_GUARD));
+    }
+    child.once('spawn', () => atomicJSON(path.join(dir, 'worker.json'), { pid: child.pid, started: new Date().toISOString(), ...(cpu ? { clock: 'cpu', cpuSeconds: deadlineS, farWallDeadline: new Date(Date.now() + timeoutMs * FAR_GUARD).toISOString(), stallSeconds: stallS } : { deadline: new Date(Date.now() + timeoutMs).toISOString() }), timeoutMs }));
+    child.once('error', e => { clear(); resolve({ state: 'lost-worker', error: e.code }); });
+    child.once('exit', (code, signal) => { clear(); resolve({ state: timedOut ? 'timeout' : code === 0 ? 'incomplete-artifact' : 'crash', exit: code, signal, ...(stopped ?? {}) }); });
   });
   fs.closeSync(stdout); fs.closeSync(stderr);
   atomicJSON(path.join(dir, 'worker-exit.json'), outcome);

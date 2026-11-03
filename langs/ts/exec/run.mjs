@@ -1314,7 +1314,9 @@ export const UNIT_SECONDS = 120; // the bound of one unit when no flag and no ru
 // portable read of another process's time) and kills it past the bound. A wall bound FAR_GUARD times longer stays as
 // the far guard, for a child that burns no CPU and never answers; a host whose ps answers nothing keeps the wall bound
 // at the CPU bound, the old rule, said once on stderr.
-export const CPU_POLL_MS = 1000, FAR_GUARD = 10, CONTENTION_CAP = 3; // CONTENTION_CAP: the largest CPU slowdown a shared or slower core can impose on a thread (an efficiency core runs at about a third of a performance core); a reading above it is the sampler disturbed, not the unit starved, and a unit that runs away would otherwise burn the whole stretched allowance (a spin test stretched six times ran 734 s)
+import { CPU_POLL_MS, FAR_GUARD } from './cpu-bounds.mjs'; // (exec/cpu-bounds.mjs: the whole-run budget clock reads the same two)
+export { CPU_POLL_MS, FAR_GUARD };
+export const CONTENTION_CAP = 3; // CONTENTION_CAP: the largest CPU slowdown a shared or slower core can impose on a thread (an efficiency core runs at about a third of a performance core); a reading above it is the sampler disturbed, not the unit starved, and a unit that runs away would otherwise burn the whole stretched allowance (a spin test stretched six times ran 734 s)
 const cpuWatched = new Map(); // pid -> { bound (s), onSample, onBound, onUnavailable }
 let cpuPoll = null, psUnavailable = false;
 const psSeconds = (t) => { const [dd, rest] = t.includes('-') ? t.split('-') : ['0', t]; const parts = rest.split(':').map(Number); return Number(dd) * 86400 + parts.reduce((acc, x) => acc * 60 + x, 0); }; // mm:ss.cc (BSD) or [dd-]hh:mm:ss (procps)
