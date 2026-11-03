@@ -71,3 +71,60 @@ compared file), and its listed unit is in that file. So for a mutant:
 - the base readings are identical (same base texts);
 - the directive records are identical for every file but the mutated one;
 - the head program, the ledger and the head tree differ.
+
+## 2. What was built (commits 7e170dc155, c7477b14da; design/w9ca-reading-store.md)
+
+- **`wanted`** (typed.mjs, pr.mjs; break `w9ca-typed-wanted`): the typed reading decides only the files a row of the
+  run reads (a file holding a unit the run checks or refuses). Every change's text still serves both sides' programs,
+  so a decided file's reading is byte-equal to the whole reading's. A project group with no wanted file builds no
+  program.
+- **The reading store** (reading-store.mjs; `LEAN_READING_STORE=<dir>`, default off; break `w9ca-store-verify`): the
+  typed reading per project group and the directive errors per file. Each entry has a key (lean commit + diff hash,
+  TS/node versions, LEAN_BREAK, the project's effective options and root files, every change's texts by hash, units,
+  the files decided) and the trace of its build (every `ts.sys` question with its answer, a read file by sha256). It
+  is read back only when every question gets the same answer now. The run root and pid are tokens.
+- Not stored: the head and base programs (`sharedReadings`). They are live `ts.Program` objects, and everything read
+  from them comes from the run's own checker.
+
+## 3. Tests
+
+`tests/w9ca-reading-store.mjs`:
+- **red first**: 4/4 failed before any code (no store line; both files decided).
+- **green now**: 4/4. The second run of a pair hits `typed` and `directive-errors` with 0 misses and 0 writes. Rows
+  (checker ROW_KEYS), directive records, each row's `certificate.typed` (ms aside) and report.md are byte-equal to a
+  run without the store. A const enum changed in a file the PR does not touch makes `typed` miss, and the run is
+  byte-equal to a fresh one. So does a module the resolution now finds first. `--units src/b.ts::g` decides b.ts
+  alone, byte-equal to the whole reading's.
+- **`--break`**: 3/3 red, exit 0. Under `w9ca-store-verify` both stale checks hit and differ from a fresh run; under
+  `w9ca-typed-wanted` both files are decided.
+
+Regressions:
+- `tests/w9f-n8n-gate.mjs`: 7/7, its 4 breaks red.
+- `tests/w1f-module-units.mjs`: module_unit 7/7, type_only 9/9, directive 10/10, js_unit 6/6, its 6 breaks red.
+- `tests/w9k-new-code.mjs` (`LC_ALL=C.UTF-8`, the pin): new_unit_facts 30 checks, 0 failed.
+- `tests/opaque-unit.mjs --break`: exit 1, as it must.
+
+## 4. Before the lift: one real pair, single runs (nice 15, 3 GB, the count still running)
+
+cline#13799~m1 on the new lean, without the store (`c2-m1-new`), against the same side on 878aadabb6 (`c1-m1`):
+
+| phase | 878aadabb6 s | new s |
+|---|---|---|
+| ledger | 253.3 | 39.0 |
+| head-reading | 281.3 | 23.3 |
+| **typed** | **412.5** | **0.007** |
+| directives | 45.9 | 8.1 |
+| unit | 129.7 | 31.6 |
+| side wall | 1482.7 | 231.7 |
+
+The load fell between the two runs (load 118–125, then lower), so only the typed line is the change's own: its work
+is gone, since no compared file holds the listed unit. The records (checker `compact`, the cleaned paths, report.md
+without its ledger path), with `cmp`:
+- the rows are equal except one field, the NEW row's `new:proposed-test` mutants. That field is wall-bounded ("stopped
+  after 6 of 12 mutants at 60 s" under load 120; 12 of 12 under lower load) and differs between two fresh runs of the
+  same lean too;
+- the directive records are equal;
+- the md differs in that same line and in its `Identity` / `lean <commit>` line (another lean).
+
+So a byte-equal `cmp` of whole records between two runs needs a calm machine. Under load, the proposed test's 60 s
+mutant budget differs on its own. Step 4 compares fresh against fresh beside fresh against store.
