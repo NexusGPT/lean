@@ -25,6 +25,7 @@
 // hash, and the cache keys on it. Without a root file, each unit reads the nearest `.lean/values.json` above its file.
 import fs from 'node:fs';
 import { createRun, registerTask, startTask, commitArtifact, atomicJSON, supervise, reconcileTasks, taskId, materializeSources } from './ci/supervise.mjs';
+import { budgetClock, groupOf } from './ci/group-clock.mjs';
 import { buildChangeManifest, routeChanges, ledgerRows, ledgerMarkdown, sensitivePath, binaryBytes } from './ci/ledger.mjs';
 import { broken } from './break.mjs';
 import path from 'node:path';
@@ -487,9 +488,12 @@ export async function prReport(opts) {
   for (const task of taskMap.values()) if (task.lanes.length && selectedPaths && !selectedPaths.includes(task.file)) commitArtifact(dir, task.id, { file: task.file, unit: task.unit, lines: task.lines, editIds: task.editIds, verdict: 'ASK', coverage: 'skipped:paths', reason: 'excluded by requested paths', advice: [] });
   const workerOpts = { ...opts, repo: path.resolve(opts.repo), base: ledger.base, head: ledger.head,
     runsDir: dir, cacheDir: path.resolve(opts.cacheDir ?? path.join(repoRunRoot(opts.repo), '.lean/cache')),
-    scope: [...(opts.scope ?? [])], paths: undefined, selectedPaths, expectedLedgerId: ledger.id, _runDir: dir };
+    scope: [...(opts.scope ?? [])], paths: undefined, selectedPaths, expectedLedgerId: ledger.id, _runDir: dir,
+    // the whole-run budgets' group (ci/group-clock.mjs): this process's session or process group, and its start instant
+    _budget: { group: groupOf(), startedMs: Math.round(performance.timeOrigin) } };
   atomicJSON(path.join(dir, 'options.json'), workerOpts);
   const unitSeconds = Number(opts.unitSeconds ?? UNIT_SECONDS), dafnySeconds = Number(opts.dafnySeconds ?? 30);
+  // the worker's deadline: wall time, or CPU time of the group under LEAN_BUDGET_CLOCK=cpu (ci/supervise.mjs, lane w9bk)
   const timeoutMs = Math.max(1000, 1000 * (opts.timeBudget == null ? taskMap.size * (unitSeconds + dafnySeconds + 30) + 60 : Number(opts.timeBudget) + unitSeconds + dafnySeconds + 60));
   let terminal;
   if ([...taskMap.values()].every(t => !t.lanes.length)) terminal = reconcileTasks(dir);
@@ -500,7 +504,7 @@ export async function prReport(opts) {
     try { await ledgerWorker(path.join(dir, 'options.json')); }
     catch (e) { failure = { state: 'crash', error: e.name }; console.error('lean preview worker: ' + String(e.message).slice(0, 300)); }
     terminal = reconcileTasks(dir, failure);
-  } else terminal = await supervise(dir, { command: process.execPath, args: [fileURLToPath(import.meta.url), '--ledger-worker', path.join(dir, 'options.json')], timeoutMs });
+  } else terminal = await supervise(dir, { command: process.execPath, args: [fileURLToPath(import.meta.url), '--ledger-worker', path.join(dir, 'options.json')], timeoutMs, budget: workerOpts._budget });
   // The snapshot is a copy of git blobs named by options.json (repo, head); once every task is terminal it is only a
   // cache. Kept, it cost 11 GB over the 616 benchmark cases and filled the disk.
   fs.rmSync(path.join(dir, 'sources'), { recursive: true, force: true });
@@ -508,11 +512,21 @@ export async function prReport(opts) {
   try { metadata = JSON.parse(fs.readFileSync(path.join(dir, 'worker-report.json'), 'utf8')); }
   catch (e) { if (e.code !== 'ENOENT') console.error('Worker metadata unreadable: ' + e.name); }
   const rows = Object.assign(terminal.rows, { identity: metadata.identity ?? ledger.id, leanVersion: metadata.leanVersion ?? leanVersion(),
-    values: metadata.values, valuesNearest: metadata.valuesNearest, directives: metadata.directives ?? [], order: metadata.order, stop: metadata.stop, callersChecked: metadata.callersChecked, linted: metadata.linted,
+    values: metadata.values, valuesNearest: metadata.valuesNearest, directives: metadata.directives ?? [], order: metadata.order, stop: metadata.stop ?? workerStop(dir, opts), callersChecked: metadata.callersChecked, linted: metadata.linted,
     ledger, reconciliation: terminal.reconciliation, terminalFile: path.join(dir, 'terminal.json'), runDir: dir });
   rows.refusalsFile = writeRefusals(rows, dir, { repo: path.resolve(opts.repo) });
   atomicJSON(path.join(dir, 'report.json'), reportJSON(rows));
   return rows;
+}
+
+// a run whose worker its supervisor stopped wrote no stop record: under a time budget the report's stop is the
+// supervisor's, naming the clock, the guard and the readings (lane w9bk; LEAN_BREAK=budget-clock-report: none, as before)
+function workerStop(dir, opts) {
+  if (opts.timeBudget == null || broken('budget-clock-report')) return undefined;
+  let exit; try { exit = JSON.parse(fs.readFileSync(path.join(dir, 'worker-exit.json'), 'utf8')); } catch { return undefined; }
+  if (exit.state !== 'timeout') return undefined;
+  const { reason = 'worker-timeout', clock = 'wall', guard = 'wall', cpuSeconds = null, wallSeconds = null, load = null, cores = null } = exit;
+  return { reason, clock, guard, cpuSeconds, wallSeconds, load, cores };
 }
 
 // Owner checkouts are never a destination, even when no explicit results directory was supplied.
@@ -544,6 +558,9 @@ async function prWorker(opts) {
   useSandboxList(loadSandboxList(repo, base)); // lane B's sandbox is the list of the parent commit, never the working tree's (exec/sandbox-list.mjs)
   setUnitSeconds(opts.unitSeconds ?? (timeBudget ? Math.min(timeBudget, UNIT_SECONDS) : UNIT_SECONDS)); // the per-unit bound (exec/run.mjs runPair): lane B of one unit ends there as ASK spin-bound; the run budget is checked before each unit, so a run ends within its budget plus one unit's bound and lane A
   const started = performance.now();
+  // the budget's clock (ci/group-clock.mjs, lane w9bk): the wall since this worker began, or under LEAN_BUDGET_CLOCK=cpu
+  // the CPU seconds of pr.mjs's whole process group since pr.mjs began (LEAN_BREAK=budget-clock-cpu: the wall, as before)
+  const clock = timeBudget === null ? null : budgetClock('budget-clock-cpu', { group: opts._budget?.group ?? groupOf(), startedMs: opts._budget?.startedMs ?? Math.round(performance.timeOrigin), wallStarted: started });
   const rows = [], temps = [];
   const changed = [], callers = [], heap = [];
   let callersChecked = 0;
@@ -664,7 +681,7 @@ async function prWorker(opts) {
       };
       if (rows.stop.reason === 'none') {
         if (unitBudget !== null && rows.stop.reached >= unitBudget) rows.stop.reason = 'unit-budget';
-        else if (timeBudget !== null && performance.now() - started >= timeBudget * 1000) rows.stop.reason = 'time-budget';
+        else if (timeBudget !== null && clock.over(timeBudget)) rows.stop.reason = clock.stopReason('time-budget', timeBudget);
       }
       if (rows.stop.reason !== 'none') {
         save({ file: rel, unit: u.name, lines: [u.start, u.end], coverage: 'skipped:budget', verdict: null, reason: `stop at unit ${rows.stop.reached + 1} of ${rows.stop.total}`, advice: [], ...(caller ? { caller: true } : {}) });
@@ -772,6 +789,9 @@ async function prWorker(opts) {
     commitArtifact(opts._runDir, taskId(r.file, r.unit), r);
   }
   rows.callersChecked = callersChecked;
+  // the run's record of its budget (lane w9bk): the clock, the CPU and wall seconds spent, the load and the cores, so a
+  // reader tells a CPU stop from a wall stop (LEAN_BREAK=budget-clock-report: none of them, as before)
+  if (clock && rows.stop && !broken('budget-clock-report')) Object.assign(rows.stop, clock.spent());
   if (rows.identity) {
     try { rows.refusalsFile = writeRefusals(rows, path.resolve(opts.runsDir ?? path.join(repo, '.lean/runs')), { repo: path.resolve(repo) }); }
     catch (e) { rows.refusalsFile = null; console.error('Refusals write failed: ' + (e.code ?? e.name)); }
