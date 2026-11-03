@@ -66,6 +66,29 @@ function dateFns(env) {
   } });
 }
 
+// A member the vendored package does not hold (design/w9bd-early-exit.md, fake-callable-member): the project may import
+// another version of the package than the one vendored (zod 4's `z.email` where zod 3 is vendored), and a member the
+// vendored code lacks is then read as undefined and its call throws `x is not a function` on lean's account. Such a
+// member is the recording proxy's, as date-fns answers a function it did not vendor (above): a handle, its call a world
+// ask recorded on the trace; a member a declared type names keeps its type (fake.mjs typed). The module object and the
+// plain namespace objects it holds (`z` of zod) are read so; a function module (dayjs, lodash) and every value the
+// package's code makes are its own. LEAN_BREAK=fake-callable-member: the vendored module alone.
+function withRecorded(env, mod, path, depth = 0) {
+  if (!mod || typeof mod !== 'object' || broken('fake-callable-member')) return mod;
+  const plain = (v) => !!v && typeof v === 'object' && !Array.isArray(v) && [Object.prototype, null].includes(Object.getPrototypeOf(v));
+  const inner = new Map();
+  let rec = null; const recorded = () => (rec ??= env.fake(path, depth === 0 ? env.shapes?.imports?.[path.slice('module:'.length)] ?? null : null));
+  return new Proxy(mod, { get(t, p, r) {
+    if (typeof p !== 'string' || p === 'then' || p === '__esModule' || p === 'default' || p in t) {
+      const v = Reflect.get(t, p, r), d = typeof p === 'string' ? Reflect.getOwnPropertyDescriptor(t, p) : null;
+      if (depth > 0 || typeof p !== 'string' || p === 'default' || !plain(v) || (d && !d.configurable && Object.hasOwn(d, 'value') && !d.writable)) return v; // a proxy must answer a frozen field as it is
+      if (!inner.has(p)) inner.set(p, withRecorded(env, v, `${path}.${p}`, depth + 1));
+      return inner.get(p);
+    }
+    return recorded()[p];
+  } });
+}
+
 export function libraryFake(env, spec) {
   if (!libraryFakesOn() || typeof spec !== 'string' || !env.ctx) return null;
   const cache = (env.libraryModules ??= new Map());
@@ -73,6 +96,7 @@ export function libraryFake(env, spec) {
   const row = ROWS.find((r) => r.test(spec));
   let mod = null;
   if (row && (row.kind === 'model' || manifestOf(row.pkg))) mod = row.make(env, spec) ?? null;
+  if (row?.kind === 'vendored' && row.pkg !== 'date-fns') mod = withRecorded(env, mod, `module:${spec}`);
   cache.set(spec, mod);
   return mod;
 }
