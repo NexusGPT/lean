@@ -271,3 +271,32 @@ w9av checks under `--break`, verbatim (cut at 200 characters):
 | w9av-cut-leaves | a primitive leaf past lean's depth bound is drawn and admitted as its primitive: the unit gets a test | RED (caught) | admitted 0 of 12, closed 0; no closed call of the unit: every
 | w9av-unread-type | an object type lean reads no member of (an empty interface, a record past the depth bound) admits lean's handle | RED (caught) | stand-in null of 12; no closed call of the unit: e
 ```
+
+## 6. The six new-code ids (`work/battery.sh`: the lead's `/root/runs/nut-battery.sh` command, this tree as `--lean`)
+
+Measured at **6a78aac8be**, the first form of the rules (rule 1 admitted the handle as any other input, no stand-in),
+`--jobs 2 --no-lock`, records `/root/da-bench/w9av/w9av-nut6-6a78aac8be-1`, output
+`/root/da-bench/w9av/battery-6a78aac8be.out`:
+
+```
+nut6 exit 0: 6a78aac8be M rendered 0 of 6 (0.0 %), record 0 of 6, completed 5 of 6, wall 73.0 min in 4382 s
+mrdoob__three.js#35267~m3 getPointShadowDepthFn DRAW: every admitted input reached the world (16 of 16): names document (utils.js:133); get arg4.logarithmicDepthBuffer; get arg2.sub; get arg4.reversedDepthBuffer
+mrdoob__three.js#35267~m3 getPointShadowDepthFn TEST: no closed call of the unit: every drawn input reached the world or was not admitted by the declared types
+cline__cline#13857~m1 mergePromptEvidence TEST: the unit mergePromptEvidence is not exported: the repository's runner cannot import it (needs a stub)
+```
+
+(`completed 5 of 6`: `cline__cline#13857~m2` stopped at its time budget under a load of about 100; its rows are recorded.)
+
+**`getPointShadowDepthFn`**: before, `no closed call (no admitted input)`. Now it has inputs (16 of 30, lean's handle for
+its five unresolved JSDoc parameters `Node<float>` and `Renderer`), and the named reason: every one reaches the world.
+The unit reads its arguments (`renderer.logarithmicDepthBuffer`, `far.sub(near)`), and its module names `document`
+(utils.js:133). No test: a value of those types needs three.js's node classes (a stub). The other five ids' 28 rows say
+what they said on the lead's `nut6-f5d944bacc-1`: `no closed call` (reach refusals: `names fetch`, `names process`, a
+package binding read without a trap) and `mergePromptEvidence` `not exported`.
+
+At 4aa16bb636 (the stand-in), the only change for this unit is the draw record's wording: `no drawn input is one the
+declared types say they admit (...); 16 admitted only through a stand-in ... 16 reached the world: names document ...`.
+The test record is the same. The rerun at 4aa16bb636 (`work/final-chain.sh`, pid 394570, output
+`/root/da-bench/w9av/battery-4aa16bb636.out`) and the three.js#34585 timeout recheck (`work/three-recheck.sh`, pid
+338307, `/root/da-bench/w9av/three-recheck.log`) are queued, gated on a load under 40. The load stayed between 89 and
+186 from 16:36 to 20:37, so neither has started. Both are mine, and `kill 394570 338307` stops them.
