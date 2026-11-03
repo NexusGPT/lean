@@ -44,8 +44,15 @@ of the 23 unexported units w9be sent to their callers. On cline#13857, `mergePro
    the world where the member's does not (its cases would be refused). Otherwise `tried.object.skipped` says so. The
    first census at 7565c624d9 drew both kinds always. Two files then passed the census's 1800 s per-file wall
    (three.js PMREMGenerator.js 840 -> 1800 s, n8n app-auth.service.ts 909 -> 1800 s), and their rows were lost.
-   **The wall.** Each kind's draws stop at `RECEIVER_MS` (45 s per member), as `KILL_MS` bounds the mutants. The stop is
-   named in `tried.<kind>.budget` and in the reason.
+   **The wall.** All of a unit's receiver draws share one wall, `RECEIVER_MS` (30 s): every member caller and every kind
+   together (new-unit.mjs `runNew` `receiverBudget`), as `KILL_MS` bounds the mutants. The constructed kind takes at
+   most half of what is left when an object kind may follow. The stop is named in `tried.<kind>.budget` and in the
+   reason. A wall per kind per caller (45 s, at 7708b07c2d) still let a helper with three or four member callers pass
+   the census's 300 s bound for one unit (three.js `_getMaterial`, `_getIntegrationMaterial`). It also let a file of
+   twelve member units pass the 1800 s file wall (n8n `app-auth.service.ts`). Under load a single draw can exceed the
+   wall: the three.js object draw of `PointShadowNode.getShadowFilterFn` drives a returned TSL function. That unit is
+   then stopped after one draw, where at 7565c624d9 (no wall) 47 of its calls reached the helper, all refused by the
+   reach (`names document`).
 
    The constructed cases come first (index = draw), the object cases after (`RECEIVER_DRAWS` + draw). Case selection is
    unchanged (`selectCases`: each statement by its first case, then each killed mutant by its first killer), so an
