@@ -87,6 +87,29 @@ export function mismatch(spec, v, defs = {}, opts = {}, at = 'returned', depth =
   return { at, wanted: spec.kind === 'literal' ? `one of ${JSON.stringify(spec.values).slice(0, 80)}` : spec.kind === 'union' ? spec.options.map((o) => o?.kind === 'literal' ? JSON.stringify(o.values).slice(0, 40) : o?.kind).join(' | ').slice(0, 120) : spec.kind, got: kindOf(v) === 'string' ? JSON.stringify(v).slice(0, 60) : kindOf(v) };
 }
 
+// (lane w9av) where an input is not admitted: the deepest path at which member() answers other than 'yes', with that
+// answer, the spec's kind there (and its name, for a named opaque or a service) and what the value is there. The census
+// of the draw phase reads it (new-unit.mjs runNew, the draw record's `params`); null when the answer is 'yes'
+export function refusalAt(spec, v, defs = {}, opts = {}, at = 'arg', depth = 0) {
+  const answer = member(spec, v, defs, opts);
+  if (!spec || answer === 'yes') return null;
+  if (depth < 12) {
+    const deeper = (s, x, p) => refusalAt(s, x, defs, opts, p, depth + 1);
+    if (spec.kind === 'ref' && defs[spec.key]) return deeper(defs[spec.key], v, at) ?? here();
+    if (!(opts.nullable && (v === null || v === undefined)) && !spec.all && !isFake(v)) {
+      if (spec.kind === 'array' && Array.isArray(v)) for (let i = 0; i < v.length; i++) { const r = deeper(spec.of, v[i], `${at}[]`); if (r) return r; }
+      if (spec.kind === 'tuple' && Array.isArray(v) && v.length === spec.items.length) for (let i = 0; i < spec.items.length; i++) { const r = deeper(spec.items[i], v[i], `${at}[${i}]`); if (r) return r; }
+      if (spec.kind === 'record' && isObjectLike(v)) for (const [k, f] of Object.entries(spec.fields)) { if (f.extra) continue; const p = own(v, k); if (p.present && !(f.optional && p.value === undefined)) { const r = deeper(f.spec, p.value, `${at}.${k}`); if (r) return r; } else if (p.unknown) return { at: `${at}.${k}`, answer: 'unknown', kind: 'accessor', got: 'a member read that runs code' }; }
+      if (spec.kind === 'union') { const rs = spec.options.map((o) => deeper(o, v, at)).filter(Boolean); if (rs.length) return rs.sort((a, b) => b.at.length - a.at.length)[0]; }
+    }
+  }
+  return here();
+  function here() {
+    const got = v === null ? 'null' : isFake(v) ? 'a fake' : Array.isArray(v) ? 'array' : typeof v;
+    return { at, answer, kind: spec.kind, ...(spec.narrowed ? { narrowed: true } : {}), ...(spec.name ? { name: String(spec.name).slice(0, 60) } : spec.kind === 'ref' ? { name: String(spec.key).slice(0, 60) } : {}), got };
+  }
+}
+
 // the edge values a declared type admits (design/w1h-new-units.md, "the draw"): the absent value, the empty one, zero
 // and the special numbers, and malformed text, each kept only when member() says 'yes' for it. Lane B's generator draws
 // boundary values of the unit's own literals first; these are the values of the type itself that a caller can pass

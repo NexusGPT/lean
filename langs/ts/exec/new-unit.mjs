@@ -9,7 +9,7 @@ import { ts, loadProgram, loadProgramOptions, parseProjectConfig, topLevelFuncti
 import { sandbox, pickUnit, observe, workerSandbox, workerFlagsFrom, workerEnv, absentOutsideReads, scrubEnv } from './run.mjs';
 import { guardSpawn, spawnRefusals } from './sandbox-list.mjs';
 import { Environment, BudgetError, render, programBuilt, escapeEntry } from './fake.mjs';
-import { admitted, member, mismatch, declaration, declaredThrow, edgePlan, edgeInput } from './declared.mjs';
+import { admitted, member, mismatch, declaration, declaredThrow, edgePlan, edgeInput, refusalAt } from './declared.mjs';
 import { runTests, TEST_MODULES } from './new-tests.mjs';
 import { specOf, HANDED_CALL } from './spec.mjs';
 import { inputsFor } from './gen.mjs';
@@ -447,7 +447,7 @@ export async function runNew(opts) {
     // declaration admits and the world did not answer
     reach.inputs++;
     const ok = !declared ? 'unknown' : broken('admitted-input') ? 'yes' : admitted(declared, inputs, { nullable, exactOptional });
-    if (ok !== 'yes') { reach.notAdmitted++; continue; }
+    if (ok !== 'yes') { reach.notAdmitted++; if (declared) refusedParams(reach, declared, inputs, { nullable, exactOptional }, reading, unit); continue; }
     reach.admitted++;
     const world = broken('closed-call') ? [] : [...reach.graphWorld, ...observation.trace.map(({ op, path }) => `${op} ${path}`)];
     // a case's value is the one the call returned, before the drives called what it handed out (they may write into it)
@@ -515,7 +515,7 @@ export async function runNew(opts) {
     if (proposed) book.add(proposed, `${proposed.kind} proposed`);
   }
   if (refused.length) { bound.refusedWorlds = { inputs: refused.length, first: refused[0], reason: refusedReason }; book.add(coverage('load', `${refused.length} of ${n} inputs skipped: the module's evaluation refused their drawn world (first, input ${refused[0]}: ${refusedReason})`)); }
-  if (!reach.closed) book.add(coverage('draw', decl?.overloaded ? 'the unit is overloaded: its callers are admitted by its overload signatures, which this reading does not take one by one' : !declared ? 'the declaration was not read' : reach.admitted === 0 ? `no drawn input is one the declared types say they admit (${reach.notAdmitted} of ${reach.inputs}: a parameter type lean reads as opaque, a type parameter, or a draw wider than the declaration)` : `every admitted input reached the world (${reach.world} of ${reach.admitted}): ${[...reach.worldOps.keys()].slice(0, 4).join('; ')}`), 'coverage draw');
+  if (!reach.closed) book.add({ ...coverage('draw', decl?.overloaded ? 'the unit is overloaded: its callers are admitted by its overload signatures, which this reading does not take one by one' : !declared ? 'the declaration was not read' : reach.admitted === 0 ? `no drawn input is one the declared types say they admit (${reach.notAdmitted} of ${reach.inputs}: a parameter type lean reads as opaque, a type parameter, or a draw wider than the declaration)` : `every admitted input reached the world (${reach.world} of ${reach.admitted}): ${[...reach.worldOps.keys()].slice(0, 4).join('; ')}`), ...(reach.params ? { params: refusedSummary(reach.params) } : {}) }, 'coverage draw');
   return { ...base, verdict: 'NEW', loaded: true, inputs: n, seed, fakes: [...fakes].sort(), faults, faultExamples, traceShape: [...shapes.values()], bound, records: book.list(), declaration: declarationRecord(decl, reach, nullable, edges), ...(tests ? { tests: tests.summary } : {}), ...(networkDenied() ? { sandbox: sandboxEntry() } : {}), ...(opts.sandboxSpawn ? { sandboxSpawned: spawnRefusals() } : {}) };
 }
 
@@ -639,6 +639,23 @@ function exportKind(reading, unit) {
     return false;
   } catch { return null; }
 }
+// (lane w9av) the draw phase's reading of a refused input, parameter by parameter: each parameter's declared type as
+// written, how many refused inputs it answered 'yes', 'no' or 'unknown', and where (refusalAt) it did not say 'yes'
+function refusedParams(reach, declared, inputs, opts, reading, unit) {
+  if (!reach.params) {
+    let nodes = null; try { nodes = reading?.sf ? topLevelFunctions(reading.sf).get(unit)?.params ?? null : null; } catch { nodes = null; }
+    reach.params = declared.params.map((p, k) => ({ name: p.name ?? `arg${k}`, type: nodes?.[k]?.type ? nodes[k].type.getText(reading.sf).replace(/\s+/g, ' ').slice(0, 120) : null, kind: p.spec?.kind ?? null, yes: 0, no: 0, unknown: 0, at: new Map() }));
+  }
+  declared.params.forEach((p, k) => {
+    const row = reach.params[k];
+    if (p.optional && inputs[k] === undefined) { row.yes++; return; }
+    const r = refusalAt(p.spec, inputs[k], declared.defs, { ...opts, side: 'input' }, p.name ?? `arg${k}`);
+    if (!r) { row.yes++; return; }
+    row[r.answer]++;
+    const key = JSON.stringify(r); row.at.set(key, (row.at.get(key) ?? 0) + 1);
+  });
+}
+const refusedSummary = (rows) => rows.map(({ at, ...row }) => ({ ...row, at: [...at.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, n]) => ({ ...JSON.parse(k), inputs: n })) }));
 function declarationRecord(decl, reach, nullable, edges) {
   return { returns: decl?.returns ?? null, inferred: decl ? decl.inferred : null, throws: decl?.throws ?? null, jsdoc: decl?.jsdoc ?? null, strictNullChecks: !nullable, edgeInputs: edges,
     inputs: { drawn: reach.inputs, admitted: reach.admitted, closed: reach.closed, notAdmitted: reach.notAdmitted, world: reach.world }, ...(reach.rule ? { worldRule: reach.rule } : {}) };
