@@ -25,12 +25,23 @@ left alone. They bound one unit, one call or one child, or they only report a du
 
 - `exec/run.mjs` runPair (`started`, `wallGuard`, `killAt`) and `boundedChild` (`wallAt`): the per-unit and per-runner
   bounds, already CPU-time with a far wall guard (w9bb). Untouched.
-- `exec/run.mjs` `guardedCall` (`Date.now() - t0 > ms && cpuSpentMs(u0) > ms`) and the drive loop's `IDLE_MS`
-  (`wallAllowance`): per-call watchdogs, already stretched by the measured contention.
+- `exec/run.mjs` `guardedCall` (`Date.now() - t0 > ms && cpuSpentMs(u0) > ms`), `withTimeout` and the drive loop's
+  `IDLE_MS` (`wallAllowance`): per-call watchdogs, stretched by the measured contention. The stretch is capped at
+  CONTENTION_CAP (3), or at the load factor up to FAR_GUARD where no baseline exists. The vm watchdog interrupts the
+  call at `wallAllowance(ms)` of wall, and an interrupted call is a timeout whatever CPU it spent. This is the one wall
+  clock the measured parents met: n8n#42038's `promotion-change.service.ts` `(module)` was PASS-bounded at idle and
+  ASK `failed:timeout` (lane B: `input 0: parent timeout`) under a load of about 107 at nice 15. The module's
+  evaluation, a large import graph loaded under the watchdog, ran out of stretched wall before it ran out of `ms` of
+  CPU. The cause is read from the code path, not rerun at idle. It is per-call, so this lane leaves it alone. It is the
+  next clock to generalise: on an interrupt whose CPU is under `ms`, run the input again on a fresh environment with a
+  longer allowance, rather than stretching every call further (the cap exists because a spinning call allocates for
+  its whole allowance).
 - `exec/run.mjs` `extraDraws` (`first ??= Date.now()`, WITNESS_SHARE of the unit's seconds) and the input search's
   `searchMs` (`unitMs x REACH_CEILING - (Date.now() - unitStart)`): per-unit shares of wall time inside lane B. They are
   wall clocks, and under load they shorten the extra draws and the search of one unit (a verdict's breadth, not a
-  whole-run cut). Named here for a later lane. Moving them to the worker's own thread CPU (`process.threadCpuUsage`)
+  whole-run cut). Named here for a later lane. Measured: three changed units of cline#13857 report a different first
+  witness under a load of about 110 than at idle (the same verdict and coverage). The baseline's own lean, rerun at
+  that load, gives the loaded witnesses (lane/w9bk-cpu-budget-result.md). Moving them to the worker's own thread CPU (`process.threadCpuUsage`)
   is the same change as this one, at the unit's scale.
 - `exec/capped.mjs` spawnCollect's Dafny wall cap (3 x the time limit + 60 s, 2,220 s at Dafny's 720 s): the outer kill
   of a solver that ignores its own limit, never a verdict's bound.
