@@ -1,0 +1,23 @@
+{
+ "why": "The keys a for-in reads (exec/forin.mjs, usage.mjs keys; lane w9bf). samples, gold, attrs and extract walk the keys of an object they are handed (for-in, Object.keys) and tell them apart by a suffix, a compared literal, or a pattern whose captured part is tested for a suffix, (extract after keys whose branches throw on most values), then convert the keys under the selected one or round the value at it. usage.mjs gave a for-in key no node and `obj[k]` named no field, so the object was drawn with no key the body selects: PASS-bounded on 6a6da6a63d. The keys are now drawn from the literals in reach of the key, a sample of each pattern with each literal its captured part is tested against appended (kept where it still matches), and the texts its conversions disagree on; the value under a key is shaped by what the body reads off obj[k], never the bare {} of a typeof tag; and the input search keeps one key alone, the key holding a literal of the condition the changed line sits under first (search.mjs changesOf `only`). '' is 0 to Number and NaN to parseFloat; 0.5 ceils to 1 and truncates to 0: WITNESS. Under LEAN_BREAK=reach-for-in all four are PASS-bounded again.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "samples": "WITNESS",
+  "gold": "WITNESS",
+  "attrs": "WITNESS",
+  "extract": "WITNESS"
+ },
+ "break": [
+  {
+   "mechanism": "reach-for-in",
+   "b": {
+    "samples": "PASS-bounded",
+    "gold": "PASS-bounded",
+    "attrs": "PASS-bounded",
+    "extract": "PASS-bounded"
+   }
+  }
+ ]
+}

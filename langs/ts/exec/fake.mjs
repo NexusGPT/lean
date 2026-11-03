@@ -149,7 +149,7 @@ export class Environment {
   faultDraw(path) {
     const set = this.worldSet?.get(`fault:${path}`); // a world recipe's choice for this call (search.mjs searchWorld): 'fault' or 'ok'
     const h = set === undefined ? createHash('sha256').update(`${this.seed}:fault:${path}`).digest() : null;
-    const fault = set === undefined ? h.readUInt32BE(0) / 4294967296 < 1 / 12 : set === 'fault';
+    const fault = set === undefined ? !this.quietFaults && h.readUInt32BE(0) / 4294967296 < 1 / 12 : set === 'fault'; // quietFaults (lane w9bf, exec/drives.mjs): an input of a unit whose change sits in a function it hands out, run with no seeded fault
     if (fault) this.answered.push({ path: `fault:${path}`, kind: 'fault' }); // a fault is an answer of the world too: the world search may take it back
     return fault;
   }
