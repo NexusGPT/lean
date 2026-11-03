@@ -743,6 +743,13 @@ function constructorOf({ candidate, reading, project, cls }) {
 // its types do not admit, a constructor that threw: the draw has no receiver)
 async function memberCall({ file, kind, spec, ctor, seed, i, step, options, ms, sources, nullable, exactOptional }) {
   const env = new Environment(seed * 7919 + i); env.shapes = spec;
+  // the constructor's arguments are drawn, and judged by its declared types, before the module is loaded: a draw its
+  // types do not admit costs no load
+  let ctorArgs = [];
+  if (kind === 'constructed' && ctor.spec) {
+    env.shapes = ctor.spec; ctorArgs = inputsFor(ctor.spec, seed + CTOR_SEED, i, env, 'ctor'); env.shapes = spec;
+    if (admitted(ctor.spec.declared, ctorArgs, { nullable, exactOptional }) !== 'yes') return { skip: 'ctorNotAdmitted', loaded: null };
+  }
   const loaded = await loadCandidate(path.resolve(file), env, options, ms, sources);
   const Cls = (loaded.exports.__lean_units ?? {})[spec.className] ?? loaded.exports[spec.className];
   if (typeof Cls !== 'function') return { skip: 'not callable', loaded };
@@ -758,11 +765,6 @@ async function memberCall({ file, kind, spec, ctor, seed, i, step, options, ms, 
     if (!picked) { env.answers = null; return { skip: 'not callable', loaded }; }
     receiver = { kind, class: spec.className };
   } else if (kind === 'constructed') {
-    let ctorArgs = [];
-    if (ctor.spec) {
-      env.shapes = ctor.spec; ctorArgs = inputsFor(ctor.spec, seed + CTOR_SEED, i, env, 'ctor'); env.shapes = spec;
-      if (admitted(ctor.spec.declared, ctorArgs, { nullable, exactOptional }) !== 'yes') { env.answers = null; return { skip: 'ctorNotAdmitted', loaded }; }
-    }
     const ctorShown = ctorArgs.map((x) => render(x));
     env.argPool = ctorArgs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake);
     try { self = guardedCall(env, () => Reflect.construct(Cls, ctor.spec ? argsFor(ctor.spec, ctorArgs) : []), ms); }

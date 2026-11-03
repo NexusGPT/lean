@@ -37,6 +37,14 @@ of the 23 unexported units w9be sent to their callers. On cline#13857, `mergePro
      this kind (only an instance its constructor makes carries the brand).
    - **static**: called on the class (pickUnit's static path); no receiver.
 
+   **When the object kind is drawn** (`new-test-receiver-need`). Only where the constructed kind leaves a need: it is
+   refused, it admits no draw, a probed statement no constructed call completed, or the constructor's own reach asks
+   the world where the member's does not (its cases would be refused). Otherwise `tried.object.skipped` says so. The
+   first census at 7565c624d9 drew both kinds always. Two files then passed the census's 1800 s per-file wall
+   (three.js PMREMGenerator.js 840 -> 1800 s, n8n app-auth.service.ts 909 -> 1800 s), and their rows were lost.
+   **The wall.** Each kind's draws stop at `RECEIVER_MS` (45 s per member), as `KILL_MS` bounds the mutants. The stop is
+   named in `tried.<kind>.budget` and in the reason.
+
    The constructed cases come first (index = draw), the object cases after (`RECEIVER_DRAWS` + draw). Case selection is
    unchanged (`selectCases`: each statement by its first case, then each killed mutant by its first killer), so an
    object case is kept only where no constructed case completes the statement or kills the mutant. Each case carries
