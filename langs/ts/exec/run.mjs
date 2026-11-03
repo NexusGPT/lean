@@ -849,7 +849,7 @@ export function pickUnit(exportsObj, spec, env) {
   if (!spec.isMethod) {
     const f = units[spec.unit] ?? exportsObj[spec.unit];
     if (typeof f !== 'function') return null;
-    return { call: (drawn) => { const args = argsFor(spec, drawn); return spec.thisParam ? f.call(args[0], ...args.slice(1)) : f(...args); }, receiver: null }; // a free function with a declared `this` parameter takes its receiver first
+    return { call: (drawn) => { const args = argsFor(spec, drawn); return spec.thisParam ? f.call(args[0], ...args.slice(1)) : spec.freeThis && !broken('w9bm-free-this') ? f.apply(env.fake('this'), args) : f(...args); }, receiver: null }; // a free function with a declared `this` parameter takes its receiver first; (lane w9bm) one whose body reads an undeclared `this` (spec.mjs readsOwnThis) is called on a handle of the world, whose reads the world answers
   }
   const Cls = units[spec.className] ?? exportsObj[spec.className];
   if (typeof Cls !== 'function') return null;

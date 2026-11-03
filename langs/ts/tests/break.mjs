@@ -159,6 +159,8 @@ export const MECHANISMS = {
   'new-test-output': 'exec/new-test.mjs isOutput: a console call (a script\'s output) is a request no stub answers; with the mechanism the test lets it print, as lean\'s console answers nothing (lane w9bg; tests/new-unit-test.mjs, script.ts: the run that completes)',
   'w9bm-meet': 'exec/search.mjs meetTable/meetMarks/meetValues/worldMeetChanges + exec/run.mjs keepMeets + exec/fake.mjs edited: the input search records no pair of a gate\'s equality or lookup that did not meet, so no leaf (an input\'s, a world answer\'s) takes the other side\'s value (lane w9bm; tests/w9bm-world-decided.mjs, pairs world_meet_lookup, world_meet_field)',
   'w9bm-unblock': 'exec/search.mjs unblockChanges + searchInputs `further` + exec/run.mjs keepBlock: a run that threw keeps the untyped answers that stopped it, and a run that went further but reached no target is not climbed (lane w9bm; tests/w9bm-world-decided.mjs, pair world_unblock)',
+  'w9bm-free-this': 'exec/spec.mjs readsOwnThis + exec/run.mjs pickUnit: a free function whose own body reads an undeclared `this` is called with `this` undefined, so its first read throws on every input (lane w9bm; tests/w9bm-world-decided.mjs, pair world_free_this)',
+  'w9bm-define-on-handle': 'exec/fake.mjs defineProperty trap: Object.defineProperty on a handle of the world falls on the proxy\'s hidden target, unrecorded and never read back (lane w9bm; tests/w9bm-world-decided.mjs, pair world_define_handle)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';

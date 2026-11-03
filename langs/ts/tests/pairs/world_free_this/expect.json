@@ -1,0 +1,9 @@
+{
+ "why": "A free function's undeclared receiver (exec/spec.mjs readsOwnThis, exec/run.mjs pickUnit; design/w9bm-world-decided.md). relay is a listener the platform calls with an element as `this` and forwards each message to the element's owner; the candidate drops the forward. Lane B called a free function with `this` undefined, so its first read threw on every input and both sides threw alike: PASS-bounded on 9168ebf6b2 and under LEAN_BREAK=w9bm-free-this. With the mechanism a free function (never an arrow) whose own body reads `this` is called on a handle of the world, whose reads the world answers: the owner is a handle on some draws and the dropped forward shows in the trace: WITNESS.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": { "relay": "WITNESS" },
+ "bUnder": { "LEAN_BREAK=w9bm-free-this": { "relay": "PASS-bounded" } },
+ "break": [{ "mechanism": "w9bm-free-this", "b": { "relay": "PASS-bounded" } }]
+}

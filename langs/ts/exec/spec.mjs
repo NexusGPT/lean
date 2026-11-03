@@ -13,6 +13,24 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
 
+// (lane w9bm, design/w9bm-world-decided.md) a free function (a declaration or a function expression, never an arrow,
+// whose `this` is its module's) that reads `this` in its own body, outside every nested function and class: a handler
+// the platform calls with a receiver (an event listener's element, a callback's bound object). Lane B calls it on a
+// handle of the world (run.mjs pickUnit), as it calls a class method on one; without, `this` is undefined and its
+// first read throws on every input
+export function readsOwnThis(fn) {
+  if (!fn || !(ts.isFunctionDeclaration(fn) || ts.isFunctionExpression(fn)) || !fn.body) return false;
+  let found = false;
+  const walk = (n) => {
+    if (found) return;
+    if (n.kind === ts.SyntaxKind.ThisKeyword) { found = true; return; }
+    if (ts.isFunctionDeclaration(n) || ts.isFunctionExpression(n) || ts.isClassLike(n) || ts.isMethodDeclaration(n) || ts.isAccessor(n) || ts.isConstructorDeclaration(n)) return;
+    ts.forEachChild(n, walk);
+  };
+  ts.forEachChild(fn.body, walk);
+  return found;
+}
+
 // A draw has one slot per declared parameter. Only a rest slot holds the remaining
 // call arguments: spread it once at the invocation boundary, leaving defaults,
 // optional values and ordinary arrays alone. Preserve element identity and the draw
@@ -424,7 +442,7 @@ export function specOf(file, unitName, opts = {}) {
       });
     } catch { return null; }
   };
-  return Object.defineProperty(Object.defineProperty({ unit: unitName, shaped, ...(known ? { known } : {}), ...(changed && changed.length ? { changed } : {}), ...(timers ? { timers } : {}), isMethod: !!u.cls, thisParam: !!(u.params[0] && ts.isIdentifier(u.params[0].name) && u.params[0].name.text === 'this'), className: u.className ?? null, isStatic: !!u.isStatic, accessor: u.accessor ?? null, member: u.method ?? null, isAsync: !!u.isAsync, params, returns, defs: usedDefs, literals: literals.slice(0, 40), strings: strings.slice(0, 40), regexes: regexes.slice(0, 12), receiver, imports, ...(metadataReaders.length ? { metadataReaders } : {}), ...(branded ? { branded } : {}) }, 'declared', { value: { params: declaredParams, returns, defs } }), 'handedParams', { value: handedParams }); // not enumerable: a spec's serialised form (records, caches) is unchanged
+  return Object.defineProperty(Object.defineProperty({ unit: unitName, shaped, ...(known ? { known } : {}), ...(changed && changed.length ? { changed } : {}), ...(timers ? { timers } : {}), isMethod: !!u.cls, thisParam: !!(u.params[0] && ts.isIdentifier(u.params[0].name) && u.params[0].name.text === 'this'), ...(!u.cls && !(u.params[0] && ts.isIdentifier(u.params[0].name) && u.params[0].name.text === 'this') && readsOwnThis(u.node) ? { freeThis: true } : {}), className: u.className ?? null, isStatic: !!u.isStatic, accessor: u.accessor ?? null, member: u.method ?? null, isAsync: !!u.isAsync, params, returns, defs: usedDefs, literals: literals.slice(0, 40), strings: strings.slice(0, 40), regexes: regexes.slice(0, 12), receiver, imports, ...(metadataReaders.length ? { metadataReaders } : {}), ...(branded ? { branded } : {}) }, 'declared', { value: { params: declaredParams, returns, defs } }), 'handedParams', { value: handedParams }); // not enumerable: a spec's serialised form (records, caches) is unchanged
 }
 export const HANDED_CALL = Symbol('a call of the handed-out function'); // a step of a handedParams route
 

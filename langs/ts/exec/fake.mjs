@@ -262,10 +262,12 @@ export class Environment {
     const env = this;
     const target = function fakeTarget() {};
     target.__fakePath = path;
+    let defined = null; // (lane w9bm) the properties the unit defined on this handle (the defineProperty trap)
     const handler = {
       get(t, prop, receiver) {
         if (prop === '__isFake') return true;
         if (prop === '__fakePath') return path;
+        if (defined && defined.has(prop)) return Reflect.get(t, prop, receiver); // (lane w9bm) a property the unit defined on the handle: what it defined (an accessor's getter runs on the handle)
         if (prop === 'then') return undefined; // never thenable
         if (prop === 'catch' || prop === 'finally') { return (h) => { env.record('call', `${path}.${prop}`, [typeof h === 'function' ? render(h) : String(h)]); return receiver; }; } // a promise-shaped chain on a fake: the handler is recorded by its handle (and driven like every escaped function), the fake flows on
         if (prop === Symbol.toPrimitive) return fakeMember(`${path}[Symbol.toPrimitive]`, (h) => (h === 'number' ? env.primitive('number', path) : h === 'string' ? env.primitive('string', path) : env.primitive('number', path)));
@@ -283,8 +285,19 @@ export class Environment {
         return readAnswer(env, `${path}.${String(prop)}`, env.answer(`${path}.${String(prop)}`));
       },
       set(t, prop, value) { env.record('set', `${path}.${String(prop)}`, [render(value)]); if (typeof prop === 'string') env.modelOf(`${path}.${prop}`)?.set?.(value); if (typeof value === 'function' && !value.__isFake && env.knownCallables) env.knownCallables.push({ path: `${path}.${String(prop)}`, fn: value }); return true; }, // a handler assigned to the environment: a program may call it later
-      has(t, prop) { env.record('has', `${path}.${String(prop)}`); const m = typeof prop === 'string' ? env.modelOf(`${path}.${prop}`) : null; return m?.has ? !!m.has() : false; },
-      deleteProperty(t, prop) { env.record('delete', `${path}.${String(prop)}`); if (typeof prop === 'string') env.modelOf(`${path}.${prop}`)?.delete?.(); return true; },
+      has(t, prop) { env.record('has', `${path}.${String(prop)}`); if (defined && defined.has(prop)) return true; const m = typeof prop === 'string' ? env.modelOf(`${path}.${prop}`) : null; return m?.has ? !!m.has() : false; },
+      deleteProperty(t, prop) { env.record('delete', `${path}.${String(prop)}`); if (typeof prop === 'string') env.modelOf(`${path}.${prop}`)?.delete?.(); if (defined && defined.delete(prop)) Reflect.deleteProperty(t, prop); return true; },
+      // (lane w9bm, design/w9bm-world-decided.md) Object.defineProperty on a handle of the world (a proxy on an event,
+      // a getter installed on a request): a write the world sees, recorded as `define` with the value or `accessor`,
+      // and the property is the handle's own from then on (the get above), until deleted. Without the trap the define
+      // fell on the proxy's hidden target, unrecorded and unread. LEAN_BREAK=w9bm-define-on-handle: as before
+      defineProperty(t, prop, desc) {
+        if (broken('w9bm-define-on-handle')) return Reflect.defineProperty(t, prop, desc);
+        env.record('define', `${path}.${String(prop)}`, [desc && (desc.get || desc.set) ? 'accessor' : render(desc?.value)]);
+        if (!Reflect.defineProperty(t, prop, { ...desc, configurable: true })) return false;
+        (defined ??= new Set()).add(prop);
+        return true;
+      },
       apply(t, thisArg, args) { return env.answers && !env.loading && !env.modelOf(path)?.quiet ? answerOf(env, { op: 'call', path, args }, () => handler.request(t, thisArg, args)) : handler.request(t, thisArg, args); }, // (lane w9al) a quiet model's call is no request: the real module computes the same
       request(t, thisArg, args) {
         const model = env.modelOf(path);

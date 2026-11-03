@@ -1,0 +1,9 @@
+{
+ "why": "A property defined on a handle of the world (exec/fake.mjs, the defineProperty trap; design/w9bm-world-decided.md). track installs a getter for the label on the socket it is handed (a handle: an interface of methods) and greets the other end; the candidate drops the define. The define fell on the proxy's hidden target, unrecorded, and a later read of the property never saw it, so the two sides' traces were equal: PASS-bounded on 9168ebf6b2 and under LEAN_BREAK=w9bm-define-on-handle. With the trap the define is a request the trace records (`define socket.label accessor`), and the property is the handle's own until deleted: WITNESS.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": { "track": "WITNESS" },
+ "bUnder": { "LEAN_BREAK=w9bm-define-on-handle": { "track": "PASS-bounded" } },
+ "break": [{ "mechanism": "w9bm-define-on-handle", "b": { "track": "PASS-bounded" } }]
+}
