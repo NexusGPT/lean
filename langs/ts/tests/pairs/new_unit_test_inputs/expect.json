@@ -1,0 +1,8 @@
+{
+ "why": "A unit no parent holds whose declared types admit none of lean's plain draws (design/w9av-admitted-inputs.md): a type the program cannot resolve (a package with no declarations in reach) and an object type lean reads no member of (an empty interface, a record past spec.mjs's depth bound) admit lean's handle, so a call that never reads them is closed, and (lane w9cb: the head's input stubs, lane w9al) the test passes lean's input stub for the argument, its self-check passing; a primitive leaf past the depth bound is drawn and admitted as its primitive, so the unit gets a test. The record's own checks are tests/new-unit-test.mjs; the pair keeps the family's verdict, NEW and never PASS (design/new-units.md).",
+ "candidateOnly": [
+  { "file": "candidate.ts", "unit": "deepName", "verdict": "NEW", "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "expect(deepName({ a: { b: { c: { d: { e: {", "statements": { "missed": [] }, "check": { "failed": 0, "world": 0 } }] },
+  { "file": "candidate.ts", "unit": "spanLabel", "verdict": "NEW", "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "const input_arg0 = {};", "check": { "failed": 0, "world": 0 } }, { "kind": "new:coverage", "phase": "draw", "reason": "admitted only through a stand-in" }] },
+  { "file": "candidate.ts", "unit": "tagged", "verdict": "NEW", "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "const input_arg0 = {};", "check": { "failed": 0, "world": 0 } }, { "kind": "new:coverage", "phase": "draw", "reason": "admitted only through a stand-in" }] }
+ ]
+}

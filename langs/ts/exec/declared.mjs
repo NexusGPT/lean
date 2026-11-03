@@ -23,6 +23,18 @@ function own(v, k) {
   try { return k in v ? { unknown: true } : { absent: true }; } catch { return { unknown: true }; }
 }
 
+// (lane w9av, design/w9av-admitted-inputs.md) a declared type the program cannot resolve (spec.mjs `unresolved`: the
+// checker's error type, a package type with no declarations in the checkout) names a value lean cannot read, as a
+// service or a class it cannot build does: lean's handle stands for it as an input, every read of it a request of the
+// world, so a call is closed only when the unit never reads it. A plain draw for it stays 'unknown'. The handle is a
+// stand-in only (opts.standIn, new-unit.mjs runNew): a test of the call names the argument it cannot build, and no fact
+// rests on it, since a test of its truth, type or identity runs no trap and a value of the type may answer otherwise.
+// LEAN_BREAK=w9av-unresolved: the handle is 'unknown' too, and no input of such a parameter is admitted.
+// The same holds for an object type lean reads no member of: one past spec.mjs's depth or budget bound (`cut`), and a
+// named one with no members (`{}`, an empty interface, a class whose members come from a base lean cannot resolve).
+// LEAN_BREAK=w9av-unread-type: those stay 'unknown'. A unique symbol lean cannot name, an opaque of a primitive kind, a
+// type parameter and a list stay 'unknown': lean's handle is no value of them
+const unresolvedHandle = (spec) => spec.kind === 'opaque' && ((!!spec.unresolved && !broken('w9av-unresolved')) || ((!!spec.cut || !!spec.name) && !broken('w9av-unread-type')));
 // opts.nullable: the project reads without strictNullChecks, so null and undefined are values of every type;
 // opts.side 'input' | 'output': a lean fake drawn for a handle type (a function, a service, a class) is built to the
 // declaration as an input; as an output it is the world's value and says nothing of the unit
@@ -31,7 +43,7 @@ export function member(spec, v, defs = {}, opts = {}, depth = 0) {
   if (opts.nullable && (v === null || v === undefined)) return 'yes';
   if (spec.kind === 'ref') return defs[spec.key] ? member(defs[spec.key], v, defs, opts, depth + 1) : 'unknown';
   if (spec.all) return 'yes'; // any or unknown at a parameter's top: every value, a handle too
-  if (isFake(v)) return opts.side === 'input' && ['function', 'service', 'class'].includes(spec.kind) ? 'yes' : 'unknown';
+  if (isFake(v)) return opts.side === 'input' && (['function', 'service', 'class'].includes(spec.kind) || (opts.standIn && unresolvedHandle(spec))) ? 'yes' : 'unknown';
   const m = (s, x) => member(s, x, defs, opts, depth + 1);
   if (spec.narrowed) return ['string', 'number', 'bigint', 'boolean'].includes(typeof v) && typeof v === spec.kind ? 'unknown' : 'no'; // a brand or a template literal type: some values of the primitive only
   switch (spec.kind) {
@@ -85,6 +97,29 @@ export function mismatch(spec, v, defs = {}, opts = {}, at = 'returned', depth =
   if (spec.kind === 'dict' && v !== null && typeof v === 'object') { for (const k of Object.keys(v)) { const p = own(v, k); if (p.present) { const m = deeper(spec.value, p.value, `${at}.${k}`); if (m) return m; } } }
   const kindOf = (x) => (x === null ? 'null' : Array.isArray(x) ? 'array' : typeof x);
   return { at, wanted: spec.kind === 'literal' ? `one of ${JSON.stringify(spec.values).slice(0, 80)}` : spec.kind === 'union' ? spec.options.map((o) => o?.kind === 'literal' ? JSON.stringify(o.values).slice(0, 40) : o?.kind).join(' | ').slice(0, 120) : spec.kind, got: kindOf(v) === 'string' ? JSON.stringify(v).slice(0, 60) : kindOf(v) };
+}
+
+// (lane w9av) where an input is not admitted: the deepest path at which member() answers other than 'yes', with that
+// answer, the spec's kind there (and its name, for a named opaque or a service) and what the value is there. The census
+// of the draw phase reads it (new-unit.mjs runNew, the draw record's `params`); null when the answer is 'yes'
+export function refusalAt(spec, v, defs = {}, opts = {}, at = 'arg', depth = 0) {
+  const answer = member(spec, v, defs, opts);
+  if (!spec || answer === 'yes') return null;
+  if (depth < 12) {
+    const deeper = (s, x, p) => refusalAt(s, x, defs, opts, p, depth + 1);
+    if (spec.kind === 'ref' && defs[spec.key]) return deeper(defs[spec.key], v, at) ?? here();
+    if (!(opts.nullable && (v === null || v === undefined)) && !spec.all && !isFake(v)) {
+      if (spec.kind === 'array' && Array.isArray(v)) for (let i = 0; i < v.length; i++) { const r = deeper(spec.of, v[i], `${at}[]`); if (r) return r; }
+      if (spec.kind === 'tuple' && Array.isArray(v) && v.length === spec.items.length) for (let i = 0; i < spec.items.length; i++) { const r = deeper(spec.items[i], v[i], `${at}[${i}]`); if (r) return r; }
+      if (spec.kind === 'record' && isObjectLike(v)) for (const [k, f] of Object.entries(spec.fields)) { if (f.extra) continue; const p = own(v, k); if (p.present && !(f.optional && p.value === undefined)) { const r = deeper(f.spec, p.value, `${at}.${k}`); if (r) return r; } else if (p.unknown) return { at: `${at}.${k}`, answer: 'unknown', kind: 'accessor', got: 'a member read that runs code' }; }
+      if (spec.kind === 'union') { const rs = spec.options.map((o) => deeper(o, v, at)).filter(Boolean); if (rs.length) return rs.sort((a, b) => b.at.length - a.at.length)[0]; }
+    }
+  }
+  return here();
+  function here() {
+    const got = v === null ? 'null' : isFake(v) ? 'a fake' : Array.isArray(v) ? 'array' : typeof v;
+    return { at, answer, kind: spec.kind, ...(spec.narrowed ? { narrowed: true } : {}), ...(spec.unresolved ? { unresolved: true } : {}), ...(spec.name ? { name: String(spec.name).slice(0, 60) } : spec.kind === 'ref' ? { name: String(spec.key).slice(0, 60) } : {}), got };
+  }
 }
 
 // the edge values a declared type admits (design/w1h-new-units.md, "the draw"): the absent value, the empty one, zero

@@ -9,7 +9,7 @@ import { ts, loadProgram, loadProgramOptions, parseProjectConfig, topLevelFuncti
 import { sandbox, pickUnit, observe, workerSandbox, workerFlagsFrom, workerEnv, absentOutsideReads, scrubEnv, boundedChild, stderrCause, inUnitRun } from './run.mjs';
 import { guardSpawn, spawnRefusals } from './sandbox-list.mjs';
 import { Environment, BudgetError, render, programBuilt, escapeEntry } from './fake.mjs';
-import { admitted, member, mismatch, declaration, declaredThrow, edgePlan, edgeInput } from './declared.mjs';
+import { admitted, member, mismatch, declaration, declaredThrow, edgePlan, edgeInput, refusalAt } from './declared.mjs';
 import { runTests, TEST_MODULES } from './new-tests.mjs';
 import { specOf, HANDED_CALL } from './spec.mjs';
 import { inputsFor } from './gen.mjs';
@@ -473,7 +473,7 @@ export async function runNew(opts) {
   const book = recordBook();
   const bases = []; // closed calls that returned a value (the parameter trials, lane w9k)
   const cases = []; // every closed call, as a test restates it (new-test.mjs): its input, its outcome, the statements it completed
-  const reach = { inputs: 0, admitted: 0, closed: 0, notAdmitted: 0, world: 0, worldOps: new Map(), graphWorld: null };
+  const reach = { inputs: 0, admitted: 0, closed: 0, notAdmitted: 0, world: 0, worldOps: new Map(), graphWorld: null, standIn: { inputs: 0, closed: 0, world: 0 } }; // standIn (lane w9av): the inputs admitted only through lean's handle for a type it cannot read
   const refused = []; let refusedReason = null; // the inputs whose drawn world the module's evaluation refused
   const stop = (extra) => ({ ...base, verdict: 'ASK', loaded: true, faults, bound, ...extra, records: [...book.list(), coverage('draw', extra.reason)], declaration: declarationRecord(decl, reach, nullable, edges) });
   for (let i = 0; i < n; i++) {
@@ -519,21 +519,28 @@ export async function runNew(opts) {
     // the declaration's reading of this input (design/w1h-new-units.md): a record is a fact only about a call the
     // declaration admits and the world did not answer
     reach.inputs++;
-    const ok = !declared ? 'unknown' : broken('admitted-input') ? 'yes' : admitted(declared, inputs, { nullable, exactOptional });
-    if (ok !== 'yes') { reach.notAdmitted++; continue; }
-    reach.admitted++;
+    let ok = !declared ? 'unknown' : broken('admitted-input') ? 'yes' : admitted(declared, inputs, { nullable, exactOptional });
+    // (lane w9av) an input admitted only through a stand-in, lean's handle for a type it cannot read (declared.mjs
+    // unresolvedHandle): its closed call is a case of the test alone, never a fact
+    // LEAN_BREAK=w9av-stand-in: a stand-in input is admitted as any other, and its call is a fact
+    const standIn = ok !== 'yes' && !!declared && admitted(declared, inputs, { nullable, exactOptional, standIn: true }) === 'yes';
+    if (standIn && broken('w9av-stand-in')) ok = 'yes';
+    const only = standIn && ok !== 'yes'; // a case of the test alone
+    if (ok !== 'yes' && !standIn) { reach.notAdmitted++; if (declared) refusedParams(reach, declared, inputs, { nullable, exactOptional }, reading, unit); continue; }
+    if (only) reach.standIn.inputs++; else reach.admitted++;
     const world = broken('closed-call') ? [] : [...reach.graphWorld, ...observation.trace.map(({ op, path }) => `${op} ${path}`)];
     // every admitted call is a case (new-test.mjs, callCase): the same record whether the unit itself or (lane w9be) an
     // exported caller of it was drawn
     const caseOf = () => callCase({ i, step, shown, env, observation, decl, threw, thenable, sync, world, answers, graph: reach.graphWorld });
     if (world.length) {
-      reach.world++; for (const w of world.slice(0, 3)) reach.worldOps.set(w, (reach.worldOps.get(w) ?? 0) + 1);
+      if (only) reach.standIn.world++; else reach.world++; for (const w of world.slice(0, 3)) reach.worldOps.set(w, (reach.worldOps.get(w) ?? 0) + 1);
       if (broken('new-test-cases')) continue;
-      const c = caseOf(); if (c) cases.push(c);
+      const c = caseOf(); if (c) cases.push({ ...c, ...(only ? { standIn: true } : {}) });
       continue;
     }
-    reach.closed++;
-    if (!broken('new-test-cases')) cases.push(caseOf());
+    if (only) reach.standIn.closed++; else reach.closed++;
+    if (!broken('new-test-cases')) cases.push({ ...caseOf(), ...(only ? { standIn: true } : {}) }); // (lane w9cb) the head's case record (callCase), w9av's stand-in mark on it
+    if (only) continue; // (lane w9av) a stand-in's call is no fact
     const named = { input: i, args: shown, ...(step ? { edge: declared.params[step.param]?.name ?? `arg${step.param}` } : {}) };
     const wide = declared.params.some((p, k) => p.spec?.all && !(p.optional && inputs[k] === undefined)); // admitted only because a parameter's type is any or unknown, which admit every value: a validator's own rejection reads so
     if (threw) {
@@ -595,7 +602,7 @@ export async function runNew(opts) {
     if (proposed) book.add(proposed, `${proposed.kind} proposed`);
   }
   if (refused.length) { bound.refusedWorlds = { inputs: refused.length, first: refused[0], reason: refusedReason }; book.add(coverage('load', `${refused.length} of ${n} inputs skipped: the module's evaluation refused their drawn world (first, input ${refused[0]}: ${refusedReason})`)); }
-  if (!reach.closed) book.add(coverage('draw', decl?.overloaded ? 'the unit is overloaded: its callers are admitted by its overload signatures, which this reading does not take one by one' : !declared ? 'the declaration was not read' : reach.admitted === 0 ? `no drawn input is one the declared types say they admit (${reach.notAdmitted} of ${reach.inputs}: a parameter type lean reads as opaque, a type parameter, or a draw wider than the declaration)` : `every admitted input reached the world (${reach.world} of ${reach.admitted}): ${[...reach.worldOps.keys()].slice(0, 4).join('; ')}`), 'coverage draw');
+  if (!reach.closed) book.add({ ...coverage('draw', decl?.overloaded ? 'the unit is overloaded: its callers are admitted by its overload signatures, which this reading does not take one by one' : !declared ? 'the declaration was not read' : reach.admitted === 0 ? `no drawn input is one the declared types say they admit (${reach.notAdmitted} of ${reach.inputs}: a parameter type lean reads as opaque, a type parameter, or a draw wider than the declaration)${standInText(reach)}` : `every admitted input reached the world (${reach.world} of ${reach.admitted}): ${[...reach.worldOps.keys()].slice(0, 4).join('; ')}`), ...(reach.params ? { params: refusedSummary(reach.params) } : {}) }, 'coverage draw');
   return { ...base, verdict: 'NEW', loaded: true, inputs: n, seed, fakes: [...fakes].sort(), faults, faultExamples, traceShape: [...shapes.values()], bound, records: book.list(), declaration: declarationRecord(decl, reach, nullable, edges), ...(tests ? { tests: tests.summary } : {}), ...(networkDenied() ? { sandbox: sandboxEntry() } : {}), ...(opts.sandboxSpawn ? { sandboxSpawned: spawnRefusals() } : {}) };
 }
 
@@ -789,9 +796,29 @@ export function exportKind(reading, unit) {
     return false;
   } catch { return null; }
 }
+// (lane w9av) the draw phase's reading of a refused input, parameter by parameter: each parameter's declared type as
+// written, how many refused inputs it answered 'yes', 'no' or 'unknown', and where (refusalAt) it did not say 'yes'
+function refusedParams(reach, declared, inputs, opts, reading, unit) {
+  if (!reach.params) {
+    let nodes = null; try { const u = reading?.sf ? topLevelFunctions(reading.sf).get(unit) : null; nodes = u ? [...u.params] : null; if (nodes && declared.params[0]?.name === 'this' && !(nodes[0] && ts.isIdentifier(nodes[0].name) && nodes[0].name.text === 'this')) nodes.unshift({ type: ts.getJSDocThisTag(u.fn)?.typeExpression?.type }); } catch { nodes = null; } // (lane w9cb) a JSDoc `@this {T}` receiver (lane w9bs spec.mjs) is the first declared slot, its type the tag's
+    reach.params = declared.params.map((p, k) => ({ name: p.name ?? `arg${k}`, type: (() => { const n = nodes?.[k]; const tn = n ? n.type ?? (n.kind ? ts.getJSDocType(n) : null) : null; return tn ? tn.getText(reading.sf).replace(/\s+/g, ' ').slice(0, 120) : null; })(), kind: p.spec?.kind ?? null, yes: 0, no: 0, unknown: 0, at: new Map() }));
+  }
+  declared.params.forEach((p, k) => {
+    const row = reach.params[k];
+    if (p.optional && inputs[k] === undefined) { row.yes++; return; }
+    const r = refusalAt(p.spec, inputs[k], declared.defs, { ...opts, side: 'input' }, p.name ?? `arg${k}`);
+    if (!r) { row.yes++; return; }
+    row[r.answer]++;
+    const key = JSON.stringify(r); row.at.set(key, (row.at.get(key) ?? 0) + 1);
+  });
+}
+// the stand-in inputs as the draw record names them: how many, how many closed (a case of the test alone), how many
+// reached the world and what they asked first
+const standInText = (reach) => (!reach.standIn.inputs ? '' : `; ${reach.standIn.inputs} admitted only through a stand-in, lean's handle for a type it cannot read (no fact rests on one): ${reach.standIn.closed} closed, a case of the test alone, ${reach.standIn.world} reached the world${reach.standIn.world ? `: ${[...reach.worldOps.keys()].slice(0, 4).join('; ')}` : ''}`);
+const refusedSummary = (rows) => rows.map(({ at, ...row }) => ({ ...row, at: [...at.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, n]) => ({ ...JSON.parse(k), inputs: n })) }));
 function declarationRecord(decl, reach, nullable, edges) {
   return { returns: decl?.returns ?? null, inferred: decl ? decl.inferred : null, throws: decl?.throws ?? null, jsdoc: decl?.jsdoc ?? null, strictNullChecks: !nullable, edgeInputs: edges,
-    inputs: { drawn: reach.inputs, admitted: reach.admitted, closed: reach.closed, notAdmitted: reach.notAdmitted, world: reach.world }, ...(reach.rule ? { worldRule: reach.rule } : {}) };
+    inputs: { drawn: reach.inputs, admitted: reach.admitted, closed: reach.closed, notAdmitted: reach.notAdmitted, world: reach.world, ...(reach.standIn.inputs ? { standIn: { ...reach.standIn } } : {}) }, ...(reach.rule ? { worldRule: reach.rule } : {}) };
 }
 // the globals the sandbox answers with a handle (run.mjs sandbox): a program that names one can branch on it with no trap.
 // `Buffer` is Node's own in the sandbox (run.mjs sandbox), no handle: its answers are the platform's (lane w9k;

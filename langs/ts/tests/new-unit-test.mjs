@@ -70,6 +70,13 @@
 //                     drives under node:fs stubs; stampEach through tagItems: a callback's spy beside the clock)
 //   new-test-through-order exec/new-test.mjs writeNewTest: a unit of a script goes to the script's runs, never to callers
 //                     (script.ts send: a script test, no `through`)
+// (lane w9av, design/w9av-admitted-inputs.md) a parameter whose type lean cannot read (fixtures/new-unit-test/admitted.ts):
+//   w9av-unresolved   exec/declared.mjs unresolvedHandle: a parameter whose type the program cannot resolve admits lean's
+//                     handle as a stand-in; the test passes lean's input stub for it (lane w9cb: w9al inputArgs; admitted.ts spanLabel)
+//   w9av-stand-in     exec/new-unit.mjs runNew: a stand-in's call is a case of the test alone, no fact (admitted.ts spanRequired)
+//   w9av-cut-leaves   exec/spec.mjs cutSpec: a primitive leaf past the depth bound is read as itself (admitted.ts deepName)
+//   w9av-unread-type  exec/declared.mjs unresolvedHandle: an object type lean reads no member of admits the handle, an input
+//                     stub in the test (admitted.ts tagged)
 //
 //   node tests/new-unit-test.mjs           each check green
 //   node tests/new-unit-test.mjs --break   each check once with its mechanism switched off: every one must be red
@@ -92,7 +99,7 @@ const proposed = (r) => records(r).find((x) => x.kind === 'new:proposed-test') ?
 const coverageTest = (r) => records(r).find((x) => x.kind === 'new:coverage' && x.phase === 'test') ?? null;
 const calc = path.join(fixtures, 'calc.ts'), handed = path.join(fixtures, 'handed.ts'), world = path.join(fixtures, 'world.ts'), joint = path.join(fixtures, 'joint.ts');
 const script = path.join(fixtures, 'script.ts'), scriptMain = path.join(fixtures, 'script-main.ts'), envFile = path.join(fixtures, 'env.ts');
-const helpers = path.join(fixtures, 'helpers.ts'), evidence = path.join(fixtures, 'evidence.ts'), through = path.join(fixtures, 'through.ts');
+const helpers = path.join(fixtures, 'helpers.ts'), evidence = path.join(fixtures, 'evidence.ts'), through = path.join(fixtures, 'through.ts'), admitted = path.join(fixtures, 'admitted.ts');
 const cache = new Map();
 const run = (unit, file = calc, m = null, n = 24, project = null) => { const k = `${file}|${unit}|${m}|${n}|${project}`; if (!cache.has(k)) cache.set(k, lean(['--candidate', file, '--unit', unit, '--n', String(n)], m, project)); return cache.get(k); };
 // (lane w9au) the workspace fixture, read with the app package's own tsconfig
@@ -270,6 +277,31 @@ const checks = [
     const t = proposed(run('mapAll', handed, m)); const text = t?.text ?? '';
     const ok = !!t && t.callbacks?.cases >= 1 && t.callbacks.calls >= 1 && /const f = vi\.fn\(\)\.mockReturnValueOnce\(/.test(text) && /expect\(f\)\.toHaveBeenCalledTimes\([1-9]\)/.test(text) && /expect\(f\)\.toHaveBeenNthCalledWith\(1, /.test(text) && t.check?.passed === t.cases && t.statements.missed.length === 0;
     return { ok, detail: t ? `callbacks ${JSON.stringify(t.callbacks)}, ${text.split('\n').filter((l) => /vi\.fn|NthCalled/.test(l)).slice(0, 2).map((l) => l.trim()).join(' | ')}` : coverageTest(run('mapAll', handed, m))?.reason ?? 'no record' };
+  }],
+  // (lane w9cb, design/w9cb-merge.md) on the head the writer builds an argument handle as lean's input stub (lane w9al
+  // inputArgs: an object of the answers it gave, none for one never read), so a stand-in's closed call is a test whose
+  // self-check restates it on that stub; w9av's `an input the test cannot build` names a handle no input stub restates
+  ['w9av-unresolved', 'a parameter whose declared type the program cannot resolve admits lean\'s handle; the test passes the input stub it builds', (m) => {
+    const r = run('spanLabel', admitted, m, 12); const d = r.certificate?.newUnit?.declaration?.inputs ?? {}; const t = proposed(r);
+    const f = run('spanRequired', admitted, m, 12), fd = f.certificate?.newUnit?.declaration?.inputs ?? {}; const faults = records(f).filter((x) => x.kind === 'new:fault').length; // a stand-in is no fact: no fault on it
+    const ok = d.standIn?.closed > 0 && d.admitted === 0 && !!t && /const input_arg0 = \{\};/.test(t.text) && /expect\(spanLabel\(input_arg0, /.test(t.text) && t.check?.passed === t.cases && fd.standIn?.closed > 0 && faults === 0;
+    return { ok, detail: `stand-in ${JSON.stringify(d.standIn ?? null)} of ${d.drawn}; ${t ? `${t.text.split('\n').find((l) => /expect\(/.test(l))?.trim()} check ${JSON.stringify(t.check)}` : coverageTest(r)?.reason ?? 'no record'}; spanRequired: stand-in ${JSON.stringify(fd.standIn ?? null)}, ${faults} new:fault` };
+  }],
+  ['w9av-stand-in', 'a stand-in is no fact: a call that throws without reading its unresolved argument claims no fault', (m) => {
+    const f = run('spanRequired', admitted, m, 12), fd = f.certificate?.newUnit?.declaration?.inputs ?? {}; const faults = records(f).filter((x) => x.kind === 'new:fault').length;
+    const draw = records(f).find((x) => x.kind === 'new:coverage' && x.phase === 'draw');
+    const ok = fd.standIn?.closed > 0 && fd.admitted === 0 && faults === 0 && /admitted only through a stand-in/.test(draw?.reason ?? '');
+    return { ok, detail: `stand-in ${JSON.stringify(fd.standIn ?? null)}, admitted ${fd.admitted}, ${faults} new:fault; ${String(draw?.reason ?? 'no draw record').slice(0, 120)}` };
+  }],
+  ['w9av-cut-leaves', 'a primitive leaf past lean\'s depth bound is drawn and admitted as its primitive: the unit gets a test', (m) => {
+    const r = run('deepName', admitted, m, 12); const d = r.certificate?.newUnit?.declaration?.inputs ?? {}; const t = proposed(r);
+    const ok = d.admitted > 0 && d.closed > 0 && !!t && /expect\(deepName\(\{ a: \{ b: \{ c: \{ d: \{ e: \{[^}]*name: "[^"]*"/.test(t.text) && t.check?.passed === t.cases;
+    return { ok, detail: `admitted ${d.admitted} of ${d.drawn}, closed ${d.closed}; ${t ? t.text.split('\n').find((l) => /expect\(/.test(l))?.trim() : coverageTest(r)?.reason ?? 'no record'}` };
+  }],
+  ['w9av-unread-type', 'an object type lean reads no member of (an empty interface, a record past the depth bound) admits lean\'s handle; the test passes input stubs', (m) => {
+    const r = run('tagged', admitted, m, 12); const d = r.certificate?.newUnit?.declaration?.inputs ?? {}; const t = proposed(r);
+    const ok = d.standIn?.closed > 0 && !!t && /const input_arg0 = \{\};/.test(t.text) && /const input_arg1_a_b_c_d_e_held = \{\};/.test(t.text) && t.check?.passed === t.cases;
+    return { ok, detail: `stand-in ${JSON.stringify(d.standIn ?? null)} of ${d.drawn}; ${t ? `${t.text.split('\n').filter((l) => /const input_/.test(l)).map((l) => l.trim()).slice(0, 2).join(' ')} check ${JSON.stringify(t.check)}` : coverageTest(r)?.reason ?? 'no record'}` };
   }],
   [null, 'a handed-out function that asks the world gets no test, with the reason', () => {
     const r = run('reader', handed); const c = coverageTest(r);
