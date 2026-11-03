@@ -80,6 +80,8 @@
 //                     Timer.since) and a member of an unexported class (members.ts slugOf, Index.add)
 //   new-test-receiver-reach exec/new-test.mjs writeNewTest/readsAt: a statement no receiver completes is reported with the
 //                     fields it reads, the rest is the bar (Session.describe: this.#token)
+//   new-test-receiver-need exec/new-unit.mjs memberCases: the plain object is drawn only where the constructed receiver
+//                     leaves a need (Meter.record: every statement completed constructed, no object drawn)
 //   new-test-static-and-getter exec/new-test.mjs calleeOf/callExpr: a static is called on its class (Meter.parse), a getter
 //                     read (Meter.remaining), a setter assigned (Meter.allowance)
 //
@@ -372,6 +374,11 @@ const checks = [
     const r = run('Meter.record', members, m); const t = proposed(r); const text = t?.text ?? '';
     const ok = !!t && t.receiver?.kind === 'constructed' && t.receiver.class === 'Meter' && /^import \{ Meter \} from '\.\/members';$/m.test(text) && /const self = new Meter\(\{ [^}]*limit: [^,]+, unit: "[^"]*" \}\);/.test(text) && /expect\(self\.record\([^)]*\)\)\.toEqual\(/.test(text) && /expect\(\(\) => self\.record\([^)]*\)\)\.toThrow\("a negative amount"\);/.test(text) && /expect\(self\["used"\]\)\.toEqual\(/.test(text) && t.statements.missed.length === 0 && t.statements.reached === t.statements.listed && t.mutants?.killed >= 5 && t.check?.passed === t.cases && t.check.world === 0;
     return { ok, detail: t ? `receiver ${JSON.stringify({ kind: t.receiver?.kind, kinds: t.receiver?.kinds, asserted: t.receiver?.asserted })}, reached ${t.statements.reached} of ${t.statements.listed}, mutants ${t.mutants?.killed}/${t.mutants?.planted}, check ${JSON.stringify(t.check)}` : coverageTest(r)?.reason ?? 'no record' };
+  }],
+  ['new-test-receiver-need', 'a constructed receiver that completes every statement: no plain object is drawn beside it (Meter.record: half the draws)', (m) => {
+    const r = run('Meter.record', members, m); const t = proposed(r);
+    const ok = !!t && /every probed statement completed on a constructed receiver/.test(t.receiver?.tried?.object?.skipped ?? '') && t.usable === t.receiver.tried.constructed.admitted && t.statements.missed.length === 0;
+    return { ok, detail: t ? `tried ${JSON.stringify(t.receiver?.tried)}, usable ${t.usable}` : coverageTest(r)?.reason ?? 'no record' };
   }],
   ['new-test-receiver', 'a constructor that reads a file: the read is stubbed with lean\'s answer before the receiver is built, and asserted (Template.fill)', (m) => {
     const r = run('Template.fill', members, m); const t = proposed(r); const text = t?.text ?? '';

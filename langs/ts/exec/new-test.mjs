@@ -800,7 +800,7 @@ async function throughCallers({ candidate, unit, reading, drawCaller, listed, at
 // admitted calls and what stopped the rest (a constructor not admitted, one that threw, with its message)
 export function receiverNote(receivers) {
   const label = { constructed: 'constructed', object: 'plain object', static: 'static' };
-  return Object.entries(receivers).map(([k, t]) => `${label[k] ?? k}: ${t.refused ?? `${t.admitted} of ${t.draws} draws admitted${t.ctorNotAdmitted ? `, ${t.ctorNotAdmitted} with constructor arguments its types do not admit` : ''}${t.ctorThrew ? `, ${t.ctorThrew} whose constructor threw (${t.error ?? ''})` : ''}${t.harness ? `, stopped: ${t.harness}` : ''}`}`).join('; ');
+  return Object.entries(receivers).map(([k, t]) => `${label[k] ?? k}: ${t.refused ?? t.skipped ?? `${t.admitted} of ${t.draws} draws admitted${t.ctorNotAdmitted ? `, ${t.ctorNotAdmitted} with constructor arguments its types do not admit` : ''}${t.ctorThrew ? `, ${t.ctorThrew} whose constructor threw (${t.error ?? ''})` : ''}${t.harness ? `, stopped: ${t.harness}` : ''}${t.budget ? `, ${t.budget}` : ''}`}`).join('; ');
 }
 const CALLER_DRAWS = 100000; // a case's index through its caller: the caller's rank times this, plus its draw (each draw's seed is its own)
 

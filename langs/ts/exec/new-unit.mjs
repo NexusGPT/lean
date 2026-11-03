@@ -693,6 +693,7 @@ async function callerCases({ candidate, caller, reading, project, options, ms, s
 // and a `replay` (not enumerable) the mutant loop runs the same draw with. LEAN_BREAK=new-test-receiver: no member is
 // drawn on a receiver, a member stays the member limit
 export const RECEIVER_DRAWS = 50000;
+export const RECEIVER_MS = 45000; // the wall each receiver kind's draws may take per member (design/constants.md), as KILL_MS bounds the mutants
 const CTOR_SEED = 7; // the constructor's draws are seeded apart from the method's (the same seed would draw the same values for both)
 // how the module exports the class a member belongs to: its name, 'default', or false
 export function classExport(sf, cls) {
@@ -809,15 +810,25 @@ async function memberCases({ candidate, member, spec, decl, declared, reading, p
   const plan = edgePlan(declared), edges = Math.min(plan.length, Math.floor(n / 2));
   const exported = classExport(reading.sf, spec.className), hidden = hiddenMember(reading.sf, member);
   const info = { name: spec.member, isStatic: !!spec.isStatic, accessor: spec.accessor ?? null, hidden, class: spec.className, exported };
-  const cases = [], receivers = {}; let admittedCalls = 0, graph = null;
+  const cases = [], receivers = {}; let admittedCalls = 0, graph = null, ctorWorld = [];
   const ctor = spec.isStatic ? null : constructorOf({ candidate, reading, project, cls: spec.className });
   const kinds = spec.isStatic ? ['static'] : ['constructed', 'object'];
   for (const kind of kinds) {
     const refused = kind === 'constructed' ? ctor.refused : kind === 'object' && spec.branded ? `${spec.className} holds a private name (#): only an instance its constructor makes carries it, and an object of its prototype does not` : null;
     const tally = receivers[kind] = { draws: 0, admitted: 0, ...(refused ? { refused } : {}) };
     if (refused) continue;
+    // the plain object only where the constructed receiver leaves a need: no admitted call, a probed statement no
+    // constructed call completed, or a constructor whose own reach asks the world the member's does not (a test would be
+    // refused for it). LEAN_BREAK=new-test-receiver-need: always drawn
+    if (kind === 'object' && receivers.constructed && !receivers.constructed.refused && !broken('new-test-receiver-need')) {
+      const done = new Set(cases.flatMap((c) => c.reached ?? [])), probed = newProbes?.statements ?? [];
+      const why = !receivers.constructed.admitted ? null : probed.some((t) => !done.has(t)) ? null : ctorWorld.length ? null : 'not needed';
+      if (why) { tally.skipped = 'every probed statement completed on a constructed receiver'; continue; }
+    }
     graph = null; // each kind its own reach: an object of the prototype never runs the constructor
+    const t0 = Date.now();
     for (let i = 0; i < n; i++) {
+      if (Date.now() - t0 > RECEIVER_MS) { tally.budget = `stopped after ${i} of ${n} draws at ${RECEIVER_MS / 1000} s`; break; }
       const step = i < edges ? plan[i] : null;
       const args = { file: candidate, kind, spec, ctor, seed, i, step, options, ms, sources, nullable, exactOptional };
       let r; try { r = await memberCall(args); } catch (e) { tally.failed = (tally.failed ?? 0) + 1; tally.error ??= String(e?.message ?? e).slice(0, 120); continue; }
@@ -825,7 +836,7 @@ async function memberCases({ candidate, member, spec, decl, declared, reading, p
       for (const f of r.loaded?.fakes ?? []) fakes?.add(f);
       if (r.skip) { tally[r.skip] = (tally[r.skip] ?? 0) + 1; if (r.error) tally.error ??= r.error; continue; }
       if (graph === null) { // the member's reach, and a constructed receiver's constructor's own run (its observed requests aside)
-        let w = null; try { w = unitWorld(reading, member, r.loaded, options); if (w && kind === 'constructed' && ctor.spec) { const c = unitWorld(reading, `${ctor.name}.constructor`, r.loaded, options, { own: true }); w = c ? [...new Set([...w, ...c])] : null; } } catch { w = null; }
+        let w = null; try { w = unitWorld(reading, member, r.loaded, options); if (w && kind === 'constructed' && ctor.spec) { const c = unitWorld(reading, `${ctor.name}.constructor`, r.loaded, options, { own: true }); ctorWorld = c ? c.filter((x) => !w.includes(x)) : ['the constructor\'s reach was not read']; w = c ? [...new Set([...w, ...c])] : null; } } catch { w = null; }
         graph = w ?? graphWorld(r.loaded, sources);
       }
       const { observation, env } = r;
