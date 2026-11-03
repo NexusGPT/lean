@@ -1,0 +1,15 @@
+--- opaque_copied_argument
+| pair | opaque_copied_argument | theorem generated | FAIL |             | theorem: refused: the parent input /tmp/lean-ts-8YDjVl/pair_opaque_copied_argument/parent.dfy does not exist (the translator produced no file for this side)
+| TOTAL | 1 checks | 1 FAILED |
+--- opaque_for_in
+| pair | opaque_for_in | Equal_outside proved                                                                               | PASS |             | faithful congruence proved; doubles unknown: not encoded: a ForInStatement: `for (k in o2) n += 1;` (line 6) (0 s); real lemma proved
+| pair | opaque_for_in | Equal_inside not proved                                                                            | PASS |             | doubles unknown: not encoded: a ForInStatement: `for (k in o2) n += 1;` (line 13) (0 s); real lemma not proved
+| pair | opaque_for_in | Equal_upstream not proved                                                                          | PASS |             | doubles unknown: not encoded: a ForInStatement: `for (k in o2) n += 1;` (line 27) (0 s); real lemma not proved
+| pair | opaque_for_in | Equal_planted not proved                                                                           | PASS |             | doubles unknown: not encoded: a ForInStatement: `for (k in o2) n += 1;` (line 20) (0 s); real lemma not proved
+| pair | opaque_for_in | break opaque-drop-read: Equal_upstream flips to proved (a false PASS-proved without the mechanism) | FAIL |             | not proved under LEAN_BREAK=opaque-drop-read: the mechanism is not what refuses it
+--- opaque_read_after_call
+| pair | opaque_read_after_call | Equal_shifted not proved                                                                               | PASS |             | not proved
+| pair | opaque_read_after_call | Equal_planted not proved                                                                               | PASS |             | not proved
+| pair | opaque_read_after_call | Equal_moved not proved                                                                                 | PASS |             | not proved
+| pair | opaque_read_after_call | Equal_holder not proved                                                                                | PASS |             | not proved
+| pair | opaque_read_after_call | Equal_written not proved                                                                               | PASS |             | doubles unknown: not encoded: a call of a function outside the file's units: `make()` (line 53) (0 s); real lemma not proved
