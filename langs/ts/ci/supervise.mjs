@@ -138,7 +138,7 @@ export async function supervise(dir, { command, args, timeoutMs, env = process.e
         if (s.cpu - anchor.cpu >= STALL_CPU_S) anchor = { cpu: s.cpu, at: Date.now() };
         else if (Date.now() - anchor.at >= stallS * 1000) stop('stall', (r, at) => `worker-stalled (cpu ${Math.round(r.cpu - anchor.cpu)} s in ${Math.round((Date.now() - anchor.at) / 1000)} s of wall, under ${STALL_CPU_S} s; cpu ${Math.round(r.cpu)} s of ${Math.round(deadlineS)}, wall ${Math.round(r.wall)} s, load ${Math.round(at.load)} on ${at.cores} cores)`);
       }, Math.min(CPU_POLL_MS, stallS * 1000)));
-      timers.push(setTimeout(() => stop('far-wall', spent(`worker-timeout by the far wall guard, ${FAR_GUARD} times the deadline`)), timeoutMs * FAR_GUARD));
+      timers.push(setTimeout(() => stop('far-wall', spent(`worker-timeout by the far wall guard, ${FAR_GUARD} times the deadline`)), Math.min(2 ** 31 - 1, timeoutMs * FAR_GUARD))); // a longer delay would fire at once (Node's timer limit)
     }
     child.once('spawn', () => atomicJSON(path.join(dir, 'worker.json'), { pid: child.pid, started: new Date().toISOString(), ...(cpu ? { clock: 'cpu', cpuSeconds: deadlineS, farWallDeadline: new Date(Date.now() + timeoutMs * FAR_GUARD).toISOString(), stallSeconds: stallS } : { deadline: new Date(Date.now() + timeoutMs).toISOString() }), timeoutMs }));
     child.once('error', e => { clear(); resolve({ state: 'lost-worker', error: e.code }); });
