@@ -20,3 +20,9 @@ export interface Nest { a: { b: { c: { d: { e: { held: Holder } } } } } }
 export function tagged(marker: Marker, nest: Nest, tag: string): string {
   return tag === '' ? 'untagged' : `#${tag}`;
 }
+
+// a unit that throws without reading its unresolved argument: the handle is a stand-in, so no fault is claimed on it (a
+// test of the argument's type or truth runs no trap, and a value of `Span` may answer otherwise)
+export function spanRequired(span: Span): string {
+  throw new Error('no span');
+}

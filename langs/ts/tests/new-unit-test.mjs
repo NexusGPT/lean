@@ -15,6 +15,11 @@
 //                     the unit's value holds the function, and calls a method on its holder (handed.ts makeAdder, tally)
 //   new-test-callbacks exec/new-unit.mjs callbackCalls: a call whose only requests call a callback it was handed is a
 //                     case; the test passes a spy answering what lean's fake answered and asserts the calls (handed.ts mapAll)
+//   w9av-unresolved   exec/declared.mjs unresolvedHandle: a parameter whose type the program cannot resolve admits lean's
+//                     handle as a stand-in; the writer names the input it cannot build (admitted.ts spanLabel)
+//   w9av-stand-in     exec/new-unit.mjs runNew: a stand-in's call is a case of the test alone, no fact (admitted.ts spanRequired)
+//   w9av-cut-leaves   exec/spec.mjs cutSpec: a primitive leaf past the depth bound is read as itself (admitted.ts deepName)
+//   w9av-unread-type  exec/declared.mjs unresolvedHandle: an object type lean reads no member of admits the handle (admitted.ts tagged)
 // Plain checks (no mechanism of their own): a unit that asks the world gets no test (world.ts fetchJson: "no closed call");
 // a helper no export reaches gets no test (calc.ts helper: "not exported"); a promise-returning unit awaits (later: resolves);
 // a handed-out function that asks the world gets no test, with that reason (handed.ts reader); the node:test dialect
@@ -106,8 +111,15 @@ const checks = [
   }],
   ['w9av-unresolved', 'a parameter whose declared type the program cannot resolve admits lean\'s handle; the writer names the input it cannot build', (m) => {
     const r = run('spanLabel', admitted, m, 12); const d = r.certificate?.newUnit?.declaration?.inputs ?? {}; const c = coverageTest(r);
-    const ok = d.admitted > 0 && d.closed > 0 && !proposed(r) && !!c && /an input the test cannot build/.test(c.reason);
-    return { ok, detail: `admitted ${d.admitted} of ${d.drawn}, closed ${d.closed}; ${c?.reason ?? (proposed(r) ? 'a test was proposed' : 'no coverage record')}` };
+    const f = run('spanRequired', admitted, m, 12), fd = f.certificate?.newUnit?.declaration?.inputs ?? {}; const faults = records(f).filter((x) => x.kind === 'new:fault').length; // a stand-in is no fact: no fault on it
+    const ok = d.standIn?.closed > 0 && d.admitted === 0 && !proposed(r) && !!c && /an input the test cannot build/.test(c.reason) && fd.standIn?.closed > 0 && faults === 0;
+    return { ok, detail: `stand-in ${JSON.stringify(d.standIn ?? null)} of ${d.drawn}; ${c?.reason ?? (proposed(r) ? 'a test was proposed' : 'no coverage record')}; spanRequired: stand-in ${JSON.stringify(fd.standIn ?? null)}, ${faults} new:fault` };
+  }],
+  ['w9av-stand-in', 'a stand-in is no fact: a call that throws without reading its unresolved argument claims no fault', (m) => {
+    const f = run('spanRequired', admitted, m, 12), fd = f.certificate?.newUnit?.declaration?.inputs ?? {}; const faults = records(f).filter((x) => x.kind === 'new:fault').length;
+    const draw = records(f).find((x) => x.kind === 'new:coverage' && x.phase === 'draw');
+    const ok = fd.standIn?.closed > 0 && fd.admitted === 0 && faults === 0 && /admitted only through a stand-in/.test(draw?.reason ?? '');
+    return { ok, detail: `stand-in ${JSON.stringify(fd.standIn ?? null)}, admitted ${fd.admitted}, ${faults} new:fault; ${String(draw?.reason ?? 'no draw record').slice(0, 120)}` };
   }],
   ['w9av-cut-leaves', 'a primitive leaf past lean\'s depth bound is drawn and admitted as its primitive: the unit gets a test', (m) => {
     const r = run('deepName', admitted, m, 12); const d = r.certificate?.newUnit?.declaration?.inputs ?? {}; const t = proposed(r);
@@ -116,8 +128,8 @@ const checks = [
   }],
   ['w9av-unread-type', 'an object type lean reads no member of (an empty interface, a record past the depth bound) admits lean\'s handle', (m) => {
     const r = run('tagged', admitted, m, 12); const d = r.certificate?.newUnit?.declaration?.inputs ?? {}; const c = coverageTest(r);
-    const ok = d.admitted > 0 && d.closed > 0 && !proposed(r) && !!c && /an input the test cannot build/.test(c.reason);
-    return { ok, detail: `admitted ${d.admitted} of ${d.drawn}, closed ${d.closed}; ${c?.reason ?? (proposed(r) ? 'a test was proposed' : 'no coverage record')}` };
+    const ok = d.standIn?.closed > 0 && !proposed(r) && !!c && /an input the test cannot build/.test(c.reason);
+    return { ok, detail: `stand-in ${JSON.stringify(d.standIn ?? null)} of ${d.drawn}; ${c?.reason ?? (proposed(r) ? 'a test was proposed' : 'no coverage record')}` };
   }],
   [null, 'a handed-out function that asks the world gets no test, with the reason', () => {
     const r = run('reader', handed); const c = coverageTest(r);

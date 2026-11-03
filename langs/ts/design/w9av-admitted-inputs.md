@@ -30,9 +30,23 @@ the unit never reads the argument. A plain draw for the type (a number, a record
 rests on a value lean made up for a type it cannot see. `spec.mjs` marks the error type `unresolved` (not
 enumerable, so the serialised spec and lane B's draw are unchanged), and `declared.mjs unresolvedHandle` reads the mark.
 
-What this buys: the call is admitted, and the world gate then decides as it does for every other input. On the dev
-PRs most such units read the argument (`req.headers`, `span.attributes`), so they now say "every admitted input
-reached the world" and name the read, where before they said "no admitted input".
+The handle is a **stand-in** (`member(..., { standIn: true })`, `new-unit.mjs runNew`), not an admitted input. A test
+of its truth, type or identity runs no trap, and a value of the real type may answer otherwise. So no fact rests on a
+stand-in (`w9av-stand-in`):
+
+- its closed call is a case of the test alone, as w9am's callback cases are (`case.standIn`): no fault, shape, nan,
+  or parameter-trial base;
+- it counts apart from the admitted inputs (`declaration.inputs.standIn: { inputs, closed, world }`);
+- the draw record keeps saying `no drawn input is one the declared types say they admit (...)` and appends
+  `; N admitted only through a stand-in, lean's handle for a type it cannot read (no fact rests on one): C closed, a
+  case of the test alone, W reached the world: <what they asked>`.
+
+The pair `new_unit_fault` (g) `opaque(x: Missing)`, which always throws, keeps its expectation: no fault, and the draw
+record above. Under `LEAN_BREAK=w9av-stand-in` the stand-in is admitted like any other input, and the fault comes back.
+
+What this buys: the call is drawn on a value that stands for the argument, and the world gate decides as it does for
+every other input. On the dev PRs most such units read the argument (`req.headers`, `span.attributes`), so their draw
+record now names the world read, where before it said only that no input was admitted.
 
 ## Rule 2: an object type lean reads no member of admits lean's handle (`w9av-unread-type`)
 
@@ -42,7 +56,8 @@ The same reasoning holds for two more opaque readings:
   union of non-list objects and the absent values, is marked;
 - a named type with no members (`{}`, an empty interface, a class whose members come from an unresolved base).
 
-Each holds objects lean reads nothing of, and the handle is an object. These stay `unknown`:
+Each holds objects lean reads nothing of, and the handle is an object. It is a stand-in there too: a case of the test
+alone. These stay `unknown`:
 
 - an opaque of any other kind;
 - a unique symbol lean cannot name;
@@ -67,9 +82,11 @@ world`. An outcome that holds a handle keeps the old reason.
 
 ## Checks
 
-`tests/new-unit-test.mjs` holds one check per rule, each red under its break; the fixture is
+`tests/new-unit-test.mjs` holds one check per rule (`w9av-unresolved`, `w9av-stand-in`, `w9av-cut-leaves`,
+`w9av-unread-type`), each red under its break; the fixture is
 `tests/fixtures/new-unit-test/admitted.ts`. The pair `tests/pairs/new_unit_test_inputs` is candidate-only with verdict
-NEW: `deepName` gets a proposed test, while `spanLabel` and `tagged` name the input the test cannot build.
+NEW: `deepName` gets a proposed test, while `spanLabel` and `tagged` name the input the test cannot build. The pair
+`new_unit_fault` (g) holds the stand-in's limit: no fault.
 
 ## What stays out
 
