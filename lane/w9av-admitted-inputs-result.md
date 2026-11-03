@@ -56,3 +56,122 @@ unresolved types: express `Request`/`Response`/`NextFunction`, `@opentelemetry/*
 and `Renderer` (no import in a JS file). The bench's checkout installs no package, so every package type is the
 checker's error type; spec.mjs reads it `{ kind: 'opaque' }` (not `all`: `any`/`unknown` written by the author are
 `all`, the error type is not), and `member` answers `unknown` for every value, lean's handle too.
+
+## 2. The rules (largest cause first)
+
+| rule | mechanism (`LEAN_BREAK`) | where | units it opens on the census |
+|---|---|---|---|
+| a declared type the program cannot resolve (the checker's error type) admits lean's handle as a stand-in | `w9av-unresolved` | `exec/spec.mjs` spec (the `unresolved` mark), `exec/declared.mjs` member / unresolvedHandle | 28 (all) |
+| a stand-in is no fact: its closed call is a case of the test alone; it counts apart (`declaration.inputs.standIn`) and the draw record names it | `w9av-stand-in` | `exec/new-unit.mjs` runNew, standInText, declarationRecord; `exec/declared.mjs` member (`opts.standIn`) | the safety of the three rows above and below (section 4) |
+| an object type lean reads no member of (cut at the depth/budget bound, or named with no members) admits lean's handle as a stand-in | `w9av-unread-type` | `exec/spec.mjs` cutSpec (the `cut` mark), `exec/declared.mjs` unresolvedHandle | 5 (also unresolved) |
+| the depth bound cuts structure, never a leaf: a primitive or literal past it is read as itself | `w9av-cut-leaves` | `exec/spec.mjs` cutSpec | the `role` leaf of the 4 `AppRequest` units; a test on the fixture |
+| the writer names an argument it cannot build: `an input the test cannot build` | (rides with the rules above: without them no such case is closed) | `exec/new-test.mjs` usableCase, WHY.input | 3 |
+
+Design: `langs/ts/design/w9av-admitted-inputs.md`.
+
+## 3. The census after the first form of the rules (same 8 PRs, same command, lean 948d4e9fec)
+
+The first form admitted the handle as any other input (no stand-in). Section 4 says why it changed; section 5 is the
+census of the final form.
+
+Log (verbatim):
+
+```
+[09:38:15] 8 PRs, lean 948d4e9fec, jobs 2
+[09:38:58] sveltejs__svelte#18881 ok: 12 units, 0 fact records, 43 s
+[09:41:07] n8n-io__n8n#42112 ok: 61 units, 0 fact records, 172 s
+[09:41:56] google-gemini__gemini-cli#26655 ok: 10 units, 0 fact records, 49 s
+[09:42:04] cline__cline#13827 ok: 8 units, 0 fact records, 8 s
+[09:43:04] n8n-io__n8n#42174 ok: 25 units, 0 fact records, 60 s
+[09:43:18] immich-app__immich#32498 ok: 7 units, 0 fact records, 14 s
+[09:43:25] facebook__react#36786 ok: 7 units, 0 fact records, 8 s
+[09:49:23] mrdoob__three.js#34585 ok: 18 units, 2 fact records, 625 s
+[09:49:23] done: {"ok": 8}
+census census-after exit 0
+```
+
+| state of the NEW units (121) | units |
+|---|---|
+| admitted, every one reached the world | 90 |
+| a closed call | 31 |
+
+| cause (per parameter; a unit counts once per cause) | units | three examples (the parameters' declared types) |
+|---|---|---|
+
+(The cause table is empty: no NEW unit is left with no admitted input.)
+
+Before → after, every row of the 8 PRs (`work/diff_census.py`): 148 rows; **120 unchanged** (same verdict, draw
+state, test record, fact-record kinds); the 28 units change, and only those:
+
+| the 28, after | units | the test record |
+|---|---|---|
+| admitted; every admitted input reached the world (the unit reads its argument: `req.headers`, `span.attributes`, ...) | 25 | unchanged (no closed call / the PR's test file reached the world / the file mocks a module) |
+| admitted and closed: the unit never reads the handle (`withResource`, `SampledSpanProcessor.constructor`, `SampledParentSampler.constructor`) | 3 | `16 closed call(s), none a test can restate by value: 16 an input the test cannot build (an argument holds a handle lean drew for a type it cannot build)` |
+
+No fact record (fault, shape, nan, ignored, unread) is added or lost on the 8 PRs: the 2 fact records are three.js's, before and after.
+
+## 4. The regression sweep of the first form (lean 948d4e9fec), and the stand-in
+
+`work/regress.sh` (each line verbatim; `nice -n 15`, pairs `--jobs 1`; the pairs: w9ac's list of 138 (every
+`opaque_*` pair, the declared/draw family) plus `callee_fact`, `new_unit_test`, `omitted_args_returned`,
+`new_unit_test_inputs`; `pattern_defaults` does not exist on this base, which has 444 pairs and none by that name):
+
+```
+new-unit-test exit 0 : new-unit-test: 17 checks, 0 failed
+new-unit-test--break exit 0 : new-unit-test --break: 12 checks, 0 failed
+w9k-new-code exit 0 : 0 FAIL lines
+w9k-new-code --break exit 0 (1 wanted)
+w9ab-world-calls exit 0 : 0 FAIL lines
+w9ab-world-calls --break exit 0 (1 wanted)
+w9ac-compare-literals exit 0 : 0 FAIL lines
+w9ac-compare-literals --break exit 1 (1 wanted)
+opaque-unit exit 0 : 0 FAIL lines
+opaque-unit --break exit 1 (1 wanted)
+pairs: 138 ALL PASS of 144
+new_unit_fault secs 40.227556923 | TOTAL | 26 checks | 1 FAILED |
+opaque_copied_argument secs 3.289549023 | TOTAL | 1 checks | 1 FAILED |
+opaque_for_in secs 11.405794523 | TOTAL | 15 checks | 1 FAILED |
+opaque_read_after_call secs 23.768362981 | TOTAL | 28 checks | 1 FAILED |
+type_assertions secs 280.027243243 | TOTAL | 45 checks | 1 FAILED |
+REGRESS-DONE
+```
+
+`w9k-new-code --break` and `w9ab-world-calls --break` exit 0 by their own convention: they print `every break
+turns red` and `w9ab-world-calls --break: 3 checks, 0 failed` (their logs), exit 0 when every break is caught.
+`opaque_copied_argument`, `opaque_for_in` and `opaque_read_after_call` are w9ac's three known lane-A failures,
+the same rows. `type_assertions` (45 checks, 280 s under a load of about 40) passes when run again alone on the same
+tree.
+
+**`new_unit_fault` was a real regression.** Its case (g) `opaque(x: Missing): number { throw new Error("always") }`
+expects no fault on a parameter whose type does not resolve. The first form admitted lean's handle as an input, and the
+call threw without reading it, so a `new:fault` was claimed. The claim is unsafe in general: a test of the handle's
+truth, type or identity runs no trap, so a closed call on the handle may branch otherwise than on any real value of
+the type. The fix is the stand-in (4aa16bb636): the handle admits the call for the test writer only. The case is the
+test's alone (as w9am's callback cases are), no fact rests on it, it counts apart, and the draw record keeps `no drawn
+input is one the declared types say they admit (...)`, adding what the stand-ins did. On 4aa16bb636:
+
+```
+new_unit_fault: | TOTAL | 26 checks | ALL PASS |
+new_unit_test_inputs: | TOTAL | 6 checks | ALL PASS |
+```
+
+## Functions touched (every change is inside these)
+
+| file | function | change |
+|---|---|---|
+| `langs/ts/exec/declared.mjs` | `member` | a fake at the input side is 'yes' for `unresolvedHandle(spec)` when `opts.standIn` |
+| | `unresolvedHandle` (new) | an opaque marked `unresolved` (break `w9av-unresolved`), or `cut` or named with no members (break `w9av-unread-type`) |
+| | `refusalAt` (new) | the census: the deepest path where an input is not admitted |
+| `langs/ts/exec/spec.mjs` | `spec` (inside `specOf`) | the error type is marked `unresolved` (not enumerable); the depth/budget bound calls `cutSpec` |
+| | `cutSpec` (new) | a leaf past the bound is read as itself (break `w9av-cut-leaves`); a non-list object type is marked `cut` |
+| `langs/ts/exec/new-unit.mjs` | `runNew` | the admission check: stand-in inputs (break `w9av-stand-in`), their counters, `case.standIn`, no fact; the draw record's `params` |
+| | `refusedParams`, `refusedSummary`, `standInText` (new) | the draw record's census fields and stand-in text |
+| | `declarationRecord` | `inputs.standIn` |
+| `langs/ts/exec/new-test.mjs` | `usableCase`, `WHY` | an argument holding lean's handle: `an input the test cannot build` |
+| `langs/ts/tests/break.mjs` | `MECHANISMS` | `w9av-unresolved`, `w9av-stand-in`, `w9av-unread-type`, `w9av-cut-leaves` |
+| `langs/ts/tests/new-unit-test.mjs` | `checks` | one check per mechanism |
+| new files | | `tests/fixtures/new-unit-test/admitted.ts`, `tests/pairs/new_unit_test_inputs/`, `design/w9av-admitted-inputs.md` |
+
+`exec/gen.mjs`, `inputsFor` and `edgeInput` are unchanged. Lane B's draw changes only through the spec: a leaf
+past the depth bound is drawn as its primitive (`cutSpec`). The `unresolved` and `cut` marks are not
+enumerable, so the serialised spec and every other draw are as before.
