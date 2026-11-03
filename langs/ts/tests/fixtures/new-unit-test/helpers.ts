@@ -28,3 +28,7 @@ export class Ticket {
 
 // a helper nothing calls
 function orphan(x: number): number { return x * 3; }
+
+// a helper only the module's own top level calls (a script's body): the reason says so
+function banner(s: string): string { return `== ${s} ==`; }
+if (typeof globalThis.process === 'undefined') banner('');

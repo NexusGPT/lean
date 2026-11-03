@@ -202,6 +202,11 @@ const checks = [
     const ok = !proposed(r) && !!c && /performance/.test(c.reason);
     return { ok, detail: c?.reason ?? (proposed(r) ? 'a test was proposed' : 'no coverage record') };
   }],
+  [null, 'a helper only the module\'s top level calls gets no test, and the reason says where it is called', () => {
+    const r = run('banner', helpers); const c = coverageTest(r);
+    const ok = !proposed(r) && !!c && /no exported function of its file calls it; called at the module's top level/.test(c.reason);
+    return { ok, detail: c?.reason ?? (proposed(r) ? 'a test was proposed' : 'no coverage record') };
+  }],
   [null, 'a helper nothing calls gets no test, with the reason', () => {
     const r = run('orphan', helpers); const c = coverageTest(r);
     const ok = !proposed(r) && !!c && /not exported/.test(c.reason);

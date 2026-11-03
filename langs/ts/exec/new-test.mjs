@@ -452,7 +452,9 @@ export function callersOf(sf, unit, exportOf) {
   }
   const callers = order.map((name) => ({ name, exported: exportOf(name) })).filter((c) => c.exported);
   const members = holders.filter((h) => h.member && names(h.node, reach)).map((h) => h.name);
-  return { callers, members, inside: order.filter((n) => !callers.some((c) => c.name === n)) };
+  // a call at the module's top level (a script's own body): the file's evaluation, no function a test calls by name
+  const atTop = sf.statements.some((st) => !ts.isFunctionDeclaration(st) && !ts.isClassDeclaration(st) && !ts.isVariableStatement(st) && !ts.isImportDeclaration(st) && names(st, reach));
+  return { callers, members, atTop, inside: order.filter((n) => !callers.some((c) => c.name === n)) };
 }
 
 // the cases of an unexported unit: its exported callers' admitted calls that complete a statement of it, each with the
@@ -465,8 +467,8 @@ async function throughCallers({ candidate, unit, reading, drawCaller, listed, at
   if (broken('new-test-caller') || !drawCaller) return { refused: old };
   let read = reading;
   if (!read?.sf) { try { read = { sf: ts.createSourceFile(candidate, fs.readFileSync(candidate, 'utf8'), ts.ScriptTarget.Latest, true) }; } catch { return { refused: old }; } }
-  const { callers, members } = callersOf(read.sf, unit, (name) => exportKind(read, name));
-  const memberNote = members.length ? `; called by ${members.slice(0, 3).join(', ')}${members.length > 3 ? ` and ${members.length - 3} more` : ''}, a member the runner cannot call by name (the member limit)` : '';
+  const { callers, members, atTop } = callersOf(read.sf, unit, (name) => exportKind(read, name));
+  const memberNote = (members.length ? `; called by ${members.slice(0, 3).join(', ')}${members.length > 3 ? ` and ${members.length - 3} more` : ''}, a member the runner cannot call by name (the member limit)` : '') + (atTop ? '; called at the module\'s top level (the file\'s own evaluation, no function a test calls by name)' : '');
   if (!callers.length) return { refused: broken('new-test-caller-none') ? old : `the unit ${unit} is not exported and no exported function of its file calls it${memberNote}: the repository's runner cannot reach it (needs a stub)` };
   const tried = [], cases = [];
   for (const [k, c] of callers.slice(0, CALLERS).entries()) {
