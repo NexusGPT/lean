@@ -1,0 +1,9 @@
+{
+ "why": "A flag test met at zero (exec/search.mjs meetTable 'absorb', absorbPairOf; design/w9bm-world-decided.md). reload walks five reads and calls of what an untyped host answered, then returns early when one of the store's busy bits is set; the candidate drops the log line past that gate. The draws that reach the test (the full-world ones) answer the flags a handle, whose number is never free of the busy bits: PASS-bounded on 9168ebf6b2. With the mechanism an operand of `x & y` or `x * y` compared with 0 that the draws made nonzero (a handle at its own path, a primitive leaf) is met with 0, which absorbs: WITNESS on its first try, and alone (LEAN_BREAK=w9bm-unblock: WITNESS). The unblock climb also reaches the bits answered falsy, so the row breaks both: PASS-bounded under LEAN_BREAK=w9bm-absorb,w9bm-unblock (tests/w9bm-world-decided.mjs).",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": { "reload": "WITNESS" },
+ "bUnder": { "LEAN_BREAK=w9bm-unblock": { "reload": "WITNESS" } },
+ "break": [{ "mechanism": "w9bm-absorb,w9bm-unblock", "b": { "reload": "PASS-bounded" } }]
+}

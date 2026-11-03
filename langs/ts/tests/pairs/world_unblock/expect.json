@@ -1,0 +1,9 @@
+{
+ "why": "The unblock changes of the input search (exec/search.mjs unblockChanges, searchInputs `further`; design/w9bm-world-decided.md). reload walks six reads and calls of what an untyped host answered, then returns early unless the store's state is not busy; the candidate drops the log line past that gate. A draw reaches it only when every answer of the chain is a handle and the last one falsy; the full-world draws answer every read a handle, so the state is always busy: PASS-bounded on 9168ebf6b2 and under LEAN_BREAK=w9bm-unblock. With the mechanism a run that threw sets the answer that stopped it (latest first, no handle) to a handle and climbs the run that got further: WITNESS (source: search).",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": { "reload": "WITNESS" },
+ "bUnder": { "LEAN_BREAK=w9bm-unblock": { "reload": "PASS-bounded" } },
+ "break": [{ "mechanism": "w9bm-unblock", "b": { "reload": "PASS-bounded" } }]
+}
