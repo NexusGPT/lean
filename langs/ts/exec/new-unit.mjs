@@ -523,24 +523,17 @@ export async function runNew(opts) {
     if (ok !== 'yes') { reach.notAdmitted++; continue; }
     reach.admitted++;
     const world = broken('closed-call') ? [] : [...reach.graphWorld, ...observation.trace.map(({ op, path }) => `${op} ${path}`)];
-    // every admitted call is a case (new-test.mjs): a closed one as it ran; one that asked the world with what the world
-    // answered (lane w9al), so its test stubs those answers; the drives of what it handed out (lane w9am), whose requests
-    // are the case's world too (lane w9as: the stubs answer them in request order); the calls of a callback it was handed
-    // (lane w9am), which the test's spy answers. A case's value is the one the call returned, before the drives called what
-    // it handed out (they may write into it). A closed call that drew Math.random carries its draws in its world.
-    const requests = requestsOf(observation);
-    const caseOf = (callbacks) => ({ i, step, args: shown, reached: newProbes ? newProbes.statements.filter((t) => env.siteState.hits?.has(t)) : null, outcome: threw ? { threw: render(observation.raw?.threw), declared: !!declaredThrow(decl, observation.raw?.threw) } : { returned: observation.drives?.length ? observation.outcome.returned : render(observation.raw?.returned) }, drives: drivesOf(observation.drives, env), ...(callbacks?.length ? { callbacks } : {}), thenable, sync,
-      ...(world.length || answers.length || requests.length ? { world: { answers, trace: requests.map(({ op, path: p, args }) => ({ op, path: p, args })), pending: [...observation.pending.map((x) => x.op), ...(observation.drives ?? []).flatMap((d) => (Array.isArray(d.pending) ? d.pending.map((x) => x?.op ?? 'pending') : d.pending ? ['pending'] : []))], graph: reach.graphWorld } } : {}) });
-    const joint = !broken('new-test-world') && !broken('new-test-callback-stubs'); // (lane w9as) a callback's calls beside requests the world's stubs answer
+    // every admitted call is a case (new-test.mjs, callCase): the same record whether the unit itself or (lane w9be) an
+    // exported caller of it was drawn
+    const caseOf = () => callCase({ i, step, shown, env, observation, decl, threw, thenable, sync, world, answers, graph: reach.graphWorld });
     if (world.length) {
       reach.world++; for (const w of world.slice(0, 3)) reach.worldOps.set(w, (reach.worldOps.get(w) ?? 0) + 1);
       if (broken('new-test-cases')) continue;
-      const callbacks = reach.graphWorld.length && !joint ? null : callbackCalls(shown, requests, env, { others: joint }); // (lane w9am) the calls of a callback it was handed: the spy's
-      if (!broken('new-test-world') || callbacks?.some((c) => c.calls.length)) cases.push(caseOf(callbacks)); // (lane w9al) LEAN_BREAK=new-test-world: only a case whose every request is a callback's
+      const c = caseOf(); if (c) cases.push(c);
       continue;
     }
     reach.closed++;
-    if (!broken('new-test-cases')) cases.push(caseOf(callbackCalls(shown, requests, env, { others: joint }) ?? []));
+    if (!broken('new-test-cases')) cases.push(caseOf());
     const named = { input: i, args: shown, ...(step ? { edge: declared.params[step.param]?.name ?? `arg${step.param}` } : {}) };
     const wide = declared.params.some((p, k) => p.spec?.all && !(p.optional && inputs[k] === undefined)); // admitted only because a parameter's type is any or unknown, which admit every value: a validator's own rejection reads so
     if (threw) {
@@ -591,16 +584,89 @@ export async function runNew(opts) {
   // (new-unit tests) a test for the unit from its closed calls: the record new:proposed-test, or a coverage record naming why none
   if (!broken('new-test')) {
     let proposed;
+    // (lane w9be) an exported caller of an unexported unit drawn as the unit is, the unit's own probes counting what it completes
+    const drawCaller = (caller) => callerCases({ candidate, caller, reading, project, options, ms, sources, seed, n, nullable, exactOptional, fakes });
     try {
       const exported = exportKind(reading, unit);
-      const script = exported === false && !broken('new-test-script') && isScript(reading.sf) ? await scriptCases({ abs, options, ms, sources, seed, runs: Math.min(n, SCRIPT_RUNS) }) : null; // (lane w9bg) the body's runs are the unit's cases
-      proposed = await writeNewTest({ candidate: abs, sourceName: opts.sourceName ?? null, unit, spec: { ...spec, exported }, script, decl, declared, handedParams: spec.handedParams ?? null, nullable, cases, specifiers: [...fakes].filter((f) => !/^(?:module|global):/.test(f)), statements: newProbes?.statements ?? null, lines: newProbes?.lines ?? null, seed, n, ms, options, sources, load: (file, env, extra) => loadCandidate(file, env, options, ms, sources, extra), reading, project }); }
+      // (lane w9bg) the body's runs are a script's unit's cases; (lane w9bh) a script has no export, so its unit never goes to callers
+      const script = exported === false && !broken('new-test-script') && isScript(reading.sf) ? await scriptCases({ abs, options, ms, sources, seed, runs: Math.min(n, SCRIPT_RUNS) }) : null;
+      proposed = await writeNewTest({ candidate: abs, sourceName: opts.sourceName ?? null, unit, spec: { ...spec, exported }, script, decl, declared, handedParams: spec.handedParams ?? null, nullable, cases, specifiers: [...fakes].filter((f) => !/^(?:module|global):/.test(f)), statements: newProbes?.statements ?? null, lines: newProbes?.lines ?? null, seed, n, ms, options, sources, load: (file, env, extra) => loadCandidate(file, env, options, ms, sources, extra), reading, project, drawCaller }); }
     catch (e) { proposed = { kind: 'new:coverage', phase: 'test', reason: `the test writer failed: ${String(e?.message ?? e).slice(0, 200)}` }; }
     if (proposed) book.add(proposed, `${proposed.kind} proposed`);
   }
   if (refused.length) { bound.refusedWorlds = { inputs: refused.length, first: refused[0], reason: refusedReason }; book.add(coverage('load', `${refused.length} of ${n} inputs skipped: the module's evaluation refused their drawn world (first, input ${refused[0]}: ${refusedReason})`)); }
   if (!reach.closed) book.add(coverage('draw', decl?.overloaded ? 'the unit is overloaded: its callers are admitted by its overload signatures, which this reading does not take one by one' : !declared ? 'the declaration was not read' : reach.admitted === 0 ? `no drawn input is one the declared types say they admit (${reach.notAdmitted} of ${reach.inputs}: a parameter type lean reads as opaque, a type parameter, or a draw wider than the declaration)` : `every admitted input reached the world (${reach.world} of ${reach.admitted}): ${[...reach.worldOps.keys()].slice(0, 4).join('; ')}`), 'coverage draw');
   return { ...base, verdict: 'NEW', loaded: true, inputs: n, seed, fakes: [...fakes].sort(), faults, faultExamples, traceShape: [...shapes.values()], bound, records: book.list(), declaration: declarationRecord(decl, reach, nullable, edges), ...(tests ? { tests: tests.summary } : {}), ...(networkDenied() ? { sandbox: sandboxEntry() } : {}), ...(opts.sandboxSpawn ? { sandboxSpawned: spawnRefusals() } : {}) };
+}
+
+// a call as a test restates it (new-test.mjs): its input, its outcome, the statements of the probed unit it completed; the
+// drives of what it handed out (lane w9am), whose requests are the case's world too (lane w9as: the stubs answer them in
+// request order); the calls of a callback it was handed (lane w9am), which the test's spy answers; when it asked the world
+// or its reach names it, what the world answered (lane w9al). A case's value is the one the call returned, before the
+// drives called what it handed out (they may write into it). A closed call that drew Math.random carries its draws in its
+// world. (lane w9bh) One shape for the unit's own calls and for an exported caller's (lane w9be callerCases)
+function caseRecord({ i, step, shown, env, observation, decl, threw, thenable, sync, world, answers, graph, requests, callbacks }) {
+  return { i, step, args: shown, reached: newProbes ? newProbes.statements.filter((t) => env.siteState.hits?.has(t)) : null, outcome: threw ? { threw: render(observation.raw?.threw), declared: !!declaredThrow(decl, observation.raw?.threw) } : { returned: observation.drives?.length ? observation.outcome.returned : render(observation.raw?.returned) }, drives: drivesOf(observation.drives, env), ...(callbacks?.length ? { callbacks } : {}), thenable, sync,
+    ...(world.length || answers.length || requests.length ? { world: { answers, trace: requests.map(({ op, path: p, args }) => ({ op, path: p, args })), pending: [...observation.pending.map((x) => x.op), ...(observation.drives ?? []).flatMap((d) => (Array.isArray(d.pending) ? d.pending.map((x) => x?.op ?? 'pending') : d.pending ? ['pending'] : []))], graph } } : {}) };
+}
+// the case of an admitted call, or null when the call asked the world and is no case. A call that asked the world is a
+// case (lane w9al); LEAN_BREAK=new-test-world keeps only a case whose every request is a callback's (lane w9am). A
+// callback's calls beside requests the world's stubs answer are read with `others` (lane w9as), unless one lane is off
+function callCase(call) {
+  const { shown, env, observation, world, graph } = call;
+  const requests = requestsOf(observation);
+  const joint = !broken('new-test-world') && !broken('new-test-callback-stubs');
+  if (!world.length) return caseRecord({ ...call, requests, callbacks: callbackCalls(shown, requests, env, { others: joint }) ?? [] });
+  const callbacks = graph.length && !joint ? null : callbackCalls(shown, requests, env, { others: joint });
+  return !broken('new-test-world') || callbacks?.some((c) => c.calls.length) ? caseRecord({ ...call, requests, callbacks }) : null;
+}
+
+// (lane w9be, design/w9be-unexported-helpers.md) an exported caller of an unexported unit, drawn as runNew draws the unit
+// (its own declaration, the same seeds, the same admission) while the probes stay the unit's: each admitted call is a case
+// whose `reached` lists the statements of the unit the call completed through the caller. Nothing here is a record of the
+// caller's own: its faults and shapes are its own row's
+async function callerCases({ candidate, caller, reading, project, options, ms, sources, seed, n, nullable, exactOptional, fakes }) {
+  let spec, decl = null;
+  try { spec = specOf(candidate, caller, { project, loaded: reading }); } catch (e) { return { cases: [], reason: `its declaration could not be read: ${String(e?.message ?? e).slice(0, 80)}` }; }
+  try { decl = declaration(reading.sf, caller, reading.checker); } catch { decl = null; }
+  const declared = decl?.overloaded ? null : spec.declared;
+  if (!declared) return { spec, cases: [], reason: decl?.overloaded ? 'overloaded' : 'its declaration was not read' };
+  const plan = edgePlan(declared), edges = Math.min(plan.length, Math.floor(n / 2));
+  const cases = []; let graph = null, admittedCalls = 0;
+  for (let i = 0; i < n; i++) {
+    const env = new Environment(seed * 7919 + i); env.shapes = spec;
+    let loaded; try { loaded = await loadCandidate(path.resolve(candidate), env, options, ms, sources); } catch { continue; }
+    for (const f of loaded.fakes) fakes?.add(f);
+    if (graph === null) { let own = null; try { own = unitWorld(reading, caller, loaded, options); } catch { own = null; } graph = own ?? graphWorld(loaded, sources); }
+    const picked0 = pickUnit(loaded.exports, spec, env);
+    if (!picked0) return { spec, cases, reason: 'not callable' };
+    let sync = false, thenable = false;
+    const picked = { ...picked0, call: (args) => { let r; try { r = picked0.call(args); } catch (e) { sync = true; throw e; } try { thenable = !!r && (typeof r === 'object' || typeof r === 'function') && typeof r.then === 'function'; } catch { /* a value that refuses its members */ } return r; } };
+    await new Promise(r => setImmediate(r));
+    env.trace.length = 0; env.pending.length = 0; env.calls.clear();
+    const step = i < edges ? plan[i] : null;
+    const drawn = inputsFor(spec, seed, i, env);
+    const inputs = step ? edgeInput(drawn, step) : drawn;
+    env.argPool = inputs.filter(x => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake);
+    const shown = inputs.map((x) => render(x));
+    if (newProbes) env.siteState.hits = new Set();
+    env.callAnswers = new Map(); // (lane w9bh) the caller's call as runNew makes the unit's: its fakes' answers, its handed draws (lane w9am)
+    if (!broken('new-test-through-cases')) handedDraws(env, spec.handedParams);
+    if (!broken('new-test-world')) env.answers = [];
+    const observation = await observe({ env, unit: picked }, spec, inputs, ms);
+    const answers = env.answers ?? []; env.answers = null;
+    if (observation.harness) break;
+    const ok = broken('admitted-input') ? 'yes' : admitted(declared, inputs, { nullable, exactOptional });
+    if (ok !== 'yes') continue;
+    admittedCalls++;
+    const world = broken('closed-call') ? [] : [...graph, ...observation.trace.map(({ op, path }) => `${op} ${path}`)];
+    const call = { i, step, shown, env, observation, decl, threw: Object.hasOwn(observation.outcome, 'threw'), thenable, sync, world, answers, graph };
+    // (lane w9bh) LEAN_BREAK=new-test-through-cases: the caller's call recorded as lane w9be had it (drives a boolean, no
+    // callbacks, the call's own requests only), as no direct unit's case is
+    const c = broken('new-test-through-cases') ? { ...caseRecord({ ...call, requests: observation.trace, callbacks: null }), drives: !!observation.drives?.length } : callCase(call);
+    if (c) cases.push(c);
+  }
+  return { spec, cases, admitted: admittedCalls };
 }
 
 // the records of a unit no parent holds (design/w1h-new-units.md): `new:fault`, `new:shape`, `new:test`, `new:coverage`.
@@ -708,7 +774,7 @@ async function parameterTrials({ candidate, unit, options, ms, sources, spec, se
   return out;
 }
 // how the module exports the unit: its own name, 'default', or false (a top-level binding no export names)
-function exportKind(reading, unit) {
+export function exportKind(reading, unit) {
   try {
     const sf = reading?.sf; if (!sf) return null;
     const u = topLevelFunctions(sf).get(unit); const node = u && (u.node ?? u.fn); if (!node) return null;

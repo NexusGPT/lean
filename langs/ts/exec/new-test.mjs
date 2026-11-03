@@ -15,7 +15,7 @@ import { HANDED_CALL } from './spec.mjs';
 import { pickUnit, observe } from './run.mjs';
 import { Environment, render } from './fake.mjs';
 import { sitesOf, mutate } from './mutate.mjs';
-import { setVirtual, callbackCalls, handedDraws, requestsOf } from './new-unit.mjs';
+import { setVirtual, callbackCalls, handedDraws, requestsOf, exportKind } from './new-unit.mjs';
 import { ts } from '../common.mjs';
 import { CLOCK_EPOCH } from './record.mjs';
 
@@ -347,28 +347,39 @@ const DIALECT = {
 };
 const SPY = { vitest: { from: '{ describe, it, expect }', to: '{ describe, it, expect, vi }' }, jest: { from: '{ describe, it, expect }', to: '{ describe, it, expect, jest }' } };
 const short = (s, n = 70) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
-export function testText({ unit, binding, defaultExport, importFrom, dialect, cases, isAsync, stubs = null, script = false }) {
+// (lane w9be) the import of the bindings the cases call: the unit itself, or the exported callers a helper is tested through
+// (a case's `via`), the default one by its local name
+function importLine(vias, importFrom) {
+  const def = vias.find((v) => v.defaultExport), named = [...new Set(vias.filter((v) => !v.defaultExport).map((v) => v.binding))];
+  return `import ${[...(def ? [def.binding] : []), ...(named.length ? [`{ ${named.join(', ')} }`] : [])].join(', ')} from '${importFrom}';`;
+}
+// (lane w9be) the exported caller a case goes through, or null when it calls the unit itself. LEAN_BREAK=new-test-through:
+// every case calls the unit by its own name (lane w9bh: the plain call and a handed case's body alike)
+const viaOf = (c) => (broken('new-test-through') ? null : c.via ?? null);
+export function testText({ unit, binding, defaultExport, importFrom, dialect, cases, isAsync, stubs = null, script = false, title = unit }) {
   const d = DIALECT[dialect] ?? DIALECT.vitest;
   // the runner's mock API joins the head: a spy of a callback (lane w9am), a stub of the world (lane w9al), the module
   // registry a script's case resets (lane w9bg)
   const world = stubs && (stubs.hoisted.length || stubs.hooks.length || [...stubs.cases.values()].some((x) => x.before.length));
   const head = (world || script || cases.some((c) => c.handed?.spies)) && SPY[dialect] ? d.head.replace(SPY[dialect].from, `${SPY[dialect].to.slice(0, -2)}${stubs?.hooks.length ? ', afterEach' : ''} }`) : d.head;
-  const own = script ? [] : [defaultExport ? `import ${binding} from '${importFrom}';` : `import { ${binding} } from '${importFrom}';`]; // (lane w9bg) a script is imported by each case, under its stubs
-  const lines = [head, ...(stubs?.imports ?? []), ...own, ...(stubs?.hoisted.length ? ['', ...stubs.hoisted] : []), '', `describe(${JSON.stringify(unit)}, () => {`, ...(stubs?.hooks ?? []).map((h) => `  ${h}`)];
-  const callOf = (c) => `${binding}(${(c.argsShown ?? c.args).map((a) => toSource(a, c.shared)).join(', ')})`; // (lane w9al) an input handle by its stub's name
+  const vias = cases.some(viaOf) ? cases.map((c) => viaOf(c) ?? { binding, defaultExport }) : [{ binding, defaultExport }];
+  const own = script ? [] : [importLine(vias, importFrom)]; // (lane w9bg) a script is imported by each case, under its stubs
+  const lines = [head, ...(stubs?.imports ?? []), ...own, ...(stubs?.hoisted.length ? ['', ...stubs.hoisted] : []), '', `describe(${JSON.stringify(title)}, () => {`, ...(stubs?.hooks ?? []).map((h) => `  ${h}`)];
+  const callOf = (c) => `${viaOf(c)?.binding ?? binding}(${(c.argsShown ?? c.args).map((a) => toSource(a, c.shared)).join(', ')})`; // (lane w9al) an input handle by its stub's name
   const seen = new Map();
   const nameOf = (name) => { const k = (seen.get(name) ?? 0) + 1; seen.set(name, k); return k > 1 ? `${name} (${k})` : name; };
   for (const c of cases) {
     const stub = stubs?.cases.get(c) ?? null; // (lane w9al) the case's stubs before its call, its requests asserted after its outcome
     const pre = (stub?.before ?? []).map((l) => `    ${l}`), body = [];
-    let name, async = isAsync;
+    const awaits = c.isAsync ?? isAsync; // (lane w9be) a case through an exported caller awaits when that caller is async
+    let name, async = awaits;
     if (c.script) { // (lane w9bg) the script run afresh under the case's stubs: its body's outcome is the import's
       const D = dialect === 'jest' ? 'jest' : 'vi', imp = `import('${importFrom}')`, threw = Object.hasOwn(c.outcome, 'threw');
       const err = threw ? c.outcome.threw : null, message = err && typeof err === 'object' ? String(err.message ?? '') : String(err ?? '');
       pre.unshift(`    ${D}.resetModules();`); async = true;
       name = nameOf(threw ? `the script rejects${message ? `: ${short(message, 60)}` : ''}` : 'the script completes');
       body.push(threw ? `    await expect(${imp}).rejects.toThrow(${JSON.stringify(message)});` : `    await ${imp};`);
-    } else if (c.handed) { name = nameOf(c.handed.name); async = isAsync || c.handed.async; body.push(...c.handed.body.map((l) => `    ${l}`)); } // (lane w9am) handedBody; (lane w9as) under the case's stubs
+    } else if (c.handed) { name = nameOf(c.handed.name); async = awaits || c.handed.async; body.push(...c.handed.body.map((l) => `    ${l}`)); } // (lane w9am) handedBody; (lane w9as) under the case's stubs
     else {
       c.shared = { defs: [] };
       const call = callOf(c), threw = Object.hasOwn(c.outcome, 'threw');
@@ -376,11 +387,11 @@ export function testText({ unit, binding, defaultExport, importFrom, dialect, ca
       name = nameOf(threw ? `${short(call, 60)} throws` : `${short(call, 60)} -> ${short(toSource(c.outcome.returned, { defs: [] }), 40)}`);
       for (const def of c.shared.defs) body.push(`    ${def}`);
       if (d.style === 'expect') {
-        if (threw) body.push(isAsync ? `    await expect(${call}).rejects.toThrow(${JSON.stringify(message)});` : `    expect(() => ${call}).toThrow(${JSON.stringify(message)});`);
-        else { const m = holdsUndefined(c.outcome.returned) ? 'toStrictEqual' : 'toEqual'; body.push(isAsync ? `    await expect(${call}).resolves.${m}(${toSource(c.outcome.returned, c.shared)});` : `    expect(${call}).${m}(${toSource(c.outcome.returned, c.shared)});`); }
+        if (threw) body.push(awaits ? `    await expect(${call}).rejects.toThrow(${JSON.stringify(message)});` : `    expect(() => ${call}).toThrow(${JSON.stringify(message)});`);
+        else { const m = holdsUndefined(c.outcome.returned) ? 'toStrictEqual' : 'toEqual'; body.push(awaits ? `    await expect(${call}).resolves.${m}(${toSource(c.outcome.returned, c.shared)});` : `    expect(${call}).${m}(${toSource(c.outcome.returned, c.shared)});`); }
       } else {
-        if (threw) body.push(isAsync ? `    await assert.rejects(${call}, { message: ${JSON.stringify(message)} });` : `    assert.throws(() => ${call}, { message: ${JSON.stringify(message)} });`);
-        else body.push(`    assert.deepStrictEqual(${isAsync ? `await ${call}` : call}, ${toSource(c.outcome.returned, c.shared)});`);
+        if (threw) body.push(awaits ? `    await assert.rejects(${call}, { message: ${JSON.stringify(message)} });` : `    assert.throws(() => ${call}, { message: ${JSON.stringify(message)} });`);
+        else body.push(`    assert.deepStrictEqual(${awaits ? `await ${call}` : call}, ${toSource(c.outcome.returned, c.shared)});`);
       }
     }
     const calls = callsOf(stub, dialect); body.push(...calls.lines); if (stubs) stubs.calls = (stubs.calls ?? 0) + calls.calls; // (lane w9al) the requests it made
@@ -588,14 +599,16 @@ async function killsOf({ candidate, unit, spec, cases, seed, ms, load, project, 
         if (JSON.stringify(env.trace.map(({ op, path: p, args }) => ({ op, path: p, args }))) !== JSON.stringify(c.world?.trace ?? [])) { entry.killer = c.i; entry.how = 'other requests of the world'; break; }
         continue;
       }
-      const env = new Environment(seed * 7919 + c.i); env.shapes = spec;
+      // (lane w9be) a case through a caller replays the caller's draw under the caller's declaration (lane w9bh: and its handed draws)
+      const callSpec = c.via?.spec ?? spec, draw = c.draw ?? c.i;
+      const env = new Environment(seed * 7919 + draw); env.shapes = callSpec;
       let loaded; try { loaded = await load(virtual, env, {}); } catch (e) { entry.load = String(e?.message ?? e).slice(0, 120); break; }
-      const picked = pickUnit(loaded.exports, spec, env); if (!picked) { entry.load = 'unit not callable'; break; }
+      const picked = pickUnit(loaded.exports, callSpec, env); if (!picked) { entry.load = 'unit not callable'; break; }
       await new Promise((r) => setImmediate(r)); env.trace.length = 0; env.pending.length = 0; env.calls.clear();
-      const drawn = inputsFor(spec, seed, c.i, env); const inputs = c.step ? edgeInput(drawn, c.step) : drawn;
+      const drawn = inputsFor(callSpec, seed, draw, env); const inputs = c.step ? edgeInput(drawn, c.step) : drawn;
       env.argPool = inputs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake);
-      env.callAnswers = new Map(); handedDraws(env, handedParams);
-      let o; try { o = await observe({ env, unit: picked }, spec, inputs, ms); } catch (e) { entry.killer = c.i; entry.how = `the run failed: ${String(e?.message ?? e).slice(0, 80)}`; break; }
+      env.callAnswers = new Map(); handedDraws(env, c.via ? c.via.spec?.handedParams ?? null : handedParams);
+      let o; try { o = await observe({ env, unit: picked }, callSpec, inputs, ms); } catch (e) { entry.killer = c.i; entry.how = `the run failed: ${String(e?.message ?? e).slice(0, 80)}`; break; }
       if (o.harness) { entry.killer = c.i; entry.how = 'out of its bound'; break; }
       const out = Object.hasOwn(o.outcome, 'threw') ? { threw: render(o.raw?.threw) } : { returned: o.drives?.length ? o.outcome.returned : render(o.raw?.returned) }; // before the drives, as the case holds it
       const was = Object.hasOwn(c.outcome, 'threw') ? { threw: c.outcome.threw } : { returned: c.outcome.returned };
@@ -650,21 +663,93 @@ function importsOf(candidate) {
   return out;
 }
 
-export async function writeNewTest({ candidate, sourceName = null, unit, spec, declared = null, handedParams = null, nullable = false, cases: drawn = [], script = null, statements = null, lines = null, seed = 1, ms = 2000, options, load, project, specifiers = [] }) {
+// ----- (lane w9be, design/w9be-unexported-helpers.md) a unit no export names, tested through the exported units that call it -----
+export const CALLERS = 4; // the exported callers drawn at most, the direct callers first (design/constants.md)
+// the holders of the file's top level that may call the unit: its functions and bindings by name, its classes' members as
+// `Class.member` (a member the runner cannot call by name: the member limit). A holder calls the unit when its body names
+// it, or names an unexported holder that does (the transitive reach of the file's own bindings). The callers are the
+// exported holders of that reach, nearest first; which of them complete the unit's statements is the draws' to say
+export function callersOf(sf, unit, exportOf) {
+  const holders = [];
+  for (const st of sf.statements) {
+    if (ts.isFunctionDeclaration(st) && st.name && st.body) holders.push({ name: st.name.text, node: st });
+    else if (ts.isVariableStatement(st)) { for (const d of st.declarationList.declarations) if (ts.isIdentifier(d.name) && d.initializer) holders.push({ name: d.name.text, node: d.initializer }); }
+    else if (ts.isClassDeclaration(st) && st.name) for (const m of st.members) { const key = ts.isConstructorDeclaration(m) ? 'constructor' : m.name && (ts.isIdentifier(m.name) || ts.isPrivateIdentifier(m.name) || ts.isStringLiteral(m.name)) ? m.name.text : null; if (key) holders.push({ name: `${st.name.text}.${key}`, node: m, member: true }); }
+  }
+  const names = (node, set) => { let hit = false; const w = (n) => { if (hit) return; if (ts.isIdentifier(n) && set.has(n.text) && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n) && !(ts.isPropertyAssignment(n.parent) && n.parent.name === n) && !((ts.isVariableDeclaration(n.parent) || ts.isParameter(n.parent) || ts.isFunctionDeclaration(n.parent)) && n.parent.name === n)) hit = true; else ts.forEachChild(n, w); }; ts.forEachChild(node, w); return hit; };
+  const reach = new Set([unit]), order = [];
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const h of holders) if (!h.member && !reach.has(h.name) && names(h.node, reach)) { reach.add(h.name); order.push(h.name); grew = true; }
+  }
+  const callers = order.map((name) => ({ name, exported: exportOf(name) })).filter((c) => c.exported);
+  const members = holders.filter((h) => h.member && names(h.node, reach)).map((h) => h.name);
+  // a call at the module's top level (a script's own body): the file's evaluation, no function a test calls by name
+  const atTop = sf.statements.some((st) => !ts.isFunctionDeclaration(st) && !ts.isClassDeclaration(st) && !ts.isVariableStatement(st) && !ts.isImportDeclaration(st) && names(st, reach));
+  return { callers, members, atTop, inside: order.filter((n) => !callers.some((c) => c.name === n)) };
+}
+
+// the cases of an unexported unit: its exported callers' admitted calls that complete a statement of it, each with the
+// caller it goes through (`via`: the binding the test imports, the declaration its draws are replayed under). The reason
+// when there are none names the gap: no exported caller in the file (and the members that call it), or the callers tried
+// and the first statement of the unit none of their calls completed. LEAN_BREAK=new-test-caller: no caller is drawn, the
+// unit is refused as not exported; LEAN_BREAK=new-test-caller-none: the refusal names no caller and no statement
+async function throughCallers({ candidate, unit, reading, drawCaller, listed, at }) {
+  const old = `the unit ${unit} is not exported: the repository's runner cannot import it (needs a stub)`;
+  if (broken('new-test-caller') || !drawCaller) return { refused: old };
+  let read = reading;
+  if (!read?.sf) { try { read = { sf: ts.createSourceFile(candidate, fs.readFileSync(candidate, 'utf8'), ts.ScriptTarget.Latest, true) }; } catch { return { refused: old }; } }
+  const { callers, members, atTop } = callersOf(read.sf, unit, (name) => exportKind(read, name));
+  const memberNote = (members.length ? `; called by ${members.slice(0, 3).join(', ')}${members.length > 3 ? ` and ${members.length - 3} more` : ''}, a member the runner cannot call by name (the member limit)` : '') + (atTop ? '; called at the module\'s top level (the file\'s own evaluation, no function a test calls by name)' : '');
+  if (!callers.length) return { refused: broken('new-test-caller-none') ? old : `the unit ${unit} is not exported and no exported function of its file calls it${memberNote}: the repository's runner cannot reach it (needs a stub)` };
+  const tried = [], cases = [];
+  for (const [k, c] of callers.slice(0, CALLERS).entries()) {
+    const d = await drawCaller(c.name);
+    const via = { name: c.name, binding: c.exported === 'default' ? c.name : c.exported, defaultExport: c.exported === 'default', spec: d.spec };
+    const reaching = (d.cases ?? []).filter((x) => x.reached?.length);
+    tried.push({ caller: c.name, calls: d.admitted ?? d.cases?.length ?? 0, reaching: reaching.length, ...(d.reason ? { reason: d.reason } : {}) });
+    for (const x of reaching) cases.push({ ...x, i: k * CALLER_DRAWS + x.i, draw: x.i, via, isAsync: !!x.thenable || !!d.spec?.isAsync });
+  }
+  if (!cases.length) {
+    if (broken('new-test-caller-none')) return { refused: old };
+    const list = tried.map((t) => `${t.caller} (${t.calls} admitted call(s)${t.reason ? `, ${t.reason}` : ''})`).join(', ') + (callers.length > CALLERS ? `, the first ${CALLERS} of ${callers.length}` : '');
+    return { refused: `the unit ${unit} is not exported and no exported caller completes a statement of it on a drawn input: tried ${list}; ${listed.length ? `the first statement none reached: line ${at(listed[0])}` : 'the unit has no statement the probes count (an expression body: search.mjs reachTable probes statements), so no call is seen to reach it'}${memberNote}`, extra: { through: { tried } } };
+  }
+  return { cases, tried };
+}
+const CALLER_DRAWS = 100000; // a case's index through its caller: the caller's rank times this, plus its draw (each draw's seed is its own)
+
+// (lane w9bh, design/w9bh-merge.md) the order a unit's cases are found and judged:
+//   1. a member is the member limit (after its cases are read, below, as before both lanes);
+//   2. a unit of a script (lane w9bg): the body's runs are its cases (a script exports nothing, so no caller exists);
+//   3. any other top-level unit no export names (lane w9be): its exported callers' calls that complete its statements,
+//      before any gate reads a case (its own calls cannot be restated: the runner cannot import it);
+//   4. every case, the unit's own or a caller's, then meets the same gates in the same order (lane w9as): inputHandles,
+//      holdsWorld, worldOf, usableCase / handedBody, each through the caller's declaration when the case has one
+export async function writeNewTest({ candidate, sourceName = null, unit, spec, declared = null, handedParams = null, nullable = false, cases: drawn = [], script = null, statements = null, lines = null, seed = 1, ms = 2000, options, load, project, specifiers = [], reading = null, drawCaller = null }) {
   // the unit as the repository's runner imports it: a top-level binding the module exports under its own name, or its default
   const exported = spec?.exported ?? null, binding = unit.includes('.') ? null : unit;
   const { runner, dir } = runnerOf(candidate);
   const dialect = runner ?? 'vitest';
   const cover = (reason, extra = {}) => ({ kind: 'new:coverage', phase: 'test', reason, ...extra });
+  const at = (t) => lines?.[t] ?? t;
   // (lane w9bg, design/w9bg-scripts.md) a unit of a script (a module that exports nothing, new-unit.mjs isScript): its
   // cases are the body's runs (scriptCases), each a test that imports the script afresh under its stubs and asserts the
   // requests it made; the unit's statements the body's calls complete are the bar, as a call's are
   const scripted = !!script && !broken('new-test-script');
   if (scripted && (dialect === 'node:test' || dialect === 'mocha')) return cover(`the unit ${unit} belongs to a script, which ${dialect} imports once per process (no module registry a case resets): no test imports it under each case's stubs`);
   if (scripted && !script.cases.length) return cover(`the unit ${unit} belongs to a script whose body no run completed or rejected${script.refused ? ` (${script.refused})` : ''}`);
-  const cases = scripted ? script.cases : drawn;
   // (lane w9bg) LEAN_BREAK=new-test-script-reach: a script's test is proposed with no bar (its unit's statements unread)
   const listed = scripted && broken('new-test-script-reach') ? [] : statements ?? [];
+  // (lane w9be) a top-level unit no export names and no script holds: the cases are the calls of its exported callers that
+  // complete its statements
+  // LEAN_BREAK=new-test-through-order: the callers are looked for before a script's runs (a script has no export to call)
+  let cases = scripted ? script.cases : drawn, through = null;
+  if (binding && exported === false && (!scripted || broken('new-test-through-order'))) {
+    through = await throughCallers({ candidate, unit, reading, drawCaller, listed, at });
+    if (through.refused) return cover(through.refused, through.extra);
+    cases = through.cases;
+  }
   const reachedAny = new Set(cases.flatMap((c) => c.reached ?? []));
   // a case is usable when its arguments and outcome print as values (an argument lean answers member by member is an input
   // stub, lane w9al; a callback lean drew is a spy, lane w9am), every request it made of the world, its drives' included,
@@ -673,6 +758,14 @@ export async function writeNewTest({ candidate, sourceName = null, unit, spec, d
   const imported = importsOf(candidate), refusals = [], whys = new Map();
   const specs = [...new Set([...specifiers, ...imported.keys()])];
   const opts = { binding: binding ?? unit, dialect, handedParams, defs: declared?.defs ?? {}, nullable, paramNames: (declared?.params ?? spec?.params ?? []).map((p) => p.name), typed: /\.[cm]?tsx?$/.test(candidate) };
+  // (lane w9bh) a case through a caller hands out, and is handed, what the caller's declaration says: its handed-out
+  // functions' parameters, its definitions, its parameter names; it calls the caller by its binding (viaOf)
+  // LEAN_BREAK=new-test-through-cases: a caller's case is judged with the unit's own declaration
+  const optsOf = (c) => {
+    if (!c.via || broken('new-test-through-cases')) return { ...opts, isAsync: c.thenable || !!spec?.isAsync };
+    const vd = c.via.spec?.declared;
+    return { ...opts, binding: viaOf(c)?.binding ?? opts.binding, handedParams: c.via.spec?.handedParams ?? null, defs: vd?.defs ?? {}, paramNames: (vd?.params ?? c.via.spec?.params ?? []).map((p) => p.name), isAsync: c.isAsync };
+  };
   const usable = cases.filter((c) => {
     const no = (why, refused = null) => { whys.set(why, (whys.get(why) ?? 0) + 1); if (refused) refusals.push(refused); return false; };
     const spied = new Set((c.callbacks ?? []).map((x) => x.path));
@@ -684,18 +777,18 @@ export async function writeNewTest({ candidate, sourceName = null, unit, spec, d
     if (w.refused) return no(drivesAsk(c, spied) ? 'driveWorld' : 'stub', w.refused); // a drive that asked the world: the drive's reason first (lane w9am)
     c.worldAnswers = w.answers;
     if (handles.length) c.argsShown = inputArgs(c.args, handles);
-    const u = usableCase(c, { ...opts, isAsync: c.thenable || !!spec?.isAsync, stubbed: !broken('new-test-drive-stubs') });
+    const u = usableCase(c, { ...optsOf(c), stubbed: !broken('new-test-drive-stubs') });
     return u.ok || no(u.why);
   });
   const closed = cases.filter((c) => !c.world).length, asked = cases.length - closed; // a call that asked the world (its own requests, its drives', a callback's, Math.random) is no closed call
+  const via = through ? `through ${[...new Set(cases.map((c) => c.via.name))].join(', ')}, ` : ''; // (lane w9be) the calls are the callers'
   if (!usable.length) {
     if (!cases.length) return cover('no closed call of the unit: every drawn input reached the world or was not admitted by the declared types');
     const counted = [...whys].map(([w, n]) => `${n} ${WHY[w]}`).join('; ');
     const why = refusals.length ? ` (needs a stub of a surface no test stubs: ${[...new Set(refusals)].slice(0, 2).join('; ').slice(0, 240)})` : ' (needs a stub)';
-    return cover(asked ? `${cases.length} call(s), ${asked} of them asking lean's world, none a test can restate: ${counted}${why}` : `${closed} closed call(s), none a test can restate by value: ${counted}${why}`, refusals.length ? { surfaces: [...new Set(refusals)].slice(0, 4) } : {});
+    return cover(via + (asked ? `${cases.length} call(s), ${asked} of them asking lean's world, none a test can restate: ${counted}${why}` : `${closed} closed call(s), none a test can restate by value: ${counted}${why}`), { ...(refusals.length ? { surfaces: [...new Set(refusals)].slice(0, 4) } : {}), ...(through ? { through: { tried: through.tried } } : {}) });
   }
   if (!binding) return cover(`the unit ${unit} is a member (a class method or a property): the runner cannot call it by name (needs a stub)`);
-  if (exported === false && !scripted) return cover(`the unit ${unit} is not exported: the repository's runner cannot import it (needs a stub)`);
   const place = placeOf(candidate, unit, runner, broken('new-test-source-name') ? null : sourceName); // LEAN_BREAK=new-test-source-name: named after the file lean read
   // (lane w9bg) a JavaScript script is imported by its file name with its extension (Node's ESM resolves no other); a
   // TypeScript one without, as the unit's own binding is
@@ -703,23 +796,30 @@ export async function writeNewTest({ candidate, sourceName = null, unit, spec, d
   const kills = await killsOf({ candidate, unit, spec, cases: usable, seed, ms, load, project, handedParams, scripted });
   const kept = selectCases(usable, listed, kills);
   const reached = new Set(kept.flatMap((c) => c.reached ?? []));
-  const missed = listed.filter((t) => !reached.has(t)), unreached = listed.filter((t) => !reachedAny.has(t));
+  // the bar, reach all: every statement of the unit, or (through its callers) every statement any caller's call completed
+  const missed = listed.filter((t) => !reached.has(t) && (!through || reachedAny.has(t))), unreached = listed.filter((t) => !reachedAny.has(t));
   const isAsync = kept.some((c) => c.thenable) || !!spec?.isAsync;
+  const callers = through ? [...new Map(kept.map((c) => [c.via.name, c.via])).values()] : null;
   let text, stubs;
-  try { stubs = stubsOf(kept, dialect, imported, { typed: opts.typed }); text = testText({ unit, binding, defaultExport: exported === 'default', importFrom: place.importFrom, dialect, cases: kept, isAsync, stubs, script: scripted }); }
+  try { stubs = stubsOf(kept, dialect, imported, { typed: opts.typed }); text = testText({ unit, binding, defaultExport: exported === 'default', importFrom: place.importFrom, dialect, cases: kept, isAsync, stubs, script: scripted, title: callers ? `${unit} (through ${callers.map((c) => c.name).join(', ')})` : unit }); }
   catch (e) { return cover(`no source for a case: ${String(e?.message ?? e).slice(0, 160)}`); }
-  const at = (t) => lines?.[t] ?? t;
   const record = { kind: 'new:proposed-test', unit, file: path.relative(dir, place.file), runner: runner ?? 'unknown (vitest dialect)', dialect, cases: kept.length, closed, usable: usable.length, drives: { cases: kept.filter((c) => c.drives?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.drives?.length ? c.handed?.calls ?? 0 : 0), 0) }, callbacks: { cases: kept.filter((c) => c.callbacks?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.handed?.callbackCalls ?? 0), 0) }, statements: { listed: listed.length, reached: reached.size, missed: missed.map(at), unreached: unreached.map(at) }, mutants: mutantsOf(kills), ...(scripted ? { script: { runs: cases.length, imported: place.importFrom } } : {}),
-    world: { asked, stubs: stubs.stubs, calls: stubs.calls ?? 0, surfaces: [...stubs.surfaces].sort(), ...(refusals.length ? { refused: [...new Set(refusals)].slice(0, 4) } : {}) }, text };
-  if (missed.length) return cover(`a test from the ${scripted ? 'script\'s runs' : 'closed calls'} completes ${reached.size} of ${listed.length} statements of the unit (missed: lines ${missed.map(at).join(', ')}): below the bar, no test proposed`, { statements: record.statements, cases: kept.length });
-  // the self-check: the text runs under lean's runner model against the candidate; every case passes, the run asks nothing of the world
+    world: { asked, stubs: stubs.stubs, calls: stubs.calls ?? 0, surfaces: [...stubs.surfaces].sort(), ...(refusals.length ? { refused: [...new Set(refusals)].slice(0, 4) } : {}) },
+    ...(callers ? { through: { callers: callers.map((c) => c.name), tried: through.tried, reaches: [...reached].map(at) } } : {}), text };
+  if (missed.length) return cover(`${via}a test from the ${scripted ? 'script\'s runs' : 'closed calls'} completes ${reached.size} of ${listed.length} statements of the unit (missed: lines ${missed.map(at).join(', ')}): below the bar, no test proposed`, { statements: record.statements, cases: kept.length });
+  // the self-check: the text runs under lean's runner model against the candidate; every case passes, the run asks nothing of
+  // the world. Through callers, each caller's tests are selected by its own name (runTests reads one unit at a time)
   if (!broken('new-test-check') && load) {
     const virtual = path.join(path.dirname(path.resolve(candidate)), `.lean_test_${process.pid}_${unit.replace(/[^\w$]+/g, '_')}.test${path.extname(candidate) || '.ts'}`);
     const textAt = text.replaceAll(`'${place.importFrom}'`, `'./${path.basename(candidate, scripted && path.extname(place.importFrom) ? '' : path.extname(candidate))}'`);
-    const r = await runTests({ candidate: path.resolve(candidate), unit, testFiles: [virtual], texts: new Map([[virtual, textAt]]), ms, seed, load, graphWorld: () => [], options, mocks: true }); // (lane w9al) the test's own stubs run as the runner runs them
-    const s = r.summary, bad = r.records.filter((x) => x.kind !== 'new:coverage' || x.phase !== 'test' || !/does not import/.test(String(x.reason)));
-    record.check = { files: s.files, selected: s.selected, passed: s.passed, failed: s.failed, world: s.world, notModelled: s.notModelled, unsettled: s.unsettled };
-    if (s.selected !== kept.length || s.passed !== kept.length) return cover(`the test does not pass under lean's runner model on the candidate (selected ${s.selected}, passed ${s.passed}, failed ${s.failed}, world ${s.world}, not modelled ${s.notModelled}, unsettled ${s.unsettled}; ${bad.map((x) => x.reason ?? x.error?.assertion ?? x.error?.message ?? '').filter(Boolean).slice(0, 2).join('; ').slice(0, 200)})`, { statements: record.statements, cases: kept.length });
+    const s = { files: 0, selected: 0, passed: 0, failed: 0, world: 0, notModelled: 0, unsettled: 0 }, bad = [];
+    for (const name of callers ? callers.map((c) => c.binding) : [unit]) {
+      const r = await runTests({ candidate: path.resolve(candidate), unit: name, testFiles: [virtual], texts: new Map([[virtual, textAt]]), ms, seed, load, graphWorld: () => [], options, mocks: true }); // (lane w9al) the test's own stubs run as the runner runs them
+      for (const k of Object.keys(s)) s[k] += r.summary[k] ?? 0;
+      bad.push(...r.records.filter((x) => x.kind !== 'new:coverage' || x.phase !== 'test' || !/does not import/.test(String(x.reason))));
+    }
+    record.check = s;
+    if (s.selected !== kept.length || s.passed !== kept.length) return cover(`${via}the test does not pass under lean's runner model on the candidate (selected ${s.selected}, passed ${s.passed}, failed ${s.failed}, world ${s.world}, not modelled ${s.notModelled}, unsettled ${s.unsettled}; ${bad.map((x) => x.reason ?? x.error?.assertion ?? x.error?.message ?? '').filter(Boolean).slice(0, 2).join('; ').slice(0, 200)})`, { statements: record.statements, cases: kept.length });
   }
   return record;
 }
