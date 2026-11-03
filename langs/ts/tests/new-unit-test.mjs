@@ -21,10 +21,20 @@
 //   reach-packages    exec/new-unit.mjs importSurface: a declared package the checkout does not install (label: a test)
 //   reach-builtins    exec/new-unit.mjs importSurface: node:net without Node's declarations (hostKind: a test)
 //   reach-reason      exec/new-unit.mjs unitWorld: an import still not followed names why (bannerText)
+// (lane w9be, design/w9be-unexported-helpers.md) a unit no export names (fixtures/new-unit-test/helpers.ts):
+//   new-test-caller   exec/new-test.mjs throughCallers + exec/new-unit.mjs callerCases: the exported callers of the file are
+//                     drawn with the helper's probes on, their calls that complete its statements are its cases (normalise
+//                     through key: 2 of 2)
+//   new-test-through  exec/new-test.mjs testText: the test imports and calls the caller, asserts its outcome; the mutants
+//                     planted in the helper are killed through it (normalise: `import { key }`, killed >= 1)
+//   new-test-caller-none  exec/new-test.mjs throughCallers: no exported caller reaches the helper on an admitted draw, the
+//                     reason names the callers tried and the first statement none reached (special: label, line 16)
 // Plain checks (no mechanism of their own): the clock read once is fake timers (stamp); Math.random is spied (pick); an
 // argument lean answers member by member is an object of its answers (describeUser); a unit
 // that asks the world where no stub answers gets no test, its reason naming the surface (world.ts elapsed: performance);
-// a helper no export reaches gets no test (calc.ts helper: "not exported"); a promise-returning unit awaits (later: resolves).
+// a helper nothing calls gets no test (helpers.ts orphan: "not exported"); a helper only a class member calls keeps the member
+// limit and names the member (helpers.ts pad: Ticket.code); a helper two calls below its exported caller (helpers.ts quote
+// through line); the shape of a private merge of two record lists (evidence.ts mergeNotes through buildPrompt); a promise-returning unit awaits (later: resolves).
 //
 //   node tests/new-unit-test.mjs           each check green
 //   node tests/new-unit-test.mjs --break   each check once with its mechanism switched off: every one must be red
@@ -44,7 +54,7 @@ function lean(args, mechanism, project = null) {
 const records = (r) => r.certificate?.newUnit?.records ?? [];
 const proposed = (r) => records(r).find((x) => x.kind === 'new:proposed-test') ?? null;
 const coverageTest = (r) => records(r).find((x) => x.kind === 'new:coverage' && x.phase === 'test') ?? null;
-const calc = path.join(fixtures, 'calc.ts'), world = path.join(fixtures, 'world.ts');
+const calc = path.join(fixtures, 'calc.ts'), world = path.join(fixtures, 'world.ts'), helpers = path.join(fixtures, 'helpers.ts'), evidence = path.join(fixtures, 'evidence.ts');
 const cache = new Map();
 const run = (unit, file = calc, m = null, n = 24, project = null) => { const k = `${file}|${unit}|${m}|${n}|${project}`; if (!cache.has(k)) cache.set(k, lean(['--candidate', file, '--unit', unit, '--n', String(n)], m, project)); return cache.get(k); };
 // (lane w9au) the workspace fixture, read with the app package's own tsconfig
@@ -130,6 +140,38 @@ const checks = [
     const ok = !proposed(r) && /an import lean cannot follow: `VERSION` \(banner\.ts:5\): the tsconfig path for '@\/meta\/version' names no file/.test(why);
     return { ok, detail: why.slice(0, 160) || 'no reason' };
   }],
+  // (lane w9be) a unit no export names is tested through the exported functions that call it (design/w9be-unexported-helpers.md)
+  ['new-test-caller', 'an unexported helper gets a test through its exported caller (normalise through key): every statement of the helper reached', (m) => {
+    const r = run('normalise', helpers, m); const t = proposed(r); const s = t?.statements ?? {};
+    const ok = !!t && JSON.stringify(t.through?.callers) === '["key"]' && s.listed === 2 && s.reached === 2 && s.missed.length === 0 && t.check?.passed === t.cases && t.check.world === 0;
+    return { ok, detail: t ? `through ${JSON.stringify(t.through?.callers)}, listed ${s.listed}, reached ${s.reached}, check ${JSON.stringify(t.check)}` : coverageTest(r)?.reason ?? 'no record' };
+  }],
+  ['new-test-through', 'the test imports and calls the caller, asserting its outcome; mutants planted in the helper are killed through it', (m) => {
+    const r = run('normalise', helpers, m); const t = proposed(r); const text = t?.text ?? ''; const mu = t?.mutants;
+    const inHelper = (mu?.sites ?? []).filter((x) => x.lines[0] >= 3 && x.lines[1] <= 6);
+    const ok = /^import \{ key \} from '\.\/helpers';$/m.test(text) && /expect\(key\(/.test(text) && !/normalise\(/.test(text) && inHelper.length > 0 && inHelper.length === mu.planted && mu.killed >= 1 && t.check?.passed === t.cases;
+    return { ok, detail: t ? `${text.split('\n').find((l) => /expect\(/.test(l))?.trim().slice(0, 70)}; mutants planted ${mu?.planted} (in normalise ${inHelper.length}), killed ${mu?.killed}` : coverageTest(r)?.reason ?? 'no record' };
+  }],
+  ['new-test-caller-none', 'no exported caller reaches the helper on an admitted draw: the reason names the callers tried and the first statement none reached', (m) => {
+    const r = run('special', helpers, m); const c = coverageTest(r);
+    const ok = !proposed(r) && !!c && /no exported caller completes a statement of it on a drawn input: tried label \(24 admitted call\(s\)\); the first statement none reached: line 16/.test(c.reason);
+    return { ok, detail: c?.reason ?? (proposed(r) ? 'a test was proposed' : 'no coverage record') };
+  }],
+  [null, 'a helper two calls below its exported caller is tested through it (quote through line, by field)', () => {
+    const r = run('quote', helpers); const t = proposed(r);
+    const ok = !!t && JSON.stringify(t.through?.callers) === '["line"]' && t.statements.missed.length === 0 && /expect\(line\(/.test(t.text) && t.check?.passed === t.cases;
+    return { ok, detail: t ? `through ${JSON.stringify(t.through?.callers)}, reached ${t.statements.reached} of ${t.statements.listed}, check ${JSON.stringify(t.check)}` : coverageTest(r)?.reason ?? 'no record' };
+  }],
+  [null, 'a private merge of two record lists is tested through its exported builder (mergeNotes through buildPrompt)', () => {
+    const r = run('mergeNotes', evidence); const t = proposed(r);
+    const ok = !!t && JSON.stringify(t.through?.callers) === '["buildPrompt"]' && t.statements.listed === 6 && t.statements.missed.length === 0 && t.mutants?.killed >= 1 && t.check?.passed === t.cases && t.check.world === 0;
+    return { ok, detail: t ? `reached ${t.statements.reached} of ${t.statements.listed}, mutants ${t.mutants?.killed}/${t.mutants?.planted}, check ${JSON.stringify(t.check)}` : coverageTest(r)?.reason ?? 'no record' };
+  }],
+  [null, 'a helper only a class member calls keeps the member limit, and the reason names the member', () => {
+    const r = run('pad', helpers); const c = coverageTest(r);
+    const ok = !proposed(r) && !!c && /no exported function of its file calls it; called by Ticket\.code, a member the runner cannot call by name/.test(c.reason);
+    return { ok, detail: c?.reason ?? (proposed(r) ? 'a test was proposed' : 'no coverage record') };
+  }],
   [null, 'a `.js` specifier naming a `.ts` file is followed (TypeScript\'s own resolution): the unit gets a test', () => {
     const r = inApp('quad'); const t = proposed(r);
     const ok = !!t && t.check?.passed === t.cases;
@@ -160,8 +202,8 @@ const checks = [
     const ok = !proposed(r) && !!c && /performance/.test(c.reason);
     return { ok, detail: c?.reason ?? (proposed(r) ? 'a test was proposed' : 'no coverage record') };
   }],
-  [null, 'a helper no export reaches gets no test, with the reason', () => {
-    const r = run('helper'); const c = coverageTest(r);
+  [null, 'a helper nothing calls gets no test, with the reason', () => {
+    const r = run('orphan', helpers); const c = coverageTest(r);
     const ok = !proposed(r) && !!c && /not exported/.test(c.reason);
     return { ok, detail: c?.reason ?? (proposed(r) ? 'a test was proposed' : 'no coverage record') };
   }],

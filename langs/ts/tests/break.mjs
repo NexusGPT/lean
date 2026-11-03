@@ -133,7 +133,10 @@ export const MECHANISMS = {
   'reach-resolve': 'common.mjs resolveFrom: every file of a unit\'s reading resolves its imports with the candidate\'s options, not its own project\'s (`paths`), and a workspace package is not its manifest entry\'s source, so the reach cannot follow them (lane w9au; tests/new-unit-test.mjs later, gauge)',
   'reach-packages': 'exec/new-unit.mjs importSurface: an import of a package the repository declares and the checkout does not install is no package lean fakes, so the reach cannot follow it (lane w9au; tests/new-unit-test.mjs label)',
   'reach-builtins': 'exec/new-unit.mjs importSurface: an import of a Node builtin read without Node\'s declarations is no world surface lean\'s node fakes answer, so the reach cannot follow it (lane w9au; tests/new-unit-test.mjs hostKind)',
-  'reach-reason': 'exec/new-unit.mjs unitWorld: an import the reach still cannot follow is refused without its cause (lane w9au; tests/new-unit-test.mjs bannerText)',
+  'new-test-caller': 'exec/new-test.mjs throughCallers: an unexported unit\'s exported callers are not drawn, so it is refused as not exported (lane w9be; tests/new-unit-test.mjs key)',
+  'new-test-through': 'exec/new-test.mjs testText: a case drawn through an exported caller calls the unexported unit by its own name, which the runner cannot import (lane w9be; tests/new-unit-test.mjs key)',
+  'new-test-caller-none': 'exec/new-test.mjs throughCallers: an unexported unit no exported caller reaches is refused without the callers tried or the statement none reached (lane w9be; tests/new-unit-test.mjs special)',
+  'reach-reason':'exec/new-unit.mjs unitWorld: an import the reach still cannot follow is refused without its cause (lane w9au; tests/new-unit-test.mjs bannerText)',
   'w9ac-falsy-last': 'exec/search.mjs searchWorld: the infected draws are climbed in their order alone, a draw whose every differing value is falsy on both sides (run.mjs infectionOf) not last (lane w9ac; tests/w9ac-compare-literals.mjs)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
