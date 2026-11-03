@@ -53,11 +53,20 @@ function psTable() {
   return null;
 }
 
-// the group pr.mjs (pid) heads: { by: 'session' | 'pgrp', id }, or null where no reading of it exists
+// the group pr.mjs (pid) heads: { by: 'session' | 'pgrp', id, before }, or null where no reading of it exists. `before`:
+// the CPU seconds the group's other members already held when it was read, which the clock does not count. A session
+// pr.mjs leads holds no other member (0); a process group it shares (a shell job, a driver that runs pr.mjs without
+// a session of its own) holds its mates, and the driver's own cutime holds every run it reaped before this one.
+// Mates that run beside pr.mjs from here on are counted: a conservative budget, never a longer one.
+// LEAN_BREAK=budget-clock-group-base: before is 0, the mates' earlier CPU counted as this run's
 export function groupOf(pid = process.pid) {
   const s = hasProc() ? procStat(pid) : psTable()?.find((p) => p.pid === pid);
   if (!s) return null;
-  return s.session === pid ? { by: 'session', id: pid } : { by: 'pgrp', id: s.pgrp };
+  const group = s.session === pid ? { by: 'session', id: pid } : { by: 'pgrp', id: s.pgrp };
+  const list = new GroupClock({ ...group, before: 0 }).members();
+  const tick = hasProc() ? CLK_TCK() : 1;
+  if (broken('budget-clock-group-base')) return { ...group, before: 0 };
+  return { ...group, before: list ? Math.round(list.filter((p) => p.pid !== pid).reduce((n, p) => n + p.own + p.reaped, 0) / tick * 100) / 100 : 0 };
 }
 
 export class GroupClock {
@@ -88,7 +97,7 @@ export class GroupClock {
     for (const [k, p] of this.seen) if (!now.has(k) && fate(k) === 'gone') this.gone += p.own + p.reaped;
     this.seen = new Map(list.map((p) => [`${p.pid}:${p.start}`, { own: p.own, reaped: p.reaped, parent: byPid.get(p.ppid) ?? null }]));
     let live = 0; for (const p of list) live += p.own + p.reaped;
-    this.cpu = Math.max(this.cpu, (live + this.gone) / tick); // never backwards: a reading between a child's exit and its reaping
+    this.cpu = Math.max(this.cpu, (live + this.gone) / tick - (this.group.before ?? 0)); // never backwards: a reading between a child's exit and its reaping
     this.readAt = Date.now();
     return { cpu: this.cpu, wall };
   }

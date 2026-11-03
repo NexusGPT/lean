@@ -6,7 +6,7 @@ bounds already counted CPU time (lane bench-scoring, lane w9bb: `exec/run.mjs` `
 whole-run budgets were still wall clocks, so the same work under load stopped earlier. Doubling the wall limits for one
 run only moved a constant. A CPU budget does not stretch with load at all.
 
-Every mechanism has a `LEAN_BREAK` name (tests/break.mjs) and a check in `tests/w9bk-cpu-budget.mjs`, red under its
+Every mechanism (`budget-clock-cpu`, `budget-clock-group-base`, `budget-clock-worker`, `budget-clock-report`) has a `LEAN_BREAK` name (tests/break.mjs) and a check in `tests/w9bk-cpu-budget.mjs`, red under its
 break. Nothing changes without `LEAN_BUDGET_CLOCK=cpu` in the environment (the checker sets it), except the stop record's
 new fields under a time budget (`budget-clock-report` below).
 
@@ -43,6 +43,13 @@ left alone. They bound one unit, one call or one child, or they only report a du
 **The group.** It is the session pr.mjs leads (the checker starts pr.mjs with `start_new_session`). When pr.mjs leads no
 session (a shell job), it is pr.mjs's process group. The ledger worker, lane B's workers, the runner children, Dafny and
 Z3 stay in that session: lean starts none of them detached.
+
+**From pr.mjs's start (`budget-clock-group-base`).** The clock counts from pr.mjs's start, not the group's. `groupOf`
+records the CPU the group's other members already held when pr.mjs read it (`before`), and the clock leaves that out.
+In a session pr.mjs leads that is 0. A pr.mjs sharing a process group with a driver is the case that needed it: the
+driver's `cutime` holds every run it reaped before this one. A driver that replays the intake test's budget runs one after another
+(`tests/fixtures/pr-intake/test.mjs`, lines 78-98) read 22 s of CPU before the first unit of its third run. With the baseline it read 5 s, the run's
+own start. Mates that run beside pr.mjs from then on are counted, so the budget can only come out shorter, never longer.
 
 **The reading.** On Linux, every `/proc/<pid>/stat` whose session (or group) id is the group's. Each process counts
 `utime + stime` (all its threads) plus `cutime + cstime` (the children it has waited for, so a child that lived and died
@@ -105,6 +112,7 @@ Each pr.mjs and each supervised child runs in its own session, as the checker st
   TypeScript) is about 3 s of CPU. With 8, the spinning unit is what spends the budget.
 - the same without the variable stops by the wall clock (`time-budget`, clock `wall`);
 - the group's clock counts an orphaned grandchild that spins 3 s and vanishes, and not the wall its group lived;
+- a process that leads no session counts from its own start: not the 3 s its driver reaped before, but its own 3 s;
 - a supervised child sleeping 4 s outlives a 2 s deadline. A spinning child, with a spinning child of its own, is
   killed at 2 s of CPU, its child with it. A sleeping child is stopped by the stall guard;
 - the stop record carries the clock and its readings on both clocks;

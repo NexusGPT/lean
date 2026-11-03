@@ -160,6 +160,7 @@ export const MECHANISMS = {
   // lane w9bk (tests/w9bk-cpu-budget.mjs drives them): pr.mjs's whole-run budgets under LEAN_BUDGET_CLOCK=cpu
   'budget-clock-cpu': 'pr.mjs prWorker + ci/group-clock.mjs budgetClock: `--time-budget` is wall seconds since the worker began even under LEAN_BUDGET_CLOCK=cpu, not CPU seconds of pr.mjs\'s process group (session or process group, a vanished process its last reading), so a load past the cores stops a run its CPU budget still admits (lane w9bk; tests/w9bk-cpu-budget.mjs)',
   'budget-clock-worker': 'ci/supervise.mjs supervise: the ledger worker\'s deadline is a wall timer that kills the worker alone, not CPU seconds of the group with a far wall guard and a stall guard that kill the worker\'s whole tree (lane w9bk; tests/w9bk-cpu-budget.mjs)',
+  'budget-clock-group-base': 'ci/group-clock.mjs groupOf: a pr.mjs that leads no session counts its process group\'s CPU from the group\'s start, not its own: a driver\'s cutime (every run it reaped before) is spent before the first unit (lane w9bk; tests/w9bk-cpu-budget.mjs)',
   'budget-clock-report': 'pr.mjs prWorker/workerStop: the run\'s stop record carries no clock, no CPU or wall seconds, no load and no cores, so a CPU stop and a wall stop read alike (lane w9bk; tests/w9bk-cpu-budget.mjs)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/

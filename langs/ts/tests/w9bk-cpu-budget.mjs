@@ -7,6 +7,9 @@
 //                        `time-budget (cpu N s of 8, wall ...)`; the group's clock counts an orphaned grandchild that
 //                        spins 3 s and vanishes, and not the wall its group lived (3 s longer). Under the break the
 //                        budget is the wall clock, as before.
+//   budget-clock-group-base ci/group-clock.mjs groupOf: a pr.mjs that leads no session (its process group shared with
+//                        a driver) counts from its own start: the CPU its mates held then is not its own. Under the
+//                        break a driver's earlier, reaped work is spent before the run's first unit.
 //   budget-clock-worker  ci/supervise.mjs supervise: the worker's deadline is CPU seconds of the group, with a far wall
 //                        guard and a stall guard: a child that sleeps past its deadline's seconds is not killed, a child
 //                        that spins is killed at its CPU deadline with its spinning child, a child that sleeps on is
@@ -18,6 +21,7 @@
 //
 //   node tests/w9bk-cpu-budget.mjs           each check green
 //   node tests/w9bk-cpu-budget.mjs --break   each check once with its mechanism switched off: every one must be red
+//   --only <mechanism>                       that mechanism's checks alone
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -28,6 +32,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
 const pr = path.join(root, 'pr.mjs');
 const brk = process.argv.includes('--break');
+const only = process.argv.includes('--only') ? process.argv[process.argv.indexOf('--only') + 1] : null; // one mechanism's checks
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'w9bk-'));
 const envOf = (m, cpu) => { const env = { ...process.env }; if (m) env.LEAN_BREAK = m; else delete env.LEAN_BREAK; if (cpu) env.LEAN_BUDGET_CLOCK = 'cpu'; else delete env.LEAN_BUDGET_CLOCK; return env; };
 const git = (cwd, args) => { const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }); if (r.status !== 0) throw new Error(`git ${args[0]}: exit ${r.status}: ${r.stderr}`); return r.stdout.trim(); };
@@ -114,6 +119,21 @@ process.stdout.write(JSON.stringify({ kind: clock.kind, wall: Math.round(wall), 
     let j = null; try { j = JSON.parse(r.stdout); } catch { /* none */ }
     return { ok: !!j && j.over2 && !j.overWall, detail: j ? `clock ${j.kind}: past 2 s ${j.over2}, past ${j.wall - 2} s (its wall less 2) ${j.overWall}; ${JSON.stringify(j.spent)}` : `unparsed (exit ${r.status}): ${r.stderr.slice(-300)}` };
   }],
+  ['budget-clock-group-base', 'a process that leads no session counts its group from its own start: not the 3 s its driver reaped before, but its own 3 s', async (m) => {
+    // the driver leads a session; a spinner it reaped is in its cutime; its child shares the group and leads nothing
+    const child = `import { budgetClock, groupOf } from ${JSON.stringify(pathToFileURL(path.join(root, 'ci/group-clock.mjs')).href)};
+const group = groupOf(), clock = budgetClock('budget-clock-cpu', { group });
+const before = clock.over(2);
+${spin(3)}
+process.stdout.write(JSON.stringify({ group, before, after: clock.over(2), spent: clock.spent() }));`;
+    const driver = `const { spawnSync } = require('child_process');
+spawnSync(process.execPath, ['-e', ${JSON.stringify(spin(3))}], { stdio: 'ignore' });
+const r = spawnSync(process.execPath, ['--input-type=module', '-e', ${JSON.stringify(child)}], { encoding: 'utf8' });
+process.stdout.write(r.stdout); process.stderr.write(r.stderr);`;
+    const r = await session(process.execPath, ['-e', driver], envOf(m, true));
+    let j = null; try { j = JSON.parse(r.stdout); } catch { /* none */ }
+    return { ok: !!j && j.group.by === 'pgrp' && !j.before && j.after, detail: j ? `group ${JSON.stringify(j.group)}: past 2 s at its start ${j.before}, after its own 3 s ${j.after}; ${JSON.stringify(j.spent)}` : `unparsed (exit ${r.status}): ${r.stderr.slice(-300)}` };
+  }],
   ['budget-clock-worker', 'a supervised child that sleeps 4 s burning no CPU outlives a deadline of 2 s', async (m) => {
     const r = await supervised('setTimeout(() => {}, 4000)', 2000, m);
     return { ok: r.exit?.state === 'incomplete-artifact' && r.exit.exit === 0, detail: `worker exit ${JSON.stringify(r.exit)}` };
@@ -148,7 +168,7 @@ process.stdout.write(JSON.stringify({ kind: clock.kind, wall: Math.round(wall), 
 
 let red = 0, ran = 0;
 for (const [mechanism, what, run] of checks) {
-  if (brk && !mechanism) continue;
+  if ((brk && !mechanism) || (only && mechanism !== only)) continue;
   ran++;
   const r = await run(brk ? mechanism : null);
   const pass = brk ? !r.ok : r.ok;
