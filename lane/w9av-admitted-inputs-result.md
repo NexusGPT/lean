@@ -175,3 +175,99 @@ new_unit_test_inputs: | TOTAL | 6 checks | ALL PASS |
 `exec/gen.mjs`, `inputsFor` and `edgeInput` are unchanged. Lane B's draw changes only through the spec: a leaf
 past the depth bound is drawn as its primitive (`cutSpec`). The `unresolved` and `cut` marks are not
 enumerable, so the serialised spec and every other draw are as before.
+
+## 5. The final form (lean 4aa16bb636): census after, regressions
+
+### Census after (same 8 PRs, same command; the tree is a frozen worktree at 4aa16bb636)
+
+```
+[14:30:27] 8 PRs, lean 4aa16bb636, jobs 2
+[14:31:17] sveltejs__svelte#18881 ok: 12 units, 0 fact records, 50 s
+[14:33:40] n8n-io__n8n#42112 ok: 61 units, 0 fact records, 192 s
+[14:35:07] google-gemini__gemini-cli#26655 ok: 10 units, 0 fact records, 87 s
+[14:48:20] mrdoob__three.js#34585 ok: 18 units, 2 fact records, 963 s
+[14:57:47] cline__cline#13827 ok: 8 units, 0 fact records, 11 s
+[14:58:05] immich-app__immich#32498 ok: 7 units, 0 fact records, 18 s
+[14:58:13] facebook__react#36786 ok: 7 units, 0 fact records, 8 s
+[14:58:34] n8n-io__n8n#42174 ok: 25 units, 0 fact records, 74 s
+[14:58:34] done: {"ok": 8}
+census census-after exit 0
+```
+
+| state of the NEW units (119) | units |
+|---|---|
+| admitted, every one reached the world | 63 |
+| a closed call | 28 |
+| no admitted input; stand-in inputs (lean's handle for a type it cannot read), every one reached the world | 25 |
+| no admitted input; stand-in inputs (lean's handle for a type it cannot read), some closed: a case of the test alone | 3 |
+
+| cause (per parameter; a unit counts once per cause) | units | three examples (the parameters' declared types) |
+|---|---|---|
+
+(The cause table is empty: every unit with no admitted input now has stand-in inputs, and the table lists only units
+with neither.)
+
+Before → after, every row of the 8 PRs (`work/diff_census.py`: verdict, the draw state's first clause, the test
+record, the fact-record kinds): 148 rows, **143 unchanged, 5 changed**:
+
+- `withResource`, `SampledSpanProcessor.constructor` and `SampledParentSampler.constructor` (n8n#42174): the
+  test record is now `16 closed call(s), none a test can restate by value: 16 an input the test cannot build (an
+  argument holds a handle lean drew for a type it cannot build) (needs a stub)`. Before, it was `no closed call of
+  the unit`.
+- three.js#34585 `_getBlurMaterial` and `_getIntegrationMaterial`: `ASK`, `harness: the file's child passed its
+  bound of 300 s` (one PMREMGenerator file each). Before, the same files took 234.5 s and under 200 s. This run's load
+  was 90–104 (14:35–14:48), the before run's about 37–75, and the first form (948d4e9fec, the same spec change) finished
+  both as NEW at load about 37. See the three.js rerun below.
+
+The other 25 of the 28 keep their test record. Their draw record now names what the stand-ins asked. Two verbatim:
+
+```
+withResource: no drawn input is one the declared types say they admit (14 of 30: a parameter type lean reads as opaque, a type parameter, or a draw wider than the declaration); 16 admitted only through a stand-in, lean's handle for a type it cannot read (no fact rests on one): 16 closed, a case of the test alone, 0 reached the world
+AppAuthService.isNavigation: no drawn input is one the declared types say they admit (14 of 30: ...); 16 admitted only through a stand-in, lean's handle for a type it cannot read (no fact rests on one): 0 closed, a case of the test alone, 16 reached the world: an import lean cannot follow: `isIP` (app-host.service.ts:36); an import lean cannot follow: `uuidv7` (app.repository.ts:91); get arg0.get
+```
+
+No fact record is added or lost: the 2 fact records are three.js's, before and after.
+
+### Regressions (`work/regress.sh` on the frozen 4aa16bb636, verbatim)
+
+```
+new-unit-test exit 0 : new-unit-test: 18 checks, 0 failed
+new-unit-test--break exit 0 : new-unit-test --break: 13 checks, 0 failed
+w9k-new-code exit 0 : 0 FAIL lines
+w9k-new-code --break exit 0 (1 wanted)
+w9ab-world-calls exit 0 : 0 FAIL lines
+w9ab-world-calls --break exit 0 (1 wanted)
+w9ac-compare-literals exit 0 : 0 FAIL lines
+w9ac-compare-literals --break exit 1 (1 wanted)
+opaque-unit exit 0 : 0 FAIL lines
+opaque-unit --break exit 1 (1 wanted)
+pairs: 141 ALL PASS of 144
+opaque_copied_argument secs 8.510806372 | TOTAL | 1 checks | 1 FAILED |
+opaque_for_in secs 81.277966104 | TOTAL | 15 checks | 1 FAILED |
+opaque_read_after_call secs 27.717428477 | TOTAL | 28 checks | 1 FAILED |
+REGRESS-DONE
+```
+
+The named lines from `pairs.txt`:
+
+```
+new_unit_fault secs 1.119471126 | TOTAL | 26 checks | ALL PASS |
+type_assertions secs 102.185281372 | TOTAL | 45 checks | ALL PASS |
+callee_fact secs 54.840027043 | TOTAL | 7 checks | ALL PASS |
+new_unit_test secs 7.794993479 | TOTAL | 2 checks | ALL PASS |
+omitted_args_returned secs 2.818298630 | TOTAL | 2 checks | ALL PASS |
+new_unit_test_inputs secs .588203368 | TOTAL | 6 checks | ALL PASS |
+```
+
+`w9k-new-code --break` and `w9ab-world-calls --break` exit 0 by their convention: their logs end with `every break
+turns red` and `w9ab-world-calls --break: 3 checks, 0 failed`. The three failing pairs are w9ac's known lane-A rows
+(`lane/w9ac-compare-literals-result.md`, failing identically on its base). The brief's "12 opaque pairs at their 2 known
+failures" names no list I could find (w9ac found none either), so every `opaque_*` pair (77) is in this sweep. The
+w9av checks under `--break`, verbatim (cut at 200 characters):
+
+```
+| w9av-unresolved | a parameter whose declared type the program cannot resolve admits lean's handle; the writer names the input it cannot build | RED (caught) | stand-in null of 12; no closed call of 
+| w9av-stand-in | a stand-in is no fact: a call that throws without reading its unresolved argument claims no fault | RED (caught) | stand-in null, admitted 7, 1 new:fault; no draw record |
+| w9av-cut-leaves | a primitive leaf past lean's depth bound is drawn and admitted as its primitive: the unit gets a test | RED (caught) | admitted 0 of 12, closed 0; no closed call of the unit: every
+| w9av-unread-type | an object type lean reads no member of (an empty interface, a record past the depth bound) admits lean's handle | RED (caught) | stand-in null of 12; no closed call of the unit: e
+```
