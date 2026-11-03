@@ -479,7 +479,7 @@ async function throughCallers({ candidate, unit, reading, drawCaller, listed, at
   if (!cases.length) {
     if (broken('new-test-caller-none')) return { refused: old };
     const list = tried.map((t) => `${t.caller} (${t.calls} admitted call(s)${t.reason ? `, ${t.reason}` : ''})`).join(', ') + (callers.length > CALLERS ? `, the first ${CALLERS} of ${callers.length}` : '');
-    return { refused: `the unit ${unit} is not exported and no exported caller completes a statement of it on a drawn input: tried ${list}; ${listed.length ? `the first statement none reached: line ${at(listed[0])}` : 'no statement of the unit is probed'}${memberNote}`, extra: { through: { tried } } };
+    return { refused: `the unit ${unit} is not exported and no exported caller completes a statement of it on a drawn input: tried ${list}; ${listed.length ? `the first statement none reached: line ${at(listed[0])}` : 'the unit has no statement the probes count (an expression body: search.mjs reachTable probes statements), so no call is seen to reach it'}${memberNote}`, extra: { through: { tried } } };
   }
   return { cases, tried };
 }
@@ -493,10 +493,9 @@ export async function writeNewTest({ candidate, unit, spec, cases = [], statemen
   const at = (t) => lines?.[t] ?? t;
   // the unit as the repository's runner imports it: a top-level binding the module exports under its own name, or its default
   const exported = spec?.exported ?? null, binding = unit.includes('.') ? null : unit;
-  if (!binding) return cover(`the unit ${unit} is a member (a class method or a property): the runner cannot call it by name (needs a stub)`);
   // (lane w9be) a top-level unit no export names: the cases are the calls of its exported callers that complete its statements
   let through = null;
-  if (exported === false) {
+  if (binding && exported === false) {
     through = await throughCallers({ candidate, unit, reading, drawCaller, listed, at });
     if (through.refused) return cover(through.refused, through.extra);
     cases = through.cases;
@@ -518,6 +517,7 @@ export async function writeNewTest({ candidate, unit, spec, cases = [], statemen
     const why = refusals.length ? ` (needs a stub of a surface no test stubs: ${[...new Set(refusals)].slice(0, 2).join('; ').slice(0, 240)})` : '';
     return cover(via + (asked ? `${cases.length} call(s), ${asked} of them asking lean's world, none a test can restate: each holds a value of lean's world, hands out a function, or asks the world where no stub answers${why}` : cases.length ? `${cases.length} closed call(s), none a test can restate by value: each holds a value of lean's world or hands out a function (needs a stub)` : 'no closed call of the unit: every drawn input reached the world or was not admitted by the declared types'), { ...(refusals.length ? { surfaces: [...new Set(refusals)].slice(0, 4) } : {}), ...(through ? { through: { tried: through.tried } } : {}) });
   }
+  if (!binding) return cover(`the unit ${unit} is a member (a class method or a property): the runner cannot call it by name (needs a stub)`);
   const place = placeOf(candidate, unit, runner);
   const kills = await killsOf({ candidate, unit, spec, cases: usable, seed, ms, load, project });
   const kept = selectCases(usable, listed, kills);
