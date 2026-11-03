@@ -25,6 +25,7 @@ export function behaviouralFake(env, specifier) { return BEHAVIOURAL ? behaviour
 // every global the behavioural fakes hold, by name: the sandbox's globals take them over its own (exec/run.mjs sandbox)
 export function behaviouralGlobals(env) { return BEHAVIOURAL ? behavioural.globalsOf(env) : {}; }
 import { libraryFake, libraryTypeFake } from './fakes/lib/index.mjs';
+import { callsMember } from './called.mjs';
 import { broken } from '../break.mjs';
 
 export class BudgetError extends Error {}
@@ -211,7 +212,7 @@ export class Environment {
     let v;
     const set = d === 0 ? undefined : this.worldSet?.get(path); // a world recipe's answer: one of the same menu, on both sides alike
     if (set !== undefined) v = set === 'fake' ? this.fake(path) : set.startsWith('lit:') ? JSON.parse(set.slice(4)) : set.startsWith('num:') ? Number(set.slice(4)) : WORLD_VALUES[set](); // `lit:<json>`: a literal a guard compares the read against (exec/compared.mjs), outside the menu; `num:<text>` a number JSON cannot hold (NaN, -0; exec/conversions.mjs)
-    else if (d === 0 || u < 0.55) v = this.fake(path);
+    else if (d === 0 || u < 0.55 || this.calledHere(path)) v = this.fake(path); // a member the running statement calls: a function (calledHere)
     else if (u < 0.65) v = null;
     else if (u < 0.72) v = undefined;
     else if (u < 0.79) v = [];
@@ -222,6 +223,16 @@ export class Environment {
     this.cache.set(path, v);
     if (d > 0) this.answered.push({ path, kind: worldKind(v) });
     return v;
+  }
+  // A member the running statement calls and reads nowhere else (called.mjs; design/w9bd-early-exit.md,
+  // fake-callable-member): the world answers it a handle, a function whose call answers as every world call does (a
+  // handle, a dead value by its draw, a fault on its seeded draw), never a dead value the call would throw on as `x is not
+  // a function`, the world's refusal and not the program's. A typed member keeps its declared type (typed); a world
+  // recipe's answer stands (the world search may still set it absent). LEAN_BREAK=fake-callable-member: the menu alone.
+  calledHere(path) {
+    if (broken('fake-callable-member')) return false;
+    const m = /\.([A-Za-z_$][\w$]*)$/.exec(path);
+    return !!m && callsMember(this.siteState?.current?.site, m[1]);
   }
   // A drawn argument of a drive (exec/run.mjs driveWindow) and every answer read through it: about two times in five a
   // fake (an object of the world, whose reads draw again), otherwise a value of the unit's own pools (the strings and
@@ -234,7 +245,7 @@ export class Environment {
     const sh = this.shapes ?? {};
     const pool = [...(sh.strings ?? []), ...(sh.literals ?? []), null, undefined, true, false, 0, '', EMPTY_LIST];
     const u = createHash('sha256').update(`${this.seed}:drawn:${path}`).digest().readUInt32BE(0) / 4294967296;
-    let v = u < 0.4 ? this.fake(path) : pool[Math.min(pool.length - 1, Math.floor(((u - 0.4) / 0.6) * pool.length))];
+    let v = u < 0.4 || this.calledHere(path) ? this.fake(path) : pool[Math.min(pool.length - 1, Math.floor(((u - 0.4) / 0.6) * pool.length))];
     if (v === EMPTY_LIST) v = [];
     this.cache.set(path, v);
     return v;

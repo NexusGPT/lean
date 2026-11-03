@@ -1,0 +1,7 @@
+{
+  "why": "Lane w9bd (design/w9bd-early-exit.md). onKey hands out a handler that calls six members of the event the world hands it, then returns a changed constant: a member called but drawn dead throws `x is not a function` on the world's account, so under LEAN_BREAK=fake-callable-member no drive reaches the change (PASS-bounded); with the called member a handle, WITNESS. labels awaits one world request per key of a fifty-key list, then returns a changed count: a seeded fault on one of them rejects every input before the change, so under LEAN_BREAK=search-past-exit PASS-bounded with bound.unreached naming the fault; the world search climbs a draw past its faults and the sides differ (source: world).",
+  "laneBOnly": true,
+  "scope": [],
+  "equal": {},
+  "b": { "onKey": "WITNESS", "labels": "WITNESS" }
+}

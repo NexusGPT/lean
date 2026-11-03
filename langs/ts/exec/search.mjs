@@ -256,7 +256,13 @@ export function valueSites(sf, unit, changed) {
   // a condition inside a value the reading already holds adds nothing that value does not show (a side that adds the
   // condition would only count one value more): it is read where no enclosing value reads it
   const inside = (c) => out.some((v) => !v.cond && v.pos <= c.pos && c.end <= v.end);
-  return out.filter((e) => !e.cond || !inside(e)).map((e, k) => ({ k, key: e.key }));
+  // own (design/w9bd-early-exit.md): the value evaluates a changed line itself, one outside every function the value
+  // only creates (an object literal whose method holds the change computes without running it; a property's name and
+  // the punctuation on the line evaluate nothing); the world search's
+  // `executed` counts only these (run.mjs executedOf)
+  const ownOn = (n) => { let hit = false; const walk = (c) => { if (hit) return; if (c !== n && ts.isFunctionLike(c)) return; if (!c.getChildCount(sf)) { const inert = (c.kind >= ts.SyntaxKind.FirstPunctuation && c.kind <= ts.SyntaxKind.LastPunctuation) || ((ts.isPropertyAssignment(c.parent) || ts.isMethodDeclaration(c.parent)) && c.parent.name === c); if (!inert && changed.has(lineOf(c.getStart(sf)))) hit = true; return; } c.getChildren(sf).forEach(walk); }; walk(n); return hit; };
+  const nodes = new Map(); const index = (n) => { nodes.set(valueKey(n), n); ts.forEachChild(n, index); }; index(node);
+  return out.filter((e) => !e.cond || !inside(e)).map((e, k) => ({ k, key: e.key, own: ownOn(nodes.get(e.key)) }));
 }
 // the value marks: `state.v(file, k, value)` around each value site (the value comes back unchanged), after the branch marks
 export function valueMarks(sites, abs, stateName) {
@@ -536,14 +542,14 @@ const worldMoves = (answered, world, at, rejected, threw, kept = new Map(), guid
 };
 export const worldText = (world) => world.map(([p, k]) => `${p} = ${k}`);
 export async function searchWorld({ seed = 1, starts, run, changes, maxInputs, maxMs, now = Date.now, perStart = 12, conversions = null }) {
-  let tried = 0, infectTried = 0, climbed = 0, byChange = 0;
+  let tried = 0, infectTried = 0, climbed = 0, byChange = 0, reachedChange = 0;
   // an infected draw whose every differing value is falsy on both sides (run.mjs infectionOf: '' against null) is one a
   // truth test or `x || d` erases: it waits (`deferred`) until the draws a difference survives in, and the leaf changes
   // that infect, are spent; one a change infects that way waits too (LEAN_BREAK=w9ac-falsy-last: the draws' order alone)
   const infected = starts.filter((s) => s.infected), falsyLast = !broken('w9ac-falsy-last');
   const queue = falsyLast ? infected.filter((s) => !s.falsy) : infected, deferred = falsyLast ? infected.filter((s) => s.falsy) : [];
   const byDraws = infected.length, climbs = [], kept = new Map(); // kept: path -> the answer a kept move set, across climbs
-  const summary = (stop, extra = {}) => ({ source: 'world', seed, starts: starts.length, infectedByDraws: byDraws, infectedByChange: byChange, tried, climbed, climbs, stop, bound: { inputs: maxInputs, ms: maxMs }, ...extra });
+  const summary = (stop, extra = {}) => ({ source: 'world', seed, starts: starts.length, infectedByDraws: byDraws, infectedByChange: byChange, tried, climbed, climbs, ...(pastExit ? { pastExit: { climbs: exitAt, reachedChange } } : {}), stop, bound: { inputs: maxInputs, ms: maxMs }, ...extra });
   const t0 = now(), over = () => tried >= maxInputs ? 'input bound' : now() - t0 > maxMs ? 'wall-time bound' : null;
   // infect: one leaf change to a literal of a changed condition (the input search's tier 0), the m-th change of every
   // draw before the (m+1)-th of any; at most half the budget. The next infected input, or why there is none
@@ -609,8 +615,22 @@ export async function searchWorld({ seed = 1, starts, run, changes, maxInputs, m
     }
     return {};
   };
+  // past the exit (design/w9bd-early-exit.md, search-past-exit): when no draw ran the changed code (each start's
+  // `executed`: a value of the changed lines computed, or with none to compute a changed statement completed), every
+  // draw left the unit before the change, and what it left at is the world's answer on its path: a seeded fault, a
+  // dead value read on, a member called that was not there. The draws are climbed first, by the same
+  // moves as an infected climb (the latest answer first after a throw); a move is kept when the run goes further (more
+  // statements ran, or as many and more of the world answered) or when it first runs the change. The draw that ran the
+  // most statements stopped nearest the change, so the draws go furthest first. A run that runs the
+  // change and infects climbs on as an infected climb does; a difference ends the search as one there does. The climbs
+  // share the budget, the infecting changes after them get what is left (LEAN_BREAK=search-past-exit: the infected draws alone)
+  const pastExit = !broken('search-past-exit') && starts.length > 0 && starts.every((s) => s.executed === false);
+  // the draw that ran the most statements stopped nearest the change: the draws are climbed furthest first, ties in their order
+  const exitOrder = pastExit ? starts.map((s, j) => ({ s, j })).sort((a, b) => b.s.ran - a.s.ran || a.j - b.j).map((x) => x.s) : [];
+  let exitAt = 0; // the next draw an exit climb starts from
+  const exitNext = () => (exitAt < exitOrder.length && !over() ? { ...exitOrder[exitAt++], exit: true } : null);
   for (;;) { // propagate: climb the world from each infected input, the draws' first, then the ones a change infects
-    let s = queue.shift();
+    let s = queue.shift() ?? exitNext();
     if (!s && falsyLast && deferred.length) {
       const next = await unmaskNext();
       if (next.diff) return summary('divergence', { witness: next.diff, recipe: next.recipe, world: [] });
@@ -626,19 +646,24 @@ export async function searchWorld({ seed = 1, starts, run, changes, maxInputs, m
       else return summary(next.stop);
     }
     let world = s.world ?? [], cur = s.answered, ran = s.ran, at = s.at, threw = s.threw, guide = s.guide ?? null, here = 0;
-    const seen = new Set(), rejected = new Set(), climb = { ...recipeText(s.recipe), world: worldText(world), ran };
+    let exit = !!s.exit, executed = !!s.executed; // an exit climb (pastExit) until a run infects; whether a run of it ran the change
+    const seen = new Set(), rejected = new Set(), climb = { ...recipeText(s.recipe), world: worldText(world), ran, ...(exit ? { exit: true } : {}) };
     climbs.push(climb);
     for (let moved = true; moved && here < perStart;) {
       moved = false;
-      for (const [p, k, byGuide] of worldMoves(cur, world, at, rejected, threw, kept, guide)) {
+      for (const [p, k, byGuide] of worldMoves(cur, world, at, rejected, threw || exit, kept, guide)) { // an exit climb's leaf is what the run read last before it left, by a throw or a return: the latest answer first
         const stop = over(); if (stop) return summary(stop);
         if (here >= perStart) break;
         const next = [...world, [p, k]], key = JSON.stringify(next);
         if (seen.has(key)) continue; seen.add(key);
         const r = await run(s.recipe, next); tried++; here++;
         if (r.status === 'diff') return summary('divergence', { witness: r, recipe: s.recipe, world: next });
-        if (r.status === 'skip' || !r.infected || (!byGuide && (r.ran < ran || (r.ran === ran && r.answered.length <= cur.length)))) { rejected.add(`${p}=${k}`); continue; } // further: more statements ran, or as many and more of the world answered (a call reached, then its fault)
+        const further = r.ran > ran || (r.ran === ran && r.answered.length > cur.length); // more statements ran, or as many and more of the world answered (a call reached, then its fault)
+        const keep = r.status !== 'skip' && (exit && !r.infected ? further || (r.executed && !executed) : r.infected && (byGuide || further));
+        if (!keep) { rejected.add(`${p}=${k}`); continue; }
         if (!kept.has(p)) kept.set(p, k);
+        if (r.executed && !executed) { executed = true; reachedChange++; climb.executed = true; }
+        if (exit && r.infected) { exit = false; climb.infected = true; } // the change ran and its values differ: an infected climb from here
         world = next; cur = r.answered; ran = r.ran; at = r.at; threw = r.threw; guide = r.guide ?? null; climbed++; moved = true; climb.world = worldText(world); climb.ran = ran; break;
       }
     }
