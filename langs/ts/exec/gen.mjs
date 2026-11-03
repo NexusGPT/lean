@@ -269,7 +269,9 @@ export function generator(seed, defs = {}, literals = [], startEdge = 0, strings
 }
 
 // the i-th input set for a unit: a list of argument values; each call gets a fresh generator seeded by (seed, i)
-export function inputsFor(spec, seed, i, env) {
+// `prefix` (lane w9bj): the path of each drawn argument's fakes, `arg<k>` by default; a constructor's arguments drawn beside a
+// method's are `ctor<k>` (new-unit.mjs memberCall), so the requests of each are told apart
+export function inputsFor(spec, seed, i, env, prefix = 'arg') {
   // a shaped spec walks its boundaries from its first generated input (`walkFrom`: the inputs before it are enumerated
   // heaps) for walkLength(spec) inputs, every combination of its boundaries once; the inputs after it are free draws
   // with listed values (knownLength) the known phase comes first and the walk after it (knownWidth: the walk's digit under
@@ -281,7 +283,7 @@ export function inputsFor(spec, seed, i, env) {
   const shaper = fams && fams.length ? Object.assign(reshaper(fams, seed * 1000003 + i, spec.strings ?? []), { turn: reachTurn(spec, i) }) : null;
   if (shaper && env && shaper.on.has('timer-order')) env.timerPerm = 1 + (reachTurn(spec, i) % 5); // the timers due at one instant fire in a legal order other than arm order (run.mjs observe and runTimers)
   const g = generator(seed * 1000003 + i, spec.defs ?? {}, spec.literals ?? [], i, spec.strings ?? [], spec.regexes ?? [], walk, generated >= 0 && generated % SPECIAL === SPECIAL - 1 ? Math.floor(generated / SPECIAL) : null, walkLength(spec), known, shaper);
-  const args = spec.params.map((p, k) => { const v = p.optional && g.rng() < 0.3 ? undefined : g.gen(p.spec, 0, env, `arg${k}`); return g.isListed(p) ? g.listed(p) : v; }); // a listed parameter takes its listed value in the known phase, its declared draw made first
+  const args = spec.params.map((p, k) => { const v = p.optional && g.rng() < 0.3 ? undefined : g.gen(p.spec, 0, env, `${prefix}${k}`); return g.isListed(p) ? g.listed(p) : v; }); // a listed parameter takes its listed value in the known phase, its declared draw made first
   if (shaper && shaper.on.has('proto-name-key')) spec.params.forEach((p, k) => { if (p.inputKey && typeof args[k] === 'string' && admitsAnyString(p.spec)) args[k] = shaper.keyString(args[k]); }); // a key into an object the caller passes names an Object.prototype member, its declared draw made first; a key of a literal type keeps its member
   const t = changedTurn(spec, i); if (t !== null) reachChanged(args, spec.changed, t, spec.defs ?? {}); // a changed-path input: the changed comparisons' targets after the declared draw
   return omitTrailing(args, spec.params, i);

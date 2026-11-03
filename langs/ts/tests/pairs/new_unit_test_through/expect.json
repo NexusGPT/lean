@@ -1,5 +1,5 @@
 {
- "why": "A unit no export names gets a test through the exported functions that call it (exec/new-test.mjs throughCallers, design/w9be-unexported-helpers.md): the caller's admitted calls that complete the helper's statements are the cases, the test imports and calls the caller, and the helper's mutants are killed through it. A helper only a class member calls keeps the member limit, the reason naming the member. Each row stays NEW, never PASS.",
+ "why": "A unit no export names gets a test through the exported functions that call it (exec/new-test.mjs throughCallers, design/w9be-unexported-helpers.md): the caller's admitted calls that complete the helper's statements are the cases, the test imports and calls the caller, and the helper's mutants are killed through it. A helper only a class member calls is tested through that member, on a receiver its constructor builds (lane w9bj, design/w9bj-methods.md). Each row stays NEW, never PASS.",
  "candidateOnly": [
   {
    "file": "candidate.ts",
@@ -22,9 +22,8 @@
    "unit": "cents",
    "verdict": "NEW",
    "records": [
-    { "kind": "new:coverage", "phase": "test", "reason": "called by Price.inCents, a member the runner cannot call by name" }
-   ],
-   "absent": ["new:proposed-test"]
+    { "kind": "new:proposed-test", "text": "const self = new Price(", "through": { "callers": ["Price.inCents"] }, "receiver": { "kind": "constructed", "class": "Price" }, "check": { "world": 0, "failed": 0 } }
+   ]
   }
  ]
 }
