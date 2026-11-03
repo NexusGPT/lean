@@ -172,6 +172,9 @@ export const MECHANISMS = {
   'budget-clock-worker': 'ci/supervise.mjs supervise: the ledger worker\'s deadline is a wall timer that kills the worker alone, not CPU seconds of the group with a far wall guard and a stall guard that kill the worker\'s whole tree (lane w9bk; tests/w9bk-cpu-budget.mjs)',
   'budget-clock-group-base': 'ci/group-clock.mjs groupOf: a pr.mjs that leads no session counts its process group\'s CPU from the group\'s start, not its own: a driver\'s cutime (every run it reaped before) is spent before the first unit (lane w9bk; tests/w9bk-cpu-budget.mjs)',
   'budget-clock-report': 'pr.mjs prWorker/workerStop: the run\'s stop record carries no clock, no CPU or wall seconds, no load and no cores, so a CPU stop and a wall stop read alike (lane w9bk; tests/w9bk-cpu-budget.mjs)',
+  // lane w9ca (tests/w9ca-reading-store.mjs drives them): the per-PR readings a mutant side shares with its parent
+  'w9ca-typed-wanted': 'typed.mjs typedReading `wanted` (pr.mjs: the files holding a unit the run checks or refuses): every compared file is decided, as before, not the files a row reads alone (lane w9ca; tests/w9ca-reading-store.mjs)',
+  'w9ca-store-verify': 'reading-store.mjs storedReading: a stored reading (LEAN_READING_STORE) is read back on its key alone, not only when every question of its build\'s trace (a file read, a path probed, a folder listed) gets the same answer now, so a change to a file the PR does not touch is read stale (lane w9ca; tests/w9ca-reading-store.mjs)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';
