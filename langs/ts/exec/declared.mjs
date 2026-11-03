@@ -106,7 +106,7 @@ export function refusalAt(spec, v, defs = {}, opts = {}, at = 'arg', depth = 0) 
   return here();
   function here() {
     const got = v === null ? 'null' : isFake(v) ? 'a fake' : Array.isArray(v) ? 'array' : typeof v;
-    return { at, answer, kind: spec.kind, ...(spec.narrowed ? { narrowed: true } : {}), ...(spec.name ? { name: String(spec.name).slice(0, 60) } : spec.kind === 'ref' ? { name: String(spec.key).slice(0, 60) } : {}), got };
+    return { at, answer, kind: spec.kind, ...(spec.narrowed ? { narrowed: true } : {}), ...(spec.unresolved ? { unresolved: true } : {}), ...(spec.name ? { name: String(spec.name).slice(0, 60) } : spec.kind === 'ref' ? { name: String(spec.key).slice(0, 60) } : {}), got };
   }
 }
 

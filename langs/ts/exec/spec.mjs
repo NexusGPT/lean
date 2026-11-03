@@ -51,7 +51,7 @@ export function specOf(file, unitName, opts = {}) {
   let budget = 20000; // shape nodes; a type with a very large closure (a database client) ends in opaque leaves
   function spec(t, depth = 0) {
     const f = t.flags;
-    if (f & (TF.Any | TF.Unknown)) return { kind: 'opaque' };
+    if (f & (TF.Any | TF.Unknown)) return t.intrinsicName === 'error' ? Object.defineProperty({ kind: 'opaque' }, 'unresolved', { value: true }) : { kind: 'opaque' }; // (lane w9av) the checker's error type: a name the program cannot resolve (a package with no declarations in the checkout); not enumerable, so the spec's serialised form is unchanged
     if (f & TF.Null) return { kind: 'null' };
     if (f & (TF.Undefined | TF.Void)) return { kind: 'undefined' };
     if (depth > 5 || budget-- <= 0) return { kind: 'opaque' };
