@@ -239,12 +239,19 @@ function sideProbes(file, tag, sf, changed, reach) {
 // primitive pairs that did not meet (for a lookup: the argument and the collection's first primitive keys or elements)
 const MEET_OPS = new Set([ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken]);
 const MEET_LOOKUPS = new Set(['get', 'has', 'includes', 'indexOf']);
+const ABSORB_OPS = new Set([ts.SyntaxKind.AmpersandToken, ts.SyntaxKind.AsteriskToken]);
+const unparen = (e) => { while (e && ts.isParenthesizedExpression(e)) e = e.expression; return e; };
 export function meetTable(sf, spans) {
   const out = [];
   const visit = (n) => {
     const s = n.getStart?.(sf) ?? n.pos;
     if (spans.some(([a, b]) => s >= a && n.end <= b)) {
-      if (ts.isBinaryExpression(n) && MEET_OPS.has(n.operatorToken.kind)) out.push({ k: out.length, key: keyOf(n), kind: 'compare' });
+      if (ts.isBinaryExpression(n) && MEET_OPS.has(n.operatorToken.kind)) {
+        out.push({ k: out.length, key: keyOf(n), kind: 'compare' });
+        // a flag or product compared with 0 (`(e.f & DESTROYED) !== 0`, `n * w === 0`): 0 absorbs, so an operand at 0
+        // decides it; each operand is probed (`state.mz`) and one the draws made nonzero is met with 0
+        if (!broken('w9bm-absorb')) for (const [x, y] of [[n.left, n.right], [n.right, n.left]]) { const lit = unparen(y), e = unparen(x); if (ts.isNumericLiteral(lit) && Number(lit.text) === 0 && ts.isBinaryExpression(e) && ABSORB_OPS.has(e.operatorToken.kind)) out.push({ k: out.length, key: keyOf(e), kind: 'absorb' }); }
+      }
       else if (ts.isCallExpression(n) && n.arguments.length === 1 && !n.questionDotToken && ts.isPropertyAccessExpression(n.expression) && !n.expression.questionDotToken && ts.isIdentifier(n.expression.name) && MEET_LOOKUPS.has(n.expression.name.text) && n.expression.expression.kind !== ts.SyntaxKind.SuperKeyword && !ts.isSpreadElement(n.arguments[0])) out.push({ k: out.length, key: keyOf(n), kind: 'lookup' });
     }
     ts.forEachChild(n, visit);
@@ -267,6 +274,7 @@ export function meetMarks(sites, abs, stateName) {
       const e = byKey.get(keyOf(o));
       if (!e || n.kind !== o.kind) return n;
       if (e.kind === 'compare' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('ml', e.k, n.left), n.operatorToken, call('m', e.k, n.right));
+      if (e.kind === 'absorb' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('mz', e.k, n.left), n.operatorToken, call('mz', e.k, n.right));
       if (e.kind === 'lookup' && ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.arguments.length === 1) return f.updateCallExpression(n, f.updatePropertyAccessExpression(n.expression, call('ml', e.k, n.expression.expression), n.expression.name), n.typeArguments, [call('m', e.k, n.arguments[0])]);
       return n;
     };
@@ -336,6 +344,11 @@ export function unblockChanges(answered, threw) {
     out.push(p.startsWith('fault:') ? { at: ['world', p], op: 'world-kind', value: 'ok', tier: MEET_TIER, unblock: true } : { at: ['world', p], op: 'world-kind', value: 'fake', tier: MEET_TIER, unblock: true });
   }
   return out;
+}
+// an operand of a flag or product compared with 0 (meetTable 'absorb'): met with 0 when the draws made it nonzero
+export function absorbPairOf(v) {
+  if (isHandle(v)) return { a: undefined, at: String(v.__fakePath), bs: [0] };
+  return typeof v === 'number' && v !== 0 && !Number.isNaN(v) ? { a: v, bs: [0] } : null;
 }
 // what a meet probe holds of the left value: a real Map's or Set's keys, an array's elements (never a fake's), else the value
 export function meetHeld(v) {

@@ -1,0 +1,9 @@
+{
+ "why": "An imported module's state cell (exec/run.mjs stateCellsOf and the sandbox load; design/w9bm-world-decided.md). announce reads the scope the program entered, an exported `let` of ./context that starts null and that context's setter installs while the program runs; it notifies the scope's owner unless the scope is closed, and the candidate drops the notify. Lane B read the cell at its load value, null, so every input threw at its first read: PASS-bounded on 9168ebf6b2 and under LEAN_BREAK=w9bm-module-state. With the mechanism the cell, read at run time while the program has set none, is a world answer (`state:context.ts.current`, the untyped menu): WITNESS.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": { "announce": "WITNESS" },
+ "bUnder": { "LEAN_BREAK=w9bm-module-state": { "announce": "PASS-bounded" } },
+ "break": [{ "mechanism": "w9bm-module-state", "b": { "announce": "PASS-bounded" } }]
+}

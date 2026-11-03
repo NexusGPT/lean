@@ -161,6 +161,8 @@ export const MECHANISMS = {
   'w9bm-unblock': 'exec/search.mjs unblockChanges + searchInputs `further` + exec/run.mjs keepBlock: a run that threw keeps the untyped answers that stopped it, and a run that went further but reached no target is not climbed (lane w9bm; tests/w9bm-world-decided.mjs, pair world_unblock)',
   'w9bm-free-this': 'exec/spec.mjs readsOwnThis + exec/run.mjs pickUnit: a free function whose own body reads an undeclared `this` is called with `this` undefined, so its first read throws on every input (lane w9bm; tests/w9bm-world-decided.mjs, pair world_free_this)',
   'w9bm-define-on-handle': 'exec/fake.mjs defineProperty trap: Object.defineProperty on a handle of the world falls on the proxy\'s hidden target, unrecorded and never read back (lane w9bm; tests/w9bm-world-decided.mjs, pair world_define_handle)',
+  'w9bm-module-state': 'exec/run.mjs stateCellsOf + sandbox load: an imported module\'s exported state cell (a `let` that starts absent and a function of its module assigns) is read at its load value at every call, never answered by the world (lane w9bm; tests/w9bm-world-decided.mjs, pair world_module_state)',
+  'w9bm-absorb': 'exec/search.mjs meetTable \'absorb\' + absorbPairOf + exec/run.mjs siteState.mz: an operand of a flag or product compared with 0 is not met with 0 (lane w9bm; tests/w9bm-world-decided.mjs, pair world_flag_zero, with w9bm-unblock)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';

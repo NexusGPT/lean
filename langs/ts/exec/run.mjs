@@ -43,7 +43,7 @@ import { bridgeGlobal, bridgeCounts, isBridgeName } from './bridge.mjs';
 import { netMode, netFlags, denyNetwork, networkDenied, deniedAttempts, sandboxEntry } from './net-deny.mjs';
 import { currentSandboxList, applyList, guardSpawn, spawnRefusals } from './sandbox-list.mjs';
 import { factMarks, factHook } from './callee-trace.mjs'; // the per-callee fact's record: every call site of the pair's files (lane w8e, callee-facts.mjs)
-import { searchPlan, branchMarks, valueMarks, meetMarks, meetHeld, meetPairOf, worldMeetChanges, unblockChanges, seenValue, outcomeOf, searchInputs, searchWorld, worldText, applyRecipe, changesOf, recipeText, SEARCH_SHARE, REACH_CEILING } from './search.mjs';
+import { searchPlan, branchMarks, valueMarks, meetMarks, meetHeld, meetPairOf, absorbPairOf, worldMeetChanges, unblockChanges, seenValue, outcomeOf, searchInputs, searchWorld, worldText, applyRecipe, changesOf, recipeText, SEARCH_SHARE, REACH_CEILING } from './search.mjs';
 import { keepDifference, WITNESS_SITES, WITNESS_SHARE } from './sites.mjs';
 
 const require = createRequire(import.meta.url);
@@ -163,6 +163,26 @@ let probes = null;
 export const setProbes = (m) => { probes = m; }; // a candidate-only run's probes (new-unit.mjs newUnitProbes): the NEW path's reach, the same hooks
 // the files whose call sites lane B records for the callee facts (callee-trace.mjs): the pair's two files while runPair runs
 let factFiles = new Set();
+// (lane w9bm, design/w9bm-world-decided.md) the module's state cells: an exported top-level `let` or `var` that starts
+// absent (no initialiser, null, undefined, void 0) and that a function of the module assigns: the current effect, the
+// active batch, the context a setter installs while the program runs. Syntax only. At a call the cell holds what the
+// program set before it, which lane B does not know: the world answers it (sandbox load, below)
+export function stateCellsOf(sf) {
+  const absent = (e) => !e || e.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(e) && e.text === 'undefined') || ts.isVoidExpression(e);
+  const cells = new Set();
+  for (const st of sf.statements) {
+    if (!ts.isVariableStatement(st) || !st.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) || (st.declarationList.flags & ts.NodeFlags.Const)) continue;
+    for (const d of st.declarationList.declarations) if (ts.isIdentifier(d.name) && absent(d.initializer)) cells.add(d.name.text);
+  }
+  if (!cells.size) return [];
+  const assigned = new Set();
+  const walk = (n, inFn) => {
+    if (inFn && ts.isBinaryExpression(n) && n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && n.operatorToken.kind <= ts.SyntaxKind.LastAssignment && ts.isIdentifier(n.left) && cells.has(n.left.text)) assigned.add(n.left.text);
+    ts.forEachChild(n, (c) => walk(c, inFn || ts.isFunctionLike(n)));
+  };
+  walk(sf, false);
+  return [...assigned];
+}
 function compileWithSites(src, tsName, abs) {
   const define = fileClassFieldsDefine(abs, fieldsProject);
   const probe = probes?.get(abs) ?? null;
@@ -221,7 +241,7 @@ function compileWithSites(src, tsName, abs) {
   const a = functions(original), b = functions(marked);
   if (a.length !== b.length) throw new Error('statement markers changed the function count');
   b.forEach((text, i) => rememberFunctionSource(text, a[i]));
-  const compiled = { src, define, probe, fact, sites, stateName, callbackName, globalName, callbacks: callbacks.map(u => ({ name: u.name, inBody: !!u.enclosingUnit })), js: marked + unitShim(src, tsName, shadowed.has('Object') ? `${globalName}.Object` : 'Object') + bindingsShim, early: () => earlyUnitShim(src, tsName, shadowed.has('Object') ? `${globalName}.Object` : 'Object') };
+  const compiled = { src, define, probe, fact, sites, stateName, callbackName, globalName, stateCells: stateCellsOf(sf), callbacks: callbacks.map(u => ({ name: u.name, inBody: !!u.enclosingUnit })), js: marked + unitShim(src, tsName, shadowed.has('Object') ? `${globalName}.Object` : 'Object') + bindingsShim, early: () => earlyUnitShim(src, tsName, shadowed.has('Object') ? `${globalName}.Object` : 'Object') };
   siteCompiles.set(abs, compiled);
   return compiled;
 }
@@ -658,6 +678,7 @@ export function sandbox(env, root) {
   // argument) recorded against it while the search lists its meets; both go back unchanged. A stack per site, so a
   // comparison whose right side runs the same site again pairs its own values
   env.siteState.ml = (file, k, v) => { if (env.siteState.meets) { const key = `${file}:${k}`; const st = (env.siteState.meetHeld ??= new Map()); if (!st.has(key)) st.set(key, []); st.get(key).push(meetHeld(v)); } return v; };
+  env.siteState.mz = (file, k, v) => { const ms = env.siteState.meets; if (ms && ms.length < 64) { const pair = absorbPairOf(v); if (pair && !ms.some((x) => Object.is(x.a, pair.a) && x.at === pair.at && x.bs.length === 1 && x.bs[0] === 0)) ms.push(pair); } return v; }; // an operand of a flag or product compared with 0 (search.mjs meetTable 'absorb')
   env.siteState.m = (file, k, v) => { const st = env.siteState.meetHeld?.get(`${file}:${k}`); const held = st?.pop(); if (held && env.siteState.meets && env.siteState.meets.length < 64) { const got = meetPairOf(held, v); for (const pair of !got ? [] : Array.isArray(got) ? got : [got]) if (!env.siteState.meets.some((x) => Object.is(x.a, pair.a) && x.at === pair.at && x.bs.length === pair.bs.length && x.bs.every((b, i) => Object.is(b, pair.bs[i])))) env.siteState.meets.push(pair); } return v; };
   env.siteState.v = (file, k, v) => { if (env.siteState.values && probes?.has(file)) { env.siteState.values.push(seenValue(v)); env.siteState.valueAt.push(env.answered.length); } return v; }; // a value probe of a changed line (search.mjs valueMarks): its value, by a reading that runs no code of the program, the value goes back unchanged
   const react = reactRuntime(env);
@@ -819,6 +840,20 @@ export function sandbox(env, root) {
       capture(name, fn) { callbacks.units.get(name).instances.push(fn); return fn; },
     };
     const evaluated = wrapper.call(mod.exports, mod.exports, req, mod, abs, path.dirname(abs), env.siteState, callbacks, g); // g: the global object, which the emit's prologue reads an intrinsic the file shadows from (intrinsicPrologue)
+    // (lane w9bm, design/w9bm-world-decided.md) an imported module's state cells (stateCellsOf; never the pair's own two
+    // files, whose state lane B reads after the call): read at run time while the program has set none, a cell still
+    // absent is answered by the world (fake.mjs answer, `state:<file>.<name>`, the untyped menu, so the reach search may
+    // set it to a handle when a run stopped at it); a write of the program's is its value from then on. While modules
+    // load, the cell is what its module made. LEAN_BREAK=w9bm-module-state: the load's value at every read
+    if (compiled.stateCells.length && !factFiles.has(abs) && !probes?.has(abs) && !broken('w9bm-module-state') && mod.exports && typeof mod.exports === 'object') {
+      const rel = path.relative(root || path.dirname(abs), abs);
+      for (const name of compiled.stateCells) {
+        const d = Object.getOwnPropertyDescriptor(mod.exports, name);
+        if (!d || !('value' in d) || !d.configurable || (d.value !== null && d.value !== undefined)) continue;
+        let value = d.value, written = false;
+        Object.defineProperty(mod.exports, name, { enumerable: d.enumerable, configurable: true, get() { if (!written && !env.loading && (value === null || value === undefined)) return env.answer(`state:${rel}.${name}`); return value; }, set(v) { written = true; value = v; } });
+      }
+    }
     if (awaits && evaluated && typeof evaluated.then === 'function') { const paused = (env.pausedBodies ??= new Set()); paused.add(mod); evaluated.then(() => paused.delete(mod), (e) => { mod.lateError = e; paused.delete(mod); }); } // a body still waiting at an await is paused (dropLoadTimers)
     (env.callbackUnits ??= new Map()).set(mod.exports, callbacks);
     return mod.exports;
