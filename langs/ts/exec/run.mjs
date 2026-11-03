@@ -624,7 +624,7 @@ export function sandbox(env, root) {
   env.siteState.f = factHook(env); // a marked call site (callee-trace.mjs): recorded when env.factLog is set, else the call as written
   env.siteState.b = (file, k, v) => { const hits = env.siteState.hits, p = hits && probes?.get(file); if (p) { const key = p.keys.b[k]; hits.add(outcomeOf(p.table[k], v) === 'T' ? key.T : key.F); if (key.s) hits.add(key.s); } return v; }; // a branch probe (search.mjs): the outcome is recorded while the unit runs, the value goes back unchanged; a branch that is a changed statement's point also records that statement
   env.siteState.r = (file, id, v) => { const hits = env.siteState.hits, p = hits && probes?.get(file); if (p) hits.add(p.keys.r[id]); return v; }; // a changed statement's probe (search.mjs reachTable): its point was evaluated
-  env.siteState.v = (file, k, v) => { if (env.siteState.values && probes?.has(file)) { env.siteState.values.push(seenValue(v)); env.siteState.valueAt.push(env.answered.length); } return v; }; // a value probe of a changed line (search.mjs valueMarks): its value, by a reading that runs no code of the program, the value goes back unchanged
+  env.siteState.v = (file, k, v) => { if (env.siteState.values && probes?.has(file)) { env.siteState.values.push(seenValue(v)); env.siteState.valueAt.push(env.answered.length); if (probes.get(file).values?.[k]?.own !== false) env.siteState.ranOwn = true; } return v; }; // a value probe of a changed line (search.mjs valueMarks): its value, by a reading that runs no code of the program, the value goes back unchanged
   const react = reactRuntime(env);
   const epoch = CLOCK_EPOCH;
   const dateNow = (...args) => epoch + env.clock('Date.now', args);
@@ -1788,7 +1788,7 @@ async function runPairOnce(opts) {
     return { kind: threw ? 'throw' : 'return', ...(drive ? { in: 'drive' } : {}), file: site?.file ? path.relative(roots.parent, site.file) : null, line: site?.start ?? null, ...(by ? { by } : {}), world: fault ? `fault:${fault}` : last ? `${last.path} = ${last.kind}` : null };
   };
   const executedOf = (sides) => {
-    if (valueSiteCount > 0) return sides.parent.env.siteState.values.length + sides.candidate.env.siteState.values.length > 0;
+    if (valueSiteCount > 0) return !!(sides.parent.env.siteState.ranOwn || sides.candidate.env.siteState.ranOwn); // a value site that evaluates the change itself (search.mjs valueSites own), not one that only creates the function holding it
     if (!reach || !sPlan?.statements?.length) return null;
     const hits = hitsOf(sides); return sPlan.statements.some((t) => hits.has(t));
   };
@@ -1823,7 +1823,7 @@ async function runPairOnce(opts) {
       await new Promise((r) => setImmediate(r)); // let load-time continuations settle
       env.trace.length = 0; env.pending.length = 0; env.calls.clear(); dropLoadTimers(env); // what the module did while loading is not the unit's behaviour
       if (probes) env.siteState.hits = new Set(); // the branches the call reaches, not the load
-      env.answered.length = 0; env.worldSet = world?.length ? new Map(world) : null; if (probes) { env.siteState.values = []; env.siteState.valueAt = []; }
+      env.answered.length = 0; env.worldSet = world?.length ? new Map(world) : null; if (probes) { env.siteState.values = []; env.siteState.valueAt = []; env.siteState.ranOwn = false; }
       if (wPlan) { let at = env.siteState.current, ran = 0; const frames = new Set(); Object.defineProperty(env.siteState, 'current', { get: () => at, set: (v) => { at = v; ran++; if (v && frames.size < 4096) frames.add(v); }, enumerable: true, configurable: true }); env.siteState.ran = () => ran; env.siteState.frames = () => frames; } // the statements the call runs, every loaded file (each statement mark sets current): how far a world search's run got // the world answers and the changed lines' values of the call, not the load; a world recipe's answers (search.mjs searchWorld)
       let inputs;
       captureActive(env, false);

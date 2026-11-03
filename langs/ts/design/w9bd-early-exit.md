@@ -59,10 +59,14 @@ drawn argument the unit calls (`$t: MessageFormatter`, an unresolved type) belon
 ## 2. search-past-exit: an exit on every input is a search target
 
 `exec/search.mjs searchWorld`: each start now carries `executed`, set by `exec/run.mjs executedOf`. It is true when
-a value probe on the changed lines fired on either side (the w9l value sites). Where the changed lines hold no value
-site, it is true when a changed statement completed (the w9i reach probes). It is null when no probe can tell. Value
-sites come first because a completed declaration is not an executed edit: immich's `const Rate = { onAction: () =>
-… }` completes on two draws, but the arrow never runs.
+an *own* value probe on the changed lines fired on either side. A w9l value site is own (`valueSites`, `own`) when it
+evaluates a changed line itself: a token of a changed line lies in it outside every function the value only creates.
+A property's name and the punctuation do not count, because they evaluate nothing. Where the changed lines hold no
+value site, `executed` is true when a changed statement completed (the w9i reach probes). It is null when no probe can
+tell. The `own` rule exists because building a value is not running the edit inside it. immich's `const Rate = {
+title: …, onAction: ({ event }) => handleRate(…) }` is built on two draws. Its initializer is a value site whose
+lines include the changed line 227, but the arrow never runs: the initializer is not own, and the three sites inside
+the arrow are.
 
 When every start has `executed === false`, the search climbs the draws first ("exit climbs"):
 
@@ -86,11 +90,16 @@ What the exits' leaves are, and what this reaches:
 
 - `labels` in the pair: an `await i18n.translate(k)` per key over 50 keys rejects every input at a seeded fault.
   The leaf is the fault; one move takes it back and the sides differ.
-- typescript-go: the leaves are the dead answers and faults in `getExe`. One move (`arg0.extension = fake`) takes a
-  draw from a throw in `getExe` to the `return false` at line 294. That return is the branch `exe.path !==
-  this.exe?.path`: two world-derived values that must be equal for line 298 to run. No answer in the menu makes two
-  reads equal (a guide would have to set `this.exe.path` to the value `getExe` computed). That leaf stays out of
-  reach.
+- typescript-go: the leaves are the dead answers and faults in `getExe`, then the branch `exe.path !==
+  this.exe?.path` at line 294.
+  - One move (`arg0.extension = fake`) takes a draw from a throw in `getExe` to the `return false` at line 294.
+  - Climbing from that return, the latest answers come first. `arg0.extension.packageJSON = fake` and
+    `arg0.asAbsolutePath()#1 = undefined` leave `exe.path` undefined, equal to the unset `this.exe?.path`.
+  - The run passes the branch and the parent's line 298 (`appendLine`, dropped by the mutant) runs. The sides differ
+    in the trace there: WITNESS, `source: world`, from draw 7.
+  - The two reads are equal through absence. When a value computed from the world must equal a receiver's non-absent
+    field, no answer in the menu makes them equal; a guide would have to set the field to the computed value. That
+    case stays out of reach.
 - immich: the faults and dead answers before the return. Whether the climbs get the unit to return and its drive to
   run line 227 is measured in the result file. A drive that does run it then meets `event instanceof KeyboardEvent`
   on a drawn event, false for every handle.
@@ -123,9 +132,9 @@ ROW_KEYS must list `unreached` for the instance file to keep it (told to the lea
 - `exec/fake.mjs`: `Environment.answer`, `Environment.drawn`, `Environment.calledHere` (new).
 - `exec/called.mjs`: new module (`calledTable`, `callsMember`, `noteSource`).
 - `exec/fakes/lib/index.mjs`: `libraryFake`, `withRecorded` (new).
-- `exec/search.mjs`: `searchWorld` (exit climbs, the keep rule, the move order of an exit climb, the summary).
+- `exec/search.mjs`: `searchWorld` (exit climbs, the keep rule, the move order of an exit climb, the summary); `valueSites` (`own`).
 - `exec/run.mjs`:
-  - `compileWithSites` (notes the source);
+  - `compileWithSites` (notes the source); `siteState.v`, the value probe (`ranOwn`); `mountSides` (resets it);
   - in `runPairOnce`: `executedOf`, `exitOf` and `engineRaisedError` (new); the world starts and runs carry
     `executed`; the input search's runs count toward it; `bound.unreached`.
 - `pr.mjs`: the row's `unreached`.

@@ -256,7 +256,13 @@ export function valueSites(sf, unit, changed) {
   // a condition inside a value the reading already holds adds nothing that value does not show (a side that adds the
   // condition would only count one value more): it is read where no enclosing value reads it
   const inside = (c) => out.some((v) => !v.cond && v.pos <= c.pos && c.end <= v.end);
-  return out.filter((e) => !e.cond || !inside(e)).map((e, k) => ({ k, key: e.key }));
+  // own (design/w9bd-early-exit.md): the value evaluates a changed line itself, one outside every function the value
+  // only creates (an object literal whose method holds the change computes without running it; a property's name and
+  // the punctuation on the line evaluate nothing); the world search's
+  // `executed` counts only these (run.mjs executedOf)
+  const ownOn = (n) => { let hit = false; const walk = (c) => { if (hit) return; if (c !== n && ts.isFunctionLike(c)) return; if (!c.getChildCount(sf)) { const inert = (c.kind >= ts.SyntaxKind.FirstPunctuation && c.kind <= ts.SyntaxKind.LastPunctuation) || ((ts.isPropertyAssignment(c.parent) || ts.isMethodDeclaration(c.parent)) && c.parent.name === c); if (!inert && changed.has(lineOf(c.getStart(sf)))) hit = true; return; } c.getChildren(sf).forEach(walk); }; walk(n); return hit; };
+  const nodes = new Map(); const index = (n) => { nodes.set(valueKey(n), n); ts.forEachChild(n, index); }; index(node);
+  return out.filter((e) => !e.cond || !inside(e)).map((e, k) => ({ k, key: e.key, own: ownOn(nodes.get(e.key)) }));
 }
 // the value marks: `state.v(file, k, value)` around each value site (the value comes back unchanged), after the branch marks
 export function valueMarks(sites, abs, stateName) {
