@@ -151,6 +151,7 @@ const anyHandle = (v) => JSON.stringify(v ?? null).includes('"$fn":"#');
 const refuse = (why, detail) => Object.assign(new Error(detail), { why });
 const WHY = {
   world: 'a call whose arguments or outcome hold a value of lean\'s world',
+  input: 'an input the test cannot build (an argument holds a handle lean drew for a type it cannot build)',
   driveWorld: 'a handed-out function whose outcome holds a value of the world',
   driveShape: 'a handed-out function lean could not drive to the end, a class, an iterator or a hook',
   unreached: 'a handed-out function the test reaches by no path from what the unit returned',
@@ -272,7 +273,7 @@ export function handedBody(c, { binding, dialect, isAsync, handedParams = null, 
 function usableCase(c, opts) {
   const plain = !c.drives?.length && !c.callbacks?.length && !holdsWorld(c.args) && !holdsWorld(c.outcome.returned ?? c.outcome.threw);
   if (plain) return { ok: true };
-  if (!c.drives?.length && !c.callbacks?.length) return { why: 'world' };
+  if (!c.drives?.length && !c.callbacks?.length) return { why: holdsWorld(c.args) ? 'input' : 'world' }; // (lane w9av) an argument the call never read stays lean's handle: no test builds it
   if (broken('new-test-drives') && c.drives?.length) return { why: 'driveOff' };
   const spied = new Set((c.callbacks ?? []).map((x) => x.path)); // a drive that asked the world beyond a spied callback's calls: the drive's reason comes first
   if ((c.drives ?? []).some((d) => d.pending || [...(d.trace ?? []), ...(d.omitted ?? []).flatMap((x) => x.trace ?? [])].some((t) => !(t.op === 'call' && spied.has(t.path))))) return { why: 'driveWorld' };

@@ -38,7 +38,7 @@ function lean(args, mechanism) {
 const records = (r) => r.certificate?.newUnit?.records ?? [];
 const proposed = (r) => records(r).find((x) => x.kind === 'new:proposed-test') ?? null;
 const coverageTest = (r) => records(r).find((x) => x.kind === 'new:coverage' && x.phase === 'test') ?? null;
-const calc = path.join(fixtures, 'calc.ts'), handed = path.join(fixtures, 'handed.ts');
+const calc = path.join(fixtures, 'calc.ts'), handed = path.join(fixtures, 'handed.ts'), admitted = path.join(fixtures, 'admitted.ts');
 const cache = new Map();
 const run = (unit, file = calc, m = null, n = 24) => { const k = `${file}|${unit}|${m}|${n}`; if (!cache.has(k)) cache.set(k, lean(['--candidate', file, '--unit', unit, '--n', String(n)], m)); return cache.get(k); };
 
@@ -103,6 +103,11 @@ const checks = [
     const t = proposed(run('mapAll', handed, m)); const text = t?.text ?? '';
     const ok = !!t && t.callbacks?.cases >= 1 && t.callbacks.calls >= 1 && /const f = vi\.fn\(\)\.mockReturnValueOnce\(/.test(text) && /expect\(f\)\.toHaveBeenCalledTimes\([1-9]\)/.test(text) && /expect\(f\)\.toHaveBeenNthCalledWith\(1, /.test(text) && t.check?.passed === t.cases && t.statements.missed.length === 0;
     return { ok, detail: t ? `callbacks ${JSON.stringify(t.callbacks)}, ${text.split('\n').filter((l) => /vi\.fn|NthCalled/.test(l)).slice(0, 2).map((l) => l.trim()).join(' | ')}` : coverageTest(run('mapAll', handed, m))?.reason ?? 'no record' };
+  }],
+  ['w9av-unresolved', 'a parameter whose declared type the program cannot resolve admits lean\'s handle; the writer names the input it cannot build', (m) => {
+    const r = run('spanLabel', admitted, m, 12); const d = r.certificate?.newUnit?.declaration?.inputs ?? {}; const c = coverageTest(r);
+    const ok = d.admitted > 0 && d.closed > 0 && !proposed(r) && !!c && /an input the test cannot build/.test(c.reason);
+    return { ok, detail: `admitted ${d.admitted} of ${d.drawn}, closed ${d.closed}; ${c?.reason ?? (proposed(r) ? 'a test was proposed' : 'no coverage record')}` };
   }],
   [null, 'a handed-out function that asks the world gets no test, with the reason', () => {
     const r = run('reader', handed); const c = coverageTest(r);

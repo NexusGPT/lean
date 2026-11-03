@@ -23,6 +23,12 @@ function own(v, k) {
   try { return k in v ? { unknown: true } : { absent: true }; } catch { return { unknown: true }; }
 }
 
+// (lane w9av, design/w9av-admitted-inputs.md) a declared type the program cannot resolve (spec.mjs `unresolved`: the
+// checker's error type, a package type with no declarations in the checkout) names a value lean cannot read, as a
+// service or a class it cannot build does: lean's handle stands for it as an input, every read of it a request of the
+// world, so a call is closed only when the unit never reads it. A plain draw for it stays 'unknown'.
+// LEAN_BREAK=w9av-unresolved: the handle is 'unknown' too, and no input of such a parameter is admitted
+const unresolvedHandle = (spec) => spec.kind === 'opaque' && !!spec.unresolved && !broken('w9av-unresolved');
 // opts.nullable: the project reads without strictNullChecks, so null and undefined are values of every type;
 // opts.side 'input' | 'output': a lean fake drawn for a handle type (a function, a service, a class) is built to the
 // declaration as an input; as an output it is the world's value and says nothing of the unit
@@ -31,7 +37,7 @@ export function member(spec, v, defs = {}, opts = {}, depth = 0) {
   if (opts.nullable && (v === null || v === undefined)) return 'yes';
   if (spec.kind === 'ref') return defs[spec.key] ? member(defs[spec.key], v, defs, opts, depth + 1) : 'unknown';
   if (spec.all) return 'yes'; // any or unknown at a parameter's top: every value, a handle too
-  if (isFake(v)) return opts.side === 'input' && ['function', 'service', 'class'].includes(spec.kind) ? 'yes' : 'unknown';
+  if (isFake(v)) return opts.side === 'input' && (['function', 'service', 'class'].includes(spec.kind) || unresolvedHandle(spec)) ? 'yes' : 'unknown';
   const m = (s, x) => member(s, x, defs, opts, depth + 1);
   if (spec.narrowed) return ['string', 'number', 'bigint', 'boolean'].includes(typeof v) && typeof v === spec.kind ? 'unknown' : 'no'; // a brand or a template literal type: some values of the primitive only
   switch (spec.kind) {
