@@ -166,7 +166,11 @@ export const setFieldsProject = (p) => { fieldsProject = p; }; // a caller that 
 // the branch probes of the input search (search.mjs branchMarks): the files of the pair under search, by absolute path,
 // each with its branch table and its side's tag; null when no search runs (LEAN_SEARCH, --search), and then nothing changes
 let probes = null;
-export const setProbes = (m) => { probes = m; }; // a candidate-only run's probes (new-unit.mjs newUnitProbes): the NEW path's reach, the same hooks
+export const setProbes = (m) => { probes = m; };
+// the files the loader reads from memory instead of the disk (design/w9cw-hunk-witnesses.md): the candidate with one hunk
+// reverted, by the absolute path it is loaded as (a sibling of the candidate, so its imports and project resolve as the
+// candidate's); the lane B worker may not write files
+const virtualFiles = new Map(); // a candidate-only run's probes (new-unit.mjs newUnitProbes): the NEW path's reach, the same hooks
 // the files whose call sites lane B records for the callee facts (callee-trace.mjs): the pair's two files while runPair runs
 let factFiles = new Set();
 // (lane w9bm, design/w9bm-world-decided.md) the module's state cells: an exported top-level `let` or `var` that starts
@@ -679,15 +683,15 @@ export function sandbox(env, root) {
   const cache = new Map();
   env.siteState = { current: null, completed: null, fault: null, files: Object.create(null), hits: null };
   env.siteState.f = factHook(env); // a marked call site (callee-trace.mjs): recorded when env.factLog is set, else the call as written
-  env.siteState.b = (file, k, v) => { const hits = env.siteState.hits, p = hits && probes?.get(file); if (p) { const key = p.keys.b[k]; hits.add(outcomeOf(p.table[k], v) === 'T' ? key.T : key.F); if (key.s) hits.add(key.s); } return v; }; // a branch probe (search.mjs): the outcome is recorded while the unit runs, the value goes back unchanged; a branch that is a changed statement's point also records that statement
-  env.siteState.r = (file, id, v) => { const hits = env.siteState.hits, p = hits && probes?.get(file); if (p) hits.add(p.keys.r[id]); return v; }; // a changed statement's probe (search.mjs reachTable): its point was evaluated
+  env.siteState.b = (file, k, v) => { const hits = env.siteState.hits, p = hits && probes?.get(file); if (p) { const key = p.keys.b[k]; hits.add(outcomeOf(p.table[k], v) === 'T' ? key.T : key.F); if (key.s) { hits.add(key.s); noteHunks(env, p.reachHunks?.[key.sid], 'statement'); } } return v; }; // a branch probe (search.mjs): the outcome is recorded while the unit runs, the value goes back unchanged; a branch that is a changed statement's point also records that statement
+  env.siteState.r = (file, id, v) => { const hits = env.siteState.hits, p = hits && probes?.get(file); if (p) { hits.add(p.keys.r[id]); noteHunks(env, p.reachHunks?.[id], 'statement'); } return v; }; // a changed statement's probe (search.mjs reachTable): its point was evaluated
   // a meet probe (search.mjs meetMarks, lane w9bm): the left value (a lookup's receiver) held, then the right (the
   // argument) recorded against it while the search lists its meets; both go back unchanged. A stack per site, so a
   // comparison whose right side runs the same site again pairs its own values
   env.siteState.ml = (file, k, v) => { if (env.siteState.meets) { const key = `${file}:${k}`; const st = (env.siteState.meetHeld ??= new Map()); if (!st.has(key)) st.set(key, []); st.get(key).push(meetHeld(v)); } return v; };
   env.siteState.mz = (file, k, v) => { const ms = env.siteState.meets; if (ms && ms.length < 64) { const pair = absorbPairOf(v); if (pair && !ms.some((x) => Object.is(x.a, pair.a) && x.at === pair.at && x.bs.length === 1 && x.bs[0] === 0)) ms.push(pair); } return v; }; // an operand of a flag or product compared with 0 (search.mjs meetTable 'absorb')
   env.siteState.m = (file, k, v) => { const st = env.siteState.meetHeld?.get(`${file}:${k}`); const held = st?.pop(); if (held && env.siteState.meets && env.siteState.meets.length < 64) { const got = meetPairOf(held, v); for (const pair of !got ? [] : Array.isArray(got) ? got : [got]) if (!env.siteState.meets.some((x) => Object.is(x.a, pair.a) && x.at === pair.at && x.bs.length === pair.bs.length && x.bs.every((b, i) => Object.is(b, pair.bs[i])))) env.siteState.meets.push(pair); } return v; };
-  env.siteState.v = (file, k, v) => { if (env.siteState.values && probes?.has(file)) { env.siteState.values.push(seenValue(v)); env.siteState.valueAt.push(env.answered.length); if (probes.get(file).values?.[k]?.own !== false) env.siteState.ranOwn = true; } return v; }; // a value probe of a changed line (search.mjs valueMarks): its value, by a reading that runs no code of the program, the value goes back unchanged
+  env.siteState.v = (file, k, v) => { if (env.siteState.values && probes?.has(file)) { const p = probes.get(file); env.siteState.values.push(seenValue(v)); env.siteState.valueAt.push(env.answered.length); env.siteState.valueKeys?.push(k); if (p.values?.[k]?.own !== false) { env.siteState.ranOwn = true; noteHunks(env, p.valueHunks?.[k], 'value'); } } return v; }; // a value probe of a changed line (search.mjs valueMarks): its value, by a reading that runs no code of the program, the value goes back unchanged; valueKeys: which site each value is (the hunks' reading, design/w9cw-hunk-witnesses.md)
   const react = reactRuntime(env);
   const epoch = CLOCK_EPOCH;
   const dateNow = (...args) => epoch + env.clock('Date.now', args);
@@ -772,7 +776,7 @@ export function sandbox(env, root) {
     try { const out = loadDefining(abs); if (!wasLoading && env.exports === undefined) env.exports = out; return out; } finally { env.loading = wasLoading; crumb.loading = wasCrumb; if (!wasLoading) resetEscapes(env); } // the module has loaded: the unit's functions are numbered from here (fake.mjs resetEscapes)
   }
   function loadInner(abs) {
-    const src = fs.readFileSync(abs, 'utf8');
+    const src = virtualFiles.get(abs) ?? fs.readFileSync(abs, 'utf8');
     const tsName = /\.(mjs|cjs|js)$/.test(abs) ? abs.replace(/\.(mjs|cjs|js)$/, '.ts') : abs; // a script file is read as TypeScript so its imports become requires
     const src2 = src.replace(/\bimport\.meta\.url\b/g, JSON.stringify('file://' + abs)).replace(/\bimport\.meta\b/g, '({})'); // a script's import.meta under CommonJS
     const compiled = compileWithSites(src2, tsName, abs);
@@ -881,6 +885,9 @@ function unitFunctionOf(exportsObj, spec) {
     const d = Object.getOwnPropertyDescriptor(spec.isStatic ? Cls : Cls.prototype, member); return typeof d?.value === 'function' ? d.value : null;
   } catch { return null; }
 }
+// the hunks a run ran (design/w9cw-hunk-witnesses.md), in the order it first ran them, and by what: a changed statement
+// of the hunk completed (`statement`: the reach probes) or an own value of its changed lines computed (`value`)
+const noteHunks = (env, ids, by) => { const S = env.siteState; if (!ids || !ids.length || !S.ranHunks) return; for (const h of ids) { if (!S.ranHunks.includes(h)) S.ranHunks.push(h); const list = by === 'value' ? S.ranValue : S.ranStatement; if (!list.includes(h)) list.push(h); } };
 export function pickUnit(exportsObj, spec, env) {
   const callback = env.callbackUnits?.get(exportsObj)?.units.get(spec.unit);
   if (callback) {
@@ -1927,6 +1934,93 @@ async function runPairOnce(opts) {
     const falsy = P.values.length === C.values.length && P.values.every((v, k) => v === C.values[k] || (FALSY_SEEN.has(v) && FALSY_SEEN.has(C.values[k])));
     return { infected: true, at: Math.min(atOf(P), atOf(C)), ...(falsy ? { falsy: true } : {}) };
   };
+  // ----- the hunks (design/w9cw-hunk-witnesses.md): the pair's changed regions (search.mjs changedLines), each a target
+  // of the search on its own. A witness is attributed to the hunk its site lies in, else to the first hunk its input ran;
+  // past the first witness the search goes on for the hunks with no witness yet; the record says per hunk what lean found
+  const hunkPlan = sPlan && !sPlan.error && sPlan.hunks ? sPlan : wPlan && wPlan.hunks ? wPlan : null, allHunks = hunkPlan?.hunks ?? [], hunks = allHunks.filter((h) => h.unit); // allHunks: the file pair's, by id; hunks: the unit's own (the search's goals, the record)
+  const valueHunksOf = (side) => probes?.get(path.resolve(side === 'parent' ? parent : candidate))?.valueHunks ?? [];
+  const hunkHasValue = allHunks.map((h) => ['parent', 'candidate'].some((s) => valueHunksOf(s).some((ids) => ids.includes(h.id)))); // a hunk some value site of the unit spans: its running is its values' computing (w9bd `own`); one with none, a changed statement's completing
+  const ranHunksOf = (sides) => { const out = []; for (const s of [sides.parent, sides.candidate]) for (const h of s.env.siteState.ranHunks ?? []) if (!out.includes(h)) out.push(h); return out; };
+  // the view of a run the hunks' reading keeps: the hunks it ran and how, and each side's values with their sites, so the
+  // run's `executed` and `infected` can be read for any set of hunks later (the goals of the search past a witness)
+  const viewOf = (sides) => { const S = sides.parent.env.siteState, T = sides.candidate.env.siteState; return { ran: ranHunksOf(sides), value: new Set([...(S.ranValue ?? []), ...(T.ranValue ?? [])]), statement: new Set([...(S.ranStatement ?? []), ...(T.ranStatement ?? [])]), values: { parent: { values: S.values ?? [], valueAt: S.valueAt ?? [], valueKeys: S.valueKeys ?? [] }, candidate: { values: T.values ?? [], valueAt: T.valueAt ?? [], valueKeys: T.valueKeys ?? [] } } }; };
+  const executedIn = (view, goals) => [...goals].some((h) => (hunkHasValue[h] ? view.value.has(h) : view.statement.has(h)));
+  const infectionIn = (view, goals) => { // infectionOf over the value sites of the goal hunks alone
+    const pick = (side) => { const V = view.values[side], H = valueHunksOf(side); const out = { values: [], valueAt: [] }; V.values.forEach((v, j) => { const k = V.valueKeys[j]; if ((H[k] ?? []).some((h) => goals.has(h))) { out.values.push(v); out.valueAt.push(V.valueAt[j]); } }); return out; };
+    const P = pick('parent'), C = pick('candidate');
+    if (JSON.stringify(P.values) === JSON.stringify(C.values)) return { infected: false, at: null };
+    let j = 0; while (j < P.values.length && j < C.values.length && P.values[j] === C.values[j]) j++;
+    const atOf = (S) => (j < S.valueAt.length ? S.valueAt[j] : Infinity);
+    const falsy = P.values.length === C.values.length && P.values.every((v, k) => v === C.values[k] || (FALSY_SEEN.has(v) && FALSY_SEEN.has(C.values[k])));
+    return { infected: true, at: Math.min(atOf(P), atOf(C)), ...(falsy ? { falsy: true } : {}) };
+  };
+  // the attribution of a difference (rule 1): the hunk whose lines hold its site (the candidate line, else the parent's).
+  // A site in no hunk (a downstream line: a callee's statement, the return a changed value flows to) is attributed by
+  // reversion on that input: the candidate with one hunk put back to the parent's text runs on the same input (its draw,
+  // recipe and world answers), and the hunk whose reversion changes the candidate's observation is one the difference
+  // needs: the first such in the order the input ran them. A reversion that leaves the code broken (a ReferenceError the
+  // candidate does not throw: the hunk declares a name the others use) counts only when no other does. An input that
+  // ran one hunk of the unit needs no reversion; one that ran none leaves the difference unattributed. The reversions
+  // are at most REVERTED_HUNKS single-side runs per input, once per input. LEAN_BREAK=hunk-attribution: none
+  const REVERTED_HUNKS = 8;
+  const revertedTexts = new Map();
+  const revertedText = (id) => {
+    if (!revertedTexts.has(id)) {
+      const h = allHunks[id], P = fs.readFileSync(parent, 'utf8').split('\n'), C = fs.readFileSync(candidate, 'utf8').split('\n');
+      const [a, b] = h.lines.candidate ?? [h.before.candidate, h.before.candidate - 1], [c, d] = h.lines.parent ?? [1, 0];
+      revertedTexts.set(id, [...C.slice(0, a - 1), ...(h.lines.parent ? P.slice(c - 1, d) : []), ...C.slice(b)].join('\n'));
+    }
+    return revertedTexts.get(id);
+  };
+  const revertedRuns = new Map(); // per input (draw, recipe, world) and hunk: the sites at which the candidate with that hunk reverted differs from the candidate
+  const siteOf = (where) => JSON.stringify([where?.field ?? null, where?.lines?.candidate?.start ?? where?.lines?.candidate?.line ?? null]); // a site as the reversions compare it: the field and the candidate's statement (the reverted side's own lines are not the parent's)
+  const causeByReversion = async (run, cands) => {
+    const key = JSON.stringify([run.i, run.recipe ? recipeText(run.recipe) : null, run.world ?? null]);
+    if (revertedRuns.has(key)) return revertedRuns.get(key);
+    const out = new Map(), dir = path.dirname(path.resolve(candidate)), base = path.basename(candidate);
+    for (const id of cands.slice(0, REVERTED_HUNKS)) {
+      const file = path.join(dir, `.lean_hunk_${id}_${base}`); // a virtual sibling: the loader reads it from memory (virtualFiles)
+      try {
+        virtualFiles.set(path.resolve(file), revertedText(id));
+        const s = await mountSides(run.i, run.recipe ?? null, run.world ?? null, [['candidate', file]], true);
+        if (harnessAsk) { harnessAsk = null; continue; }
+        const o = await observeSide(s, 'candidate');
+        const e = o.outcome?.threw, msg = typeof e?.message === 'string' ? e.message : '';
+        const needed = !!e && /is not defined|has already been declared|before initialization/.test(msg) && JSON.stringify(run.oC?.outcome?.threw ?? null) !== JSON.stringify(e); // the reversion broke the code: the hunk declares a name the others use
+        out.set(id, { sites: new Set(JSON.stringify(o) === JSON.stringify(run.oC) ? [] : fieldDifferences(o, run.oC).map(siteOf)), needed });
+        if (process.env.LEAN_HUNK_DEBUG) console.error(`hunk reversion: input ${key} hunk ${id} (${JSON.stringify(allHunks[id].lines)}): ${JSON.stringify([...out.get(id).sites])}${needed ? ' needed' : ''}; reverted outcome ${JSON.stringify(o.outcome).slice(0, 120)} candidate ${JSON.stringify(run.oC?.outcome).slice(0, 120)}`);
+      } catch (e) { if (process.env.LEAN_HUNK_DEBUG) console.error(`hunk reversion: hunk ${id} failed: ${String(e && e.stack || e).slice(0, 400)}`); /* a reverted side that cannot run says nothing of the hunk */ }
+      finally { virtualFiles.delete(path.resolve(file)); }
+    }
+    revertedRuns.set(key, out); return out;
+  };
+  const siteHunk = (where) => { if (!hunkPlan) return -1; const L = where?.lines; let id = hunkPlan.hunkOf('candidate', L?.candidate?.start ?? L?.candidate?.line); if (id < 0) id = hunkPlan.hunkOf('parent', L?.parent?.start ?? L?.parent?.line); return id; };
+  // the attribution for one input: a function that marks a difference's witness with its hunk (where.hunk), after the
+  // reversions the input's downstream sites need. run: { i, recipe?, world?, oC }. A downstream site goes to the first
+  // hunk (in the order the input ran them) whose reversion changes the candidate at that site; else to the first whose
+  // reversion changes it anywhere; else to the first hunk the input ran
+  const attributionFor = async (sides, run, wheres) => {
+    if (!hunkPlan || broken('hunk-attribution')) return (w) => w;
+    const unitRan = ranHunksOf(sides).filter((h) => allHunks[h].unit);
+    const reverted = unitRan.length > 1 && wheres.some((x) => siteHunk(x) < 0) ? await causeByReversion(run, unitRan) : null;
+    const pick = (where) => {
+      if (!reverted) return unitRan.length ? [unitRan[0], unitRan.length === 1 ? 'the one hunk the input ran' : 'the first hunk the input ran'] : [-1, null];
+      const key = siteOf(where), ok = (h) => reverted.has(h) && !reverted.get(h).needed;
+      const atSite = unitRan.find((h) => ok(h) && reverted.get(h).sites.has(key)) ?? unitRan.find((h) => reverted.has(h) && reverted.get(h).sites.has(key));
+      if (atSite !== undefined) return [atSite, 'reversion at the site'];
+      const anywhere = unitRan.find((h) => ok(h) && reverted.get(h).sites.size) ?? unitRan.find((h) => reverted.has(h) && reverted.get(h).sites.size);
+      return anywhere !== undefined ? [anywhere, 'reversion'] : [unitRan[0], 'the first hunk the input ran'];
+    };
+    return (w) => {
+      let id = siteHunk(w.where), how = 'site'; if (id < 0) [id, how] = pick(w.where);
+      if (id >= 0) w.where = { ...w.where, hunk: { id, lines: allHunks[id].lines, ...(allHunks[id].before.parent || allHunks[id].before.candidate ? { before: allHunks[id].before } : {}), ...(allHunks[id].unit ? {} : { unit: false }), by: how } };
+      return w;
+    };
+  };
+  const witnessedHunks = () => new Set(diffs.map((w) => w.where?.hunk?.id).filter((x) => x !== undefined && x !== null));
+  const unwitnessedHunks = () => { const won = witnessedHunks(); return hunks.map((h) => h.id).filter((id) => !won.has(id)); };
+  let hunkRuns = 0; const hunkRan = new Map(); // the runs that ran on both sides, and per hunk how many ran it (the record's `inputs`)
+  const noteRun = (sides) => { hunkRuns++; for (const h of ranHunksOf(sides)) hunkRan.set(h, (hunkRan.get(h) ?? 0) + 1); };
   const drawHits = []; // per input that ran on both sides: the target branches it reached (the search's start)
   const behaviourRecords = pairRecords({ unit, parent, candidate, leanHead: opts.recordHead ?? 'unknown', seed, plan: sPlan }); // (lane w9ct) the two records the draws fill, one per side
   // (lane w9bm, design/w9bm-world-decided.md) per recipe that ran on both sides: the pairs its meet probes recorded that
@@ -1989,9 +2083,9 @@ async function runPairOnce(opts) {
   const sharedFree = sharedFreeReads(parent, candidate), runFree = new Set(); // the names both versions read undeclared, and those a call has met (freeReads)
   const freeThrown = (o) => { const e = o?.raw && Object.hasOwn(o.raw, 'threw') ? o.raw.threw : null, m = e && e.name === 'ReferenceError' && /^([A-Za-z_$][\w$]*) is not defined$/.exec(String(e.message)); return m && sharedFree.has(m[1]) && !runFree.has(m[1]) ? m[1] : null; }; // the thrown value itself (observe: raw), whose engine-made message the outcome omits
   const mountedEnvs = {};
-  const mountSides = async (i, recipe = null, world = null) => { // a fresh environment per side for input i, the unit picked, the inputs drawn; a search recipe's changes applied to the drawn input (search.mjs)
+  const mountSides = async (i, recipe = null, world = null, files = [['parent', parent], ['candidate', candidate]], aside = false) => { // files, aside (design/w9cw-hunk-witnesses.md): a side mounted aside (the candidate with one hunk reverted) records no fact // a fresh environment per side for input i, the unit picked, the inputs drawn; a search recipe's changes applied to the drawn input (search.mjs)
     const sides = {};
-    for (const [name, file] of [['parent', parent], ['candidate', candidate]]) {
+    for (const [name, file] of files) {
       const env = new Environment(seed * 7919 + i);
       env.shapes = spec;
       if (quietInput(handedChange, i)) env.quietFaults = true; // (lane w9bf) no seeded fault on this input (drives.mjs)
@@ -2006,7 +2100,7 @@ async function runPairOnce(opts) {
       env.trace.length = 0; env.pending.length = 0; env.calls.clear(); dropLoadTimers(env); // what the module did while loading is not the unit's behaviour
       if (probes) env.siteState.hits = new Set(); // the branches the call reaches, not the load
       const kinds = recipe?.changes?.filter((c) => c.op === 'world-kind').map((c) => [c.at[1], c.value]) ?? []; // (lane w9bm) the reach search's unblock changes (search.mjs unblockChanges): the world search's menu, set the same way
-      env.answered.length = 0; env.worldSet = world?.length || kinds.length ? new Map([...(world ?? []), ...kinds]) : null; if (probes) { env.siteState.values = []; env.siteState.valueAt = []; env.siteState.ranOwn = false; }
+      env.answered.length = 0; env.worldSet = world?.length || kinds.length ? new Map([...(world ?? []), ...kinds]) : null; if (probes) { env.siteState.values = []; env.siteState.valueAt = []; env.siteState.valueKeys = []; env.siteState.ranOwn = false; env.siteState.ranHunks = []; env.siteState.ranValue = []; env.siteState.ranStatement = []; } // the hunks the call runs (noteHunks), not the load
       if (sPlan && !sPlan.error) { env.siteState.meets = []; env.siteState.meetHeld = null; } // the meet pairs of the call (search.mjs meetMarks), not the load
       env.untyped = null; env.worldEdits = worldEditsOf(recipe); if (env.worldEdits) for (const [p, v] of env.cache) if (env.worldEdits.has(p)) env.cache.set(p, env.edited(p, v)); // (lane w9bm) the recipe's meet changes of the world's answers: one the load already made takes them too
       if (wPlan) { let at = env.siteState.current, ran = 0; const frames = new Set(); Object.defineProperty(env.siteState, 'current', { get: () => at, set: (v) => { at = v; ran++; if (v && frames.size < 4096) frames.add(v); }, enumerable: true, configurable: true }); env.siteState.ran = () => ran; env.siteState.frames = () => frames; } // the statements the call runs, every loaded file (each statement mark sets current): how far a world search's run got // the world answers and the changed lines' values of the call, not the load; a world recipe's answers (search.mjs searchWorld)
@@ -2017,7 +2111,7 @@ async function runPairOnce(opts) {
       const typed = recipe?.changes.length && !broken('w9l-typed') ? spec.params.every((p, k) => k >= inputs.length || fits(p.spec, inputs[k], spec.defs, 0, true)) : false; // a search's change keeps a draw its declared types admit admitted: each leaf fits its own type, the whole value must still fit (a tag set to another member of a union whose fields it then lacks is no input of the type)
       if (recipe && !applyRecipe(inputs, recipe)) { harnessAsk = `search: a change of input ${i} did not apply`; break; }
       if (typed && !spec.params.every((p, k) => k >= inputs.length || fits(p.spec, inputs[k], spec.defs, 0, true))) { harnessAsk = `search: a change of input ${i} leaves its declared type`; break; } // the first inputs are the enumerated small heaps (stage 2: every sharing and cycle of the record shapes over a pool of two objects per shape, one input per non-isomorphic graph), then the i-th seeded input set, which may share objects between positions of one shape (stage 1)
-      env.factLog = factSides[name]; // from here the side's call sites are recorded (callee-trace.mjs): the unit's run, never its load or its draw
+      env.factLog = aside ? {} : factSides[name]; // from here the side's call sites are recorded (callee-trace.mjs): the unit's run, never its load or its draw
       env.argPool = inputs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake); // handles the unit was handed: a generated key or member may be one of them
       sides[name] = { env, unit: u, state: exportsObj.__lean_state, inputs, args: snapshot(env, inputs), drawn: renderDrawn(inputs) }; // the input as drawn, rendered before either side runs: the witness's args (a call may write its arguments)
     }
@@ -2058,7 +2152,8 @@ async function runPairOnce(opts) {
     if (oP.harness === 'stack overflow' && oC.harness === 'stack overflow') { skipped.push(i); continue; } // both sides exhausted the call stack on this input, with and without the recorder: the input proves nothing
     if ((oP.harness === 'stack overflow' && !oC.harness) || (oC.harness === 'stack overflow' && !oP.harness)) { // one side recursed past the stack where the other returned: the thrown RangeError is that side's outcome (SEMANTICS item 1), observed on the same stack without the recorder
       const side = oP.harness ? 'parent' : 'candidate';
-      if (keepDifference(diffs, { input: i, ...drawnOf(sides), parent: oP, candidate: oC, where: { field: 'outcome', note: `the ${side} exceeded the call stack (RangeError); the other side returned` } })) { extra.full = true; if (!sawJsx) break; treeDone = true; }
+      const w0 = { input: i, ...drawnOf(sides), parent: oP, candidate: oC, where: { field: 'outcome', note: `the ${side} exceeded the call stack (RangeError); the other side returned` } }, at0 = await attributionFor(sides, { i, oC }, [w0.where]);
+      if (keepDifference(diffs, at0(w0))) { extra.full = true; if (!sawJsx) break; treeDone = true; }
       continue;
     }
     if (oP.harness || oC.harness) { harnessAsk = `input ${i}: ${oP.harness ? 'parent ' + oP.harness : 'candidate ' + oC.harness}`; break; }
@@ -2070,7 +2165,8 @@ async function runPairOnce(opts) {
     keepMeets({ from: i, changes: [] }, sides); keepBlock({ from: i, changes: [] }, sides, oP, oC);
     if (probes) drawHits.push({ input: i, hits: hitsOf(sides), ...(meetsBy.has(meetKey({ from: i, changes: [] })) ? { meets: true } : {}) });
     if (wPlan) exits.push(exitOf(sides, oP));
-    if (wPlan) { const inf = infectionOf(sides); worldStarts.push({ recipe: { from: i, changes: [] }, answered: answeredOf(sides), ran: ranOf(sides), threw: threwOf(oP, oC), executed: ran0(sides), ...inf, ...(inf.infected ? { guide: guideRunOf(sides) } : {}) }); } // a climb starts only from an infected input: its guide is read for it alone
+    if (probes) noteRun(sides);
+    if (wPlan) { const inf = infectionOf(sides); worldStarts.push({ recipe: { from: i, changes: [] }, answered: answeredOf(sides), ran: ranOf(sides), threw: threwOf(oP, oC), executed: ran0(sides), ...inf, ...(inf.infected ? { guide: guideRunOf(sides) } : {}), view: viewOf(sides) }); } // a climb starts only from an infected input: its guide is read for it alone; view: the hunks' reading of the run (design/w9cw-hunk-witnesses.md)
     const sP = JSON.stringify(oP), sC = JSON.stringify(oC);
     const undecided = sP !== sC ? undecidedDrives(oP, oC) : null; // the sides differ only from a drive that could not run on: undecided, never a difference (design/callbacks.md)
     const via = sP !== sC && !undecided ? unloadableOnly(oP, oC, sides) : null; // the sides differ only in requests to a module lean could not load: the inlined or changed call is no difference lean can show
@@ -2079,8 +2175,8 @@ async function runPairOnce(opts) {
       if (undecided) (diffs.undriven ??= []).push({ input: i, reasons: undecided });
       else if (via) (diffs.unloadable ??= []).push({ input: i, ...via });
       else { // one witness per site (exec/sites.mjs), a site for each field this input differs on at its own statement; a rendered unit keeps running for the styles layer
-        const drawn = drawnOf(sides), reached = probes ? reachedOf(drawHits.at(-1)?.hits) : null;
-        if (fieldDifferences(oP, oC).some((where, j) => keepDifference(diffs, { input: i, ...drawn, parent: oP, candidate: oC, where, ...(reached ? { reached } : {}) }, j > 0))) { extra.full = true; if (!sawJsx) break; treeDone = true; }
+        const drawn = drawnOf(sides), reached = probes ? reachedOf(drawHits.at(-1)?.hits) : null, wheres = fieldDifferences(oP, oC), at = await attributionFor(sides, { i, oC }, wheres);
+        if (wheres.some((where, j) => keepDifference(diffs, at({ input: i, ...drawn, parent: oP, candidate: oC, where, ...(reached ? { reached } : {}) }), j > 0))) { extra.full = true; if (!sawJsx) break; treeDone = true; }
       }
     } else { const u = undrivenOf(oP) ?? undrivenOf(oC); if (u) (diffs.undriven ??= []).push({ input: i, reasons: [u] }); } // equal, with a callback lean could not drive: the gap is carried
   } } catch (e) { if (!extra.past) throw e; extra.error = `${crumb.phase} input ${crumb.input}: ${String(e && e.message).slice(0, 160)}`; }
@@ -2098,7 +2194,7 @@ async function runPairOnce(opts) {
     let unconfirmed = 0;
     const run = async (recipe) => {
       const a = await pairOf(recipe); if (!a) return { status: 'skip' };
-      ran0(a.sides);
+      ran0(a.sides); noteRun(a.sides);
       const status = statusOf(a), hits = hitsOf(a.sides);
       keepMeets(recipe, a.sides); const further = keepBlock(recipe, a.sides, a.oP, a.oC);
       if (status !== 'diff') return { status, hits, further };
@@ -2107,23 +2203,26 @@ async function runPairOnce(opts) {
       return { status, hits, ...a };
     };
     const changes = async (recipe) => { const sides = await mountSides(recipe.from, recipe); if (harnessAsk) { harnessAsk = null; return null; } const mt = meetsBy.get(meetKey(recipe)), bl = blockBy.get(meetKey(recipe)); return [...unblockChanges(bl?.answered ?? [], !!bl?.threw), ...(mt?.world ?? []), ...changesOf(sides.parent.inputs, spec.params, spec.defs, sPlan.literals, { aware: !/\bvalues\b/.test(process.env.LEAN_SEARCH_BREAK ?? ''), lists: reach, meets: mt?.pairs ?? null })]; }; // (lane w9bm) a recipe's meets first: the world changes, then each input leaf's // LEAN_SEARCH_BREAK: tests/search-inputs.mjs --break removes a mechanism (values: the literal and boundary values; keep: the kept inputs)
-    const onDiff = reach ? (r, recipe) => { // a divergence the search found: a site per differing field, as a draw's (keepDifference)
+    const onDiff = reach ? async (r, recipe) => { // a divergence the search found: a site per differing field, as a draw's (keepDifference)
       const base = { input: { source: 'search', ...recipeText(recipe) }, ...drawnOf(r.sides), parent: r.oP, candidate: r.oC, source: 'search', replayed: true, reached: reachedOf(r.hits) };
       if (base.record) base.record.search = recipeText(recipe); // the record's input is draw `from` with these changes, not the plain draw
-      if (fieldDifferences(r.oP, r.oC).some((where, j) => keepDifference(diffs, { ...base, where: { ...where, source: 'search' } }, j > 0))) { extra.full = true; return true; }
+      const wheres = fieldDifferences(r.oP, r.oC), at = await attributionFor(r.sides, { i: recipe.from, recipe, oC: r.oC }, wheres);
+      if (wheres.some((where, j) => keepDifference(diffs, at({ ...base, where: { ...where, source: 'search' } }), j > 0))) { extra.full = true; return true; }
       return false;
     } : null;
+    // the goals (design/w9cw-hunk-witnesses.md, rule 2): past a witness, the targets of the hunks with no witness yet go first
+    const un = new Set(unwitnessedHunks()), goals = diffs.length && hunkPlan === sPlan && !broken('hunk-objective') ? new Set(sPlan.targets.filter((t) => sPlan.hunksOfTarget(t).some((h) => un.has(h)))) : null;
     let r;
-    try { r = await searchInputs({ seed, targets: sPlan.targets, start: drawHits, run, changes, maxInputs: n, maxMs: searchMs, keep: !/\bkeep\b/.test(process.env.LEAN_SEARCH_BREAK ?? ''), onDiff }); }
+    try { r = await searchInputs({ seed, targets: sPlan.targets, start: drawHits, run, changes, maxInputs: n, maxMs: searchMs, keep: !/\bkeep\b/.test(process.env.LEAN_SEARCH_BREAK ?? ''), onDiff, goals }); }
     catch (e) { if (!diffs.length) throw e; r = null; extra.error ??= `search: ${String(e && e.message).slice(0, 160)}`; } // past a witness an error ends the search, never the WITNESS
     if (r) {
       const { witness, recipe, ...rest } = r;
-      searchSummary = { ...rest, unconfirmed, changedLines: sPlan.changed, unreached: rest.unreached.map(sPlan.describe) };
+      searchSummary = { ...rest, unconfirmed, changedLines: sPlan.changed, unreached: rest.unreached.map(sPlan.describe), ...(goals ? { goals: goals.size } : {}) };
       if (reach) { const byDraws = new Set(drawHits.flatMap((x) => [...x.hits])), un = new Set(rest.unreached); searchSummary.statements = { targets: sPlan.statements.length, reachedByDraws: sPlan.statements.filter((t) => byDraws.has(t)).length, reached: sPlan.statements.filter((t) => !un.has(t)).length }; }
       if (witness) {
         const w = { input: { source: 'search', ...recipeText(recipe) }, ...drawnOf(witness.sides), parent: witness.oP, candidate: witness.oC, where: { ...firstDifference(witness.oP, witness.oC), source: 'search' }, source: 'search', replayed: true };
         if (w.record) w.record.search = recipeText(recipe); // the record's input is draw `from` with these changes, not the plain draw
-        diffs.push(w);
+        diffs.push((await attributionFor(witness.sides, { i: recipe.from, recipe, oC: witness.oC }, [w.where]))(w));
       }
     }
   } else if (sPlan) { const T = new Set(sPlan.targets ?? []), got = new Set(drawHits.flatMap((x) => [...x.hits].filter((h) => T.has(h)))); searchSummary = { source: 'search', stop: sPlan.error ? `plan: ${sPlan.error}` : diffs.length && !reach ? 'the draws differ' : harnessAsk ? 'harness stop' : sawJsx ? 'rendered unit' : extra.full ? `${WITNESS_SITES} sites held` : 'no time left past the witness', targets: T.size, reachedByDraws: got.size, reached: got.size, tried: 0, ...(reach && sPlan.statements ? { statements: { targets: sPlan.statements.length, reachedByDraws: sPlan.statements.filter((t) => got.has(t)).length, reached: sPlan.statements.filter((t) => got.has(t)).length } } : {}) }; } // not searched: the branches the draws reached, for the before/after count
@@ -2132,13 +2231,21 @@ async function runPairOnce(opts) {
   // input with other answers of the same menu, on both sides alike; a difference is a WITNESS only when a second run
   // on fresh environments gives the same two observations
   let worldSummary = null;
-  if (wPlan && !diffs.length && !harnessAsk && !sawJsx && worldStarts.length) {
+  // past a witness (design/w9cw-hunk-witnesses.md, rule 2): the world search runs for the hunks with no witness yet, the
+  // goals: a start or a run is `executed` and `infected` by the goal hunks' values and statements alone, a difference at
+  // a hunk already witnessed is kept as its site and the climb goes on, and the search ends when a goal hunk is witnessed
+  // (then the next goal) or at its bounds: what is left of REACH_CEILING, at most the quarter it has without a witness.
+  // LEAN_BREAK=hunk-objective: past a witness no world search, as before
+  const goalHunks = diffs.length && hunkPlan && !broken('hunk-objective') ? new Set(unwitnessedHunks()) : null;
+  const worldMs = unitMs / 4, worldLeft = unitMs * REACH_CEILING - (Date.now() - unitStart);
+  if (wPlan && !harnessAsk && !sawJsx && worldStarts.length && (!diffs.length || (goalHunks && goalHunks.size && !extra.full && worldLeft > 0))) {
     let unconfirmed = 0;
     const pairOf = async (recipe, world) => { step('world', recipe.from); const sides = await mountSides(recipe.from, recipe, world); if (harnessAsk) { harnessAsk = null; return null; } const [oP, oC] = await observeBoth(sides, false); return { sides, oP, oC }; };
     const statusOf = ({ sides, oP, oC }) => { if (oP.harness || oC.harness || oP.impure || oC.impure) return 'skip'; if (JSON.stringify(oP) === JSON.stringify(oC)) return 'equal'; return undecidedDrives(oP, oC) || unloadableOnly(oP, oC, sides) ? 'equal' : 'diff'; };
     const run = async (recipe, world) => {
       const a = await pairOf(recipe, world); if (!a) return { status: 'skip', answered: [], ran: 0, threw: false, infected: false, at: null };
-      const status = statusOf(a), seen = { answered: answeredOf(a.sides), ran: ranOf(a.sides), threw: threwOf(a.oP, a.oC), executed: ran0(a.sides), ...infectionOf(a.sides), guide: guideRunOf(a.sides) };
+      const ex = ran0(a.sides); noteRun(a.sides); const view = goalHunks ? viewOf(a.sides) : null;
+      const status = statusOf(a), seen = { answered: answeredOf(a.sides), ran: ranOf(a.sides), threw: threwOf(a.oP, a.oC), executed: goalHunks ? executedIn(view, goalHunks) : ex, ...(goalHunks ? infectionIn(view, goalHunks) : infectionOf(a.sides)), guide: guideRunOf(a.sides) };
       if (status !== 'diff') return { status, ...seen };
       const b = await pairOf(recipe, world); // the replay
       if (!b || JSON.stringify(b.oP) !== JSON.stringify(a.oP) || JSON.stringify(b.oC) !== JSON.stringify(a.oC)) { unconfirmed++; return { status: 'skip', ...seen }; }
@@ -2146,14 +2253,24 @@ async function runPairOnce(opts) {
     };
     const near = wPlan.literals.near.strings.length + wPlan.literals.near.numbers.length > 0; // no literal in a changed condition: no leaf change to infect with, no mount to list them
     const changes = async (recipe) => { if (!near) return []; const sides = await mountSides(recipe.from, recipe); if (harnessAsk) { harnessAsk = null; return null; } return changesOf(sides.parent.inputs, spec.params, spec.defs, wPlan.literals); };
-    const r = await searchWorld({ seed, starts: worldStarts, run, changes, maxInputs: n, maxMs: unitSecondsValue(opts.unitSeconds) * 1000 / 4, conversions: wPlan.conversions });
+    const witnessOf = (witness, recipe, world) => { const input = { source: 'world', ...recipeText(recipe), world: worldText(world) }; const w = { input, ...drawnOf(witness.sides), parent: witness.oP, candidate: witness.oC, source: 'world', replayed: true }; if (w.record) w.record.search = input; return w; }; // the record's input is draw `from` with these changes, under these world answers
+    // the starts read for the goals: each draw's view gives its `executed` and `infected` by the goal hunks alone
+    const starts = goalHunks ? worldStarts.map((s) => { const inf = infectionIn(s.view, goalHunks); return { recipe: s.recipe, answered: s.answered, ran: s.ran, threw: s.threw, executed: executedIn(s.view, goalHunks), ...inf, ...(inf.infected && s.guide ? { guide: s.guide } : {}) }; }) : worldStarts;
+    const onDiff = goalHunks ? async (r, recipe, world) => { // a divergence past a witness: a site per differing field, as a draw's; it ends the search when a goal hunk is witnessed and no goal is left, or when the run holds enough sites
+      // only a difference at a goal hunk is a site to hold here: a hunk with a witness has it, and its further sites would
+      // spend the sites' cap (WITNESS_SITES) the search past a witness must not end on
+      const base = witnessOf(r, recipe, world), wheres = fieldDifferences(r.oP, r.oC), at = await attributionFor(r.sides, { i: recipe.from, recipe, world, oC: r.oC }, wheres);
+      const marked = wheres.map((where) => at({ ...base, where: { ...where, source: 'world' } })), goal = marked.filter((w) => goalHunks.has(w.where.hunk?.id));
+      if (goal.some((w, j) => keepDifference(diffs, w, j > 0))) { extra.full = true; return true; }
+      for (const h of witnessedHunks()) goalHunks.delete(h);
+      return goalHunks.size === 0;
+    } : null;
+    const r = await searchWorld({ seed, starts, run, changes, maxInputs: n, maxMs: goalHunks ? Math.min(worldMs, worldLeft) : worldMs, conversions: wPlan.conversions, onDiff });
     const { witness, recipe, world, ...rest } = r;
-    worldSummary = { ...rest, unconfirmed, values: wPlan.values };
-    if (witness) {
-      const input = { source: 'world', ...recipeText(recipe), world: worldText(world) };
-      const w = { input, ...drawnOf(witness.sides), parent: witness.oP, candidate: witness.oC, where: { ...firstDifference(witness.oP, witness.oC), source: 'world' }, source: 'world', replayed: true };
-      if (w.record) w.record.search = input; // the record's input is draw `from` with these changes, under these world answers
-      diffs.push(w);
+    worldSummary = { ...rest, unconfirmed, values: wPlan.values, ...(goalHunks ? { goals: hunks.length - witnessedHunks().size } : {}) };
+    if (witness && !onDiff) { // with onDiff the divergence was kept there
+      const w = witnessOf(witness, recipe, world); w.where = { ...firstDifference(witness.oP, witness.oC), source: 'world' };
+      diffs.push((await attributionFor(witness.sides, { i: recipe.from, recipe, world, oC: witness.oC }, [w.where]))(w));
     }
   }
   // the witness lane B leads with (design/w9i-reach.md): the first found, unless the search found one whose difference
@@ -2176,6 +2293,21 @@ async function runPairOnce(opts) {
   if (worldSummary) bound.world = worldSummary;
   { const rows = repositoryRows(Object.values(mountedEnvs)); if (rows) bound.repository = rows; } // (lane w9cp) each global and mapped module the loader took from the repository, or the reason it faked one
   if (diffs.length) bound.sites = extra.summary(diffs, n, harnessAsk);
+  // the hunks' record (design/w9cw-hunk-witnesses.md, rule 3): per hunk its lines, what lean found (`witness`: a kept
+  // witness is attributed to it; `reached, no difference within the bound`: a run ran it and none differed there;
+  // `unreached`), its site (the witness's lines, or the first changed statement of the hunk) and its inputs (the witnesses'
+  // inputs; how many runs ran it, of how many ran). LEAN_BREAK=hunk-record: none
+  if (hunks.length && !broken('hunk-record')) {
+    const won = new Map(); for (const w of diffs) { const id = w.where?.hunk?.id; if (id !== undefined && id !== null && !won.has(id)) won.set(id, w); }
+    const firstStatement = (id) => { const t = (hunkPlan.statements ?? []).find((x) => hunkPlan.hunksOfTarget(x).includes(id)); return t ? (({ side, line }) => ({ statement: { side, line } }))(hunkPlan.statementOf(t)) : null; };
+    bound.hunks = hunks.map((h) => {
+      const w = won.get(h.id), ran = hunkRan.get(h.id) ?? 0, L = w?.where?.lines;
+      const verdict = w ? 'witness' : ran ? 'reached, no difference within the bound' : 'unreached';
+      const site = w ? { ...(L?.candidate?.start !== undefined ? { candidate: L.candidate.start } : {}), ...(L?.parent?.start !== undefined ? { parent: L.parent.start } : {}), field: w.where?.field ?? null, ...(w.source ? { source: w.source } : {}) } : ran ? firstStatement(h.id) : null;
+      const inputs = { ...(w ? { witnesses: diffs.filter((x) => x.where?.hunk?.id === h.id).slice(0, 3).map((x) => x.input) } : {}), ran, of: hunkRuns };
+      return { lines: h.lines, ...(h.before.parent || h.before.candidate ? { before: h.before } : {}), verdict, site, inputs };
+    });
+  }
   // the unreached edit (design/w9bd-early-exit.md, unreached-edit): no run, drawn or searched, ran the changed code, so no
   // verdict here speaks of the edit; the bound names the changed statement and where the draws left instead, the exit
   // most draws share first (ties by first sight), with how many of the draws left there
@@ -2218,7 +2350,7 @@ async function runPairOnce(opts) {
     if (rr?.undecided) return { verdict: 'ASK', reason: rr.reason, unit, bound };
   }
   if (diffs.length && sawJsx) for (const d of diffs) Object.assign(d, witnessPatch(d.parent, d.candidate)); // a rendered unit: each witness carries the patch from the parent's tree to the candidate's
-  if (diffs.length) return { verdict: 'WITNESS', unit, witnesses: diffs, bound, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } };
+  if (diffs.length) return { verdict: 'WITNESS', unit, witnesses: diffs, ...(bound.hunks ? { hunks: bound.hunks } : {}), bound, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } }; // hunks: the record per hunk, beside the witnesses (design/w9cw-hunk-witnesses.md)
   if (diffs.unloadable) { const u = diffs.unloadable[0]; return { verdict: 'ASK', kind: 'unloadable-module', reason: `unloadable module ${u.module}: ${u.failure}; the difference passes through it`, unit, unloadable: u, bound, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } }; } // a difference elsewhere (outcome, another request, the heap) was a WITNESS above; here every difference ran through a module lean replaced by the environment's, so lean cannot say the inlined or changed call differs
   if (!spec.isMethod && !sawJsx && !harnessAsk && !diffs.length) { // environment programs with retained handles (program.mjs): what the environment may do later with what the unit handed it
     const { runEnvironmentPrograms } = await import('./program.mjs'); step('environment programs');
@@ -2397,8 +2529,26 @@ function laterDrives(a, b) {
   }
   return out;
 }
+// the later regions two traces differ in (design/w9cw-hunk-witnesses.md): the first differing event is firstDifference's;
+// after it the traces may agree again and differ once more at another statement (a changed call early in the unit,
+// then a changed write in a callee). A line diff of the two traces as event texts (search.mjs changedLines) gives every
+// differing region; each after the first is located at its first event's statement, as the first is, and counts when it
+// names a candidate statement no field before it named (fieldDifferences). Traces past TRACE_REGION_EVENTS events keep
+// the first difference alone. LEAN_BREAK=hunk-trace-regions: the first alone
+const TRACE_REGION_EVENTS = 2000;
+function traceRegions(a, b) {
+  if (broken('hunk-trace-regions')) return [];
+  const x = a.trace ?? [], y = b.trace ?? [];
+  if (x.length > TRACE_REGION_EVENTS || y.length > TRACE_REGION_EVENTS) return [];
+  const text = (t) => t.map((e) => JSON.stringify(e).replace(/\n/g, ' ')).join('\n');
+  const ch = changedLines(text(x), text(y), 400);
+  return (ch.hunks ?? []).slice(1).map((h) => {
+    const i = h.parent ? h.parent[0] - 1 : null, j = h.candidate ? h.candidate[0] - 1 : null, p = i !== null ? x[i] : null, c = j !== null ? y[j] : null;
+    return { field: 'trace', index: j ?? i, region: true, parent: p ?? null, candidate: c ?? null, lines: { kind: !p ? 'effect; parent record absent' : !c ? 'effect; candidate record absent' : 'effect', parent: siteLines(p?.site ?? null), candidate: siteLines(c?.site ?? null) } };
+  });
+}
 export function fieldDifferences(a, b) {
-  const all = DIFFERENCE_FIELDS.flatMap((k) => { const w = firstDifference(a, b, k); return !w ? [] : k === 'drives' ? [w, ...laterDrives(a, b)] : [w]; });
+  const all = DIFFERENCE_FIELDS.flatMap((k) => { const w = firstDifference(a, b, k); return !w ? [] : k === 'drives' ? [w, ...laterDrives(a, b)] : k === 'trace' ? [w, ...traceRegions(a, b)] : [w]; });
   if (['w8n-fields', 'w8n-all-sites'].includes(process.env.LEAN_BREAK)) return all.slice(0, 1); // the second restores the earlier rule whole
   const lineOf = (w) => w.lines?.candidate?.start ?? w.lines?.candidate?.line ?? null, seen = new Set();
   return all.filter((w, j) => { const l = lineOf(w); if (j === 0) { seen.add(l); return true; } if (l === null || seen.has(l)) return false; seen.add(l); return true; });

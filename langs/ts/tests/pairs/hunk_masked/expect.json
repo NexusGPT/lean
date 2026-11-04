@@ -1,0 +1,7 @@
+{
+ "why": "Lane w9cw (design/w9cw-hunk-witnesses.md), rule 2 masked by the world, and the trace regions. register logs, then hands entryOf a name. The candidate logs at another level (hunk 1: the first request of every input differs) and flips the condition that nulls the name (hunk 2: the value differs on most inputs, but the cache the world answers always holds an entry, so nothing observed shows it: tests/pairs/world_masked). The draws witness hunk 1 on input 0; every target branch is reached, so the input search has nothing to do, and before this lane the world search never ran past a witness. Now hunk 2 is the goal: the world search climbs an infected draw, the cache answers no entry, and the sides add different entries: a later region of the trace (the first differs at the log), at hunk 2. Under LEAN_BREAK=hunk-objective or hunk-trace-regions hunk 2 is `reached, no difference within the bound` (tests/w9cw-hunk-witnesses.mjs).",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": { "register": "WITNESS" }
+}

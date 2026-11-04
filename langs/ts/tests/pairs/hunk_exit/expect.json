@@ -1,0 +1,7 @@
+{
+ "why": "Lane w9cw (design/w9cw-hunk-witnesses.md), rule 2 behind an exit. summary asks the world one label per key over four keys and returns a summary of their texts; a label the world marks deprecated, or none at all, ends it (`return 'none'`). The candidate adds a world read before the loop (hunk 1: every input's trace differs there) and changes the summary (hunk 2). No drawn input reaches the summary: a deprecated flag the world answers as a handle is truthy, and the input that answers every read a handle leaves at the first key. The input search cannot pass a return on a handle (its unblock changes take back the answers of a run that threw, w9bm; no literal is compared), and before this lane the world search did not run past a witness. Now hunk 2 is the goal of the search past the first witness: the world search climbs a draw past its answers (an exit climb, lane w9bd: each deprecated flag absent, each missing label a handle) and the summaries differ. The row's witnesses name both hunks; under LEAN_BREAK=hunk-objective hunk 2 stays unreached (tests/w9cw-hunk-witnesses.mjs).",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": { "summary": "WITNESS" }
+}
