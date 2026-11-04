@@ -253,6 +253,7 @@ export async function observeCalls({ parent = null, candidate, unit, aliases = [
     const load = (file, env, extra) => loadCandidate(file, env, options, ms, sources, { ...extra, allow: { has: () => true } }); // a test may load its helpers, test modules too
     for (const t of found.slice(0, MAX_TEST_FILES)) {
       if (cpu() > budgetMs) { out.stopped = `the observation's CPU share of ${Math.round(budgetMs / 1000)} s was spent after ${out.files.length} file(s)`; break; }
+      if (t.depth > 1 && recorder.calls.length) { out.stopped = `${found.length - out.files.length} file(s) reaching the module only through other files not run: nearer files recorded ${recorder.calls.length} call(s)`; break; } // the nearest tests' calls are the inputs; a longer chain costs a load per file and is run only while none came
       const before = recorder.calls.length;
       recorder.state.file = t.file;
       let r;
