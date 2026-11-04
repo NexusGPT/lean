@@ -248,3 +248,111 @@ The three rows rerun after their fixes (`tests/new-unit-test.mjs --only ...`):
     | new-test-output | a console line the script prints is let through: the run that completes is a case | PASS | cases 5: ...
     | new-test-receiver | no receiver a test builds: the reason names what stopped each kind (a constructor asking the world where no stub answers; a private name) | PASS | 24 call(s), 24 of them asking lean's world, none a ...
     new-unit-test: 3 checks, 0 failed
+
+## 3b. The benchmark symptoms, before and after, lean alone (`/root/da-bench/w9cs/work/measure.sh`; base = ba9f05c29a, head = the lane commit of the run, 7b70d6d704 for the id rows, cf07ddbe87 for the gemini-cli file rows; machine load 50-130 throughout)
+
+The pair path (w9bx's runner through `one-keep.py`: `check.mjs --parent <file> --candidate <mutant> --unit`, n 30; the
+lane's changes are in the new-unit path, and the pair path's hunk is the lead's, so no change is expected here):
+
+| id | unit | base | head |
+|---|---|---|---|
+| Checkmate#3288~h1 | useSettingsForm | WITNESS 45.7 s | WITNESS 37.4 s |
+| cline#14303~h1 | compressRemoteHelper | WITNESS 28.4 s | WITNESS 11.2 s |
+| n8n#41805~h1 | N8nSandboxServiceSandbox.recover | WITNESS 20.4 s | WITNESS 20.7 s |
+| n8n#41825~h3 | createEnforceLimitsMiddleware | ASK 151.2 s | ASK 181.6 s |
+| n8n#41990~h3 | startSink | ASK 146.1 s | ASK 109.3 s |
+| gemini-cli#27631~h3 | collectEvalCalls | WITNESS 25.4 s | WITNESS 126.0 s (load 130 at that minute) |
+| react#36253~h1 | LegacySyntheticEvent.constructor | WITNESS 51.5 s | WITNESS 75.9 s |
+| node#66154~h2 | readableStreamPipeTo | PASS-bounded 225.4 s | PASS-bounded 190.9 s (w9cp's hook, section 2c, is what moves this id: its report measured 124 -> 170 s with the parent's `primordials` real) |
+| gemini-cli#26338~h1 | describe('Auto Memory Contract')#1 | ASK 48.9 s (a test module) | ASK 110.0 s (a test module) |
+
+The new-unit path (`hard-cand.py`: `check.mjs --candidate <mutant> --unit`, the candidate alone, n 30; the records' own
+texts):
+
+| id | unit | base | head |
+|---|---|---|---|
+| Checkmate#3288~h1 | useSettingsForm | NEW, no test: `30 a call whose arguments or outcome hold a value of lean's world (needs a stub)` | NEW, **a test proposed**: 2 cases, check passed 2, world 0; surfaces `load:zod`, bound `settingsSchema` (w9cq's rows) |
+| cline#14303~h1 | compressRemoteHelper | NEW, no test: `the unit's reach: a top-level statement names a package binding (build-sidecar-bin:130)` | the same (the graph rule: `bun.$` at the module's top level; the `bun` module is answered at load, the statement's value is not stated) |
+| n8n#41805~h1 | N8nSandboxServiceSandbox.recover | NEW, no test: `a package binding \`SandboxServiceError\` is read without a trap` | NEW, no test, the next kind named: `late-error process: a request no stub answers by itself; fire setTimeout: a request no stub answers by itself` (the class is stated at load, w9cq; the timer is the `timer` row, no stub) |
+| n8n#41825~h3 | createEnforceLimitsMiddleware | NEW, no test: 55 handed-out outcomes hold a handle; 4 no stub; 1 a handle in the outcome | the same |
+| n8n#41990~h3 | startSink | NEW, no test: `no closed call ... every drawn input reached the world or was not admitted` | the same |
+| gemini-cli#27631~h3 | collectEvalCalls | NEW, no test: `get module:typescript.ScriptTarget.Latest: the unit holds a handle of the package as a value` | NEW, no test, the next kind named: `call module:typescript.createSourceFile: the world answered a value no test restates` (the enum is stated, w9cq; the parsed source is a handle) |
+| gemini-cli#26338~h1 | describe('Auto Memory Contract')#1 | ASK(test module) | ASK(test module): the instance's unit is a test module's; the file rows are below |
+| react#36253~h1 | LegacySyntheticEvent.constructor | NEW, no test: no admitted receiver (0 of 30 constructor draws admitted) | the same (w9bb closed `Event`; the receiver's arguments are the open kind) |
+
+The easy id (`easy-one.py`, `check.mjs --candidate` on the PR head with the mutant, checkout `/root/da-bench/w9cq/work/cline`):
+
+| id | unit | base | head |
+|---|---|---|---|
+| cline#13857~m2 | CloudSessionManager.send | NEW, no test: `30 a call that asks the world where no stub answers (... the unit's reach: names process (index.ts:1317))` 78.9 s | NEW, no test, the `names process` stop gone, the next kind named: `the unit's reach: a module binding the call reads was set at load, and loading asked the world (...)` 33.8 s |
+
+**gemini-cli#26338's file rows** (the hour record's `failed:loader` rows: `packages/core/src/services/memoryService.ts`,
+`ASK(missing generated output): Cannot find module '../../generated/git-commit.js'` on 58 units of the hard set),
+`check.mjs --candidate <checkout>/packages/core/src/services/memoryService.ts --unit <u> --n 30` on the parent's
+checkout (`/root/lanes/w9o-hard36/co/google-gemini__gemini-cli#26338`):
+
+| unit | base | head 7b70d6d704 | head cf07ddbe87 |
+|---|---|---|---|
+| snapshotFiles | ASK(missing generated output) | ASK(load budget): Script execution timed out after 2000ms | **NEW**: the module graph loads (431 modules, 686 trace operations at load); no test: `not exported and no exported caller completes a statement of it (tried startMemoryService, 30 admitted calls)`; new:world: builtin node:path 3090, node:fs 2040, node:crypto 1290, package zod 690, @google/genai 540 ... |
+| diffFileSnapshots | ASK(missing generated output) | ASK(load budget): more than 20000 environment operations | **NEW**, the same reach reading |
+
+What the budget was (`/root/da-bench/w9cs/work/dbg-26338.mjs`, the trace of one load at 7b70d6d704): 20001 operations
+before any unit ran, the top entries `get module:node:path.defineProperty` 83, `get module:node:fs.defineProperty` 49,
+`get module:node:path.push` 45, `.map` 44, `.filter` 38, `.trim` 37, `get module:node:fs.join` 37: the ESM loader's
+synthetic module for a faked import exported every property name used anywhere in the importing file and read each at
+link. cf07ddbe87 exports the names the importer binds from the specifier and the members it reads on a namespace of
+it: the same load is 686 operations. A general cost of the loader, found through the generated row, not a point fix.
+
+### 3c. The wall per side
+
+The seconds above are one.py's (the pair path on the three largest ids): n8n#41825~h3 151.2 -> 181.6 s, n8n#41990~h3
+146.1 -> 109.3 s, node#66154~h2 225.4 -> 190.9 s; the machine's load average was 50 to 130 through both sides (other
+lanes' batteries), so the spread is the machine's. The model's own cost is one `globalKind` or `lackingKind` call per
+name or specifier (a set lookup; the platform set is w9co's, read once per process) and one `noteWorld` per trace entry
+of a NEW run (a map increment). No pair-path change is on the lane branch, so the pair path's wall is ba9f05c29a's.
+
+### 3d. The second battery (`/root/da-bench/w9cs/work/suites2.sh`; the lane head for the row fixes, the hook worktree 84cbae2647 for w9cp)
+
+    new-unit-test-break exit 0 : new-unit-test --break: 53 checks, 0 failed
+    w9k-break exit 0 : every break turns red
+    hook-w9cp exit 0 : w9cp-repository-loader: 7 checks, 0 failed
+    hook-w9cp-break exit 1 : w9cp-repository-loader: 7 checks, 5 failed (LEAN_BREAK=w9cp-map,w9cp-bootstrap)   (its convention: the five mechanism rows FAIL under the break, the two rows that expect the break's WITNESS PASS; w9cp's own report reads the same)
+    hook-pair-w9cp_imports_map exit 0 : | TOTAL | 3 checks | ALL PASS |
+    hook-pair-w9cp_bootstrap_global exit 0 : | TOTAL | 4 checks | ALL PASS |
+    hook-pair-w9cp_bootstrap_world exit 0 : | TOTAL | 2 checks | ALL PASS |
+    hook-pair-world_host_trap exit 0 : | TOTAL | 6 checks | ALL PASS |
+    hook-w9cs exit 0 : w9cs: 11 checks, 0 failed
+    hook-opaque-break exit 1 :                                        (node tests/opaque-unit.mjs --break on the hook worktree)
+
+### 3e. The census after, on four dev PRs (`/root/da-bench/w9cs/work/census.sh`: `bench/new_unit_facts.py --set dev --only cline#13827,immich#32498,svelte#18881,gemini-cli#26655 --jobs 2`, base ba9f05c29a 5 min, head 5ff2750cc8 4 min; records `census-base/`, `census-head/`; tables `census-after.md`)
+
+The four PRs are the dev8 PRs whose NEW units the loader and reach rows touch (section 1a, dev8 column): cline#13827
+(`names process` / `names require` stops), immich#32498 (an undeclared `$lib` alias at load), svelte#18881 (`Window`
+at load), gemini-cli#26655 (a build output at load). 37 units; the ones that changed, by unit:
+
+| PR | file | unit | base ba9f05c29a | head |
+|---|---|---|---|---|
+| cline#13827 | paths.ts | claudeCodeProjectsDir | NEW, no test: `the test reached the world: loading: get module:node:path.homeDir ...` | NEW, **a test proposed** (new:world: builtin, host, input) |
+| cline#13827 | paths.ts | codexHomeDir | NEW, no test (the same) | NEW, **a test proposed** |
+| cline#13827 | paths.ts | opencodeDataDir | NEW, no test (the same) | NEW, **a test proposed** |
+| cline#13827 | paths.ts | nonEmpty | NEW, no test: `through claudeCodeProjectsDir, codexHomeDir, opencodeDataDir, 90 call(s), 90 of them asking lean's world, none a test can restate` | NEW, **a test proposed** |
+| cline#13827 | paths.ts | userHome | NEW, no test: `through ..., 75 call(s), 75 of them asking lean's world` | NEW, **a test proposed** |
+| gemini-cli#26655 | evals/llm-judge.ts | LLMJudge.constructor | ASK(missing generated output) | NEW, a test proposed (new:world: builtin, generated, loader, package): a constructor unit's one case, `new LLMJudge({})` then `self.constructor(...)` throws, the writer's receiver rule as before this lane, counted here only as a row that loads and runs |
+| gemini-cli#26655 | evals/llm-judge.ts | LLMJudge.judgeYesNo | ASK(missing generated output) | ASK: harness: the file's child ended (SIGABRT): FATAL ERROR: invalid table size Allocation failed - JavaScript heap out of memory (the module loads now; the unit's run blows the 3 GB heap: a bound of the run, section "Risks") |
+| immich#32498 | config-admin.query.ts | getAdminConfigDefaultsQuery, getAdminConfigQuery, updateAdminConfigMutation | ASK(undeclared external package): Cannot find module '$lib/managers/event-manager.svelte' | NEW, no test, the reach named as for the PR's other query files: `28 a handed-out function whose outcome holds a value of the world` (new:world: package, undeclared) |
+| svelte#18881 | tests/runtime-runes/samples/*/_config.js | html (3 files) | ASK(platform global): Window is not defined | NEW, no test: `the unit html is not exported and no exported function of its file calls it; called at the module's top level` (new:world: builtin, loader, package) |
+
+The other 25 units are unchanged (the same verdict and the same reason text; two are test modules, ASK on both).
+Counts over the 37 units:
+
+| | base | head |
+|---|---|---|
+| load failure (ASK at the load) | 7 | 0 |
+| ASK, a harness bound | 0 | 1 |
+| NEW with a proposed test | 0 (formatNodesForLlm is below the bar) | 6 (5 of cline#13827 with member and env stubs; LLMJudge.constructor's is the receiver rule's degenerate case) |
+| NEW, no test, the reason naming a world kind | 27 | 28 |
+| ASK(test module) | 2 | 2 |
+
+Every proposed test passed its self-check under lean's runner model (`check` failed 0, world 0). The tests of
+cline#13827's helpers restate `process.platform`, `process.env.*` and `os.homedir()` as member and env stubs and the
+quiet `path` model's values as plain strings.
