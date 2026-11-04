@@ -290,3 +290,140 @@ Two reds, both on the shared head too (the same pair, the same command, on `/roo
 at JOBS=2 under the lead's two hour runs it would not finish in this session): the rows above are the ones the lane's
 files reach (the new-unit writer and runner, the w1h, w9k, w9ct check files, the reach, callee-fact, counterexample,
 world and omitted-args pairs).
+
+## 4. Measurements (lean alone; every number from the files under `/root/da-bench/w9ct-behaviour-records/work`: `hard-ids.jsonl` + `hard-ids-after.jsonl`, `easy-ids.jsonl`, `hard-new2.jsonl`, `wall.jsonl`, `wall-new.jsonl`; the tables below are `python3 -I work/mk-section4.py`)
+
+Reading the tables:
+
+- **No verdict moves.** On every one of the 17 hard ids (both ways: the differential through `one.py`, the candidate-only
+  path through `easy-one.py … hard`) and the 4 easy ids, the verdict and the writer's stop text are the same before and
+  after. The record changes what a row *says*, not what it decides: the quick set's flips are 0 by construction of the
+  change (no draw, no comparison, no gate was touched), and the measured ids confirm it on 21 + 9 + 4 runs.
+- **The 7 PASS-bounded hard rows now say which it is.** Before, their reason was null and the hard ledger could not tell
+  "inputs never reach the edit" from "equivalent": after, five name the gap at the edited line with the condition that
+  never took its branch (node#66154~h2 line 1615, three.js#34309~h3 line 693, n8n#41943~h2 line 3100, n8n#42766~h1 line
+  269: `value instanceof Date`) or the guard every input left before (svelte#18330~h3: every input that took line 81's
+  guard threw a seeded fault); one names the edited line as inside a function the statement builds and no input calls
+  (immich#32498~h3 line 227: the `onAction` arrow of an action object, w9bd's shape, found by the record alone where the
+  cause stage had to revert hunks); one says the records agree on all 30 inputs that complete the changed lines
+  (svelte#17885~h2 lines 191/192: the swap is not observed on any drawn input, the first honest "equivalent here").
+- **The 9 new-code hard ids keep their stop and gain the record beside it.** Three of them complete every statement on
+  the unit's own closed draws (Checkmate#3288~h1 3 of 3, n8n#41805~h1 5 of 5, three.js#34734~h1 10 of 10): the stop
+  is the restatement (the world's handle in the arguments, the unexported helper), not reach. The others name the first
+  statement no input completes and why: cline#14303~h1 line 85 (`Bun.which`: 30 inputs threw a ReferenceError before
+  it), n8n#41990~h3 line 124 (no drawn input is one the declared types admit), n8n#41890~h1 line 28 (the condition at
+  27 never false), gemini-cli#27631~h3 line 223 (the condition at 222 never true), n8n#41825~h3 line 141 (inside a
+  function the statement at 134 builds, which 90 inputs built and none called).
+- **The easy ids.** cline#13857~m1: the record shows all 6 statements completed by the unit's own closed draws (asked
+  0): the only stop is `not exported`. cline#13857~m2: 10 of 72 statements reached, the first 12 gaps named with the
+  receiver fields they read (`this.disposed`, `this.ctx`, …). cline#13799~m2 and ~m3 (the proposed test that "repeats
+  the PR"): the test kills the operator flip the bench planted at line 22 (2 planted, 1 killed), and `survivors` names
+  what it does not tell apart there: `boundary (204)` on ~m2, `boundary (205)` on ~m3, the very change ~m3 plants. So
+  the "repeat" is in lean's own words now (a line's surviving mutants), and the comment's anchoring on the unit's first
+  line is the checker's (`da/record.py from_proposed_test` renders the counts; per-line killed mutants are in the record
+  for it to anchor on).
+- **The wall per side**: back to back, alternating, two rounds, no slowdown (4c: the three giants n8n#41943 83.5/83.1
+  and 76.6/80.5 s, n8n#42766 13.7/11.4 and 13.6/12.8 s, three.js#34309 8.7/8.0 and 8.7/9.2 s; 4e: the member-path
+  n8n#41890 197.4/98.1 and 67.2/61.5 s, n8n#41825 28.5/22.3 and 26.0/24.7 s). The one-off walls in 4a and 4d were taken
+  under a one-minute load of 50 to 133 on 32 cores (the lead's two hour runs beside this lane) and swing both ways.
+
+### The census after
+
+The census classes (section 1) are verdict classes, and no verdict moved: the counts by path are the same after. What
+the record adds is inside two of the classes, measurable only by re-running lean (the frozen records hold no record):
+every "no difference" row now carries, per changed statement, `agree` (k inputs complete it, the records agree) or a
+named gap; every "new code, no test" row carries `statements: { listed, reached, gaps }` beside its stop. On the 21
+symptom rows re-run here, the split is: no difference 7 = 1 agree + 5 unreached (a condition never taken or a guard
+left) + 1 built; new code 13 = 4 every statement completed (the stop is the restatement or the export alone) + 9 with a
+named first gap. Re-running the dev set (296 PRs) was not affordable in this session (disk under 60 GB with the lead's
+two runs, see below).
+
+### Not run, and what to run
+
+- The quick set at 0 flips: `python3 -I bench/hour.py --lean /root/lanes/w9ct-behaviour-records/tree --name quick-w9ct-1
+  --set quick --jobs 2 --no-lock --work /root/da-bench/w9ct-behaviour-records/work/hour --out
+  /root/da-bench/w9ct-behaviour-records/work/hour-out` against the lead's `s75-ba9f05c29a-daeb79909582-1` (running at
+  the time of writing). Not started: the disk sat between 40 and 60 GB free all session with the lead's hard and s75
+  runs on ba9f05c29a filling `/root/ramwork`, and the brief's stop line is 40 GB. The change touches no draw and no
+  gate; the 34 differential runs above found 0 verdict moves.
+- The full `tests/run.mjs` suite at JOBS=2 (hours under the lead's runs): the rows the lane's files reach are in
+  section 3, all green but the two pre-existing reds.
+### 4a. The hard-set symptoms with lean alone (`one.py`, this lane's copy at `work/scripts-one.py` pointing at `work/checkouts`; before = the shared head ba9f05c29a at `/root/runs/merge-w9aj`, after = this branch; `--n 30 --dafny-seconds 30`, the project's tsconfig, LC_ALL=C, nice 15)
+
+| id | edit | before: verdict, s | after: verdict, s | after: the row's reason (lean's own words) |
+|---|---|---|---|---|
+| bluewave-labs__Checkmate#3288~h1 | useSettingsForm.ts:30-30 `useSettingsForm` | WITNESS, 14.0 | WITNESS, 7.3 | (none) |
+| cline__cline#14303~h1 | build-sidecar-bin.ts:91-91 `compressRemoteHelper` | WITNESS, 8.3 | WITNESS, 12.1 | (none) |
+| n8n-io__n8n#41805~h1 | n8n-sandbox-sandbox.ts:191-198 `N8nSandboxServiceSandbox.recover` | WITNESS, 57.5 | WITNESS, 33.5 | (none) |
+| n8n-io__n8n#41825~h3 | public-api-rate-limit.service.ts:157-157 `PublicApiRateLimitService.createEnforceLimitsMiddleware` | ASK, 352.3 | ASK, 128.7 | callback-undriven: on 2 input(s) a function the unit handed out could not be driven (budget: a fake path longer than 400 characters (unbounded recursion through the envi… |
+| facebook__react#36253~h1 | LegacySyntheticEvent.js:27-29 `LegacySyntheticEvent.constructor` | WITNESS, 5.9 | WITNESS, 13.0 | (none) |
+| n8n-io__n8n#41990~h3 | sink.mjs:129-131 `startSink` | ASK, 73.5 | ASK, 46.9 | (none) |
+| n8n-io__n8n#41890~h1 | agent-memory-entries.service.ts:26-26 `parseLimit` | WITNESS, 246.5 | WITNESS, 368.3 | (none) |
+| mrdoob__three.js#34734~h1 | WebGPUAttributeUtils.js:58-58 `writeBufferAligned` | WITNESS, 100.2 | WITNESS, 24.1 | (none) |
+| google-gemini__gemini-cli#27631~h3 | eval-analysis.ts:233-233 `collectEvalCalls` | WITNESS, 19.8 | WITNESS, 8.8 | (none) |
+| immich-app__immich#32498~h3 | asset.service.ts:227-227 `getAssetActions` | PASS-bounded, 71.9 | PASS-bounded, 45.0 | no input runs line 227 (`({ event }) => handleRate(asset, event instanceof KeyboardEv`): it is inside a function the statement at line 223 builds, which 1 input(s) built… |
+| sveltejs__svelte#18330~h3 | tag.js:145-145 `read_declaration` | PASS-bounded, 88.4 | PASS-bounded, 57.6 | no input completes line 145 (`parser.allow_whitespace();`): every input that took its guard (line 81) left before it (first: threw Error: fault: state:src/compiler/state… |
+| nodejs__node#66154~h2 | readablestream.js:1623-1623 `readableStreamPipeTo` | PASS-bounded, 231.3 | PASS-bounded, 59.9 | no input completes line 1623 (`complete();`): the condition at line 1615 (`dest[kState].state === 'writable' &&`) never took its false branch (parent) |
+| mrdoob__three.js#34309~h3 | USDAParser.js:704-704 `USDAParser._extractPrimData` | PASS-bounded, 25.1 | PASS-bounded, 15.5 | no input completes line 704 (`const frame = parseFloat( frameKey );`): the condition at line 693 (`attrName.endsWith( '.timeSamples' ) && typeof rawValue === 'object'`) … |
+| n8n-io__n8n#41943~h2 | workflow-execute.ts:3104-3104 `WorkflowExecute.handleNodeErrorOutput` | PASS-bounded, 346.2 | PASS-bounded, 306.3 | no input completes line 3104 (`const pairedItemInputIndex = pairedItemData.input // 0;`): the condition at line 3100 (`executionData.source === null // pairedItemData ==… |
+| n8n-io__n8n#42766~h1 | quickjs-bridge.ts:271-271 `wrapSpecialValuesForGuest` | PASS-bounded, 12.3 | PASS-bounded, 37.2 | no input completes line 271 (`return { __isDate: true, __isoString: isNaN(value.getTime()) ? '' : value.toISOS`): the condition at line 269 (`value instanceof Date`) nev… |
+| sveltejs__svelte#17885~h2 | context.js:190-192 `push` | PASS-bounded, 158.4 | PASS-bounded, 59.4 | the records agree on the 30 input(s) that complete line 191 (parent); the records agree on the 30 input(s) that complete line 192 (candidate) |
+| google-gemini__gemini-cli#26338~h1 | auto_memory_contract.eval.ts:160-298 `describe('Auto Memory Contract')#1` | ASK, 21.5 | ASK, 17.6 | (none) |
+
+### 4b. The easy-set symptoms (`work/easy-one.py`, the same way, on blobless checkouts of the two cline heads under `work/checkouts`)
+
+| id | edit | tree | verdict, s | the record |
+|---|---|---|---|---|
+| cline__cline#13857~m1 | [947, 947] | before | NEW, 22.3 | writer stop `the unit mergePromptEvidence is not exported and no exported caller completes a statement…`; statements null |
+| cline__cline#13857~m2 | [1345, 1345] | before | NEW, 58.6 | writer stop `31 call(s), 31 of them asking lean's world, none a test can restate: 1 a call whose argum…`; statements null |
+| cline__cline#13799~m2 | [22, 22] | before | NEW, 14.1 | proposed test, 5 cases; statements {"listed": 5, "reached": 5} |
+| cline__cline#13799~m3 | [22, 22] | before | NEW, 12.1 | proposed test, 6 cases; statements {"listed": 5, "reached": 5} |
+| cline__cline#13857~m1 | [947, 947] | after | NEW, 19.0 | writer stop `the unit mergePromptEvidence is not exported and no exported caller completes a statement…`; statements {"gaps": [], "listed": 6, "reached": 6} |
+| cline__cline#13857~m2 | [1345, 1345] | after | NEW, 18.1 | writer stop `31 call(s), 31 of them asking lean's world, none a test can restate: 1 a call whose argum…`; statements {"gaps": [{"line": 1343, "reason": "no input completes line 1343 (`throw new CloudSessionError(`): the condition at line 1342 (`knownForSend && isExpiredRecord(knownForSend)`) never took its true branch", "side": "candidate"}, {"line": 1358, "reason": "no inpu |
+| cline__cline#13799~m2 | [22, 22] | after | NEW, 12.9 | proposed test, 5 cases; statements {"gaps": [], "listed": 5, "reached": 5, "survivors": [{"line": 22, "mutants": ["boundary (204)"]}, {"line": 23, "mutants": ["coalesce (??)", "string (\"GET\")"]}, {"line": 24, "mutants": ["coalesce (??)", "string (\"GET\")"]}], "unseparated": []} |
+| cline__cline#13799~m3 | [22, 22] | after | NEW, 13.6 | proposed test, 6 cases; statements {"gaps": [], "listed": 5, "reached": 5, "survivors": [{"line": 22, "mutants": ["boundary (205)"]}, {"line": 23, "mutants": ["coalesce (??)", "string (\"GET\")"]}, {"line": 24, "mutants": ["coalesce (??)", "string (\"GET\")"]}], "unseparated": []} |
+
+### 4c. The wall per side, back to back (four units, before/after alternating, two rounds; the one-minute load beside each)
+
+| id | round | before s (load) | after s (load) |
+|---|---|---|---|
+| bluewave-labs__Checkmate#3288~h1 | 1 | 6.7 (28.95) | 6.3 (28.49) |
+| bluewave-labs__Checkmate#3288~h1 | 2 | 7.7 (31.39) | 7.2 (31.2) |
+| mrdoob__three.js#34309~h3 | 1 | 8.7 (31.63) | 8.0 (31.32) |
+| mrdoob__three.js#34309~h3 | 2 | 8.7 (30.22) | 9.2 (30.54) |
+| n8n-io__n8n#41943~h2 | 1 | 83.5 (28.45) | 83.1 (31.61) |
+| n8n-io__n8n#41943~h2 | 2 | 76.6 (30.6) | 80.5 (28.61) |
+| n8n-io__n8n#42766~h1 | 1 | 13.7 (29.05) | 11.4 (29.85) |
+| n8n-io__n8n#42766~h1 | 2 | 13.6 (32.04) | 12.8 (31.17) |
+
+### 4d. The nine new-code hard ids through the candidate-only path (`work/easy-one.py <tree> <id> hard`: the merge base's file as the parent, which does not hold the unit; the writer runs), before and after
+
+| id | edit | tree | verdict, s | the writer's stop (unchanged) | the record beside it (after only) |
+|---|---|---|---|---|---|
+| bluewave-labs__Checkmate#3288~h1 | [30, 30] | before | NEW, 2.5 | 30 call(s), 30 of them asking lean's world, none a test can restate: 30 a call whose arguments or outcome hol… |  |
+| bluewave-labs__Checkmate#3288~h1 | [30, 30] | after | NEW, 2.4 | 30 call(s), 30 of them asking lean's world, none a test can restate: 30 a call whose arguments or outcome hol… | listed 3, reached 3; gaps:  |
+| cline__cline#14303~h1 | [91, 91] | before | NEW, 2.5 | 30 call(s), 30 of them asking lean's world, none a test can restate: 30 a call that asks the world where no s… |  |
+| cline__cline#14303~h1 | [91, 91] | after | NEW, 2.1 | 30 call(s), 30 of them asking lean's world, none a test can restate: 30 a call that asks the world where no s… | listed 5, reached 0; gaps: no input completes line 85 (`if (!Bun.which("upx")) {`): 30 input(s) threw before it (first: ReferenceError), 30 returned before it; no input completes line 86 (`if (process.env.CI) {`): the condition at line 85 (`!Bun.which("upx")`) never took its true branch (+3 more) |
+| n8n-io__n8n#41805~h1 | [191, 198] | before | NEW, 2.7 | 30 call(s), 30 of them asking lean's world, none a test can restate: 30 a call that asks the world where no s… |  |
+| n8n-io__n8n#41805~h1 | [191, 198] | after | NEW, 2.5 | 30 call(s), 30 of them asking lean's world, none a test can restate: 30 a call that asks the world where no s… | listed 5, reached 5; gaps:  |
+| n8n-io__n8n#41825~h3 | [157, 157] | before | NEW, 43.0 | 47 call(s), 47 of them asking lean's world, none a test can restate: 44 a handed-out function whose outcome h… |  |
+| n8n-io__n8n#41825~h3 | [157, 157] | after | NEW, 199.2 | 60 call(s), 60 of them asking lean's world, none a test can restate: 55 a handed-out function whose outcome h… | listed 20, reached 12; gaps: no input runs line 141 (`({ limit }) => limit`): it is inside a function the statement at line 134 builds, which 90 input(s) built and none called; no input completes line 147 (`await Promise.all(`): the condition at line 144 (`exceeded.length > 0`) never took its true branch (+8 more) |
+| facebook__react#36253~h1 | [27, 29] | before | NEW, 4.9 | the member LegacySyntheticEvent.constructor: no admitted call on a receiver a test builds; receivers: constru… |  |
+| facebook__react#36253~h1 | [27, 29] | after | NEW, 6.2 | the member LegacySyntheticEvent.constructor: no admitted call on a receiver a test builds; receivers: constru… | listed 2, reached 2; gaps:  |
+| n8n-io__n8n#41990~h3 | [129, 131] | before | NEW, 19.9 | no closed call of the unit: every drawn input reached the world or was not admitted by the declared types |  |
+| n8n-io__n8n#41990~h3 | [129, 131] | after | NEW, 17.6 | no closed call of the unit: every drawn input reached the world or was not admitted by the declared types | listed 32, reached 0; gaps: no input completes line 124 (`mkdirSync(path.dirname(out), { recursive: true });`): no drawn input is one the declared types admit; no input completes line 125 (`const file = createWriteStream(out, { flags: 'a' });`): no drawn input is one the declared types admit (+10 more) |
+| n8n-io__n8n#41890~h1 | [26, 26] | before | NEW, 79.2 | the unit parseLimit is not exported and no exported caller completes a statement of it on a drawn input: trie… |  |
+| n8n-io__n8n#41890~h1 | [26, 26] | after | NEW, 176.0 | the unit parseLimit is not exported and no exported caller completes a statement of it on a drawn input: trie… | listed 4, reached 3; gaps: no input completes line 28 (`return Math.min(parsed, MAX_PAGE_SIZE);`): the condition at line 27 (`!Number.isFinite(parsed) // parsed < 1`) never too… |
+| mrdoob__three.js#34734~h1 | [58, 58] | before | NEW, 55.5 | the unit writeBufferAligned is not exported and no exported caller completes a statement of it on a drawn inp… |  |
+| mrdoob__three.js#34734~h1 | [58, 58] | after | NEW, 33.1 | the unit writeBufferAligned is not exported and no exported caller completes a statement of it on a drawn inp… | listed 10, reached 10; gaps:  |
+| google-gemini__gemini-cli#27631~h3 | [233, 233] | before | NEW, 23.2 | through analyzeEvalSource, 4 call(s), 4 of them asking lean's world, none a test can restate: 4 a handed-out … |  |
+| google-gemini__gemini-cli#27631~h3 | [233, 233] | after | NEW, 21.7 | through analyzeEvalSource, 4 call(s), 4 of them asking lean's world, none a test can restate: 4 a handed-out … | listed 9, reached 7; gaps: no input completes line 223 (`return;`): the condition at line 222 (`wrapperName && helpers[wrapperName] && !isBaseEvalHelper(wrapperName)`) never to…; no input completes line 229 (`onCall(node, helperName);`): the condition at line 228 (`helperName && helpers[helperName]`) never took its true branch |
+
+### 4e. The wall of the two member-path new-code units (the candidate-only path), before/after alternating, two rounds, back to back
+
+| id | round | before s (load) | after s (load) |
+|---|---|---|---|
+| n8n-io__n8n#41825~h3 | 1 | 28.5 (64.81) | 22.3 (60.9) |
+| n8n-io__n8n#41825~h3 | 2 | 26.0 (49.06) | 24.7 (50.48) |
+| n8n-io__n8n#41890~h1 | 1 | 197.4 (58.14) | 98.1 (79.14) |
+| n8n-io__n8n#41890~h1 | 2 | 67.2 (57.4) | 61.5 (53.64) |
