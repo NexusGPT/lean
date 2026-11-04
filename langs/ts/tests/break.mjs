@@ -188,6 +188,10 @@ export const MECHANISMS = {
   'w9bm-define-on-handle': 'exec/fake.mjs defineProperty trap: Object.defineProperty on a handle of the world falls on the proxy\'s hidden target, unrecorded and never read back (the one trap of design/w9cc-merge.md, off as under fake-define; lane w9bm; tests/w9bm-world-decided.mjs, pair world_define_handle)',
   'w9bm-module-state': 'exec/run.mjs stateCellsOf + sandbox load: an imported module\'s exported state cell (a `let` that starts absent and a function of its module assigns) is read at its load value at every call, never answered by the world (lane w9bm; tests/w9bm-world-decided.mjs, pair world_module_state)',
   'w9bm-absorb': 'exec/search.mjs meetTable \'absorb\' + absorbPairOf + exec/run.mjs siteState.mz: an operand of a flag or product compared with 0 is not met with 0 (lane w9bm; tests/w9bm-world-decided.mjs, pair world_flag_zero, with w9bm-unblock)',
+  // lane w9cl (design/w9cl-untyped-js-parameter.md; tests/w9cl-untyped-js.mjs, pairs untyped_js_proposed and untyped_js_for_in)
+  'w9cl-proposed-type': 'exec/proposed.mjs proposeParams + exec/spec.mjs specOf: a JavaScript parameter with no declared type takes `any` (every draw admitted, lean\'s handle drawn), no type is proposed from its uses, callers or a sibling\'s JSDoc and none is recorded (lane w9cl; pairs untyped_js_proposed, untyped_js_for_in)',
+  'w9cl-dict-keys': 'exec/gen.mjs dict: a dictionary a proposal keys draws k0, k1, ... as any other, not the keys its loop tests (lane w9cl; pair untyped_js_for_in byDay)',
+  'w9cl-key-branches': 'exec/proposed.mjs forInDict: every key of a proposed dictionary takes the dictionary\'s own value, not the value the branch its test governs reads (lane w9cl; pair untyped_js_for_in totals)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';

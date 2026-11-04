@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
+import { proposeParams } from './proposed.mjs';
 
 // (lane w9bm, design/w9bm-world-decided.md) a free function (a declaration or a function expression, never an arrow,
 // whose `this` is its module's) that reads `this` in its own body, outside every nested function and class: a handler
@@ -216,6 +217,23 @@ export function specOf(file, unitName, opts = {}) {
   // unit no parent holds is checked against (exec/declared.mjs, design/w1h-new-units.md). `all`: the declared type is
   // any or unknown, every value is one of it (the checker's error type of an unresolved name is not: it names nothing)
   const declaredParams = params.map((p, i) => { const t = checker.getTypeAtLocation(u.params[i].name); const all = !!(t.flags & TF.Unknown) || (!!(t.flags & TF.Any) && t.intrinsicName !== 'error'); return { name: p.name, optional: p.optional, ...(p.rest ? { rest: true } : {}), spec: all && !p.rest ? Object.defineProperty({ ...p.spec }, 'all', { value: true }) : p.spec }; }); // `all` on a copy: lane B's spec is unchanged
+  // (lane w9cl, design/w9cl-untyped-js-parameter.md) a parameter of a JavaScript unit that declares no type: the type its
+  // uses, its same-file callers or a sibling's JSDoc propose (exec/proposed.mjs) is the declaration the unit is checked
+  // against, in place of `any` (every value admitted), and lane B draws from it beside the handle it drew before. A unit lane
+  // B reads against its parent keeps its usage-shaped draw (below), the for-in dictionary a proposal holds added beside it.
+  // A parameter nothing grounds has no proposal and stays `any`. LEAN_BREAK=w9cl-proposed-type: no proposal
+  const proposed = [];
+  // a caller's type written by inference in a JavaScript file holds `any` where the file declares nothing: a leaf of
+  // every value there, as the parameter itself was (an unresolved name and a cut type keep their own reading)
+  const anyLeaves = (x, d = 0) => { if (!x || typeof x !== 'object' || d > 12) return x; if (x.kind === 'opaque' && !x.unresolved && !x.cut && !x.name) x.all = true; for (const v of Object.values(x)) if (v && typeof v === 'object') anyLeaves(v, d + 1); return x; };
+  { let props = []; try { props = proposeParams({ sf, checker, u, unitName, typeSpec: (t) => anyLeaves(spec(t, 1)) }); } catch { props = []; }
+    for (const pr of props) {
+      if (!pr.spec || pr.index >= params.length || params[pr.index].rest) { proposed.push({ param: pr.index, name: pr.name, type: null, uses: pr.uses }); continue; }
+      proposed.push({ param: pr.index, name: pr.name, type: pr.text, from: pr.from, uses: pr.uses });
+      declaredParams[pr.index] = { ...declaredParams[pr.index], spec: structuredClone(pr.spec) };
+      if (!opts.usage && !opts.usageFrom) params[pr.index].spec = { kind: 'union', options: [...(pr.spec.kind === 'union' ? structuredClone(pr.spec.options) : [structuredClone(pr.spec)]), params[pr.index].spec] }; // the handle lane B drew before stays one of the draws
+      else { const d = dictOf(pr.spec); if (d) params[pr.index].lateDict = structuredClone(d); }
+    } }
   // the known values of each parameter: the values file's entry for this unit and parameter, else for its declared type's name
   const vfn = opts.values ? unitValues(opts.values.data, file, unitName) : null;
   if (vfn || byType) params.forEach((p, i) => { const list = vfn && Object.hasOwn(vfn.params, p.name) && Array.isArray(vfn.params[p.name]) ? { from: `functions.${vfn.key}.${p.name}`, values: vfn.params[p.name] } : byType ? byType(u.params[i].type, checker.getTypeAtLocation(u.params[i].name)) : null; if (list) p.known = list; });
@@ -430,6 +448,7 @@ export function specOf(file, unitName, opts = {}) {
     if (opts.usageFrom) { try { const o = other(); use = mergeUsage(use, usage(o.sf, unitName, o.checker)); } catch { /* the other side has no such unit: this side's reads */ } }
     if (use) shaped = shapeByUsage({ params, receiver, defs: usedDefs }, use);
   }
+  for (const p of params) if (p.lateDict) { const d = p.lateDict; delete p.lateDict; p.spec = { kind: 'union', options: [d, p.spec], prefer: 0 }; shaped = true; } // (lane w9cl) the proposal's for-in dictionary beside the usage-shaped draw, drawn first while walking
   const known = opts.values ? knownOf({ params, defs: usedDefs }, opts.values, vfn) : null; // the listed values the declared types admit, the rest named
   // the changed-path tier (gen.mjs changedTurn): the comparisons the two versions do not share, as targets on the inputs
   let changed = null;
@@ -479,7 +498,7 @@ export function specOf(file, unitName, opts = {}) {
     params.unshift({ name: 'this', optional: false, spec: s }); declaredParams.unshift({ name: 'this', optional: false, spec: s });
     if (changed) changed = changed.map((tg) => ({ ...tg, at: { ...tg.at, param: tg.at.param + 1 } }));
   }
-  return Object.defineProperty(Object.defineProperty({ unit: unitName, shaped, ...(known ? { known } : {}), ...(changed && changed.length ? { changed } : {}), ...(timers ? { timers } : {}), isMethod: !!u.cls, thisParam: tsThis || !!jsThis, ...(freeThis ? { freeThis: true } : {}), className: u.className ?? null, isStatic: !!u.isStatic, accessor: u.accessor ?? null, member: u.method ?? null, isAsync: !!u.isAsync, params, returns, defs: usedDefs, literals: literals.slice(0, 40), strings: strings.slice(0, 40), regexes: regexes.slice(0, 12), receiver, imports, ...(metadataReaders.length ? { metadataReaders } : {}), ...(branded ? { branded } : {}) }, 'declared', { value: { params: declaredParams, returns, defs } }), 'handedParams', { value: handedParams }); // not enumerable: a spec's serialised form (records, caches) is unchanged
+  return Object.defineProperty(Object.defineProperty(Object.defineProperty({ unit: unitName, shaped, ...(known ? { known } : {}), ...(changed && changed.length ? { changed } : {}), ...(timers ? { timers } : {}), isMethod: !!u.cls, thisParam: tsThis || !!jsThis, ...(freeThis ? { freeThis: true } : {}), className: u.className ?? null, isStatic: !!u.isStatic, accessor: u.accessor ?? null, member: u.method ?? null, isAsync: !!u.isAsync, params, returns, defs: usedDefs, literals: literals.slice(0, 40), strings: strings.slice(0, 40), regexes: regexes.slice(0, 12), receiver, imports, ...(metadataReaders.length ? { metadataReaders } : {}), ...(branded ? { branded } : {}) }, 'declared', { value: { params: declaredParams, returns, defs } }), 'handedParams', { value: handedParams }), 'proposed', { value: proposed }); // not enumerable: a spec's serialised form (records, caches) is unchanged
 }
 export const HANDED_CALL = Symbol('a call of the handed-out function'); // a step of a handedParams route
 
@@ -517,6 +536,8 @@ function admits(spec, v, optional, defs, d = 0) {
 // (lane w9al) the strings the platform's URL parser admits that a URL-parsing unit meets (spec above): an origin, and a path with a query
 export const URL_STRINGS = ['https://example.com/', 'https://example.com/a/b?c=1'];
 export const CONVERTED_TEXT = ['', ' ', '1.5', '12px', '0x1A', '1e3', 'Infinity', '0b11', '.5', '-0', '1_000'];
+// (lane w9cl) the for-in dictionary of a proposed spec (exec/proposed.mjs), itself or as an option, or null
+const dictOf = (s) => (!s ? null : s.kind === 'dict' && s.keys ? s : s.kind === 'union' ? s.options.find((o) => o.kind === 'dict' && o.keys) ?? null : null);
 // the boundary of one usage node against a spec: the compared values the spec admits, then a draw, then the falsy
 function boundaryOf(node, spec, optional, defs) {
   const cmp = [], falsy = [];
