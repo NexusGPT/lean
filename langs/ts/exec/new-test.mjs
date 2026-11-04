@@ -8,6 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { broken } from '../break.mjs';
+import { memberStub } from './world.mjs'; // (lane w9cs) a member of a host global read or called: the member stub (design/w9cs-world-model.md)
 import { runTests } from './new-tests.mjs';
 import { inputsFor } from './gen.mjs';
 import { edgeInput, member } from './declared.mjs';
@@ -112,7 +113,7 @@ const OUTPUT = /^module:console\.(?:log|info|warn|error|debug|trace)$/;
 const isOutput = (a) => !broken('new-test-output') && a.op === 'call' && OUTPUT.test(a.path) && (!a.shown || Object.hasOwn(a.shown.returns ?? {}, '$undefined'));
 const isNavigation = (a, rest) => a.op === 'get' && a.shown?.returns && typeof a.shown.returns === 'object' && Object.hasOwn(a.shown.returns, '$fake') && rest.some((b) => b.path === a.path || [`${a.path}.`, `${a.path}(`, `${a.path}#`].some((x) => b.path.startsWith(x)));
 // the surface a request reaches: a package's member (by the specifier the unit imports it under), a global by name, the clock, Math.random
-function surfaceOf(a, specifiers) {
+function surfaceOf(a, specifiers, kinds = null) {
   const refuse = (why) => ({ refused: `${a.op} ${a.path}: ${why}` });
   if (a.clock !== undefined) return a.path === 'Date.now' || a.path === 'Date' ? { kind: 'clock', read: a.path === 'Date.now' && a.op === 'call' ? 'now' : a.op === 'new' ? 'new' : 'string' } : refuse('a clock no runner fakes by itself');
   if (a.path === 'Math.random') return { kind: 'random' };
@@ -121,9 +122,15 @@ function surfaceOf(a, specifiers) {
   const envVar = /^module:process\.env\.(.+)$/.exec(a.path);
   if (envVar && !broken('new-test-env')) return a.op === 'get' && !envVar[1].includes('.') && (typeof a.shown?.returns === 'string' || Object.hasOwn(a.shown?.returns ?? {}, '$undefined')) ? { kind: 'env', name: envVar[1] } : refuse('an environment variable read other than as a string');
   if (a.path.startsWith('global:')) { const name = a.path.slice(7); return a.op === 'call' && /^[A-Za-z_$][\w$]*$/.test(name) ? { kind: 'global', name } : refuse('a global read as a value'); }
+  // (lane w9cs) a member of a host global the sandbox models (`process.platform` read, `process.cwd()` called): the test
+  // sets the member to lean's value (and puts it back), or spies the call. LEAN_BREAK=w9cs-world-member: as before
+  { const m = memberStub(a); if (m) return m; }
   if (a.path.startsWith('module:')) {
     const spec = specifiers.filter((x) => a.path === `module:${x}` || a.path.startsWith(`module:${x}.`)).sort((x, y) => y.length - x.length)[0];
     if (!spec) return refuse('a package the run did not link by name');
+    // (lane w9cs) a module the checkout lacks that a build writes (world.mjs lackingKind `generated`, `asset`): lean answered
+    // it with a handle, but the repository's runner cannot resolve the file here, so no stub of it is written
+    { const k = kinds?.get(spec); if (k === 'generated' || k === 'asset') return refuse(`a ${k === 'asset' ? 'build asset' : 'build output'} the checkout lacks (${spec}), which the repository's runner cannot resolve here`); }
     let rest = a.path.slice(`module:${spec}`.length).replace(/^\./, '');
     if (rest === 'default') rest = ''; else if (rest.startsWith('default.')) rest = rest.slice(8);
     if (a.op !== 'call') return refuse(a.op === 'get' ? 'a value read from the package (a stub of a module answers calls)' : 'a class of the package constructed');
@@ -168,7 +175,7 @@ const ofSpy = (a, spied) => a.op === 'call' && spied.has(a.path);
 const worldBeyond = (c, spied) => c.world && { ...c.world, trace: c.world.trace.filter((t) => !ofSpy(t, spied)), answers: c.world.answers.filter((a) => !ofSpy(a, spied)) };
 // whether the case asked the world beyond its spied callbacks' calls: a request, an answer, armed work, a static reach
 export const asksWorld = (c, spied = new Set()) => { const w = worldBeyond(c, spied); return !!w && !!(w.trace.length || w.answers.length || w.pending?.length || w.graph?.length); };
-export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], spied = new Set(), loads = null } = {}) {
+export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], spied = new Set(), loads = null, kinds = null } = {}) {
   const w = worldBeyond(c, spied);
   if (!asksWorld(c, spied)) return { answers: [] }; // an input handle the call never read is passed as an empty object
   if (broken('new-test-world')) return { refused: 'the world of a case is not read' };
@@ -182,7 +189,7 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
     if (loads && loads.has(heldRead(a, c.world.graph?.load?.links))) continue; // (lane w9cq) the load stub's handle answers the read
     if (a.op === 'get' && a.path.startsWith('module:') && a.shown?.returns && typeof a.shown.returns === 'object' && Object.hasOwn(a.shown.returns, '$fake')) return { refused: `get ${a.path}: the unit holds a handle of the package as a value` };
     if (a.callback) return { refused: `${a.op} ${a.path}: the unit hands the world a function, which a stub would have to run` };
-    const surface = inputOf(a, handles) ?? surfaceOf(a, specifiers);
+    const surface = inputOf(a, handles) ?? surfaceOf(a, specifiers, kinds);
     if (surface.refused) return surface;
     if (surface.kind === 'module' && (dialect === 'node:test' || dialect === 'mocha')) return { refused: `${a.op} ${a.path}: a package stub needs the runner's module mock, which ${dialect} has not by default` };
     const shown = a.clock !== undefined ? { returns: (surface.read === 'string' ? 0 : CLOCK_EPOCH) + a.clock } : a.shown;
@@ -298,7 +305,7 @@ function answerSource(v) {
 const onceOf = (shown) => (Object.hasOwn(shown, 'returns') ? `.mockReturnValueOnce(${answerSource(shown.returns)})` : Object.hasOwn(shown, 'throws') ? `.mockImplementationOnce(() => { throw ${answerSource(shown.throws)}; })` : Object.hasOwn(shown, 'resolves') ? `.mockResolvedValueOnce(${answerSource(shown.resolves)})` : `.mockRejectedValueOnce(${answerSource(shown.rejects)})`);
 const thunkOf = (shown) => (Object.hasOwn(shown, 'returns') ? `() => ${answerSource(shown.returns)}` : Object.hasOwn(shown, 'throws') ? `() => { throw ${answerSource(shown.throws)}; }` : Object.hasOwn(shown, 'resolves') ? `() => Promise.resolve(${answerSource(shown.resolves)})` : `() => Promise.reject(${answerSource(shown.rejects)})`);
 const aliasOf = (spec) => `stub_${spec.replace(/[^\w$]+/g, '_')}`;
-const keyOf = (a) => (a.kind === 'module' ? `module ${a.spec} ${a.member}` : a.kind === 'global' ? `global ${a.name}` : a.kind);
+const keyOf = (a) => (a.kind === 'module' ? `module ${a.spec} ${a.member}` : a.kind === 'global' ? `global ${a.name}` : a.kind === 'member' ? `member ${a.global} ${a.member} ${a.op}` : a.kind);
 
 // (lane w9al) a case's input handles as object literals built from lean's answers: a member read is its value, a member
 // called a mock with its answers in call order (a recorder by hand in node:test and mocha), a member read through is a
@@ -353,7 +360,7 @@ export function stubsOf(kept, dialect, imported = new Map(), { typed = false, li
   if (broken('new-test-stubs')) { for (const c of kept) out.cases.set(c, { before: [], targets: [], restore: [] }); return out; }
   const D = dialect === 'jest' ? 'jest' : 'vi', plain = dialect === 'node:test' || dialect === 'mocha';
   const modules = new Map(); const used = new Set();
-  for (const c of kept) for (const a of c.worldAnswers ?? []) { out.surfaces.add(a.kind === 'module' ? `module:${a.spec}` : a.kind === 'global' ? `global:${a.name}` : a.kind === 'clock' ? 'clock' : a.kind === 'input' ? 'input' : a.kind === 'env' ? 'env' : 'Math.random'); if (a.kind === 'module') { const m = modules.get(a.spec) ?? new Set(imported.get(a.spec) ?? []); m.add(a.member); modules.set(a.spec, m); } }
+  for (const c of kept) for (const a of c.worldAnswers ?? []) { out.surfaces.add(a.kind === 'module' ? `module:${a.spec}` : a.kind === 'global' ? `global:${a.name}` : a.kind === 'member' ? `member:${a.global}.${a.member}` : a.kind === 'clock' ? 'clock' : a.kind === 'input' ? 'input' : a.kind === 'env' ? 'env' : 'Math.random'); if (a.kind === 'module') { const m = modules.get(a.spec) ?? new Set(imported.get(a.spec) ?? []); m.add(a.member); modules.set(a.spec, m); } }
   // (lane w9cq) a package stubbed at load (loadsOf): handles of lean's kind for every name its importers bind, a mock for
   // each member a case calls; its alias is imported when a case calls a member or a bound handle is a member of it
   const loaded = new Set(kept.flatMap((c) => [...(c.loads ?? [])]));
@@ -403,6 +410,19 @@ export function stubsOf(kept, dialect, imported = new Map(), { typed = false, li
         targets.push({ expr: v, answers: as }); used.add('reset'); continue;
       }
       if (a0.kind === 'random') { before.push(`${D}.spyOn(Math, 'random')${as.map((a) => onceOf(a.shown)).join('')};`); targets.push({ expr: 'Math.random', answers: as }); used.add('restore'); continue; }
+      // (lane w9cs) a member of a host global: a call spied with lean's answers; a value set to what lean answered the
+      // first time and put back however the case ends (the member is defined on the object, so a host's own accessor
+      // or non-writable field takes the value too)
+      if (a0.kind === 'member') {
+        const v = `${a0.global}_${a0.member}Stub`, before_ = `${a0.global}_${a0.member}Before`, define = (value) => `Object.defineProperty(${a0.global}, ${JSON.stringify(a0.member)}, { value: ${value}, configurable: true, writable: true, enumerable: true });`;
+        before.push(`const ${before_} = Object.getOwnPropertyDescriptor(${a0.global}, ${JSON.stringify(a0.member)});`);
+        restore.push(`if (${before_}) Object.defineProperty(${a0.global}, ${JSON.stringify(a0.member)}, ${before_}); else delete ${a0.global}[${JSON.stringify(a0.member)}];`);
+        if (a0.op !== 'call') { before.push(define(answerSource(a0.shown.returns))); continue; }
+        // a call: the member defined as a stub function (defined, not assigned: a host's own member may be an accessor,
+        // and lean's fake stores a defined member), its answers in call order, its calls asserted
+        if (plain) { before.push(`const ${v} = { calls: [], answers: [${as.map((a) => thunkOf(a.shown)).join(', ')}] };`, define(`(...args) => { ${v}.calls.push(args); const next = ${v}.answers.shift(); if (!next) throw new Error(${JSON.stringify(`${a0.global}.${a0.member}: called past the answers the test holds`)}); return next(); }`)); targets.push({ plain: v, answers: as }); continue; }
+        before.push(`const ${v} = ${D}.fn()${as.map((a) => onceOf(a.shown)).join('')};`, define(v)); targets.push({ expr: v, answers: as }); used.add('reset'); continue;
+      }
       if (a0.kind === 'clock') {
         if (new Set(as.map((a) => a.shown.returns)).size === 1) { before.push(`${D}.useFakeTimers(${D === 'vi' ? "{ toFake: ['Date'] }" : ''});`, `${D}.setSystemTime(${as[0].shown.returns});`); used.add('timers'); }
         else { before.push(`${D}.spyOn(Date, 'now')${as.map((a) => onceOf(a.shown)).join('')};`); used.add('restore'); }
@@ -937,7 +957,7 @@ export function readsAt(candidate, reading, unit, line) {
 //      before any gate reads a case (its own calls cannot be restated: the runner cannot import it);
 //   4. every case, the unit's own or a caller's, then meets the same gates in the same order (lane w9as): inputHandles,
 //      holdsWorld, worldOf, usableCase / handedBody, each through the caller's declaration when the case has one
-export async function writeNewTest({ candidate, sourceName = null, unit, spec, declared = null, handedParams = null, nullable = false, cases: drawn = [], script = null, statements = null, lines = null, seed = 1, ms = 2000, options, load, project, specifiers = [], reading = null, drawCaller = null, drawMember = null }) {
+export async function writeNewTest({ candidate, sourceName = null, unit, spec, declared = null, handedParams = null, nullable = false, cases: drawn = [], script = null, statements = null, lines = null, seed = 1, ms = 2000, options, load, project, specifiers = [], specifierKinds = null, reading = null, drawCaller = null, drawMember = null }) {
   // the unit as the repository's runner imports it: a top-level binding the module exports under its own name, or its default
   let exported = spec?.exported ?? null, binding = unit.includes('.') ? null : unit;
   const { runner, dir } = runnerOf(candidate);
@@ -1001,7 +1021,7 @@ export async function writeNewTest({ candidate, sourceName = null, unit, spec, d
     const outcome = c.outcome.returned ?? c.outcome.threw; // a function the unit handed out is w9am's to call (LEAN_BREAK=new-test-drives: a value of the world, as before it)
     if (handles === null || holdsWorld(broken('new-test-drives') ? outcome : withoutHandles(outcome, takenOf(spied, c.bound)))) return no(broken('new-test-drives') && c.drives?.length ? 'driveOff' : c.drives?.length && drivesAsk(c, spied) ? 'driveWorld' : 'world'); // the drive's reason first (lane w9am)
     if (broken('new-test-drive-stubs') && c.drives?.length && asksWorld(c, spied)) return no(drivesAsk(c, spied) ? 'driveWorld' : 'driveStubs'); // each lane alone: no case with drives meets the world's stubs
-    const w = worldOf(c, { specifiers: specs, dialect, handles, spied, loads });
+    const w = worldOf(c, { specifiers: specs, dialect, handles, spied, loads, kinds: specifierKinds });
     if (w.refused) return no(drivesAsk(c, spied) ? 'driveWorld' : 'stub', w.refused); // a drive that asked the world: the drive's reason first (lane w9am)
     c.worldAnswers = w.answers;
     if (handles.length) { c.argsShown = inputArgs(c.args, handles); if (c.receiver?.args) c.receiver.argsShown = inputArgs(c.receiver.args, handles); }

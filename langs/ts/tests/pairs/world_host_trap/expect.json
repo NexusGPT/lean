@@ -1,0 +1,8 @@
+{
+ "why": "A world global the sandbox answers with a model (`process`) named only through traps is no stop of the reach (design/w9cs-world-model.md, rule 3): a member read (`process.platform`) and a call (`process.cwd()`) are requests the run records, and the proposed test restates each as a member stub (the member defined to lean's value, or to a spy with lean's answers, and put back). On ba9f05c29a shellFor and relativeToCwd were refused by their reach (`names process`). A use that holds the global as a value (hasProcess: `typeof process`) stays the stop. LEAN_BREAK=w9cs-world-trap: the stop as before; LEAN_BREAK=w9cs-world-member: the request no stub answers (tests/w9cs-world-model.mjs --break).",
+ "candidateOnly": [
+  { "file": "candidate.ts", "unit": "shellFor", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "Object.defineProperty(process, \"platform\", { value: ", "check": { "failed": 0, "world": 0 } }, { "kind": "new:world" }] },
+  { "file": "candidate.ts", "unit": "relativeToCwd", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "const process_cwdStub = vi.fn().mockReturnValueOnce(", "check": { "failed": 0, "world": 0 } }] },
+  { "file": "candidate.ts", "unit": "hasProcess", "verdict": "NEW", "project": true, "records": [{ "kind": "new:coverage", "phase": "test", "reason": "names process" }], "absent": ["new:proposed-test"] }
+ ]
+}

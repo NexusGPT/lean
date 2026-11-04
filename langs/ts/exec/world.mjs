@@ -1,0 +1,182 @@
+// One model of a value from the outside world (design/w9cs-world-model.md, lane w9cs).
+//
+// A world value is one kind of thing wherever lean meets it: `{ kind, name, at, answer }`. Its PROVENANCE (`kind`,
+// `name`) is decided by a declaration or a resolution, never by a list of a repository's names:
+//   global   `host`      a name the sandbox answers with a model of its own (process, console, fetch, the clock, the
+//                        storage, the platform's objects): HOST_ROWS, the sandbox's own table
+//            `intrinsic` the language's own (Object, Promise, Math): no world value
+//            `platform`  a host object TypeScript's lib.dom.d.ts declares and Node lacks (fakes/web/platform.mjs, w9co)
+//            `absent`    a name a default lib declares that the sandbox leaves undefined on purpose (design/lib-globals.md)
+//            `bridge`    a name no default lib declares: an app's bridge, a build define, a host's own (exec/bridge.mjs)
+//            `bootstrap` a name the repository declares and one pure file of it defines (exec/repo-map.mjs, w9cp)
+//            `loader`    the module wrapper's own: __dirname, __filename, require, module, exports
+//            `test-runner` describe, it, vi: a test module, which the model leaves to the runner
+//   module   `builtin` (node:*), `package` (a manifest declares it), `undeclared` (no manifest does: a host runtime's
+//            `bun`, `vscode`, or a package the checkout lacks), `generated` (a path of the repository a build writes and
+//            the checkout lacks), `asset` (css, svg), `mapped` (the repository's own map, w9cp), `missing` (a relative
+//            file the checkout lacks that no build writes: the repository's own linkage, the one kind lean refuses)
+// `at` is `load` (the module graph's evaluation) or `run` (the unit's call). The ANSWER is what lean hands the program:
+// `model`, `typed`, `handle`, `repository`, `absent`, or `refuse` with a reason that names the kind.
+//
+// The rule set, one function per consumer, all reading these rows:
+//   the loader   lackingKind: every kind but `missing` is answered (a handle for a module the checkout lacks, the fake
+//                `global:<name>` for a free name), never a load failure (new-unit.mjs loadCandidate; run.mjs already did)
+//   the reach    trapAnswered: a naming of a world global through a trap (a member read, a call, `new`, a tag) is a
+//                request the run records, no stop; a use that holds the value is the stop (new-unit.mjs unitWorld)
+//   the writer   memberStub: a member of a host global read or called is restated by its value or a spy (new-test.mjs)
+//   the record   noteWorld / worldRows: every world value a run met, by kind, name, at and answer, so the census after any
+//                change is read from lean's own records by kind (new:world on a NEW row)
+// LEAN_BREAK=w9cs-world-loader: the new-unit loader fails as before on every kind; LEAN_BREAK=w9cs-world-trap: every naming
+// of a host global is a stop; LEAN_BREAK=w9cs-world-member: no member stub; LEAN_BREAK=w9cs-world-record: no rows.
+import path from 'node:path';
+import vm from 'node:vm';
+import { isBuiltin } from 'node:module';
+import { libGlobalNames, isBridgeName, BRIDGE_DENY } from './bridge.mjs';
+import { platformNames } from './fakes/web/platform.mjs';
+import { MODELLED, memberOf } from './fakes/index.mjs';
+import { broken } from '../break.mjs';
+
+// ----- the sandbox's own table: the globals it answers with a model (exec/run.mjs sandbox, exec/fakes/web) -----
+// name -> the model that answers it, and the stub a proposed test states a member of it with: `member` (a member read
+// is set to its value, a call is spied: new-test.mjs memberStub), `global` (the global itself is stubbed by name: a call),
+// `clock`, `random`, `timer`, `storage`, `object` (the global object by its names: exec/bridge.mjs), `typed` (a platform
+// object: no stub yet)
+export const HOST_ROWS = {
+  process: { model: 'process', stub: 'member' }, console: { model: 'console', stub: 'member' }, crypto: { model: 'crypto', stub: 'member' },
+  performance: { model: 'clock', stub: 'member' }, Date: { model: 'clock', stub: 'clock' }, Math: { model: 'random', stub: 'random' },
+  fetch: { model: 'network', stub: 'global' },
+  setTimeout: { model: 'timer', stub: null }, setInterval: { model: 'timer', stub: null }, setImmediate: { model: 'timer', stub: null }, requestAnimationFrame: { model: 'timer', stub: null }, requestIdleCallback: { model: 'timer', stub: null }, queueMicrotask: { model: 'timer', stub: null },
+  localStorage: { model: 'storage', stub: null }, sessionStorage: { model: 'storage', stub: null },
+  AbortSignal: { model: 'timer', stub: null },
+  window: { model: 'object', stub: null }, globalThis: { model: 'object', stub: null }, global: { model: 'object', stub: null }, self: { model: 'object', stub: null },
+};
+export const LOADER_NAMES = new Set(['__dirname', '__filename', 'require', 'module', 'exports']);
+export const TEST_RUNNER_NAMES = new Set(['describe', 'it', 'test', 'expect', 'jest', 'vi', 'beforeEach', 'afterEach', 'beforeAll', 'afterAll', 'suite', 'QUnit', 'mocha']);
+let intrinsicNames = null;
+const intrinsics = () => (intrinsicNames ??= new Set([...Object.getOwnPropertyNames(vm.runInNewContext('globalThis')), 'undefined', 'arguments', 'NaN', 'Infinity']));
+// the names one built sandbox holds (exec/run.mjs sandbox: Node's own classes it hands on, the web fakes, the platform
+// set), registered by the first loader that builds one; a name Node holds that the sandbox does not is a host name
+// the sandbox leaves absent (design/lib-globals.md), not a world value
+let sandboxNames = null;
+export function registerSandbox(ctx) { if (!sandboxNames && ctx) { try { sandboxNames = new Set(Object.getOwnPropertyNames(vm.runInContext('globalThis', ctx))); } catch { /* no context */ } } }
+
+// the provenance kind of a global name (see the head of this file); `defines(name)` tells whether the repository
+// declares and defines it (exec/repo-map.mjs definingFile), when the caller holds a project
+export function globalKind(name, { defines = null } = {}) {
+  if (typeof name !== 'string' || !/^[A-Za-z_$][\w$]*$/.test(name)) return null;
+  if (LOADER_NAMES.has(name)) return 'loader';
+  if (TEST_RUNNER_NAMES.has(name)) return 'test-runner';
+  if (Object.hasOwn(HOST_ROWS, name)) return 'host';
+  if (intrinsics().has(name)) return 'intrinsic';
+  if (defines && defines(name)) return 'bootstrap';
+  if (platformNames().has(name)) return platformNames().get(name).kind === 'object' ? 'platform' : 'intrinsic'; // a host class is a real constructor of the program's realm: a value, no request (w9co)
+  if (sandboxNames ? sandboxNames.has(name) : name in globalThis) return 'intrinsic'; // Node's own (Buffer, URL, TextEncoder, Event): the sandbox hands the host's, pure of the world
+  if (BRIDGE_DENY.has(name)) return 'absent';
+  if (libGlobalNames().has(name)) return 'absent';
+  if (isBridgeName(name)) return 'bridge';
+  return null;
+}
+// a world global the run answers: a naming of it through a trap is a request the run records (the reach's rule 3)
+export const isWorldGlobal = (name) => { const k = globalKind(name); return k === 'host' || k === 'platform' || k === 'loader' || k === 'bridge'; }; // the loader's names hold lean's own place, a bridge name what the host set: values no test restates
+export const trapAnswered = (name) => !broken('w9cs-world-trap') && isWorldGlobal(name);
+// a free name at load the loader answers (the fake `global:<name>`, or the repository's own definition): a bridge name,
+// a platform name the sandbox lacks on this input, a bootstrap name; never the wrapper's, the runner's or a lib name the
+// sandbox leaves absent on purpose
+export function freeNameAnswered(name, opts = {}) {
+  if (broken('w9cs-world-loader')) return false;
+  const k = globalKind(name, opts);
+  return k === 'bridge' || k === 'bootstrap' || k === 'platform';
+}
+
+// ----- the modules -----
+export const assetModule = (file) => /\.(css|scss|sass|less|svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|md|txt|html|wasm)(\?.*)?$/i.test(file);
+export const generatedOutput = (file) => /(?:^|[/\\])(?:__generated__|generated|dist|build)(?:[/\\]|$)|\.(?:generated|bundle)(?:\.[^/\\]+)?$/i.test(file);
+export const installedPath = (file) => /(?:^|[/\\])node_modules(?:[/\\]|$)/.test(file);
+// the kind of a module specifier the loader could not resolve to a file of the checkout: `generated`, `asset`,
+// `builtin`, `undeclared`, or `missing` (a relative file no build writes: the one kind the loader refuses).
+// `declared`: the caller found a manifest declaring the package (resolveModule's external) -> `package`
+export function lackingKind(spec, { declared = false, aliasTarget = null, local = false } = {}) {
+  const relative = spec.startsWith('.') || path.isAbsolute(spec);
+  if (assetModule(spec) || (aliasTarget && assetModule(aliasTarget))) return 'asset';
+  if (generatedOutput(spec) || (aliasTarget && generatedOutput(aliasTarget))) return 'generated';
+  if (relative || local) return 'missing'; // `local`: a tsconfig alias to a source file of the tree that is not there (new-unit.mjs sourceSpecifier)
+  if (isBuiltin(spec)) return 'builtin';
+  if (declared) return 'package';
+  return 'undeclared';
+}
+// whether the loader answers a module of this kind with a handle instead of failing the load (the loader's rule 1)
+export const lackingAnswered = (kind) => !broken('w9cs-world-loader') && kind !== 'missing';
+// the kind of a module specifier the loader linked: builtin, package (declared), or the above
+export function moduleKind(spec, { declared = false, mapped = false } = {}) {
+  if (mapped) return 'mapped';
+  if (isBuiltin(spec) && !spec.startsWith('.')) return 'builtin';
+  return declared ? 'package' : lackingKind(spec);
+}
+export const BUILTIN_MODELLED = new Set(MODELLED.map((m) => `node:${m}`));
+// a module whose model is quiet (exec/fakes common.mjs entries `quiet: true`: path, a function of its arguments alone):
+// its answers are computations, not requests, and a value made from it is the program's own
+const quiet = new Map();
+export function quietModule(spec) {
+  if (typeof spec !== 'string') return false;
+  if (!quiet.has(spec)) { let q = false; try { const at = memberOf(`module:${spec}`); q = !!at && !!at.model({ seed: 1, record() {}, compute() {} }).quietModule; } catch { q = false; } quiet.set(spec, q); }
+  return quiet.get(spec);
+}
+// the provenance of a fake path the run recorded (`module:<spec>.<member>`, `global:<name>`, `arg0.x`, `this.x`): the
+// kind and the root name, for the record's rows (new-unit.mjs runNew)
+export function pathKind(p) {
+  if (typeof p !== 'string') return null;
+  if (p.startsWith('module:')) {
+    const spec = p.slice(7); const m = /^(@[^/.(#]+\/[^/.(#]+|[^/.(#]+)(\/[^.(#]+)?/.exec(spec); const root = m ? m[0] : spec;
+    if (Object.hasOwn(HOST_ROWS, root)) return { kind: 'host', name: root, answer: 'model' };
+    const bare = root.replace(/^node:/, '');
+    if (root.startsWith('node:') || isBuiltin(bare)) return { kind: 'builtin', name: root, answer: BUILTIN_MODELLED.has(`node:${bare.split('/')[0]}`) ? 'model' : 'handle' };
+    return { kind: 'package', name: root, answer: 'handle' };
+  }
+  if (p.startsWith('global:')) { const name = p.slice(7).split(/[.(#[]/)[0]; const k = globalKind(name); return { kind: k === 'intrinsic' || !k ? 'bridge' : k, name, answer: k === 'host' ? 'model' : k === 'platform' ? 'typed' : 'handle' }; }
+  if (/^(?:Date|Date\.now|performance\.now|process\.hrtime)/.test(p)) return { kind: 'host', name: p.split(/[.(]/)[0], answer: 'model' };
+  if (p === 'Math.random') return { kind: 'host', name: 'Math', answer: 'model' };
+  if (/^(?:arg\d+|ctor\d+|this\b|drive#)/.test(p)) return { kind: 'input', name: p.split(/[.(#[]/)[0], answer: 'handle' };
+  if (p.startsWith('state:')) return { kind: 'state', name: p.slice(6).split('.')[0], answer: 'handle' };
+  return null;
+}
+
+// ----- the wrapper's values in a module loaded as ESM (new-unit.mjs loadCandidate) -----
+// `__dirname` and `__filename` are the loader's own (the file's place), bound at the module's start when the module reads
+// them free; a module that declares them keeps its own. `require`, `module` and `exports` stay the wrapper's: a module
+// that needs them is CommonJS, which the ESM loader names (`loader` kind) rather than answers
+export function wrapperPrelude(js, abs) {
+  if (broken('w9cs-world-loader')) return '';
+  const names = ['__filename', '__dirname'].filter((n) => new RegExp(`(?<![\\w$.])${n}(?![\\w$])`).test(js) && !new RegExp(`\\b(?:const|let|var|function|class|import)\\s+(?:\\{[^}]*\\b)?${n}\\b`).test(js));
+  if (!names.length) return '';
+  return `const ${names.map((n) => `${n} = ${JSON.stringify(n === '__filename' ? abs : path.dirname(abs))}`).join(', ')};`;
+}
+
+// ----- the writer's member stub: a member of a host global read or called (new-test.mjs surfaceOf) -----
+// `module:process.platform` read: `{ kind: 'member', global: 'process', member: 'platform', op: 'get' }` (the test sets the
+// member to lean's value and puts it back); `module:process.cwd` called: op 'call' (the test spies it). `process.env.X` is
+// the env row's (new-test.mjs, lane w9bg). A member of a member (`process.stdout.write`) is not a stub of one object
+export function memberStub(a) {
+  if (broken('w9cs-world-member')) return null;
+  const m = /^module:([A-Za-z_$][\w$]*)\.([A-Za-z_$][\w$]*)$/.exec(a.path);
+  if (!m || !Object.hasOwn(HOST_ROWS, m[1]) || HOST_ROWS[m[1]].stub !== 'member') return null;
+  if (m[1] === 'process' && m[2] === 'env') return null;
+  if (a.op !== 'get' && a.op !== 'call') return null;
+  return { kind: 'member', global: m[1], member: m[2], op: a.op };
+}
+
+// ----- the record -----
+// every world value a run met: kind, name, at, answer, with a count (noteWorld); read back as rows (worldRows)
+export function noteWorld(env, kind, name, at, answer) {
+  if (broken('w9cs-world-record') || !env) return;
+  const rows = (env.worldRows ??= new Map());
+  const key = `${kind}\0${name}\0${at}\0${answer}`;
+  const row = rows.get(key);
+  if (row) row.n++; else rows.set(key, { kind, name, at, answer, n: 1 });
+}
+export const worldRows = (env) => (env?.worldRows?.size ? [...env.worldRows.values()] : null);
+// the rows of several environments (one per input), merged by kind, name, at and answer
+export function mergeWorldRows(list) {
+  const out = new Map();
+  for (const rows of list) for (const r of rows ?? []) { const k = `${r.kind}\0${r.name}\0${r.at}\0${r.answer}`; const o = out.get(k); if (o) o.n += r.n; else out.set(k, { ...r }); }
+  return out.size ? [...out.values()] : null;
+}
