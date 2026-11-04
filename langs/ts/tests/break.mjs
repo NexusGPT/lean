@@ -188,6 +188,9 @@ export const MECHANISMS = {
   'w9bm-define-on-handle': 'exec/fake.mjs defineProperty trap: Object.defineProperty on a handle of the world falls on the proxy\'s hidden target, unrecorded and never read back (the one trap of design/w9cc-merge.md, off as under fake-define; lane w9bm; tests/w9bm-world-decided.mjs, pair world_define_handle)',
   'w9bm-module-state': 'exec/run.mjs stateCellsOf + sandbox load: an imported module\'s exported state cell (a `let` that starts absent and a function of its module assigns) is read at its load value at every call, never answered by the world (lane w9bm; tests/w9bm-world-decided.mjs, pair world_module_state)',
   'w9bm-absorb': 'exec/search.mjs meetTable \'absorb\' + absorbPairOf + exec/run.mjs siteState.mz: an operand of a flag or product compared with 0 is not met with 0 (lane w9bm; tests/w9bm-world-decided.mjs, pair world_flag_zero, with w9bm-unblock)',
+  // lane w9cq (design/w9cq-load-time-world-values.md; tests/new-unit-test.mjs, pair new_unit_test_load)
+  'w9cq-load-stubs': 'exec/new-unit.mjs unitWorld/withLoad + exec/new-test.mjs loadsOf/stubsOf/handleStub: an entry of a unit\'s reach naming a module binding set at load, a top-level statement run at load or a package binding read without a trap is a refusal of the writer, so no test is proposed; with the mechanism the packages that answer it are stubbed at load with handles of lean\'s kind and the test runs under lean\'s runner model with them (lane w9cq)',
+  'w9cq-held-bindings': 'exec/new-test.mjs boundOf/toSource/bindingSpec: a handle of the world the outcome (or a handed-out function\'s outcome) holds is a value no test restates; with the mechanism it is the module binding that holds it, imported by the test, or the member of the package stub it is (lane w9cq)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';
