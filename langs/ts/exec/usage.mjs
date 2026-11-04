@@ -21,7 +21,10 @@ const COMPARE = new Set([ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.Ex
 const ORDER = new Set([ts.SyntaxKind.LessThanToken, ts.SyntaxKind.LessThanEqualsToken, ts.SyntaxKind.GreaterThanToken, ts.SyntaxKind.GreaterThanEqualsToken]);
 const ARITH = new Set([ts.SyntaxKind.MinusToken, ts.SyntaxKind.AsteriskToken, ts.SyntaxKind.SlashToken, ts.SyntaxKind.PercentToken, ts.SyntaxKind.AsteriskAsteriskToken, ts.SyntaxKind.MinusEqualsToken, ts.SyntaxKind.AsteriskEqualsToken, ts.SyntaxKind.SlashEqualsToken]);
 
-export const newNode = () => ({ fields: {}, elem: null, len: null, compares: [], typeofs: [], includes: [], truthy: false, numeric: false, string: false, array: false, called: null, inTested: false, converted: false, converts: [], convertedBy: [], convChanged: false });
+export const newNode = () => ({ fields: {}, elem: null, len: null, compares: [], typeofs: [], includes: [], truthy: false, numeric: false, string: false, array: false, called: null, inTested: false, converted: false, converts: [], convertedBy: [], convChanged: false, keys: null, value: null, matches: [], groups: null });
+// (lane w9bf) `keys`: the node of the keys a for-in, Object.keys or Object.entries reads off the object; `value`: the node
+// of the value read at such a key (`obj[k]`); `matches`: the regexes the value is matched against, its captured parts
+// the `elem` of the match's own node (exec/forin.mjs draws keys from them). LEAN_BREAK=reach-for-in: none of these
 // the calls that read a string as a number (Number, parseInt, parseFloat, isNaN, isFinite, and Number's own parseInt and
 // parseFloat): a leaf handed to one is `converted`, and spec.mjs draws it on the conversions' own boundaries (lane w9o)
 const CONVERT = new Set(['Number', 'parseInt', 'parseFloat', 'isNaN', 'isFinite']);
@@ -85,6 +88,7 @@ export function usage(sf, unitName, checker, opts = {}) {
       if (el.initializer) { addLit(child.compares, UNDEF); const l = litOf(el.initializer); if (l) addLit(child.compares, l.v); } // a default separates at undefined
       bind(env, el.name, child);
     }
+    else if (ts.isArrayBindingPattern(name) && pairOf.has(node)) { const o = pairOf.get(node); name.elements.forEach((el, i) => { if (ts.isBindingElement(el) && !el.dotDotDotToken && i < 2) bind(env, el.name, i === 0 ? keysOf(o) : valueOf(o)); }); } // (lane w9bf) `[k, v]` of Object.entries(o)
     else if (ts.isArrayBindingPattern(name)) for (const el of name.elements) if (ts.isBindingElement(el) && !el.dotDotDotToken) bind(env, el.name, elemOf(node));
   }
 
@@ -116,7 +120,24 @@ export function usage(sf, unitName, checker, opts = {}) {
       if (a && (ts.isStringLiteral(a) || ts.isNoSubstitutionTemplateLiteral(a))) return field(n, a.text);
       if (a && ts.isNumericLiteral(a)) return elemOf(n);
       const l = a && litOf(a); if (l && typeof l.v === 'string') return field(n, l.v);
+      if (a && !broken('reach-for-in')) { const kn = nodeOf(a, env); if (kn && keyOwner.get(kn) === n) return valueOf(n); } // `obj[k]`, k a key of obj (lane w9bf)
       return null; // a computed key: the read names no field
+    }
+    if (ts.isCallExpression(e) && !broken('reach-for-in')) { // (lane w9bf) Object.keys(o), Object.values(o), Object.entries(o): a list of o's keys, values or pairs; s.match(R), R.exec(s): the captured parts of s
+      const c = strip(e.expression), a0 = e.arguments[0];
+      if (ts.isPropertyAccessExpression(c) && ts.isIdentifier(c.expression) && c.expression.text === 'Object' && a0 && ['keys', 'values', 'entries', 'getOwnPropertyNames'].includes(c.name.text)) {
+        const o = nodeOf(a0, env); if (!o) return null;
+        const list = newNode(); list.array = true;
+        if (c.name.text === 'values') list.elem = valueOf(o);
+        else if (c.name.text === 'entries') { list.elem = newNode(); list.elem.array = true; pairOf.set(list.elem, o); }
+        else list.elem = keysOf(o);
+        return list;
+      }
+      if (ts.isPropertyAccessExpression(c) && (c.name.text === 'match' || c.name.text === 'exec') && a0) {
+        const [subject, re] = c.name.text === 'match' ? [c.expression, a0] : [a0, c.expression];
+        const src = regexOf(re), n = src && nodeOf(subject, env);
+        if (n) { if (!n.matches.includes(src) && n.matches.length < 8) n.matches.push(src); n.string = true; return (groupsOf.get(n) ?? (groupsOf.set(n, Object.assign(newNode(), { array: true, elem: (n.groups ??= newNode()) })), groupsOf.get(n))); }
+      }
     }
     // `x ?? d` and `x || d` read x; the default is a value x is drawn beside
     if (ts.isBinaryExpression(e) && (e.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken || e.operatorToken.kind === ts.SyntaxKind.BarBarToken)) {
@@ -125,6 +146,16 @@ export function usage(sf, unitName, checker, opts = {}) {
     return null;
   }
 
+  // (lane w9bf) the key and value nodes of an object node, and the regex a name or literal holds
+  const keyOwner = new WeakMap(), pairOf = new WeakMap(), groupsOf = new WeakMap();
+  function keysOf(o) { if (!o.keys) { o.keys = newNode(); o.keys.string = true; keyOwner.set(o.keys, o); } return o.keys; }
+  function valueOf(o) { return (o.value ??= newNode()); }
+  function regexOf(e) {
+    e = strip(e);
+    if (e && ts.isRegularExpressionLiteral(e)) { const m = e.text.match(/^\/(.*)\/([a-z]*)$/s); return m && !/[ym]/.test(m[2]) ? m[1] : null; }
+    if (e && ts.isIdentifier(e)) { try { const d = checker.getSymbolAtLocation(e)?.valueDeclaration; if (d && ts.isVariableDeclaration(d) && d.initializer && d.parent && (d.parent.flags & ts.NodeFlags.Const) && ts.isRegularExpressionLiteral(d.initializer)) return regexOf(d.initializer); } catch { return null; } }
+    return null;
+  }
   function compare(n, lit) { if (!n || !lit) return; addLit(n.compares, lit.v); if (typeof lit.v === 'number') n.numeric = true; else if (typeof lit.v === 'string') n.string = true; }
 
   // a local's initializer (by its symbol), for the reads a conversion of the local takes (conversions.mjs flowsInto)
@@ -146,6 +177,14 @@ export function usage(sf, unitName, checker, opts = {}) {
     if (target && (ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target))) {
       walk(target.expression, env, depth); if (ts.isElementAccessExpression(target)) walk(target.argumentExpression, env, depth);
       if (ts.isBinaryExpression(node)) walk(node.right, env, depth);
+      return;
+    }
+    if (ts.isForInStatement(node) && !broken('reach-for-in')) { // (lane w9bf) `for (const k in o)`: k is a key of o
+      walk(node.expression, env, depth);
+      const n = nodeOf(node.expression, env);
+      const decl = node.initializer && ts.isVariableDeclarationList(node.initializer) ? node.initializer.declarations[0] : null;
+      if (n && decl) bind(env, decl.name, keysOf(n));
+      walk(node.statement, env, depth);
       return;
     }
     if (ts.isForOfStatement(node)) {
@@ -276,6 +315,8 @@ export function mergeNodes(a, b) {
   const own = (n, k) => (Object.hasOwn(n.fields, k) ? n.fields[k] : null);
   for (const k of new Set([...Object.keys(a.fields), ...Object.keys(b.fields)])) o.fields[k] = mergeNodes(own(a, k), own(b, k));
   o.elem = mergeNodes(a.elem, b.elem); o.len = mergeNodes(a.len, b.len);
+  o.keys = mergeNodes(a.keys ?? null, b.keys ?? null); o.value = mergeNodes(a.value ?? null, b.value ?? null); o.groups = mergeNodes(a.groups ?? null, b.groups ?? null); // (lane w9bf)
+  o.matches = [...new Set([...(a.matches ?? []), ...(b.matches ?? [])])];
   for (const key of ['compares', 'typeofs', 'includes']) { for (const v of a[key]) addLit(o[key], v); for (const v of b[key]) addLit(o[key], v); }
   o.converts = [...new Set([...(a.converts ?? []), ...(b.converts ?? [])])];
   // a leaf the two versions convert differently (`Number(s)` on one, `parseInt(s)` on the other): its family's values are

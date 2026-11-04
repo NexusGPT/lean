@@ -7,6 +7,7 @@ import { ts, loadProgram, topLevelFunctions, primitiveBrand } from '../common.mj
 import { hookTable, hookRecordSpec } from '../hooks.mjs';
 import { usage, mergeUsage, newNode } from './usage.mjs';
 import { valuesOf, searchValuesOf } from './conversions.mjs';
+import { forInKeys } from './forin.mjs'; // (lane w9bf) the keys a for-in over a drawn object reads
 import { decoratorTable, importOf } from '../decorators.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -556,8 +557,10 @@ function shapeOpaque(node, base, defs, depth) {
   if (!node || depth > 6) return base;
   const options = [];
   const fields = Object.keys(node.fields);
-  const arrayish = (node.elem || node.array) && !node.string;
-  if (arrayish) options.push({ kind: 'array', of: shapeOpaque(node.elem ?? newNode(), { kind: 'opaque' }, defs, depth + 1), ...(lengthsOf(node) ? { lengths: lengthsOf(node) } : {}) });
+  const keys = forInKeys(node).filter((k) => !fields.includes(k)); // (lane w9bf) the keys its for-in reads, each holding a value of the value node's shape
+  const arrayish = (node.elem || node.array) && !node.string && !keys.length;
+  if (keys.length) { const rec = { kind: 'record', refined: true, fields: {} }; for (const k of fields) rec.fields[k] = { spec: shapeOpaque(node.fields[k], { kind: 'opaque' }, defs, depth + 1), optional: true }; for (const k of keys) rec.fields[k] = { spec: shapeOpaque(node.value ?? newNode(), { kind: 'opaque' }, defs, depth + 1), optional: true }; rec.forIn = keys; options.push(rec); }
+  else if (arrayish) options.push({ kind: 'array', of: shapeOpaque(node.elem ?? newNode(), { kind: 'opaque' }, defs, depth + 1), ...(lengthsOf(node) ? { lengths: lengthsOf(node) } : {}) });
   else if (fields.length) { const rec = { kind: 'record', refined: true, fields: {} }; for (const k of fields) rec.fields[k] = { spec: shapeOpaque(node.fields[k], { kind: 'opaque' }, defs, depth + 1), optional: true, ...(node.fields[k].inTested ? { presence: true } : {}) }; options.push(rec); }
   const lit = (t) => node.compares.some((c) => typeof c === t);
   if (!arrayish && (node.string || lit('string') || node.includes.length || node.len || node.typeofs.includes('string'))) options.push({ kind: 'string' });
@@ -565,7 +568,7 @@ function shapeOpaque(node, base, defs, depth) {
   if (lit('boolean') || node.typeofs.includes('boolean')) options.push({ kind: 'boolean' });
   options.push(base);
   const out = options.length === 1 ? { ...base } : { kind: 'union', options, prefer: 0 };
-  const b = boundaryOf(node, out, true, defs); if (b) out.boundary = b;
+  const b = boundaryOf(keys.length ? { ...node, typeofs: node.typeofs.filter((t) => t !== 'object') } : node, out, true, defs); if (b) out.boundary = b; // (lane w9bf) an object whose keys a for-in reads is drawn with those keys, never as the bare `{}` the typeof tag stands for
   return out;
 }
 function refineSpec(spec, node, optional, defs, depth = 0, visiting = new Set()) {
@@ -574,6 +577,9 @@ function refineSpec(spec, node, optional, defs, depth = 0, visiting = new Set())
     case 'ref': { const d = defs[spec.key]; if (d && !visiting.has(spec.key)) { visiting.add(spec.key); defs[spec.key] = refineSpec(d, node, optional, defs, depth + 1, visiting); visiting.delete(spec.key); } return spec; }
     case 'opaque': return shapeOpaque(node, spec, defs, depth);
     case 'dict': {
+      if (node.value && !broken('reach-for-in')) spec.value = refineSpec(spec.value, node.value, false, defs, depth + 1, visiting); // (lane w9bf) the value read at a key the for-in reads
+      const keys = forInKeys(node).filter((k) => !Object.hasOwn(node.fields, k));
+      if (keys.length) { const rec = { kind: 'record', refined: true, fields: {} }; for (const k of Object.keys(node.fields)) rec.fields[k] = { spec: refineSpec(JSON.parse(JSON.stringify(spec.value)), node.fields[k], true, defs, depth + 1, visiting), optional: true }; for (const k of keys) rec.fields[k] = { spec: JSON.parse(JSON.stringify(spec.value)), optional: true }; rec.forIn = keys; return { kind: 'union', options: [rec, spec], prefer: 0 }; }
       const fields = Object.keys(node.fields); if (!fields.length) return spec;
       const rec = { kind: 'record', refined: true, fields: {} };
       for (const k of fields) rec.fields[k] = { spec: refineSpec(JSON.parse(JSON.stringify(spec.value)), node.fields[k], true, defs, depth + 1, visiting), optional: true, ...(node.fields[k].inTested ? { presence: true } : {}) };
