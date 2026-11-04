@@ -18,10 +18,11 @@ import { sitesOf, mutate } from './mutate.mjs';
 import { setVirtual, callbackCalls, handedDraws, requestsOf, exportKind, classExport } from './new-unit.mjs';
 import { ts } from '../common.mjs';
 import { CLOCK_EPOCH } from './record.mjs';
+import { clockBound } from './cpu-clock.mjs'; // (lane w9cx) the mutant loop's bound is CPU time of the thread
 
 export const CASES = 12; // the cases a proposed test holds at most (design/constants.md)
 export const MUTANTS = 24; // the mutants planted in the unit at most, every kind once first (design/constants.md)
-export const KILL_MS = 60000; // the wall the mutant loop may take per unit
+export const KILL_MS = 60000; // the CPU time the mutant loop may take per unit (design/w9cx-cpu-bounds.md; the wall a far guard)
 
 // a rendered value (fake.mjs render) holds a value of lean's world, or one no test can restate by value
 const WORLD_TAGS = ['$fake', '$fn', '$deep', '$cycle', '$symbol'];
@@ -624,17 +625,17 @@ const driveView = (ds) => (ds ?? []).map((d) => ({ fn: d.$fn, args: d.args, undr
 // outcome differs, when the mutant asks the world where the unit did not, or when it runs out of its bound. Each mutant
 // stops at its first killer. No type check of a mutant here (a child under the permission model writes no file; the
 // bench's planted mutants are type-checked at their making). LEAN_BREAK=new-test-mutants: no mutant planted
-async function killsOf({ candidate, unit, spec, cases, seed, ms, load, project, handedParams = null, scripted = false, now = Date.now }) {
+async function killsOf({ candidate, unit, spec, cases, seed, ms, load, project, handedParams = null, scripted = false }) {
   if (broken('new-test-mutants') || !load) return null;
   let sites; try { sites = sitesOf(candidate, unit, { project: project ?? false, hard: false }).sites; } catch (e) { return { error: `the mutation sites could not be read: ${String(e?.message ?? e).slice(0, 160)}` }; }
   const order = [], seenKind = new Set();
   sites.forEach((s, k) => { if (!seenKind.has(s.kind)) { seenKind.add(s.kind); order.push(k); } });
   sites.forEach((s, k) => { if (!order.includes(k) && order.length < MUTANTS) order.push(k); });
   const ext = path.extname(candidate) || '.ts', dir = path.dirname(path.resolve(candidate));
-  const planted = [], t0 = now();
+  const planted = [], clock = clockBound(KILL_MS);
   let budget = null;
   for (const k of order.slice(0, MUTANTS)) {
-    if (now() - t0 > KILL_MS) { budget = `stopped after ${planted.length} of ${Math.min(order.length, MUTANTS)} mutants at ${KILL_MS / 1000} s`; break; }
+    const over = clock.over(); if (over) { budget = `stopped after ${planted.length} of ${Math.min(order.length, MUTANTS)} mutants at ${over === 'bound' ? `${KILL_MS / 1000} s` : 'the wall guard'}`; break; }
     const m = mutate(candidate, unit, k, { project: project ?? false, typecheck: false });
     if (!m) continue;
     const virtual = path.join(dir, `.lean_mutant_${process.pid}_${unit.replace(/[^\w$]+/g, '_')}_${k}${ext}`);

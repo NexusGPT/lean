@@ -49,6 +49,7 @@ import { factMarks, factHook } from './callee-trace.mjs'; // the per-callee fact
 import { noteSource } from './called.mjs';
 import { searchPlan, branchMarks, valueMarks, meetMarks, meetHeld, meetPairOf, absorbPairOf, worldMeetChanges, unblockChanges, seenValue, outcomeOf, searchInputs, searchWorld, worldText, applyRecipe, changesOf, recipeText, changedLines, SEARCH_SHARE, REACH_CEILING } from './search.mjs';
 import { keepDifference, WITNESS_SITES, WITNESS_SHARE } from './sites.mjs';
+import { clockBound, boundNow } from './cpu-clock.mjs'; // (lane w9cx) every bound inside a unit's run reads CPU time of the thread
 
 const require = createRequire(import.meta.url);
 // The library transition table (translate/library.json) is validated on every run: while the unit runs, each built-in
@@ -1817,15 +1818,16 @@ function moduleDifference(sides, oP, oC) {
   return null;
 }
 // the draws past lane B's first witness (design/w8n-all-sites.md): they look for further sites until the budget of n
-// inputs is spent, WITNESS_SITES sites are held, or WITNESS_SHARE of the unit's seconds has passed since the first
-// witness (the verdict is already WITNESS; the unit's bound must never turn it into a spin-bound ASK)
+// inputs is spent, WITNESS_SITES sites are held, or WITNESS_SHARE of the unit's seconds (CPU time of the thread, lane
+// w9cx; the wall only as a far guard) has passed since the first witness (the verdict is already WITNESS; the unit's
+// bound must never turn it into a spin-bound ASK)
 function extraDraws(opts) {
   const ms = WITNESS_SHARE * unitSecondsValue(opts.unitSeconds) * 1000;
-  let first = null, timed = false;
+  let first = null, timed = null;
   return {
     full: false,
-    over(diffs) { if (!diffs.length || process.env.LEAN_BREAK === 'w8n-all-sites') return false; first ??= Date.now(); this.past = true; if (Date.now() - first > ms) timed = true; return timed; },
-    summary(diffs, n, stopped = null) { if (process.env.LEAN_BREAK === 'w8n-all-sites') return undefined; return { held: diffs.length, differing: diffs.differing ?? diffs.length, cap: WITNESS_SITES, stop: this.full ? `${WITNESS_SITES} sites held` : this.error ? `an error ended the draws (${this.error})` : stopped ? `a harness stop (${stopped})` : timed ? `${WITNESS_SHARE} of the unit's seconds past the first witness` : `the budget of ${n} inputs`, key: 'where.field, the two sides\' operations, the candidate line' }; },
+    over(diffs) { if (!diffs.length || process.env.LEAN_BREAK === 'w8n-all-sites') return false; first ??= clockBound(ms); this.past = true; timed ??= first.over(); return !!timed; },
+    summary(diffs, n, stopped = null) { if (process.env.LEAN_BREAK === 'w8n-all-sites') return undefined; return { held: diffs.length, differing: diffs.differing ?? diffs.length, cap: WITNESS_SITES, stop: this.full ? `${WITNESS_SITES} sites held` : this.error ? `an error ended the draws (${this.error})` : stopped ? `a harness stop (${stopped})` : timed === 'wall guard' ? 'wall guard' : timed ? `${WITNESS_SHARE} of the unit's seconds past the first witness` : `the budget of ${n} inputs`, key: 'where.field, the two sides\' operations, the candidate line', ...(first ? { bound: first.read(!!timed) } : {}) }; },
   };
 }
 // the observation both sides are compared on: a binding counts when both sides declare it
@@ -1895,7 +1897,7 @@ async function runPairOnce(opts) {
   const { spec, heaps } = plan;
   // the input search (search.mjs): on unless LEAN_SEARCH=0 or --no-search; with it lane B reaches for the unit's changed
   // statements (design/w9i-reach.md). LEAN_BREAK=w9i-reach restores the earlier rule: the w3c search behind its flag only
-  const reachOn = process.env.LEAN_BREAK !== 'w9i-reach', unitStart = Date.now();
+  const reachOn = process.env.LEAN_BREAK !== 'w9i-reach', unitStart = boundNow(); // (lane w9cx) the unit's CPU time so far, so the reach ceiling below is CPU time too
   const searchOn = opts.search ?? (process.env.LEAN_SEARCH ? process.env.LEAN_SEARCH === '1' : reachOn);
   const reach = searchOn && reachOn;
   const worldOn = (opts.world ?? process.env.LEAN_WORLD_SEARCH !== '0') && !broken('w9l-bounds'); // the world search (search.mjs searchWorld): on unless LEAN_WORLD_SEARCH=0 or its break
@@ -2086,7 +2088,7 @@ async function runPairOnce(opts) {
   // with reach (design/w9i-reach.md) the search runs past the draws' witnesses too, for the changed statements and
   // branches no draw reached, each divergence one more candidate site; past a witness within what is left of three
   // quarters of the unit's seconds, so the unit's bound never turns the WITNESS into an ASK
-  const unitMs = unitSecondsValue(opts.unitSeconds) * 1000, searchMs = !diffs.length ? unitMs * SEARCH_SHARE : Math.min(unitMs * SEARCH_SHARE, unitMs * REACH_CEILING - (Date.now() - unitStart));
+  const unitMs = unitSecondsValue(opts.unitSeconds) * 1000, searchMs = !diffs.length ? unitMs * SEARCH_SHARE : Math.min(unitMs * SEARCH_SHARE, unitMs * REACH_CEILING - (boundNow() - unitStart));
   if (sPlan && !sPlan.error && (!diffs.length || reach) && !extra.full && searchMs > 0 && !harnessAsk && !sawJsx) {
     const pairOf = async (recipe) => { step('search', recipe.from); const sides = await mountSides(recipe.from, recipe); if (harnessAsk) { harnessAsk = null; return null; } const [oP, oC] = await observeBoth(sides, false); return { sides, oP, oC }; };
     const statusOf = ({ sides, oP, oC }) => { if (oP.harness || oC.harness || oP.impure || oC.impure) return 'skip'; if (JSON.stringify(oP) === JSON.stringify(oC)) return 'equal'; return undecidedDrives(oP, oC) || unloadableOnly(oP, oC, sides) ? 'equal' : 'diff'; };

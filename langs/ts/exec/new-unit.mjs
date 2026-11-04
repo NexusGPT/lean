@@ -21,6 +21,8 @@ import { netMode, denyNetwork, networkDenied, sandboxEntry } from './net-deny.mj
 import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
 import { makeReach } from '../reach.mjs'; // the code a unit's run executes (unitWorld)
 import { projectConfigOf } from '../project-config.mjs'; // the tsconfig that covers a file (lane w9cr)
+import { boundNow } from './cpu-clock.mjs'; // (lane w9cx) the receiver draws' bound is CPU time of the thread
+import { FAR_GUARD } from './cpu-bounds.mjs';
 
 const here = fileURLToPath(import.meta.url);
 const compile = { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020, experimentalDecorators: true, emitDecoratorMetadata: false, importHelpers: false, jsx: ts.JsxEmit.ReactJSX };
@@ -594,7 +596,7 @@ export async function runNew(opts) {
   if (!broken('new-test')) {
     let proposed;
     // (lane w9be) an exported caller of an unexported unit drawn as the unit is, the unit's own probes counting what it completes
-    const budget = { until: null }; const receiverBudget = () => { budget.until ??= Date.now() + RECEIVER_MS; return budget; }; // (lane w9bj) one wall for all of the unit's receiver draws
+    const budget = { until: null }; const receiverBudget = () => { budget.until ??= receiverUntil(); return budget; }; // (lane w9bj) one bound for all of the unit's receiver draws
     const drawCaller = (caller) => callerCases({ candidate, caller, reading, project, options, ms, sources, seed, n, nullable, exactOptional, fakes, budget: receiverBudget });
     // (lane w9bj) a member unit drawn on receivers a test builds (memberCases); LEAN_BREAK=new-test-receiver: none
     const drawMember = spec.isMethod && declared && !broken('new-test-receiver') ? () => memberCases({ candidate, member: unit, spec, decl, declared, reading, project, options, ms, sources, seed, n, nullable, exactOptional, fakes, budget: receiverBudget() }) : null;
@@ -703,7 +705,9 @@ async function callerCases({ candidate, caller, reading, project, options, ms, s
 // and a `replay` (not enumerable) the mutant loop runs the same draw with. LEAN_BREAK=new-test-receiver: no member is
 // drawn on a receiver, a member stays the member limit
 export const RECEIVER_DRAWS = 50000;
-export const RECEIVER_MS = 30000; // the wall a unit's receiver draws may take, every member caller and kind together (design/w9bj-methods.md), as KILL_MS bounds the mutants
+export const RECEIVER_MS = 30000; // the CPU time a unit's receiver draws may take, every member caller and kind together (design/w9bj-methods.md, design/w9cx-cpu-bounds.md), as KILL_MS bounds the mutants
+// (lane w9cx) the receiver draws' bound: RECEIVER_MS of the thread's CPU (exec/cpu-clock.mjs boundNow), the wall a far guard
+const receiverUntil = () => ({ at: boundNow() + RECEIVER_MS, wall: Date.now() + RECEIVER_MS * FAR_GUARD });
 const CTOR_SEED = 7; // the constructor's draws are seeded apart from the method's (the same seed would draw the same values for both)
 // how the module exports the class a member belongs to: its name, 'default', or false
 export function classExport(sf, cls) {
@@ -820,7 +824,7 @@ async function memberCall({ file, kind, spec, ctor, seed, i, step, options, ms, 
 }
 // `budget` (one per unit, shared by its member callers): `until`, the instant its receiver draws stop
 async function memberCases({ candidate, member, spec, decl, declared, reading, project, options, ms, sources, seed, n, nullable, exactOptional, fakes, budget = null }) {
-  budget ??= { until: Date.now() + RECEIVER_MS };
+  budget ??= { until: receiverUntil() };
   const plan = edgePlan(declared), edges = Math.min(plan.length, Math.floor(n / 2));
   const exported = classExport(reading.sf, spec.className), hidden = hiddenMember(reading.sf, member);
   const info = { name: spec.member, isStatic: !!spec.isStatic, accessor: spec.accessor ?? null, hidden, class: spec.className, exported };
@@ -841,9 +845,10 @@ async function memberCases({ candidate, member, spec, decl, declared, reading, p
     }
     graph = null; // each kind its own reach: an object of the prototype never runs the constructor
     // the constructed kind takes at most half of what is left when an object kind may follow; the object kind the rest
-    const now = Date.now(), until = kind === 'constructed' && !spec.branded ? now + Math.max(0, budget.until - now) / 2 : budget.until;
+    const now = boundNow(), until = kind === 'constructed' && !spec.branded ? now + Math.max(0, budget.until.at - now) / 2 : budget.until.at;
     for (let i = 0; i < n; i++) {
-      if (Date.now() > until) { tally.budget = `stopped after ${i} of ${n} draws: the unit's receiver draws take ${RECEIVER_MS / 1000} s at most`; break; }
+      if (boundNow() > until) { tally.budget = `stopped after ${i} of ${n} draws: the unit's receiver draws take ${RECEIVER_MS / 1000} s at most`; break; }
+      if (Date.now() > budget.until.wall) { tally.budget = `stopped after ${i} of ${n} draws: wall guard (${FAR_GUARD} times the receiver draws' ${RECEIVER_MS / 1000} s)`; break; }
       const step = i < edges ? plan[i] : null;
       const args = { file: candidate, kind, spec, ctor, seed, i, step, options, ms, sources, nullable, exactOptional };
       let r; try { r = await memberCall(args); } catch (e) { tally.failed = (tally.failed ?? 0) + 1; tally.error ??= String(e?.message ?? e).slice(0, 120); continue; }
