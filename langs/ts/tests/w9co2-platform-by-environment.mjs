@@ -4,7 +4,7 @@
 // browser kind (exec/environment.mjs hostObjects), never from a list of names or repositories.
 //   w9co2-platform-by-kind   the kind each way a configuration states it (vitest `environment`, jest `testEnvironment`
 //                            in package.json, a custom environment file built on jsdom, vitest browser mode,
-//                            `environmentMatchGlobs`, a file's docblock, no configuration) decides whether the set is
+//                            `environmentMatchGlobs`, a file's docblock, a test script that drives a browser, none) decides whether the set is
 //                            present, and a sandbox's module sees `document` and `HTMLElement` only under a browser kind
 //                            (the pairs: env_node_document, env_no_config, lib_axios, bench_drops, new_unit_test_imports)
 //   node tests/w9co2-platform-by-environment.mjs           each check green
@@ -34,12 +34,15 @@ const PACKAGES = {
   'vitest browser mode': { files: vitest({ browser: { enabled: true, provider: 'playwright' } }), file: 'src/a.ts', want: true },
   'vitest environmentMatchGlobs, a file under the glob': { files: vitest({ environment: 'node', environmentMatchGlobs: [['src/dom/**', 'jsdom']] }), file: 'src/dom/b.ts', want: true },
   'vitest environmentMatchGlobs, a file outside it': { files: vitest({ environment: 'node', environmentMatchGlobs: [['src/dom/**', 'jsdom']] }), file: 'src/a.ts', want: false },
+  'no runner, a test script whose driver opens the test page in a browser (puppeteer)': { files: { 'package.json': JSON.stringify({ name: 'x', scripts: { test: 'npm run lint && npm run test-unit', 'test-unit': 'node test/unit/run.js --page=Tests.html', lint: 'eslint src' } }), 'test/unit/run.js': "import puppeteer from 'puppeteer';\nconst b = await puppeteer.launch();\n" }, file: 'src/a.ts', want: true },
+  'no runner, a test script that runs karma': { files: { 'package.json': JSON.stringify({ name: 'x', scripts: { test: 'karma start karma.conf.js --single-run' } }) }, file: 'src/a.ts', want: true },
+  'no runner, a test script whose node file drives no browser': { files: { 'package.json': JSON.stringify({ name: 'x', scripts: { test: 'node test/run.js' } }), 'test/run.js': "import assert from 'node:assert';\n" }, file: 'src/a.ts', want: false },
   'vitest node, a file whose docblock says jsdom': { files: { ...vitest({ environment: 'node' }), 'src/c.ts': `/** @vitest-environment jsdom */\n${probe}` }, file: 'src/c.ts', want: true },
 };
 for (const [name, p] of Object.entries(PACKAGES)) { p.dir = path.join(tmp, name.replace(/[^\w]+/g, '-')); write(p.dir, { [p.file]: probe, ...p.files }); }
 
 const checks = [
-  ['w9co2-platform-by-kind', 'the kind each configuration states decides the set: present under jsdom, happy-dom, a custom environment on jsdom, browser mode, a matching environmentMatchGlobs glob, a jsdom docblock; absent under node, vitest\'s default, a custom environment on node, no configuration', () => {
+  ['w9co2-platform-by-kind', 'the kind each configuration states decides the set: present under jsdom, happy-dom, a custom environment on jsdom, browser mode, a matching environmentMatchGlobs glob, a jsdom docblock, a test script that runs the tests in a browser page (karma, a puppeteer driver); absent under node, vitest\'s default, a custom environment on node, no configuration, a test script whose node file drives no browser', () => {
     const rows = Object.entries(PACKAGES).map(([name, p]) => { const r = environmentOf(path.join(p.dir, p.file)); return { name, kind: r.kind, got: hostObjects(r), want: p.want }; });
     const bad = rows.filter((r) => r.got !== r.want);
     return { ok: !bad.length, detail: bad.length ? bad.map((r) => `${r.name}: kind ${r.kind}, set ${r.got ? 'present' : 'absent'}`).join('; ') : rows.map((r) => `${r.name}: ${r.kind}`).join('; ') };

@@ -139,6 +139,32 @@ function scriptConfig(dir, runner) {
   return { config: null, env: {}, wrapper };
 }
 
+// (lane w9co2) a package no unit-test runner above reads may still state where its tests run: its `test` script (and
+// the scripts it runs by `npm run x`) runs them in a browser page when it calls a runner whose tests run in one (karma,
+// web-test-runner: the runners' own binaries, as RUNNER_SCRIPT names vitest's) or a script file of the repository that
+// drives a browser to the test page (it imports a browser driver: puppeteer, playwright, selenium-webdriver,
+// webdriverio). The kind is then 'browser', its source the script; else null (no kind: the sandbox defaults)
+const BROWSER_RUNNER = /^(?:karma|wtr|web-test-runner)$/;
+const BROWSER_DRIVER = /(?:\bfrom\s*|\brequire\s*\(\s*|\bimport\s*\(\s*)['"](?:puppeteer(?:-core)?|playwright(?:-core|-chromium|-firefox|-webkit)?|selenium-webdriver|webdriverio)['"]/;
+export function browserScript(file) {
+  for (const dir of ancestors(file)) {
+    const pj = readJson(path.join(dir, 'package.json'));
+    const scripts = scriptsOf(pj);
+    if (typeof scripts.test !== 'string') { if (fs.existsSync(path.join(dir, '.git'))) break; continue; } // the nearest package that states a `test` script, inside the repository
+    for (const [name, t] of scriptChain(scripts)) {
+      for (const part of t.split(/&&|\|\||;/)) {
+        const ws = words(part).filter((w) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w) && !['npx', 'cross-env', 'exec', 'bunx', 'dotenv', '--'].includes(w));
+        if (!ws.length) continue;
+        const bin = path.basename(ws[0]);
+        if (BROWSER_RUNNER.test(bin)) return { dir, from: `the ${name} script of ${path.relative(dir, path.join(dir, 'package.json'))} runs ${bin}` };
+        if (bin === 'node') { const f = ws.slice(1).find((w) => !w.startsWith('-')); const abs = f ? path.resolve(dir, f) : null; if (abs && isFile(abs) && BROWSER_DRIVER.test(text(abs) ?? '')) return { dir, from: `the ${name} script of package.json runs ${path.relative(dir, abs)}, which drives a browser (${BROWSER_DRIVER.exec(text(abs))[0].replace(/^.*['"](.+)['"]$/, '$1')})` }; }
+      }
+    }
+    return null;
+  }
+  return null;
+}
+
 // ----- the static evaluation of a config file -----
 const UNREAD = Symbol('unread'), FN = Symbol('function');
 const MAX_CALLS = 8; // nested calls of a config factory function the evaluation follows
@@ -480,7 +506,8 @@ const globRegex = (g) => {
   return new RegExp('^' + re + '$');
 };
 export function defaults(abs) {
-  return { runner: null, config: null, kind: 'node', kindFrom: 'no test configuration: the sandbox defaults', setup: [], globals: { runner: [], declared: {} }, aliases: [], maps: mapsOf(path.dirname(abs)), packages: packagesOf(path.dirname(abs)), env: {}, unread: [], dir: null };
+  const b = browserScript(abs); // (lane w9co2) a test script that runs the tests in a browser page
+  return { runner: null, config: null, kind: b ? 'browser' : 'node', kindFrom: b ? b.from : 'no test configuration: the sandbox defaults', setup: [], globals: { runner: [], declared: {} }, aliases: [], maps: mapsOf(path.dirname(abs)), packages: packagesOf(path.dirname(abs)), env: {}, unread: [], dir: b ? b.dir : null };
 }
 const rel = (dir, f) => (f ? path.relative(dir, f) || '.' : null);
 function readPackage(pkg, named) {
