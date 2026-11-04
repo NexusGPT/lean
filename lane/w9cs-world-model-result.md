@@ -310,3 +310,16 @@ The seconds above are one.py's (the pair path on the three largest ids): n8n#418
 lanes' batteries), so the spread is the machine's. The model's own cost is one `globalKind` or `lackingKind` call per
 name or specifier (a set lookup; the platform set is w9co's, read once per process) and one `noteWorld` per trace entry
 of a NEW run (a map increment). No pair-path change is on the lane branch, so the pair path's wall is ba9f05c29a's.
+
+### 3d. The second battery (`/root/da-bench/w9cs/work/suites2.sh`; the lane head for the row fixes, the hook worktree 84cbae2647 for w9cp)
+
+    new-unit-test-break exit 0 : new-unit-test --break: 53 checks, 0 failed
+    w9k-break exit 0 : every break turns red
+    hook-w9cp exit 0 : w9cp-repository-loader: 7 checks, 0 failed
+    hook-w9cp-break exit 1 : w9cp-repository-loader: 7 checks, 5 failed (LEAN_BREAK=w9cp-map,w9cp-bootstrap)   (its convention: the five mechanism rows FAIL under the break, the two rows that expect the break's WITNESS PASS; w9cp's own report reads the same)
+    hook-pair-w9cp_imports_map exit 0 : | TOTAL | 3 checks | ALL PASS |
+    hook-pair-w9cp_bootstrap_global exit 0 : | TOTAL | 4 checks | ALL PASS |
+    hook-pair-w9cp_bootstrap_world exit 0 : | TOTAL | 2 checks | ALL PASS |
+    hook-pair-world_host_trap exit 0 : | TOTAL | 6 checks | ALL PASS |
+    hook-w9cs exit 0 : w9cs: 11 checks, 0 failed
+    hook-opaque-break exit 1 :                                        (node tests/opaque-unit.mjs --break on the hook worktree)
