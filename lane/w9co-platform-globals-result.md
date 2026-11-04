@@ -243,3 +243,39 @@ therefore not met by the letter. The three ids that differ are this one timeout-
 too, and the outcome on the 17 mutants completed in both runs is the same. A fix of the bound belongs in
 `exec/run.mjs observeModule` (outside this lane's files). For example, input 0's load could run once untimed before the
 timed loads, so the compile is never counted against a unit's 2000 ms. This is reported here for the lead, not written.
+
+## 4. The checks on the merged tree (8b5996cb42: the lane on the shared head 40164b6ec1, both merges clean)
+
+    node tests/run.mjs --pair platform_reads      | TOTAL | 7 checks | ALL PASS |
+    node tests/run.mjs --pair platform_extends    | TOTAL | 4 checks | ALL PASS |
+    node tests/run.mjs --pair new_unit_platform   | TOTAL | 4 checks | ALL PASS |
+    node tests/w9co-platform-globals.mjs          w9co: 2 checks, 0 failed
+    node tests/w9co-platform-globals.mjs --break  w9co: 2 checks under their breaks, 0 failed
+    node tests/opaque-unit.mjs --break            exit 1
+    node tests/new-unit-test.mjs                  new-unit-test: 65 checks, 0 failed (reach-builtins PASS)
+    node tests/w9bb-hard-ask.mjs                  w9bb-hard-ask: 7 checks, 0 failed
+    node tests/w9bk-cpu-budget.mjs                w9bk-cpu-budget: 9 checks, 0 failed
+    node tests/w9bm-world-decided.mjs             w9bm-world-decided: 26 checks, 0 failed
+    node tests/w9bs-bounded-runs.mjs              w9bs-bounded-runs: 20 checks pass
+    node tests/w9cr-strictness.mjs                w9cr-strictness: 4 checks, 0 failed
+    node tests/w9ca-reading-store.mjs             w9ca-reading-store: 4 checks, 0 failed
+    node tests/lib-break.mjs --pair platform_reads --jobs 2     lib-break: 4 rows, 0 failed
+    node tests/lib-break.mjs --pair platform_extends --jobs 2   lib-break: 3 rows, 0 failed
+    node conformance/fakes.mjs                    | FAKE-CONFORMANCE TOTAL | 642 fake(s) under exec/fakes, 642 pass | 12 of 12 good fixtures pass | 3 of 3 wrong fixtures refused | 2008 clauses, 29346 checks | seed 1 | ALL PASS |
+
+The quick set and the census were measured on 16ccfabbda and f7b2aa31b4, before the merges (the mechanism's code is
+6f19228946; 4769aac37a rewrote the class values to cut their allocation, with the same pairs, checks and conformance
+after it). The full `tests/run.mjs` suite was not run.
+
+## Before / after
+
+| measure | c8eb6a1eef | lane head |
+|---|---|---|
+| react#36253~h1 (w9bx runner) | WITNESS | WITNESS (no change: closed by w9bb before this lane) |
+| 8 dev PRs: `names document` stops | three.js#34585: 12 units, 4 by it alone | 0 |
+| 8 dev PRs: `ASK(platform global)` loads | svelte#18881: 3 files (`Window`) | 0 (they now stop at `__dirname`, still ASK) |
+| three.js#34585 proposed tests | 2 | 4 (+2, each 2 passed, 0 failed, 0 world) |
+| three.js#34585 ASK at the 300 s file bound | 3 | 3 (two units swapped: see the census-after section) |
+| quick set, the 17 completed in both | record 17, rendered 17 | record 17, rendered 17 |
+| quick set completed | 20 of 20 | 17 of 20 (three.js#35267 `(module)`: a timeout row that also flakes on c8eb6a1eef, 2 of 7 runs there) |
+| pairs platform_reads / platform_extends / new_unit_platform | 3 of 7 / 0 of 4 / 3 of 4 | 7 of 7 / 4 of 4 / 4 of 4 |
