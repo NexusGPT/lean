@@ -1,0 +1,49 @@
+== node tests/lib-break.mjs --pair reach_instanceof --jobs 1
+| pair | unit | break | verdict as is -> broken | res |
+| --- | --- | --- | --- | --- |
+| reach_instanceof | rate | LEAN_BREAK=reach-instanceof | WITNESS -> PASS-bounded | PASS |
+| reach_instanceof | keyActions | LEAN_BREAK=reach-instanceof | WITNESS -> PASS-bounded | PASS |
+lib-break: 2 rows, 0 failed
+exit=0
+== node tests/lib-break.mjs --pair reach_drive_callbacks --jobs 1
+| pair | unit | break | verdict as is -> broken | res |
+| --- | --- | --- | --- | --- |
+| reach_drive_callbacks | rateActions | LEAN_BREAK=reach-drive-callbacks | WITNESS -> WITNESS | FAIL (want WITNESS -> PASS-bounded) |
+| reach_drive_callbacks | mount | LEAN_BREAK=reach-drive-callbacks | WITNESS -> WITNESS | FAIL (want WITNESS -> PASS-bounded) |
+lib-break: 2 rows, 2 failed
+exit=1
+== node tests/lib-break.mjs --pair reach_loop_depth --jobs 1
+| pair | unit | break | verdict as is -> broken | res |
+| --- | --- | --- | --- | --- |
+| reach_loop_depth | tail | LEAN_BREAK=reach-loop-depth | WITNESS -> PASS-bounded | PASS |
+| reach_loop_depth | lateRows | LEAN_BREAK=reach-loop-depth | WITNESS -> PASS-bounded | PASS |
+lib-break: 2 rows, 0 failed
+exit=0
+== node tests/lib-break.mjs --pair reach_for_in --jobs 1
+| pair | unit | break | verdict as is -> broken | res |
+| --- | --- | --- | --- | --- |
+| reach_for_in | samples | LEAN_BREAK=reach-for-in | WITNESS -> PASS-bounded | PASS |
+| reach_for_in | gold | LEAN_BREAK=reach-for-in | WITNESS -> PASS-bounded | PASS |
+| reach_for_in | attrs | LEAN_BREAK=reach-for-in | WITNESS -> PASS-bounded | PASS |
+| reach_for_in | extract | LEAN_BREAK=reach-for-in | WITNESS -> PASS-bounded | PASS |
+lib-break: 4 rows, 0 failed
+exit=0
+== node tests/lib-break.mjs --pair world_guard_path --jobs 1
+| pair | unit | break | verdict as is -> broken | res |
+| --- | --- | --- | --- | --- |
+| world_guard_path | Fallback.uniformOf | LEAN_BREAK=w9ac-compare-literals,w9ac-falsy-last,fake-callable-member | WITNESS -> PASS-bounded | PASS |
+lib-break: 1 rows, 0 failed
+exit=0
+== node tests/lib-break.mjs --pair type_tests --jobs 1
+| pair | unit | break | verdict as is -> broken | res |
+| --- | --- | --- | --- | --- |
+| type_tests | subclassTest | LEAN_BREAK=reach-instanceof | WITNESS -> PASS-bounded | PASS |
+lib-break: 1 rows, 0 failed
+exit=0
+LIBBREAK-DONE
+== after the break row names reach-drive-callbacks,search-past-exit: node tests/lib-break.mjs --pair reach_drive_callbacks --jobs 1 (exit 0)
+| pair | unit | break | verdict as is -> broken | res |
+| --- | --- | --- | --- | --- |
+| reach_drive_callbacks | rateActions | LEAN_BREAK=reach-drive-callbacks,search-past-exit | WITNESS -> PASS-bounded | PASS |
+| reach_drive_callbacks | mount | LEAN_BREAK=reach-drive-callbacks,search-past-exit | WITNESS -> PASS-bounded | PASS |
+lib-break: 2 rows, 0 failed
