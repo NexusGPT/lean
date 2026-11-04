@@ -11,5 +11,5 @@ export function scaled(n: number): number {
 }
 
 export function label(prefix: string): string {
-  return prefix + '/' + __FEATURE__ + ':' + document.title;
+  return __FEATURE__ === 'beta' ? prefix + '/' + document.title : prefix;
 }

@@ -525,8 +525,10 @@ export function packagesOf(dir) {
 // ----- the host globals of the kind -----
 let dom = null;
 // every host object lib.dom.d.ts declares under a global name (`declare var X: Y` with Y an object type), except the global
-// object's own names (window, self, globalThis) and the names Node itself holds: the names a browser-like environment
-// gives a program beyond Node's own
+// object's own names (window, self, globalThis): the names a browser-like environment gives a program. A name the
+// sandbox already holds (its own models: console, fetch, crypto, performance, Event, URL) stays the sandbox's (run.mjs
+// installEnvironment skips it); a name Node holds and the sandbox does not hand on (navigator) is the environment's
+// under a browser-like kind
 export function domNames() {
   if (dom) return dom;
   dom = new Map();
@@ -534,7 +536,7 @@ export function domNames() {
   const src = text(file) ?? '';
   for (const m of src.matchAll(/^declare (?:var|let|const) ([A-Za-z_$][\w$]*): ([^\n]*)$/gm)) {
     const [, name, head] = m;
-    if (name in globalThis || ['window', 'self', 'globalThis', 'global'].includes(name)) continue;
+    if (['window', 'self', 'globalThis', 'global'].includes(name)) continue;
     const h = head.trim();
     if (h === '{') { const end = src.indexOf('\n};', m.index); const block = end < 0 ? '' : src.slice(m.index + m[0].length, end); dom.set(name, /^\s+new\(/m.test(block) ? 'class' : /^\s+prototype: /m.test(block) ? 'class' : 'object'); }
     else if (/^[A-Z][\w$]*;$/.test(h)) dom.set(name, 'object'); // `document: Document;`
@@ -567,6 +569,8 @@ export function aliasTarget(reading, spec) {
     if (!hit) return { reason: `the alias '${a.key}' of ${a.from} ${a.unread ?? 'names no path'}` };
     if (!path.isAbsolute(hit)) return null; // a package name: the environment's
     if (/[\\/]node_modules[\\/]/.test(hit)) return null; // an installed package's file: a package, the environment's
+    if (/\.(css|scss|sass|less|svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|md|txt|html|wasm|json)(\?.*)?$/i.test(hit)) return null; // an asset (a bundler's `?react` query included): the environment's module, as a relative asset is
+    hit = hit.replace(/\?.*$/, '');
     const f = resolveConfigImport(path.dirname(hit), './' + path.basename(hit));
     if (!f) return { reason: `the alias '${a.key}' of ${a.from} sends '${spec}' to ${hit}, which the checkout does not hold` };
     if (/\.d\.[mc]?ts$/.test(f)) return null;

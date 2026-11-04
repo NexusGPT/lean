@@ -1,10 +1,10 @@
 {
-  "why": "lane w9cy (exec/environment.mjs environmentOf: no runner on the way to the root; design/w9cy-environment-from-test-setup.md rule 4). A package with no test configuration gets the sandbox's defaults as before the lane: `document` is absent on both sides (heading throws the same ReferenceError on every input: PASS-bounded, as before), twice PASS-bounded, and the bound's environment row says runner null, kind node. The new-unit path keeps the reach's stop on heading (`names document`: no test), as before.",
+  "why": "lane w9cy (exec/environment.mjs environmentOf: no runner on the way to the root; design/w9cy-environment-from-test-setup.md rule 4). A package with no test configuration gets the sandbox's defaults as on the shared head: `document` is lane w9co's platform fake on both sides, heading (`:` against `/`) WITNESS as before the lane, twice PASS-bounded, and the bound's environment row says runner null, kind node. The new-unit path's rows are the shared head's too, plus the new:environment row.",
   "laneBOnly": true,
   "scope": [],
   "equal": {},
   "b": {
-    "heading": "PASS-bounded",
+    "heading": "WITNESS",
     "twice": "PASS-bounded"
   },
   "candidateOnly": [
@@ -14,19 +14,12 @@
       "verdict": "NEW",
       "records": [
         {
-          "kind": "new:coverage",
-          "reason": "names document"
-        },
-        {
           "kind": "new:environment",
           "environment": {
             "runner": null,
             "kind": "node"
           }
         }
-      ],
-      "absent": [
-        "new:proposed-test"
       ]
     },
     {

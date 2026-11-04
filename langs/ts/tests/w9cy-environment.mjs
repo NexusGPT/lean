@@ -46,13 +46,13 @@ const envRow = (b) => b.bound?.environment?.[0] ?? null;
 const newEnv = (v) => (v.certificate?.newUnit?.records ?? []).find((r) => r.kind === 'new:environment')?.environment ?? null;
 
 const checks = [
-  ['w9cy-environment-kind', 'jsdom in the vitest config: a load-time read of document loads, heading WITNESS, sameHeading PASS-bounded, the row says kind jsdom; the new-unit path: heading NEW', (m) => {
+  ['w9cy-environment-kind', 'jsdom and globals: true in the vitest config: a load-time read of navigator (which the platform set leaves to the sandbox) and a beforeEach call load, heading WITNESS, sameHeading PASS-bounded, the row says kind jsdom and the names read; the new-unit path: heading NEW', (m) => {
     const h = laneB('env_jsdom_document', 'heading', m), s = laneB('env_jsdom_document', 'sameHeading', m), n = newUnit('env_jsdom_document', 'heading', m);
     const row = envRow(h), ne = newEnv(n);
-    const ok = h.verdict === 'WITNESS' && s.verdict === 'PASS-bounded' && row?.kind === 'jsdom' && row?.runner === 'vitest' && row?.globals?.hostObjects > 100 && (row?.globalsRead ?? []).includes('document') && n.verdict === 'NEW' && ne?.kind === 'jsdom';
+    const ok = h.verdict === 'WITNESS' && s.verdict === 'PASS-bounded' && row?.kind === 'jsdom' && row?.runner === 'vitest' && row?.globals?.hostObjects > 100 && row?.globals?.runner === 15 && (row?.globalsRead ?? []).includes('navigator') && (row?.globalsRead ?? []).includes('beforeEach') && n.verdict === 'NEW' && ne?.kind === 'jsdom';
     return { ok, detail: `heading ${h.verdict}${h.reason ? ` (${String(h.reason).slice(0, 80)})` : ''}; sameHeading ${s.verdict}; row ${JSON.stringify(row)?.slice(0, 160)}; new ${n.verdict} ${n.environmentClass ?? ''} ${JSON.stringify(ne)?.slice(0, 80)}` };
   }],
-  ['w9cy-environment-kind', 'jest: testEnvironment jsdom and a declared global (globals.__FEATURE__): label WITNESS', (m) => {
+  ['w9cy-environment-kind', 'jest: testEnvironment jsdom and a declared global (globals.__FEATURE__ = beta) gating the changed branch: label WITNESS', (m) => {
     const l = laneB('env_jest_mapper', 'label', m);
     const row = envRow(l);
     const ok = l.verdict === 'WITNESS' && row?.kind === 'jsdom' && row?.runner === 'jest' && (row?.globals?.declared ?? []).includes('__FEATURE__');
@@ -77,10 +77,10 @@ const checks = [
     const ok = a.verdict === 'PASS-bounded' && (row?.aliased ?? []).includes('@app/util') && row?.setup?.[0]?.loaded === true;
     return { ok, detail: `scaled ${a.verdict}; row ${JSON.stringify(row)?.slice(0, 200)}` };
   }],
-  ['w9cy-environment-record', 'a package with no test configuration keeps the defaults, and its rows say so: heading PASS-bounded (both sides throw at the read), the row runner null, kind node; the new-unit row carries new:environment', (m) => {
+  ['w9cy-environment-record', 'a package with no test configuration keeps the sandbox defaults (the platform set answers document), and its rows say so: heading WITNESS as on the shared head, the row runner null, kind node; the new-unit row carries new:environment', (m) => {
     const h = laneB('env_no_config', 'heading', m), n = newUnit('env_no_config', 'twice', m);
     const row = envRow(h), ne = newEnv(n);
-    const ok = h.verdict === 'PASS-bounded' && row !== null && row.runner === null && row.kind === 'node' && n.verdict === 'NEW' && ne !== null && ne.runner === null;
+    const ok = h.verdict === 'WITNESS' && row !== null && row.runner === null && row.kind === 'node' && n.verdict === 'NEW' && ne !== null && ne.runner === null;
     return { ok, detail: `heading ${h.verdict}; row ${JSON.stringify(row)?.slice(0, 160)}; new ${n.verdict} ${JSON.stringify(ne)?.slice(0, 100)}` };
   }],
 ];
