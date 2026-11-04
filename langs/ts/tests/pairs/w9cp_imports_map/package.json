@@ -1,0 +1,8 @@
+{
+  "name": "w9cp-imports-map",
+  "private": true,
+  "imports": {
+    "#internal/*": "./internal/*.js",
+    "#types": "./internal/types.d.ts"
+  }
+}

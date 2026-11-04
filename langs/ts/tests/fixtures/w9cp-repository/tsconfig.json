@@ -1,0 +1,17 @@
+{
+  "include": ["lib"],
+  "files": ["./typings/primordials.d.ts"],
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": false,
+    "noEmit": true,
+    "target": "ESNext",
+    "module": "CommonJS",
+    "baseUrl": ".",
+    "paths": {
+      "internal/*": ["./lib/internal/*"],
+      "events": ["./lib/events.js"],
+      "vendored/*": ["./lib/vendor/*"]
+    }
+  }
+}
