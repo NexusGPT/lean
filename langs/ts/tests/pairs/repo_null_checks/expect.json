@@ -1,0 +1,19 @@
+{
+ "scope": [
+  "twice",
+  "shout",
+  "late"
+ ],
+ "equal": {
+  "twice": true,
+  "shout": true,
+  "late": false
+ },
+ "project": "tsconfig.json",
+ "why": "The repository's tsconfig sets strict false; TypeScript accepts the file. lean's strict reading raised TS2454 (twice, late: a read of x before an assignment) and TS2322 (shout: a handler narrower than its slot, strict function types), refusing all three as ts-strict (lane w9cr, design/w9cr-strictness-of-the-repository.md). The repository's own reading (common.mjs repositoryRaises: lean's program with the tsconfig's own checking flags) raises neither, so neither refuses; the program the proof reads keeps strict null checks (the Option model). twice renames the local, proved; shout binds the call's result, proved; late returns 0 where the parent returns the unassigned x (undefined), not proved and WITNESS: the unassigned read stays absent in the proof. Under LEAN_BREAK=repository-strictness (tests/w9cr-strictness.mjs --break: the lint refuses the whole file, so the translator writes no theorem for a pair break row to read) the lint refuses again and twice and shout are not proved.",
+ "b": {
+  "twice": "PASS-bounded",
+  "shout": "PASS-bounded",
+  "late": "WITNESS"
+ }
+}

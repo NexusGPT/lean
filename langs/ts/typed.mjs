@@ -18,6 +18,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { ts, COMPILER_OPTIONS, projectless, parseProjectConfig, topLevelFunctions } from './common.mjs';
 import { broken, breakList } from './break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
+import { projectConfigOf } from './project-config.mjs'; // the tsconfig that covers a file (lane w9cr)
 import { storedReading } from './reading-store.mjs';
 
 const hash = (v) => createHash('sha256').update(v).digest('hex');
@@ -119,7 +120,7 @@ export function typedReading({ root, changes, project = true, wanted = null }) {
   const groups = new Map(); // tsconfig ('' for none) -> changes
   for (const c of changes) {
     const abs = path.resolve(root, c.rel);
-    const cfg = project === false ? '' : typeof project === 'string' ? path.resolve(project) : (ts.findConfigFile(path.dirname(abs), ts.sys.fileExists, 'tsconfig.json') ?? '');
+    const cfg = project === false ? '' : typeof project === 'string' ? projectConfigOf(abs, project) : (projectConfigOf(abs) ?? '');
     if (!groups.has(cfg)) groups.set(cfg, []);
     groups.get(cfg).push({ ...c, abs });
   }

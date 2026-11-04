@@ -1,0 +1,34 @@
+{
+ "scope": [
+  "joined",
+  "greet",
+  "note_constructor",
+  "made"
+ ],
+ "equal": {
+  "joined": true,
+  "greet": false,
+  "note_constructor": true,
+  "made": true
+ },
+ "project": "tsconfig.json",
+ "why": "The folder's tsconfig.json is a solution (files: [], references tsconfig.app.json), the shape Checkmate's client uses. Read with it (lane w9cr before: the nearest tsconfig.json), the file had the solution's options: no target (ES5), no lib, so every async function was TS2705 and classes emitted without define semantics. project-config.mjs projectConfigOf reads the referenced project that covers the file (TypeScript's own rule for a solution): ES2022. joined is proved (an async loop, string concatenation), greet not (a different word); Note's optional tag, which nothing stores, is the key holding undefined under ES2022's useDefineForClassFields, so made against one that sets it to undefined is proved and PASS-bounded. Under LEAN_BREAK=project-lookup the file reads at ES5, the key is missing in the parent, and made is not proved (WITNESS in lane B).",
+ "b": {
+  "joined": "PASS-bounded",
+  "greet": "WITNESS",
+  "Note.constructor": "PASS-bounded",
+  "made": "PASS-bounded"
+ },
+ "heap": true,
+ "break": [
+  {
+   "mechanism": "project-lookup",
+   "equal": {
+    "made": false
+   },
+   "b": {
+    "made": "WITNESS"
+   }
+  }
+ ]
+}
