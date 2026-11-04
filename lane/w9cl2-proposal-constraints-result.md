@@ -466,3 +466,25 @@ PasswordPanel rows of Checkmate#3185 read props parameters; "kept" means the pro
 | hard | nodejs__node#66154~h2 | initializeTransformStream | writableSizeAlgorithm | — | — (no proposal) | 14 | 207 |
 | hard | nodejs__node#66154~h2 | initializeTransformStream | readableHighWaterMark | — | — (no proposal) | 14 | 207 |
 | hard | nodejs__node#66154~h2 | initializeTransformStream | readableSizeAlgorithm | — | — (no proposal) | 14 | 207 |
+
+## Appendix B: the checks after merging the shared head 8a0b7d9b6e (w9cm)
+
+The shared head moved to 8a0b7d9b6e while the quick set ran. It merged cleanly (merge 23a12aba8e). The quick set above
+is the run on 85305de3da; it was not rerun on this merge. The checks on 23a12aba8e (JOBS=2, nice 15, heap 3 GB):
+```
+opaque-unit --break exit 1
+w9cl-untyped-js exit 0 :: w9cl-untyped-js: 23 checks pass
+w9cl2-proposal-constraints exit 0 :: w9cl2-proposal-constraints: 15 checks pass
+new-unit-test exit 0 :: new-unit-test: 65 checks, 0 failed
+w9ca-reading-store exit 0 :: w9ca-reading-store: 4 checks, 0 failed
+w9bb-hard-ask exit 0 :: w9bb-hard-ask: 7 checks, 0 failed
+w9bk-cpu-budget exit 0 :: w9bk-cpu-budget: 9 checks, 0 failed
+w9bm-world-decided exit 0 :: w9bm-world-decided: 26 checks, 0 failed
+w9bs-bounded-runs exit 0 :: w9bs-bounded-runs: 20 checks pass
+w9cm-read-after-call exit 0 :: ok   a literal handed to an outside call, then a push on an array of any values: translated
+w9cl-untyped-js --break exit 1
+w9cl2-proposal-constraints --break exit 1
+proposal_constraints | TOTAL | 10 checks | ALL PASS |
+untyped_js_proposed | TOTAL | 10 checks | ALL PASS |
+untyped_js_for_in | TOTAL | 2 checks | ALL PASS |
+```
