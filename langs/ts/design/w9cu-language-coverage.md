@@ -34,12 +34,13 @@ returned from, a same-file callee that is not a plain leaf.
 ## Coverage table
 
 One row per construct read. `before` and `after` are the census' counts at the parent commit of the row and at its own
-commit (dev: distinct units whose first refusal is the rule / units stopped by it alone / units fully admitted).
+commit (dev: distinct units whose first refusal is the rule / units stopped by it alone / units fully admitted), on the
+dev units the base re-lint names the rule in (61 units of 800 re-linted; result file section 6).
 
 | # | construct (rule) | reading | commit | first before -> after | alone before -> after | admitted | truth units |
 |---|---|---|---|---|---|---|---|
-| 1 | type-assertion: a held value through a same-file callee of any form | `common.mjs heldVariantUnit`, `heldCall`; `translate.mjs heldVariantCall`, `unitArgs` | e0d47f4621 | see result file | see result file | see result file | see result file |
-| 2 | non-null-assertion: `x!` handed to the outside | `common.mjs nonNullHanded`; `translate.mjs` case NonNullExpression | (next commit) | see result file | see result file | see result file | see result file |
+| 1 | type-assertion: a held value through a same-file callee of any form | `common.mjs heldVariantUnit`, `heldCall`; `translate.mjs heldVariantCall`, `unitArgs` | e0d47f4621 | 42 -> 37 | 39 -> 34 | 3 | gemini-cli#27971 moves to its next slot (lever 2); n8n#42608~h2 is ts-strict at ba9f05c29a |
+| 2 | non-null-assertion: `x!` handed to the outside | `common.mjs nonNullHanded`; `translate.mjs` case NonNullExpression | 7219cba547 | 13 -> 13 | 11 -> 11 | 0 (findings 44 -> 35) | none in the sets |
 
 ## 1. type-assertion: a held value through a same-file callee of any form
 
@@ -103,3 +104,12 @@ What it does not read: `x!` read by the unit itself (a member read `x!.f`, an op
 a field written in place) stays refused unless the payload reading's test applies; and an `x!` on a local in a return or
 a declaration keeps the payload reading (absent: an unknown outcome), so the two readings of one value are not proved
 equal to each other.
+
+## Next (in the census' order)
+
+- type-assertion lever 2: a held value as a callback's result, an array element or a field written in place (the
+  gemini-cli#27971 truth unit's next slot): the sequence's or the record's element type at Any wherever the held value
+  flows, a change of data types rather than of one slot.
+- key-order (14 alone at head): a record handed to the outside read with its key order; the subcases are a record from
+  a same-file call, a class instance, a choice (result file section 1).
+- non-null-assertion, the rest: `x!` read by the unit itself outside the payload reading's statements.
