@@ -81,7 +81,7 @@ import { copySourceWhy, copySource } from '../common.mjs'; // a copy of a record
 import { sealedMember } from '../common.mjs';
 import { decoratorMayReplace, replacinglyDecorated } from '../decorators.mjs'; // step 20: a member a decorator may replace, one test with the heap core // `this.m()` is the class's own m only when no subclass can hold another: one test with the heap core
 import { factDecider, readFacts } from '../callee-facts.mjs'; // the per-callee fact checked by lane B's record (lane w8e)
-import { typeAssertion, outsideSlot, assertionHeld, erasedReferenceSlot, readAfterCall, heldRecord, heldField, heldCall, withHeldParams } from '../common.mjs'; // a value whose type nothing checked: read with its real type, one test with the lint; the read-after-call decision shared with the lint
+import { nonNullHanded, typeAssertion, outsideSlot, assertionHeld, erasedReferenceSlot, readAfterCall, heldRecord, heldField, heldCall, withHeldParams } from '../common.mjs'; // a value whose type nothing checked: read with its real type, one test with the lint; the read-after-call decision shared with the lint
 const PROMISE_COMBINATORS = new Set(['Promise.resolve', 'Promise.reject', 'Promise.all', 'Promise.allSettled', 'Promise.race', 'Promise.any']), EFFECT_HOOKS = new Set(['useEffect', 'useLayoutEffect', 'useInsertionEffect']); // read-after-call: calls that run no outside code while the unit runs, and hooks whose callback runs after the render // a value whose type nothing checked: read with its real type, one test with the lint
 import { callbackEnvironment, callbackUntypedJsUnit, findingUnit, parseUnitList, formatUnitList } from '../common.mjs'; // a callback unit's captured inputs and its contextual types; a finding's unit; the one unit-list parser and its inverse
 const snake = (n) => n.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2').toLowerCase();
@@ -3633,6 +3633,12 @@ lemma JsMaskJoinEq(u: bv32, m: bv32) ensures u & ((m << 1) | 1) == (u & 1) | (((
         // on a value that may be absent `x!` checks nothing: the absent value flows on or the read through it throws. It is
         // the option's payload where the statement's test (absenceGuard) showed it present; anywhere else refused
         const id = payloadRead(checker, n);
+        if ((id ? !guardedReads.has(n) : (nonNullOnAbsent(checker, n) || isOptional(t))) && nonNullHanded(checker, n)) { // handed to the outside as it is (common.mjs nonNullHanded): a function of the option, absent or present
+          const fd = dtype(t, n), td = dtype(typeOf(n), n);
+          if (fd === td) return expr(n.expression);
+          if (broken('nonnull-read')) return `${external(`nonnull_${mangle(td)}_unread`, [], td)}()`; // tests/break.mjs: the handed value stops reading x
+          return `${external(`nonnull_${mangle(fd)}_as_${mangle(td)}`, [fd], td)}(${expr(n.expression)})`;
+        }
         if (id) {
           if (!guardedReads.has(n)) fail(n, 'non-null-assertion: `x!` on a value that may be null or undefined, outside a statement lean tests first');
           return `${operandNames.get(n) ?? absenceBinding(id)}.value`; // a read operand (m.get(k), xs.find(p)) was bound before the test

@@ -193,6 +193,8 @@ export const MECHANISMS = {
   'w9ca-store-verify': 'reading-store.mjs storedReading: a stored reading (LEAN_READING_STORE) is read back on its key alone, not only when every question of its build\'s trace (a file read, a path probed, a folder listed) gets the same answer now, so a change to a file the PR does not touch is read stale (lane w9ca; tests/w9ca-reading-store.mjs)',
   // lane w9cu (design/w9cu-language-coverage.md; the pair held_callee_forms drives it): a held value's second reading reads every callee form the translator emits
   'held-variant-forms': 'common.mjs heldVariantUnit + typeAssertion: a same-file callee that is no plain leaf (a method, one calling another same-file unit, one with an optional, default or rest parameter) is not read once more at Any, and its held result is read at its declared type: the hole the second reading closes (lane w9cu)',
+  // lane w9cu (design/w9cu-language-coverage.md, 2; the pair nonnull_handed drives it): `x!` handed to the outside as it is
+  'nonnull-read': 'translate.mjs case NonNullExpression: an `x!` handed to the outside is a constant that stops reading x (lane w9cu)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';

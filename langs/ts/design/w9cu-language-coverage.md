@@ -38,7 +38,8 @@ commit (dev: distinct units whose first refusal is the rule / units stopped by i
 
 | # | construct (rule) | reading | commit | first before -> after | alone before -> after | admitted | truth units |
 |---|---|---|---|---|---|---|---|
-| 1 | type-assertion: a held value through a same-file callee of any form | `common.mjs heldVariantUnit`, `heldCall`; `translate.mjs heldVariantCall`, `unitArgs` | (this lane) | see result file | see result file | see result file | see result file |
+| 1 | type-assertion: a held value through a same-file callee of any form | `common.mjs heldVariantUnit`, `heldCall`; `translate.mjs heldVariantCall`, `unitArgs` | e0d47f4621 | see result file | see result file | see result file | see result file |
+| 2 | non-null-assertion: `x!` handed to the outside | `common.mjs nonNullHanded`; `translate.mjs` case NonNullExpression | (next commit) | see result file | see result file | see result file | see result file |
 
 ## 1. type-assertion: a held value through a same-file callee of any form
 
@@ -78,3 +79,27 @@ true is true): the false proofs this reading closes.
 Pairs: `held_callee_forms` (a callee calling another unit, a default parameter, a private method; the break),
 `held_callee_args` (a held argument beside a default parameter). Both were red on ba9f05c29a (the translator refused the
 parent file).
+
+## 2. non-null-assertion: `x!` handed to the outside as it is
+
+`x!` checks nothing at run time: the emit drops it, so the value is x, absent or present. lean read `x!` only where the
+unit's own flow tests the value first (a parameter or local in a return, a declaration, an expression statement or an if
+condition: the payload read under the statement's test); every other `x!` was refused. At head the census' commonest
+such `x!` is an argument of a call to another module (a query builder's `eb('id', '=', options.id!)` in immich, inside
+a callback the unit makes).
+
+The reading: where the value of `x!` goes to a slot whose only reader is the outside (`common.mjs outsideSlot`, the
+test type assertions already use: an argument, alone or inside a literal or an array written in the call, of a call
+whose callee has no body this program reads), the outside is handed x itself. The translator hands an uninterpreted
+function of the option, `ext_nonnull_<Option<T>>_as_<T>(x)`, never its payload. The lint and the translator share the
+one test (`nonNullHanded`).
+
+Why it is sound: the handed term is a function of the whole option, so two calls are equal only when the options are;
+nothing reads the payload, and no fact of T enters about an absent value. Under `LEAN_BREAK=nonnull-read` the handed
+value is a constant that stops reading x, and `send(o.id!)` against `send(o.name!)` is proved: the false proof the
+reading closes (pair `nonnull_handed`, which lane B witnesses: "<undefined>" against "<a>").
+
+What it does not read: `x!` read by the unit itself (a member read `x!.f`, an operand, a same-file callee's parameter,
+a field written in place) stays refused unless the payload reading's test applies; and an `x!` on a local in a return or
+a declaration keeps the payload reading (absent: an unknown outcome), so the two readings of one value are not proved
+equal to each other.

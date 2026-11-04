@@ -2664,6 +2664,14 @@ export function outsideSlot(checker, n) {
     return false;
   }
 }
+// `x!` checks nothing at run time (the emit drops it), so where its value goes to a slot whose only reader is the
+// outside (outsideSlot: an argument, alone or inside a literal written in place, of a call whose callee has no body
+// this program reads), the outside is handed x as it is, absent or present: the reading hands an uninterpreted function
+// of the option (translate.mjs, case NonNullExpression), never its payload (design/w9cu-language-coverage.md, 2)
+export function nonNullHanded(checker, n) {
+  if (!ts.isNonNullExpression(n)) return false;
+  return outsideSlot(checker, n);
+}
 // the refusal text for a held value (or an any or unknown value in a slot of another type) where its reading does not
 // carry it, or for a call of a same-file unit whose result is held; null otherwise
 export function typeAssertion(checker, n) {
