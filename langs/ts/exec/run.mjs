@@ -43,6 +43,8 @@ import { stylesLayer, projectConfig } from './styles.mjs';
 import { contextRow } from '../hooks.mjs';
 import { bridgeGlobal, bridgeCounts, isBridgeName, libGlobalNames } from './bridge.mjs';
 import { classShim, moduleClasses, standIns, instanceTestsOf, giveInstances, instanceInput } from './instances.mjs'; // the instance draws (design/w9bf-reach-limits.md)
+import { observeCalls, reviveCall, fillReceiver, admittedForm } from './observed.mjs'; // (lane w9cz) observed calls: the repository's tests' calls of the unit as its first inputs (design/w9cz-inputs-from-observation.md)
+const OBSERVED_SHARE = 0.25; // the share of the unit's CPU bound the observation of its tests may take (observed.mjs)
 import { changeInHanded, quietInput } from './drives.mjs'; // (lane w9bf) a change inside a function the unit hands out
 import { netMode, netFlags, denyNetwork, networkDenied, deniedAttempts, sandboxEntry } from './net-deny.mjs';
 import { currentSandboxList, applyList, guardSpawn, spawnRefusals } from './sandbox-list.mjs';
@@ -894,6 +896,8 @@ export function sandbox(env, root) {
     }
     if (awaits && evaluated && typeof evaluated.then === 'function') { const paused = (env.pausedBodies ??= new Set()); paused.add(mod); evaluated.then(() => paused.delete(mod), (e) => { mod.lateError = e; paused.delete(mod); }); } // a body still waiting at an await is paused (dropLoadTimers)
     (env.callbackUnits ??= new Map()).set(mod.exports, callbacks);
+    // (lane w9cz) the classes the loader met, by export name and own name: an observed instance of one is made on its prototype (observed.mjs revive)
+    if (mod.exports && (typeof mod.exports === 'object' || typeof mod.exports === 'function')) for (const key of Object.keys(mod.exports)) { let v; try { v = mod.exports[key]; if (typeof v !== 'function' || !v.prototype || !/^class\b/.test(Function.prototype.toString.call(v))) continue; } catch { continue; } const m = (env.loadedClasses ??= new Map()); if (!m.has(key)) m.set(key, v); if (v.name && !m.has(v.name)) m.set(v.name, v); }
     return mod.exports;
   }
   return { load, ctx, react, jsxRuntime: jsxRuntimeFor(env), environment: installEnvironment };
@@ -1681,7 +1685,7 @@ export async function runPair(opts) {
   return new Promise((resolve) => {
     let last = null, done = false;
     const box = workerSandbox(opts);
-    const child = fork(workerFile, [], { execArgv: workerFlagsFrom(box.flags), env: workerEnv(), stdio: ['ignore', 'inherit', 'inherit', 'ipc'], serialization: 'json' });
+    const child = fork(workerFile, [], { execArgv: [...workerFlagsFrom(box.flags), '--experimental-vm-modules', '--disable-warning=ExperimentalWarning'], env: workerEnv(), stdio: ['ignore', 'inherit', 'inherit', 'ipc'], serialization: 'json' }); // (lane w9cz) vm modules: the observation runs the repository's tests through the module loader (new-unit.mjs loadCandidate)
     const end = (res) => { if (done) return; done = true; clearTimeout(timer); cpuWatch.stop(); if (!res.record) res.record = incompleteUnitRecord(opts, res.reason ?? 'worker returned no capture'); if (box.entry) res.sandboxList = box.entry(res.sandboxSpawned); delete res.sandboxSpawned; resolve(res); };
     const started = Date.now();
     let cpuSeen = 0, timedOut = 0, contention = 1;
@@ -1928,6 +1932,22 @@ async function runPairOnce(opts) {
   let plan; step('inputs');
   try { plan = inputPlan(parent, candidate, unit, { project, seed, values: opts.values }); } catch (e) { return { verdict: 'ASK', reason: `spec: ${e.message}` }; }
   const { spec, heaps } = plan;
+  // (lane w9cz, design/w9cz-inputs-from-observation.md) observed calls first: the repository's test files whose imports
+  // reach the unit's module (and the PR's own tests) run under the runner model with the unit wrapped; each call they
+  // make is replayed on both sides as an input before any drawn one, admitted whatever the declared types say. The
+  // observation takes a share of the unit's CPU bound. LEAN_BREAK=w9cz-observed: no test is found or run;
+  // LEAN_BREAK=w9cz-observed-replay: the calls are recorded (bound.observed) but none is replayed
+  let observed = { calls: [], files: [], found: { direct: 0, transitive: 0, pr: 0, recorded: 0 }, cpuMs: 0 };
+  if (!broken('w9cz-observed')) {
+    step('observed');
+    try { observed = await observeCalls({ parent, candidate, unit, aliases: opts.candidateAlias ? [opts.candidateAlias] : [], prTests: opts.tests ?? [], seed, ms, project, maxCalls: n, budgetMs: unitSecondsValue(opts.unitSeconds) * 1000 * OBSERVED_SHARE }); }
+    catch (e) { observed = { ...observed, error: String(e && e.message).slice(0, 200) }; }
+  }
+  const observedCalls = broken('w9cz-observed-replay') ? [] : observed.calls, k = observedCalls.length; // inputs 0..k-1 are the observed calls; input i >= k is drawn input i - k, seeded as before
+  const drawnIndex = (i) => i - k;
+  const observedTag = (i) => ({ file: observedFile(observed.calls[i].file), test: observed.calls[i].test, ...(observed.calls[i].handles ? { handles: true } : {}) });
+  const observedFile = (f) => (f ? path.relative(findRoot(candidate), f) : null);
+  const classesOf = (env) => { const m = new Map(env.loadedClasses ?? []); for (const [name, C] of Object.entries(env.instanceClasses ?? {})) if (typeof C === 'function') m.set(name, C); return m; }; // the side's classes by name: the loader's (loadInner), the module's own instanceof operands first
   // the input search (search.mjs): on unless LEAN_SEARCH=0 or --no-search; with it lane B reaches for the unit's changed
   // statements (design/w9i-reach.md). LEAN_BREAK=w9i-reach restores the earlier rule: the w3c search behind its flag only
   const reachOn = process.env.LEAN_BREAK !== 'w9i-reach', unitStart = boundNow(); // (lane w9cx) the unit's CPU time so far, so the reach ceiling below is CPU time too
@@ -2110,8 +2130,9 @@ async function runPairOnce(opts) {
   const mountedEnvs = {};
   const mountSides = async (i, recipe = null, world = null, files = [['parent', parent], ['candidate', candidate]], aside = false) => { // files, aside (design/w9cw-hunk-witnesses.md): a side mounted aside (the candidate with one hunk reverted) records no fact // a fresh environment per side for input i, the unit picked, the inputs drawn; a search recipe's changes applied to the drawn input (search.mjs)
     const sides = {};
+    const j = drawnIndex(i); // (lane w9cz) the drawn index; an observed input (j < 0) is seeded past the drawn ones
     for (const [name, file] of files) {
-      const env = new Environment(seed * 7919 + i);
+      const env = new Environment(seed * 7919 + (j >= 0 ? j : n + i));
       env.shapes = spec;
       if (quietInput(handedChange, i)) env.quietFaults = true; // (lane w9bf) no seeded fault on this input (drives.mjs)
       if (runFree.size) env.freeGlobals = new Set(runFree);
@@ -2131,20 +2152,28 @@ async function runPairOnce(opts) {
       if (wPlan) { let at = env.siteState.current, ran = 0; const frames = new Set(); Object.defineProperty(env.siteState, 'current', { get: () => at, set: (v) => { at = v; ran++; if (v && frames.size < 4096) frames.add(v); }, enumerable: true, configurable: true }); env.siteState.ran = () => ran; env.siteState.frames = () => frames; } // the statements the call runs, every loaded file (each statement mark sets current): how far a world search's run got // the world answers and the changed lines' values of the call, not the load; a world recipe's answers (search.mjs searchWorld)
       let inputs;
       captureActive(env, false);
-      try { inputs = plan.draw(i, env); } catch (e) { if (e instanceof BudgetError) { harnessAsk = `input ${i}: budget: ${e.message}`; break; } throw e; }
-      if (instanceInput(i)) giveInstances(env, inputs, instanceTestsOf(unitFunctionOf(exportsObj, spec)), (t, f) => `instance#arg${t.param}.${[...t.path, f].join('.')}`); // a parameter the unit tests with instanceof: an instance of the class on every other input (instances.mjs)
+      try {
+        if (j >= 0) inputs = plan.draw(j, env);
+        else { // (lane w9cz) an observed call: its values revived on this side, its receiver's fields set on the side's receiver, the world entered as for a draw
+          const call = observedCalls[i], classes = classesOf(env);
+          inputs = reviveCall(call, env, spec, i, classes);
+          if (spec.isMethod && call.this && u.receiver) fillReceiver(u.receiver, call.this, env, `obs#${i}`, classes);
+          enterWorld(env, spec, n + i, inputs);
+        }
+      } catch (e) { if (e instanceof BudgetError) { harnessAsk = `input ${i}: budget: ${e.message}`; break; } throw e; }
+      if (j >= 0 && instanceInput(j)) giveInstances(env, inputs, instanceTestsOf(unitFunctionOf(exportsObj, spec)), (t, f) => `instance#arg${t.param}.${[...t.path, f].join('.')}`); // a parameter the unit tests with instanceof: an instance of the class on every other input (instances.mjs)
       const typed = recipe?.changes.length && !broken('w9l-typed') ? spec.params.every((p, k) => k >= inputs.length || fits(p.spec, inputs[k], spec.defs, 0, true)) : false; // a search's change keeps a draw its declared types admit admitted: each leaf fits its own type, the whole value must still fit (a tag set to another member of a union whose fields it then lacks is no input of the type)
       if (recipe && !applyRecipe(inputs, recipe)) { harnessAsk = `search: a change of input ${i} did not apply`; break; }
       if (typed && !spec.params.every((p, k) => k >= inputs.length || fits(p.spec, inputs[k], spec.defs, 0, true))) { harnessAsk = `search: a change of input ${i} leaves its declared type`; break; } // the first inputs are the enumerated small heaps (stage 2: every sharing and cycle of the record shapes over a pool of two objects per shape, one input per non-isomorphic graph), then the i-th seeded input set, which may share objects between positions of one shape (stage 1)
       env.factLog = aside ? {} : factSides[name]; // from here the side's call sites are recorded (callee-trace.mjs): the unit's run, never its load or its draw
       env.argPool = inputs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake); // handles the unit was handed: a generated key or member may be one of them
-      sides[name] = { env, unit: u, state: exportsObj.__lean_state, inputs, args: snapshot(env, inputs), drawn: renderDrawn(inputs) }; // the input as drawn, rendered before either side runs: the witness's args (a call may write its arguments)
+      sides[name] = { env, unit: u, state: exportsObj.__lean_state, inputs, args: snapshot(env, inputs), drawn: renderDrawn(inputs), ...(j < 0 ? { observed: observedTag(i) } : {}) }; // the input as drawn, rendered before either side runs: the witness's args (a call may write its arguments); (lane w9cz) an observed input names its test
     }
     return sides;
   };
   // a witness's args: the input as drawn, before either call; `parent` and `candidate` keep what each call left. The two
   // sides draw their own copies from one seed, so their drawn renderings are equal; one that differs is named beside it
-  const drawnOf = (sides) => ({ record: witnessRecord({ seed, leanHead: opts.recordHead ?? 'unknown', input: crumb.input, sides, invocation: { kind: 'call', isMethod: spec.isMethod, isStatic: spec.isStatic, accessor: spec.accessor ?? null } }), args: sides.parent.drawn, ...(JSON.stringify(sides.parent.drawn) !== JSON.stringify(sides.candidate.drawn) ? { drawnCandidate: sides.candidate.drawn } : {}) });
+  const drawnOf = (sides) => ({ record: witnessRecord({ seed, leanHead: opts.recordHead ?? 'unknown', input: crumb.input, sides, invocation: { kind: 'call', isMethod: spec.isMethod, isStatic: spec.isStatic, accessor: spec.accessor ?? null } }), args: sides.parent.drawn, ...(JSON.stringify(sides.parent.drawn) !== JSON.stringify(sides.candidate.drawn) ? { drawnCandidate: sides.candidate.drawn } : {}), ...(sides.parent.observed ? { observed: sides.parent.observed } : {}) }); // (lane w9cz) a witness on an observed input names the test that made the call
   const observeSide = async (sides, name) => { crumb.side = name; tellCrumb(); captureActive(sides[name].env, true); try { return await observe(sides[name], spec, sides[name].inputs, ms); } finally { captureActive(sides[name].env, false); } }; // the side being observed joins the breadcrumb
   const observeBoth = (sides, record) => (record ? recording(records, async () => [await observeSide(sides, 'parent'), await observeSide(sides, 'candidate')]) : (async () => [await observeSide(sides, 'parent'), await observeSide(sides, 'candidate')])());
   // retained state: for a class unit, programs of method calls on one constructed instance per side run first (programs.mjs); a divergence in a program that calls this unit is its WITNESS, one elsewhere rides in the certificate for the unit it names
@@ -2154,7 +2183,7 @@ async function runPairOnce(opts) {
     try { programRun = await recording(records, () => runPrograms({ files: { parent, candidate }, roots, spec, seed, ms, project, recordHead: opts.recordHead, rt: { sandbox, observe, guardedCall, firstDifference }, maxCpuMs: broken('programs-share') ? Infinity : (opts.boundSeconds ?? unitSecondsValue(opts.unitSeconds)) * 1000 / 4 })); } catch (e) { if (e instanceof BudgetError) programRun = { verdict: 'ASK', reason: `budget: ${e.message}`, programs: 0, commands: 0 }; else throw e; }
   }
   const extra = extraDraws(opts);
-  try { for (let i = 0; i < n; i++) { // past the first witness, an error escaping an input ends the draws, never the WITNESS
+  try { for (let i = 0; i < n + k; i++) { // past the first witness, an error escaping an input ends the draws, never the WITNESS; (lane w9cz) the k observed calls come first
     if (!treeDone && extra.over(diffs)) { if (!sawJsx) break; treeDone = true; } // past the first witness the draws look for further sites, within their share of the unit's time
     step('lane B', i); let sides = await mountSides(i);
     if (harnessAsk) break;
@@ -2164,7 +2193,7 @@ async function runPairOnce(opts) {
     if (!treeDone && (oP.harness === 'stack overflow' || oC.harness === 'stack overflow' || oP.harness === 'timeout' || oC.harness === 'timeout')) { // the stop may be the recorder's: once more without it, on fresh environments; a second stop stands
       recorderRetries++; sides = await mountSides(i); if (harnessAsk) break; [oP, oC] = await observeBoth(sides, false);
     }
-    const family = i < heaps.builders.length ? 'enumerated heaps' : knownInput(spec, i) ? 'listed values' : spec.shaped && i - heaps.builders.length - knownLength(spec) < walkLength(spec) ? 'boundary walk' : 'seeded type-directed draw';
+    const j = drawnIndex(i), family = j < 0 ? 'observed call' : j < heaps.builders.length ? 'enumerated heaps' : knownInput(spec, j) ? 'listed values' : spec.shaped && j - heaps.builders.length - knownLength(spec) < walkLength(spec) ? 'boundary walk' : 'seeded type-directed draw';
     const drawnRecord = witnessRecord({ seed, leanHead: opts.recordHead ?? 'unknown', input: i, sides, invocation: { kind: 'call', isMethod: spec.isMethod, isStatic: spec.isStatic, accessor: spec.accessor ?? null } });
     unitRecord.draws.push({ ...drawSummary(drawnRecord), family, completion: { parent: oP.harness ?? (oP.impure ? 'impure' : 'observed'), candidate: oC.harness ?? (oC.impure ? 'impure' : 'observed') } });
     for (const p of unitRecord.drawDomain.parameters) { p.count++; p.families[family] = (p.families[family] ?? 0) + 1; }
@@ -2182,11 +2211,11 @@ async function runPairOnce(opts) {
       continue;
     }
     if (oP.harness || oC.harness) { harnessAsk = `input ${i}: ${oP.harness ? 'parent ' + oP.harness : 'candidate ' + oC.harness}`; break; }
-    states.push({ input: i, args: sides.parent.drawn, ...(sides.parent.sawJsx && oP.outcome && Object.hasOwn(oP.outcome, 'returned') ? { tree: oP.outcome.returned } : {}) }); // the state reached on input i, as both sides started it
+    states.push({ input: i, args: sides.parent.drawn, ...(sides.parent.observed ? { observed: sides.parent.observed } : {}), ...(sides.parent.sawJsx && oP.outcome && Object.hasOwn(oP.outcome, 'returned') ? { tree: oP.outcome.returned } : {}) }); // the state reached on input i, as both sides started it
     { const b = bridgeCounts(sides.parent.env); b.calls.forEach((x) => bridgeSeen.calls.add(x)); b.callbacks.forEach((x) => bridgeSeen.callbacks.add(x)); }
     const stopped = atGuard(oP, sides.parent) && atGuard(oC, sides.candidate);
     if (stopped) { reached.guard++; firstGuard ??= oP.outcome.threw; } else reached.body++;
-    if (knownRun && knownInput(spec, i)) { knownRun.inputs++; if (!stopped) knownRun.body++; }
+    if (knownRun && j >= 0 && knownInput(spec, j)) { knownRun.inputs++; if (!stopped) knownRun.body++; }
     keepMeets({ from: i, changes: [] }, sides); keepBlock({ from: i, changes: [] }, sides, oP, oC);
     if (probes) drawHits.push({ input: i, hits: hitsOf(sides), ...(meetsBy.has(meetKey({ from: i, changes: [] })) ? { meets: true } : {}) });
     if (wPlan) exits.push(exitOf(sides, oP));
@@ -2312,13 +2341,15 @@ async function runPairOnce(opts) {
   const renderRow = { component: states.some((x) => Object.hasOwn(x, 'tree') && isJsxValue(x.tree)), clock: { epoch: CLOCK_EPOCH }, sequences: [], targets: [], leanHead: opts.recordHead ?? 'unknown', bridge: { calls: bridgeSeen.calls.size, callbacks: bridgeSeen.callbacks.size } };
   for (const x of states) if (Object.hasOwn(x, 'tree')) addTargets(renderRow.targets, treeTargets(x.tree, true));
   const walkedInto = (i, r) => { if (!r) return; for (const labels of r.walked ?? []) if (!renderRow.sequences.some((x) => x.input === i && JSON.stringify(x.labels) === JSON.stringify(labels))) renderRow.sequences.push({ input: i, labels }); addTargets(renderRow.targets, r.targets ?? []); };
-  const bound = { n, seed, ms, reached, states, render: renderRow, ...(spec.known ? { values: { ...spec.known, phase: knownLength(spec), inputs: knownRun.inputs, reachedBody: knownRun.body } } : {}), heaps: { enumerated: heaps.distinct, assignments: heaps.assignments, space: heaps.space, pool: heaps.pool, shapes: heaps.shapes }, fakes: 'demand-driven proxies, seeded primitives, seeded recorded clocks', inputs: `${spec.known ? 'the values the project lists first (bound.values), then ' : ''}from parameter types with boundary values first; positions of one shape sometimes share one object`, observation: 'outcome, the reachable object graph (identity up to a renaming of fresh objects), receiver fields, trace, pending work', schedule: 'after the call: every armed timer once, in due order (ties by arm order), intervals re-armed and left pending, at most 50 fired' };
+  const bound = { n, seed, ms, reached, states, render: renderRow, ...(spec.known ? { values: { ...spec.known, phase: knownLength(spec), inputs: knownRun.inputs, reachedBody: knownRun.body } } : {}), heaps: { enumerated: heaps.distinct, assignments: heaps.assignments, space: heaps.space, pool: heaps.pool, shapes: heaps.shapes }, fakes: 'demand-driven proxies, seeded primitives, seeded recorded clocks', inputs: `${k ? `the ${k} call(s) the repository's tests make first (bound.observed, inputs 0..${k - 1}), then ` : ''}${spec.known ? 'the values the project lists first (bound.values), then ' : ''}from parameter types with boundary values first; positions of one shape sometimes share one object`, observation: 'outcome, the reachable object graph (identity up to a renaming of fresh objects), receiver fields, trace, pending work', schedule: 'after the call: every armed timer once, in due order (ties by arm order), intervals re-armed and left pending, at most 50 fired' };
+  // (lane w9cz) the observed calls: how many the tests made, how many were replayed as inputs, from which files
+  bound.observed = { calls: observed.found.recorded, replayed: k, files: observed.files.map((f) => ({ file: observedFile(f.file), depth: f.depth, pr: f.pr, tests: f.tests, calls: f.calls, ...(f.note ? { note: f.note } : {}) })), found: observed.found, ...(observed.skipped ? { skipped: observed.skipped } : {}), ...(observed.stopped ? { stopped: observed.stopped } : {}), ...(observed.wrapFailures ? { wrapFailures: observed.wrapFailures } : {}), ...(observed.error ? { error: observed.error } : {}), ...(broken('w9cz-observed-replay') && observed.calls.length ? { notReplayed: 'LEAN_BREAK=w9cz-observed-replay' } : {}), inputs: observedCalls.map((c, i) => ({ input: i, ...observedTag(i), admitted: spec.params.every((p, q) => (q >= c.args.length ? !!p.optional : admittedForm(p.spec, c.args[q], spec.defs))) })) };
   if (searchSummary) bound.search = searchSummary;
   if (behaviourRecords) bound.behaviour = compareRecords(behaviourRecords, { searched: !!searchSummary && searchSummary.tried > 0, unreached: searchSummary?.unreached ?? null, exit: bound.unreached?.exit ?? null }); // (lane w9ct) the changed statements' status (agree, witnessed, unreached) and the gaps named
   if (worldSummary) bound.world = worldSummary;
   { const rows = repositoryRows(Object.values(mountedEnvs)); if (rows) bound.repository = rows; } // (lane w9cp) each global and mapped module the loader took from the repository, or the reason it faked one
   { const rows = environmentRows(Object.values(mountedEnvs)); if (rows) bound.environment = rows; } // (lane w9cy) the environment the sides ran under: the runner, its config, the kind, the setup files loaded, the globals and aliases taken from it
-  if (diffs.length) bound.sites = extra.summary(diffs, n, harnessAsk);
+  if (diffs.length) bound.sites = extra.summary(diffs, n + k, harnessAsk);
   // the hunks' record (design/w9cw-hunk-witnesses.md, rule 3): per hunk its lines, what lean found (`witness`: a kept
   // witness is attributed to it; `reached, no difference within the bound`: a run ran it and none differed there;
   // `unreached`), its site (the witness's lines, or the first changed statement of the hunk) and its inputs (the witnesses'
@@ -2350,7 +2381,7 @@ async function runPairOnce(opts) {
   if (skipped.length) bound.skipped = { inputs: skipped.length, oneSided: oneSided.length, reason: 'a side timed out on that input (an unbounded loop), or both sides exhausted the call stack; the input proves nothing', ...(timeoutAt ? { at: timeoutAt } : {}) };
   const where = timeoutAt ? `; first: ${timeoutAt}` : ''; // the statement it ran or awaited at and the world call before it (lane w9ab)
   if (!diffs.length && oneSided.length) return { verdict: 'ASK', reason: `one side timed out on ${oneSided.length} input(s) (first: input ${oneSided[0].input}, ${oneSided[0].side})${where}; the other inputs showed no difference`, unit, bound, ran: n - skipped.length };
-  if (skipped.length && skipped.length >= n - (harnessAsk ? 1 : 0) && !diffs.length) return { verdict: 'ASK', reason: `every input timed out (${skipped.length} of ${n})${where}`, unit, bound };
+  if (skipped.length && skipped.length >= n + k - (harnessAsk ? 1 : 0) && !diffs.length) return { verdict: 'ASK', reason: `every input timed out (${skipped.length} of ${n + k})${where}`, unit, bound };
   const handlerRun = sawJsx ? { models: { parent: descriptorsOf(parent, unit, { project }), candidate: descriptorsOf(candidate, unit, { project }) }, stats: newHandlerStats() } : null; // the descriptors of the unit's handlers, read once per side, applied at every fire of the sequences and the finite lane
   if (sawJsx) bound.frontEnd = { ...FRONT_END_OBSERVATION, components: componentsText(deepMode.depth), notObserved: 'committed DOM, computed styles, layout, pixels, accessibility tree, re-renders after a state change' }; // a rendered unit: the layer this verdict holds at, and the layers it says nothing about
   if (sawJsx) bound.frontEnd.layers = layersOf(styles); // the tree layer (depth, rendered children, handles, context reads) and the styles layer, each with its assumptions

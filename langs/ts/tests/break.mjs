@@ -237,6 +237,10 @@ export const MECHANISMS = {
   'w9cy-environment-setup': 'exec/environment.mjs setupFiles + exec/run.mjs sandbox installEnvironment: the setup files the test configuration names are not loaded before the unit\'s module, so a global a setup file defines is the world\'s fake, as before (lane w9cy; pair env_setup_global)',
   'w9cy-environment-alias': 'exec/environment.mjs aliasTarget + exec/repo-map.mjs repositoryModule: an alias the test configuration declares (vitest resolve.alias, jest moduleNameMapper) is not the loader\'s resolution, so a module imported through it is the environment\'s fake, as before (lane w9cy; pairs env_config_alias, env_jest_mapper)',
   'w9cy-environment-record': 'exec/environment.mjs environmentRow: no row names the reading a run went under (bound.environment, new:environment) (lane w9cy; tests/w9cy-environment.mjs)',
+  // lane w9cz (design/w9cz-inputs-from-observation.md; tests/w9cz-inputs-from-observation.mjs drives them): a unit's inputs come from observed calls first
+  'w9cz-observed': 'exec/observed.mjs observeCalls + exec/run.mjs runPairOnce: no test file reaching the unit is found or run, so no call of the repository\'s own tests is an input: the drawn inputs alone, as before (lane w9cz; pairs observed_opaque, observed_untyped, observed_stubbed)',
+  'w9cz-observed-replay': 'exec/run.mjs runPairOnce: the observed calls are recorded (bound.observed) but none is replayed as an input, so a difference only a test\'s value shows stays unseen (lane w9cz; pairs observed_opaque, observed_untyped)',
+  'w9cz-observed-stubs': 'exec/new-tests.mjs runTests observe: a test file that stubs a module, a global or the clock is not modelled under the observation, as it is not for the PR-test records, so its calls are not inputs (lane w9cz; pair observed_stubbed)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';

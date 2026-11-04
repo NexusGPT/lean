@@ -1,0 +1,7 @@
+{
+  "why": "lane w9cz: the same unit as observed_opaque with no test file beside it. No test reaches the unit, so no call is observed (bound.observed.calls 0, replayed 0) and the row is the drawn inputs' alone: PASS-bounded, as on the shared head. tests/w9cz-inputs-from-observation.mjs checks the row's states and verdict equal the shared head's.",
+  "laneBOnly": true,
+  "scope": [],
+  "equal": {},
+  "b": { "rateFor": "PASS-bounded" }
+}

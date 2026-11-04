@@ -1,0 +1,31 @@
+{
+  "why": "lane w9cz (exec/observed.mjs). firstPast is a JavaScript unit with no declared parameter types (the lint refuses it untyped-js); lane B shapes its draws by the unit's reads and no draw or search meets an entry's size with the limit: PASS-bounded on the shared head. The repository's own test (candidate.test.js, the node:test dialect) calls it with a real list at the limit; the observed call replays on both sides as input 0 and the candidate's `>` for `>=` shows: WITNESS, with no refusal of the run. LEAN_BREAK=w9cz-observed and LEAN_BREAK=w9cz-observed-replay: PASS-bounded as before.",
+  "laneBOnly": true,
+  "scope": [],
+  "equal": {},
+  "b": {
+    "firstPast": "WITNESS"
+  },
+  "break": [
+    {
+      "mechanism": "w9cz-observed",
+      "b": {
+        "firstPast": "PASS-bounded"
+      }
+    },
+    {
+      "mechanism": "w9cz-observed-replay",
+      "b": {
+        "firstPast": "PASS-bounded"
+      }
+    }
+  ],
+  "bUnder": {
+    "LEAN_BREAK=w9cz-observed": {
+      "firstPast": "PASS-bounded"
+    },
+    "LEAN_BREAK=w9cz-observed-replay": {
+      "firstPast": "PASS-bounded"
+    }
+  }
+}
