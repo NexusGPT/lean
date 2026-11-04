@@ -16,6 +16,7 @@ import { fits } from './spec.mjs';
 import { pathKey, comparedTable, changedConversions } from './compared.mjs';
 import { broken } from '../break.mjs';
 import { calledNow } from './drives.mjs';
+import { clockBound } from './cpu-clock.mjs';
 
 // ----- the branches: every condition of a file, with the lines each outcome governs -----
 // mode 'truthy': the outcome is the value's truthiness; 'nullish': whether the left of `??` is null or undefined (the
@@ -610,19 +611,21 @@ const recipeKey = (r) => `${r.from}|${r.changes.map(changeText).join(';')}`;
 const extend = (r, c) => { const k = JSON.stringify(c.at); const keep = r.changes.filter((x) => !(JSON.stringify(x.at) === k && ['set', 'delete', 'world', 'world-kind'].includes(x.op) && ['set', 'delete', 'world', 'world-kind'].includes(c.op))); return { from: r.from, changes: [...keep, c] }; };
 
 // ----- the search -----
-export const SEARCH_SHARE = 0.25; // the share of the unit's seconds the search may take (design/w3c-search-inputs.md, design/constants.md)
-export const REACH_CEILING = 0.75; // past a witness the search ends by this share of the unit's seconds since the unit began (design/w9i-reach.md)
+export const SEARCH_SHARE = 0.25; // the share of the unit's seconds the search may take, in CPU time of the thread (design/w3c-search-inputs.md, design/w9cx-cpu-bounds.md, design/constants.md)
+export const REACH_CEILING = 0.75; // past a witness the search ends by this share of the unit's seconds since the unit began, in CPU time (design/w9i-reach.md)
 // start: the drawn inputs that ran on both sides, [{ input, hits }]; run(recipe) mounts both sides on the recipe's input,
 // calls them and returns { status: 'equal' | 'diff' | 'skip', hits, ... }; changes(recipe) mounts one side and lists the
 // changes of its input as drawn. Deterministic for a seed: the order of the entries, their changes and the tie-breaks
-// come from the seed and the hits, never from the clock; the wall bound is a guard, and the summary names the bound that stopped it
+// come from the seed and the hits, never from the clock; the time bound is CPU time of the thread (exec/cpu-clock.mjs, lane w9cx: the load
+// changes the wall it takes, not the inputs tried), the wall only a far guard, and the summary names the bound that stopped it
 // onDiff (design/w9i-reach.md): a divergence is handed to it and the search goes on for the targets not yet reached; it
 // returns true when the run holds enough sites. Without it the first divergence ends the search (w3c)
-export async function searchInputs({ seed = 1, targets, start, run, changes, maxInputs, maxMs, now = Date.now, keep = true, onDiff = null }) { // keep false: the --break of tests/search-inputs.mjs, an input that reaches a new branch is not kept
+export async function searchInputs({ seed = 1, targets, start, run, changes, maxInputs, maxMs, keep = true, onDiff = null }) { // keep false: the --break of tests/search-inputs.mjs, an input that reaches a new branch is not kept
+  const clock = clockBound(maxMs);
   const T = new Set(targets), reached = new Set();
   for (const s of start) for (const h of s.hits) if (T.has(h)) reached.add(h);
   const before = reached.size;
-  const summary = (stop, extra = {}) => ({ source: 'search', seed, targets: T.size, reachedByDraws: before, reached: reached.size, unreached: [...T].filter((t) => !reached.has(t)), tried: tried, kept: kept.length, ...(onDiff ? { divergences } : {}), stop, bound: { inputs: maxInputs, ms: maxMs }, ...extra });
+  const summary = (stop, extra = {}) => ({ source: 'search', seed, targets: T.size, reachedByDraws: before, reached: reached.size, unreached: [...T].filter((t) => !reached.has(t)), tried: tried, kept: kept.length, ...(onDiff ? { divergences } : {}), stop, bound: { inputs: maxInputs, ms: maxMs, ...clock.read(stop === 'time bound' || stop === 'wall guard') }, ...extra });
   let tried = 0, divergences = 0; const kept = [];
   if (!T.size) return summary('no target branch');
   if (reached.size === T.size) return summary('every target branch reached by the draws');
@@ -638,7 +641,6 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
   const order = start.map((s, j) => ({ s, j, f: frontier(s.hits), m: s.meets ? 1 : 0, g: gain(s.hits) })).sort((a, b) => b.f - a.f || b.m - a.m || b.g - a.g || a.j - b.j).map((x) => ({ recipe: { from: x.s.input, changes: [] }, base: hitKey(x.s.hits), ops: null }));
   const stack = order.reverse(); // the best drawn input on top; a kept input goes on top of everything
   const seen = new Set(stack.map((e) => recipeKey(e.recipe)));
-  const t0 = now();
   // an entry's changes: by tier, and within a tier one change per leaf in turn (the leaves rotated by the seed), so no
   // leaf spends the budget before every other leaf had its first value
   const listFor = async (e) => {
@@ -662,7 +664,7 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
   const live = (e) => e.ops.find((o) => !o.done && (!e.inert.has(o.leaf) || o.c.meet || o.c.unblock)) ?? null;
   while (stack.length) {
     if (tried >= maxInputs) return summary('input bound');
-    if (now() - t0 > maxMs) return summary('wall-time bound');
+    const over = clock.over(); if (over) return summary(over === 'bound' ? 'time bound' : over);
     let e = stack[stack.length - 1];
     await open(e);
     let o = shared ? live(e) : pick(e);
@@ -738,7 +740,8 @@ const worldMoves = (answered, world, at, rejected, threw, kept = new Map(), guid
   return out;
 };
 export const worldText = (world) => world.map(([p, k]) => `${p} = ${k}`);
-export async function searchWorld({ seed = 1, starts, run, changes, maxInputs, maxMs, now = Date.now, perStart = 12, conversions = null }) {
+export async function searchWorld({ seed = 1, starts, run, changes, maxInputs, maxMs, perStart = 12, conversions = null }) {
+  const clock = clockBound(maxMs);
   let tried = 0, infectTried = 0, climbed = 0, byChange = 0, reachedChange = 0;
   // an infected draw whose every differing value is falsy on both sides (run.mjs infectionOf: '' against null) is one a
   // truth test or `x || d` erases: it waits (`deferred`) until the draws a difference survives in, and the leaf changes
@@ -746,8 +749,8 @@ export async function searchWorld({ seed = 1, starts, run, changes, maxInputs, m
   const infected = starts.filter((s) => s.infected), falsyLast = !broken('w9ac-falsy-last');
   const queue = falsyLast ? infected.filter((s) => !s.falsy) : infected, deferred = falsyLast ? infected.filter((s) => s.falsy) : [];
   const byDraws = infected.length, climbs = [], kept = new Map(); // kept: path -> the answer a kept move set, across climbs
-  const summary = (stop, extra = {}) => ({ source: 'world', seed, starts: starts.length, infectedByDraws: byDraws, infectedByChange: byChange, tried, climbed, climbs, ...(pastExit ? { pastExit: { climbs: exitAt, reachedChange } } : {}), stop, bound: { inputs: maxInputs, ms: maxMs }, ...extra });
-  const t0 = now(), over = () => tried >= maxInputs ? 'input bound' : now() - t0 > maxMs ? 'wall-time bound' : null;
+  const summary = (stop, extra = {}) => ({ source: 'world', seed, starts: starts.length, infectedByDraws: byDraws, infectedByChange: byChange, tried, climbed, climbs, ...(pastExit ? { pastExit: { climbs: exitAt, reachedChange } } : {}), stop, bound: { inputs: maxInputs, ms: maxMs, ...clock.read(stop === 'time bound' || stop === 'wall guard') }, ...extra });
+  const over = () => { if (tried >= maxInputs) return 'input bound'; const o = clock.over(); return o === 'bound' ? 'time bound' : o; };
   // infect: one leaf change to a literal of a changed condition (the input search's tier 0), the m-th change of every
   // draw before the (m+1)-th of any; at most half the budget. The next infected input, or why there is none
   const lists = new Map();
