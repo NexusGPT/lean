@@ -11,9 +11,13 @@
 //   directiveRecords({ file, parent, head, headFile, project }) -> [{ file, directive, rules, change, line, scope, unit, suppresses?, exposes?, msg }]
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { ts, topLevelFunctions, COMPILER_OPTIONS, projectless, parseProjectConfig } from '../common.mjs';
 import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
 import { projectConfigOf } from '../project-config.mjs'; // the tsconfig that covers a file (lane w9cr)
+import { storedReading } from '../reading-store.mjs';
+
+const hash = (v) => createHash('sha256').update(v).digest('hex');
 
 // the directives read, each with its scope: `next` the line after the comment, `line` the comment's own line, `block`
 // to the matching enable (or the end of the file), `file` the whole file
@@ -117,7 +121,7 @@ const unitAt = (sf, line) => {
   return hold[0]?.name ?? null;
 };
 
-export function directiveRecords({ file, parent, head, headFile = null, project = true }) {
+export function directiveRecords({ file, parent, head, headFile = null, project = true, root = null }) {
   const read = (text) => text === null ? null : ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
   const ps = read(parent), hs = read(head);
   const pd = ps ? directivesOf(ps) : [], hd = hs ? directivesOf(hs) : [];
@@ -128,8 +132,12 @@ export function directiveRecords({ file, parent, head, headFile = null, project 
   let errors = null;
   const typed = [...added, ...removed].some((d) => d.checker) && headFile && hs;
   if (typed) {
-    const abs = path.resolve(headFile), options = projectOptions(abs, project);
-    errors = { plain: errorsByLine(abs, head, options), open: errorsByLine(abs, neutral(head, hd), options) };
+    const abs = path.resolve(headFile), options = projectOptions(abs, project), open = neutral(head, hd);
+    // the checker's two readings of the head, read back from the reading store when one holds (reading-store.mjs,
+    // LEAN_READING_STORE: `root` names the run's sources by a token there): keyed by the file, its two texts and the
+    // project's options; the files the checker read beyond the head are the trace
+    errors = storedReading('directive-errors', { abs, options, plain: hash(head), open: hash(open) }, { root },
+      () => ({ plain: errorsByLine(abs, head, options), open: errorsByLine(abs, open, options) }));
   }
   const span = (s) => s.start === s.end ? `line ${s.start}` : `lines ${s.start}-${s.end}`;
   const name = (d) => `\`${d.directive}${d.rules.length ? ' ' + d.rules.join(', ') : ''}\``;

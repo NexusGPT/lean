@@ -19,6 +19,7 @@ import { createHash } from 'node:crypto';
 import { ts, COMPILER_OPTIONS, projectless, parseProjectConfig, topLevelFunctions } from './common.mjs';
 import { broken, breakList } from './break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
 import { projectConfigOf } from './project-config.mjs'; // the tsconfig that covers a file (lane w9cr)
+import { storedReading } from './reading-store.mjs';
 
 const hash = (v) => createHash('sha256').update(v).digest('hex');
 // the files of a program read beyond the changed ones are capped: past it the reading is not made (no PASS-typed)
@@ -113,7 +114,7 @@ function importers(program) {
 // snapshot). A file whose emit differs is read unit by unit for the units named: the head with that one unit's text put
 // back to the parent's (every other file as the head has it) emits byte-equal in every file of the reach exactly when
 // the unit's own change is erased by the compiler: out.get(rel).units[name] = { equal, differs }.
-export function typedReading({ root, changes, project = true }) {
+export function typedReading({ root, changes, project = true, wanted = null }) {
   const out = new Map();
   const started = performance.now();
   const groups = new Map(); // tsconfig ('' for none) -> changes
@@ -124,21 +125,30 @@ export function typedReading({ root, changes, project = true }) {
     groups.get(cfg).push({ ...c, abs });
   }
   for (const [cfg, list] of groups) {
-    const fail = (reason) => { for (const c of list) out.set(c.rel, { equal: false, reason, project: cfg ? path.relative(root, cfg) : null }); };
+    // `wanted` (lane w9ca): the files whose reading a row of the run reads (pr.mjs: a file holding a selected unit); the
+    // others are not decided, while every change's text still serves both sides' programs, so a decided file's reading
+    // is the one the whole reading gives it. A group with no wanted file makes no program. LEAN_BREAK=w9ca-typed-wanted
+    // decides every change (tests/w9ca-reading-store.mjs)
+    const decide = wanted && !broken('w9ca-typed-wanted') ? list.filter((c) => wanted.has(c.rel)) : list;
+    if (!decide.length) continue;
+    const fail = (reason, into = out) => { for (const c of decide) into.set(c.rel, { equal: false, reason, project: cfg ? path.relative(root, cfg) : null }); };
+    let options, roots;
     try {
-      let options, roots;
       const parsed = cfg && fs.existsSync(cfg) ? parseProjectConfig(cfg) : null;
       if (parsed) { options = { ...parsed.options, configFilePath: cfg }; roots = parsed.fileNames.filter((f) => !TEMPORARY.test(f)); }
       else { options = { ...COMPILER_OPTIONS, ...projectless(list[0].abs) }; roots = []; }
       if (options.outFile || options.out) { fail('the project emits one bundle (outFile): no file-by-file emit to compare'); continue; }
       options = emitOptions(options);
       for (const c of list) if (!roots.some((r) => path.resolve(r) === c.abs)) roots.push(c.abs);
+    } catch (e) { fail(`emit failed: ${String(e.message).slice(0, 200)}`); continue; }
+    // the group's reading: the decided files' entries into `got`
+    const readGroup = (got) => {
       const texts = { parent: new Map(list.map((c) => [c.abs, c.parent])), head: new Map(list.map((c) => [c.abs, c.head])) };
       // (lane w9k) a change the full reading cannot call erased is decided before its programs are made: the files it
       // reads always include the changed file itself, so when that file's own emit differs (and, for each unit named,
       // the head with that unit's parent text put back still emits the file differently) the answer is already no
-      const pending = broken('typed-own-first') ? list : ownFirst({ options, roots, list, texts, root, cfg, out });
-      if (!pending.length) continue;
+      const pending = broken('typed-own-first') ? decide : ownFirst({ options, roots, list, decide, texts, root, cfg, out: got });
+      if (!pending.length) return;
       const head = sideProgram(options, roots, texts.head, undefined);
       const parent = sideProgram(options, roots, texts.parent, head);
       head.getTypeChecker(); parent.getTypeChecker(); // binds every file: a CommonJS file is known as a module only once bound
@@ -155,7 +165,7 @@ export function typedReading({ root, changes, project = true }) {
         return memo.get(abs);
       };
       for (const c of pending) {
-        if (c.parent === null || c.head === null) { out.set(c.rel, { equal: false, reason: c.parent === null ? 'added file: no parent emit' : 'deleted file: no head emit' }); continue; }
+        if (c.parent === null || c.head === null) { got.set(c.rel, { equal: false, reason: c.parent === null ? 'added file: no parent emit' : 'deleted file: no head emit' }); continue; }
         // the files whose emit this file's change can reach
         const sides = [parent.getSourceFile(c.abs), head.getSourceFile(c.abs)];
         let reach;
@@ -168,11 +178,11 @@ export function typedReading({ root, changes, project = true }) {
           // a changed file another change imports is read with it: its own row reads its own closure
         }
         const files = [...reach].filter((f) => all.has(f) || f === c.abs);
-        if (files.length > TYPED_FILE_CAP) { out.set(c.rel, { equal: false, reason: `the files its emit can reach (${files.length}) exceed the cap (${TYPED_FILE_CAP})` }); continue; }
+        if (files.length > TYPED_FILE_CAP) { got.set(c.rel, { equal: false, reason: `the files its emit can reach (${files.length}) exceed the cap (${TYPED_FILE_CAP})` }); continue; }
         const own = emitOf(c.abs);
         const differs = broken('w1f-emit') ? [c.abs] : files.filter((f) => !emitOf(f).equal);
         const diag = (p, sf) => sf ? [...p.getSyntacticDiagnostics(sf), ...p.getSemanticDiagnostics(sf)].filter((d) => d.category === ts.DiagnosticCategory.Error).length : 0;
-        out.set(c.rel, {
+        got.set(c.rel, {
           equal: !differs.length, emitted: { parent: own.parent, head: own.head }, files: files.length,
           differs: differs.map((f) => path.relative(root, f).split(path.sep).join('/')),
           // a file no change touched whose emit differs: its behaviour changed through this change's types (a const enum inlined, decorator metadata)
@@ -200,10 +210,21 @@ export function typedReading({ root, changes, project = true }) {
             for (const f of order) if (emitHash(reverted, f) !== emitHash(head, f)) { unitDiffers.push(f); if (!whole) break; }
             units[name] = { equal: !unitDiffers.length, differs: unitDiffers.map((f) => path.relative(root, f).split(path.sep).join('/')), ...(!whole && unitDiffers.length ? { first: true } : {}) };
           }
-          out.get(c.rel).units = units;
+          got.get(c.rel).units = units;
         }
       }
-    } catch (e) { fail(`emit failed: ${String(e.message).slice(0, 200)}`); }
+    };
+    // the group's reading, read back from the reading store when one holds (reading-store.mjs, LEAN_READING_STORE): keyed
+    // by the project's options and files, every change's texts and units and the files decided; the files the programs
+    // read beyond these are its trace
+    const key = { cfg, options, roots: [...roots].map((r) => path.resolve(r)).sort(), decide: decide.map((c) => c.rel),
+      changes: list.map((c) => ({ rel: c.rel, parent: c.parent === null ? null : hash(c.parent), head: c.head === null ? null : hash(c.head), units: c.units ?? null })) };
+    const read = storedReading('typed', key, { root }, () => {
+      const got = new Map();
+      try { readGroup(got); } catch (e) { fail(`emit failed: ${String(e.message).slice(0, 200)}`, got); }
+      return got;
+    });
+    for (const [rel, v] of read) out.set(rel, v);
   }
   for (const v of out.values()) v.ms = Math.round(performance.now() - started);
   return out;
@@ -216,14 +237,14 @@ export function typedReading({ root, changes, project = true }) {
 // its parent text put back (no unit's change can be the erased one); an added or a deleted file as the full reading
 // decides it. The rest are returned for the full reading. Decided rows say `files: 1` and `own: true`: no other file
 // was read, so `differs` names the file alone. LEAN_BREAK=typed-own-first: every change takes the full reading
-function ownFirst({ options, roots, list, texts, root, cfg, out }) {
+function ownFirst({ options, roots, list, decide = list, texts, root, cfg, out }) {
   const rel = (f) => path.relative(root, f).split(path.sep).join('/');
   const small = [...list.map((c) => c.abs), ...roots.filter((r) => /\.d\.[mc]?ts$/.test(r))];
   let head, parent;
-  try { head = sideProgram(options, small, texts.head, undefined); parent = sideProgram(options, small, texts.parent, head); } catch { return list; }
+  try { head = sideProgram(options, small, texts.head, undefined); parent = sideProgram(options, small, texts.parent, head); } catch { return decide; }
   const ownEmit = (p, abs) => { const sf = p.getSourceFile(abs); return sf && !sf.isDeclarationFile ? emitted(p, sf).text : null; };
   const pending = [];
-  for (const c of list) {
+  for (const c of decide) {
     if (c.parent === null || c.head === null) { out.set(c.rel, { equal: false, reason: c.parent === null ? 'added file: no parent emit' : 'deleted file: no head emit' }); continue; }
     const pe = ownEmit(parent, c.abs), he = ownEmit(head, c.abs);
     if (pe === null || he === null || pe === he) { pending.push(c); continue; }

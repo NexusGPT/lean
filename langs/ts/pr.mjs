@@ -65,6 +65,21 @@ const JS = /\.(js|jsx|mjs|cjs)$/;
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 const fileHash = (file) => hash(fs.readFileSync(file));
 
+// LEAN_PHASE_CLOCK=1 (lane w9ca): one stderr line per reading phase, `lean phase <name> <ms> ms <side>=<digest>...`,
+// each digest naming what the phase read on that side (two runs whose digests match read the same inputs there);
+// stdout and every record are unchanged, and without the variable nothing is printed
+export function phase(name, inputs, fn) {
+  if (!process.env.LEAN_PHASE_CLOCK) return fn();
+  const digest = (v) => hash(JSON.stringify(v ?? null)).slice(0, 16);
+  const named = inputs && !Array.isArray(inputs) && typeof inputs === 'object' ? Object.entries(inputs).map(([k, v]) => `${k}=${digest(v)}`).join(' ') : `inputs=${digest(inputs)}`;
+  const t = performance.now(), done = () => console.error(`lean phase ${name} ${Math.round(performance.now() - t)} ms ${named}`);
+  let out;
+  try { out = fn(); } catch (e) { done(); throw e; }
+  if (out && typeof out.then === 'function') return out.finally(done);
+  done(); return out;
+}
+const textsOf = (files) => files.map((f) => (f && fs.existsSync(f) ? fileHash(f) : null)); // by content: a temporary copy's name holds the pid
+
 // Sort object keys so an adapter's property order does not change its meaning.
 const canonical = (value) => Array.isArray(value) ? value.map(canonical) : value && typeof value === 'object'
   ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])])) : value;
@@ -355,8 +370,8 @@ function changedFiles(opts, temps, ledger) {
   });
   // the head side is read once: one program per tsconfig with every changed file as a root; a file that cannot load in it is
   // a loader row by itself, and the others keep their reading (their lint, their cache key and their advice share it)
-  const readings = pending.length ? sharedReadings(pending.map(({ entry }) => entry.headFile), project) : new Map();
-  for (const { entry, rel, text, ranges } of pending) {
+  const readings = pending.length ? phase('head-reading', pending.map(({ rel, text }) => [rel, hash(text)]), () => sharedReadings(pending.map(({ entry }) => entry.headFile), project)) : new Map();
+  phase('lint', listed ? opts.units : null, () => { for (const { entry, rel, text, ranges } of pending) {
     try {
       const shared = readings.get(path.resolve(entry.headFile));
       if (shared?.error) throw new Error(shared.error);
@@ -373,7 +388,7 @@ function changedFiles(opts, temps, ledger) {
       entry.error = String(e.message).slice(0, 300);
       try { entry.units = changedUnits({ sf: ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true) }, ranges, entry.headFile); } catch (f) { entry.error = String(f.message).slice(0, 300); }
     }
-  }
+  } });
   return entries;
 }
 
@@ -541,7 +556,7 @@ async function ledgerWorker(optionsFile) {
   const opts = JSON.parse(fs.readFileSync(optionsFile, 'utf8'));
   opts.scope = new Set(opts.scope);
   opts.paths = opts.selectedPaths ? f => opts.selectedPaths.includes(f) : null;
-  try { opts.filesRoot = materializeSources({ repo: opts.repo, head: opts.head, dir: path.join(opts._runDir, 'sources'), sensitivePath, ...(opts.snapshotCapBytes ? { capBytes: opts.snapshotCapBytes } : {}) }); }
+  try { opts.filesRoot = phase('sources', { head: opts.head }, () => materializeSources({ repo: opts.repo, head: opts.head, dir: path.join(opts._runDir, 'sources'), sensitivePath, ...(opts.snapshotCapBytes ? { capBytes: opts.snapshotCapBytes } : {}) })); }
   catch (e) {
     if (e.code !== 'SNAPSHOT_CAP') throw e;
     console.error('lean worker: ' + e.message);
@@ -567,12 +582,12 @@ async function prWorker(opts) {
   let callersChecked = 0;
   const cacheDir = path.resolve(opts.cacheDir ?? path.join(repo, '.lean/cache'));
   const loadedKeys = new Map();
-  const toolVersions = opts.preview ? null : runTools();
+  const toolVersions = opts.preview ? null : phase('tools', null, runTools);
   const context = toolVersions ? hash(JSON.stringify({ schema: 1, ...toolVersions })) : null;
   try {
-    rows.ledger = routeChanges(buildChangeManifest(opts));
+    rows.ledger = phase('ledger', { base, head }, () => routeChanges(buildChangeManifest(opts)));
     if (rows.ledger.id !== opts.expectedLedgerId) throw new Error('change frame moved before dispatch');
-    const files = changedFiles(opts, temps, rows.ledger);
+    const files = phase('changed-files', null, () => changedFiles(opts, temps, rows.ledger));
     rows.linted = files.reduce((n, e) => n + (e.linted ?? 0), 0); // the units whose lint the run read (changedUnits `wanted`)
     // the test files the PR adds or changes (a unit no parent holds is checked against its declaration, and a test the PR
     // adds that names it is part of that declaration: exec/new-tests.mjs, design/w1h-new-units.md); each by its head text,
@@ -588,17 +603,22 @@ async function prWorker(opts) {
     const newUnitOpts = (entry) => ({ ...(prTests.length ? { tests: prTests, candidateAlias: atCheckout(entry) } : {}), ...sourceName(entry) });
     // the typed reading (typed.mjs): per changed file read on both sides, whether every file its types can reach emits
     // byte-equal JavaScript; such a file's rows are PASS-typed before any lane runs. A preview runs no reading.
-    const compared = files.filter((e) => e.baseFile && e.headFile && !e.deleted && !e.error && !e.binary);
-    const typed = opts.preview || !compared.length ? new Map() : typedReading({ root: opts.filesRoot ?? repo, project,
-      changes: compared.map((e) => ({ rel: e.file, parent: fs.readFileSync(e.baseFile, 'utf8'), head: fs.readFileSync(e.headFile, 'utf8'),
-        units: (e.units ?? []).map((u) => u.name).filter((name) => name !== MODULE_UNIT && name !== TYPES_UNIT) })) });
-    // the directive comments a change adds or removes (lint/directives.mjs): rule records, never a unit's verdict
-    rows.directives = files.filter((e) => !e.error && !e.binary && (e.baseFile || e.headFile)).flatMap((e) => {
-      try { return directiveRecords({ file: e.file, parent: e.baseFile ? fs.readFileSync(e.baseFile, 'utf8') : null, head: e.deleted || !e.headFile ? null : fs.readFileSync(e.headFile, 'utf8'), headFile: e.deleted ? null : e.headFile, project }); }
-      catch (err) { return [{ file: e.file, rule: 'directive', change: 'unread', line: 1, msg: `directive reading failed: ${String(err.message).slice(0, 200)}` }]; }
-    });
     const unitRoutes = rows.ledger.edits.filter(e => e.primary.kind === 'unit');
     const selected = selectUnits(files, opts).filter(x => unitRoutes.some(e => e.file === x.unit.file && e.links.some(u => u.unit === x.unit.name)));
+    // (lane w9ca) the files whose typed reading a row reads: a file holding a unit the run checks or refuses (its rows,
+    // the search for its callers, its nested rows); the reading decides no other (typed.mjs `wanted`)
+    const wanted = new Set(selected.filter((x) => x.decision === 'check' || x.decision === 'refused').map((x) => x.unit.file));
+    const compared = files.filter((e) => e.baseFile && e.headFile && !e.deleted && !e.error && !e.binary);
+    const typedChanges = opts.preview || !compared.length ? [] : compared.map((e) => ({ rel: e.file, parent: fs.readFileSync(e.baseFile, 'utf8'), head: fs.readFileSync(e.headFile, 'utf8'),
+      units: (e.units ?? []).map((u) => u.name).filter((name) => name !== MODULE_UNIT && name !== TYPES_UNIT) }));
+    const typed = !typedChanges.length ? new Map() : phase('typed', { parent: typedChanges.map((c) => [c.rel, hash(c.parent)]), head: typedChanges.map((c) => [c.rel, hash(c.head)]), units: typedChanges.map((c) => [c.rel, c.units]), wanted: [...wanted].sort() },
+      () => typedReading({ root: opts.filesRoot ?? repo, project, changes: typedChanges, wanted }));
+    // the directive comments a change adds or removes (lint/directives.mjs): rule records, never a unit's verdict
+    const directiveFiles = files.filter((e) => !e.error && !e.binary && (e.baseFile || e.headFile));
+    rows.directives = phase('directives', { parent: textsOf(directiveFiles.map((e) => e.baseFile)), head: textsOf(directiveFiles.map((e) => (e.deleted ? null : e.headFile))) }, () => directiveFiles.flatMap((e) => {
+      try { return directiveRecords({ file: e.file, parent: e.baseFile ? fs.readFileSync(e.baseFile, 'utf8') : null, head: e.deleted || !e.headFile ? null : fs.readFileSync(e.headFile, 'utf8'), headFile: e.deleted ? null : e.headFile, project, root: opts.filesRoot ?? repo }); }
+      catch (err) { return [{ file: e.file, rule: 'directive', change: 'unread', line: 1, msg: `directive reading failed: ${String(err.message).slice(0, 200)}` }]; }
+    }));
     // Artifact rows were committed by the supervisor before dispatch.
     if (process.env.LEAN_LEDGER_TEST_FAULT === 'worker-crash') process.exit(73);
     // the project's values file, as the head has it (a temporary copy for a head ref, removed with the others)
@@ -618,7 +638,7 @@ async function prWorker(opts) {
       return read;
     };
     const valuesHash = (file) => { const f = valuesFile !== undefined ? valuesFile : findValues(file); return f ? readValues(f).sha256 : null; }; // the cache key's: the file this unit's lane B reads
-    for (const entry of files) {
+    phase('callers', { head: textsOf(files.map((e) => e.headFile)), units: opts.units ?? null }, () => { for (const entry of files) {
       const rel = entry.file;
       const intake = selected.filter((x) => x.unit.file === rel);
       const units = intake.filter((x) => x.decision === 'check' || x.decision === 'refused').map((x) => x.unit);
@@ -647,7 +667,7 @@ async function prWorker(opts) {
         const end = sf.getLineAndCharacterOfPosition(unit.node.getEnd()).line + 1;
         callers.push({ entry, u: { name, start, end }, caller: true });
       }
-    }
+    } });
     // a nested row (covered-by) waits: it is committed after its enclosing unit's row holds the verdict it inherits
     for (const row of rows) if (!changed.some(t => rows[t.index] === row) && !(row['covered-by'] && row.decision !== 'removed')) commitArtifact(opts._runDir, taskId(row.file, row.unit), { ...row, coverage: row.coverage === 'pending' ? 'skipped:preview' : row.coverage });
     for (const t of callers) registerTask(opts._runDir, { id: taskId(t.entry.file, t.u.name, true), file: t.entry.file, unit: t.u.name, lines: [t.u.start, t.u.end], caller: true, lanes: ['B'], editIds: [] });
@@ -660,8 +680,13 @@ async function prWorker(opts) {
       unitSet: [...new Map([...selected.map(({ unit }) => ({ file: unit.file, unit: unit.name })), ...order.map(({ entry, u }) => ({ file: entry.file, unit: u.name }))].map((u) => [JSON.stringify(u), u])).values()], ...toolVersions });
     rows.stop = { reason: 'none', reached: 0, total: order.length };
     // the parent side is read once as well: one program per tsconfig over the materialised base files the run reads
-    const baseReadings = order.length ? sharedReadings([...new Set(order.map(({ entry }) => entry.baseFile).filter(Boolean))], project) : new Map();
+    const baseFiles = [...new Set(order.map(({ entry }) => entry.baseFile).filter(Boolean))];
+    const baseReadings = order.length ? phase('base-reading', { parent: textsOf(baseFiles) }, () => sharedReadings(baseFiles, project)) : new Map();
+    // LEAN_PHASE_CLOCK: each unit's whole task (key, lanes, save) is one lap, ended where the next begins
+    let lap = null;
+    const endLap = () => { if (lap) console.error(`lean phase unit ${Math.round(performance.now() - lap.t)} ms ${lap.name}`); lap = null; };
     for (const task of order) {
+      if (process.env.LEAN_PHASE_CLOCK) { endLap(); lap = { name: `${task.entry.file}::${task.u.name}${task.caller ? ' (caller)' : ''}`, t: performance.now() }; }
       const { entry, u, caller, index } = task;
       const attempt = taskId(entry.file, u.name, !!caller);
       startTask(opts._runDir, attempt);
@@ -703,7 +728,7 @@ async function prWorker(opts) {
         continue;
       }
       if (!u.findings?.length) {
-        try {
+        try { phase('unit-key', null, () => {
           const parent = keySide(baseFile, u.name, loadedKeys, project, opts.filesRoot ?? repo, baseFile ? baseReadings.get(path.resolve(baseFile)) : undefined);
           const candidate = keySide(entry.deleted ? null : headFile, u.name, loadedKeys, project, opts.filesRoot ?? repo, entry.keyReading);
           key = unitKey({ parentText: parent.text, candidateText: candidate.text,
@@ -713,7 +738,7 @@ async function prWorker(opts) {
             flags: { n, seed, dafnySeconds, project, deep, scope: scope.has(u.name) || scope.has(`${rel}:${u.name}`), adapters, values: valuesHash(headFile ?? baseFile),
               file: rel, unit: u.name, caller: !!caller, ...(prTests.length ? { prTests: testsKey } : {}) } });
           cacheFile = path.join(cacheDir, key + '.json');
-        } catch (e) { console.error('Cache key unavailable: ' + (e.code ?? e.name)); }
+        }); } catch (e) { console.error('Cache key unavailable: ' + (e.code ?? e.name)); }
       }
       const cached = key && opts.reuse !== false && !opts.fresh ? readCache(cacheFile, key, context) : null;
       if (cached) {
@@ -773,6 +798,7 @@ async function prWorker(opts) {
       }
       save(row);
     }
+    endLap();
   } finally { for (const t of temps) { try { fs.rmSync(t, { force: true }); } catch { /* Gone. */ } } }
   // Nested rows retain their own intake/refusal record, but never run a lane or produce an independent verdict.
   // Inventory order puts enclosing units first, including a callback enclosed by another callback. The row is committed

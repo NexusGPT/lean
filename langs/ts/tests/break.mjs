@@ -194,6 +194,9 @@ export const MECHANISMS = {
   'repository-strictness': 'common.mjs repositoryRaises + lint/lint.mjs: every compiler diagnostic of lean\'s strict program refuses as ts-strict, the ones the repository\'s own compiler options do not raise included (lane w9cr; tests/w9cr-strictness.mjs, pair repo_null_checks)',
   'name-family': 'common.mjs RESOLUTION_CODES: TS2304\'s own variants the compiler reports for a name a declaration package provides (`Bun` TS2867/2868, a test runner\'s `describe` TS2582/2593, jQuery TS2581/2592) and TS2712 are ts-strict refusals, not the environment\'s (lane w9cr; tests/w9cr-strictness.mjs, pair repo_types_global)',
   'snapshot-workspace': 'ci/supervise.mjs materializeSources: the source snapshot pr.mjs reads holds no pnpm-workspace.yaml, so a tsconfig that extends a workspace package\'s config reads TypeScript\'s defaults (target ES5: TS2705 on every async function, n8n#41805) (lane w9cr; tests/w9cr-strictness.mjs)',
+  // lane w9ca (tests/w9ca-reading-store.mjs drives them): the per-PR readings a mutant side shares with its parent
+  'w9ca-typed-wanted': 'typed.mjs typedReading `wanted` (pr.mjs: the files holding a unit the run checks or refuses): every compared file is decided, as before, not the files a row reads alone (lane w9ca; tests/w9ca-reading-store.mjs)',
+  'w9ca-store-verify': 'reading-store.mjs storedReading: a stored reading (LEAN_READING_STORE) is read back on its key alone, not only when every question of its build\'s trace (a file read, a path probed, a folder listed) gets the same answer now, so a change to a file the PR does not touch is read stale (lane w9ca; tests/w9ca-reading-store.mjs)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';
