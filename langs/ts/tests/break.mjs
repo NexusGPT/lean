@@ -192,6 +192,9 @@ export const MECHANISMS = {
   'w9cl-proposed-type': 'exec/proposed.mjs proposeParams + exec/spec.mjs specOf: a JavaScript parameter with no declared type takes `any` (every draw admitted, lean\'s handle drawn), no type is proposed from its uses, callers or a sibling\'s JSDoc and none is recorded (lane w9cl; pairs untyped_js_proposed, untyped_js_for_in)',
   'w9cl-dict-keys': 'exec/gen.mjs dict: a dictionary a proposal keys draws k0, k1, ... as any other, not the keys its loop tests (lane w9cl; pair untyped_js_for_in byDay)',
   'w9cl-key-branches': 'exec/proposed.mjs forInDict: every key of a proposed dictionary takes the dictionary\'s own value, not the value the branch its test governs reads (lane w9cl; pair untyped_js_for_in totals)',
+  // lane w9ca (tests/w9ca-reading-store.mjs drives them): the per-PR readings a mutant side shares with its parent
+  'w9ca-typed-wanted': 'typed.mjs typedReading `wanted` (pr.mjs: the files holding a unit the run checks or refuses): every compared file is decided, as before, not the files a row reads alone (lane w9ca; tests/w9ca-reading-store.mjs)',
+  'w9ca-store-verify': 'reading-store.mjs storedReading: a stored reading (LEAN_READING_STORE) is read back on its key alone, not only when every question of its build\'s trace (a file read, a path probed, a folder listed) gets the same answer now, so a change to a file the PR does not touch is read stale (lane w9ca; tests/w9ca-reading-store.mjs)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';
