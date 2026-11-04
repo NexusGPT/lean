@@ -165,31 +165,36 @@ const makeLazySpec = (name, side) => {
 
 // ----- the values -----
 // A host class: a real constructor the program may extend; its prototype answers the declared members of an instance.
-// The traps are one pair per environment (the sandbox holds some six hundred classes, made for every environment): a
-// class's own state is read from `classOf` by its prototype object or its constructor
+// The sandbox holds some six hundred classes, made for every environment, so a class is a constructor and a prototype
+// object alone. Every prototype object of an environment inherits from one member proxy, and every constructor from one
+// static proxy; each trap finds the class on the receiver's prototype chain (`classOf`). A class's path and specs hold
+// no environment: one record per name per process
+const classRecords = new Map();
+const classRecord = (name) => { let c = classRecords.get(name); if (!c) classRecords.set(name, c = { name, at: `global:${name}`, instance: lazySpec(name, 'instance'), statics: lazySpec(name, 'static') }); return c; };
 function classTraps(env) {
-  const classOf = new WeakMap(); // the prototype object or the constructor -> { at, own, instance, statics }
+  const classOf = new WeakMap(); // a prototype object or a constructor of this environment -> its class record
   const handles = new WeakMap(); // an instance -> its handle's path
-  const handleOf = (c, receiver) => handles.get(receiver) ?? `${c.at}.prototype`;
-  const declared = (c, prop) => typeof prop === 'string' && !Object.hasOwn(c.own, prop) && Object.hasOwn(c.instance.members, prop);
+  const classFrom = (o) => { for (let k = 0; o && k < 64; k++, o = Object.getPrototypeOf(o)) { const c = classOf.get(o); if (c) return { c, at: o }; } return null; };
   const answer = (path, m) => env.typed(path, m.kind === 'method' ? m : m.spec, m.optional);
-  const proto = {
-    get(t, prop, receiver) { const c = classOf.get(t); if (!declared(c, prop)) return Reflect.get(t, prop, receiver); const base = handleOf(c, receiver); env.record('get', `${base}.${prop}`); return answer(`${base}.${prop}`, c.instance.members[prop]); },
-    set(t, prop, value, receiver) { const c = classOf.get(t); if (declared(c, prop)) env.record('set', `${handleOf(c, receiver)}.${prop}`, [render(value)]); return Reflect.defineProperty(receiver, prop, { value, writable: true, enumerable: true, configurable: true }); },
-    has(t, prop) { return prop in t || declared(classOf.get(t), prop); },
-  };
-  const statics = {
+  // a member the instance type declares and the program does not hold (its own class's members are found before the proxy)
+  const declared = (found, prop) => found && typeof prop === 'string' && Object.hasOwn(found.c.instance.members, prop);
+  const handleOf = (found, receiver) => handles.get(receiver) ?? `${found.c.at}.prototype`;
+  const members = new Proxy({}, {
+    get(t, prop, receiver) { const f = classFrom(receiver); if (!declared(f, prop)) return Reflect.get(t, prop, receiver); const base = handleOf(f, receiver); env.record('get', `${base}.${prop}`); return answer(`${base}.${prop}`, f.c.instance.members[prop]); },
+    set(t, prop, value, receiver) { const f = classFrom(receiver); if (declared(f, prop)) env.record('set', `${handleOf(f, receiver)}.${prop}`, [render(value)]); return Reflect.defineProperty(receiver, prop, { value, writable: true, enumerable: true, configurable: true }); },
+  });
+  const statics = new Proxy(Function.prototype, {
     get(t, prop, receiver) {
-      const c = classOf.get(t);
-      if (typeof prop !== 'string' || Object.hasOwn(t, prop) || prop in Function.prototype || !Object.hasOwn(c.statics.members, prop)) return Reflect.get(t, prop, receiver);
-      env.record('get', `${c.at}.${prop}`);
-      return answer(`${c.at}.${prop}`, c.statics.members[prop]);
+      const f = typeof prop === 'string' && !(prop in Function.prototype) ? classFrom(receiver) : null;
+      if (!f || !Object.hasOwn(f.c.statics.members, prop)) return Reflect.get(t, prop, receiver);
+      env.record('get', `${f.c.at}.${prop}`);
+      return answer(`${f.c.at}.${prop}`, f.c.statics.members[prop]);
     },
-  };
-  return { classOf, handles, proto, statics };
+  });
+  return { classOf, handles, members, statics };
 }
 function platformClass(env, traps, name, constructible) {
-  const at = `global:${name}`;
+  const c = classRecord(name), at = c.at;
   const C = function (...args) {
     if (!new.target) throw new TypeError(`Failed to construct '${name}': Please use the 'new' operator, this DOM object constructor cannot be called as a function.`);
     if (!constructible) throw new TypeError('Illegal constructor');
@@ -198,12 +203,10 @@ function platformClass(env, traps, name, constructible) {
     traps.handles.set(this, `new ${at}#${k}`);
   };
   Object.defineProperty(C, 'name', { value: name });
-  const own = { constructor: C };
-  Object.defineProperty(own, 'constructor', { enumerable: false });
-  const c = { at, own, instance: lazySpec(name, 'instance'), statics: lazySpec(name, 'static') };
-  traps.classOf.set(own, c); traps.classOf.set(C, c);
-  C.prototype = new Proxy(own, traps.proto);
-  return new Proxy(C, traps.statics);
+  C.prototype = Object.create(traps.members, { constructor: { value: C, writable: true, configurable: true } });
+  Object.setPrototypeOf(C, traps.statics);
+  traps.classOf.set(C.prototype, c); traps.classOf.set(C, c);
+  return C;
 }
 
 // global name -> the value lane B's sandbox holds under it (index.mjs GLOBAL_SETS)
@@ -219,3 +222,5 @@ export const platformAnswered = (name) => !broken('w9co-platform-globals') && pl
 // the members the declaration file gives a platform global (side 'value': an object's; 'instance', 'static': a class's),
 // as lane B answers them (conformance/fakes.mjs, the platform family)
 export const platformDeclared = (name, side) => Reflect.ownKeys(lazySpec(name, side).members);
+// whether this process has built the checker over lib.dom.d.ts (tests: the cost of a unit that reads no member)
+export const platformCheckerBuilt = () => lib !== null;
