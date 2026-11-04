@@ -216,6 +216,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
   if (extra.globals) { const g = vm.runInContext('globalThis', host.ctx); for (const [k, v] of Object.entries(extra.globals)) g[k] = v; }
   extra.onContext?.(vm.runInContext('globalThis', host.ctx)); // (lane w9al) a proposed test's stubs set the unit's globals (new-tests.mjs makeMocks)
   const cache = new Map(), fakeNames = new Set(), edges = [];
+  const links = new Map(); // (lane w9cq) each package lean linked: the names its importers bind from it (a module stub exports them)
   extra.onReset?.(() => { for (const k of [...cache.keys()]) if (k !== path.resolve(file)) cache.delete(k); }); // (lane w9bg) a test's `vi.resetModules()`: every module but the test's own evaluates afresh when next imported
   // external modules keep the recording fakes and React protocol of paired execution
   function fake(specifier, names) {
@@ -292,12 +293,14 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
       edges.push({ kind: 'missing named export', from: referencing.identifier, specifier, target: resolved.file, local: true, ...(dependency.leanCommonJs ? { commonjs: true } : {}) });
       return dependency;
     }
-    const names = [];
+    const names = []; let whole = false;
     for (const st of referencing.leanSource?.statements ?? []) {
       if (!st.moduleSpecifier || st.moduleSpecifier.text !== specifier) continue;
       const bindings = st.importClause?.namedBindings ?? st.exportClause;
       if (bindings && (ts.isNamedImports(bindings) || ts.isNamedExports(bindings))) for (const b of bindings.elements) names.push((b.propertyName ?? b.name).text);
+      if (bindings && ts.isNamespaceImport(bindings)) whole = true;
     }
+    const bound = names.length; // the names bound by import or export; a namespace import reads any member below
     const walk = n => {
       if (ts.isPropertyAccessExpression(n)) names.push(n.name.text);
       if (ts.isObjectBindingPattern(n)) for (const binding of n.elements) {
@@ -307,6 +310,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
       ts.forEachChild(n, walk);
     };
     if (referencing.leanSource) walk(referencing.leanSource);
+    { const set = links.get(specifier) ?? new Set(); links.set(specifier, set); for (const n of whole ? names : names.slice(0, bound)) if (/^[A-Za-z_$][\w$]*$/.test(n) && n !== 'default') set.add(n); }
     return fake(specifier, names);
   }
   env.loading = true;
@@ -335,7 +339,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
       else if (state === 2) body = { state: 'rejected', reason: String(failure?.message ?? failure).slice(0, 200) };
     } else await evaluation;
     const slot = mod.namespace[mod.leanUnitSlot];
-    return { exports: { ...mod.namespace, __lean_units: typeof slot === 'function' ? slot() : slot }, fakes: [...fakeNames], loadTrace: env.trace.slice(), graph: [...cache.keys()], ...(body ? { body } : {}) };
+    return { exports: { ...mod.namespace, __lean_units: typeof slot === 'function' ? slot() : slot }, fakes: [...fakeNames], loadTrace: env.trace.slice(), graph: [...cache.keys()], links, held: () => heldBindings(cache), modelled: env.trace.filter((t) => env.fakeModels?.byPath.get(t.path)).map((t) => t.path), /* (lane w9cq) read off the models' memo of the load's own lookups: env.modelOf would make a model the load never made */ ...(body ? { body } : {}) };
   } catch (error) {
     if (phase === 'evaluation') {
       const original = error instanceof LoadFailure ? error.original : error;
@@ -353,6 +357,24 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
     if (link?.commonjs) throw new LoadFailure(error, { phase, environmentClass: 'CommonJS wrapper', link });
     throw new LoadFailure(error, { phase, ...(link ? { link: { ...link, export: missing[2] } } : { environmentClass: 'module preparation' }) });
   } finally { env.loading = false; }
+}
+
+// (lane w9cq, design/w9cq-load-time-world-values.md) the module bindings that hold a handle of lean's world once the graph
+// has loaded (`export const schema = z.object(...)`): the handle's path -> the first source module and export name that
+// hold it, so a test states the handle as that binding (new-test.mjs boundOf)
+function heldBindings(cache) {
+  const held = new Map();
+  for (const [abs, m] of cache) {
+    if (!(m instanceof vm.SourceTextModule) || m.status !== 'evaluated') continue;
+    let ns; try { ns = m.namespace; } catch { continue; }
+    for (const k of Object.keys(ns)) {
+      if (k.startsWith('__lean')) continue;
+      let v; try { v = ns[k]; } catch { continue; }
+      let fake = false; try { fake = !!v && (typeof v === 'object' || typeof v === 'function') && v.__isFake === true; } catch { fake = false; }
+      if (fake && !held.has(v.__fakePath)) held.set(v.__fakePath, { file: abs, name: k });
+    }
+  }
+  return held;
 }
 
 // ----- (lane w9bg, design/w9bg-scripts.md) a script: a module that exports nothing -----
@@ -861,7 +883,7 @@ async function memberCases({ candidate, member, spec, decl, declared, reading, p
       for (const f of r.loaded?.fakes ?? []) fakes?.add(f);
       if (r.skip) { tally[r.skip] = (tally[r.skip] ?? 0) + 1; if (r.error) tally.error ??= r.error; continue; }
       if (graph === null) { // the member's reach, and a constructed receiver's constructor's own run (its observed requests aside)
-        let w = null; try { w = unitWorld(reading, member, r.loaded, options); if (w && kind === 'constructed' && ctor.spec) { const c = unitWorld(reading, `${ctor.name}.constructor`, r.loaded, options, { own: true }); ctorWorld = c ? c.filter((x) => !w.includes(x)) : ['the constructor\'s reach was not read']; w = c ? [...new Set([...w, ...c])] : null; } } catch { w = null; }
+        let w = null; try { w = unitWorld(reading, member, r.loaded, options); if (w && kind === 'constructed' && ctor.spec) { const c = unitWorld(reading, `${ctor.name}.constructor`, r.loaded, options, { own: true }); ctorWorld = c ? c.filter((x) => !w.includes(x)) : ['the constructor\'s reach was not read']; w = c ? joinWorld(w, c) : null; } } catch { w = null; }
         graph = w ?? graphWorld(r.loaded, sources);
       }
       const { observation, env } = r;
@@ -1123,6 +1145,21 @@ function unitWorld(reading, unit, loaded, options = null, { own = false } = {}) 
   const checker = reading.checker;
   const faked = new Set(loaded.fakes);
   const asked = loadReads(loaded, faked);
+  // (lane w9cq) each entry with the packages a test stubs at load to answer it (null: no module stub answers it): what
+  // loading asked is answered by every package loading asked, when each is a package the run linked by name; a package
+  // binding read without a trap by the package it is (or, a module constant made from packages, the packages its file
+  // imports). LEAN_BREAK=w9cq-load-stubs: no entry is noted, so each stays a refusal of the writer (new-test.mjs worldOf)
+  const notes = new Map(), loadSpecs = loadAskedSpecs(loaded, faked);
+  // The entries shown stay the first three (a repeated one counted), as before. Past them the walk goes on only while
+  // every entry so far is one a stub at load answers (`open`), only through owners of the files it had reached by then
+  // (reading a new file binds it for the checker: seconds each), and for at most REACH_OWNERS owners; a walk stopped by
+  // either bound did not read the reach whole (`capped`), and no case of the unit is stubbed at load
+  const note = (entry, specs) => { if (out.length < 3) out.push(entry); const was = notes.has(entry) ? notes.get(entry) : []; notes.set(entry, was && specs ? [...new Set([...was, ...specs])] : null); if (!notes.get(entry) && !STUB_NAMES.test(entry)) open = false; };
+  let open = !broken('w9cq-load-stubs'), past = null, capped = false; const read = new Set(); // the files whose owners the walk read
+  const full = () => { if (out.length < 3) return false; past ??= { walked: walked.size, files: new Set(read) }; return !open || capped; };
+  const beyond = (o) => { if (!past || !open || capped) return false; if (!past.files.has(o.getSourceFile()) || walked.size - past.walked >= REACH_OWNERS) capped = true; return capped; };
+  const importedMemo = new Map(); // one reading per file: a file's imports are resolved once, however many reads note it
+  const importedSpecs = (f) => { if (importedMemo.has(f)) return importedMemo.get(f); const specs = []; for (const st of f.statements) if (ts.isImportDeclaration(st) && ts.isStringLiteralLike(st.moduleSpecifier) && st.importClause && !st.importClause.isTypeOnly && fakedIn(f).has(st.moduleSpecifier.text)) specs.push(st.moduleSpecifier.text); const r = specs.every((x) => faked.has(x)) ? specs : null; importedMemo.set(f, r); return r; };
   // (lane w9au) an import of a file the run did not link is what the loader would link it as (importSurface)
   const surfaces = new Map();
   const surfaceOf = (spec, f) => { const k = `${f.fileName}\0${spec}`; if (!surfaces.has(k)) surfaces.set(k, importSurface(spec, f.fileName, options)); return surfaces.get(k); };
@@ -1135,21 +1172,22 @@ function unitWorld(reading, unit, loaded, options = null, { own = false } = {}) 
   const queue = [];
   const enqueue = (root) => { if (!root || roots.has(root)) return; roots.add(root); const f = root.getSourceFile(); if (!sourceOf(f)) return; files.add(f); const owners = own && root === start ? reachFor(f).ownOwners(root) : reachFor(f).owners(root); for (const o of owners ?? f.statements) queue.push(o); };
   enqueue(start);
-  while (queue.length && out.length < 3) {
+  while (queue.length && !full()) {
     const o = queue.shift();
-    if (walked.has(o)) continue; walked.add(o);
+    if (walked.has(o)) continue;
+    if (beyond(o)) break; walked.add(o); read.add(o.getSourceFile());
     const f = o.getSourceFile();
     if (asked.length && rootOf(o) === o) {
-      if (ts.isVariableStatement(o) && (!(o.declarationList.flags & ts.NodeFlags.Const) || o.declarationList.declarations.some((d) => runsAtLoad(d.initializer)))) out.push(`a module binding the call reads was set at load, and loading asked the world (${at(o)}; ${asked[0]})`);
-      if (ts.isClassDeclaration(o) && (o.heritageClauses?.some((h) => runsAtLoad(h)) || o.members.some((m) => ts.isPropertyDeclaration(m) && m.modifiers?.some((x) => x.kind === ts.SyntaxKind.StaticKeyword) && runsAtLoad(m.initializer)) || o.members.some((m) => ts.isClassStaticBlockDeclaration(m)))) out.push(`a class the call reaches runs code at load, and loading asked the world (${at(o)}; ${asked[0]})`);
+      if (ts.isVariableStatement(o) && (!(o.declarationList.flags & ts.NodeFlags.Const) || o.declarationList.declarations.some((d) => runsAtLoad(d.initializer)))) note(`a module binding the call reads was set at load, and loading asked the world (${at(o)}; ${asked[0]})`, loadSpecs);
+      if (ts.isClassDeclaration(o) && (o.heritageClauses?.some((h) => runsAtLoad(h)) || o.members.some((m) => ts.isPropertyDeclaration(m) && m.modifiers?.some((x) => x.kind === ts.SyntaxKind.StaticKeyword) && runsAtLoad(m.initializer)) || o.members.some((m) => ts.isClassStaticBlockDeclaration(m)))) note(`a class the call reaches runs code at load, and loading asked the world (${at(o)}; ${asked[0]})`, loadSpecs);
     }
     const w = (n) => {
-      if (out.length >= 3) return;
-      if (ts.isCallExpression(n) && n.expression.kind === ts.SyntaxKind.ImportKeyword) out.push(`imports a module dynamically (${at(n)})`);
+      if (full()) return;
+      if (ts.isCallExpression(n) && n.expression.kind === ts.SyntaxKind.ImportKeyword) note(`imports a module dynamically (${at(n)})`, null);
       if (ts.isIdentifier(n) && !bindsName(n) && !inType(n)) {
         const member = memberName(n);
         let sym; try { sym = checker.getSymbolAtLocation(n); } catch { sym = undefined; }
-        if (!sym) { if (!member && worldGlobal(n.text) && !envRead(n) && !platformTrap(n)) out.push(`names ${n.text} (${at(n)})`); }
+        if (!sym) { if (!member && worldGlobal(n.text) && !envRead(n) && !platformTrap(n)) note(`names ${n.text} (${at(n)})`, null); }
         else if (sym.flags & ts.SymbolFlags.Alias) {
           if (!member || ts.isPropertyAccessExpression(n.parent)) {
             const imp = sym.declarations?.[0]; let decl = imp; while (decl && !ts.isImportDeclaration(decl) && !ts.isExportDeclaration(decl) && !ts.isImportEqualsDeclaration(decl)) decl = decl.parent;
@@ -1157,24 +1195,24 @@ function unitWorld(reading, unit, loaded, options = null, { own = false } = {}) 
             let target = null; try { target = checker.getAliasedSymbol(sym); } catch { target = null; }
             const targets = (target?.declarations ?? []);
             const surface = spec !== null && !faked.has(spec) && !targets.length ? surfaceOf(spec, f) : null;
-            if (spec !== null && (faked.has(spec) || surface?.package)) { if (!member && !trapUse(n)) out.push(`a package binding \`${n.text}\` is read without a trap (${at(n)})`); }
-            else if (surface?.builtin) { if (!member && !trapUse(n)) out.push(`a ${surface.builtin} binding \`${n.text}\` is read without a trap (${at(n)})`); }
-            else if (!targets.length) { if (!member) out.push(`an import lean cannot follow: \`${n.text}\` (${at(n)})${surface?.why && !broken('reach-reason') ? `: ${surface.why}` : ''}`); }
+            if (spec !== null && (faked.has(spec) || surface?.package)) { if (!member && !trapUse(n)) note(`a package binding \`${n.text}\` is read without a trap (${at(n)})`, faked.has(spec) ? [spec] : null); }
+            else if (surface?.builtin) { if (!member && !trapUse(n)) note(`a ${surface.builtin} binding \`${n.text}\` is read without a trap (${at(n)})`, null); }
+            else if (!targets.length) { if (!member) note(`an import lean cannot follow: \`${n.text}\` (${at(n)})${surface?.why && !broken('reach-reason') ? `: ${surface.why}` : ''}`, null); }
             else for (const d of targets) {
               const df = d.getSourceFile();
               if (ts.isSourceFile(d)) { if (sourceOf(df)) for (const s of df.statements) enqueue(s); continue; } // a namespace import: the module's statements
-              if (!sourceOf(df)) { if (!member && !trapUse(n)) out.push(`a package binding \`${n.text}\` is read without a trap (${at(n)})`); continue; }
+              if (!sourceOf(df)) { if (!member && !trapUse(n)) note(`a package binding \`${n.text}\` is read without a trap (${at(n)})`, spec !== null && faked.has(spec) ? [spec] : null); continue; }
               enqueue(rootOf(d));
               const name = d.name && ts.isIdentifier(d.name) ? d.name.text : null;
-              if (name && taintOf(df).has(name) && !trapUse(n)) out.push(`a package binding \`${n.text}\` is read without a trap (${at(n)})`);
+              if (name && taintOf(df).has(name) && !trapUse(n)) note(`a package binding \`${n.text}\` is read without a trap (${at(n)})`, importedSpecs(df));
             }
           }
         } else {
           for (const d of sym.declarations ?? []) {
             const df = d.getSourceFile();
-            if (!sourceOf(df)) { if (!member && worldGlobal(n.text) && !envRead(n) && !platformTrap(n)) out.push(`names ${n.text} (${at(n)})`); continue; } // a global the platform declares
+            if (!sourceOf(df)) { if (!member && worldGlobal(n.text) && !envRead(n) && !platformTrap(n)) note(`names ${n.text} (${at(n)})`, null); continue; } // a global the platform declares
             if (df !== f) enqueue(rootOf(d)); // a member of another file's class, a value of another file
-            else if (!member && taintOf(df).has(n.text) && rootOf(d) && ts.isSourceFile(rootOf(d).parent) && !trapUse(n)) out.push(`a package binding \`${n.text}\` is read without a trap (${at(n)})`);
+            else if (!member && taintOf(df).has(n.text) && rootOf(d) && ts.isSourceFile(rootOf(d).parent) && !trapUse(n)) note(`a package binding \`${n.text}\` is read without a trap (${at(n)})`, importedSpecs(df));
           }
         }
       }
@@ -1183,11 +1221,43 @@ function unitWorld(reading, unit, loaded, options = null, { own = false } = {}) 
     w(o);
   }
   if (asked.length) for (const file of files) for (const st of file.statements) {
-    if (out.length >= 3) break;
+    if (full()) break;
     if (ts.isImportDeclaration(st) || ts.isExportDeclaration(st) || ts.isFunctionDeclaration(st) || ts.isVariableStatement(st) || ts.isClassDeclaration(st) || ts.isInterfaceDeclaration(st) || ts.isTypeAliasDeclaration(st) || ts.isEnumDeclaration(st) || ts.isModuleDeclaration(st) || ts.isEmptyStatement(st) || ts.isImportEqualsDeclaration(st) || (ts.isExportAssignment(st) && !runsAtLoad(st.expression))) continue;
-    out.push(`a top-level statement of a file the call reaches runs at load, and loading asked the world (${at(st)}; ${asked[0]})`);
+    note(`a top-level statement of a file the call reaches runs at load, and loading asked the world (${at(st)}; ${asked[0]})`, loadSpecs);
   }
-  return [...new Set(out)];
+  return withLoad([...new Set(out)], { notes, loadSpecs, loaded, complete: open && !capped });
+}
+const REACH_OWNERS = 64; // (lane w9cq) the owners the walk reads past its first three entries (design/w9cq-load-time-world-values.md)
+const STUB_NAMES = /^names fetch \(/; // a global the writer stubs by name (new-test.mjs STUB_GLOBALS): it does not close the walk
+// (lane w9cq) the packages loading asked past the linker's reads, each by the specifier the run linked it under; null
+// when loading asked anything else (a global, the clock, a builtin no import names), which no module stub answers
+function loadAskedSpecs(loaded, faked) {
+  const linkReads = new Set(), specs = new Set(), modelled = new Set(loaded.modelled ?? []);
+  for (const { op, path: p } of loaded.loadTrace ?? []) {
+    if (modelled.has(p)) return null; // a behavioural fake answered it (a file read, the process): a value no handle stub restates
+    const spec = [...faked].filter((f) => p === `module:${f}` || p.startsWith(`module:${f}.`)).sort((a, b) => b.length - a.length)[0];
+    if (!spec) return null;
+    if (op === 'get' && !p.slice(`module:${spec}.`.length).includes('.') && !linkReads.has(p)) { linkReads.add(p); continue; }
+    if (op !== 'get' && op !== 'call' && op !== 'new') return null; // a write, a key listing, a fault: the stub restates no such answer
+    specs.add(spec);
+  }
+  return [...specs];
+}
+// (lane w9cq) a reach's entries with what answers them at load (the notes above), the packages each module stub exports
+// and the module bindings that hold a world handle; kept beside the entries (the array is what every reader reads)
+function withLoad(entries, { notes, loadSpecs, loaded, complete }) {
+  if (broken('w9cq-load-stubs') || !complete) return entries;
+  let held = null;
+  Object.defineProperty(entries, 'load', { value: { notes, loadSpecs, links: loaded.links ?? new Map(), get held() { held ??= loaded.held ? loaded.held() : new Map(); return held; } }, enumerable: false });
+  return entries;
+}
+// (lane w9cq) two reaches joined (a member's and its constructor's): the entries of both, each note kept
+export function joinWorld(a, b) {
+  const out = [...new Set([...a, ...b])];
+  if (!a.load || !b.load) return out;
+  const notes = new Map(a.load.notes); for (const [k, v] of b.load.notes) notes.set(k, notes.has(k) && notes.get(k) && v ? [...new Set([...notes.get(k), ...v])] : notes.has(k) ? null : v);
+  Object.defineProperty(out, 'load', { value: { notes, loadSpecs: a.load.loadSpecs, links: a.load.links, get held() { return a.load.held; } }, enumerable: false }); // never a spread: `held` reads the graph's exports, only when a handle is bound
+  return out;
 }
 // whether the module graph holds a world value a program could read without a trap. A package lean fakes is linked as a
 // handle, and a handle's truth, type or identity is read with no trap, so no trace sees it. The link is harmless when
