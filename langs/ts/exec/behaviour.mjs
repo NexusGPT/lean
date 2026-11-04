@@ -129,7 +129,10 @@ export function gapReason(record, s, { exit = null, reads = null } = {}) {
     } else if (ran.length && ran.every((e) => e.outcome.threw !== undefined)) why.push(`every input threw before it (first: ${errorText(ran[0].outcome.threw)})`);
     else if (ran.length && ran.every((e) => e.outcome.harness)) why.push(`every input stopped before it (first: ${ran[0].outcome.harness})`);
     else if (exit) why.push(`every input left at ${exit.file ?? '?'}:${exit.line ?? '?'}${exit.world ? ` on ${exit.world}` : ''}`);
-    else why.push('no probe tells why');
+    else if (ran.length) { // no probed condition guards it: the inputs left before it, each by its outcome
+      const threw = ran.filter((e) => e.outcome.threw !== undefined), stopped = ran.filter((e) => e.outcome.harness), returned = ran.length - threw.length - stopped.length;
+      why.push([threw.length ? `${threw.length} input(s) threw before it (first: ${errorText(threw[0].outcome.threw)})` : null, returned ? `${returned} returned before it` : null, stopped.length ? `${stopped.length} stopped before it (first: ${stopped[0].outcome.harness})` : null].filter(Boolean).join(', '));
+    } else why.push('no probe tells why');
   }
   if (reads?.length) why.push(`it reads ${reads.join(', ')}`);
   return `${head}: ${why.join('; ')}`;
