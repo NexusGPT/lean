@@ -1,0 +1,64 @@
+{
+  "why": "A platform global a unit reads while it runs (design/w9co-platform-globals.md): lib.dom.d.ts declares document, location and DOMParser, Node holds none of them, so on the shared head c8eb6a1eef each read threw ReferenceError on both sides and the change behind it was never seen (title, pathDepth, isParser PASS-bounded; browserOnly's typeof took the absent branch only). Lane B now answers each with a fake typed by its declaration (exec/fakes/web/platform.mjs): document.title draws a string, location.pathname a string whose split runs, `new DOMParser()` is an instance of the host class and `{}` is not, typeof document is the browser's. titleLength reads the same answer on both sides in another order: PASS-bounded, the typed answer is seeded by its path. onClient (window, the sandbox's global object) and aborted (Node's AbortController, the web fake) were WITNESS before this lane and stay so. LEAN_BREAK=w9co-platform-globals: the reads throw as before (tests/break.mjs).",
+  "candidateOnly": [
+    {
+      "parent": "parent.ts",
+      "file": "candidate.ts",
+      "unit": "title",
+      "verdict": "WITNESS"
+    },
+    {
+      "parent": "parent.ts",
+      "file": "candidate.ts",
+      "unit": "titleLength",
+      "verdict": "PASS-bounded"
+    },
+    {
+      "parent": "parent.ts",
+      "file": "candidate.ts",
+      "unit": "pathDepth",
+      "verdict": "WITNESS"
+    },
+    {
+      "parent": "parent.ts",
+      "file": "candidate.ts",
+      "unit": "browserOnly",
+      "verdict": "WITNESS"
+    },
+    {
+      "parent": "parent.ts",
+      "file": "candidate.ts",
+      "unit": "isParser",
+      "verdict": "WITNESS"
+    },
+    {
+      "parent": "parent.ts",
+      "file": "candidate.ts",
+      "unit": "onClient",
+      "verdict": "WITNESS"
+    },
+    {
+      "parent": "parent.ts",
+      "file": "candidate.ts",
+      "unit": "aborted",
+      "verdict": "WITNESS"
+    }
+  ],
+  "b": {
+    "title": "WITNESS",
+    "pathDepth": "WITNESS",
+    "browserOnly": "WITNESS",
+    "isParser": "WITNESS"
+  },
+  "break": [
+    {
+      "mechanism": "w9co-platform-globals",
+      "b": {
+        "title": "PASS-bounded",
+        "pathDepth": "PASS-bounded",
+        "browserOnly": "PASS-bounded",
+        "isParser": "PASS-bounded"
+      }
+    }
+  ]
+}
