@@ -70,10 +70,10 @@ export function specOf(file, unitName, opts = {}) {
   let budget = 20000; // shape nodes; a type with a very large closure (a database client) ends in opaque leaves
   function spec(t, depth = 0) {
     const f = t.flags;
-    if (f & (TF.Any | TF.Unknown)) return { kind: 'opaque' };
+    if (f & (TF.Any | TF.Unknown)) return t.intrinsicName === 'error' ? Object.defineProperty({ kind: 'opaque' }, 'unresolved', { value: true }) : { kind: 'opaque' }; // (lane w9av) the checker's error type: a name the program cannot resolve (a package with no declarations in the checkout); not enumerable, so the spec's serialised form is unchanged
     if (f & TF.Null) return { kind: 'null' };
     if (f & (TF.Undefined | TF.Void)) return { kind: 'undefined' };
-    if (depth > 5 || budget-- <= 0) return { kind: 'opaque' };
+    if (depth > 5 || budget-- <= 0) return cutSpec(t); // (lane w9av) the bound cuts structure: a leaf past it is still read
     { const p = primitiveBrand(t); if (p) return narrowed(spec(p, depth)); } // a branded primitive (`number & { [brand]: true }`) is drawn as its primitive: no value of it is an object
     if (f & TF.TypeParameter) { // stage 5 rank 17: a type parameter is drawn as its declared constraint (every value of T has the constraint's members); unconstrained (or constrained to unknown, any, {} or object, which name no member) it stays opaque, so equal draws may coincide as before
       const c = checker.getBaseConstraintOfType(t);
@@ -120,6 +120,28 @@ export function specOf(file, unitName, opts = {}) {
     }
     if (f & TF.TypeParameter) return { kind: 'tparam' }; // a value of an unknown type: drawn from a small shared pool so that equal values occur
     return { kind: 'opaque' };
+  }
+  // (lane w9av, design/w9av-admitted-inputs.md) a type past the depth or budget bound: the bound stops the walk into a
+  // structure, and a leaf has none, so a primitive, a literal, an enum or a union of literals is read as it is everywhere
+  // else (LEAN_BREAK=w9av-cut-leaves: opaque, as before). Any other type is an opaque lean stopped reading; an object
+  // type (not a list), or a union of such and the absent values, is marked `cut` (not enumerable, the serialised spec is
+  // unchanged): its value is an object lean reads no member of, which lean's handle stands for (declared.mjs member)
+  function cutSpec(t) {
+    const f = t.flags;
+    if (!broken('w9av-cut-leaves')) {
+      if (f & (TF.StringLiteral | TF.NumberLiteral)) return { kind: 'literal', values: [t.value] };
+      if (f & TF.BooleanLiteral) return { kind: 'literal', values: [t.intrinsicName === 'true'] };
+      if (f & TF.StringLike) return f & (TF.TemplateLiteral | TF.StringMapping) ? narrowed({ kind: 'string' }) : { kind: 'string' };
+      if (f & TF.NumberLike) return { kind: 'number' };
+      if (f & TF.BigIntLike) return { kind: 'bigint' };
+      if (f & TF.BooleanLike) return { kind: 'boolean' };
+      if (f & TF.EnumLike) { const lits = (t.types ?? [t]).filter((x) => x.flags & (TF.StringLiteral | TF.NumberLiteral)).map((x) => x.value); return lits.length ? { kind: 'literal', values: lits } : { kind: 'number' }; }
+      if ((f & TF.Union) && t.types.every((x) => x.flags & (TF.StringLiteral | TF.NumberLiteral | TF.BooleanLiteral))) return { kind: 'literal', values: t.types.map((x) => (x.flags & TF.BooleanLiteral ? x.intrinsicName === 'true' : x.value)) };
+    }
+    const objectLike = (x) => !!(x.flags & (TF.Object | TF.Intersection)) && !checker.isArrayType(x) && !checker.isTupleType(x);
+    const parts = f & TF.Union ? t.types.filter((x) => !(x.flags & (TF.Null | TF.Undefined | TF.Void))) : [t];
+    const o = { kind: 'opaque' };
+    return parts.length && parts.every(objectLike) ? Object.defineProperty(o, 'cut', { value: true }) : o;
   }
   // a symbol: `symbol` holds every symbol value, so one is drawn (gen.mjs); a `unique symbol` holds one value only, the
   // constant it was declared by, drawn as the unit's module exports it (`unique` its export name); one the module does
