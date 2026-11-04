@@ -1,0 +1,44 @@
+{
+  "why": "A class of the program that extends a platform class (design/w9co-platform-globals.md): `class Badge extends HTMLElement` reads HTMLElement while the module loads; on the shared head c8eb6a1eef the sandbox held none, the load failed (`HTMLElement is not defined`) and every unit of the file was ASK. HTMLElement is now a real base class built from lib.dom.d.ts (exec/fakes/web/platform.mjs): Badge's own field is the instance's, setAttribute and toggleAttribute are the declared methods, each call recorded on the instance's handle (`new global:HTMLElement#1.setAttribute`). badge: the class's own state differs (WITNESS). isBadge: an instance the program made is an instance of HTMLElement, a plain object is not, at another threshold (WITNESS). mark: the two requests of the host in the other order, the trace differs (WITNESS). label: a declared member written then read is the written value on both sides (PASS-bounded). LEAN_BREAK=w9co-platform-globals: the load fails as before (tests/break.mjs).",
+  "candidateOnly": [
+    {
+      "parent": "parent.ts",
+      "file": "candidate.ts",
+      "unit": "badge",
+      "verdict": "WITNESS"
+    },
+    {
+      "parent": "parent.ts",
+      "file": "candidate.ts",
+      "unit": "isBadge",
+      "verdict": "WITNESS"
+    },
+    {
+      "parent": "parent.ts",
+      "file": "candidate.ts",
+      "unit": "mark",
+      "verdict": "WITNESS"
+    },
+    {
+      "parent": "parent.ts",
+      "file": "candidate.ts",
+      "unit": "label",
+      "verdict": "PASS-bounded"
+    }
+  ],
+  "b": {
+    "badge": "WITNESS",
+    "isBadge": "WITNESS",
+    "mark": "WITNESS"
+  },
+  "break": [
+    {
+      "mechanism": "w9co-platform-globals",
+      "b": {
+        "badge": "ASK",
+        "isBadge": "ASK",
+        "mark": "ASK"
+      }
+    }
+  ]
+}
