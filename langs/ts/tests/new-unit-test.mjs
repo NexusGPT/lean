@@ -436,7 +436,7 @@ const checks = [
   }],
   ['new-test-receiver', 'no receiver a test builds: the reason names what stopped each kind (a constructor asking the world where no stub answers; a private name)', (m) => {
     const r = run('Timer.since', membersTimer, m); const c = coverageTest(r);
-    const ok = !proposed(r) && !!c && /names performance \(members-timer\.ts:7\)/.test(c.reason) && /receivers: constructed: 24 of 24 draws admitted; plain object: Timer holds a private name \(#\)/.test(c.reason);
+    const ok = !proposed(r) && !!c && /call performance\.now: a clock no runner fakes by itself|names performance \(members-timer\.ts:7\)/.test(c.reason) && /receivers: constructed: 24 of 24 draws admitted; plain object: Timer holds a private name \(#\)/.test(c.reason); // (lane w9cs) `performance.now()` is a trapped use of a host global the sandbox answers: no reach stop; the writer refuses the clock surface by name
     return { ok, detail: c?.reason ?? 'no coverage record' };
   }],
   ['new-test-receiver', 'a helper only a member of an unexported class calls: the reason names the class', (m) => {
