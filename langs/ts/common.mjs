@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import fs from 'node:fs';
+import { projectConfigOf } from './project-config.mjs'; // the tsconfig that covers a file (lane w9cr)
 
 const require = createRequire(import.meta.url);
 export const ts = require('./vendor/typescript/lib/typescript.js');
@@ -27,7 +28,13 @@ export const COMPILER_OPTIONS = {
 
 // Diagnostics that only say "this file's neighbours are not here". With a project they do not occur; alone
 // they would hide the real verdict behind missing modules, so they are reported under their own rule.
-export const RESOLUTION_CODES = new Set([2307, 2305, 2306, 2792, 7016, 2688, 6053, 6059, 5083, 2300, 2724, 2875, 2705, 2580, 2583, 2584, 2304, 2503, 1700, 2591, 2694]); // what the checkout failed to resolve or provide (a module, a lib, a global type, the JSX runtime), never a defect of the function
+// (lane w9cr) TS2304's own variants, read off the vendored compiler's table: the code TypeScript reports in place of
+// "Cannot find name" for a name a declaration package or a lib provides (`Bun`, `describe`, `$`, `process`, a lib's
+// global), and the Promise constructor an ES5 lib lacks. A member the compiler adds to the family is one too.
+// LEAN_BREAK=name-family: the codes listed by hand before (2580, 2583, 2584, 2591, 2705)
+const NAME_FAMILY = broken('name-family') ? [] : Object.entries(ts.Diagnostics)
+  .filter(([key]) => /^Cannot_find_name_0_Do_you_need_to_(install_type_definitions|change_your_target_library)|_requires_the_Promise_constructor_/.test(key)).map(([, d]) => d.code);
+export const RESOLUTION_CODES = new Set([2307, 2305, 2306, 2792, 7016, 2688, 6053, 6059, 5083, 2300, 2724, 2875, 2705, 2580, 2583, 2584, 2304, 2503, 1700, 2591, 2694, ...NAME_FAMILY]); // what the checkout failed to resolve or provide (a module, a lib, a global type, the JSX runtime), never a defect of the function
 
 // A name's Dafny identifier: every character outside [A-Za-z0-9_] becomes `_`, a leading `_` takes a `u` before it, and a
 // Dafny keyword or a name the prelude declares takes a trailing `_` (a unit `label` is the Dafny function `label_`, its
@@ -54,8 +61,8 @@ export function loadProgram(file, opts = {}) {
   const abs = path.resolve(file);
   const want = opts.project ?? true;
   let configFile = null;
-  if (typeof want === 'string') configFile = path.resolve(want);
-  else if (want) configFile = ts.findConfigFile(path.dirname(abs), ts.sys.fileExists, 'tsconfig.json') ?? null;
+  if (typeof want === 'string') configFile = projectConfigOf(abs, want);
+  else if (want) configFile = projectConfigOf(abs);
   let options = { ...COMPILER_OPTIONS, ...projectless(abs) };
   let roots = [abs];
   if (configFile && fs.existsSync(configFile)) {
@@ -99,8 +106,8 @@ const fieldModes = new Map();
 export function fileClassFieldsDefine(file, project = true) {
   const abs = path.resolve(file);
   let configFile = null;
-  if (typeof project === 'string') configFile = path.resolve(project);
-  else if (project) configFile = ts.findConfigFile(path.dirname(abs), ts.sys.fileExists, 'tsconfig.json') ?? null;
+  if (typeof project === 'string') configFile = projectConfigOf(abs, project);
+  else if (project) configFile = projectConfigOf(abs);
   const key = configFile ?? '';
   if (!fieldModes.has(key)) { const parsed = configFile && fs.existsSync(configFile) ? parseProjectConfig(configFile) : null; fieldModes.set(key, classFieldsDefine(parsed ? parsed.options : COMPILER_OPTIONS)); } // loadProgram keeps the project's target and useDefineForClassFields as they are, so the two lanes read one mode
   return fieldModes.get(key);
@@ -128,7 +135,7 @@ export function* loadManyChunks(files, opts = {}) {
   const groups = new Map(); // configFile|'' -> [abs]
   for (const f of files) {
     const abs = path.resolve(f);
-    const cfg = opts.project === false ? null : (ts.findConfigFile(path.dirname(abs), ts.sys.fileExists, 'tsconfig.json') ?? null);
+    const cfg = opts.project === false ? null : projectConfigOf(abs);
     // a file without a project groups with the files that see the same installed declarations
     const k = cfg ?? `\0${typeRootsFrom(path.dirname(abs)).join('\0')}`; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(abs);
   }
@@ -189,6 +196,45 @@ function loadChunk(cfg, absList, opts, budget) {
   }
   opts.log?.(`project ${project || '(none)'}: ${absList.length} files, ${sourceBytes} source + ${declarationBytes} declaration bytes${closure ? ' (indivisible closure over budget)' : ''}`);
   return out;
+}
+
+// (lane w9cr, design/w9cr-strictness-of-the-repository.md) The repository's own reading of a file: the program lean
+// built for it (its roots, resolution, target, lib, types, paths, jsx), with the checking flags lean sets beyond the
+// project's (strict, noImplicitReturns, checkJs, noFallthroughCasesInSwitch) as the covering tsconfig writes them,
+// after its `extends`, TypeScript's defaults where it writes none. A compiler diagnostic lean's program raises and this
+// reading does not is lean's strictness, not the repository's. A file read without a project (no tsconfig above it, or
+// --no-project) has no options of the repository's to read: lean's single-file options are the reading, unchanged.
+// The program's source files are reused (the old-program argument), so the second reading costs a second check only.
+// LEAN_BREAK=repository-strictness: every diagnostic of lean's program is the repository's.
+export const LEAN_CHECKS = ['strict', 'noImplicitReturns', 'checkJs', 'noFallthroughCasesInSwitch'];
+const repositoryReadings = new WeakMap(); // lean's program -> Map(abs -> Set of `code@start`)
+export function repositoryOptions(options) {
+  const cfg = options.configFilePath ?? null;
+  if (!cfg || !fs.existsSync(cfg)) return options;
+  const own = parseProjectConfig(cfg)?.options ?? {};
+  const o = { ...options };
+  for (const k of LEAN_CHECKS) { if (own[k] === undefined) delete o[k]; else o[k] = own[k]; }
+  return o;
+}
+export function repositoryRaises(program, sf, d) {
+  if (broken('repository-strictness') || d.start === undefined || !program?.getCompilerOptions().configFilePath) return true;
+  if (!repositoryReadings.has(program)) repositoryReadings.set(program, new Map());
+  const byFile = repositoryReadings.get(program);
+  if (!byFile.has(sf.fileName)) {
+    const options = program.getCompilerOptions();
+    const o = repositoryOptions(options);
+    let raised = null;
+    try {
+      const host = projectHost(o), read = host.getSourceFile;
+      host.getSourceFile = (name, ...rest) => program.getSourceFile(name) ?? read.call(host, name, ...rest); // the texts lean read (a normalised one included)
+      const own = ts.createProgram(program.getRootFileNames(), o, host, program);
+      const osf = own.getSourceFile(sf.fileName);
+      if (osf && osf.text === sf.text) raised = new Set([...own.getSyntacticDiagnostics(osf), ...own.getSemanticDiagnostics(osf)].map((x) => `${x.code}@${x.start}`));
+    } catch { raised = null; }
+    byFile.set(sf.fileName, raised); // null: the repository's reading could not be made; every diagnostic stays the repository's
+  }
+  const raised = byFile.get(sf.fileName);
+  return !raised || raised.has(`${d.code}@${d.start}`);
 }
 
 // the compiler options loadProgram uses for a file under a config (shared by loadProgram and loadMany)
@@ -353,10 +399,9 @@ export function manifestSources(dir) {
 // built for one file reads files of other projects (a workspace package's source); each of their imports resolves as
 // that project resolves it. LEAN_BREAK=reach-resolve: every file resolves with the program's own options
 const fileOptionsCache = new Map(); // tsconfig -> its compiler options
-const configOfDir = new Map(); // folder -> the nearest tsconfig above it, or null
-const nearestConfig = (dir) => { if (!configOfDir.has(dir)) configOfDir.set(dir, ts.findConfigFile(dir, ts.sys.fileExists, 'tsconfig.json') ?? null); return configOfDir.get(dir); };
+const nearestConfig = (abs) => projectConfigOf(abs); // the tsconfig that covers the file (project-config.mjs, memoised there)
 export function fileProjectOptions(fromAbs) {
-  const cfg = nearestConfig(path.dirname(fromAbs));
+  const cfg = nearestConfig(fromAbs);
   if (!cfg) return null;
   if (!fileOptionsCache.has(cfg)) { let o = null; try { o = loadProgramOptions(fromAbs, cfg).options; } catch { o = null; } fileOptionsCache.set(cfg, o); }
   return fileOptionsCache.get(cfg);
@@ -367,7 +412,7 @@ const resolutionCaches = new WeakMap(); // options -> TypeScript's module resolu
 const cacheFor = (o) => { if (!resolutionCaches.has(o)) resolutionCaches.set(o, ts.createModuleResolutionCache(process.cwd(), (x) => x, o)); return resolutionCaches.get(o); };
 export function resolveFrom(spec, fromAbs, options, programConfig = options.configFilePath ?? null, mode = undefined) {
   if (broken('reach-resolve')) return ts.resolveModuleName(spec, fromAbs, options, ts.sys, cacheFor(options), undefined, mode);
-  const cfg = nearestConfig(path.dirname(fromAbs));
+  const cfg = nearestConfig(fromAbs);
   const own = cfg && cfg !== programConfig ? fileProjectOptions(fromAbs) : null;
   let r = own ? ts.resolveModuleName(spec, fromAbs, own, ts.sys, cacheFor(own), undefined, mode) : null;
   if (!r?.resolvedModule) r = ts.resolveModuleName(spec, fromAbs, options, ts.sys, cacheFor(options), undefined, mode);
@@ -416,7 +461,7 @@ export function pathsKeyMatches(keys, name) {
 // name no `paths` key matches, a declaration file, anything under node_modules). Lane B's loader asks this.
 const aliasOptions = new Map(); // tsconfig -> its compiler options
 export function aliasTarget(fromAbs, spec) {
-  const cfg = ts.findConfigFile(path.dirname(fromAbs), ts.sys.fileExists, 'tsconfig.json');
+  const cfg = projectConfigOf(fromAbs);
   if (!cfg) return null;
   if (!aliasOptions.has(cfg)) aliasOptions.set(cfg, loadProgramOptions(fromAbs, cfg).options);
   const options = aliasOptions.get(cfg);

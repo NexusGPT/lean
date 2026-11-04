@@ -1,0 +1,16 @@
+{
+ "scope": [
+  "shout",
+  "whisper"
+ ],
+ "equal": {
+  "shout": true,
+  "whisper": false
+ },
+ "project": "tsconfig.json",
+ "why": "The repository's tsconfig takes the file in with checkJs false: TypeScript never checks it. lean reads its JSDoc types under strict, where a handler narrower than its declared slot is TS2322 (strict function types), a ts-strict refusal before lane w9cr; the repository's own options raise nothing here (common.mjs repositoryRaises), so it is advice. shout binds the call's result, proved; whisper lowers where the parent uppers, not proved and WITNESS. Under LEAN_BREAK=repository-strictness (tests/w9cr-strictness.mjs --break: the lint refuses the whole file, so the translator writes no theorem for a pair break row to read) the lint refuses again and shout is not proved.",
+ "b": {
+  "shout": "PASS-bounded",
+  "whisper": "WITNESS"
+ }
+}
