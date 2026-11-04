@@ -1,0 +1,139 @@
+# Lane w9co: a platform global the file reads is a world surface lean answers (result)
+
+Start: the shared head c8eb6a1eef. Branch `lane/w9co-platform-globals`. No model in any path. The 44 AACR instances were
+never read. Records and logs live under `/root/da-bench/w9co/work` only.
+
+## 1. The census, before any change
+
+The record sets:
+
+- the 8 dev PRs: w9av's census `/root/da-bench/w9av/census-after-948d4e9fec`, lean 948d4e9fec;
+- the easy set: `/root/da-bench/hour/s75-c509c4c9a9-da77b5b345b0-1/cause/instances/*/lean`, 75 records, lean c509c4c9a9;
+- the hard set: `/root/da-bench/hour/hard-9168ebf6b2-da19c7c3d606-1/cause/instances/*/lean`, 32 records. Each record's
+  own `lean.version` is **9873874f64**, which is before w9bb's event classes (87a9cb06e9), not 9168ebf6b2.
+
+Script: `/root/da-bench/w9co/work/scripts/census.py` (units deduplicated by PR, file and unit).
+
+| set | the failure | global | files | units | stopped by it alone | where |
+|---|---|---|---|---|---|---|
+| 8 dev PRs | reach stop `names G` | `document` (`document.createElementNS(...)`, three.js src/utils.js:133) | 2 | 14 | 6 | three.js#34585 PMREMGenerator.js (src/extras, src/renderers/common/extras) |
+| 8 dev PRs | load `ASK(platform global)` | `Window` | 3 | 3 | 3 | svelte#18881 tests/runtime-runes/samples/*/_config.js (unit `html`) |
+| 8 dev PRs | reach stop `names G` | `process` 5, `require` 5 | 3 | 10 | 0 | cline#13827, n8n#42112, n8n#42174: Node, not lib.dom |
+| easy s75 | reach stop `names G` | `document` (utils.js:133) | 1 | 1 | 0 | three.js#35267 getPointShadowDepthFn |
+| easy s75 | reach stop `names G` | `fetch` 13, `process` 15 | 4 | 28 | 0 | cline#13799, #13827, #13857: Node holds both |
+| easy s75 | load `ASK(platform global)` | none | 0 | 0 | | |
+| hard | load `ASK(platform global)` | `Event` | 1 | 7 | 7 | react#36253 LegacySyntheticEvent.js. **Already closed on c8eb6a1eef by w9bb** (below) |
+| hard | load `ASK(platform global)` | `primordials` | 2 | 3 | 3 | node#66154 lib/internal/webstreams: a Node-internal binding no lib declares, outside this class |
+| hard | reach stop `names G` | `process` | 4 | 5 | 0 | Node |
+
+Also found:
+
+- `Element is not defined` appears in two PR-added *test files* (immich#32498 AssetViewerNavBar.spec.ts, n8n#42117
+  PromotionPreviewView.test.ts). It sits in the `callback-throw` record of the test's `beforeAll`, and both rows are
+  WITNESS. No unit is refused for it.
+- 22 rows of program units carry a class-only `ReferenceError` (an engine error is recorded by its class alone). All are
+  WITNESS, so no verdict is lost to them. Script: `/root/da-bench/w9co/work/scripts/referr.py`.
+- The run-time shape the census cannot see: a read of `document.title` throws on both sides, and the change behind it
+  becomes **PASS-bounded** (a false PASS). Toy, on c8eb6a1eef: `document.title + s` against `s + document.title` gave
+  PASS-bounded. No record of the three sets shows it, because the error is recorded by its class only.
+
+**react#36253~h1** (the brief's case), measured with w9bx's runner (`/root/da-bench/w9co/work/scripts/one.py`, a copy
+that also checks the PR out) on c8eb6a1eef:
+
+    {"id": "facebook__react#36253~h1", "laneB": "WITNESS", ..., "reason": "", "seconds": 13.1, "verdict": "WITNESS"}
+
+Its PR path on c8eb6a1eef (`pr.mjs --units packages/react-native-renderer/src/LegacySyntheticEvent.js::LegacySyntheticEvent.constructor --fresh`, LC_ALL=C):
+`LegacySyntheticEvent.constructor NEW checked new file: no parent to compare with`. So the `Event is not defined` row
+of the hard record is lean 9873874f64's, and w9bb's `platformEvents` (in c8eb6a1eef) already answers it. This lane does
+not move that id. What the class still holds is the table above.
+
+## 2. The mechanism
+
+See design/w9co-platform-globals.md. The set is `lib.dom.d.ts`'s own (609 names: 590 classes, 19 host objects),
+minus the names Node holds (they stay the sandbox's), the global object (`window`, `self`) and the Window's
+primitive, handler and alias properties.
+
+- `exec/fakes/web/platform.mjs` (new): a class becomes a real base class whose declared members are typed fakes on the
+  instance's handle; a host object becomes `env.fake('global:<name>', spec)`, typed lazily by a checker over
+  lib.dom.d.ts.
+- `exec/fakes/web/index.mjs`: `GLOBAL_SETS = [platformGlobals, webGlobals]`. This is the sandbox's behavioural-global
+  hook, so there is no edit to `exec/run.mjs` or `exec/fake.mjs` and no hunk for the lead.
+- `exec/new-unit.mjs platformTrap`: a platform object named through a trap (member read, call, `new`, tag) is no reach
+  stop.
+- `conformance/fakes.mjs`: a `platform` protocol family against lib.dom.d.ts. Without it, the 607 new globals were
+  `BAD: no protocol`.
+- `tests/fixtures/new-unit-test/imports/packages/meter/src/main.ts`: `reach-resolve` asserted the reason
+  `names document (main.ts:3)` from `document.title.length`, which is a trapped read and so no longer a stop. The
+  fixture now holds `document` as a value on the same line, so the check still proves the source was read.
+
+### Pairs, red on c8eb6a1eef then green (`tests/run.mjs --pair <name>`)
+
+On c8eb6a1eef (worktree `/root/da-bench/w9co/work/base`, the same pair files):
+
+    | pair | platform_reads | candidate.ts title WITNESS            | FAIL |             | {"verdict":"PASS-bounded"}
+    | pair | platform_reads | candidate.ts titleLength PASS-bounded | PASS |             | {"verdict":"PASS-bounded",...}
+    | pair | platform_reads | candidate.ts pathDepth WITNESS        | FAIL |             | {"verdict":"PASS-bounded"}
+    | pair | platform_reads | candidate.ts browserOnly WITNESS      | FAIL |             | {"verdict":"PASS-bounded",...}
+    | pair | platform_reads | candidate.ts isParser WITNESS         | FAIL |             | {"verdict":"PASS-bounded",...}
+    | pair | platform_reads | candidate.ts onClient WITNESS         | PASS |             | {"verdict":"WITNESS"}
+    | pair | platform_reads | candidate.ts aborted WITNESS          | PASS |             | {"verdict":"WITNESS"}
+    | TOTAL | 7 checks | 4 FAILED |
+    | pair | platform_extends | candidate.ts badge WITNESS      | FAIL |             | {"verdict":"ASK"}
+    | pair | platform_extends | candidate.ts isBadge WITNESS    | FAIL |             | {"verdict":"ASK",...}
+    | pair | platform_extends | candidate.ts mark WITNESS       | FAIL |             | {"verdict":"ASK"}
+    | pair | platform_extends | candidate.ts label PASS-bounded | FAIL |             | {"verdict":"ASK"}
+    | TOTAL | 4 checks | 4 FAILED |
+    | pair | new_unit_platform | candidate.ts tileCount NEW                                         | PASS |  | {"verdict":"NEW","inputs":30,"faults":0}
+    | pair | new_unit_platform | candidate.ts tileCount records new:proposed-test                   | FAIL |  | {"missing":[{"kind":"new:proposed-test",...}],...}
+    | pair | new_unit_platform | candidate.ts hasDocument NEW                                       | PASS |  | {"verdict":"NEW","inputs":30,"faults":30}
+    | pair | new_unit_platform | candidate.ts hasDocument records new:coverage no new:proposed-test | PASS |  | ...
+    | TOTAL | 4 checks | 1 FAILED |
+
+The brief named two shapes that were already green on c8eb6a1eef, and they are kept as guards rather than red pairs:
+
+- `typeof window !== 'undefined'` (`onClient`): `window` is the sandbox's global object (exec/bridge.mjs);
+- `new AbortController()` / `.signal` (`aborted`): Node's class, through the web fake.
+
+The red shape for a presence guard is `typeof document` (`browserOnly`).
+
+On the lane head:
+
+    | TOTAL | 7 checks | ALL PASS |     (platform_reads)
+    | TOTAL | 4 checks | ALL PASS |     (platform_extends)
+    | TOTAL | 4 checks | ALL PASS |     (new_unit_platform; tileCount: test proposed, 3 passed, 0 failed, 0 world)
+
+### Breaks
+
+    node tests/w9co-platform-globals.mjs
+    | w9co-platform-globals | ... | green | PASS | set: 609 names (...); badge WITNESS; title WITNESS (the read of global:document.title on its witness); titleLength PASS-bounded |
+    | w9co-platform-reach | ... | green | PASS | tileCount NEW: test proposed, 3 passed, 0 failed, 0 world; hasDocument: the stop kept |
+    w9co: 2 checks, 0 failed
+    node tests/w9co-platform-globals.mjs --break
+    | w9co-platform-globals | ... | LEAN_BREAK=w9co-platform-globals: red | PASS | ...; badge ASK; title PASS-bounded; titleLength PASS-bounded |
+    | w9co-platform-reach | ... | LEAN_BREAK=w9co-platform-reach: red | PASS | tileCount NEW: no test: ... names document (dom.ts:4); hasDocument: the stop kept |
+    w9co: 2 checks under their breaks, 0 failed
+    node tests/lib-break.mjs --pair platform_reads --jobs 2      lib-break: 4 rows, 0 failed (each WITNESS -> PASS-bounded)
+    node tests/lib-break.mjs --pair platform_extends --jobs 2    lib-break: 3 rows, 0 failed (each WITNESS -> ASK)
+
+### The required checks on the lane head (6f19228946)
+
+    node tests/opaque-unit.mjs --break        exit 1
+    node tests/new-unit-test.mjs              new-unit-test: 65 checks, 0 failed   (reach-builtins PASS, reach-resolve PASS)
+    node tests/w9bb-hard-ask.mjs              w9bb-hard-ask: 7 checks, 0 failed
+    node tests/w9bk-cpu-budget.mjs            w9bk-cpu-budget: 9 checks, 0 failed
+    node tests/w9bm-world-decided.mjs         w9bm-world-decided: 26 checks, 0 failed
+    node tests/w9bs-bounded-runs.mjs          w9bs-bounded-runs: 20 checks pass
+    node conformance/fakes.mjs                | FAKE-CONFORMANCE TOTAL | 642 fake(s) under exec/fakes, 642 pass | 12 of 12 good fixtures pass | 3 of 3 wrong fixtures refused | 2008 clauses, 29354 checks | seed 1 | ALL PASS |
+      (c8eb6a1eef: 35 fake(s), 35 pass; --break exits 1 with 3 BAD on both trees, as designed)
+    node exec/fakes/web/web.test.mjs, node exec/bridge.test.mjs    exit 0
+
+## 3. Measurements
+
+### react#36253~h1 (w9bx's runner, run alternately under load average 73)
+
+| lean | verdict | laneB | seconds |
+|---|---|---|---|
+| c8eb6a1eef | WITNESS | WITNESS | 13.1, 11.3, 8.6 |
+| 6f19228946 (head) | WITNESS | WITNESS | 35.2 (load), 11.2, 8.2 |
+
+No change, as expected: w9bb closed it before this lane.
