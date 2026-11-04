@@ -423,6 +423,16 @@ function customKind(file) {
   if (/jest-environment-node/.test(src)) return 'node';
   return 'custom';
 }
+// a jest testEnvironment value as a kind: a name of jest's own environments, a package named for jsdom or happy-dom, or a
+// file of the repository read for the environment it extends (customKind)
+function jestKind(te, rootDir, cdir, dir, config) {
+  const t = te.replace(/<rootDir>/g, rootDir), from = `testEnvironment of ${rel(dir, config)}`;
+  if (/^(node|jsdom|happy-dom)$/.test(t) || /^jest-environment-(node|jsdom)$/.test(t)) return { kind: t.replace(/^jest-environment-/, ''), from };
+  if (/happy-dom/.test(t)) return { kind: 'happy-dom', from };
+  if (/jsdom/.test(t)) return { kind: 'jsdom', from };
+  const f = (t.startsWith('.') || path.isAbsolute(t)) ? (resolveConfigImport(cdir, t) ?? null) : null;
+  return { kind: f ? customKind(f) : 'custom', from: `testEnvironment ${te} of ${rel(dir, config)}${f ? ` (${rel(dir, f)})` : ''}` };
+}
 const aliasRows = (alias, from, dir) => {
   const out = [];
   const target = (t) => (typeof t === 'string' ? (t.startsWith('.') ? path.resolve(dir, t) : t) : isUnread(t) ? null : null);
@@ -556,14 +566,24 @@ function readPackage(pkg, named) {
     if (Array.isArray(c.projects)) { const p = projectFor(c.projects, path.join(dir, 'package.json'), cdir, ev); if (p) { const pc = p.inline ?? (p.config ? ev.module(p.config).default : null); if (pc && typeof pc === 'object' && !isUnread(pc)) { c = { ...c, ...pc }; out.project = p.config ?? p.dir; } } }
     const rootDir = str(c.rootDir) ? path.resolve(cdir, c.rootDir) : cdir;
     const te = c.testEnvironment;
-    if (typeof te === 'string') {
-      const t = te.replace(/<rootDir>/g, rootDir);
-      if (/^(node|jsdom|happy-dom)$/.test(t) || /^jest-environment-(node|jsdom)$/.test(t)) { out.kind = t.replace(/^jest-environment-/, ''); out.kindFrom = `testEnvironment of ${rel(dir, out.config)}`; }
-      else if (/happy-dom/.test(t)) { out.kind = 'happy-dom'; out.kindFrom = `testEnvironment of ${rel(dir, out.config)}`; }
-      else if (/jsdom/.test(t)) { out.kind = 'jsdom'; out.kindFrom = `testEnvironment of ${rel(dir, out.config)}`; }
-      else { const f = (t.startsWith('.') || path.isAbsolute(t)) ? (resolveConfigImport(cdir, t) ?? null) : null; out.kind = f ? customKind(f) : 'custom'; out.kindFrom = `testEnvironment ${te} of ${rel(dir, out.config)}${f ? ` (${rel(dir, f)})` : ''}`; }
-    } else if (isUnread(te)) out.unread.push(`testEnvironment: ${te.$unread}`);
-    else if (out.wrapper) out.kindFrom = `jest's default: the wrapper ${out.wrapper} picks the config`;
+    if (typeof te === 'string') { const k = jestKind(te, rootDir, cdir, dir, out.config); out.kind = k.kind; out.kindFrom = k.from; }
+    else if (isUnread(te)) out.unread.push(`testEnvironment: ${te.$unread}`);
+    else if (out.wrapper) {
+      out.kindFrom = `jest's default: the wrapper ${out.wrapper} picks the config`;
+      // (lane w9co2) the configs the wrapper names (a string literal that is a config file of the repository): when every
+      // one of them that states a testEnvironment states the same kind, the tests run under it whichever the wrapper picks
+      const w = path.join(dir, out.wrapper), kinds = [];
+      for (const m of (text(w) ?? '').matchAll(/['"`]([^'"`\s]+\.[cm]?js)['"`]/g)) {
+        const f = [path.resolve(dir, m[1]), path.resolve(path.dirname(w), m[1])].find((x) => isFile(x) && x !== w && /config/i.test(path.basename(x)));
+        if (!f || kinds.some((k) => k.file === f)) continue;
+        const wc = ev.module(f).default; if (!wc || typeof wc !== 'object' || isUnread(wc) || typeof wc.testEnvironment !== 'string') continue;
+        const wroot = str(wc.rootDir) ? path.resolve(path.dirname(f), wc.rootDir) : dir; // a config a wrapper hands `--config` is read from the package's folder
+        kinds.push({ file: f, ...jestKind(wc.testEnvironment, wroot, path.dirname(f), dir, f) });
+      }
+      const set = new Set(kinds.map((k) => k.kind));
+      if (set.size === 1) { out.kind = kinds[0].kind; out.kindFrom = `testEnvironment of every config the wrapper ${out.wrapper} names (${kinds.map((k) => rel(dir, k.file)).join(', ')}): ${kinds[0].from}`; }
+      else if (set.size > 1) out.unread.push(`the wrapper ${out.wrapper} picks among configs of kinds ${[...set].join(', ')}`);
+    }
     out.setup = [...setupPaths(c.setupFiles, cdir, rootDir, ev), ...setupPaths(c.setupFilesAfterEnv, cdir, rootDir, ev)];
     if (c.injectGlobals !== false) out.globals.runner = RUNNER_GLOBALS.jest.slice();
     if (c.globals && typeof c.globals === 'object' && !isUnread(c.globals)) for (const [k, v] of Object.entries(c.globals)) { if (k.startsWith('$')) continue; if (!isUnread(v)) out.globals.declared[k] = v; else out.unread.push(`globals.${k}: ${v.$unread}`); }
