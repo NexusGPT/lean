@@ -1,0 +1,15 @@
+w9bd-early-exit.mjs exit 0 | w9bd-early-exit: 18 checks pass
+w9l-bounded-and-moves.mjs exit 0 | w9l-bounded-and-moves: 26 checks pass
+w9ac-compare-literals.mjs exit 0 | w9ac-compare-literals: 22 checks pass
+search-inputs.mjs exit 0 | search-inputs: 16 checks pass
+w9k-new-code.mjs exit 0 | the pair is green
+early_exit_world exit 0 | TOTAL | 2 checks | ALL PASS |
+world_await exit 0 | TOTAL | 3 checks | ALL PASS |
+world_guard_literal exit 0 | TOTAL | 1 checks | ALL PASS |
+world_guard_path exit 0 | TOTAL | 1 checks | ALL PASS |
+world_masked exit 0 | TOTAL | 1 checks | ALL PASS |
+world_masked_infect exit 0 | TOTAL | 1 checks | ALL PASS |
+world_read_after_call exit 0 | TOTAL | 12 checks | ALL PASS |
+reach_absent exit 0 | TOTAL | 7 checks | ALL PASS |
+three_sites exit 0 | TOTAL | 3 checks | ALL PASS |
+field_sites exit 0 | TOTAL | 3 checks | ALL PASS |

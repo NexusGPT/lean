@@ -1,0 +1,37 @@
+early_exit_world onKey writer run 1: exit=0
+early_exit_world onKey writer run 2: exit=0
+early_exit_world/candidate.ts onKey: 8878 bytes, whole JSON differs; without timing byte-equal; NEW; no proposed test: a test from the closed calls completes 1 of 8 statements of the unit (missed: lines 8, 9, 10, 11, 12, 13, 14): below the bar, no test proposed
+early_exit_world labels writer run 1: exit=0
+early_exit_world labels writer run 2: exit=0
+early_exit_world/candidate.ts labels: 79989 bytes, whole JSON differs; without timing byte-equal; NEW; no proposed test: 24 call(s), 24 of them asking lean's world, none a test can restate: 24 a call that asks the world where no stub answers (needs a stub of a surface no test stubs: call module:host-i18n.i18n.translate:
+reach_instanceof rate writer run 1: exit=0
+reach_instanceof rate writer run 2: exit=0
+reach_instanceof/candidate.ts rate: 11553 bytes, whole JSON differs; without timing byte-equal; NEW; proposed test 198 bytes, 1 cases, text byte-equal, record equal
+reach_instanceof keyActions writer run 1: exit=0
+reach_instanceof keyActions writer run 2: exit=0
+reach_instanceof/candidate.ts keyActions: 7315 bytes, whole JSON differs; without timing byte-equal; NEW; no proposed test: 24 call(s), 23 of them asking lean's world, none a test can restate: 24 a handed-out function whose outcome holds a value of the world (needs a stub of a surface no test stubs: get drive#0.arg0.event:
+reach_drive_callbacks rateActions writer run 1: exit=0
+reach_drive_callbacks rateActions writer run 2: exit=0
+reach_drive_callbacks/candidate.ts rateActions: 41207 bytes, whole JSON differs; without timing byte-equal; NEW; no proposed test: a test from the closed calls completes 3 of 4 statements of the unit (missed: lines 10): below the bar, no test proposed
+reach_drive_callbacks mount writer run 1: exit=0
+reach_drive_callbacks mount writer run 2: exit=0
+reach_drive_callbacks/candidate.ts mount: 24303 bytes, whole JSON differs; without timing byte-equal; NEW; no proposed test: a test from the closed calls completes 1 of 4 statements of the unit (missed: lines 13, 14, 14): below the bar, no test proposed
+reach_loop_depth tail writer run 1: exit=0
+reach_loop_depth tail writer run 2: exit=0
+reach_loop_depth/candidate.ts tail: 6955 bytes, whole JSON differs; without timing byte-equal; NEW; no proposed test: a test from the closed calls completes 4 of 5 statements of the unit (missed: lines 8): below the bar, no test proposed
+reach_loop_depth lateRows writer run 1: exit=0
+reach_loop_depth lateRows writer run 2: exit=0
+reach_loop_depth/candidate.ts lateRows: 6984 bytes, whole JSON differs; without timing byte-equal; NEW; no proposed test: a test from the closed calls completes 5 of 6 statements of the unit (missed: lines 17): below the bar, no test proposed
+reach_for_in samples writer run 1: exit=0
+reach_for_in samples writer run 2: exit=0
+reach_for_in/candidate.ts samples: 7623 bytes, whole JSON differs; without timing byte-equal; NEW; no proposed test: a test from the closed calls completes 3 of 9 statements of the unit (missed: lines 11, 12, 13, 14, 15, 16): below the bar, no test proposed
+reach_for_in gold writer run 1: exit=0
+reach_for_in gold writer run 2: exit=0
+reach_for_in/candidate.ts gold: 6958 bytes, whole JSON differs; without timing byte-equal; NEW; no proposed test: a test from the closed calls completes 4 of 5 statements of the unit (missed: lines 25): below the bar, no test proposed
+reach_for_in attrs writer run 1: exit=0
+reach_for_in attrs writer run 2: exit=0
+reach_for_in/candidate.ts attrs: 8048 bytes, whole JSON differs; without timing byte-equal; NEW; no proposed test: a test from the closed calls completes 3 of 14 statements of the unit (missed: lines 32, 33, 34, 35, 36, 37, 38, 38, 38, 38, 39): below the bar, no test proposed
+reach_for_in extract writer run 1: exit=0
+reach_for_in extract writer run 2: exit=0
+reach_for_in/candidate.ts extract: 8096 bytes, whole JSON differs; without timing byte-equal; NEW; no proposed test: a test from the closed calls completes 2 of 19 statements of the unit (missed: lines 46, 47, 47, 48, 48, 49, 50, 51, 52, 52, 53, 54, 55, 55, 55, 55, 56): below the bar, no test proposed
+WRITER-DONE

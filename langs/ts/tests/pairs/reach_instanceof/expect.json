@@ -1,0 +1,8 @@
+{
+ "why": "A test with instanceof (exec/instances.mjs; lane w9bf). rate tests its parameter against Key, a class of the file; keyActions hands out a callback that tests a field of its argument against KeyboardEvent, a DOM class Node lacks. Lane B drew plain records, fakes and primitives, so the instance side never ran (rate: only F reached) and the host class threw a ReferenceError (onAction: neither side): PASS-bounded on 6a6da6a63d. The instance draws give every other input of rate an instance of Key with its read field drawn, and the second drive call of onAction an { event } holding an instance of a stand-in KeyboardEvent; '' parses to 0 for Number and NaN for parseFloat: WITNESS. Under LEAN_BREAK=reach-instanceof both are PASS-bounded again.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": { "rate": "WITNESS", "keyActions": "WITNESS" },
+ "break": [{ "mechanism": "reach-instanceof", "b": { "rate": "PASS-bounded", "keyActions": "PASS-bounded" } }]
+}

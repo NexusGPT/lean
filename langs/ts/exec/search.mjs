@@ -15,6 +15,7 @@ import { makeRng } from './fake.mjs';
 import { fits } from './spec.mjs';
 import { pathKey, comparedTable, changedConversions } from './compared.mjs';
 import { broken } from '../break.mjs';
+import { calledNow } from './drives.mjs';
 
 // ----- the branches: every condition of a file, with the lines each outcome governs -----
 // mode 'truthy': the outcome is the value's truthiness; 'nullish': whether the left of `??` is null or undefined (the
@@ -184,7 +185,7 @@ const touches = (r, lines) => { if (!r) return false; for (let L = r[0]; L <= r[
 export function unitBranches(sf, unit, table, changed, reach = [], guards = false) {
   const u = topLevelFunctions(sf).get(unit);
   const node = u && (u.node ?? u.fn);
-  if (!node) return { targets: [], statements: [], literals: { strings: [], numbers: [], near: { strings: [], numbers: [] } } };
+  if (!node) return { targets: [], statements: [], loops: [], literals: { strings: [], numbers: [], near: { strings: [], numbers: [] } } };
   const from = node.getStart(sf), to = node.end;
   const targets = [];
   for (const e of table) {
@@ -210,7 +211,48 @@ export function unitBranches(sf, unit, table, changed, reach = [], guards = fals
     ts.forEachChild(n, walk);
   };
   walk(node);
-  return { targets, statements, literals: { strings: [...strings], numbers: [...numbers], near: { strings: [...near.strings], numbers: [...near.numbers] } } };
+  // (lane w9bf) the literals of the innermost condition whose arm holds a changed line: the test the changed line sits
+  // under, nearest first (a key of a for-in kept alone holds one of them first, changesOf `only`)
+  const inner = new Set();
+  if (!broken('reach-for-in')) {
+    let best = Infinity, at = [];
+    for (const e of table) { if (e.start < from || e.end > to) continue; for (const r of Object.values(e.arms)) for (const x of r) if (x && touches(x, changed)) { const w = (x[1] - x[0]) * 1e6 - e.cond[0]; if (w < best) { best = w; at = [e]; } else if (w === best && !at.includes(e)) at.push(e); } } // the narrowest arm; of arms as narrow, the condition written last (nearest the line)
+    const ranges = at.map((e) => [e.cs, e.ce]);
+    const lit = (n) => { if (ranges.some(([a, b]) => n.pos >= a && n.end <= b) && (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n))) inner.add(n.text); ts.forEachChild(n, lit); };
+    if (ranges.length) lit(node);
+  }
+  return { targets, statements, loops: loopsOf(sf, node, changed), literals: { strings: [...strings], numbers: [...numbers], near: { strings: [...near.strings], numbers: [...near.numbers], inner: [...inner] } } };
+}
+// (lane w9bf, design/w9bf-reach-limits.md) The loops of a unit that hold a changed line, each with the collection that
+// drives it read as a chain from a parameter (`for (const x of p.items)`, `for (i = 0; i < p.items.length; i++)`, a
+// while on `i < xs.length`) and the counts it should reach: each number a condition inside the loop compares on the way
+// to the changed line (`if (i >= 8)`, `seen % 6 === 0`): one past it first, then it, then two past it; none such, 3 and 6. The input search
+// grows the drawn collection to those lengths (changesOf `grow`): a changed line in an iteration past the drawn length
+// runs. Syntax only. LEAN_BREAK=reach-loop-depth: no loop is read
+export function loopsOf(sf, node, changed) {
+  if (broken('reach-loop-depth') || !node || !changed || !changed.size) return [];
+  const params = new Map((node.parameters ?? []).map((p, k) => [ts.isIdentifier(p.name) ? p.name.text : null, k]).filter(([n]) => n));
+  const lineOf = (p) => sf.getLineAndCharacterOfPosition(p).line + 1;
+  const holds = (n) => { const a = lineOf(n.getStart(sf)), b = lineOf(n.end); for (const L of changed) if (L >= a && L <= b) return true; return false; };
+  const chainOf = (e) => { while (e && (ts.isParenthesizedExpression(e) || ts.isNonNullExpression(e) || ts.isAsExpression(e))) e = e.expression; if (!e) return null; if (ts.isIdentifier(e)) return params.has(e.text) ? [params.get(e.text)] : null; if (ts.isPropertyAccessExpression(e) && ts.isIdentifier(e.name)) { const c = chainOf(e.expression); return c && c.length < 6 ? [...c, e.name.text] : null; } if (ts.isElementAccessExpression(e) && ts.isNumericLiteral(e.argumentExpression)) { const c = chainOf(e.expression); return c && c.length < 6 ? [...c, Number(e.argumentExpression.text)] : null; } return null; };
+  const lengthOf = (c) => { if (!c || !ts.isBinaryExpression(c)) return null; for (const side of [c.left, c.right]) { let e = side; if (ts.isBinaryExpression(e) && [ts.SyntaxKind.MinusToken, ts.SyntaxKind.PlusToken].includes(e.operatorToken.kind)) e = e.left; if (ts.isPropertyAccessExpression(e) && e.name.text === 'length') return chainOf(e.expression); } return null; };
+  const out = [];
+  const visit = (n) => {
+    if (n !== node && ts.isFunctionLike(n)) return;
+    if ((ts.isForOfStatement(n) || ts.isForStatement(n) || ts.isWhileStatement(n)) && holds(n.statement)) {
+      const at = ts.isForOfStatement(n) ? chainOf(n.expression) : lengthOf(ts.isForStatement(n) ? n.condition : n.expression);
+      if (at && at.length >= 1) {
+        const counts = new Set();
+        const nums = (m) => { if (ts.isIfStatement(m) || ts.isConditionalExpression(m) || ts.isWhileStatement(m)) { const c = ts.isConditionalExpression(m) ? m.condition : m.expression; const body = ts.isConditionalExpression(m) ? m : m; if (holds(body)) { const lit = (x) => { if (ts.isNumericLiteral(x)) { const v = Number(x.text); if (Number.isInteger(v) && v > 0 && v <= 256) counts.add(v); } ts.forEachChild(x, lit); }; lit(c); } } if (!(m !== n.statement && ts.isFunctionLike(m))) ts.forEachChild(m, nums); };
+        nums(n.statement);
+        const to = new Set(); for (const d of [1, 0, 2]) for (const v of (counts.size ? counts : new Set([3, 6]))) if (v + d <= 256) to.add(v + d); // one past first: `i >= K` and `n % K` meet the count at K + 1, `i > K` at K + 2
+        out.push({ at, to: [...to].slice(0, 9) });
+      }
+    }
+    ts.forEachChild(n, visit);
+  };
+  if (node.body) visit(node.body);
+  return out.slice(0, 4);
 }
 // the probes of one side's file (design/w9i-reach.md): its branch table and its changed statements, kept per file pair
 // so every unit of the pair compiles the same probes (the loader's compile cache keys on them). With `reach`, a branch
@@ -392,7 +434,17 @@ export function valueSites(sf, unit, changed) {
   // a condition inside a value the reading already holds adds nothing that value does not show (a side that adds the
   // condition would only count one value more): it is read where no enclosing value reads it
   const inside = (c) => out.some((v) => !v.cond && v.pos <= c.pos && c.end <= v.end);
-  return out.filter((e) => !e.cond || !inside(e)).map((e, k) => ({ k, key: e.key }));
+  // own (design/w9bd-early-exit.md): the value evaluates a changed line itself, one outside every function the value
+  // only creates (an object literal whose method holds the change computes without running it; a property's name and
+  // the punctuation on the line evaluate nothing); the world search's
+  // `executed` counts only these (run.mjs executedOf). A function the value calls while it evaluates (an array's or a
+  // string's method's callback, an immediately invoked function: drives.mjs calledNow, the rule that tells a handed-out
+  // function, lane w9bf) runs with it, so a changed token in it is the value's own (design/w9bu-merge.md;
+  // LEAN_BREAK=w9bu-own-called-now: every nested function is one the value only creates)
+  const runsNow = (c) => !broken('w9bu-own-called-now') && calledNow(c);
+  const ownOn = (n) => { let hit = false; const walk = (c) => { if (hit) return; if (c !== n && ts.isFunctionLike(c) && !runsNow(c)) return; if (!c.getChildCount(sf)) { const inert = (c.kind >= ts.SyntaxKind.FirstPunctuation && c.kind <= ts.SyntaxKind.LastPunctuation) || ((ts.isPropertyAssignment(c.parent) || ts.isMethodDeclaration(c.parent)) && c.parent.name === c); if (!inert && changed.has(lineOf(c.getStart(sf)))) hit = true; return; } c.getChildren(sf).forEach(walk); }; walk(n); return hit; };
+  const nodes = new Map(); const index = (n) => { nodes.set(valueKey(n), n); ts.forEachChild(n, index); }; index(node);
+  return out.filter((e) => !e.cond || !inside(e)).map((e, k) => ({ k, key: e.key, own: ownOn(nodes.get(e.key)) }));
 }
 // the value marks: `state.v(file, k, value)` around each value site (the value comes back unchanged), after the branch marks
 export function valueMarks(sites, abs, stateName) {
@@ -433,7 +485,8 @@ export function searchPlan(parent, candidate, unit, readText, { reach = false } 
   const statements = [...bP.statements.map((t) => `P:${t}`), ...bC.statements.map((t) => `C:${t}`)];
   const targets = [...bP.targets.map((t) => `P:${t}`), ...bC.targets.map((t) => `C:${t}`), ...statements];
   const strings = [...new Set([...bC.literals.strings, ...bP.literals.strings])], numbers = [...new Set([...bC.literals.numbers, ...bP.literals.numbers])];
-  const near = { strings: [...new Set([...bC.literals.near.strings, ...bP.literals.near.strings])], numbers: [...new Set([...bC.literals.near.numbers, ...bP.literals.near.numbers])] };
+  const loops = [...bC.loops, ...bP.loops.filter((l) => !bC.loops.some((x) => JSON.stringify(x.at) === JSON.stringify(l.at)))]; // (lane w9bf) the loops a changed line sits in, either version
+  const near = { strings: [...new Set([...bC.literals.near.strings, ...bP.literals.near.strings])], numbers: [...new Set([...bC.literals.near.numbers, ...bP.literals.near.numbers])], inner: [...new Set([...(bC.literals.near.inner ?? []), ...(bP.literals.near.inner ?? [])])] };
   const statementOf = (tag) => { const [side, rest] = tag.split(':'); const r = reachOf[side][Number(rest.slice(1))]; return { side: side === 'P' ? 'parent' : 'candidate', line: r.line, endLine: r.endLine, statement: r.text }; };
   const describe = (tag) => { const [side, rest] = tag.split(':'); if (rest.startsWith('s')) return statementOf(tag); const k = Number(rest.slice(0, -1)); const e = tables[side][k]; return { side: side === 'P' ? 'parent' : 'candidate', line: e.cond[0], condition: e.text, outcome: rest.slice(-1) }; };
   // the value sites are the unit's (the world search, w9l); the pair's probes are cached across its units (w9i), so each unit's plan holds its own copy of the file entries
@@ -442,7 +495,7 @@ export function searchPlan(parent, candidate, unit, readText, { reach = false } 
   // the reads a changed numeric conversion takes, on either side (compared.mjs changedConversions; the world search's infection)
   let conversions = new Map();
   if (!broken('w9aj-world-conversions')) { try { for (const [t, f, c] of [[tP, parent, ch.parent], [tC, candidate, ch.candidate]]) for (const [k, ks] of changedConversions(comparedTable(t, f), c)) conversions.set(k, [...new Set([...(conversions.get(k) ?? []), ...ks])]); } catch { conversions = new Map(); } }
-  return { files: planFiles, targets, statements, literals: { strings, numbers, near }, conversions, changed: { parent: ch.parent.size, candidate: ch.candidate.size }, changedLines: ch, values: { parent: values.P.length, candidate: values.C.length }, describe, statementOf };
+  return { files: planFiles, targets, statements, literals: { strings, numbers, near, loops }, conversions, changed: { parent: ch.parent.size, candidate: ch.candidate.size }, changedLines: ch, values: { parent: values.P.length, candidate: values.C.length }, describe, statementOf };
 }
 
 // ----- the changes of one input: leaves walked with their declared types -----
@@ -494,7 +547,10 @@ export function changesOf(inputs, params, defs, lits, { maxDepth = 5, aware = tr
       const arr = opts.find((o) => o.kind === 'array'), tup = opts.find((o) => o.kind === 'tuple');
       if (tup) { v.slice(0, tup.items.length).forEach((x, i) => walk(x, tup.items[i], [...at, i], d + 1)); return; }
       if (!arr) return;
+      const loop = (lits.loops ?? []).find((l) => JSON.stringify(l.at) === JSON.stringify(at));
+      if (loop && v.length) for (const to of loop.to) if (to > v.length) out.push({ at, op: 'grow', to, tier: 0 }); // (lane w9bf) grown to the counts the loop reaches its changed line at (loopsOf), the new elements the draw's own in turn; before the elements' changes (the world search's infection takes a draw's tier-0 changes in this order)
       v.slice(0, 3).forEach((x, i) => walk(x, arr.of, [...at, i], d + 1));
+      if (loop && v.length > 3) walk(v[v.length - 1], arr.of, [...at, v.length - 1], d + 1); // (lane w9bf) a grown loop collection: its last element too, the one the deep iteration reads
       if (v.length) { out.push({ at, op: 'pop', tier: 4 }, { at, op: 'shift', tier: 4 }); try { copyOf(v[v.length - 1]); out.push({ at, op: 'dup', tier: 4 }); } catch { /* an element lean cannot copy (a function, a fake) */ } }
       else { const vals = valuesOf(arr.of, undefined, defs, lits), first = vals[0]; if (first) out.push({ at, op: 'push', value: first.value, tier: 4 }); if (lists) for (const c of vals.filter((c) => c.tier === 0 && c !== first)) out.push({ at, op: 'push', value: c.value, tier: 1 }); }
       return;
@@ -502,9 +558,12 @@ export function changesOf(inputs, params, defs, lits, { maxDepth = 5, aware = tr
     if (!isPlain(v)) return;
     const rec = opts.find((o) => o.kind === 'record' && fits(o, v, defs)) ?? opts.find((o) => o.kind === 'record');
     if (rec) {
+      // (lane w9bf) a record whose keys a for-in reads (spec.mjs `forIn`): each key it holds kept alone, so that key's
+      // branch runs without the keys before it in the loop (exec/forin.mjs); before the fields' own changes
+      if (rec.forIn && !broken('reach-for-in')) { const held = rec.forIn.filter((k) => Object.hasOwn(v, k)); if (held.length > 1) for (const k of held) out.push({ at: [...at, k], op: 'only', keys: rec.forIn, tier: (lits.near?.inner ?? []).some((L) => L && k.includes(L)) ? 0 : 1 }); } // at the kept key's own place: a leaf of its own in the search's turns; tier 0 where the key holds a literal of the condition the changed line sits under
       for (const [k, fld] of Object.entries(rec.fields)) {
         if (Object.hasOwn(v, k)) { walk(v[k], fld.spec, [...at, k], d + 1); if (fld.optional) out.push({ at: [...at, k], op: 'delete', tier: 2 }); }
-        else for (const c of valuesOf(fld.spec, undefined, defs, lits)) out.push({ at: [...at, k], op: 'set', value: c.value, tier: c.tier + 1 });
+        else for (const c of valuesOf(fld.spec, undefined, defs, lits)) out.push({ at: [...at, k], op: 'set', value: c.value, tier: rec.forIn?.includes(k) && !broken('reach-for-in') ? 4 : c.tier + 1 }); // (lane w9bf) an absent for-in key added last: the draws hold the keys, the search first keeps one alone
       }
       return;
     }
@@ -524,7 +583,7 @@ export function changesOf(inputs, params, defs, lits, { maxDepth = 5, aware = tr
 export function applyChange(inputs, c) {
   if (c.op === 'world' || c.op === 'world-kind') return true; // a world change (meetValues, unblockChanges) is the world's answer, set by fake.mjs, not the input's
   let holder = inputs;
-  const keys = c.op === 'set' || c.op === 'delete' ? c.at.slice(0, -1) : c.at;
+  const keys = c.op === 'set' || c.op === 'delete' || c.op === 'only' ? c.at.slice(0, -1) : c.at;
   for (const k of keys) { if (holder === null || typeof holder !== 'object' || holder.__isFake) return false; holder = holder[k]; }
   if (holder === null || typeof holder !== 'object' || holder.__isFake) return false;
   const last = c.at.at(-1);
@@ -536,13 +595,15 @@ export function applyChange(inputs, c) {
       case 'shift': if (!Array.isArray(holder) || !holder.length) return false; holder.shift(); return true;
       case 'dup': if (!Array.isArray(holder) || !holder.length) return false; holder.push(copyOf(holder[holder.length - 1])); return true;
       case 'push': if (!Array.isArray(holder)) return false; holder.push(c.value); return true;
+      case 'grow': { if (!Array.isArray(holder) || !holder.length || holder.length >= c.to) return false; const L = holder.length; for (let j = 0; holder.length < c.to; j++) holder.push(copyOf(holder[j % L])); return true; } // (lane w9bf) up to the count: copies of the drawn elements in turn, so each draw's deep iteration meets its own values
+      case 'only': { if (Array.isArray(holder) || !Object.hasOwn(holder, last)) return false; for (const k of c.keys) if (k !== last) delete holder[k]; return true; } // (lane w9bf) one for-in key kept alone
     }
   } catch { return false; }
   return false;
 }
 export function applyRecipe(inputs, recipe) { for (const c of recipe.changes) if (!applyChange(inputs, c)) return false; return true; }
 const valueText = (v) => (v === undefined ? 'undefined' : Object.is(v, -0) ? '-0' : typeof v === 'number' && !Number.isFinite(v) ? String(v) : JSON.stringify(v));
-const changeText = (c) => c.op === 'world-kind' ? `world ${c.at[1]} := ${c.value}` : c.op === 'world' ? `world ${c.at[1]}${c.at.slice(2).map((k) => (typeof k === 'number' ? `[${k}]` : `.${k}`)).join('')} = ${valueText(c.value)}` : `${c.at.map((k, i) => (i === 0 ? `arg${k}` : typeof k === 'number' ? `[${k}]` : `.${k}`)).join('')} ${c.op}${c.op === 'set' || c.op === 'push' ? ' ' + valueText(c.value) : ''}`;
+const changeText = (c) => c.op === 'world-kind' ? `world ${c.at[1]} := ${c.value}` : c.op === 'world' ? `world ${c.at[1]}${c.at.slice(2).map((k) => (typeof k === 'number' ? `[${k}]` : `.${k}`)).join('')} = ${valueText(c.value)}` : `${c.at.map((k, i) => (i === 0 ? `arg${k}` : typeof k === 'number' ? `[${k}]` : `.${k}`)).join('')} ${c.op}${c.op === 'set' || c.op === 'push' ? ' ' + valueText(c.value) : c.op === 'grow' ? ' ' + c.to : ''}`;
 export const recipeText = (r) => ({ from: r.from, changes: r.changes.map(changeText) });
 const recipeKey = (r) => `${r.from}|${r.changes.map(changeText).join(';')}`;
 // a change on a leaf the recipe already changed replaces that change, so a kept input's next step is one leaf away from it
@@ -586,7 +647,7 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
     const turn = leaves.length ? Math.floor(rng() * leaves.length) : 0;
     const rank = new Map(leaves.map((l, i) => [l, (i - turn + leaves.length) % leaves.length]));
     const nth = new Map(); // a change's place among its leaf's changes of the same tier
-    const placed = all.map((c, i) => { const k = `${c.tier}|${JSON.stringify(c.at)}`; const m = nth.get(k) ?? 0; nth.set(k, m + 1); return { c, i, m, leaf: JSON.stringify(c.at) }; });
+    const placed = all.map((c, i) => { const k = `${c.tier}|${JSON.stringify(c.at)}`; const m = nth.get(k) ?? 0; nth.set(k, m + 1); return { c, i, m: c.op === 'only' ? -1 : m, leaf: JSON.stringify(c.at) }; }); // (lane w9bf) a for-in key kept alone goes first in its tier: it chooses the branch the loop takes, a leaf's value moves within one
     return placed.sort((a, b) => a.c.tier - b.c.tier || a.m - b.m || rank.get(a.leaf) - rank.get(b.leaf) || a.i - b.i).map((x) => ({ c: x.c, leaf: x.leaf, done: false }));
   };
   // a leaf whose changes moved no branch outcome of the entry (every probe, either side) twice is inert: its other changes
@@ -678,14 +739,14 @@ const worldMoves = (answered, world, at, rejected, threw, kept = new Map(), guid
 };
 export const worldText = (world) => world.map(([p, k]) => `${p} = ${k}`);
 export async function searchWorld({ seed = 1, starts, run, changes, maxInputs, maxMs, now = Date.now, perStart = 12, conversions = null }) {
-  let tried = 0, infectTried = 0, climbed = 0, byChange = 0;
+  let tried = 0, infectTried = 0, climbed = 0, byChange = 0, reachedChange = 0;
   // an infected draw whose every differing value is falsy on both sides (run.mjs infectionOf: '' against null) is one a
   // truth test or `x || d` erases: it waits (`deferred`) until the draws a difference survives in, and the leaf changes
   // that infect, are spent; one a change infects that way waits too (LEAN_BREAK=w9ac-falsy-last: the draws' order alone)
   const infected = starts.filter((s) => s.infected), falsyLast = !broken('w9ac-falsy-last');
   const queue = falsyLast ? infected.filter((s) => !s.falsy) : infected, deferred = falsyLast ? infected.filter((s) => s.falsy) : [];
   const byDraws = infected.length, climbs = [], kept = new Map(); // kept: path -> the answer a kept move set, across climbs
-  const summary = (stop, extra = {}) => ({ source: 'world', seed, starts: starts.length, infectedByDraws: byDraws, infectedByChange: byChange, tried, climbed, climbs, stop, bound: { inputs: maxInputs, ms: maxMs }, ...extra });
+  const summary = (stop, extra = {}) => ({ source: 'world', seed, starts: starts.length, infectedByDraws: byDraws, infectedByChange: byChange, tried, climbed, climbs, ...(pastExit ? { pastExit: { climbs: exitAt, reachedChange } } : {}), stop, bound: { inputs: maxInputs, ms: maxMs }, ...extra });
   const t0 = now(), over = () => tried >= maxInputs ? 'input bound' : now() - t0 > maxMs ? 'wall-time bound' : null;
   // infect: one leaf change to a literal of a changed condition (the input search's tier 0), the m-th change of every
   // draw before the (m+1)-th of any; at most half the budget. The next infected input, or why there is none
@@ -751,8 +812,22 @@ export async function searchWorld({ seed = 1, starts, run, changes, maxInputs, m
     }
     return {};
   };
+  // past the exit (design/w9bd-early-exit.md, search-past-exit): when no draw ran the changed code (each start's
+  // `executed`: a value of the changed lines computed, or with none to compute a changed statement completed), every
+  // draw left the unit before the change, and what it left at is the world's answer on its path: a seeded fault, a
+  // dead value read on, a member called that was not there. The draws are climbed first, by the same
+  // moves as an infected climb (the latest answer first after a throw); a move is kept when the run goes further (more
+  // statements ran, or as many and more of the world answered) or when it first runs the change. The draw that ran the
+  // most statements stopped nearest the change, so the draws go furthest first. A run that runs the
+  // change and infects climbs on as an infected climb does; a difference ends the search as one there does. The climbs
+  // share the budget, the infecting changes after them get what is left (LEAN_BREAK=search-past-exit: the infected draws alone)
+  const pastExit = !broken('search-past-exit') && starts.length > 0 && starts.every((s) => s.executed === false);
+  // the draw that ran the most statements stopped nearest the change: the draws are climbed furthest first, ties in their order
+  const exitOrder = pastExit ? starts.map((s, j) => ({ s, j })).sort((a, b) => b.s.ran - a.s.ran || a.j - b.j).map((x) => x.s) : [];
+  let exitAt = 0; // the next draw an exit climb starts from
+  const exitNext = () => (exitAt < exitOrder.length && !over() ? { ...exitOrder[exitAt++], exit: true } : null);
   for (;;) { // propagate: climb the world from each infected input, the draws' first, then the ones a change infects
-    let s = queue.shift();
+    let s = queue.shift() ?? exitNext();
     if (!s && falsyLast && deferred.length) {
       const next = await unmaskNext();
       if (next.diff) return summary('divergence', { witness: next.diff, recipe: next.recipe, world: [] });
@@ -768,19 +843,24 @@ export async function searchWorld({ seed = 1, starts, run, changes, maxInputs, m
       else return summary(next.stop);
     }
     let world = s.world ?? [], cur = s.answered, ran = s.ran, at = s.at, threw = s.threw, guide = s.guide ?? null, here = 0;
-    const seen = new Set(), rejected = new Set(), climb = { ...recipeText(s.recipe), world: worldText(world), ran };
+    let exit = !!s.exit, executed = !!s.executed; // an exit climb (pastExit) until a run infects; whether a run of it ran the change
+    const seen = new Set(), rejected = new Set(), climb = { ...recipeText(s.recipe), world: worldText(world), ran, ...(exit ? { exit: true } : {}) };
     climbs.push(climb);
     for (let moved = true; moved && here < perStart;) {
       moved = false;
-      for (const [p, k, byGuide] of worldMoves(cur, world, at, rejected, threw, kept, guide)) {
+      for (const [p, k, byGuide] of worldMoves(cur, world, at, rejected, threw || exit, kept, guide)) { // an exit climb's leaf is what the run read last before it left, by a throw or a return: the latest answer first
         const stop = over(); if (stop) return summary(stop);
         if (here >= perStart) break;
         const next = [...world, [p, k]], key = JSON.stringify(next);
         if (seen.has(key)) continue; seen.add(key);
         const r = await run(s.recipe, next); tried++; here++;
         if (r.status === 'diff') return summary('divergence', { witness: r, recipe: s.recipe, world: next });
-        if (r.status === 'skip' || !r.infected || (!byGuide && (r.ran < ran || (r.ran === ran && r.answered.length <= cur.length)))) { rejected.add(`${p}=${k}`); continue; } // further: more statements ran, or as many and more of the world answered (a call reached, then its fault)
+        const further = r.ran > ran || (r.ran === ran && r.answered.length > cur.length); // more statements ran, or as many and more of the world answered (a call reached, then its fault)
+        const keep = r.status !== 'skip' && (exit && !r.infected ? further || (r.executed && !executed) : r.infected && (byGuide || further));
+        if (!keep) { rejected.add(`${p}=${k}`); continue; }
         if (!kept.has(p)) kept.set(p, k);
+        if (r.executed && !executed) { executed = true; reachedChange++; climb.executed = true; }
+        if (exit && r.infected) { exit = false; climb.infected = true; } // the change ran and its values differ: an infected climb from here
         world = next; cur = r.answered; ran = r.ran; at = r.at; threw = r.threw; guide = r.guide ?? null; climbed++; moved = true; climb.world = worldText(world); climb.ran = ran; break;
       }
     }
