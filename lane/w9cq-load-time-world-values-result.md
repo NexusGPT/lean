@@ -299,3 +299,23 @@ DI classes whose methods also ask other surfaces, enum and class reads beside ca
 unbound handles, so each stays refused on a later gate. The quick set shows no flip.
 
 
+
+## 4. The merge of the moved shared head, and what is owed
+
+The shared head moved to 2c29e5ef69 during the lane. It is merged as 30c5f35dad. The conflicts:
+- `tests/break.mjs`: both sides' rows are kept.
+- `exec/new-unit.mjs`: the head's `platformTrap` condition is kept inside w9cq's noted `names` entries.
+- `exec/new-test.mjs`: the head's record line, with w9cq's `world` fields.
+
+All three modules import. **No check was run on the merged tree**: `df` showed 16–19 GB free (the 40 GB line), so the
+lane stopped, removed its checkouts and said so on the channel. Every check line above is from 720d7ff9cb.
+
+What to run on 30c5f35dad, from `langs/ts`:
+```
+LC_ALL=en_US.UTF-8 JOBS=2 NODE_OPTIONS=--max-old-space-size=3072 nice -n 15 node tests/new-unit-test.mjs
+LC_ALL=en_US.UTF-8 JOBS=2 NODE_OPTIONS=--max-old-space-size=3072 nice -n 15 node tests/new-unit-test.mjs --break
+node tests/opaque-unit.mjs --break        # exit 1
+for f in tests/w9b*.mjs; do node $f; done
+LC_ALL=en_US.UTF-8 LEAN_Z3=/opt/dafny/z3/bin/z3-4.12.1 node tests/run.mjs --pair new_unit_test_load
+```
+Then the census on the final head (§3c).
