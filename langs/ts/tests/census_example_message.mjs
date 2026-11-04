@@ -20,7 +20,7 @@ try {
   const r = spawnSync(process.execPath, [census, repo, '--out', json], { encoding: 'utf8' });
   say(r.status === 0, 'census exits 0', r.status === 0 ? '' : `exit ${r.status} ${(r.stderr ?? '').slice(-300)}`);
   const res = JSON.parse(fs.readFileSync(json, 'utf8'));
-  const want = { arrays: 'a tuple of string, int read as a sequence needs one element type', var: '`var` is outside the subset; use let or const' };
+  const want = { arrays: 'a tuple of string, int read as a sequence needs one element type', var: '`var` is outside the subset here: it shares its name with a parameter of a function whose parameters hold a default, so it is a second binding that starts as the parameter\'s value; use let or const' }; // the fixture's var stays refused by a rule of JavaScript's lean does not state (design/w9cn2-var-hoisting.md)
   for (const [rule, message] of Object.entries(want)) {
     const g = res.refusalRules.find((x) => x.rule === rule);
     const e = g?.directories[0]?.example;

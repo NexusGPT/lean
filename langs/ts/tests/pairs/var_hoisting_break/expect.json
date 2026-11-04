@@ -1,0 +1,33 @@
+{
+ "scope": [
+  "after_block",
+  "read_before",
+  "carried_let"
+ ],
+ "equal": {
+  "after_block": true,
+  "read_before": true,
+  "carried_let": false
+ },
+ "why": "The breaks of `var` read with JavaScript's own scope (var-scope.mjs, design/w9cn2-var-hoisting.md), one per rule. Node on the parent (as JavaScript) and the candidate: afterBlock(0) -1 and -1, afterBlock(3) 6 and 6; readBefore(5) 4 and 4; carriedLet([1,-1,0,2]) 5 and 3. Rule 1, LEAN_BREAK=var-hoist: a hoisted binding gets no start value, which lane A reads as an unknown, not undefined; afterBlock (a read after the block, its type holds undefined so TypeScript checks no assignment) and readBefore (a read before the declaration) are then not proved. Rule 2, LEAN_BREAK=var-one-binding: carriedLet's var in the loop body is a let there, one binding per turn; the parent then reads as the candidate does (last undefined at each turn's start) and the lemma proves, a false PASS-proved: JavaScript gives 5 and 3. The units keep their loop shape under each break, so the broken theorem stands (a unit whose loop carries the var, as var_hoisting's carried, changes shape under rule 2's break and theorem.py refuses it).",
+ "b": {
+  "afterBlock": "PASS-bounded",
+  "readBefore": "PASS-bounded",
+  "carriedLet": "WITNESS"
+ },
+ "break": [
+  {
+   "mechanism": "var-hoist",
+   "equal": {
+    "after_block": false,
+    "read_before": false
+   }
+  },
+  {
+   "mechanism": "var-one-binding",
+   "equal": {
+    "carried_let": true
+   }
+  }
+ ]
+}

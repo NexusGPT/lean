@@ -218,6 +218,9 @@ export const MECHANISMS = {
   'w9ca-store-verify': 'reading-store.mjs storedReading: a stored reading (LEAN_READING_STORE) is read back on its key alone, not only when every question of its build\'s trace (a file read, a path probed, a folder listed) gets the same answer now, so a change to a file the PR does not touch is read stale (lane w9ca; tests/w9ca-reading-store.mjs)',
   // lane w9cn (design/w9cn-var-in-subset.md; the pair var_scope_let drives it): `var` read with its own scope
   'var-scope': 'var-scope.mjs plainList: every `var` is read as a `let` where it stands, no hoisting, no shared binding (lane w9cn)',
+  // lane w9cn2 (design/w9cn2-var-hoisting.md; the pair var_hoisting drives both): one switch per rule of the reading
+  'var-hoist': 'var-scope.mjs declare: a hoisted binding read before every declaration starts with no value (an unknown, as a `let` with no start value reads) instead of undefined (rule 1, lane w9cn2)',
+  'var-one-binding': 'var-scope.mjs plainList: a `var` declared in a loop is a `let` where it stands, one binding per turn, though the loop reads the last turn\'s value or makes closures over it (rule 2, lane w9cn2)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';

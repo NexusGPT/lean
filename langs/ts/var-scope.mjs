@@ -28,7 +28,7 @@
 // into `let` where it stands, with no hoisting (tests/break.mjs).
 import { broken } from './break.mjs';
 
-export function lowerVarScopes(ts, sf, checker) {
+export function lowerVarScopes(ts, sf, checker, options = {}) {
   if (!/\bvar\b/.test(sf.text)) return null;
   const K = ts.SyntaxKind;
   const isVarList = (l) => !!l && ts.isVariableDeclarationList(l) && !(l.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const | ts.NodeFlags.Using | ts.NodeFlags.AwaitUsing));
@@ -79,7 +79,7 @@ export function lowerVarScopes(ts, sf, checker) {
     if (broken('var-scope')) return true;
     const holder = holderOf(list);
     if (!holder) return false;
-    const inLoop = !!between(list, scope, (p) => LOOP(p) && p !== holder) || LOOP(holder);
+    const inLoop = !broken('var-one-binding') && (!!between(list, scope, (p) => LOOP(p) && p !== holder) || LOOP(holder));
     for (const d of list.declarations) {
       if (inLoop && !d.initializer && !(LOOP(holder) && holder.initializer === list && !ts.isForStatement(holder))) return false;
       for (const id of names(d.name)) {
@@ -97,6 +97,29 @@ export function lowerVarScopes(ts, sf, checker) {
     return true;
   };
 
+  // what stays `var` (the lint refuses it, naming why): a reading this lowering cannot state as a `let` (lane w9cn2,
+  // design/w9cn2-var-hoisting.md), each a rule of JavaScript's, never a name:
+  //   - a direct eval in the scope: sloppy code's eval declares `var`s into the function at run time (ECMA-262 19.2.1.3);
+  //   - inside a `with`: a name in its body resolves to the object's property first (ECMA-262 9.1.1.2);
+  //   - the name of a parameter of a function whose parameters hold an expression (a default, a computed key): the body's
+  //     `var` is a second binding that starts as the parameter's value (ECMA-262 10.2.11 step 28);
+  //   - the name of an enclosing catch clause's binding: the `var` assigns the catch binding there, and the function's
+  //     binding stays undefined (ECMA-262 B.3.4).
+  const directEval = new Set(); // scopes holding a direct eval
+  const evalWalk = (n) => { if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === 'eval') for (let p = n.parent; p; p = p.parent) if (isScope(p)) directEval.add(p); ts.forEachChild(n, evalWalk); };
+  if (/\beval\b/.test(sf.text)) evalWalk(sf);
+  const hasExpression = (n) => { let x = false; const w = (m) => { if (x) return; if (ts.isParameter(m) || ts.isBindingElement(m)) { if (m.initializer) x = true; } if (ts.isComputedPropertyName(m)) x = true; ts.forEachChild(m, w); }; w(n); return x; };
+  const unreadable = (list, scope) => {
+    const own = list.declarations.flatMap((d) => names(d.name).map((id) => id.text));
+    if (directEval.has(scope)) return 'a direct eval in the same function may declare a `var` at run time';
+    if (between(list, scope, (p) => p.kind === K.WithStatement)) return 'it is declared inside a `with`, whose object is read before the binding';
+    if (!ts.isSourceFile(scope) && scope.parameters?.some((p) => hasExpression(p)) && scope.parameters.some((p) => names(p.name).some((id) => own.includes(id.text)))) return 'it shares its name with a parameter of a function whose parameters hold a default, so it is a second binding that starts as the parameter\'s value';
+    const c = between(list, scope, (p) => ts.isCatchClause(p) && !!p.variableDeclaration && names(p.variableDeclaration.name).some((id) => own.includes(id.text)));
+    if (c) return 'it shares its name with the catch binding around it, which it assigns there while the function\'s binding stays undefined';
+    return null;
+  };
+  const keptVars = []; // { at: written offset of the `var`, why }
+  const lowered = []; // the written offset of each list read with its own scope (plain or hoisted), and the node's span
   const edits = []; // { start, end, text }: a span of the written text and what it reads now
   const blank = (a, z) => edits.push({ start: a, end: z, text: sf.text.slice(a, z).replace(/[^\n\r]/g, ' ') });
   const hoists = new Map(); // insertion offset -> Map(name -> { t: declared type text or '', early: a read comes before every declaration })
@@ -115,9 +138,14 @@ export function lowerVarScopes(ts, sf, checker) {
     const m = hoists.get(at);
     let t = ts.isIdentifier(d.name) ? typeText(d) : '';
     const first = Math.min(...(s?.declarations ?? []).filter((x) => ts.isVariableDeclaration(x)).map((x) => x.parent.end));
-    // a read before every declaration reads undefined: the hoisted `let` says it, in its type and its start value (a
-    // `let` with no start value is read by lane A as an unknown value, not undefined)
-    const early = (uses.get(s) ?? []).some((u) => !ts.isVariableDeclaration(u.parent) && u.pos < first);
+    // a var is undefined until assigned (rule 1): the hoisted `let` says it, in its type and its start value, wherever a
+    // read may see the binding unassigned with nothing to check it (a `let` with no start value is read by lane A as an
+    // unknown value, not undefined): a read before every declaration; a type that holds undefined, any or unknown, or
+    // none at all (TypeScript checks definite assignment only for a type without undefined: TS2454); a JavaScript file
+    // the program does not check. A typed binding TypeScript checks keeps its type and no start value: every read the
+    // check passes comes after an assignment, and the lint's definite-assignment rule takes the reads it does not check
+    const unchecked = (t) => !t || /\b(undefined|any|unknown)\b/.test(t) || (JS && !options.checkJs);
+    const early = !broken('var-hoist') && ((uses.get(s) ?? []).some((u) => !ts.isVariableDeclaration(u.parent) && u.pos < first) || unchecked(t));
     if (early && t && !/\bundefined\b/.test(t)) t = `${t} | undefined`;
     if (!m.has(id.text) || (!m.get(id.text).t && t)) m.set(id.text, { t, early: early || !!m.get(id.text)?.early });
     else if (early) m.get(id.text).early = true;
@@ -166,12 +194,16 @@ export function lowerVarScopes(ts, sf, checker) {
   for (const { list, scope } of lists) {
     const kw = list.getStart(sf);
     if (sf.text.slice(kw, kw + 3) !== 'var') continue;
+    const why = broken('var-scope') ? null : unreadable(list, scope);
+    if (why) { keptVars.push({ at: kw, why }); continue; }
+    const site = list.parent; // the node the lint names: the variable statement, or the loop whose header holds the list
+    lowered.push({ at: kw, start: site.getStart(sf), end: site.end });
     if (plainList(list, scope)) { edits.push({ start: kw, end: kw + 3, text: 'let' }); continue; }
     const loop = LOOP(list.parent) ? list.parent : null;
-    if (loop && !ts.isForStatement(loop) && (list.declarations.length !== 1 || list.declarations[0].initializer || !ts.isIdentifier(list.declarations[0].name))) continue; // for-in/of over a pattern: stays var
+    if (loop && !ts.isForStatement(loop) && (list.declarations.length !== 1 || list.declarations[0].initializer || !ts.isIdentifier(list.declarations[0].name))) { lowered.pop(); keptVars.push({ at: kw, why: 'it is a pattern or has a start value in a for-in or for-of header' }); continue; } // for-in/of over a pattern: stays var
     const S = localStatement(list, scope);
     const at = S ? (ts.getJSDocCommentsAndTags(S).length ? S.pos : S.getStart(sf)) : topOf(scope);
-    if (at === null) continue; // no place at the top of the module: the var stays, and the lint refuses it
+    if (at === null) { lowered.pop(); keptVars.push({ at: kw, why: 'it is at module level in a module with no import and a leading comment, so its hoisted binding has no place before what runs' }); continue; } // no place at the top of the module: the var stays, and the lint refuses it
     if (S && loop === S && ts.isForStatement(loop)) { // `for (var i = 0; c; u)` read after the loop or by its closures: `let i = 0;for (; c; u)`
       edits.push({ start: at, end: at, text: `let ${sf.text.slice(kw + 3, list.end).replace(/\s*\n\s*/g, ' ').trim()};`, hoist: true });
       blank(kw, list.end);
@@ -204,12 +236,13 @@ export function lowerVarScopes(ts, sf, checker) {
     // a JSDoc type is one per statement: each typed name its own `/** @type {T} */ let x;`, the rest in one `let`
     // a var starts undefined: said wherever a read may come before an assignment, and always for an untyped
     // JavaScript binding (no declared type to keep; lane A reads a let with no start value as an unknown value)
-    const init = (e, t) => (e || (JS && !t) ? ' = undefined' : '');
-    const typed = [...m].filter(([, { t }]) => t.startsWith('/*@type*/')).map(([n, { t, early }]) => `/** @type {${t.slice(9).replace(/\s+/g, ' ')}} */ let ${n}${init(early, t)};`).join(' ');
-    const rest = [...m].filter(([, { t }]) => !t.startsWith('/*@type*/')).map(([n, { t, early }]) => `${n}${t ? `: ${t.replace(/\s+/g, ' ')}` : ''}${init(early, t)}`);
+    const init = (e) => (e ? ' = undefined' : '');
+    const typed = [...m].filter(([, { t }]) => t.startsWith('/*@type*/')).map(([n, { t, early }]) => `/** @type {${t.slice(9).replace(/\s+/g, ' ')}} */ let ${n}${init(early)};`).join(' ');
+    const rest = [...m].filter(([, { t }]) => !t.startsWith('/*@type*/')).map(([n, { t, early }]) => `${n}${t ? `: ${t.replace(/\s+/g, ' ')}` : ''}${init(early)}`);
     edits.push({ start: at, end: at, text: `${typed}${typed && rest.length ? ' ' : ''}${rest.length ? `let ${rest.join(', ')};` : ''}`, hoist: true });
   }
-  if (!edits.length) return null;
+  const reading = { lowered, kept: keptVars };
+  if (!edits.length) return keptVars.length ? { text: sf.text, toOriginal: (o) => o, ...reading } : null;
   edits.sort((a, b) => a.start - b.start || (a.end - a.start) - (b.end - b.start) || (b.hoist ? 1 : 0) - (a.hoist ? 1 : 0));
   let out = '', at = 0; const segs = []; // [written from, written to, lowered offset]
   for (const e of edits) {
@@ -219,9 +252,9 @@ export function lowerVarScopes(ts, sf, checker) {
     if (e.text.length === e.end - e.start) segs.push([e.start, e.end, out.length - e.text.length]); // a same-length edit keeps its positions
   }
   segs.push([at, sf.text.length, out.length]); out += sf.text.slice(at);
-  if (out === sf.text) return null;
+  if (out === sf.text) return { text: sf.text, toOriginal: (o) => o, ...reading };
   if (out.split('\n').length !== sf.text.split('\n').length) throw new Error('var-scope: the lowering changed the line count');
   // a lowered offset in copied text maps back to the written one; an offset inside inserted text maps to where it was inserted
   const toOriginal = (o) => { let best = 0; for (const [a, z, l] of segs) { if (o >= l && o <= l + (z - a)) return a + (o - l); if (l <= o) best = z; } return best; };
-  return { text: out, toOriginal };
+  return { text: out, toOriginal, ...reading };
 }
