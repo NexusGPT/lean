@@ -128,6 +128,11 @@ const checks = [
     const ok = !!t && s.listed === 7 && s.reached === 7 && s.missed.length === 0;
     return { ok, detail: t ? `listed ${s.listed}, reached ${s.reached}, missed ${JSON.stringify(s.missed)}` : `no record: ${coverageTest(run('bucket', calc, m))?.reason ?? ''}` };
   }],
+  [new-reach, the record lists the lines of the statements it counted, so a reader knows which lines the test runs, (m) => {
+    const t = proposed(run(bucket, calc, m)); const s = t?.statements ?? {}; const ls = s.lines;
+    const ok = !!t && Array.isArray(ls) && ls.length === s.listed && ls.every(Number.isInteger) && ls.every((l, i) => i === 0 || l >= ls[i - 1]);
+    return { ok, detail: t ? `lines ${JSON.stringify(ls)}, listed ${s.listed}` : `no record: ${coverageTest(run(bucket, calc, m))?.reason ?? }` };
+  }],
   ['new-test-cases', 'every closed call is a case', (m) => {
     const r = run('bucket', calc, m); const t = proposed(r);
     const ok = !!t && t.closed === 24 && t.cases >= 3;
