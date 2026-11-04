@@ -148,4 +148,21 @@ above the stop line, so I did not add checkouts.
 
 ## 5. The quick set
 
-(filled when the run lands: `/root/da-bench/w9cw/work/quick.log`; the slot was taken by two w9cp runs until after 14:00)
+Not run by 16:05: the lead's quick slot (`/root/da-bench/lead-quick/hour/`, a folder without `hour.md`) was held from
+13:37 on by `quick-w9cp-5508c2f451-1` (no process left, no `hour.md`), then `quick-w9cp-2dcfb402d4-1`, then
+`quick-lead-cold-load-e676aabfc4-1`, with another lane's quick run (w9cq) on the machine beside them. A waiter is left
+running (`/root/da-bench/w9cw/work/quick.sh 6128a41d2a`, log `quick.log`): when no folder lacks `hour.md` and
+`/root/runs/LIFT` exists it runs the lead's script; its output lands in `/root/da-bench/lead-quick/hour/quick-w9cw-6128a41d2a-1/hour.md`
+and `/root/da-bench/lead-quick/quick-w9cw-6128a41d2a-1.out`. To run it by hand (the lean files of 6128a41d2a and of the
+branch head 84e5bc3874 are the same; only `lane/` differs):
+
+```
+bash /root/runs/quick-branch.sh w9cw /root/lanes/w9cw-hunk-witnesses/tree 6128a41d2a
+```
+
+The bar: "comment set equal" or "0 neither" against `quick-c8eb6a1eef-lead-1`, and no side's lean wall over 1.5x the
+base's (the base's slowest lean sides: three.js#35267~m1 292 s, ~m3 290 s, ~m2 284 s, #35267 278 s, react#37104 261 s).
+What this lane adds per witnessed multi-hunk unit, for the wall: the reversions (one side's run per hunk on an input with
+a downstream site, once per input, at most 8) and the world search past a witness (at most the quarter the world search
+has, within what is left of `REACH_CEILING`, at most `n` tries); on the two ids the unit's check went from 48.8 to 56.2 s
+(immich) and 55.4 to 46.4 s (svelte) against the base with w9ci.
