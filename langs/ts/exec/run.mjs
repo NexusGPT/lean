@@ -2292,7 +2292,7 @@ async function runPairOnce(opts) {
   // (then the next goal) or at its bounds: what is left of REACH_CEILING, at most the quarter it has without a witness.
   // LEAN_BREAK=hunk-objective: past a witness no world search, as before
   const goalHunks = diffs.length && hunkPlan && !broken('hunk-objective') ? new Set(unwitnessedHunks()) : null;
-  const worldMs = unitMs / 4, worldLeft = unitMs * REACH_CEILING - (Date.now() - unitStart);
+  const worldMs = unitMs / 4, worldLeft = unitMs * REACH_CEILING - (boundNow() - unitStart); // (the lead, integration) the same clock as unitStart: CPU time (lane w9cx); with Date.now() here the world search past a witness never ran
   if (wPlan && !harnessAsk && !sawJsx && worldStarts.length && (!diffs.length || (goalHunks && goalHunks.size && !extra.full && worldLeft > 0))) {
     let unconfirmed = 0;
     const pairOf = async (recipe, world) => { step('world', recipe.from); const sides = await mountSides(recipe.from, recipe, world); if (harnessAsk) { harnessAsk = null; return null; } const [oP, oC] = await observeBoth(sides, false); return { sides, oP, oC }; };

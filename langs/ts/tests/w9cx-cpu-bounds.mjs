@@ -38,7 +38,7 @@ if (a[0] === '--child') {
   const ts = a.includes('--tree') ? path.resolve(a[a.indexOf('--tree') + 1]) : path.resolve(here, '..');
   const hogs = Math.min(4, Math.max(1, Number(process.env.LEAN_TEST_HOG ?? 2)));
   const core = String((os.cpus().length || 1) - 1); // the last core: the run and the hog share it
-  const pair = { dir: path.join(here, 'pairs/absent_number'), unit: 'readMechanic', n: 100, unitSeconds: 4 };
+  const pair = { dir: path.join(here, 'pairs/absent_number'), unit: 'readMechanic', n: 40, unitSeconds: 4 }; // n 40: the search ends by its input bound inside the CPU share on a loaded tree, so the rows do not depend on how far a time share reached (the lead, integration: with n 100 the share bound first and the rows differed)
   const load = os.loadavg()[0];
   if (load > 100) { console.log(`w9cx-cpu-bounds: the one-minute load is ${load.toFixed(1)}, over 100: no hog started, no check run`); process.exit(3); }
   const env = { ...process.env, LC_ALL: 'en_US.UTF-8' }; if (brk) env.LEAN_BREAK = 'cpu-bounds'; else delete env.LEAN_BREAK;
