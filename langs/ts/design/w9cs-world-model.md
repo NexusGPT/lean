@@ -100,8 +100,9 @@ A **world value** is one kind of thing wherever lean meets it:
    package is stubbed as a declared one. A handle a case's outcome holds is stated when the load stubs made it (w9cq);
    a handle of a value the runner cannot hold (a live handle, a function the world made) is refused by its kind.
 5. **The record names the provenance.** Each run lists the world values it met by kind, name, `at` and answer
-   (`bound.world` on a pair row, `new:world` on a NEW row), so the census after any change is read from lean's own
-   records by kind, and a new surface shows up as a count under a kind before anyone writes a lane for it.
+   (`new:world` on a NEW row; `bound.provenance` on a pair row, through the `run.mjs` hunk held for the lead), so the
+   census after any change is read from lean's own records by kind, and a new surface shows up as a count under a kind
+   before anyone writes a lane for it.
 
 ## The table: every existing surface as a row
 

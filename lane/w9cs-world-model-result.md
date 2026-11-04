@@ -124,7 +124,72 @@ recording proxy), `faked-module` (a behavioural model: fs, process, path, crypto
 | node#66154~h2 | hard9168 | `lib/internal/webstreams/readablestream.js` ASK | `ASK(platform global): primordials is not defined` | bootstrap-global, load | load-failure |
 | gemini-cli#26338~h1 | hard9168 | `packages/core/src/commands/memory.ts` ASK | `ASK(missing generated output): Cannot find module '../../generated/git-commit.js'` | generated, load | load-failure |
 
-## 2. The model
+## 2. The model (`exec/world.mjs`, design `langs/ts/design/w9cs-world-model.md`)
 
-See `langs/ts/design/w9cs-world-model.md`: one world value `{ provenance, at, declared, recorded, answer }`, one table
-of rows (`exec/world.mjs`), one rule set read by the loader, the reach, the writer and the record.
+One world value `{ kind, name, at, answer }`: the provenance kind is read off a declaration or a resolution
+(`globalKind`: the sandbox's own table `HOST_ROWS`, a fresh realm's intrinsics, the sandbox's registered names, w9co's
+platform set, the default libs, exec/bridge.mjs; `lackingKind` / `moduleKind`: the loader's resolution), never off a
+repository's name. Four consumers read the rows:
+
+- **the loader** (`exec/new-unit.mjs loadCandidate`): a module the checkout lacks that is the world's (`generated`,
+  `asset`, `undeclared`) is a handle, as the pair path always answered it (`lackingAnswered`); a free name at load the
+  host sets (a `bridge` name, a `bootstrap` name the repository defines, w9cp) is set on the global object and the module
+  evaluated again, as `run.mjs loadDefining` does (`freeNameAnswered`, one name per pass); the wrapper's `__dirname` and
+  `__filename` are bound at the module's start (`wrapperPrelude`). The one kind refused stays `missing` (a relative
+  file no build writes); a test module stays the runner's.
+- **the reach** (`unitWorld`, `graphWorld`): `HANDLE_GLOBALS` is gone; a world global is one the sandbox answers
+  (`isWorldGlobal`), a naming of it through a trap is no stop (`trapAnswered`, w9co's `platformTrap` generalised); a
+  module constant made at load from a world value with no trap at the read is tainted by the value's kind (`a bridge
+  global binding`, `a loader binding`, `a host global binding`, `a generated module binding`), as a package's binding is
+  tainted by its import; a module whose model is quiet (`path`) taints nothing; a name declared only ambiently
+  (`declare const chrome`) is the host's.
+- **the writer** (`exec/new-test.mjs`): a member of a host global read or called is the `member` stub (`memberStub`:
+  defined on the object to lean's value or to a spy, put back however the case ends); a stub of a build output the
+  checkout lacks is refused by its kind (the repository's runner cannot resolve the file here); an undeclared package is
+  stubbed as a declared one; w9cq's load stubs and bound handles are kept as rows.
+- **the record**: a NEW row carries `new:world` (`noteWorld`, `pathKind`): every world value the inputs met by kind,
+  name, when and answer, counted; the census script reads it (`census.py --certs`).
+
+The in-flight lanes' branches are merged in as rows: w9co (`exec/fakes/web/platform.mjs`, the platform set; its
+`platformTrap` is now the general trap rule), w9cq (`loadsOf`, `boundOf`, `handleStub`: the `load` and `binding`
+stubs), w9cp (`exec/repo-map.mjs`: `bootstrapGlobal` is the loader's `bootstrap` row in `loadCandidate`; its `run.mjs`
+hook for the pair path is still the lead's, below).
+
+### 2a. Pairs, red on ba9f05c29a (worktree `/root/da-bench/w9cs/work/base`, the same files) then green
+
+| pair | unit | ba9f05c29a | lane head |
+|---|---|---|---|
+| world_lacking | label | ASK(missing generated output): Cannot find module './generated/version.js' | NEW, a test from the closed call (the generated module's call refused as a stub by its kind), new:world: generated, undeclared, asset |
+| world_lacking | width | ASK(missing generated output) | NEW, a test with `vi.mock("measure-kit")` (the undeclared package) |
+| world_lacking | buildTag | ASK(missing generated output) | NEW, refused: `a generated module binding \`BUILD_ID\` is read without a trap` |
+| world_lacking | bannerFor | ASK(missing generated output) | NEW, refused: `an asset module binding \`banner\` is read without a trap` |
+| world_wrapper | assetPath | ASK(CommonJS wrapper): __dirname is not defined | NEW, refused: `a loader binding \`ROOT\` is read without a trap` (lean's own place is no value a test asserts) |
+| world_wrapper | sameFolder | ASK(CommonJS wrapper) | NEW, refused: `names __filename` |
+| world_free_global | tag | ASK(platform global): chrome is not defined | NEW, refused: `a bridge global binding \`DEV\` is read without a trap` |
+| world_free_global | key | ASK(platform global) | NEW, refused: `a bridge global binding \`EXTENSION\` is read without a trap` |
+| world_free_global | host | ASK(platform global) | NEW, a test (`typeof Window`: the platform set, w9co) |
+| world_host_trap | shellFor | NEW, refused: `names process (candidate.ts:9)` | NEW, a test with `Object.defineProperty(process, "platform", { value: "linux", ... })` and its restore |
+| world_host_trap | relativeToCwd | NEW, refused: `names process (candidate.ts:13)` | NEW, a test with `process_cwdStub = vi.fn().mockReturnValueOnce("/app")` defined on `process`, its calls asserted |
+| world_host_trap | hasProcess | NEW, refused: `names process` | NEW, refused: `names process` (a value use: the stop kept) |
+
+The base lines, verbatim (`/root/da-bench/w9cs/work/base/langs/ts/check.mjs --candidate ... --unit ... --n 30 --json`):
+
+    world_lacking label ASK /root/da-bench/w9cs/work/pairs-base/world_lacking/candidate.ts: ASK(missing generated output): Cannot find module './generated/version.js'
+    world_wrapper assetPath ASK /root/da-bench/w9cs/work/pairs-base/world_wrapper/candidate.ts: ASK(CommonJS wrapper): __dirname is not defined
+    world_free_global tag ASK /root/da-bench/w9cs/work/pairs-base/world_free_global/candidate.ts: ASK(platform global): chrome is not defined
+    world_host_trap shellFor NEW None
+        new:coverage test 30 call(s), 30 of them asking lean's world, none a test can restate: 30 a call that asks the world where no stub answers (needs a stub of a surface no test stubs: the unit's reach: names process (cand
+    world_host_trap relativeToCwd NEW None
+        new:coverage test 30 call(s), 30 of them asking lean's world, none a test can restate: 30 a call that asks the world where no stub answers (needs a stub of a surface no test stubs: the unit's reach: names process (cand
+
+On the lane head (`tests/run.mjs --pair <name>`, JOBS=2, nice 15):
+
+    world_lacking      | TOTAL | 8 checks | ALL PASS |
+    world_wrapper      | TOTAL | 4 checks | ALL PASS |
+    world_free_global  | TOTAL | 6 checks | ALL PASS |
+    world_host_trap    | TOTAL | 6 checks | ALL PASS |
+
+### 2b. Breaks (tests/break.mjs: `w9cs-world-loader`, `w9cs-world-trap`, `w9cs-world-member`, `w9cs-world-record`)
+
+    node tests/w9cs-world-model.mjs            w9cs: 11 checks, 0 failed          (exit 0)
+    node tests/w9cs-world-model.mjs --break    w9cs: 6 checks under their breaks, 0 failed   (exit 0; each row red under its LEAN_BREAK)
