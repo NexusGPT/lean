@@ -344,3 +344,22 @@ The 61 dev units whose base re-lint (section 1c) names type-assertion or non-nul
 - The 2 other units that left type-assertion now stop first at key-order (Checkmate#4008 and #4013 `httpProvider.test.ts describe(HttpProvider)#1`): emission reaches further and meets the next guard. No unit that kept its rules gained one.
 - non-null-assertion: 9 findings fewer, no unit freed. In these units the remaining `x!` are read by the unit itself (a declaration `const b = options.bbox!`, an operand), which the payload reading or a later lever must take. Its census weight at head (13 alone of 510 re-linted) moved by 0 units in this sample; the lever is general (any `x!` an outside call receives), but every unit here also holds another `x!`.
 - The re-lint covers 800 of the 3,872 dev units (Checkmate, svelte, gemini-cli, immich), paused to give the battery to the quick set. Resume: `scripts/census_all.sh /root/da-bench/w9cu/work/lean-base /root/da-bench/w9cu/work/census-base <the other 6 repositories>` (it skips the units already in each output file), then the same with the head on the units naming either rule.
+
+## 7. Checks after merging the shared head 8a0b7d9b6e (merge 5788ae7018; the shared head moved from ba9f05c29a during the lane: w9cr and w9cm landed)
+```
+opaque-unit --break exit 1
+new-unit-test exit 0: new-unit-test: 65 checks, 0 failed
+w9bb-hard-ask exit 0: w9bb-hard-ask: 7 checks, 0 failed
+w9bk-cpu-budget exit 0: w9bk-cpu-budget: 9 checks, 0 failed
+w9bm-world-decided exit 0: w9bm-world-decided: 26 checks, 0 failed
+w9bs-bounded-runs exit 0: w9bs-bounded-runs: 20 checks pass
+w9cm-read-after-call exit 0: ok   a literal handed to an outside call, then a push on an array of any values: translated
+w9cr-strictness exit 0: w9cr-strictness: 4 checks, 0 failed
+pair held_callee_forms exit 0: | TOTAL | 20 checks | ALL PASS |
+pair held_callee_args exit 0: | TOTAL | 6 checks | ALL PASS |
+pair nonnull_handed exit 0: | TOTAL | 10 checks | ALL PASS |
+pair type_assertions exit 0: | TOTAL | 45 checks | ALL PASS |
+pair non_null exit 0: | TOTAL | 5 checks | ALL PASS |
+pair narrow_in exit 0: | TOTAL | 11 checks | ALL PASS |
+```
+The quick set (section 5) and the census after (section 6) were measured on 7219cba547, before this merge; they are not re-run on the merge.
