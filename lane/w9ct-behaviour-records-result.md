@@ -190,3 +190,103 @@ index 0548073a56..e4d90b122f 100644
  // the sides differ only in requests to a same-package module whose load failed (sandbox: the alias fallback): with those
  // requests removed from both traces everything else is equal (outcome, heap, receiver, pending, the other requests);
 ```
+
+## 3. Checks (battery 1: `/root/da-bench/w9ct-behaviour-records/work/battery1.sh`, nice 15, JOBS=2, heap 3 GB, under the LIFT; every summary line verbatim)
+
+```
+=== node tests/w9ct-behaviour-records.mjs 08:44:10
+every check passed
+=== exit 0 08:44:13
+=== node tests/w9ct-behaviour-records.mjs --break 08:44:13
+every check passed
+=== exit 0 08:48:35
+=== node tests/opaque-unit.mjs --break 08:48:35
+=== exit 1 08:48:36
+=== node tests/new-unit-test.mjs 08:48:36
+new-unit-test: 65 checks, 0 failed
+=== exit 0 09:10:27
+=== node tests/new-unit-test.mjs --break 09:10:27
+new-unit-test --break: 48 checks, 0 failed
+=== exit 0 09:23:54
+=== node tests/w1h-new-units.mjs 09:23:54
+=== exit 0 09:29:15
+=== node tests/w1h-new-units.mjs --break 09:29:15
+=== exit 1 09:43:12
+=== node tests/w9k-new-code.mjs 09:43:12
+=== exit 0 09:45:29
+=== node tests/w9k-new-code.mjs --break 09:45:29
+=== exit 0 09:58:13
+=== node tests/run.mjs --pair new_unit_fault 09:58:13
+| TOTAL | 26 checks | ALL PASS |
+=== exit 0 09:58:17
+=== node tests/run.mjs --pair new_unit_shape 09:58:17
+| TOTAL | 16 checks | ALL PASS |
+=== exit 0 09:58:19
+=== node tests/run.mjs --pair new_unit_test 09:58:19
+| TOTAL | 2 checks | ALL PASS |
+=== exit 0 09:58:24
+=== node tests/run.mjs --pair new_unit_test_inputs 09:58:24
+| TOTAL | 6 checks | ALL PASS |
+=== exit 0 09:59:12
+=== node tests/run.mjs --pair new_unit_facts 09:59:12
+| TOTAL | 30 checks | ALL PASS |
+=== exit 0 09:59:15
+=== node tests/run.mjs --pair reach_statements 09:59:15
+| TOTAL | 3 checks | ALL PASS |
+=== exit 0 09:59:42
+=== node tests/run.mjs --pair reach_site 09:59:42
+| TOTAL | 3 checks | ALL PASS |
+=== exit 0 10:00:00
+=== node tests/run.mjs --pair reach_lead 10:00:00
+| TOTAL | 4 checks | ALL PASS |
+=== exit 0 10:00:22
+=== node tests/run.mjs --pair reach_lead_site 10:00:22
+| TOTAL | 4 checks | ALL PASS |
+=== exit 0 10:00:43
+=== node tests/run.mjs --pair callee_fact 10:00:43
+| TOTAL | 7 checks | ALL PASS |
+=== exit 0 10:02:14
+=== node tests/run.mjs --pair cex_string_literal 10:02:14
+| TOTAL | 6 checks | 2 FAILED |
+=== exit 1 10:02:54
+=== node tests/run.mjs --pair cex_no_witness 10:02:54
+| TOTAL | 8 checks | ALL PASS |
+=== exit 0 10:04:36
+=== node tests/run.mjs --pair world_guard_path 10:04:36
+| TOTAL | 1 checks | ALL PASS |
+=== exit 0 10:04:42
+=== node tests/run.mjs --pair omitted_args_unit 10:04:42
+| TOTAL | 2 checks | ALL PASS |
+=== exit 0 10:04:48
+```
+
+The lane's own rows, verbatim (`node tests/w9ct-behaviour-records.mjs`, then `--break`):
+
+```
+PASS behaviour_gap: | TOTAL | 6 checks | ALL PASS
+PASS behaviour_agree: | TOTAL | 1 checks | ALL PASS
+PASS behaviour_unreached: | TOTAL | 1 checks | ALL PASS
+PASS behaviour_gap under LEAN_BREAK=behaviour-gaps (red wanted): | TOTAL | 6 checks | 2 FAILED
+PASS behaviour_gap under LEAN_BREAK=behaviour-record (red wanted): | TOTAL | 6 checks | 6 FAILED
+PASS behaviour_agree under LEAN_BREAK=behaviour-gaps (red wanted): | TOTAL | 1 checks | 1 FAILED
+PASS behaviour_agree under LEAN_BREAK=behaviour-record (red wanted): | TOTAL | 1 checks | 1 FAILED
+PASS behaviour_unreached under LEAN_BREAK=behaviour-gaps (red wanted): | TOTAL | 1 checks | 1 FAILED
+PASS behaviour_unreached under LEAN_BREAK=behaviour-record (red wanted): | TOTAL | 1 checks | 1 FAILED
+```
+
+Two reds, both on the shared head too (the same pair, the same command, on `/root/runs/merge-w9aj` at ba9f05c29a):
+
+- `tests/w1h-new-units.mjs --break` exit 1: `FAIL new_unit_test (LEAN_BREAK=pr-tests): 2 checks, 0 failed` and
+  `(LEAN_BREAK=closed-test)`: the pair stays green under those two breaks. On the shared head:
+  `LEAN_BREAK=pr-tests node tests/run.mjs --pair new_unit_test` -> `| TOTAL | 2 checks | ALL PASS |` (w9by3's suite
+  report lists `w1h-breaks` among the rows failing on both of its trees).
+- `tests/run.mjs --pair cex_string_literal`: `| pair | cex_string_literal | lane B route PASS-bounded | FAIL | | WITNESS`
+  and `| pair | cex_string_literal | counterexample route WITNESS | FAIL | | WITNESS | A: - | B: WITNESS | step - |
+  source search, value null`: lane B's search (w9bm's meets) now spells `PREFIX + 'debug'` itself, so the pair's
+  expectation of a counterexample WITNESS is stale. On the shared head the same two rows fail the same way
+  (`| TOTAL | 6 checks | 2 FAILED |`).
+
+`node tests/opaque-unit.mjs --break` exits 1 (wanted). The full `tests/run.mjs` suite was not run (31 jobs by default;
+at JOBS=2 under the lead's two hour runs it would not finish in this session): the rows above are the ones the lane's
+files reach (the new-unit writer and runner, the w1h, w9k, w9ct check files, the reach, callee-fact, counterexample,
+world and omitted-args pairs).
