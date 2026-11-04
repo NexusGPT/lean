@@ -277,3 +277,34 @@ nice -n 15 python3 -I bench/hour.py --set hard --only 'sveltejs__svelte#17885~h2
 | three ids (one.py) | PASS-bounded, WITNESS, WITNESS | PASS-bounded, WITNESS, WITNESS |
 | quick set flips | not measured | not measured |
 
+
+## 4. After merging the shared head ba9f05c29a (merge 00102691da; conflicts in tests/break.mjs, typed.mjs, lint/directives.mjs, both sides kept)
+
+```
+w9cr-strictness exit 0
+w9cr-strictness --break exit 0
+opaque-unit --break exit 1
+tests/new-unit-test.mjs exit 0
+| budget-clock-cpu | a run of spinning units under --time-budget 8 --unit-seconds 4 runs the first and stops on its group's CPU, the reason naming the clock | exit 0, 211 s of wall; stop {"reason":"time-budget (cpu 29 s of 8, wall 210 s, load 104 on 32 cores)","reached":1,"total":3,"clock":"cpu","cpuSeconds":29,"wallSeconds":210,"load":103.8,"cores":32} | PASS |
+| (no break) | the same run without LEAN_BUDGET_CLOCK stops by the wall clock, as before | exit 0; stop {"reason":"worker-timeout","clock":"wall","guard":"wall","cpuSeconds":null,"wallSeconds":null,"load":null,"cores":null} | FAIL |
+| budget-clock-worker | a supervised child that sleeps 4 s burning no CPU outlives a deadline of 2 s | worker exit {"state":"incomplete-artifact","exit":0,"signal":null} | PASS |
+| budget-clock-worker | a supervised child that spins (with a spinning child of its own) is killed at 2 s of the group's CPU, its child with it | worker exit {"state":"timeout","exit":null,"signal":"SIGKILL","clock":"cpu","guard":"cpu","reason":"worker-timeout (cpu 2 s of 2, wall 3 s, load 90 on 32 cores)","cpuSeconds":2,"wallSeconds":3,"load":89.5,"cores":32}; its spinning child killed; 5 s of wall | PASS |
+| budget-clock-worker | a supervised child that sleeps on is stopped by the stall guard (3 s here), not by its deadline | worker exit {"state":"timeout","exit":null,"signal":"SIGKILL","clock":"cpu","guard":"stall","reason":"worker-stalled (cpu 0 s in 3 s of wall, under 1 s; cpu 0 s of 100, wall 3 s, load 88 on 32 cores)","cpuSeconds":0,"wallSeconds":3,"load":88.3,"cores":32}; 4 s of wall | PASS |
+w9bk-cpu-budget: 9 checks, 1 failed
+tests/w9bk-cpu-budget.mjs exit 1
+w9bm-world-decided: 26 checks, 0 failed
+tests/w9bm-world-decided.mjs exit 0
+tests/w9bs-bounded-runs.mjs exit 0
+w9ca-reading-store: 4 checks, 0 failed
+tests/w9ca-reading-store.mjs exit 0
+repo_null_checks | TOTAL | 7 checks | ALL PASS |
+repo_types_global | TOTAL | 5 checks | ALL PASS |
+repo_lib_promise | TOTAL | 10 checks | ALL PASS |
+repo_check_js | TOTAL | 5 checks | ALL PASS |
+repo_drawn_untyped | TOTAL | 1 checks | ALL PASS |
+```
+
+w9bk's one failed row (`(no break)`: "the same run without LEAN_BUDGET_CLOCK stops by the wall clock") read
+`worker-timeout` instead of `time-budget` at load 88. Run again alone (load 74): `w9bk-cpu-budget: 9 checks, 0 failed`,
+exit 0. It is a wall-clock row on a loaded machine and touches none of this lane's files. The full pair suite
+(`tests/run.mjs` with JOBS=2) was not run: the quick set came first in the order, and it was stopped on the disk line.
