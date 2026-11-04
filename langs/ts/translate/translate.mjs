@@ -5253,9 +5253,10 @@ lemma JsMaskJoinEq(u: bv32, m: bv32) ensures u & ((m << 1) | 1) == (u & 1) | (((
   }
   // the arguments of a call to a same-file unit, shaped to its parameters: a defaulted parameter takes Some(v) or None
   const thisParamOf = (u) => !!(u && u.params && u.params[0] && ts.isIdentifier(u.params[0].name) && u.params[0].name.text === 'this') && u.params[0]; // the declared receiver of a free function (TypeScript's `this` parameter)
-  function unitArgs(callee, n, argNodes = n.arguments, sig = checker.getResolvedSignature(n), shift = 0) { // shift: how many leading parameters of the callee the signature does not list (its `this`)
+  function unitArgs(callee, n, argNodes = n.arguments, sig = checker.getResolvedSignature(n), shift = 0, held = null) { // shift: how many leading parameters of the callee the signature does not list (its `this`); held: the parameter indices a second reading takes at Any (heldVariantCall)
     const out = [];
     callee.params.forEach((p, i) => {
+      if (held?.has(i)) { out.push(expr(argNodes[i], anyTarget())); return; } // a plain named parameter read at Any (common.mjs heldCall)
       if (p.dotDotDotToken) { // a rest parameter: the remaining arguments as one sequence (a single spread passes it as it is)
         const restArgs = argNodes.slice(i);
         const rt = typeOf(p.name); const et = isArrayLike(checker, rt) ? (checker.getTypeArguments(rt)[0] ?? checker.getIndexTypeOfType(rt, ts.IndexKind.Number)) : null;
@@ -5620,10 +5621,12 @@ lemma JsMaskJoinEq(u: bv32, m: bv32) ensures u & ((m << 1) | 1) == (u & 1) | (((
     }
     if (recv.kind === K.ThisKeyword && (classOf(currentUnit) || literalOf(currentUnit))) {
       const callee = ownUnit(currentUnit, name);
+      if (callee && thisRequest(currentUnit, name) && heldCall(checker, n)) fail(n, `type-assertion: \`${n.getText().slice(0, 60)}\` hands a value whose type nothing checked to ${name}, or reads its held result, and a subclass may replace ${name} (its own reading at Any would not be the one that runs)`);
       if (callee && thisRequest(currentUnit, name)) { const T = selfType(currentUnit); return externalCall(`${awaited ? 'await_' : ''}${mangle(T)}_${name}_held${heldKey(checker.getTypeAtLocation(currentUnit.cls.name))}`, n, [...n.arguments], SELF, T, true); } // the m the receiver's chain finds: a subclass another file declares may hold it
       if (callee) {
-        const args = unitArgs(callee, n);
         const selfArg = callee.cls ? (callee.isStatic ? [] : [SELF]) : hasSelf(callee) ? [SELF] : []; // a literal sibling takes the receiver when it reads it
+        { const hv = heldCall(checker, n); if (hv && hv.decl === callee.fn) { if (failedUnits.has(callee.name)) fail(n, `callee ${callee.name} was not translated`); return heldVariantCall(callee, n, hv, selfArg); } } // a held value handed to a sibling method, or its result held: the method read once more at Any (sealed: thisRequest above took the overridable ones)
+        const args = unitArgs(callee, n);
         if (effectfulUnits.has(callee.name)) {
           if (!unitEffectful()) fail(n, 'internal: effectful method called from a pure method');
           let rt = checker.getSignatureFromDeclaration(callee.fn).getReturnType(); if (isPromiseT(rt) && !(isHandleT(rt) && promiseHandleUnit(callee))) rt = checker.getTypeArguments(rt)[0];
@@ -7989,21 +7992,28 @@ ${indentBlock(wrapLet(`var ${dn(x.text)}: ${T} := ${answer}.value;\n${step}`), 2
   // A same-file unit read once more for a call (common.mjs heldCall): the parameters the call hands a held value read
   // at Any, the result Any when the body's result is held under that reading. Emitted once per reading, by the unit's
   // own emission under that reading, beside it; the caller's translation state is kept around it.
-  function heldVariantCall(callee, n, hv) {
-    if (effectfulUnits.has(callee.name) || mutatedOf(callee).length || recursiveUnits.has(callee.name) || heapT?.isCore(callee) || numericOpaque.has(callee.name) || kindOf.get(callee) === 'method') fail(n, `type-assertion: \`${n.getText().slice(0, 60)}\` hands a value whose type nothing checked to ${callee.name}, or reads its held result, and ${callee.name} is not read once more at Any (it threads the world, mutates a parameter, recurses, or is read by the heap core)`);
+  // The call is built as the ordinary call of the callee is (its world, its receiver, its optional, default and rest
+  // arguments: unitArgs), the held parameters at Any (design/w9cu-language-coverage.md).
+  function heldVariantCall(callee, n, hv, selfArg = []) {
+    if (mutatedOf(callee).length || recursiveUnits.has(callee.name) || heapT?.isCore(callee) || numericOpaque.has(callee.name) || (kindOf.get(callee) === 'method' && !core)) fail(n, `type-assertion: \`${n.getText().slice(0, 60)}\` hands a value whose type nothing checked to ${callee.name}, or reads its held result, and ${callee.name} is not read once more at Any (it threads the world, mutates a parameter, recurses, or is read by the heap core)`);
     const suffix = `_held${hv.held.map((i) => `_${i}`).join('')}${hv.result ? '_r' : ''}`;
     const name = fname(`${callee.name}${suffix}`);
     if (fns.has(`${callee.name}${suffix}`)) fail(n, `type-assertion: a unit named ${callee.name}${suffix} takes the name of ${callee.name}'s reading at Any`);
     if (!heldVariants.has(name)) {
       heldVariants.add(name);
-      const saved = { currentUnit, handedSites, tempCount, faultMode, loopCount, labels: new Map(labelIds), yieldState, pending, rebound, currentSlots, valueOperands, completionMode, objectData, variantMode };
+      const saved = { currentUnit, handedSites, tempCount, faultMode, loopCount, labels: new Map(labelIds), yieldState, pending, rebound, currentSlots, valueOperands, completionMode, objectData, variantMode, worldAfter, worldEnd, worldUsed, worldWrites }; // the caller's world reading too: the callee's emission starts its own
       pending = []; rebound = null; valueOperands = null; completionMode = false; objectData = null;
       variantMode = { u: callee, held: new Set(hv.held.map((i) => callee.params[i])), result: hv.result, suffix };
       try { withHeldParams(variantMode.held, () => emitUnit(callee)); }
-      finally { ({ currentUnit, handedSites, tempCount, faultMode, loopCount, yieldState, pending, rebound, currentSlots, valueOperands, completionMode, objectData, variantMode } = saved); labelIds.clear(); for (const [k, v] of saved.labels) labelIds.set(k, v); }
+      finally { ({ currentUnit, handedSites, tempCount, faultMode, loopCount, yieldState, pending, rebound, currentSlots, valueOperands, completionMode, objectData, variantMode, worldAfter, worldEnd, worldUsed, worldWrites } = saved); labelIds.clear(); for (const [k, v] of saved.labels) labelIds.set(k, v); }
     }
-    const args = callee.params.map((p, i) => hv.held.includes(i) ? expr(n.arguments[i], anyTarget()) : expr(n.arguments[i], typeOf(p.name)));
-    return `${name}(${args.join(', ')})`;
+    const args = unitArgs(callee, n, n.arguments, checker.getResolvedSignature(n), 0, new Set(hv.held));
+    if (!effectfulUnits.has(callee.name)) return `${name}(${[...selfArg, ...args].join(', ')})`;
+    if (!unitEffectful()) fail(n, 'internal: effectful callee in a pure unit');
+    let rt = hv.result; if (!rt) { rt = checker.getSignatureFromDeclaration(callee.fn).getReturnType(); if (isPromiseT(rt) && !(isHandleT(rt) && promiseHandleUnit(callee))) rt = checker.getTypeArguments(rt)[0]; }
+    const value = hoist(`${name}(${[WORLD, ...selfArg, ...args].join(', ')})`, dtype(rt, n));
+    if (!faultMode && completionMode && exceptionUnits.has(callee.name)) pending.push(FAULT_CHECK);
+    return value;
   }
   function emitUnit(u) {
     currentUnit = u;

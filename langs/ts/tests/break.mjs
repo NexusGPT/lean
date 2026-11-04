@@ -191,6 +191,8 @@ export const MECHANISMS = {
   // lane w9ca (tests/w9ca-reading-store.mjs drives them): the per-PR readings a mutant side shares with its parent
   'w9ca-typed-wanted': 'typed.mjs typedReading `wanted` (pr.mjs: the files holding a unit the run checks or refuses): every compared file is decided, as before, not the files a row reads alone (lane w9ca; tests/w9ca-reading-store.mjs)',
   'w9ca-store-verify': 'reading-store.mjs storedReading: a stored reading (LEAN_READING_STORE) is read back on its key alone, not only when every question of its build\'s trace (a file read, a path probed, a folder listed) gets the same answer now, so a change to a file the PR does not touch is read stale (lane w9ca; tests/w9ca-reading-store.mjs)',
+  // lane w9cu (design/w9cu-language-coverage.md; the pair held_callee_forms drives it): a held value's second reading reads every callee form the translator emits
+  'held-variant-forms': 'common.mjs heldVariantUnit + typeAssertion: a same-file callee that is no plain leaf (a method, one calling another same-file unit, one with an optional, default or rest parameter) is not read once more at Any, and its held result is read at its declared type: the hole the second reading closes (lane w9cu)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';

@@ -2545,9 +2545,12 @@ function heldResultType(checker, fn) {
 }
 // A same-file unit called with a held value for a parameter, or whose result is held, is read once more for that call
 // (design/type-assertions.md, 2026-10-30): each such parameter at Any, the body read with it held, and the result Any
-// when the body's result is held under that reading, else the declared type. The callee is a plain unit (a top-level
-// function or function const, no type parameter, plain named parameters) that calls no same-file unit, so its reading
-// at Any is one more leaf; any other callee keeps the call refused.
+// when the body's result is held under that reading, else the declared type. The callee is a unit of the file (a
+// top-level function or function const, or a method of a top-level class called on `this`) with no type parameter,
+// neither async nor a generator, and on no cycle of same-file calls; the second reading is the callee's own emission, so
+// it reads every other form the callee's first reading reads (its calls of other same-file units, each read once more
+// in turn when it is handed a held value; its optional, default and rest parameters) (design/w9cu-language-coverage.md).
+// A held argument goes only to a plain named parameter; any other callee keeps the call refused.
 let heldParams = null; // the parameters (declarations) read at Any while a unit is read once more for a call
 export function withHeldParams(params, f) { const saved = heldParams; heldParams = params; try { return f(); } finally { heldParams = saved; } }
 // the declarations (of locals and parameters) a boundary opaque step writes, read at Any at every read while a file is
@@ -2565,19 +2568,45 @@ function opaqueStepHeld(checker, n) {
 }
 const variantMemo = new WeakMap();
 export function heldVariantUnit(checker, decl) {
-  if (!decl || !ts.isFunctionLike(decl) || !decl.body || !unitFunction(decl) || ts.isMethodDeclaration(decl) || ts.isConstructorDeclaration(decl) || ts.isGetAccessorDeclaration(decl) || ts.isSetAccessorDeclaration(decl)) return false;
+  if (!decl || !ts.isFunctionLike(decl) || !decl.body || !unitFunction(decl) || ts.isConstructorDeclaration(decl) || ts.isGetAccessorDeclaration(decl) || ts.isSetAccessorDeclaration(decl)) return false;
   if (variantMemo.has(decl)) return variantMemo.get(decl);
-  let ok = !decl.typeParameters?.length && !decl.asteriskToken && !(ts.getCombinedModifierFlags(decl) & ts.ModifierFlags.Async) && decl.parameters.every((p) => ts.isIdentifier(p.name) && !p.initializer && !p.questionToken && !p.dotDotDotToken && p.name.text !== 'this');
+  if (broken('held-variant-forms')) { // tests/break.mjs: the forms w9cu reads are called by their declared reading again (the hole the second reading closes)
+    let leaf = !ts.isMethodDeclaration(decl) && decl.parameters.every((p) => ts.isIdentifier(p.name) && !p.initializer && !p.questionToken && !p.dotDotDotToken);
+    const w = (x) => { if (!leaf) return; if (ts.isCallExpression(x) || ts.isNewExpression(x)) { const d = sameFileCallee(checker, x, decl.getSourceFile()); if (d && !isWithin(d, decl)) leaf = false; } ts.forEachChild(x, w); };
+    if (leaf) w(decl.body);
+    if (!leaf) { variantMemo.set(decl, false); return false; }
+  }
+  let ok = !decl.typeParameters?.length && !decl.asteriskToken && !(ts.getCombinedModifierFlags(decl) & ts.ModifierFlags.Async) && !(ts.isMethodDeclaration(decl) && ts.getCombinedModifierFlags(decl) & ts.ModifierFlags.Static) && decl.parameters.every((p) => !(ts.isIdentifier(p.name) && p.name.text === 'this'));
   const sf = decl.getSourceFile();
   const walk = (x) => {
     if (!ok) return;
-    if (ts.isCallExpression(x) || ts.isNewExpression(x)) { let d = null; try { d = checker.getResolvedSignature(x)?.declaration ?? null; } catch { /* unresolved */ } if (d && d.getSourceFile() === sf && !isWithin(d, decl)) ok = false; } // another same-file unit: not a leaf
     if (ts.isIdentifier(x) && x !== decl.name) { let s = null; try { s = checker.getSymbolAtLocation(x); } catch { /* none */ } const d = s?.valueDeclaration; if (d && d.getSourceFile() === sf && (d === decl || (ts.isVariableDeclaration(d) && d.initializer === decl)) ) ok = false; } // a reference to itself
     ts.forEachChild(x, walk);
   };
   if (ok) walk(decl.body);
+  if (ok && onSameFileCycle(checker, decl)) ok = false; // a second reading on a cycle would need fuel (the translator's recursive units)
   variantMemo.set(decl, ok);
   return ok;
+}
+// the same-file function a call or `new` resolves to (a declaration with a body), or null
+function sameFileCallee(checker, x, sf) {
+  let d = null; try { d = checker.getResolvedSignature(x)?.declaration ?? null; } catch { return null; }
+  return d && d.getSourceFile() === sf && ts.isFunctionLike(d) && d.body ? d : null;
+}
+// the unit reaches itself through calls of same-file functions (f calls g calls f)
+function onSameFileCycle(checker, decl) {
+  const sf = decl.getSourceFile(), seen = new Set();
+  const stack = [decl];
+  while (stack.length) {
+    const f = stack.pop();
+    const walk = (x) => {
+      if (ts.isCallExpression(x) || ts.isNewExpression(x)) { const d = sameFileCallee(checker, x, sf); if (d && !isWithin(d, f)) { if (d === decl) seen.add(decl); else if (!seen.has(d)) { seen.add(d); stack.push(d); } } }
+      ts.forEachChild(x, walk);
+    };
+    walk(f.body);
+    if (seen.has(decl)) return true;
+  }
+  return false;
 }
 const isWithin = (d, root) => { for (let q = d; q; q = q.parent) if (q === root) return true; return false; };
 // the reading of a call of a same-file unit once more: { decl, held: parameter indices at Any, result: whether the
@@ -2587,9 +2616,11 @@ export function heldCall(checker, call, seen = new Map()) { // seen: the caller'
   if (!ts.isCallExpression(call)) return null;
   let decl = null; try { decl = checker.getResolvedSignature(call)?.declaration ?? null; } catch { return null; }
   if (!decl || decl.getSourceFile() !== call.getSourceFile() || !heldVariantUnit(checker, decl)) return null;
-  if (call.arguments.length > decl.parameters.length || call.arguments.some((a) => ts.isSpreadElement(a))) return null;
+  if (ts.isMethodDeclaration(decl) && !(ts.isPropertyAccessExpression(call.expression) && call.expression.expression.kind === ts.SyntaxKind.ThisKeyword)) return null; // a method is read once more only on `this` (the translator's own-unit call)
+  if (call.arguments.some((a) => ts.isSpreadElement(a)) || (call.arguments.length > decl.parameters.length && !decl.parameters.at(-1)?.dotDotDotToken)) return null;
   const held = [];
   call.arguments.forEach((a, i) => { if (assertionHeld(checker, a, seen) || opaqueInTypedSlot(checker, a)) held.push(i); });
+  if (held.some((i) => { const p = decl.parameters[i]; return !p || !ts.isIdentifier(p.name) || p.initializer || p.questionToken || p.dotDotDotToken; })) return null; // a held value goes only to a plain named parameter
   const params = new Set(held.map((i) => decl.parameters[i]));
   const result = withHeldParams(params, () => heldResultType(checker, decl)); // the result's real type there, or null
   return held.length || result ? { decl, held, result } : null;
@@ -2639,7 +2670,7 @@ export function typeAssertion(checker, n) {
   if (!n || !ts.isExpression(n)) return null;
   if (ts.isCallExpression(n)) {
     let decl = null; try { decl = checker.getResolvedSignature(n)?.declaration ?? null; } catch { /* unresolved */ }
-    if (decl && decl.getSourceFile() === n.getSourceFile() && ts.isFunctionLike(decl) && unitFunction(decl) && !heldVariantUnit(checker, decl) && returnsHeld(checker, decl)) return `\`${n.getText().slice(0, 60)}\` calls a function whose result is asserted without a check; its value may be of another type than this caller reads; test it in the callee or give its source that type`;
+    if (decl && decl.getSourceFile() === n.getSourceFile() && ts.isFunctionLike(decl) && unitFunction(decl) && returnsHeld(checker, decl) && !heldCall(checker, n) && !broken('held-variant-forms')) return `\`${n.getText().slice(0, 60)}\` calls a function whose result is asserted without a check; its value may be of another type than this caller reads; test it in the callee or give its source that type`;
   }
   if (ts.isParenthesizedExpression(n.parent) || ts.isNonNullExpression(n.parent) || ts.isSatisfiesExpression(n.parent)) return null; // the outermost wrapper owns the report
   if (outsideSlot(checker, n)) return null; // handed to the outside as it is: no reading of the declared type
