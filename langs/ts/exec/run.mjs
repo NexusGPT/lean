@@ -1078,6 +1078,31 @@ async function driveQueue(env, ms, queue, out, spent) {
 
 // an error raised after the unit returned (a fire-and-forget promise, a timer): recorded as an observation, never a crash
 const lateErrors = [];
+// A side's import graph is compiled once, outside any input's bound (the lead, 2026-11-04; tests/lead-cold-load.mjs). The
+// first load of a file pays compileWithSites for every module it imports (siteCompiles memoises them): 4 to 6 s on a
+// large graph, which input 0's bound (ms) charged to the module's own evaluation and reported as a timeout no later
+// input met (the quick set's three.js#35267 rows, timeout-class on every merge gate). The warm load runs in a throwaway
+// environment with no bound; its observations are discarded, and what it leaves (late errors, continuations) is
+// drained before the timed load. The record names what it paid (bound.coldLoad: ms, files compiled).
+// LEAN_BREAK=cold-load skips it: input 0 pays the compile inside its bound again.
+const coldLoads = new Map();
+const coldKey = (side) => `${side.file}\u0000${probes ? 'probes' : ''}`;
+export const coldLoadOf = (side) => coldLoads.get(coldKey(side)) ?? null;
+async function warmCompile(side, root) {
+  if (broken('cold-load')) return null;
+  const key = coldKey(side);
+  if (coldLoads.has(key)) return coldLoads.get(key);
+  const t0 = Date.now(), before = siteCompiles.size;
+  const env = new Environment(0);
+  const box = sandbox(env, root);
+  try { box.load(side.file); } catch { /* the timed load reports what the module does; the warm load only compiles */ }
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  lateErrors.length = 0;
+  const paid = { ms: Date.now() - t0, files: siteCompiles.size - before };
+  coldLoads.set(key, paid);
+  return paid;
+}
 let runsInFlight = 0; // unit runs in this process (runPairInProcess): an error that escapes one of them is the unit's
 const lateHook = (kind) => (e) => { if (runsInFlight > 0) { lateErrors.push(String(e && e.message || e)); return; } process.stderr.write(`lean: ${kind} outside a unit run: ${e && e.stack ? e.stack : String(e)}\n`); process.exit(1); }; // outside a run the error is the importing script's own: printed, exit 1, never swallowed
 if (!globalThis.__leanLateHooks) { globalThis.__leanLateHooks = true; process.on('unhandledRejection', lateHook('unhandled rejection')); process.on('uncaughtException', lateHook('uncaught exception')); }
@@ -1717,6 +1742,7 @@ const moduleSideOf = (file) => {
   return { file: path.resolve(file), statements };
 };
 async function observeModule(side, i, seed, ms, root) {
+  await warmCompile(side, root); // the import graph compiled once, outside this input's bound
   const env = new Environment(seed * 7919 + i);
   const box = sandbox(env, root);
   const marks = []; let bindings = null;
@@ -1798,6 +1824,7 @@ async function runModuleUnit(opts) {
     if (extra.over(diffs)) break;
     step('module', i);
     const oP = await observeModule(sides.parent, i, seed, ms, roots.parent), oC = await observeModule(sides.candidate, i, seed, ms, roots.candidate);
+    if (i === 0) bound.coldLoad = { parent: coldLoadOf(sides.parent), candidate: coldLoadOf(sides.candidate) }; // what the warm loads paid (ms, files), outside the bound
     if (oP.harness === 'timeout' && oC.harness === 'timeout') { skipped.push(i); continue; }
     if (oP.harness || oC.harness) { const reason = `input ${i}: ${oP.harness ? 'parent ' + oP.harness : 'candidate ' + oC.harness}`; if (extra.past) { stopped = reason; break; } return { verdict: 'ASK', unit, reason, bound }; } // past the first witness a harness stop ends the draws
     const cP = comparable(oP, oC), cC = comparable(oC, oP);
@@ -1825,6 +1852,7 @@ async function newModuleUnit(opts) {
   for (let i = 0; i < n; i++) {
     step('module', i);
     const o = await observeModule(side, i, seed, ms, root);
+    if (i === 0) bound.coldLoad = { candidate: coldLoadOf(side) };
     if (o.harness) return { ...base, verdict: 'ASK', loaded: i > 0, inputs: i, faults, reason: `input ${i}: candidate ${o.harness}`, bound };
     if (Object.hasOwn(o.outcome, 'threw')) { faults++; if (faultExamples.length < 3) faultExamples.push({ input: i, error: o.outcome.threw, where: { kind: 'module statement', candidate: lastEntered(side, o) ? siteLines(lastEntered(side, o).site) : null } }); }
     const shape = { outcome: Object.hasOwn(o.outcome, 'threw') ? 'threw' : 'evaluated', trace: o.trace.map(({ op, path }) => ({ op, path })), pending: o.pending.map((x) => x.op) };
