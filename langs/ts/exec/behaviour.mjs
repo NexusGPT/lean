@@ -29,12 +29,13 @@ const errorText = (e) => (e && typeof e === 'object' ? `${e.$error ?? 'Error'}${
 // one input of a record: `hits` is the side's probe hits after the call (env.siteState.hits), `admitted` the declared
 // types' verdict on the input ('yes', 'no', 'stand-in', 'unknown'), `asked` whether the call reached the world
 export function inputEntry(record, { i, family = null, step = null, args = null, receiver = null, admitted = 'unknown', observation = null, hits = null, asked = false, via = null, differs = null }) {
+  if (!record) return null; // LEAN_BREAK=behaviour-record: nothing is written
   const ids = new Set(record.statements.map((s) => s.id));
   const completed = hits ? record.statements.filter((s) => hits.has(s.id)).map((s) => s.id) : null;
   const taken = hits ? [...hits].filter((h) => !ids.has(h) && h.startsWith(`${record.tag}:`)) : null;
   return { i, family, step, args, receiver, admitted, outcome: outcomeOf(observation), completed, taken, asked, ...(via ? { via } : {}), ...(differs !== null ? { differs } : {}) };
 }
-export function addInput(record, entry) { if (record) record.inputs.push(entry); return entry; }
+export function addInput(record, entry) { if (record && entry) record.inputs.push(entry); return entry; }
 export function addStop(record, kind, reason) { if (record) record.stops.push({ kind, reason }); }
 
 // ----- the statement table: per statement of the unit, the inputs that complete it and the ones that separate -----
