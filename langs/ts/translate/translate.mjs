@@ -6331,19 +6331,32 @@ lemma JsMaskJoinEq(u: bv32, m: bv32) ensures u & ((m << 1) | 1) == (u & 1) | (((
     }
     if (ts.isBinaryExpression(e) && ts.isElementAccessExpression(e.left) && ts.isIdentifier(e.left.expression)) {
       const arr = e.left.expression; const t = baseOf(typeOf(arr));
+      // an element write after a call that may change the object (common.mjs worldForm 'write', design/w9cm-read-after-call.md):
+      // written into the object as the world holds it, read after the key and the value are, and the world told the
+      // new state, as a one-level field write is (pathUpdate). LEAN_BREAK=element-world-write: into the value before the call
+      const nowArr = worldAfter?.get(arr) === 'write' ? nowOf(arr) : null;
+      if (nowArr) worldUsed.add(arr);
+      const live = nowArr && !broken('element-world-write');
+      const base = () => { if (!live) return dn(arr.text); pending.push(nowArr.line); return nowArr.t; }; // called after the key and the value are read
+      const told = (value) => {
+        if (!live) return [arr.text, value, arr];
+        const pv = `pw${tempCount++}_`;
+        pending.push(`var ${pv}: ${nowArr.d} := ${value};`, `var ${WORLD} := ${external('put', ['World', nowArr.d], 'World')}(${WORLD}, ${pv});`);
+        return [arr.text, pv, arr];
+      };
       const ix = !isArrayLike(checker, t) ? stringIndex(t) : null;
       if (ix) { // a local dictionary: the map gains or replaces a key, a new key taking its place in property order on the ordered carrier
         const pw = protoKeyWrite(checker, e.left.argumentExpression, e.right);
         if (pw === 'prototype') fail(e, 'prototype: a key that may be \'__proto__\' with an object or null value replaces the prototype');
-        const key = outerParens(expr(e.left.argumentExpression)), val = outerParens(expr(e.right, ix.type)), m = dn(arr.text), ordered = !!dictCarrier(arr);
+        const key = outerParens(expr(e.left.argumentExpression)), val = outerParens(expr(e.right, ix.type)), m = base(), ordered = !!dictCarrier(arr);
         const put = (k) => ordered ? `DictPut(${m}, ${k}, ${val})` : `${m}[${k} := ${val}]`;
-        if (pw === 'free') return [arr.text, put(key), arr];
+        if (pw === 'free') return told(put(key));
         // a primitive written to '__proto__' of a dictionary without that own key reaches the setter of Object.prototype, which ignores it
         const pk = `pk${tempCount++}_`;
-        return [arr.text, `(var ${pk} := ${key}; if ${pk} == ${strEsc('__proto__')} && ${pk} !in ${m}${ordered ? '.m' : ''} then ${m} else ${put(pk)})`, arr];
+        return told(`(var ${pk} := ${key}; if ${pk} == ${strEsc('__proto__')} && ${pk} !in ${m}${ordered ? '.m' : ''} then ${m} else ${put(pk)})`);
       }
       if (!isArrayLike(checker, t)) fail(e, 'index assignment on a non-array');
-      return [arr.text, `${dn(arr.text)}[${index(e.left.argumentExpression)} := ${outerParens(expr(e.right, checker.getTypeArguments(t)[0]))}]`, arr];
+      { const k = index(e.left.argumentExpression), val = outerParens(expr(e.right, checker.getTypeArguments(t)[0])); return told(`${base()}[${k} := ${val}]`); }
     }
     const assigned = ts.isBinaryExpression(e) ? e.left : isUpdate(e) ? e.operand : null;
     const setter = assigned && accessorOf(assigned, 'set');
@@ -7971,6 +7984,20 @@ ${indentBlock(wrapLet(`var ${dn(x.text)}: ${T} := ${answer}.value;\n${step}`), 2
   // calls that run no outside code while the unit runs: a React hook registers or reads (an effect hook's callback runs after the render), a Promise combinator adopts its arguments in later jobs
   function quietCall(n) { return !!reactHook(checker, n) || PROMISE_COMBINATORS.has(n.expression?.getText?.(sf) ?? ''); } // runs no outside code while the unit runs: a React hook, a Promise combinator
   function sameFileCallUnit(n) { if (!ts.isCallExpression(n)) return null; const f = n.expression; if (ts.isIdentifier(f) && originOf(checker, f, sf, currentUnit?.node ?? null).kind === 'unit') return fns.get(f.text) ?? null; if (ts.isPropertyAccessExpression(f) && f.expression.kind === K.ThisKeyword && currentUnit) return ownUnit(currentUnit, f.name.text); if (ts.isPropertyAccessExpression(f) && (f.name.text === 'call' || f.name.text === 'apply') && ts.isIdentifier(f.expression) && originOf(checker, f.expression, sf, currentUnit?.node ?? null).kind === 'unit') return fns.get(f.expression.text) ?? null; return null; } // `h.call(r, x)` of a same-file unit is that unit (declarations, not consts: emitUnit runs before this point of the file is reached)
+  // the same-file unit a call names, read through for the read after the call (common.mjs readAfterCall reachedHands,
+  // design/w9cm-read-after-call.md case 1): its body, whether it is generic, and the effect test inside it; `within` the
+  // unit the call sits in (null: the unit read now). null: no such unit, a this-call a subclass may replace
+  function reachedCallee(q, within) {
+    const was = currentUnit; if (within) currentUnit = within;
+    try {
+      const cu = sameFileCallUnit(q);
+      if (!cu || !cu.fn?.body) return null; // an opaque body too: what it hands the outside is read off its text, as its reading is not
+      const f = q.expression;
+      if (ts.isPropertyAccessExpression(f) && f.expression.kind === K.ThisKeyword && thisRequest(currentUnit, f.name.text)) return null;
+      const effect = (n) => { const w0 = currentUnit; currentUnit = cu; try { if (!isEffectCall(n)) return false; const c2 = sameFileCallUnit(n); return !c2 || reachesOutside(c2); } finally { currentUnit = w0; } };
+      return { unit: cu, body: cu.fn.body, generic: !!(cu.fn.typeParameters?.length || cu.cls?.typeParameters?.length), effect };
+    } finally { currentUnit = was; }
+  }
   // does the unit (or a same-file unit it calls) make a call that runs outside code? a cycle counts as yes
   function reachesOutside(u) {
     const outsideMemo = (reachesOutside.memo ??= new WeakMap()); // keyed by unit objects: a translation of another file never shares one
@@ -8059,7 +8086,7 @@ ${indentBlock(wrapLet(`var ${dn(x.text)}: ${T} := ${answer}.value;\n${step}`), 2
       const moduleShape = moduleUnitShape(u);
       let body0, usedModuleOpaque = moduleShape.opaque;
       const savedPending = pending, savedHelpers = coreHelpers.length;
-      try { if (!moduleShape.opaque && !accessorOpaque.has(u.name)) { worldAfter = new Map(); worldEnd = new Set(); worldUsed = new Set(); worldWrites = new Set(); const rc = readAfterCall(checker, sf, u, { fact: calleeFacts ? (q) => calleeFacts.decide(q) : undefined, factUsed: (f) => assumeLines.add(`// ASSUME ${fname(u.name)}: ${f.text}`), effect: (n) => { if (!isEffectCall(n)) return false; const cu = sameFileCallUnit(n); return !cu || reachesOutside(cu); }, typeOf, worldRead: (m) => isWorldField(m) || isInstanceWorldField(m) || isEffectCall(m), worldName: (x) => ts.isIdentifier(x) && !!moduleState(checker, x, sf), quiet: quietCall, deferred: (q) => EFFECT_HOOKS.has(reactHook(checker, q) ?? ''), rebinds: (st) => siteHere(st), opaque: (st) => siteHere(st) || !!tailOf(u)?.stmts?.includes(st) || (ts.isTryStatement(st) && !exactTry(st)) || ((ts.isSwitchStatement(st) || ts.isIterationStatement(st, false)) && isOpaqueStmt(st)) || (ts.isLabeledStatement(st) && isOpaqueStmt(st.statement)), freshAlone: (a) => { const id = identityOf(a); return id.kind === 'fresh' && (partsPrim(madeT(id.site)) || freshTree(id.site)); }, after: worldAfter, worldWrites: worldWrites ?? undefined, identity: (x) => identityOf(x).kind === 'existing' || !!namedSite(x), outputs: u.params.filter((p) => ts.isIdentifier(p.name) && mutatedOf(u).includes(p.name.text)).map((p) => p.name), afterEnd: worldEnd }); if (rc) fail(rc.node, `read-after-call: ${rc.message}`); } // a read the value reading would take from before a call that may change it: one decision with the lint (common.mjs readAfterCall); a unit read whole (an opaque module or accessor body) holds no read of its own, and a refusal here takes the module fallback as any body refusal does
+      try { if (!moduleShape.opaque && !accessorOpaque.has(u.name)) { worldAfter = new Map(); worldEnd = new Set(); worldUsed = new Set(); worldWrites = new Set(); const rc = readAfterCall(checker, sf, u, { reached: reachedCallee, fact: calleeFacts ? (q) => calleeFacts.decide(q) : undefined, factUsed: (f) => assumeLines.add(`// ASSUME ${fname(u.name)}: ${f.text}`), effect: (n) => { if (!isEffectCall(n)) return false; const cu = sameFileCallUnit(n); return !cu || reachesOutside(cu); }, typeOf, worldRead: (m) => isWorldField(m) || isInstanceWorldField(m) || isEffectCall(m), worldName: (x) => ts.isIdentifier(x) && !!moduleState(checker, x, sf), quiet: quietCall, deferred: (q) => EFFECT_HOOKS.has(reactHook(checker, q) ?? ''), rebinds: (st) => siteHere(st), opaque: (st) => siteHere(st) || !!tailOf(u)?.stmts?.includes(st) || (ts.isTryStatement(st) && !exactTry(st)) || ((ts.isSwitchStatement(st) || ts.isIterationStatement(st, false)) && isOpaqueStmt(st)) || (ts.isLabeledStatement(st) && isOpaqueStmt(st.statement)), freshAlone: (a) => { const id = identityOf(a); return id.kind === 'fresh' && (partsPrim(madeT(id.site)) || freshTree(id.site)); }, after: worldAfter, worldWrites: worldWrites ?? undefined, identity: (x) => identityOf(x).kind === 'existing' || !!namedSite(x), outputs: u.params.filter((p) => ts.isIdentifier(p.name) && mutatedOf(u).includes(p.name.text)).map((p) => p.name), afterEnd: worldEnd }); if (rc) fail(rc.node, `read-after-call: ${rc.message}`); } // a read the value reading would take from before a call that may change it: one decision with the lint (common.mjs readAfterCall); a unit read whole (an opaque module or accessor body) holds no read of its own, and a refusal here takes the module fallback as any body refusal does
         body0 = moduleShape.opaque ? opaqueModuleBody(u) : accessorOpaque.has(u.name) ? opaqueBody() : exceptionUnits.has(u.name) ? (bodyList ? faultTr(bodyList, endVal, u, ctx) : faultEval(() => expr(u.body, retType(u)), wrapRet, ctx)) : (bodyList ? tr(bodyList, endVal, u) : capture(() => wrapRet(expr(u.body, retType(u)))));
         // coverage: every opaque site of the unit is inside a step its emission wrote; a statement the emission reached by
         // another path (a callback read inline, a spliced procedure) keeps the site's own refusal

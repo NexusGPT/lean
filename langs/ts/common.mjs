@@ -2844,16 +2844,83 @@ const TF = ts.TypeFlags, K = ts.SyntaxKind, isAny = (t) => !!t && !!(t.flags & (
   const madeClosure = (x) => { for (let p = x.parent; p && p !== body; p = p.parent) if (ts.isFunctionLike(p)) { const q = p.parent; if (!(q && (ts.isCallExpression(q) || ts.isNewExpression(q)) && (q.arguments ?? []).includes(p)) || h.quiet?.(q) || effect(q)) return true; } return false; }; // a function value the unit makes and keeps, or hands to a call that runs outside code or to a hook, is its code and its cells (SEMANTICS.md, function values): its body is no read of the unit; a callback of a library op is read inline and stays
   const inOpaque = (x) => { for (let p = x.parent; p && p !== body; p = p.parent) { if (ts.isFunctionLike(p)) return false; if (ts.isStatement(p) && h.opaque?.(p)) return true; } return false; }; // a statement the decider reads as one uninterpreted transition holds no read of its own
   const effect = (n) => { try { return h.effect(n); } catch { return true; } };
+  // read while the calls are walked (reachedHands), so declared before them
+  const declOfSym = (s) => s?.valueDeclaration ?? s?.declarations?.[0];
+  const COLLECTIONS = new Set(['Map', 'Set', 'Array']);
+  const MUTATING = new Set(['push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'fill', 'copyWithin', 'add', 'set', 'delete', 'clear']);
+  // the values an outside call n takes: its arguments (a new object of primitive parts reaches only itself, a call's
+  // answer reaches what the outside was handed, already counted, a literal of a primitive reaches no object, whatever
+  // type the decider gives it in the slot of an unresolved callee) and its receiver
+  const P0 = (x) => { while (ts.isParenthesizedExpression(x) || ts.isAsExpression(x) || ts.isSatisfiesExpression(x)) x = x.expression; return x; };
+  const PRIM_LITERALS = new Set([K.StringLiteral, K.NumericLiteral, K.BigIntLiteral, K.NoSubstitutionTemplateLiteral, K.TemplateExpression, K.TrueKeyword, K.FalseKeyword, K.NullKeyword]);
+  const primLiteral = (a) => { a = P0(a); return PRIM_LITERALS.has(a.kind) && !broken('literal-argument'); }; // LEAN_BREAK=literal-argument: a literal handed as its type says
+  const takes = (n) => {
+    const out = [];
+    if (ts.isCallExpression(n) || ts.isNewExpression(n) || ts.isTaggedTemplateExpression(n)) { // a tagged template is the call of its tag on its holes
+      for (const a of ts.isTaggedTemplateExpression(n) ? templateHoles(n.template) : n.arguments ?? []) { if (!ts.isSpreadElement(a) && ((inline(a) && h.freshAlone(a)) || answer(a) || primLiteral(a))) continue; out.push({ t: typeOf(ts.isSpreadElement(a) ? a.expression : a), node: a }); }
+      const f = ts.isTaggedTemplateExpression(n) ? n.tag : n.expression;
+      if ((ts.isPropertyAccessExpression(f) || ts.isElementAccessExpression(f)) && !answer(f.expression) && !libraryReceiver(f.expression, n) && !namespace(f.expression)) out.push({ t: typeOf(f.expression), node: f.expression });
+    } else if (ts.isPropertyAccessExpression(n)) out.push({ t: typeOf(n.expression), node: n.expression });
+    return out;
+  };
+  // A call of a same-file unit the decider reads through (design/w9cm-read-after-call.md, case 1; h.reached gives its
+  // body and the decider's effect test inside it) hands the outside what that body's own outside calls take, their
+  // arguments and receivers, through the same-file units it calls in turn (a function the body makes runs inside it:
+  // its calls are the body's). The world may keep or change those values at the call, not the call's own arguments,
+  // which the body only reads, copies into objects it makes, or hands on. null, and every argument is handed as
+  // before: not such a call; a generic body; one read deeper than four calls or in a cycle; a body that writes into an
+  // object it did not make (a parameter, `this`, an element it walks) or rebinds a name outside itself, so storing what
+  // it is handed where the world may hold it. LEAN_BREAK=reached-callee: a same-file callee hands the outside nothing.
+  const reachedHands = (q, within, depth, seen) => {
+    const r = h.reached?.(q, within);
+    if (!r) return null;
+    if (broken('reached-callee')) return [];
+    if (r.generic || depth > 3 || seen.has(r.body)) return null;
+    const rb = r.body, inBody = (d) => !!d && d.getSourceFile() === sf && d.pos >= rb.pos && d.end <= rb.end;
+    const st = (x) => { while (x && (ts.isParenthesizedExpression(x) || ts.isNonNullExpression(x) || ts.isAsExpression(x) || ts.isSatisfiesExpression(x))) x = x.expression; return x; };
+    const symOf = (x) => (ts.isIdentifier(x) ? checker.getSymbolAtLocation(x) : null);
+    const rebound = (s) => { let hit = false; const w = (x) => { if (hit) return; if (ts.isBinaryExpression(x) && x.operatorToken.kind >= K.FirstAssignment && x.operatorToken.kind <= K.LastAssignment && ts.isIdentifier(st(x.left)) && symOf(st(x.left)) === s) hit = true; ts.forEachChild(x, w); }; w(rb); return hit; };
+    const made = (x) => { // a name of the body bound once to an object the body makes
+      const d = declOfSym(symOf(x));
+      if (!d || !inBody(d) || !ts.isVariableDeclaration(d) || !ts.isIdentifier(d.name) || !d.initializer || rebound(symOf(x))) return false;
+      const e = st(d.initializer);
+      return ts.isArrayLiteralExpression(e) || (ts.isObjectLiteralExpression(e) && e.properties.every((m) => ts.isPropertyAssignment(m) || ts.isShorthandPropertyAssignment(m) || ts.isSpreadAssignment(m))) || (ts.isNewExpression(e) && ts.isIdentifier(e.expression) && COLLECTIONS.has(e.expression.text) && !checker.getSymbolAtLocation(e.expression)?.declarations?.some((y) => y.getSourceFile() === sf));
+    };
+    const rootOf = (x) => { x = st(x); while (ts.isPropertyAccessExpression(x) || ts.isElementAccessExpression(x)) x = st(x.expression); return x; };
+    const target = (n) => { // the object a write changes, or null
+      const lv = (l) => { l = st(l); return ts.isPropertyAccessExpression(l) || ts.isElementAccessExpression(l) ? st(l.expression) : null; };
+      if (ts.isBinaryExpression(n) && n.operatorToken.kind >= K.FirstAssignment && n.operatorToken.kind <= K.LastAssignment) return lv(n.left);
+      if ((ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n)) && (n.operator === K.PlusPlusToken || n.operator === K.MinusMinusToken)) return lv(n.operand);
+      if (ts.isDeleteExpression(n)) return lv(n.expression);
+      if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && MUTATING.has(n.expression.name.text)) return st(n.expression.expression);
+      if (ts.isCallExpression(n) && n.expression.getText(sf) === 'Object.assign' && n.arguments.length) return st(n.arguments[0]);
+      return null;
+    };
+    seen.add(rb);
+    const out = [];
+    let ok = true;
+    const w = (n) => {
+      if (!ok) return;
+      const tg = target(n);
+      if (tg && !made(rootOf(tg))) { ok = false; return; } // a write into an object the body did not make
+      if (ts.isBinaryExpression(n) && n.operatorToken.kind >= K.FirstAssignment && n.operatorToken.kind <= K.LastAssignment && ts.isIdentifier(st(n.left)) && !inBody(declOfSym(symOf(st(n.left))))) { ok = false; return; } // a name outside the body rebound
+      if ((ts.isCallExpression(n) || ts.isNewExpression(n) || ts.isTaggedTemplateExpression(n) || ts.isAwaitExpression(n) || ts.isPropertyAccessExpression(n)) && !clock(n) && !h.quiet?.(n) && (() => { try { return r.effect(n); } catch { return true; } })()) {
+        const local = ts.isCallExpression(n) && ts.isIdentifier(n.expression) && inBody(declOfSym(symOf(n.expression))); // a function the body makes: its body is walked here
+        if (!local) { const sub = ts.isCallExpression(n) ? reachedHands(n, r.unit, depth + 1, seen) : null; out.push(...(sub ?? takes(n))); }
+      }
+      ts.forEachChild(n, w);
+    };
+    w(rb);
+    seen.delete(rb);
+    return ok ? out : null;
+  };
   const walk = (n) => {
     if ((ts.isCallExpression(n) || ts.isNewExpression(n) || ts.isTaggedTemplateExpression(n) || ts.isAwaitExpression(n) || ts.isPropertyAccessExpression(n)) && !clock(n) && !h.quiet?.(n) && effect(n)) {
       points.push(n);
-      if (ts.isCallExpression(n) || ts.isNewExpression(n) || ts.isTaggedTemplateExpression(n)) { // a tagged template is the call of its tag on its holes
-        const fact = ts.isCallExpression(n) ? h.fact?.(n) ?? null : null; // the callee writes none of what it is handed nor of what the run handed the calls before it (callee-facts.mjs): what a fact call is handed is no change at it or at a later fact call, only at the other calls after it (the callee may keep it)
-        if (fact) factAt.set(n, fact);
-        for (const a of ts.isTaggedTemplateExpression(n) ? templateHoles(n.template) : n.arguments ?? []) { if (!ts.isSpreadElement(a) && ((inline(a) && h.freshAlone(a)) || answer(a))) continue; handed.push({ at: n, t: typeOf(ts.isSpreadElement(a) ? a.expression : a), node: a, fact }); } // a new object of primitive parts reaches only itself
-        const f = ts.isTaggedTemplateExpression(n) ? n.tag : n.expression;
-        if ((ts.isPropertyAccessExpression(f) || ts.isElementAccessExpression(f)) && !answer(f.expression) && !libraryReceiver(f.expression, n) && !namespace(f.expression)) handed.push({ at: n, t: typeOf(f.expression), node: f.expression, fact });
-      } else if (ts.isPropertyAccessExpression(n)) handed.push({ at: n, t: typeOf(n.expression), node: n.expression });
+      const fact = ts.isCallExpression(n) ? h.fact?.(n) ?? null : null; // the callee writes none of what it is handed nor of what the run handed the calls before it (callee-facts.mjs): what a fact call is handed is no change at it or at a later fact call, only at the other calls after it (the callee may keep it)
+      if (fact) factAt.set(n, fact);
+      const via = ts.isCallExpression(n) ? reachedHands(n, null, 0, new Set()) : null;
+      for (const x of via ?? takes(n)) handed.push({ at: n, t: x.t, node: x.node, fact });
     }
     ts.forEachChild(n, walk);
   };
@@ -2950,7 +3017,6 @@ const TF = ts.TypeFlags, K = ts.SyntaxKind, isAny = (t) => !!t && !!(t.flags & (
     why = { call: c, handed: hit.node };
     return after();
   });
-  const declOfSym = (s) => s?.valueDeclaration ?? s?.declarations?.[0];
   const writes = (s) => { const out = []; const w = (x) => { if (ts.isBinaryExpression(x) && x.operatorToken.kind >= K.FirstAssignment && x.operatorToken.kind <= K.LastAssignment && ts.isIdentifier(x.left) && checker.getSymbolAtLocation(x.left) === s) out.push(x); ts.forEachChild(x, w); }; w(body); return out; };
   const uses = (s) => { const out = []; const w = (x) => { if (ts.isIdentifier(x) && x !== declOfSym(s)?.name && checker.getSymbolAtLocation(x) === s) out.push(x); ts.forEachChild(x, w); }; w(body); return out; };
   const primParts = (t) => { const c = closure(t); return !c.open && c.types.size <= 1; }; // a value of this type holds no object but itself
@@ -2965,7 +3031,6 @@ const TF = ts.TypeFlags, K = ts.SyntaxKind, isAny = (t) => !!t && !!(t.flags & (
   // reach it: it is never an argument, never aliased or stored, and never used inside a function the unit keeps or hands
   // to a call that runs outside code. So no call changes it, whatever the types say; its library operations and reads are
   // the value reading's own (sealedCollection; LEAN_BREAK=sealed-collection seals it whatever its uses, a handed one too)
-  const COLLECTIONS = new Set(['Map', 'Set', 'Array']);
   // a collection the unit made (an array literal, `new Map()`, `new Set()`), whose every use keeps it from the outside
   // (`anyArgs`: a library operation on it may take objects, which stores them, not it)
   const unhandedCollection = (s, anyArgs) => {
@@ -3016,7 +3081,6 @@ const TF = ts.TypeFlags, K = ts.SyntaxKind, isAny = (t) => !!t && !!(t.flags & (
   // a world form: an occurrence the world read keeps after the call. `x.f` read (a path below it read too, a method of
   // the value it holds called when that call threads the world or changes nothing), or `x.f = v` one level: the
   // translator reads the object as the world holds it, `ext_now_<T>(wld, x)`, at that point of the run (h.after)
-  const MUTATING = new Set(['push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'fill', 'copyWithin', 'add', 'set', 'delete', 'clear']);
   // Every other read of the object is a world form too (design/w1g-opaque-handed.md, 2026-11-01): from the call on the
   // object is a handle the world holds, so a copy, a spread, an element read, a library read of it, a destructuring, the
   // object handed to a call that runs no outside code, or returned, reads `ext_now_<T>(wld, x)` and then reads that
@@ -3028,6 +3092,9 @@ const TF = ts.TypeFlags, K = ts.SyntaxKind, isAny = (t) => !!t && !!(t.flags & (
     const assigned = (y) => y.parent && ts.isBinaryExpression(y.parent) && y.parent.left === y && y.parent.operatorToken.kind >= K.FirstAssignment && y.parent.operatorToken.kind <= K.LastAssignment;
     const field = ts.isPropertyAccessExpression(p) && p.expression === x && !ts.isPrivateIdentifier(p.name);
     if (field && assigned(p)) return p.parent.operatorToken.kind === K.EqualsToken ? 'write' : null;
+    // `x[k] = v` one level (design/w9cm-read-after-call.md, case 2): the element written into the object as the world
+    // holds it, as `x.f = v` is; the world is told the write (translate.mjs, the element write)
+    if (ts.isElementAccessExpression(p) && p.expression === x && !p.questionDotToken && assigned(p)) return p.parent.operatorToken.kind === K.EqualsToken ? 'write' : null;
     let top = x; for (;;) { const { p: q, x: y } = P(top); if (q && (ts.isPropertyAccessExpression(q) || ts.isElementAccessExpression(q)) && q.expression === y) { top = q; continue; } break; }
     const { p: q, x: y } = P(top);
     if (!q || assigned(y) || ts.isDeleteExpression(q) || ((ts.isPrefixUnaryExpression(q) || ts.isPostfixUnaryExpression(q)) && (q.operator === K.PlusPlusToken || q.operator === K.MinusMinusToken))) return null; // a write below the field reads it first; the name rebound
@@ -3075,6 +3142,62 @@ const TF = ts.TypeFlags, K = ts.SyntaxKind, isAny = (t) => !!t && !!(t.flags & (
     if (ts.isCallExpression(n) && n.expression.getText(sf) === 'Object.assign' && n.arguments.length && !effect(n)) return strip(n.arguments[0]);
     return null;
   };
+  // A new object the unit made and holds alone (design/w9cm-read-after-call.md, case 1): a local bound once to an array
+  // or object literal or a `new Map()`, `new Set()`, `new Array()`, until a use lets it out (an argument or the receiver
+  // of a call that runs outside code, a method that may hand it to a callback, a store, an alias, a return, a use in a
+  // function the unit makes). A write on the object itself before that (`xs.push(x)`, `m.set(k, v)`, `o.f = v`) changes
+  // an object no call holds and no object a call may reach holds: the value reading's own operation, never a world
+  // write, whatever the types say. A use that lets it out counts at a write it runs before, or that a loop holding both
+  // repeats when the loop does not hold the binding (every pass of a loop holding it makes another object).
+  // LEAN_BREAK=fresh-unheld takes such a local for one no call holds whatever its uses.
+  const CALLBACK_FREE = new Set(['push', 'pop', 'shift', 'unshift', 'splice', 'fill', 'copyWithin', 'reverse', 'add', 'set', 'delete', 'clear', 'get', 'has', 'includes', 'indexOf', 'lastIndexOf', 'at', 'slice', 'concat', 'join', 'keys', 'values', 'entries']); // library operations that call none of their arguments
+  const madeHere = (s) => {
+    const d = declOfSym(s);
+    if (!d || !ts.isVariableDeclaration(d) || !ts.isIdentifier(d.name) || !d.initializer || d.getSourceFile() !== sf || !(d.pos >= body.pos && d.end <= body.end) || writes(s).length) return null;
+    const init = strip(d.initializer);
+    if (ts.isArrayLiteralExpression(init)) return d;
+    if (ts.isObjectLiteralExpression(init)) return init.properties.every((m) => ts.isPropertyAssignment(m) || ts.isShorthandPropertyAssignment(m) || ts.isSpreadAssignment(m)) ? d : null; // no accessor or method: a write through it runs no code
+    return ts.isNewExpression(init) && ts.isIdentifier(init.expression) && COLLECTIONS.has(init.expression.text) && !checker.getSymbolAtLocation(init.expression)?.declarations?.some((x) => x.getSourceFile() === sf) ? d : null;
+  };
+  const letsOut = (x) => {
+    if (fnOf(x)) return true; // used by a function the unit makes: it may run anywhere
+    const { p, x: y } = P(x);
+    if (!p) return true;
+    if ((ts.isPropertyAccessExpression(p) || ts.isElementAccessExpression(p)) && p.expression === y) {
+      const q = p.parent;
+      if (q && ts.isCallExpression(q) && q.expression === p) { // a method of it called: outside code takes it as its receiver; a library operation that calls back hands it to the callback (its third argument)
+        if (effect(q)) return true;
+        const m = ts.isPropertyAccessExpression(p) ? p.name.text : null;
+        return !(m && CALLBACK_FREE.has(m)) && q.arguments.some((a) => { const e = strip(a); return !(ts.isArrowFunction(e) || ts.isFunctionExpression(e)) || e.parameters.length > 2; });
+      }
+      return false; // a read or a write of a field or an element of it
+    }
+    if (ts.isForOfStatement(p) && p.expression === y) return false;
+    if (ts.isSpreadElement(p) || ts.isSpreadAssignment(p) || ts.isTemplateSpan(p) || ts.isTypeOfExpression(p)) return false; // copies of its parts, its text, its type
+    if (ts.isPrefixUnaryExpression(p) && p.operator === K.ExclamationToken) return false;
+    if (ts.isBinaryExpression(p) && [K.EqualsEqualsEqualsToken, K.ExclamationEqualsEqualsToken, K.EqualsEqualsToken, K.ExclamationEqualsToken].includes(p.operatorToken.kind)) return false;
+    if ((ts.isIfStatement(p) || ts.isWhileStatement(p) || ts.isDoStatement(p) || ts.isConditionalExpression(p)) && (p.expression ?? p.condition) === y) return false;
+    return true; // handed, stored, aliased, returned
+  };
+  const unheldAt = (s, n) => { // the object s names, made here, is held by no call nor by any object at n (a write, or a use of its own slots)
+    const d = madeHere(s);
+    if (!d || fnOf(n)) return false;
+    if (broken('fresh-unheld')) return true; // tests/break.mjs: its uses unread, a handed one too
+    const outer = (l) => !(l.pos <= d.pos && d.end <= l.end);
+    return !uses(s).some((x) => letsOut(x) && (!!fnOf(x) || (x.getEnd() <= n.getStart(sf) && !exitsBefore(x, n)) || loops(x).some((l) => outer(l) && loops(n).includes(l))));
+  };
+  // an occurrence that reads or writes the object's own slots only: `xs.push(v)`, `m.set(k, v)`, `s.add(v)`, `xs.length`,
+  // `o.f = v`, `xs[k] = v` (a read through it to an element or a field reads another object, which a call may change)
+  const SLOT_OPS = new Set(['push', 'unshift', 'add', 'set', 'clear']);
+  const ownSlot = (occ) => {
+    const { p, x } = P(occ);
+    if (!p || !(ts.isPropertyAccessExpression(p) || ts.isElementAccessExpression(p)) || p.expression !== x) return false;
+    const q = p.parent, set = q && ts.isBinaryExpression(q) && q.left === p && q.operatorToken.kind === K.EqualsToken;
+    if (set) return true;
+    if (!ts.isPropertyAccessExpression(p)) return false;
+    if (q && ts.isCallExpression(q) && q.expression === p) return SLOT_OPS.has(p.name.text) && !effect(q);
+    return ['length', 'size'].includes(p.name.text) && !(q && ((ts.isBinaryExpression(q) && q.left === p && q.operatorToken.kind >= K.FirstAssignment && q.operatorToken.kind <= K.LastAssignment) || ts.isDeleteExpression(q) || ts.isPrefixUnaryExpression(q) || ts.isPostfixUnaryExpression(q)));
+  };
   const writePoints = [];
   if (!broken('world-write')) { const w = (n) => { // --break: the write a local copy again, as before
     const target = writeTargetOf(n);
@@ -3083,7 +3206,7 @@ const TF = ts.TypeFlags, K = ts.SyntaxKind, isAny = (t) => !!t && !!(t.flags & (
       const s = ts.isIdentifier(r) ? checker.getSymbolAtLocation(r) : null;
       if (s || r.kind === K.ThisKeyword) {
         const t = typeOf(target);
-        const held = (s && answerBound(s)) || (() => { const d = s ? declOfSym(s) : null; const st = d && ts.isVariableDeclaration(d) && d.pos >= body.pos && d.end <= body.end ? d.getEnd() : body.getStart(sf); return points.some((c) => { if (!heldBy(typeOf(r), c)) return false; return c.getStart(sf) >= st && c.getEnd() <= n.getStart(sf) && !exitsBefore(c, n); }); })();
+        const held = (s && answerBound(s)) || (!(s && strip(target) === r && unheldAt(s, n)) && (() => { const d = s ? declOfSym(s) : null; const st = d && ts.isVariableDeclaration(d) && d.pos >= body.pos && d.end <= body.end ? d.getEnd() : body.getStart(sf); return points.some((c) => { if (!heldBy(typeOf(r), c)) return false; return c.getStart(sf) >= st && c.getEnd() <= n.getStart(sf) && !exitsBefore(c, n); }); })());
         if (held && objectLike(t)) writePoints.push({ node: n, root: r, sym: s, t, inFn: !!fnOf(n) });
       }
     }
@@ -3127,7 +3250,7 @@ const TF = ts.TypeFlags, K = ts.SyntaxKind, isAny = (t) => !!t && !!(t.flags & (
         const fresh = init && (ts.isCallExpression(init) || ts.isNewExpression(init) || primLit(init)) && !writes(s).length; // obtained when it was bound; a new object of primitive parts is made there
         const bound = d && ts.isBindingElement(d) ? (() => { let v = d.parent; while (v && !ts.isVariableDeclaration(v)) v = v.parent; let e = v?.initializer; while (e && (ts.isParenthesizedExpression(e) || ts.isAwaitExpression(e) || ts.isAsExpression(e) || ts.isNonNullExpression(e))) e = e.expression; return v && v.pos >= body.pos && e && (ts.isCallExpression(e) || ts.isNewExpression(e)) ? v : null; })() : null; // a name destructured from a call's answer is obtained at its binding
         const start = bound ? bound.getEnd() : fresh ? d.getEnd() : d && ts.isCatchClause(d.parent) ? d.parent.getStart(sf) : body.getStart(sf); // a caught value is obtained at its catch
-        if (between(start, n, t)) {
+        if (!(s && ownSlot(n) && unheldAt(s, n)) && between(start, n, t)) { // an object the unit made and has not let out: no call changed its own slots
           const wf = worldForm(n);
           if (!wf) found = n;
           else if (h.after) { if (h.identity && !isThis && !h.identity(n)) { found = n; unnamed = true; } else h.after.set(n, wf); } // the decider that reads it through the world; one that names no identity for it refuses
