@@ -23,6 +23,7 @@ import { builtinModules } from 'node:module';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { ts, workspacePaths, pathsKeyMatches, parseProjectConfig } from './common.mjs';
+import { projectConfigOf } from './project-config.mjs'; // the tsconfig that covers a file (lane w9cr)
 
 const BUILTIN = new Set(builtinModules.flatMap((m) => [m, `node:${m}`]));
 const NODE_GLOBALS = new Set(['process', '__dirname', '__filename', 'Buffer', 'require', 'module', 'exports', 'global', 'NodeJS', 'setImmediate', 'clearImmediate']);
@@ -117,7 +118,7 @@ export function classifier(root) {
     lockfile,
     classify(fileAbs, msg) {
       const code = Number(/^TS(\d+)/.exec(msg)?.[1]);
-      const cfg = ts.findConfigFile(path.dirname(fileAbs), ts.sys.fileExists, 'tsconfig.json') ?? null;
+      const cfg = projectConfigOf(fileAbs) ?? null;
       const conf = declaredConfig(cfg);
       const base = { code, config: cfg ? path.relative(root, cfg) : null, configExtendsError: conf.extendsError };
       if (code === 6059) return { ...base, kind: 'root-dir', name: null };

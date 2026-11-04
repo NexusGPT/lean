@@ -1,0 +1,16 @@
+{
+ "scope": [
+  "size_of",
+  "kind_of"
+ ],
+ "equal": {
+  "size_of": true,
+  "kind_of": false
+ },
+ "project": "tsconfig.json",
+ "why": "Bun is a global the runtime's declaration package provides (@types/bun); the checkout has no install, so TypeScript reports TS2867, its own variant of TS2304 'Cannot find name' for that package (the compiler's table: every Cannot_find_name_0_Do_you_need_to... code, common.mjs RESOLUTION_CODES, lane w9cr). Before, TS2867 was a ts-strict refusal (cline#14303's compressRemoteHelper); now it is the environment's, the name read as the world's opaque handle, as process (TS2580) already was. sizeOf binds the file to a local, proved; kindOf reads another member, not proved and WITNESS. Under LEAN_BREAK=name-family (tests/w9cr-strictness.mjs --break: the lint refuses the whole file, so the translator writes no theorem for a pair break row to read), TS2867 refuses again and sizeOf is not proved.",
+ "b": {
+  "sizeOf": "PASS-bounded",
+  "kindOf": "WITNESS"
+ }
+}
