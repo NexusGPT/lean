@@ -1,0 +1,13 @@
+{
+ "why": "The control of lane w9cr: the repository's tsconfig takes the file in with checkJs false and strict false, so TypeScript reports nothing, and lean still refuses area in lane A with its own rule untyped-js: a drawn input needs a declared type to be drawn from and the proof a type to read it at. That rule is lean's subset, not a compiler option; the repository's options do not lift it (green before and after the lane, by design). Lane B runs the unit and finds the two sides the same (PASS-bounded).",
+ "candidateOnly": [
+  {
+   "parent": "parent.js",
+   "file": "candidate.js",
+   "unit": "area",
+   "project": true,
+   "verdict": "PASS-bounded",
+   "laneA": "untyped-js"
+  }
+ ]
+}

@@ -188,6 +188,12 @@ export const MECHANISMS = {
   'w9bm-define-on-handle': 'exec/fake.mjs defineProperty trap: Object.defineProperty on a handle of the world falls on the proxy\'s hidden target, unrecorded and never read back (the one trap of design/w9cc-merge.md, off as under fake-define; lane w9bm; tests/w9bm-world-decided.mjs, pair world_define_handle)',
   'w9bm-module-state': 'exec/run.mjs stateCellsOf + sandbox load: an imported module\'s exported state cell (a `let` that starts absent and a function of its module assigns) is read at its load value at every call, never answered by the world (lane w9bm; tests/w9bm-world-decided.mjs, pair world_module_state)',
   'w9bm-absorb': 'exec/search.mjs meetTable \'absorb\' + absorbPairOf + exec/run.mjs siteState.mz: an operand of a flag or product compared with 0 is not met with 0 (lane w9bm; tests/w9bm-world-decided.mjs, pair world_flag_zero, with w9bm-unblock)',
+  // lane w9cr (design/w9cr-strictness-of-the-repository.md; tests/w9cr-strictness.mjs drives them): lean types a file as
+  // the repository's own tsconfig does
+  'project-lookup': 'project-config.mjs projectConfigOf: a file is read with the nearest tsconfig.json even when that config does not cover it (a solution-style config, `"files": []` with references), so its options are the solution\'s (no target: ES5, its own checkJs) (lane w9cr; tests/w9cr-strictness.mjs, pair repo_lib_promise)',
+  'repository-strictness': 'common.mjs repositoryRaises + lint/lint.mjs: every compiler diagnostic of lean\'s strict program refuses as ts-strict, the ones the repository\'s own compiler options do not raise included (lane w9cr; tests/w9cr-strictness.mjs, pair repo_null_checks)',
+  'name-family': 'common.mjs RESOLUTION_CODES: TS2304\'s own variants the compiler reports for a name a declaration package provides (`Bun` TS2867/2868, a test runner\'s `describe` TS2582/2593, jQuery TS2581/2592) and TS2712 are ts-strict refusals, not the environment\'s (lane w9cr; tests/w9cr-strictness.mjs, pair repo_types_global)',
+  'snapshot-workspace': 'ci/supervise.mjs materializeSources: the source snapshot pr.mjs reads holds no pnpm-workspace.yaml, so a tsconfig that extends a workspace package\'s config reads TypeScript\'s defaults (target ES5: TS2705 on every async function, n8n#41805) (lane w9cr; tests/w9cr-strictness.mjs)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';

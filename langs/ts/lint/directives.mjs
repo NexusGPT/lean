@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ts, topLevelFunctions, COMPILER_OPTIONS, projectless, parseProjectConfig } from '../common.mjs';
 import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
+import { projectConfigOf } from '../project-config.mjs'; // the tsconfig that covers a file (lane w9cr)
 
 // the directives read, each with its scope: `next` the line after the comment, `line` the comment's own line, `block`
 // to the matching enable (or the end of the file), `file` the whole file
@@ -82,7 +83,7 @@ function difference(a, b) {
 
 // the project's own checker options (the errors the project sees, not lean's strict reading), without emit
 function projectOptions(abs, project) {
-  const cfg = project === false ? '' : typeof project === 'string' ? path.resolve(project) : (ts.findConfigFile(path.dirname(abs), ts.sys.fileExists, 'tsconfig.json') ?? '');
+  const cfg = project === false ? '' : typeof project === 'string' ? projectConfigOf(abs, project) : (projectConfigOf(abs) ?? '');
   const parsed = cfg && fs.existsSync(cfg) ? parseProjectConfig(cfg) : null;
   const o = parsed ? { ...parsed.options, configFilePath: cfg } : { ...COMPILER_OPTIONS, ...projectless(abs) };
   o.noEmit = true; delete o.composite; delete o.incremental; delete o.tsBuildInfoFile;

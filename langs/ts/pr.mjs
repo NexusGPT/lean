@@ -45,6 +45,7 @@ import { callersOf, calleesOf } from './exec/callees.mjs';
 import { siteKey } from './exec/sites.mjs';
 import { findValues, readValues, VALUES_FILE } from './exec/spec.mjs';
 import { checkPin } from './solve/pin.mjs';
+import { projectConfigOf } from './project-config.mjs'; // the tsconfig that covers a file (lane w9cr)
 // a reason names the file by its name in the checkout, never the temporary copy of a head or base ref (changedFiles
 // temporary), wherever the run copied it (a row's reason and its records' are written with it, lane w9ab).
 // LEAN_BREAK=reason-names: the copy's path stays
@@ -111,7 +112,7 @@ function sharedReadings(files, project) {
   const groups = new Map(); // tsconfig path -> [abs]
   for (const f of files) {
     const abs = path.resolve(f);
-    const cfg = project === false ? '' : typeof project === 'string' ? path.resolve(project) : (ts.findConfigFile(path.dirname(abs), ts.sys.fileExists, 'tsconfig.json') ?? '');
+    const cfg = project === false ? '' : typeof project === 'string' ? projectConfigOf(abs, project) : (projectConfigOf(abs) ?? '');
     if (!cfg || !fs.existsSync(cfg)) continue;
     if (!groups.has(cfg)) groups.set(cfg, []);
     groups.get(cfg).push(abs);
