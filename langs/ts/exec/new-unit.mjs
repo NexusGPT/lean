@@ -334,7 +334,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
       else if (state === 2) body = { state: 'rejected', reason: String(failure?.message ?? failure).slice(0, 200) };
     } else await evaluation;
     const slot = mod.namespace[mod.leanUnitSlot];
-    return { exports: { ...mod.namespace, __lean_units: typeof slot === 'function' ? slot() : slot }, fakes: [...fakeNames], loadTrace: env.trace.slice(), graph: [...cache.keys()], links, held: () => heldBindings(cache), modelled: env.trace.filter((t) => env.modelOf(t.path)).map((t) => t.path), ...(body ? { body } : {}) };
+    return { exports: { ...mod.namespace, __lean_units: typeof slot === 'function' ? slot() : slot }, fakes: [...fakeNames], loadTrace: env.trace.slice(), graph: [...cache.keys()], links, held: () => heldBindings(cache), modelled: env.trace.filter((t) => env.fakeModels?.byPath.get(t.path)).map((t) => t.path), /* (lane w9cq) read off the models' memo of the load's own lookups: env.modelOf would make a model the load never made */ ...(body ? { body } : {}) };
   } catch (error) {
     if (phase === 'evaluation') {
       const original = error instanceof LoadFailure ? error.original : error;
