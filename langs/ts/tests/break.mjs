@@ -36,6 +36,10 @@ export const MECHANISMS = {
   'unhanded-collection': 'common.mjs readAfterCall unhandedCollection: a collection a call was handed is taken for one no call holds (lane w1g; tests/w1g-opaque-handed.mjs)',
   'handed-call': 'translate/translate.mjs handedArg: a same-file call\'s result is handed without the code its callee reaches in its key (lane w1g)',
   'outside-slot': 'common.mjs outsideSlot: every callee taken for the outside, a same-file callee with a body included (lane w1g; tests/w1g-opaque-handed.mjs)',
+  'fresh-unheld': 'common.mjs readAfterCall unheldAt: an array, object or collection the unit made is taken for one no call holds whatever its uses, one let out before the write or the read too (lane w9cm; pair read_after_call_reached, tests/w9cm-read-after-call.mjs)',
+  'reached-callee': 'common.mjs readAfterCall reachedHands: a call of a same-file unit hands the outside nothing, whatever its body hands on (lane w9cm; pair read_after_call_reached, tests/w9cm-read-after-call.mjs)',
+  'element-world-write': 'translate/translate.mjs element write: `x[k] = v` after a call that may change x writes into x as it was before the call, the world not told (lane w9cm; pair read_after_call_reached, tests/w9cm-read-after-call.mjs)',
+  'literal-argument': 'common.mjs readAfterCall takes: a primitive literal handed to an outside call is taken as its type says, one an open type may hold (lane w9cm; tests/w9cm-read-after-call.mjs, the admitted case refused)',
   // the mechanisms of the lanes merged before the registry held every name (they read LEAN_BREAK through ../break.mjs
   // now; each lane's own test drives them: w1h tests/w1h-new-units.mjs, w1f tests/w1f-module-units.mjs, w3a the pair
   // runner's `counterexample` rows, w2d tests/package-rows.test.mjs and tests/lib-break.mjs)
