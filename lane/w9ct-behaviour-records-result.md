@@ -106,3 +106,87 @@ the gap; the row does not, because each path keeps its own bookkeeping and only 
 checker's cause stage names a statement.
 
 The design that follows from this census: `langs/ts/design/w9ct-behaviour-records.md`.
+
+## 2. What landed (commits 4f867a9c4c, 44b5ec1aa1 on `lane/w9ct-behaviour-records`)
+
+- **`langs/ts/exec/behaviour.mjs`** (new, 150 lines): `behaviour-record/v1`. `beginRecord` (the unit's probed
+  statements and branches), `inputEntry`/`addInput` (one entry per drawn input: admission, outcome, the statements
+  completed, the branch outcomes taken, whether the world was asked), `statementTable` (per statement: the inputs that
+  complete it, the ones that separate, the kept cases, the mutants planted at its lines; status unreached / witnessed /
+  agree / missed / unseparated / completed), `gapReason` (one text in both paths), `summaryOf`, and the differential's
+  `pairRecords` / `recordDraw` / `compareRecords` / `agreementReason`. Breaks `behaviour-record`, `behaviour-gaps`
+  (tests/break.mjs).
+- **`exec/new-unit.mjs`**: `runNew` writes the record (every input, admitted or not, harness stops included), passes it to
+  the writer, returns `behaviour` (the summary); `caseRecord` carries `taken` (the branch outcomes) beside `reached`.
+- **`exec/new-test.mjs`**: `writeNewTest({ record })` adds a caller's, a receiver's or a script's cases to the record;
+  every `cover` carries `statements: { listed, reached, gaps }` (each gap with its reason, a member's with the receiver
+  fields it reads); the proposed test's `statements` gains `gaps` and `unseparated`.
+- **`check.mjs`**: `certificate.newUnit.behaviour`; a PASS-bounded whose lane B carries a reason leads with it.
+- **`pr.mjs`** (w9cj landed, the file is free): a PASS-bounded row's `reason` leads with lane B's record words, then lane
+  A's detail or the lint finding (two expressions, lines 780 and 794).
+- **`exec/run.mjs`** (held by lane w9ci; the four hunks are applied on this branch and are, verbatim, the patch below):
+  the import, the two records after the search plan, one line per draw (`recordDraw`, with the two equality tests that
+  were inside the `if` lifted before it), `bound.behaviour` after `bound.search`, and the PASS-bounded reason.
+- Pairs `behaviour_gap` (three candidate-only rows), `behaviour_agree`, `behaviour_unreached`; the check file
+  `tests/w9ct-behaviour-records.mjs [--break]`, registered in tests/run.mjs as `w9ct-behaviour-records` and `w9ct-breaks`.
+
+Merging onto lane w9cq (`lane/w9cq-load-time-world-values`, not on the shared head): `git merge-tree` shows two
+conflicts, both one line each and both "keep both sides": the `new:proposed-test` record literal in `writeNewTest`
+(w9ct adds `...named` inside `statements`, w9cq adds `loads`/`bound` inside `world`) and the two lanes' entries in
+`tests/break.mjs`'s registry.
+
+### The exec/run.mjs patch (against ba9f05c29a)
+
+```diff
+diff --git a/langs/ts/exec/run.mjs b/langs/ts/exec/run.mjs
+index 0548073a56..e4d90b122f 100644
+--- a/langs/ts/exec/run.mjs
++++ b/langs/ts/exec/run.mjs
+@@ -45,6 +45,7 @@ import { currentSandboxList, applyList, guardSpawn, spawnRefusals } from './sand
+ import { factMarks, factHook } from './callee-trace.mjs'; // the per-callee fact's record: every call site of the pair's files (lane w8e, callee-facts.mjs)
+ import { searchPlan, branchMarks, valueMarks, meetMarks, meetHeld, meetPairOf, absorbPairOf, worldMeetChanges, unblockChanges, seenValue, outcomeOf, searchInputs, searchWorld, worldText, applyRecipe, changesOf, recipeText, SEARCH_SHARE, REACH_CEILING } from './search.mjs';
+ import { keepDifference, WITNESS_SITES, WITNESS_SHARE } from './sites.mjs';
++import { pairRecords, recordDraw, compareRecords, agreementReason } from './behaviour.mjs'; // (lane w9ct) one behaviour record per side, compared (design/w9ct-behaviour-records.md)
+ 
+ const require = createRequire(import.meta.url);
+ // The library transition table (translate/library.json) is validated on every run: while the unit runs, each built-in
+@@ -1876,6 +1877,7 @@ async function runPairOnce(opts) {
+     return { infected: true, at: Math.min(atOf(P), atOf(C)), ...(falsy ? { falsy: true } : {}) };
+   };
+   const drawHits = []; // per input that ran on both sides: the target branches it reached (the search's start)
++  const behaviourRecords = pairRecords({ unit, parent, candidate, leanHead: opts.recordHead ?? 'unknown', seed, plan: sPlan }); // (lane w9ct) the two records the draws fill, one per side
+   // (lane w9bm, design/w9bm-world-decided.md) per recipe that ran on both sides: the pairs its meet probes recorded that
+   // did not meet (either side) and the world changes that meet them; the search's changes of that recipe list them first
+   const meetsBy = new Map(), meetKey = (recipe) => JSON.stringify(recipeText(recipe));
+@@ -1986,9 +1988,10 @@ async function runPairOnce(opts) {
+     if (probes) drawHits.push({ input: i, hits: hitsOf(sides), ...(meetsBy.has(meetKey({ from: i, changes: [] })) ? { meets: true } : {}) });
+     if (wPlan) { const inf = infectionOf(sides); worldStarts.push({ recipe: { from: i, changes: [] }, answered: answeredOf(sides), ran: ranOf(sides), threw: threwOf(oP, oC), ...inf, ...(inf.infected ? { guide: guideRunOf(sides) } : {}) }); } // a climb starts only from an infected input: its guide is read for it alone
+     const sP = JSON.stringify(oP), sC = JSON.stringify(oC);
++    const undecided = sP !== sC ? undecidedDrives(oP, oC) : null; // the sides differ only from a drive that could not run on: undecided, never a difference (design/callbacks.md)
++    const via = sP !== sC && !undecided ? unloadableOnly(oP, oC, sides) : null; // the sides differ only in requests to a module lean could not load: the inlined or changed call is no difference lean can show
++    recordDraw(behaviourRecords, { input: i, family, sides, oP, oC, differs: sP !== sC && !undecided && !via }); // (lane w9ct) each side's record: what this input completed, and whether the sides differ on it
+     if (sP !== sC) {
+-      const undecided = undecidedDrives(oP, oC); // the sides differ only from a drive that could not run on: undecided, never a difference (design/callbacks.md)
+-      const via = undecided ? null : unloadableOnly(oP, oC, sides); // the sides differ only in requests to a module lean could not load: the inlined or changed call is no difference lean can show
+       if (undecided) (diffs.undriven ??= []).push({ input: i, reasons: undecided });
+       else if (via) (diffs.unloadable ??= []).push({ input: i, ...via });
+       else { // one witness per site (exec/sites.mjs), a site for each field this input differs on at its own statement; a rendered unit keeps running for the styles layer
+@@ -2084,6 +2087,7 @@ async function runPairOnce(opts) {
+   const walkedInto = (i, r) => { if (!r) return; for (const labels of r.walked ?? []) if (!renderRow.sequences.some((x) => x.input === i && JSON.stringify(x.labels) === JSON.stringify(labels))) renderRow.sequences.push({ input: i, labels }); addTargets(renderRow.targets, r.targets ?? []); };
+   const bound = { n, seed, ms, reached, states, render: renderRow, ...(spec.known ? { values: { ...spec.known, phase: knownLength(spec), inputs: knownRun.inputs, reachedBody: knownRun.body } } : {}), heaps: { enumerated: heaps.distinct, assignments: heaps.assignments, space: heaps.space, pool: heaps.pool, shapes: heaps.shapes }, fakes: 'demand-driven proxies, seeded primitives, seeded recorded clocks', inputs: `${spec.known ? 'the values the project lists first (bound.values), then ' : ''}from parameter types with boundary values first; positions of one shape sometimes share one object`, observation: 'outcome, the reachable object graph (identity up to a renaming of fresh objects), receiver fields, trace, pending work', schedule: 'after the call: every armed timer once, in due order (ties by arm order), intervals re-armed and left pending, at most 50 fired' };
+   if (searchSummary) bound.search = searchSummary;
++  if (behaviourRecords) bound.behaviour = compareRecords(behaviourRecords, { searched: !!searchSummary && searchSummary.tried > 0, unreached: searchSummary?.unreached ?? null, exit: bound.unreached?.exit ?? null }); // (lane w9ct) the changed statements' status (agree, witnessed, unreached) and the gaps named
+   if (worldSummary) bound.world = worldSummary;
+   if (diffs.length) bound.sites = extra.summary(diffs, n, harnessAsk);
+   bound.calleeFacts = factSides; // per side, per call site (its start in the side's file): calls, checked, wrote, shared, outside, unrecorded, async (callee-trace.mjs; read by check.mjs through callee-facts.mjs confirmedFacts)
+@@ -2169,7 +2173,8 @@ async function runPairOnce(opts) {
+   // no input got past a guard: the inputs drawn from the types all fell outside the domain the unit accepts (a table, a
+   // check the types do not state), so the bounded run sampled the refusal only and says nothing about the body
+   if (reached.body === 0 && reached.guard > 0) return { verdict: 'ASK', unreached: true, reason: `no input reached the body: every one of the ${reached.guard} inputs threw at a guard (first: ${thrownText(firstGuard)})`, unit, bound, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } };
+-  return { verdict: 'PASS-bounded', unit, bound, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } };
++  const agreement = agreementReason(bound.behaviour); // (lane w9ct) the records agree on the inputs that complete the changed statements, or no input completes one and why
++  return { verdict: 'PASS-bounded', unit, ...(agreement ? { reason: agreement } : {}), bound, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } };
+ }
+ // the sides differ only in requests to a same-package module whose load failed (sandbox: the alias fallback): with those
+ // requests removed from both traces everything else is equal (outcome, heap, receiver, pending, the other requests);
+```
