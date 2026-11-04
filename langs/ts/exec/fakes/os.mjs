@@ -1,5 +1,8 @@
 // `os`: one stated machine, the same on every input and side: Linux on x64, four cores, `/home/lean`, `/tmp`. Each read
 // is on the trace as before; the answer is this machine's value instead of a handle.
+// (lane w9cs, design/w9cs-world-model.md) The answers are the machine's facts, not functions of the call's arguments:
+// each is a request of the world (recorded, entered among the answers a proposed test restates as a mock of node:os),
+// never a computation as path's are; a call never faults (pure), as a machine fact is always there.
 import { entries, listOf, recordOf } from './common.mjs';
 
 export function osModel(env) {
@@ -11,5 +14,5 @@ export function osModel(env) {
     loadavg: () => listOf(env, [0, 0, 0]), networkInterfaces: () => recordOf(env, {}),
     userInfo: () => recordOf(env, { uid: 1000, gid: 1000, username: 'lean', homedir: '/home/lean', shell: '/bin/sh' }),
   };
-  return entries({ name: 'os', calls, values: { EOL: () => '\n', devNull: () => '/dev/null' }, quiet: true });
+  return entries({ name: 'os', calls, pure: Object.keys(calls), values: { EOL: () => '\n', devNull: () => '/dev/null' } });
 }

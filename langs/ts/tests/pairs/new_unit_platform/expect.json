@@ -1,0 +1,7 @@
+{
+  "why": "A unit no parent holds whose static reach names a platform global only through a member call (design/w9co-platform-globals.md): tileCount constructs Surface (dom.ts), whose canvas member calls document.createElementNS, a member tileCount never calls (three.js PMREMGenerator's _getBlurMaterial reaching src/utils.js:133). On the shared head c8eb6a1eef the reach stopped every input at `names document (dom.ts:4)` and no test was proposed. Lane B now answers document with its typed fake (exec/fakes/web/platform.mjs), each read of it a request the run records, so a use that traps it is no stop (exec/new-unit.mjs platformTrap): the calls are closed and the test is proposed, its self-check passing. hasDocument holds document as a value it branches on: the reach still stops (`names document (candidate.ts:12)`). The family's verdict is NEW (design/new-units.md). LEAN_BREAK=w9co-platform-reach: the stop as before (tests/break.mjs).",
+  "candidateOnly": [
+    { "file": "candidate.ts", "unit": "tileCount", "verdict": "NEW", "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "check": { "failed": 0, "world": 0 } }], "absent": [] },
+    { "file": "candidate.ts", "unit": "hasDocument", "verdict": "NEW", "records": [{ "kind": "new:coverage", "phase": "draw", "reason": "names document (candidate.ts:12)" }], "absent": ["new:proposed-test"] }
+  ]
+}

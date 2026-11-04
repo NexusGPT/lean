@@ -1,0 +1,8 @@
+{
+ "why": "A name a module reads at load that no scope declares and the sandbox does not give is the world's (design/w9cs-world-model.md, rule 1): the host set it wherever the module loads, so the new unit's loader answers it with the fake `global:<name>` and evaluates the module again, as the pair path's loader does (exec/run.mjs loadDefining). On ba9f05c29a every unit of the file was `ASK(platform global): chrome is not defined`. Now each is NEW; a module constant made from such a name (EXTENSION from `chrome`, DEV from `__DEV__`) is a bridge global binding read without a trap, so the units reading them get no test and the reason names the kind; host, which reads only the platform set's `Window`, gets a test. The new:world record names the bridge name answered at load. LEAN_BREAK=w9cs-world-loader: the load fails as before.",
+ "candidateOnly": [
+  { "file": "candidate.ts", "unit": "tag", "verdict": "NEW", "project": true, "records": [{ "kind": "new:coverage", "phase": "test", "reason": "a bridge global binding `DEV` is read without a trap" }, { "kind": "new:world" }], "absent": ["new:proposed-test"] },
+  { "file": "candidate.ts", "unit": "key", "verdict": "NEW", "project": true, "records": [{ "kind": "new:coverage", "phase": "test", "reason": "a bridge global binding `EXTENSION` is read without a trap" }], "absent": ["new:proposed-test"] },
+  { "file": "candidate.ts", "unit": "host", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "check": { "failed": 0, "world": 0 } }] }
+ ]
+}

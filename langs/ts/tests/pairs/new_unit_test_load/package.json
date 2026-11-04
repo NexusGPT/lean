@@ -1,0 +1,1 @@
+{ "name": "lean-new-unit-test-load", "dependencies": { "schema-kit": "1.0.0", "@acme/errors": "1.0.0", "@acme/di": "1.0.0", "enum-kit": "1.0.0" }, "devDependencies": { "vitest": "5.0.3" } }
