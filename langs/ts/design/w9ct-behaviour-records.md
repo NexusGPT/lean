@@ -115,13 +115,14 @@ edited statements' status.
 
 ## What is retired
 
-- `caseRecord`/`callCase` (exec/new-unit.mjs): the record's `inputEntry`; `cases` is `record.inputs` filtered by
-  admission.
-- The writer's own `reached`/`missed`/`unreached` arithmetic over `listed` (new-test.mjs `writeNewTest`): the statement
-  table.
-- run.mjs's `drawHits` and `reachedOf` stay as the search's start (search.mjs reads them); the record is written beside
-  them from the same hits (one hunk at the end of each draw, one after the loop: see the result file's exact patch while
-  exec/run.mjs is held by lane w9ci).
+- Nothing is deleted in this lane: the record is written beside today's bookkeeping from the same observation and the
+  same hits, and read where a stop is named. What the record makes redundant, for a later lane to remove once every
+  reader is on it: `caseRecord`'s own `reached` (the record's `completed`), the writer's `reached`/`missed`/`unreached`
+  arithmetic over `listed` (the statement table's `missed` status: a kept case completes it or not), and run.mjs's
+  `reachedOf` on a witness (the record's per-input `completed`).
+- run.mjs's `drawHits` stays as the search's start (search.mjs reads it); the record is written beside it (four hunks:
+  the import, the two records after the plan, one line per draw, the comparison after the search and the PASS-bounded
+  reason: the result file's exact patch, while exec/run.mjs is held by lane w9ci).
 
 ## Breaks
 
