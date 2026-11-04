@@ -1,0 +1,3 @@
+LEAN_BREAK=fake-callable-member exit 1 | w9bd-early-exit: FAIL a member the vendored zod lacks (z.email) is a handle (undefined)
+LEAN_BREAK=search-past-exit exit 1 | w9bd-early-exit: FAIL labels: WITNESS from an exit climb that takes a fault back (PASS-bounded, null)
+LEAN_BREAK=unreached-edit exit 1 | w9bd-early-exit: FAIL the row says the edit never ran, and where every draw left (null)

@@ -20,7 +20,9 @@
 //   w9bb-vendored-range exec/fakes/lib/index.mjs declaredAdmits: a module on zod 4 (`z.email()`, Checkmate#3288's
 //                    settings schema) in a package declaring `"zod": "^4.1.11"` loads, zod the recording proxy, since the
 //                    vendored zod is 3.25.76; a range on the vendored major keeps it, an exact pin too (range.mjs cases). Under
-//                    the break: `ASK(fake answering at module evaluation): z.email is not a function`.
+//                    the break: `ASK(fake answering at module evaluation): ... .loose is not a function` (the schema's
+//                    `.loose()`, zod 4 API on a value zod 3 makes; `z.email` alone is answered by w9bd's withRecorded,
+//                    design/w9bu-merge.md).
 //   w9bb-runner-late-errors exec/run.mjs inUnitRun: a new unit whose call leaves a rejecting promise unawaited
 //                    (n8n#41805's swapped recover) is NEW, the rejection a late-error record of its trace. Under the
 //                    break the runner child exits 1 on it: `candidate runner exited 1: ...unhandled rejection...`.

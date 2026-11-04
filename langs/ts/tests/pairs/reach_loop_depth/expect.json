@@ -1,0 +1,19 @@
+{
+ "why": "A changed line in an iteration past the drawn length (exec/search.mjs loopsOf, changesOf grow; lane w9bf). tail reads the elements from the ninth on and lateRows the rows of an order past the tenth (a collection under a field of the parameter); lane B draws arrays of a few elements and no change of the search added more than one, so the changed line never ran: PASS-bounded on 6a6da6a63d. The loops that hold a changed line are read with the parameter chain of the collection that drives them and the numbers the conditions on the way compare (8, 10); the search grows the collection to one past each, then each, then two past, the new elements copies of the draw's own in turn, ahead of the elements' changes. A deep element that is odd ceils and truncates differently: WITNESS. Under LEAN_BREAK=reach-loop-depth both are PASS-bounded again.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "tail": "WITNESS",
+  "lateRows": "WITNESS"
+ },
+ "break": [
+  {
+   "mechanism": "reach-loop-depth",
+   "b": {
+    "tail": "PASS-bounded",
+    "lateRows": "PASS-bounded"
+   }
+  }
+ ]
+}

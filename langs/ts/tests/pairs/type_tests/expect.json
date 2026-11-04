@@ -61,7 +61,7 @@
   "non_null_exact": true,
   "asserted_refactor": true
  },
- "why": "Nominal class branch swap and dropped scalar wrap differ; record tag, typeof, required-key and absence refactors agree. Class inputs in lane B remain structural records. Assertions preserve uninterpreted tests through aliases, assignments and containers; non-null assertions do not taint runtime tags.",
+ "why": "Nominal class branch swap and dropped scalar wrap differ; record tag, typeof, required-key and absence refactors agree. Class inputs in lane B remain structural records. Assertions preserve uninterpreted tests through aliases, assignments and containers; non-null assertions do not taint runtime tags. Since lane w9bf (exec/instances.mjs, reach-instanceof) lane B draws an instance of the class a parameter is tested against on every other input, so subclassTest meets a Derived (true against the candidate's false): WITNESS; PASS-bounded under LEAN_BREAK=reach-instanceof (design/w9bu-merge.md).",
  "b": {
   "classChange": "WITNESS",
   "refactor": "PASS-bounded",
@@ -74,7 +74,7 @@
   "unknownTest": "PASS-bounded",
   "structural": "WITNESS",
   "baseTest": "PASS-bounded",
-  "subclassTest": "PASS-bounded",
+  "subclassTest": "WITNESS",
   "openKey": "PASS-bounded",
   "truth": "PASS-bounded",
   "nullTag": "PASS-bounded",
@@ -92,5 +92,13 @@
   "assertedTag": "WITNESS",
   "nonNullExact": "PASS-bounded",
   "assertedRefactor": "PASS-bounded"
- }
+ },
+ "break": [
+  {
+   "mechanism": "reach-instanceof",
+   "b": {
+    "subclassTest": "PASS-bounded"
+   }
+  }
+ ]
 }
