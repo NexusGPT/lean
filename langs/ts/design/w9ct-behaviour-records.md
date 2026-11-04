@@ -66,6 +66,13 @@ admitted, hits, statements, world, answers })` builds it from the observation; `
      killed mutant at it);
    - `agree`: completed by k inputs, none separating ("the records agree on the k inputs that complete line L");
    - `unreached`: no input completed it (a gap, with its reason below).
+   - `built`: inputs completed it, but a changed line of it lies inside a function the statement builds and hands on
+     (a concise arrow: `onAction: ({ event }) => handleRate(…)`; the record's `inner` lines, read off the file by
+     `innerLines`), and no probed branch on those lines took an outcome on any input: the value was built, the function
+     never called. Its gap reads `no input runs line L (…): it is inside a function the statement at line S builds,
+     which k input(s) built and none called`. This is immich#32498~h3's shape (measured: lean's PASS-bounded says so,
+     where the checker's cause stage had to revert hunks to find it) and the handler-object shape of UI code at large.
+     With no probed branch on the inner lines the record cannot tell and the statement keeps its status.
 2. **The gap reason** (`gapOf(record, statement)`), one text in both paths, `no input completes line L (<text>): <why>`,
    `why` read from the record alone, in this order: every drawn input not admitted (`no drawn input is one the declared
    types admit`); every admitted input threw before it (`every admitted input threw before it (first: <error>)`, the

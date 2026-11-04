@@ -25,3 +25,12 @@ export function shout(name: string): string {
   const hint = name.length > 3 ? 'long' : 'short';
   return name.toUpperCase();
 }
+
+// a statement that builds a function and hands it to a module list no input calls: the statement completes on every
+// input (the value is built), the arrow's body never runs. The record says so (status built, the gap at the arrow's
+// line), where the completed statement alone would read as reached
+const handlers: Array<() => string> = [];
+export function register(n: number): number {
+  handlers.push(() => (n > 7919 ? 'big' : 'small'));
+  return handlers.length;
+}
