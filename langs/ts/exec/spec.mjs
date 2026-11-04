@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
-import { proposeParams } from './proposed.mjs';
+import { proposeParams, contractOf, withdrawnBy } from './proposed.mjs';
 
 // (lane w9bm, design/w9bm-world-decided.md) a free function (a declaration or a function expression, never an arrow,
 // whose `this` is its module's) that reads `this` in its own body, outside every nested function and class: a handler
@@ -42,7 +42,7 @@ export function argsFor(signature, drawn) {
 }
 
 export function specOf(file, unitName, opts = {}) {
-  const { sf, checker } = opts.loaded ?? loadProgram(file, { project: opts.project ?? true });
+  const { sf, checker, program } = opts.loaded ?? loadProgram(file, { project: opts.project ?? true });
   const fns = topLevelFunctions(sf);
   const u = fns.get(unitName);
   if (!u) throw new Error(`no unit ${unitName}`);
@@ -226,10 +226,27 @@ export function specOf(file, unitName, opts = {}) {
   // a caller's type written by inference in a JavaScript file holds `any` where the file declares nothing: a leaf of
   // every value there, as the parameter itself was (an unresolved name and a cut type keep their own reading)
   const anyLeaves = (x, d = 0) => { if (!x || typeof x !== 'object' || d > 12) return x; if (x.kind === 'opaque' && !x.unresolved && !x.cut && !x.name) x.all = true; for (const v of Object.values(x)) if (v && typeof v === 'object') anyLeaves(v, d + 1); return x; };
+  // (lane w9cl2, design/w9cl2-proposal-constraints.md) a proposal never changes what the program declares or accepts: a
+  // parameter whose position holds a contract (an overridden or implemented member, a typed slot, a declaration file)
+  // takes the contract's type, or keeps its previous reading when the contract declares none (exec/proposed.mjs
+  // contractOf); a proposal whose written type adds a diagnostic to the file is withdrawn (withdrawnBy). A withdrawn
+  // proposal is recorded with its rule, and the parameter keeps its previous reading
   { let props = []; try { props = proposeParams({ sf, checker, u, unitName, typeSpec: (t) => anyLeaves(spec(t, 1)) }); } catch { props = []; }
     for (const pr of props) {
+      if (!pr.spec || pr.index >= params.length || params[pr.index].rest) continue;
+      let c = null; try { c = contractOf(checker, sf, u, pr.index); } catch { c = null; }
+      if (!c) continue;
+      if (c.untyped) { pr.withdrawn = { rule: 'contract', from: c.from, at: c.at, reason: 'the contract declares no type for the parameter: it accepts every value, and the proposal is narrower' }; continue; }
+      let cs = null; try { const ss = c.types.map((t) => anyLeaves(spec(t, 1))); cs = ss.length === 1 ? ss[0] : { kind: 'union', options: ss }; } catch { cs = null; }
+      if (!cs) { pr.withdrawn = { rule: 'contract', from: c.from, at: c.at, reason: 'the contract\'s type could not be read' }; continue; }
+      pr.contract = { from: c.from, at: c.at, was: pr.text }; pr.spec = cs; pr.text = c.text; pr.from = c.from; pr.written = null; // the program's own type: nothing to check
+    }
+    { let w = new Map(); try { w = withdrawnBy({ program, sf, checker, u, proposals: props.filter((pr) => pr.spec && !pr.withdrawn && pr.written && pr.index < params.length && !params[pr.index].rest) }); } catch { w = new Map(); }
+      for (const [i, d] of w) { const pr = props.find((x) => x.index === i); if (pr) pr.withdrawn = { rule: 'diagnostic', code: d.code, message: d.message }; } }
+    for (const pr of props) {
+      if (pr.withdrawn) { proposed.push({ param: pr.index, name: pr.name, type: null, proposedType: pr.text, from: pr.from, uses: pr.uses, withdrawn: pr.withdrawn }); continue; }
       if (!pr.spec || pr.index >= params.length || params[pr.index].rest) { proposed.push({ param: pr.index, name: pr.name, type: null, uses: pr.uses }); continue; }
-      proposed.push({ param: pr.index, name: pr.name, type: pr.text, from: pr.from, uses: pr.uses });
+      proposed.push({ param: pr.index, name: pr.name, type: pr.text, from: pr.from, uses: pr.uses, ...(pr.contract ? { contract: pr.contract } : {}) });
       declaredParams[pr.index] = { ...declaredParams[pr.index], spec: structuredClone(pr.spec) };
       if (!opts.usage && !opts.usageFrom) params[pr.index].spec = { kind: 'union', options: [...(pr.spec.kind === 'union' ? structuredClone(pr.spec.options) : [structuredClone(pr.spec)]), params[pr.index].spec] }; // the handle lane B drew before stays one of the draws
       else { const d = dictOf(pr.spec); if (d) params[pr.index].lateDict = structuredClone(d); }

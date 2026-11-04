@@ -179,19 +179,27 @@ function shapeOf(node, from, depth = 0, extra = null) {
 }
 
 // a spec as TypeScript writes the type, for the record
-export function typeText(s, d = 0) {
-  if (!s || d > 6) return 'unknown';
+// `written` (lane w9cl2): the text the file's type check reads the proposal by, saying exactly what the spec admits and
+// no more: a leaf no use types admits every value and constrains no use (any, where `unknown` would refuse every use),
+// a function is admitted whatever its arity (any arguments), a record is open as lean's records are (a key it does not
+// name may be present: design/open-datatype.md), a kind with no text here is any, a function type inside a union or
+// an array is parenthesized. A dictionary whose value depends on its key (byKey) is written with each such key and its
+// value, any for the rest: TypeScript has no type pairing a loop's key with the value read under its test
+export function typeText(s, d = 0, written = false) {
+  const top = written ? 'any' : 'unknown';
+  if (!s || d > 6) return top;
+  const inner = (x) => { const t = typeText(x, d + 1, written); return written && /=>/.test(t) ? `(${t})` : t; };
   switch (s.kind) {
-    case 'opaque': return 'unknown';
+    case 'opaque': return top;
     case 'string': case 'number': case 'boolean': case 'null': case 'undefined': case 'bigint': return s.kind;
     case 'literal': return s.values.map((v) => JSON.stringify(v)).join(' | ');
-    case 'function': return `(${Array.from({ length: s.arity ?? 0 }, (_, i) => `a${i}: unknown`).join(', ')}) => unknown`;
-    case 'array': { const t = typeText(s.of, d + 1); return /[|&>]/.test(t) ? `Array<${t}>` : `${t}[]`; }
-    case 'dict': return `Record<string, ${typeText(s.value, d + 1)}>`;
-    case 'record': return `{ ${Object.entries(s.fields).map(([k, f]) => `${/^[A-Za-z_$][\w$]*$/.test(k) ? k : JSON.stringify(k)}${f.optional ? '?' : ''}: ${typeText(f.spec, d + 1)}`).join('; ')} }`;
-    case 'union': return s.options.map((o) => typeText(o, d + 1)).join(' | ');
-    case 'tuple': return `[${s.items.map((x) => typeText(x, d + 1)).join(', ')}]`;
-    default: return s.kind;
+    case 'function': return written ? '(...args: any[]) => any' : `(${Array.from({ length: s.arity ?? 0 }, (_, i) => `a${i}: unknown`).join(', ')}) => unknown`;
+    case 'array': { const t = inner(s.of); return /[|&>]/.test(t) ? `Array<${t}>` : `${t}[]`; }
+    case 'dict': return written && s.byKey ? `{ ${[...Object.entries(s.byKey).map(([k, v]) => `${JSON.stringify(k)}: ${typeText(v, d + 1, written)}`), '[k: string]: any', '[k: symbol]: any'].join('; ')} }` : `Record<string, ${typeText(s.value, d + 1, written)}>`;
+    case 'record': return `{ ${[...Object.entries(s.fields).map(([k, f]) => `${/^[A-Za-z_$][\w$]*$/.test(k) ? k : JSON.stringify(k)}${f.optional ? '?' : ''}: ${typeText(f.spec, d + 1, written)}`), ...(written ? ['[k: string]: any', '[k: symbol]: any'] : [])].join('; ')} }`;
+    case 'union': return s.options.map((o) => inner(o)).join(' | ');
+    case 'tuple': return `[${s.items.map((x) => typeText(x, d + 1, written)).join(', ')}]`;
+    default: return written ? top : s.kind;
   }
 }
 
@@ -311,7 +319,7 @@ export function proposeParams({ sf, checker, u, unitName, typeSpec, use = null }
     const dict = sym ? forInDict({ sf, checker, u, unitName }, (e) => { try { return ts.isIdentifier(e) && checker.getSymbolAtLocation(e) === sym; } catch { return false; } }, 0) : null;
     if (dict) uses['for-in'] = 1;
     const optional = !!p.initializer || !!p.questionToken;
-    let spec = null, text = null; const from = [];
+    let spec = null, text = null, written = null; const from = []; // written: the spec as the type check reads it (withdrawnBy)
     if (typed.length && typeSpec) {
       const ts0 = []; const texts = [];
       for (const s of typed) { const t = s.type.isLiteral?.() || (s.type.flags & (ts.TypeFlags.BooleanLiteral)) ? checker.getBaseTypeOfLiteralType(s.type) : s.type; const tx = checker.typeToString(t); if (!texts.includes(tx)) { texts.push(tx); ts0.push(t); } }
@@ -321,7 +329,8 @@ export function proposeParams({ sf, checker, u, unitName, typeSpec, use = null }
     if (!spec && doc && typeSpec) { const s = typeSpec(doc.type); if (s && s.kind !== 'opaque') { spec = s; text = doc.text; from.push('sibling-jsdoc'); } }
     if (!spec) { spec = shapeOf(node, from, 0, dict ? { dict } : null); text = spec ? typeText(spec) : null; }
     if (spec && optional && !(spec.kind === 'union' && spec.options.some((o) => o.kind === 'undefined')) && spec.kind !== 'undefined') { spec = spec.kind === 'union' ? { ...spec, options: [...spec.options, { kind: 'undefined' }] } : { kind: 'union', options: [spec, { kind: 'undefined' }] }; text = `${text} | undefined`; }
-    return spec ? { index: i, name, uses, from, text, spec } : { index: i, name, uses, proposal: null };
+    if (spec) written = typeText(spec, 0, true);
+    return spec ? { index: i, name, uses, from, text, written, spec } : { index: i, name, uses, proposal: null };
   });
 }
 
@@ -344,3 +353,198 @@ export function census(node) {
   if (node.truthy) bump('truthiness');
   return out;
 }
+
+// (lane w9cl2, design/w9cl2-proposal-constraints.md) a proposal is a hypothesis about a parameter: it may narrow what lane
+// B draws, never change what the program means or what the program's own type check accepts. Two readings bound it:
+//   contract   (rule 1) the parameter of a position with a declared contract keeps the contract's type: a method that
+//              overrides a base class's member or implements an interface's (`implements`, JSDoc `@implements`), a function
+//              whose position types it (a contextually typed function or object-literal method, a typed property, a
+//              callback slot the unit is handed to by name: an argument, an initializer, an assigned value), a signature a
+//              declaration file holds for the same name. A typed contract is the parameter's type; a contract that
+//              declares nothing for it (any, unknown) accepts every value, so no narrower proposal stands.
+//   diagnostic (rule 2) the unit's file is type-checked with each remaining proposal written on its parameter (an inline
+//              `/** @type {T} */`); a diagnostic the file without proposals does not have withdraws the proposal it names
+//              (it lies on the parameter, at a read of it, at an argument a same-file call passes it, or quotes its name),
+//              and every proposal of the unit when it names none. The parameter keeps its previous reading.
+// LEAN_BREAK=w9cl2-contract: no contract is read; LEAN_BREAK=w9cl2-diagnostic: no proposal is type-checked
+const isTop = (t) => !!t && !!(t.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown));
+// the call signatures a contract type holds (a union's members' too)
+const sigsOf = (checker, t) => { if (!t) return []; try { return checker.getSignaturesOfType(t, ts.SignatureKind.Call).concat(t.isUnion?.() ? t.types.flatMap((x) => checker.getSignaturesOfType(x, ts.SignatureKind.Call)) : []); } catch { return []; } };
+// the type a signature gives its parameter i, null when it passes none there
+function paramTypeOf(checker, sig, i, at) {
+  const ps = sig.parameters;
+  const decl = sig.declaration;
+  const restAt = decl?.parameters ? decl.parameters.findIndex((p) => p.dotDotDotToken) : -1;
+  let sym = ps[i];
+  if (!sym && restAt >= 0 && i >= restAt) sym = ps[restAt];
+  if (!sym) return null;
+  let t = checker.getTypeOfSymbolAtLocation(sym, at);
+  if (restAt >= 0 && ps.indexOf(sym) === restAt) { const el = checker.getIndexTypeOfType?.(t, ts.IndexKind.Number); t = el ?? t; }
+  return t;
+}
+
+// rule 1: the contracts of the unit's parameter i, [{ from, at, type }] (type null when the contract passes nothing there).
+// A signature whose declaration is the unit itself is the unit's own reading, never a contract
+export function contractsOf(checker, sf, u, i) {
+  if (broken('w9cl2-contract')) return [];
+  const fn = u.fn ?? u.node;
+  if (!fn) return [];
+  const out = [];
+  const add = (from, owner, sigs) => { for (const sig of sigs) { if (!sig || sig.declaration === fn) continue; let t = null; try { t = paramTypeOf(checker, sig, i, fn); } catch { t = null; } out.push({ from, at: owner, type: t }); } };
+  const line = (n) => { try { const f = n.getSourceFile(); return `${path_(f.fileName)}:${f.getLineAndCharacterOfPosition(n.getStart(f)).line + 1}`; } catch { return null; } };
+  const typeOfMember = (holder, name, at) => { const prop = holder && checker.getPropertyOfType(holder, name); if (!prop) return null; const d = prop.valueDeclaration ?? prop.declarations?.[0]; if (d === fn) return null; return { t: checker.getTypeOfSymbolAtLocation(prop, at), d }; };
+  try {
+    // a class member: the same name on the class it extends (instance or static side) and on each interface it implements
+    if (u.cls && u.method && u.method !== 'constructor' && !u.accessor) {
+      const sides = [];
+      const ext = ts.getClassExtendsHeritageElement?.(u.cls);
+      if (ext) { const ctor = checker.getTypeAtLocation(ext.expression); if (u.isStatic) sides.push(['override', ctor]); else { const inst = checker.getTypeAtLocation(ext); sides.push(['override', inst]); } }
+      if (!u.isStatic) for (const node of ts.getEffectiveImplementsTypeNodes?.(u.cls) ?? []) sides.push(['implements', checker.getTypeAtLocation(node)]);
+      for (const [from, holder] of sides) { const m = typeOfMember(holder, u.method, fn); if (m) add(from, line(m.d), sigsOf(checker, m.t)); }
+    }
+    // a function or method whose own position types it: the contextual type of the expression, of an object literal's member
+    if (ts.isFunctionExpression(fn) || ts.isArrowFunction(fn)) add('slot', line(fn), sigsOf(checker, checker.getContextualType(fn)));
+    else if (ts.isMethodDeclaration(fn) && ts.isObjectLiteralExpression(fn.parent) && fn.name && !ts.isComputedPropertyName(fn.name)) { const holder = checker.getContextualType(fn.parent); const m = holder ? typeOfMember(holder, fn.name.text, fn) : null; if (m) add('slot', line(m.d), sigsOf(checker, m.t)); }
+    // the unit handed by name to a typed position of the file, and a declaration file's signature for the same name
+    let sym = null;
+    const nameNode = ts.isFunctionDeclaration(fn) ? fn.name : (ts.isFunctionExpression(fn) || ts.isArrowFunction(fn)) && ts.isVariableDeclaration(fn.parent) ? fn.parent.name : null;
+    if (nameNode && ts.isIdentifier(nameNode)) sym = checker.getSymbolAtLocation(nameNode);
+    if (sym) {
+      for (const d of sym.declarations ?? []) if (d !== fn && d.getSourceFile().isDeclarationFile && ts.isFunctionLike(d)) { const sig = checker.getSignatureFromDeclaration(d); if (sig) add('declaration', line(d), [sig]); }
+      const w = (n) => {
+        if (ts.isIdentifier(n) && n !== nameNode && n.text === nameNode.text && !(n.parent && ts.isCallExpression(n.parent) && n.parent.expression === n)) { // a reference, not a call of it
+          let s = null; try { s = checker.getSymbolAtLocation(n); if (s && (s.flags & ts.SymbolFlags.Alias)) s = checker.getAliasedSymbol(s); } catch { s = null; }
+          if (s === sym) { let c = null; try { c = checker.getContextualType(n); } catch { c = null; } if (c) add('slot', line(n), sigsOf(checker, c)); }
+        }
+        ts.forEachChild(n, w);
+      };
+      w(sf);
+    }
+  } catch { return out; }
+  return out;
+}
+const path_ = (f) => f.split(/[\\/]/).slice(-1)[0];
+
+// rule 1 for one parameter: null (no contract), { untyped: true } (a contract declares nothing for it: every value), or
+// { types } the contract types (one per signature, each a parameter type the program declares)
+export function contractOf(checker, sf, u, i) {
+  const cs = contractsOf(checker, sf, u, i).filter((c) => c.type);
+  if (!cs.length) return null;
+  const from = [...new Set(cs.map((c) => c.from))];
+  const at = [...new Set(cs.map((c) => c.at).filter(Boolean))];
+  if (cs.some((c) => isTop(c.type))) return { untyped: true, from, at };
+  const types = []; const texts = [];
+  for (const c of cs) { const tx = checker.typeToString(c.type); if (!texts.includes(tx)) { texts.push(tx); types.push(c.type); } }
+  return { untyped: false, from, at, types, text: texts.join(' | ') };
+}
+
+// rule 2: the proposals [{ index, written }] of unit u written on its parameters, the file type-checked with them in place
+// (a program of the same roots and options over the edited text, every other file's source reused); returns Map index ->
+// { code, message } of the diagnostic that withdraws it. Remembered per file text, unit and proposals
+const withdrawMemo = new Map();
+const keyOf = (d) => `${d.code}|${ts.flattenDiagnosticMessageText(d.messageText, ' ')}`;
+const diagsOf = (program, sf) => { try { return [...program.getSyntacticDiagnostics(sf), ...program.getSemanticDiagnostics(sf)]; } catch { return null; } };
+export function withdrawnBy({ program, sf, checker, u, proposals }) {
+  const out = new Map();
+  const want = proposals.filter((p) => p.written);
+  if (!want.length || !program || broken('w9cl2-diagnostic')) return out;
+  const memo = `${sf.fileName}\0${sf.text.length}\0${hashText(sf.text)}\0${u.name}\0${want.map((p) => `${p.index}:${p.written}`).join('\0')}`;
+  if (withdrawMemo.has(memo)) return withdrawMemo.get(memo);
+  // both readings, with and without the proposals, run with the program's options but noImplicitAny and strictNullChecks
+  // off: the check asks whether a proposal contradicts a type the program holds, and a strictness the program itself does
+  // not meet (a value TypeScript leaves implicitly any, an absent value under strict null checks) contradicts nothing
+  const base0 = relaxedBase(program, sf);
+  if (!base0) { withdrawMemo.set(memo, out); return out; }
+  const { program: p0, diagnostics: base, options } = base0;
+  // a diagnostic is the file's own when the file without proposals has one of its code at the same place (its message may
+  // differ: it prints the parameter's type); one inside a written type, or of a code the place did not have, is added
+  const placeKey = (code, pos) => `${code}@${pos}`;
+  const baseCount = new Map(); for (const d of base) { const k = d.file && d.start != null ? placeKey(d.code, d.start) : keyOf(d); baseCount.set(k, (baseCount.get(k) ?? 0) + 1); }
+  const params = u.params;
+  // the names of the parameters, their symbols (a read of one), the calls of the unit in the file (an argument passed to one)
+  const symOf = (n) => { try { return checker.getSymbolAtLocation(n); } catch { return null; } };
+  const paramSyms = params.map((p) => (ts.isIdentifier(p.name) ? symOf(p.name) : null));
+  const check = (set) => {
+    // the edited text: each proposal an inline type on its parameter, inserted back to front so the offsets hold
+    // and every untyped parameter of the unit (written or not) takes an initializer of any: in a JavaScript file a type on
+    // one parameter makes every parameter required, which the program does not say (the arity stays as it was)
+    const edits = set.map((p) => ({ index: p.index, at: params[p.index].getStart(sf), text: `/** @type {${p.written}} */ ` }));
+    for (const k of untypedParams(sf, u)) { const q = params[k]; if (!q.initializer && !q.dotDotDotToken && !q.questionToken) edits.push({ index: k, at: q.name.getEnd(), text: ' = /** @type {any} */ (undefined)' }); }
+    edits.sort((a, b) => b.at - a.at);
+    let text = sf.text; for (const e of edits) text = text.slice(0, e.at) + e.text + text.slice(e.at);
+    const asc = [...edits].sort((a, b) => a.at - b.at);
+    const toOld = (pos) => { let d = 0; for (const e of asc) { const startNew = e.at + d; if (pos < startNew) break; if (pos < startNew + e.text.length) return { inEdit: e.index }; d += e.text.length; } return { pos: pos - d }; };
+    const sf2 = ts.createSourceFile(sf.fileName, text, sf.languageVersion, true, sf.scriptKind);
+    let p2; try { p2 = ts.createProgram({ rootNames: p0.getRootFileNames(), options, host: reuseHost(p0, options, sf2), oldProgram: p0 }); } catch { return null; }
+    const s2 = p2.getSourceFile(sf.fileName) ?? sf2;
+    const after = diagsOf(p2, s2);
+    if (!after) return null;
+    const left = new Map(baseCount); const added = [];
+    for (const d of after) { const m = d.file && d.start != null ? toOld(d.start) : null; if (m?.inEdit != null) { added.push(d); continue; } const k = m ? placeKey(d.code, m.pos) : keyOf(d); const n = left.get(k) ?? 0; if (n > 0) left.set(k, n - 1); else added.push(d); }
+    return added.map((d) => {
+      const message = ts.flattenDiagnosticMessageText(d.messageText, ' ');
+      const named = new Set();
+      if (d.file && d.start != null) {
+        const m = toOld(d.start);
+        if (m.inEdit != null) named.add(m.inEdit);
+        else {
+          const node = nodeAt(sf, m.pos);
+          for (let n = node; n && n !== sf; n = n.parent) {
+            if (ts.isIdentifier(n)) { const s = symOf(n); let k = s ? paramSyms.indexOf(s) : -1; const d = s?.valueDeclaration; if (k < 0 && d && d.getSourceFile?.() === sf) k = params.findIndex((q) => d.pos >= q.pos && d.end <= q.end); if (k >= 0) { named.add(k); break; } } // a read of the parameter, or of a name its pattern binds
+            if (n.parent && ts.isCallExpression(n.parent) && n.parent.arguments.includes(n)) { const callee = strip(n.parent.expression); const id = ts.isIdentifier(callee) ? callee : ts.isPropertyAccessExpression(callee) ? callee.name : null; let s = id ? symOf(id) : null; if (s && (s.flags & ts.SymbolFlags.Alias)) { try { s = checker.getAliasedSymbol(s); } catch { s = null; } } const own = u.fn?.name ? symOf(u.fn.name) : (u.fn && ts.isVariableDeclaration(u.fn.parent ?? {}) ? symOf(u.fn.parent.name) : null); if (s && own && s === own) { named.add(n.parent.arguments.indexOf(n)); break; } }
+            if (n === u.fn) break;
+          }
+        }
+      }
+      for (const p of set) { const nm = ts.isIdentifier(params[p.index].name) ? params[p.index].name.text : null; if (nm && message.includes(`'${nm}'`)) named.add(p.index); }
+      return { code: d.code, message: message.slice(0, 300), named: [...named].filter((k) => set.some((p) => p.index === k)) };
+    });
+  };
+  // first every proposal together: a diagnostic withdraws the proposals it names, one that names none every proposal; then
+  // the proposals left, once more: any diagnostic they still add withdraws them all
+  let set = want;
+  for (let round = 0; round < 2 && set.length; round++) {
+    const added = check(set);
+    if (!added || !added.length) break;
+    const unnamed = added.find((a) => !a.named.length);
+    for (const p of set) {
+      const a = added.find((x) => x.named.includes(p.index)) ?? unnamed ?? (round === 1 ? added[0] : null);
+      if (a) out.set(p.index, { code: a.code, message: a.message });
+    }
+    set = set.filter((p) => !out.has(p.index));
+  }
+  withdrawMemo.set(memo, out);
+  return out;
+}
+const path_norm = (f) => f.replace(/\\/g, '/');
+// a host over a program's own source files (none read again), the one file `edited` replaces
+function reuseHost(program, options, edited) {
+  const host = ts.createCompilerHost(options, true);
+  const getSF = host.getSourceFile;
+  host.getSourceFile = (f, lv, onErr, fresh) => (edited && path_norm(f) === path_norm(edited.fileName) ? edited : program.getSourceFile(f) ?? getSF.call(host, f, lv, onErr, fresh));
+  return host;
+}
+// the file's diagnostics under the relaxed options (withdrawnBy), one program per program and file
+const relaxedMemo = new WeakMap();
+function relaxedBase(program, sf) {
+  let m = relaxedMemo.get(program); if (!m) relaxedMemo.set(program, (m = new Map()));
+  if (m.has(sf.fileName)) return m.get(sf.fileName);
+  let r = null;
+  try {
+    const options = { ...program.getCompilerOptions(), noImplicitAny: false, strictNullChecks: false };
+    const p0 = ts.createProgram({ rootNames: program.getRootFileNames(), options, host: reuseHost(program, options, null), oldProgram: program });
+    const s0 = p0.getSourceFile(sf.fileName);
+    const diagnostics = s0 ? diagsOf(p0, s0) : null;
+    r = diagnostics ? { program: p0, diagnostics, options } : null;
+  } catch { r = null; }
+  m.set(sf.fileName, r);
+  return r;
+}
+// the innermost node of the file holding a position
+function nodeAt(sf, pos) {
+  let hit = sf;
+  const w = (n) => { if (pos >= n.getStart(sf) && pos < n.getEnd()) { hit = n; ts.forEachChild(n, w); } };
+  ts.forEachChild(sf, w);
+  return hit;
+}
+function hashText(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(16); }
