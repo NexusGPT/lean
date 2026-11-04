@@ -254,8 +254,11 @@ function mockModules(file, text, vi) {
     if (!e || !ts.isCallExpression(e) || !ts.isPropertyAccessExpression(e.expression) || !ts.isIdentifier(e.expression.expression) || !['vi', 'jest'].includes(e.expression.expression.text) || e.expression.name.text !== 'mock') continue;
     const [spec, factory] = e.arguments;
     if (!spec || !ts.isStringLiteral(spec) || !factory || !(ts.isArrowFunction(factory) || ts.isFunctionExpression(factory))) throw new Gap('a module mock without a factory');
+    if (factory.parameters.length) throw new Gap('a module mock whose factory takes the original module'); // (lane w9cz) `vi.mock(x, async (importOriginal) => …)`: the original is the loader's, which this reader runs before
     const js = ts.transpileModule(`(${factory.getText(sf)})`, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
-    out.set(spec.text, vm.runInNewContext(js, { vi, jest: vi }, { timeout: 1000 })());
+    const value = vm.runInNewContext(js, { vi, jest: vi }, { timeout: 1000 })();
+    if (value && typeof value.then === 'function') { value.then(() => {}, () => {}); throw new Gap('an async module mock factory'); } // never an unhandled rejection
+    out.set(spec.text, value);
   }
   return out;
 }

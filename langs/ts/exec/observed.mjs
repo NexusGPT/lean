@@ -24,7 +24,7 @@ import { fits } from './spec.mjs';
 
 const SRC = /\.(?:[cm]?[jt]sx?)$/;
 const DECL = /\.d\.ts$/;
-const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', 'coverage', '.next', 'out', 'vendor', 'third_party', '.lean', '.lean-run']);
+const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', 'coverage', '.next', 'out', 'vendor', 'third_party', 'deps', '.lean', '.lean-run']); // vendored code and build output: no test of the repository's own lives there
 const TEST_NAME = /(?:^|[._-])(?:test|tests|spec|specs)(?:[._-]|$)/i;
 const TEST_DIRS = new Set(['test', 'tests', '__tests__', 'spec', 'specs']);
 const IMPORT = /(?:\bimport\b[^'"`;]*?\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|\bexport\b[^'"`;]*?\bfrom\s*|^\s*import\s*)(['"])([^'"\n]+)\1/gm;
@@ -60,15 +60,23 @@ export function optionsFor(abs, project = true) {
     return options;
   } catch { return loadProgramOptions(abs, null).options; }
 }
-// a specifier resolved from a file: the project's own resolution, else the relative path with an extension or its index
-function resolveSpec(spec, from, options) {
+// a specifier resolved from a file: the project's own resolution, else the relative path with an extension or its index;
+// an alias the repository declares in a file the checkout does not hold (a generated tsconfig) by the path suffix it
+// names, when exactly one file of the walk ends with it (`bySuffix`)
+function resolveSpec(spec, from, options, bySuffix = null) {
   spec = spec.split('?')[0];
   try { const r = resolveFrom(spec, from, options ?? {}).resolvedModule?.resolvedFileName; if (r) return path.resolve(r); } catch { /* the manual rule below */ }
-  if (!spec.startsWith('.')) return null;
+  if (!spec.startsWith('.')) { const parts = spec.split('/'); const hits = bySuffix && parts.length >= 2 ? bySuffix(parts.slice(1).join('/')) : []; return hits.length === 1 ? hits[0] : null; }
   const at = path.resolve(path.dirname(from), spec);
   const tries = [at, ...['.ts', '.tsx', '.mts', '.cts', '.js', '.mjs', '.cjs', '.jsx'].map((e) => at + e), ...(SRC.test(at) ? ['.ts', '.tsx', '.mts', '.cts'].map((e) => at.replace(SRC, e)) : []), ...['.ts', '.tsx', '.js', '.mjs'].map((e) => path.join(at, 'index' + e))];
   for (const t of tries) { try { if (fs.statSync(t).isFile()) return t; } catch { /* next */ } }
   return null;
+}
+// the files of a walk by the path suffixes that name them: `a/b` names `…/a/b.ts`, `…/a/b/index.ts`; `a/b.js` names `…/a/b.ts`
+function suffixIndex(files) {
+  const keys = new Map(); const add = (k, f) => { if (!keys.has(k)) keys.set(k, []); keys.get(k).push(f); };
+  for (const f of files) { const stem = f.replace(SRC, ''); add(stem, f); add(f, f); if (stem.endsWith('/index')) add(stem.slice(0, -6), f); }
+  return (suffix) => { const s = suffix.replace(SRC, ''); const out = []; for (const [k, fs_] of keys) if (k === s || k.endsWith('/' + s)) out.push(...fs_); return [...new Set(out)]; };
 }
 
 // the test files whose imports reach any of `targets` (absolute paths of the unit's module: the candidate, the parent,
@@ -79,7 +87,7 @@ export function findTests({ targets, prTests = [], options = null, root = null }
   const abs = targets.map((t) => path.resolve(t)).filter((t) => fs.existsSync(t));
   if (!abs.length) return { tests: [], scanned: 0, root: null };
   const base = root ?? packageDirOf(abs[0]);
-  const files = walk(base);
+  const files = walk(base), bySuffix = suffixIndex(files);
   const texts = new Map(); const textOf = (f) => { if (!texts.has(f)) { try { texts.set(f, fs.readFileSync(f, 'utf8')); } catch { texts.set(f, ''); } } return texts.get(f); };
   const keyOf = (f) => { const s = stemOf(f); return s === 'index' ? [s, path.basename(path.dirname(f))] : [s]; };
   const importersOf = (frontier) => { // the files whose imports resolve to a file of the frontier
@@ -91,7 +99,7 @@ export function findTests({ targets, prTests = [], options = null, root = null }
       if (!hit) continue;
       for (const m of text.matchAll(IMPORT)) {
         const spec = m[2]; if (![...keys].some((k) => spec.includes(k))) continue;
-        const r = resolveSpec(spec, f, options); if (r && set.has(r)) { out.set(f, spec); break; }
+        const r = resolveSpec(spec, f, options, bySuffix); if (r && set.has(r)) { out.set(f, spec); break; }
       }
     }
     return out;
