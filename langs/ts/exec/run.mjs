@@ -24,6 +24,8 @@ import { broken } from '../break.mjs'; // the one --break convention (A6; names 
 import { createRequire } from 'node:module';
 import { fork, spawn, spawnSync, execFile } from 'node:child_process';
 import { captureEnvironment, captureActive, snapshot, witnessRecord, drawSummary, CLOCK_EPOCH, beginUnitRecord, finishUnitRecord, incompleteUnitRecord } from './record.mjs';
+import { repositoryModule, bootstrapGlobal, repositoryRows } from './repo-map.mjs'; // (lane w9cp) the repository's own map and bootstrap globals (design/w9cp-repository-loader.md)
+import { noteWorld, worldRows, mergeWorldRows, pathKind, globalKind } from './world.mjs'; // (lane w9cs) one model of a value from the outside world: the pair row's provenance rows (design/w9cs-world-model.md rule 5)
 import { ts, loadProgram, topLevelFunctions, aliasTarget, literalMemberUnits, enclosingUnitName, MODULE_UNIT, moduleStatements, fileClassFieldsDefine } from '../common.mjs';
 import { Environment, render, renderTree, renderDrawn, programConstructor, BudgetError, promiseName, withSite, rememberFunctionSource, setRoots, bindRealm, ownFunction, resetEscapes, openEscapes, closeEscapes, escapeEntry, escapeKey, undecidedDrives, undrivenOf, pauseEscapes, resumeEscapes, canonHandles , enterWorld, behaviouralGlobals } from './fake.mjs';
 import { specOf, findValues, readValues, argsFor, fits } from './spec.mjs';
@@ -742,7 +744,8 @@ export function sandbox(env, root) {
   // not hold is: the fake `global:<name>`, its reads recorded, set on the global object on every input, and the module is
   // evaluated again from its start. A name a default lib declares (a host name the sandbox leaves absent,
   // exec/bridge.mjs isBridgeName) or the bridge's deny list holds stays the failure. Each pass sets one more name
-  for (const name of env.freeGlobals ?? []) g[name] = env.fake(`global:${name}`); // the names this run found to be the environment's (sharedFreeReads): set before the module loads
+  const hostGlobal = (name, from) => { const b = bootstrapGlobal(env, ctx, name, from); noteWorld(env, b?.value !== undefined ? 'bootstrap' : globalKind(name) ?? 'bridge', name, 'load', b?.value !== undefined ? 'repository' : 'handle'); return b?.value ?? env.fake(`global:${name}`); }; // (lane w9cp) a global the repository declares and one pure file of it defines is that file's (exec/repo-map.mjs), else the environment's fake; (lane w9cs) its row
+  for (const name of env.freeGlobals ?? []) g[name] = hostGlobal(name, root); // the names this run found to be the environment's (sharedFreeReads): set before the module loads
   const loadDefining = (abs) => {
     for (;;) {
       const mark = loadMark();
@@ -751,7 +754,7 @@ export function sandbox(env, root) {
         const m = e && e.name === 'ReferenceError' && /^([A-Za-z_$][\w$]*) is not defined$/.exec(String(e.message));
         if (!m || m[1] in g || !isBridgeName(m[1]) || broken('free-global')) throw e;
         dropSince(mark);
-        g[m[1]] = env.fake(`global:${m[1]}`);
+        g[m[1]] = hostGlobal(m[1], path.dirname(abs));
         (env.freeGlobals ??= new Set()).add(m[1]);
       }
     }
@@ -813,8 +816,9 @@ export function sandbox(env, root) {
       }
       if (spec === 'react') return react;
       if (spec === 'react/jsx-runtime' || spec === 'react/jsx-dev-runtime') return jsxRuntimeFor(env); // an element is a value tree, by React's rules for children
-      const alias = aliasTarget(abs, spec); // the project's own `paths` alias to a file of this package is code, loaded like a relative import
-      if (alias && insideRoot(alias) && loadOrEnvironment(spec, alias, out)) return out.exports;
+      const mapped = repositoryModule(abs, spec, insideRoot); // the repository's own map (a `paths` alias, a package.json `imports` entry) to a file of the repository is code, loaded like a relative import (exec/repo-map.mjs; lane w9cp)
+      if (mapped?.reason) (env.repositoryRows ??= new Map()).set(`module:${spec}`, { module: spec, faked: mapped.reason });
+      if (mapped?.file && loadOrEnvironment(spec, mapped.file, out)) return out.exports;
       return decoratedModule(env, spec) ?? env.module(spec); // packages, builtins, aliases that leave the package or resolve to nothing the tree holds: the environment (a package of the decorator table answers its listed exports by their rows)
     };
     // CommonJS gives __filename and __dirname; a script that declares its own gets them under other names
@@ -1908,6 +1912,7 @@ async function runPairOnce(opts) {
   let recorderRetries = 0; // inputs re-run without the recorder after a harness stop under it (its wrapper deepens the stack and costs a little time); the verdict never depends on the recorder
   const sharedFree = sharedFreeReads(parent, candidate), runFree = new Set(); // the names both versions read undeclared, and those a call has met (freeReads)
   const freeThrown = (o) => { const e = o?.raw && Object.hasOwn(o.raw, 'threw') ? o.raw.threw : null, m = e && e.name === 'ReferenceError' && /^([A-Za-z_$][\w$]*) is not defined$/.exec(String(e.message)); return m && sharedFree.has(m[1]) && !runFree.has(m[1]) ? m[1] : null; }; // the thrown value itself (observe: raw), whose engine-made message the outcome omits
+  const mountedEnvs = {};
   const mountSides = async (i, recipe = null, world = null) => { // a fresh environment per side for input i, the unit picked, the inputs drawn; a search recipe's changes applied to the drawn input (search.mjs)
     const sides = {};
     for (const [name, file] of [['parent', parent], ['candidate', candidate]]) {
@@ -1915,6 +1920,7 @@ async function runPairOnce(opts) {
       env.shapes = spec;
       if (runFree.size) env.freeGlobals = new Set(runFree);
       let exportsObj;
+      mountedEnvs[name] = env; // (lane w9cp) the bound names what each side's loader took from the repository
       try { exportsObj = sandbox(env, roots[name]).load(file); } catch (e) { harnessAsk = `${name}: load failed: ${String(e && e.message).slice(0, 200)}`; break; }
       const u = pickUnit(exportsObj, spec, env);
       if (!u) { harnessAsk = env.callbackRefusal ?? `${name}: unit ${unit} not exported`; break; }
@@ -2085,6 +2091,8 @@ async function runPairOnce(opts) {
   const bound = { n, seed, ms, reached, states, render: renderRow, ...(spec.known ? { values: { ...spec.known, phase: knownLength(spec), inputs: knownRun.inputs, reachedBody: knownRun.body } } : {}), heaps: { enumerated: heaps.distinct, assignments: heaps.assignments, space: heaps.space, pool: heaps.pool, shapes: heaps.shapes }, fakes: 'demand-driven proxies, seeded primitives, seeded recorded clocks', inputs: `${spec.known ? 'the values the project lists first (bound.values), then ' : ''}from parameter types with boundary values first; positions of one shape sometimes share one object`, observation: 'outcome, the reachable object graph (identity up to a renaming of fresh objects), receiver fields, trace, pending work', schedule: 'after the call: every armed timer once, in due order (ties by arm order), intervals re-armed and left pending, at most 50 fired' };
   if (searchSummary) bound.search = searchSummary;
   if (worldSummary) bound.world = worldSummary;
+  { const rows = repositoryRows(Object.values(mountedEnvs)); if (rows) bound.repository = rows; } // (lane w9cp) each global and mapped module the loader took from the repository, or the reason it faked one
+  { for (const e of Object.values(mountedEnvs)) for (const t of e.trace ?? []) { const k = pathKind(t.path); if (k) noteWorld(e, k.kind, k.name, e.loading ? 'load' : 'run', k.answer); } const rows = mergeWorldRows(Object.values(mountedEnvs).map((e) => worldRows(e))); if (rows) bound.provenance = rows.sort((a, b) => b.n - a.n).slice(0, 48); } // (lane w9cs) the world values the last input's sides met, by provenance kind, name and answer
   if (diffs.length) bound.sites = extra.summary(diffs, n, harnessAsk);
   bound.calleeFacts = factSides; // per side, per call site (its start in the side's file): calls, checked, wrote, shared, outside, unrecorded, async (callee-trace.mjs; read by check.mjs through callee-facts.mjs confirmedFacts)
   if (diffs.unloadable && !diffs.length) bound.unloadable = { inputs: diffs.unloadable.length, first: diffs.unloadable[0] }; // no other difference: ASK below, naming the module and its failure
