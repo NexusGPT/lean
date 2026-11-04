@@ -1,0 +1,47 @@
+{
+  "why": "lane w9cy (exec/environment.mjs environmentOf: no runner on the way to the root; design/w9cy-environment-from-test-setup.md rule 4). A package with no test configuration gets the sandbox's defaults as before the lane: `document` is absent on both sides (heading throws the same ReferenceError on every input: PASS-bounded, as before), twice PASS-bounded, and the bound's environment row says runner null, kind node. The new-unit path keeps the reach's stop on heading (`names document`: no test), as before.",
+  "laneBOnly": true,
+  "scope": [],
+  "equal": {},
+  "b": {
+    "heading": "PASS-bounded",
+    "twice": "PASS-bounded"
+  },
+  "candidateOnly": [
+    {
+      "file": "candidate.ts",
+      "unit": "heading",
+      "verdict": "NEW",
+      "records": [
+        {
+          "kind": "new:coverage",
+          "reason": "names document"
+        },
+        {
+          "kind": "new:environment",
+          "environment": {
+            "runner": null,
+            "kind": "node"
+          }
+        }
+      ],
+      "absent": [
+        "new:proposed-test"
+      ]
+    },
+    {
+      "file": "candidate.ts",
+      "unit": "twice",
+      "verdict": "NEW",
+      "records": [
+        {
+          "kind": "new:environment",
+          "environment": {
+            "runner": null,
+            "kind": "node"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -216,6 +216,12 @@ export const MECHANISMS = {
   'w9ca-store-verify': 'reading-store.mjs storedReading: a stored reading (LEAN_READING_STORE) is read back on its key alone, not only when every question of its build\'s trace (a file read, a path probed, a folder listed) gets the same answer now, so a change to a file the PR does not touch is read stale (lane w9ca; tests/w9ca-reading-store.mjs)',
   // lane w9cn (design/w9cn-var-in-subset.md; the pair var_scope_let drives it): `var` read with its own scope
   'var-scope': 'var-scope.mjs plainList: every `var` is read as a `let` where it stands, no hoisting, no shared binding (lane w9cn)',
+  // lane w9cy (design/w9cy-environment-from-test-setup.md; tests/w9cy-environment.mjs drives them): the sandbox is built
+  // from the repository's own test configuration (exec/environment.mjs), not from a rule per surface
+  'w9cy-environment-kind': 'exec/environment.mjs environmentGlobals + exec/run.mjs sandbox installEnvironment: the environment kind the test configuration states (jsdom, happy-dom) gives the sandbox no host object, the runner\'s globals and the config\'s declared values are not set, so a module reading `document` (or `describe` under `globals: true`) fails its load as before (lane w9cy; pairs env_jsdom_document, env_jest_mapper, tests/w9cy-environment.mjs)',
+  'w9cy-environment-setup': 'exec/environment.mjs setupFiles + exec/run.mjs sandbox installEnvironment: the setup files the test configuration names are not loaded before the unit\'s module, so a global a setup file defines is the world\'s fake, as before (lane w9cy; pair env_setup_global)',
+  'w9cy-environment-alias': 'exec/environment.mjs aliasTarget + exec/repo-map.mjs repositoryModule: an alias the test configuration declares (vitest resolve.alias, jest moduleNameMapper) is not the loader\'s resolution, so a module imported through it is the environment\'s fake, as before (lane w9cy; pairs env_config_alias, env_jest_mapper)',
+  'w9cy-environment-record': 'exec/environment.mjs environmentRow: no row names the reading a run went under (bound.environment, new:environment) (lane w9cy; tests/w9cy-environment.mjs)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';

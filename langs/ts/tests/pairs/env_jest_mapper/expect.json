@@ -1,0 +1,21 @@
+{
+  "why": "lane w9cy (exec/environment.mjs: a jest config read as the runner reads it; design/w9cy-environment-from-test-setup.md). jest.config.js states testEnvironment jsdom, a moduleNameMapper alias, a setupFilesAfterEnv file and a declared global. scaled: the setup's `__MODE__` is 'strict' and `@app/util` is the repository's clamp, which the candidate inlines: PASS-bounded. label (`:` against `/`): the declared `__FEATURE__` and the jsdom document are present on both sides, the change shows: WITNESS. LEAN_BREAK=w9cy-environment-alias: `@app/util` is a fake and scaled a false WITNESS. LEAN_BREAK=w9cy-environment-kind: `document is not defined` on both sides, label PASS-bounded, the change hidden.",
+  "laneBOnly": true,
+  "scope": [],
+  "equal": {},
+  "b": {
+    "scaled": "PASS-bounded",
+    "label": "WITNESS"
+  },
+  "break": [
+    { "mechanism": "w9cy-environment-alias", "b": { "scaled": "WITNESS" } },
+    { "mechanism": "w9cy-environment-kind", "b": { "label": "PASS-bounded" } }
+  ],
+  "bUnder": {
+    "LEAN_BREAK=w9cy-environment-alias": { "scaled": "WITNESS" },
+    "LEAN_BREAK=w9cy-environment-kind": { "label": "PASS-bounded" }
+  },
+  "candidateOnly": [
+    { "file": "candidate.ts", "unit": "label", "verdict": "NEW", "records": [{ "kind": "new:environment", "environment": { "runner": "jest", "config": "jest.config.js", "kind": "jsdom", "aliases": 1, "setup": [{ "file": "test/setup.js", "loaded": true }] } }] }
+  ]
+}
