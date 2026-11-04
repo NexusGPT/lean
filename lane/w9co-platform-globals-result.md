@@ -137,3 +137,50 @@ On the lane head:
 | 6f19228946 (head) | WITNESS | WITNESS | 35.2 (load), 11.2, 8.2 |
 
 No change, as expected: w9bb closed it before this lane.
+
+### The census after: the two PRs of the 8 dev PRs the class holds
+
+The command, on c8eb6a1eef (`/root/da-bench/w9co/work/base`) and on the lane head (f7b2aa31b4: 6f19228946 plus the
+result file), per tree (`/root/da-bench/w9co/work/scripts/census-run.sh`):
+
+    cd /root/runs/truth-main/research/open-code-review/d3
+    NODE_OPTIONS=--max-old-space-size=3072 nice -n 15 python3 -I bench/new_unit_facts.py --lean <tree> --set dev --only 'mrdoob__three.js#34585,sveltejs__svelte#18881' --jobs 2 --load-max 120 --out /root/da-bench/w9co/work/census-<base|head> --work /root/da-bench/w9co/work/census-work-<base|head>
+
+Log (verbatim; the first two attempts were refused by GitHub's lazy blob fetch, `could not read Username`, and were
+removed and run again):
+
+    [08:07:24] 2 PRs, lean c8eb6a1eef, jobs 2
+    [08:23:48] mrdoob__three.js#34585 ok: 18 units, 4 fact records, 984 s
+    [08:23:48] done: {"kept": 1, "ok": 1}           (svelte#18881 kept from 07:56: ok, 12 units, 79 s)
+    [08:23:48] 2 PRs, lean f7b2aa31b4, jobs 2
+    [08:25:01] sveltejs__svelte#18881 ok: 12 units, 0 fact records, 73 s
+    [08:44:21] mrdoob__three.js#34585 ok: 18 units, 10 fact records, 1233 s
+    [08:44:21] done: {"ok": 2}
+
+The census script over the two trees' records:
+
+    ## census-base: 2 records
+    load ASK(platform global) Window: 3 file(s), 3 unit(s): sveltejs__svelte#18881 .../async-fork-branch-async-adopted-variants/_config.js, .../async-fork-each-item-adopted-variants/_config.js, .../async-fork-nested-adopted/_config.js
+    reach `names document`: 12 unit(s) in 2 file(s), 4 stopped by it alone: mrdoob__three.js#34585
+    ## census-head: 2 records
+    (nothing)
+
+Per unit (`/root/da-bench/w9co/work/scripts/compare.py`), three.js#34585, 18 units:
+
+| | c8eb6a1eef | head |
+|---|---|---|
+| units with a proposed test | 2 (lodToRoughness, both files) | **4**: + src/renderers/common/extras/PMREMGenerator.js `_getGGXMaterial` and `_getIntegrationMaterial`, each `{"passed": 2, "failed": 0, "world": 0}` |
+| units stopped at the world reach (`none a test can restate`) | 12 | 6 |
+| units past it, no test yet | 0 | 6: 4 "a test from the closed calls completes 4 of 7 / 6 of 11 / 4 of 7 / 6 of 10 statements" (below the bar), 2 "the test does not pass under lean's runner model" |
+| ASK: the file's child passed its 300 s bound | 3: jsm RendererProxy.setRenderTarget, src `_getIntegrationMaterial`, common `_getIntegrationMaterial` | 3: jsm RendererProxy.setRenderTarget, src `_getGGXMaterial`, common `_getBlurMaterial` |
+| file wall (jsm, src, nodes, common), s | 300.7, 351.5, 6.6, 300.8 | 300.7, 416.9, 13.3, 479.9 |
+
+So three.js#34585 gains two tests. The ASK count is unchanged (3 and 3), but **the units the file bound cuts moved**:
+src `_getGGXMaterial` and common `_getBlurMaterial` went from NEW (no test) to ASK, and src and common
+`_getIntegrationMaterial` went from ASK to NEW. The units before them in their files now run further (their closed
+calls are drawn, written and self-checked), so the bounded file child reaches a different last unit. The two runs were
+made under a load average of 57 to 73.
+
+svelte#18881: the 3 `_config.js` units (`html`) no longer fail at `Window` (`ASK(platform global): Window is not
+defined`). They now fail at the next host name, `ASK(CommonJS wrapper): __dirname is not defined` (a Node CommonJS
+global in an ES module, outside this class). They are ASK on both trees, so no verdict moved.
