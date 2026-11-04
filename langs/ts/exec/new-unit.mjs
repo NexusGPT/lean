@@ -20,6 +20,7 @@ import { writeNewTest } from './new-test.mjs';
 import { netMode, denyNetwork, networkDenied, sandboxEntry } from './net-deny.mjs';
 import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
 import { makeReach } from '../reach.mjs'; // the code a unit's run executes (unitWorld)
+import { beginRecord, addInput, inputEntry, addStop } from './behaviour.mjs'; // (lane w9ct) the behaviour record both paths write (design/w9ct-behaviour-records.md)
 import { projectConfigOf } from '../project-config.mjs'; // the tsconfig that covers a file (lane w9cr)
 import { boundNow } from './cpu-clock.mjs'; // (lane w9cx) the receiver draws' bound is CPU time of the thread
 import { FAR_GUARD } from './cpu-bounds.mjs';
@@ -479,7 +480,10 @@ export async function runNew(opts) {
   const cases = []; // every closed call, as a test restates it (new-test.mjs): its input, its outcome, the statements it completed
   const reach = { inputs: 0, admitted: 0, closed: 0, notAdmitted: 0, world: 0, worldOps: new Map(), graphWorld: null, standIn: { inputs: 0, closed: 0, world: 0 } }; // standIn (lane w9av): the inputs admitted only through lean's handle for a type it cannot read
   const refused = []; let refusedReason = null; // the inputs whose drawn world the module's evaluation refused
-  const stop = (extra) => ({ ...base, verdict: 'ASK', loaded: true, faults, bound, ...extra, records: [...book.list(), coverage('draw', extra.reason)], declaration: declarationRecord(decl, reach, nullable, edges) });
+  // (lane w9ct) the unit's behaviour record: every drawn input, admitted or not, with what it completed; the writer
+  // reads it beside the cases and names the statements no input completes (design/w9ct-behaviour-records.md)
+  const record = beginRecord({ unit, file: abs, side: 'candidate', leanHead: opts.recordHead ?? 'unknown', seed, tag: 'C', statements: newProbes ? newProbes.entry.reach.filter((r) => newProbes.statements.includes(`C:s${r.id}`)) : [], branches: newProbes?.entry.table ?? [] });
+  const stop = (extra) => { addStop(record, 'draw', extra.reason); return { ...base, verdict: 'ASK', loaded: true, faults, bound, ...extra, records: [...book.list(), coverage('draw', extra.reason)], declaration: declarationRecord(decl, reach, nullable, edges), ...(record ? { behaviour: record.summary ?? null } : {}) }; };
   for (let i = 0; i < n; i++) {
     const env = new Environment(seed * 7919 + i); env.shapes = spec;
     let loaded;
@@ -514,7 +518,7 @@ export async function runNew(opts) {
     if (!broken('new-test-world')) env.answers = []; // (lane w9al) the world's answers to this call, its drives' included, in request order (fake.mjs answerOf)
     const observation = await observe({ env, unit: picked }, spec, inputs, ms);
     const answers = env.answers ?? []; env.answers = null;
-    if (observation.harness) return stop({ inputs: i, reason: `input ${i}: ${observation.harness}` });
+    if (observation.harness) { addInput(record, inputEntry(record, { i, family: step ? 'edge' : 'seeded', step, args: shown, admitted: 'unknown', observation, hits: env.siteState?.hits ?? null, asked: true })); return stop({ inputs: i, reason: `input ${i}: ${observation.harness}` }); }
     const threw = Object.hasOwn(observation.outcome, 'threw');
     if (threw) { faults++; if (faultExamples.length < 3) faultExamples.push({ input: i, error: observation.outcome.threw }); }
     for (const [key, value] of env.cache) if (value && value.__isFake) fakes.add(key);
@@ -530,9 +534,10 @@ export async function runNew(opts) {
     const standIn = ok !== 'yes' && !!declared && admitted(declared, inputs, { nullable, exactOptional, standIn: true }) === 'yes';
     if (standIn && broken('w9av-stand-in')) ok = 'yes';
     const only = standIn && ok !== 'yes'; // a case of the test alone
+    const world = broken('closed-call') ? [] : [...reach.graphWorld, ...observation.trace.map(({ op, path }) => `${op} ${path}`)];
+    addInput(record, inputEntry(record, { i, family: step ? 'edge' : 'seeded', step, args: shown, admitted: ok === 'yes' ? 'yes' : standIn ? 'stand-in' : !declared ? 'unknown' : 'no', observation, hits: env.siteState?.hits ?? null, asked: world.length > 0 }));
     if (ok !== 'yes' && !standIn) { reach.notAdmitted++; if (declared) refusedParams(reach, declared, inputs, { nullable, exactOptional }, reading, unit); continue; }
     if (only) reach.standIn.inputs++; else reach.admitted++;
-    const world = broken('closed-call') ? [] : [...reach.graphWorld, ...observation.trace.map(({ op, path }) => `${op} ${path}`)];
     // every admitted call is a case (new-test.mjs, callCase): the same record whether the unit itself or (lane w9be) an
     // exported caller of it was drawn
     const caseOf = () => callCase({ i, step, shown, env, observation, decl, threw, thenable, sync, world, answers, graph: reach.graphWorld });
@@ -604,13 +609,13 @@ export async function runNew(opts) {
       const exported = exportKind(reading, unit);
       // (lane w9bg) the body's runs are a script's unit's cases; (lane w9bh) a script has no export, so its unit never goes to callers
       const script = exported === false && !broken('new-test-script') && isScript(reading.sf) ? await scriptCases({ abs, options, ms, sources, seed, runs: Math.min(n, SCRIPT_RUNS) }) : null;
-      proposed = await writeNewTest({ candidate: abs, sourceName: opts.sourceName ?? null, unit, spec: { ...spec, exported }, script, decl, declared, handedParams: spec.handedParams ?? null, nullable, cases, specifiers: [...fakes].filter((f) => !/^(?:module|global):/.test(f)), statements: newProbes?.statements ?? null, lines: newProbes?.lines ?? null, seed, n, ms, options, sources, load: (file, env, extra) => loadCandidate(file, env, options, ms, sources, extra), reading, project, drawCaller, drawMember }); }
+      proposed = await writeNewTest({ candidate: abs, sourceName: opts.sourceName ?? null, unit, spec: { ...spec, exported }, script, decl, declared, handedParams: spec.handedParams ?? null, nullable, cases, record, specifiers: [...fakes].filter((f) => !/^(?:module|global):/.test(f)), statements: newProbes?.statements ?? null, lines: newProbes?.lines ?? null, seed, n, ms, options, sources, load: (file, env, extra) => loadCandidate(file, env, options, ms, sources, extra), reading, project, drawCaller, drawMember }); }
     catch (e) { proposed = { kind: 'new:coverage', phase: 'test', reason: `the test writer failed: ${String(e?.message ?? e).slice(0, 200)}` }; }
     if (proposed) book.add(proposed, `${proposed.kind} proposed`);
   }
   if (refused.length) { bound.refusedWorlds = { inputs: refused.length, first: refused[0], reason: refusedReason }; book.add(coverage('load', `${refused.length} of ${n} inputs skipped: the module's evaluation refused their drawn world (first, input ${refused[0]}: ${refusedReason})`)); }
   if (!reach.closed) book.add({ ...coverage('draw', decl?.overloaded ? 'the unit is overloaded: its callers are admitted by its overload signatures, which this reading does not take one by one' : !declared ? 'the declaration was not read' : reach.admitted === 0 ? `no drawn input is one the declared types say they admit (${reach.notAdmitted} of ${reach.inputs}: a parameter type lean reads as opaque, a type parameter, or a draw wider than the declaration)${standInText(reach)}` : `every admitted input reached the world (${reach.world} of ${reach.admitted}): ${[...reach.worldOps.keys()].slice(0, 4).join('; ')}`), ...(reach.params ? { params: refusedSummary(reach.params) } : {}) }, 'coverage draw');
-  return { ...base, verdict: 'NEW', loaded: true, inputs: n, seed, fakes: [...fakes].sort(), faults, faultExamples, traceShape: [...shapes.values()], bound, records: book.list(), declaration: declarationRecord(decl, reach, nullable, edges), ...(tests ? { tests: tests.summary } : {}), ...(networkDenied() ? { sandbox: sandboxEntry() } : {}), ...(opts.sandboxSpawn ? { sandboxSpawned: spawnRefusals() } : {}) };
+  return { ...base, verdict: 'NEW', loaded: true, inputs: n, seed, fakes: [...fakes].sort(), faults, faultExamples, traceShape: [...shapes.values()], bound, records: book.list(), declaration: declarationRecord(decl, reach, nullable, edges), ...(record ? { behaviour: record.summary ?? null } : {}), ...(tests ? { tests: tests.summary } : {}), ...(networkDenied() ? { sandbox: sandboxEntry() } : {}), ...(opts.sandboxSpawn ? { sandboxSpawned: spawnRefusals() } : {}) };
 }
 
 // a call as a test restates it (new-test.mjs): its input, its outcome, the statements of the probed unit it completed; the
@@ -620,7 +625,7 @@ export async function runNew(opts) {
 // drives called what it handed out (they may write into it). A closed call that drew Math.random carries its draws in its
 // world. (lane w9bh) One shape for the unit's own calls and for an exported caller's (lane w9be callerCases)
 function caseRecord({ i, step, shown, env, observation, decl, threw, thenable, sync, world, answers, graph, requests, callbacks }) {
-  return { i, step, args: shown, reached: newProbes ? newProbes.statements.filter((t) => env.siteState.hits?.has(t)) : null, outcome: threw ? { threw: render(observation.raw?.threw), declared: !!declaredThrow(decl, observation.raw?.threw) } : { returned: observation.drives?.length ? observation.outcome.returned : render(observation.raw?.returned) }, drives: drivesOf(observation.drives, env), ...(callbacks?.length ? { callbacks } : {}), thenable, sync,
+  return { i, step, args: shown, reached: newProbes ? newProbes.statements.filter((t) => env.siteState.hits?.has(t)) : null, taken: newProbes && env.siteState.hits ? [...env.siteState.hits].filter((h) => !newProbes.statements.includes(h)) : null, outcome: threw ? { threw: render(observation.raw?.threw), declared: !!declaredThrow(decl, observation.raw?.threw) } : { returned: observation.drives?.length ? observation.outcome.returned : render(observation.raw?.returned) }, drives: drivesOf(observation.drives, env), ...(callbacks?.length ? { callbacks } : {}), thenable, sync,
     ...(world.length || answers.length || requests.length ? { world: { answers, trace: requests.map(({ op, path: p, args }) => ({ op, path: p, args })), pending: [...observation.pending.map((x) => x.op), ...(observation.drives ?? []).flatMap((d) => (Array.isArray(d.pending) ? d.pending.map((x) => x?.op ?? 'pending') : d.pending ? ['pending'] : []))], graph } } : {}) };
 }
 // the case of an admitted call, or null when the call asked the world and is no case. A call that asked the world is a

@@ -1,0 +1,12 @@
+{
+ "why": "(lane w9ct, design/w9ct-behaviour-records.md) the changed statement (line 9) sits behind a condition no drawn input takes (a checksum of `rec.tags[0]` against a literal: a computed number the meet probes cannot hand back to an input leaf, so neither the draws nor the input search take it) and lane A keeps its read-after-call refusal (touch writes rec), so lane B decides: PASS-bounded, and its reason is the record's gap in the same words the new-code path uses: no input completes line 9, the condition at line 8 never took its true branch. Before the record the row said nothing (reason null): the checker could not tell an unreached edit from an equivalent one. LEAN_BREAK=behaviour-gaps: null again (tests/w9ct-behaviour-records.mjs).",
+ "candidateOnly": [
+  {
+   "parent": "parent.ts",
+   "file": "candidate.ts",
+   "unit": "total",
+   "verdict": "PASS-bounded",
+   "reason": "no input completes line 9 (`return -1;`): the condition at line 8 (`checksum(rec.tags[0] ?? '') === 7919`) never took its true branch (parent); no input completes line 9 (`return -2;`): the condition at line 8 (`checksum(rec.tags[0] ?? '') === 7919`) never took its true branch (candidate)"
+  }
+ ]
+}
