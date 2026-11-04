@@ -1,0 +1,23 @@
+{
+  "why": "lane w9cp (exec/repo-map.mjs repositoryModule, design/w9cp-repository-loader.md rule 1). The unit's callee `clamp` is reached only through the package's own `imports` map (`#internal/*` -> `./internal/*.js`, the built name read back to internal/clamp.ts). Lane B's loader faked every bare specifier but a `paths` alias, so `clamp` was a recording fake: level, which inlines clamp's body, was a false WITNESS. The map is the repository's own, so the mapped file is loaded as a relative import is: level PASS-bounded. levelOff inlines it with 9 for 10: WITNESS either way (a real difference still shows). LEAN_BREAK=w9cp-map: the map is not read, level WITNESS again.",
+  "laneBOnly": true,
+  "scope": [],
+  "equal": {},
+  "b": {
+    "level": "PASS-bounded",
+    "levelOff": "WITNESS"
+  },
+  "break": [
+    {
+      "mechanism": "w9cp-map",
+      "b": {
+        "level": "WITNESS"
+      }
+    }
+  ],
+  "bUnder": {
+    "LEAN_BREAK=w9cp-map": {
+      "level": "WITNESS"
+    }
+  }
+}

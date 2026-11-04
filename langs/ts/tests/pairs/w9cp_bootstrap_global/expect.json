@@ -1,0 +1,24 @@
+{
+  "why": "lane w9cp (exec/repo-map.mjs bootstrapGlobal, design/w9cp-repository-loader.md rule 2). The module reads `kernel`, which no scope declares: the repository declares it (typings/kernel.d.ts, a file of its tsconfig) and one file of the project defines it (per_context/kernel.js writes `kernel.x` with `kernel` free, and reads only the language's intrinsics). Lane B faked it (`global:kernel`, lane w9j), so level, which inlines clampLevel's body, was a false WITNESS, and the key `kTag` made by the fake's Symbol was a string drawn in the order of the module's requests, so tagOf, whose file makes one more key before kTag (node core's `primordials.Symbol` keys after a PR changed the module's top level, node#66154~h2: `arg0.su56` against `arg0.se2h`), read another key of its stream: a false WITNESS too. The defining file is run in the sandbox's realm: level and tagOf PASS-bounded. LEAN_BREAK=w9cp-bootstrap: the fake again, both WITNESS. The break's lane B verdicts are `bUnder` (check.mjs's lane A proves tagOf, whose text is unchanged, so its check.mjs row is level's alone).",
+  "laneBOnly": true,
+  "scope": [],
+  "equal": {},
+  "b": {
+    "level": "PASS-bounded",
+    "tagOf": "PASS-bounded"
+  },
+  "break": [
+    {
+      "mechanism": "w9cp-bootstrap",
+      "b": {
+        "level": "WITNESS"
+      }
+    }
+  ],
+  "bUnder": {
+    "LEAN_BREAK=w9cp-bootstrap": {
+      "level": "WITNESS",
+      "tagOf": "WITNESS"
+    }
+  }
+}
