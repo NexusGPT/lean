@@ -1,0 +1,1 @@
+{ "name": "lean-platform-reads", "private": true, "devDependencies": { "vitest": "^2.0.0", "jsdom": "^25.0.0" } }

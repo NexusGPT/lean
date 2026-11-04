@@ -52,7 +52,7 @@
   },
   "break": [
     {
-      "mechanism": "w9co-platform-globals",
+      "mechanism": "w9co-platform-globals,w9cy-environment-kind",
       "b": {
         "title": "PASS-bounded",
         "pathDepth": "PASS-bounded",

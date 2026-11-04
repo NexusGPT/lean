@@ -222,6 +222,8 @@ export const MECHANISMS = {
   'w9cy-environment-setup': 'exec/environment.mjs setupFiles + exec/run.mjs sandbox installEnvironment: the setup files the test configuration names are not loaded before the unit\'s module, so a global a setup file defines is the world\'s fake, as before (lane w9cy; pair env_setup_global)',
   'w9cy-environment-alias': 'exec/environment.mjs aliasTarget + exec/repo-map.mjs repositoryModule: an alias the test configuration declares (vitest resolve.alias, jest moduleNameMapper) is not the loader\'s resolution, so a module imported through it is the environment\'s fake, as before (lane w9cy; pairs env_config_alias, env_jest_mapper)',
   'w9cy-environment-record': 'exec/environment.mjs environmentRow: no row names the reading a run went under (bound.environment, new:environment) (lane w9cy; tests/w9cy-environment.mjs)',
+  // lane w9co2 (design/w9co2-platform-by-environment.md; pairs env_node_document, env_no_config, lib_axios, bench_drops, new_unit_test_imports)
+  'w9co2-platform-by-kind': 'exec/environment.mjs hostObjects (read by exec/fakes/web/index.mjs GLOBAL_SETS, exec/run.mjs sandbox installEnvironment, exec/new-unit.mjs platformTrap): the browser\'s objects (lane w9co\'s platform set) are in every sandbox whatever the kind the test configuration states, so code of a node package that probes for a browser (`typeof document`) takes the branch its real environment never runs and a read of document answers (lane w9co2; pair env_node_document: where, heading, hostOf PASS-bounded -> WITNESS)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';

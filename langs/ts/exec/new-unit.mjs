@@ -21,7 +21,7 @@ import { netMode, denyNetwork, networkDenied, sandboxEntry } from './net-deny.mj
 import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
 import { makeReach } from '../reach.mjs'; // the code a unit's run executes (unitWorld)
 import { projectConfigOf } from '../project-config.mjs'; // the tsconfig that covers a file (lane w9cr)
-import { aliasTarget as configAlias, environmentRow } from './environment.mjs'; // (lane w9cy) the environment the repository's own tests run in, read off its test configuration
+import { aliasTarget as configAlias, environmentRow, hostObjects } from './environment.mjs'; // (lane w9cy) the environment the repository's own tests run in, read off its test configuration
 
 const here = fileURLToPath(import.meta.url);
 const compile = { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020, experimentalDecorators: true, emitDecoratorMetadata: false, importHelpers: false, jsx: ts.JsxEmit.ReactJSX };
@@ -1046,8 +1046,10 @@ const worldGlobal = (name) => HANDLE_GLOBALS.includes(name) || (name === 'Buffer
 // platform.mjs: `document`, `location`), named as the object of a member read, a callee, the target of `new` or a tag:
 // each use is a read of the fake, a request the run records, as a package binding's trapped use is. A use that holds it
 // as a value (`const d = document`, `typeof document`, `if (document)`) stays the stop.
-// LEAN_BREAK=w9co-platform-reach: every naming of one is the stop, as before
-const platformTrap = (n) => BEHAVIOURAL && !broken('w9co-platform-reach') && platformAnswered(n.text) && trapUse(n);
+// LEAN_BREAK=w9co-platform-reach: every naming of one is the stop, as before.
+// (lane w9co2) only where the fake exists: the unit's environment holds the browser's objects (exec/environment.mjs
+// hostObjects, the kind its test configuration states); under node the name is the world's, the stop as before
+const platformTrap = (n) => BEHAVIOURAL && !broken('w9co-platform-reach') && hostObjects(activeReading) && platformAnswered(n.text) && trapUse(n);
 // (lane w9bg) `process.env.NAME` (or `process.env[k]`): a member read of the environment, a trap that answers the
 // variable (fake.mjs, process model), which a test stubs by its value (new-test.mjs surfaceOf `env`); the global named
 // so is no world value read without a trap. LEAN_BREAK=new-test-env: every naming of process is world, as before

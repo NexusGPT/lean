@@ -709,6 +709,7 @@ export function sandbox(env, root) {
   const fakeProcess = new Proxy(env.module('process'), { get(t, p) { return p === 'hrtime' ? hrtime : Reflect.get(t, p); } });
   const performanceNow = (...args) => env.clock('performance.now', args) / 1000;
   const fakePerformance = new Proxy(env.module('performance'), { get(t, p) { return p === 'now' ? performanceNow : Reflect.get(t, p); } });
+  if (env.environment === undefined) env.environment = null; // (lane w9co2) not read yet: the behavioural sets a browser kind holds wait for the reading (installEnvironment; exec/fakes/web/index.mjs)
   const g = {
     console: env.module('console'), process: fakeProcess, fetch: env.fake('global:fetch'), Date: FakeDate,
     setTimeout: (fn, ms, ...a) => env.arm('timeout', fn, ms, a), setInterval: (fn, ms, ...a) => env.arm('interval', fn, ms, a), setImmediate: (fn, ...a) => env.arm('immediate', fn, 0, a),
@@ -774,6 +775,9 @@ export function sandbox(env, root) {
     if (env.environment) return env.environment;
     const reading = environmentOf(abs);
     env.environment = reading; env.environmentDid = { setup: new Map(), aliased: new Set(), globalsRead: new Set() };
+    // (lane w9co2, design/w9co2-platform-by-environment.md) the behavioural sets the kind holds and the sandbox does not
+    // yet: under a browser kind the platform set (lib.dom's classes and typed host objects, lane w9co), under node none
+    for (const [name, v] of Object.entries(behaviouralGlobals(env))) if (!(name in g)) g[name] = v;
     for (const [name, row] of environmentGlobals(reading)) {
       if (name in g) continue;
       if (Object.hasOwn(row, 'value')) { try { g[name] = row.value === null || typeof row.value !== 'object' ? row.value : vm.runInContext(`(${JSON.stringify(row.value)})`, ctx); } catch { g[name] = row.value; } continue; }

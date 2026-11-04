@@ -1,0 +1,28 @@
+{
+  "why": "lane w9co2 (exec/environment.mjs hostObjects, exec/fakes/web/index.mjs GLOBAL_SETS, exec/run.mjs sandbox installEnvironment; design/w9co2-platform-by-environment.md rule 1). The package's vitest config states `environment: 'node'`, so its tests run where the browser's objects do not exist and the sandbox holds none of lane w9co's set: the module's `typeof document` probe is 'undefined' on both sides, so where (the client branch changed) and hostOf (the location branch changed) take the server branch and are PASS-bounded; heading's read of document.title throws the same ReferenceError on both sides, PASS-bounded. The bound's environment row says kind node and no host object. LEAN_BREAK=w9co2-platform-by-kind: the set is in every sandbox, as lane w9co had it, and the three changed branches the real environment never runs are WITNESS (the false witnesses of lib_axios and bench_drops' shape).",
+  "laneBOnly": true,
+  "scope": [],
+  "equal": {},
+  "b": {
+    "where": "PASS-bounded",
+    "heading": "PASS-bounded",
+    "hostOf": "PASS-bounded"
+  },
+  "break": [
+    {
+      "mechanism": "w9co2-platform-by-kind",
+      "b": {
+        "where": "WITNESS",
+        "heading": "WITNESS",
+        "hostOf": "WITNESS"
+      }
+    }
+  ],
+  "bUnder": {
+    "LEAN_BREAK=w9co2-platform-by-kind": {
+      "where": "WITNESS",
+      "heading": "WITNESS",
+      "hostOf": "WITNESS"
+    }
+  }
+}
