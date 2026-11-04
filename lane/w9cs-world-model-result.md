@@ -323,3 +323,36 @@ of a NEW run (a map increment). No pair-path change is on the lane branch, so th
     hook-pair-world_host_trap exit 0 : | TOTAL | 6 checks | ALL PASS |
     hook-w9cs exit 0 : w9cs: 11 checks, 0 failed
     hook-opaque-break exit 1 :                                        (node tests/opaque-unit.mjs --break on the hook worktree)
+
+### 3e. The census after, on four dev PRs (`/root/da-bench/w9cs/work/census.sh`: `bench/new_unit_facts.py --set dev --only cline#13827,immich#32498,svelte#18881,gemini-cli#26655 --jobs 2`, base ba9f05c29a 5 min, head 5ff2750cc8 4 min; records `census-base/`, `census-head/`; tables `census-after.md`)
+
+The four PRs are the dev8 PRs whose NEW units the loader and reach rows touch (section 1a, dev8 column): cline#13827
+(`names process` / `names require` stops), immich#32498 (an undeclared `$lib` alias at load), svelte#18881 (`Window`
+at load), gemini-cli#26655 (a build output at load). 37 units; the ones that changed, by unit:
+
+| PR | file | unit | base ba9f05c29a | head |
+|---|---|---|---|---|
+| cline#13827 | paths.ts | claudeCodeProjectsDir | NEW, no test: `the test reached the world: loading: get module:node:path.homeDir ...` | NEW, **a test proposed** (new:world: builtin, host, input) |
+| cline#13827 | paths.ts | codexHomeDir | NEW, no test (the same) | NEW, **a test proposed** |
+| cline#13827 | paths.ts | opencodeDataDir | NEW, no test (the same) | NEW, **a test proposed** |
+| cline#13827 | paths.ts | nonEmpty | NEW, no test: `through claudeCodeProjectsDir, codexHomeDir, opencodeDataDir, 90 call(s), 90 of them asking lean's world, none a test can restate` | NEW, **a test proposed** |
+| cline#13827 | paths.ts | userHome | NEW, no test: `through ..., 75 call(s), 75 of them asking lean's world` | NEW, **a test proposed** |
+| gemini-cli#26655 | evals/llm-judge.ts | LLMJudge.constructor | ASK(missing generated output) | NEW, **a test proposed** (new:world: builtin, generated, loader, package) |
+| gemini-cli#26655 | evals/llm-judge.ts | LLMJudge.judgeYesNo | ASK(missing generated output) | ASK: harness: the file's child ended (SIGABRT): FATAL ERROR: invalid table size Allocation failed - JavaScript heap out of memory (the module loads now; the unit's run blows the 3 GB heap: a bound of the run, section "Risks") |
+| immich#32498 | config-admin.query.ts | getAdminConfigDefaultsQuery, getAdminConfigQuery, updateAdminConfigMutation | ASK(undeclared external package): Cannot find module '$lib/managers/event-manager.svelte' | NEW, no test, the reach named as for the PR's other query files: `28 a handed-out function whose outcome holds a value of the world` (new:world: package, undeclared) |
+| svelte#18881 | tests/runtime-runes/samples/*/_config.js | html (3 files) | ASK(platform global): Window is not defined | NEW, no test: `the unit html is not exported and no exported function of its file calls it; called at the module's top level` (new:world: builtin, loader, package) |
+
+The other 25 units are unchanged (the same verdict and the same reason text; two are test modules, ASK on both).
+Counts over the 37 units:
+
+| | base | head |
+|---|---|---|
+| load failure (ASK at the load) | 7 | 0 |
+| ASK, a harness bound | 0 | 1 |
+| NEW with a proposed test | 1 (formatNodesForLlm, below the bar, counted as no test) | 6 |
+| NEW, no test, the reason naming a world kind | 27 | 28 |
+| ASK(test module) | 2 | 2 |
+
+Every proposed test passed its self-check under lean's runner model (`check` failed 0, world 0). The tests of
+cline#13827's helpers restate `process.platform`, `process.env.*` and `os.homedir()` as member and env stubs and the
+quiet `path` model's values as plain strings.
