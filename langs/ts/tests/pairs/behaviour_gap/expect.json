@@ -1,0 +1,63 @@
+{
+ "why": "(lane w9ct, design/w9ct-behaviour-records.md) a unit no parent holds gets its behaviour record beside its test: `route` has a statement no drawn input completes (line 10, behind `code === PREFIX + '-debug'`, a string built from a module constant no draw spells): the writer's bar (reach all) keeps the test back and its coverage record names the gap with its reason, the condition at line 9 never true, where it said only `missed: lines 10`, and the certificate's newUnit.behaviour carries the statements' status; `sign` has no gap and every planted mutant told apart; `shout` computes `hint` on line 25, which feeds no assertion: every case completes the line and no mutant planted there is told apart, so the record names it unseparated (a change there this test would repeat). Red on ba9f05c29a: no record names a line. LEAN_BREAK=behaviour-gaps: no gap, no unseparated line (tests/w9ct-behaviour-records.mjs).",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "route",
+   "verdict": "NEW",
+   "records": [
+    {
+     "kind": "new:coverage",
+     "phase": "test",
+     "reason": "below the bar",
+     "statements": {
+      "listed": 6,
+      "gaps": [
+       {
+        "side": "candidate",
+        "line": 10,
+        "reason": "no input completes line 10 (`return `debug:${tag}`;`): the condition at line 9 (`code === PREFIX + '-debug'`) never took its true branch"
+       }
+      ],
+      "unseparated": []
+     }
+    }
+   ],
+   "absent": [
+    "new:proposed-test"
+   ]
+  },
+  {
+   "file": "candidate.ts",
+   "unit": "sign",
+   "verdict": "NEW",
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "statements": {
+      "listed": 5,
+      "gaps": [],
+      "unseparated": []
+     }
+    }
+   ]
+  },
+  {
+   "file": "candidate.ts",
+   "unit": "shout",
+   "verdict": "NEW",
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "statements": {
+      "listed": 2,
+      "gaps": [],
+      "unseparated": [
+       25
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}

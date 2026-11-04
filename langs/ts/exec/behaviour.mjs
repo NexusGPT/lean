@@ -1,0 +1,166 @@
+// behaviour-record/v1 (design/w9ct-behaviour-records.md): one record of what a unit does per version, written by both
+// evidence paths from the same observation (run.mjs observe) and the same probes (search.mjs reachTable, branchTable):
+// per drawn input, whether the declared types admitted it, what the unit returned or threw, the statements its call
+// completed and the branch outcomes it took, whether it asked the world. The differential compares two records; a unit
+// no parent holds has one record, which the test writer prints. Three readers below: the statement table (which inputs
+// complete each statement and which of them separate the records), the gap reason (one text in both paths for a
+// statement no input completes) and the summary each output carries. No answer is generated here.
+// LEAN_BREAK=behaviour-record: no record is written on either path; LEAN_BREAK=behaviour-gaps: no gap is named
+import path from 'node:path';
+import { broken } from '../break.mjs';
+
+export const SCHEMA = 'behaviour-record/v1';
+export const recordOn = () => !broken('behaviour-record');
+export const gapsOn = () => recordOn() && !broken('behaviour-gaps');
+const GAPS = 12; // the gaps a summary lists at most (the rest counted)
+
+// `statements`: search.mjs reachTable entries ({ id, line, endLine, text, start, end }) of the unit, `branches`: the
+// branchTable entries probed in it; `tag` keys the hits (`C:s3`, `P:4T`) as search.mjs probeKeys does
+export function beginRecord({ unit, file, side, leanHead = 'unknown', seed = 1, tag = 'C', statements = [], branches = [] }) {
+  if (!recordOn()) return null;
+  return { schema: SCHEMA, unit, file, side, leanHead, seed, tag,
+    statements: statements.map((r) => ({ id: `${tag}:s${r.id}`, line: r.line, endLine: r.endLine ?? r.line, text: String(r.text ?? '').split('\n')[0].slice(0, 80) })),
+    branches: branches.filter((e) => e.probe !== false).map((e) => ({ k: e.k, line: e.cond?.[0] ?? null, text: String(e.text ?? '').split('\n')[0].slice(0, 80), mode: e.mode, arms: e.arms })),
+    inputs: [], stops: [] };
+}
+// the outcome as the record keeps it: what the call returned or threw (rendered), or the harness stop that ended it
+const outcomeOf = (observation) => (!observation ? { harness: 'not run' } : observation.harness ? { harness: observation.harness } : Object.hasOwn(observation.outcome ?? {}, 'threw') ? { threw: observation.outcome.threw } : { returned: observation.outcome?.returned });
+const errorText = (e) => (e && typeof e === 'object' ? `${e.$error ?? 'Error'}${e.message ? ': ' + String(e.message).slice(0, 80) : ''}` : String(e ?? '').slice(0, 80));
+// one input of a record: `hits` is the side's probe hits after the call (env.siteState.hits), `admitted` the declared
+// types' verdict on the input ('yes', 'no', 'stand-in', 'unknown'), `asked` whether the call reached the world
+export function inputEntry(record, { i, family = null, step = null, args = null, receiver = null, admitted = 'unknown', observation = null, hits = null, asked = false, via = null, differs = null }) {
+  const ids = new Set(record.statements.map((s) => s.id));
+  const completed = hits ? record.statements.filter((s) => hits.has(s.id)).map((s) => s.id) : null;
+  const taken = hits ? [...hits].filter((h) => !ids.has(h) && h.startsWith(`${record.tag}:`)) : null;
+  return { i, family, step, args, receiver, admitted, outcome: outcomeOf(observation), completed, taken, asked, ...(via ? { via } : {}), ...(differs !== null ? { differs } : {}) };
+}
+export function addInput(record, entry) { if (record) record.inputs.push(entry); return entry; }
+export function addStop(record, kind, reason) { if (record) record.stops.push({ kind, reason }); }
+
+// ----- the statement table: per statement of the unit, the inputs that complete it and the ones that separate -----
+// `separates(entry)`: the differential, whether the sides differ on that input; `kept`: the writer's kept cases (each
+// with `i` and `reached`); `mutants`: the planted mutants ({ lines, killer }) of the unit. The status of a statement:
+//   unreached     no input completed it (a gap, named by gapReason)
+//   witnessed     an input that completed it separates the records (the differential), or a mutant planted at its lines
+//                 is told apart by a kept case (the writer)
+//   agree         inputs complete it and none separates (the differential: the records agree on them)
+//   missed        inputs complete it but no kept case does (the writer's bar)
+//   unseparated   a kept case completes it and no mutant planted at its lines is told apart (the writer)
+//   completed     a kept case completes it and no mutant was planted at its lines
+export function statementTable(record, { separates = null, kept = null, mutants = null, extra = new Map() } = {}) {
+  if (!record) return [];
+  return record.statements.map((s) => {
+    const entries = record.inputs.filter((e) => e.completed?.includes(s.id));
+    const inputs = entries.map((e) => e.i), more = extra.get(s.id) ?? [];
+    const separating = separates ? entries.filter(separates).map((e) => e.i) : [];
+    const cases = kept ? kept.filter((c) => (c.reached ?? []).includes(s.id)).map((c) => c.i) : null;
+    const planted = mutants ? mutants.filter((m) => Array.isArray(m.lines) && m.lines[0] <= s.endLine && m.lines[1] >= s.line) : null;
+    const killed = planted ? planted.filter((m) => m.killer !== null && m.killer !== undefined) : null;
+    let status;
+    if (!inputs.length && !more.length) status = 'unreached';
+    else if (separates) status = separating.length ? 'witnessed' : 'agree';
+    else if (kept && !cases.length) status = 'missed';
+    else if (planted && planted.length) status = killed.length ? 'witnessed' : 'unseparated';
+    else status = 'completed';
+    return { id: s.id, side: record.side, line: s.line, endLine: s.endLine, text: s.text, inputs: [...inputs, ...more], separating, ...(cases ? { cases } : {}), ...(planted ? { mutants: { planted: planted.length, killed: killed.length } } : {}), status };
+  });
+}
+
+// ----- the gap reason: one text in both paths for a statement no input completes -----
+// read from the record alone, in this order: no drawn input admitted; the condition guarding the statement (the innermost
+// probed branch whose arm holds its line) never took the outcome that leads to it; every input that took its guard left
+// before it (threw, or a harness stop); every admitted input threw before it; the world left every input before it
+// (w9bd's exit, when lane B carries it); a member's receiver fields it reads (new-test.mjs readsAt). Else: no probe tells.
+export function gapReason(record, s, { exit = null, reads = null } = {}) {
+  const head = `no input completes line ${s.line} (\`${s.text}\`)`;
+  if (!record) return `${head}: no record`;
+  const inputs = record.inputs, admitted = inputs.filter((e) => e.admitted !== 'no'), ran = inputs.filter((e) => e.completed);
+  const why = [];
+  if (inputs.length && !admitted.length) why.push('no drawn input is one the declared types admit');
+  else if (!inputs.length) why.push('no input was drawn');
+  else {
+    const guard = guardOf(record, s);
+    if (guard && !guard.takenBy.length) why.push(`the condition at line ${guard.line} (\`${guard.text}\`) never took its ${guard.outcome === 'T' ? 'true' : 'false'} branch`);
+    else if (guard && guard.takenBy.length) {
+      const left = guard.takenBy.filter((e) => e.outcome.threw !== undefined || e.outcome.harness);
+      why.push(left.length === guard.takenBy.length ? `every input that took its guard (line ${guard.line}) left before it (first: ${leftText(left[0])})` : `${guard.takenBy.length} input(s) took its guard (line ${guard.line}) and none completed it`);
+    } else if (ran.length && ran.every((e) => e.outcome.threw !== undefined)) why.push(`every input threw before it (first: ${errorText(ran[0].outcome.threw)})`);
+    else if (ran.length && ran.every((e) => e.outcome.harness)) why.push(`every input stopped before it (first: ${ran[0].outcome.harness})`);
+    else if (exit) why.push(`every input left at ${exit.file ?? '?'}:${exit.line ?? '?'}${exit.world ? ` on ${exit.world}` : ''}`);
+    else why.push('no probe tells why');
+  }
+  if (reads?.length) why.push(`it reads ${reads.join(', ')}`);
+  return `${head}: ${why.join('; ')}`;
+}
+const leftText = (e) => (e.outcome.threw !== undefined ? `threw ${errorText(e.outcome.threw)}` : e.outcome.harness ?? 'left');
+// the innermost probed branch whose arm holds the statement's line, with the outcome that leads to it and the inputs
+// that took that outcome
+function guardOf(record, s) {
+  let best = null;
+  for (const b of record.branches) for (const [o, arms] of Object.entries(b.arms ?? {})) for (const r of arms) {
+    if (!r || !(r[0] <= s.line && s.line <= r[1])) continue;
+    if (b.line === s.line && b.mode !== 'enter') continue; // a statement whose own point is its condition is not guarded by itself
+    const size = r[1] - r[0]; // the innermost arm: the narrowest, and of two equal spans the one whose condition is nearer the statement
+    if (!best || size < best.size || (size === best.size && (b.line ?? 0) > (best.line ?? 0))) best = { k: b.k, line: b.line, text: b.text, outcome: o, size };
+  }
+  if (!best) return null;
+  const key = `${record.tag}:${best.k}${best.outcome}`;
+  return { ...best, takenBy: record.inputs.filter((e) => e.taken?.includes(key)) };
+}
+
+// ----- the summary an output carries: the statements with their status, the gaps with their reasons -----
+export function summaryOf(record, table, { exit = null, readsAt = null } = {}) {
+  if (!record) return null;
+  const gaps = gapsOn() ? table.filter((s) => s.status === 'unreached').map((s) => ({ side: s.side, line: s.line, reason: gapReason(record, s, { exit, reads: readsAt ? readsAt(s.line) : null }) })) : [];
+  const unseparated = gapsOn() ? table.filter((s) => s.status === 'unseparated').map((s) => s.line) : [];
+  const inputs = { drawn: record.inputs.length, admitted: record.inputs.filter((e) => e.admitted !== 'no').length, asked: record.inputs.filter((e) => e.asked).length, ran: record.inputs.filter((e) => e.completed).length };
+  const counted = (s) => ({ side: s.side, line: s.line, endLine: s.endLine, text: s.text, inputs: s.inputs.length, separating: s.separating.length, ...(s.cases ? { cases: s.cases.length } : {}), ...(s.mutants ? { mutants: s.mutants } : {}), status: s.status }); // counts in the summary; the lists stay in the record
+  return { schema: SCHEMA, side: record.side, statements: table.map(counted), ...(gaps.length > GAPS ? { gaps: gaps.slice(0, GAPS), moreGaps: gaps.length - GAPS } : { gaps }), unseparated, inputs };
+}
+
+// ----- the differential: two records, one per side, compared on the drawn inputs -----
+// `plan`: run.mjs's search plan (searchPlan): the changed statements of each side and each side's probe tables
+export function pairRecords({ unit, parent, candidate, leanHead, seed, plan }) {
+  if (!recordOn() || !plan || plan.error || !plan.files) return null;
+  const sideOf = (file, tag, side) => { const f = plan.files[path.resolve(file)]; if (!f) return null; const ids = new Set((plan.statements ?? []).filter((t) => t.startsWith(`${tag}:`)).map((t) => t.slice(tag.length + 1))); return beginRecord({ unit, file, side, leanHead, seed, tag, statements: (f.reach ?? []).filter((r) => ids.has(`s${r.id}`)), branches: f.table ?? [] }); };
+  const p = sideOf(parent, 'P', 'parent'), c = sideOf(candidate, 'C', 'candidate');
+  return p && c ? { parent: p, candidate: c } : null;
+}
+// one drawn input on both sides: each side's entry from its own observation and hits; `differs`: the two observations differ
+export function recordDraw(recs, { input, family = null, sides, oP, oC, differs }) {
+  if (!recs) return;
+  for (const [name, o] of [['parent', oP], ['candidate', oC]]) {
+    const side = sides?.[name]; if (!side) continue;
+    addInput(recs[name], inputEntry(recs[name], { i: input, family, args: side.drawn ?? null, admitted: 'yes', observation: o, hits: side.env?.siteState?.hits ?? null, asked: !!(o?.trace?.length), differs: !!differs }));
+  }
+}
+// the comparison: per side its statement table (an input separates when the two observations differed on it), the
+// statements the search reached that no draw completed counted as the search's, the gaps named; `unreached`: the
+// search's unreached tags after it ran (every other target it reached), `exit`: w9bd's bound.unreached.exit
+export function compareRecords(recs, { searched = null, unreached = null, exit = null } = {}) {
+  if (!recs) return null;
+  const extra = new Map();
+  const left = new Set((unreached ?? []).filter((u) => u && u.statement !== undefined).map((u) => `${u.side}:${u.line}`)); // the search's unreached statements (run.mjs searchSummary.unreached, search.mjs describe)
+  if (searched) for (const r of [recs.parent, recs.candidate]) for (const s of r.statements) if (!left.has(`${r.side}:${s.line}`) && !r.inputs.some((e) => e.completed?.includes(s.id))) extra.set(s.id, ['search']);
+  const tables = {}; let gaps = [];
+  for (const name of ['parent', 'candidate']) {
+    const r = recs[name]; tables[name] = statementTable(r, { separates: (e) => !!e.differs, extra });
+    const sm = summaryOf(r, tables[name], { exit });
+    gaps = [...gaps, ...sm.gaps];
+  }
+  const all = [...tables.parent, ...tables.candidate].map((s) => ({ side: s.side, line: s.line, endLine: s.endLine, text: s.text, inputs: s.inputs.length, separating: s.separating.length, ...(s.inputs.includes('search') ? { search: true } : {}), status: s.status }));
+  const p = recs.parent, drawn = p.inputs.length, differing = p.inputs.filter((e) => e.differs).length;
+  return { schema: SCHEMA, statements: all, gaps: gaps.slice(0, GAPS), ...(gaps.length > GAPS ? { moreGaps: gaps.length - GAPS } : {}), inputs: { drawn, differing } };
+}
+// the reason a run with no difference gives, read from the comparison: each changed statement's status in lean's own
+// words (the records agree on the inputs that complete it, or no input completes it and why); null without a record
+export function agreementReason(summary) {
+  if (!summary?.statements?.length || !gapsOn()) return null;
+  const parts = [];
+  for (const s of summary.statements.slice(0, 4)) {
+    if (s.status === 'agree') parts.push(`the records agree on the ${s.inputs} input(s) that complete line ${s.line} (${s.side})`);
+    else if (s.status === 'unreached') { const g = summary.gaps.find((x) => x.side === s.side && x.line === s.line); parts.push(g ? `${g.reason} (${s.side})` : `no input completes line ${s.line} (${s.side})`); }
+  }
+  if (summary.statements.length > 4) parts.push(`${summary.statements.length - 4} more changed statement(s) in the certificate`);
+  return parts.length ? parts.join('; ') : null;
+}

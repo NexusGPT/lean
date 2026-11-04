@@ -881,6 +881,9 @@ async function adviceLabels(add) {
     // a unit no parent holds is read against its declaration (design/w1h-new-units.md): each w1h pair goes red with each of
     // its mechanisms switched off (LEAN_BREAK), and pr.mjs reads an added file's units and its added test
     ['w1h-breaks', scriptRow('runtime', 'w1h-breaks', 'every w1h pair goes red with each of its mechanisms switched off', [path.join(here, 'w1h-new-units.mjs'), '--break'], lastLine)],
+    // (lane w9ct, design/w9ct-behaviour-records.md) one behaviour record per unit per version: its gaps named in both paths; each pair red under its breaks
+    ['w9ct-behaviour-records', scriptRow('runtime', 'w9ct-behaviour-records', 'the behaviour record names the statements no input completes, the unseparated lines and the agreeing inputs; every pair green', [path.join(here, 'w9ct-behaviour-records.mjs')], lastLine)],
+    ['w9ct-breaks', scriptRow('runtime', 'w9ct-breaks', 'every w9ct pair goes red with each of its mechanisms switched off', [path.join(here, 'w9ct-behaviour-records.mjs'), '--break'], lastLine)],
     ['w1h-pr-new-file', scriptRow('runtime', 'w1h-pr-new-file', 'an added file\'s units are NEW with their records; its added test is run; the report shows them', [path.join(here, 'w1h-new-units.mjs'), '--pr'], lastLine)],
     // each w1e pair run with its mechanism switched off (LEAN_BREAK) goes red: an admitting mechanism leaves a proved row
     // unproved, a keying mechanism lets a change outside the construct be proved falsely (design/w1e-opaque-this-globals.md)

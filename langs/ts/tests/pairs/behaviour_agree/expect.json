@@ -1,0 +1,6 @@
+{
+ "why": "(lane w9ct, design/w9ct-behaviour-records.md) the changed statement (the return, line 7) is completed by every drawn input and the two records agree on all of them (`k * 2` against `k + k`: equal on every number, NaN and the infinities included). Lane A keeps its read-after-call refusal (touch writes rec, so no callee fact holds), so lane B decides: PASS-bounded, and its reason is the record's own words, naming the statement and the inputs that complete it, where it was null. LEAN_BREAK=behaviour-gaps: the reason is null again (tests/w9ct-behaviour-records.mjs).",
+ "candidateOnly": [
+  { "parent": "parent.ts", "file": "candidate.ts", "unit": "total", "verdict": "PASS-bounded", "reason": "the records agree on the 30 input(s) that complete line 7 (parent); the records agree on the 30 input(s) that complete line 7 (candidate)" }
+ ]
+}

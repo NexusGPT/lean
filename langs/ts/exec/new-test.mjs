@@ -18,6 +18,7 @@ import { sitesOf, mutate } from './mutate.mjs';
 import { setVirtual, callbackCalls, handedDraws, requestsOf, exportKind, classExport } from './new-unit.mjs';
 import { ts } from '../common.mjs';
 import { CLOCK_EPOCH } from './record.mjs';
+import { addInput, statementTable, summaryOf } from './behaviour.mjs'; // (lane w9ct) the behaviour record the writer prints (design/w9ct-behaviour-records.md)
 
 export const CASES = 12; // the cases a proposed test holds at most (design/constants.md)
 export const MUTANTS = 24; // the mutants planted in the unit at most, every kind once first (design/constants.md)
@@ -837,12 +838,18 @@ export function readsAt(candidate, reading, unit, line) {
 //      before any gate reads a case (its own calls cannot be restated: the runner cannot import it);
 //   4. every case, the unit's own or a caller's, then meets the same gates in the same order (lane w9as): inputHandles,
 //      holdsWorld, worldOf, usableCase / handedBody, each through the caller's declaration when the case has one
-export async function writeNewTest({ candidate, sourceName = null, unit, spec, declared = null, handedParams = null, nullable = false, cases: drawn = [], script = null, statements = null, lines = null, seed = 1, ms = 2000, options, load, project, specifiers = [], reading = null, drawCaller = null, drawMember = null }) {
+export async function writeNewTest({ candidate, sourceName = null, unit, spec, declared = null, handedParams = null, nullable = false, cases: drawn = [], script = null, statements = null, lines = null, seed = 1, ms = 2000, options, load, project, specifiers = [], reading = null, drawCaller = null, drawMember = null, record: behaviourRecord = null }) {
   // the unit as the repository's runner imports it: a top-level binding the module exports under its own name, or its default
   let exported = spec?.exported ?? null, binding = unit.includes('.') ? null : unit;
   const { runner, dir } = runnerOf(candidate);
   const dialect = runner ?? 'vitest';
-  const cover = (reason, extra = {}) => ({ kind: 'new:coverage', phase: 'test', reason, ...extra });
+  // (lane w9ct) the record's reading of the unit's statements beside every stop: which the drawn inputs (the unit's own,
+  // a caller's, a receiver's) completed, and for each statement none did, why (behaviour.mjs gapReason, one text in both
+  // paths); a member's gap also names the receiver fields it reads (readsAt). `kept` and `kills` once the test has them
+  let own = null;
+  const behaviour = (kept = null, kills = null) => { if (!behaviourRecord?.statements.length) return null; const table = statementTable(behaviourRecord, { kept, mutants: kills?.planted ?? null }); return behaviourRecord.summary = summaryOf(behaviourRecord, table, { readsAt: (line) => (own ? readsAt(candidate, reading, unit, line) : null) }); };
+  const noteOf = () => { const s = behaviour(); return s ? { statements: { listed: s.statements.length, reached: s.statements.filter((x) => x.status !== 'unreached').length, gaps: s.gaps } } : {}; };
+  const cover = (reason, extra = {}) => ({ kind: 'new:coverage', phase: 'test', reason, ...noteOf(), ...extra });
   const at = (t) => lines?.[t] ?? t;
   // (lane w9bg, design/w9bg-scripts.md) a unit of a script (a module that exports nothing, new-unit.mjs isScript): its
   // cases are the body's runs (scriptCases), each a test that imports the script afresh under its stubs and asserts the
@@ -863,7 +870,7 @@ export async function writeNewTest({ candidate, sourceName = null, unit, spec, d
   }
   // (lane w9bj, design/w9bj-methods.md) a class member: its cases are its calls on the receivers a test builds (new-unit.mjs
   // memberCases), its binding its class's export; the test builds the receiver and calls the member on it
-  let own = null, receivers = null;
+  let receivers = null;
   if (!binding && !scripted && drawMember && !broken('new-test-receiver')) {
     const d = await drawMember();
     own = d.member; receivers = d.receivers ?? null;
@@ -872,6 +879,8 @@ export async function writeNewTest({ candidate, sourceName = null, unit, spec, d
     binding = own.exported === 'default' ? own.class : own.exported; exported = own.exported;
     cases = d.cases;
   }
+  // (lane w9ct) a caller's or a receiver's cases are inputs of the unit's record too (the unit's own draws are already in it)
+  if (behaviourRecord && cases !== drawn) for (const c of cases) addInput(behaviourRecord, { i: c.i, family: c.script ? 'script' : c.via ? 'caller' : own ? 'receiver' : 'seeded', step: c.step ?? null, args: c.args ?? null, receiver: c.receiver ?? null, admitted: 'yes', outcome: Object.hasOwn(c.outcome ?? {}, 'threw') ? { threw: c.outcome.threw } : { returned: c.outcome?.returned }, completed: c.reached ?? null, taken: c.taken ?? null, asked: !!c.world, ...(c.via ? { via: c.via.name } : {}) });
   const reachedAny = new Set(cases.flatMap((c) => c.reached ?? []));
   // a case is usable when its arguments and outcome print as values (an argument lean answers member by member is an input
   // stub, lane w9al; a callback lean drew is a spy, lane w9am), every request it made of the world, its drives' included,
@@ -923,6 +932,11 @@ export async function writeNewTest({ candidate, sourceName = null, unit, spec, d
   const kills = await killsOf({ candidate, unit, spec, cases: usable, seed, ms, load, project, handedParams, scripted });
   const kept = selectCases(usable, listed, kills);
   const reached = new Set(kept.flatMap((c) => c.reached ?? []));
+  // (lane w9ct) the record's statement table with the kept cases and the planted mutants: the lines no input completes
+  // (gaps, each with its reason) and the lines a kept case completes while no mutant planted there is told apart
+  // (unseparated: a change on such a line this test repeats)
+  const summary = behaviour(kept, kills);
+  const named = summary ? { gaps: summary.gaps, unseparated: summary.unseparated } : {};
   // the bar, reach all: every statement of the unit, or (through its callers) every statement any caller's call completed
   // (lane w9bj) a member's bar is every statement some receiver lets complete; a statement none does is reported with the
   // fields of the receiver it reads (the gate's), never a value guessed for them. LEAN_BREAK=new-test-receiver-reach: every
@@ -934,7 +948,7 @@ export async function writeNewTest({ candidate, sourceName = null, unit, spec, d
   let text, stubs;
   try { stubs = stubsOf(kept, dialect, imported, { typed: opts.typed }); text = testText({ unit, binding, defaultExport: exported === 'default', importFrom: place.importFrom, dialect, cases: kept, isAsync, stubs, script: scripted, title: callers ? `${unit} (through ${callers.map((c) => c.name).join(', ')})` : unit, own }); }
   catch (e) { return cover(`no source for a case: ${String(e?.message ?? e).slice(0, 160)}`); }
-  const record = { kind: 'new:proposed-test', unit, file: path.relative(dir, place.file), runner: runner ?? 'unknown (vitest dialect)', dialect, cases: kept.length, closed, usable: usable.length, drives: { cases: kept.filter((c) => c.drives?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.drives?.length ? c.handed?.calls ?? 0 : 0), 0) }, callbacks: { cases: kept.filter((c) => c.callbacks?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.handed?.callbackCalls ?? 0), 0) }, statements: { listed: listed.length, reached: reached.size, missed: missed.map(at), unreached: unreached.map(at) }, mutants: mutantsOf(kills), ...(scripted ? { script: { runs: cases.length, imported: place.importFrom } } : {}),
+  const record = { kind: 'new:proposed-test', unit, file: path.relative(dir, place.file), runner: runner ?? 'unknown (vitest dialect)', dialect, cases: kept.length, closed, usable: usable.length, drives: { cases: kept.filter((c) => c.drives?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.drives?.length ? c.handed?.calls ?? 0 : 0), 0) }, callbacks: { cases: kept.filter((c) => c.callbacks?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.handed?.callbackCalls ?? 0), 0) }, statements: { listed: listed.length, reached: reached.size, missed: missed.map(at), unreached: unreached.map(at), ...named }, mutants: mutantsOf(kills), ...(scripted ? { script: { runs: cases.length, imported: place.importFrom } } : {}),
     world: { asked, stubs: stubs.stubs, calls: stubs.calls ?? 0, surfaces: [...stubs.surfaces].sort(), ...(refusals.length ? { refused: [...new Set(refusals)].slice(0, 4) } : {}) },
     ...(callers ? { through: { callers: callers.map((c) => c.name), tried: through.tried, reaches: [...reached].map(at) } } : {}),
     ...(own || kept.some((c) => c.receiver) ? { receiver: receiverRecord(kept, own, receivers, ownReach ? unreached.map((t) => ({ line: at(t), reads: readsAt(candidate, reading, unit, at(t)) })) : null) } : {}), text };
