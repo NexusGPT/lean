@@ -194,6 +194,30 @@ unit holds, which marks the container's element type as reordered for every own 
 `new` of a same-file class whose constructor makes its keys in an order the reading does not hold (n8n#41825); the result
 of a same-file call or of a `flatMap` (n8n#41875, #42038).
 
+## 5. type-assertion, lever 3: a primitive held value in a library operation of its own family (lane w9cu2)
+
+A string asserted to a union of string literals (`name as BaseEvalHelper`) or a number asserted to a union of number
+literals is held at its real type, the string or the number (`heldOf`: a source of one primitive family is read as
+itself). Handed to an operation of the default library whose parameter is the union (`HELPERS.has(name as Helper)`,
+`KEYS.includes(k as Key)`), it was refused: "this slot reads it as its declared type". In the local census (section 6 of
+the result file) this stops five units of one gemini-cli file, four of them through the type-guard helper they call
+(`isBaseEvalHelper(name): name is BaseEvalHelper`).
+
+The reading (`common.mjs libraryFamilySlot`, called by `carried`): such an argument is carried when its real type is
+one primitive family and the parameter's type is of that same family. The translator reads a union of string literals as
+`string` and one of number literals as `int`, which is the real value's own Dafny type, and it reads a library operation
+exactly over that type (`name in items`). So the slot reads the real value as JavaScript does.
+
+Why it is sound: the only reading of the narrower union that the translator makes is a `switch` over a value typed by
+the union, taken as exhaustive when its cases name every literal (`translate.mjs`, "a literal union exhausted by case
+literals"). A library operation makes no such reading. A same-file callee's parameter (read once more at Any, `heldCall`),
+a field or an element of the union type (where other code may switch over it) and lean's own number operations
+(`lean-number.d.ts`) are not taken. The rule only carries a value whose real and declared readings are one Dafny type, so
+there is no false proof for a break to show.
+
+Pair `held_library_family`: isHelper and isSmall proved, isSmallBumped not proved (witnessed by lane B). Red on the
+shared head (the translator refused the parent file).
+
 ## Next (in the census' order)
 
 - key-order, the rest (section 4, what stays refused): gemini-cli#27971's truth unit `hardenHistory` stops there now.

@@ -2644,10 +2644,30 @@ function carried(checker, n) {
     if (p.expression === n) return false; // calling a held value
     if (p.expression.getText() === 'Array.isArray') return true; // a test of the run-time value
     if (heldCall(checker, p)) return true; // a same-file unit read once more with this parameter at Any
+    if (libraryFamilySlot(checker, p, n)) return true; // a library operation reads the real value exactly in its own family (design/w9cu-language-coverage.md, 5)
     return importRooted(checker, p.expression) || outsideCallee(checker, p); // the outside receives the value as it is
   }
   if (ts.isReturnStatement(p) || (ts.isArrowFunction(p) && p.body === n)) return unitFunction(ts.isReturnStatement(p) ? enclosingFn(p) : p); // the unit's own result
   return false;
+}
+// A held value whose real type is one primitive family (a string asserted to a union of string literals, a number to a
+// union of number literals), handed to an operation of the default library whose parameter is of that same family
+// (`set.has(name as Helper)`, `xs.includes(k as Key)`): the library operation is read exactly over the family's Dafny type
+// (string, int), which is the real value's own, so it reads the real value as JavaScript does, and no reading of the
+// narrower declared type (a switch taken as exhaustive over the union) is on the way. Not lean's own number operations
+// (lean-number.d.ts), not a same-file callee (heldCall reads it at Any), not a field or an element (other code reads it
+// at the declared union there).
+const FAMILIES = [ts.TypeFlags.NumberLike, ts.TypeFlags.StringLike, ts.TypeFlags.BooleanLike];
+const familyOf = (checker, t) => { if (!t) return 0; const ps = checker.getNonNullableType(t); const xs = ps.flags & ts.TypeFlags.Union ? ps.types : [ps]; return FAMILIES.find((f) => xs.every((x) => x.flags & f)) ?? 0; };
+function libraryFamilySlot(checker, call, n) {
+  if (!(call.arguments ?? []).includes(n)) return false;
+  let d = null; try { d = checker.getResolvedSignature(call)?.declaration ?? null; } catch { return false; }
+  if (!d || !libraryDecl(d) || path.resolve(d.getSourceFile().fileName) === LEAN_NUMBER_DTS) return false;
+  const h = assertionHeld(checker, n);
+  if (!h || !primitiveFamily(h)) return false;
+  let ct = null; try { ct = checker.getContextualType(n); } catch { return false; }
+  const f = familyOf(checker, h);
+  return !!f && familyOf(checker, ct) === f;
 }
 // a same-file unit whose result is a held value: a caller would read it with the asserted type
 function returnsHeld(checker, fn) {
