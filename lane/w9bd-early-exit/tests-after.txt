@@ -1,0 +1,19 @@
+w9bd-early-exit.mjs exit 0 secs 31 FAIL-lines 0 | w9bd-early-exit: 18 checks pass
+w9bd-early-exit.mjs --break exit 1 secs 0 FAIL-lines 1 | w9bd-early-exit: FAIL a member the vendored zod lacks (z.email) is a handle (undefined)
+    w9bd-early-exit: FAIL a member the vendored zod lacks (z.email) is a handle (undefined)
+opaque-unit.mjs --break exit 1 secs 1 FAIL-lines 2 | FAIL step signature {"id":"block_x","ins":["World","U"],"out":"(World, Option<int>, U)"}
+    FAIL step line var (wld, retb, u) := ext_block_x(wld, u);
+    FAIL step signature {"id":"block_x","ins":["World","U"],"out":"(World, Option<int>, U)"}
+w9k-new-code.mjs exit 0 secs 45 FAIL-lines 0 | the pair is green
+w9ab-world-calls.mjs exit 0 secs 8 FAIL-lines 0 | w9ab-world-calls: 3 checks, 0 failed
+w9ac-compare-literals.mjs exit 0 secs 7 FAIL-lines 0 | w9ac-compare-literals: 22 checks pass
+new-unit-test.mjs exit 0 secs 66 FAIL-lines 0 | new-unit-test: 14 checks, 0 failed
+w9l-bounded-and-moves.mjs exit 0 secs 58 FAIL-lines 0 | w9l-bounded-and-moves: 26 checks pass
+search-inputs.mjs exit 0 secs 64 FAIL-lines 0 | search-inputs: 16 checks pass
+w1h-new-units.mjs exit 0 secs 23 FAIL-lines 0 | every pair green
+lib-break.mjs exit 1 secs 619 FAIL-lines 3 | lib-break: 21 rows, 3 failed
+    | lib_zod | echoes | LEAN_BREAK=library-fakes | WITNESS -> WITNESS | FAIL (want WITNESS -> PASS-bounded) |
+    | module_await | allowAll | LEAN_BREAK=module-await | WITNESS -> WITNESS | FAIL (want WITNESS -> ASK) |
+    | world_guard_path | Fallback.uniformOf | LEAN_BREAK=w9ac-compare-literals,w9ac-falsy-last | WITNESS -> WITNESS | FAIL (want WITNESS -> PASS-bounded) |
+ls: cannot access 'tests/w9aj-numeric-conversion.mjs': No such file or directory
+done

@@ -5,6 +5,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { clockKind, GroupClock, spentWords, loadNow, FAR_GUARD, CPU_POLL_MS, STALL_S, STALL_CPU_S } from './group-clock.mjs';
 import { killTree } from '../exec/capped.mjs';
+import { broken } from '../break.mjs'; // the one --break convention (A6)
 const hash = text => createHash('sha256').update(text).digest('hex');
 export const taskId = (file, unit, caller = false) => hash(JSON.stringify([file, unit, caller]));
 export function atomicJSON(file, value) {
@@ -173,7 +174,8 @@ export function materializeSources({ repo, head, dir, sensitivePath, capBytes = 
     });
   const seen = new Set(); // an unmerged path has one index entry per stage; it is copied once
   const entries = listing.filter(e => !seen.has(e.file) && seen.add(e.file)).filter(e => e.type === 'blob' && /^100/.test(e.mode) && !sensitivePath(e.file)
-    && (/\.[cm]?[jt]sx?$/.test(e.file) || /(?:^|\/)(?:package|tsconfig[^/]*)\.json$/.test(e.file) || /(?:^|\/)\.lean\/values\.json$/.test(e.file))); // the root values file and each nearer one a unit reads (findValues)
+    && (/\.[cm]?[jt]sx?$/.test(e.file) || /(?:^|\/)(?:package|tsconfig[^/]*)\.json$/.test(e.file) || /(?:^|\/)\.lean\/values\.json$/.test(e.file) // the root values file and each nearer one a unit reads (findValues)
+      || (!broken('snapshot-workspace') && /(?:^|\/)pnpm-workspace\.yaml$/.test(e.file)))); // (lane w9cr) the workspace a tsconfig's `extends` and the imports resolve through (common.mjs workspacePaths): without it a package's options read as TypeScript's defaults (target ES5)
   // Sizes first: the cap is checked against the whole snapshot, so a refused snapshot leaves nothing half written.
   if (head === 'WORKTREE') for (const e of entries) {
     const src = path.join(repo, e.file);

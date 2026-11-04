@@ -8,6 +8,7 @@ import { HostAbortController, HostAbortSignal, HostDOMException, abortSignalClas
 import { HostTextEncoder, HostTextDecoder, renderEncoder, renderDecoder } from './encoding.mjs';
 import { hostStructuredClone } from './clone.mjs';
 import { storageGlobals, storageOf } from './storage.mjs';
+import { platformGlobals } from './platform.mjs';
 
 // global name -> the value lane B's sandbox holds under it
 export function webGlobals(env) {
@@ -41,7 +42,8 @@ export function renderWeb(v, render) {
 // `globalsOf`): a specifier (`global:<name>`) -> its fake, built once per environment. Module specifiers: none of the
 // web fakes is a module; the Node core modules are exec/fakes/index.mjs (modelAt), the member registry the recording
 // proxy asks on every operation. Any specifier under LEAN_FAKES=recording is the recording proxy's (fake.mjs BEHAVIOURAL).
-const GLOBAL_SETS = [webGlobals];
+// the platform globals (platform.mjs, lane w9co) first: a web fake of the same name (localStorage) is applied after them
+const GLOBAL_SETS = [platformGlobals, webGlobals];
 export function globalsOf(env) { return (env.behaviouralGlobals ??= Object.assign({}, ...GLOBAL_SETS.map((make) => make(env)))); }
 export function lookup(env, specifier) {
   if (specifier.startsWith('global:')) { const g = globalsOf(env); const name = specifier.slice(7); return Object.hasOwn(g, name) ? g[name] : null; }

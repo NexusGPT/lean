@@ -1,0 +1,7 @@
+{
+  "why": "lane w9cp (exec/repo-map.mjs definingFile, design/w9cp-repository-loader.md rule 2). As w9cp_bootstrap_global, but the file that defines `kernel` reads `process`, which the world gives: it is not run, `kernel` stays the environment's fake (`global:kernel`, lane w9j), and lane B's bound names why (bound.repository: `the file that defines kernel (per_context/kernel.js) reads process, which the world gives`; tests/w9cp-repository-loader.mjs checks the row). level and tagOf stay WITNESS, as before the lane.",
+  "laneBOnly": true,
+  "scope": [],
+  "equal": {},
+  "b": { "level": "WITNESS", "tagOf": "WITNESS" }
+}

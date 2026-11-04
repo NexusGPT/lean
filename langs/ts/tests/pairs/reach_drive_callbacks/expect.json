@@ -1,0 +1,19 @@
+{
+ "why": "A changed line inside a function the unit hands out (exec/drives.mjs; lane w9bf). rateActions returns a callback after 60 calls of a package's translator; mount hands a middleware to app.use after 60 app.route calls. Lean drives a handed-out function only once the unit has returned, and each world call faults on a seeded draw (one in twelve), so the unit returned on almost no input and the changed callback never ran: PASS-bounded on 6a6da6a63d, the changed line unreached. When a changed line sits in a function nested in the unit, the odd inputs run with no seeded fault; the unit returns, the callback is driven on drawn arguments, and ceil and trunc differ on a fraction: WITNESS. On lane w9bf's branch LEAN_BREAK=reach-drive-callbacks alone made both PASS-bounded again. Since lane w9bd a second mechanism reaches both: with every input faulting before the unit returns, no draw runs the change, and the world search's exit climbs (exec/search.mjs searchWorld, search-past-exit) take a seeded fault back until the unit returns and its callback is driven (source: world). PASS-bounded only with both off; each alone is pinned by its own check (tests/w9bf-reach-limits.mjs part 2, tests/w9bd-early-exit.mjs part 3; design/w9bu-merge.md).",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "rateActions": "WITNESS",
+  "mount": "WITNESS"
+ },
+ "break": [
+  {
+   "mechanism": "reach-drive-callbacks,search-past-exit",
+   "b": {
+    "rateActions": "PASS-bounded",
+    "mount": "PASS-bounded"
+   }
+  }
+ ]
+}

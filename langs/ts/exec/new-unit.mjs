@@ -8,7 +8,8 @@ import { spawnSync } from 'node:child_process';
 import { ts, loadProgram, loadProgramOptions, parseProjectConfig, topLevelFunctions, resolveFrom } from '../common.mjs';
 import { sandbox, pickUnit, observe, guardedCall, workerSandbox, workerFlagsFrom, workerEnv, absentOutsideReads, scrubEnv, boundedChild, stderrCause, inUnitRun } from './run.mjs';
 import { guardSpawn, spawnRefusals } from './sandbox-list.mjs';
-import { Environment, BudgetError, render, programBuilt, escapeEntry } from './fake.mjs';
+import { Environment, BudgetError, render, programBuilt, escapeEntry, BEHAVIOURAL } from './fake.mjs';
+import { platformAnswered } from './fakes/web/platform.mjs';
 import { admitted, member, mismatch, declaration, declaredThrow, edgePlan, edgeInput, refusalAt } from './declared.mjs';
 import { runTests, TEST_MODULES } from './new-tests.mjs';
 import { specOf, argsFor, HANDED_CALL } from './spec.mjs';
@@ -19,6 +20,7 @@ import { writeNewTest } from './new-test.mjs';
 import { netMode, denyNetwork, networkDenied, sandboxEntry } from './net-deny.mjs';
 import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
 import { makeReach } from '../reach.mjs'; // the code a unit's run executes (unitWorld)
+import { projectConfigOf } from '../project-config.mjs'; // the tsconfig that covers a file (lane w9cr)
 
 const here = fileURLToPath(import.meta.url);
 const compile = { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020, experimentalDecorators: true, emitDecoratorMetadata: false, importHelpers: false, jsx: ts.JsxEmit.ReactJSX };
@@ -461,7 +463,7 @@ export async function runNew(opts) {
   let options;
   const sources = new Map();
   try {
-    const config = project === false ? null : typeof project === 'string' ? project : ts.findConfigFile(path.dirname(abs), ts.sys.fileExists, 'tsconfig.json');
+    const config = project === false ? null : typeof project === 'string' ? projectConfigOf(abs, project) : projectConfigOf(abs);
     options = loadProgramOptions(abs, config).options;
     // project aliases remain relative to their defining config when workspace paths add a baseUrl
     if (config) {
@@ -1044,6 +1046,12 @@ function declarationRecord(decl, reach, nullable, edges) {
 // LEAN_BREAK=real-buffer reads it as a handle again)
 const HANDLE_GLOBALS = ['window', 'globalThis', 'global', 'self', 'document', 'navigator', 'location', 'localStorage', 'sessionStorage', 'process', 'fetch', 'crypto', 'performance', 'require', 'module', 'exports'];
 const worldGlobal = (name) => HANDLE_GLOBALS.includes(name) || (name === 'Buffer' && broken('real-buffer'));
+// (lane w9co, design/w9co-platform-globals.md) a platform global lane B answers with its typed fake (exec/fakes/web/
+// platform.mjs: `document`, `location`), named as the object of a member read, a callee, the target of `new` or a tag:
+// each use is a read of the fake, a request the run records, as a package binding's trapped use is. A use that holds it
+// as a value (`const d = document`, `typeof document`, `if (document)`) stays the stop.
+// LEAN_BREAK=w9co-platform-reach: every naming of one is the stop, as before
+const platformTrap = (n) => BEHAVIOURAL && !broken('w9co-platform-reach') && platformAnswered(n.text) && trapUse(n);
 // (lane w9bg) `process.env.NAME` (or `process.env[k]`): a member read of the environment, a trap that answers the
 // variable (fake.mjs, process model), which a test stubs by its value (new-test.mjs surfaceOf `env`); the global named
 // so is no world value read without a trap. LEAN_BREAK=new-test-env: every naming of process is world, as before
@@ -1169,7 +1177,7 @@ function unitWorld(reading, unit, loaded, options = null, { own = false } = {}) 
       if (ts.isIdentifier(n) && !bindsName(n) && !inType(n)) {
         const member = memberName(n);
         let sym; try { sym = checker.getSymbolAtLocation(n); } catch { sym = undefined; }
-        if (!sym) { if (!member && worldGlobal(n.text) && !envRead(n)) note(`names ${n.text} (${at(n)})`, null); }
+        if (!sym) { if (!member && worldGlobal(n.text) && !envRead(n) && !platformTrap(n)) note(`names ${n.text} (${at(n)})`, null); }
         else if (sym.flags & ts.SymbolFlags.Alias) {
           if (!member || ts.isPropertyAccessExpression(n.parent)) {
             const imp = sym.declarations?.[0]; let decl = imp; while (decl && !ts.isImportDeclaration(decl) && !ts.isExportDeclaration(decl) && !ts.isImportEqualsDeclaration(decl)) decl = decl.parent;
@@ -1192,7 +1200,7 @@ function unitWorld(reading, unit, loaded, options = null, { own = false } = {}) 
         } else {
           for (const d of sym.declarations ?? []) {
             const df = d.getSourceFile();
-            if (!sourceOf(df)) { if (!member && worldGlobal(n.text) && !envRead(n)) note(`names ${n.text} (${at(n)})`, null); continue; } // a global the platform declares
+            if (!sourceOf(df)) { if (!member && worldGlobal(n.text) && !envRead(n) && !platformTrap(n)) note(`names ${n.text} (${at(n)})`, null); continue; } // a global the platform declares
             if (df !== f) enqueue(rootOf(d)); // a member of another file's class, a value of another file
             else if (!member && taintOf(df).has(n.text) && rootOf(d) && ts.isSourceFile(rootOf(d).parent) && !trapUse(n)) note(`a package binding \`${n.text}\` is read without a trap (${at(n)})`, importedSpecs(df));
           }
@@ -1286,7 +1294,7 @@ function graphWorld(loaded, sources, runner = new Set()) {
         const isName = p && ((ts.isPropertyAccessExpression(p) && p.name === n) || (ts.isPropertyAssignment(p) && p.name === n) || ts.isPropertyDeclaration(p) || ts.isMethodDeclaration(p) || ts.isImportSpecifier(p) || ts.isImportClause(p) || ts.isNamespaceImport(p) || (ts.isExportSpecifier(p) && p.propertyName === n && false));
         const binds = p && (ts.isVariableDeclaration(p) || ts.isParameter(p) || ts.isFunctionDeclaration(p) || ts.isClassDeclaration(p) || ts.isBindingElement(p)) && p.name === n;
         if (binds) declared.add(n.text);
-        else if (!isName && worldGlobal(n.text) && !envRead(n)) named.add(n.text);
+        else if (!isName && worldGlobal(n.text) && !envRead(n) && !platformTrap(n)) named.add(n.text);
         if (!isName && !binds && tainted.has(n.text)) {
           const traps = (ts.isCallExpression(p) && p.expression === n) || (ts.isPropertyAccessExpression(p) && p.expression === n) || (ts.isElementAccessExpression(p) && p.expression === n) || (ts.isNewExpression(p) && p.expression === n) || (ts.isTaggedTemplateExpression(p) && p.tag === n);
           const initialiser = ts.isVariableDeclaration(p) && p.initializer === n && ts.isVariableStatement(p.parent?.parent) && p.parent.parent.parent === sf; // a module constant that is the binding itself: tainted in turn, its own uses read
