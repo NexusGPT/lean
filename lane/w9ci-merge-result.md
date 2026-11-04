@@ -9,7 +9,7 @@ Lane w9ci, from the shared head c8eb6a1eef. Branch `lane/w9ci-merge-w9bu`, not p
 |---|---|
 | 1. the merge, the checks, the pairs, the breaks | done, all green / every break red (below) |
 | 2. the full suite, head against c8eb6a1eef | **not run to the end.** Stopped at 07:51 when `df -BG /` showed 39 GB free (the rule's line is 40). The head suite had run 2 h 18 min at `JOBS=2` and printed no result rows yet: `tests/run.mjs` prints them at the end. My processes were killed by pid, and their tmp dir and my base worktree were removed. What I held was 53 MB of `/tmp` and a 137 MB worktree, so the fall from 54 GB to 39 GB came from other processes. The commands are below |
-| 3. the hard ids, lean alone, before and after | **3 of 10 runs measured**: immich#32498~h3 on both sides, and Checkmate#3288~h1 on the base. Free disk recovered to 42 GB, so I started this measurement; it fell to 38 GB at 07:55 and my guard stopped it. The cause verdicts of the last hard run and the planted lines are read (below). The commands for the rest are below |
+| 3. the hard ids, lean alone, before and after | **done**: all 10 runs (5 ids x 2 trees). The first battery was stopped at 38 GB free after 3 runs; the other 7 ran when free disk was back at 43 GB. Two ids move, PASS-bounded -> WITNESS (immich#32498~h3, three.js#34309~h3); three are unchanged; none goes back |
 | 4. the dev count of the two classes | the numbers as they stand, named as w9bd's and w9bf's. Neither left a census script that runs on the head (below) |
 
 ## 1. The merge
@@ -162,25 +162,29 @@ cd /root/da-bench/w9ci/work && ./measure.sh     # writes logs/measure.jsonl: {"s
 The base tree needs the worktree recreated (section 2). one.py runs `hard_check.check_one`: check.mjs on the parent
 file against the parent with the planted edit alone. So any WITNESS it gives is the planted edit's by construction.
 
-**Measured** (`logs/measure.jsonl`; one.py on c8eb6a1eef = base and e6b7e6bdd1 = head, `JOBS=2`, `nice -n 15`):
+**Measured** (`logs/measure.jsonl`; one.py on c8eb6a1eef = base and e6b7e6bdd1 = head, `JOBS=2`, `nice -n 15`;
+lane B's bound as `hard_check` reads it):
 
-| id | c8eb6a1eef | e6b7e6bdd1 |
-|---|---|---|
-| immich#32498~h3 | PASS-bounded, 77.6 s. Lane B: body 30 of 30 inputs; search 6 targets, 2 reached by the draws, 14 tried, 0 kept, stop `wall-time bound`; unreached lines 227 x4 (the planted line) | **WITNESS**, 24.9 s. Lane B: body 30; 6 of 6 targets reached by the draws, 0 tried, stop `every target branch reached by the draws`; unreached none |
-| Checkmate#3288~h1 | WITNESS, 20.9 s. 6 of 6 targets reached by the draws. The zod question w9bd answered is already answered on the head (w9bb's `declaredAdmits`, `design/w9bu-merge.md` item 1) | not run (disk) |
-| three.js#34309~h3, n8n#41825~h3, n8n#41943~h2 | not run (disk) | not run (disk) |
+| id (planted line) | c8eb6a1eef | e6b7e6bdd1 | the witness is the planted edit's? |
+|---|---|---|---|
+| immich#32498~h3 (227) | PASS-bounded, 77.6 s. Search: 6 targets, 2 reached by the draws, 14 tried, stop `wall-time bound`; unreached 227 x4 | **WITNESS**, 24.9 s. 6 of 6 reached by the draws, stop `every target branch reached by the draws` | yes (one.py checks the edit alone). In the last hard run's PR-wide lean run this hunk alone was PASS-bounded, and the PR's witness came from hunk 153 |
+| Checkmate#3288~h1 (30) | WITNESS, 20.9 s. 6 of 6 reached by the draws | WITNESS, 21.3 s. The same | yes. The last hard run had ASK `z.email is not a function`; c8eb6a1eef already loads the module (w9bb's `declaredAdmits`) |
+| three.js#34309~h3 (704) | PASS-bounded, 33.1 s. 30 targets, 6 reached by the draws, 26 tried, stop `no change left`; unreached 579, 581, 588, 595, 623, 646 | **WITNESS**, 33.2 s. 14 reached by the draws, 30 tried, stop `input bound`; unreached 693 x2 | yes. The last hard run had PASS-bounded (`data` has no declared type) |
+| n8n#41825~h3 (157) | ASK, 82.6 s: `callback-undriven: on 2 input(s) a function the unit handed out could not be driven (budget: a fake path longer than 400 characters ...)`. 4 targets, 0 reached by the draws, 30 tried | ASK, 138.6 s, the same reason and search | no witness. The last hard run had NEW |
+| n8n#41943~h2 (3104) | PASS-bounded, 264.6 s. 20 targets, 0 reached by the draws, 18 tried, stop `wall-time bound`; unreached 3072 ... 3104 | PASS-bounded, 304.8 s. 0 reached, 30 tried, stop `input bound`; the same unreached | no witness |
 
-one.py checks the planted edit alone (parent against parent plus the edit), so immich's WITNESS on the merged head is
-the planted edit's, at line 227. Which mechanism reaches it was not measured on this head (no break runs). On w9bf's
-own tree, immich goes back to PASS-bounded under `reach-instanceof` alone and under `reach-drive-callbacks` alone
-(`/root/lanes/w9bf-reach-limits/out/hard-break-*.txt`); line 227 needs `event instanceof KeyboardEvent` true. On c8eb6a1eef no draw reaches line 227. In the last hard run's PR-wide lean run, by contrast, that hunk alone was
-PASS-bounded (table below). So the merged head gives line 227 a witness that the hard run's lean did not have.
+These match w9bf's own before and after on its tree (`/root/lanes/w9bf-reach-limits/out/hard-*.txt`). There,
+three.js goes back to PASS-bounded under `reach-for-in` alone, and immich under `reach-instanceof` alone and under
+`reach-drive-callbacks` alone. Those break runs were not repeated on this head. The two n8n ids stay where w9bf left
+them; its final.md names the next limit of each (a computed-key read on an untyped `req`; a loop over a filtered
+world answer).
+
+one.py checks the planted edit alone (parent against parent plus the edit), so each WITNESS above is the planted edit's.
 
 **A hazard of the shared runner.** Another worker was running one.py on the same w9bx checkouts at the same time
 (lean head ba25aee7f8, immich `getAssetActions`, `/tmp/w8q-check-mjd9zo1v`). one.py names its candidate file by the
 id alone (`<stem>.lean-hard-<sha1(id)[:8]><ext>`), so two runs on the same id write and remove the same file. The rows
-above ran without an error, and each verdict names its candidate's sha256 in `certificate.candidate`. Rerun them before
-relying on them alone.
+above ran without an error. The two moves agree with w9bf's own measurements on its tree.
 
 **What the last hard run says** (`/root/da-bench/hour/hard-9168ebf6b2-da19c7c3d606-1/cause/instances/<id>/lean/<id>.json`,
 read by `scripts/cause.py` and `scripts/editline.py` under the work dir):
