@@ -63,7 +63,8 @@ export function statementTable(record, { separates = null, kept = null, mutants 
     else if (kept && !cases.length) status = 'missed';
     else if (planted && planted.length) status = killed.length ? 'witnessed' : 'unseparated';
     else status = 'completed';
-    return { id: s.id, side: record.side, line: s.line, endLine: s.endLine, text: s.text, inputs: [...inputs, ...more], separating, ...(cases ? { cases } : {}), ...(planted ? { mutants: { planted: planted.length, killed: killed.length } } : {}), status };
+    const survived = planted ? planted.filter((m) => m.killer === null || m.killer === undefined).map((m) => `${m.kind}${m.was ? ` (${String(m.was).slice(0, 30)})` : ''}`) : null; // the mutants planted at its lines no kept case tells apart, by kind: a change of that kind on that line the test repeats
+    return { id: s.id, side: record.side, line: s.line, endLine: s.endLine, text: s.text, inputs: [...inputs, ...more], separating, ...(cases ? { cases } : {}), ...(planted ? { mutants: { planted: planted.length, killed: killed.length }, survived } : {}), status };
   });
 }
 
@@ -114,9 +115,10 @@ export function summaryOf(record, table, { exit = null, readsAt = null } = {}) {
   if (!record) return null;
   const gaps = gapsOn() ? table.filter((s) => s.status === 'unreached').map((s) => ({ side: s.side, line: s.line, reason: gapReason(record, s, { exit, reads: readsAt ? readsAt(s.line) : null }) })) : [];
   const unseparated = gapsOn() ? table.filter((s) => s.status === 'unseparated').map((s) => s.line) : [];
+  const survivors = gapsOn() ? table.filter((s) => s.survived?.length).map((s) => ({ line: s.line, mutants: s.survived })) : []; // every line with a planted mutant no kept case tells apart (the unseparated lines among them)
   const inputs = { drawn: record.inputs.length, admitted: record.inputs.filter((e) => e.admitted !== 'no').length, asked: record.inputs.filter((e) => e.asked).length, ran: record.inputs.filter((e) => e.completed).length };
   const counted = (s) => ({ side: s.side, line: s.line, endLine: s.endLine, text: s.text, inputs: s.inputs.length, separating: s.separating.length, ...(s.cases ? { cases: s.cases.length } : {}), ...(s.mutants ? { mutants: s.mutants } : {}), status: s.status }); // counts in the summary; the lists stay in the record
-  return { schema: SCHEMA, side: record.side, statements: table.map(counted), ...(gaps.length > GAPS ? { gaps: gaps.slice(0, GAPS), moreGaps: gaps.length - GAPS } : { gaps }), unseparated, inputs };
+  return { schema: SCHEMA, side: record.side, statements: table.map(counted), ...(gaps.length > GAPS ? { gaps: gaps.slice(0, GAPS), moreGaps: gaps.length - GAPS } : { gaps }), unseparated, survivors, inputs };
 }
 
 // ----- the differential: two records, one per side, compared on the drawn inputs -----

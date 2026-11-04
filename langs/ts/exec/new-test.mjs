@@ -936,7 +936,7 @@ export async function writeNewTest({ candidate, sourceName = null, unit, spec, d
   // (gaps, each with its reason) and the lines a kept case completes while no mutant planted there is told apart
   // (unseparated: a change on such a line this test repeats)
   const summary = behaviour(kept, kills);
-  const named = summary ? { gaps: summary.gaps, unseparated: summary.unseparated } : {};
+  const named = summary ? { gaps: summary.gaps, unseparated: summary.unseparated, survivors: summary.survivors } : {};
   // the bar, reach all: every statement of the unit, or (through its callers) every statement any caller's call completed
   // (lane w9bj) a member's bar is every statement some receiver lets complete; a statement none does is reported with the
   // fields of the receiver it reads (the gate's), never a value guessed for them. LEAN_BREAK=new-test-receiver-reach: every
