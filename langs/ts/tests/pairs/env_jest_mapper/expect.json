@@ -42,12 +42,12 @@
             "config": "jest.config.js",
             "kind": "jsdom",
             "aliases": 1,
-            "setup": [
-              {
-                "file": "test/setup.js",
-                "loaded": true
-              }
-            ]
+            "globals": {
+              "runner": 14,
+              "declared": [
+                "__FEATURE__"
+              ]
+            }
           }
         }
       ]

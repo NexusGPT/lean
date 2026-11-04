@@ -74,13 +74,20 @@ for (const arg of args) {
   const seen = new Set();
   for (const r of doc.lean_rows ?? []) {
     const rel = r.file ?? r.path; if (!rel) continue;
-    const abs = path.join(tree, rel);
-    if (!fs.existsSync(abs)) { rows.push({ set: setName, id, repo, file: rel, unit: r.unit, error: 'file absent from the tree' }); continue; }
+    let abs = path.join(tree, rel), approx = false;
+    if (!fs.existsSync(abs)) {
+      // a file the tree does not hold (a tree of another commit of the repository, a deleted file): the reading of the
+      // nearest folder of the tree that holds it, marked approximate; a file outside any package of the tree is an error
+      let d = path.dirname(abs); while (!fs.existsSync(d) && d !== tree && d !== path.dirname(d)) d = path.dirname(d);
+      if (!fs.existsSync(d) || !/\.(?:[cm]?[jt]sx?|vue|svelte)$/.test(rel)) { rows.push({ set: setName, id, repo, file: rel, unit: r.unit, error: 'file absent from the tree' }); continue; }
+      abs = path.join(d, path.basename(rel)); approx = true;
+    }
     let reading; try { reading = environmentOf(abs); } catch (e) { rows.push({ set: setName, id, repo, file: rel, unit: r.unit, error: `reading: ${e.message}` }); continue; }
+    if (approx) reading = { ...reading, approx: true };
     const key = `${repo}\0${reading.runner}\0${reading.config ? path.relative(tree, reading.config) : ''}\0${reading.kind}`;
-    if (!seen.has(key)) { seen.add(key); readings.push({ set: setName, id, repo, runner: reading.runner, config: reading.config ? path.relative(tree, reading.config) : null, wrapper: reading.wrapper ?? null, kind: reading.kind, kindFrom: reading.kindFrom, setup: reading.setup.map((s) => (s.file ? path.relative(tree, s.file) : s.package ?? s.missing ?? s.unread)), defines: reading.setup.flatMap((s) => s.defines ?? []), globalsRunner: reading.globals.runner.length, declared: Object.keys(reading.globals.declared), aliases: reading.aliases.length, maps: reading.maps, packages: reading.packages, env: Object.keys(reading.env), unread: reading.unread.slice(0, 5) }); }
+    if (!seen.has(key)) { seen.add(key); readings.push({ set: setName, id, repo, ...(reading.approx ? { approx: true } : {}), runner: reading.runner, config: reading.config ? path.relative(tree, reading.config) : null, wrapper: reading.wrapper ?? null, kind: reading.kind, kindFrom: reading.kindFrom, setup: reading.setup.map((s) => (s.file ? path.relative(tree, s.file) : s.package ?? s.missing ?? s.unread)), defines: reading.setup.flatMap((s) => s.defines ?? []), globalsRunner: reading.globals.runner.length, declared: Object.keys(reading.globals.declared), aliases: reading.aliases.length, maps: reading.maps, packages: reading.packages, env: Object.keys(reading.env), unread: reading.unread.slice(0, 5) }); }
     const syms = []; for (const t of texts(r)) for (const s of symptoms(t)) if (!syms.some((x) => x.symptom === s.symptom && x.name === s.name)) syms.push(s);
-    for (const s of syms) { const a = answerOf(s, reading, abs, tree); rows.push({ set: setName, id, repo, file: rel, unit: r.unit, verdict: r.verdict, symptom: s.symptom, name: s.name, ...a, runner: reading.runner, kind: reading.kind, config: reading.config ? path.relative(tree, reading.config) : null }); }
+    for (const s of syms) { const a = answerOf(s, reading, abs, tree); rows.push({ set: setName, id, repo, file: rel, unit: r.unit, verdict: r.verdict, ...(approx ? { approx: true } : {}), symptom: s.symptom, name: s.name, ...a, runner: reading.runner, kind: reading.kind, config: reading.config ? path.relative(tree, reading.config) : null }); }
   }
 }
 fs.writeFileSync(out, JSON.stringify({ readings, rows }, null, 1));
