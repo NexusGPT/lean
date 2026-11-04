@@ -1,0 +1,51 @@
+{
+ "scope": [
+  "route",
+  "route_swapped",
+  "stamp",
+  "count",
+  "tag_all",
+  "tag_all_off",
+  "keep_via",
+  "via_callee",
+  "length_after_hand",
+  "labelled"
+ ],
+ "equal": {
+  "route": true,
+  "route_swapped": false,
+  "stamp": false,
+  "tag_all": true,
+  "tag_all_off": false,
+  "via_callee": false,
+  "length_after_hand": false,
+  "labelled": true
+ },
+ "b": {
+  "route": "PASS-bounded",
+  "routeSwapped": "WITNESS",
+  "tagAll": "PASS-bounded",
+  "tagAllOff": "WITNESS"
+ },
+ "why": "A read after a call that may change what it reads, taken as the call left it (design/w9cm-read-after-call.md). route: pushes on arrays the unit made and no call holds yet, after outside calls handed objects of the arrays' element type, then the arrays written into the output parameter by element (case 1: an object the unit made and has not let out is changed by no call, its push is the value reading's own; case 2: `out[k] = v` after a call that may change out is written into out as the world holds it and the world is told). tagAll: a same-file callee whose body hands the outside only text, then a push through a parameter of the handed type (case 1: the callee's body is read for what it hands the outside). Against candidate.ts (route and tagAll written another way) lane A proves both; routeSwapped, stamp (the element written before the call) and tagAllOff are not proved, and lane B witnesses routeSwapped and tagAllOff. At c8eb6a1eef every unit of the file was refused read-after-call (the pushes of route, the push of tagAll after count), so no lemma was proved. Break rows (tests/break.mjs): reached-callee (a same-file callee taken to hand the outside nothing) proves viaCallee, whose callee hands xs to touchAll, falsely; fresh-unheld (an array the unit made taken for one no call holds whatever its uses) proves lengthAfterHand, whose array keepNums was handed, falsely; element-world-write (the element written into the array as it was before the call, the world not told) proves stamp falsely together with world-write, the store of the write that tells the world too (each alone keeps stamp unproved). labelled: a string literal handed to an outside call, then a push on an any[] parameter: a literal reaches no object (before, the open type of xs took every handed value, the literal too, for one that may hold it, and the push was refused) (its break row, literal-argument, is in tests/w9cm-read-after-call.mjs: under the break the push is refused, which stops a pair's file).",
+ "break": [
+  {
+   "mechanism": "reached-callee",
+   "equal": {
+    "via_callee": true
+   }
+  },
+  {
+   "mechanism": "fresh-unheld",
+   "equal": {
+    "length_after_hand": true
+   }
+  },
+  {
+   "mechanism": "element-world-write,world-write",
+   "equal": {
+    "stamp": true
+   }
+  }
+ ]
+}
