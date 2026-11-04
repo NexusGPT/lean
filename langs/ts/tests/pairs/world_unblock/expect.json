@@ -4,6 +4,6 @@
  "scope": [],
  "equal": {},
  "b": { "reload": "WITNESS" },
- "bUnder": { "LEAN_BREAK=w9bm-unblock": { "reload": "PASS-bounded" } },
- "break": [{ "mechanism": "w9bm-unblock", "b": { "reload": "PASS-bounded" } }]
+ "bUnder": { "LEAN_BREAK=w9bm-unblock,search-past-exit,unreached-edit": { "reload": "PASS-bounded" } },
+ "break": [{ "mechanism": "w9bm-unblock,search-past-exit,unreached-edit", "b": { "reload": "PASS-bounded" } }]
 }
