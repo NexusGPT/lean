@@ -1,0 +1,1 @@
+{ "name": "lean-env-setup-global", "private": true, "devDependencies": { "vitest": "^2.0.0" } }

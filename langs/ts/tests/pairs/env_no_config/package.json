@@ -1,0 +1,1 @@
+{ "name": "lean-env-no-config", "private": true, "dependencies": { "zod": "^3.0.0" } }

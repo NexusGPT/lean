@@ -1,0 +1,1 @@
+{ "name": "lean-env-config-alias", "private": true, "devDependencies": { "vitest": "^2.0.0" } }

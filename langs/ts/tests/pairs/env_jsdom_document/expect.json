@@ -1,0 +1,19 @@
+{
+  "why": "lane w9cy (exec/environment.mjs environmentGlobals, exec/run.mjs sandbox installEnvironment; design/w9cy-environment-from-test-setup.md rule 1). The package's vitest config states `environment: 'jsdom'` and `globals: true`, so its tests run with every host object of the browser and the runner's API as globals: the sandbox holds them (`navigator`, which lane w9co's set leaves to the sandbox; `beforeEach`), as the environment's fakes read on demand; the module's load-time read of navigator.language and its beforeEach call succeed on both sides. heading (`:` against `/` before the language) is a WITNESS; sameHeading PASS-bounded. LEAN_BREAK=w9cy-environment-kind: neither name is set, `navigator is not defined` while the module loads, so both sides fail to load: ASK (as before the lane). The new-unit path: heading NEW with the row naming the reading (new:environment, kind jsdom, 15 runner globals); before, ASK(platform global) at the load.",
+  "laneBOnly": true,
+  "scope": [],
+  "equal": {},
+  "b": {
+    "heading": "WITNESS",
+    "sameHeading": "PASS-bounded"
+  },
+  "break": [
+    { "mechanism": "w9cy-environment-kind", "b": { "heading": "ASK" } }
+  ],
+  "bUnder": {
+    "LEAN_BREAK=w9cy-environment-kind": { "heading": "ASK" }
+  },
+  "candidateOnly": [
+    { "file": "candidate.ts", "unit": "heading", "verdict": "NEW", "records": [{ "kind": "new:environment", "environment": { "runner": "vitest", "config": "vitest.config.ts", "kind": "jsdom", "globals": { "runner": 15 } } }] }
+  ]
+}
