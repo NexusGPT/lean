@@ -20,7 +20,9 @@ One predicate, `hostObjects(reading)` in exec/environment.mjs, says whether the 
 objects. It is true under a browser kind the repository states:
 - `jsdom` or `happy-dom`, from vitest `test.environment`, jest `testEnvironment` (config file or the package.json
   `jest` key), a custom jest environment file whose base is one, a file's `@vitest-environment` / `@jest-environment`
-  docblock, or a vitest `environmentMatchGlobs` glob that holds the file;
+  docblock, or a vitest `environmentMatchGlobs` glob that holds the file. When a jest wrapper script picks the
+  config, every config file the wrapper names is read, and if all of those that state a `testEnvironment` agree, that
+  is the kind (React's `scripts/jest/jest-cli.js` names six configs, all extending `ReactJSDOMEnvironment`);
 - `browser`, from vitest's browser mode (`test.browser.enabled`), or a package that no unit-test runner reads whose
   `test` script (and the scripts it runs by `npm run x`) runs its tests in a browser page. That means the script runs
   a browser test runner (karma, web-test-runner), or runs `node <file>` where the file imports a browser driver
