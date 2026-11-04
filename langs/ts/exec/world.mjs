@@ -77,7 +77,7 @@ export function globalKind(name, { defines = null } = {}) {
   return null;
 }
 // a world global the run answers: a naming of it through a trap is a request the run records (the reach's rule 3)
-export const isWorldGlobal = (name) => { const k = globalKind(name); return k === 'host' || k === 'platform' || k === 'loader' || k === 'bridge'; }; // the loader's names hold lean's own place, a bridge name what the host set: values no test restates
+export const isWorldGlobal = (name) => { const k = globalKind(name); return k === 'host' || k === 'platform' || k === 'loader'; }; // the loader's names hold lean's own place: a value no test restates. A bridge name read in a unit is not a stop: at run it is the platform's gap (new-unit.mjs platformGap), answered by presence in the pair path; a module constant made from one at load is tainted by its kind (new-unit.mjs taintedNames)
 export const trapAnswered = (name) => !broken('w9cs-world-trap') && isWorldGlobal(name);
 // a free name at load the loader answers (the fake `global:<name>`, or the repository's own definition): a bridge name,
 // a platform name the sandbox lacks on this input, a bootstrap name; never the wrapper's, the runner's or a lib name the
