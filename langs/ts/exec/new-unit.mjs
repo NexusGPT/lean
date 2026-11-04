@@ -1132,13 +1132,16 @@ function unitWorld(reading, unit, loaded, options = null, { own = false } = {}) 
   // binding read without a trap by the package it is (or, a module constant made from packages, the packages its file
   // imports). LEAN_BREAK=w9cq-load-stubs: no entry is noted, so each stays a refusal of the writer (new-test.mjs worldOf)
   const notes = new Map(), loadSpecs = loadAskedSpecs(loaded, faked);
-  // The entries shown stay the first three, as before; the walk goes on past them only while every entry so far is one a
-  // stub at load answers (`open`), so a case is stubbed only on its whole reach, never on its first three entries (at most
-  // REACH_NOTES entries: past them the reach is not read whole, and `complete` is false)
-  const note = (entry, specs) => { if (out.length < 3) out.push(entry); else if (!notes.has(entry)) extra++; const was = notes.has(entry) ? notes.get(entry) : []; notes.set(entry, was && specs ? [...new Set([...was, ...specs])] : null); if (!notes.get(entry) && !STUB_NAMES.test(entry)) open = false; };
-  let open = !broken('w9cq-load-stubs'), extra = 0;
-  const full = () => out.length >= 3 && (!open || extra >= REACH_NOTES);
-  const importedSpecs = (f) => { const specs = []; for (const st of f.statements) if (ts.isImportDeclaration(st) && ts.isStringLiteralLike(st.moduleSpecifier) && st.importClause && !st.importClause.isTypeOnly && fakedIn(f).has(st.moduleSpecifier.text)) specs.push(st.moduleSpecifier.text); return specs.every((x) => faked.has(x)) ? specs : null; };
+  // The entries shown stay the first three (a repeated one counted), as before. Past them the walk goes on only while
+  // every entry so far is one a stub at load answers (`open`), only through owners of the files it had reached by then
+  // (reading a new file binds it for the checker: seconds each), and for at most REACH_OWNERS owners; a walk stopped by
+  // either bound did not read the reach whole (`capped`), and no case of the unit is stubbed at load
+  const note = (entry, specs) => { if (out.length < 3) out.push(entry); const was = notes.has(entry) ? notes.get(entry) : []; notes.set(entry, was && specs ? [...new Set([...was, ...specs])] : null); if (!notes.get(entry) && !STUB_NAMES.test(entry)) open = false; };
+  let open = !broken('w9cq-load-stubs'), past = null, capped = false; const read = new Set(); // the files whose owners the walk read
+  const full = () => { if (out.length < 3) return false; past ??= { walked: walked.size, files: new Set(read) }; return !open || capped; };
+  const beyond = (o) => { if (!past || !open || capped) return false; if (!past.files.has(o.getSourceFile()) || walked.size - past.walked >= REACH_OWNERS) capped = true; return capped; };
+  const importedMemo = new Map(); // one reading per file: a file's imports are resolved once, however many reads note it
+  const importedSpecs = (f) => { if (importedMemo.has(f)) return importedMemo.get(f); const specs = []; for (const st of f.statements) if (ts.isImportDeclaration(st) && ts.isStringLiteralLike(st.moduleSpecifier) && st.importClause && !st.importClause.isTypeOnly && fakedIn(f).has(st.moduleSpecifier.text)) specs.push(st.moduleSpecifier.text); const r = specs.every((x) => faked.has(x)) ? specs : null; importedMemo.set(f, r); return r; };
   // (lane w9au) an import of a file the run did not link is what the loader would link it as (importSurface)
   const surfaces = new Map();
   const surfaceOf = (spec, f) => { const k = `${f.fileName}\0${spec}`; if (!surfaces.has(k)) surfaces.set(k, importSurface(spec, f.fileName, options)); return surfaces.get(k); };
@@ -1153,7 +1156,8 @@ function unitWorld(reading, unit, loaded, options = null, { own = false } = {}) 
   enqueue(start);
   while (queue.length && !full()) {
     const o = queue.shift();
-    if (walked.has(o)) continue; walked.add(o);
+    if (walked.has(o)) continue;
+    if (beyond(o)) break; walked.add(o); read.add(o.getSourceFile());
     const f = o.getSourceFile();
     if (asked.length && rootOf(o) === o) {
       if (ts.isVariableStatement(o) && (!(o.declarationList.flags & ts.NodeFlags.Const) || o.declarationList.declarations.some((d) => runsAtLoad(d.initializer)))) note(`a module binding the call reads was set at load, and loading asked the world (${at(o)}; ${asked[0]})`, loadSpecs);
@@ -1203,10 +1207,10 @@ function unitWorld(reading, unit, loaded, options = null, { own = false } = {}) 
     if (ts.isImportDeclaration(st) || ts.isExportDeclaration(st) || ts.isFunctionDeclaration(st) || ts.isVariableStatement(st) || ts.isClassDeclaration(st) || ts.isInterfaceDeclaration(st) || ts.isTypeAliasDeclaration(st) || ts.isEnumDeclaration(st) || ts.isModuleDeclaration(st) || ts.isEmptyStatement(st) || ts.isImportEqualsDeclaration(st) || (ts.isExportAssignment(st) && !runsAtLoad(st.expression))) continue;
     note(`a top-level statement of a file the call reaches runs at load, and loading asked the world (${at(st)}; ${asked[0]})`, loadSpecs);
   }
-  return withLoad([...new Set(out)], { notes, loadSpecs, loaded, complete: extra < REACH_NOTES });
+  return withLoad([...new Set(out)], { notes, loadSpecs, loaded, complete: open && !capped });
 }
-const REACH_NOTES = 64; // (lane w9cq) the entries a reach is read for past the three it shows (design/w9cq-load-time-world-values.md)
-const STUB_NAMES = /^names fetch \(/; // a global the writer stubs by name (new-test.mjs STUB_GLOBALS): no stop of the walk
+const REACH_OWNERS = 64; // (lane w9cq) the owners the walk reads past its first three entries (design/w9cq-load-time-world-values.md)
+const STUB_NAMES = /^names fetch \(/; // a global the writer stubs by name (new-test.mjs STUB_GLOBALS): it does not close the walk
 // (lane w9cq) the packages loading asked past the linker's reads, each by the specifier the run linked it under; null
 // when loading asked anything else (a global, the clock, a builtin no import names), which no module stub answers
 function loadAskedSpecs(loaded, faked) {
