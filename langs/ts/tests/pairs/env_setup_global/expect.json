@@ -1,0 +1,19 @@
+{
+  "why": "lane w9cy (exec/environment.mjs setupFiles, exec/run.mjs sandbox installEnvironment; design/w9cy-environment-from-test-setup.md rule 2). The package's vitest config names test/setup.ts, which sets `globalThis.__MODE__ = 'strict'` and `__STEP__ = 2`; the sandbox loads it before the unit's module, as the runner does. scaled (n * 2 against n * 2 + 1 under strict) is a WITNESS; step PASS-bounded. LEAN_BREAK=w9cy-environment-setup: the setup file is not loaded, `__MODE__` is the world's fake (never 'strict'), both versions return n: PASS-bounded, the change hidden.",
+  "laneBOnly": true,
+  "scope": [],
+  "equal": {},
+  "b": {
+    "scaled": "WITNESS",
+    "step": "PASS-bounded"
+  },
+  "break": [
+    { "mechanism": "w9cy-environment-setup", "b": { "scaled": "PASS-bounded" } }
+  ],
+  "bUnder": {
+    "LEAN_BREAK=w9cy-environment-setup": { "scaled": "PASS-bounded" }
+  },
+  "candidateOnly": [
+    { "file": "candidate.ts", "unit": "scaled", "verdict": "NEW", "records": [{ "kind": "new:environment", "environment": { "runner": "vitest", "kind": "node", "setup": [{ "file": "test/setup.ts", "defines": ["__MODE__", "__STEP__"], "loaded": true }] } }] }
+  ]
+}

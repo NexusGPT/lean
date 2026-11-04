@@ -21,6 +21,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { ts, aliasTarget, parseProjectConfig } from '../common.mjs';
 import { broken } from '../break.mjs';
+import { aliasTarget as configAlias } from './environment.mjs'; // (lane w9cy) the test configuration's aliases
 
 // ----- the map -----
 const manifestOfDir = new Map(); // folder -> the folder of the nearest package.json at or above it, or null
@@ -74,9 +75,13 @@ export function importsTarget(fromAbs, spec) {
 }
 
 // a bare specifier: { file, via, map } when the repository's own map names one of its files, { reason } when a map
-// names it and lean cannot follow, null when no map does (a package, a builtin: the environment's)
-export function repositoryModule(fromAbs, spec, insideRoot = () => true) {
+// names it and lean cannot follow, null when no map does (a package, a builtin: the environment's). `reading` (lane
+// w9cy, exec/environment.mjs): the test configuration's own aliases (vitest `resolve.alias` / `test.alias`, jest
+// `moduleNameMapper`) are read first, as the runner resolves them before anything else; a target under node_modules is a
+// package, the environment's
+export function repositoryModule(fromAbs, spec, insideRoot = () => true, reading = null) {
   if (broken('w9cp-map')) { const a = aliasTarget(fromAbs, spec); return a && insideRoot(a) ? { file: a, via: 'paths' } : null; }
+  if (reading) { const c = configAlias(reading, spec); if (c) return c; }
   if (spec.startsWith('#')) return importsTarget(fromAbs, spec);
   const a = aliasTarget(fromAbs, spec);
   if (!a) return null;

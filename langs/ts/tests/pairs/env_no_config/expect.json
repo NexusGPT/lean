@@ -1,0 +1,40 @@
+{
+  "why": "lane w9cy (exec/environment.mjs environmentOf: no runner on the way to the root; design/w9cy-environment-from-test-setup.md rule 4). A package with no test configuration gets the sandbox's defaults as on the shared head: `document` is lane w9co's platform fake on both sides, heading (`:` against `/`) WITNESS as before the lane, twice PASS-bounded, and the bound's environment row says runner null, kind node. The new-unit path's rows are the shared head's too, plus the new:environment row.",
+  "laneBOnly": true,
+  "scope": [],
+  "equal": {},
+  "b": {
+    "heading": "WITNESS",
+    "twice": "PASS-bounded"
+  },
+  "candidateOnly": [
+    {
+      "file": "candidate.ts",
+      "unit": "heading",
+      "verdict": "NEW",
+      "records": [
+        {
+          "kind": "new:environment",
+          "environment": {
+            "runner": null,
+            "kind": "node"
+          }
+        }
+      ]
+    },
+    {
+      "file": "candidate.ts",
+      "unit": "twice",
+      "verdict": "NEW",
+      "records": [
+        {
+          "kind": "new:environment",
+          "environment": {
+            "runner": null,
+            "kind": "node"
+          }
+        }
+      ]
+    }
+  ]
+}
