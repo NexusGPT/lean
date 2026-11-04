@@ -26,6 +26,7 @@ import { fork, spawn, spawnSync, execFile } from 'node:child_process';
 import { captureEnvironment, captureActive, snapshot, witnessRecord, drawSummary, CLOCK_EPOCH, beginUnitRecord, finishUnitRecord, incompleteUnitRecord } from './record.mjs';
 import { repositoryModule, bootstrapGlobal, repositoryRows } from './repo-map.mjs'; // (lane w9cp) the repository's own map and bootstrap globals (design/w9cp-repository-loader.md)
 import { environmentOf, environmentGlobals, setupFiles as environmentSetup, environmentRows } from './environment.mjs'; // (lane w9cy) the environment the repository's own tests run in, read off its test configuration (design/w9cy-environment-from-test-setup.md)
+import { noteWorld, worldRows, mergeWorldRows, pathKind, globalKind } from './world.mjs'; // (lane w9cs) one model of a value from the outside world: the pair row's provenance rows (design/w9cs-world-model.md rule 5)
 import { ts, loadProgram, topLevelFunctions, aliasTarget, literalMemberUnits, enclosingUnitName, MODULE_UNIT, moduleStatements, fileClassFieldsDefine } from '../common.mjs';
 import { Environment, render, renderTree, renderDrawn, programConstructor, programBuilt, BudgetError, promiseName, withSite, rememberFunctionSource, setRoots, bindRealm, ownFunction, resetEscapes, openEscapes, closeEscapes, escapeEntry, escapeKey, undecidedDrives, undrivenOf, pauseEscapes, resumeEscapes, canonHandles , enterWorld, behaviouralGlobals } from './fake.mjs';
 import { specOf, findValues, readValues, argsFor, fits } from './spec.mjs';
@@ -756,7 +757,7 @@ export function sandbox(env, root) {
   // not hold is: the fake `global:<name>`, its reads recorded, set on the global object on every input, and the module is
   // evaluated again from its start. A name a default lib declares (a host name the sandbox leaves absent,
   // exec/bridge.mjs isBridgeName) or the bridge's deny list holds stays the failure. Each pass sets one more name
-  const hostGlobal = (name, from) => bootstrapGlobal(env, ctx, name, from)?.value ?? env.fake(`global:${name}`); // (lane w9cp) a global the repository declares and one pure file of it defines is that file's (exec/repo-map.mjs), else the environment's fake
+  const hostGlobal = (name, from) => { const b = bootstrapGlobal(env, ctx, name, from); noteWorld(env, b?.value !== undefined ? 'bootstrap' : globalKind(name) ?? 'bridge', name, 'load', b?.value !== undefined ? 'repository' : 'handle'); return b?.value ?? env.fake(`global:${name}`); }; // (lane w9cp) a global the repository declares and one pure file of it defines is that file's (exec/repo-map.mjs), else the environment's fake; (lane w9cs) its row
   for (const name of env.freeGlobals ?? []) g[name] = hostGlobal(name, root); // the names this run found to be the environment's (sharedFreeReads): set before the module loads
   const loadDefining = (abs) => {
     for (;;) {
@@ -2365,6 +2366,7 @@ async function runPairOnce(opts) {
       return { lines: h.lines, ...(h.before.parent || h.before.candidate ? { before: h.before } : {}), verdict, site, inputs };
     });
   }
+  { for (const e of Object.values(mountedEnvs)) for (const t of e.trace ?? []) { const k = pathKind(t.path); if (k) noteWorld(e, k.kind, k.name, e.loading ? 'load' : 'run', k.answer); } const rows = mergeWorldRows(Object.values(mountedEnvs).map((e) => worldRows(e))); if (rows) bound.provenance = rows.sort((a, b) => b.n - a.n).slice(0, 48); } // (lane w9cs) the world values the last input's sides met, by provenance kind, name and answer
   // the unreached edit (design/w9bd-early-exit.md, unreached-edit): no run, drawn or searched, ran the changed code, so no
   // verdict here speaks of the edit; the bound names the changed statement and where the draws left instead, the exit
   // most draws share first (ties by first sight), with how many of the draws left there

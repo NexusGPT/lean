@@ -241,6 +241,12 @@ export const MECHANISMS = {
   'w9cz-observed': 'exec/observed.mjs observeCalls + exec/run.mjs runPairOnce: no test file reaching the unit is found or run, so no call of the repository\'s own tests is an input: the drawn inputs alone, as before (lane w9cz; pairs observed_opaque, observed_untyped, observed_stubbed)',
   'w9cz-observed-replay': 'exec/run.mjs runPairOnce: the observed calls are recorded (bound.observed) but none is replayed as an input, so a difference only a test\'s value shows stays unseen (lane w9cz; pairs observed_opaque, observed_untyped)',
   'w9cz-observed-stubs': 'exec/new-tests.mjs runTests observe: a test file that stubs a module, a global or the clock is not modelled under the observation, as it is not for the PR-test records, so its calls are not inputs (lane w9cz; pair observed_stubbed)',
+  // lane w9cq (design/w9cq-load-time-world-values.md; tests/new-unit-test.mjs, pair new_unit_test_load)
+  // lane w9cs (design/w9cs-world-model.md; tests/w9cs-world-model.mjs; pairs world_lacking, world_wrapper, world_free_global, world_host_trap)
+  'w9cs-world-loader': 'exec/world.mjs lackingAnswered/freeNameAnswered/wrapperPrelude + exec/new-unit.mjs loadCandidate: a module the checkout lacks that is the world\'s (a build\'s output, an asset, a package no manifest declares), a free name at load the host sets, and the wrapper\'s __dirname in a module loaded as ESM each fail the new unit\'s load as before (ASK(missing generated output), ASK(undeclared external package), ASK(platform global), ASK(CommonJS wrapper)) instead of being answered as the pair path answers them (lane w9cs)',
+  'w9cs-world-trap': 'exec/world.mjs trapAnswered + exec/new-unit.mjs platformTrap: a world global the sandbox answers with a model (process, fetch, the storage) named only through a trap (`process.platform`, `fetch(url)`) is the reach\'s stop `names G` as before, and the unit gets no test (lane w9cs)',
+  'w9cs-world-member': 'exec/world.mjs memberStub + exec/new-test.mjs surfaceOf/stubsOf: a member of a host global read or called (`process.platform`, `process.cwd()`) is a request no stub answers, as before, instead of a member set to lean\'s value or a spy (lane w9cs)',
+  'w9cs-world-record': 'exec/world.mjs noteWorld: no world value is noted, so a NEW row carries no new:world record of the provenance kinds its inputs met (lane w9cs)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';

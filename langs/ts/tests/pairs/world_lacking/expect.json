@@ -1,0 +1,9 @@
+{
+ "why": "A module the checkout lacks is a value from the outside world lean's loader answers (design/w9cs-world-model.md, rule 1): a build's output (`./generated/version.js`, kind generated), a package no manifest declares (`measure-kit`, kind undeclared) and an asset (`./banner.svg`, kind asset) are each a handle, as the pair path's loader always answered them, never a load failure. On ba9f05c29a every unit of the file was `ASK(missing generated output): Cannot find module './generated/version.js'`. Now each is NEW: label gets a test from its closed call (its call of the generated module's `stamp` is refused as a stub, since the repository's runner cannot resolve a build output the checkout lacks); width gets a test with the undeclared package mocked; buildTag holds the generated module's value and is refused by its kind; bannerFor hands the asset on. The new:world record names each kind. LEAN_BREAK=w9cs-world-loader: the load fails as before (tests/w9cs-world-model.mjs --break).",
+ "candidateOnly": [
+  { "file": "candidate.ts", "unit": "label", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "check": { "failed": 0, "world": 0 } }, { "kind": "new:world" }] },
+  { "file": "candidate.ts", "unit": "width", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "vi.mock(\"measure-kit\"", "check": { "failed": 0, "world": 0 } }] },
+  { "file": "candidate.ts", "unit": "buildTag", "verdict": "NEW", "project": true, "records": [{ "kind": "new:coverage", "phase": "test", "reason": "a generated module binding `BUILD_ID` is read without a trap" }], "absent": ["new:proposed-test"] },
+  { "file": "candidate.ts", "unit": "bannerFor", "verdict": "NEW", "project": true, "records": [{ "kind": "new:coverage", "phase": "draw", "reason": "an asset module binding `banner` is read without a trap" }], "absent": ["new:proposed-test"] }
+ ]
+}
