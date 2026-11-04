@@ -39,10 +39,10 @@ import { broken } from '../break.mjs';
 // ----- the sandbox's own table: the globals it answers with a model (exec/run.mjs sandbox, exec/fakes/web) -----
 // name -> the model that answers it, and the stub a proposed test states a member of it with: `member` (a member read
 // is set to its value, a call is spied: new-test.mjs memberStub), `global` (the global itself is stubbed by name: a call),
-// `clock`, `random`, `timer`, `storage`, `object` (the global object by its names: exec/bridge.mjs), `typed` (a platform
-// object: no stub yet)
+// `output` (a console line the test lets print, new-test.mjs isOutput: never a member stub), `clock`, `random`, `timer`,
+// `storage`, `object` (the global object by its names: exec/bridge.mjs)
 export const HOST_ROWS = {
-  process: { model: 'process', stub: 'member' }, console: { model: 'console', stub: 'member' }, crypto: { model: 'crypto', stub: 'member' },
+  process: { model: 'process', stub: 'member' }, console: { model: 'console', stub: 'output' }, crypto: { model: 'crypto', stub: 'member' },
   performance: { model: 'clock', stub: 'member' }, Date: { model: 'clock', stub: 'clock' }, Math: { model: 'random', stub: 'random' },
   fetch: { model: 'network', stub: 'global' },
   setTimeout: { model: 'timer', stub: null }, setInterval: { model: 'timer', stub: null }, setImmediate: { model: 'timer', stub: null }, requestAnimationFrame: { model: 'timer', stub: null }, requestIdleCallback: { model: 'timer', stub: null }, queueMicrotask: { model: 'timer', stub: null },
