@@ -2219,8 +2219,11 @@ async function runPairOnce(opts) {
     // the starts read for the goals: each draw's view gives its `executed` and `infected` by the goal hunks alone
     const starts = goalHunks ? worldStarts.map((s) => { const inf = infectionIn(s.view, goalHunks); return { recipe: s.recipe, answered: s.answered, ran: s.ran, threw: s.threw, executed: executedIn(s.view, goalHunks), ...inf, ...(inf.infected && s.guide ? { guide: s.guide } : {}) }; }) : worldStarts;
     const onDiff = goalHunks ? async (r, recipe, world) => { // a divergence past a witness: a site per differing field, as a draw's; it ends the search when a goal hunk is witnessed and no goal is left, or when the run holds enough sites
+      // only a difference at a goal hunk is a site to hold here: a hunk with a witness has it, and its further sites would
+      // spend the sites' cap (WITNESS_SITES) the search past a witness must not end on
       const base = witnessOf(r, recipe, world), wheres = fieldDifferences(r.oP, r.oC), at = await attributionFor(r.sides, { i: recipe.from, recipe, world, oC: r.oC }, wheres);
-      if (wheres.some((where, j) => keepDifference(diffs, at({ ...base, where: { ...where, source: 'world' } }), j > 0))) { extra.full = true; return true; }
+      const marked = wheres.map((where) => at({ ...base, where: { ...where, source: 'world' } })), goal = marked.filter((w) => goalHunks.has(w.where.hunk?.id));
+      if (goal.some((w, j) => keepDifference(diffs, w, j > 0))) { extra.full = true; return true; }
       for (const h of witnessedHunks()) goalHunks.delete(h);
       return goalHunks.size === 0;
     } : null;
