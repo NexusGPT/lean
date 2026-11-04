@@ -16,6 +16,9 @@ import { workspaceEntry } from '../common.mjs';
 
 const [out, ...args] = process.argv.slice(2);
 const LOADER = new Set(['__dirname', '__filename', 'require', 'module', 'exports']);
+// the names the sandbox answers with a model of its own (exec/run.mjs sandbox globals, the world model's host kind)
+const HOST = new Set(['process', 'console', 'fetch', 'crypto', 'performance', 'Date', 'Math', 'setTimeout', 'setInterval', 'setImmediate', 'clearTimeout', 'clearInterval', 'queueMicrotask', 'requestAnimationFrame', 'localStorage', 'sessionStorage', 'window', 'globalThis', 'global', 'self', 'Buffer', 'URL', 'Event', 'EventTarget', 'AbortController', 'AbortSignal', 'Request', 'Response', 'Headers', 'TextEncoder', 'TextDecoder', 'structuredClone']);
+const GENERATED = /(?:^|[/\\])(?:__generated__|generated|dist|build)(?:[/\\]|$)|\.(?:generated|bundle)(?:\.[^/\\]+)?$/i;
 const TEST_RUNNER = new Set(Object.values(RUNNER_GLOBALS).flat());
 const rows = [], readings = [];
 const texts = (r) => [String(r.reason ?? ''), ...(r.records ?? []).map((x) => String(x?.reason ?? ''))].filter(Boolean);
@@ -44,6 +47,7 @@ function answerOf(sym, reading, absFile, tree) {
     if (setup) return { answer: `defined by a setup file (${path.relative(reading.dir ?? tree, setup.file)})`, by: 'w9cy' };
     if (TEST_RUNNER.has(n)) return { answer: `runner global, not declared (${reading.runner ?? 'no runner'}${reading.runner === 'vitest' ? ', globals not set' : ''})`, by: 'the runner' };
     if (LOADER.has(n)) return { answer: 'the loader\'s own name', by: 'w9cs (loader kind)' };
+    if (HOST.has(n)) return { answer: 'a host global the sandbox models', by: 'w9cs (host kind)' };
     if (domNames().has(n)) return { answer: `a browser host object under kind ${reading.kind}`, by: 'w9cs (platform kind)' };
     let d = null; try { d = definingFile(n, path.dirname(absFile)); } catch { d = null; }
     if (d) return { answer: `bootstrap global (${d.reason ? 'faked: ' + d.reason.slice(0, 60) : 'loaded'})`, by: 'w9cp' };
@@ -59,6 +63,7 @@ function answerOf(sym, reading, absFile, tree) {
     if (m?.reason) return { answer: `the repository's map, not followed: ${m.reason.slice(0, 60)}`, by: 'w9cp' };
     let w = null; try { w = workspaceEntry(s, absFile); } catch { w = null; }
     if (w) return { answer: 'a workspace package', by: 'w9au' };
+    if (GENERATED.test(s)) return { answer: 'a build output the checkout lacks', by: 'w9cs (generated kind)' };
     if (s.startsWith('.') || s.startsWith('/')) return { answer: 'a relative file the checkout lacks', by: 'the repository (missing)' };
     return { answer: reading.packages.present ? 'a package (installed)' : 'a package the checkout does not install', by: 'w9cs (undeclared/package kind)' };
   }

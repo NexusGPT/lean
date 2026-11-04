@@ -35,7 +35,7 @@
 // A file with no test configuration above it gets `{ runner: null, kind: 'node' }`: the sandbox's defaults as before.
 import fs from 'node:fs';
 import path from 'node:path';
-import { ts } from '../common.mjs';
+import { ts, workspaceEntry } from '../common.mjs';
 import { broken } from '../break.mjs';
 
 // ----- the runners (harness/test_detect.py RUNNERS, RUNNER_SCRIPT, RUNNER_CONFIG) -----
@@ -135,7 +135,8 @@ function scriptConfig(dir, runner) {
 }
 
 // ----- the static evaluation of a config file -----
-const UNREAD = Symbol('unread');
+const UNREAD = Symbol('unread'), FN = Symbol('function');
+const MAX_CALLS = 8; // nested calls of a config factory function the evaluation follows
 export const unread = (why) => ({ [UNREAD]: true, $unread: why });
 export const isUnread = (v) => !!v && typeof v === 'object' && v[UNREAD] === true;
 const MAX_FILES = 12;
@@ -155,10 +156,31 @@ class Evaluator {
     if (/\.ya?ml$/.test(abs)) { out.default = yamlish(src); return out; }
     const sf = ts.createSourceFile(abs, src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
     const scope = new Map(); // module bindings: name -> a thunk of its value
+    const frames = []; // the parameter and local bindings of the config factory functions being called, innermost last
     const dir = path.dirname(abs);
     const self = this;
     const imports = new Map(); // local name -> { spec, member } (member: 'default', '*', or the export's name)
-    const bind = (n, thunk) => { if (ts.isIdentifier(n)) scope.set(n.text, thunk); else if (ts.isObjectBindingPattern(n)) for (const e of n.elements) { const key = (e.propertyName ?? e.name); if (ts.isIdentifier(key)) bind(e.name, () => { const v = thunk(); return v && typeof v === 'object' && !isUnread(v) ? v[key.text] : self.note(`destructured from an unread value`); }); } };
+    // a binding into a map: a name, or an object pattern (each element from the value's member, its own default when the member is absent)
+    const bindInto = (map, n, thunk) => { if (ts.isIdentifier(n)) map.set(n.text, thunk); else if (ts.isObjectBindingPattern(n)) for (const e of n.elements) { const key = (e.propertyName ?? e.name); if (ts.isIdentifier(key)) bindInto(map, e.name, () => { const v = thunk(); const got = v && typeof v === 'object' && !isUnread(v) ? v[key.text] : isUnread(v) ? v : undefined; return got === undefined && e.initializer ? evalNode(e.initializer) : got === undefined && v && typeof v === 'object' && !isUnread(v) ? undefined : got === undefined ? self.note(`destructured from an unread value`) : got; }); } };
+    const bind = (n, thunk) => bindInto(scope, n, thunk);
+    // a function value: unread where it stands (a plugin, a resolver), callable where the config calls it (a factory of
+    // the repository's own: its parameters bound to the arguments, their defaults when absent, its returned object read)
+    const fnValue = (node, name) => ({ [UNREAD]: true, $unread: `a function (${name})`, [FN]: (args) => callFn(node, args, name) });
+    let callDepth = 0;
+    const callFn = (node, args, name) => {
+      if (callDepth >= MAX_CALLS) return self.note(`${name}: more than ${MAX_CALLS} nested calls`);
+      const frame = new Map(); frames.push(frame); callDepth++;
+      try {
+        node.parameters.forEach((p, i) => { const v = args[i]; bindInto(frame, p.name, () => (v === undefined && p.initializer ? evalNode(p.initializer) : p.dotDotDotToken ? args.slice(i) : v)); });
+        if (!node.body) return self.note(`${name} has no body`);
+        if (!ts.isBlock(node.body)) return evalNode(node.body);
+        for (const st of node.body.statements) if (ts.isVariableStatement(st)) for (const d of st.declarationList.declarations) { const init = d.initializer; const local = new Map(); bindInto(local, d.name, () => evalNode(init)); for (const [k, t] of local) { let memo = null, done = false; frame.set(k, () => { if (!done) { done = true; memo = t(); } return memo; }); } }
+        const NONE = Symbol('none');
+        const firstReturn = (stmts) => { for (const st of stmts) { if (ts.isReturnStatement(st)) return evalNode(st.expression); if (ts.isBlock(st)) { const v = firstReturn(st.statements); if (v !== NONE) return v; } if (ts.isTryStatement(st)) { const v = firstReturn(st.tryBlock.statements); if (v !== NONE) return v; } if (ts.isIfStatement(st)) { const c = evalNode(st.expression); if (isUnread(c)) { self.note(`${name}: a branch on ${st.expression.getText(sf).slice(0, 40)} is not read`); continue; } const branch = c ? st.thenStatement : st.elseStatement; if (branch) { const v = firstReturn(ts.isBlock(branch) ? branch.statements : [branch]); if (v !== NONE) return v; } } } return NONE; };
+        const ret = firstReturn(node.body.statements);
+        return ret === NONE ? self.note(`${name}: a body with no return`) : ret;
+      } finally { frames.pop(); callDepth--; }
+    };
     const importedValue = (spec, member) => {
       if (spec.startsWith('.') || spec.startsWith('/')) {
         const f = resolveConfigImport(dir, spec);
@@ -168,6 +190,8 @@ class Evaluator {
         if (member === '*') return { default: m.default, ...m.named };
         return Object.hasOwn(m.named, member) ? m.named[member] : self.note(`${path.basename(f)} does not export ${member}`);
       }
+      let ws = null; try { ws = workspaceEntry(spec, abs); } catch { ws = null; } // a workspace package of the repository: its source, read as a config file is (n8n's @n8n/vitest-config)
+      if (ws && isFile(ws)) { const m = self.module(ws); if (member === 'default') return m.default !== undefined ? m.default : m.named; if (member === '*') return { default: m.default, ...m.named }; return Object.hasOwn(m.named, member) ? m.named[member] : self.note(`${path.relative(dir, ws)} does not export ${member}`); }
       return self.note(`'${spec}' is a package: its ${member === 'default' ? 'default export' : member === '*' ? 'namespace' : member} is not read`);
     };
     const evalNode = (n) => {
@@ -199,6 +223,7 @@ class Evaluator {
         if (n.text === '__dirname') return dir;
         if (n.text === '__filename') return abs;
         if (n.text === 'undefined') return undefined;
+        for (let i = frames.length - 1; i >= 0; i--) if (frames[i].has(n.text)) return frames[i].get(n.text)();
         if (scope.has(n.text)) return scope.get(n.text)();
         if (imports.has(n.text)) { const { spec, member } = imports.get(n.text); return importedValue(spec, member); }
         return this.note(`\`${n.text}\` is not a binding of ${path.basename(abs)}`);
@@ -222,7 +247,7 @@ class Evaluator {
         if (k === ts.SyntaxKind.EqualsEqualsEqualsToken || k === ts.SyntaxKind.ExclamationEqualsEqualsToken) { const a = evalNode(n.left), b = evalNode(n.right); if (isUnread(a)) return a; if (isUnread(b)) return b; return (a === b) === (k === ts.SyntaxKind.EqualsEqualsEqualsToken); }
         return this.note(`${n.getText(sf).slice(0, 60)}`);
       }
-      if (ts.isArrowFunction(n) || ts.isFunctionExpression(n)) return this.note(`a function (${n.getText(sf).slice(0, 40).replace(/\s+/g, ' ')})`); // a value that is a function: a plugin, a resolver; a config factory is unwrapped by `factory` where the runner calls it
+      if (ts.isArrowFunction(n) || ts.isFunctionExpression(n)) return fnValue(n, n.getText(sf).slice(0, 40).replace(/\s+/g, ' ')); // a value that is a function: unread where it stands, callable where a config calls it
       if (ts.isAwaitExpression(n)) return evalNode(n.expression);
       if (ts.isNewExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === 'URL' && n.arguments?.length === 2) { const a = evalNode(n.arguments[0]), b = evalNode(n.arguments[1]); if (isUnread(a)) return a; if (isUnread(b)) return b; try { return new URL(String(a), String(b)).href; } catch { return this.note(`new URL(${String(a).slice(0, 40)})`); } }
       if (ts.isCallExpression(n)) return evalCall(n);
@@ -232,7 +257,7 @@ class Evaluator {
     // expression body, or the one `return` of its block, the block's constants bound); any other value as it is
     const factory = (n) => {
       while (ts.isParenthesizedExpression(n) || ts.isAsExpression(n) || ts.isSatisfiesExpression(n)) n = n.expression;
-      if (!ts.isArrowFunction(n) && !ts.isFunctionExpression(n)) return evalNode(n);
+      if (!ts.isArrowFunction(n) && !ts.isFunctionExpression(n)) { const v = evalNode(n); return v && v[FN] ? v[FN]([unread('the runner\'s argument')]) : v; }
       if (ts.isBlock(n.body)) { const ret = n.body.statements.find((s) => ts.isReturnStatement(s)); for (const s of n.body.statements) if (ts.isVariableStatement(s)) for (const d of s.declarationList.declarations) bind(d.name, () => evalNode(d.initializer)); return ret ? evalNode(ret.expression) : this.note('a function body with no return'); }
       return evalNode(n.body);
     };
@@ -253,8 +278,10 @@ class Evaluator {
         if (name === 'mergeConfig') { const v = args.map((a) => factory(a)); return v.slice(1).reduce((a, b) => mergeConfigs(a, b, this), v[0]); }
         return args[0] ? factory(args[0]) : this.note(`${name}() with no argument`);
       }
-      if (c && imports.has(c.split('.')[0]) && !(imports.get(c.split('.')[0]).spec.startsWith('.'))) return this.note(`a call of ${c} from '${imports.get(c.split('.')[0]).spec}'`);
-      if (c && scope.has(c.split('.')[0])) return this.note(`a call of ${c}`);
+      const head = c ? c.split('.')[0] : null;
+      const bound = head && (frames.some((f) => f.has(head)) || scope.has(head) || (imports.has(head) && (imports.get(head).spec.startsWith('.') || (() => { try { return !!workspaceEntry(imports.get(head).spec, abs); } catch { return false; } })())));
+      if (bound) { const f = evalNode(n.expression); if (f && f[FN]) return f[FN](argv()); if (isUnread(f)) return f; return this.note(`a call of ${c}: not a function the reading holds`); }
+      if (c && imports.has(head)) return this.note(`a call of ${c} from '${imports.get(head).spec}'`);
       return this.note(`a call of ${n.expression.getText(sf).slice(0, 40)}`);
     };
     // the module's bindings and exports
@@ -267,7 +294,7 @@ class Evaluator {
       }
       if (ts.isImportEqualsDeclaration(st) && ts.isExternalModuleReference(st.moduleReference) && ts.isStringLiteralLike(st.moduleReference.expression)) imports.set(st.name.text, { spec: st.moduleReference.expression.text, member: 'default' });
       if (ts.isVariableStatement(st)) for (const d of st.declarationList.declarations) { const init = d.initializer; bind(d.name, () => { if (!init) return undefined; if (ts.isCallExpression(init) && callee(init) === 'require' && init.arguments[0] && ts.isStringLiteralLike(init.arguments[0])) return importedValue(init.arguments[0].text, 'default'); return evalNode(init); }); }
-      if (ts.isFunctionDeclaration(st) && st.name) { const fn = st; scope.set(st.name.text, () => this.note(`${fn.name.text} is a function`)); }
+      if (ts.isFunctionDeclaration(st) && st.name) { const fn = st; scope.set(st.name.text, () => fnValue(fn, fn.name.text)); if (st.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) out.named[st.name.text] = fnValue(fn, fn.name.text); }
     }
     const memo = new Map(); // a binding is evaluated once; a binding that reads itself is unread
     for (const [k, thunk] of scope) scope.set(k, () => { if (!memo.has(k)) { memo.set(k, unread(`\`${k}\` reads itself`)); memo.set(k, thunk()); } return memo.get(k); });
