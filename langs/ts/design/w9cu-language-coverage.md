@@ -35,12 +35,17 @@ returned from, a same-file callee that is not a plain leaf.
 
 One row per construct read. `before` and `after` are the census' counts at the parent commit of the row and at its own
 commit (dev: distinct units whose first refusal is the rule / units stopped by it alone / units fully admitted), on the
-dev units the base re-lint names the rule in (61 units of 800 re-linted; result file section 6).
+dev units the base re-lint names the rule in (rows 1-2: 61 units of 800 re-linted, w9cu's result file section 6; rows 3-5:
+the local sample, the 301 dev units of the 16 dev pull requests whose full checkout was on the machine, linted at the
+before tree 160bcce549 and at each row's commit, w9cu2's result file section 2).
 
 | # | construct (rule) | reading | commit | first before -> after | alone before -> after | admitted | truth units |
 |---|---|---|---|---|---|---|---|
 | 1 | type-assertion: a held value through a same-file callee of any form | `common.mjs heldVariantUnit`, `heldCall`; `translate.mjs heldVariantCall`, `unitArgs` | e0d47f4621 | 42 -> 37 | 39 -> 34 | 3 | gemini-cli#27971 moves to its next slot (lever 2); n8n#42608~h2 is ts-strict at ba9f05c29a |
 | 2 | non-null-assertion: `x!` handed to the outside | `common.mjs nonNullHanded`; `translate.mjs` case NonNullExpression | 7219cba547 | 13 -> 13 | 11 -> 11 | 0 (findings 44 -> 35) | none in the sets |
+| 3 | type-assertion: an array a held value enters is an array of Any; an assertion to an unresolved type holds nothing | `common.mjs heldOf` (`elementWritesOf`, `heldCallbackCall`, the array literal, `unresolvedT`), `carried`; `translate.mjs lambda(..., resultType)` | ce2dafea8a | 9 -> 8 (local sample, below) | 8 -> 8 | 0 (1 unit moves to unresolved-module alone) | gemini-cli#27971 `hardenHistory` moves to key-order; `scrubHistory`, `scrubContents` admitted (lint, PR checkout) |
+| 4 | key-order: a callee's parameter reads the order only on a path that reaches a record | `translate.mjs paramReadsOrder` (`fieldOnly` on the whole path, `handedOn`) | ce2dafea8a | 5 -> 5 (local sample) | 4 -> 4 | 0 in the sample | cline#13857 (easy, 4 instances): `updateModel`, `ensureAttached`, `applySessionModel` admitted (3 units x 4 instances); `createInnerSession(Once)` move to a store into a container (lint, PR checkout); no truth unit |
+| 5 | type-assertion: a primitive held value in a library operation of its own family | `common.mjs libraryFamilySlot` | caebdcf24a | 8 -> 3 (local sample, with rows 3-4) | 8 -> 3 | 4 (gemini-cli#27631; 1 more moves to copied-argument) | none in the sets |
 
 ## 1. type-assertion: a held value through a same-file callee of any form
 
