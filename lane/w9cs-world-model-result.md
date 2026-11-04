@@ -207,3 +207,44 @@ the pair row's provenance rows: `bound.provenance = [{ kind, name, at, answer, n
 
 Without the hunk (the lane branch as it is) the pair path is unchanged from ba9f05c29a but for nothing: every change
 of this lane is in `exec/world.mjs`, `exec/new-unit.mjs`, `exec/new-test.mjs` and the fakes w9co added.
+
+## 3. The checks on the lane head (battery `/root/da-bench/w9cs/work/suites.sh`, nice 15, JOBS=2, heap 3 GB; outputs under `/root/da-bench/w9cs/work/suites/`)
+
+    opaque-break exit 1 :                                            (node tests/opaque-unit.mjs --break)
+    w9cs exit 0 : w9cs: 11 checks, 0 failed
+    w9cs-break exit 0 : w9cs: 6 checks under their breaks, 0 failed
+    w9co exit 0 : w9co: 2 checks, 0 failed
+    w9co-break exit 0 : w9co: 2 checks under their breaks, 0 failed
+    w9cp exit 1 : w9cp-repository-loader: 7 checks, 3 failed          (the three pair-path rows need the run.mjs hook: section 2c; green on the hook worktree, section 3a)
+    w9cp-break exit 1 : w9cp-repository-loader: 7 checks, 5 failed (LEAN_BREAK=w9cp-map,w9cp-bootstrap)   (same)
+    new-unit-test exit 1 : new-unit-test: 73 checks, 1 failed        (the Timer receiver row: its expected text was `names performance (members-timer.ts:7)`; under the model a trapped `performance.now()` is no reach stop and the writer refuses the clock surface by name, `call performance.now: a clock no runner fakes by itself`; the row now accepts either, and passes: below)
+    new-unit-test-break exit 1 : new-unit-test --break: 54 checks, 2 failed   (`reach-resolve` later: an alias not followed is now an undeclared module the world answers, its trapped use no stop, so the row is plain and the gauge row keeps the mechanism's break; `new-test-output`: console's row is `output`, never a member stub; both rerun below)
+    pair-new_unit_test_load exit 0 : | TOTAL | 12 checks | ALL PASS |
+    pair-new_unit_platform exit 0 : | TOTAL | 4 checks | ALL PASS |
+    pair-platform_reads exit 0 : | TOTAL | 7 checks | ALL PASS |
+    pair-platform_extends exit 0 : | TOTAL | 4 checks | ALL PASS |
+    pair-w9cp_imports_map exit 1 : | TOTAL | 3 checks | 1 FAILED |     (needs the hook; section 3a)
+    pair-w9cp_bootstrap_global exit 1 : | TOTAL | 4 checks | 2 FAILED |  (needs the hook; section 3a)
+    pair-w9cp_bootstrap_world exit 0 : | TOTAL | 2 checks | ALL PASS |
+    pair-new_unit_test_inputs exit 0 : | TOTAL | 6 checks | ALL PASS |
+    lib-break-platform_reads exit 0 : lib-break: 4 rows, 0 failed
+    lib-break-platform_extends exit 0 : lib-break: 3 rows, 0 failed
+    w9bb-hard-ask exit 0 : w9bb-hard-ask: 7 checks, 0 failed
+    w9bm-world-decided exit 0 : w9bm-world-decided: 26 checks, 0 failed
+    w9bk-cpu-budget exit 0 : w9bk-cpu-budget: 9 checks, 0 failed
+    w9bs-bounded-runs exit 0 : w9bs-bounded-runs: 20 checks pass
+    w9k-new-code exit 1 : 1 run(s) wrong                              (devOnly: a bridge name read in a unit had become a reach stop; reverted to the platform's gap as before, commit 7b70d6d704; rerun: `ok   new_unit_facts: 30 checks, 0 failed`, the pair is green)
+    w9ab-world-calls exit 0 : w9ab-world-calls: 3 checks, 0 failed
+    w1h-new-units exit 0 : every pair green
+    w9ca-reading-store exit 0 : w9ca-reading-store: 4 checks, 0 failed
+    conformance exit 0 : | FAKE-CONFORMANCE TOTAL | 642 fake(s) under exec/fakes, 642 pass | 12 of 12 good fixtures pass | 3 of 3 wrong fixtures refused | 2008 clauses, 29346 checks | seed 1 | ALL PASS |
+
+The three rows rerun after their fixes (`tests/new-unit-test.mjs --only ...`):
+
+    | reach-resolve | a workspace package is read from its source, named by its manifest's build entry (dist/main.js from src/main.ts): what the source reads is seen | RED (caught) | ...
+    | new-test-output | a console line the script prints is let through: the run that completes is a case | RED (caught) | ...
+    new-unit-test --break: 2 checks, 0 failed
+    | reach-resolve | ... what the source reads is seen | PASS | every admitted input reached the world (24 of 24)
+    | new-test-output | a console line the script prints is let through: the run that completes is a case | PASS | cases 5: ...
+    | new-test-receiver | no receiver a test builds: the reason names what stopped each kind (a constructor asking the world where no stub answers; a private name) | PASS | 24 call(s), 24 of them asking lean's world, none a ...
+    new-unit-test: 3 checks, 0 failed
