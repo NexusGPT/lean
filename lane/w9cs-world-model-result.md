@@ -337,7 +337,7 @@ at load), gemini-cli#26655 (a build output at load). 37 units; the ones that cha
 | cline#13827 | paths.ts | opencodeDataDir | NEW, no test (the same) | NEW, **a test proposed** |
 | cline#13827 | paths.ts | nonEmpty | NEW, no test: `through claudeCodeProjectsDir, codexHomeDir, opencodeDataDir, 90 call(s), 90 of them asking lean's world, none a test can restate` | NEW, **a test proposed** |
 | cline#13827 | paths.ts | userHome | NEW, no test: `through ..., 75 call(s), 75 of them asking lean's world` | NEW, **a test proposed** |
-| gemini-cli#26655 | evals/llm-judge.ts | LLMJudge.constructor | ASK(missing generated output) | NEW, **a test proposed** (new:world: builtin, generated, loader, package) |
+| gemini-cli#26655 | evals/llm-judge.ts | LLMJudge.constructor | ASK(missing generated output) | NEW, a test proposed (new:world: builtin, generated, loader, package): a constructor unit's one case, `new LLMJudge({})` then `self.constructor(...)` throws, the writer's receiver rule as before this lane, counted here only as a row that loads and runs |
 | gemini-cli#26655 | evals/llm-judge.ts | LLMJudge.judgeYesNo | ASK(missing generated output) | ASK: harness: the file's child ended (SIGABRT): FATAL ERROR: invalid table size Allocation failed - JavaScript heap out of memory (the module loads now; the unit's run blows the 3 GB heap: a bound of the run, section "Risks") |
 | immich#32498 | config-admin.query.ts | getAdminConfigDefaultsQuery, getAdminConfigQuery, updateAdminConfigMutation | ASK(undeclared external package): Cannot find module '$lib/managers/event-manager.svelte' | NEW, no test, the reach named as for the PR's other query files: `28 a handed-out function whose outcome holds a value of the world` (new:world: package, undeclared) |
 | svelte#18881 | tests/runtime-runes/samples/*/_config.js | html (3 files) | ASK(platform global): Window is not defined | NEW, no test: `the unit html is not exported and no exported function of its file calls it; called at the module's top level` (new:world: builtin, loader, package) |
@@ -349,7 +349,7 @@ Counts over the 37 units:
 |---|---|---|
 | load failure (ASK at the load) | 7 | 0 |
 | ASK, a harness bound | 0 | 1 |
-| NEW with a proposed test | 1 (formatNodesForLlm, below the bar, counted as no test) | 6 |
+| NEW with a proposed test | 0 (formatNodesForLlm is below the bar) | 6 (5 of cline#13827 with member and env stubs; LLMJudge.constructor's is the receiver rule's degenerate case) |
 | NEW, no test, the reason naming a world kind | 27 | 28 |
 | ASK(test module) | 2 | 2 |
 
