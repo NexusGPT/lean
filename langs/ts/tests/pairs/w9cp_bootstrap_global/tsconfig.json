@@ -1,0 +1,5 @@
+{
+  "compilerOptions": { "allowJs": true, "checkJs": false, "noEmit": true, "target": "ES2022", "module": "CommonJS", "strict": true },
+  "files": ["./typings/kernel.d.ts"],
+  "include": ["per_context", "parent.ts", "candidate.ts"]
+}
