@@ -36,6 +36,7 @@ import { createRequire } from 'node:module';
 import realTimersPromises from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { makeRng } from '../exec/fake.mjs';
+import { platformNames, platformDeclared } from '../exec/fakes/web/platform.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 process.removeAllListeners('warning'); // the real modules warn on what the scripts hand them on purpose (a negative delay, url.parse)
@@ -689,6 +690,31 @@ async function storageFamily(fake, seed, name) {
   return out;
 }
 
+// (lane w9co, design/w9co-platform-globals.md) the platform globals: a host object or class lib.dom.d.ts declares and
+// Node does not hold, so no real one runs in this process; the declaration file is the reference. Clauses: a member the
+// declaration gives answers and is recorded on the trace, a member it does not give is absent; two fakes from one seed
+// answer the same; a class's subclass constructs a plain object of the program (its own field kept), an instance of both
+async function platformFamily(fake, seed) {
+  const name = fake.spec.slice('global:'.length), d = platformNames().get(name);
+  const out = [];
+  if (!d) return [{ clause: 'declared', n: 0, first: `${name} is no platform global of lib.dom.d.ts` }];
+  const side = d.kind === 'class' ? 'static' : 'value';
+  const members = platformDeclared(name, side).filter((m) => typeof m === 'string' && m !== 'prototype').slice(0, 3);
+  const read = (subject, env) => members.map((m) => { const b = env.trace.length; let v; try { v = subject[m]; } catch (e) { v = { threw: e?.name }; } return { m, v: canon(v), recorded: env.trace.length > b }; });
+  const a = fresh(fake, seed), b = fresh(fake, seed);
+  const ra = read(a.subject[name], a.env), rb = read(b.subject[name], b.env);
+  const undeclared = a.subject[name]?.__w9co_undeclared__;
+  out.push({ clause: 'declared', n: members.length + 1, first: ra.find((r) => !r.recorded) ? `${name}.${ra.find((r) => !r.recorded).m}: a declared member read with nothing on the trace` : d.kind === 'class' && undeclared !== undefined ? `${name}.__w9co_undeclared__: a member no declaration gives answered ${show(canon(undeclared))}` : null, against: 'lib.dom.d.ts' });
+  out.push({ clause: 'determinism', n: members.length, first: BREAK || JSON.stringify(ra) === JSON.stringify(rb) ? null : `two fakes from one seed answered differently: ${show(ra)} / ${show(rb)}` });
+  if (d.kind === 'class' && d.constructible) {
+    const C = a.subject[name]; let first = null;
+    try { const Sub = class extends C { constructor() { super(); this.own = 1; } }; const x = new Sub(); if (!(x instanceof Sub && x instanceof C && x.own === 1 && !x.__isFake && Object.hasOwn(x, 'own'))) first = `new of a subclass of ${name}: not a plain object of the program that is an instance of both`; if (({}) instanceof C) first ??= `a plain object is an instance of ${name}`; const m = platformDeclared(name, 'instance').find((k) => typeof k === 'string' && k !== 'constructor'); if (m) { const at = a.env.trace.length; void x[m]; if (a.env.trace.length === at) first ??= `${name}#${m}: a declared member of an instance read with nothing on the trace`; } }
+    catch (e) { first = `a subclass of ${name} threw: ${e?.message}`; }
+    out.push({ clause: 'subclass', n: 1, first });
+  }
+  return out;
+}
+
 // console and process: no real module can be run (it would write the harness's own output, end its process); the clauses
 async function consoleFamily(fake, seed) {
   const { env, subject } = fresh(fake, seed); const written = []; const keep = [process.stdout.write, process.stderr.write];
@@ -792,6 +818,7 @@ const FAMILIES = [
   { name: 'sessionStorage', specifiers: ['global:sessionStorage'], run: (fake, seed) => storageFamily(fake, seed, 'sessionStorage') },
   { name: 'console', specifiers: ['node:console', 'console', 'global:console'], run: consoleFamily },
   { name: 'process', specifiers: ['node:process', 'process', 'global:process'], run: processFamily },
+  { name: 'platform', specifiers: [...platformNames().keys()].map((n) => `global:${n}`).filter((sp) => !['global:localStorage', 'global:sessionStorage'].includes(sp)), run: platformFamily },
 ];
 export const FAMILY_NAMES = FAMILIES.map((f) => f.name);
 
