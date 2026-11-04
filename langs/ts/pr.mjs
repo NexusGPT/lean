@@ -449,6 +449,7 @@ export function refusalRecords(rows, { repo = null } = {}) {
       records.push({ check: r.coverage, ...base, location: line ? { start: line, end: line } : unitLocation, kind: 'coverage', ...(advice.length ? { advice } : {}), reason: String(r.reason ?? r.coverage) });
     }
     for (const x of r.certificate?.sandbox?.refused ?? []) records.push({ check: 'sandbox', ...base, location: unitLocation, kind: 'refuse', reason: x.row }); // a name the project's list refused (exec/sandbox-list.mjs)
+    for (const p of r.certificate?.lanes?.B?.bound?.proposed ?? []) records.push({ check: 'new:proposed-type', ...base, location: unitLocation, kind: 'coverage', reason: p.withdrawn ? `parameter ${p.name}: proposed ${p.proposedType}, withdrawn (${p.withdrawn.rule}${p.withdrawn.code ? ` TS${p.withdrawn.code}` : ''})` : `parameter ${p.name}: proposed ${p.type} (${(p.from ?? []).join(', ')})` }); // (lanes w9cl, w9cl2) exec/proposed.mjs
     if (r.verdict === 'WITNESS') {
       const w = r.witness ?? {};
       const where = w.where ?? {};
