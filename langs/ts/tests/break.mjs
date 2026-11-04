@@ -216,6 +216,10 @@ export const MECHANISMS = {
   'w9ca-store-verify': 'reading-store.mjs storedReading: a stored reading (LEAN_READING_STORE) is read back on its key alone, not only when every question of its build\'s trace (a file read, a path probed, a folder listed) gets the same answer now, so a change to a file the PR does not touch is read stale (lane w9ca; tests/w9ca-reading-store.mjs)',
   // lane w9cn (design/w9cn-var-in-subset.md; the pair var_scope_let drives it): `var` read with its own scope
   'var-scope': 'var-scope.mjs plainList: every `var` is read as a `let` where it stands, no hoisting, no shared binding (lane w9cn)',
+  // lane w9cz (design/w9cz-inputs-from-observation.md; tests/w9cz-inputs-from-observation.mjs drives them): a unit's inputs come from observed calls first
+  'w9cz-observed': 'exec/observed.mjs observeCalls + exec/run.mjs runPairOnce: no test file reaching the unit is found or run, so no call of the repository\'s own tests is an input: the drawn inputs alone, as before (lane w9cz; pairs observed_opaque, observed_untyped, observed_stubbed)',
+  'w9cz-observed-replay': 'exec/run.mjs runPairOnce: the observed calls are recorded (bound.observed) but none is replayed as an input, so a difference only a test\'s value shows stays unseen (lane w9cz; pairs observed_opaque, observed_untyped)',
+  'w9cz-observed-stubs': 'exec/new-tests.mjs runTests observe: a test file that stubs a module, a global or the clock is not modelled under the observation, as it is not for the PR-test records, so its calls are not inputs (lane w9cz; pair observed_stubbed)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';

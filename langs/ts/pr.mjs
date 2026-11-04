@@ -749,7 +749,7 @@ async function prWorker(opts) {
       if (caller) {
         callersChecked++;
         let b = null;
-        try { b = await runPair({ parent: baseFile, candidate: headFile, unit: u.name, n, seed, deep, project, values: valuesFile }); } catch { /* No witness row. */ }
+        try { b = await runPair({ parent: baseFile, candidate: headFile, unit: u.name, n, seed, deep, project, values: valuesFile, ...newUnitOpts(entry) }); } catch { /* No witness row. */ } // (lane w9cz) the PR's tests: their calls are the unit's first inputs
         const w = b?.verdict === 'WITNESS' ? b.witnesses?.[0] : null;
         if (!w || w.where?.cause !== 'callee') { commitArtifact(opts._runDir, attempt, { file: rel, unit: u.name, lines: [u.start, u.end], caller: true, verdict: b?.verdict ?? 'ASK', coverage: b ? 'checked' : 'failed:harness', reason: b?.reason ?? 'no caller witness', omitFromReport: true, laneB: b?.verdict }); continue; }
         save({ file: rel, unit: u.name, lines: [u.start, u.end], verdict: 'WITNESS', coverage: 'checked', laneB: 'WITNESS', laneA: null, caller: true, certificate: basicCertificate({ B: b }), witness: { ...(w.record ? { record: w.record } : {}), input: w.input, args: w.args, where: w.where, through: w.through, ...(Array.isArray(w.patch) ? { patch: w.patch, patchSummary: w.patchSummary } : {}) }, witnesses: siteWitnesses(b.witnesses), reason: null, advice: [] });
@@ -775,7 +775,7 @@ async function prWorker(opts) {
       const correspondence = u.findings?.length ? certifyCorrespondence({ parent: baseFile, candidate: headFile, unit: u.name, project, adapters }) : null;
       if (u.findings?.length) {
         let b;
-        try { b = await runPair({ parent: baseFile, candidate: headFile, unit: u.name, n, seed, deep, project }); }
+        try { b = await runPair({ parent: baseFile, candidate: headFile, unit: u.name, n, seed, deep, project, ...newUnitOpts(entry) }); } // (lane w9cz) a unit the lint refused still runs the calls the PR's tests make
         catch (e) { b = { verdict: 'ASK', reason: `harness: ${String(e.message).slice(0, 300)}` }; }
         const proof = correspondence?.status === 'decided-equal' && !['WITNESS', 'NEW', 'REFUSE'].includes(b.verdict) && !b.bound?.library?.defects?.length && !b.bound?.frontEnd?.handlers?.defects?.length;
         save({ file: rel, unit: u.name, lines: [u.start, u.end], coverage: proof ? 'checked' : `refused:${u.findings[0].rule}`, verdict: scope.has(u.name) || scope.has(`${rel}:${u.name}`) ? 'IN-SCOPE' : proof ? 'PASS-proved' : b.verdict, ...(proof ? { certificate: { ...correspondence.certificate, identity: rows.identity, lanes: { ...correspondence.certificate.lanes, B: b } } } : {}), ...(proof ? {} : { certificate: basicCertificate({ B: { verdict: b.verdict, reason: b.reason ?? null, bound: b.bound ?? null, ...(b.record ? { record: b.record } : {}) } }) }), laneB: b.verdict, laneA: proof ? 'PASS-proved' : null, witness: b.witnesses?.[0] ?? null, ...(b.verdict === 'WITNESS' ? { witnesses: siteWitnesses(b.witnesses) } : {}), reason: proof ? null : b.reason ?? u.findings[0].msg, advice: proof ? [] : u.findings.slice(0, 8).map((x) => ({ line: x.line, rule: x.rule, msg: x.msg, do: x.advice })), ...(b.candidateOnly && b.records && !broken('findings-records') ? { records: b.records } : {}) }); // a unit the parent does not hold keeps its records under a lint finding too (lane w9k): the finding is an equality question, the records are not
