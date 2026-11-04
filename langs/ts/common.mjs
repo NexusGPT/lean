@@ -2303,6 +2303,9 @@ export function copySource(checker, src, site = null) {
 // rule type-assertion. Shared by the lint (every expression) and the translator (typeOf reads `assertionHeld`,
 // convertToD asks `typeAssertion` before it converts). The checker's error type (an unresolved import) is the
 // environment's and never held.
+// the checker's error type (a type an import the checkout cannot resolve names), alone or with null and undefined: the
+// translator reads it at Any, as the environment's (design/w9cu-language-coverage.md, 3)
+const unresolvedT = (checker, t) => { const x = checker.getNonNullableType(t); return !!x && !!(x.flags & ts.TypeFlags.Any) && x.intrinsicName === 'error'; };
 const opaqueT = (t) => !!t && !!(t.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) && t.intrinsicName !== 'error';
 function holdsOpaque(checker, t, depth = 0, seen = new Set()) {
   const TF = ts.TypeFlags;
@@ -2328,22 +2331,79 @@ const tAt = (checker, n) => { try { return checker.getTypeAtLocation(n); } catch
 const isConstAssertion = (n) => !!n.type && ts.isTypeReferenceNode(n.type) && n.type.typeName.getText() === 'const';
 // the writes of a local variable of a function: its initializer and every `name = value`
 const localWrites = new WeakMap();
-function writesOf(checker, sym) {
+const localElementWrites = new WeakMap();
+const localOf = (sym) => {
   const d = sym?.valueDeclaration;
   if (!d || !ts.isVariableDeclaration(d) || !ts.isIdentifier(d.name)) return null;
   let fn = d.parent; while (fn && !ts.isFunctionLike(fn) && !ts.isSourceFile(fn)) fn = fn.parent;
-  if (!fn || ts.isSourceFile(fn)) return null; // a module variable is a cell of the world, never held
+  return !fn || ts.isSourceFile(fn) ? null : { d, fn }; // a module variable is a cell of the world, never held
+};
+function writesOf(checker, sym) {
+  const l = localOf(sym);
+  if (!l) return null;
+  const { d, fn } = l;
   let m = localWrites.get(fn);
   if (!m) {
-    m = new Map();
+    m = new Map(); const e = new Map();
+    const add = (mm, s, v) => { if (!mm.has(s)) mm.set(s, []); mm.get(s).push(v); };
     const walk = (x) => {
-      if (ts.isBinaryExpression(x) && x.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && x.operatorToken.kind <= ts.SyntaxKind.LastAssignment && ts.isIdentifier(x.left)) { const s = checker.getSymbolAtLocation(x.left); if (s) { if (!m.has(s)) m.set(s, []); m.get(s).push(x.operatorToken.kind === ts.SyntaxKind.EqualsToken ? x.right : x); } } // `t = v` writes v; a compound `t += v` writes the operation itself
+      if (ts.isBinaryExpression(x) && x.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && x.operatorToken.kind <= ts.SyntaxKind.LastAssignment && ts.isIdentifier(x.left)) { const s = checker.getSymbolAtLocation(x.left); if (s) add(m, s, x.operatorToken.kind === ts.SyntaxKind.EqualsToken ? x.right : x); } // `t = v` writes v; a compound `t += v` writes the operation itself
+      { const w = elementWrite(checker, x); if (w) for (const v of w.values) add(e, w.sym, v); } // `xs[i] = v`, `xs.push(v)`: an element of the local
       ts.forEachChild(x, walk);
     };
-    walk(fn); localWrites.set(fn, m);
+    walk(fn); localWrites.set(fn, m); localElementWrites.set(fn, e);
   }
   return [...(d.initializer ? [d.initializer] : []), ...(m.get(sym) ?? [])];
 }
+// the values a function's code writes into the elements of a local array (elementWrite), or null for no local
+function elementWritesOf(checker, sym) {
+  const l = localOf(sym);
+  if (!l || !writesOf(checker, sym)) return null;
+  return localElementWrites.get(l.fn).get(sym) ?? [];
+}
+// a library declaration: the default library's, read exactly (Array.prototype.push and the rest of library.json)
+const libraryDecl = (d) => { const dsf = d?.getSourceFile?.(); return !!dsf && (dsf.hasNoDefaultLib || /[\\/]typescript[\\/]lib[\\/]lib\.[^\\/]*\.d\.ts$/.test(dsf.fileName)); };
+// the type parameter a library method's type node names (`T`, `U`), or null
+const typeParamOf = (checker, tn) => { if (!tn || !ts.isTypeReferenceNode(tn) || !ts.isIdentifier(tn.typeName)) return null; let s = null; try { s = checker.getSymbolAtLocation(tn.typeName); } catch { return null; } const d = s?.declarations?.[0]; return d && ts.isTypeParameterDeclaration(d) ? d : null; };
+// A write into an element of a local array (design/w9cu-language-coverage.md, 3): `xs[i] = v`, or a library method of
+// the array whose parameter is the array's element type (`push(...items: T[])`, `unshift`, `fill(value: T)`: the
+// parameter's type node is the receiver's own type parameter T, alone or as the rest array). { sym, values } or null.
+function elementWrite(checker, x) {
+  if (ts.isBinaryExpression(x) && x.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isElementAccessExpression(x.left) && ts.isIdentifier(x.left.expression)) { const s = checker.getSymbolAtLocation(x.left.expression); return s ? { sym: s, values: [x.right] } : null; }
+  if (!ts.isCallExpression(x) || !ts.isPropertyAccessExpression(x.expression) || !ts.isIdentifier(x.expression.expression) || !x.arguments.length) return null;
+  let d = null; try { d = checker.getResolvedSignature(x)?.declaration ?? null; } catch { return null; }
+  if (!d || !libraryDecl(d) || !ts.isMethodSignature(d) || !d.parent || !ts.isInterfaceDeclaration(d.parent) || !d.parent.typeParameters?.length) return null;
+  const elemT = d.parent.typeParameters[0];
+  const values = [];
+  x.arguments.forEach((a, i) => {
+    const p = d.parameters[Math.min(i, d.parameters.length - 1)]; if (!p?.type || ts.isSpreadElement(a)) return;
+    const tn = p.dotDotDotToken && ts.isArrayTypeNode(p.type) ? p.type.elementType : p.type;
+    if (typeParamOf(checker, tn) === elemT) values.push(a);
+  });
+  const s = checker.getSymbolAtLocation(x.expression.expression);
+  return values.length && s ? { sym: s, values } : null;
+}
+// A library call whose result is made of a callback's results (design/w9cu-language-coverage.md, 3): the method's
+// declared result is `U[]` (or `U`) for a type parameter U of the method that the callback's declared result names and
+// no other parameter type names (`map<U>(cb: (v: T, i: number, a: T[]) => U): U[]`, `Array.from(xs, mapfn)`; a
+// `reduce`, whose callback also receives U, is not one). { arg: the callback's index, array: the result is U[] } or null.
+function callbackResultCall(checker, call) {
+  if (!ts.isCallExpression(call)) return null;
+  let d = null; try { d = checker.getResolvedSignature(call)?.declaration ?? null; } catch { return null; }
+  if (!d || !libraryDecl(d) || !d.type || !d.typeParameters?.length) return null;
+  const array = ts.isArrayTypeNode(d.type), u = typeParamOf(checker, array ? d.type.elementType : d.type);
+  if (!u || !d.typeParameters.includes(u)) return null;
+  const names = (tn) => { let hit = false; const w = (y) => { if (hit) return; if (typeParamOf(checker, y) === u) hit = true; else ts.forEachChild(y, w); }; if (tn) w(tn); return hit; };
+  let arg = -1;
+  for (let i = 0; i < d.parameters.length; i++) {
+    const t = d.parameters[i].type;
+    if (t && ts.isFunctionTypeNode(t) && typeParamOf(checker, t.type) === u && !t.parameters.some((q) => names(q.type))) { if (arg >= 0) return null; arg = i; }
+    else if (names(t)) return null;
+  }
+  return arg >= 0 && arg < call.arguments.length ? { arg, array } : null;
+}
+// a callback argument whose result is held (returnsHeld) and fills the elements of the call's result
+const heldCallbackCall = (checker, call) => { const c = callbackResultCall(checker, call); const f = c && call.arguments[c.arg]; return f && (ts.isArrowFunction(f) || ts.isFunctionExpression(f)) && returnsHeld(checker, f) ? c : null; };
 // a real type an operation reads exactly as written: one primitive family (numbers, strings or booleans, literals
 // included), so `k + 1` on a number asserted to `1 | 2` is the number's own sum; any other real type (Any, a union of
 // families, an object) makes the operation one on the opaque value
@@ -2424,6 +2484,7 @@ export function assertionHeld(checker, n, seen = new Map()) {
 }
 function heldOf(checker, n, seen) {
   const any = () => checker.getAnyType();
+  const anyArray = () => checker.createArrayType(checker.getAnyType());
   const opaqueOperand = (x) => { const h = assertionHeld(checker, x, seen); return !!h && !primitiveFamily(h); };
   { const sf = n.getSourceFile?.(); if (sf && strictValues(checker, sf).has(n)) return any(); } // the value a strict-mode error is about
   if (ts.isParenthesizedExpression(n) || ts.isNonNullExpression(n) || ts.isSatisfiesExpression(n)) return assertionHeld(checker, n.expression, seen);
@@ -2431,7 +2492,7 @@ function heldOf(checker, n, seen) {
   if (ts.isAsExpression(n) || ts.isTypeAssertionExpression(n)) {
     if (isConstAssertion(n)) return assertionHeld(checker, n.expression, seen);
     const from = tAt(checker, n.expression), to = tAt(checker, n);
-    if (!from || !to || opaqueT(to)) return null;
+    if (!from || !to || opaqueT(to) || unresolvedT(checker, to)) return null; // a target read at Any (any, unknown, or a type the program cannot resolve): the reading is the value's own
     const inner = assertionHeld(checker, n.expression, seen);
     if (inner) return inner;
     if (holdsOpaque(checker, from)) return any();
@@ -2449,12 +2510,16 @@ function heldOf(checker, n, seen) {
     if (!declared || opaqueT(declared)) return null;
     const heldWrites = ws.map((w) => assertionHeld(checker, w, seen));
     const real = ws.map((w, i) => heldWrites[i] ?? (opaqueT(tAt(checker, w)) ? any() : null));
+    const elems = !broken('held-elements') && checker.isArrayType(declared) ? elementWritesOf(checker, sym) ?? [] : [];
+    if (elems.some((v) => assertionHeld(checker, v, seen) || opaqueInTypedSlot(checker, v))) return real.some((r) => r && !heldArray(checker, r)) ? any() : anyArray(); // an element written held: the local's elements are Any (design/w9cu-language-coverage.md, 3)
     if (!real.some(Boolean)) return null;
-    return real.length === 1 ? real[0] : any();
+    return real.length === 1 ? real[0] : real.every((r) => r && heldArray(checker, r)) ? anyArray() : any();
   }
+  if (ts.isArrayLiteralExpression(n) && !broken('held-elements')) return n.elements.some((e) => ts.isSpreadElement(e) ? assertionHeld(checker, e.expression, seen) : ts.isOmittedExpression(e) ? false : (assertionHeld(checker, e, seen) || opaqueInTypedSlot(checker, e))) ? anyArray() : null; // a held element, or a held spread source: an array of Any (design/w9cu-language-coverage.md, 3)
   if (ts.isObjectLiteralExpression(n)) return heldLiteral(checker, n, seen) ? tAt(checker, n) : null; // a literal holding a held field: its own record type, each held field at its real type (heldField)
   if (ts.isPropertyAccessExpression(n)) {
     const h = assertionHeld(checker, n.expression, seen);
+    if (h && heldArray(checker, h) && !(n.parent && ts.isCallExpression(n.parent) && n.parent.expression === n)) { const p = checker.getPropertyOfType(h, n.name.text); let pt = null; try { pt = p && checker.getTypeOfSymbol(p); } catch { pt = null; } return pt && !holdsOpaque(checker, pt) ? null : any(); } // a field of an array of Any (its length) is the array's own
     if (h && heldRecord(checker, h, seen)) { const p = checker.getPropertyOfType(h, n.name.text); return p ? heldField(checker, p, seen) : any(); } // a field of a held literal: held when its value was
     return h && !primitiveFamily(h) ? any() : null;
   }
@@ -2462,6 +2527,7 @@ function heldOf(checker, n, seen) {
   if (ts.isCallExpression(n)) {
     const v = heldCall(checker, n, seen);
     if (v) return v.result; // a same-file unit read once more for this call: its result's real type when it is held there
+    if (!broken('held-elements')) { const c = heldCallbackCall(checker, n); if (c) return c.array ? anyArray() : any(); } // a library result made of a held callback result: its elements Any (design/w9cu-language-coverage.md, 3)
     return (ts.isPropertyAccessExpression(n.expression) || ts.isElementAccessExpression(n.expression)) && opaqueOperand(n.expression.expression) ? any() : null;
   }
   if (ts.isBinaryExpression(n)) {
@@ -2475,6 +2541,9 @@ function heldOf(checker, n, seen) {
   if (ts.isConditionalExpression(n)) return opaqueOperand(n.whenTrue) || opaqueOperand(n.whenFalse) ? any() : null;
   return null;
 }
+// the real type of a held array: an array of Any (an element written held, a held element or spread source of a
+// literal, a library result made of held callback results)
+export const heldArray = (checker, t) => !!t && checker.isArrayType(t) && opaqueT(checker.getTypeArguments(t)[0]);
 // an any or unknown value in a slot whose contextual type is another (`const n: number = x`, a field of a typed literal)
 function opaqueInTypedSlot(checker, n) {
   if (!opaqueT(tAt(checker, n))) return false;
@@ -2556,7 +2625,17 @@ function carried(checker, n) {
   }
   if (ts.isPrefixUnaryExpression(p) || ts.isPostfixUnaryExpression(p) || ts.isTypeOfExpression(p) || ts.isExpressionStatement(p) || ts.isTemplateSpan(p)) return true;
   if (ts.isParenthesizedExpression(p) || ts.isNonNullExpression(p) || ts.isSatisfiesExpression(p) || ts.isAwaitExpression(p) || ts.isAsExpression(p) || ts.isTypeAssertionExpression(p)) return true; // the wrapper is held in turn
-  if ((ts.isPropertyAccessExpression(p) || ts.isElementAccessExpression(p)) && p.expression === n) return true;
+  if ((ts.isPropertyAccessExpression(p) || ts.isElementAccessExpression(p)) && p.expression === n) {
+    if (ts.isPropertyAccessExpression(p) && p.parent && ts.isCallExpression(p.parent) && p.parent.expression === p && p.parent.arguments.some((a) => ts.isFunctionLike(a)) && heldArray(checker, assertionHeld(checker, n))) return false; // a callback over an array of Any: its parameter is declared at the element type
+    return true;
+  }
+  { // a held element (design/w9cu-language-coverage.md, 3): the array it enters is held in turn, its elements Any (heldOf; under LEAN_BREAK=held-elements the array keeps its declared element type: the hole)
+    if (ts.isArrayLiteralExpression(p) || (ts.isSpreadElement(p) && p.parent && ts.isArrayLiteralExpression(p.parent))) return true; // an element or a spread source of a literal: the literal is an array of Any
+    const w = (ts.isBinaryExpression(p) && p.right === n) || ts.isCallExpression(p) ? elementWrite(checker, p) : null;
+    if (w && w.values.includes(n) && (() => { const d = w.sym.valueDeclaration; const t = d && tAt(checker, d.name); return !!elementWritesOf(checker, w.sym) && !!t && checker.isArrayType(t); })()) return true; // written into an element of a local array: the local is an array of Any
+    const f = (ts.isReturnStatement(p) ? enclosingFn(p) : ts.isArrowFunction(p) && p.body === n ? p : null);
+    if (f && f.parent && ts.isCallExpression(f.parent) && heldCallbackCall(checker, f.parent)?.arg === f.parent.arguments.indexOf(f)) return true; // a callback's result that fills the call's result: the result is held in turn
+  }
   if ((ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) && memberValue(p) === n) return heldLiteral(checker, p.parent); // a field of a literal: the field is its value's type in the literal's datatype, and the literal is held in turn
   if (ts.isConditionalExpression(p)) return true; // the condition is a truth test; a branch makes the whole held
   if ((ts.isIfStatement(p) || ts.isWhileStatement(p) || ts.isDoStatement(p) || ts.isSwitchStatement(p) || ts.isCaseClause(p)) && p.expression === n) return true; // a test, or a switch over the real value
@@ -2564,10 +2643,30 @@ function carried(checker, n) {
     if (p.expression === n) return false; // calling a held value
     if (p.expression.getText() === 'Array.isArray') return true; // a test of the run-time value
     if (heldCall(checker, p)) return true; // a same-file unit read once more with this parameter at Any
+    if (libraryFamilySlot(checker, p, n)) return true; // a library operation reads the real value exactly in its own family (design/w9cu-language-coverage.md, 5)
     return importRooted(checker, p.expression) || outsideCallee(checker, p); // the outside receives the value as it is
   }
   if (ts.isReturnStatement(p) || (ts.isArrowFunction(p) && p.body === n)) return unitFunction(ts.isReturnStatement(p) ? enclosingFn(p) : p); // the unit's own result
   return false;
+}
+// A held value whose real type is one primitive family (a string asserted to a union of string literals, a number to a
+// union of number literals), handed to an operation of the default library whose parameter is of that same family
+// (`set.has(name as Helper)`, `xs.includes(k as Key)`): the library operation is read exactly over the family's Dafny type
+// (string, int), which is the real value's own, so it reads the real value as JavaScript does, and no reading of the
+// narrower declared type (a switch taken as exhaustive over the union) is on the way. Not lean's own number operations
+// (lean-number.d.ts), not a same-file callee (heldCall reads it at Any), not a field or an element (other code reads it
+// at the declared union there).
+const FAMILIES = [ts.TypeFlags.NumberLike, ts.TypeFlags.StringLike, ts.TypeFlags.BooleanLike];
+const familyOf = (checker, t) => { if (!t) return 0; const ps = checker.getNonNullableType(t); const xs = ps.flags & ts.TypeFlags.Union ? ps.types : [ps]; return FAMILIES.find((f) => xs.every((x) => x.flags & f)) ?? 0; };
+function libraryFamilySlot(checker, call, n) {
+  if (!(call.arguments ?? []).includes(n)) return false;
+  let d = null; try { d = checker.getResolvedSignature(call)?.declaration ?? null; } catch { return false; }
+  if (!d || !libraryDecl(d) || path.resolve(d.getSourceFile().fileName) === LEAN_NUMBER_DTS) return false;
+  const h = assertionHeld(checker, n);
+  if (!h || !primitiveFamily(h)) return false;
+  let ct = null; try { ct = checker.getContextualType(n); } catch { return false; }
+  const f = familyOf(checker, h);
+  return !!f && familyOf(checker, ct) === f;
 }
 // a same-file unit whose result is a held value: a caller would read it with the asserted type
 function returnsHeld(checker, fn) {
@@ -2590,9 +2689,12 @@ function heldResultType(checker, fn) {
 }
 // A same-file unit called with a held value for a parameter, or whose result is held, is read once more for that call
 // (design/type-assertions.md, 2026-10-30): each such parameter at Any, the body read with it held, and the result Any
-// when the body's result is held under that reading, else the declared type. The callee is a plain unit (a top-level
-// function or function const, no type parameter, plain named parameters) that calls no same-file unit, so its reading
-// at Any is one more leaf; any other callee keeps the call refused.
+// when the body's result is held under that reading, else the declared type. The callee is a unit of the file (a
+// top-level function or function const, or a method of a top-level class called on `this`) with no type parameter,
+// neither async nor a generator, and on no cycle of same-file calls; the second reading is the callee's own emission, so
+// it reads every other form the callee's first reading reads (its calls of other same-file units, each read once more
+// in turn when it is handed a held value; its optional, default and rest parameters) (design/w9cu-language-coverage.md).
+// A held argument goes only to a plain named parameter; any other callee keeps the call refused.
 let heldParams = null; // the parameters (declarations) read at Any while a unit is read once more for a call
 export function withHeldParams(params, f) { const saved = heldParams; heldParams = params; try { return f(); } finally { heldParams = saved; } }
 // the declarations (of locals and parameters) a boundary opaque step writes, read at Any at every read while a file is
@@ -2610,19 +2712,45 @@ function opaqueStepHeld(checker, n) {
 }
 const variantMemo = new WeakMap();
 export function heldVariantUnit(checker, decl) {
-  if (!decl || !ts.isFunctionLike(decl) || !decl.body || !unitFunction(decl) || ts.isMethodDeclaration(decl) || ts.isConstructorDeclaration(decl) || ts.isGetAccessorDeclaration(decl) || ts.isSetAccessorDeclaration(decl)) return false;
+  if (!decl || !ts.isFunctionLike(decl) || !decl.body || !unitFunction(decl) || ts.isConstructorDeclaration(decl) || ts.isGetAccessorDeclaration(decl) || ts.isSetAccessorDeclaration(decl)) return false;
   if (variantMemo.has(decl)) return variantMemo.get(decl);
-  let ok = !decl.typeParameters?.length && !decl.asteriskToken && !(ts.getCombinedModifierFlags(decl) & ts.ModifierFlags.Async) && decl.parameters.every((p) => ts.isIdentifier(p.name) && !p.initializer && !p.questionToken && !p.dotDotDotToken && p.name.text !== 'this');
+  if (broken('held-variant-forms')) { // tests/break.mjs: the forms w9cu reads are called by their declared reading again (the hole the second reading closes)
+    let leaf = !ts.isMethodDeclaration(decl) && decl.parameters.every((p) => ts.isIdentifier(p.name) && !p.initializer && !p.questionToken && !p.dotDotDotToken);
+    const w = (x) => { if (!leaf) return; if (ts.isCallExpression(x) || ts.isNewExpression(x)) { const d = sameFileCallee(checker, x, decl.getSourceFile()); if (d && !isWithin(d, decl)) leaf = false; } ts.forEachChild(x, w); };
+    if (leaf) w(decl.body);
+    if (!leaf) { variantMemo.set(decl, false); return false; }
+  }
+  let ok = !decl.typeParameters?.length && !decl.asteriskToken && !(ts.getCombinedModifierFlags(decl) & ts.ModifierFlags.Async) && !(ts.isMethodDeclaration(decl) && ts.getCombinedModifierFlags(decl) & ts.ModifierFlags.Static) && decl.parameters.every((p) => !(ts.isIdentifier(p.name) && p.name.text === 'this'));
   const sf = decl.getSourceFile();
   const walk = (x) => {
     if (!ok) return;
-    if (ts.isCallExpression(x) || ts.isNewExpression(x)) { let d = null; try { d = checker.getResolvedSignature(x)?.declaration ?? null; } catch { /* unresolved */ } if (d && d.getSourceFile() === sf && !isWithin(d, decl)) ok = false; } // another same-file unit: not a leaf
     if (ts.isIdentifier(x) && x !== decl.name) { let s = null; try { s = checker.getSymbolAtLocation(x); } catch { /* none */ } const d = s?.valueDeclaration; if (d && d.getSourceFile() === sf && (d === decl || (ts.isVariableDeclaration(d) && d.initializer === decl)) ) ok = false; } // a reference to itself
     ts.forEachChild(x, walk);
   };
   if (ok) walk(decl.body);
+  if (ok && onSameFileCycle(checker, decl)) ok = false; // a second reading on a cycle would need fuel (the translator's recursive units)
   variantMemo.set(decl, ok);
   return ok;
+}
+// the same-file function a call or `new` resolves to (a declaration with a body), or null
+function sameFileCallee(checker, x, sf) {
+  let d = null; try { d = checker.getResolvedSignature(x)?.declaration ?? null; } catch { return null; }
+  return d && d.getSourceFile() === sf && ts.isFunctionLike(d) && d.body ? d : null;
+}
+// the unit reaches itself through calls of same-file functions (f calls g calls f)
+function onSameFileCycle(checker, decl) {
+  const sf = decl.getSourceFile(), seen = new Set();
+  const stack = [decl];
+  while (stack.length) {
+    const f = stack.pop();
+    const walk = (x) => {
+      if (ts.isCallExpression(x) || ts.isNewExpression(x)) { const d = sameFileCallee(checker, x, sf); if (d && !isWithin(d, f)) { if (d === decl) seen.add(decl); else if (!seen.has(d)) { seen.add(d); stack.push(d); } } }
+      ts.forEachChild(x, walk);
+    };
+    walk(f.body);
+    if (seen.has(decl)) return true;
+  }
+  return false;
 }
 const isWithin = (d, root) => { for (let q = d; q; q = q.parent) if (q === root) return true; return false; };
 // the reading of a call of a same-file unit once more: { decl, held: parameter indices at Any, result: whether the
@@ -2632,9 +2760,11 @@ export function heldCall(checker, call, seen = new Map()) { // seen: the caller'
   if (!ts.isCallExpression(call)) return null;
   let decl = null; try { decl = checker.getResolvedSignature(call)?.declaration ?? null; } catch { return null; }
   if (!decl || decl.getSourceFile() !== call.getSourceFile() || !heldVariantUnit(checker, decl)) return null;
-  if (call.arguments.length > decl.parameters.length || call.arguments.some((a) => ts.isSpreadElement(a))) return null;
+  if (ts.isMethodDeclaration(decl) && !(ts.isPropertyAccessExpression(call.expression) && call.expression.expression.kind === ts.SyntaxKind.ThisKeyword)) return null; // a method is read once more only on `this` (the translator's own-unit call)
+  if (call.arguments.some((a) => ts.isSpreadElement(a)) || (call.arguments.length > decl.parameters.length && !decl.parameters.at(-1)?.dotDotDotToken)) return null;
   const held = [];
   call.arguments.forEach((a, i) => { if (assertionHeld(checker, a, seen) || opaqueInTypedSlot(checker, a)) held.push(i); });
+  if (held.some((i) => { const p = decl.parameters[i]; return !p || !ts.isIdentifier(p.name) || p.initializer || p.questionToken || p.dotDotDotToken; })) return null; // a held value goes only to a plain named parameter
   const params = new Set(held.map((i) => decl.parameters[i]));
   const result = withHeldParams(params, () => heldResultType(checker, decl)); // the result's real type there, or null
   return held.length || result ? { decl, held, result } : null;
@@ -2678,13 +2808,21 @@ export function outsideSlot(checker, n) {
     return false;
   }
 }
+// `x!` checks nothing at run time (the emit drops it), so where its value goes to a slot whose only reader is the
+// outside (outsideSlot: an argument, alone or inside a literal written in place, of a call whose callee has no body
+// this program reads), the outside is handed x as it is, absent or present: the reading hands an uninterpreted function
+// of the option (translate.mjs, case NonNullExpression), never its payload (design/w9cu-language-coverage.md, 2)
+export function nonNullHanded(checker, n) {
+  if (!ts.isNonNullExpression(n)) return false;
+  return outsideSlot(checker, n);
+}
 // the refusal text for a held value (or an any or unknown value in a slot of another type) where its reading does not
 // carry it, or for a call of a same-file unit whose result is held; null otherwise
 export function typeAssertion(checker, n) {
   if (!n || !ts.isExpression(n)) return null;
   if (ts.isCallExpression(n)) {
     let decl = null; try { decl = checker.getResolvedSignature(n)?.declaration ?? null; } catch { /* unresolved */ }
-    if (decl && decl.getSourceFile() === n.getSourceFile() && ts.isFunctionLike(decl) && unitFunction(decl) && !heldVariantUnit(checker, decl) && returnsHeld(checker, decl)) return `\`${n.getText().slice(0, 60)}\` calls a function whose result is asserted without a check; its value may be of another type than this caller reads; test it in the callee or give its source that type`;
+    if (decl && decl.getSourceFile() === n.getSourceFile() && ts.isFunctionLike(decl) && unitFunction(decl) && returnsHeld(checker, decl) && !heldCall(checker, n) && !broken('held-variant-forms')) return `\`${n.getText().slice(0, 60)}\` calls a function whose result is asserted without a check; its value may be of another type than this caller reads; test it in the callee or give its source that type`;
   }
   if (ts.isParenthesizedExpression(n.parent) || ts.isNonNullExpression(n.parent) || ts.isSatisfiesExpression(n.parent)) return null; // the outermost wrapper owns the report
   if (outsideSlot(checker, n)) return null; // handed to the outside as it is: no reading of the declared type

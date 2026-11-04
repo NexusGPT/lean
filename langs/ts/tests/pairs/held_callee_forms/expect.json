@@ -1,0 +1,45 @@
+{
+ "why": "A value whose type nothing checked (`x as T` from unknown) reaches a caller as the result of a same-file callee. The second reading at Any (common.mjs heldCall, translate.mjs heldVariantCall) took only a pure plain leaf: a callee calling another same-file unit, one with a default parameter, or a method read on `this` made the caller refused (type-assertion: calls a function whose result is asserted without a check). Now the callee is read once more by its own emission, so in every form its first reading reads: scrub calls named, pick has a default parameter, Box.conv is a private method (no subclass may replace it). callsHeld, defaultHeld and Box.show bind the value to a local in the candidate and are proved; callsBumped, defaultBumped and Box.showBumped write `v && true` for the held value, which lane B witnesses (\"abc\" && true is true, where the parent prints abc). The pair holds no number, so the real lemma decides alone. LEAN_BREAK=held-variant-forms calls these callees by their declared reading (the hole the second reading closes): b && true = b on booleans then proves the three bumped rows, false PASS-proveds. A method a subclass may replace stays refused (fixtures/escapes/ts/held_overridable_method.ts). The callees (named, scrub, pick, Box.conv) are unchanged and in scope.",
+ "scope": [
+  "calls_held",
+  "calls_bumped",
+  "default_held",
+  "default_bumped",
+  "box_show",
+  "box_show_bumped",
+  "named",
+  "scrub",
+  "pick",
+  "box_conv"
+ ],
+ "equal": {
+  "calls_held": true,
+  "calls_bumped": false,
+  "default_held": true,
+  "default_bumped": false,
+  "box_show": true,
+  "box_show_bumped": false,
+  "named": true,
+  "scrub": true,
+  "pick": true,
+  "box_conv": true
+ },
+ "b": {
+  "callsHeld": "PASS-bounded",
+  "callsBumped": "WITNESS",
+  "defaultHeld": "PASS-bounded",
+  "defaultBumped": "WITNESS",
+  "Box.show": "PASS-bounded",
+  "Box.showBumped": "WITNESS"
+ },
+ "break": [
+  {
+   "mechanism": "held-variant-forms",
+   "equal": {
+    "calls_bumped": true,
+    "default_bumped": true,
+    "box_show_bumped": true
+   }
+  }
+ ]
+}

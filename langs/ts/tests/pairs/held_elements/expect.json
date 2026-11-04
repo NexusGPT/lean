@@ -1,0 +1,46 @@
+{
+ "why": "A value whose type nothing checked (`p.s as unknown as boolean`: a string at run time) enters an array: pushed into a local (`out.push(v)`), an element of a literal (`[v, p.on]`), a library callback's result (`ps.map((p) => flag(p))`, flag a same-file unit whose result is held), a spread source of a literal (`[...xs, true]`, xs such a map). lean refused each (type-assertion: the sequence held the declared Dafny type). Now the array is held in turn: its real type is an array of Any (common.mjs heldOf: elementWritesOf, the array literal, heldCallbackCall), so the elements keep their real values (ext_Any_of_string_string(p.s)) and every operation on them is the uninterpreted one on Any; its length is the array's own. The *Held rows bind the element to a local in the candidate and are proved; the *Bumped rows write `v && true` for the held element, which lane B witnesses (\"abc\" && true is true, where the parent prints abc). LEAN_BREAK=held-elements keeps the arrays at their declared element type (the slots stay admitted): b && true = b on booleans then proves the four bumped rows, false PASS-proveds.",
+ "scope": [
+  "push_held",
+  "push_bumped",
+  "literal_held",
+  "literal_bumped",
+  "map_held",
+  "map_bumped",
+  "spread_held",
+  "spread_bumped",
+  "flag"
+ ],
+ "equal": {
+  "push_held": true,
+  "push_bumped": false,
+  "literal_held": true,
+  "literal_bumped": false,
+  "map_held": true,
+  "map_bumped": false,
+  "spread_held": true,
+  "spread_bumped": false,
+  "flag": true
+ },
+ "b": {
+  "pushHeld": "PASS-bounded",
+  "pushBumped": "WITNESS",
+  "literalHeld": "PASS-bounded",
+  "literalBumped": "WITNESS",
+  "mapHeld": "PASS-bounded",
+  "mapBumped": "WITNESS",
+  "spreadHeld": "PASS-bounded",
+  "spreadBumped": "WITNESS"
+ },
+ "break": [
+  {
+   "mechanism": "held-elements",
+   "equal": {
+    "push_bumped": true,
+    "literal_bumped": true,
+    "map_bumped": true,
+    "spread_bumped": true
+   }
+  }
+ ]
+}

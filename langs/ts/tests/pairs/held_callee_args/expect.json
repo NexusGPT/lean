@@ -1,0 +1,17 @@
+{
+ "why": "A value whose type nothing checked (`x as number` from unknown) handed to the plain parameter v of a same-file callee whose other parameter has a default (inc(v, by = 1)). The second reading at Any took only callees with plain parameters, so argHeld was refused (type-assertion: this slot reads it as its declared type). Now inc is read once more with v at Any and by read as its default (translate.mjs unitArgs with the held indices). argHeld binds the held value to a local in the candidate and is proved (real-only); argBumped adds 0 to it before the call, which lane B witnesses (\"a\" + 0 + 1 is \"a01\"). The break of this mechanism is driven by held_callee_forms.",
+ "scope": [
+  "arg_held",
+  "arg_bumped",
+  "inc"
+ ],
+ "equal": {
+  "arg_held": "real-only",
+  "arg_bumped": false,
+  "inc": "real-only"
+ },
+ "b": {
+  "argHeld": "PASS-bounded",
+  "argBumped": "WITNESS"
+ }
+}

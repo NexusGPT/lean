@@ -247,6 +247,14 @@ export const MECHANISMS = {
   'w9cs-world-trap': 'exec/world.mjs trapAnswered + exec/new-unit.mjs platformTrap: a world global the sandbox answers with a model (process, fetch, the storage) named only through a trap (`process.platform`, `fetch(url)`) is the reach\'s stop `names G` as before, and the unit gets no test (lane w9cs)',
   'w9cs-world-member': 'exec/world.mjs memberStub + exec/new-test.mjs surfaceOf/stubsOf: a member of a host global read or called (`process.platform`, `process.cwd()`) is a request no stub answers, as before, instead of a member set to lean\'s value or a spy (lane w9cs)',
   'w9cs-world-record': 'exec/world.mjs noteWorld: no world value is noted, so a NEW row carries no new:world record of the provenance kinds its inputs met (lane w9cs)',
+  // lane w9cu (design/w9cu-language-coverage.md; the pair held_callee_forms drives it): a held value's second reading reads every callee form the translator emits
+  'held-variant-forms': 'common.mjs heldVariantUnit + typeAssertion: a same-file callee that is no plain leaf (a method, one calling another same-file unit, one with an optional, default or rest parameter) is not read once more at Any, and its held result is read at its declared type: the hole the second reading closes (lane w9cu)',
+  // lane w9cu (design/w9cu-language-coverage.md, 2; the pair nonnull_handed drives it): `x!` handed to the outside as it is
+  'nonnull-read': 'translate.mjs case NonNullExpression: an `x!` handed to the outside is a constant that stops reading x (lane w9cu)',
+  // lane w9cu2 (design/w9cu-language-coverage.md, 4; the pair key_order_param_path drives it): a callee's parameter reads the key order only on a path that reaches a record
+  'param-path-order': 'translate.mjs paramReadsOrder fieldOnly: a path of fields from a same-file callee\'s parameter is taken as order-free whatever it reads, so a callee handing a part that holds a record to the outside is handed the caller\'s literal bare: the hole the path\'s type test closes (lane w9cu2)',
+  // lane w9cu2 (design/w9cu-language-coverage.md, 3; the pair held_elements drives it): an array a held value enters is an array of Any
+  'held-elements': 'common.mjs heldOf: an array a held value enters (an element written into a local, an element or spread source of a literal, a library callback\'s result) keeps its declared element type, while the slot stays admitted: the hole the held array closes (lane w9cu2)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';

@@ -1,0 +1,29 @@
+{
+ "why": "`x!` checks nothing at run time (the emit drops it). Handed to a function of another module (sink.ts), alone, inside a literal written in the call, or inside a callback the unit makes, the outside receives x as it is, absent or present. lean refused every such `x!` (non-null-assertion: lean reads `x!` only where the unit's own flow tests it). Now the lint and the translator share one test (common.mjs nonNullHanded: outsideSlot), and the translator hands an uninterpreted function of the option (ext_nonnull_<Option>_as_<T>(x)), never its payload. handId, handLiteral and handInCallback read the field through another name of the same object in the candidate (`const p = o`) and are proved (an `x!` on a local in a return or a declaration keeps lean's own payload reading, a test the unit's flow makes); handOther hands another field, which lane B witnesses (\"<undefined>\" against \"<a>\"). LEAN_BREAK=nonnull-read hands a constant that stops reading x, and handOther is then proved: a false PASS-proved.",
+ "scope": [
+  "hand_id",
+  "hand_other",
+  "hand_literal",
+  "hand_in_callback"
+ ],
+ "equal": {
+  "hand_id": true,
+  "hand_other": false,
+  "hand_literal": true,
+  "hand_in_callback": true
+ },
+ "b": {
+  "handId": "PASS-bounded",
+  "handOther": "WITNESS",
+  "handLiteral": "PASS-bounded",
+  "handInCallback": "PASS-bounded"
+ },
+ "break": [
+  {
+   "mechanism": "nonnull-read",
+   "equal": {
+    "hand_other": true
+   }
+  }
+ ]
+}
