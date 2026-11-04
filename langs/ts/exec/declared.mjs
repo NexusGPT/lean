@@ -68,7 +68,7 @@ export function member(spec, v, defs = {}, opts = {}, depth = 0) {
     case 'function': case 'class': return typeof v === 'function' ? 'yes' : 'no';
     case 'async-iterable': return isObjectLike(v) ? 'unknown' : 'no';
     case 'service': return isObjectLike(v) ? 'unknown' : 'no'; // its methods' presence is the type's, which members the spec names only when the file names them
-    case 'dict': { if (!isObjectLike(v) || Array.isArray(v)) return isObjectLike(v) ? 'unknown' : 'no'; let keys; try { keys = Object.keys(v); } catch { return 'unknown'; } return all(keys.map((k) => { const p = own(v, k); return p.present ? m(spec.value, p.value) : 'unknown'; })); }
+    case 'dict': { if (!isObjectLike(v) || Array.isArray(v)) return isObjectLike(v) ? 'unknown' : 'no'; let keys; try { keys = Object.keys(v); } catch { return 'unknown'; } return all(keys.map((k) => { const p = own(v, k); return p.present ? m(spec.byKey && Object.hasOwn(spec.byKey, k) ? spec.byKey[k] : spec.value, p.value) : 'unknown'; })); } // (lane w9cl) a proposed dictionary's key takes the value its loop's branch reads
     case 'record': {
       if (!isObjectLike(v)) return 'no'; // a value of an object type is an object (structural typing admits more keys, never a primitive)
       return all(Object.entries(spec.fields).filter(([, f]) => !f.extra).map(([k, f]) => {

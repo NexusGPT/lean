@@ -1,0 +1,10 @@
+{
+ "why": "lane w9cl2 (design/w9cl2-proposal-constraints.md). A type proposed for an untyped JavaScript parameter (lane w9cl) is a hypothesis: it may narrow what lean draws, never change what the program declares or what its own type check accepts. (a) Label.put overrides Shape.put, whose JSDoc declares string | number: the use (v.trim()) proposed string, narrower than the contract; the parameter takes the base's type (from override). Label.pad overrides Shape.pad, which declares nothing: the contract accepts every value, so the proposal (number) is withdrawn by the contract rule. (b) label's same-file caller passes a number, and the body reads x.name: the proposal number adds TS2339 to the file, so it is withdrawn and x keeps its previous reading (any). (c) area has no contract and no conflict: proposed exactly as lane w9cl proposes it. (d) shown is handed to every, whose JSDoc types the callback (v: number | string) => string: the typeof test proposed number; the parameter takes the slot's type. LEAN_BREAK=w9cl2-contract and LEAN_BREAK=w9cl2-diagnostic undo each rule (tests/w9cl2-proposal-constraints.mjs).",
+ "candidateOnly": [
+  { "file": "candidate.js", "unit": "Label.put", "verdict": "NEW", "records": [{ "kind": "new:proposed-type", "param": "v", "type": "string | number", "from": ["override"] }] },
+  { "file": "candidate.js", "unit": "Label.pad", "verdict": "NEW", "records": [{ "kind": "new:proposed-type", "param": "w", "type": null, "proposed": "number", "withdrawn": { "rule": "contract", "from": ["override"] } }] },
+  { "file": "candidate.js", "unit": "label", "verdict": "NEW", "records": [{ "kind": "new:proposed-type", "param": "x", "type": null, "proposed": "number", "withdrawn": { "rule": "diagnostic", "code": 2339 } }] },
+  { "file": "candidate.js", "unit": "area", "verdict": "NEW", "records": [{ "kind": "new:proposed-type", "param": "data", "type": "{ width: number; height: number }", "from": ["property"] }] },
+  { "file": "candidate.js", "unit": "shown", "verdict": "NEW", "records": [{ "kind": "new:proposed-type", "param": "v", "type": "string | number", "from": ["slot"] }] }
+ ]
+}

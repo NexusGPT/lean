@@ -555,6 +555,9 @@ async function runNewInner(opts) {
   const shapes = new Map(), fakes = new Set(), faultExamples = [];
   const book = recordBook();
   const worldAll = []; let lastKinds = null; // (lane w9cs) the world rows of every input's environment (new:world); the faked modules' kinds
+  // (lane w9cl, design/w9cl-untyped-js-parameter.md) a JavaScript parameter declared with no type is checked against the
+  // type its uses propose (exec/proposed.mjs): the record states it, so a comment can name the type its facts rest on
+  for (const p of spec.proposed ?? []) if (p.type || p.withdrawn) book.add(p.withdrawn ? { kind: 'new:proposed-type', param: p.name, type: null, proposed: p.proposedType, from: p.from, uses: p.uses, withdrawn: p.withdrawn, claim: 'a type proposed from how the code uses the value, withdrawn (lane w9cl2): it would narrow a contract the program declares, or add a type error the program does not have; the parameter keeps its previous reading' } : { kind: 'new:proposed-type', param: p.name, type: p.type, from: p.from, uses: p.uses, ...(p.contract ? { contract: p.contract } : {}), claim: 'the parameter declares no type; this type, proposed from how the code uses the value, is the declaration its inputs are drawn from and admitted by: a claim about intent, never proved' }, `proposed-type ${p.param}`);
   const bases = []; // closed calls that returned a value (the parameter trials, lane w9k)
   const cases = []; // every closed call, as a test restates it (new-test.mjs): its input, its outcome, the statements it completed
   const reach = { inputs: 0, admitted: 0, closed: 0, notAdmitted: 0, world: 0, worldOps: new Map(), graphWorld: null, standIn: { inputs: 0, closed: 0, world: 0 } }; // standIn (lane w9av): the inputs admitted only through lean's handle for a type it cannot read

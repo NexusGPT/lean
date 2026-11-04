@@ -2376,6 +2376,7 @@ async function runPairOnce(opts) {
     const first = sPlan?.statements?.length ? sPlan.statementOf(sPlan.statements[0]) : (() => { const L = [...(wPlan.changedLines?.candidate ?? [])][0] ?? [...(wPlan.changedLines?.parent ?? [])][0]; return L ? { side: wPlan.changedLines.candidate?.size ? 'candidate' : 'parent', line: L } : null; })();
     bound.unreached = { statement: first, exit: { ...top[0], inputs: top.length, of: exits.length } };
   }
+  if (spec.proposed?.some((p) => p.type || p.withdrawn)) bound.proposed = spec.proposed.filter((p) => p.type || p.withdrawn).map(({ uses, ...p }) => p); // (lanes w9cl, w9cl2) the types proposed for untyped JavaScript parameters, kept or withdrawn (exec/proposed.mjs): pr.mjs gives each a row record
   bound.calleeFacts = factSides; // per side, per call site (its start in the side's file): calls, checked, wrote, shared, outside, unrecorded, async (callee-trace.mjs; read by check.mjs through callee-facts.mjs confirmedFacts)
   if (diffs.unloadable && !diffs.length) bound.unloadable = { inputs: diffs.unloadable.length, first: diffs.unloadable[0] }; // no other difference: ASK below, naming the module and its failure
   if (diffs.undriven && !diffs.length) bound.undriven = { inputs: diffs.undriven.length, first: diffs.undriven[0] }; // runPair turns a PASS into ASK callback-undriven
