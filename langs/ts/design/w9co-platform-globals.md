@@ -35,7 +35,7 @@ the storage fake's. Only `LEAN_FAKES=recording` turns the behavioural globals of
   member is typed by the checker over `lib.dom.d.ts` (a string member draws a string, a method answers its declared
   return type, an interface member is a fake typed in turn). Each read and call goes on the trace, seeded by its path,
   so both sides of a pair read the same answer (pair `platform_reads`).
-- **Read at load / `extends`** (`class Badge extends HTMLElement`): the class is a real constructor. `new Sub()` makes a
+- **Read at load / `extends`** (`class Badge extends HTMLElement`): the class is a real constructor, its prototype a plain object. `new Sub()` makes a
   plain object of the program, its own fields and writes its own, and the construction is recorded as
   `new global:HTMLElement`. A member the program does not hold but the instance type declares is read through the
   instance's handle (`new global:HTMLElement#1.setAttribute`), a method as a callable fake. A write to a declared member
@@ -58,10 +58,11 @@ the storage fake's. Only `LEAN_FAKES=recording` turns the behavioural globals of
 
 ## Cost
 
-The name set is read from the declaration file once per process (about 50 ms). Each sandbox holds the 609 values, about
-2 ms per environment (one pair of traps per environment, a constructor, a prototype object and two proxies per class).
-The checker over `lib.dom.d.ts` is built once per process, on the first member a unit reads (about 2 s). No unit that
-reads none pays it.
+The name set is read from the declaration file once per process (about 50 ms). Each sandbox holds the 609 values,
+about 2.7 ms per environment, measured warm (`/root/da-bench/w9co/work/scripts/cost.mjs`): a class is a constructor and
+a prototype object, and one member proxy and one static proxy per environment answer every class. The sandbox is built
+outside the unit's timed calls. The checker over lib.dom.d.ts is built once per process, on the first member a unit
+reads (about 2 s). A unit that reads none never pays it: loading three.js#35267's PointShadowNode.js builds no checker.
 
 ## Breaks (tests/break.mjs)
 

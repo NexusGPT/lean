@@ -184,3 +184,62 @@ made under a load average of 57 to 73.
 svelte#18881: the 3 `_config.js` units (`html`) no longer fail at `Window` (`ASK(platform global): Window is not
 defined`). They now fail at the next host name, `ASK(CommonJS wrapper): __dirname is not defined` (a Node CommonJS
 global in an ES module, outside this class). They are ASK on both trees, so no verdict moved.
+
+### The quick set (`/root/da-bench/w9co/work/scripts/quick-run.sh`)
+
+    cd /root/runs/truth-main/research/open-code-review/d3
+    NODE_OPTIONS=--max-old-space-size=3072 nice -n 15 python3 -I bench/hour.py --lean /root/da-bench/w9co/work/base --name w9co-quick-base --set quick --no-lock --jobs 2 --renice 15 --work /root/da-bench/w9co/work/hour-work --out /root/da-bench/w9co/work/hour-out --oracle-work /root/da-bench/w9co/work/oracle-work-base --floor-gb 41
+    NODE_OPTIONS=--max-old-space-size=3072 nice -n 15 python3 -I bench/hour.py --lean /root/lanes/w9co-platform-globals/tree --lean-head 16ccfabbda5b7debcbfaae4e251cad079b4f396b --name w9co-quick-head --set quick --no-lock --jobs 2 --renice 15 --work /root/da-bench/w9co/work/hour-work --out /root/da-bench/w9co/work/hour-out --oracle-work /root/da-bench/w9co/work/oracle-work-head --floor-gb 41 --compare w9co-quick-base
+
+Head lines, verbatim (`hour-out/<name>/hour.md`):
+
+    c8eb6a1eef M rendered 19 of 20 (95.0 %), record 17 of 20, completed 20 of 20, wall 46.7 min
+    16ccfabbda M rendered 19 of 20 (95.0 %), record 17 of 20, completed 17 of 20, wall 95.9 min
+    On the 17 mutants completed in both this run and w9co-quick-base: this run M rendered 17, record 17; w9co-quick-base M rendered 17, record 17
+    - determinism (run.py a against b): 27 of 27 byte-equal, timeout-class 0; ...
+    - against w9co-quick-base: comment set DIFFERS (24 of 27 instances equal; differ: mrdoob__three.js#35267, mrdoob__three.js#35267~m1, mrdoob__three.js#35267~m2); of the 3 that differ, 3 are timeout-class (a row timed out in either run: ...), 0 budget-class ..., 0 neither
+    Raw: w9co-quick-head completed 17, record 17, rendered 19; w9co-quick-base completed 20, record 17, rendered 19. Outcome differs on the intersection: none.
+    Timed out: ... a unit lean could not finish mrdoob__three.js#35267, mrdoob__three.js#35267~m1, mrdoob__three.js#35267~m2.
+
+| | c8eb6a1eef | head 16ccfabbda |
+|---|---|---|
+| completed of 20 | 20 | 17 |
+| M record | 17 of 20 | 17 of 20 |
+| M rendered | 19 of 20 | 19 of 20 |
+| on the 17 completed in both | record 17, rendered 17 | record 17, rendered 17 |
+| comment set | | 24 of 27 equal; the 3 that differ are all timeout-class |
+| highest load while the sides ran | | 139.8 |
+
+**The 3 differences are one row**: the `(module)` unit of three.js#35267's `src/nodes/lighting/PointShadowNode.js` is
+WITNESS in the base run and `ASK failed:timeout` (lane B: `input 0: parent timeout`) in the head run, on the parent PR,
+m1 and m2 (m3 completed on both). It is not this lane's mechanism. It is a pre-existing bound that flakes on both trees:
+
+- lane B's module unit (`exec/run.mjs observeModule`) times each side's load of the module against 2000 ms of wall and
+  CPU. On input 0 that load also compiles whatever of the file's import graph the run's earlier units have not cached.
+  A cold load of this file in lane B's sandbox is 4.6 to 5.9 s on both trees
+  (`/root/da-bench/w9co/work/scripts/loadtime.mjs`: 5906 ms with the platform set, 5909 ms without), so whether input 0
+  fits in the bound depends on the caches and the load.
+- The platform set is built outside the timed call, reads nothing during this load (trace 0), and builds no checker
+  (`platformCheckerBuilt()` false after the load).
+- The parent side's four units, run alone by `pr.mjs` on the PR checkout (`--units` the four units the bench passed,
+  `LEAN_BUDGET_CLOCK=cpu`, LC_ALL=C), `(module)` verdicts:
+
+| run | tree | load | `(module)` |
+|---|---|---|---|
+| quick set | c8eb6a1eef | 88 | WITNESS (parent, m1, m2, m3) |
+| quick set | 16ccfabbda | 129 | ASK input 0: parent timeout (parent, m1, m2); m3 WITNESS |
+| pm2 base1, base2 | c8eb6a1eef | 86, 89 | WITNESS, WITNESS |
+| pm2 head1, head2 | 16ccfabbda | 47, 51 | ASK input 0: parent timeout, WITNESS |
+| pm3 E1 (Fn()#0@2 and module only) | head | 57 | WITNESS |
+| pm3 E2 (Fn()#0@2 and module only) | base | 34 | WITNESS |
+| pm3 E3 (LEAN_BREAK=w9co-platform-reach) | head | 27 | WITNESS |
+| pm3 E4 (LEAN_BREAK=w9co-platform-globals) | head | 29 | WITNESS |
+| pm4 base1, base2, base3 | c8eb6a1eef | 31, 53, 48 | WITNESS, **ASK input 0: parent timeout**, **ASK input 0: parent timeout** |
+| pm4 head1, head2, head3 | 4769aac37a | 31, 83, 127 | WITNESS, WITNESS, WITNESS |
+| check.mjs `--unit '(module)'` alone | both | | ASK input 0: parent timeout (cold, the four-unit order not run) |
+
+Over all runs: c8eb6a1eef 5 WITNESS and 2 ASK; the lane head 8 WITNESS and 4 ASK. The quick set's 0-flip line is
+therefore not met by the letter. The three ids that differ are this one timeout-class row, which flips on c8eb6a1eef
+too, and the outcome on the 17 mutants completed in both runs is the same. A fix of the bound belongs in
+`exec/run.mjs observeModule` (outside this lane's files). For example, input 0's load could run once untimed before the
+timed loads, so the compile is never counted against a unit's 2000 ms. This is reported here for the lead, not written.
