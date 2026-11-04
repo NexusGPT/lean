@@ -193,3 +193,17 @@ On the lane head (`tests/run.mjs --pair <name>`, JOBS=2, nice 15):
 
     node tests/w9cs-world-model.mjs            w9cs: 11 checks, 0 failed          (exit 0)
     node tests/w9cs-world-model.mjs --break    w9cs: 6 checks under their breaks, 0 failed   (exit 0; each row red under its LEAN_BREAK)
+
+### 2c. The `exec/run.mjs` hunk for the lead (merge lane w9ci holds the file)
+
+Branch `lane/w9cs-world-model-hook` (worktree `/root/da-bench/w9cs/work/hook`), commit 57f4bbc383 on the lane head:
+w9cp's hook (the sandbox asks `exec/repo-map.mjs` for mapped modules and bootstrap globals, its hunk verbatim) plus
+the pair row's provenance rows: `bound.provenance = [{ kind, name, at, answer, n }]` from the mounted sides' traces
+(`world.mjs pathKind`, `noteWorld`, `mergeWorldRows`), and a free global answered at load noted by its kind. The patch:
+`/root/da-bench/w9cs/work/run-hook-w9cs.patch` (69 lines). On that worktree:
+
+    node tests/run.mjs --pair w9cp_bootstrap_global     | TOTAL | 4 checks | ALL PASS |
+    check.mjs --parent/--candidate world_host_trap shellFor --n 8:  PASS-proved, bound.provenance [{"kind": "host", "name": "process", "at": "run", "answer": "model", "n": 2}]
+
+Without the hunk (the lane branch as it is) the pair path is unchanged from ba9f05c29a but for nothing: every change
+of this lane is in `exec/world.mjs`, `exec/new-unit.mjs`, `exec/new-test.mjs` and the fakes w9co added.
