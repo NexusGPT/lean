@@ -390,7 +390,7 @@ loads 3 (the free-name retry hands a bridge fake after a failed evaluation) and 
 budget while loading (`more than 20000 environment operations`: every free name found costs one more evaluation of the
 module from its start, and the hook callbacks the test file's top level hands to the runner's fakes run on every
 pass). Under the reading the runner's globals and the setup files are in place before the first evaluation: 5 of 6
-load and run (PASS-bounded on the identical copy, 1.4 to 3.3 times faster on the three that loaded on both), and the
+load and run (PASS-bounded on the identical copy, 1.5 to 4.4 times faster on the three that loaded on both, under a load of 60 to 75), and the
 sixth (immich `setup`) runs to a callback it hands out that lean cannot drive, a world row, no longer a load failure.
 The row names the reading on every lane-tree run (runner, config, kind node, 14 or 15 runner globals, which were read).
 
