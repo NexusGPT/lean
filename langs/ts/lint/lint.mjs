@@ -12,7 +12,7 @@ import { inlinePromiseStatementKind } from '../lower.mjs';
 import fs from 'node:fs';
 import { mutationAnalysis, parameterMutationConflicts, elementMutation } from '../lower.mjs';
 import path from 'node:path';
-import { normaliseApplyCalls, applyCall } from '../common.mjs';
+import { normaliseApplyCalls, applyCall, writtenOffset } from '../common.mjs';
 import { primitiveBrand, readAfterCall } from '../common.mjs';
 import { originOf } from '../common.mjs';
 import { rawTag } from '../common.mjs'; // String.raw reads the raw parts only (design/heap-stage5.md section 1)
@@ -326,7 +326,7 @@ export function admissionFindings(file, ranges = null, opts = {}) {
   // opts.loaded: a {sf, checker, diagnostics} already built (a census shares one program across a project)
   const given = opts.loaded ?? loadProgram(file, { project: opts.project ?? true });
   const { sf, checker, diagnostics } = normaliseApplyCalls(given); // an exact apply/call is read as the direct call (common.mjs applyCall)
-  const ownText = given.sf.text; // what the owner wrote: the normalised text has the same length, so a finding quotes this at the same positions
+  const ownText = given.sf.text; // what the owner wrote: a finding quotes it at its written positions (writtenOffset: the normalised text keeps its length but where a `var` is hoisted, var-scope.mjs)
   const out = [];
   const units = topLevelFunctions(sf);
   const callbackInputs = new Map([...units.values()].filter(u => u.form === 'callback').map(u => [u.node, callbackEnvironment(checker, u)]));
@@ -425,7 +425,7 @@ export function admissionFindings(file, ranges = null, opts = {}) {
   // site: the label of the advised rewrite as decided at this site ({ label, precondition }), for the rules that decide it
   const v = (node, rule, msg, site) => {
     const pos = node.getStart(sf), end = node.getEnd();
-    out.push({ file, line: lineOf(sf, pos), col: colOf(sf, pos), endLine: lineOf(sf, end), endCol: colOf(sf, end), rule, msg, ...(unitByNode.has(current) ? { unit: unitByNode.get(current).name } : {}), text: ownText.slice(pos, end).slice(0, 200), ...(site ? { site } : {}), ...(opaqueGrade(rule) !== 'none' ? { opaque: opaqueGrade(rule) } : {}) });
+    out.push({ file, line: lineOf(sf, pos), col: colOf(sf, pos), endLine: lineOf(sf, end), endCol: colOf(sf, end), rule, msg, ...(unitByNode.has(current) ? { unit: unitByNode.get(current).name } : {}), text: ownText.slice(writtenOffset(sf, pos), writtenOffset(sf, end)).slice(0, 200), ...(site ? { site } : {}), ...(opaqueGrade(rule) !== 'none' ? { opaque: opaqueGrade(rule) } : {}) });
     if (opaqueCallsForm(rule)) { const rec = { node, fn: currentFn ?? unitFnOf(node), rule }; callsAt.set(out[out.length - 1], rec); callsRecs.push(rec); } // decided when the walk ends
     if (ASYNC_OPAQUE[rule]) asyncAt.set(out[out.length - 1], { node, fn: currentFn }); // decided when the walk ends (asyncOpaqueSite)
   };
@@ -2486,7 +2486,7 @@ export function admissionFindings(file, ranges = null, opts = {}) {
     if (d.code === 18046 && !ownUnknown(d)) continue; // an unknown the unit did not write: opaque, admitted
     if (strictValue(checker, sf, d)) { strictAdvice.push(d); continue; } // a value whose type the error says nothing checked: held at Any (common.mjs strictValue), advice only
     if (d.code === 2683 || d.code === 7041) { // an implicit receiver: an input the function does not declare, which the translator refuses
-      out.push({ file, line: lineOf(sf, d.start), col: colOf(sf, d.start), rule: 'implicit-this', msg: `TS${d.code}: \`this\` the function does not declare; declare the receiver as a \`this\` parameter`, text: ownText.slice(d.start, d.start + (d.length ?? 4)) });
+      out.push({ file, line: lineOf(sf, d.start), col: colOf(sf, d.start), rule: 'implicit-this', msg: `TS${d.code}: \`this\` the function does not declare; declare the receiver as a \`this\` parameter`, text: ownText.slice(writtenOffset(sf, d.start), writtenOffset(sf, d.start + (d.length ?? 4))) });
       continue;
     }
     if (d.code === 2339 || d.code === 2551) {
@@ -2512,7 +2512,7 @@ export function admissionFindings(file, ranges = null, opts = {}) {
   // Optional mechanical advice never enters the proof gate. The editor and --advice ask for it.
   if (opts.advisory) {
     // a strict-mode error the proof reads at Any: advice with the compiler's code, never a refusal
-    for (const d of strictAdvice) out.push({ file, line: lineOf(sf, d.start), col: colOf(sf, d.start), rule: 'ts-strict', msg: `TS${d.code}: ${ts.flattenDiagnosticMessageText(d.messageText, ' ')} (the value is read at Any: no fact of its type is used; narrow it to give the proof its type)`, text: ownText.slice(d.start, d.start + (d.length ?? 4)), advisory: true });
+    for (const d of strictAdvice) out.push({ file, line: lineOf(sf, d.start), col: colOf(sf, d.start), rule: 'ts-strict', msg: `TS${d.code}: ${ts.flattenDiagnosticMessageText(d.messageText, ' ')} (the value is read at Any: no fact of its type is used; narrow it to give the proof its type)`, text: ownText.slice(writtenOffset(sf, d.start), writtenOffset(sf, d.start + (d.length ?? 4))), advisory: true });
     const note = (node, rule, msg) => {
       if (!overlaps(sf, node, ranges)) return;
       v(node, rule, msg);

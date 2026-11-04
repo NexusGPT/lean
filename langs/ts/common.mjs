@@ -1,7 +1,8 @@
 // Shared helpers for lean-ts: load the vendored TypeScript compiler, build a program (project-aware when a
 // tsconfig is found above the file, strict single-file otherwise), and read the proof hints (@decreases,
 // @invariant) that a source may carry in comments.
-import { broken } from './break.mjs'; // the one --break convention (A6; the switch beside the product, tests/break.mjs registers its names)
+import { broken } from './break.mjs';
+import { lowerVarScopes } from './var-scope.mjs'; // `var` read with its own scope (lane w9cn): normaliseApplyCalls lowers it first // the one --break convention (A6; the switch beside the product, tests/break.mjs registers its names)
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -3267,8 +3268,35 @@ export function applyCall(n, checker) {
 // The text keeps its length and its line breaks: only the span before the list (or the first remaining argument)
 // changes, to `r.m(` and, for apply, `...`, padded with blanks, so every other position, line and unit is the same and
 // a diagnostic or a finding elsewhere reports where it did. A nested form is rewritten on the next round.
+// Before it, `var` is read with its own scope (var-scope.mjs, lane w9cn): the one rewrite here that moves positions (a
+// hoisted binding's `let` is inserted at the top of its scope); lines are kept, and writtenOffset(sf, o) maps an offset
+// of the lowered text back to the text as written.
+const writtenOffsets = new WeakMap(); // lowered source file -> (lowered offset -> written offset)
+export const writtenOffset = (sf, o) => { const f = writtenOffsets.get(sf); return f ? f(o) : o; };
+const reloadWith = (cur, text) => {
+  const { sf, program } = cur;
+  const options = program.getCompilerOptions();
+  const host = ts.createCompilerHost(options, true);
+  const getSourceFile = host.getSourceFile;
+  host.getSourceFile = (name, lang, onError, create) => {
+    if (path.resolve(name) === path.resolve(sf.fileName)) return ts.createSourceFile(name, text, lang, true, sf.scriptKind);
+    return program.getSourceFile(name) ?? getSourceFile.call(host, name, lang, onError, create);
+  };
+  const roots = [...new Set([sf.fileName, ...program.getRootFileNames().filter((f) => f.endsWith('.d.ts'))])];
+  const next = ts.createProgram({ rootNames: roots, options, host, oldProgram: program });
+  const nsf = next.getSourceFile(sf.fileName);
+  if (!nsf) return null;
+  unitSourceOrigin.set(nsf, unitSourceOrigin.get(sf) ?? sf); // a rewrite carries the source the user wrote
+  if (writtenOffsets.has(sf)) writtenOffsets.set(nsf, writtenOffsets.get(sf)); // a same-length rewrite keeps the map
+  return { ...cur, program: next, sf: nsf, checker: next.getTypeChecker(), diagnostics: fileDiagnostics(next, nsf) };
+};
 export function normaliseApplyCalls(loaded) {
   let cur = loaded;
+  if (!writtenOffsets.has(loaded.sf)) {
+    const v = lowerVarScopes(ts, loaded.sf, loaded.checker);
+    const next = v ? reloadWith(cur, v.text) : null;
+    if (next) { writtenOffsets.set(next.sf, v.toOriginal); cur = next; }
+  }
   for (let round = 0; round < 4; round++) {
     const { sf, checker, program } = cur;
     if (!/\.(apply|call)\s*\(/.test(sf.text)) return cur;
@@ -3290,20 +3318,9 @@ export function normaliseApplyCalls(loaded) {
       last = x.getStart(sf);
     }
     if (text === sf.text) return cur;
-    const options = program.getCompilerOptions();
-    const host = ts.createCompilerHost(options, true);
-    const getSourceFile = host.getSourceFile;
-    host.getSourceFile = (name, lang, onError, create) => {
-      if (path.resolve(name) === path.resolve(sf.fileName)) return ts.createSourceFile(name, text, lang, true, sf.scriptKind);
-      return program.getSourceFile(name) ?? getSourceFile.call(host, name, lang, onError, create);
-    };
-    const roots = [...new Set([sf.fileName, ...program.getRootFileNames().filter((f) => f.endsWith('.d.ts'))])];
-    const next = ts.createProgram({ rootNames: roots, options, host, oldProgram: program });
-    const nsf = next.getSourceFile(sf.fileName);
-    if (!nsf) return cur;
-    unitSourceOrigin.set(nsf, unitSourceOrigin.get(sf) ?? sf); // a rewrite carries the source the user wrote
-    const diagnostics = fileDiagnostics(next, nsf);
-    cur = { ...cur, program: next, sf: nsf, checker: next.getTypeChecker(), diagnostics };
+    const next = reloadWith(cur, text);
+    if (!next) return cur;
+    cur = next;
   }
   return cur;
 }
@@ -3483,7 +3500,7 @@ export function callbackUnits(sf, existing) {
   const byOriginal = new Map(sourceUnits.map(u => [u.fn, u]));
   // normaliseApplyCalls reparses length/line-preserving padded text, so it has no per-node original links. Its
   // unchanged ranges are the fallback; transforms retaining TypeScript's original link use that link first.
-  const byRange = new Map(sourceUnits.map(u => [`${u.fn.getStart(source)}:${u.fn.end}`, u]));
+  const byRange = new Map(sourceUnits.map(u => [`${u.fn.getStart(source)}:${u.fn.end}`, u])); // keyed as written: a lowered `var` (var-scope.mjs) moves positions, writtenOffset maps them back
   const byFn = new Map([...existing.values()].filter((u) => u.form !== 'callback').map((u) => [u.fn, u]));
   const candidates = [], groups = new Map();
   const literal = (n) => ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)
@@ -3521,7 +3538,7 @@ export function callbackUnits(sf, existing) {
     u.enclosingUnit = parent ?? null;
     if (parent) u.name = `${parent.name}/${u.name}`;
     if (source) {
-      const origin = byOriginal.get(ts.getOriginalNode(u.fn)) ?? byRange.get(`${u.fn.getStart(sf)}:${u.fn.end}`);
+      const origin = byOriginal.get(ts.getOriginalNode(u.fn)) ?? byRange.get(`${writtenOffset(sf, u.fn.getStart(sf))}:${writtenOffset(sf, u.fn.end)}`);
       if (!origin) throw new Error('callback origin lost by internal rewrite');
       u.name = origin.name; u.orderNamed = origin.orderNamed;
     }
