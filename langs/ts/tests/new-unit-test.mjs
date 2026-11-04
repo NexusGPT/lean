@@ -187,7 +187,7 @@ const checks = [
     return { ok, detail: text.split('\n').find((l) => /new Response/.test(l))?.trim().slice(0, 140) ?? coverageTest(run('fetchJson', world, m))?.reason ?? 'no response stubbed' };
   }],
   // (lane w9au) an import the reach could not follow is followed as the repository resolves it (design/w9au-import-follow.md)
-  ['reach-resolve', 'an alias of another workspace package\'s own tsconfig is followed (`@lib/tick` from Clock.now): the unit gets a test', (m) => {
+  [null, 'an alias of another workspace package\'s own tsconfig is followed (`@lib/tick` from Clock.now): the unit gets a test (lane w9cs: an alias not followed is an undeclared module the world answers, and its trapped use is no stop, so the row is plain; the gauge row below is the mechanism\'s)', (m) => {
     const r = inApp('later', m); const t = proposed(r);
     const ok = !!t && t.check?.passed === t.cases && t.check.world === 0 && !/cannot follow/.test(reachReason(r));
     return { ok, detail: t ? `cases ${t.cases}, check ${JSON.stringify(t.check)}` : reachReason(r) || 'no record' };
@@ -436,7 +436,7 @@ const checks = [
   }],
   ['new-test-receiver', 'no receiver a test builds: the reason names what stopped each kind (a constructor asking the world where no stub answers; a private name)', (m) => {
     const r = run('Timer.since', membersTimer, m); const c = coverageTest(r);
-    const ok = !proposed(r) && !!c && /names performance \(members-timer\.ts:7\)/.test(c.reason) && /receivers: constructed: 24 of 24 draws admitted; plain object: Timer holds a private name \(#\)/.test(c.reason);
+    const ok = !proposed(r) && !!c && /call performance\.now: a clock no runner fakes by itself|names performance \(members-timer\.ts:7\)/.test(c.reason) && /receivers: constructed: 24 of 24 draws admitted; plain object: Timer holds a private name \(#\)/.test(c.reason); // (lane w9cs) `performance.now()` is a trapped use of a host global the sandbox answers: no reach stop; the writer refuses the clock surface by name
     return { ok, detail: c?.reason ?? 'no coverage record' };
   }],
   ['new-test-receiver', 'a helper only a member of an unexported class calls: the reason names the class', (m) => {

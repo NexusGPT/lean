@@ -39,10 +39,10 @@ import { broken } from '../break.mjs';
 // ----- the sandbox's own table: the globals it answers with a model (exec/run.mjs sandbox, exec/fakes/web) -----
 // name -> the model that answers it, and the stub a proposed test states a member of it with: `member` (a member read
 // is set to its value, a call is spied: new-test.mjs memberStub), `global` (the global itself is stubbed by name: a call),
-// `clock`, `random`, `timer`, `storage`, `object` (the global object by its names: exec/bridge.mjs), `typed` (a platform
-// object: no stub yet)
+// `output` (a console line the test lets print, new-test.mjs isOutput: never a member stub), `clock`, `random`, `timer`,
+// `storage`, `object` (the global object by its names: exec/bridge.mjs)
 export const HOST_ROWS = {
-  process: { model: 'process', stub: 'member' }, console: { model: 'console', stub: 'member' }, crypto: { model: 'crypto', stub: 'member' },
+  process: { model: 'process', stub: 'member' }, console: { model: 'console', stub: 'output' }, crypto: { model: 'crypto', stub: 'member' },
   performance: { model: 'clock', stub: 'member' }, Date: { model: 'clock', stub: 'clock' }, Math: { model: 'random', stub: 'random' },
   fetch: { model: 'network', stub: 'global' },
   setTimeout: { model: 'timer', stub: null }, setInterval: { model: 'timer', stub: null }, setImmediate: { model: 'timer', stub: null }, requestAnimationFrame: { model: 'timer', stub: null }, requestIdleCallback: { model: 'timer', stub: null }, queueMicrotask: { model: 'timer', stub: null },
@@ -77,7 +77,7 @@ export function globalKind(name, { defines = null } = {}) {
   return null;
 }
 // a world global the run answers: a naming of it through a trap is a request the run records (the reach's rule 3)
-export const isWorldGlobal = (name) => { const k = globalKind(name); return k === 'host' || k === 'platform' || k === 'loader' || k === 'bridge'; }; // the loader's names hold lean's own place, a bridge name what the host set: values no test restates
+export const isWorldGlobal = (name) => { const k = globalKind(name); return k === 'host' || k === 'platform' || k === 'loader'; }; // the loader's names hold lean's own place: a value no test restates. A bridge name read in a unit is not a stop: at run it is the platform's gap (new-unit.mjs platformGap), answered by presence in the pair path; a module constant made from one at load is tainted by its kind (new-unit.mjs taintedNames)
 export const trapAnswered = (name) => !broken('w9cs-world-trap') && isWorldGlobal(name);
 // a free name at load the loader answers (the fake `global:<name>`, or the repository's own definition): a bridge name,
 // a platform name the sandbox lacks on this input, a bootstrap name; never the wrapper's, the runner's or a lib name the
