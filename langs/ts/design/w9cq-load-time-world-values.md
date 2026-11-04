@@ -36,6 +36,17 @@ A test may state what lean's run saw at load only if the test's world at load is
      package (new-test.mjs `heldRead`).
    - A case is stubbed at load (`loadsOf`) only when every entry of its reach is answered. Never in node:test or mocha,
      which have no module mock by default.
+   - **The whole reach, not its first three entries.** Before this lane the walk stopped at three entries (a repeated
+     one counted), since any one entry refused the case. Acceptance needs all of them. Past the three it shows, the
+     walk reads on only while every entry so far is answered, only through owners of files it has already read, and
+     for at most 64 owners (`REACH_OWNERS`).
+     - Reading a new file makes the checker bind it. On n8n#42112 the unbounded walk read 554 owners in 136 files where
+       the old walk stopped at 17, 14–19 s per walk, and `AppProtectedResource.resolveByUrl` drew 2 calls instead of
+       60.
+     - A walk stopped by either bound did not read the reach whole. That reach answers nothing at load.
+     - The three entries shown, and so every record's text, are unchanged.
+   - A behavioural fake's answer at load is found from the models' memo of the load's own lookups. `env.modelOf` would
+     make a model the load never made, which changes the environment the unit then runs in.
 2. **The stub is of lean's kind** (new-test.mjs `handleStub`). `vi.mock(spec, factory)` (or `jest.mock`) exports a
    handle for every name the run's importers bind from the package (new-unit.mjs `loadCandidate` `links`). A member a
    case calls stays the w9al mock with its answers. The handle behaves as lean's fake does:

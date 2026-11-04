@@ -1238,7 +1238,7 @@ export function joinWorld(a, b) {
   const out = [...new Set([...a, ...b])];
   if (!a.load || !b.load) return out;
   const notes = new Map(a.load.notes); for (const [k, v] of b.load.notes) notes.set(k, notes.has(k) && notes.get(k) && v ? [...new Set([...notes.get(k), ...v])] : notes.has(k) ? null : v);
-  Object.defineProperty(out, 'load', { value: { ...a.load, notes, get held() { return a.load.held; } }, enumerable: false });
+  Object.defineProperty(out, 'load', { value: { notes, loadSpecs: a.load.loadSpecs, links: a.load.links, get held() { return a.load.held; } }, enumerable: false }); // never a spread: `held` reads the graph's exports, only when a handle is bound
   return out;
 }
 // whether the module graph holds a world value a program could read without a trap. A package lean fakes is linked as a

@@ -233,13 +233,13 @@ const RESERVED = /^(?:self|out|r\d+|s\d+|input_\w*|stub_\w*|envBefore|\w+Stub|\w
 export function boundOf(c, loads, binding) {
   const out = new Map();
   if (!loads || broken('w9cq-held-bindings')) return out;
-  const held = c.world.graph.load.held, paths = new Set();
+  const paths = new Set();
   fakesIn(c.outcome, paths);
   for (const d of c.drives ?? []) for (const x of [d, ...(d.again ?? []), ...(d.omitted ?? [])]) { fakesIn(x.returned, paths); fakesIn(x.threw, paths); fakesIn(x.args, paths); }
   for (const p of paths) {
     const spec = [...loads].filter((x) => p === `module:${x}` || p.startsWith(`module:${x}.`)).sort((a, b) => b.length - a.length)[0];
     if (!spec) continue;
-    const h = held.get(p);
+    const h = c.world.graph.load.held.get(p); // the graph's exports are read here only, for a handle a stubbed package made
     if (h) {
       const base = h.name === 'default' ? `${path.basename(h.file, path.extname(h.file)).replace(/[^\w$]+/g, '_')}_default` : h.name;
       out.set(p, { held: h, expr: base === binding || RESERVED.test(base) ? `${base}_held` : base });
