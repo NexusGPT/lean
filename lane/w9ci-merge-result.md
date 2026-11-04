@@ -8,7 +8,7 @@ Lane w9ci, from the shared head c8eb6a1eef. Branch `lane/w9ci-merge-w9bu`, not p
 | deliverable | state |
 |---|---|
 | 1. the merge, the checks, the pairs, the breaks | done, all green / every break red (below) |
-| 2. the full suite, head against c8eb6a1eef | **not run to the end.** Stopped at 07:51 when `df -BG /` showed 39 GB free (the rule's line is 40). The head suite had run 2 h 18 min at `JOBS=2` and printed no result rows yet: `tests/run.mjs` prints them at the end. My processes were killed by pid, and their tmp dir and my base worktree were removed. What I held was 53 MB of `/tmp` and a 137 MB worktree, so the fall from 54 GB to 39 GB came from other processes. The commands are below |
+| 2. the full suite, head against c8eb6a1eef | **not run to the end, twice.** Attempt 1: stopped at 07:51 after 2 h 18 min, at 39 GB free. Attempt 2: started 08:13, stopped at 08:38 at 39 GB free (process group killed). `tests/run.mjs` prints its rows at the end, so neither attempt has a failing set. I held at most 53 MB of `/tmp` and a 137 MB worktree; the disk moves between 38 and 46 GB from other work. Both tmp dirs and the base worktree were removed. The command is below |
 | 3. the hard ids, lean alone, before and after | **done**: all 10 runs (5 ids x 2 trees). The first battery was stopped at 38 GB free after 3 runs; the other 7 ran when free disk was back at 43 GB. Two ids move, PASS-bounded -> WITNESS (immich#32498~h3, three.js#34309~h3); three are unchanged; none goes back |
 | 4. the dev count of the two classes | the numbers as they stand, named as w9bd's and w9bf's. Neither left a census script that runs on the head (below) |
 
@@ -146,7 +146,7 @@ cd /root/da-bench/w9ci/work && ./suite.sh /root/lanes/w9ci-merge-w9bu/tree head 
 Expected: the head's failing set equals the base's. w9bu's base failures were 7 (pattern_defaults differential,
 conditional_expressions theorem, opaque_copied_argument theorem, opaque_for_in break, opaque_read_after_call break,
 w1h-breaks, pr intake). `type_tests subclassTest` is now WITNESS by expectation and passes in its own pair run above.
-Allow more than 2 h 18 min for the head suite at `JOBS=2` on this load (50 to 60).
+Allow more than 2 h 18 min for the head suite at `JOBS=2` on this load (50 to 60). It needs at least about 5 h of free disk over 40 GB for head and base together, which this machine did not give on 2026-11-04 between 05:33 and 08:38.
 
 ## 3. The hard ids: what to run, and what is already read
 
