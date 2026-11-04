@@ -2634,25 +2634,35 @@ function translateOnce(file, fnName, opts = {}) {
   const paramOrderCache = new Map();
   function paramReadsOrder(callee, p) {
     if (paramOrderCache.has(p)) return paramOrderCache.get(p);
+    paramOrderCache.set(p, true); // a cycle of same-file calls handing the parameter on reads it (conservative), until decided below
     const body = callee.body ?? callee.fn?.body ?? callee.node?.body;
     const names = []; let rest = false;
     const bind = (n) => { if (ts.isIdentifier(n)) names.push(n); else for (const el of n.elements) { if (ts.isOmittedExpression(el)) continue; if (el.dotDotDotToken) rest = true; bind(el.name); } };
     bind(p.name);
     let reads = rest || !body;
-    const fieldOnly = (x) => { // x.f (or x['f']) read for a value that holds no record, and not called
-      const c = x.parent;
-      const member = c && ((ts.isPropertyAccessExpression(c) && c.expression === x) || (ts.isElementAccessExpression(c) && c.expression === x && ts.isStringLiteralLike(c.argumentExpression)));
-      if (!member) return false;
-      if (c.parent && ts.isCallExpression(c.parent) && c.parent.expression === c) return false;
-      const ft = typeOf(c);
-      return !!ft && !isAny(ft) && !orderBearing(ft);
+    const fieldOnly = (x) => { // a path of named fields from x (x.f.g, x['f'].g) read for a value that holds no record, or written; never called
+      const member = (c, e) => c && ((ts.isPropertyAccessExpression(c) && c.expression === e && !ts.isPrivateIdentifier(c.name)) || (ts.isElementAccessExpression(c) && c.expression === e && ts.isStringLiteralLike(c.argumentExpression)));
+      let top = x;
+      while (member(top.parent, top)) top = top.parent;
+      if (top === x) return false;
+      const c = top.parent;
+      if (c && ts.isCallExpression(c) && c.expression === top) return false; // a method of a part runs with it as `this`
+      if (c && ((ts.isBinaryExpression(c) && c.left === top && c.operatorToken.kind >= K.FirstAssignment && c.operatorToken.kind <= K.LastAssignment) || ((ts.isPrefixUnaryExpression(c) || ts.isPostfixUnaryExpression(c)) && [K.PlusPlusToken, K.MinusMinusToken].includes(c.operator)) || ts.isDeleteExpression(c))) return true; // a write of a field hands nothing on (its reordering is the caller's to read at its own hands: reorderedTypes reads the callee's writes at the call)
+      const ft = typeOf(top);
+      return broken('param-path-order') || (!!ft && !isAny(ft) && !orderBearing(ft)); // tests/break.mjs param-path-order: a path read for a record taken as order-free (the hole the type test closes)
     };
     for (const nm of names) {
       if (reads) break;
       const t = typeOf(nm);
       if (!t || isAny(t) || !orderBearing(t)) continue;
       const sym = checker.getSymbolAtLocation(nm);
-      const walk = (x) => { if (reads) return; if (ts.isIdentifier(x) && x !== nm && checker.getSymbolAtLocation(x) === sym && !fieldOnly(x)) reads = true; ts.forEachChild(x, walk); };
+      const handedOn = (x) => { // an argument of a same-file call whose own parameter reads no order (this test, again, for that callee)
+        const c = x.parent;
+        if (!c || !ts.isCallExpression(c) || !c.arguments.includes(x)) return false;
+        const u = sameFileCallUnit(c), q = u?.params?.[c.arguments.indexOf(x)];
+        return !!q && !q.dotDotDotToken && !paramReadsOrder(u, q);
+      };
+      const walk = (x) => { if (reads) return; if (ts.isIdentifier(x) && x !== nm && checker.getSymbolAtLocation(x) === sym && !fieldOnly(x) && !handedOn(x)) reads = true; ts.forEachChild(x, walk); };
       if (body) walk(body);
     }
     paramOrderCache.set(p, reads);
@@ -4674,7 +4684,7 @@ lemma JsMaskJoinEq(u: bv32, m: bv32) ensures u & ((m << 1) | 1) == (u & 1) | (((
   // stage 5 rank 20: a function value handed to an outside call that may throw (a throw or try inside, a call of a throwing
   // unit) is the opaque value it already is, named by its text: its throw happens inside the outside's transition
   const mayThrowInside = (body) => { let f = false; const w = (x) => { if (f) return; if (ts.isFunctionLike(x)) return; if (ts.isThrowStatement(x) || ts.isTryStatement(x) || ((ts.isCallExpression(x) || ts.isNewExpression(x)) && exceptionUnits.has(unitNameOfCall(x)))) { f = true; return; } ts.forEachChild(x, w); }; w(body); return f; };
-  function lambda(cb, arity, paramTypes = [], opaqueOk = false) {
+  function lambda(cb, arity, paramTypes = [], opaqueOk = false, resultType = null) { // resultType: the type the caller's helper reads the callback's value at (map's element type), for an expression body
     if (opaqueOk && ts.isIdentifier(cb)) { const o0 = originOf(checker, cb, sf, currentUnit?.node ?? null); if (o0.kind === 'unit' && (exceptionUnits.has(cb.text) || effectfulUnits.has(cb.text))) return opaqueFn(fns.get(cb.text)?.fn ?? cb); }
     if (opaqueOk && !ts.isIdentifier(cb) && (containsEffect(cb.body) || mayThrowInside(cb.body) || cb.modifiers?.some((m) => m.kind === K.AsyncKeyword) || cellWriter(cb))) return reactHandler(cb) ?? opaqueFn(cb); // a held function writing a ref cell: its cell steps (design/ref-cell.md)
     if (ts.isIdentifier(cb)) {
@@ -4710,7 +4720,7 @@ lemma JsMaskJoinEq(u: bv32, m: bv32) ensures u & ((m << 1) | 1) == (u & 1) | (((
       callbackBody++;
       try { body = tr([...cb.body.statements], () => fail(cb, 'callback path ends without a return'), { fn: cb, node: cb, name: 'callback', params: cb.parameters, body: cb.body }); }
       finally { loopCtx.push(...saved); callbackBody--; }
-    } else body = outerParens(capture(() => expr(cb.body)));
+    } else body = outerParens(capture(() => expr(cb.body, resultType ?? undefined)));
     return `((${names.join(', ')}) => ${lets.length ? `(${lets.join(' ')} ${body})` : body})`;
   }
   // `const {a, b: c} = e` → let-lines binding each name
@@ -5754,13 +5764,14 @@ lemma JsMaskJoinEq(u: bv32, m: bv32) ensures u & ((m << 1) | 1) == (u & 1) | (((
       const cb0 = n.arguments[0];
       const cb = cb0;
       const et = () => elemType(recv);
-      const lambda1 = (c, k) => lambda(c, k, [et()]);
+      const lambda1 = (c, k, rt = null) => lambda(c, k, [et()], false, rt);
+      const mapElement = () => { const t = typeOf(n); return checker.isArrayType(t) ? checker.getTypeArguments(t)[0] : null; }; // the element type map's helper reads each callback value at
       // a callback that also takes the index: the indexed helper, the lambda typed (A, int)
       const withIdx = cb && ((ts.isArrowFunction(cb) && cb.parameters.length === 2) || namedTakesIndex(cb)) && ['map', 'filter', 'some', 'every', 'find', 'findIndex', 'flatMap'].includes(name);
-      const lambda2 = (c) => lambda(c, 2, [et(), checker.getNumberType ? checker.getNumberType() : typeOf(c.parameters[1].name)]);
+      const lambda2 = (c, rt = null) => lambda(c, 2, [et(), checker.getNumberType ? checker.getNumberType() : typeOf(c.parameters[1].name)], false, rt);
       if (withIdx) {
         switch (name) {
-          case 'map': return `${helper('MapIdx', [A(), dtype(typeOf(n), n).replace(/^seq<(.*)>$/, '$1')])}(${R}, ${lambda2(cb)}, 0)`;
+          case 'map': return `${helper('MapIdx', [A(), dtype(typeOf(n), n).replace(/^seq<(.*)>$/, '$1')])}(${R}, ${lambda2(cb, mapElement())}, 0)`;
           case 'filter': return `${helper('FilterIdx', [A()])}(${R}, ${lambda2(cb)}, 0)`;
           case 'some': return `(exists ii_ :: 0 <= ii_ < |${R}| && ${lambda2(cb)}(${R}[ii_], ii_))`;
           case 'every': return `(forall ii_ :: 0 <= ii_ < |${R}| ==> ${lambda2(cb)}(${R}[ii_], ii_))`;
@@ -5771,7 +5782,7 @@ lemma JsMaskJoinEq(u: bv32, m: bv32) ensures u & ((m << 1) | 1) == (u & 1) | (((
       }
       switch (name) {
         case 'filter': return `${helper('Filter', [A()])}(${R}, ${lambda1(cb, 1)})`;
-        case 'map': return `${helper('Map', [A(), dtype(typeOf(n), n).replace(/^seq<(.*)>$/, '$1')])}(${R}, ${lambda1(cb, 1)})`;
+        case 'map': return `${helper('Map', [A(), dtype(typeOf(n), n).replace(/^seq<(.*)>$/, '$1')])}(${R}, ${lambda1(cb, 1, mapElement())})`;
         case 'flatMap': { const inner = dtype(typeOf(n), n); return `${helper('Flat', [inner.replace(/^seq<(.*)>$/, '$1')])}(${helper('Map', [A(), inner])}(${R}, ${lambda1(cb, 1)}))`; }
         case 'reduce': { if (n.arguments.length !== 2) fail(n, 'reduce without an initial value throws a TypeError on an empty array, which this reading of a value has no channel for; the heap core reads it (a mark the lemma shows never set)'); const U = dtype(typeOf(cb.parameters[0].name), cb); return `${helper('Fold', [A(), U])}(${R}, ${lambda(cb, 2, [typeOf(cb.parameters[0].name), et()])}, ${expr(n.arguments[1], typeOf(cb.parameters[0].name))})`; }
         case 'some': return `(exists ii_ :: 0 <= ii_ < |${R}| && ${lambda1(cb, 1)}(${R}[ii_]))`;

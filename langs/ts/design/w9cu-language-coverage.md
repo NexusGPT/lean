@@ -105,11 +105,98 @@ a field written in place) stays refused unless the payload reading's test applie
 a declaration keeps the payload reading (absent: an unknown outcome), so the two readings of one value are not proved
 equal to each other.
 
+## 3. type-assertion, lever 2: an array a held value enters is an array of Any (lane w9cu2)
+
+The refused slots: a held value pushed into a local array (`out.push(v)`, `out[i] = v`), an element or a spread source
+of an array literal (`[v, x]`, `[...held]`), and a library callback's result that makes the elements of the call's
+result (`ps.map((p) => scrubPart(p))`). Each put the held value into a sequence whose Dafny element type was the
+declared one, so lean refused it (type-assertion: "this slot reads it as its declared type").
+
+The reading (`common.mjs`; one test for the lint and the translator, as before): the array is HELD in turn, its real type
+an array of Any (`heldArray`), so every element keeps its real value and every operation on an element is the
+uninterpreted one on Any.
+- **An element written into a local** (`elementWrite`, `elementWritesOf`): `xs[i] = v`, or a library method of the array
+  whose parameter is the array's own element type parameter (`push(...items: T[])`, `unshift`, `fill(value: T)`: read
+  from the declaration, not from a list of names). A function-local array with a held element write is an array of Any
+  (`heldOf`, the identifier case, beside `writesOf`'s `=` writes).
+- **An array literal** with a held element, an any or unknown element in a typed slot, or a held spread source.
+- **A library call whose result is made of a callback's results** (`callbackResultCall`, `heldCallbackCall`): the
+  method's declared result is `U[]` (or `U`) for a type parameter U of the method that the callback's declared result
+  names and no other parameter names (`map`, `Array.from(xs, mapfn)`; `reduce`, whose callback also receives U, is not
+  one). When the callback's result is held, the call's result is an array of Any (or Any).
+- The held array then goes where a held value goes (a local, the unit's result, a same-file callee read once more, an
+  outside call, a field of a held literal, a spread source of another literal). Its `length` (a field whose type holds
+  nothing opaque) is the array's own; an element read is Any. A method taking a callback on a held array stays refused:
+  the callback's parameter is declared at the element type.
+- The translator reads a held array as `seq<Any>`, as it reads a declared `any[]`: the elements are converted in by
+  `ext_Any_of_<T>` (a checked element) or kept (a held one), and the array reaches a slot of its declared type only where
+  a held value is carried, by the one uninterpreted conversion both sides apply (`ext_cast_seq_Any_seq_<T>`).
+- `translate.mjs`, `map`'s helper: an expression callback's value is read at the element type the helper reads it at
+  (`lambda(..., resultType)`), so the lambda's type and the helper's agree whenever the callback's value is read at
+  another type than its own (a held value: the conversion goes through the same `typeAssertion` test).
+
+Why it is sound: a held element is read at its real type in a sequence of Any, so no operation on it is the declared
+type's; a checked element converted into Any is an uninterpreted function of its value, so two arrays are equal only when
+their elements are. The local's other readers read the same `seq<Any>` (one decision, `assertionHeld`, for the storage
+and the read type). Under `LEAN_BREAK=held-elements` the arrays keep their declared element type while the slots stay
+admitted, and `b && true = b` proves the four bumped rows of `held_elements`, which lane B witnesses ("abc" && true is
+true): the false proofs this reading closes.
+
+**An assertion whose target is read at Any.** `x as unknown as Part`, where `Part` names a type of a package the
+checkout has not installed, has the checker's error type as its target, and the translator reads that type at Any (the
+environment's). lean held such a value anyway, and refused it in slots with no declared type to carry it (a callback's
+result handed to an unresolved receiver's method: gemini-cli `scrubPart`, in every unit that maps over a history's
+parts). Its real type and its read type are both Any, so `heldOf` no longer holds an assertion whose target is the error
+type (alone or with null and undefined: `unresolvedT`), beside `any` and `unknown`. This rule only relaxes a refusal
+where both readings agree, so it has no break; pair `unresolved_target` is red on the base (no parent file) and green.
+
+Pairs: `held_elements` (push, literal element, map through a same-file callee, spread; four held rows proved, four
+bumped rows not proved and witnessed by lane B; the break), `unresolved_target`. Both red on the shared head.
+
+What stays refused: a held value written into a field in place (`o.f = v`), a held spread source of an object literal, a
+held argument to a parameter that is no plain named one, a callback over a held array, and a held value pushed into a
+parameter's array (the caller's array: its element type is the caller's). A local array another name aliases
+(`const b = a; b.push(v)`) is read by the opaque step, as before (`ext_block_opaque_…`).
+
+## 4. key-order, lever 1: a callee's parameter reads the order only on a path that reaches a record (lane w9cu2)
+
+A record handed to a same-file function is handed with its key order where the callee's parameter may reach a reader of
+the order (`translate.mjs paramReadsOrder`, design/handed-key-order.md): the order is the caller's to hand, since the
+callee reads its parameter as an object it did not build. The test took every use of the parameter for a reader except
+one field read of a value that holds no record (`o.n`). So `o.remote.metadata.modelId = m` (a write two fields deep),
+`o.inner.k.length` (a read through a field that holds a record) and `helper(o)` (a hand to another same-file function)
+each made the parameter a reader. The caller then had to name the argument's order. For an object it did not build
+(a parameter, a field: `own`), any reordering the unit may run before the hand refused it. In the benchmark records this
+is the commonest key-order refusal: cline#13857's `CloudSessionManager` hands `connection` to `applyModel`, which writes
+`connection.remote.metadata.modelId`, and to `applySessionModel`, which hands it on to `applyModel` (4 units x 4
+instances, every one refused:key-order).
+
+The reading: the test reads the whole use. A use observes no order when it is
+- a path of named fields from the parameter (`o.a.b`, `o['a'].b`, `o?.a`) read for a value that holds no record;
+- a write of a field at the end of such a path (`o.a.b = v`, `o.a.n++`, `delete o.a.b`): a write hands nothing on;
+- an argument of another same-file call whose own parameter observes none (the same test for that callee; a cycle of
+  such calls counts as a reader).
+A path read for a record, a method called on a part, any other use, still reads.
+
+Why it is sound: the order reaches an outside reader only through a use that hands the object or a part holding a
+record somewhere; none of the three forms does. A write's reordering is not lost: the caller reads the callee's writes
+at the call (`reorderedTypes` walks the callees), so a later hand of the same object to the outside still finds it
+(`own`). Under `LEAN_BREAK=param-path-order` a path read for a record is taken as order-free, and `encInner(o)` (which
+hands `o.inner` to `JSON.stringify`) proves two literal orders equal, directly and through `encVia`. Lane B witnesses both
+(`{"k":"a","m":"b"}` against `{"m":"b","k":"a"}`): the false proofs the path's type test closes.
+
+Pair `key_order_param_path`: deepRead, written, handedOn proved (before: not proved, not proved, refused); viaInner,
+viaInnerOn not proved and witnessed; the break. Red on the shared head (the translator refused the parent file).
+
+What stays refused (the next key-order levers, by weight in the records): a built record stored into a container the
+unit holds, which marks the container's element type as reordered for every own object reaching it (cline
+`createInnerSession`); a choice between records of different key orders that is no plain test (n8n#41890, #41951); a
+`new` of a same-file class whose constructor makes its keys in an order the reading does not hold (n8n#41825); the result
+of a same-file call or of a `flatMap` (n8n#41875, #42038).
+
 ## Next (in the census' order)
 
-- type-assertion lever 2: a held value as a callback's result, an array element or a field written in place (the
-  gemini-cli#27971 truth unit's next slot): the sequence's or the record's element type at Any wherever the held value
-  flows, a change of data types rather than of one slot.
-- key-order (14 alone at head): a record handed to the outside read with its key order; the subcases are a record from
-  a same-file call, a class instance, a choice (result file section 1).
+- key-order, the rest (section 4, what stays refused): gemini-cli#27971's truth unit `hardenHistory` stops there now.
 - non-null-assertion, the rest: `x!` read by the unit itself outside the payload reading's statements.
+- type-assertion, the rest (section 3, what stays refused): a held value written into a field in place, a held spread
+  source of an object literal, a callback over a held array (its parameter at Any).
