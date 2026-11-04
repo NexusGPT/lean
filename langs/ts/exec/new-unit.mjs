@@ -20,6 +20,7 @@ import { writeNewTest } from './new-test.mjs';
 import { netMode, denyNetwork, networkDenied, sandboxEntry } from './net-deny.mjs';
 import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
 import { makeReach } from '../reach.mjs'; // the code a unit's run executes (unitWorld)
+import { projectConfigOf } from '../project-config.mjs'; // the tsconfig that covers a file (lane w9cr)
 
 const here = fileURLToPath(import.meta.url);
 const compile = { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020, experimentalDecorators: true, emitDecoratorMetadata: false, importHelpers: false, jsx: ts.JsxEmit.ReactJSX };
@@ -440,7 +441,7 @@ export async function runNew(opts) {
   let options;
   const sources = new Map();
   try {
-    const config = project === false ? null : typeof project === 'string' ? project : ts.findConfigFile(path.dirname(abs), ts.sys.fileExists, 'tsconfig.json');
+    const config = project === false ? null : typeof project === 'string' ? projectConfigOf(abs, project) : projectConfigOf(abs);
     options = loadProgramOptions(abs, config).options;
     // project aliases remain relative to their defining config when workspace paths add a baseUrl
     if (config) {

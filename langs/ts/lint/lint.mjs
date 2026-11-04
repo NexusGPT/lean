@@ -16,7 +16,7 @@ import { normaliseApplyCalls, applyCall } from '../common.mjs';
 import { primitiveBrand, readAfterCall } from '../common.mjs';
 import { originOf } from '../common.mjs';
 import { rawTag } from '../common.mjs'; // String.raw reads the raw parts only (design/heap-stage5.md section 1)
-import { ts, loadProgram, lineOf, colOf, overlaps, hintsOf, topLevelFunctions, isArrayLike, unitOf, originOf as sourceOriginOf, RESOLUTION_CODES, classMethodUnits, methodLiteralOf, receiverRecordPath, literalMemberUnits, moduleLiterals, untypedJsUnit, callbackUntypedJsUnit, findingUnit, callbackEnvironment, strictValue } from '../common.mjs';
+import { ts, loadProgram, lineOf, colOf, overlaps, hintsOf, topLevelFunctions, isArrayLike, unitOf, originOf as sourceOriginOf, RESOLUTION_CODES, classMethodUnits, methodLiteralOf, receiverRecordPath, literalMemberUnits, moduleLiterals, untypedJsUnit, callbackUntypedJsUnit, findingUnit, callbackEnvironment, strictValue, repositoryRaises } from '../common.mjs';
 import { fileUsesReals, countedFor, syncLoopCallback, syncLoopCall, localProcedure, bucketMaps, execMatchMember, matchGroups, matchGroupsTested, matchGroupRead, matchGroupsDestructure, matchCapture, matchArrayType, matchItemKind, absenceRead, prototypeMaker, literalProtoMember, thisParamPath, protoKeyWrite, inPrototypeReach } from '../common.mjs';
 import { elementWritePath, plainDataRecord, voidReturn } from '../common.mjs';
 import { infinitySign } from '../common.mjs';
@@ -325,7 +325,7 @@ export function lintFile(file, ranges = null, opts = {}) { lintStats.calls++; li
 export function admissionFindings(file, ranges = null, opts = {}) {
   // opts.loaded: a {sf, checker, diagnostics} already built (a census shares one program across a project)
   const given = opts.loaded ?? loadProgram(file, { project: opts.project ?? true });
-  const { sf, checker, diagnostics } = normaliseApplyCalls(given); // an exact apply/call is read as the direct call (common.mjs applyCall)
+  const { sf, checker, diagnostics, program } = normaliseApplyCalls(given); // an exact apply/call is read as the direct call (common.mjs applyCall)
   const ownText = given.sf.text; // what the owner wrote: the normalised text has the same length, so a finding quotes this at the same positions
   const out = [];
   const units = topLevelFunctions(sf);
@@ -2476,7 +2476,7 @@ export function admissionFindings(file, ranges = null, opts = {}) {
     return !guarded;
   };
   // compiler diagnostics (strict mode) that fall inside a checked region; unresolved-module codes get their own rule
-  const strictAdvice = [];
+  const strictAdvice = [], beyondRepository = [];
   for (const d of diagnostics) {
     if (d.file !== sf || d.start === undefined) continue;
     const hit = !ranges || checkedDiagSpans.some((n) => d.start >= n.getStart(sf) && d.start <= n.getEnd());
@@ -2505,6 +2505,7 @@ export function admissionFindings(file, ranges = null, opts = {}) {
       if (pa && !broken('incomplete-member') && incompleteType(checker, checker.getTypeAtLocation(pa.expression)) && !onWritePath(pa) && ![...units.values()].some((u) => u.fn.pos <= pa.pos && pa.end <= u.fn.end && writesThroughIncomplete(checker, u.fn))) continue;
     }
     const rule = RESOLUTION_CODES.has(d.code) ? 'unresolved-module' : 'ts-strict';
+    if (rule === 'ts-strict' && !repositoryRaises(program, sf, d)) { beyondRepository.push(d); continue; } // (lane w9cr) lean's strictness, not the repository's: advice only
     const msg = `TS${d.code}: ${ts.flattenDiagnosticMessageText(d.messageText, ' ')}`;
     if (rule === 'ts-strict' && /JSX\.IntrinsicElements|JSX element implicitly has type 'any'|JSX element type/.test(msg)) continue; // missing React types: one environment cause; the JSX itself is already reported
     out.push({ file, line: lineOf(sf, d.start), col: colOf(sf, d.start), rule, msg, env: rule === 'unresolved-module', ...(rule === 'unresolved-module' && environmentHandle(d) ? { handle: true } : {}) });
@@ -2512,6 +2513,7 @@ export function admissionFindings(file, ranges = null, opts = {}) {
   // Optional mechanical advice never enters the proof gate. The editor and --advice ask for it.
   if (opts.advisory) {
     // a strict-mode error the proof reads at Any: advice with the compiler's code, never a refusal
+    for (const d of beyondRepository) out.push({ file, line: lineOf(sf, d.start), col: colOf(sf, d.start), rule: 'ts-strict', msg: `TS${d.code}: ${ts.flattenDiagnosticMessageText(d.messageText, ' ')} (the repository's own compiler options do not raise it: lean's strictness, not a refusal)`, text: ownText.slice(d.start, d.start + (d.length ?? 4)), advisory: true });
     for (const d of strictAdvice) out.push({ file, line: lineOf(sf, d.start), col: colOf(sf, d.start), rule: 'ts-strict', msg: `TS${d.code}: ${ts.flattenDiagnosticMessageText(d.messageText, ' ')} (the value is read at Any: no fact of its type is used; narrow it to give the proof its type)`, text: ownText.slice(d.start, d.start + (d.length ?? 4)), advisory: true });
     const note = (node, rule, msg) => {
       if (!overlaps(sf, node, ranges)) return;
