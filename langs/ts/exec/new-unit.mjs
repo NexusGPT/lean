@@ -303,23 +303,30 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
       edges.push({ kind: 'missing named export', from: referencing.identifier, specifier, target: resolved.file, local: true, ...(dependency.leanCommonJs ? { commonjs: true } : {}) });
       return dependency;
     }
-    const names = []; let whole = false;
+    const names = []; let whole = false; const spaces = new Set(); // the identifiers bound to the module itself (`import * as fs`, `import fs from`, `export * as ns`)
     for (const st of referencing.leanSource?.statements ?? []) {
       if (!st.moduleSpecifier || st.moduleSpecifier.text !== specifier) continue;
       const bindings = st.importClause?.namedBindings ?? st.exportClause;
       if (bindings && (ts.isNamedImports(bindings) || ts.isNamedExports(bindings))) for (const b of bindings.elements) names.push((b.propertyName ?? b.name).text);
-      if (bindings && ts.isNamespaceImport(bindings)) whole = true;
+      if (bindings && ts.isNamespaceImport(bindings)) { whole = true; spaces.add(bindings.name.text); }
+      if (bindings && ts.isNamespaceExport(bindings)) whole = true;
+      if (st.importClause?.name) spaces.add(st.importClause.name.text);
     }
     const bound = names.length; // the names bound by import or export; a namespace import reads any member below
+    // (lane w9cs) the members the file reads on the module's own identifiers (`fs.readFileSync`, `const { join } = path`):
+    // the synthetic module's exports, each read once at link. Before, every property name of the whole file was an
+    // export of every faked module it imports, and each was a request on the trace at link (`get module:node:path.push`,
+    // `.map`, `.trim`): a graph of a hundred modules spent the 20000-operation budget before any unit ran
     const walk = n => {
-      if (ts.isPropertyAccessExpression(n)) names.push(n.name.text);
-      if (ts.isObjectBindingPattern(n)) for (const binding of n.elements) {
+      if (ts.isPropertyAccessExpression(n) && ts.isIdentifier(n.expression) && spaces.has(n.expression.text)) names.push(n.name.text);
+      if (ts.isElementAccessExpression(n) && ts.isIdentifier(n.expression) && spaces.has(n.expression.text) && ts.isStringLiteralLike(n.argumentExpression)) names.push(n.argumentExpression.text);
+      if (ts.isObjectBindingPattern(n) && n.parent && ts.isVariableDeclaration(n.parent) && n.parent.initializer && ts.isIdentifier(n.parent.initializer) && spaces.has(n.parent.initializer.text)) for (const binding of n.elements) {
         const key = binding.propertyName ?? binding.name;
         if (!binding.dotDotDotToken && (ts.isIdentifier(key) || ts.isStringLiteralLike(key))) names.push(key.text);
       }
       ts.forEachChild(n, walk);
     };
-    if (referencing.leanSource) walk(referencing.leanSource);
+    if (referencing.leanSource && spaces.size) walk(referencing.leanSource);
     { const set = links.get(specifier) ?? new Set(); links.set(specifier, set); for (const n of whole ? names : names.slice(0, bound)) if (/^[A-Za-z_$][\w$]*$/.test(n) && n !== 'default') set.add(n); }
     return fake(specifier, names, resolved.kind ?? null);
   }
