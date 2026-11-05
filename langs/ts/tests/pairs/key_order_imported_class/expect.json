@@ -1,0 +1,22 @@
+{
+ "project": "tsconfig.json",
+ "why": "a `new` of a class another module declares (`import { Session } from './lib'`). keyOrderOf took the name's first declaration, which for an imported name is its import specifier: a node of this file that declares no class, so every such `new` read as a same-file class whose constructor makes its keys in an order this reading does not hold, and the unit was refused (key-order). The import is now read as the binding it denotes (translate.mjs classDeclOf, the alias resolved as common.mjs originOf resolves it): a class of another module is the outside constructor's object, own, and an unresolved import has no declaration (own). handOwn and handInLiteral hand the same instance through a const local in the candidate and are proved; reordered hands a literal whose keys the candidate reorders around the instance (still read with its order: not proved, lane B WITNESS); swapped swaps the constructor's arguments (not proved, WITNESS). Red on the shared head cc324c1c28 (the translator refused the parent: no parent file), and red again under LEAN_BREAK=import-new-class (the alias's own first declaration taken again: the same refusal, no theorem).",
+ "scope": [
+  "hand_own",
+  "hand_in_literal",
+  "reordered",
+  "swapped"
+ ],
+ "equal": {
+  "hand_own": true,
+  "hand_in_literal": true,
+  "reordered": false,
+  "swapped": false
+ },
+ "b": {
+  "handOwn": "PASS-bounded",
+  "handInLiteral": "PASS-bounded",
+  "reordered": "WITNESS",
+  "swapped": "WITNESS"
+ }
+}

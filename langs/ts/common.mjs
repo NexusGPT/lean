@@ -2776,7 +2776,8 @@ export function heldCall(checker, call, seen = new Map()) { // seen: the caller'
 // operation (those are read exactly: Array.prototype.push and the rest of library.json). An `as` is erased at run time,
 // so the outside is handed the value itself; the reading hands it `ext_<from>_as_<to>(v)`, a function of that value, and
 // no statement of the unit reads it as its declared type. A same-file callee with a body, a library operation, a literal
-// bound to a name, a field write, an element store or a callback result reads it as declared: those stay refused.
+// bound to a name, an element store or a callback result reads it as declared: those stay refused. A plain write of a
+// field no code of this file reads is the outside's slot too (unreadFieldWrite).
 const LEAN_NUMBER_DTS = path.join(here, 'lean-number.d.ts'); // translate/faithful.mjs's declarations
 export function outsideSlot(checker, n) {
   const everyCallee = broken('outside-slot'); // tests/break.mjs: every callee taken for the outside (tests/w1g-opaque-handed.mjs: the refusal check must go red)
@@ -2788,6 +2789,7 @@ export function outsideSlot(checker, n) {
     if (ts.isPropertyAssignment(p) && p.initializer === x && !ts.isComputedPropertyName(p.name) && ts.isObjectLiteralExpression(p.parent)) { x = p.parent; continue; }
     if (ts.isShorthandPropertyAssignment(p) && p.name === x && ts.isObjectLiteralExpression(p.parent)) { x = p.parent; continue; }
     if (ts.isArrayLiteralExpression(p) && p.elements.includes(x)) { x = p; continue; }
+    if (ts.isBinaryExpression(p) && p.right === x && p.operatorToken.kind === ts.SyntaxKind.EqualsToken) return unreadFieldWrite(checker, p); // a field no code of this file reads: its readers are the outside's
     if ((ts.isCallExpression(p) || ts.isNewExpression(p)) && (p.arguments ?? []).includes(x)) {
       let sig = null; try { sig = checker.getResolvedSignature(p); } catch { return false; }
       const d = sig?.declaration;
@@ -2808,6 +2810,53 @@ export function outsideSlot(checker, n) {
     }
     return false;
   }
+}
+// A plain write `o.f = v` (or `o['f'] = v`) of a named field that no code of this file reads (design/w9cu-language-
+// coverage.md, 8): the field's readers are other files' code, the outside, so the value is handed to the outside as it
+// is, as an argument of an outside call is. A read is any use of the field's declaration in the file but a plain write
+// target, a literal's own key or a declaration: a member read by name or by a literal key, a compound or update write, a
+// destructuring; and any enumeration of an object of a type that holds the field (a spread, Object.values, entries or
+// assign, a for-in, a computed key), which reads every field without naming it. tests/break.mjs unread-field: no field
+// write is an outside slot (pair held_unread_field)
+const unreadFieldMemo = new WeakMap();
+function unreadFieldWrite(checker, w) {
+  if (broken('unread-field')) return false;
+  let l = w.left; while (ts.isParenthesizedExpression(l)) l = l.expression;
+  const key = ts.isPropertyAccessExpression(l) && !ts.isPrivateIdentifier(l.name) ? l.name : ts.isElementAccessExpression(l) && ts.isStringLiteralLike(l.argumentExpression) ? l.argumentExpression : null;
+  if (!key) return false;
+  let sym = null; try { sym = checker.getSymbolAtLocation(key); } catch { return false; }
+  const decls = new Set(sym?.declarations ?? []);
+  if (!decls.size || [...decls].some((d) => !(ts.isPropertySignature(d) || ts.isPropertyDeclaration(d)))) return false; // a field a type declares (no accessor, no method, no index signature)
+  const sf = w.getSourceFile();
+  let memo = unreadFieldMemo.get(sf); if (!memo) unreadFieldMemo.set(sf, memo = new Map());
+  const first = [...decls][0];
+  if (memo.has(first)) return memo.get(first);
+  const ours = (s) => !!s && (s.declarations ?? []).some((d) => decls.has(d));
+  const holds = (e) => { let t = null; try { t = checker.getTypeAtLocation(e); } catch { return true; } if (!t || t.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return true; const parts = t.flags & ts.TypeFlags.Union ? t.types : [t]; return parts.some((x) => { try { return ours(checker.getPropertyOfType(x, sym.name)); } catch { return true; } }); };
+  const plainWrite = (n) => { let x = n; while (ts.isParenthesizedExpression(x.parent)) x = x.parent; const q = x.parent; return !!q && ts.isBinaryExpression(q) && q.left === x && q.operatorToken.kind === ts.SyntaxKind.EqualsToken; };
+  let read = false;
+  const walk = (n) => {
+    if (read) return;
+    if (ts.isIdentifier(n) || ts.isStringLiteralLike(n)) {
+      const p = n.parent;
+      let s = null; try { s = checker.getSymbolAtLocation(n); } catch { s = null; }
+      if (ours(s) && p) {
+        const own = (ts.isPropertySignature(p) || ts.isPropertyDeclaration(p) || ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) && p.name === n; // a declaration or a literal's own key
+        const access = (ts.isPropertyAccessExpression(p) && p.name === n) || (ts.isElementAccessExpression(p) && p.argumentExpression === n);
+        if (!own && !(access && plainWrite(p))) read = true;
+      }
+    }
+    if (ts.isBindingElement(n) && ts.isObjectBindingPattern(n.parent)) { const nm = n.propertyName ?? n.name; if (!(ts.isIdentifier(nm) || ts.isStringLiteralLike(nm)) || nm.text === sym.name) { if (holds(n.parent)) read = true; } } // a destructuring declaration reads the field it names (a computed name may be any)
+    if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isObjectLiteralExpression(n.left) && n.left.properties.some((m) => !m.name || !(ts.isIdentifier(m.name) || ts.isStringLiteralLike(m.name)) || m.name.text === sym.name) && holds(n.right)) read = true; // a destructuring assignment
+    if (ts.isSpreadAssignment(n) && holds(n.expression)) read = true;
+    if (ts.isForInStatement(n) && holds(n.expression)) read = true;
+    if (ts.isElementAccessExpression(n) && !ts.isStringLiteralLike(n.argumentExpression) && !ts.isNumericLiteral(n.argumentExpression) && holds(n.expression)) read = true;
+    if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && ts.isIdentifier(n.expression.expression) && n.expression.expression.text === 'Object' && ['values', 'entries', 'assign'].includes(n.expression.name.text) && n.arguments.some(holds)) read = true;
+    ts.forEachChild(n, walk);
+  };
+  walk(sf);
+  memo.set(first, !read);
+  return !read;
 }
 // `x!` checks nothing at run time (the emit drops it), so where its value goes to a slot whose only reader is the
 // outside (outsideSlot: an argument, alone or inside a literal written in place, of a call whose callee has no body
