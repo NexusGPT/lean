@@ -560,7 +560,7 @@ const checks = [
   }],
   [null, 'a binding a behavioural fake set at load (a file read) keeps its refusal, naming the read (fs-load.ts capped)', () => {
     const r = onLoad('capped', null, path.join(loadPair, 'fs-load.ts')); const c = coverageTest(r);
-    const ok = !proposed(r) && !!c && /set at load, and loading asked the world \(settings\.ts:12; loading: call module:node:fs\.existsSync\)/.test(c.reason);
+    const ok = !proposed(r) && !!c && /set at load, and loading asked the world \(settings\.ts:12; loading: call module:node:fs\.existsSync(?:; the load stubs are closed by: [^)]*call module:node:fs\.existsSync[^)]*)?\)/.test(c.reason); // (lane w9do) rule 1 appends what closed the load stubs
     return { ok, detail: c?.reason?.slice(0, 160) ?? 'a test was proposed' };
   }],
   [null, 'two runs of the writer on a load-stubbed unit are byte-equal (userForm; targetOf)', () => {

@@ -398,7 +398,7 @@ export function answerOf(env, { op, path, args = [] }, run) {
 }
 function readAnswer(env, path, v) {
   if (env.answers && !env.loading && !broken('new-test-world')) env.answers.push({ op: 'get', path, shown: { returns: render(v) } });
-  else if (env.loading && env.loadAnswers) env.loadAnswers.push({ op: 'get', path, shown: { returns: render(v) } }); // (lane w9do) a read the module's load made, with what lean answered it (new-unit.mjs loadAsk)
+  else if (env.loading && env.loadAnswers && env.fakeModels?.byPath.get(path)) env.loadAnswers.push({ op: 'get', path, shown: { returns: render(v) } }); // (lane w9do) a read of a behavioural model the module's load made, with what lean answered it (new-unit.mjs loadAsk)
   return v;
 }
 
