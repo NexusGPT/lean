@@ -1,0 +1,7 @@
+{
+ "why": "Lane w9cw (design/w9cw-hunk-witnesses.md), no regression. price changes its bulk gate at one hunk (10 is or is not bulk). The verdict, the witnesses and their sites are the same with the hunks' mechanisms and under all of their breaks (LEAN_BREAK=hunk-attribution,hunk-objective,hunk-trace-regions,hunk-record), and the record names the one hunk `witness` (tests/w9cw-hunk-witnesses.mjs).",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": { "price": "WITNESS" }
+}

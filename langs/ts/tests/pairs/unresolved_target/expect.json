@@ -1,0 +1,11 @@
+{
+ "why": "`r as unknown as Part` where Part names a type of a package the checkout has not installed (type-only import of not-installed-pkg): the checker gives Part its error type, and the translator reads that type at Any (wrap returns Any; `c.parts.map(...)` on a Content, also unresolved, is the outside's call with a callback Any -> Any). lean held the value anyway (an unknown value asserted to another type), so wrap(p) as the callback's result, a slot with no declared type to carry it, was refused (type-assertion). Its real type and its read type are both Any, so nothing reads it as a declared type: common.mjs heldOf no longer holds an assertion whose target is read at Any (unresolvedT, beside any and unknown). countBumped answers 2 for 1, not proved; the file translates where it was refused (red: the translator produced no parent file). A callback handed to the outside call is a Dafny lambda of each side's own wrap, which lean's reading does not equate, so no row of this form is proved. The rule only relaxes a refusal where both readings agree, so it has no break row.",
+ "scope": [
+  "count_bumped",
+  "wrap"
+ ],
+ "equal": {
+  "count_bumped": false,
+  "wrap": true
+ }
+}

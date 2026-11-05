@@ -1,0 +1,31 @@
+{
+  "why": "lane w9cz (exec/observed.mjs, design/w9cz-inputs-from-observation.md). rateFor's first parameter is of a type lean cannot read (`@acme/tiers` has no declarations here), so no drawn input is one of it; lane B shapes a draw by the unit's reads (a record with a tiers list) and no draw or search meets the amount with a tier's minimum, so the sides agree: PASS-bounded on the shared head. The repository's own test (candidate.test.ts) calls the unit with a real table at the tier boundary; the observation runs the test with the unit wrapped, records the call by value, and replays it on both sides as input 0: the candidate's `>` for `>=` shows (WITNESS, bound.observed.replayed 2, the witness naming the test). LEAN_BREAK=w9cz-observed: no test is run, PASS-bounded as before; LEAN_BREAK=w9cz-observed-replay: the calls are recorded but not replayed, PASS-bounded.",
+  "laneBOnly": true,
+  "scope": [],
+  "equal": {},
+  "b": {
+    "rateFor": "WITNESS"
+  },
+  "break": [
+    {
+      "mechanism": "w9cz-observed",
+      "b": {
+        "rateFor": "PASS-bounded"
+      }
+    },
+    {
+      "mechanism": "w9cz-observed-replay",
+      "b": {
+        "rateFor": "PASS-bounded"
+      }
+    }
+  ],
+  "bUnder": {
+    "LEAN_BREAK=w9cz-observed": {
+      "rateFor": "PASS-bounded"
+    },
+    "LEAN_BREAK=w9cz-observed-replay": {
+      "rateFor": "PASS-bounded"
+    }
+  }
+}

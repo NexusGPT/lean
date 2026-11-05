@@ -1,0 +1,7 @@
+{
+ "why": "The wrapper's own values, `__dirname` and `__filename`, are the loader's (design/w9cs-world-model.md, the `loader` kind): bound at the module's start when a module loaded as ESM reads them free (world.mjs wrapperPrelude). On ba9f05c29a every unit of the file was `ASK(CommonJS wrapper): __dirname is not defined`. Now each is NEW, and since the value is lean's own place, a constant made from it (ROOT) is a loader binding read without a trap and a direct read is `names __filename`: no test rests on it, the reason names the kind. LEAN_BREAK=w9cs-world-loader: the load fails as before.",
+ "candidateOnly": [
+  { "file": "candidate.ts", "unit": "assetPath", "verdict": "NEW", "project": true, "records": [{ "kind": "new:coverage", "phase": "test", "reason": "a loader binding `ROOT` is read without a trap" }, { "kind": "new:world" }], "absent": ["new:proposed-test"] },
+  { "file": "candidate.ts", "unit": "sameFolder", "verdict": "NEW", "project": true, "records": [{ "kind": "new:coverage", "phase": "test", "reason": "names __filename" }], "absent": ["new:proposed-test"] }
+ ]
+}

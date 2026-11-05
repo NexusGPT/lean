@@ -15,7 +15,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const brk = process.argv.includes('--break');
 const CASES = [
   { name: 'a held value handed to a same-file callee with a body', mechanism: 'outside-slot', rule: 'type-assertion',
-    text: 'function inc(n: number): number {\n  return n + 1;\n}\nfunction back(n: number): number {\n  return inc(n) - 1;\n}\nexport function viaCallee(x: unknown): number {\n  return back(x as number);\n}\n' },
+    text: 'function inc(n: number): number {\n  return n + 1;\n}\nfunction back(n: number = 0): number {\n  return inc(n) - 1;\n}\nexport function viaCallee(x: unknown): number {\n  return back(x as number);\n}\n' }, // a defaulted parameter: the one held slot of a same-file callee no second reading takes (w9cu reads a callee calling another unit once more at Any, design/w9cu-language-coverage.md 1)
   { name: 'a collection a call was handed, changed after the call', mechanism: 'unhanded-collection', rule: 'read-after-call',
     text: 'export type Box = { n: number };\nexport function grow(keep: (xs: Box[]) => void, report: () => number, b: Box): number {\n  const xs: Box[] = [];\n  keep(xs);\n  xs.push(b);\n  return report();\n}\n' },
 ];

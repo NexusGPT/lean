@@ -81,11 +81,30 @@
     {
       "file": "undeclared.ts",
       "unit": "calls",
-      "verdict": "ASK",
-      "kind": "load",
-      "reason": "lean-undeclared-absent",
-      "environmentClass": "undeclared external package",
-      "phase": "link"
+      "verdict": "NEW",
+      "inputs": 30,
+      "records": [
+        {
+          "kind": "new:world",
+          "rows": {
+            "1": {
+              "kind": "undeclared",
+              "name": "lean-undeclared-absent",
+              "at": "load",
+              "answer": "handle"
+            }
+          }
+        },
+        {
+          "kind": "new:proposed-test",
+          "dialect": "vitest",
+          "text": "vi.mock(\"lean-undeclared-absent\"",
+          "check": {
+            "failed": 0,
+            "world": 0
+          }
+        }
+      ]
     },
     {
       "file": "alias/app/main.ts",
@@ -127,6 +146,27 @@
       "faults": 0
     },
     {
+      "file": "dynamic-fake-namespace.ts",
+      "unit": "viaNamespace",
+      "verdict": "NEW",
+      "inputs": 30,
+      "faults": 0
+    },
+    {
+      "file": "dynamic-fake-then.ts",
+      "unit": "viaThen",
+      "verdict": "NEW",
+      "inputs": 30,
+      "faults": 0
+    },
+    {
+      "file": "dynamic-fake-open.ts",
+      "unit": "viaKept",
+      "verdict": "NEW",
+      "inputs": 30,
+      "faults": 0
+    },
+    {
       "file": "excluded.spec.ts",
       "unit": "f",
       "verdict": "ASK",
@@ -161,10 +201,29 @@
     {
       "file": "commonjs.ts",
       "unit": "f",
-      "verdict": "ASK",
-      "environmentClass": "CommonJS wrapper",
-      "phase": "evaluation",
-      "inputs": 0
+      "verdict": "NEW",
+      "inputs": 30,
+      "records": [
+        {
+          "kind": "new:world",
+          "rows": {
+            "0": {
+              "kind": "loader",
+              "name": "__dirname",
+              "at": "load",
+              "answer": "repository"
+            }
+          }
+        },
+        {
+          "kind": "new:coverage",
+          "phase": "test",
+          "reason": "a loader binding `root` is read without a trap"
+        }
+      ],
+      "absent": [
+        "new:proposed-test"
+      ]
     },
     {
       "file": "build-env.ts",
@@ -201,18 +260,56 @@
     {
       "file": "generated.ts",
       "unit": "f",
-      "verdict": "ASK",
-      "environmentClass": "missing generated output",
-      "phase": "link",
-      "inputs": 0
+      "verdict": "NEW",
+      "inputs": 30,
+      "records": [
+        {
+          "kind": "new:world",
+          "rows": {
+            "0": {
+              "kind": "generated",
+              "name": "./generated/output",
+              "at": "load",
+              "answer": "handle"
+            }
+          }
+        },
+        {
+          "kind": "new:coverage",
+          "phase": "draw",
+          "reason": "a generated module binding `generated` is read without a trap"
+        }
+      ],
+      "absent": [
+        "new:proposed-test"
+      ]
     },
     {
       "file": "bundle.ts",
       "unit": "f",
-      "verdict": "ASK",
-      "environmentClass": "missing generated output",
-      "phase": "link",
-      "inputs": 0
+      "verdict": "NEW",
+      "inputs": 30,
+      "records": [
+        {
+          "kind": "new:world",
+          "rows": {
+            "0": {
+              "kind": "generated",
+              "name": "./compiler.bundle",
+              "at": "load",
+              "answer": "handle"
+            }
+          }
+        },
+        {
+          "kind": "new:coverage",
+          "phase": "draw",
+          "reason": "a generated module binding `generated` is read without a trap"
+        }
+      ],
+      "absent": [
+        "new:proposed-test"
+      ]
     },
     {
       "file": "external-alias/main.ts",
@@ -238,5 +335,5 @@
       "faults": 0
     }
   ],
-  "why": "New units have no equality lemma. Only local link failures refuse; evaluation failures ask and input exceptions count as faults."
+  "why": "New units have no equality lemma. Only local link failures refuse; evaluation failures ask and input exceptions count as faults. Since lane w9cs (design/w9cs-world-model.md, rule 1 and the table) a module the checkout lacks is the world's unless it is a relative file no build writes: a package no manifest declares (undeclared.ts, kind undeclared: the loader answers it with a handle at load, and the proposed test mocks it as a declared package, rule 4), a build's output (generated.ts under generated/, bundle.ts a *.bundle file: kind generated, a handle; the unit returns the binding, a value read without a trap, so no test, rule 3 and the table's stub none) are NEW where they were ASK(undeclared external package) and ASK(missing generated output); the wrapper's __dirname in a module loaded as ESM (commonjs.ts) is the loader's own, bound at the module's start (kind loader, answer repository), so `root` is a loader binding read without a trap and the unit gets no test, where it was ASK(CommonJS wrapper); require/module/exports keep the class (commonjs-import.ts). Each of these four rows names its world row in new:world (`rows` keyed by the row's place in the record, sorted by count: undeclared.ts's run reads come first) and goes red under LEAN_BREAK=w9cs-world-loader (the four back to ASK) and LEAN_BREAK=w9cs-world-record (no new:world). Since lane w9cs2: a dynamic import of a declared fake keeps the members the file reads (dynamic-fake.ts destructured, dynamic-fake-namespace.ts a bound namespace, dynamic-fake-then.ts a .then callback, dynamic-fake-open.ts a kept promise: every member name the file reads); LEAN_BREAK=w9cs2-dynamic-reads: the fake holds default alone and each throws on every input (30 faults)."
 }

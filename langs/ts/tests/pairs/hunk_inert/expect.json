@@ -1,0 +1,7 @@
+{
+ "why": "Lane w9cw (design/w9cw-hunk-witnesses.md), rule 3. sizes sums its numbers and labels the count. The candidate rewrites the sum as a reduce (hunk 1: the same total on every input) and changes the label (hunk 2: every input differs). The record must say per hunk what lean found: hunk 2 `witness` at the return, hunk 1 `reached, no difference within the bound` (every run ran it), never `witness`; under LEAN_BREAK=hunk-record no record (tests/w9cw-hunk-witnesses.mjs).",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": { "sizes": "WITNESS" }
+}

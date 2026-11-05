@@ -1,0 +1,10 @@
+{
+ "why": "lane w9cl (design/w9cl-untyped-js-parameter.md). A JavaScript parameter with no declared type took `any`: every drawn value was admitted, so a unit no parent holds threw on lean's handle and the throw was a fault admitted only because the parameter is any (cap: `data.toFixed` on a handle). A type is proposed from the parameter's uses and recorded (new:proposed-type): area reads two properties it multiplies ({ width: number; height: number }), summary calls a method on its input, cap compares it with a number (number), badge is passed a JSDoc-typed string by heading in the same file (string); the drawn inputs are admitted by the proposal, so cap's draws are numbers and no fault is claimed. constant never reads its parameter: no proposal, the parameter stays any. LEAN_BREAK=w9cl-proposed-type restores `any` (tests/w9cl-untyped-js.mjs).",
+ "candidateOnly": [
+  { "file": "candidate.js", "unit": "area", "verdict": "NEW", "records": [{ "kind": "new:proposed-type", "param": "data", "type": "{ width: number; height: number }", "from": ["property"] }] },
+  { "file": "candidate.js", "unit": "summary", "verdict": "NEW", "records": [{ "kind": "new:proposed-type", "param": "data", "type": "{ format: (a0: unknown) => unknown }", "from": ["method-call"] }] },
+  { "file": "candidate.js", "unit": "cap", "verdict": "NEW", "records": [{ "kind": "new:proposed-type", "param": "data", "type": "number" }], "absent": ["new:fault"] },
+  { "file": "candidate.js", "unit": "badge", "verdict": "NEW", "records": [{ "kind": "new:proposed-type", "param": "name", "type": "string", "from": ["call-site"] }] },
+  { "file": "candidate.js", "unit": "constant", "verdict": "NEW", "absent": ["new:proposed-type"] }
+ ]
+}

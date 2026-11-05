@@ -24,7 +24,7 @@ import { namedPromiseHandler } from '../common.mjs'; // a named then, catch or f
 import { openRecordType, OPEN_RECORD_WHY, openRecordIn, nonNullOnAbsent, definiteAssignmentRead, forInKeyOrder } from '../common.mjs';
 import { absenceCarried, absenceHome, payloadRead, payloadStatement, strandedLetReads } from '../common.mjs'; // a value that may be absent: one test with the translator (design/opaque-values.md)
 import { copySourceWhy, copySource } from '../common.mjs'; // a copy of a record's own keys (a spread, Object.assign onto a literal): one test with the value reading and the heap core
-import { typeAssertion, erasedReferenceSlot, assertionHeld } from '../common.mjs'; // a narrowing `as`: one test with the translator
+import { typeAssertion, erasedReferenceSlot, assertionHeld, nonNullHanded } from '../common.mjs'; // a narrowing `as`: one test with the translator
 import { spreadReadWhy, openRecordReadWhy } from '../common.mjs'; // the spreads of a record literal the value reading carries (open-datatype)
 import { untypedThisParam } from '../common.mjs'; // a `this` parameter typed any or unknown, or untyped: one test with the translator
 // untypedJsUnit (common.mjs): a JavaScript unit whose parameter has no declared type, refused as untyped-js by the lint's unit loop and at the head of the translator's emitUnit
@@ -1473,7 +1473,7 @@ export function admissionFindings(file, ranges = null, opts = {}) {
       }
       case K.NonNullExpression: { // `x!` on a value that may be absent is a payload read: carried where the unit's own flow tests it, refused elsewhere
         const id = payloadRead(checker, e);
-        if (id && !payloadStatement(checker, e, id)) v(e, 'non-null-assertion', '`x!` on a value that may be null or undefined checks nothing at run time, and here lean cannot test it first (it reads `x!` only on a parameter or local, in a return, a declaration, an expression statement or an if condition of the function itself, outside loops, try and nested functions); test it (`if (x === undefined) ...`) or give it a default (`x ?? d`)');
+        if (id && !payloadStatement(checker, e, id) && !nonNullHanded(checker, e)) v(e, 'non-null-assertion', '`x!` on a value that may be null or undefined checks nothing at run time, and here lean cannot test it first (it reads `x!` only on a parameter or local, in a return, a declaration, an expression statement or an if condition of the function itself, outside loops, try and nested functions); test it (`if (x === undefined) ...`) or give it a default (`x ?? d`)');
         return expr(e.expression);
       }
       case K.PrefixUnaryExpression:

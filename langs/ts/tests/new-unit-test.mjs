@@ -92,6 +92,15 @@
 //   new-test-static-and-getter exec/new-test.mjs calleeOf/callExpr: a static is called on its class (Meter.parse), a getter
 //                     read (Meter.remaining), a setter assigned (Meter.allowance)
 //
+// (lane w9cq, design/w9cq-load-time-world-values.md) a value a module took from the world at load (pair new_unit_test_load):
+//   w9cq-load-stubs   exec/new-unit.mjs unitWorld/withLoad + exec/new-test.mjs loadsOf/stubsOf: the packages loading asked,
+//                     or the unit reads without a trap, are stubbed at load with handles of lean's kind (userForm: a schema
+//                     built at load; isMissing: a package class read as instanceof's right side; Labels.label: a class a
+//                     DI package decorates, whose method reads a constant set at load)
+//   w9cq-held-bindings exec/new-test.mjs boundOf: a handle the outcome holds is the module binding that holds it (userForm,
+//                     formFor's handed-out function: `schema: userSchema`) or the stub's member (targetOf: an enum member)
+// Its plain check: a binding a behavioural fake set at load (fs-load.ts capped: a file read) keeps its refusal, naming the read.
+//
 //   node tests/new-unit-test.mjs           each check green
 //   node tests/new-unit-test.mjs --break   each check once with its mechanism switched off: every one must be red
 import { spawnSync } from 'node:child_process';
@@ -120,6 +129,9 @@ const run = (unit, file = calc, m = null, n = 24, project = null) => { const k =
 // (lane w9au) the workspace fixture, read with the app package's own tsconfig
 const app = path.join(fixtures, 'imports', 'packages', 'app'), units = path.join(app, 'src', 'units.ts'), address = path.join(app, 'src', 'address.ts');
 const inApp = (unit, m = null, file = units) => run(unit, file, m, 24, path.join(app, 'tsconfig.json'));
+const loadPair = path.join(here, 'pairs', 'new_unit_test_load'), loadFile = path.join(loadPair, 'candidate.ts'); // (lane w9cq)
+const onLoad = (unit, m = null, file = loadFile) => run(unit, file, m, 24, path.join(loadPair, 'tsconfig.json'));
+const loadOk = (t, spec) => !!t && t.world?.loads?.includes(spec) && t.text.includes(`vi.mock(${JSON.stringify(spec)}, () => { const handle = `) && t.check?.passed === t.cases && t.check.world === 0 && t.statements.missed.length === 0;
 const reachReason = (r) => records(r).find((x) => x.kind === 'new:coverage' && x.phase === 'draw')?.reason ?? coverageTest(r)?.reason ?? '';
 
 const checks = [
@@ -180,7 +192,7 @@ const checks = [
     return { ok, detail: text.split('\n').find((l) => /new Response/.test(l))?.trim().slice(0, 140) ?? coverageTest(run('fetchJson', world, m))?.reason ?? 'no response stubbed' };
   }],
   // (lane w9au) an import the reach could not follow is followed as the repository resolves it (design/w9au-import-follow.md)
-  ['reach-resolve', 'an alias of another workspace package\'s own tsconfig is followed (`@lib/tick` from Clock.now): the unit gets a test', (m) => {
+  [null, 'an alias of another workspace package\'s own tsconfig is followed (`@lib/tick` from Clock.now): the unit gets a test (lane w9cs: an alias not followed is an undeclared module the world answers, and its trapped use is no stop, so the row is plain; the gauge row below is the mechanism\'s)', (m) => {
     const r = inApp('later', m); const t = proposed(r);
     const ok = !!t && t.check?.passed === t.cases && t.check.world === 0 && !/cannot follow/.test(reachReason(r));
     return { ok, detail: t ? `cases ${t.cases}, check ${JSON.stringify(t.check)}` : reachReason(r) || 'no record' };
@@ -429,7 +441,7 @@ const checks = [
   }],
   ['new-test-receiver', 'no receiver a test builds: the reason names what stopped each kind (a constructor asking the world where no stub answers; a private name)', (m) => {
     const r = run('Timer.since', membersTimer, m); const c = coverageTest(r);
-    const ok = !proposed(r) && !!c && /names performance \(members-timer\.ts:7\)/.test(c.reason) && /receivers: constructed: 24 of 24 draws admitted; plain object: Timer holds a private name \(#\)/.test(c.reason);
+    const ok = !proposed(r) && !!c && /call performance\.now: a clock no runner fakes by itself|names performance \(members-timer\.ts:7\)/.test(c.reason) && /receivers: constructed: 24 of 24 draws admitted; plain object: Timer holds a private name \(#\)/.test(c.reason); // (lane w9cs) `performance.now()` is a trapped use of a host global the sandbox answers: no reach stop; the writer refuses the clock surface by name
     return { ok, detail: c?.reason ?? 'no coverage record' };
   }],
   ['new-test-receiver', 'a helper only a member of an unexported class calls: the reason names the class', (m) => {
@@ -469,6 +481,43 @@ const checks = [
     const ok = pairs.every(([a, b]) => !!a && !!b && a.text === b.text && JSON.stringify(a) === JSON.stringify(b));
     return { ok, detail: pairs.map(([a, b], k) => `${k ? 'readerAt' : 'normalise'}: ${a && b ? `text ${a.text.length} bytes, ${a.text === b.text ? 'equal' : 'differs'}; record ${JSON.stringify(a) === JSON.stringify(b) ? 'equal' : 'differs'}` : 'no record'}`).join('; ') };
   }],
+  ['w9cq-load-stubs', 'a schema a module builds at load from a package: the package is stubbed at load, the test passes (userForm)', (m) => {
+    const r = onLoad('userForm', m); const t = proposed(r);
+    return { ok: loadOk(t, 'schema-kit'), detail: t ? `loads ${JSON.stringify(t.world.loads)}; check ${JSON.stringify(t.check)}` : coverageTest(r)?.reason ?? 'no record' };
+  }],
+  ['w9cq-load-stubs', 'a package class read as a value (instanceof): the package is stubbed at load (isMissing)', (m) => {
+    const r = onLoad('isMissing', m); const t = proposed(r);
+    return { ok: loadOk(t, '@acme/errors'), detail: t ? `loads ${JSON.stringify(t.world.loads)}; check ${JSON.stringify(t.check)}` : coverageTest(r)?.reason ?? 'no record' };
+  }],
+  ['w9cq-load-stubs', 'a class a DI package decorates at load: the decorator stub keeps the class (Labels.label)', (m) => {
+    const r = onLoad('Labels.label', m); const t = proposed(r);
+    return { ok: loadOk(t, '@acme/di') && /const self = new Labels\(\);/.test(t.text), detail: t ? `loads ${JSON.stringify(t.world.loads)}; cases ${t.cases}; check ${JSON.stringify(t.check)}` : coverageTest(r)?.reason ?? 'no record' };
+  }],
+  ['w9cq-held-bindings', 'a handle the outcome holds is the module binding that holds it (userForm: schema: userSchema)', (m) => {
+    const r = onLoad('userForm', m); const t = proposed(r); const text = t?.text ?? '';
+    const ok = loadOk(t, 'schema-kit') && /^import \{ userSchema \} from '\.\/schema';$/m.test(text) && /schema: userSchema \}\);/.test(text) && t.world.bound.includes('userSchema');
+    return { ok, detail: t ? `bound ${JSON.stringify(t.world.bound)}` : coverageTest(r)?.reason ?? 'no record' };
+  }],
+  ['w9cq-held-bindings', 'a handed-out function whose outcome holds the module\'s package value (formFor)', (m) => {
+    const r = onLoad('formFor', m); const t = proposed(r); const text = t?.text ?? '';
+    const ok = loadOk(t, 'schema-kit') && /expect\(out\(\)\)\.toEqual\(\{ kind: "[^"]*", schema: userSchema \}\);/.test(text) && t.drives.calls >= 1;
+    return { ok, detail: t ? `drives ${JSON.stringify(t.drives)}; bound ${JSON.stringify(t.world.bound)}` : coverageTest(r)?.reason ?? 'no record' };
+  }],
+  ['w9cq-held-bindings', 'a package enum member held as a value is the stub\'s member (targetOf)', (m) => {
+    const r = onLoad('targetOf', m); const t = proposed(r); const text = t?.text ?? '';
+    const ok = loadOk(t, 'enum-kit') && /^import \* as stub_enum_kit from "enum-kit";$/m.test(text) && /target: stub_enum_kit\.Target\.(?:Latest|Legacy) \}/.test(text);
+    return { ok, detail: t ? `bound ${JSON.stringify(t.world.bound)}` : coverageTest(r)?.reason ?? 'no record' };
+  }],
+  [null, 'a binding a behavioural fake set at load (a file read) keeps its refusal, naming the read (fs-load.ts capped)', () => {
+    const r = onLoad('capped', null, path.join(loadPair, 'fs-load.ts')); const c = coverageTest(r);
+    const ok = !proposed(r) && !!c && /set at load, and loading asked the world \(settings\.ts:12; loading: call module:node:fs\.existsSync\)/.test(c.reason);
+    return { ok, detail: c?.reason?.slice(0, 160) ?? 'a test was proposed' };
+  }],
+  [null, 'two runs of the writer on a load-stubbed unit are byte-equal (userForm; targetOf)', () => {
+    const pairs = ['userForm', 'targetOf'].map((u) => [proposed(lean(['--candidate', loadFile, '--unit', u, '--n', '24'], null, path.join(loadPair, 'tsconfig.json'))), proposed(onLoad(u))]);
+    const ok = pairs.every(([a, b]) => !!a && !!b && a.text === b.text && JSON.stringify(a) === JSON.stringify(b));
+    return { ok, detail: pairs.map(([a, b]) => (a && b ? `${a.text.length} bytes ${JSON.stringify(a) === JSON.stringify(b) ? 'equal' : 'differ'}` : 'no record')).join('; ') };
+  }],
   [null, 'two runs of the writer on a script are byte-equal', () => {
     const a = proposed(lean(['--candidate', script, '--unit', 'send', '--n', '24'], null)), b = proposed(run('send', script));
     const ok = !!a && !!b && a.text === b.text && JSON.stringify(a) === JSON.stringify(b);
@@ -477,12 +526,14 @@ const checks = [
 ];
 
 let red = 0;
+const only = process.argv.includes('--only') ? new RegExp(process.argv[process.argv.indexOf('--only') + 1]) : null; // `--only <regex>`: the checks whose mechanism or text matches
 for (const [mechanism, what, check] of checks) {
   if (brk && !mechanism) continue;
+  if (only && !only.test(`${mechanism ?? 'plain'} ${what}`)) continue;
   const r = check(brk ? mechanism : null);
   const pass = brk ? !r.ok : r.ok;
   if (!pass) red++;
   console.log(`| ${mechanism ?? 'plain'} | ${what} | ${brk ? (r.ok ? 'GREEN (not caught)' : 'RED (caught)') : r.ok ? 'PASS' : 'FAIL'} | ${String(r.detail).slice(0, 160)} |`);
 }
-console.log(`new-unit-test${brk ? ' --break' : ''}: ${checks.filter(([m]) => !brk || m).length} checks, ${red} failed`);
+console.log(`new-unit-test${brk ? ' --break' : ''}: ${checks.filter(([m, w]) => (!brk || m) && (!only || only.test(`${m ?? 'plain'} ${w}`))).length} checks, ${red} failed`);
 process.exit(red ? 1 : 0);
