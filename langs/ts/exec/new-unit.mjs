@@ -59,6 +59,9 @@ let activeReading = null, lastEnvironment = null;
 function resolveModule(specifier, from, options) {
   const aliased = activeReading ? configAlias(activeReading, specifier) : null;
   if (aliased?.file) return { file: aliased.file };
+  // (lane w9dq) a virtual sibling (setVirtual: a mutant, the exported copy the self-check imports) resolves as a file beside
+  // the candidate would: by its path, or its path with a source extension (the runner model's test imports it by name)
+  if (specifier.startsWith('.') || path.isAbsolute(specifier)) { const at = path.resolve(path.dirname(from), specifier); const hit = [at, ...['.ts', '.tsx', '.mts', '.cts', '.js', '.mjs', '.cjs', '.jsx'].map((e) => at + e)].find((p) => virtualFiles.has(p)); if (hit) return { file: hit }; }
   const found = resolveFrom(specifier, from, options).resolvedModule; // (lane w9au) the file's own project, a workspace package's source
   // a declared package is provided by the recording environment, without running installed code
   const packageOf = name => name.startsWith('@') ? name.split('/').slice(0, 2).join('/') : /^[a-z][\w-]*:/.test(name) && !broken('w9bb-types-declared') ? name.split(':')[0] : name.split('/')[0]; // `bun:sqlite`: the runtime's package, bun

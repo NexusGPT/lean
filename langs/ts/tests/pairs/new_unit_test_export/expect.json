@@ -1,0 +1,26 @@
+{
+ "why": "lane w9dq (design/w9dq-export-test.md): pickEvery is a top-level function no export names; its only exported caller readSample reaches it inside a catch no drawn input enters, so the through-caller path (lane w9be) completes none of its statements and refused it. With the mechanism the unit's own closed calls are the cases, the test imports pickEvery under the one-line export the proposal adds (needs.export: line 3, `export ` before `function`), and the self-check runs against a sibling holding that edit. LEAN_BREAK=w9dq-export-test: the refusal stands, no test.",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "pickEvery",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "check": {
+      "failed": 0,
+      "world": 0
+     },
+     "needs": {
+      "export": {
+       "name": "pickEvery"
+      }
+     }
+    }
+   ]
+  }
+ ]
+}
