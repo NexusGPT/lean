@@ -2272,7 +2272,7 @@ async function runPairOnce(opts) {
     // the goals (design/w9cw-hunk-witnesses.md, rule 2): past a witness, the targets of the hunks with no witness yet go first
     const un = new Set(unwitnessedHunks()), goals = diffs.length && hunkPlan === sPlan && !broken('hunk-objective') ? new Set(sPlan.targets.filter((t) => sPlan.hunksOfTarget(t).some((h) => un.has(h)))) : null;
     let r;
-    try { r = await searchInputs({ seed, targets: sPlan.targets, start: drawHits, run, changes, maxInputs: n, maxMs: searchMs, keep: !/\bkeep\b/.test(process.env.LEAN_SEARCH_BREAK ?? ''), onDiff, goals }); }
+    try { r = await searchInputs({ seed, targets: sPlan.targets, start: drawHits, run, changes, maxInputs: n, maxMs: searchMs, keep: !/\bkeep\b/.test(process.env.LEAN_SEARCH_BREAK ?? ''), onDiff, goals, proposed: sPlan.literals.proposals }); } // proposed: the hunk proposals (design/w9dk-hunk-proposals.md)
     catch (e) { if (!diffs.length) throw e; r = null; extra.error ??= `search: ${String(e && e.message).slice(0, 160)}`; } // past a witness an error ends the search, never the WITNESS
     if (r) {
       const { witness, recipe, ...rest } = r;
