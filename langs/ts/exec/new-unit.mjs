@@ -92,6 +92,54 @@ function resolveModule(specifier, from, options) {
   }
 }
 
+// (lane w9cs2) what a file reads of a module it imports dynamically (`import('x')`, the specifier a literal): the names it
+// takes of the namespace (`const { a } = await import('x')`, `(await import('x')).a`, `.then(({ a }) => ...)`), the
+// identifiers the namespace is bound to (`const ns = await import('x')`, `.then((ns) => ...)`: read below as a static
+// `import * as ns` is), and `open` when the namespace goes where the file's text does not follow (handed on, returned,
+// a promise kept, a rest or computed key): then every member name the file reads may be an export (memberNames)
+function dynamicReads(sf, specifier) {
+  const names = [], spaces = new Set(); let open = false;
+  const bindTo = (target) => {
+    if (ts.isIdentifier(target)) { spaces.add(target.text); return; }
+    if (!ts.isObjectBindingPattern(target)) { open = true; return; }
+    for (const b of target.elements) { const key = b.propertyName ?? b.name; if (!b.dotDotDotToken && (ts.isIdentifier(key) || ts.isStringLiteralLike(key))) names.push(key.text); else open = true; }
+  };
+  const transparent = (p) => ts.isParenthesizedExpression(p) || ts.isNonNullExpression(p) || ts.isAsExpression(p) || (ts.isSatisfiesExpression?.(p) ?? false);
+  const use = (call) => {
+    let n = call, awaited = false;
+    for (;;) { const p = n.parent; if (p && transparent(p)) n = p; else if (p && ts.isAwaitExpression(p) && !awaited) { awaited = true; n = p; } else break; }
+    const p = n.parent;
+    if (!p || ts.isExpressionStatement(p)) return; // evaluated for its effect alone
+    if (ts.isVariableDeclaration(p) && p.initializer === n) { if (awaited) bindTo(p.name); else open = true; return; }
+    if (ts.isPropertyAccessExpression(p) && p.expression === n) {
+      if (awaited) { names.push(p.name.text); return; }
+      if (['then', 'catch', 'finally'].includes(p.name.text) && ts.isCallExpression(p.parent) && p.parent.expression === p) {
+        if (p.name.text !== 'then') return;
+        const cb = p.parent.arguments[0];
+        if (cb && (ts.isArrowFunction(cb) || ts.isFunctionExpression(cb))) { if (cb.parameters[0]) bindTo(cb.parameters[0].name); return; }
+      }
+      open = true; return;
+    }
+    if (ts.isElementAccessExpression(p) && p.expression === n && awaited && ts.isStringLiteralLike(p.argumentExpression)) { names.push(p.argumentExpression.text); return; }
+    open = true;
+  };
+  const visit = (n) => { if (ts.isCallExpression(n) && n.expression.kind === ts.SyntaxKind.ImportKeyword && n.arguments[0] && ts.isStringLiteralLike(n.arguments[0]) && n.arguments[0].text === specifier) use(n); ts.forEachChild(n, visit); };
+  visit(sf);
+  return { names, spaces, open };
+}
+// every member name a file reads (`x.a`, `const { a } = x`): the exports a module may be read by when lean cannot tell
+// which of the file's values it is
+function memberNames(sf) {
+  const names = [];
+  const walk = (n) => {
+    if (ts.isPropertyAccessExpression(n)) names.push(n.name.text);
+    if (ts.isObjectBindingPattern(n)) for (const b of n.elements) { const key = b.propertyName ?? b.name; if (!b.dotDotDotToken && (ts.isIdentifier(key) || ts.isStringLiteralLike(key))) names.push(key.text); }
+    ts.forEachChild(n, walk);
+  };
+  walk(sf);
+  return names;
+}
+
 // the position of the first top-level statement of an emitted module that awaits (an await expression or a for await
 // outside every function), or null: the module evaluates up to there before it waits on anything
 const BODY_TURNS = 8;
@@ -326,7 +374,6 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
       if (bindings && ts.isNamespaceExport(bindings)) whole = true;
       if (st.importClause?.name) spaces.add(st.importClause.name.text);
     }
-    const bound = names.length; // the names bound by import or export; a namespace import reads any member below
     // (lane w9cs) the members the file reads on the module's own identifiers (`fs.readFileSync`, `const { join } = path`):
     // the synthetic module's exports, each read once at link. Before, every property name of the whole file was an
     // export of every faked module it imports, and each was a request on the trace at link (`get module:node:path.push`,
@@ -340,8 +387,15 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
       }
       ts.forEachChild(n, walk);
     };
+    // (lane w9cs2) a dynamic import's namespace is the module's exports as a static one is: what the file reads of it is
+    // an export (dynamicReads); a namespace it lets go is read where lean cannot follow, so every member name the file
+    // reads is one, the rule every faked module had before w9cs narrowed it to the module's own identifiers
+    const dynamic = referencing.leanSource && !broken('w9cs2-dynamic-reads') ? dynamicReads(referencing.leanSource, specifier) : null;
+    if (dynamic) { names.push(...dynamic.names); for (const s of dynamic.spaces) { spaces.add(s); whole = true; } }
+    const bound = names.length; // the names bound by import or export; a namespace import reads any member below
     if (referencing.leanSource && spaces.size) walk(referencing.leanSource);
     { const set = links.get(specifier) ?? new Set(); links.set(specifier, set); for (const n of whole ? names : names.slice(0, bound)) if (/^[A-Za-z_$][\w$]*$/.test(n) && n !== 'default') set.add(n); }
+    if (dynamic?.open) names.push(...memberNames(referencing.leanSource));
     return fake(specifier, names, resolved.kind ?? null);
   }
   // (lane w9cs) a name the module's evaluation reads that no scope declares and the sandbox does not give: wherever the
