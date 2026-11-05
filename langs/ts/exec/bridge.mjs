@@ -21,6 +21,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { ts } from '../common.mjs';
 import { render } from './fake.mjs';
+import { broken } from '../break.mjs';
 
 // names never handed a bridge fake although no lib declares them: hooks a browser extension sets, absent in an app's
 // own mount, so `window.__REDUX_DEVTOOLS_EXTENSION__ && ...` takes the branch the app takes without the extension
@@ -52,11 +53,22 @@ export const bridgePresent = (env, name) => createHash('sha256').update(`${env.s
 // the global object the unit's code sees by name (`window`, `globalThis`, `global`): the sandbox's own object, with a
 // bridge fake for a bridge name it does not hold and the input sets; a write lands on the object, after which the name is
 // the app's value
+// (lane w9dh, design/w9dh-pass-bounded.md) a name the draws hold absent on every input (a hook a browser extension sets,
+// BRIDGE_DENY) that the sandbox does not hold is read as an answer of the world, absent: every draw takes the branch the
+// app takes without it, as before, and the world search may set it present (a bridge fake) or null, the same on both
+// sides, as it sets any answer a run consumed, so a unit that rests on the hook (the extension's own backend) is run past
+// its guard. LEAN_BREAK=w9dh-absent-global: the read is no answer, never set
+const worldAbsent = (env, t, prop) => typeof prop === 'string' && BRIDGE_DENY.has(prop) && !(prop in t) && !env.loading && !broken('w9dh-absent-global');
+function absentAnswer(env, prop) {
+  const p = `global:${prop}`, set = env.worldSet?.get(p);
+  env.answered?.push({ path: p, kind: set ?? 'undefined' });
+  return set === 'fake' ? bridgeFake(env, p) : set === 'null' ? null : undefined;
+}
 export function bridgeGlobal(env, g) {
   const named = (t, prop) => !(prop in t) && isBridgeName(prop) && bridgePresent(env, prop);
   return new Proxy(g, {
-    get(t, prop, receiver) { if (named(t, prop)) return bridgeFake(env, `global:${prop}`); return Reflect.get(t, prop, receiver); },
-    has(t, prop) { return prop in t || named(t, prop); },
+    get(t, prop, receiver) { if (named(t, prop)) return bridgeFake(env, `global:${prop}`); if (worldAbsent(env, t, prop)) return absentAnswer(env, prop); return Reflect.get(t, prop, receiver); },
+    has(t, prop) { return prop in t || named(t, prop) || (worldAbsent(env, t, prop) && env.worldSet?.get(`global:${prop}`) === 'fake'); },
   });
 }
 

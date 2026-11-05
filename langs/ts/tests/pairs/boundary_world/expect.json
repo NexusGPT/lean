@@ -1,0 +1,8 @@
+{
+ "why": "An ordered comparison on an answer of the world (exec/compared.mjs comparedTable `cmp` rows, changedConversions; exec/search.mjs searchWorld worldInfect; lane w9dh). Batches.keyOf reads `scenes.lookup(id).count` from a package lean fakes and compares it `> 2`; the candidate writes `>= 2`. They differ only on a count of 2, which no answer of the fake's menu is, so no draw infects and the world search has no climb to start: PASS-bounded on cc324c1c28. The read the changed comparison holds is set to the number it is compared against on the draws in turn (within the infection's half of the budget); 2 takes the candidate's branch alone (WITNESS, source: world). Under LEAN_BREAK=w9dh-world-boundaries it is PASS-bounded again.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": { "Batches.keyOf": "WITNESS" },
+ "break": [{ "mechanism": "w9dh-world-boundaries", "b": { "Batches.keyOf": "PASS-bounded" } }]
+}
