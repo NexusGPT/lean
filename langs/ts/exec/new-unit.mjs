@@ -1347,7 +1347,7 @@ function unitWorld(reading, unit, loaded, options = null, { own = false } = {}) 
   const note = (entry, specs) => { if (out.length < 3) out.push(entry); const was = notes.has(entry) ? notes.get(entry) : []; notes.set(entry, was && specs ? [...new Set([...was, ...specs])] : null); if (!notes.get(entry) && !STUB_NAMES.test(entry)) open = false; };
   let open = !broken('w9cq-load-stubs'), past = null, capped = false; const read = new Set(); // the files whose owners the walk read
   const full = () => { if (out.length < 3) return false; past ??= { walked: walked.size, files: new Set(read) }; return !open || capped; };
-  const beyond = (o) => { if (!past || !open || capped) return false; if (!past.files.has(o.getSourceFile()) || walked.size - past.walked >= REACH_OWNERS) capped = true; return capped; };
+  const beyond = (o) => { if (!past || !open || capped) return false; if (!past.files.has(o.getSourceFile()) || walked.size - past.walked >= REACH_OWNERS) { capped = true; cappedAt = !past.files.has(o.getSourceFile()) ? `at ${path.basename(o.getSourceFile().fileName)}, a file it had not read` : `past ${REACH_OWNERS} owners`; } return capped; }; let cappedAt = null; // (lane w9do) which bound stopped it, for the refusal
   const importedMemo = new Map(); // one reading per file: a file's imports are resolved once, however many reads note it
   const importedSpecs = (f) => { if (importedMemo.has(f)) return importedMemo.get(f); const specs = []; for (const st of f.statements) if (ts.isImportDeclaration(st) && ts.isStringLiteralLike(st.moduleSpecifier) && st.importClause && !st.importClause.isTypeOnly && fakedIn(f).has(st.moduleSpecifier.text)) specs.push(st.moduleSpecifier.text); const r = specs.every((x) => faked.has(x)) ? specs : null; importedMemo.set(f, r); return r; };
   // (lane w9au) an import of a file the run did not link is what the loader would link it as (importSurface)
@@ -1420,7 +1420,12 @@ function unitWorld(reading, unit, loaded, options = null, { own = false } = {}) 
   // (lane w9do rule 1) the requests that closed the load stubs, kept beside the entries whenever an entry rests on the load,
   // so a refusal on any entry names them (new-test.mjs worldOf)
   const r = withLoad([...new Set(out)], { notes, loadSpecs, loaded, complete: open && !capped });
-  if (ask.closed.length && [...notes.keys()].some((e) => e.includes('the load stubs are closed by'))) Object.defineProperty(r, 'closedBy', { value: ask.closed, enumerable: false });
+  // what closed them: the load's own requests (loadAsk), every entry of the reach no stub at load answers, and a walk its
+  // bounds stopped before it read the reach whole (REACH_OWNERS, a file it had not read)
+  if (!broken('w9do-load-reasons') && [...notes.keys()].some((e) => e.includes('and loading asked the world ('))) {
+    const by = [...ask.closed, ...[...notes].filter(([e, v]) => v === null && !STUB_NAMES.test(e) && !e.includes('the load stubs are closed by')).map(([e]) => e), ...(capped ? [`the reach not read whole (its walk stopped ${cappedAt ?? `past ${REACH_OWNERS} owners`})`] : [])];
+    if (by.length) Object.defineProperty(r, 'closedBy', { value: by, enumerable: false });
+  }
   return r;
 }
 const REACH_OWNERS = 64; // (lane w9cq) the owners the walk reads past its first three entries (design/w9cq-load-time-world-values.md)

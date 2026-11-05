@@ -228,8 +228,8 @@ function madeHandle(a, surface) {
 // (lane w9do, design/w9do-load-answers.md rule 1) the requests that closed the load stubs (new-unit.mjs unitWorld `closedBy`, or
 // this input's own load: `c.load.closed`), when the entry shown does not name them. LEAN_BREAK=w9do-load-reasons: none
 function loadClosers(c, g) {
-  const by = c.load?.closed?.length ? c.load.closed : c.world?.graph?.closedBy;
-  return by?.length && !broken('w9do-load-reasons') && !g.includes('the load stubs are closed by') ? `; the load stubs are closed by: ${by.join(', ')}` : '';
+  const by = (c.load?.closed?.length ? c.load.closed : c.world?.graph?.closedBy ?? []).filter((x) => x !== g && !g.includes(x));
+  return by.length && !broken('w9do-load-reasons') ? `; the load stubs are closed by: ${by.join('; ')}` : '';
 }
 export const asksWorld = (c, spied = new Set()) => { const w = worldBeyond(c, spied); return !!w && !!(w.trace.length || w.answers.length || w.pending?.length || w.graph?.length); };
 export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], spied = new Set(), loads = null, kinds = null } = {}) {

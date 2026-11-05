@@ -32,6 +32,10 @@ The closer is the environment, not the package.
      `op path` once) and the restated answers (`answers`).
    - The entry text keeps its first request and appends the list:
      `(settings.ts:2; loading: get module:process.env; the load stubs are closed by: call module:node:os.homedir)`.
+   - The load's requests are not the only closers. A reach entry no stub at load answers (a builtin binding read
+     without a trap, a dynamic import) closes them too. So does a walk its bounds stopped (w9cq's `REACH_OWNERS`, or
+     a file the walk had not read, named). `closedBy` lists all three kinds whenever an entry of the reach rests on
+     the load.
    - The reach array keeps the list as a non-enumerable `closedBy`. The writer appends it to whichever entry its
      refusal shows, so the list appears even when the entry shown is another one (a builtin binding read without a
      trap).
@@ -65,6 +69,14 @@ Not done: a quiet or pure model call at load (`os.homedir()`, `os.tmpdir()`, `fs
 clock and Math.random at load. The census found none of them closing a measured unit's load stubs. Restating a
 builtin's call at load also needs a partial module mock (the rest of `node:os` kept), which the per-case module stub
 does not write today. These stay closers, named by rule 1.
+
+## Measured
+
+cline#13857 m1 and m2 (hour run w9do-1, lean 9fde81365c): 0 of 2 rendered. With rule 2 the environment no longer
+closes the load stubs (the reason's "closed by" list is empty). With rule 1 widened, `CloudSessionManager.send`'s
+refusal names the closer that remains: `the reach not read whole (its walk stopped at hub.ts, a file it had not read)`.
+That bound is w9cq's cost bound on the walk, not this lane's. `mergePromptEvidence` is refused earlier: no drawn call
+through `send` completes a statement of it (line 944).
 
 ## Breaks
 
