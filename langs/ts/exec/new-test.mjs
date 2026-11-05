@@ -484,11 +484,12 @@ const memberOfCase = (c, own) => (c && viaOf(c) ? viaOf(c).member ?? null : own)
 // LEAN_BREAK=new-test-static-and-getter: a static member is read on `self` and an accessor called, as a method is
 export function calleeOf(c, binding, own) {
   const m = memberOfCase(c, own), b = (c && viaOf(c)?.binding) ?? binding;
-  if (!m) return b;
+  if (!m || m.ctor) return b; // (lane w3e) a constructor unit is called as its class: `new C(...)` (callExpr)
   return `${m.isStatic && !broken('new-test-static-and-getter') ? b : 'self'}${ident(m.name) && !m.hidden ? `.${m.name}` : `[${JSON.stringify(m.name)}]`}`;
 }
 // the expression of the call: a getter is read, a setter assigned (a statement: `self.x = v;`), a method called
 export function callExpr(callee, m, args) {
+  if (m?.ctor) return `new ${callee}(${args.join(', ')})`; // (lane w3e) the construction is the call
   if (broken('new-test-static-and-getter')) return `${callee}(${args.join(', ')})`;
   if (m?.accessor === 'get') return callee;
   if (m?.accessor === 'set') return `${callee} = ${args[0] ?? 'undefined'}`;
@@ -497,7 +498,7 @@ export function callExpr(callee, m, args) {
 // the line that builds the receiver: the class's constructor on the drawn arguments, or an object of the class's prototype
 // holding the fields the call read (its input stub, `input_this`); none for a static member or a function
 export function receiverLine(c, binding, src) {
-  const r = c.receiver; if (!r || (r.kind === 'static' && !broken('new-test-static-and-getter'))) return null;
+  const r = c.receiver; if (!r || r.made || (r.kind === 'static' && !broken('new-test-static-and-getter'))) return null; // (lane w3e) a constructor unit's call builds it
   if (r.kind === 'static') return `const self = new ${viaOf(c)?.binding ?? binding}();`; // LEAN_BREAK=new-test-static-and-getter: a receiver for a static too
   const cls = viaOf(c)?.binding ?? binding;
   if (r.kind === 'constructed') return `const self = new ${cls}(${(r.argsShown ?? r.args ?? []).map(src).join(', ')});`;
@@ -505,11 +506,17 @@ export function receiverLine(c, binding, src) {
 }
 // the receiver's own fields after the call (new-unit.mjs memberCases `left`), asserted after its outcome where they print
 // as values; the mutant loop compares the same fields (leftShown)
-export const leftShown = (c) => Object.fromEntries(Object.entries(c.left ?? {}).filter(([, v]) => stubPrintable(v)));
+// (lane w3e) the instance a constructor unit builds is its outcome: its own keys, in the order it made them, then the fields.
+// The order is of the keys lean saw (`ref`, the case's own instance), among the instance's: a base class the repository's
+// environment supplies (a DOM's Event) may add keys of its own that the sandbox's does not
+const OWN_KEYS = ' own keys'; // no field's name the test reads (`self[k]`): the own keys are asserted through Object.keys(self)
+export const leftShown = (c, ref = c) => ({ ...(c.receiver?.made && c.left ? { [OWN_KEYS]: Object.keys(c.left).filter((k) => Object.hasOwn(ref.left ?? {}, k)) } : {}), ...Object.fromEntries(Object.entries(c.left ?? {}).filter(([, v]) => stubPrintable(v))) });
 export function wroteLines(c, style, src) {
   if (!c.receiver || c.receiver.kind === 'static') return [];
+  if (c.receiver.made && Object.hasOwn(c.outcome ?? {}, 'threw')) return []; // (lane w3e) a constructor that threw built no instance
   const out = [];
   for (const [k, v] of Object.entries(leftShown(c))) {
+    if (k === OWN_KEYS) { const keys = `Object.keys(self).filter((k) => ${src(v)}.includes(k))`; out.push(style === 'expect' ? `expect(${keys}).toEqual(${src(v)});` : `assert.deepStrictEqual(${keys}, ${src(v)});`); continue; }
     if (!stubPrintable(v)) continue;
     const at = `self[${JSON.stringify(k)}]`;
     out.push(style === 'expect' ? `expect(${at}).${holdsUndefined(v) ? 'toStrictEqual' : 'toEqual'}(${src(v)});` : `assert.deepStrictEqual(${at}, ${src(v)});`);
@@ -546,12 +553,13 @@ export function testText({ unit, binding, defaultExport, importFrom, dialect, ca
       const call = callOf(c), threw = Object.hasOwn(c.outcome, 'threw');
       const err = threw ? c.outcome.threw : null, message = err && typeof err === 'object' ? String(err.message ?? '') : String(err ?? '');
       const setter = memberOfCase(c, own)?.accessor === 'set' && !broken('new-test-static-and-getter');
-      name = nameOf(threw ? `${short(call, 60)} throws` : setter ? short(call, 100) : `${short(call, 60)} -> ${short(toSource(c.outcome.returned, { defs: [], bound: c.bound }), 40)}`);
+      const made = !!memberOfCase(c, own)?.ctor; // (lane w3e) a constructor unit: the instance it builds is its outcome
+      name = nameOf(threw ? `${short(call, 60)} throws` : setter ? short(call, 100) : made ? `${short(call, 80)} builds its instance` : `${short(call, 60)} -> ${short(toSource(c.outcome.returned, { defs: [], bound: c.bound }), 40)}`);
       for (const def of c.shared.defs) body.push(`    ${def}`);
       if (recv) body.push(`    ${recv}`);
-      if (setter) { // (lane w9bj) a setter is an assignment: what it leaves on the receiver is its outcome
+      if (setter || made) { // (lane w9bj) a setter is an assignment: what it leaves on the receiver is its outcome; (lane w3e) so is a construction
         if (threw) body.push(d.style === 'expect' ? `    expect(() => { ${call}; }).toThrow(${JSON.stringify(message)});` : `    assert.throws(() => { ${call}; }, { message: ${JSON.stringify(message)} });`);
-        else body.push(`    ${call};`);
+        else body.push(made ? `    const self = ${call};` : `    ${call};`);
       } else if (d.style === 'expect') {
         if (threw) body.push(awaits ? `    await expect(${call}).rejects.toThrow(${JSON.stringify(message)});` : `    expect(() => ${call}).toThrow(${JSON.stringify(message)});`);
         else { const m = holdsUndefined(c.outcome.returned) ? 'toStrictEqual' : 'toEqual'; body.push(awaits ? `    await expect(${call}).resolves.${m}(${toSource(c.outcome.returned, c.shared)});` : `    expect(${call}).${m}(${toSource(c.outcome.returned, c.shared)});`); }
@@ -684,10 +692,14 @@ export function handedBody(c, { binding, dialect, isAsync, handedParams = null, 
     return [`expect(${expr}).${holdsUndefined(v) ? 'toStrictEqual' : 'toEqual'}(${src(v)});`];
   };
   const assertThrow = (ex, err, awaited) => { const m = JSON.stringify(errorText(err)); if (awaited) async = true; return expectStyle ? (awaited ? `await expect((async () => ${ex})()).rejects.toThrow(${m});` : `expect(() => ${ex}).toThrow(${m});`) : (awaited ? `await assert.rejects(async () => ${ex}, { message: ${m} });` : `assert.throws(() => ${ex}, { message: ${m} });`); };
-  const call = `${binding}(${(c.argsShown ?? c.args).map((a) => src(a)).join(', ')})`; // (lane w9al) an input handle by its stub's name
+  const call = `${member?.ctor ? 'new ' : ''}${binding}(${(c.argsShown ?? c.args).map((a) => src(a)).join(', ')})`; // (lane w9al) an input handle by its stub's name; (lane w3e) a constructor unit is constructed
   body.push(...pre);
   { const recv = receiverLine(c, classBinding, (a) => src(a)); if (recv) body.push(recv); } // (lane w9bj) after the spies its constructor may be handed
-  if (Object.hasOwn(c.outcome, 'threw')) {
+  if (member?.ctor && !Object.hasOwn(c.outcome, 'threw')) {
+    // (lane w3e) a constructor handed a callback: the instance it builds is bound and its fields asserted (below)
+    if (c.drives.length) throw refuse('driveShape', 'a constructor that hands out a function');
+    body.push(`const self = ${call};`);
+  } else if (Object.hasOwn(c.outcome, 'threw')) {
     if (c.drives.length || anyHandle(c.outcome.threw)) throw refuse('thrownHandle', 'a thrown value that holds a function');
     body.push(assertThrow(call, c.outcome.threw, isAsync));
   } else if (!c.drives.length && !anyHandle(c.outcome.returned)) {
@@ -798,7 +810,7 @@ async function killsOf({ candidate, unit, spec, cases, seed, ms, load, project, 
       const requests = requestsOf(o), asked = JSON.stringify(requests.map(({ op, path: p, args }) => ({ op, path: p, args }))), was2 = JSON.stringify(c.world?.trace ?? []);
       if (asked !== was2) { entry.killer = c.i; entry.how = c.world ? 'other requests of the world' : 'asked the world'; break; }
       if (c.callbacks && JSON.stringify(callbackCalls([...c.args, ...(c.receiver?.args ?? [])], requests, env, { others: true })) !== JSON.stringify(c.callbacks)) { entry.killer = c.i; entry.how = 'different calls of a callback'; break; }
-      if (left && c.left && JSON.stringify(leftShown({ left })) !== JSON.stringify(leftShown(c))) { entry.killer = c.i; entry.how = 'the receiver left otherwise'; break; } // (lane w9bj) its fields, as the test asserts them
+      if (left && c.left && JSON.stringify(leftShown({ left, receiver: c.receiver }, c)) !== JSON.stringify(leftShown(c))) { entry.killer = c.i; entry.how = 'the receiver left otherwise'; break; } // (lane w9bj) its fields, as the test asserts them
       if (JSON.stringify(driveView(o.drives)) !== JSON.stringify(driveView(c.drives))) { entry.killer = c.i; entry.how = 'a handed-out function did otherwise'; break; }
     }
     planted.push(entry);
@@ -923,7 +935,7 @@ async function throughCallers({ candidate, unit, reading, drawCaller, listed, at
 // admitted calls and what stopped the rest (a constructor not admitted, one that threw, with its message)
 export function receiverNote(receivers) {
   const label = { constructed: 'constructed', object: 'plain object', static: 'static' };
-  return Object.entries(receivers).map(([k, t]) => `${label[k] ?? k}: ${t.refused ?? t.skipped ?? `${t.admitted} of ${t.draws} draws admitted${t.ctorNotAdmitted ? `, ${t.ctorNotAdmitted} with constructor arguments its types do not admit` : ''}${t.ctorThrew ? `, ${t.ctorThrew} whose constructor threw (${t.error ?? ''})` : ''}${t.harness ? `, stopped: ${t.harness}` : ''}${t.budget ? `, ${t.budget}` : ''}`}`).join('; ');
+  return Object.entries(receivers).map(([k, t]) => `${label[k] ?? k}: ${t.refused ?? t.skipped ?? `${t.admitted} of ${t.draws} draws admitted${t.standIn ? ` (${t.standIn} through a stand-in, lean's handle for a type it cannot read)` : ''}${t.ctorNotAdmitted ? `, ${t.ctorNotAdmitted} with constructor arguments its types do not admit` : ''}${t.ctorThrew ? `, ${t.ctorThrew} whose constructor threw (${t.error ?? ''})` : ''}${t.harness ? `, stopped: ${t.harness}` : ''}${t.budget ? `, ${t.budget}` : ''}`}`).join('; ');
 }
 const CALLER_DRAWS = 100000; // a case's index through its caller: the caller's rank times this, plus its draw (each draw's seed is its own)
 
