@@ -28,7 +28,8 @@ import { spawnCollect } from '../exec/capped.mjs';
 import { dafnyVerifyArgs, outOfResourceLines } from '../exec/dafny-args.mjs';
 import { declarations, parseType, splitTop, legendOf } from '../conformance/dafny-text.mjs';
 import { dn } from '../common.mjs';
-import { breakList } from '../break.mjs';
+import { breakList, broken } from '../break.mjs';
+import { rationalDouble } from '../exec/binary64.mjs';
 
 // the longest sequence whose elements are named in the second extraction
 export const CEX_ELEMENTS = 64;
@@ -209,8 +210,10 @@ const absenceIn = (tsType, optional = false) => { if (typeof tsType !== 'string'
 export function jsOf(x, { spec = null, none = 'undefined' } = {}) {
   switch (x.k) {
     case 'unit': return undefined;
-    case 'int': { if (x.big) return x.v; const n = Number(x.v); return BigInt(n) === x.v ? n : x.v; }
-    case 'real': return Number(x.num) / Number(x.den);
+    // a model integer a unit reads as a number is the double binary64 rounds it to (ToNumber of a BigInt), never a BigInt
+    // handed to a number parameter; a rational is rounded once (exec/binary64.mjs). tests/break.mjs number-cex-exact
+    case 'int': { if (x.big) return x.v; const n = Number(x.v); return BigInt(n) === x.v || !broken('number-cex-exact') ? n : x.v; }
+    case 'real': return broken('number-cex-exact') ? Number(x.num) / Number(x.den) : rationalDouble(x.num, x.den);
     case 'bool': return x.v;
     case 'char': return x.v;
     case 'seq': return x.str ? x.items.map((c) => c.v).join('') : x.items.map((e) => jsOf(e, { spec: spec?.of ?? null }));

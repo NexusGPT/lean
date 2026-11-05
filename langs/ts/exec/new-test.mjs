@@ -17,11 +17,12 @@ import { HANDED_CALL } from './spec.mjs';
 import { pickUnit, observe } from './run.mjs';
 import { Environment, render } from './fake.mjs';
 import { sitesOf, mutate } from './mutate.mjs';
-import { setVirtual, callbackCalls, handedDraws, requestsOf, exportKind, classExport } from './new-unit.mjs';
+import { setVirtual, callbackCalls, handedDraws, requestsOf, exportKind, classExport, freshInput } from './new-unit.mjs';
 import { ts } from '../common.mjs';
 import { CLOCK_EPOCH } from './record.mjs';
 import { clockBound } from './cpu-clock.mjs'; // (lane w9cx) the mutant loop's bound is CPU time of the thread
 import { addInput, statementTable, summaryOf } from './behaviour.mjs'; // (lane w9ct) the behaviour record the writer prints (design/w9ct-behaviour-records.md)
+import { searchInputs, applyRecipe, recipeText } from './search.mjs'; // (lane w3d) the reach search of the pair path, on the unit's own statements (design/w3d-writer-reach.md)
 
 export const CASES = 12; // the cases a proposed test holds at most (design/constants.md)
 export const MUTANTS = 24; // the mutants planted in the unit at most, every kind once first (design/constants.md)
@@ -857,7 +858,8 @@ async function killsOf({ candidate, unit, spec, cases, seed, ms, load, project, 
         let loaded; try { loaded = await load(virtual, env, {}); } catch (e) { entry.load = String(e?.message ?? e).slice(0, 120); break; }
         const picked = pickUnit(loaded.exports, callSpec, env); if (!picked) { entry.load = 'unit not callable'; break; }
         await new Promise((r) => setImmediate(r)); env.trace.length = 0; env.pending.length = 0; env.calls.clear();
-        const drawn = inputsFor(callSpec, seed, draw, env); const inputs = c.step ? edgeInput(drawn, c.step) : drawn;
+        const drawn = inputsFor(callSpec, seed, draw, env); const inputs = c.recipe ? freshInput(c.step ? edgeInput(drawn, c.step) : drawn) : c.step ? edgeInput(drawn, c.step) : drawn;
+        if (c.recipe && !applyRecipe(inputs, c.recipe)) { entry.load = 'the searched input could not be made again'; break; } // (lane w3d) a searched case: its draw with the search's changes, as the search ran it
         env.argPool = inputs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake);
         env.callAnswers = new Map(); handedDraws(env, c.via ? c.via.spec?.handedParams ?? null : handedParams);
         try { o = await observe({ env, unit: picked }, callSpec, inputs, ms); } catch (e) { entry.killer = c.i; entry.how = `the run failed: ${String(e?.message ?? e).slice(0, 80)}`; break; }
@@ -993,6 +995,59 @@ async function throughCallers({ candidate, unit, reading, drawCaller, listed, at
   }
   return { cases, tried };
 }
+// ----- (lane w3d, design/w3d-writer-reach.md) the reach search of the writer -----
+// The draws are seeded and blind to the unit's conditions: a statement behind a test of a literal, a boundary or a list
+// length stays uncompleted, and the bar (reach all) refuses the test. The pair path's input search (search.mjs
+// searchInputs, design/w3c-search-inputs.md, w9i-reach) runs here on the unit's own statements: its targets are the
+// statements no usable case completed and the conditions that guard them (new-unit.mjs ownSearch plan: those statements are
+// the search's changed lines), its starts the closed calls with what each completed, its changes the leaves of a draw's
+// input by the declared types (the guarding conditions' literals first). A searched input is kept as a case when it
+// completes a target statement no case completed, asked nothing of the world, meets the gates every case meets (admit),
+// and gives the same case on a second run (the replay). The bounds are the pair path's: the inputs drawn, a share of the
+// unit's seconds (SEARCH_SHARE). Each kept case carries its recipe: the mutant loop replays the draw with its changes.
+// LEAN_BREAK=new-test-search: no search, the writer judges the draws alone
+export const SEARCH_INDEX = 900000; // a searched case's index: past every draw's, caller's (CALLER_DRAWS) and receiver's (new-unit.mjs RECEIVER_DRAWS)
+// a call whose request lean's world left pending: no stub restates it. A call that asked the world and was answered is a
+// case as a drawn one is: it meets the same gates (admit: every request one a stub answers with lean's answer), and its
+// replay must ask the same requests and take the same answers (caseKey holds the world)
+const callAsks = (c) => !!c.world?.pending?.length;
+const caseKey = (c) => JSON.stringify([c.args, c.outcome, c.reached, c.taken, c.drives ?? null, c.callbacks ?? null, c.world ?? null]);
+async function reachSearch({ searchOwn, listed, usable, cases, admit, seed }) {
+  const done = new Set(usable.flatMap((c) => c.reached ?? []));
+  const missed = listed.filter((t) => !done.has(t));
+  if (!missed.length) return null;
+  const plan = searchOwn.plan(missed);
+  // what a call hit, as the search counts it: a statement no usable case completed is not counted for a call the test
+  // cannot hold (its outcome or its requests no test restates), so the search still aims at it from there
+  const usableSet = new Set(usable), miss = new Set(missed);
+  const hitsOf = (c) => new Set([...(c.reached ?? []), ...(c.taken ?? [])].filter((h) => usableSet.has(c) || !miss.has(h)));
+  const T = new Set(plan.targets), got = new Set(cases.filter((c) => !callAsks(c)).flatMap((c) => [...hitsOf(c)]).filter((h) => T.has(h)));
+  const found = new Map(); let replays = 0, unsettled = 0, refused = 0;
+  const run = async (recipe) => {
+    const a = await searchOwn.run(recipe);
+    if (!a?.case || callAsks(a.case)) return { status: 'skip' }; // a call left pending is no case of the search
+    if (![...a.hits].some((h) => T.has(h) && !got.has(h))) return { status: 'equal', hits: a.hits }; // nothing new: a step of the climb, no case
+    const b = await searchOwn.run(recipe); replays++;
+    if (!b?.case || caseKey(a.case) !== caseKey(b.case)) { unsettled++; return { status: 'skip' }; } // not the same case twice: never kept
+    const fresh = (a.case.reached ?? []).filter((t) => missed.includes(t) && !done.has(t));
+    let hits = a.hits;
+    if (fresh.length) { if (admit(a.case, false)) { found.set(JSON.stringify(recipeText(recipe)), { c: a.case, recipe }); fresh.forEach((t) => done.add(t)); } else { refused++; hits = new Set([...a.hits].filter((h) => !miss.has(h) || done.has(h))); } } // a case the test cannot hold: its statements stay targets
+    for (const h of hits) if (T.has(h)) got.add(h);
+    return { status: 'equal', hits };
+  };
+  // the starts: one closed call per path it took (its statements and branch outcomes), the rarest path first, then the
+  // draw's order: the draws are seeded and most take the common path, so a draw that went where few went (a condition's
+  // operand true that the others found false) is the one nearest the statements none completed; searchInputs keeps this
+  // order among starts of equal gain
+  const paths = new Map();
+  for (const c of cases) if (!callAsks(c) && !c.via && !c.receiver && !c.script) { const hits = hitsOf(c); const k = [...hits].sort().join(','); const p = paths.get(k) ?? { input: c.draw ?? c.i, hits, n: 0 }; p.n++; paths.set(k, p); }
+  const start = [...paths.values()].sort((a, b) => a.n - b.n || a.input - b.input).map(({ input, hits }) => ({ input, hits }));
+  const r = await searchInputs({ seed, targets: plan.targets, start, run, changes: (recipe) => searchOwn.changes(recipe, plan.literals), maxInputs: searchOwn.maxInputs, maxMs: searchOwn.ms });
+  const out = [...found.values()].map(({ c, recipe }, k) => ({ ...c, i: SEARCH_INDEX + k, draw: recipe.from, recipe, search: recipeText(recipe) }));
+  const summary = { targets: plan.targets.length, statements: missed.length, completed: missed.filter((t) => done.has(t)).length, tried: r.tried, kept: out.length, replays, unsettled, refused, stop: r.stop, bound: r.bound, recipes: out.map((c) => c.search) };
+  return { cases: out, summary };
+}
+
 // (lane w9bj) what each receiver kind of a member drew, as a reason reads it: a kind refused names why, a drawn one its
 // admitted calls and what stopped the rest (a constructor not admitted, one that threw, with its message)
 export function receiverNote(receivers) {
@@ -1033,7 +1088,7 @@ export function readsAt(candidate, reading, unit, line) {
 //      before any gate reads a case (its own calls cannot be restated: the runner cannot import it);
 //   4. every case, the unit's own or a caller's, then meets the same gates in the same order (lane w9as): inputHandles,
 //      holdsWorld, worldOf, usableCase / handedBody, each through the caller's declaration when the case has one
-export async function writeNewTest({ candidate, sourceName = null, unit, spec, declared = null, handedParams = null, nullable = false, cases: drawn = [], script = null, statements = null, lines = null, seed = 1, ms = 2000, options, load, project, specifiers = [], specifierKinds = null, reading = null, drawCaller = null, drawMember = null, record: behaviourRecord = null }) {
+export async function writeNewTest({ candidate, sourceName = null, unit, spec, declared = null, handedParams = null, nullable = false, cases: drawn = [], script = null, statements = null, lines = null, seed = 1, ms = 2000, options, load, project, specifiers = [], specifierKinds = null, reading = null, drawCaller = null, drawMember = null, searchOwn = null, record: behaviourRecord = null }) {
   // the unit as the repository's runner imports it: a top-level binding the module exports under its own name, or its default
   let exported = spec?.exported ?? null, binding = unit.includes('.') ? null : unit;
   const { runner, dir } = runnerOf(candidate);
@@ -1094,8 +1149,9 @@ export async function writeNewTest({ candidate, sourceName = null, unit, spec, d
     const vd = c.via.spec?.declared;
     return { ...opts, binding: viaOf(c) ? calleeOf(c, binding, own) : opts.binding, member: viaOf(c)?.member ?? null, classBinding: viaOf(c)?.binding ?? binding, handedParams: c.via.spec?.handedParams ?? null, defs: vd?.defs ?? {}, paramNames: (vd?.params ?? c.via.spec?.params ?? []).map((p) => p.name), isAsync: c.isAsync };
   };
-  const usable = cases.filter((c) => {
-    const no = (why, refused = null) => { whys.set(why, (whys.get(why) ?? 0) + 1); if (refused) refusals.push(refused); return false; };
+  // count false (lane w3d): a searched input judged by the same gates, its refusals not counted among the draws'
+  const admit = (c, count = true) => {
+    const no = (why, refused = null) => { if (!count) return false; whys.set(why, (whys.get(why) ?? 0) + 1); if (refused) refusals.push(refused); return false; };
     const spied = new Set((c.callbacks ?? []).map((x) => x.path));
     // (lane w9bj) a receiver's handles: the constructor's drawn arguments (`ctor<k>`), the plain object's fields (`this`)
     const handles = broken('new-test-world') ? [] : inputHandles([...c.args, ...(c.receiver?.args ?? [])], spied);
@@ -1113,7 +1169,17 @@ export async function writeNewTest({ candidate, sourceName = null, unit, spec, d
     if (handles.length) { c.argsShown = inputArgs(c.args, handles); if (c.receiver?.args) c.receiver.argsShown = inputArgs(c.receiver.args, handles); }
     const u = usableCase(c, { ...optsOf(c), stubbed: !broken('new-test-drive-stubs') });
     return u.ok || no(u.why);
-  });
+  };
+  const usable = cases.filter((c) => admit(c));
+  // (lane w3d, design/w3d-writer-reach.md) the statements the usable cases leave uncompleted: the reach search of the pair
+  // path runs on them (reachSearch), each input it keeps a case of the test
+  const search = searchOwn && !through && !own && !scripted && !broken('new-test-search') ? await reachSearch({ searchOwn, listed, usable, cases, admit, seed }) : null;
+  if (search) for (const c of search.cases) {
+    usable.push(c);
+    if (behaviourRecord) addInput(behaviourRecord, { i: c.i, family: 'search', step: c.step ?? null, args: c.args ?? null, receiver: null, admitted: 'yes', outcome: Object.hasOwn(c.outcome ?? {}, 'threw') ? { threw: c.outcome.threw } : { returned: c.outcome?.returned }, completed: c.reached ?? null, taken: c.taken ?? null, asked: false, search: c.search });
+  }
+  if (search) for (const c of search.cases) for (const t of c.reached ?? []) reachedAny.add(t);
+  const searched = search ? { search: search.summary } : {};
   const closed = cases.filter((c) => !c.world).length, asked = cases.length - closed; // a call that asked the world (its own requests, its drives', a callback's, Math.random) is no closed call
   const via = through ? `through ${[...new Set(cases.map((c) => c.via.name))].join(', ')}, ` : ''; // (lane w9be) the calls are the callers'
   // (lane w9bj) a member's reasons name what each receiver kind drew (a constructor not admitted, one that threw, a kind refused)
@@ -1122,7 +1188,7 @@ export async function writeNewTest({ candidate, sourceName = null, unit, spec, d
     if (!cases.length) return cover(own ? `the member ${unit}: no admitted call on a receiver a test builds${recvNote}` : 'no closed call of the unit: every drawn input reached the world or was not admitted by the declared types', own ? { receiver: { class: own.class, tried: receivers } } : {});
     const counted = [...whys].map(([w, n]) => `${n} ${WHY[w]}`).join('; ');
     const why = refusals.length ? ` (needs a stub of a surface no test stubs: ${[...new Set(refusals)].slice(0, 2).join('; ').slice(0, 240)})` : ' (needs a stub)';
-    return cover(via + (asked ? `${cases.length} call(s), ${asked} of them asking lean's world, none a test can restate: ${counted}${why}` : `${closed} closed call(s), none a test can restate by value: ${counted}${why}`) + recvNote, { ...(own ? { receiver: { class: own.class, tried: receivers } } : {}), ...(refusals.length ? { surfaces: [...new Set(refusals)].slice(0, 4) } : {}), ...(through ? { through: { tried: through.tried } } : {}) });
+    return cover(via + (asked ? `${cases.length} call(s), ${asked} of them asking lean's world, none a test can restate: ${counted}${why}` : `${closed} closed call(s), none a test can restate by value: ${counted}${why}`) + recvNote, { ...(own ? { receiver: { class: own.class, tried: receivers } } : {}), ...(refusals.length ? { surfaces: [...new Set(refusals)].slice(0, 4) } : {}), ...(through ? { through: { tried: through.tried } } : {}), ...searched });
   }
   if (!binding) return cover(`the unit ${unit} is a member (a class method or a property): the runner cannot call it by name (needs a stub)`);
   const place = placeOf(candidate, unit, runner, broken('new-test-source-name') ? null : sourceName); // LEAN_BREAK=new-test-source-name: named after the file lean read
@@ -1161,8 +1227,9 @@ export async function writeNewTest({ candidate, sourceName = null, unit, spec, d
   const record = { kind: 'new:proposed-test', unit, file: path.relative(dir, place.file), runner: runner ?? 'unknown (vitest dialect)', dialect, cases: kept.length, closed, usable: usable.length, drives: { cases: kept.filter((c) => c.drives?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.drives?.length ? c.handed?.calls ?? 0 : 0), 0) }, callbacks: { cases: kept.filter((c) => c.callbacks?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.handed?.callbackCalls ?? 0), 0) }, statements: { listed: listed.length, reached: reached.size, lines: listed.map(at), missed: missed.map(at), unreached: unreached.map(at), ...named }, mutants: mutantsOf(kills), ...(scripted ? { script: { runs: cases.length, imported: place.importFrom } } : {}),
     world: { asked, stubs: stubs.stubs, calls: stubs.calls ?? 0, surfaces: [...stubs.surfaces].sort(), ...(refusals.length ? { refused: [...new Set(refusals)].slice(0, 4) } : {}), ...(kept.some((c) => c.loads) ? { loads: [...new Set(kept.flatMap((c) => [...(c.loads ?? [])]))].sort(), bound: [...new Set(kept.flatMap((c) => [...(c.bound?.values() ?? [])].map((b) => b.expr)))].sort() } : {}) }, // (lane w9cq) the packages stubbed at load, the handles stated as bindings
     ...(callers ? { through: { callers: callers.map((c) => c.name), tried: through.tried, reaches: [...reached].map(at) } } : {}),
+    ...searched, // (lane w3d) the reach search's summary: its targets, what the draws reached, the inputs tried and kept, its stop
     ...(own || kept.some((c) => c.receiver) ? { receiver: receiverRecord(kept, own, receivers, ownReach ? unreached.map((t) => ({ line: at(t), reads: readsAt(candidate, reading, unit, at(t)) })) : null) } : {}), text };
-  if (missed.length) return cover(`${via}a test from the ${scripted ? 'script\'s runs' : 'closed calls'} completes ${reached.size} of ${listed.length} statements of the unit (missed: lines ${missed.map(at).join(', ')}): below the bar, no test proposed`, { statements: record.statements, cases: kept.length });
+  if (missed.length) return cover(`${via}a test from the ${scripted ? 'script\'s runs' : search?.cases.length ? 'closed calls and the searched inputs' : 'closed calls'} completes ${reached.size} of ${listed.length} statements of the unit (missed: lines ${missed.map(at).join(', ')}): below the bar, no test proposed`, { statements: record.statements, cases: kept.length, ...searched });
   // the self-check: the text runs under lean's runner model against the candidate; every case passes, the run asks nothing of
   // the world. Through callers, each caller's tests are selected by its own name (runTests reads one unit at a time)
   if (!broken('new-test-check') && load) {

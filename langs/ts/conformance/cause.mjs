@@ -11,6 +11,7 @@ const pastBinary64 = (d) => [...d.replace(BIGINT, '').matchAll(/-?\d{16,}/g)].so
 export function causeOf(d, tsSig, drawn) {
   if (/"\$ref":\d+\}/.test(JSON.stringify(drawn ?? null))) return 'aliased arguments: one object at two places of the input';
   if (/\$negativeZero/.test(d)) return 'signed zero: Node -0, the model 0';
+  if (/model -0(?![\d.])/.test(d)) return 'signed zero: the model -0, Node 0';
   { const b = exactBigints(d); if (b) return `a bigint value difference: the model ${b.model}n, Node ${b.node}n`; }
   if (pastBinary64(d)) return 'an integer past 2^53: the model is exact, Node rounds to binary64';
   if (tsSig?.params?.some((p) => p.rest)) return 'a rest parameter: lane B passes the drawn array as one argument';

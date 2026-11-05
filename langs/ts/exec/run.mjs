@@ -27,6 +27,7 @@ import { captureEnvironment, captureActive, snapshot, witnessRecord, drawSummary
 import { repositoryModule, bootstrapGlobal, repositoryRows } from './repo-map.mjs'; // (lane w9cp) the repository's own map and bootstrap globals (design/w9cp-repository-loader.md)
 import { environmentOf, environmentGlobals, setupFiles as environmentSetup, environmentRows } from './environment.mjs'; // (lane w9cy) the environment the repository's own tests run in, read off its test configuration (design/w9cy-environment-from-test-setup.md)
 import { noteWorld, worldRows, mergeWorldRows, pathKind, globalKind } from './world.mjs'; // (lane w9cs) one model of a value from the outside world: the pair row's provenance rows (design/w9cs-world-model.md rule 5)
+import { asRunnerReads } from './entry-guard.mjs'; // (lane w9dl) the run-as-main guards of a module, read as the runner reads them (design/w9dl-entry-guard.md)
 import { ts, loadProgram, topLevelFunctions, aliasTarget, literalMemberUnits, enclosingUnitName, MODULE_UNIT, moduleStatements, fileClassFieldsDefine } from '../common.mjs';
 import { Environment, render, renderTree, renderDrawn, programConstructor, programBuilt, BudgetError, promiseName, withSite, rememberFunctionSource, setRoots, bindRealm, ownFunction, resetEscapes, openEscapes, closeEscapes, escapeEntry, escapeKey, undecidedDrives, undrivenOf, pauseEscapes, resumeEscapes, canonHandles , enterWorld, behaviouralGlobals } from './fake.mjs';
 import { specOf, findValues, readValues, argsFor, fits } from './spec.mjs';
@@ -808,7 +809,7 @@ export function sandbox(env, root) {
     try { if (!wasLoading) installEnvironment(abs); const out = loadDefining(abs); if (!wasLoading && env.exports === undefined) env.exports = out; return out; } finally { env.loading = wasLoading; crumb.loading = wasCrumb; if (!wasLoading) resetEscapes(env); } // the module has loaded: the unit's functions are numbered from here (fake.mjs resetEscapes)
   }
   function loadInner(abs) {
-    const src = virtualFiles.get(abs) ?? fs.readFileSync(abs, 'utf8');
+    const src = asRunnerReads(virtualFiles.get(abs) ?? fs.readFileSync(abs, 'utf8'), abs, env.environment, virtualFiles.has(abs) ? null : env.environmentDid); // (lane w9dl) a run-as-main guard is false under the runner the environment states (exec/entry-guard.mjs)
     // a script file is read as TypeScript so its imports become requires; a file whose extension fixes its module format
     // (`.mts` ESM, `.cts` CommonJS) is emitted in this loader's format, CommonJS, as a `.ts` file is: TypeScript emits a
     // `.mts` file as ESM whatever `module` says, and its `import` failed the wrapper's load (lane w9di,
@@ -2092,7 +2093,7 @@ async function runPairOnce(opts) {
     const pairs = []; for (const s of [sides.parent, sides.candidate]) for (const m of s.env.siteState.meets ?? []) if (!pairs.some((x) => Object.is(x.a, m.a) && x.at === m.at && JSON.stringify(x.bs) === JSON.stringify(m.bs))) pairs.push(m);
     if (pairs.length) meetsBy.set(meetKey(recipe), { pairs, world: worldMeetChanges(worldLeavesOf(sides.parent.env), pairs, sides.parent.env.untyped ?? new Set()) });
   };
-  const hitsOf = (sides) => new Set([...sides.parent.env.siteState.hits, ...sides.candidate.env.siteState.hits]);
+  const hitsOf = (sides) => { const h = new Set([...sides.parent.env.siteState.hits, ...sides.candidate.env.siteState.hits]); return sPlan?.withSplits ? sPlan.withSplits(h) : h; }; // with the split targets the two sides' outcomes reach (search.mjs searchPlan, lane w9dd)
   // executed (design/w9bd-early-exit.md): whether a run ran the changed code, either side: a value of the changed lines
   // computed (the value probes), or, where the changed lines hold no value to compute, a changed statement completed; null
   // when no probe can tell
@@ -2278,7 +2279,7 @@ async function runPairOnce(opts) {
     // the goals (design/w9cw-hunk-witnesses.md, rule 2): past a witness, the targets of the hunks with no witness yet go first
     const un = new Set(unwitnessedHunks()), goals = diffs.length && hunkPlan === sPlan && !broken('hunk-objective') ? new Set(sPlan.targets.filter((t) => sPlan.hunksOfTarget(t).some((h) => un.has(h)))) : null;
     let r;
-    try { r = await searchInputs({ seed, targets: sPlan.targets, start: drawHits, run, changes, maxInputs: n, maxMs: searchMs, keep: !/\bkeep\b/.test(process.env.LEAN_SEARCH_BREAK ?? ''), onDiff, goals }); }
+    try { r = await searchInputs({ seed, targets: sPlan.targets, start: drawHits, run, changes, maxInputs: n, maxMs: searchMs, keep: !/\bkeep\b/.test(process.env.LEAN_SEARCH_BREAK ?? ''), onDiff, goals, proposed: sPlan.literals.proposals }); } // proposed: the hunk proposals (design/w9dk-hunk-proposals.md)
     catch (e) { if (!diffs.length) throw e; r = null; extra.error ??= `search: ${String(e && e.message).slice(0, 160)}`; } // past a witness an error ends the search, never the WITNESS
     if (r) {
       const { witness, recipe, ...rest } = r;

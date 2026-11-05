@@ -12,12 +12,13 @@ import { Environment, BudgetError, render, programBuilt, escapeEntry, BEHAVIOURA
 import { platformAnswered } from './fakes/web/platform.mjs';
 import { isWorldGlobal, trapAnswered, freeNameAnswered, globalKind, lackingKind, lackingAnswered, moduleKind, quietModule, LOADER_NAMES, BUILTIN_MODELLED, wrapperPrelude, noteWorld, worldRows, mergeWorldRows, registerSandbox, pathKind, assetModule, generatedOutput, installedPath } from './world.mjs'; // (lane w9cs) one model of a value from the outside world (design/w9cs-world-model.md)
 import { bootstrapGlobal, definingFile } from './repo-map.mjs'; // (lane w9cp) a global the repository declares and one pure file of it defines
-import { admitted, member, mismatch, declaration, declaredThrow, edgePlan, edgeInput, refusalAt } from './declared.mjs';
+import { admitted, member, mismatch, declaration, declaredThrow, edgePlan, edgeInput, refusalAt, freshInput } from './declared.mjs';
+export { freshInput };
 import { runTests, TEST_MODULES, ofRunner } from './new-tests.mjs'; // (lane w9dj) ofRunner: the runner's own surface, shared with the writer
 import { specOf, argsFor, HANDED_CALL } from './spec.mjs';
 import { inputsFor } from './gen.mjs';
-import { branchTable, reachTable, probeKeys, branchMarks, unitBranches } from './search.mjs';
-import { setProbes } from './run.mjs';
+import { branchTable, reachTable, probeKeys, branchMarks, unitBranches, changesOf, applyRecipe, SEARCH_SHARE } from './search.mjs';
+import { setProbes, unitSecondsValue } from './run.mjs';
 import { writeNewTest } from './new-test.mjs';
 import { netMode, denyNetwork, networkDenied, sandboxEntry } from './net-deny.mjs';
 import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
@@ -27,6 +28,7 @@ import { projectConfigOf } from '../project-config.mjs'; // the tsconfig that co
 import { boundNow } from './cpu-clock.mjs'; // (lane w9cx) the receiver draws' bound is CPU time of the thread
 import { FAR_GUARD } from './cpu-bounds.mjs';
 import { aliasTarget as configAlias, environmentRow, hostObjects } from './environment.mjs'; // (lane w9cy) the environment the repository's own tests run in, read off its test configuration
+import { asRunnerReads, noteGuards, notedGuards, resetNoted } from './entry-guard.mjs'; // (lane w9dl) the run-as-main guards of a module, read as the runner reads them
 
 const here = fileURLToPath(import.meta.url);
 const compile = { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020, experimentalDecorators: true, emitDecoratorMetadata: false, importHelpers: false, jsx: ts.JsxEmit.ReactJSX };
@@ -173,7 +175,7 @@ function newUnitProbes(abs, unit) {
   const own = unitBranches(sf, unit, table, changed, statements, true).statements.map((t) => `C:${t}`);
   const lines = Object.fromEntries(statements.map((r) => [`C:s${r.id}`, r.line]));
   let stateName = '__lean_site'; while (src.includes(stateName)) stateName += '_';
-  return { abs, entry, statements: own, lines, stateName };
+  return { abs, entry, statements: own, lines, stateName, sf, unit, rows: statements }; // sf, rows: the writer's reach search reads the unit's conditions (ownSearch, lane w3d)
 }
 
 // ----- (lane w9am, design/w9am-handed-functions.md) what a test needs of a call that handed out a function or called one -----
@@ -311,7 +313,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
     }
     let compiled = sources.get(abs);
     if (!compiled) {
-      const src = virtualFiles.get(abs) ?? fs.readFileSync(abs, 'utf8');
+      const src = asRunnerReads(virtualFiles.get(abs) ?? fs.readFileSync(abs, 'utf8'), abs, activeReading, virtualFiles.has(abs) ? null : env.environmentDid); // (lane w9dl) a run-as-main guard is false under the runner the environment states (exec/entry-guard.mjs)
       const sf = ts.createSourceFile(abs, src, ts.ScriptTarget.Latest, true);
       // literal dynamic imports are checked even when their branch is not drawn; their modules are not evaluated here
       let commonjs = /\.c[jt]s$/.test(abs);
@@ -346,6 +348,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
       sources.set(abs, compiled);
     }
     if (compiled.wrapper) noteWorld(env, 'loader', '__dirname', 'load', 'repository');
+    noteGuards(abs, activeReading, virtualFiles.has(abs) ? null : env.environmentDid); // (lane w9dl) a compiled file's guards on this load's record
     const mod = new vm.SourceTextModule(compiled.js, {
       context: host.ctx, identifier: abs,
       initializeImportMeta(meta) {
@@ -554,11 +557,11 @@ function loadFailure(base, failure, inputs, bound) {
 }
 
 export async function runNew(opts) {
-  lastEnvironment = null;
+  lastEnvironment = null; resetNoted();
   const r = await runNewInner(opts);
   // (lane w9cy) the row names the environment the unit ran under (exec/environment.mjs environmentRow): the runner, its
   // config, the kind, the setup files loaded, the globals and aliases taken from it; a child's row carries its own
-  if (lastEnvironment && r && typeof r === 'object' && !r.records?.some((x) => x?.kind === 'new:environment')) { const row = environmentRow(lastEnvironment.reading, lastEnvironment.did); if (row) { r.records = [...(r.records ?? []), { kind: 'new:environment', environment: row }]; if (r.bound && typeof r.bound === 'object') r.bound.environment = row; } }
+  if (lastEnvironment && r && typeof r === 'object' && !r.records?.some((x) => x?.kind === 'new:environment')) { const row = environmentRow(lastEnvironment.reading, { ...lastEnvironment.did, entryGuards: notedGuards() }); /* (lane w9dl) the guards of every load of the run */ if (row) { r.records = [...(r.records ?? []), { kind: 'new:environment', environment: row }]; if (r.bound && typeof r.bound === 'object') r.bound.environment = row; } }
   return r;
 }
 async function runNewInner(opts) {
@@ -574,7 +577,7 @@ async function runNewInner(opts) {
     const box = workerSandbox(opts); // the project's list (sandbox-list.mjs) holds this child as it holds the worker
     // the draws and the parameter trials (lane w9k) bound the runner's CPU time, the paired lane B's rule (run.mjs
     // boundedChild, lane w9bb); a stop or an exit with no result is ASK with the budget it hit or the child's own last words
-    const seconds = Math.max(30, ((n + TRIAL_RUNS) * ms + 10000) / 1000);
+    const seconds = Math.max(30, ((n + TRIAL_RUNS) * ms + 10000) / 1000) + (broken('new-test-search') ? 0 : unitSecondsValue(opts.unitSeconds) * SEARCH_SHARE); // (lane w3d) the writer's reach search takes its share on top
     const child = await boundedChild(process.execPath, [...workerFlagsFrom(box.flags), '--experimental-vm-modules', here, JSON.stringify({ ...opts, sandboxList: undefined, ...(box.spawn ? { sandboxSpawn: box.spawn } : {}) })], { seconds, env: workerEnv(), maxBuffer: 16 * 1024 * 1024 });
     if (child.stderr) process.stderr.write(child.stderr);
     try { const r = JSON.parse(child.stdout); if (box.entry) r.sandboxList = box.entry(r.sandboxSpawned); delete r.sandboxSpawned; return r; }
@@ -759,7 +762,9 @@ async function runNewInner(opts) {
       const exported = exportKind(reading, unit);
       // (lane w9bg) the body's runs are a script's unit's cases; (lane w9bh) a script has no export, so its unit never goes to callers
       const script = exported === false && !broken('new-test-script') && isScript(reading.sf) ? await scriptCases({ abs, options, ms, sources, seed, runs: Math.min(n, SCRIPT_RUNS) }) : null;
-      proposed = await writeNewTest({ candidate: abs, sourceName: opts.sourceName ?? null, unit, spec: { ...spec, exported }, script, decl, declared, handedParams: spec.handedParams ?? null, nullable, cases, record, specifiers: [...fakes].filter((f) => !/^(?:module|global):/.test(f)), specifierKinds: lastKinds, statements: newProbes?.statements ?? null, lines: newProbes?.lines ?? null, seed, n, ms, options, sources, load: (file, env, extra) => loadCandidate(file, env, options, ms, sources, extra), reading, project, drawCaller, drawMember }); }
+      // (lane w3d) the reach search on the unit's own statements, when the closed calls leave some uncompleted
+      const searchOwn = exported && !spec.isMethod && !broken('new-test-search') ? ownSearch({ abs, spec, decl, declared, edgeSteps: plan.slice(0, edges), seed, n, ms, options, sources, nullable, exactOptional, graph: reach.graphWorld ?? [], unitSeconds: opts.unitSeconds }) : null;
+      proposed = await writeNewTest({ candidate: abs, sourceName: opts.sourceName ?? null, unit, spec: { ...spec, exported }, script, decl, declared, handedParams: spec.handedParams ?? null, nullable, cases, record, specifiers: [...fakes].filter((f) => !/^(?:module|global):/.test(f)), specifierKinds: lastKinds, statements: newProbes?.statements ?? null, lines: newProbes?.lines ?? null, seed, n, ms, options, sources, load: (file, env, extra) => loadCandidate(file, env, options, ms, sources, extra), reading, project, drawCaller, drawMember, searchOwn }); }
     catch (e) { proposed = { kind: 'new:coverage', phase: 'test', reason: `the test writer failed: ${String(e?.message ?? e).slice(0, 200)}` }; }
     if (proposed) book.add(proposed, `${proposed.kind} proposed`);
   }
@@ -789,6 +794,57 @@ function callCase(call) {
   if (!world.length) return caseRecord({ ...call, requests, callbacks: callbackCalls(shown, requests, env, { others: joint }) ?? [] });
   const callbacks = graph.length && !joint ? null : callbackCalls(shown, requests, env, { others: joint });
   return !broken('new-test-world') || callbacks?.some((c) => c.calls.length) ? caseRecord({ ...call, requests, callbacks }) : null;
+}
+
+// (lane w3d, design/w3d-writer-reach.md) the writer's reach search (new-test.mjs reachSearch) on the unit itself: its plan
+// reads the statements no case completed as the changed lines of the pair path's search (search.mjs unitBranches), so its
+// targets are those statements and the conditions guarding them, its literals those conditions' first (`near`, `inner`)
+// and the loops that hold them (`grow`); a run is one call as runNew draws it (draw `from`, its edge step, its environment
+// seed), the recipe's changes applied to the input, admitted by the declared types; changes are the input's leaves by the
+// declared parameter types (search.mjs changesOf, lists on). The bounds are the pair path's: the n inputs drawn, SEARCH_SHARE
+// of the unit's seconds in CPU time. null when the unit has no probes or no declaration to change its input by
+function ownSearch({ abs, spec, decl, declared, edgeSteps, seed, n, ms, options, sources, nullable, exactOptional, graph, unitSeconds }) {
+  const P = newProbes;
+  if (!P || !declared || !spec.params?.length) return null;
+  const inputsOf = (from, env) => { const step = from < edgeSteps.length ? edgeSteps[from] : null; const drawn = inputsFor(spec, seed, from, env); return { step, inputs: freshInput(step ? edgeInput(drawn, step) : drawn) }; };
+  return {
+    maxInputs: n, ms: unitSecondsValue(unitSeconds) * 1000 * SEARCH_SHARE,
+    plan(missed) {
+      const ids = new Set(missed.map((t) => Number(t.slice(t.indexOf(':s') + 2))));
+      const lines = new Set(P.rows.filter((r) => ids.has(r.id)).map((r) => r.line)); // a statement's first line: the conditions above it, and its own
+      const b = unitBranches(P.sf, P.unit, P.entry.table, lines, P.rows, true);
+      return { targets: [...missed, ...b.targets.map((t) => `C:${t}`)], literals: { ...b.literals, loops: b.loops } };
+    },
+    async changes(recipe, literals) {
+      const env = new Environment(seed * 7919 + recipe.from); env.shapes = spec;
+      const { inputs } = inputsOf(recipe.from, env);
+      if (!applyRecipe(inputs, recipe)) return [];
+      return changesOf(inputs, spec.params, spec.defs, literals, { lists: true });
+    },
+    async run(recipe) {
+      const env = new Environment(seed * 7919 + recipe.from); env.shapes = spec;
+      let loaded; try { loaded = await loadCandidate(abs, env, options, ms, sources); } catch { return null; }
+      const picked0 = pickUnit(loaded.exports, spec, env); if (!picked0) return null;
+      let sync = false, thenable = false;
+      const picked = { ...picked0, call: (args) => { let r; try { r = picked0.call(args); } catch (e) { sync = true; throw e; } try { thenable = !!r && (typeof r === 'object' || typeof r === 'function') && typeof r.then === 'function'; } catch { /* a value that refuses its members */ } return r; } };
+      await new Promise((r) => setImmediate(r));
+      env.trace.length = 0; env.pending.length = 0; env.calls.clear();
+      const { step, inputs } = inputsOf(recipe.from, env);
+      if (!applyRecipe(inputs, recipe)) return null;
+      env.argPool = inputs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake);
+      const shown = inputs.map((x) => render(x));
+      env.siteState.hits = new Set(); env.callAnswers = new Map();
+      handedDraws(env, spec.handedParams);
+      if (!broken('new-test-world')) env.answers = [];
+      const observation = await observe({ env, unit: picked }, spec, inputs, ms);
+      const answers = env.answers ?? []; env.answers = null;
+      if (observation.harness) return null;
+      if (admitted(declared, inputs, { nullable, exactOptional }) !== 'yes') return null;
+      const world = broken('closed-call') ? [] : [...graph, ...observation.trace.map(({ op, path: p }) => `${op} ${p}`)];
+      const c = callCase({ i: recipe.from, step, shown, env, observation, decl, threw: Object.hasOwn(observation.outcome, 'threw'), thenable, sync, world, answers, graph });
+      return { case: c, hits: new Set(env.siteState.hits) };
+    },
+  };
 }
 
 // (lane w9be, design/w9be-unexported-helpers.md) an exported caller of an unexported unit, drawn as runNew draws the unit

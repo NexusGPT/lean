@@ -17,6 +17,7 @@ import { pathKey, comparedTable, changedConversions } from './compared.mjs';
 import { broken } from '../break.mjs';
 import { calledNow } from './drives.mjs';
 import { clockBound } from './cpu-clock.mjs';
+import { hunkProposals, ABSENT } from './hunk-proposals.mjs';
 
 // ----- the branches: every condition of a file, with the lines each outcome governs -----
 // mode 'truthy': the outcome is the value's truthiness; 'nullish': whether the left of `??` is null or undefined (the
@@ -204,12 +205,13 @@ const touches = (r, lines) => { if (!r) return false; for (let L = r[0]; L <= r[
 export function unitBranches(sf, unit, table, changed, reach = [], guards = false) {
   const u = topLevelFunctions(sf).get(unit);
   const node = u && (u.node ?? u.fn);
-  if (!node) return { targets: [], statements: [], loops: [], literals: { strings: [], numbers: [], near: { strings: [], numbers: [] } } };
+  if (!node) return { targets: [], owned: [], statements: [], loops: [], literals: { strings: [], numbers: [], near: { strings: [], numbers: [] } } };
   const from = node.getStart(sf), to = node.end;
-  const targets = [];
+  const targets = [], owned = []; // owned: the two-outcome conditions whose own text changed (searchPlan's split targets)
   for (const e of table) {
     if (e.start < from || e.end > to) continue;
     const own = touches(e.cond, changed);
+    if (own && e.mode !== 'enter') owned.push(e.k);
     for (const [o, arms] of Object.entries(e.arms)) if (own || arms.some((r) => touches(r, changed))) targets.push(`${e.k}${o}`);
   }
   if (guards) { // the conditions inside a target's condition (an operand of its && or ||, a ?? in it) are targets too: the steps toward it (design/w9i-reach.md)
@@ -240,7 +242,7 @@ export function unitBranches(sf, unit, table, changed, reach = [], guards = fals
     const lit = (n) => { if (ranges.some(([a, b]) => n.pos >= a && n.end <= b) && (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n))) inner.add(n.text); ts.forEachChild(n, lit); };
     if (ranges.length) lit(node);
   }
-  return { targets, statements, loops: loopsOf(sf, node, changed), literals: { strings: [...strings], numbers: [...numbers], near: { strings: [...near.strings], numbers: [...near.numbers], inner: [...inner] } } };
+  return { targets, owned, statements, loops: loopsOf(sf, node, changed), literals: { strings: [...strings], numbers: [...numbers], near: { strings: [...near.strings], numbers: [...near.numbers], inner: [...inner] } } };
 }
 // (lane w9bf, design/w9bf-reach-limits.md) The loops of a unit that hold a changed line, each with the collection that
 // drives it read as a chain from a parameter (`for (const x of p.items)`, `for (i = 0; i < p.items.length; i++)`, a
@@ -515,12 +517,25 @@ export function searchPlan(parent, candidate, unit, readText, { reach = false } 
   const P = files[path.resolve(parent)], C = files[path.resolve(candidate)], tables = { P: P.table, C: C.table }, reachOf = { P: P.reach, C: C.reach };
   const bP = unitBranches(sfP, unit, tables.P, ch.parent, P.reach, reach), bC = unitBranches(sfC, unit, tables.C, ch.candidate, C.reach, reach);
   const statements = [...bP.statements.map((t) => `P:${t}`), ...bC.statements.map((t) => `C:${t}`)];
-  const targets = [...bP.targets.map((t) => `P:${t}`), ...bC.targets.map((t) => `C:${t}`), ...statements];
+  // (lane w9dd) the split targets: a condition whose own text changed on both sides of one hunk (`Number.isInteger(r.id)`
+  // against `Number.isSafeInteger(r.id)`) is a target `X:<parent k>|<candidate k>` reached by an input on which the two
+  // sides answer it differently. Each side's T and F, reached on inputs where the sides agree, say nothing of where the
+  // change is: the input that splits the two conditions is the one the change acts on (reach, then infect). The owned
+  // conditions of a hunk pair in their order, when both sides hold as many; otherwise no split target for that hunk
+  // (tests/break.mjs search-split-target)
+  const splits = [];
+  if (!broken('search-split-target')) {
+    const byHunk = (side, F, owned, changed) => { const m = new Map(); for (const k of owned) for (const h of index.ofRange(side, F.table[k].cond, changed)) { if (!m.has(h)) m.set(h, []); m.get(h).push(k); } return m; };
+    const hp = byHunk('parent', P, bP.owned, ch.parent), hc = byHunk('candidate', C, bC.owned, ch.candidate);
+    for (const [h, ps] of hp) { const cs = hc.get(h); if (cs && cs.length === ps.length) ps.forEach((pk, j) => splits.push({ tag: `X:${pk}|${cs[j]}`, p: pk, c: cs[j], hunk: h })); }
+  }
+  const withSplits = (hits) => { for (const x of splits) if ((hits.has(`P:${x.p}T`) && hits.has(`C:${x.c}F`)) || (hits.has(`P:${x.p}F`) && hits.has(`C:${x.c}T`))) hits.add(x.tag); return hits; };
+  const targets = [...bP.targets.map((t) => `P:${t}`), ...bC.targets.map((t) => `C:${t}`), ...statements, ...splits.map((x) => x.tag)];
   const strings = [...new Set([...bC.literals.strings, ...bP.literals.strings])], numbers = [...new Set([...bC.literals.numbers, ...bP.literals.numbers])];
   const loops = [...bC.loops, ...bP.loops.filter((l) => !bC.loops.some((x) => JSON.stringify(x.at) === JSON.stringify(l.at)))]; // (lane w9bf) the loops a changed line sits in, either version
   const near = { strings: [...new Set([...bC.literals.near.strings, ...bP.literals.near.strings])], numbers: [...new Set([...bC.literals.near.numbers, ...bP.literals.near.numbers])], inner: [...new Set([...(bC.literals.near.inner ?? []), ...(bP.literals.near.inner ?? [])])] };
   const statementOf = (tag) => { const [side, rest] = tag.split(':'); const r = reachOf[side][Number(rest.slice(1))]; return { side: side === 'P' ? 'parent' : 'candidate', line: r.line, endLine: r.endLine, statement: r.text }; };
-  const describe = (tag) => { const [side, rest] = tag.split(':'); if (rest.startsWith('s')) return statementOf(tag); const k = Number(rest.slice(0, -1)); const e = tables[side][k]; return { side: side === 'P' ? 'parent' : 'candidate', line: e.cond[0], condition: e.text, outcome: rest.slice(-1) }; };
+  const describe = (tag) => { const [side, rest] = tag.split(':'); if (side === 'X') { const x = splits.find((y) => y.tag === tag); return { side: 'both', line: tables.P[x.p].cond[0], condition: `${tables.P[x.p].text} / ${tables.C[x.c].text}`, outcome: 'split' }; } if (rest.startsWith('s')) return statementOf(tag); const k = Number(rest.slice(0, -1)); const e = tables[side][k]; return { side: side === 'P' ? 'parent' : 'candidate', line: e.cond[0], condition: e.text, outcome: rest.slice(-1) }; };
   // the value sites are the unit's (the world search, w9l); the pair's probes are cached across its units (w9i), so each unit's plan holds its own copy of the file entries
   const values = { P: valueSites(sfP, unit, ch.parent), C: valueSites(sfC, unit, ch.candidate) };
   // the hunks (design/w9cw-hunk-witnesses.md): per value site its hunks (valueHunks, by the side's file), per target its
@@ -533,12 +548,16 @@ export function searchPlan(parent, candidate, unit, readText, { reach = false } 
   const inUnit = (h) => ['parent', 'candidate'].some((side) => { const s = spans[side]; if (!s) return false; const r = h[side]; return r ? r[0] <= s[1] && r[1] >= s[0] : h.before[side] !== null && s[0] < h.before[side] && h.before[side] <= s[1]; });
   const hunks = ch.hunks.map((h, id) => ({ id, lines: { parent: h.parent, candidate: h.candidate }, before: h.before, unit: inUnit(h) }));
   const hunkOf = (side, line) => index.of(side, line);
-  const hunksOfTarget = (tag) => { const [side, rest] = tag.split(':'); const F = side === 'P' ? P : C; return rest.startsWith('s') ? F.reachHunks[Number(rest.slice(1))] ?? [] : F.branchHunks[Number(rest.slice(0, -1))] ?? []; };
+  const hunksOfTarget = (tag) => { const [side, rest] = tag.split(':'); if (side === 'X') return [splits.find((y) => y.tag === tag)?.hunk].filter((h) => h !== undefined); const F = side === 'P' ? P : C; return rest.startsWith('s') ? F.reachHunks[Number(rest.slice(1))] ?? [] : F.branchHunks[Number(rest.slice(0, -1))] ?? []; };
   // the reads a changed numeric conversion takes, or a changed ordered comparison holds against a number (lane w9dh), on
   // either side (compared.mjs changedConversions; the world search's infection); each gated by its own break in comparedTable
   let conversions = new Map();
   if (!broken('w9aj-world-conversions') || !broken('w9dh-world-boundaries')) { try { for (const [t, f, c] of [[tP, parent, ch.parent], [tC, candidate, ch.candidate]]) for (const [k, ks] of changedConversions(comparedTable(t, f), c)) conversions.set(k, [...new Set([...(conversions.get(k) ?? []), ...ks])]); } catch { conversions = new Map(); } }
-  return { files: planFiles, targets, statements, literals: { strings, numbers, near, loops }, conversions, changed: { parent: ch.parent.size, candidate: ch.candidate.size }, changedLines: ch, values: { parent: values.P.length, candidate: values.C.length }, describe, statementOf, hunks, hunkOf, hunksOfTarget };
+  // the hunk proposals (design/w9dk-hunk-proposals.md): per hunk of the unit, the values its changed expressions'
+  // two sides disagree on, on the input paths they read; each with the targets of its hunk (the inputs that ran it)
+  let proposals = [];
+  if (!broken('w9dk-hunk-proposals')) { try { const uP = topLevelFunctions(sfP).get(unit), uC = topLevelFunctions(sfC).get(unit); proposals = hunkProposals({ parent: { sf: sfP, unit: uP }, candidate: { sf: sfC, unit: uC } }, ch.hunks, (h, id) => hunks[id].unit).map((p) => ({ ...p, targets: targets.filter((t) => hunksOfTarget(t).includes(p.hunk)) })); } catch { proposals = []; } }
+  return { files: planFiles, targets, statements, literals: { strings, numbers, near, loops, proposals }, conversions, changed: { parent: ch.parent.size, candidate: ch.candidate.size }, changedLines: ch, splits: splits.map((x) => x.tag), withSplits, values: { parent: values.P.length, candidate: values.C.length }, describe, statementOf, hunks, hunkOf, hunksOfTarget };
 }
 
 // ----- the changes of one input: leaves walked with their declared types -----
@@ -571,10 +590,16 @@ function leafValues(s, v, defs, lits, aware = true) {
 const copyOf = (x, d = 0) => { if (d > 8) throw new Error('deep'); if (x === null || typeof x !== 'object') { if (typeof x === 'function') throw new Error('function'); return x; } if (x.__isFake) throw new Error('fake'); if (Array.isArray(x)) return x.map((y) => copyOf(y, d + 1)); if (!isPlain(x)) throw new Error('instance'); const o = Object.create(Object.getPrototypeOf(x)); for (const k of Object.keys(x)) o[k] = copyOf(x[k], d + 1); return o; };
 export function changesOf(inputs, params, defs, lits, { maxDepth = 5, aware = true, lists = false, meets = null } = {}) { // lists (design/w9i-reach.md): an absent list may be made one element long, an empty one gains a literal of a target condition
   const out = [];
+  // the hunk proposals (design/w9dk-hunk-proposals.md, searchPlan): on a leaf a changed hunk's expression reads, the
+  // values its two sides disagree on, before every other change (PROPOSAL_TIER), when the declared type admits them
+  const proposed = new Map();
+  for (const p of lits.proposals ?? []) { const k = JSON.stringify(p.at); if (!proposed.has(k)) proposed.set(k, []); proposed.get(k).push(p); }
+  const propose = (at, v, s, optional) => { for (const p of proposed.get(JSON.stringify(at)) ?? []) { const c = proposalChange(p, at, v, s, optional, defs, lits); if (c) out.push({ ...c, tier: p.paired ? PROPOSAL_TIER - 1 : PROPOSAL_TIER, proposal: { hunk: p.hunk, form: p.form, targets: p.targets ?? [] } }); } };
   if (!aware) lits = { strings: [], numbers: [] };
   const valuesOf = (s, v, d, l) => leafValues(s, v, d, l, aware);
-  const walk = (v, s, at, d) => {
+  const walk = (v, s, at, d, optional = false) => {
     if (d > maxDepth) return;
+    propose(at, v, s, optional);
     const opts = optionsOf(s, defs);
     if (meets) for (const b of meetValues(meets, v)) if (fits(s, b, defs)) out.push({ at, op: 'set', value: b, tier: MEET_TIER, meet: true }); // a meet (design/w9bm-world-decided.md): the leaf holds one side of a gate's equality that did not meet, and takes the other's value
     for (const c of valuesOf(s, v, defs, lits)) out.push({ at, op: 'set', value: c.value, tier: c.tier, ...(!v && (v === null || typeof v !== 'object') ? { fromFalsy: true } : {}) }); // fromFalsy: the leaf held a falsy primitive (the world search's unmask)
@@ -605,8 +630,8 @@ export function changesOf(inputs, params, defs, lits, { maxDepth = 5, aware = tr
       // branch runs without the keys before it in the loop (exec/forin.mjs); before the fields' own changes
       if (rec.forIn && !broken('reach-for-in')) { const held = rec.forIn.filter((k) => Object.hasOwn(v, k)); if (held.length > 1) for (const k of held) out.push({ at: [...at, k], op: 'only', keys: rec.forIn, tier: (lits.near?.inner ?? []).some((L) => L && k.includes(L)) ? 0 : 1 }); } // at the kept key's own place: a leaf of its own in the search's turns; tier 0 where the key holds a literal of the condition the changed line sits under
       for (const [k, fld] of Object.entries(rec.fields)) {
-        if (Object.hasOwn(v, k)) { walk(v[k], fld.spec, [...at, k], d + 1); if (fld.optional) out.push({ at: [...at, k], op: 'delete', tier: 2 }); }
-        else for (const c of valuesOf(fld.spec, undefined, defs, lits)) out.push({ at: [...at, k], op: 'set', value: c.value, tier: rec.forIn?.includes(k) && !broken('reach-for-in') ? 4 : c.tier + 1 }); // (lane w9bf) an absent for-in key added last: the draws hold the keys, the search first keeps one alone
+        if (Object.hasOwn(v, k)) { walk(v[k], fld.spec, [...at, k], d + 1, fld.optional); if (fld.optional) out.push({ at: [...at, k], op: 'delete', tier: 2 }); }
+        else if (propose([...at, k], undefined, fld.spec, fld.optional), true) for (const c of valuesOf(fld.spec, undefined, defs, lits)) out.push({ at: [...at, k], op: 'set', value: c.value, tier: rec.forIn?.includes(k) && !broken('reach-for-in') ? 4 : c.tier + 1 }); // (lane w9bf) an absent for-in key added last: the draws hold the keys, the search first keeps one alone
       }
       return;
     }
@@ -628,8 +653,25 @@ export function changesOf(inputs, params, defs, lits, { maxDepth = 5, aware = tr
       for (const k of keys.slice(0, 3)) out.push({ at: [...at, k], op: 'delete', tier: 2 });
     }
   };
-  params.forEach((p, i) => { if (i < inputs.length) walk(inputs[i], p.spec, [i], 0); });
+  params.forEach((p, i) => { if (i < inputs.length) walk(inputs[i], p.spec, [i], 0, p.optional); else propose([i], undefined, p.spec, true); });
   return out;
+}
+// one proposal as a change of the leaf at `at` holding v (spec s): the read absent (a key deleted, a parameter not
+// passed: only where the binding is optional or its type admits undefined), a list cut or grown to a length, a value
+// the type admits; null when the leaf already holds it or the type refuses it
+export const PROPOSAL_TIER = -1;
+function proposalChange(p, at, v, s, optional, defs, lits) {
+  const x = p.value;
+  if (x === ABSENT) { if (v === undefined) return null; if (optional) return at.length === 1 ? { at, op: 'set', value: undefined } : { at, op: 'delete' }; return fits(s, undefined, defs) ? { at, op: 'set', value: undefined } : null; }
+  if (x && typeof x === 'object' && typeof x.length === 'number') {
+    if (!Array.isArray(v) || x.length === v.length) return null;
+    if (x.length < v.length) { try { return { at, op: 'set', value: copyOf(v.slice(0, x.length)) }; } catch { return null; } }
+    if (v.length) return { at, op: 'grow', to: x.length };
+    const arr = optionsOf(s, defs).find((o) => o.kind === 'array'), first = arr && leafValues(arr.of, undefined, defs, lits)[0];
+    return first && x.length === 1 ? { at, op: 'set', value: [first.value] } : null;
+  }
+  if (Object.is(x, v) || !fits(s, x, defs)) return null;
+  return { at, op: 'set', value: x };
 }
 // one change applied to an input as drawn; false when its holder is no longer there (an earlier change removed it)
 export function applyChange(inputs, c) {
@@ -673,15 +715,22 @@ export const REACH_CEILING = 0.75; // past a witness the search ends by this sha
 // returns true when the run holds enough sites. Without it the first divergence ends the search (w3c)
 // goals (design/w9cw-hunk-witnesses.md): a live set of the targets whose hunks hold no witness yet; the entries are
 // ordered by their frontier among the goals first, then among every target. The stops are unchanged
-export async function searchInputs({ seed = 1, targets, start, run, changes, maxInputs, maxMs, keep = true, onDiff = null, goals = null }) { // keep false: the --break of tests/search-inputs.mjs, an input that reaches a new branch is not kept
+// proposed (design/w9dk-hunk-proposals.md): the pair holds hunk proposals (changesOf's PROPOSAL_TIER changes); each is
+// tried on at most PROPOSAL_INPUTS inputs that ran its hunk (a goal hunk's, past a witness), first among an entry's
+// changes, and the search does not stop at "every target branch reached" while one is left: past that point only they run
+export const PROPOSAL_INPUTS = 2;
+export async function searchInputs({ seed = 1, targets, start, run, changes, maxInputs, maxMs, keep = true, onDiff = null, goals = null, proposed = false }) { // keep false: the --break of tests/search-inputs.mjs, an input that reaches a new branch is not kept
   const clock = clockBound(maxMs);
   const T = new Set(targets), reached = new Set();
   for (const s of start) for (const h of s.hits) if (T.has(h)) reached.add(h);
   const before = reached.size;
   const summary = (stop, extra = {}) => ({ source: 'search', seed, targets: T.size, reachedByDraws: before, reached: reached.size, unreached: [...T].filter((t) => !reached.has(t)), tried: tried, kept: kept.length, ...(onDiff ? { divergences } : {}), stop, bound: { inputs: maxInputs, ms: maxMs, ...clock.read(stop === 'time bound' || stop === 'wall guard') }, ...extra });
   let tried = 0, divergences = 0; const kept = [];
-  if (!T.size) return summary('no target branch');
-  if (reached.size === T.size) return summary('every target branch reached by the draws');
+  const proposing = Array.isArray(proposed) && proposed.length > 0 && !broken('w9dk-hunk-proposals');
+  let only = null, proposalsTried = 0; const proposalRuns = []; // only: every target reached, the stop the search gives once the proposals are spent
+  const usedProposal = new Map();
+  if (!T.size) { if (!proposing) return summary('no target branch'); only = 'no target branch'; }
+  else if (reached.size === T.size) { if (!proposing) return summary('every target branch reached by the draws'); only = 'every target branch reached by the draws'; }
   const rng = makeRng((seed ^ 0x51ed270b) >>> 0);
   const gain = (hits) => [...hits].filter((h) => T.has(h)).length;
   const hitKey = (hits) => [...hits].sort().join(',');
@@ -692,13 +741,18 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
   const goalFrontier = (hits) => (goals && goals.size ? frontier(hits, goals) : 0);
   // (lane w9bm) among those, a drawn input whose run recorded a gate's pair that did not meet (run.mjs keepMeets) goes
   // first: a meet change takes it to the gate's other outcome (LEAN_BREAK=w9bm-meet: no meets, the order as before)
-  const order = start.map((s, j) => ({ s, j, gf: goalFrontier(s.hits), f: frontier(s.hits), m: s.meets ? 1 : 0, g: gain(s.hits) })).sort((a, b) => b.gf - a.gf || b.f - a.f || b.m - a.m || b.g - a.g || a.j - b.j).map((x) => ({ recipe: { from: x.s.input, changes: [] }, base: hitKey(x.s.hits), ops: null }));
+  const order = start.map((s, j) => ({ s, j, gf: goalFrontier(s.hits), f: frontier(s.hits), m: s.meets ? 1 : 0, g: gain(s.hits) })).sort((a, b) => b.gf - a.gf || b.f - a.f || b.m - a.m || b.g - a.g || a.j - b.j).map((x) => ({ recipe: { from: x.s.input, changes: [] }, base: hitKey(x.s.hits), hits: x.s.hits, ops: null }));
+  // (lane w9dd) a split target (searchPlan: the two sides answer one changed condition differently) shows no outcome
+  // before it is reached: a change that turns either side's outcome of an unreached split's condition, against the
+  // entry it changed, moves toward it (the leaf is read by that condition), so its leaf is not inert
+  const splitConds = [...T].map((t) => /^X:(\d+)\|(\d+)$/.exec(t)).filter(Boolean).map((m) => ({ t: m[0], conds: [`P:${m[1]}`, `C:${m[2]}`] }));
+  const splitMoved = (base, hits) => !!base && splitConds.some((x) => !reached.has(x.t) && x.conds.some((c) => ['T', 'F'].some((o) => base.has(c + o) !== hits.has(c + o))));
   const stack = order.reverse(); // the best drawn input on top; a kept input goes on top of everything
   const seen = new Set(stack.map((e) => recipeKey(e.recipe)));
   // an entry's changes: by tier, and within a tier one change per leaf in turn (the leaves rotated by the seed), so no
   // leaf spends the budget before every other leaf had its first value
   const listFor = async (e) => {
-    const all = await changes(e.recipe); if (!all) return [];
+    const all = (await changes(e.recipe) ?? null)?.filter((c) => !c.proposal || (proposing && ranHunk(e, c))); if (!all) return [];
     const leaves = [...new Set(all.map((c) => JSON.stringify(c.at)))];
     const turn = leaves.length ? Math.floor(rng() * leaves.length) : 0;
     const rank = new Map(leaves.map((l, i) => [l, (i - turn + leaves.length) % leaves.length]));
@@ -709,44 +763,52 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
   // a leaf whose changes moved no branch outcome of the entry (every probe, either side) twice is inert: its other changes
   // wait until every live leaf's are tried
   // (lane w9bm) a meet change (meetValues) is made for the gate this entry's own run met: its leaf is never inert for it
-  const pick = (e) => { let fallback = null; for (const o of e.ops) { if (o.done) continue; if (!e.inert.has(o.leaf) || o.c.meet || o.c.unblock) return o; fallback ??= o; } return fallback; };
+  // a proposal is live on an entry that ran its hunk (a goal hunk past a witness), within PROPOSAL_INPUTS entries
+  const ranHunk = (e, c) => { const tg = c.proposal.targets; if (goals && !tg.some((t) => goals.has(t))) return false; return !tg.length || tg.some((t) => e.hits?.has?.(t)); }; // goals (past a witness): only a hunk with no witness yet
+  const hosts = (e) => !only || (proposing && proposed.some((p) => ranHunk(e, { proposal: p }))); // past every target, an entry no proposal's hunk ran is not opened
+  const proposalKey = (c) => `${JSON.stringify(c.at)}|${c.op}|${changeText(c)}`;
+  const spare = (o) => !o.c.proposal || (usedProposal.get(proposalKey(o.c)) ?? 0) < PROPOSAL_INPUTS;
+  const pick = (e) => { let fallback = null; for (const o of e.ops) { if (o.done || !spare(o) || (only && !o.c.proposal)) continue; if (!e.inert.has(o.leaf) || o.c.meet || o.c.unblock || o.c.proposal) return o; fallback ??= o; } return fallback; };
   // with onDiff (design/w9i-reach.md) a leaf found inert on one input is inert on every entry (inert: twice no probe
   // outcome that no input hit before), and when the top entry has live changes no more, the next entry down with a live
   // change goes first (its fallbacks wait too)
   const shared = onDiff ? { inert: new Set(), still: new Map(), seen: new Set(start.flatMap((x) => [...x.hits])) } : null;
   const open = async (e) => { if (!e.ops) { e.ops = await listFor(e); e.inert = shared?.inert ?? new Set(); e.still = shared?.still ?? new Map(); } };
-  const live = (e) => e.ops.find((o) => !o.done && (!e.inert.has(o.leaf) || o.c.meet || o.c.unblock)) ?? null;
+  const live = (e) => e.ops.find((o) => !o.done && spare(o) && (!only || o.c.proposal) && (!e.inert.has(o.leaf) || o.c.meet || o.c.unblock || o.c.proposal)) ?? null;
   while (stack.length) {
-    if (tried >= maxInputs) return summary('input bound');
-    const over = clock.over(); if (over) return summary(over === 'bound' ? 'time bound' : over);
+    if (tried >= maxInputs) return summary(only ?? 'input bound', proposalsOf());
+    const over = clock.over(); if (over) return summary(only ?? (over === 'bound' ? 'time bound' : over), proposalsOf());
     let e = stack[stack.length - 1];
+    if (!hosts(e)) { stack.pop(); continue; }
     await open(e);
     let o = shared ? live(e) : pick(e);
     if (shared && !o) {
-      for (let j = stack.length - 2; j >= 0 && !o; j--) { await open(stack[j]); const x = live(stack[j]); if (x) { e = stack[j]; o = x; } }
+      for (let j = stack.length - 2; j >= 0 && !o; j--) { if (!hosts(stack[j])) continue; await open(stack[j]); const x = live(stack[j]); if (x) { e = stack[j]; o = x; } }
       if (!o) o = pick(e = stack[stack.length - 1]);
     }
     if (!o) { stack.pop(); continue; }
     o.done = true;
+    if (o.c.proposal) { usedProposal.set(proposalKey(o.c), (usedProposal.get(proposalKey(o.c)) ?? 0) + 1); proposalsTried++; if (proposalRuns.length < 16) proposalRuns.push(`${e.recipe.from}:${[...e.recipe.changes, o.c].map(changeText).join(';')}`); }
     const recipe = extend(e.recipe, o.c);
     const key = recipeKey(recipe); if (seen.has(key)) continue; seen.add(key);
     const r = await run(recipe); tried++;
     if (r.status === 'skip') continue;
-    if (r.status === 'diff' && !onDiff) { for (const h of r.hits) if (T.has(h)) reached.add(h); return summary('divergence', { witness: r, recipe }); } // the witness's branches count as reached
-    if (r.status === 'diff') { divergences++; if (await onDiff(r, recipe)) { for (const h of r.hits) if (T.has(h)) reached.add(h); return summary('sites held'); } }
-    const moved = shared ? [...(r.hits ?? [])].some((h) => !shared.seen.has(h)) : hitKey(r.hits) !== e.base; // with onDiff: a change moves when it hits an outcome no input hit before (one that leaves the frontier for a region the draws knew does not)
+    if (r.status === 'diff' && !onDiff) { for (const h of r.hits) if (T.has(h)) reached.add(h); return summary('divergence', { witness: r, recipe, ...proposalsOf(o.c) }); } // the witness's branches count as reached
+    if (r.status === 'diff') { divergences++; if (await onDiff(r, recipe)) { for (const h of r.hits) if (T.has(h)) reached.add(h); return summary('sites held', proposalsOf(o.c)); } }
+    const moved = (shared ? [...(r.hits ?? [])].some((h) => !shared.seen.has(h)) : hitKey(r.hits) !== e.base) || splitMoved(e.hits, r.hits ?? new Set()); // with onDiff: a change moves when it hits an outcome no input hit before (one that leaves the frontier for a region the draws knew does not)
     if (shared) for (const h of r.hits ?? []) shared.seen.add(h);
     if (!moved) { const n = (e.still.get(o.leaf) ?? 0) + 1; e.still.set(o.leaf, n); if (n >= 2) e.inert.add(o.leaf); }
     const fresh = [...r.hits].filter((h) => T.has(h) && !reached.has(h));
-    if (!fresh.length && o.c.unblock && r.further && keep) { stack.push({ recipe, base: hitKey(r.hits), ops: null }); continue; } // (lane w9bm) an unblock change that took the run further is climbed: the gates past the answer that stopped it come next
+    if (!fresh.length && o.c.unblock && r.further && keep) { stack.push({ recipe, base: hitKey(r.hits), hits: new Set(r.hits), ops: null }); continue; } // (lane w9bm) an unblock change that took the run further is climbed: the gates past the answer that stopped it come next
     if (fresh.length) {
       fresh.forEach((h) => reached.add(h));
       kept.push({ recipe: recipeText(recipe), reached: fresh });
-      if (keep) stack.push({ recipe, base: hitKey(r.hits), ops: null });
-      if (reached.size === T.size) return summary('every target branch reached');
+      if (keep) stack.push({ recipe, base: hitKey(r.hits), hits: new Set(r.hits), ops: null });
+      if (reached.size === T.size) { if (!proposing) return summary('every target branch reached'); only ??= 'every target branch reached'; } // with proposals the kept input's go first, then the other entries' left
     }
   }
-  return summary('no change left');
+  return summary(only ?? 'no change left', proposalsOf());
+  function proposalsOf(c = null) { return proposing ? { proposals: { tried: proposalsTried, runs: proposalRuns, ...(c?.proposal ? { witness: { hunk: c.proposal.hunk, form: c.proposal.form, change: changeText(c) } } : {}) } } : {}; }
 }
 
 // ----- the world search (design/w9l-bounded-and-moves.md): propagate a masked change -----

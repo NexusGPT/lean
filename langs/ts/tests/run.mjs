@@ -352,8 +352,12 @@ async function runPairStep(name, add = addChildRow) { // add: where its rows go 
   // under `breaks` is switched off (LEAN_BREAK) and the same acceptance must then refuse
   for (const [unit, want] of Object.entries(exp.counterexample ?? {})) {
     const { replayWitness } = await import('../solve/counterexample.mjs');
-    const accept = async (env) => {
-      const out = path.join(tmpd, `cex_${artifactName(unit)}${env ? '_' + env.LEAN_BREAK : ''}.json`);
+    // `search: false`: lane B's input search off for this acceptance (LEAN_SEARCH=0), so a WITNESS can come only from the
+    // draws or the counterexample: a pair whose input the search also meets (w9bm) keeps checking the counterexample's
+    // route; its `search` rows state what the search finds (lane w9dd)
+    const accept = async (env0) => {
+      const env = want.search === false ? { LEAN_SEARCH: '0', ...(env0 ?? {}) } : env0;
+      const out = path.join(tmpd, `cex_${artifactName(unit)}${env0 ? '_' + env0.LEAN_BREAK : ''}${want.search === false ? '_nosearch' : ''}.json`);
       await crunCheck(['--parent', pairFile(d, 'parent'), '--candidate', pairFile(d, 'candidate'), '--unit', unit, '--n', '30', ...projectArgs, '--dafny-seconds', '30', '--out', out], { files: [pairFile(d, 'parent'), pairFile(d, 'candidate'), ...projectFiles], outs: [out], env });
       let got = {}; try { got = JSON.parse(fs.readFileSync(out, 'utf8')); } catch { /* missing output fails */ }
       const A = got.certificate?.lanes?.A ?? {}, cx = A.counterexample ?? {}, w = got.witness ?? null;
@@ -720,6 +724,9 @@ async function proofHunt(add) {
 async function modelConformance(add) {
   const selectTest = runner('conformance/select').run('node', [path.join(here, '../conformance/select.test.mjs')]);
   const causeTest = runner('conformance/cause').run('node', [path.join(here, '../conformance/cause.test.mjs')]);
+  // one reading of a number on the bridges (design/number-model.md): green as is, red under --break (number-zero-sign, number-cex-exact)
+  const numberTest = runner('conformance/number').run('node', [path.join(here, '../conformance/number.test.mjs')]);
+  const numberBreak = runner('conformance/number --break').run('node', [path.join(here, '../conformance/number.test.mjs'), '--break']);
   // the protocol test of every behavioural fake against the real module (conformance/fakes.mjs, design/w2e-fake-conformance.md):
   // green on every fake under exec/fakes and the good fixtures, the wrong fixtures refused; under --break (no comparison) it must go red
   const fakesFile = path.join(here, '../conformance/fakes.mjs'), fakesJson = path.join(tmp, 'fakes.json');
@@ -733,6 +740,10 @@ async function modelConformance(add) {
   add('conformance', 'select', 'the running rule: a changed pair runs, an unchanged one is skipped (conformance/select.test.mjs)', t.status === 0, (t.stdout ?? '').trim().split('\n').pop() || (t.stderr ?? '').trim().slice(-200));
   const c = await causeTest;
   add('conformance', 'cause', "a disagreement's cause on the bridge's own difference: two exact bigints are a value difference, past 2^53 is a binary64 number (conformance/cause.test.mjs)", c.status === 0, (c.stdout ?? '').trim().split('\n').pop() || (c.stderr ?? '').trim().slice(-200));
+  {
+    const [nt, nb] = [await numberTest, await numberBreak];
+    add('conformance', 'number', 'one reading of a number on the bridges: a -0 handed in is -0 out, a key +0, a model integer past 2^53 handed to Node as its double; red with the mechanisms off (conformance/number.test.mjs, --break)', nt.status === 0 && nb.status === 1, `${(nt.stdout ?? '').trim().split('\n').pop() || (nt.stderr ?? '').trim().slice(-200)}; --break: ${(nb.stdout ?? '').trim().split('\n').pop() || (nb.stderr ?? '').trim().slice(-200)} (exit ${nb.status})`);
+  }
   {
     const [f, b] = [await fakesRun, await fakesBreak];
     const total = (r) => ((r.stdout ?? '').trim().split('\n').pop() ?? '').startsWith('| FAKE-CONFORMANCE TOTAL') ? r.stdout.trim().split('\n').pop() : null;
@@ -909,6 +920,9 @@ async function adviceLabels(add) {
     ['census-callees', scriptRow('runtime', 'census-callees', 'a unit whose every refusal names an unmodelled outside call counts once under it, in a known table', [path.join(here, 'census_callees.mjs')], lastLine)],
     // a const second name of a parameter's instance of a class of this file is carried by the value reading: a write through either rebinds the other; a pair it cannot carry stays refused (conformance-causeof-spill lane, 2026-10-31)
     ['carried-alias', scriptRow('runtime', 'carried-alias', 'a write through a carried second name of a parameter rebinds the other name, in a loop too; handed, rebound or closed over, it is refused', [path.join(here, 'carried-alias.mjs')], lastLine)],
+    // the identity reading (design/model-identity.md): the value reading decides an identity test of two objects from the operands' origins, an undecided one is the uninterpreted test the guard withholds, and the conformance bridge reads one object at two places of a written input as outside the value reading's domain; red under LEAN_BREAK=model-identity (lane w9de, 2026-11-05)
+    ['model-identity', scriptRow('runtime', 'model-identity', 'an identity test reads origins, never contents; a shared written input is outside the value reading', [path.join(here, 'model-identity.mjs')], lastLine)],
+    ['model-identity-break', async (R, add) => { const r = await R.run('node', [path.join(here, 'model-identity.mjs'), '--break']); add('runtime', 'model-identity --break', 'red without the mechanism', r.status !== 0, (r.stdout + r.stderr).trim().split('\n').pop()); }],
     // the project's sandbox list, .gate/sandbox.json of the parent commit, holds lane B's reads, writes, programs and packages; every refusal is a certificate row (exec/sandbox-list.mjs, lane lean-allow-list, 2026-10-31)
     // the web fakes' protocols (exec/fakes/web/web.test.mjs, design/w2c-web-fakes.md): every test passes with the fakes, and every one fails under LEAN_FAKES=recording (the break: the fakes off), so no test passes without the mechanism it tests
     ['web-fakes', async (R, add) => { const count = (r) => { const t = r.stdout + r.stderr; return { pass: Number(t.match(/ℹ pass (\d+)/)?.[1] ?? NaN), fail: Number(t.match(/ℹ fail (\d+)/)?.[1] ?? NaN) }; }; const file = path.join(here, '../exec/fakes/web/web.test.mjs'); const on = count(await R.run('node', ['--test', file])), off = count(await R.run('node', ['--test', file], { LEAN_FAKES: 'recording' })); add('runtime', 'web-fakes', 'each web fake keeps its protocol (fetch keyed by request, storage a record, the virtual-clock abort, platform objects rendered by their state); every test fails with the fakes off', on.pass > 0 && on.fail === 0 && off.pass === 0 && off.fail === on.pass, `${on.pass} pass, ${on.fail} fail; under LEAN_FAKES=recording ${off.pass} pass, ${off.fail} fail`); }],

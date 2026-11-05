@@ -692,11 +692,13 @@ export function environmentRow(reading, did = {}) {
     ...(Object.keys(reading.env).length ? { env: Object.keys(reading.env) } : {}),
     ...(reading.unread.length ? { unread: reading.unread.slice(0, 8) } : {}),
     ...(did.aliased?.size ? { aliased: [...did.aliased] } : {}), ...(did.globalsRead?.size ? { globalsRead: [...did.globalsRead] } : {}),
+    ...(did.entryGuards?.size ? { entryGuards: entryGuardRows(did.entryGuards, dir) } : {}), // (lane w9dl) the run-as-main guards read as false under the runner (exec/entry-guard.mjs)
   };
 }
+const entryGuardRows = (guards, dir) => [...guards].flatMap(([file, gs]) => gs.map((g) => ({ file: path.relative(dir, file), line: g.line, text: g.text, shape: g.shape })));
 // the rows of several environments (the two sides of a pair), merged: one reading per package dir
 export function environmentRows(envs) {
   const rows = new Map();
-  for (const env of envs) { const r = env?.environment; if (!r) continue; const k = JSON.stringify([r.runner, r.config, r.kind]); if (!rows.has(k)) { const row = environmentRow(r, env.environmentDid); if (row) rows.set(k, row); } else { const o = rows.get(k); for (const a of env.environmentDid?.aliased ?? []) { o.aliased ??= []; if (!o.aliased.includes(a)) o.aliased.push(a); } for (const g of env.environmentDid?.globalsRead ?? []) { o.globalsRead ??= []; if (!o.globalsRead.includes(g)) o.globalsRead.push(g); } } }
+  for (const env of envs) { const r = env?.environment; if (!r) continue; const k = JSON.stringify([r.runner, r.config, r.kind]); if (!rows.has(k)) { const row = environmentRow(r, env.environmentDid); if (row) rows.set(k, row); } else { const o = rows.get(k); for (const a of env.environmentDid?.aliased ?? []) { o.aliased ??= []; if (!o.aliased.includes(a)) o.aliased.push(a); } for (const g of env.environmentDid?.globalsRead ?? []) { o.globalsRead ??= []; if (!o.globalsRead.includes(g)) o.globalsRead.push(g); } for (const g of entryGuardRows(env.environmentDid?.entryGuards ?? new Map(), r.dir ?? '/')) { o.entryGuards ??= []; if (!o.entryGuards.some((x) => x.file === g.file && x.line === g.line)) o.entryGuards.push(g); } } }
   return rows.size ? [...rows.values()] : null;
 }

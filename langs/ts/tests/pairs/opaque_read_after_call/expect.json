@@ -51,7 +51,7 @@
    }
   },
   {
-   "mechanism": "handle-write",
+   "mechanism": "handle-write,world-write",
    "equal": {
     "written": true
    }
@@ -75,5 +75,6 @@
   "accumulated": "PASS-bounded",
   "tally": "PASS-bounded",
   "distinct": "PASS-bounded"
- }
+ },
+ "breakWhy": "written (lane w9dd): since lane w8c a write through an object the world may hold is also a world transition (translate.mjs newValue, store_<T>, LEAN_BREAK=world-write), so with handle-write alone off the world still takes the write and nothing proves; the row lists both (tests/break.mjs: every guard off, the false proof shows, the row a break of each name)."
 }

@@ -50,7 +50,10 @@ export const opaqueKey = (parts) => createHash('sha1').update(parts.join('\n\u00
 // value then flows past the step unchanged): the mechanisms the pair tests break, each must turn a change outside the
 // step into a false proof the tests refuse (tests/break.mjs); never set outside them.
 export function opaqueForm({ id, external, world, inputs, outputs, jump = null, ret = null }) {
-  if (broken('opaque-drop-read') && inputs.length) { const i = Math.max(0, inputs.findIndex((x) => /^(int|real|bool|string)$/.test(x.d))); inputs = inputs.filter((_, j) => j !== i); } // the first scalar read (else the first)
+  // (lane w9dd) the read a change outside the step flows in through is one the step only reads: the first scalar it
+  // does not also write, else the first value it does not write (a map, a record: opaque_for_in upstream's `o2`), else
+  // the first scalar, else the first (a counter it reads and writes, the same on both sides, hides no change)
+  if (broken('opaque-drop-read') && inputs.length) { const scalar = (x) => /^(int|real|bool|string)$/.test(x.d), only = (x) => !outputs.some((o) => o.name === x.code); const i = [inputs.findIndex((x) => scalar(x) && only(x)), inputs.findIndex(only), inputs.findIndex(scalar), 0].find((j) => j >= 0); inputs = inputs.filter((_, j) => j !== i); }
   if (broken('opaque-drop-write') && outputs.length) outputs = outputs.slice(1);
   const inTypes = ['World', ...inputs.map((i) => i.d)];
   const outTypes = ['World', ...(jump ? ['int'] : []), ...(ret ? [ret.terminal ? ret.d : `Option<${ret.d}>`] : []), ...outputs.map((o) => o.d)];
