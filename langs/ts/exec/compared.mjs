@@ -13,6 +13,7 @@ import { broken } from '../break.mjs';
 import { conversionOf, flowsInto, WORLD_PICK, worldKindOf } from './conversions.mjs';
 
 const EQ = new Set([ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken]);
+const ORDER = new Set([ts.SyntaxKind.LessThanToken, ts.SyntaxKind.LessThanEqualsToken, ts.SyntaxKind.GreaterThanToken, ts.SyntaxKind.GreaterThanEqualsToken]);
 const LOOSE = new Set([ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken]);
 const strip = (e) => { while (e && (ts.isParenthesizedExpression(e) || ts.isNonNullExpression(e) || ts.isAsExpression(e) || ts.isAwaitExpression(e) || (ts.isTypeAssertionExpression?.(e)))) e = e.expression; return e; };
 
@@ -34,6 +35,33 @@ function kindsOf(e, loose) {
   return null;
 }
 
+// the number an ordered comparison's other side holds, as the world answer kind that is that number (lane w9dh): a
+// numeric literal, a negated one, a file's `const` whose initializer folds to a number from literals by + - * / (`60 *
+// 1000`), or such a fold in place; null for anything else (a read, a length, the clock)
+const fold = (e, constants, d = 0) => {
+  e = strip(e);
+  if (!e || d > 8) return null;
+  if (ts.isNumericLiteral(e)) return Number(e.text);
+  if (ts.isIdentifier(e)) return constants.has(e.text) ? constants.get(e.text) : null;
+  if (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.MinusToken) { const v = fold(e.operand, constants, d + 1); return v === null ? null : -v; }
+  if (ts.isBinaryExpression(e)) {
+    const a = fold(e.left, constants, d + 1), b = a === null ? null : fold(e.right, constants, d + 1);
+    if (b === null) return null;
+    switch (e.operatorToken.kind) { case ts.SyntaxKind.PlusToken: return a + b; case ts.SyntaxKind.MinusToken: return a - b; case ts.SyntaxKind.AsteriskToken: return a * b; case ts.SyntaxKind.SlashToken: return a / b; default: return null; }
+  }
+  return null;
+};
+function numberConstants(sf) {
+  const out = new Map();
+  for (const st of sf.statements) if (ts.isVariableStatement(st) && st.declarationList.flags & ts.NodeFlags.Const) for (const d of st.declarationList.declarations) if (ts.isIdentifier(d.name) && d.initializer) { const v = fold(d.initializer, out); if (v !== null) out.set(d.name.text, v); }
+  return out;
+}
+function numberKinds(e, constants) {
+  const v = fold(e, constants);
+  if (v === null || !Number.isFinite(v)) return null;
+  return [v === 0 && !Object.is(v, -0) ? 'zero' : `lit:${JSON.stringify(v)}`];
+}
+
 // the key a read is answered under in a world path: the member's name, a call's callee name with `()`
 function readKey(e) {
   e = strip(e);
@@ -47,17 +75,18 @@ function readKey(e) {
 export function comparedTable(src, fileName) {
   const sf = ts.createSourceFile(fileName, src, ts.ScriptTarget.Latest, true, /x$/.test(fileName) ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   const line = (pos) => sf.getLineAndCharacterOfPosition(pos).line + 1;
-  const rows = [];
+  const rows = [], constants = numberConstants(sf);
   const visitScope = (scope, from, to) => {
     const locals = new Map(); // a local's name -> the read keys its declarations and assignments in this function hold
-    const pending = []; // [identifier text, kinds] compared before every assignment was seen
+    const pending = []; // [identifier text, kinds, conv, cmp] compared before every assignment was seen
     const inits = new Map(); // a local's name -> its initializer (a conversion's operands followed through it)
     const note = (name, init) => { const k = readKey(init); if (k) { if (!locals.has(name)) locals.set(name, new Set()); locals.get(name).add(k); } };
-    const add = (side, kinds, conv) => { // conv: the line of the numeric conversion that takes the read
+    const tag = (conv, cmp) => ({ ...(conv ? { conv } : {}), ...(cmp ? { cmp } : {}) });
+    const add = (side, kinds, conv, cmp) => { // conv: the line of the numeric conversion that takes the read; cmp: of the ordered comparison that holds it
       if (!kinds) return;
       const e = strip(side);
-      if (e && ts.isIdentifier(e)) { pending.push([e.text, kinds, conv]); return; }
-      const k = readKey(e); if (k) rows.push({ key: k, kinds, from, to, ...(conv ? { conv } : {}) });
+      if (e && ts.isIdentifier(e)) { pending.push([e.text, kinds, conv, cmp]); return; }
+      const k = readKey(e); if (k) rows.push({ key: k, kinds, from, to, ...tag(conv, cmp) });
     };
     const walk = (n) => {
       if (n !== scope && ts.isFunctionLike(n) && n.body) { visitScope(n, line(n.getStart(sf)), line(n.end)); return; }
@@ -76,10 +105,17 @@ export function comparedTable(src, fileName) {
       // on, as if compared against them (LEAN_BREAK=w9aj-world-conversions: none)
       const cv = !broken('w9aj-world-conversions') && conversionOf(n);
       if (cv) { const kinds = WORLD_PICK[cv.family].map(worldKindOf).filter(Boolean), at = line(n.getStart(sf)); for (const e of flowsInto(cv.arg, (id) => inits.get(id.text) ?? null)) add(e, kinds, at); }
+      // a read an ordered comparison holds against a number (lane w9dh, design/w9dh-pass-bounded.md): the number itself,
+      // the one value on which `<` and `<=` (`>` and `>=`) disagree; a row of its line (`cmp`), read for a changed line
+      // alone (changedConversions), never a guide (LEAN_BREAK=w9dh-world-boundaries: none)
+      if (ts.isBinaryExpression(n) && ORDER.has(n.operatorToken.kind) && !broken('w9dh-world-boundaries')) {
+        const at = line(n.getStart(sf));
+        for (const [a, b] of [[n.left, n.right], [n.right, n.left]]) { const kinds = numberKinds(b, constants); if (kinds) add(a, kinds, null, at); }
+      }
       ts.forEachChild(n, walk);
     };
     ts.forEachChild(scope, walk);
-    for (const [name, kinds, conv] of pending) for (const k of locals.get(name) ?? []) rows.push({ key: k, kinds, from, to, ...(conv ? { conv } : {}) });
+    for (const [name, kinds, conv, cmp] of pending) for (const k of locals.get(name) ?? []) rows.push({ key: k, kinds, from, to, ...tag(conv, cmp) });
   };
   visitScope(sf, 0, Infinity);
   return rows;
@@ -89,7 +125,7 @@ export function comparedTable(src, fileName) {
 // world search sets an answer read under such a key to each, on a draw no difference reached yet (searchWorld)
 export function changedConversions(rows, changed) {
   const out = new Map();
-  for (const r of rows) if (r.conv && changed.has(r.conv)) { if (!out.has(r.key)) out.set(r.key, []); for (const k of r.kinds) if (!out.get(r.key).includes(k)) out.get(r.key).push(k); }
+  for (const r of rows) if ((r.conv && changed.has(r.conv)) || (r.cmp && changed.has(r.cmp))) { if (!out.has(r.key)) out.set(r.key, []); for (const k of r.kinds) if (!out.get(r.key).includes(k)) out.get(r.key).push(k); }
   return out;
 }
 
@@ -99,7 +135,7 @@ export function guideOf(sitesRan, tableOf) {
   for (const s of sitesRan) {
     const rows = s && s.file ? tableOf(s.file) : null;
     if (!rows) continue;
-    for (const r of rows) if (r.from <= s.start && (s.end ?? s.start) <= r.to) { if (!out.has(r.key)) out.set(r.key, new Set()); for (const k of r.kinds) out.get(r.key).add(k); }
+    for (const r of rows) if (!r.cmp && r.from <= s.start && (s.end ?? s.start) <= r.to) { if (!out.has(r.key)) out.set(r.key, new Set()); for (const k of r.kinds) out.get(r.key).add(k); }
   }
   return out;
 }
