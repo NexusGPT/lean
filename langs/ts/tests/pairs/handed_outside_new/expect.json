@@ -1,0 +1,22 @@
+{
+ "project": "tsconfig.json",
+ "why": "a `new` of a class another module declares, handed to a call that may keep it (lib.ts keep, keepPair: the keeper holds the instance and reads its cell later, seen). copied-argument refused such an object (`a new object whose inner identities this reading does not fix`): only literals, library classes and element-keeping copies had a skeleton part. The outside constructor's object holds the outside's function of the world and of its arguments, and the constructor is an effect call that hands each argument through handedArg (an existing object bare, a copy as handed_fresh), so the `new`'s value names every identity inside it: its part is now the class, named by the binding it denotes (translate.mjs outsideClassNew, common.mjs importIdentity). keepNamed and keepNested spell the cell's write another way in the candidate (`e.s.concat(...)`) and are proved; keepCopy and keepNestedCopy wrap a copy of the cell, which the later write does not reach (lane B WITNESS: the keeper sees s + '!' against s), not proved: the copy is handed to the constructor as a fresh object. Red on the shared head cc324c1c28 (the translator refused the parent: key-order, a `new Wrap` read as a class of this file), and red under LEAN_BREAK=outside-new-parts (copied-argument again: no theorem).",
+ "scope": [
+  "keep_named",
+  "keep_copy",
+  "keep_nested",
+  "keep_nested_copy"
+ ],
+ "equal": {
+  "keep_named": true,
+  "keep_copy": false,
+  "keep_nested": true,
+  "keep_nested_copy": false
+ },
+ "b": {
+  "keepNamed": "PASS-bounded",
+  "keepCopy": "WITNESS",
+  "keepNested": "PASS-bounded",
+  "keepNestedCopy": "WITNESS"
+ }
+}
