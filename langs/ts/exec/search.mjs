@@ -526,9 +526,10 @@ export function searchPlan(parent, candidate, unit, readText, { reach = false } 
   const hunks = ch.hunks.map((h, id) => ({ id, lines: { parent: h.parent, candidate: h.candidate }, before: h.before, unit: inUnit(h) }));
   const hunkOf = (side, line) => index.of(side, line);
   const hunksOfTarget = (tag) => { const [side, rest] = tag.split(':'); const F = side === 'P' ? P : C; return rest.startsWith('s') ? F.reachHunks[Number(rest.slice(1))] ?? [] : F.branchHunks[Number(rest.slice(0, -1))] ?? []; };
-  // the reads a changed numeric conversion takes, on either side (compared.mjs changedConversions; the world search's infection)
+  // the reads a changed numeric conversion takes, or a changed ordered comparison holds against a number (lane w9dh), on
+  // either side (compared.mjs changedConversions; the world search's infection); each gated by its own break in comparedTable
   let conversions = new Map();
-  if (!broken('w9aj-world-conversions')) { try { for (const [t, f, c] of [[tP, parent, ch.parent], [tC, candidate, ch.candidate]]) for (const [k, ks] of changedConversions(comparedTable(t, f), c)) conversions.set(k, [...new Set([...(conversions.get(k) ?? []), ...ks])]); } catch { conversions = new Map(); } }
+  if (!broken('w9aj-world-conversions') || !broken('w9dh-world-boundaries')) { try { for (const [t, f, c] of [[tP, parent, ch.parent], [tC, candidate, ch.candidate]]) for (const [k, ks] of changedConversions(comparedTable(t, f), c)) conversions.set(k, [...new Set([...(conversions.get(k) ?? []), ...ks])]); } catch { conversions = new Map(); } }
   return { files: planFiles, targets, statements, literals: { strings, numbers, near, loops }, conversions, changed: { parent: ch.parent.size, candidate: ch.candidate.size }, changedLines: ch, values: { parent: values.P.length, candidate: values.C.length }, describe, statementOf, hunks, hunkOf, hunksOfTarget };
 }
 
@@ -823,12 +824,14 @@ export async function searchWorld({ seed = 1, starts, run, changes, maxInputs, m
     }
   };
   // infect by the world (lane w9aj): when no leaf change is left, an answer a changed numeric conversion takes
-  // (compared.mjs changedConversions) set to each value its family disagrees on, the draws in order, the answers in the
-  // order they were read; within the same half of the budget. LEAN_BREAK=w9aj-world-conversions: none
+  // (compared.mjs changedConversions) set to each value its family disagrees on, or one a changed ordered comparison holds
+  // against a number set to that number (lane w9dh: the boundary where `<` and `<=` part), the draws in order, the answers
+  // in the order they were read; within the same half of the budget. LEAN_BREAK=w9aj-world-conversions,
+  // w9dh-world-boundaries: none of each
   let wj = 0, wa = 0, wk = 0;
   const worldInfect = async () => {
     const none = { stop: byDraws + byChange ? 'no change left' : 'no input infects' };
-    if (!conversions || !conversions.size || broken('w9aj-world-conversions')) return none;
+    if (!conversions || !conversions.size) return none; // the plan's rows: each mechanism's break empties its own (compared.mjs)
     for (; wj < starts.length; wj++, wa = 0, wk = 0) {
       const st = starts[wj];
       if (st.infected) continue;
