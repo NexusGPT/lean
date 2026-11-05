@@ -1,7 +1,57 @@
 {
- "why": "lane w9cs3 rule 1 (design/w9cs3-writer-world.md): the runner's own surface is the runner's. The package's vitest config names test/setup.ts, whose top level registers a beforeEach hook that calls a package and vi; the sandbox loads it before the unit's module as the runner does (lane w9cy). report.ts is a script (lane w9bg): its runs are module evaluations, so every run's trace starts with the setup's requests (vitest.beforeEach called, the hook run). hooks.ts resetAfter registers an afterEach hook itself. Both are tests: the setup's requests and the runner's modules are no stub of the test (the runner provides them), the hook handed to the runner is no function the test drives, the runner's module is never stubbed at load, a fault lean drew on a runner call is no case, and the mutant that drops the registration is not counted killed (the test asserts no runner call). LEAN_BREAK=new-test-runner-surface: post refused (call module:vitest.beforeEach: a request no answer restates, the cline#13799 reason), resetAfter refused (the unit hands the world a function). Every row stays NEW; the record's own checks are tests/new-unit-test.mjs.",
+ "why": "lane w9cs3 rule 1 (design/w9cs3-writer-world.md): the runner's own surface is the runner's. The package's vitest config names test/setup.ts, whose top level registers a beforeEach hook that calls a package and vi; the sandbox loads it before the unit's module as the runner does (lane w9cy). report.ts is a script (lane w9bg): its runs are module evaluations, so every run's trace starts with the setup's requests (vitest.beforeEach called, the hook run). hooks.ts resetAfter registers an afterEach hook itself. Both are tests: the setup's requests and the runner's modules are no stub of the test (the runner provides them), the hook handed to the runner is no function the test drives, the runner's module is never stubbed at load, a fault lean drew on a runner call is no case, and the mutant that drops the registration is not counted killed (the test asserts no runner call). LEAN_BREAK=w9dj-environment-trace (the setup's requests stay on a script's run: lane w9dj cuts them at the sandbox's own mark instead of matching them as a prefix): post refused (call module:store-kit.resetStore: a request no answer restates, the cline#13799 reason). LEAN_BREAK=new-test-runner-surface: resetAfter refused (the unit hands the world a function). Every row stays NEW; the record's own checks are tests/new-unit-test.mjs.",
  "candidateOnly": [
-  { "file": "report.ts", "unit": "post", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "await import('./report');", "world": { "surfaces": ["env", "global:fetch"] }, "check": { "failed": 0, "world": 0 } }, { "kind": "new:environment", "environment": { "runner": "vitest", "setup": [{ "file": "test/setup.ts", "loaded": true }] } }] },
-  { "file": "hooks.ts", "unit": "resetAfter", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "expect(resetAfter(\"\")).toEqual(\"reset:default\");", "check": { "failed": 0, "world": 0 } }] }
+  {
+   "file": "report.ts",
+   "unit": "post",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "text": "await import('./report');",
+     "world": {
+      "surfaces": [
+       "env",
+       "global:fetch"
+      ]
+     },
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    },
+    {
+     "kind": "new:environment",
+     "environment": {
+      "runner": "vitest",
+      "setup": [
+       {
+        "file": "test/setup.ts",
+        "loaded": true
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "file": "hooks.ts",
+   "unit": "resetAfter",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "text": "expect(resetAfter(\"\")).toEqual(\"reset:default\");",
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  }
  ]
 }

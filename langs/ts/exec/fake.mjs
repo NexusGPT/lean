@@ -199,7 +199,7 @@ export class Environment {
     if (this.computed.length > 20000) throw new BudgetError('more than 20000 computed operations');
   }
   record(op, path, args) {
-    this.trace.push(withSite({ op, path, args: args ?? [] }, this.siteState?.current?.site));
+    this.trace.push(withSite({ op, path, args: args ?? [], ...(this.linking ? { link: true } : {}) }, this.siteState?.current?.site)); // (lane w9dj) `link`: the linker's read (new-unit.mjs fake: a synthetic module's exports read at link), never the program's
     if (this.trace.length > 20000) throw new BudgetError('more than 20000 environment operations');
   }
   primitive(kind, path) {

@@ -9,12 +9,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { broken } from '../break.mjs';
 import { memberStub } from './world.mjs'; // (lane w9cs) a member of a host global read or called: the member stub (design/w9cs-world-model.md)
-import { runTests, RUNNER_MODULES } from './new-tests.mjs';
-import { environmentOf, setupFiles } from './environment.mjs'; // (lane w9cs3) the runner's globals and setup files, read off the test configuration
+import { runTests, ofRunner } from './new-tests.mjs'; // (lane w9dj) ofRunner: the runner's own surface, shared with the loader's readers
+import { environmentOf } from './environment.mjs'; // (lane w9cs3) the runner's globals, read off the test configuration
 import { inputsFor } from './gen.mjs';
 import { edgeInput, member } from './declared.mjs';
 import { HANDED_CALL } from './spec.mjs';
-import { pickUnit, observe, sandbox } from './run.mjs';
+import { pickUnit, observe } from './run.mjs';
 import { Environment, render } from './fake.mjs';
 import { sitesOf, mutate } from './mutate.mjs';
 import { setVirtual, callbackCalls, handedDraws, requestsOf, exportKind, classExport } from './new-unit.mjs';
@@ -181,26 +181,14 @@ function inputOf(a, handles) {
 // hooks the file hands it, and the setup's own requests are met by the setup as the runner loads it. A fault lean's world
 // drew on a runner call is a case the runner never runs (no runner call faults), so such a case is refused. Whether the
 // unit's outcome rests on lean's answer to a runner call is the self-check's to decide (runTests: the runner model answers
-// the runner's modules itself). `setup`: the requests the environment's setup makes, in order, read by loading the setup
-// alone as loadCandidate loads it (null: not read); a case whose trace starts with them (a script's run: the body's
-// trace begins at the sandbox) is read past them. LEAN_BREAK=new-test-runner-surface: none of it, as before
-export function runnerSurfaceOf(candidate, seed = 1) {
+// the runner's modules itself). The setup's requests are the environment's: the sandbox marks where its install ends
+// (new-unit.mjs loadCandidate environmentEntries, lane w9dj), and a script's run (scriptCases) and the mutant loop below
+// read their traces past that mark, so no prefix is matched. LEAN_BREAK=new-test-runner-surface: none of it, as before
+export function runnerSurfaceOf(candidate) {
   if (broken('new-test-runner-surface')) return null;
   const abs = path.resolve(candidate);
   let reading = null; try { reading = environmentOf(abs); } catch { reading = null; }
-  let setup = [];
-  if (setupFiles(reading).length) {
-    const env = new Environment(seed); env.loading = true;
-    try { sandbox(env, path.dirname(abs)).environment(abs); setup = env.trace.map(({ op, path: p }) => `${op} ${p}`); } catch { setup = null; }
-  }
-  return { globals: new Set(reading?.globals?.runner ?? []), setup };
-}
-export function ofRunner(p, surface) {
-  if (!surface) return false;
-  const m = /^module:(.+)$/.exec(p);
-  if (m) for (const s of RUNNER_MODULES) if (m[1] === s || m[1].startsWith(`${s}.`) || m[1].startsWith(`${s}#`) || m[1].startsWith(`${s}(`)) return true;
-  const g = /^global:([A-Za-z_$][\w$]*)(?:$|[.#(])/.exec(p);
-  return !!g && surface.globals.has(g[1]);
+  return { globals: new Set(reading?.globals?.runner ?? []) };
 }
 // a function the unit handed to the runner's surface (a hook, a test body) and not out through its outcome: the runner
 // calls it, as it calls the file's own hooks, so it is no function the test drives
@@ -209,13 +197,10 @@ function runnerRuns({ trace = [], answers = [], outcome = null, surface }, fn) {
   return [...trace, ...answers].some(handedTo) && !JSON.stringify(outcome ?? {}).includes(JSON.stringify({ $fn: fn }));
 }
 const runnerDrives = (drives, run, surface) => (surface && drives?.length ? drives.filter((d) => !runnerRuns({ ...run, surface }, d.$fn)) : drives);
-// the trace past the environment's setup (its requests, when the trace starts with them) and past the runner's surface
+// the trace past the runner's surface (a fault lean drew on a runner call stays: worldOf refuses the case on it)
 function pastRunner(trace, surface) {
   if (!surface) return trace;
-  let from = 0;
-  const s = surface.setup ?? [];
-  if (s.length && trace.length >= s.length && s.every((k, i) => `${trace[i].op} ${trace[i].path}` === k)) from = s.length;
-  return trace.slice(from).filter((t) => !ofRunner(t.path, surface) || t.op === 'fault');
+  return trace.filter((t) => !ofRunner(t.path, surface) || t.op === 'fault');
 }
 
 // LEAN_BREAK=new-test-world (with runNew's): a case that asked the world is never usable
@@ -845,7 +830,7 @@ async function killsOf({ candidate, unit, spec, cases, seed, ms, load, project, 
         const b = loaded.body, out = b.state === 'rejected' ? { threw: render(b.error) } : b.state === 'fulfilled' ? { returned: c.outcome.returned ?? null } : { pending: b.at };
         const was = Object.hasOwn(c.outcome, 'threw') ? { threw: c.outcome.threw } : { returned: c.outcome.returned };
         if (JSON.stringify(out) !== JSON.stringify(was)) { entry.killer = c.i; entry.how = out.pending ? 'the body did not settle' : 'a different outcome'; break; }
-        if (JSON.stringify(pastRunner(env.trace.map(({ op, path: p, args }) => ({ op, path: p, args })), c.runner)) !== JSON.stringify(pastRunner(c.world?.trace ?? [], c.runner))) { entry.killer = c.i; entry.how = 'other requests of the world'; break; } // (lane w9cs3) the runner's requests are no request the test asserts
+        if (JSON.stringify(pastRunner(env.trace.slice(loaded.environmentEntries ?? 0).map(({ op, path: p, args }) => ({ op, path: p, args })), c.runner)) !== JSON.stringify(pastRunner(c.world?.trace ?? [], c.runner))) { entry.killer = c.i; entry.how = 'other requests of the world'; break; } // (lane w9cs3) the runner's requests are no request the test asserts; (lane w9dj) the environment's entries are cut at the sandbox's mark on both sides
         continue;
       }
       // (lane w9be) a case through a caller replays the caller's draw under the caller's declaration (lane w9bh: and its handed draws)
@@ -1085,7 +1070,7 @@ export async function writeNewTest({ candidate, sourceName = null, unit, spec, d
   // is one a stub answers with what lean answered (lane w9al worldOf, lane w9as), and what it handed out the test calls as
   // lean drove it (lane w9am usableCase); each refusal is counted by its reason, the surfaces no stub answers are kept
   const imported = importsOf(candidate), refusals = [], whys = new Map();
-  const runnerSurface = cases.some((c) => c.world) ? runnerSurfaceOf(candidate, seed) : null; // (lane w9cs3) rule 1
+  const runnerSurface = cases.some((c) => c.world) ? runnerSurfaceOf(candidate) : null; // (lane w9cs3) rule 1
   for (const c of cases) { c.runner = runnerSurface; c.drives = runnerDrives(c.drives, { trace: c.world?.trace, answers: c.world?.answers, outcome: c.outcome }, runnerSurface); }
   const specs = [...new Set([...specifiers, ...imported.keys()])];
   const opts = { binding: own ? calleeOf(null, binding, own) : binding ?? unit, member: own, classBinding: binding, dialect, handedParams, defs: declared?.defs ?? {}, nullable, paramNames: (declared?.params ?? spec?.params ?? []).map((p) => p.name), typed: /\.[cm]?tsx?$/.test(candidate) };
