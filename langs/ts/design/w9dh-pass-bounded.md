@@ -36,3 +36,30 @@ iteration, and an operand that is an input leaf (the input search's own literal 
 `LEAN_BREAK=w9dh-world-boundaries`: no `cmp` row, so the infection has nothing to set (pair `boundary_world`: WITNESS
 -> PASS-bounded). `w9aj-world-conversions` now empties only the conversion rows (its gate moved from `worldInfect` into
 the plan, where it already was); each break leaves the other mechanism's rows.
+
+# w9dh, second rule: a host hook held absent on every draw, read as an answer of the world
+
+## The gap
+
+`exec/bridge.mjs` hands a global the sandbox lacks a bridge fake on about three draws in four, except the names on
+`BRIDGE_DENY` (the hooks a browser extension sets: `__REACT_DEVTOOLS_GLOBAL_HOOK__`, the Redux and Vue devtools hooks),
+which are absent on every draw so that an app's own mount takes the branch it takes without the extension. A unit that
+rests on such a hook (the extension's own backend, `connectToDevTools`: `if (hook == null) return;`) then leaves at that
+guard on every input. The read is a plain `undefined` from the global object, not an answer of the world, so the world
+search's climb past the exit (w9bd) has nothing to move: PASS-bounded with no input reaching the change.
+
+## The rule
+
+A read through the global object by name (`window.X`, `globalThis.X`, `global.X`) of a name the draws hold absent on
+every input (`BRIDGE_DENY`) and the sandbox does not hold is an answer of the world at `global:X`, recorded among the
+run's answers with the kind it took (absent by default). Every draw is as before (absent). A world recipe may set it
+present (`fake`: the bridge fake at `global:X`) or `null`, the same on both sides, as it sets any answer a run consumed;
+`'X' in window` is true when the recipe set it present. The past-exit climb tries the latest answer first, so a run
+that left at the hook's guard gets the hook present on its first move.
+
+Not covered: a bare free identifier (`typeof __REACT_DEVTOOLS_GLOBAL_HOOK__`, `__DEV__`), which the context's global
+object answers without a trap (react#37778~h3), and the guards past the hook (react#37076~h3: `!isAppActive()`).
+
+## Break
+
+`LEAN_BREAK=w9dh-absent-global`: the read is no answer and is never set (pair `absent_hook_world`: WITNESS -> PASS-bounded).
