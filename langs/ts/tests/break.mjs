@@ -115,6 +115,8 @@ export const MECHANISMS = {
   'emit-intrinsics-hoisted': 'exec/run.mjs intrinsicPrologue: the scan of the emit\'s prologue stops at the marks\' hoisted temporaries (`var _a, _b;`), so the helpers after them keep a bare `Object` the file shadows at module scope (node#66159, 2026-11-03)',
   // the lead (tests/lead-unit-seconds.mjs drives it): the lane B worker takes the unit's seconds
   'worker-unit-seconds': 'exec/run.mjs runPair: the forked worker receives the unit\'s seconds (unitSeconds), so every share inside it (the search, the draws past a witness, the world search) is taken of the run\'s --unit-seconds; under the break the worker reads the 120 s default whatever the run says',
+  // the lead (design/lead-cold-load.md; tests/lead-cold-load.mjs drives it): a side's import graph compiled once, outside any input's bound
+  'cold-load': 'exec/run.mjs warmCompile: before input 0\'s timed load of a module unit, the side\'s import graph is loaded once in a throwaway environment with no bound, so compileWithSites has memoised every module and the timed load pays the evaluation alone; the record names what the warm load paid (bound.coldLoad)',
   'free-global': 'exec/run.mjs sandbox loadDefining: a name the module\'s evaluation reads that nothing declares fails the load, instead of being the environment\'s fake (lane w9j)',
   'free-global-call': 'exec/run.mjs sharedFreeReads: a ReferenceError at a call for a name both versions of the file read undeclared stays the outcome, instead of the name being the environment\'s fake (lane w9j)',
   'w9cp-map': 'exec/repo-map.mjs repositoryModule: a bare specifier the repository\'s own map resolves (a package.json `imports` entry; a tsconfig `paths` entry into the package of the tsconfig that declares it) is the environment\'s fake, as before: only a `paths` alias inside the importer\'s package is loaded (lane w9cp; pair w9cp_imports_map, tests/w9cp-repository-loader.mjs)',
@@ -218,8 +220,9 @@ export const MECHANISMS = {
   // lane w9ca (tests/w9ca-reading-store.mjs drives them): the per-PR readings a mutant side shares with its parent
   'w9ca-typed-wanted': 'typed.mjs typedReading `wanted` (pr.mjs: the files holding a unit the run checks or refuses): every compared file is decided, as before, not the files a row reads alone (lane w9ca; tests/w9ca-reading-store.mjs)',
   'w9ca-store-verify': 'reading-store.mjs storedReading: a stored reading (LEAN_READING_STORE) is read back on its key alone, not only when every question of its build\'s trace (a file read, a path probed, a folder listed) gets the same answer now, so a change to a file the PR does not touch is read stale (lane w9ca; tests/w9ca-reading-store.mjs)',
-  // lane w9cn (design/w9cn-var-in-subset.md; the pair var_scope_let drives it): `var` read with its own scope
-  'var-scope': 'var-scope.mjs plainList: every `var` is read as a `let` where it stands, no hoisting, no shared binding (lane w9cn)',
+  // lane w9cn2 (design/w9cn2-var-hoisting.md; the pair var_hoisting drives both): one switch per rule of the reading
+  'var-hoist': 'var-scope.mjs declare: a hoisted binding read before every declaration starts with no value (an unknown, as a `let` with no start value reads) instead of undefined (rule 1, lane w9cn2)',
+  'var-one-binding': 'var-scope.mjs plainList: a `var` declared in a loop is a `let` where it stands, one binding per turn, though the loop reads the last turn\'s value or makes closures over it (rule 2, lane w9cn2)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';

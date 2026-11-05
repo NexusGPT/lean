@@ -1,0 +1,33 @@
+{
+ "scope": [
+  "after_block",
+  "read_before",
+  "read_before_loop",
+  "carried",
+  "carried_let",
+  "loop_closure",
+  "loop_closure_let",
+  "for_counter"
+ ],
+ "equal": {
+  "after_block": true,
+  "read_before": true,
+  "read_before_loop": true,
+  "carried": true,
+  "carried_let": false,
+  "loop_closure": false,
+  "loop_closure_let": false,
+  "for_counter": "real-only"
+ },
+ "why": "`var` read with JavaScript's own scope (var-scope.mjs, design/w9cn2-var-hoisting.md): one binding per function, hoisted, undefined until assigned. Each candidate writes the parent's results with let and const, the hoisted binding by hand. Node on the parent (as JavaScript) and the candidate: afterBlock(3) 6 and 6, afterBlock(0) -1 and -1 (a read after the block that did not run: undefined); readBefore(5) 4 and 4 (a read before the declaration: undefined, so start ?? -1 is -1); readBeforeLoop([1,2,3]) 3 and 3 (undefined on the first turn, the last turn's value after); carried([1,-1,0,2]) 5 and 5 (a loop body's var with no start value keeps the last turn's value); carriedLet([1,-1,0,2]) 5 and 3, carriedLet([-1,3,-5]) 6 and 3 (the candidate is a binding per turn: WITNESS, not proved); loopClosure(1) 6 and 6 (closures over a loop's var read its last value, 3); loopClosureLet(1) 6 and 1, loopClosureLet(2) 12 and 2 (the candidate is a binding per turn: WITNESS); forCounter([1,2,3]) 4 and 4, forCounter([5,-1,7,2,9]) 21 and 21 (the escape fixture for_desugar_var before lane w9cn2: a let reading gives the same, so it is admitted). loopClosure and loopClosureLet: lane A reads a loop that makes closures as one opaque block (the translator's limit, not var's), so neither lemma proves; lane B decides them. forCounter is real-only on both sides: the counter `i += 2` is an index the number reading places as an integer (unplaced), the same for the let candidate. The breaks are the pair var_hoisting_break's.",
+ "b": {
+  "afterBlock": "PASS-bounded",
+  "readBefore": "PASS-bounded",
+  "readBeforeLoop": "PASS-bounded",
+  "carried": "PASS-bounded",
+  "carriedLet": "WITNESS",
+  "loopClosure": "PASS-bounded",
+  "loopClosureLet": "WITNESS",
+  "forCounter": "PASS-bounded"
+ }
+}

@@ -3441,6 +3441,10 @@ export function applyCall(n, checker) {
 // of the lowered text back to the text as written.
 const writtenOffsets = new WeakMap(); // lowered source file -> (lowered offset -> written offset)
 export const writtenOffset = (sf, o) => { const f = writtenOffsets.get(sf); return f ? f(o) : o; };
+// each `var` list of the written text and how it is read (var-scope.mjs, lane w9cn2): `lowered` [{ at, start, end }]
+// read with its own scope, `kept` [{ at, why }] left `var` for the lint to refuse with why; offsets as written
+const varReadings = new WeakMap(); // source file (written or normalised) -> that record
+export const varReading = (sf) => varReadings.get(sf) ?? null;
 const reloadWith = (cur, text) => {
   const { sf, program } = cur;
   const options = program.getCompilerOptions();
@@ -3456,14 +3460,16 @@ const reloadWith = (cur, text) => {
   if (!nsf) return null;
   unitSourceOrigin.set(nsf, unitSourceOrigin.get(sf) ?? sf); // a rewrite carries the source the user wrote
   if (writtenOffsets.has(sf)) writtenOffsets.set(nsf, writtenOffsets.get(sf)); // a same-length rewrite keeps the map
+  if (varReadings.has(sf)) varReadings.set(nsf, varReadings.get(sf));
   return { ...cur, program: next, sf: nsf, checker: next.getTypeChecker(), diagnostics: fileDiagnostics(next, nsf) };
 };
 export function normaliseApplyCalls(loaded) {
   let cur = loaded;
   if (!writtenOffsets.has(loaded.sf)) {
-    const v = lowerVarScopes(ts, loaded.sf, loaded.checker);
-    const next = v ? reloadWith(cur, v.text) : null;
-    if (next) { writtenOffsets.set(next.sf, v.toOriginal); cur = next; }
+    let v = null; try { v = lowerVarScopes(ts, loaded.sf, loaded.checker, loaded.program?.getCompilerOptions?.() ?? {}); } catch { v = null; } // a lowering that cannot keep the lines leaves every var as written: the lint refuses each
+    if (v) varReadings.set(loaded.sf, v);
+    const next = v && v.text !== loaded.sf.text ? reloadWith(cur, v.text) : null;
+    if (next) { writtenOffsets.set(next.sf, v.toOriginal); varReadings.set(next.sf, v); cur = next; }
   }
   for (let round = 0; round < 4; round++) {
     const { sf, checker, program } = cur;

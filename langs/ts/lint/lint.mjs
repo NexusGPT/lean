@@ -12,7 +12,7 @@ import { inlinePromiseStatementKind } from '../lower.mjs';
 import fs from 'node:fs';
 import { mutationAnalysis, parameterMutationConflicts, elementMutation } from '../lower.mjs';
 import path from 'node:path';
-import { normaliseApplyCalls, applyCall, writtenOffset } from '../common.mjs';
+import { normaliseApplyCalls, applyCall, writtenOffset, varReading } from '../common.mjs';
 import { primitiveBrand, readAfterCall } from '../common.mjs';
 import { originOf } from '../common.mjs';
 import { rawTag } from '../common.mjs'; // String.raw reads the raw parts only (design/heap-stage5.md section 1)
@@ -429,6 +429,9 @@ export function admissionFindings(file, ranges = null, opts = {}) {
     if (opaqueCallsForm(rule)) { const rec = { node, fn: currentFn ?? unitFnOf(node), rule }; callsAt.set(out[out.length - 1], rec); callsRecs.push(rec); } // decided when the walk ends
     if (ASYNC_OPAQUE[rule]) asyncAt.set(out[out.length - 1], { node, fn: currentFn }); // decided when the walk ends (asyncOpaqueSite)
   };
+  // a `var` the lowering left as written (var-scope.mjs: every other one is read with its own scope, hoisted, one binding
+  // per function): the refusal says which rule of JavaScript's lean does not state (design/w9cn2-var-hoisting.md)
+  const varRefusal = (list) => { const k = varReading(sf)?.kept.find((x) => x.at === writtenOffset(sf, list.getStart(sf))); return `\`var\` is outside the subset here: ${k ? k.why : 'it is in a namespace block or a form the hoisted reading does not cover'}; use let or const`; };
   const asyncAt = new WeakMap(); // a finding of the async family -> where it was raised
   const callsAt = new WeakMap(); // a finding of a rule the calls column grades -> where it was raised (lint/opaque-calls.mjs)
   const callsRecs = []; // the same records, in order: the site statements so far (callsSiteOf), for the read-after-call reading
@@ -767,7 +770,7 @@ export function admissionFindings(file, ranges = null, opts = {}) {
       case K.TypeAliasDeclaration: case K.InterfaceDeclaration: return; // stage 5 rank 16: erased at run time; every use is read through the checker
       case K.VariableStatement: {
         const list = s.declarationList;
-        if (!(list.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const))) v(s, 'var', '`var` is outside the subset; use let or const');
+        if (!(list.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const))) v(s, 'var', varRefusal(list));
         for (const d of list.declarations) { if (absenceCarried(checker, d) && !absenceHome(checker, d)) v(d, 'definite-assignment', 'this let may be read before its first assignment (a read TypeScript does not check, or a write inside a nested function), and here its absence is not carried (a try, a switch, an async or nested function); assign it where it is declared or give it a start value'); for (const r of strandedLetReads(checker, d)) v(r, 'definite-assignment', `\`${r.text}\` may be read here before its first assignment (TypeScript does not check this read), and lean tests it only in a return, a declaration, an expression statement or an if condition of the function itself, outside loops, try and nested functions; assign it before this read or give it a start value`); varDecl(d); }
         return;
       }
@@ -1250,7 +1253,7 @@ export function admissionFindings(file, ranges = null, opts = {}) {
     if (!i && !c && !u) { loopDepth++; stmt(s.statement); loopDepth--; return; }
     if (!countedFor(s)) { // stage 5 rank 15: any other header is init; while (cond) { body; step }, continue running the step; the translator derives a bound from the condition and the step, else reads the loop as an opaque block
       if (i) {
-        if (ts.isVariableDeclarationList(i)) { if (!(i.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const))) v(s, 'var', '`var` is outside the subset; use let or const'); for (const d of i.declarations) varDecl(d); }
+        if (ts.isVariableDeclarationList(i)) { if (!(i.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const))) v(s, 'var', varRefusal(i)); for (const d of i.declarations) varDecl(d); }
         else for (const e of commaParts(i)) exprStmt(e);
       }
       if (c) expr(c);
@@ -2556,6 +2559,13 @@ export function admissionFindings(file, ranges = null, opts = {}) {
       ts.forEachChild(node, walkAdvice);
     };
     walkAdvice(sf);
+    // every `var` read with its own scope (var-scope.mjs, lane w9cn2) stops nothing; its advice is the rewrite to `let`
+    // where the declaration stands, which the converter (convert/var.mjs) decides at the site; positions as written
+    for (const { start, end } of varReading(sf)?.lowered ?? []) {
+      const ws = given.sf, a = ws.getLineAndCharacterOfPosition(start), z = ws.getLineAndCharacterOfPosition(end);
+      if (ranges && !ranges.some(([r0, r1]) => r0 <= z.line + 1 && a.line + 1 <= r1)) continue;
+      out.push({ file, line: a.line + 1, col: a.character + 1, endLine: z.line + 1, endCol: z.character + 1, rule: 'var', msg: '`var` is read with its function scope: one binding for the whole function, undefined until assigned; `let` states the block scope where the reads allow it', text: ownText.slice(start, end).slice(0, 200), advisory: true });
+    }
     // an indexed forEach is read as its loop (heap-stage5.md 11d); the counted for the converter writes (convert/foreach.mjs)
     // names the index as the loop does, a migration a person may take, never a refusal
     for (const c of indexedForEach) note(c, 'foreach', 'forEach with an index is read as the loop over the positions; a counted for states the index and the element');
