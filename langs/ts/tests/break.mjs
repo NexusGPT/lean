@@ -274,6 +274,7 @@ export const MECHANISMS = {
   // lane w9cn2 (design/w9cn2-var-hoisting.md; the pair var_hoisting drives both): one switch per rule of the reading
   'var-hoist': 'var-scope.mjs declare: a hoisted binding read before every declaration starts with no value (an unknown, as a `let` with no start value reads) instead of undefined (rule 1, lane w9cn2)',
   'w9di-format-emit': 'exec/run.mjs sandbox loadInner: a file whose extension fixes its module format (`.mts`, `.cts`) is emitted under its own name, so TypeScript emits a `.mts` file as ESM and its `import` fails the CommonJS wrapper\'s load (`load failed: Cannot use import statement outside a module`, ASK) instead of being emitted as a `.ts` file is (lane w9di, design/w9di-asks.md; pair esm_extension_emit: WITNESS -> ASK)',
+  'w9di-default-behaviour': 'check.mjs defaultsOnly: a signature whose every difference is a parameter\'s default is an interface change like a changed type or count, so lane B\'s same-input WITNESS is not consulted and the verdict is ASK (`interface: parameter 2 default true became false; no adapter declared`) instead of the WITNESS (lane w9di, design/w9di-asks.md; pair default_change_witness: WITNESS -> ASK)',
   'var-one-binding': 'var-scope.mjs plainList: a `var` declared in a loop is a `let` where it stands, one binding per turn, though the loop reads the last turn\'s value or makes closures over it (rule 2, lane w9cn2)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
