@@ -352,3 +352,28 @@ Every var row of the suite is PASS: `escape for_desugar_var` (lint refuses: `ref
 `advice var_conditional` (`conditional`), `convert var` (same text; `1 applied, 2 listed; 1 PASS-proved`; `next
 WITNESS at input 0`), `convert labels`, `census report` (`var: 2 = 2`), and the pairs `var_hoisting`,
 `var_hoisting_break`, `var_scope` and `var_scope_let` (every row PASS).
+
+**Quick set** (`bash /root/runs/quick-branch.sh w9cn2 /root/lanes/w9cn2-var-hoisting/tree 256bbe10b7`, 27.6 min wall):
+
+```
+quick-w9cn2-256bbe10b7-1 exit 0: 256bbe10b7 M rendered 19 of 20 (95.0 %), record 17 of 20, completed 20 of 20, wall 27.6 min
+Raw: quick-w9cn2-256bbe10b7-1 completed 20, record 17, rendered 19; quick-c8eb6a1eef-lead-1 completed 17, record 17, rendered 19. Outcome differs on the intersection: none.
+MOVE: outcomes equal on the intersection, M precision 0.6333 vs base 0.6333, comment sets differ (9 neither)
+```
+
+Per-side CPU over the 20 instances both runs hold (`cpu_s` of each lean record): base 2067.6 s, w9cn2 2081.5 s
+(+0.7 %). The quick set holds no `var` refusal, so no outcome was expected to move.
+
+## 5. Before / after
+
+| what | before (shared head 473b47d30f / 5ece7aca1e) | after (w9cn2 256bbe10b7) |
+|---|---|---|
+| census: units refused by `var` (89: dev 86, hard 3) | 84 (5 have no own `var`) | 0 |
+| census: units fully admitted | 5 | 12 (+7: 6 block-local, 1 after-block: svelte#17662 if_block, skip_nodes; #17672 Boundary.error/queue_micro_task()#0; #18336 SvelteURLSearchParams.set; #18881 should_defer_append, own_value, keep_dependencies) |
+| census: what stops the other 77 | `var` | the next rule `var` hid: reference-equality 15, reference-key 9, unsupported-operator 8, captured-mutable 8, type-assertion 6, … (§3) |
+| hard svelte#17728~h2 (`one.py`) | WITNESS | WITNESS |
+| hard 17921~h2, 18326~h2 (census) | refused:var | reference-key @325, async-callback @67 |
+| easy set | 0 `var` refusals | 0 |
+| suite var rows (escape, advice, convert var) | green on the reverted head; red with w9cn | green |
+| convert var `next` | PASS-bounded | PASS-proved |
+| quick set | base | MOVE (precision 0.6333 = 0.6333) |
