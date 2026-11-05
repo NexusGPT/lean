@@ -139,7 +139,14 @@ export async function check(opts) {
   if (b.bound?.library) cert.library = { records: b.bound.library.records, ops: b.bound.library.ops, outOfModel: b.bound.library.outOfModel, callbackEffects: b.bound.library.callbackEffects, defects: b.bound.library.defects.length }; // the library table validated by this run
   const bounded = b.verdict === 'PASS-decided' ? 'PASS-decided' : 'PASS-bounded'; // the rung lane B reached: decided (a finite component over every click order) outranks bounded
   const rung = () => (adapter ? 'ASK' : (b.verdict === 'PASS-bounded' || b.verdict === 'PASS-decided') ? bounded : 'ASK'); // what lane B alone supports; under an adapter it compared raw inputs, so nothing
-  const unreached = (extra) => ((b.unreached || b.kind === 'spin-bound' || b.kind === 'callback-undriven' || (b.verdict === 'PASS-bounded' && b.reason)) && !adapter ? { ...extra, reason: extra.reason ? `${b.reason}; ${extra.reason}` : b.reason } : extra); // (lane w9ct) a PASS-bounded with a reason leads with it: the records agree on the changed statements' inputs, or no input completes one; lane B's ASK when no drawn input got past a guard: its reason (the count and the first throw) is the verdict's, whatever lane A could not prove; lane B killed at its bound (spin-bound): the bound and the side running are the verdict's reason too; a callback lane B could not drive (callback-undriven, design/callbacks.md): the gap is the verdict's reason unless lane A proves the unit
+  // the reason's order: lane B's own verdict reasons lead (no input past a guard, spin-bound, callback-undriven: the verdict
+  // is lane B's, whatever lane A could not prove); the records' agreement (lane w9ct: a PASS-bounded with a reason) follows
+  // what lane A could not prove (a cap, a resource limit, an unproved model), since that names the verdict's own cause
+  const unreached = (extra) => {
+    const own = b.unreached || b.kind === 'spin-bound' || b.kind === 'callback-undriven', agreed = !own && b.verdict === 'PASS-bounded' && !!b.reason;
+    if ((!own && !agreed) || adapter) return extra;
+    return { ...extra, reason: !extra.reason ? b.reason : own ? `${b.reason}; ${extra.reason}` : `${extra.reason}; ${b.reason}` };
+  }; // (lane w9ct) a PASS-bounded with a reason carries it: the records agree on the changed statements' inputs, or no input completes one; lane B's ASK when no drawn input got past a guard: its reason (the count and the first throw) is the verdict's, whatever lane A could not prove; lane B killed at its bound (spin-bound): the bound and the side running are the verdict's reason too; a callback lane B could not drive (callback-undriven, design/callbacks.md): the gap is the verdict's reason unless lane A proves the unit
   // the module unit (common.mjs MODULE_UNIT): lane A translates functions, so the module's evaluation is read by lane B
   // alone, and its verdict is lane B's rung (a WITNESS, PASS-bounded at best, else ASK with lane B's reason)
   if (unit === MODULE_UNIT) {
