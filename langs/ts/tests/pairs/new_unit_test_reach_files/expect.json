@@ -1,0 +1,21 @@
+{
+ "why": "lane w9dp (design/w9dp-reach-files.md): the load-stub walk reads the files its owners lead to. client.ts describeTarget reads three module bindings set at load from process.env (the walk's three shown entries, each answered by a load stub since lane w9do) and calls hubUrl in hub.ts, whose own binding hubHost is set at load too. Past the three entries the walk went on only through files it had read: hub.ts stopped it, the reach was not read whole, no load stub was noted, and every case was refused on the unit's reach. With the mechanism the walk reads hub.ts (one of up to eight new files), notes its binding, and the test sets the four variables before importing the unit. LEAN_BREAK=w9dp-reach-files: the first new file stops the walk again, no test.",
+ "candidateOnly": [
+  {
+   "file": "client.ts",
+   "unit": "describeTarget",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  }
+ ]
+}

@@ -1347,7 +1347,11 @@ function unitWorld(reading, unit, loaded, options = null, { own = false } = {}) 
   const note = (entry, specs) => { if (out.length < 3) out.push(entry); const was = notes.has(entry) ? notes.get(entry) : []; notes.set(entry, was && specs ? [...new Set([...was, ...specs])] : null); if (!notes.get(entry) && !STUB_NAMES.test(entry)) open = false; };
   let open = !broken('w9cq-load-stubs'), past = null, capped = false; const read = new Set(); // the files whose owners the walk read
   const full = () => { if (out.length < 3) return false; past ??= { walked: walked.size, files: new Set(read) }; return !open || capped; };
-  const beyond = (o) => { if (!past || !open || capped) return false; if (!past.files.has(o.getSourceFile()) || walked.size - past.walked >= REACH_OWNERS) { capped = true; cappedAt = !past.files.has(o.getSourceFile()) ? `at ${path.basename(o.getSourceFile().fileName)}, a file it had not read` : `past ${REACH_OWNERS} owners`; } return capped; }; let cappedAt = null; // (lane w9do) which bound stopped it, for the refusal
+  // (lane w9dp, design/w9dp-reach-files.md) past the first three entries the walk reads the files its owners lead to, up
+  // to REACH_FILES new ones (each read binds the file for the checker: seconds), under the REACH_OWNERS bound as before; a
+  // walk stopped by either bound names it. LEAN_BREAK=w9dp-reach-files: the first new file stops the walk, as before
+  const newFiles = new Set();
+  const beyond = (o) => { if (!past || !open || capped) return false; const f = o.getSourceFile(); if (!past.files.has(f) && !newFiles.has(f)) { if (broken('w9dp-reach-files') || newFiles.size >= REACH_FILES) { capped = true; cappedAt = broken('w9dp-reach-files') ? `at ${path.basename(f.fileName)}, a file it had not read` : `at ${path.basename(f.fileName)}, past ${REACH_FILES} files it had not read`; return capped; } newFiles.add(f); } if (walked.size - past.walked >= REACH_OWNERS) { capped = true; cappedAt = `past ${REACH_OWNERS} owners`; } return capped; }; let cappedAt = null; // (lane w9do) which bound stopped it, for the refusal
   const importedMemo = new Map(); // one reading per file: a file's imports are resolved once, however many reads note it
   const importedSpecs = (f) => { if (importedMemo.has(f)) return importedMemo.get(f); const specs = []; for (const st of f.statements) if (ts.isImportDeclaration(st) && ts.isStringLiteralLike(st.moduleSpecifier) && st.importClause && !st.importClause.isTypeOnly && fakedIn(f).has(st.moduleSpecifier.text)) specs.push(st.moduleSpecifier.text); const r = specs.every((x) => faked.has(x)) ? specs : null; importedMemo.set(f, r); return r; };
   // (lane w9au) an import of a file the run did not link is what the loader would link it as (importSurface)
@@ -1429,6 +1433,7 @@ function unitWorld(reading, unit, loaded, options = null, { own = false } = {}) 
   return r;
 }
 const REACH_OWNERS = 64; // (lane w9cq) the owners the walk reads past its first three entries (design/w9cq-load-time-world-values.md)
+const REACH_FILES = 8; // (lane w9dp) the files the walk reads past its first three entries that it had not read by then (design/w9dp-reach-files.md)
 const STUB_NAMES = /^names fetch \(/; // a global the writer stubs by name (new-test.mjs STUB_GLOBALS): it does not close the walk
 // (lane w9cq) the packages loading asked past the linker's reads, each by the specifier the run linked it under; null
 // when loading asked anything else (a global, the clock, a builtin no import names), which no module stub answers
