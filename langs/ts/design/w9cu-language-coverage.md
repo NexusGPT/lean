@@ -223,9 +223,121 @@ there is no false proof for a break to show.
 Pair `held_library_family`: isHelper and isSmall proved, isSmallBumped not proved (witnessed by lane B). Red on the
 shared head (the translator refused the parent file).
 
+## 6. key-order and copied-argument: a `new` of an imported class is the outside constructor's object (lane w9cu3)
+
+The census' `new` sub-case of key-order ("a `new X`, whose constructor makes its keys in an order this reading does not
+hold": six units on the hard set, among them the truth unit of n8n#42311~h3) was not a class of the file at all. Every
+such `X` was imported. `keyOrderOf` took the name's first declaration, and an imported name's first declaration is its
+import specifier: a node of this file that declares no class. So the test "a class of this file" held, and
+`classKeyOrder` had no class to read.
+
+The reading (`translate.mjs classDeclOf`): the name is the binding it denotes, the alias resolved as `common.mjs
+originOf` resolves it. A class of another module is the outside constructor's object (`own`, as an outside call's answer
+is); an unresolved import has no declaration and is `own` as well. A class of this file keeps `classKeyOrder`.
+
+The same units then stopped at copied-argument: such an object, nested in a value handed to a call that may keep it
+(`new HttpProvider(got, new AdvancedMatcher(jmespath))`), had no part in the handed skeleton ("a new object whose inner
+identities this reading does not fix"). Only literals, library classes and element-keeping copies had one. The outside
+constructor's object holds the outside's function of the world and of its arguments. The constructor is an effect call
+that hands each argument through `handedArg` (an existing object bare, a fresh one as `handed_fresh`, a named site by its
+number), so the `new`'s own value names every identity inside it. Its part is now the class (`outsideClassNew`), named by
+the binding it denotes (`common.mjs importIdentity`), not by its text. A class of this file (its constructor is this
+program's), a library class (`fixedFresh`, as before) and a constructor read without the world are not this form.
+
+Why it is sound: the alias resolution changes which declaration is read, never what a declaration means. An imported
+instance is handed as the outside's object, exactly as an outside call's answer is, and the caller's own test
+(reorderings before the hand) still applies to it. The skeleton part adds no identity the value does not carry: two
+handed terms are equal only when the constructor's call terms are, and those carry the arguments' identity terms. Neither
+rule has a false proof for a break to show. `LEAN_BREAK=import-new-class` and `LEAN_BREAK=outside-new-parts` refuse the
+units again, and the pairs go red (no theorem). Pair `handed_outside_new` holds the identity rows: wrapping a copy of the
+kept cell (`new Wrap({ s: e.s })`) is not proved and lane B witnesses it, because the copy is handed to the constructor as
+a fresh object.
+
+Pairs: `key_order_imported_class` (an imported instance handed alone and inside a literal; a literal reordered around it,
+and swapped constructor arguments, not proved and witnessed), `handed_outside_new`. Both red on cc324c1c28.
+
+What stays refused: an outside instance whose argument is a name holding another new object, nested inside a named site
+(`new PageSpeedProvider(httpProvider, …)` inside the array handed to `new ProviderRegistry([...])`: copied-argument, "a new
+object a name holds", Checkmate#3979's `buildWorker`). The skeleton names a site's interior only where it holds no named
+part.
+
+## 7. key-order: the result of a same-file call is the record its callee's returns build (lane w9cu3)
+
+`keyOrderOf` refused every record a same-file call returns ("the result of the same-file call f, a record it builds in an
+order this reading does not hold"): four units in the records, among them n8n#41972~h2's truth unit `storeInbound`, which
+hands `buildAttachmentFileLocation(…)`, an outside builder's answer, to the outside.
+
+The reading (`translate.mjs calleeKeyOrder`): the callee's returns are read in the callee, with `currentUnit` the callee:
+- every return gives one order; a return holding no record (`undefined`, a primitive, an any value) takes any, as a
+  choice already reads it; returns of two orders, or a choice in the callee's body (its test is the callee's, not a term
+  of the caller), are refused;
+- each plain parameter is the caller's argument, read in the caller (`opts.params`); a default the callee makes is read
+  in the callee; a destructured or rest parameter handed a record the caller built is refused;
+- an own part inside the result is the caller's own object only where the caller reorders nothing its type reaches
+  before the hand (`own`, at the caller's hand: every reordering in the callee runs before it);
+- not read: a this-call a subclass may replace (`thisRequest`, as `reachedCallee`), a call through `.call` or `.apply`, a
+  generator, a callee on a cycle of such reads.
+
+Why it is sound: the order beside the value is the one the callee's text builds, read on each side from that side's own
+callee. A changed callee is also another term: copied-argument names a same-file call's handed result by the code the
+callee reaches (`handed_call_<hash>`). A caller's literal through a parameter is handed with its order at the callee's
+own call (same-file-key-order, lane w9y). So the reading admits; it closes no false proof of its own.
+`LEAN_BREAK=callee-result-order` refuses the result again, and pair `key_order_callee_result` goes red (no theorem). Its
+rows: `built` (the callee's literal reordered) and `viaHelper` (the same result handed through a same-file helper) are not
+proved and are witnessed by lane B; `throughParam` (the caller's literal reordered through a parameter) is not proved and
+witnessed; `builtLocal`, `maybeBuilt` (a record or `undefined`) and `located` (an outside builder's answer) are proved.
+
+What stays refused: a method of an exported class a subclass may replace (n8n#41959 `this.llmVisibleMessages()`), and a
+callee whose returns differ in order or depend on a choice.
+
+## 8. type-assertion: a held value written into a field no code of the file reads (lane w9cu3)
+
+A held value written into a field in place (`live.promptsInQueue = mapped`, `o.n = x as number`) was refused:
+"this slot reads it as its declared type". outsideSlot (w1g) took only an argument of an outside call. On the hard set this
+form stops cline#14078's `applyQueueSnapshot` and `performTransportRehydration` (`promptsInQueue`) and three units through
+`loadArchivedMessages` (`messages`).
+
+The reading (`common.mjs unreadFieldWrite`, called by `outsideSlot`, so the lint, the translator and `nonNullHanded` take
+one test): the right side of a plain `=` write of a named field is the outside's slot when no code of this file reads the
+field. A read is any use of the field's declaration in the file other than a plain write target, a literal's own key or a
+declaration: a member read by name or by a literal key, a compound or update write, a destructuring (a binding pattern or
+an assignment pattern naming it). Any enumeration of an object of a type holding the field also counts as a read: a spread,
+`Object.values`, `entries` or `assign`, a for-in, a computed key. An any or unknown object counts as holding it. The
+translator writes the record with `ext_Any_as_<T>(v)`, the outside slot's conversion (`convertToD`), and stores it as
+before.
+
+Why it is sound: the field's readers are other files' code, which reads the value as it is. No statement of this file
+reads it as its declared type, so the uninterpreted conversion is the only reading of it here, and two records are equal
+only when the written values are. `LEAN_BREAK=assertion-read` (lane w1g: the outside slot's conversion stops reading its
+value) proves `setOther` of pair `held_unread_field`, which writes the other argument and which lane B witnesses: the false
+proof the conversion closes. `LEAN_BREAK=unread-field` takes no field write for an outside slot, and the pair goes red (no
+theorem).
+
+Escape fixture `type_assertion.ts` (`o.n = x as number` into a field nothing in its file read) is admitted by this reading.
+It is re-cut to the shape still refused: the unit reads the field back (`return o.n + 1`), a declared-type reading.
+
+What stays refused: a field this file reads (`live.messages`, read at lines 1156 and 1363 of cline#14078's file), and an
+element store.
+
+## 9. Investigated, not landed: `x!` read by the unit itself (lane w9cu3)
+
+The real reading of `x!` that the unit reads itself is the erased `x`. On absence, each operation does what it does on
+`undefined`: a member read, a call, an element read, a for-of or an array spread throw a TypeError; `+` gives NaN or a
+string; a template gives "undefined"; an object spread adds nothing. The census' units of this kind (hard: n8n#41943's
+`handleNodeErrorOutput`, `sourceData!.previousNode` inside a try in a loop; typescript-go#4642, `this.toPath!` handed to a
+same-file constructor) need the first group. That group is a throw in the middle of an expression. The value reading has no
+channel for it: `translate.mjs` refuses `reduce` without an initial value for the same reason ("which this reading of a
+value has no channel for"). Hoisting the test before the statement, as the payload reading does, would drop the effects
+the statement runs before the read. So the operation side is a throw channel in the value reading's expressions, which is
+a change to the reading itself, not to one construct. The number side (`undefined + 1` is NaN) is lane w9db-number-model's.
+Neither is landed here.
+
 ## Next (in the census' order)
 
-- key-order, the rest (section 4, what stays refused): gemini-cli#27971's truth unit `hardenHistory` stops there now.
-- non-null-assertion, the rest: `x!` read by the unit itself outside the payload reading's statements.
-- type-assertion, the rest (section 3, what stays refused): a held value written into a field in place, a held spread
-  source of an object literal, a callback over a held array (its parameter at Any).
+- key-order, the rest: an own object whose type an `unknown` slot reaches, where the unit stores a built record into a
+  container (cline#14078 `handleEvent`, `performTransportRehydration`: `typeReaches` through `Record<string, unknown>`);
+  a choice between records of different key orders that is no plain test (n8n#41951, #42094, cline#13652).
+- copied-argument, behind section 6: a named new object inside a named site (Checkmate#3979 `buildWorker`).
+- non-null-assertion: the throw channel of section 9.
+- type-assertion, the rest: a held value written into a field the file reads, a held spread source of an object literal
+  (n8n#41805 `compactEnv`'s `Object.entries(merged)`), a callback over a held array (its parameter at Any).
