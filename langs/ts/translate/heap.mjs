@@ -27,7 +27,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { originOf } from '../common.mjs';
+import { originOf, faithfulOp } from '../common.mjs';
 import { unitTypeParameters } from '../common.mjs'; // a unit's own type parameters and the enclosing ones it reads
 import { importIdentity, importMemberIdentity } from '../common.mjs'; // an imported name is the binding it denotes: the declaring module and its name there, re-exports read through
 import { builtRecord } from '../common.mjs'; // the record-node build takes a spread of a record the unit built (open-datatype)
@@ -1769,7 +1769,7 @@ lemma {:isolate_assertions} RemT_nat(n: int, d: int)
     // `in`, `instanceof`, the unary operators, typeof, void, delete, an update (ECMA-262 13.4-13.12: each yields a Number,
     // a BigInt, a String or a Boolean, its operands converted by ToPrimitive, which returns a primitive or throws)
     const PRIMITIVE_BINARY = new Set([K.PlusToken, K.MinusToken, K.AsteriskToken, K.SlashToken, K.PercentToken, K.AsteriskAsteriskToken, K.LessThanLessThanToken, K.GreaterThanGreaterThanToken, K.GreaterThanGreaterThanGreaterThanToken, K.AmpersandToken, K.BarToken, K.CaretToken, K.LessThanToken, K.GreaterThanToken, K.LessThanEqualsToken, K.GreaterThanEqualsToken, K.EqualsEqualsToken, K.ExclamationEqualsToken, K.EqualsEqualsEqualsToken, K.ExclamationEqualsEqualsToken, K.InKeyword, K.InstanceOfKeyword]);
-    const primitiveOperator = (e) => (ts.isBinaryExpression(e) && PRIMITIVE_BINARY.has(e.operatorToken.kind)) || ts.isPrefixUnaryExpression(e) || ts.isPostfixUnaryExpression(e) || ts.isTypeOfExpression(e) || ts.isVoidExpression(e) || ts.isDeleteExpression(e);
+    const primitiveOperator = (e) => (ts.isBinaryExpression(e) && PRIMITIVE_BINARY.has(e.operatorToken.kind)) || ts.isPrefixUnaryExpression(e) || ts.isPostfixUnaryExpression(e) || ts.isTypeOfExpression(e) || ts.isVoidExpression(e) || ts.isDeleteExpression(e) || faithfulOp(e); // a faithful number operation is the operator it stands for (common.mjs faithfulOp, design/number-model.md)
     const fresh = (e) => { // a tree whose reference-typed parts are all literals: no input reference, no shared reference
       e = unparen(e);
       if (!isRefType(typeOf(e))) return true;

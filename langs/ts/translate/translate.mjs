@@ -5509,7 +5509,7 @@ lemma JsMaskJoinEq(u: bv32, m: bv32) ensures u & ((m << 1) | 1) == (u & 1) | (((
       const op = n.expression.name.text.slice('__lean_'.length);
       if (op === 'truthy') return truthy(n.arguments[0]);
       const names = { add: 'plus', sub: 'minus', mul: 'times', lt: 'lt', le: 'le', gt: 'gt', ge: 'ge', eq: 'strict_eq' }, A = anyType();
-      const rd = /^(lt|le|gt|ge|eq)$/.test(op) ? 'bool' : isAny(typeOf(n)) ? A : dtype(typeOf(n), n);
+      const rd = /^(lt|le|gt|ge|eq)$/.test(op) ? 'bool' : isAny(typeOf(n)) ? A : dtype(typeOf(n), n); // the result held at Any as the binary reading holds it (common.mjs heldOf)
       return `${external(`op_${names[op] ?? `lean_${op}`}_Any`, n.arguments.map(() => A), rd)}(${n.arguments.map((x) => expr(x, anyTarget())).join(', ')})`;
     }
     // the receiver precedes the arguments, including when await calls this reader directly

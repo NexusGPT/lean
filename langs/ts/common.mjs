@@ -2527,7 +2527,8 @@ function heldOf(checker, n, seen) {
   if (ts.isElementAccessExpression(n)) return opaqueOperand(n.expression) ? any() : null;
   if (ts.isCallExpression(n)) {
     // a faithful number operation (translate/faithful.mjs) is the operator it stands for: an arithmetic result over a held
-    // operand is held, as the binary rule below reads it; a comparison, a truth test or a ToInt32 is not
+    // operand is held, as the binary rule below reads `n + n` (one term on both sides); a comparison, a truth test or a
+    // ToInt32 is not (tests/break.mjs number-held-op)
     if (faithfulOp(n) && !broken('number-held-op')) return /^__lean_(lt|le|gt|ge|eq|truthy|int32)$/.test(n.expression.name.text) ? null : n.arguments.some((x) => opaqueOperand(x)) ? any() : null;
     const v = heldCall(checker, n, seen);
     if (v) return v.result; // a same-file unit read once more for this call: its result's real type when it is held there
