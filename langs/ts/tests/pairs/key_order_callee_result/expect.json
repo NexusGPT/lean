@@ -1,0 +1,40 @@
+{
+ "project": "tsconfig.json",
+ "why": "a record a same-file function returns, handed to the outside (JSON.stringify writes the keys in property order). keyOrderOf refused every such result (key-order: `the result of the same-file call f, a record it builds in an order this reading does not hold`). Now it reads the callee's returns in the callee (translate.mjs calleeKeyOrder): every return one order (a return holding no record, as `undefined`, takes any), a choice in the callee's body refused (its test is the callee's), each plain parameter the caller's argument read in the caller, an own part inside re-checked by the caller's own test at the hand. builtLocal (mkLocal's literal), maybeBuilt (a record or undefined) and located (an outside builder's answer, own) hand the result through a const local in the candidate and are proved. throughParam hands the caller's literal through pass's parameter and the candidate reorders it: not proved, lane B WITNESS. built hands mk's literal, which the candidate reorders: not proved, WITNESS (copied-argument names a same-file call's result handed to the outside by the code its callee reaches, so a changed callee is another term there as well). viaHelper hands mk's result to enc, a same-file helper that hands its parameter to JSON.stringify: the order is handed at enc's call (unitArgOrdered): not proved, WITNESS. Red on the shared head cc324c1c28 (the translator refused the parent: no parent file). LEAN_BREAK=callee-result-order refuses the result again (no theorem). The reading has no false proof of its own for a break to show: a changed callee is another term through copied-argument's handed_call (named by the code the callee reaches), and a caller's literal through a parameter is handed with its order at the callee's own call (same-file-key-order).",
+ "scope": [
+  "mk",
+  "mk_local",
+  "pass",
+  "maybe",
+  "enc",
+  "loc",
+  "built",
+  "via_helper",
+  "built_local",
+  "through_param",
+  "maybe_built",
+  "located"
+ ],
+ "equal": {
+  "mk": true,
+  "mk_local": true,
+  "pass": true,
+  "maybe": true,
+  "enc": true,
+  "loc": true,
+  "built": false,
+  "via_helper": false,
+  "built_local": true,
+  "through_param": false,
+  "maybe_built": true,
+  "located": true
+ },
+ "b": {
+  "built": "WITNESS",
+  "viaHelper": "WITNESS",
+  "builtLocal": "PASS-bounded",
+  "throughParam": "WITNESS",
+  "maybeBuilt": "PASS-bounded",
+  "located": "PASS-bounded"
+ }
+}

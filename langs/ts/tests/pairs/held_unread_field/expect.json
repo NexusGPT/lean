@@ -1,0 +1,8 @@
+{
+ "project": "tsconfig.json",
+ "why": "a value whose type nothing checked (`raw as string[]`, raw unknown) written into a field of a record the outside holds (lib.ts liveOf), a field no code of parent.ts reads; lib.ts queueOf reads it. lean refused it (type-assertion: `this slot reads it as its declared type`): outsideSlot took only an argument of an outside call. A field no code of this file reads (by name, by a literal key, by destructuring) and no code enumerates (a spread, Object.values, entries or assign, a for-in, a computed key) has only other files' readers, so its write is the outside's slot (common.mjs unreadFieldWrite): the record holds ext_Any_as_<T>(raw), a function of the value, which no statement of this file reads as its declared type. setQueue (the value through a const local in the candidate) and setLiteral (inside an array literal written in place, the record under another name) are proved; setOther writes the other argument: not proved, lane B WITNESS. Red on the shared head cc324c1c28 (the translator refused the parent: no parent file), and red under LEAN_BREAK=unread-field (the refusal again, no theorem). LEAN_BREAK=assertion-read (lane w1g: the outside slot's conversion stops reading its value) proves setOther: a false PASS-proved, so the conversion is what keeps the slot honest.",
+ "scope": ["set_queue", "set_other", "set_literal"],
+ "equal": { "set_queue": true, "set_other": false, "set_literal": true },
+ "b": { "setQueue": "PASS-bounded", "setOther": "WITNESS", "setLiteral": "PASS-bounded" },
+ "break": [ { "mechanism": "assertion-read", "equal": { "set_other": true } } ]
+}
