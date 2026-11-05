@@ -1,0 +1,8 @@
+{
+ "why": "Lane w9du (design/w9du-hook-rerender.md). Two hooks whose state follows their arguments across renders. useSettled holds a value until it held still for the delay (a timer in an effect sets it); usePrevious keeps the argument of the render before (an effect sets it from a ref). Each candidate drops the effect's setter. A hook was observed on one render from fresh slots: the timer (or the effect) sets the state to the value it already holds, so the two sides return the same value on every input and the records agree on the 30 inputs that complete the dropped line: PASS-bounded on cc4e509af0 and under LEAN_BREAK=w9du-hook-rerender. With the mechanism the hook renders once more on the next draw's arguments over the slots the first render left, its effects and timers settled: the parent returns the new value (useSettled) or the first render's argument (usePrevious), the candidate the old one; WITNESS at the trace's `rerender` record.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": { "useSettled": "WITNESS", "usePrevious": "WITNESS" },
+ "break": [{ "mechanism": "w9du-hook-rerender", "b": { "useSettled": "PASS-bounded", "usePrevious": "PASS-bounded" } }]
+}
