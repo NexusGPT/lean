@@ -1,0 +1,19 @@
+{
+  "why": "lane w9cy (exec/environment.mjs aliasTarget, exec/repo-map.mjs repositoryModule; design/w9cy-environment-from-test-setup.md rule 3). The package's vitest config maps `@lib` to its lib folder and no tsconfig `paths` does: the alias is the loader's resolution, so clamp is loaded as a relative import is. level, whose candidate inlines clamp, is PASS-bounded; levelOff (9 for 10) WITNESS. LEAN_BREAK=w9cy-environment-alias: `@lib/clamp` is the environment's fake again and level is a false WITNESS.",
+  "laneBOnly": true,
+  "scope": [],
+  "equal": {},
+  "b": {
+    "level": "PASS-bounded",
+    "levelOff": "WITNESS"
+  },
+  "break": [
+    { "mechanism": "w9cy-environment-alias", "b": { "level": "WITNESS" } }
+  ],
+  "bUnder": {
+    "LEAN_BREAK=w9cy-environment-alias": { "level": "WITNESS" }
+  },
+  "candidateOnly": [
+    { "file": "candidate.ts", "unit": "levelOff", "verdict": "NEW", "records": [{ "kind": "new:environment", "environment": { "runner": "vitest", "aliases": 1 } }] }
+  ]
+}

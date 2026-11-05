@@ -25,6 +25,7 @@ import { createRequire } from 'node:module';
 import { fork, spawn, spawnSync, execFile } from 'node:child_process';
 import { captureEnvironment, captureActive, snapshot, witnessRecord, drawSummary, CLOCK_EPOCH, beginUnitRecord, finishUnitRecord, incompleteUnitRecord } from './record.mjs';
 import { repositoryModule, bootstrapGlobal, repositoryRows } from './repo-map.mjs'; // (lane w9cp) the repository's own map and bootstrap globals (design/w9cp-repository-loader.md)
+import { environmentOf, environmentGlobals, setupFiles as environmentSetup, environmentRows } from './environment.mjs'; // (lane w9cy) the environment the repository's own tests run in, read off its test configuration (design/w9cy-environment-from-test-setup.md)
 import { ts, loadProgram, topLevelFunctions, aliasTarget, literalMemberUnits, enclosingUnitName, MODULE_UNIT, moduleStatements, fileClassFieldsDefine } from '../common.mjs';
 import { Environment, render, renderTree, renderDrawn, programConstructor, programBuilt, BudgetError, promiseName, withSite, rememberFunctionSource, setRoots, bindRealm, ownFunction, resetEscapes, openEscapes, closeEscapes, escapeEntry, escapeKey, undecidedDrives, undrivenOf, pauseEscapes, resumeEscapes, canonHandles , enterWorld, behaviouralGlobals } from './fake.mjs';
 import { specOf, findValues, readValues, argsFor, fits } from './spec.mjs';
@@ -708,6 +709,7 @@ export function sandbox(env, root) {
   const fakeProcess = new Proxy(env.module('process'), { get(t, p) { return p === 'hrtime' ? hrtime : Reflect.get(t, p); } });
   const performanceNow = (...args) => env.clock('performance.now', args) / 1000;
   const fakePerformance = new Proxy(env.module('performance'), { get(t, p) { return p === 'now' ? performanceNow : Reflect.get(t, p); } });
+  if (env.environment === undefined) env.environment = null; // (lane w9co2) not read yet: the behavioural sets a browser kind holds wait for the reading (installEnvironment; exec/fakes/web/index.mjs)
   const g = {
     console: env.module('console'), process: fakeProcess, fetch: env.fake('global:fetch'), Date: FakeDate,
     setTimeout: (fn, ms, ...a) => env.arm('timeout', fn, ms, a), setInterval: (fn, ms, ...a) => env.arm('interval', fn, ms, a), setImmediate: (fn, ...a) => env.arm('immediate', fn, 0, a),
@@ -762,12 +764,38 @@ export function sandbox(env, root) {
       }
     }
   };
+  // (lane w9cy, design/w9cy-environment-from-test-setup.md) the environment the repository's own tests run in, read off
+  // the test configuration of the unit's package (exec/environment.mjs), set up once per sandbox before the unit's module
+  // evaluates: the kind's host objects (under jsdom or happy-dom every host object lib.dom.d.ts declares), the runner's
+  // globals and the config's declared values are present (a declared value as it is; a name as the world's fake
+  // `global:<name>`, read on demand and recorded), then the setup files are loaded in the config's order, as the runner
+  // loads them; a setup file that fails is the environment's (recorded), never the unit's failure. A sandbox name
+  // (Event, URL, fetch, console) stays the sandbox's. The bound names the reading (bound.environment)
+  const installEnvironment = (abs) => {
+    if (env.environment) return env.environment;
+    const reading = environmentOf(abs);
+    env.environment = reading; env.environmentDid = { setup: new Map(), aliased: new Set(), globalsRead: new Set() };
+    // (lane w9co2, design/w9co2-platform-by-environment.md) the behavioural sets the kind holds and the sandbox does not
+    // yet: under a browser kind the platform set (lib.dom's classes and typed host objects, lane w9co), under node none
+    for (const [name, v] of Object.entries(behaviouralGlobals(env))) if (!(name in g)) g[name] = v;
+    for (const [name, row] of environmentGlobals(reading)) {
+      if (name in g) continue;
+      if (Object.hasOwn(row, 'value')) { try { g[name] = row.value === null || typeof row.value !== 'object' ? row.value : vm.runInContext(`(${JSON.stringify(row.value)})`, ctx); } catch { g[name] = row.value; } continue; }
+      Object.defineProperty(g, name, { configurable: true, enumerable: true, get: () => { env.environmentDid.globalsRead.add(name); const v = hostGlobal(name, root); Object.defineProperty(g, name, { value: v, writable: true, configurable: true, enumerable: true }); return v; }, set: (v) => { Object.defineProperty(g, name, { value: v, writable: true, configurable: true, enumerable: true }); } });
+    }
+    for (const f of environmentSetup(reading)) {
+      const mark = loadMark();
+      try { load(f); env.environmentDid.setup.set(f, { loaded: true }); }
+      catch (e) { if (harnessStop(e)) throw e; dropSince(mark); env.environmentDid.setup.set(f, { failed: String(e && e.message).split('\n')[0].slice(0, 160) }); }
+    }
+    return reading;
+  };
   function load(file) {
     const abs = path.resolve(file);
     if (cache.has(abs)) return cache.get(abs).exports;
     const wasLoading = env.loading, wasCrumb = crumb.loading; env.loading = true; crumb.loading = abs;
     // the unit's module is the first one loaded: a unique symbol is drawn as the constant it exports (gen.mjs)
-    try { const out = loadDefining(abs); if (!wasLoading && env.exports === undefined) env.exports = out; return out; } finally { env.loading = wasLoading; crumb.loading = wasCrumb; if (!wasLoading) resetEscapes(env); } // the module has loaded: the unit's functions are numbered from here (fake.mjs resetEscapes)
+    try { if (!wasLoading) installEnvironment(abs); const out = loadDefining(abs); if (!wasLoading && env.exports === undefined) env.exports = out; return out; } finally { env.loading = wasLoading; crumb.loading = wasCrumb; if (!wasLoading) resetEscapes(env); } // the module has loaded: the unit's functions are numbered from here (fake.mjs resetEscapes)
   }
   function loadInner(abs) {
     const src = fs.readFileSync(abs, 'utf8');
@@ -819,8 +847,9 @@ export function sandbox(env, root) {
       }
       if (spec === 'react') return react;
       if (spec === 'react/jsx-runtime' || spec === 'react/jsx-dev-runtime') return jsxRuntimeFor(env); // an element is a value tree, by React's rules for children
-      const mapped = repositoryModule(abs, spec, insideRoot); // the repository's own map (a `paths` alias, a package.json `imports` entry) to a file of the repository is code, loaded like a relative import (exec/repo-map.mjs; lane w9cp)
+      const mapped = repositoryModule(abs, spec, insideRoot, env.environment); // the repository's own map (a `paths` alias, a package.json `imports` entry, the test configuration's alias) to a file of the repository is code, loaded like a relative import (exec/repo-map.mjs; lanes w9cp, w9cy)
       if (mapped?.reason) (env.repositoryRows ??= new Map()).set(`module:${spec}`, { module: spec, faked: mapped.reason });
+      if (mapped?.file && mapped.via !== 'paths' && mapped.via !== 'imports') env.environmentDid?.aliased.add(spec); // (lane w9cy) an alias the test configuration declares
       if (mapped?.file && loadOrEnvironment(spec, mapped.file, out)) return out.exports;
       return decoratedModule(env, spec) ?? env.module(spec); // packages, builtins, aliases that leave the package or resolve to nothing the tree holds: the environment (a package of the decorator table answers its listed exports by their rows)
     };
@@ -865,7 +894,7 @@ export function sandbox(env, root) {
     (env.callbackUnits ??= new Map()).set(mod.exports, callbacks);
     return mod.exports;
   }
-  return { load, ctx, react, jsxRuntime: jsxRuntimeFor(env) };
+  return { load, ctx, react, jsxRuntime: jsxRuntimeFor(env), environment: installEnvironment };
 }
 
 // the unit's own function value (a free function, a method on its class's prototype or the class itself, a static), for
@@ -2169,6 +2198,7 @@ async function runPairOnce(opts) {
   if (searchSummary) bound.search = searchSummary;
   if (worldSummary) bound.world = worldSummary;
   { const rows = repositoryRows(Object.values(mountedEnvs)); if (rows) bound.repository = rows; } // (lane w9cp) each global and mapped module the loader took from the repository, or the reason it faked one
+  { const rows = environmentRows(Object.values(mountedEnvs)); if (rows) bound.environment = rows; } // (lane w9cy) the environment the sides ran under: the runner, its config, the kind, the setup files loaded, the globals and aliases taken from it
   if (diffs.length) bound.sites = extra.summary(diffs, n, harnessAsk);
   // the unreached edit (design/w9bd-early-exit.md, unreached-edit): no run, drawn or searched, ran the changed code, so no
   // verdict here speaks of the edit; the bound names the changed statement and where the draws left instead, the exit

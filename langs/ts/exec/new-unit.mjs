@@ -21,6 +21,7 @@ import { netMode, denyNetwork, networkDenied, sandboxEntry } from './net-deny.mj
 import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
 import { makeReach } from '../reach.mjs'; // the code a unit's run executes (unitWorld)
 import { projectConfigOf } from '../project-config.mjs'; // the tsconfig that covers a file (lane w9cr)
+import { aliasTarget as configAlias, environmentRow, hostObjects } from './environment.mjs'; // (lane w9cy) the environment the repository's own tests run in, read off its test configuration
 
 const here = fileURLToPath(import.meta.url);
 const compile = { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020, experimentalDecorators: true, emitDecoratorMetadata: false, importHelpers: false, jsx: ts.JsxEmit.ReactJSX };
@@ -46,8 +47,13 @@ function sourceSpecifier(specifier, options) {
   return targets.length > 0 && targets.every(target => !installedPath(target));
 }
 
+// (lane w9cy) the environment reading of the unit being loaded (loadCandidate): its test configuration's aliases are the
+// loader's resolution before TypeScript's, as the runner resolves them; the row of the last unit run (runNew)
+let activeReading = null, lastEnvironment = null;
 // source paths use TypeScript resolution; Node supplies errors for unresolved runtime specifiers
 function resolveModule(specifier, from, options) {
+  const aliased = activeReading ? configAlias(activeReading, specifier) : null;
+  if (aliased?.file) return { file: aliased.file };
   const found = resolveFrom(specifier, from, options).resolvedModule; // (lane w9au) the file's own project, a workspace package's source
   // a declared package is provided by the recording environment, without running installed code
   const packageOf = name => name.startsWith('@') ? name.split('/').slice(0, 2).join('/') : /^[a-z][\w-]*:/.test(name) && !broken('w9bb-types-declared') ? name.split(':')[0] : name.split('/')[0]; // `bun:sqlite`: the runtime's package, bun
@@ -209,6 +215,10 @@ export function callbackCalls(shown, trace, env, { others = false } = {}) {
 // the runner's globals (describe, it, expect) set on the context, `modules` the runner's own modules ('vitest' and its kin)
 export async function loadCandidate(file, env, options, ms, sources = new Map(), extra = {}) {
   const host = sandbox(env, path.dirname(file));
+  // (lane w9cy) the environment of the unit's package, set up before its module links: the kind's host objects, the
+  // runner's globals, the declared values, the setup files loaded (run.mjs sandbox installEnvironment); its aliases
+  // resolve the imports below (resolveModule); the row of the run names it (runNew: new:environment)
+  { const wasLoading = env.loading; env.loading = true; try { activeReading = host.environment(path.resolve(file)); } finally { env.loading = wasLoading; } lastEnvironment = { reading: activeReading, did: env.environmentDid }; }
   if (newProbes) vm.runInContext('globalThis', host.ctx)[newProbes.stateName] = env.siteState; // the probes' state (new-unit tests)
   if (extra.globals) { const g = vm.runInContext('globalThis', host.ctx); for (const [k, v] of Object.entries(extra.globals)) g[k] = v; }
   extra.onContext?.(vm.runInContext('globalThis', host.ctx)); // (lane w9al) a proposed test's stubs set the unit's globals (new-tests.mjs makeMocks)
@@ -416,6 +426,14 @@ function loadFailure(base, failure, inputs, bound) {
 }
 
 export async function runNew(opts) {
+  lastEnvironment = null;
+  const r = await runNewInner(opts);
+  // (lane w9cy) the row names the environment the unit ran under (exec/environment.mjs environmentRow): the runner, its
+  // config, the kind, the setup files loaded, the globals and aliases taken from it; a child's row carries its own
+  if (lastEnvironment && r && typeof r === 'object' && !r.records?.some((x) => x?.kind === 'new:environment')) { const row = environmentRow(lastEnvironment.reading, lastEnvironment.did); if (row) { r.records = [...(r.records ?? []), { kind: 'new:environment', environment: row }]; if (r.bound && typeof r.bound === 'object') r.bound.environment = row; } }
+  return r;
+}
+async function runNewInner(opts) {
   const { candidate, unit, n = 200, seed = 1, ms = 2000, project = true } = opts;
   const base = { candidateOnly: true, unit, file: candidate, assumptions: { externalPackages: 'declared packages, their aliases and resolved node_modules targets are recording fakes; declared packages need no installation', sourceImports: 'local and aliased source resolve with TypeScript; named exports link with Node', undeclaredPackages: 'Node supplies the error; missing external packages are ASK, not repository linkage refusals', dynamicImports: 'literal specifiers are resolved before inputs; computed specifiers are checked only when drawn', loadVerdicts: 'REFUSE only for local linkage; generated/build output and all evaluation failures are ASK with their environment class; test modules are excluded before loading', observation: 'bounded inputs under fakes, no equality or correctness claim' } };
   if (!candidate || !unit) return { ...base, verdict: 'ASK', reason: '--candidate and --unit are required', loaded: false, inputs: 0 };
@@ -1028,8 +1046,10 @@ const worldGlobal = (name) => HANDLE_GLOBALS.includes(name) || (name === 'Buffer
 // platform.mjs: `document`, `location`), named as the object of a member read, a callee, the target of `new` or a tag:
 // each use is a read of the fake, a request the run records, as a package binding's trapped use is. A use that holds it
 // as a value (`const d = document`, `typeof document`, `if (document)`) stays the stop.
-// LEAN_BREAK=w9co-platform-reach: every naming of one is the stop, as before
-const platformTrap = (n) => BEHAVIOURAL && !broken('w9co-platform-reach') && platformAnswered(n.text) && trapUse(n);
+// LEAN_BREAK=w9co-platform-reach: every naming of one is the stop, as before.
+// (lane w9co2) only where the fake exists: the unit's environment holds the browser's objects (exec/environment.mjs
+// hostObjects, the kind its test configuration states); under node the name is the world's, the stop as before
+const platformTrap = (n) => BEHAVIOURAL && !broken('w9co-platform-reach') && hostObjects(activeReading) && platformAnswered(n.text) && trapUse(n);
 // (lane w9bg) `process.env.NAME` (or `process.env[k]`): a member read of the environment, a trap that answers the
 // variable (fake.mjs, process model), which a test stubs by its value (new-test.mjs surfaceOf `env`); the global named
 // so is no world value read without a trap. LEAN_BREAK=new-test-env: every naming of process is world, as before

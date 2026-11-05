@@ -1,0 +1,702 @@
+// (lane w9cy, design/w9cy-environment-from-test-setup.md) The environment a repository's own tests run in, read off
+// the repository's files and nothing else: one reading per package, from the test configuration its runner reads.
+//
+// The repository states its environment in one place a test runner reads: `vitest.config.*` / `vite.config.*`
+// (`test.environment`, `test.setupFiles`, `test.globals`, `test.alias`, `resolve.alias`, `define`, `test.env`,
+// `test.projects`, a `vitest.workspace.*`), `jest.config.*` and the `jest` key of package.json (`testEnvironment`,
+// `setupFiles`, `setupFilesAfterEnv`, `moduleNameMapper`, `globals`, `projects`), `.mocharc.*` (`require`), `node
+// --test` (nothing), and a file's own docblock (`@vitest-environment`, `@jest-environment`). The checker's
+// harness/test_detect.py finds the runner and its config per package (RUNNERS, related_command); `packageOf` below is
+// the same rule inside lean: the nearest package.json declaring a runner (its `test` script calls it, a dependency
+// names it, or its config file is beside it), and when that package only names the runner as a dependency, the
+// nearest ancestor that runs it.
+//
+// A config file is code; it is READ, never run: a static evaluation of its text (`evaluate`) that follows literals,
+// object spreads, `defineConfig(x)`, `defineConfig(() => x)`, `mergeConfig(a, b)`, `Object.assign`, module constants,
+// `__dirname`, `import.meta.dirname`, `path.resolve/join`, `fileURLToPath(new URL(x, import.meta.url))`,
+// `require.resolve`, `JSON.stringify`, and a relative import or require of another config file of the repository. A
+// value it cannot read (a package's function, an environment variable, a plugin) is `{ $unread: <text> }` and the
+// reading says so (`unread`), so the row is never a guess. Nothing here names a repository, a package or a global; the
+// runners' own API names (`RUNNER_GLOBALS`) are the runner's, read only when the config declares its globals.
+//
+// What the reading holds (`environmentOf(file)`): { runner, config, kind, kindFrom, setup: [{ file, defines }],
+// globals: { runner: [names], declared: { name: value } }, aliases: [{ key, target, from }], maps: { paths, imports,
+// workspace }, packages: { declared, present, absent }, compiler: { config, target, lib, types }, env, unread }.
+// How the sandbox uses it (exec/run.mjs sandbox, exec/repo-map.mjs, exec/new-unit.mjs loadCandidate):
+//   1. the kind decides which host globals exist: under jsdom or happy-dom every host object lib.dom.d.ts declares
+//      (`domNames`) is present (a fake of the world, lane w9co's typed fake when it lands); under node none of them
+//      (as before); the globals the config declares with a value are set to it, the runner's globals (`globals: true`,
+//      jest, mocha) are present as fakes. LEAN_BREAK=w9cy-environment-kind: the kind and the globals are not read.
+//   2. the setup files are loaded in the sandbox before the unit's module, in the config's order, as the runner loads
+//      them; a setup file that fails is recorded, never the unit's failure. LEAN_BREAK=w9cy-environment-setup: none.
+//   3. the config's aliases are the loader's resolution (repo-map.mjs repositoryModule, beside tsconfig `paths` and the
+//      package `imports` map). LEAN_BREAK=w9cy-environment-alias: the config's aliases are not read.
+//   4. every pair row and NEW row names the reading (`bound.environment`). LEAN_BREAK=w9cy-environment-record: none.
+// A file with no test configuration above it gets `{ runner: null, kind: 'node' }`: the sandbox's defaults as before.
+import fs from 'node:fs';
+import path from 'node:path';
+import { ts, workspaceEntry } from '../common.mjs';
+import { broken } from '../break.mjs';
+
+// ----- the runners (harness/test_detect.py RUNNERS, RUNNER_SCRIPT, RUNNER_CONFIG) -----
+export const RUNNERS = ['vitest', 'jest', 'mocha', 'node:test'];
+const RUNNER_SCRIPT = { vitest: /(?<![\w@/-])vitest(?![\w-])/, jest: /(?<![\w@/-])jest(?![\w-])/, mocha: /(?<![\w@/-])mocha(?![\w-])/, 'node:test': /\bnode\b[^&|;]*\s--test\b/ };
+const RUNNER_CONFIG = { vitest: ['vitest.config.', 'vitest.workspace.', 'vite.config.'], jest: ['jest.config.'], mocha: ['.mocharc'], 'node:test': [] };
+const CONFIG_EXT = ['ts', 'mts', 'cts', 'js', 'mjs', 'cjs', 'json'];
+// the runners' own global API, present in a test's realm when the config says so (vitest `globals: true`; jest unless
+// `injectGlobals: false`; mocha always; node:test never): the runner's documented names, not a repository's
+export const RUNNER_GLOBALS = {
+  vitest: ['describe', 'it', 'test', 'suite', 'expect', 'vi', 'vitest', 'assert', 'chai', 'beforeAll', 'afterAll', 'beforeEach', 'afterEach', 'onTestFinished', 'onTestFailed'],
+  jest: ['describe', 'it', 'test', 'expect', 'jest', 'beforeAll', 'afterAll', 'beforeEach', 'afterEach', 'xit', 'xtest', 'xdescribe', 'fit', 'fdescribe'],
+  mocha: ['describe', 'it', 'test', 'context', 'specify', 'suite', 'before', 'after', 'beforeEach', 'afterEach', 'setup', 'teardown', 'suiteSetup', 'suiteTeardown', 'xit', 'xdescribe', 'xcontext', 'xspecify', 'run'],
+  'node:test': [],
+};
+const DOM_KINDS = new Set(['jsdom', 'happy-dom', 'browser']); // 'browser': vitest's browser mode (`test.browser.enabled`), a real browser
+// (lane w9co2, design/w9co2-platform-by-environment.md) whether the environment holds the browser's objects (lane w9co's
+// platform set, exec/fakes/web/index.mjs): under a browser kind the configuration states, never under node, a kind lean
+// cannot read (a custom environment that names no browser base) or no configuration. LEAN_BREAK=w9co2-platform-by-kind:
+// every environment holds them, as lane w9co had it
+export const hostObjects = (reading) => broken('w9co2-platform-by-kind') || (!!reading && !broken('w9cy-environment-kind') && DOM_KINDS.has(reading.kind));
+
+const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
+const isFile = (f) => { try { return fs.statSync(f).isFile(); } catch { return false; } };
+const isDir = (f) => { try { return fs.statSync(f).isDirectory(); } catch { return false; } };
+const listDir = (d) => { try { return fs.readdirSync(d); } catch { return []; } };
+const text = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
+
+// ----- the package and its runner -----
+const scriptsOf = (pj) => (pj && typeof pj.scripts === 'object' && pj.scripts ? pj.scripts : {});
+const depsOf = (pj) => { const s = new Set(); for (const k of ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies']) if (pj && pj[k] && typeof pj[k] === 'object') for (const n of Object.keys(pj[k])) s.add(n); return s; };
+const configFilesAt = (dir, runner) => listDir(dir).filter((n) => RUNNER_CONFIG[runner].some((p) => n.startsWith(p)) && !/\.d\.ts$/.test(n)).sort();
+// the runner a package folder declares (test_detect._runner_at): its `test` script first, then a dependency, a script or a config file
+function runnerAt(dir) {
+  const pj = readJson(path.join(dir, 'package.json'));
+  if (!pj) return null;
+  const scripts = scriptsOf(pj);
+  const test = typeof scripts.test === 'string' ? scripts.test : '';
+  for (const r of RUNNERS) if (RUNNER_SCRIPT[r].test(test)) return r;
+  const deps = depsOf(pj), texts = Object.values(scripts).filter((v) => typeof v === 'string').join(' ');
+  for (const r of RUNNERS) if (deps.has(r) || RUNNER_SCRIPT[r].test(texts) || configFilesAt(dir, r).length) return r;
+  if (pj.jest && typeof pj.jest === 'object') return 'jest';
+  if (pj.mocha && typeof pj.mocha === 'object') return 'mocha';
+  return null;
+}
+// whether the folder runs the runner itself (test_detect._runs): a script of its calls it, or its config file is beside its package.json
+function runsAt(dir, runner) {
+  const pj = readJson(path.join(dir, 'package.json'));
+  if (!pj) return false;
+  if (configFilesAt(dir, runner).length) return true;
+  if (runner === 'jest' && pj.jest && typeof pj.jest === 'object') return true;
+  if (runner === 'mocha' && pj.mocha && typeof pj.mocha === 'object') return true;
+  return Object.values(scriptsOf(pj)).some((v) => typeof v === 'string' && RUNNER_SCRIPT[runner].test(v));
+}
+const ancestors = (file) => { const out = []; let d = path.dirname(path.resolve(file)); for (let i = 0; i < 24; i++) { out.push(d); const up = path.dirname(d); if (up === d) break; d = up; } return out; };
+// the package folder whose runner tests the file, and the runner (test_detect.related_command's walk): null when none on the way to the root declares one
+export function packageOf(file) {
+  const chain = ancestors(file);
+  for (let i = 0; i < chain.length; i++) {
+    const r = runnerAt(chain[i]);
+    if (!r) continue;
+    const up = chain.slice(i).find((a) => runsAt(a, r));
+    return { dir: up ?? chain[i], runner: r, declaredAt: chain[i] };
+  }
+  return null;
+}
+// the scripts of `test` and the ones it runs by `npm run x` (test_detect._script_chain), depth first, each once
+function scriptChain(scripts, name = 'test', depth = 3) {
+  const out = [], todo = [[name, 0]];
+  while (todo.length) {
+    const [n, k] = todo.shift(); const t = scripts[n];
+    if (typeof t !== 'string' || out.some(([o]) => o === n)) continue;
+    out.push([n, t]);
+    if (k < depth) for (const m of [...t.matchAll(/\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?([\w:.-]+)/g)].map((x) => x[1])) if (m in scripts && m !== n) todo.push([m, k + 1]);
+  }
+  return out;
+}
+const words = (s) => s.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g)?.map((w) => w.replace(/^(["'])(.*)\1$/, '$2')) ?? [];
+// the config the package's script names for the runner (`--config x`, `-c x`), and the variables it sets before it (`TZ=UTC vitest`)
+function scriptConfig(dir, runner) {
+  const scripts = scriptsOf(readJson(path.join(dir, 'package.json')));
+  let wrapper = null;
+  for (const [, t] of scriptChain(scripts)) {
+    for (const part of t.split(/&&|\|\||;/)) {
+      const ws = words(part);
+      const at = ws.findIndex((w) => RUNNER_SCRIPT[runner].test(w) && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w));
+      if (at < 0) {
+        // `node <file>` whose file names the runner: the project's own wrapper, which picks the config (test_detect._wrapper)
+        const m = /^\s*node\s+(?:--?[\w-]+(?:=\S+)?\s+)*(\S+\.[cm]?js)\b/.exec(part);
+        if (m && !wrapper) { const f = path.resolve(dir, m[1]); if (isFile(f) && RUNNER_SCRIPT[runner].test(text(f) ?? '')) wrapper = path.relative(dir, f); }
+        continue;
+      }
+      const env = {}; let k = at - 1;
+      while (k >= 0 && ['npx', 'cross-env', 'exec', 'pnpm', 'yarn', 'bunx', 'dotenv'].includes(ws[k])) k--;
+      while (k >= 0 && /^[A-Za-z_][A-Za-z0-9_]*=/.test(ws[k])) { const [n, ...v] = ws[k].split('='); env[n] ??= v.join('='); k--; }
+      let config = null;
+      for (let i = 0; i < ws.length; i++) { for (const flag of ['--config', '-c']) { if (ws[i] === flag && ws[i + 1]) config = ws[i + 1]; else if (ws[i].startsWith(flag + '=')) config = ws[i].slice(flag.length + 1); } }
+      return { config: config ? path.resolve(dir, config) : null, env, wrapper: null };
+    }
+  }
+  return { config: null, env: {}, wrapper };
+}
+
+// (lane w9co2) a package no unit-test runner above reads may still state where its tests run: its `test` script (and
+// the scripts it runs by `npm run x`) runs them in a browser page when it calls a runner whose tests run in one (karma,
+// web-test-runner: the runners' own binaries, as RUNNER_SCRIPT names vitest's) or a script file of the repository that
+// drives a browser to the test page (it imports a browser driver: puppeteer, playwright, selenium-webdriver,
+// webdriverio). The kind is then 'browser', its source the script; else null (no kind: the sandbox defaults)
+const BROWSER_RUNNER = /^(?:karma|wtr|web-test-runner)$/;
+const BROWSER_DRIVER = /(?:\bfrom\s*|\brequire\s*\(\s*|\bimport\s*\(\s*)['"](?:puppeteer(?:-core)?|playwright(?:-core|-chromium|-firefox|-webkit)?|selenium-webdriver|webdriverio)['"]/;
+export function browserScript(file) {
+  for (const dir of ancestors(file)) {
+    const pj = readJson(path.join(dir, 'package.json'));
+    const scripts = scriptsOf(pj);
+    if (typeof scripts.test !== 'string') { if (fs.existsSync(path.join(dir, '.git'))) break; continue; } // the nearest package that states a `test` script, inside the repository
+    for (const [name, t] of scriptChain(scripts)) {
+      for (const part of t.split(/&&|\|\||;/)) {
+        const ws = words(part).filter((w) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w) && !['npx', 'cross-env', 'exec', 'bunx', 'dotenv', '--'].includes(w));
+        if (!ws.length) continue;
+        const bin = path.basename(ws[0]);
+        if (BROWSER_RUNNER.test(bin)) return { dir, from: `the ${name} script of ${path.relative(dir, path.join(dir, 'package.json'))} runs ${bin}` };
+        if (bin === 'node') { const f = ws.slice(1).find((w) => !w.startsWith('-')); const abs = f ? path.resolve(dir, f) : null; if (abs && isFile(abs) && BROWSER_DRIVER.test(text(abs) ?? '')) return { dir, from: `the ${name} script of package.json runs ${path.relative(dir, abs)}, which drives a browser (${BROWSER_DRIVER.exec(text(abs))[0].replace(/^.*['"](.+)['"]$/, '$1')})` }; }
+      }
+    }
+    return null;
+  }
+  return null;
+}
+
+// ----- the static evaluation of a config file -----
+const UNREAD = Symbol('unread'), FN = Symbol('function');
+const MAX_CALLS = 8; // nested calls of a config factory function the evaluation follows
+export const unread = (why) => ({ [UNREAD]: true, $unread: why });
+export const isUnread = (v) => !!v && typeof v === 'object' && v[UNREAD] === true;
+const MAX_FILES = 12;
+class Evaluator {
+  constructor() { this.files = new Map(); this.unreads = []; }
+  note(why) { if (this.unreads.length < 40 && !this.unreads.includes(why)) this.unreads.push(why); return unread(why); }
+  // the exports of a config module: { default, named: {} }
+  module(file) {
+    const abs = path.resolve(file);
+    if (this.files.has(abs)) return this.files.get(abs);
+    if (this.files.size >= MAX_FILES) return { default: this.note(`more than ${MAX_FILES} config files followed`), named: {} };
+    const out = { default: undefined, named: {} };
+    this.files.set(abs, out);
+    const src = text(abs);
+    if (src === null) { out.default = this.note(`${path.basename(abs)} cannot be read`); return out; }
+    if (/\.json$/.test(abs)) { try { out.default = JSON.parse(src); } catch { out.default = this.note(`${path.basename(abs)} is not JSON`); } return out; }
+    if (/\.ya?ml$/.test(abs)) { out.default = yamlish(src); return out; }
+    const sf = ts.createSourceFile(abs, src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    const scope = new Map(); // module bindings: name -> a thunk of its value
+    const frames = []; // the parameter and local bindings of the config factory functions being called, innermost last
+    const dir = path.dirname(abs);
+    const self = this;
+    const imports = new Map(); // local name -> { spec, member } (member: 'default', '*', or the export's name)
+    // a binding into a map: a name, or an object pattern (each element from the value's member, its own default when the member is absent)
+    const bindInto = (map, n, thunk) => { if (ts.isIdentifier(n)) map.set(n.text, thunk); else if (ts.isObjectBindingPattern(n)) for (const e of n.elements) { const key = (e.propertyName ?? e.name); if (ts.isIdentifier(key)) bindInto(map, e.name, () => { const v = thunk(); const got = v && typeof v === 'object' && !isUnread(v) ? v[key.text] : isUnread(v) ? v : undefined; return got === undefined && e.initializer ? evalNode(e.initializer) : got === undefined && v && typeof v === 'object' && !isUnread(v) ? undefined : got === undefined ? self.note(`destructured from an unread value`) : got; }); } };
+    const bind = (n, thunk) => bindInto(scope, n, thunk);
+    // a function value: unread where it stands (a plugin, a resolver), callable where the config calls it (a factory of
+    // the repository's own: its parameters bound to the arguments, their defaults when absent, its returned object read)
+    const fnValue = (node, name) => ({ [UNREAD]: true, $unread: `a function (${name})`, [FN]: (args) => callFn(node, args, name) });
+    let callDepth = 0;
+    const callFn = (node, args, name) => {
+      if (callDepth >= MAX_CALLS) return self.note(`${name}: more than ${MAX_CALLS} nested calls`);
+      const frame = new Map(); frames.push(frame); callDepth++;
+      try {
+        node.parameters.forEach((p, i) => { const v = args[i]; bindInto(frame, p.name, () => (v === undefined && p.initializer ? evalNode(p.initializer) : p.dotDotDotToken ? args.slice(i) : v)); });
+        if (!node.body) return self.note(`${name} has no body`);
+        if (!ts.isBlock(node.body)) return evalNode(node.body);
+        for (const st of node.body.statements) if (ts.isVariableStatement(st)) for (const d of st.declarationList.declarations) { const init = d.initializer; const local = new Map(); bindInto(local, d.name, () => evalNode(init)); for (const [k, t] of local) { let memo = null, done = false; frame.set(k, () => { if (!done) { done = true; memo = t(); } return memo; }); } }
+        const NONE = Symbol('none');
+        const firstReturn = (stmts) => { for (const st of stmts) { if (ts.isReturnStatement(st)) return evalNode(st.expression); if (ts.isBlock(st)) { const v = firstReturn(st.statements); if (v !== NONE) return v; } if (ts.isTryStatement(st)) { const v = firstReturn(st.tryBlock.statements); if (v !== NONE) return v; } if (ts.isIfStatement(st)) { const c = evalNode(st.expression); if (isUnread(c)) { self.note(`${name}: a branch on ${st.expression.getText(sf).slice(0, 40)} is not read`); continue; } const branch = c ? st.thenStatement : st.elseStatement; if (branch) { const v = firstReturn(ts.isBlock(branch) ? branch.statements : [branch]); if (v !== NONE) return v; } } } return NONE; };
+        const ret = firstReturn(node.body.statements);
+        return ret === NONE ? self.note(`${name}: a body with no return`) : ret;
+      } finally { frames.pop(); callDepth--; }
+    };
+    const importedValue = (spec, member) => {
+      if (spec.startsWith('.') || spec.startsWith('/')) {
+        const f = resolveConfigImport(dir, spec);
+        if (!f) return self.note(`'${spec}' names no file beside ${path.basename(abs)}`);
+        const m = self.module(f);
+        if (member === 'default') return m.default !== undefined ? m.default : (Object.keys(m.named).length ? m.named : self.note(`${path.basename(f)} has no default export`));
+        if (member === '*') return { default: m.default, ...m.named };
+        return Object.hasOwn(m.named, member) ? m.named[member] : self.note(`${path.basename(f)} does not export ${member}`);
+      }
+      let ws = null; try { ws = workspaceEntry(spec, abs); } catch { ws = null; } // a workspace package of the repository: its source, read as a config file is (n8n's @n8n/vitest-config)
+      if (ws && isFile(ws)) { const m = self.module(ws); if (member === 'default') return m.default !== undefined ? m.default : m.named; if (member === '*') return { default: m.default, ...m.named }; return Object.hasOwn(m.named, member) ? m.named[member] : self.note(`${path.relative(dir, ws)} does not export ${member}`); }
+      return self.note(`'${spec}' is a package: its ${member === 'default' ? 'default export' : member === '*' ? 'namespace' : member} is not read`);
+    };
+    const evalNode = (n) => {
+      if (!n) return undefined;
+      if (ts.isParenthesizedExpression(n) || ts.isAsExpression(n) || ts.isSatisfiesExpression(n) || ts.isTypeAssertionExpression(n) || ts.isNonNullExpression(n)) return evalNode(n.expression);
+      if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) return n.text;
+      if (ts.isNumericLiteral(n)) return Number(n.text);
+      if (n.kind === ts.SyntaxKind.TrueKeyword) return true;
+      if (n.kind === ts.SyntaxKind.FalseKeyword) return false;
+      if (n.kind === ts.SyntaxKind.NullKeyword) return null;
+      if (ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(n.operand)) return -Number(n.operand.text);
+      if (ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.ExclamationToken) { const v = evalNode(n.operand); return isUnread(v) ? v : !v; }
+      if (ts.isTemplateExpression(n)) { let s = n.head.text; for (const sp of n.templateSpans) { const v = evalNode(sp.expression); if (isUnread(v)) return v; s += String(v) + sp.literal.text; } return s; }
+      if (ts.isRegularExpressionLiteral(n)) { const m = /^\/(.*)\/([a-z]*)$/s.exec(n.text); try { return new RegExp(m[1], m[2]); } catch { return this.note(`the pattern ${n.text} does not parse`); } }
+      if (ts.isArrayLiteralExpression(n)) { const out = []; for (const e of n.elements) { if (ts.isSpreadElement(e)) { const v = evalNode(e.expression); if (Array.isArray(v)) out.push(...v); else out.push(isUnread(v) ? v : this.note(`spread of ${e.expression.getText(sf).slice(0, 60)}`)); } else if (ts.isOmittedExpression(e)) out.push(undefined); else out.push(evalNode(e)); } return out; }
+      if (ts.isObjectLiteralExpression(n)) {
+        const out = {};
+        for (const p of n.properties) {
+          if (ts.isSpreadAssignment(p)) { const v = evalNode(p.expression); if (v && typeof v === 'object' && !isUnread(v) && !Array.isArray(v)) Object.assign(out, v); else out[`$spread:${p.expression.getText(sf).slice(0, 60)}`] = isUnread(v) ? v : this.note(`spread of ${p.expression.getText(sf).slice(0, 60)}`); continue; }
+          const key = p.name && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name) || ts.isNumericLiteral(p.name)) ? p.name.text : p.name && ts.isComputedPropertyName(p.name) ? evalNode(p.name.expression) : null;
+          if (key === null || key === undefined || isUnread(key)) continue;
+          if (ts.isPropertyAssignment(p)) out[key] = evalNode(p.initializer);
+          else if (ts.isShorthandPropertyAssignment(p)) out[key] = evalNode(p.name);
+          else if (ts.isMethodDeclaration(p) || ts.isGetAccessor(p)) out[key] = this.note(`${key} is a function`);
+        }
+        return out;
+      }
+      if (ts.isIdentifier(n)) {
+        if (n.text === '__dirname') return dir;
+        if (n.text === '__filename') return abs;
+        if (n.text === 'undefined') return undefined;
+        for (let i = frames.length - 1; i >= 0; i--) if (frames[i].has(n.text)) return frames[i].get(n.text)();
+        if (scope.has(n.text)) return scope.get(n.text)();
+        if (imports.has(n.text)) { const { spec, member } = imports.get(n.text); return importedValue(spec, member); }
+        return this.note(`\`${n.text}\` is not a binding of ${path.basename(abs)}`);
+      }
+      if (ts.isPropertyAccessExpression(n) || (ts.isElementAccessExpression(n) && ts.isStringLiteralLike(n.argumentExpression))) {
+        const name = ts.isPropertyAccessExpression(n) ? n.name.text : n.argumentExpression.text;
+        if (ts.isMetaProperty(n.expression) && n.expression.name.text === 'meta') return name === 'dirname' ? dir : name === 'filename' ? abs : name === 'url' ? 'file://' + abs : this.note(`import.meta.${name}`);
+        if (ts.isIdentifier(n.expression) && n.expression.text === 'process' && name === 'env') return this.note('process.env');
+        const o = evalNode(n.expression);
+        if (isUnread(o)) return o;
+        if (o && typeof o === 'object' && Object.hasOwn(o, name)) return o[name];
+        if (typeof o === 'string' && name === 'length') return o.length;
+        return this.note(`${n.getText(sf).slice(0, 60)} is not read`);
+      }
+      if (ts.isConditionalExpression(n)) { const c = evalNode(n.condition); if (isUnread(c)) return c; return evalNode(c ? n.whenTrue : n.whenFalse); }
+      if (ts.isBinaryExpression(n)) {
+        const k = n.operatorToken.kind;
+        if (k === ts.SyntaxKind.PlusToken) { const a = evalNode(n.left), b = evalNode(n.right); if (isUnread(a)) return a; if (isUnread(b)) return b; return a + b; }
+        if (k === ts.SyntaxKind.QuestionQuestionToken || k === ts.SyntaxKind.BarBarToken) { const a = evalNode(n.left); if (isUnread(a)) return a; return (k === ts.SyntaxKind.QuestionQuestionToken ? a != null : a) ? a : evalNode(n.right); }
+        if (k === ts.SyntaxKind.AmpersandAmpersandToken) { const a = evalNode(n.left); if (isUnread(a)) return a; return a ? evalNode(n.right) : a; }
+        if (k === ts.SyntaxKind.EqualsEqualsEqualsToken || k === ts.SyntaxKind.ExclamationEqualsEqualsToken) { const a = evalNode(n.left), b = evalNode(n.right); if (isUnread(a)) return a; if (isUnread(b)) return b; return (a === b) === (k === ts.SyntaxKind.EqualsEqualsEqualsToken); }
+        return this.note(`${n.getText(sf).slice(0, 60)}`);
+      }
+      if (ts.isArrowFunction(n) || ts.isFunctionExpression(n)) return fnValue(n, n.getText(sf).slice(0, 40).replace(/\s+/g, ' ')); // a value that is a function: unread where it stands, callable where a config calls it
+      if (ts.isAwaitExpression(n)) return evalNode(n.expression);
+      if (ts.isNewExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === 'URL' && n.arguments?.length === 2) { const a = evalNode(n.arguments[0]), b = evalNode(n.arguments[1]); if (isUnread(a)) return a; if (isUnread(b)) return b; try { return new URL(String(a), String(b)).href; } catch { return this.note(`new URL(${String(a).slice(0, 40)})`); } }
+      if (ts.isCallExpression(n)) return evalCall(n);
+      return this.note(`${n.getText(sf).slice(0, 60)}`);
+    };
+    // a config factory (`defineConfig(() => ({...}))`, `module.exports = async () => ({...})`): its returned object (an
+    // expression body, or the one `return` of its block, the block's constants bound); any other value as it is
+    const factory = (n) => {
+      while (ts.isParenthesizedExpression(n) || ts.isAsExpression(n) || ts.isSatisfiesExpression(n)) n = n.expression;
+      if (!ts.isArrowFunction(n) && !ts.isFunctionExpression(n)) { const v = evalNode(n); return v && v[FN] ? v[FN]([unread('the runner\'s argument')]) : v; }
+      if (ts.isBlock(n.body)) { const ret = n.body.statements.find((s) => ts.isReturnStatement(s)); for (const s of n.body.statements) if (ts.isVariableStatement(s)) for (const d of s.declarationList.declarations) bind(d.name, () => evalNode(d.initializer)); return ret ? evalNode(ret.expression) : this.note('a function body with no return'); }
+      return evalNode(n.body);
+    };
+    const callee = (n) => (ts.isPropertyAccessExpression(n.expression) ? `${ts.isIdentifier(n.expression.expression) ? n.expression.expression.text : '?'}.${n.expression.name.text}` : ts.isIdentifier(n.expression) ? n.expression.text : null);
+    const CONFIG_WRAPPERS = new Set(['defineConfig', 'defineProject', 'defineWorkspace', 'mergeConfig', 'defineVitestConfig', 'defineViteConfig']);
+    const evalCall = (n) => {
+      const c = callee(n), args = n.arguments;
+      const argv = () => args.map((a) => evalNode(a));
+      if (c === 'require' && args.length === 1) { const s = evalNode(args[0]); return isUnread(s) ? s : importedValue(String(s), 'default'); }
+      if (c === 'require.resolve' && args.length >= 1) { const s = evalNode(args[0]); if (isUnread(s)) return s; const f = String(s).startsWith('.') ? resolveConfigImport(dir, String(s)) : null; return f ?? (String(s).startsWith('.') ? this.note(`require.resolve('${s}') names no file`) : this.note(`require.resolve('${s}'): a package`)); }
+      if (c && /^(?:path\.)?(?:resolve|join)$/.test(c) && (c.startsWith('path.') || (imports.get(c)?.spec === 'path' || imports.get(c)?.spec === 'node:path'))) { const v = argv(); const u = v.find(isUnread); if (u) return u; return (c.endsWith('resolve') ? path.resolve : path.join)(...v.map(String)); }
+      if (c === 'fileURLToPath' || c === 'url.fileURLToPath') { const v = evalNode(args[0]); if (isUnread(v)) return v; try { return path.resolve(new URL(String(v)).pathname); } catch { return this.note(`fileURLToPath(${String(v).slice(0, 40)})`); } }
+      if (c === 'JSON.stringify' && args.length >= 1) { const v = evalNode(args[0]); return isUnread(v) ? v : JSON.stringify(v); }
+      if (c === 'JSON.parse' && args.length === 1) { const v = evalNode(args[0]); if (isUnread(v)) return v; try { return JSON.parse(String(v)); } catch { return this.note('JSON.parse of a text that is not JSON'); } }
+      if (c === 'Object.assign' || c === 'Object.freeze') { const v = argv(); const out = {}; for (const x of v) { if (x && typeof x === 'object' && !isUnread(x)) Object.assign(out, x); else if (c === 'Object.assign') out[`$spread:${v.indexOf(x)}`] = isUnread(x) ? x : this.note('Object.assign of a non-object'); } return c === 'Object.freeze' ? (v[0] ?? out) : out; }
+      if (c && (CONFIG_WRAPPERS.has(c) || CONFIG_WRAPPERS.has(c.split('.').pop()))) {
+        const name = c.split('.').pop();
+        if (name === 'mergeConfig') { const v = args.map((a) => factory(a)); return v.slice(1).reduce((a, b) => mergeConfigs(a, b, this), v[0]); }
+        return args[0] ? factory(args[0]) : this.note(`${name}() with no argument`);
+      }
+      const head = c ? c.split('.')[0] : null;
+      const bound = head && (frames.some((f) => f.has(head)) || scope.has(head) || (imports.has(head) && (imports.get(head).spec.startsWith('.') || (() => { try { return !!workspaceEntry(imports.get(head).spec, abs); } catch { return false; } })())));
+      if (bound) { const f = evalNode(n.expression); if (f && f[FN]) return f[FN](argv()); if (isUnread(f)) return f; return this.note(`a call of ${c}: not a function the reading holds`); }
+      if (c && imports.has(head)) return this.note(`a call of ${c} from '${imports.get(head).spec}'`);
+      return this.note(`a call of ${n.expression.getText(sf).slice(0, 40)}`);
+    };
+    // the module's bindings and exports
+    for (const st of sf.statements) {
+      if (ts.isImportDeclaration(st) && ts.isStringLiteralLike(st.moduleSpecifier) && st.importClause) {
+        const spec = st.moduleSpecifier.text, c = st.importClause;
+        if (c.name) imports.set(c.name.text, { spec, member: 'default' });
+        if (c.namedBindings && ts.isNamespaceImport(c.namedBindings)) imports.set(c.namedBindings.name.text, { spec, member: '*' });
+        if (c.namedBindings && ts.isNamedImports(c.namedBindings)) for (const e of c.namedBindings.elements) imports.set(e.name.text, { spec, member: (e.propertyName ?? e.name).text });
+      }
+      if (ts.isImportEqualsDeclaration(st) && ts.isExternalModuleReference(st.moduleReference) && ts.isStringLiteralLike(st.moduleReference.expression)) imports.set(st.name.text, { spec: st.moduleReference.expression.text, member: 'default' });
+      if (ts.isVariableStatement(st)) for (const d of st.declarationList.declarations) { const init = d.initializer; bind(d.name, () => { if (!init) return undefined; if (ts.isCallExpression(init) && callee(init) === 'require' && init.arguments[0] && ts.isStringLiteralLike(init.arguments[0])) return importedValue(init.arguments[0].text, 'default'); return evalNode(init); }); }
+      if (ts.isFunctionDeclaration(st) && st.name) { const fn = st; scope.set(st.name.text, () => fnValue(fn, fn.name.text)); if (st.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) out.named[st.name.text] = fnValue(fn, fn.name.text); }
+    }
+    const memo = new Map(); // a binding is evaluated once; a binding that reads itself is unread
+    for (const [k, thunk] of scope) scope.set(k, () => { if (!memo.has(k)) { memo.set(k, unread(`\`${k}\` reads itself`)); memo.set(k, thunk()); } return memo.get(k); });
+    for (const st of sf.statements) {
+      if (ts.isExportAssignment(st)) out.default = factory(st.expression);
+      else if (ts.isVariableStatement(st) && st.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) { for (const d of st.declarationList.declarations) if (ts.isIdentifier(d.name)) out.named[d.name.text] = scope.get(d.name.text)?.(); }
+      else if (ts.isExportDeclaration(st) && st.exportClause && ts.isNamedExports(st.exportClause) && !st.moduleSpecifier) { for (const e of st.exportClause.elements) { const local = (e.propertyName ?? e.name).text; out.named[e.name.text] = scope.has(local) ? scope.get(local)() : imports.has(local) ? importedValue(imports.get(local).spec, imports.get(local).member) : this.note(`export ${local}`); } }
+      else if (ts.isExpressionStatement(st) && ts.isBinaryExpression(st.expression) && st.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+        const l = st.expression.left;
+        if (ts.isPropertyAccessExpression(l) && ts.isIdentifier(l.expression) && l.expression.text === 'module' && l.name.text === 'exports') out.default = factory(st.expression.right);
+        else if (ts.isPropertyAccessExpression(l) && ts.isPropertyAccessExpression(l.expression) && ts.isIdentifier(l.expression.expression) && l.expression.expression.text === 'module' && l.expression.name.text === 'exports') out.named[l.name.text] = evalNode(st.expression.right);
+        else if (ts.isPropertyAccessExpression(l) && ts.isIdentifier(l.expression) && l.expression.text === 'exports') out.named[l.name.text] = evalNode(st.expression.right);
+      }
+    }
+    return out;
+  }
+}
+// one config file read on its own (the census, a test): its default export, its named exports, what was unread
+export function readConfig(file) { const ev = new Evaluator(); const m = ev.module(file); return { default: m.default, named: m.named, unread: ev.unreads }; }
+// vite's mergeConfig: objects deep-merged, arrays concatenated, the right side's scalars win
+function mergeConfigs(a, b, ev) {
+  if (isUnread(a) && isUnread(b)) return a;
+  if (isUnread(a)) return { ...b, '$merged-with': a };
+  if (isUnread(b)) return { ...a, '$merged-with': b };
+  if (Array.isArray(a) && Array.isArray(b)) return [...a, ...b];
+  if (a && b && typeof a === 'object' && typeof b === 'object' && !Array.isArray(a) && !Array.isArray(b)) { const out = { ...a }; for (const [k, v] of Object.entries(b)) out[k] = k in out ? mergeConfigs(out[k], v, ev) : v; return out; }
+  return b === undefined ? a : b;
+}
+const yamlish = (src) => { const out = {}; for (const line of src.split('\n')) { const m = /^([\w-]+):\s*(.*)$/.exec(line); if (m) out[m[1]] = m[2].replace(/^["']|["']$/g, ''); } return out; }; // a flat .mocharc.yml: key: value lines
+export function resolveConfigImport(dir, spec) {
+  const base = path.resolve(dir, spec);
+  const cands = [base, ...['.ts', '.mts', '.cts', '.js', '.mjs', '.cjs', '.json'].map((e) => base + e), ...['.ts', '.js', '.mjs', '.cjs'].map((e) => path.join(base, 'index' + e))];
+  if (/\.[cm]?js$/.test(base)) for (const e of ['.ts', '.tsx', '.mts', '.cts']) cands.push(base.replace(/\.[cm]?js$/, e));
+  return cands.find(isFile) ?? null;
+}
+
+// ----- the reading of a config -----
+const str = (v) => (typeof v === 'string' ? v : null);
+const list = (v) => (Array.isArray(v) ? v : v === undefined || v === null ? [] : [v]);
+const configFileFor = (dir, runner, named) => {
+  if (named) return isFile(named) ? named : null;
+  const files = configFilesAt(dir, runner);
+  const order = (n) => (n.startsWith('vitest.config.') ? 0 : n.startsWith('vitest.workspace.') ? 1 : n.startsWith('vite.config.') ? 2 : n.startsWith('jest.config.') ? 0 : 3) * 10 + CONFIG_EXT.indexOf(n.split('.').pop());
+  const own = files.filter((n) => RUNNER_CONFIG[runner].some((p) => n === p + n.slice(p.length) && /^[^.]+$/.test(n.slice(p.length)) || (runner === 'mocha' && n.startsWith('.mocharc')))).sort((a, b) => order(a) - order(b)); // vitest.config.ts, never vitest.config.integration.ts
+  return own.length ? path.join(dir, own[0]) : null;
+};
+// the setup files a config names, as paths: `<rootDir>` is jest's root, a relative name is from the config's folder, a bare name a package (recorded as such)
+function setupPaths(values, dir, rootDir, ev) {
+  const out = [];
+  for (const v of list(values)) {
+    if (isUnread(v)) { out.push({ file: null, unread: v.$unread }); continue; }
+    if (typeof v !== 'string') continue;
+    const s = v.replace(/<rootDir>/g, rootDir);
+    if (s.startsWith('.') || path.isAbsolute(s)) { const f = resolveConfigImport(dir, s) ?? (isFile(path.resolve(dir, s)) ? path.resolve(dir, s) : null); out.push(f ? { file: f } : { file: null, missing: s }); }
+    else out.push({ file: null, package: s });
+  }
+  return out;
+}
+// the names a setup file defines on the global object, by reading its text: `globalThis.X =`, `global.X =`, `window.X =`,
+// `self.X =`, `Object.defineProperty(globalThis, 'X', ...)`, `Object.assign(globalThis, { X })`, `vi.stubGlobal('X', ...)`
+export function setupDefines(file) {
+  const src = text(file); if (src === null) return [];
+  const out = new Set();
+  const sf = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true, /x$/.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const isGlobalObject = (n) => { while (ts.isParenthesizedExpression(n) || ts.isAsExpression(n) || ts.isNonNullExpression(n) || ts.isTypeAssertionExpression(n)) n = n.expression; return ts.isIdentifier(n) && ['globalThis', 'global', 'window', 'self'].includes(n.text); };
+  const walk = (n) => {
+    if (ts.isBinaryExpression(n) && n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && n.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
+      const l = n.left;
+      if (ts.isPropertyAccessExpression(l) && isGlobalObject(l.expression)) out.add(l.name.text);
+      if (ts.isElementAccessExpression(l) && isGlobalObject(l.expression) && ts.isStringLiteralLike(l.argumentExpression)) out.add(l.argumentExpression.text);
+    }
+    if (ts.isCallExpression(n)) {
+      const c = n.expression;
+      if (ts.isPropertyAccessExpression(c) && ts.isIdentifier(c.expression) && c.expression.text === 'Object' && (c.name.text === 'defineProperty') && n.arguments.length >= 2 && isGlobalObject(n.arguments[0]) && ts.isStringLiteralLike(n.arguments[1])) out.add(n.arguments[1].text);
+      if (ts.isPropertyAccessExpression(c) && ts.isIdentifier(c.expression) && c.expression.text === 'Object' && (c.name.text === 'defineProperties' || c.name.text === 'assign') && n.arguments.length >= 2 && isGlobalObject(n.arguments[0])) for (const a of n.arguments.slice(1)) if (ts.isObjectLiteralExpression(a)) for (const p of a.properties) if (p.name && (ts.isIdentifier(p.name) || ts.isStringLiteralLike(p.name))) out.add(p.name.text);
+      if (ts.isPropertyAccessExpression(c) && c.name.text === 'stubGlobal' && n.arguments.length >= 1 && ts.isStringLiteralLike(n.arguments[0])) out.add(n.arguments[0].text);
+    }
+    ts.forEachChild(n, walk);
+  };
+  walk(sf);
+  return [...out];
+}
+// a file's own environment docblock (`@vitest-environment jsdom`, `@jest-environment jsdom`), vitest's and jest's per-file rule
+export function docblockKind(file) {
+  const src = text(file); if (src === null) return null;
+  const head = src.slice(0, 2000);
+  const m = /@(?:vitest|jest)-environment\s+([\w-]+)/.exec(head);
+  return m ? m[1] : null;
+}
+// the environment a custom environment file provides (jest `testEnvironment: '<rootDir>/scripts/jest/X'`): what its own imports say
+function customKind(file) {
+  const src = text(file); if (src === null) return 'custom';
+  if (/jest-environment-jsdom|from ['"]jsdom['"]|require\(['"]jsdom['"]\)/.test(src)) return 'jsdom';
+  if (/happy-dom/.test(src)) return 'happy-dom';
+  if (/jest-environment-node/.test(src)) return 'node';
+  return 'custom';
+}
+// a jest testEnvironment value as a kind: a name of jest's own environments, a package named for jsdom or happy-dom, or a
+// file of the repository read for the environment it extends (customKind)
+function jestKind(te, rootDir, cdir, dir, config) {
+  const t = te.replace(/<rootDir>/g, rootDir), from = `testEnvironment of ${rel(dir, config)}`;
+  if (/^(node|jsdom|happy-dom)$/.test(t) || /^jest-environment-(node|jsdom)$/.test(t)) return { kind: t.replace(/^jest-environment-/, ''), from };
+  if (/happy-dom/.test(t)) return { kind: 'happy-dom', from };
+  if (/jsdom/.test(t)) return { kind: 'jsdom', from };
+  const f = (t.startsWith('.') || path.isAbsolute(t)) ? (resolveConfigImport(cdir, t) ?? null) : null;
+  return { kind: f ? customKind(f) : 'custom', from: `testEnvironment ${te} of ${rel(dir, config)}${f ? ` (${rel(dir, f)})` : ''}` };
+}
+const aliasRows = (alias, from, dir) => {
+  const out = [];
+  const target = (t) => (typeof t === 'string' ? (t.startsWith('.') ? path.resolve(dir, t) : t) : isUnread(t) ? null : null);
+  if (Array.isArray(alias)) { for (const a of alias) { if (!a || typeof a !== 'object' || isUnread(a)) continue; const t = target(a.replacement); if (a.find !== undefined && t) out.push({ key: a.find instanceof RegExp ? a.find.toString() : String(a.find), target: t, from, regex: a.find instanceof RegExp }); else if (a.find !== undefined) out.push({ key: String(a.find), target: null, from, unread: isUnread(a.replacement) ? a.replacement.$unread : 'a customResolver or no replacement' }); } }
+  else if (alias && typeof alias === 'object' && !isUnread(alias)) for (const [k, v] of Object.entries(alias)) { if (k.startsWith('$')) continue; const t = target(v); out.push(t ? { key: k, target: t, from } : { key: k, target: null, from, unread: isUnread(v) ? v.$unread : 'not a path' }); }
+  return out;
+};
+// a config's `test` block for vitest (the root's `test`, or the project's under `projects`/a workspace that holds the file)
+function vitestBlock(cfg, file, ev, dir) {
+  if (!cfg || typeof cfg !== 'object' || isUnread(cfg)) return { test: {}, root: cfg };
+  if (Array.isArray(cfg)) return { test: {}, root: {}, projects: cfg }; // defineWorkspace([...])
+  const test = cfg.test && typeof cfg.test === 'object' && !isUnread(cfg.test) ? cfg.test : {};
+  return { test, root: cfg, projects: Array.isArray(test.projects) ? test.projects : Array.isArray(cfg.projects) ? cfg.projects : null };
+}
+// the project of a workspace or `projects` list that holds the file: a config file path, a folder, a glob of either, or an inline object
+function projectFor(projects, file, dir, ev) {
+  const fileDir = path.dirname(file);
+  let best = null;
+  for (const p of projects) {
+    if (isUnread(p)) continue;
+    if (typeof p === 'string') {
+      const pat = p.replace(/<rootDir>/g, dir);
+      for (const f of globFiles(dir, pat, fileDir)) { const pd = isDir(f) ? f : path.dirname(f); if ((fileDir + path.sep).startsWith(pd + path.sep) && (!best || pd.length > best.dir.length)) best = { dir: pd, config: isDir(f) ? configFileFor(f, 'vitest', null) ?? configFileFor(f, 'jest', null) : f }; }
+    } else if (p && typeof p === 'object') {
+      const root = str(p.root) ?? str(p.rootDir) ?? str(p.test?.root) ?? dir;
+      const pd = path.resolve(dir, root);
+      if ((fileDir + path.sep).startsWith(pd + path.sep) && (!best || pd.length >= best.dir.length)) best = { dir: pd, inline: p };
+    }
+  }
+  return best;
+}
+// the files a glob names under `dir`: `*` within a segment, `**` across segments, `{a,b}` alternatives; a plain path as
+// itself. `within`: only the folders on the way to that folder are entered (the project holding a file lies on its path)
+function globFiles(dir, pattern, within = null) {
+  const abs = path.isAbsolute(pattern) ? pattern : path.resolve(dir, pattern);
+  if (!/[*{?]/.test(abs)) return isFile(abs) || isDir(abs) ? [abs] : [];
+  const segs = abs.split(path.sep).filter(Boolean);
+  const re = (s) => new RegExp('^' + s.replace(/[.+^$()|[\]\\]/g, '\\$&').replace(/\{([^}]*)\}/g, (m, alts) => `(?:${alts.split(',').join('|')})`).replace(/\*/g, '[^/]*').replace(/\?/g, '.') + '$');
+  const onPath = (d) => !within || within === d || within.startsWith(d + path.sep);
+  let cur = [path.sep];
+  for (let i = 0; i < segs.length; i++) {
+    const s = segs[i], next = [];
+    const last = i === segs.length - 1;
+    for (const c of cur) {
+      if (s === '**') { const walk = (d, depth) => { next.push(d); if (depth > 8) return; for (const n of listDir(d)) { const p = path.join(d, n); if (n !== 'node_modules' && n !== '.git' && onPath(p) && isDir(p)) walk(p, depth + 1); } }; walk(c, 0); }
+      else if (!/[*{?]/.test(s)) { const p = path.join(c, s); if ((last && isFile(p)) || (isDir(p) && (last || onPath(p)))) next.push(p); }
+      else { const r = re(s); for (const n of listDir(c)) { const p = path.join(c, n); if (r.test(n) && n !== 'node_modules' && (last ? isFile(p) || isDir(p) : isDir(p) && onPath(p))) next.push(p); } }
+    }
+    cur = [...new Set(next)];
+    if (cur.length > 2000) break;
+  }
+  return cur;
+}
+
+// ----- the reading, one per package (memoised) -----
+const readings = new Map(); // package dir + runner + named config -> reading
+export function environmentOf(file, { named = null } = {}) {
+  const abs = path.resolve(file);
+  const pkg = packageOf(abs);
+  const key = pkg ? `${pkg.dir}\0${pkg.runner}\0${named ?? ''}` : `\0${path.dirname(abs)}`;
+  let base = readings.get(key);
+  if (!base) { base = pkg ? readPackage(pkg, named) : defaults(abs); readings.set(key, base); }
+  // the file's own docblock overrides the kind (vitest, jest), then a glob of vitest's environmentMatchGlobs that holds it
+  const own = pkg && (pkg.runner === 'vitest' || pkg.runner === 'jest') ? docblockKind(abs) : null;
+  if (own) return own !== base.kind ? { ...base, kind: own, kindFrom: `docblock of ${path.basename(abs)}` } : base;
+  const glob = base.matchGlobs?.find((r) => globRegex(r.glob).test(path.relative(r.root, abs).split(path.sep).join('/')));
+  return glob && glob.kind !== base.kind ? { ...base, kind: glob.kind, kindFrom: `environmentMatchGlobs ${glob.glob}` } : base;
+}
+// a glob as a regular expression over a path relative to its root: `**` any folders, `*` within a segment, `{a,b}`
+const globRegex = (g) => {
+  let re = '', i = 0; const s = g.replace(/^\.\//, '');
+  while (i < s.length) {
+    const c = s[i];
+    if (s.startsWith('**/', i)) { re += '(?:.*/)?'; i += 3; }
+    else if (s.startsWith('**', i)) { re += '.*'; i += 2; }
+    else if (c === '*') { re += '[^/]*'; i++; }
+    else if (c === '?') { re += '[^/]'; i++; }
+    else if (c === '{') { const e = s.indexOf('}', i); if (e < 0) { re += '\\{'; i++; continue; } re += `(?:${s.slice(i + 1, e).split(',').map((a) => a.replace(/[.+^$()|[\]\\*?]/g, '\\$&')).join('|')})`; i = e + 1; }
+    else { re += /[.+^$()|[\]\\]/.test(c) ? '\\' + c : c; i++; }
+  }
+  return new RegExp('^' + re + '$');
+};
+export function defaults(abs) {
+  const b = browserScript(abs); // (lane w9co2) a test script that runs the tests in a browser page
+  return { runner: null, config: null, kind: b ? 'browser' : 'node', kindFrom: b ? b.from : 'no test configuration: the sandbox defaults', setup: [], globals: { runner: [], declared: {} }, aliases: [], maps: mapsOf(path.dirname(abs)), packages: packagesOf(path.dirname(abs)), env: {}, unread: [], dir: b ? b.dir : null };
+}
+const rel = (dir, f) => (f ? path.relative(dir, f) || '.' : null);
+function readPackage(pkg, named) {
+  const { dir, runner } = pkg;
+  const ev = new Evaluator();
+  const script = scriptConfig(dir, runner);
+  const configFile = configFileFor(dir, runner, named ?? script.config);
+  const pj = readJson(path.join(dir, 'package.json')) ?? {};
+  const out = { runner, config: configFile, wrapper: script.wrapper, kind: 'node', kindFrom: `${runner}'s default`, setup: [], globals: { runner: [], declared: {} }, aliases: [], maps: mapsOf(dir), packages: packagesOf(dir), env: { ...script.env }, unread: [], dir };
+  let cfg = null;
+  if (configFile) cfg = ev.module(configFile).default;
+  else if (runner === 'jest' && pj.jest && typeof pj.jest === 'object') { cfg = pj.jest; out.config = path.join(dir, 'package.json'); }
+  else if (runner === 'mocha' && pj.mocha && typeof pj.mocha === 'object') { cfg = pj.mocha; out.config = path.join(dir, 'package.json'); }
+  if (typeof cfg === 'function') cfg = ev.note('a config function');
+  const cdir = out.config ? path.dirname(out.config) : dir;
+  if (runner === 'vitest') {
+    let { test, root, projects } = vitestBlock(cfg, pkg.file ?? dir, ev, cdir);
+    out.unread = ev.unreads.slice();
+    // a workspace file or a `projects` list: the project that holds the package, its own test block merged over the root's
+    if (projects) {
+      const p = projectFor(projects, path.join(dir, 'package.json'), cdir, ev);
+      if (p) {
+        const pc = p.inline ?? (p.config ? ev.module(p.config).default : null);
+        const pb = vitestBlock(pc, dir, ev, p.config ? path.dirname(p.config) : p.dir);
+        out.project = p.config ?? p.dir;
+        test = mergeConfigs(test, pb.test, ev); root = mergeConfigs(root && typeof root === 'object' && !Array.isArray(root) ? root : {}, pb.root && typeof pb.root === 'object' && !Array.isArray(pb.root) ? pb.root : {}, ev);
+      }
+    }
+    const pdir = out.project && isFile(out.project) ? path.dirname(out.project) : out.project && isDir(out.project) ? out.project : cdir;
+    const kind = str(test.environment); if (kind) { out.kind = kind; out.kindFrom = `test.environment of ${rel(dir, out.project ?? out.config)}`; } else if (isUnread(test.environment)) out.unread.push(`test.environment: ${test.environment.$unread}`);
+    // (lane w9co2) vitest's browser mode runs the tests in a browser: its kind whatever `environment` says
+    if (test.browser && typeof test.browser === 'object' && !isUnread(test.browser) && test.browser.enabled === true) { out.kind = 'browser'; out.kindFrom = `test.browser.enabled of ${rel(dir, out.project ?? out.config)}`; }
+    // (lane w9co2) vitest's per-file kinds (`environmentMatchGlobs: [[glob, kind]]`, globs from the config's root): the first match wins over `environment`, a docblock over both
+    if (Array.isArray(test.environmentMatchGlobs)) out.matchGlobs = test.environmentMatchGlobs.filter((r) => Array.isArray(r) && typeof r[0] === 'string' && typeof r[1] === 'string').map(([glob, k]) => ({ glob, kind: k, root: pdir }));
+    else if (isUnread(test.environmentMatchGlobs)) out.unread.push(`test.environmentMatchGlobs: ${test.environmentMatchGlobs.$unread}`);
+    out.setup = setupPaths(test.setupFiles, pdir, pdir, ev);
+    if (test.globals === true) out.globals.runner = RUNNER_GLOBALS.vitest.slice();
+    const define = root && typeof root === 'object' && root.define && typeof root.define === 'object' && !isUnread(root.define) ? root.define : {};
+    for (const [k, v] of Object.entries(define)) { if (k.startsWith('$')) continue; if (typeof v === 'string') { try { out.globals.declared[k] = JSON.parse(v); } catch { out.globals.declared[k] = v; } } else if (!isUnread(v)) out.globals.declared[k] = v; else out.unread.push(`define.${k}: ${v.$unread}`); }
+    out.aliases = [...aliasRows(root && typeof root === 'object' ? root.resolve?.alias : null, 'resolve.alias', pdir), ...aliasRows(test.alias, 'test.alias', pdir)];
+    if (test.env && typeof test.env === 'object' && !isUnread(test.env)) for (const [k, v] of Object.entries(test.env)) if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') out.env[k] = String(v);
+    if (test.environmentOptions && typeof test.environmentOptions === 'object' && !isUnread(test.environmentOptions)) out.environmentOptions = test.environmentOptions;
+  } else if (runner === 'jest') {
+    let c = cfg && typeof cfg === 'object' && !isUnread(cfg) && !Array.isArray(cfg) ? cfg : {};
+    out.unread = ev.unreads.slice();
+    if (Array.isArray(c.projects)) { const p = projectFor(c.projects, path.join(dir, 'package.json'), cdir, ev); if (p) { const pc = p.inline ?? (p.config ? ev.module(p.config).default : null); if (pc && typeof pc === 'object' && !isUnread(pc)) { c = { ...c, ...pc }; out.project = p.config ?? p.dir; } } }
+    const rootDir = str(c.rootDir) ? path.resolve(cdir, c.rootDir) : cdir;
+    const te = c.testEnvironment;
+    if (typeof te === 'string') { const k = jestKind(te, rootDir, cdir, dir, out.config); out.kind = k.kind; out.kindFrom = k.from; }
+    else if (isUnread(te)) out.unread.push(`testEnvironment: ${te.$unread}`);
+    else if (out.wrapper) {
+      out.kindFrom = `jest's default: the wrapper ${out.wrapper} picks the config`;
+      // (lane w9co2) the configs the wrapper names (a string literal that is a config file of the repository): when every
+      // one of them that states a testEnvironment states the same kind, the tests run under it whichever the wrapper picks
+      const w = path.join(dir, out.wrapper), kinds = [];
+      for (const m of (text(w) ?? '').matchAll(/['"`]([^'"`\s]+\.[cm]?js)['"`]/g)) {
+        const f = [path.resolve(dir, m[1]), path.resolve(path.dirname(w), m[1])].find((x) => isFile(x) && x !== w && /config/i.test(path.basename(x)));
+        if (!f || kinds.some((k) => k.file === f)) continue;
+        const wc = ev.module(f).default; if (!wc || typeof wc !== 'object' || isUnread(wc) || typeof wc.testEnvironment !== 'string') continue;
+        const wroot = str(wc.rootDir) ? path.resolve(path.dirname(f), wc.rootDir) : dir; // a config a wrapper hands `--config` is read from the package's folder
+        kinds.push({ file: f, ...jestKind(wc.testEnvironment, wroot, path.dirname(f), dir, f) });
+      }
+      const set = new Set(kinds.map((k) => k.kind));
+      if (set.size === 1) { out.kind = kinds[0].kind; out.kindFrom = `testEnvironment of every config the wrapper ${out.wrapper} names (${kinds.map((k) => rel(dir, k.file)).join(', ')}): ${kinds[0].from}`; }
+      else if (set.size > 1) out.unread.push(`the wrapper ${out.wrapper} picks among configs of kinds ${[...set].join(', ')}`);
+    }
+    out.setup = [...setupPaths(c.setupFiles, cdir, rootDir, ev), ...setupPaths(c.setupFilesAfterEnv, cdir, rootDir, ev)];
+    if (c.injectGlobals !== false) out.globals.runner = RUNNER_GLOBALS.jest.slice();
+    if (c.globals && typeof c.globals === 'object' && !isUnread(c.globals)) for (const [k, v] of Object.entries(c.globals)) { if (k.startsWith('$')) continue; if (!isUnread(v)) out.globals.declared[k] = v; else out.unread.push(`globals.${k}: ${v.$unread}`); }
+    if (c.moduleNameMapper && typeof c.moduleNameMapper === 'object' && !isUnread(c.moduleNameMapper)) for (const [k, v] of Object.entries(c.moduleNameMapper)) { if (k.startsWith('$')) continue; const t = typeof v === 'string' ? v.replace(/<rootDir>/g, rootDir) : Array.isArray(v) && typeof v[0] === 'string' ? v[0].replace(/<rootDir>/g, rootDir) : null; out.aliases.push(t ? { key: k, target: t.startsWith('.') ? path.resolve(rootDir, t) : t, from: 'moduleNameMapper', regex: true } : { key: k, target: null, from: 'moduleNameMapper', unread: isUnread(v) ? v.$unread : 'not a path' }); }
+    if (c.testEnvironmentOptions && typeof c.testEnvironmentOptions === 'object' && !isUnread(c.testEnvironmentOptions)) out.environmentOptions = c.testEnvironmentOptions;
+    if (c.transform && typeof c.transform === 'object' && !isUnread(c.transform)) out.transform = Object.keys(c.transform).filter((k) => !k.startsWith('$'));
+  } else if (runner === 'mocha') {
+    const c = cfg && typeof cfg === 'object' && !isUnread(cfg) ? cfg : {};
+    out.unread = ev.unreads.slice();
+    out.setup = setupPaths(c.require ?? c.r, cdir, cdir, ev);
+    out.globals.runner = RUNNER_GLOBALS.mocha.slice();
+    if (c.globals) out.unread.push('mocha globals: names the leak checker allows, no value');
+  } else {
+    out.kindFrom = 'node --test: Node';
+  }
+  for (const s of out.setup) if (s.file) s.defines = setupDefines(s.file);
+  if (out.kindFrom.endsWith("'s default") && out.unread.some((u) => /^a call of/.test(u))) out.kindFrom += ' (a part of the config is a call lean does not read)';
+  return out;
+}
+// the repository's own maps the loader already follows (exec/repo-map.mjs): counted here so the row says what the loader has
+export function mapsOf(dir) {
+  const out = { paths: 0, imports: 0, workspace: 0, tsconfig: null };
+  const cfg = ts.findConfigFile(dir, ts.sys.fileExists, 'tsconfig.json') ?? null;
+  if (cfg) { out.tsconfig = cfg; try { const raw = ts.readConfigFile(cfg, ts.sys.readFile); const parsed = raw.error ? null : ts.parseJsonConfigFileContent(raw.config, { ...ts.sys, readDirectory: () => [] }, path.dirname(cfg)); out.paths = Object.keys(parsed?.options?.paths ?? {}).length; } catch { /* unread */ } }
+  let d = dir;
+  for (let i = 0; i < 24; i++) { const pj = readJson(path.join(d, 'package.json')); if (pj) { if (pj.imports && typeof pj.imports === 'object') out.imports = Object.keys(pj.imports).length; if (Array.isArray(pj.workspaces)) out.workspace = pj.workspaces.length; } if (fs.existsSync(path.join(d, 'pnpm-workspace.yaml'))) out.workspace = Math.max(out.workspace, 1); const up = path.dirname(d); if (up === d) break; d = up; }
+  return out;
+}
+// the packages the package declares, and which are present under a node_modules on the way to the root (the checkout's own
+// install, or the one the checker made beside it)
+export function packagesOf(dir) {
+  const pj = readJson(path.join(dir, 'package.json'));
+  const declared = pj ? [...depsOf(pj)] : [];
+  const dirs = []; let d = dir; for (let i = 0; i < 24; i++) { if (isDir(path.join(d, 'node_modules'))) dirs.push(path.join(d, 'node_modules')); const up = path.dirname(d); if (up === d) break; d = up; }
+  const present = declared.filter((n) => dirs.some((nm) => isDir(path.join(nm, n)) || isFile(path.join(nm, n, 'package.json'))));
+  return { declared: declared.length, present: present.length, absent: declared.length - present.length, installs: dirs.length };
+}
+
+// ----- the host globals of the kind -----
+let dom = null;
+// every host object lib.dom.d.ts declares under a global name (`declare var X: Y` with Y an object type), except the global
+// object's own names (window, self, globalThis): the names a browser-like environment gives a program. A name the
+// sandbox already holds (its own models: console, fetch, crypto, performance, Event, URL) stays the sandbox's (run.mjs
+// installEnvironment skips it); a name Node holds and the sandbox does not hand on (navigator) is the environment's
+// under a browser-like kind
+export function domNames() {
+  if (dom) return dom;
+  dom = new Map();
+  const file = path.join(path.dirname(ts.sys.getExecutingFilePath()), 'lib.dom.d.ts');
+  const src = text(file) ?? '';
+  for (const m of src.matchAll(/^declare (?:var|let|const) ([A-Za-z_$][\w$]*): ([^\n]*)$/gm)) {
+    const [, name, head] = m;
+    if (['window', 'self', 'globalThis', 'global'].includes(name)) continue;
+    const h = head.trim();
+    if (h === '{') { const end = src.indexOf('\n};', m.index); const block = end < 0 ? '' : src.slice(m.index + m[0].length, end); dom.set(name, /^\s+new\(/m.test(block) ? 'class' : /^\s+prototype: /m.test(block) ? 'class' : 'object'); }
+    else if (/^[A-Z][\w$]*;$/.test(h)) dom.set(name, 'object'); // `document: Document;`
+  }
+  return dom;
+}
+// the global names the reading says the environment holds beyond the sandbox's own: a map of name -> { source, value? }
+export function environmentGlobals(reading) {
+  const out = new Map();
+  if (!reading || broken('w9cy-environment-kind')) return out;
+  if (DOM_KINDS.has(reading.kind)) for (const [name, shape] of domNames()) out.set(name, { source: `host object of ${reading.kind} (lib.dom.d.ts)`, shape });
+  for (const name of reading.globals.runner) out.set(name, { source: `${reading.runner}'s global API` });
+  for (const [name, value] of Object.entries(reading.globals.declared)) if (/^[A-Za-z_$][\w$]*$/.test(name)) out.set(name, { source: `declared by ${rel(reading.dir ?? '/', reading.config)}`, value });
+  return out;
+}
+// the setup files to load, in order (none under the break)
+export const setupFiles = (reading) => (!reading || broken('w9cy-environment-setup') ? [] : reading.setup.filter((s) => s.file).map((s) => s.file));
+// a specifier the config's aliases map: { file } when the target is a file of the repository (resolved as a relative
+// import is), { reason } when the alias names something lean cannot load (a package under node_modules is a package:
+// null, the environment's as before), null when no alias matches. vite's rule for a string key: the specifier equals the
+// key or starts with `key/`; a regex key (vite `find`, jest moduleNameMapper) replaces with `$1`.. groups
+export function aliasTarget(reading, spec) {
+  if (!reading || broken('w9cy-environment-alias')) return null;
+  for (const a of reading.aliases) {
+    let hit = null;
+    if (a.regex) { let re; try { re = a.key instanceof RegExp ? a.key : new RegExp(a.key.replace(/^\/(.*)\/[a-z]*$/s, '$1')); } catch { continue; } const m = re.exec(spec); if (!m) continue; hit = a.target ? a.target.replace(/\$(\d+)/g, (_, i) => m[Number(i)] ?? '') : null; }
+    else if (spec === a.key) hit = a.target;
+    else if (spec.startsWith(a.key + '/')) hit = a.target ? a.target + spec.slice(a.key.length) : null;
+    else continue;
+    if (!hit) return { reason: `the alias '${a.key}' of ${a.from} ${a.unread ?? 'names no path'}` };
+    if (!path.isAbsolute(hit)) return null; // a package name: the environment's
+    if (/[\\/]node_modules[\\/]/.test(hit)) return null; // an installed package's file: a package, the environment's
+    if (/\.(css|scss|sass|less|svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|md|txt|html|wasm|json)(\?.*)?$/i.test(hit)) return null; // an asset (a bundler's `?react` query included): the environment's module, as a relative asset is
+    hit = hit.replace(/\?.*$/, '');
+    const f = resolveConfigImport(path.dirname(hit), './' + path.basename(hit));
+    if (!f) return { reason: `the alias '${a.key}' of ${a.from} sends '${spec}' to ${hit}, which the checkout does not hold` };
+    if (/\.d\.[mc]?ts$/.test(f)) return null;
+    return { file: f, via: a.from, map: reading.config };
+  }
+  return null;
+}
+// the row a record carries (`bound.environment`): the reading in brief, plus what the sandbox did with it
+export function environmentRow(reading, did = {}) {
+  if (!reading || broken('w9cy-environment-record')) return null;
+  const dir = reading.dir ?? '/';
+  return {
+    runner: reading.runner, config: reading.config ? path.relative(dir, reading.config) : null, ...(reading.project ? { project: path.relative(dir, reading.project) } : {}), ...(reading.wrapper ? { wrapper: reading.wrapper } : {}),
+    kind: reading.kind, kindFrom: reading.kindFrom,
+    setup: reading.setup.map((s) => ({ file: s.file ? path.relative(dir, s.file) : null, ...(s.package ? { package: s.package } : {}), ...(s.missing ? { missing: s.missing } : {}), ...(s.unread ? { unread: s.unread } : {}), ...(s.defines?.length ? { defines: s.defines } : {}), ...(did.setup?.get(s.file) ?? {}) })),
+    globals: { runner: reading.globals.runner.length, declared: Object.keys(reading.globals.declared), hostObjects: hostObjects(reading) ? domNames().size : 0 },
+    aliases: reading.aliases.length, maps: { paths: reading.maps.paths, imports: reading.maps.imports, workspace: reading.maps.workspace },
+    packages: { declared: reading.packages.declared, present: reading.packages.present, absent: reading.packages.absent },
+    ...(Object.keys(reading.env).length ? { env: Object.keys(reading.env) } : {}),
+    ...(reading.unread.length ? { unread: reading.unread.slice(0, 8) } : {}),
+    ...(did.aliased?.size ? { aliased: [...did.aliased] } : {}), ...(did.globalsRead?.size ? { globalsRead: [...did.globalsRead] } : {}),
+  };
+}
+// the rows of several environments (the two sides of a pair), merged: one reading per package dir
+export function environmentRows(envs) {
+  const rows = new Map();
+  for (const env of envs) { const r = env?.environment; if (!r) continue; const k = JSON.stringify([r.runner, r.config, r.kind]); if (!rows.has(k)) { const row = environmentRow(r, env.environmentDid); if (row) rows.set(k, row); } else { const o = rows.get(k); for (const a of env.environmentDid?.aliased ?? []) { o.aliased ??= []; if (!o.aliased.includes(a)) o.aliased.push(a); } for (const g of env.environmentDid?.globalsRead ?? []) { o.globalsRead ??= []; if (!o.globalsRead.includes(g)) o.globalsRead.push(g); } } }
+  return rows.size ? [...rows.values()] : null;
+}

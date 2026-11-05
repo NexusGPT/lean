@@ -1,0 +1,1 @@
+{ "name": "lean-env-jest-mapper", "private": true, "scripts": { "test": "jest" }, "devDependencies": { "jest": "^29.0.0" } }
