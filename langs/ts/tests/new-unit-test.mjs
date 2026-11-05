@@ -56,6 +56,10 @@
 //                     through key: 2 of 2)
 //   new-test-through  exec/new-test.mjs testText: the test imports and calls the caller, asserts its outcome; the mutants
 //                     planted in the helper are killed through it (normalise: `import { key }`, killed >= 1)
+// (lane w3d, design/w3d-writer-reach.md) a unit whose branch only a changed input reaches (pairs/new_unit_test_search route):
+//   new-test-search   exec/new-test.mjs reachSearch + exec/new-unit.mjs ownSearch: the statements the closed calls leave
+//                     uncompleted are the input search's targets; the input it keeps is a case (route: 6 of 6, line 9's
+//                     `escalate:`), its recipe replayed against the mutants (a kill by the searched case)
 //   new-test-caller-none  exec/new-test.mjs throughCallers: no exported caller reaches the helper on an admitted draw, the
 //                     reason names the callers tried and the first statement none reached (special: label, line 16)
 // Its plain checks: a helper nothing calls gets no test (helpers.ts orphan: "not exported"); a helper only a class member calls keeps the member
@@ -132,6 +136,7 @@ const inApp = (unit, m = null, file = units) => run(unit, file, m, 24, path.join
 const loadPair = path.join(here, 'pairs', 'new_unit_test_load'), loadFile = path.join(loadPair, 'candidate.ts'); // (lane w9cq)
 const onLoad = (unit, m = null, file = loadFile) => run(unit, file, m, 24, path.join(loadPair, 'tsconfig.json'));
 const loadOk = (t, spec) => !!t && t.world?.loads?.includes(spec) && t.text.includes(`vi.mock(${JSON.stringify(spec)}, () => { const handle = `) && t.check?.passed === t.cases && t.check.world === 0 && t.statements.missed.length === 0;
+const searchFile = path.join(here, 'pairs', 'new_unit_test_search', 'candidate.ts'); // (lane w3d)
 const reachReason = (r) => records(r).find((x) => x.kind === 'new:coverage' && x.phase === 'draw')?.reason ?? coverageTest(r)?.reason ?? '';
 
 const checks = [
@@ -517,6 +522,22 @@ const checks = [
     const pairs = ['userForm', 'targetOf'].map((u) => [proposed(lean(['--candidate', loadFile, '--unit', u, '--n', '24'], null, path.join(loadPair, 'tsconfig.json'))), proposed(onLoad(u))]);
     const ok = pairs.every(([a, b]) => !!a && !!b && a.text === b.text && JSON.stringify(a) === JSON.stringify(b));
     return { ok, detail: pairs.map(([a, b]) => (a && b ? `${a.text.length} bytes ${JSON.stringify(a) === JSON.stringify(b) ? 'equal' : 'differ'}` : 'no record')).join('; ') };
+  }],
+  // (lane w3d) the reach search: the draws complete 4 of 6 statements of route; the searched input completes lines 8 and 9
+  ['new-test-search', 'a statement only a changed input completes is reached by the searched input: the test reaches all (route)', (m) => {
+    const r = run('route', searchFile, m, 30); const t = proposed(r); const s = t?.statements ?? coverageTest(r)?.statements ?? {};
+    const ok = !!t && s.listed === 6 && s.reached === 6 && s.missed.length === 0 && t.search?.kept >= 1 && /toEqual\("escalate:/.test(t.text) && t.check?.passed === t.cases && t.check.world === 0;
+    return { ok, detail: t ? `reached ${s.reached} of ${s.listed}; search ${JSON.stringify(t.search?.recipes)}` : `${coverageTest(r)?.reason ?? 'no record'}` };
+  }],
+  ['new-test-search', 'the searched case is replayed against the mutants with its changes: it kills one (route)', (m) => {
+    const t = proposed(run('route', searchFile, m, 30)); const sites = t?.mutants?.sites ?? [];
+    const ok = sites.some((x) => x.killer >= 900000 && x.how === 'a different outcome') && !sites.some((x) => x.load);
+    return { ok, detail: t ? `killers ${JSON.stringify([...new Set(sites.map((x) => x.killer))])}` : 'no record' };
+  }],
+  [null, 'two runs of the writer with the reach search are byte-equal (route)', () => {
+    const a = proposed(lean(['--candidate', searchFile, '--unit', 'route', '--n', '30'], null)), b = proposed(run('route', searchFile, null, 30));
+    const ok = !!a && !!b && JSON.stringify(a) === JSON.stringify(b);
+    return { ok, detail: a && b ? `record ${JSON.stringify(a) === JSON.stringify(b) ? 'equal' : 'differs'}` : 'no record' };
   }],
   [null, 'two runs of the writer on a script are byte-equal', () => {
     const a = proposed(lean(['--candidate', script, '--unit', 'send', '--n', '24'], null)), b = proposed(run('send', script));
