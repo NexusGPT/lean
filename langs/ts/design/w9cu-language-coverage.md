@@ -256,10 +256,10 @@ a fresh object.
 Pairs: `key_order_imported_class` (an imported instance handed alone and inside a literal; a literal reordered around it,
 and swapped constructor arguments, not proved and witnessed), `handed_outside_new`. Both red on cc324c1c28.
 
-What stays refused: an outside instance whose argument is a name holding another new object, nested inside a named site
-(`new PageSpeedProvider(httpProvider, …)` inside the array handed to `new ProviderRegistry([...])`: copied-argument, "a new
-object a name holds", Checkmate#3979's `buildWorker`). The skeleton names a site's interior only where it holds no named
-part.
+What stays refused: a `new` of a class of this file whose constructor order `classKeyOrder` cannot fix, a `new` through
+any other callee expression (`new ns.C()`, `new (cond ? A : B)()`), and a constructor read without the world. Checkmate#3979's
+`buildWorker` (`new PageSpeedProvider(httpProvider, …)` inside `new ProviderRegistry([...])`) is admitted: the named
+`httpProvider` is handed to each constructor by its site number at that constructor's own call.
 
 ## 7. key-order: the result of a same-file call is the record its callee's returns build (lane w9cu3)
 
@@ -337,7 +337,6 @@ Neither is landed here.
 - key-order, the rest: an own object whose type an `unknown` slot reaches, where the unit stores a built record into a
   container (cline#14078 `handleEvent`, `performTransportRehydration`: `typeReaches` through `Record<string, unknown>`);
   a choice between records of different key orders that is no plain test (n8n#41951, #42094, cline#13652).
-- copied-argument, behind section 6: a named new object inside a named site (Checkmate#3979 `buildWorker`).
 - non-null-assertion: the throw channel of section 9.
 - type-assertion, the rest: a held value written into a field the file reads, a held spread source of an object literal
   (n8n#41805 `compactEnv`'s `Object.entries(merged)`), a callback over a held array (its parameter at Any).
