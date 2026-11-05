@@ -19,6 +19,16 @@ export const TEST_MODULES = new Set(['vitest', '@jest/globals', 'bun:test', 'nod
 // (lane w9cs3) of them, the runners' own: the modules makeRunner answers with the runner's API (registration, hooks, the
 // mock API), whose requests a proposed test leaves to the runner (new-test.mjs ofRunner); the assertion modules are Node's
 export const RUNNER_MODULES = new Set(['vitest', '@jest/globals', 'bun:test', 'node:test', 'qunit']);
+// (lane w9cs3; here since lane w9dj, read by the loader's readers and the writer alike) whether a trace path is the runner's
+// own surface: one of its modules (`module:vitest.beforeEach`), or a global the test configuration declares for it
+// (`surface.globals`: environment.mjs globals.runner; `global:vi.mock`); false with no surface
+export function ofRunner(p, surface) {
+  if (!surface) return false;
+  const m = /^module:(.+)$/.exec(p);
+  if (m) for (const s of RUNNER_MODULES) if (m[1] === s || m[1].startsWith(`${s}.`) || m[1].startsWith(`${s}#`) || m[1].startsWith(`${s}(`)) return true;
+  const g = /^global:([A-Za-z_$][\w$]*)(?:$|[.#(])/.exec(p);
+  return !!g && surface.globals.has(g[1]);
+}
 // a runner feature that replaces what an import or the clock means: the file's tests are not the code's behaviour alone
 const MOCKS = /\b(?:vi|jest)\s*\.\s*(mock|doMock|unmock|hoisted|stubGlobal|stubEnv|useFakeTimers|spyOn|mocked|importActual|importMock|setSystemTime)\b/;
 

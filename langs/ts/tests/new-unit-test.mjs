@@ -102,10 +102,11 @@
 // Its plain check: a binding a behavioural fake set at load (fs-load.ts capped: a file read) keeps its refusal, naming the read.
 // (lane w9cs3, design/w9cs3-writer-world.md) the writer under the repository's runner (pairs new_unit_test_runner_surface,
 // new_unit_test_world_stubs):
-//   new-test-runner-surface exec/new-test.mjs runnerSurfaceOf/pastRunner/runnerDrives: the runner's modules, its declared
-//                     globals and the setup's requests are the runner's (report.ts post: a script under a vitest setup that
-//                     registers a hook, cline#13799's class; hooks.ts resetAfter: the hook handed to afterEach is the
-//                     runner's to run, and dropping the registration is no kill)
+//   new-test-runner-surface exec/new-test.mjs runnerSurfaceOf/pastRunner/runnerDrives: the runner's modules and its declared
+//                     globals are the runner's (hooks.ts resetAfter: the hook handed to afterEach is the runner's to run,
+//                     and dropping the registration is no kill); the setup's requests are the environment's since lane
+//                     w9dj (report.ts post, a script under a vitest setup that registers a hook, cline#13799's class: its
+//                     check runs under w9dj-environment-trace, the sandbox's own mark)
 //   new-test-world-stubs exec/new-test.mjs madeHandle/inputsOf: a handle a stubbed call answered is an object of lean's
 //                     answers to its members (metrics.ts track: a lacking package's factory answers the client it calls)
 // (lane w3e, design/w3e-class-members.md) a class member's receiver as the repository builds it (pair new_unit_test_receiver):
@@ -147,6 +148,7 @@ const inApp = (unit, m = null, file = units) => run(unit, file, m, 24, path.join
 const loadPair = path.join(here, 'pairs', 'new_unit_test_load'), loadFile = path.join(loadPair, 'candidate.ts'); // (lane w9cq)
 const onLoad = (unit, m = null, file = loadFile) => run(unit, file, m, 24, path.join(loadPair, 'tsconfig.json'));
 const surfacePair = path.join(here, 'pairs', 'new_unit_test_runner_surface'), stubsPair = path.join(here, 'pairs', 'new_unit_test_world_stubs'); // (lane w9cs3)
+const linkPair = path.join(here, 'pairs', 'new_unit_test_link_reads'), setupPair = path.join(here, 'pairs', 'new_unit_test_setup_unit'); // (lane w9dj)
 const onSurface = (unit, file, m = null) => run(unit, path.join(surfacePair, file), m, 24, path.join(surfacePair, 'tsconfig.json'));
 const loadOk = (t, spec) => !!t && t.world?.loads?.includes(spec) && t.text.includes(`vi.mock(${JSON.stringify(spec)}, () => { const handle = `) && t.check?.passed === t.cases && t.check.world === 0 && t.statements.missed.length === 0;
 const receiverFile = path.join(here, 'pairs', 'new_unit_test_receiver', 'candidate.ts'); // (lane w3e)
@@ -559,7 +561,7 @@ const checks = [
     return { ok, detail: pairs.map(([a, b]) => (a && b ? `${a.text.length} bytes ${JSON.stringify(a) === JSON.stringify(b) ? 'equal' : 'differ'}` : 'no record')).join('; ') };
   }],
   // (lane w9cs3, design/w9cs3-writer-world.md) the writer under the repository's runner and the world model's answers
-  ['new-test-runner-surface', 'a script under a vitest setup that registers a hook: the setup\'s requests and the runner\'s modules are the runner\'s, the test is proposed (report.ts post)', (m) => {
+  ['w9dj-environment-trace', 'a script under a vitest setup that registers a hook: the setup\'s requests are the environment\'s (cut at the sandbox\'s mark, lane w9dj) and the runner\'s modules the runner\'s, the test is proposed (report.ts post)', (m) => {
     const r = onSurface('post', 'report.ts', m); const t = proposed(r);
     const ok = !!t && t.check?.passed === t.cases && t.check.world === 0 && t.statements.missed.length === 0 && t.mutants?.killed >= 1 && !/vitest\.beforeEach|vi\.mock\("vitest"/.test(t.text);
     return { ok, detail: t ? `cases ${t.cases}, check ${JSON.stringify(t.check)}, killed ${t.mutants?.killed}` : coverageTest(r)?.reason ?? 'no record' };
@@ -574,6 +576,17 @@ const checks = [
     const r = run('track', path.join(stubsPair, 'metrics.ts'), m, 24, path.join(stubsPair, 'tsconfig.json')); const t = proposed(r); const text = t?.text ?? '';
     const ok = !!t && t.check?.passed === t.cases && t.check.world === 0 && t.statements.missed.length === 0 && t.mutants?.killed >= 1 && /\.mockReturnValueOnce\(input_module_metrics_sdk_createClient_1\)/.test(text) && /process\.env\.METRICS_PREFIX = /.test(text) && t.world.surfaces.includes('answered-handle');
     return { ok, detail: t ? `cases ${t.cases}, statements ${t.statements.reached}/${t.statements.listed}, killed ${t.mutants?.killed}/${t.mutants?.planted}, surfaces ${JSON.stringify(t.world.surfaces)}` : coverageTest(r)?.reason ?? 'no record' };
+  }],
+  // (lane w9dj, design/w9dj-link-reads.md) the linker's reads and the environment's requests are no request of the program
+  ['w9dj-link-reads', 'two files import the same builtin binding: the second link read is the linker\'s, the unit reading a let set at load gets a test with no load stub (labels.ts labelFor)', (m) => {
+    const r = run('labelFor', path.join(linkPair, 'labels.ts'), m, 24, path.join(linkPair, 'tsconfig.json')); const t = proposed(r);
+    const ok = !!t && t.check?.passed === t.cases && t.check.world === 0 && t.statements.missed.length === 0 && !/vi\.mock\(/.test(t.text) && !(t.world?.loads?.length);
+    return { ok, detail: t ? `cases ${t.cases}, check ${JSON.stringify(t.check)}, loads ${JSON.stringify(t.world?.loads ?? [])}, mock ${/vi\.mock\(/.test(t.text)}` : coverageTest(r)?.reason ?? reachReason(r) ?? 'no record' };
+  }],
+  ['w9dj-environment-trace', 'a vitest setup that calls a package and registers a hook: its requests are the runner\'s, the unit reading a let set at load gets a test (format.ts pad)', (m) => {
+    const r = run('pad', path.join(setupPair, 'format.ts'), m, 24, path.join(setupPair, 'tsconfig.json')); const t = proposed(r);
+    const ok = !!t && t.check?.passed === t.cases && t.check.world === 0 && t.statements.missed.length === 0 && !/vitest\.beforeEach|vi\.mock\("vitest"|vi\.mock\("store-kit"/.test(t.text);
+    return { ok, detail: t ? `cases ${t.cases}, check ${JSON.stringify(t.check)}, loads ${JSON.stringify(t.world?.loads ?? [])}` : coverageTest(r)?.reason ?? reachReason(r) ?? 'no record' };
   }],
   [null, 'two runs of the writer on a script are byte-equal', () => {
     const a = proposed(lean(['--candidate', script, '--unit', 'send', '--n', '24'], null)), b = proposed(run('send', script));
