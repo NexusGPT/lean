@@ -1,6 +1,6 @@
 # lane w9dl-entry-guard: a run-as-main guard is false under the repository's test runner (result, 2026-11-05)
 
-Branch `lane/w9dl-entry-guard`, merged with the shared head d2745a81c6 (conflict in `exec/run.mjs loadInner` only:
+Branch `lane/w9dl-entry-guard`, merged with the shared head 535d565508 (clean; the checks of section 2 and the ids of section 3 rerun on that merge, 54a43106b8: all the same, `logs/final2.txt`, `logs/battery-final2.jsonl`), before that with d2745a81c6 (conflict in `exec/run.mjs loadInner` only:
 both kept, the guard rewrite on the read source and w9di's format emit). Design: `langs/ts/design/w9dl-entry-guard.md`.
 Work dir `/root/da-bench/w9dl/work` (scripts, logs, verdicts).
 
