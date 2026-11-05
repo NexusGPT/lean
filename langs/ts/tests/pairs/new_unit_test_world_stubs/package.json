@@ -1,0 +1,1 @@
+{ "name": "lean-new-unit-test-world-stubs", "private": true, "dependencies": { "region-table": "1.0.0", "metrics-sdk": "1.0.0" }, "devDependencies": { "vitest": "^2.0.0" } }
