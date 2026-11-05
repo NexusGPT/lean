@@ -16,6 +16,9 @@ import { broken } from '../break.mjs'; // the one --break convention (A6; names 
 
 // the specifiers the runner answers itself: the test frameworks' own modules
 export const TEST_MODULES = new Set(['vitest', '@jest/globals', 'bun:test', 'node:test', 'node:assert', 'assert', 'node:assert/strict', 'assert/strict', 'qunit']);
+// (lane w9cs3) of them, the runners' own: the modules makeRunner answers with the runner's API (registration, hooks, the
+// mock API), whose requests a proposed test leaves to the runner (new-test.mjs ofRunner); the assertion modules are Node's
+export const RUNNER_MODULES = new Set(['vitest', '@jest/globals', 'bun:test', 'node:test', 'qunit']);
 // a runner feature that replaces what an import or the clock means: the file's tests are not the code's behaviour alone
 const MOCKS = /\b(?:vi|jest)\s*\.\s*(mock|doMock|unmock|hoisted|stubGlobal|stubEnv|useFakeTimers|spyOn|mocked|importActual|importMock|setSystemTime)\b/;
 

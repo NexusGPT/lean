@@ -1,0 +1,6 @@
+{
+ "why": "lane w9cs3 rule 2 (design/w9cs3-writer-world.md): every other answered call becomes the test's stub. metrics.ts track reads METRICS_PREFIX and calls createClient of metrics-sdk, a package the manifest declares and the checkout lacks; lean answers the factory with a handle on some draws and the unit calls the client's send or increment. The test sets the variable as lean's process answered it, stubs the package (vi.mock), and has the factory hand back an object of lean's answers to the client's members (a mock per member called, its answers in call order), asserted like every stub; its cases pass under lean's runner model and kill mutants planted in the unit. LEAN_BREAK=new-test-world-stubs: a case whose factory answered a handle is refused (the world answered a value no test restates), the client's lines are never completed, below the bar, no test.",
+ "candidateOnly": [
+  { "file": "metrics.ts", "unit": "track", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": ".mockReturnValueOnce(input_module_metrics_sdk_createClient_1);", "statements": { "listed": 7, "reached": 7, "missed": [] }, "check": { "failed": 0, "world": 0 } }] }
+ ]
+}
