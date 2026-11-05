@@ -34,7 +34,7 @@ import { mutationAnalysis, parameterMutationConflicts, loopElementBinding, first
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { normaliseApplyCalls, applyCall, faithfulOp, templateRaws, templateHoles, rawTag, matchGroups, matchGroupRead, matchCapture, matchGroupsDestructure, heldRegexLiteral } from '../common.mjs';
-import { colOf } from '../common.mjs';
+import { colOf, argumentsIndexParam } from '../common.mjs';
 import { ts, loadProgram, classFieldsDefine, lineOf, hintsOf, topLevelFunctions, isArrayLike, unitOf, originOf as sourceOriginOf, fileUsesReals, methodLiteralOf, receiverRecordPath, thisParamPath, untypedThisParam, untypedJsUnit, countedFor, syncLoopCallback, localProcedure, bucketMaps, execMatchMember } from '../common.mjs';
 import { moduleState, moduleLoader, outsideRoot, worldRead } from '../module-forms.mjs';
 import { libraryHook, hookDatatype, fieldKind, valueHook } from '../hooks.mjs';
@@ -58,6 +58,7 @@ import { readHandler, mentionsParam, localsOf } from '../handlers.mjs';
 import { cellWrite, captureKind, heldFunction } from '../react.mjs'; import { mentions } from '../handlers.mjs'; // a ref cell write in a held function: a cell step of the handler (design/ref-cell.md)
 import { generatorReading, asyncGenerator, steppedAsyncLoop } from '../generators.mjs';
 import { makeHeap } from './heap.mjs';
+import { identityReading, objectTyped } from './identity.mjs'; // the value reading's identity tests, decided from origins (design/model-identity.md)
 import { opaqueGrade, gradedRule, opaqueText, opaqueKey, opaqueForm, opaqueEntry, opaqueLine, statementCount, isReference, blockStart, heapOperation } from './opaque.mjs';
 import { broken } from '../break.mjs'; // the opacity ladder (design/w1a-opaque-mutation.md)
 import { ASYNC_OPAQUE, stepWrites, reachedFunctions } from '../opaque-async.mjs'; // the async family's expression steps (design/w1d-opaque-async.md)
@@ -476,6 +477,7 @@ function translateOnce(file, fnName, opts = {}) {
   }
   // ----- references, layer 2: the heap core (heap.mjs) is planned over the final order; its units are emitted there -----
   const reachOf = analyze('reach', () => makeReach(checker, sf));
+  const identity = identityReading(checker, sf); // object identity in the value reading: an identity test is decided from the operands' origins, never their contents
   const heapT = core ? makeHeap({ ts, checker, sf, fns, dn, fname: (n) => fname(n), isReal: real, recursive: recursiveUnits, typeOf: (n) => typeOf(n), suffix: sfx, helper: (k, t) => helper(k, t), bitwise: (n, ex) => bitwiseOf(n, ex), external: (n, ps, r) => external(n, ps, r), defineFields: classFieldsDefine(given.program.getCompilerOptions()), keyOrder: (a, u) => heapKeyOrder(a, u) }) : null; // every unit's identity guard (layer 1) is read through the heap translator; its core is planned only under --heap
   const heapHyps = [];
   const superObligations = new Set(); // `<unit>\u0000<method>`: a `super.m()` whose base code may change the receiver behind its transition: an obligation (design/inherited-method.md)
@@ -1905,7 +1907,7 @@ function translateOnce(file, fnName, opts = {}) {
   // two explicit operands read with the type the program gives them, not the `any` the checker reports: `arguments[k]`
   // with a literal k below the declared parameters is the k-th parameter; `Object.create(null)` typed as a dictionary
   // (a string index and no declared field) is the empty dictionary
-  const argumentsParam = (n) => { if (!(ts.isElementAccessExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === 'arguments' && ts.isNumericLiteral(n.argumentExpression) && currentUnit && currentUnit.params)) return null; if (originOf(checker, n.expression, sf, currentUnit.node ?? null).kind !== 'global') return null; const k = Number(n.argumentExpression.text); const ps = currentUnit.params.filter((p) => !(ts.isIdentifier(p.name) && p.name.text === 'this')); const q = ps[k]; return Number.isInteger(k) && q && ts.isIdentifier(q.name) && !q.dotDotDotToken && !q.questionToken && !q.initializer && !ps.slice(0, k).some((x) => x.dotDotDotToken) ? q : null; };
+  const argumentsParam = (n) => { const q = argumentsIndexParam(n, currentUnit?.params); if (!q) return null; return originOf(checker, n.expression, sf, currentUnit.node ?? null).kind === 'global' ? q : null; }; // common.mjs argumentsIndexParam: one reading with the faithful number reading
   const isNullCreate = (n) => nullPrototypeCreate(checker, n, sf, currentUnit?.node ?? null); // one decision with the lint (lower.mjs)
   const dictionaryT = (t) => !!t && !!(t.flags & TF.Object) && !!checker.getIndexInfoOfType(t, ts.IndexKind.String) && checker.getPropertiesOfType(t).length === 0;
   // the hook table (moonshot 8): a listed library hook call is a transition of the world returning the table's record;
@@ -2411,6 +2413,53 @@ function translateOnce(file, fnName, opts = {}) {
     walk(body);
     return ok;
   }
+  // the order of a part `key` of a value whose order is `base` (e: the part's expression, for an own part's reading)
+  function partOrder(base, k, e, opts) {
+    if (base.k === 'own' || base.k === 'why' || base.k === 'needs') return base;
+    if (base.k === 'none') return own(e, opts); // a part of a value that holds no record the unit built: the outside's or the receiver's own
+    if (base.k === 'each') return base.of;
+    if (base.k === 'obj') { const hit = k !== null && base.keys.find(([n]) => n === k); return hit ? hit[1] : orderWhy('a part of a built record read by a key this reading does not name'); }
+    if (base.k === 'arr') { const plain = base.items.filter((x) => x.k !== 'spread'); return base.items.every((x) => x.k !== 'spread') && plain.length && plain.every((x) => sigText(x) === sigText(plain[0])) ? plain[0] : orderWhy('an element of a built array whose records differ in key order'); }
+    return orderWhy(`\`${e.getText(sf).slice(0, 40)}\`, a part of a value this reading cannot name`);
+  }
+  const partKey = (e) => (ts.isPropertyAccessExpression(e) ? e.name.text : (ts.isStringLiteralLike(unwrapE(e.argumentExpression)) ? unwrapE(e.argumentExpression).text : null));
+  // (lane w9dd) the result of a same-file call whose every return hands back a parameter, a path of named fields of one,
+  // or a copy `{ ...x }` of either (`return p`, `return p.owner`, `return { ...p }`): the records it answers are the
+  // caller's argument's, so the order is that argument's as the caller reads it (an own object as itself, a built record
+  // with its order), down the same path. A callee that builds a record, writes or reorders what it is handed, rebinds the
+  // parameter, or is handed no argument for it keeps the refusal (null) (tests/break.mjs callee-return-order)
+  function calleeReturnOrder(call, opts, seen) {
+    const u = sameFileCallUnit(call), fnNode = u?.fn ?? u?.node, body = fnNode?.body;
+    if (!body || !fnNode.parameters || seen.has(fnNode) || call.arguments.some(ts.isSpreadElement)) return null;
+    const params = [...fnNode.parameters];
+    const outs = [];
+    if (!ts.isBlock(body)) outs.push(body);
+    else { let bare = false; const w = (n) => { if (bare || (n !== body && ts.isFunctionLike(n))) return; if (ts.isReturnStatement(n)) { if (n.expression) outs.push(n.expression); else bare = true; } ts.forEachChild(n, w); }; w(body); if (bare) return null; }
+    if (!outs.length) return null;
+    const syms = new Set(params.map((q) => (ts.isIdentifier(q.name) ? checker.getSymbolAtLocation(q.name) : null)).filter(Boolean));
+    let rebound = false; const rb = (n) => { if (rebound) return; if (ts.isBinaryExpression(n) && assignOp(n.operatorToken.kind) && ts.isIdentifier(unwrapE(n.left)) && syms.has(checker.getSymbolAtLocation(unwrapE(n.left)))) rebound = true; ts.forEachChild(n, rb); }; rb(body);
+    if (rebound) return null;
+    if (reorderedTypes(fnNode).length) return null; // the callee writes or deletes a key of something (its own or what it is handed): the order it answers is not the argument's as handed
+    seen.add(fnNode);
+    try {
+      let got = null;
+      for (let x of outs) {
+        x = unwrapE(x);
+        if (ts.isObjectLiteralExpression(x) && x.properties.length === 1 && ts.isSpreadAssignment(x.properties[0])) x = unwrapE(x.properties[0].expression); // a copy keeps the source's order
+        const path = [];
+        while (ts.isPropertyAccessExpression(x) || ts.isElementAccessExpression(x)) { const k = partKey(x); if (k === null || (ts.isPropertyAccessExpression(x) && ts.isPrivateIdentifier(x.name))) return null; path.unshift(x); x = unwrapE(x.expression); }
+        if (!ts.isIdentifier(x)) return null;
+        const i = params.findIndex((q) => ts.isIdentifier(q.name) && !q.dotDotDotToken && checker.getSymbolAtLocation(q.name) === checker.getSymbolAtLocation(x));
+        if (i < 0 || i >= call.arguments.length) return null;
+        let o = keyOrderOf(call.arguments[i], opts, seen);
+        for (const p of path) o = partOrder(o, partKey(p), call, opts);
+        if (o.k === 'why' || o.k === 'needs') return null;
+        if (got && sigText(got) !== sigText(o)) return null; // two returns answering records of two orders
+        got ??= o;
+      }
+      return got;
+    } finally { seen.delete(fnNode); }
+  }
   function keyOrderOf(e, opts = {}, seen = new Set()) {
     e = unwrapE(e);
     if (ts.isAwaitExpression(e)) { const x = unwrapE(e.expression); return ts.isCallExpression(x) && !sameFileCallUnit(x) ? OWN : keyOrderOf(x, opts, seen); }
@@ -2469,15 +2518,7 @@ function translateOnce(file, fnName, opts = {}) {
       if (s.k === 'obj' || s.k === 'arr' || s.k === 'each') return keptKeys(sym, d, s, body) ? s : orderWhy(`\`${e.text}\`, a record the unit builds and then passes, stores, aliases or reorders`);
       return s;
     }
-    if (ts.isPropertyAccessExpression(e) || ts.isElementAccessExpression(e)) {
-      const base = keyOrderOf(e.expression, opts, seen);
-      if (base.k === 'own' || base.k === 'why' || base.k === 'needs') return base;
-      if (base.k === 'none') return own(e, opts); // a part of a value that holds no record the unit built: the outside's or the receiver's own
-      if (base.k === 'each') return base.of;
-      if (base.k === 'obj') { const k = ts.isPropertyAccessExpression(e) ? e.name.text : (ts.isStringLiteralLike(unwrapE(e.argumentExpression)) ? unwrapE(e.argumentExpression).text : null); const hit = k !== null && base.keys.find(([n]) => n === k); return hit ? hit[1] : orderWhy('a part of a built record read by a key this reading does not name'); }
-      if (base.k === 'arr') { const plain = base.items.filter((x) => x.k !== 'spread'); return base.items.every((x) => x.k !== 'spread') && plain.length && plain.every((x) => sigText(x) === sigText(plain[0])) ? plain[0] : orderWhy('an element of a built array whose records differ in key order'); }
-      return orderWhy(`\`${e.getText(sf).slice(0, 40)}\`, a part of a value this reading cannot name`);
-    }
+    if (ts.isPropertyAccessExpression(e) || ts.isElementAccessExpression(e)) return partOrder(keyOrderOf(e.expression, opts, seen), partKey(e), e, opts);
     if (ts.isConditionalExpression(e) || (ts.isBinaryExpression(e) && [K.QuestionQuestionToken, K.BarBarToken, K.AmpersandAmpersandToken].includes(e.operatorToken.kind))) {
       if (opts.pick?.has(e)) return keyOrderOf(opts.pick.get(e) ? e.whenTrue : e.whenFalse, opts, seen); // a choice the order term decides (keyOrderTop)
       const a = keyOrderOf(ts.isConditionalExpression(e) ? e.whenTrue : e.left, opts, seen), b = keyOrderOf(ts.isConditionalExpression(e) ? e.whenFalse : e.right, opts, seen);
@@ -2492,6 +2533,7 @@ function translateOnce(file, fnName, opts = {}) {
     }
     if (ts.isCallExpression(e)) {
       const f = e.expression, text = f.getText(sf);
+      if (sameFileCallUnit(e) && !broken('callee-return-order')) { const r = calleeReturnOrder(e, opts, seen); if (r) return r; }
       if (sameFileCallUnit(e) || (ts.isIdentifier(f) && originOf(checker, f, sf, currentUnit?.node ?? null).kind === 'unit')) { const r = calleeKeyOrder(e, opts, seen); if (r) return r; return orderWhy(`the result of the same-file call \`${text.slice(0, 40)}\`, a record it builds in an order this reading does not hold`); }
       if (text === 'structuredClone' && e.arguments.length >= 1) return keyOrderOf(e.arguments[0], opts, seen); // a copy keeps the source's order
       if (ts.isPropertyAccessExpression(f) && !isAny(typeOf(f.expression)) && isArrayLike(checker, baseOf(typeOf(f.expression)))) {
@@ -2732,7 +2774,32 @@ function translateOnce(file, fnName, opts = {}) {
         const u = sameFileCallUnit(c), q = u?.params?.[c.arguments.indexOf(x)];
         return !!q && !q.dotDotDotToken && !paramReadsOrder(u, q);
       };
-      const walk = (x) => { if (reads) return; if (ts.isIdentifier(x) && x !== nm && checker.getSymbolAtLocation(x) === sym && !fieldOnly(x) && !handedOn(x)) reads = true; ts.forEachChild(x, walk); };
+      // (lane w9dd) a destructuring of the parameter into names whose values hold no record (`const { a, b = 1 } = o`):
+      // the field reads it is, each by its name, no rest copying the keys (tests/break.mjs param-pattern-order)
+      const patternOnly = (x) => {
+        const d = x.parent;
+        if (broken('param-pattern-order') || !d || !ts.isVariableDeclaration(d) || d.initializer !== x || !ts.isObjectBindingPattern(d.name)) return false;
+        const leaves = (pat) => pat.elements.every((el) => !el.dotDotDotToken && (!el.propertyName || ts.isIdentifier(el.propertyName) || ts.isStringLiteralLike(el.propertyName)) && (ts.isIdentifier(el.name) ? (() => { const t = typeOf(el.name); return !!t && !isAny(t) && !orderBearing(t); })() : ts.isObjectBindingPattern(el.name) && leaves(el.name)));
+        return leaves(d.name);
+      };
+      // (lane w9dd) a method of a built-in container (an array, a Map, a Set) on the parameter or a field path of it,
+      // handed no function and answering a value that holds no record (`xs.push(r)`, `xs.length`, `m.has(k)`): it stores
+      // or tests, never shows a key order (a record it stores is the callee's own, read at the call by reorderedTypes);
+      // a callback (it is handed the elements) or an answer that holds a record reads (tests/break.mjs param-container-order)
+      const containerOnly = (x) => {
+        if (broken('param-container-order')) return false;
+        let top = x;
+        while (top.parent && ((ts.isPropertyAccessExpression(top.parent) && top.parent.expression === top && !ts.isPrivateIdentifier(top.parent.name)) || (ts.isElementAccessExpression(top.parent) && top.parent.expression === top && ts.isStringLiteralLike(top.parent.argumentExpression))) && !(top.parent.parent && ts.isCallExpression(top.parent.parent) && top.parent.parent.expression === top.parent)) top = top.parent;
+        const m = top.parent, c = m?.parent;
+        if (!m || !ts.isPropertyAccessExpression(m) || m.expression !== top || !c || !ts.isCallExpression(c) || c.expression !== m) return false;
+        const rt = typeOf(top); if (!rt || isAny(rt)) return false;
+        const b = baseOf(rt);
+        if (!(isArrayLike(checker, b) || isMapT(b) || isSetT(b))) return false;
+        if (c.arguments.some((a) => ts.isFunctionLike(a) || ts.isSpreadElement(a) || (() => { const t = typeOf(a); return !t || isAny(t) || t.getCallSignatures().length > 0; })())) return false;
+        const out = typeOf(c);
+        return !!out && !isAny(out) && !orderBearing(out);
+      };
+      const walk = (x) => { if (reads) return; if (ts.isIdentifier(x) && x !== nm && checker.getSymbolAtLocation(x) === sym && !fieldOnly(x) && !handedOn(x) && !patternOnly(x) && !containerOnly(x)) reads = true; ts.forEachChild(x, walk); };
       if (body) walk(body);
     }
     paramOrderCache.set(p, reads);
@@ -4265,6 +4332,7 @@ lemma JsMaskJoinEq(u: bv32, m: bv32) ensures u & ((m << 1) | 1) == (u & 1) | (((
     const map = { [K.EqualsEqualsEqualsToken]: '==', [K.ExclamationEqualsEqualsToken]: '!=', [K.EqualsEqualsToken]: '==', [K.ExclamationEqualsToken]: '!=' };
     const o = map[op] ?? n.operatorToken.getText(sf);
     const lt0 = typeOf(n.left), rt0 = typeOf(n.right);
+    if (map[op] && objectTyped(checker, lt0) && objectTyped(checker, rt0) && !broken('model-identity')) return identityTest(n, o === '!='); // two objects: identity (7.2.15 IsStrictlyEqual; 7.2.14 == on two objects is the same test), never their contents
     if ((op === K.EqualsEqualsToken || op === K.ExclamationEqualsToken) && !(isAny(lt0) || isAny(rt0))) { // loose equality between primitives: the ECMAScript coercion table (7.2.14), member by member on a union, with the one uninterpreted ToNumber that Number(s) uses
       const dl = dtype(lt0, n.left), dr = dtype(rt0, n.right);
       if (dl !== dr || isOptional(lt0) || isOptional(rt0) || sums.has(dl)) {
@@ -4325,6 +4393,34 @@ lemma JsMaskJoinEq(u: bv32, m: bv32) ensures u & ((m << 1) | 1) == (u & 1) | (((
       return `(${l} ${o} ${r})`;
     }
     return `(${expr(n.left)} ${o} ${expr(n.right)})`;
+  }
+  // an identity test of two objects in the value reading (translate/identity.mjs): decided from the operands' origins
+  // (the same parameter or allocation: true; an allocation of the unit against any other origin: false), else one
+  // uninterpreted test over the two values, the same term on both sides of a lemma, which proves nothing about contents
+  const keepEffects = (parts, value) => (parts.every(identity.plain) ? value : `(${parts.map((e) => `var id${tempCount++}_ := ${expr(e)};`).join(' ')} ${value})`);
+  function identityTest(n, negated) {
+    const d = identity.decide(n.left, n.right, identity.functionOf(n));
+    if (d !== null) return keepEffects([n.left, n.right], String(negated ? !d : d));
+    const lt = typeOf(n.left), rt = typeOf(n.right);
+    const l = isOptional(lt) ? rawOperand(n.left) : expr(n.left), r = isOptional(rt) ? rawOperand(n.right) : expr(n.right);
+    const test = `${external('identical', [dtype(lt, n.left), dtype(rt, n.right)], 'bool')}(${l}, ${r})`;
+    return negated ? `!${test}` : test;
+  }
+  // an array's includes, indexOf or lastIndexOf of an object (23.1.3.16 SameValueZero, 23.1.3.17, 23.1.3.20
+  // IsStrictlyEqual): an array literal's elements decided one by one (identity.mjs decideSearch); else the identity test
+  // per element, the one uninterpreted test `===` reads, so `xs.includes(b)` and `xs.some((x) => x === b)` are one term
+  function identitySearch(n, recv, R, A, name) {
+    const x = n.arguments[0];
+    const d = n.arguments.length === 1 ? identity.decideSearch(recv, x, name, identity.functionOf(n)) : null;
+    if (d) return keepEffects([recv, x], d.value < 0 ? '(-1)' : String(d.value));
+    const T = dtype(typeOf(x), x);
+    const xs = `xs${tempCount++}_`, ix = `ix${tempCount++}_`;
+    const same = `((e_: ${A}) => ${external('identical', [A, T], 'bool')}(e_, ${ix}))`;
+    if (n.arguments.length > 1) return `${external(`identity_${name}_from`, [`seq<${A}>`, T, NUM], NUM)}(${R}, ${expr(x, elemType(recv))}, ${expr(n.arguments[1])})`; // a start index: one uninterpreted search
+    if (name === 'includes') return `(var ${xs} := ${R}; var ${ix} := ${expr(x, elemType(recv))}; exists ii_ :: 0 <= ii_ < |${xs}| && ${same}(${xs}[ii_]))`;
+    const hit = name === 'indexOf' ? `${helper('FindIndex', [A])}(${xs}, ${same})` : `(var k_ := ${helper('FindIndex', [A])}(${helper('Reverse', [A])}(${xs}), ${same}); if k_ < 0 then -1 else |${xs}| - 1 - k_)`;
+    const r = `(var ${xs} := ${R}; var ${ix} := ${expr(x, elemType(recv))}; ${hit})`;
+    return real && name === 'lastIndexOf' ? `(${r} as real)` : r;
   }
   // an operand kept in its declared (Option) form
   // the unit's optional parameter declared `any` is an Option<Any> slot (emitUnit), while its reads are typed any
@@ -5571,6 +5667,17 @@ lemma JsMaskJoinEq(u: bv32, m: bv32) ensures u & ((m << 1) | 1) == (u & 1) | (((
       return hoist(`${external('await_value', ['World', dtype(pt, n)], `(World, ${rd})`)}(${WORLD}, ${handle})`, rd);
     }
     if (n.questionDotToken) { const read = optionalCall(n, awaited); if (read !== null) return read; }
+    // a faithful number operation (faithful.mjs `Math.__lean_<op>`) over a value read at Any (a held value, a callee's
+    // second reading at Any): the operator it stands for over Any, as the binary reading reads `v + by` there, never the
+    // number slot of its declaration, which refuses the held value and sent the whole file to the exact text
+    // (design/number-model.md; tests/break.mjs number-held-op)
+    if (faithfulOp(n) && !broken('number-held-op') && n.arguments.some((x) => isAny(typeOf(x)))) {
+      const op = n.expression.name.text.slice('__lean_'.length);
+      if (op === 'truthy') return truthy(n.arguments[0]);
+      const names = { add: 'plus', sub: 'minus', mul: 'times', lt: 'lt', le: 'le', gt: 'gt', ge: 'ge', eq: 'strict_eq' }, A = anyType();
+      const rd = /^(lt|le|gt|ge|eq)$/.test(op) ? 'bool' : isAny(typeOf(n)) ? A : dtype(typeOf(n), n); // the result held at Any as the binary reading holds it (common.mjs heldOf)
+      return `${external(`op_${names[op] ?? `lean_${op}`}_Any`, n.arguments.map(() => A), rd)}(${n.arguments.map((x) => expr(x, anyTarget())).join(', ')})`;
+    }
     // the receiver precedes the arguments, including when await calls this reader directly
     if (valueOperands) {
       const callee = n.expression;
@@ -5813,6 +5920,7 @@ lemma JsMaskJoinEq(u: bv32, m: bv32) ensures u & ((m << 1) | 1) == (u & 1) | (((
       const schema = n.arguments.map((a) => absenceSchema(typeOf(a))).join('|');
       return externalCall(`JSON_stringify${schema.replace(/\|/g, '') ? '_absence_' + hash(schema) : ''}`, n, [...n.arguments]);
     }
+    if (!awaited && ts.isIdentifier(recv) && recv.text === 'Object' && name === 'is' && n.arguments.length === 2 && !n.arguments.some(ts.isSpreadElement) && objectTyped(checker, typeOf(n.arguments[0])) && objectTyped(checker, typeOf(n.arguments[1])) && originOf(checker, recv, sf, currentUnit?.node ?? null).kind === 'global' && !broken('model-identity')) return identityTest({ left: n.arguments[0], right: n.arguments[1], parent: n, pos: n.pos }, false); // 20.1.2.13 SameValue on two objects: identity
     if (!awaited && ts.isIdentifier(recv) && recv.text === 'Object' && originOf(checker, recv, sf, currentUnit?.node ?? null).kind === 'global' && ['keys', 'values', 'entries'].includes(name)) {
       const ordered = dictEnumeration(n, name); // a dictionary: its keys in property order, read from the carrier
       if (ordered !== null) return ordered;
@@ -5859,8 +5967,8 @@ lemma JsMaskJoinEq(u: bv32, m: bv32) ensures u & ((m << 1) | 1) == (u & 1) | (((
         case 'every': return `(forall ii_ :: 0 <= ii_ < |${R}| ==> ${lambda1(cb, 1)}(${R}[ii_]))`;
         case 'find': return foundValue(`${helper('Find', [A()])}(${R}, ${lambda1(cb, 1)})`, et(), typeOf(n), n);
         case 'findIndex': return `${helper('FindIndex', [A()])}(${R}, ${lambda1(cb, 1)})`;
-        case 'includes': return `(${expr(n.arguments[0], elemType(recv))} in ${R})`;
-        case 'indexOf': return `${helper('IndexOf', [A()])}(${R}, ${expr(n.arguments[0], elemType(recv))})`;
+        case 'includes': return objectTyped(checker, et()) && !broken('model-identity') ? identitySearch(n, recv, R, A(), name) : `(${expr(n.arguments[0], elemType(recv))} in ${R})`;
+        case 'indexOf': return objectTyped(checker, et()) && !broken('model-identity') ? identitySearch(n, recv, R, A(), name) : `${helper('IndexOf', [A()])}(${R}, ${expr(n.arguments[0], elemType(recv))})`;
         case 'slice': return `${helper('Slice', [A()])}(${R}, ${n.arguments[0] ? expr(n.arguments[0]) : '0'}, ${n.arguments[1] ? expr(n.arguments[1]) : `|${R}|`})`;
         case 'concat': { const S = seqOf(recv); return n.arguments.length ? `(${[S, ...n.arguments.map(seqOf)].join(' + ')})` : arrayCopyOf(recv, S, n); } // `x.concat()`: a new array (23.1.3.1 ArraySpeciesCreate) holding x's elements
         case 'join':
@@ -5878,6 +5986,7 @@ lemma JsMaskJoinEq(u: bv32, m: bv32) ensures u & ((m << 1) | 1) == (u & 1) | (((
         case 'toReversed': return `${helper('Reverse', [A()])}(${arrayCopyOf(recv, R, n)})`; // 23.1.3.33: the reverse of a copy (xs.reverse() reverses xs and returns xs itself)
         case 'findLast': return foundValue(`${helper('Find', [A()])}(${helper('Reverse', [A()])}(${R}), ${lambda1(cb, 1)})`, et(), typeOf(n), n); // 23.1.3.11: the first match from the end
         case 'findLastIndex': case 'lastIndexOf': { // 23.1.3.12, 23.1.3.20: the index of the first match from the end, counted from the start
+          if (name === 'lastIndexOf' && objectTyped(checker, et()) && !broken('model-identity')) return identitySearch(n, recv, R, A(), name);
           const v = `lx${tempCount++}_`, k = `lk${tempCount++}_`;
           const hit = name === 'findLastIndex' ? `${helper('FindIndex', [A()])}(${helper('Reverse', [A()])}(${v}), ${lambda1(cb, 1)})` : `${helper('IndexOf', [A()])}(${helper('Reverse', [A()])}(${v}), ${expr(n.arguments[0], elemType(recv))})`;
           const r = `(var ${v} := ${R}; var ${k} := ${hit}; if ${k} < 0 then -1 else |${v}| - 1 - ${k})`;

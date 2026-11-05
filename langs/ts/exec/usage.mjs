@@ -38,11 +38,35 @@ const NUMBER_CONVERT = new Set(['parseInt', 'parseFloat']);
 // names, never by its own name alone. LEAN_BREAK=core-string-args: no such reading
 const PATH_MODULES = new Set(['path', 'node:path', 'path/posix', 'node:path/posix', 'path/win32', 'node:path/win32']);
 const UNDEF = { undefined: true };
+// (lane w9cl5) how deep the walk reads callees of callees, and how many callee readings one unit's walk makes at most
+const CALLEE_DEPTH = 3, MAX_CALLEE_READS = 64;
 const sameLit = (a, b) => a === b || (typeof a === 'object' && a !== null && typeof b === 'object' && b !== null && a.undefined && b.undefined);
 const addLit = (xs, v) => { if (!xs.some((x) => sameLit(x, v)) && xs.length < 32) xs.push(v); };
 
 // the usage of one unit of a loaded file: { params: [node per parameter, in order], this: node|null }
+// (lane w9cl5) The nearest reading decides: the unit and the same-file callees it hands a value to (one level) give the
+// value its shape; the callees of those callees, to CALLEE_DEPTH levels, are read only for a value the nearer reading
+// leaves unshaped (no read but truthiness or a null test), whose node they fill. A deeper callee that handles every kind
+// of value (a formatter testing each typeof) then never overrides the kind a nearer callee tests for
 export function usage(sf, unitName, checker, opts = {}) {
+  const near = readUsage(sf, unitName, checker, opts, 1);
+  if (broken('w9cl5-callee-uses') || broken('w9cl5-depth')) return near;
+  const far = readUsage(sf, unitName, checker, opts, CALLEE_DEPTH);
+  near.params.forEach((p, i) => fillNode(p.node, far.params[i]?.node ?? null));
+  fillNode(near.this, far.this);
+  (near.locals ?? []).forEach((l, i) => fillNode(l.node, far.locals?.[i]?.node ?? null));
+  return near;
+}
+// a node holds a shape when a read says what kind of value it is (truthiness and null or undefined tests say none)
+const shaped = (n) => Object.keys(n.fields).length > 0 || !!n.elem || !!n.len || n.typeofs.length > 0 || n.includes.length > 0 || n.numeric || n.string || n.array || n.called != null || !!n.keys || !!n.value || (n.matches ?? []).length > 0 || n.converted || (n.converts ?? []).length > 0 || n.inTested || n.compares.some((c) => c !== null && !(typeof c === 'object' && c?.undefined));
+function fillNode(near, far) {
+  if (!near || !far) return;
+  if (!shaped(near)) { Object.assign(near, mergeNodes(near, far)); return; }
+  for (const k of Object.keys(near.fields)) fillNode(near.fields[k], Object.hasOwn(far.fields, k) ? far.fields[k] : null);
+  for (const k of ['elem', 'len', 'keys', 'value', 'groups']) fillNode(near[k] ?? null, far[k] ?? null);
+}
+
+function readUsage(sf, unitName, checker, opts, calleeDepth) {
   const fns = topLevelFunctions(sf);
   const u = fns.get(unitName);
   if (!u) throw new Error(`no unit ${unitName}`);
@@ -174,6 +198,15 @@ export function usage(sf, unitName, checker, opts = {}) {
     // a write through a key (`d.k = v`, `d[k] = v`, `delete d.k`) is no read: it names no field of the input, only its
     // receiver is read
     const target = ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken ? strip(node.left) : ts.isDeleteExpression(node) ? strip(node.expression) : null;
+    // (lane w9cl5) `x = chain` of a local the walk has bound to nothing yet (`let stack; try { stack = err.stack } catch {}`):
+    // x is an alias of the chain from there on, as a declaration's initializer makes it. LEAN_BREAK=w9cl5-assigned (or
+    // w9cl5-callee-uses): an assignment binds nothing
+    if (target && ts.isIdentifier(target) && !broken('w9cl5-callee-uses') && !broken('w9cl5-assigned')) {
+      walk(node.right, env, depth);
+      const s = symOf(target), n = s && !env.has(s) ? nodeOf(node.right, env) : null;
+      if (n) env.set(s, n);
+      return;
+    }
     if (target && (ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target))) {
       walk(target.expression, env, depth); if (ts.isElementAccessExpression(target)) walk(target.argumentExpression, env, depth);
       if (ts.isBinaryExpression(node)) walk(node.right, env, depth);
@@ -280,15 +313,23 @@ export function usage(sf, unitName, checker, opts = {}) {
     } catch { return null; }
   }
 
-  // a same-file callee: its parameters bound to the argument chains, its body read once, never deeper than one level
+  // a same-file callee: its parameters bound to the argument chains, its body read once per binding of them. (lane w9cl5)
+  // The callee's own callees are read the same way, to calleeDepth levels below the unit (usage above: the nearest reading
+  // decides); a callee handed other chains (`f(a)` then `f(b)`) is read for each. LEAN_BREAK=w9cl5-depth (or
+  // w9cl5-callee-uses): one level, each callee read once
+  const nodeIds = new WeakMap(); let nextId = 0;
+  const idOf = (n) => { if (!nodeIds.has(n)) nodeIds.set(n, ++nextId); return nodeIds.get(n); };
   function into(g, args, env, depth, method) {
-    if (depth >= 1 || !g.body || g === u || visitedCallees.has(g)) return;
+    const old = broken('w9cl5-callee-uses') || broken('w9cl5-depth');
+    if (depth >= (old ? 1 : calleeDepth) || !g.body || g === u) return;
     const env2 = new Map();
     if (method && env.get('this')) env2.set('this', env.get('this'));
-    let bound = false;
-    g.params.forEach((p, i) => { const n = args[i] && nodeOf(args[i], env); if (n) { bind(env2, p.name, n); bound = true; } });
-    if (!bound && !env2.has('this')) return;
-    visitedCallees.add(g);
+    const ids = [];
+    g.params.forEach((p, i) => { const n = args[i] && nodeOf(args[i], env); ids.push(n ? idOf(n) : 0); if (n) bind(env2, p.name, n); });
+    if (!ids.some(Boolean) && !env2.has('this')) return;
+    const key = old ? g : `${idOf(g)}:${ids.join(',')}:${env2.has('this') ? idOf(env2.get('this')) : 0}`;
+    if (visitedCallees.has(key) || visitedCallees.size >= MAX_CALLEE_READS) return;
+    visitedCallees.add(key);
     walk(g.body, env2, depth + 1);
   }
 

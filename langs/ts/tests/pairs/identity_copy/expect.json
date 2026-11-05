@@ -1,0 +1,47 @@
+{
+  "scope": [
+    "same_after_spread",
+    "same_after_slice",
+    "other_after_from",
+    "is_after_concat",
+    "finds_copy",
+    "place_of_copy",
+    "assigned_copy",
+    "sorted_in_place",
+    "two_copies"
+  ],
+  "equal": {
+    "same_after_spread": "withheld",
+    "same_after_slice": "withheld",
+    "other_after_from": "withheld",
+    "is_after_concat": false,
+    "finds_copy": false,
+    "place_of_copy": false,
+    "assigned_copy": "withheld",
+    "sorted_in_place": "withheld",
+    "two_copies": "withheld"
+  },
+  "why": "design/model-identity.md. Each parent tests a copy against its source (or two copies against each other) by identity: false in Node; each candidate drops the copy: true. The value reading decides an identity test from the operands' origins (translate/identity.mjs), so the parent's model reads false and the candidate's true, as Node: no lemma proves. === and !== are withheld besides by the identity guard (heap.mjs refCompare); Object.is and an array's includes and indexOf over object elements have no guard, so the identity reading is what keeps them unproved: under LEAN_BREAK=model-identity the value reading compares contents, a copy and its source are one value, and the three lemmas prove (a false PASS-proved).",
+  "heap": false,
+  "b": {
+    "sameAfterSpread": "WITNESS",
+    "sameAfterSlice": "WITNESS",
+    "otherAfterFrom": "WITNESS",
+    "isAfterConcat": "WITNESS",
+    "findsCopy": "WITNESS",
+    "placeOfCopy": "WITNESS",
+    "assignedCopy": "WITNESS",
+    "sortedInPlace": "WITNESS",
+    "twoCopies": "WITNESS"
+  },
+  "break": [
+    {
+      "mechanism": "model-identity",
+      "equal": {
+        "is_after_concat": true,
+        "finds_copy": true,
+        "place_of_copy": true
+      }
+    }
+  ]
+}

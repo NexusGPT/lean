@@ -31,7 +31,7 @@
 //   Never exact: a parameter, a field, an element, a call result, NaN, Infinity, a non-integer literal.
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ts, topLevelFunctions, fileDiagnostics, assertionHeld } from '../common.mjs';
+import { ts, topLevelFunctions, fileDiagnostics, assertionHeld, argumentsIndexParam } from '../common.mjs';
 import { calleesOf } from '../exec/callees.mjs';
 import { broken } from '../break.mjs';
 
@@ -66,7 +66,13 @@ export function faithfulNumbers(loaded, { steps = [] } = {}) {
   // slot) is read with the type it has at run time, the one the translator's typeOf reads, never the type it claims; an
   // opaque held value is no number here, so no operation on it becomes a double operation of this reading
   const typeMemo = new Map();
-  const typeAt = (n) => { if (typeMemo.has(n)) return typeMemo.get(n); let t = null; try { t = assertionHeld(checker, n) ?? checker.getTypeAtLocation(n); } catch { t = null; } typeMemo.set(n, t); return t; };
+  // `arguments[k]` is the k-th parameter with its declared type (common.mjs argumentsIndexParam, the translator's reading),
+  // and an arithmetic operation the checker types `any` over two operands the program types as numbers is a number, as
+  // the translator's anyRetype reads it: so `arguments[0] + b` is the double operation `a + b` is, never an exact sum
+  // (tests/break.mjs number-arguments)
+  const argParam = (n) => { const u = !broken('number-arguments') && ts.isElementAccessExpression(n) ? unitOfNode(n) : null; const q = u ? argumentsIndexParam(n, u.params) : null; if (!q) return null; const d = symOf(n.expression)?.valueDeclaration; return d && d.getSourceFile() === sf ? null : q; };
+  const anyArith = (n) => { if (broken('number-arguments') || !ts.isBinaryExpression(n) || !ARITH[n.operatorToken.kind]) return null; const L = typeAt(n.left), R = typeAt(n.right); return isNumT(L) && isNumT(R) ? checker.getNumberType() : null; };
+  const typeAt = (n) => { if (typeMemo.has(n)) return typeMemo.get(n); typeMemo.set(n, null); let t = null; try { const q = argParam(n); t = q ? checker.getTypeAtLocation(q.name) : assertionHeld(checker, n) ?? checker.getTypeAtLocation(n); if (t && (t.flags & TF.Any)) t = anyArith(n) ?? t; } catch { t = null; } typeMemo.set(n, t); return t; };
   const isNumT = (t) => !!t && (!!(t.flags & TF.NumberLike) || (t.isUnion?.() && t.types.length > 0 && t.types.every((x) => x.flags & TF.NumberLike)));
   const isNum = (n) => isNumT(typeAt(n));
   const hasNumT = (t) => !!t && (!!(t.flags & TF.NumberLike) || (t.isUnion?.() && t.types.some((x) => x.flags & TF.NumberLike)));

@@ -1,0 +1,8 @@
+{
+ "why": "Lane w9dk (design/w9dk-hunk-proposals.md). probeDefaults holds two hunks: the port case's `data?.port || DEFAULT_PORT` becomes `?? DEFAULT_PORT` (hunk 1: the two sides agree on every drawn port, which is never a present falsy value, and the default is a named constant, outside the numeric-fallback family of lane w9aj), and the default case gains a label (hunk 2: every input that takes it differs). The draws reach every target, so before this lane the search stopped at `every target branch reached by the draws`: the witness was hunk 2's and hunk 1 was `reached, no difference within the bound`. The hunk proposals read hunk 1's two sides as `x || d` against `x ?? d` over the read `data.port` (arg0.data.port) and try its separating values (absent, null, 0, '', false, NaN, as the declared type admits) first on the inputs that ran the hunk: `data.port = 0` gives 80 on the parent and 0 on the candidate, and hunk 1 has its own witness (tests/w9dk-hunk-proposals.mjs). portFields is hunk 1 alone (the cause stage's reading of the planted hunk kept alone): WITNESS with the proposals, PASS-bounded under LEAN_BREAK=w9dk-hunk-proposals.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": { "probeDefaults": "WITNESS", "portFields": "WITNESS" },
+ "break": [{ "mechanism": "w9dk-hunk-proposals", "b": { "portFields": "PASS-bounded" } }]
+}

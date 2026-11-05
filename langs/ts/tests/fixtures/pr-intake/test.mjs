@@ -25,7 +25,7 @@ export function testIntake() {
     const want = {
       // non-unit edits come from the change ledger: artifact rows by kind or class, unassigned rows by named reason
       '.env': 'artifact:secret-path', 'image.bin': 'artifact:binary', 'inside.ts': 'checked',
-      'loader.ts': 'failed:loader', 'plain.js': 'refused:untyped-js', 'refused.ts': 'refused:var',
+      'loader.ts': 'failed:loader', 'plain.js': 'refused:untyped-js', 'refused.ts': 'refused:dynamic-eval', // code built from a string at run time: outside every static reading, so the fixture's refusal does not move as lean reads more (it was `var`, read since lane w9cn2)
       'gone.ts': 'removed', 'added.ts': 'checked',
     };
     console.log('JSON rows: ' + JSON.stringify(rows.map(({ file, unit, coverage }) => ({ file, unit, coverage }))));

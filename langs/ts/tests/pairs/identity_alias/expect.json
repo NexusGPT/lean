@@ -1,0 +1,33 @@
+{
+  "scope": [
+    "read_after_write",
+    "read_after_push",
+    "same_leaf",
+    "holds",
+    "place_of"
+  ],
+  "equal": {
+    "read_after_write": "withheld",
+    "read_after_push": "withheld",
+    "same_leaf": "withheld",
+    "holds": false,
+    "place_of": false
+  },
+  "why": "design/model-identity.md. readAfterWrite and readAfterPush differ only when the leaf is reached at two places of the input (lane B's enumerated heaps supply it first); the identity guard withholds the value-reading lemma (a write through an input another position of the shape may alias), and the conformance step reads such an input as outside the value reading's domain (bridge.mjs sharedWritten) instead of as two trees, where the model would answer the old value against Node's 1 (tests/model-identity.mjs runs the conformance step on this pair, and under LEAN_BREAK=model-identity sees the disagreement). sameLeaf, holds and placeOf test identity against contents: two leaves with equal contents are two objects. The value reading reads an identity test of two inputs, and a search of one among an input's elements, as one uninterpreted test (translate/identity.mjs), so it proves nothing about contents, and the identity guard withholds it (an undecided identity slot): no lemma proves.",
+  "heap": false,
+  "b": {
+    "readAfterWrite": "WITNESS",
+    "readAfterPush": "WITNESS",
+    "sameLeaf": "WITNESS",
+    "holds": "WITNESS",
+    "placeOf": "WITNESS"
+  },
+  "heaps": {
+    "readAfterWrite": {
+      "min": 2
+    },
+    "readAfterPush": {
+      "min": 2
+    }
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "why": "lane w9dl (exec/entry-guard.mjs; design/w9dl-entry-guard.md). Three modules that are both a library and a program, under a vitest config: sink.ts ends with `if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) { await main(); }` (argv-self), entry.ts with `if (import.meta.main)` (import-meta), own-name.ts with `process.argv[1].endsWith('own-name.ts')` (argv-self-call) and `import.meta.filename === process.argv[1]` (argv-self). Under the runner the process's entry is the runner, the guards are false and main never runs: each unit's cases are drawn, the proposed test is written and passes, and the environment record names each guard. LEAN_BREAK=w9dl-entry-guard: the guard reads `process.argv` (the world's) at load, every case is refused on `loading: get module:process.argv`, no test is written (tests/w9dl-entry-guard.mjs --break).",
+  "candidateOnly": [
+    { "file": "sink.ts", "unit": "eventLine", "verdict": "NEW", "records": [
+      { "kind": "new:environment", "environment": { "runner": "vitest", "entryGuards": [{ "file": "sink.ts", "line": 22, "text": "process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])", "shape": "argv-self" }] } },
+      { "kind": "new:proposed-test", "dialect": "vitest", "check": { "failed": 0, "world": 0 } } ] },
+    { "file": "entry.ts", "unit": "padded", "verdict": "NEW", "records": [
+      { "kind": "new:environment", "environment": { "runner": "vitest", "entryGuards": [{ "file": "entry.ts", "line": 11, "text": "import.meta.main", "shape": "import-meta" }] } },
+      { "kind": "new:proposed-test", "dialect": "vitest", "check": { "failed": 0, "world": 0 } } ] },
+    { "file": "own-name.ts", "unit": "slug", "verdict": "NEW", "records": [
+      { "kind": "new:environment", "environment": { "runner": "vitest", "entryGuards": [{ "file": "own-name.ts", "line": 6, "text": "process.argv[1].endsWith('own-name.ts')", "shape": "argv-self-call" }, { "file": "own-name.ts", "line": 9, "text": "import.meta.filename === process.argv[1]", "shape": "argv-self" }] } },
+      { "kind": "new:proposed-test", "dialect": "vitest", "check": { "failed": 0, "world": 0 } } ] }
+  ]
+}

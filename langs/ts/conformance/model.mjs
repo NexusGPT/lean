@@ -12,6 +12,7 @@ import { spawnCollect } from '../tests/pool.mjs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { compilable, declarations, signature, jsName } from './dafny-text.mjs';
+import { broken } from '../break.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -72,9 +73,9 @@ export function canon(v) {
   if (v === null || v === undefined) return String(v);
   if (typeof v === 'boolean' || typeof v === 'string') return JSON.stringify(v);
   if (typeof v === 'number') return `n${v}`;
-  if (BigNumber.isBigNumber(v)) return v.toFixed();
+  if (BigNumber.isBigNumber(v)) return v.isZero() && v.isNegative() && !broken('number-zero-sign') ? '-0' : v.toFixed(); // -0 is a value of its own: a part with no body may tell it from 0 (design/number-model.md)
   if (v.__leanOpaque) return `<${v.__leanOpaque}>`;
-  if (v.num !== undefined && v.den !== undefined && BigNumber.isBigNumber(v.num)) return `${v.num.toFixed()}/${v.den.toFixed()}r`;
+  if (v.num !== undefined && v.den !== undefined && BigNumber.isBigNumber(v.num)) return `${canon(v.num)}/${v.den.toFixed()}r`;
   if (v.constructor?.name === 'CodePoint') return `c${v.value}`;
   const cls = v.constructor?.name;
   if (Array.isArray(v)) {
