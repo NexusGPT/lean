@@ -1,8 +1,8 @@
 // Lane w9dk-hunk-proposals (design/w9dk-hunk-proposals.md): inputs proposed from what a changed hunk's two sides
 // disagree on, so the search can witness the hunk itself.
 // 1. search.mjs searchPlan (exec/hunk-proposals.mjs): the proposals of each changed form, on the input path it reads:
-//    `||`/`??` (absent, null, the falsy values), a default parameter (absent, either side's default), a comparison with a
-//    literal (the literal and one either side), a loop bound over `.length` (lengths 0, 1, 2), a conversion (its family's
+//    each pair evaluated with the language's operators over its forms' values: `||` against `??` (the present falsy
+//    values), a default parameter (absent), `> 10` against `>= 10` (10), a loop bound over `.length` (lengths 0, 1, 2), a conversion (its family's
 //    values), through a destructured parameter and a local; an expression both sides hold proposes nothing; at most
 //    HUNK_PROPOSALS per hunk.
 //    Two functions of the language over one read (Number.isInteger against Number.isSafeInteger, parseInt against Number)
@@ -55,11 +55,11 @@ const at = (ps, a) => ps.filter((p) => JSON.stringify(p.at) === JSON.stringify(a
   const candidate = parent.replace('data?.port || 80', 'data?.port ?? 80').replace('strict: boolean = false', 'strict: boolean = true').replace('limit > 10', 'limit >= 10').replace('i < (d?.tags ?? []).length', 'i <= (d?.tags ?? []).length').replace('parseInt(d?.size ?? "0", 10)', 'Number(d?.size ?? "0")');
   const plan = planOf(parent, candidate, 'f'), ps = plan.literals.proposals ?? [];
   const port = at(ps, [0, 'data', 'port']);
-  ok(port.length >= 4 && port[0].value === ABSENT && port.some((p) => p.value === 0) && port.some((p) => Number.isNaN(p.value)) && port.every((p) => p.form === 'default'), `\`||\` against \`??\`: data.port (arg0.data.port) absent, 0 and NaN (${show(port)})`);
+  ok(show(port) === show([0, '', false, NaN].map((value) => ({ hunk: port[0]?.hunk, at: [0, 'data', 'port'], value, form: 'default' }))) && port.every((p) => p.paired), `\`||\` against \`??\`, evaluated: data.port (arg0.data.port) present and falsy, never absent or null, on which both give the default (${show(port)})`);
   const strict = at(ps, [2]);
-  ok(strict.some((p) => p.value === ABSENT) && strict.some((p) => p.value === true) && strict.some((p) => p.value === false), `a changed default parameter: absent and either default (${show(strict)})`);
+  ok(strict.length === 1 && strict[0].value === ABSENT, `a changed default parameter, evaluated: the parameter absent alone (a passed value is the same on both sides) (${show(strict)})`);
   const limit = at(ps, [1]);
-  ok([10, 9, 11].every((x) => limit.some((p) => p.value === x)) && limit.every((p) => p.form === 'boundary'), `a comparison with a literal: the literal and one either side (${show(limit)})`);
+  ok(limit.length === 1 && limit[0].value === 10 && limit[0].form === 'boundary', `\`limit > 10\` against \`limit >= 10\`, evaluated over 10, 9, 11: the equal case alone (${show(limit)})`);
   const tags = at(ps, [0, 'data', 'tags']);
   ok(tags.length === 0, 'a read through `??` with a list default is not a member chain: no proposal on data.tags');
   const size = at(ps, [0, 'data', 'size']);

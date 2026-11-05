@@ -79,35 +79,45 @@ const ARITH = new Set([ts.SyntaxKind.PlusToken, ts.SyntaxKind.MinusToken, ts.Syn
 const FALSY = [0, '', false, NaN]; // present and falsy: `||` takes the default, `??` keeps the value
 const lengthRead = (e) => { e = strip(e); return e && ts.isPropertyAccessExpression(e) && e.name.text === 'length' ? e.expression : null; };
 
-// the separating values of one expression: [{ at, values, form }] for each read it takes that the unit binds
-function formsOf(n, roots) {
+// an operand no literal gives: one stand-in per text, the same on both sides, so `x || D` and `x ?? D` are evaluated over
+// one D (a fresh object no read equals)
+const standIns = new Map();
+const operandOf = (sf, e) => { const lit = literalOf(e); if (lit) return lit.v === ABSENT ? undefined : lit.v; const k = textOf(sf, e); if (!standIns.has(k)) standIns.set(k, { standIn: k }); return standIns.get(k); };
+const LOGICAL = { [ts.SyntaxKind.BarBarToken]: (x, d) => x || d, [ts.SyntaxKind.QuestionQuestionToken]: (x, d) => x ?? d, [ts.SyntaxKind.AmpersandAmpersandToken]: (x, d) => x && d };
+const RELATION = { [ts.SyntaxKind.LessThanToken]: (a, b) => a < b, [ts.SyntaxKind.LessThanEqualsToken]: (a, b) => a <= b, [ts.SyntaxKind.GreaterThanToken]: (a, b) => a > b, [ts.SyntaxKind.GreaterThanEqualsToken]: (a, b) => a >= b, [ts.SyntaxKind.EqualsEqualsEqualsToken]: (a, b) => a === b, [ts.SyntaxKind.ExclamationEqualsEqualsToken]: (a, b) => a !== b, [ts.SyntaxKind.EqualsEqualsToken]: (a, b) => a == b, [ts.SyntaxKind.ExclamationEqualsToken]: (a, b) => a != b, // eslint-disable-line eqeqeq
+  [ts.SyntaxKind.PlusToken]: (a, b) => a + b, [ts.SyntaxKind.MinusToken]: (a, b) => a - b, [ts.SyntaxKind.AsteriskToken]: (a, b) => a * b, [ts.SyntaxKind.SlashToken]: (a, b) => a / b, [ts.SyntaxKind.PercentToken]: (a, b) => a % b };
+
+// the separating values of one expression: [{ at, values, form, fn? }] for each read it takes that the unit binds; fn:
+// the expression as a function of the read where the language's own operator or function computes it (the pairing
+// below evaluates both sides' with it)
+function formsOf(n, roots, sf) {
   const out = [];
-  const add = (e, values, form, conv = null) => { const at = e && pathOf(roots, e); if (at) out.push({ at, values, form, ...(conv ? { conv: applied(conv, n) } : {}) }); };
+  const add = (e, values, form, fn = null) => { const at = e && pathOf(roots, e); if (at) out.push({ at, values, form, ...(fn ? { fn } : {}) }); };
   if (ts.isBinaryExpression(n)) {
     const k = n.operatorToken.kind;
-    if (k === ts.SyntaxKind.BarBarToken || k === ts.SyntaxKind.QuestionQuestionToken) {
-      const d = literalOf(n.right);
-      add(n.left, [ABSENT, null, ...FALSY, ...(d && d.v !== ABSENT ? [d.v] : [])], 'default'); // the left absent, null, present and falsy; equal to the default
-    } else if (k === ts.SyntaxKind.AmpersandAmpersandToken) add(n.left, [ABSENT, null, ...FALSY], 'guard');
-    else if (COMPARE.has(k)) {
-      for (const [a, b] of [[n.left, n.right], [n.right, n.left]]) {
-        const lit = literalOf(b), list = lengthRead(a);
-        if (lit && typeof lit.v === 'number') { if (list) add(list, [lit.v, lit.v - 1, lit.v + 1].filter((x) => x >= 0).map(lengthOf), 'bound'); else add(a, [lit.v, lit.v - 1, lit.v + 1], 'boundary'); }
-        else if (lit) add(a, lit.v === ABSENT || lit.v === null ? [ABSENT, null] : [lit.v], 'equality');
+    if (LOGICAL[k]) {
+      const d = literalOf(n.right), r = operandOf(sf, n.right), op = LOGICAL[k];
+      add(n.left, [ABSENT, null, ...FALSY, ...(d && d.v !== ABSENT ? [d.v] : [])], k === ts.SyntaxKind.AmpersandAmpersandToken ? 'guard' : 'default', (x) => op(x, r)); // the left absent, null, present and falsy; equal to the default
+    } else if (COMPARE.has(k)) {
+      for (const [a, b, left] of [[n.left, n.right, true], [n.right, n.left, false]]) {
+        const lit = literalOf(b), list = lengthRead(a), op = RELATION[k], v = lit && (lit.v === ABSENT ? undefined : lit.v);
+        const fn = lit ? (left ? (x) => op(x, v) : (x) => op(v, x)) : null;
+        if (lit && typeof lit.v === 'number') { if (list) add(list, [lit.v, lit.v - 1, lit.v + 1].filter((x) => x >= 0).map(lengthOf), 'bound'); else add(a, [lit.v, lit.v - 1, lit.v + 1], 'boundary', fn); }
+        else if (lit) add(a, lit.v === ABSENT || lit.v === null ? [ABSENT, null] : [lit.v], 'equality', fn);
         else if (list) add(list, [0, 1, 2].map(lengthOf), 'bound'); // a list's length against a counter or a read: empty, one, two
       }
     } else if (ARITH.has(k)) {
-      for (const [a, b] of [[n.left, n.right], [n.right, n.left]]) { const lit = literalOf(b); if (lit && typeof lit.v === 'number') add(a, [0, lit.v, -lit.v], 'arithmetic'); }
+      for (const [a, b, left] of [[n.left, n.right, true], [n.right, n.left, false]]) { const lit = literalOf(b), op = RELATION[k]; if (lit && typeof lit.v === 'number') add(a, [0, lit.v, -lit.v], 'arithmetic', left ? (x) => op(x, lit.v) : (x) => op(lit.v, x)); }
     }
   }
   const conv = conversionOf(n), call = builtinOf(n);
   if (conv && conv.family !== 'fallback') {
     const values = FAMILY_VALUES[conv.family].map(([v]) => v).filter((v) => v === null || typeof v !== 'object');
-    for (const e of flowsInto(conv.arg)) add(e, values, `conversion ${conv.family}`, conv);
-  } else if (call) add(call.arg, [], `call ${call.by}`, call); // a function of the language with no family: it proposes only against the other side's (the pairing below)
+    for (const e of flowsInto(conv.arg)) add(e, values, `conversion ${conv.family}`, applied(conv, n));
+  } else if (call) add(call.arg, [], `call ${call.by}`, applied(call, n)); // a function of the language with no family: it proposes only against the other side's (the pairing below)
   if ((ts.isParameter(n) || ts.isBindingElement(n)) && n.initializer) { // a default: the binding absent, or holding either side's default
-    const at = ts.isIdentifier(n.name) ? roots.get(n.name.text) : null, d = literalOf(n.initializer);
-    if (at) out.push({ at, values: [ABSENT, ...(d && d.v !== ABSENT ? [d.v] : [])], form: 'default' });
+    const at = ts.isIdentifier(n.name) ? roots.get(n.name.text) : null, d = literalOf(n.initializer), r = operandOf(sf, n.initializer);
+    if (at) out.push({ at, values: [ABSENT, ...(d && d.v !== ABSENT ? [d.v] : [])], form: 'default', fn: (x) => (x === undefined ? r : x) });
   }
   return out;
 }
@@ -132,7 +142,7 @@ function applied(conv, n) {
   if (ts.isCallExpression(n) && n.arguments.length > 1 && (!radix || typeof radix.v !== 'number')) return null;
   return radix ? (x) => f(x, radix.v) : (x) => f(x);
 }
-const differs = (f, g, x) => { try { return !Object.is(f(x), g(x)); } catch { return true; } };
+const differs = (f, g, x) => { const y = x === ABSENT ? undefined : x; let a, b; try { a = f(y); } catch (e) { a = { threw: String(e?.name) }; } try { b = g(y); } catch (e) { b = { threw: String(e?.name) }; } return !(Object.is(a, b) || (a?.threw !== undefined && a?.threw === b?.threw)); };
 const same = (a, b) => Object.is(a, b) || (a && b && typeof a === 'object' && typeof b === 'object' && a.length === b.length);
 
 // the proposals of a pair: per hunk of the unit, [{ hunk, at, value, form }] at most HUNK_PROPOSALS, in the order of the
@@ -156,28 +166,31 @@ export function hunkProposals(sides, hunks, unitHunk = () => true) {
     const forms = { parent: [], candidate: [] };
     for (const side of ['candidate', 'parent']) {
       const other = side === 'parent' ? 'candidate' : 'parent';
-      for (const n of exprs[side]) if (!texts[other].has(textOf(per[side].sf, n))) forms[side].push(...formsOf(n, per[side].roots)); // an expression the other side holds as is is not a changed one
+      for (const n of exprs[side]) if (!texts[other].has(textOf(per[side].sf, n))) forms[side].push(...formsOf(n, per[side].roots, per[side].sf)); // an expression the other side holds as is is not a changed one
     }
-    // a conversion pair over one read (a conversion on each side): only the values on which the two conversions answer
-    // differently, evaluated with the language's own functions
-    const convOn = (side, at) => forms[side].find((f) => f.conv && JSON.stringify(f.at) === JSON.stringify(at))?.conv;
+    // an expression pair over one read (each side computes the read through an operator or a function of the language):
+    // only the values on which the two answer differently, evaluated with the operators and functions themselves; the
+    // pair's values come first (`paired`). A form with no evaluable twin on the other side proposes its form's values
     for (const side of ['candidate', 'parent']) {
       const other = side === 'parent' ? 'candidate' : 'parent';
       for (const f of forms[side]) {
-        const g = f.conv && convOn(other, f.at);
-        if (f.conv && !g && !f.values.length) continue; // a function of the language with nothing on the other side to differ from
-        for (const value of g ? [...new Set([...f.values, ...POOL])] : f.values) {
-          if (g && !differs(f.conv, g, value)) continue;
+        const twins = f.fn ? forms[other].filter((g) => g.fn && JSON.stringify(g.at) === JSON.stringify(f.at)) : [];
+        if (f.fn && !twins.length && !f.values.length) continue; // a function of the language with nothing on the other side to differ from
+        const pool = twins.length ? [...new Set([...f.values, ...twins.flatMap((g) => g.values), ...(/^(conversion|call)/.test(f.form) ? POOL : [])])] : f.values;
+        for (const value of pool) {
+          if (twins.length && !twins.some((g) => differs(f.fn, g.fn, value))) continue;
           if (mine.some((p) => JSON.stringify(p.at) === JSON.stringify(f.at) && same(p.value, value))) continue;
-          mine.push({ hunk: id, at: f.at, value, form: f.form });
+          mine.push({ hunk: id, at: f.at, value, form: f.form, paired: twins.length > 0 });
         }
       }
     }
-    // each read's values in turn, so no read spends the hunk's bound before another had its first
-    const reads = [...new Set(mine.map((p) => JSON.stringify(p.at)))];
-    const queues = reads.map((k) => mine.filter((p) => JSON.stringify(p.at) === k));
+    // the pairs' values first, then the unpaired forms'; within each, each read's values in turn, so no read spends the
+    // hunk's bound before another had its first
     const ranked = [];
-    for (let i = 0; ranked.length < mine.length; i++) for (const q of queues) if (q[i]) ranked.push(q[i]);
+    for (const group of [mine.filter((p) => p.paired), mine.filter((p) => !p.paired)]) {
+      const reads = [...new Set(group.map((p) => JSON.stringify(p.at)))], queues = reads.map((k) => group.filter((p) => JSON.stringify(p.at) === k));
+      for (let i = 0, n = 0; n < group.length; i++) for (const q of queues) if (q[i]) { ranked.push(q[i]); n++; }
+    }
     out.push(...ranked.slice(0, HUNK_PROPOSALS));
   });
   return out;

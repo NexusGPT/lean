@@ -579,7 +579,7 @@ export function changesOf(inputs, params, defs, lits, { maxDepth = 5, aware = tr
   // values its two sides disagree on, before every other change (PROPOSAL_TIER), when the declared type admits them
   const proposed = new Map();
   for (const p of lits.proposals ?? []) { const k = JSON.stringify(p.at); if (!proposed.has(k)) proposed.set(k, []); proposed.get(k).push(p); }
-  const propose = (at, v, s, optional) => { for (const p of proposed.get(JSON.stringify(at)) ?? []) { const c = proposalChange(p, at, v, s, optional, defs, lits); if (c) out.push({ ...c, tier: PROPOSAL_TIER, proposal: { hunk: p.hunk, form: p.form, targets: p.targets ?? [] } }); } };
+  const propose = (at, v, s, optional) => { for (const p of proposed.get(JSON.stringify(at)) ?? []) { const c = proposalChange(p, at, v, s, optional, defs, lits); if (c) out.push({ ...c, tier: p.paired ? PROPOSAL_TIER - 1 : PROPOSAL_TIER, proposal: { hunk: p.hunk, form: p.form, targets: p.targets ?? [] } }); } };
   if (!aware) lits = { strings: [], numbers: [] };
   const valuesOf = (s, v, d, l) => leafValues(s, v, d, l, aware);
   const walk = (v, s, at, d, optional = false) => {
@@ -712,7 +712,7 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
   const summary = (stop, extra = {}) => ({ source: 'search', seed, targets: T.size, reachedByDraws: before, reached: reached.size, unreached: [...T].filter((t) => !reached.has(t)), tried: tried, kept: kept.length, ...(onDiff ? { divergences } : {}), stop, bound: { inputs: maxInputs, ms: maxMs, ...clock.read(stop === 'time bound' || stop === 'wall guard') }, ...extra });
   let tried = 0, divergences = 0; const kept = [];
   const proposing = Array.isArray(proposed) && proposed.length > 0 && !broken('w9dk-hunk-proposals');
-  let only = null, proposalsTried = 0; // only: every target reached, the stop the search gives once the proposals are spent
+  let only = null, proposalsTried = 0; const proposalRuns = []; // only: every target reached, the stop the search gives once the proposals are spent
   const usedProposal = new Map();
   if (!T.size) { if (!proposing) return summary('no target branch'); only = 'no target branch'; }
   else if (reached.size === T.size) { if (!proposing) return summary('every target branch reached by the draws'); only = 'every target branch reached by the draws'; }
@@ -768,7 +768,7 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
     }
     if (!o) { stack.pop(); continue; }
     o.done = true;
-    if (o.c.proposal) { usedProposal.set(proposalKey(o.c), (usedProposal.get(proposalKey(o.c)) ?? 0) + 1); proposalsTried++; }
+    if (o.c.proposal) { usedProposal.set(proposalKey(o.c), (usedProposal.get(proposalKey(o.c)) ?? 0) + 1); proposalsTried++; if (proposalRuns.length < 16) proposalRuns.push(`${e.recipe.from}:${[...e.recipe.changes, o.c].map(changeText).join(';')}`); }
     const recipe = extend(e.recipe, o.c);
     const key = recipeKey(recipe); if (seen.has(key)) continue; seen.add(key);
     const r = await run(recipe); tried++;
@@ -788,7 +788,7 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
     }
   }
   return summary(only ?? 'no change left', proposalsOf());
-  function proposalsOf(c = null) { return proposing ? { proposals: { tried: proposalsTried, ...(c?.proposal ? { witness: { hunk: c.proposal.hunk, form: c.proposal.form, change: changeText(c) } } : {}) } } : {}; }
+  function proposalsOf(c = null) { return proposing ? { proposals: { tried: proposalsTried, runs: proposalRuns, ...(c?.proposal ? { witness: { hunk: c.proposal.hunk, form: c.proposal.form, change: changeText(c) } } : {}) } } : {}; }
 }
 
 // ----- the world search (design/w9l-bounded-and-moves.md): propagate a masked change -----
