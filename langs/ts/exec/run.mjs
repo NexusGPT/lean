@@ -52,7 +52,7 @@ import { netMode, netFlags, denyNetwork, networkDenied, deniedAttempts, sandboxE
 import { currentSandboxList, applyList, guardSpawn, spawnRefusals } from './sandbox-list.mjs';
 import { factMarks, factHook } from './callee-trace.mjs'; // the per-callee fact's record: every call site of the pair's files (lane w8e, callee-facts.mjs)
 import { noteSource } from './called.mjs';
-import { searchPlan, branchMarks, valueMarks, meetMarks, meetHeld, meetPairOf, absorbPairOf, worldMeetChanges, unblockChanges, seenValue, outcomeOf, searchInputs, searchWorld, worldText, applyRecipe, changesOf, recipeText, changedLines, SEARCH_SHARE, REACH_CEILING } from './search.mjs';
+import { searchPlan, branchMarks, valueMarks, meetMarks, meetHeld, meetReceiver, meetPairOf, absorbPairOf, worldMeetChanges, unblockChanges, seenValue, outcomeOf, searchInputs, searchWorld, worldText, applyRecipe, changesOf, recipeText, changedLines, SEARCH_SHARE, REACH_CEILING } from './search.mjs';
 import { keepDifference, WITNESS_SITES, WITNESS_SHARE } from './sites.mjs';
 import { clockBound, boundNow } from './cpu-clock.mjs'; // (lane w9cx) every bound inside a unit's run reads CPU time of the thread
 import { pairRecords, recordDraw, compareRecords, agreementReason } from './behaviour.mjs'; // (lane w9ct) one behaviour record per side, compared (design/w9ct-behaviour-records.md)
@@ -694,6 +694,7 @@ export function sandbox(env, root) {
   // argument) recorded against it while the search lists its meets; both go back unchanged. A stack per site, so a
   // comparison whose right side runs the same site again pairs its own values
   env.siteState.ml = (file, k, v) => { if (env.siteState.meets) { const key = `${file}:${k}`; const st = (env.siteState.meetHeld ??= new Map()); if (!st.has(key)) st.set(key, []); st.get(key).push(meetHeld(v)); } return v; };
+  env.siteState.mt = (file, k, v) => { if (env.siteState.meets) { const key = `${file}:${k}`; const st = (env.siteState.meetHeld ??= new Map()); if (!st.has(key)) st.set(key, []); st.get(key).push(meetReceiver(v)); } return v; }; // a lookup's receiver (search.mjs meetReceiver, lane w9di): a string is held as text
   env.siteState.mz = (file, k, v) => { const ms = env.siteState.meets; if (ms && ms.length < 64) { const pair = absorbPairOf(v); if (pair && !ms.some((x) => Object.is(x.a, pair.a) && x.at === pair.at && x.bs.length === 1 && x.bs[0] === 0)) ms.push(pair); } return v; }; // an operand of a flag or product compared with 0 (search.mjs meetTable 'absorb')
   env.siteState.m = (file, k, v) => { const st = env.siteState.meetHeld?.get(`${file}:${k}`); const held = st?.pop(); if (held && env.siteState.meets && env.siteState.meets.length < 64) { const got = meetPairOf(held, v); for (const pair of !got ? [] : Array.isArray(got) ? got : [got]) if (!env.siteState.meets.some((x) => Object.is(x.a, pair.a) && x.at === pair.at && x.bs.length === pair.bs.length && x.bs.every((b, i) => Object.is(b, pair.bs[i])))) env.siteState.meets.push(pair); } return v; };
   env.siteState.v = (file, k, v) => { if (env.siteState.values && probes?.has(file)) { const p = probes.get(file); env.siteState.values.push(seenValue(v)); env.siteState.valueAt.push(env.answered.length); env.siteState.valueKeys?.push(k); if (p.values?.[k]?.own !== false) { env.siteState.ranOwn = true; noteHunks(env, p.valueHunks?.[k], 'value'); } } return v; }; // a value probe of a changed line (search.mjs valueMarks): its value, by a reading that runs no code of the program, the value goes back unchanged; valueKeys: which site each value is (the hunks' reading, design/w9cw-hunk-witnesses.md)
@@ -809,7 +810,12 @@ export function sandbox(env, root) {
   }
   function loadInner(abs) {
     const src = asRunnerReads(virtualFiles.get(abs) ?? fs.readFileSync(abs, 'utf8'), abs, env.environment, virtualFiles.has(abs) ? null : env.environmentDid); // (lane w9dl) a run-as-main guard is false under the runner the environment states (exec/entry-guard.mjs)
-    const tsName = /\.(mjs|cjs|js)$/.test(abs) ? abs.replace(/\.(mjs|cjs|js)$/, '.ts') : abs; // a script file is read as TypeScript so its imports become requires
+    // a script file is read as TypeScript so its imports become requires; a file whose extension fixes its module format
+    // (`.mts` ESM, `.cts` CommonJS) is emitted in this loader's format, CommonJS, as a `.ts` file is: TypeScript emits a
+    // `.mts` file as ESM whatever `module` says, and its `import` failed the wrapper's load (lane w9di,
+    // design/w9di-asks.md). LEAN_BREAK=w9di-format-emit: the file's own extension names the emit, as before
+    const scriptExt = broken('w9di-format-emit') ? /\.(mjs|cjs|js)$/ : /\.(mjs|cjs|js|mts|cts)$/;
+    const tsName = scriptExt.test(abs) ? abs.replace(scriptExt, '.ts') : abs;
     const src2 = src.replace(/\bimport\.meta\.url\b/g, JSON.stringify('file://' + abs)).replace(/\bimport\.meta\b/g, '({})'); // a script's import.meta under CommonJS
     const compiled = compileWithSites(src2, tsName, abs);
     if (env.classFieldsDefine === undefined) env.classFieldsDefine = compiled.define; // the unit's file loads first: its emit mode is the record's

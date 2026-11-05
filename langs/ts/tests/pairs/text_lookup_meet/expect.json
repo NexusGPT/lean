@@ -1,0 +1,6 @@
+{
+ "why": "(lane w9di) a guard that looks text up in a string (`tag.indexOf(\"@\")`, `tag.indexOf(\".\", at + 1)`, `includes`) falls the same way on every drawn string that lacks the text, so no input reached the body (ASK: every input threw at a guard). The meet probe (design/w9bm-world-decided.md) now holds a string receiver too: a lookup records the receiver and the receiver with the looked-up text appended, and the search sets the leaf that held the receiver to it (one more occurrence each step: `@`, then `@.`). The body runs with an empty major (`parseInt('')` NaN against `Number('')` 0): WITNESS. A lookup with a start index (`indexOf(x, from)`) is a meet site as the one-argument form is. LEAN_BREAK=w9di-text-meet: no string receiver is met, ASK.",
+ "candidateOnly": [
+  { "parent": "parent.ts", "file": "candidate.ts", "unit": "versionMajor", "verdict": "WITNESS" }
+ ]
+}
