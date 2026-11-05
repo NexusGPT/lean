@@ -1,10 +1,10 @@
 {
-  "why": "lane w9cy (exec/environment.mjs environmentOf: no runner on the way to the root; design/w9cy-environment-from-test-setup.md rule 4). A package with no test configuration gets the sandbox's defaults as on the shared head: `document` is lane w9co's platform fake on both sides, heading (`:` against `/`) WITNESS as before the lane, twice PASS-bounded, and the bound's environment row says runner null, kind node. The new-unit path's rows are the shared head's too, plus the new:environment row.",
+  "why": "lane w9cy (exec/environment.mjs environmentOf: no runner on the way to the root; design/w9cy-environment-from-test-setup.md rule 4). A package with no test configuration gets the sandbox's defaults: no host object of a browser (lane w9co2, design/w9co2-platform-by-environment.md: the platform set exists only under a browser kind), so both sides throw the same ReferenceError at the read of `document` and heading (`:` against `/`) is PASS-bounded, as before lane w9co (LEAN_BREAK=w9co2-platform-by-kind: the set is everywhere, WITNESS); twice PASS-bounded, and the bound's environment row says runner null, kind node. The new-unit path's rows are the shared head's too, plus the new:environment row.",
   "laneBOnly": true,
   "scope": [],
   "equal": {},
   "b": {
-    "heading": "WITNESS",
+    "heading": "PASS-bounded",
     "twice": "PASS-bounded"
   },
   "candidateOnly": [

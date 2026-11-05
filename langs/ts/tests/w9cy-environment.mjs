@@ -77,10 +77,10 @@ const checks = [
     const ok = a.verdict === 'PASS-bounded' && (row?.aliased ?? []).includes('@app/util') && row?.setup?.[0]?.loaded === true;
     return { ok, detail: `scaled ${a.verdict}; row ${JSON.stringify(row)?.slice(0, 200)}` };
   }],
-  ['w9cy-environment-record', 'a package with no test configuration keeps the sandbox defaults (the platform set answers document), and its rows say so: heading WITNESS as on the shared head, the row runner null, kind node; the new-unit row carries new:environment', (m) => {
+  ['w9cy-environment-record', 'a package with no test configuration keeps the sandbox defaults (no browser object: lane w9co2, design/w9co2-platform-by-environment.md), and its rows say so: heading PASS-bounded (both sides fail at the read of document), the row runner null, kind node, no host object; the new-unit row carries new:environment', (m) => {
     const h = laneB('env_no_config', 'heading', m), n = newUnit('env_no_config', 'twice', m);
     const row = envRow(h), ne = newEnv(n);
-    const ok = h.verdict === 'WITNESS' && row !== null && row.runner === null && row.kind === 'node' && n.verdict === 'NEW' && ne !== null && ne.runner === null;
+    const ok = h.verdict === 'PASS-bounded' && row !== null && row.globals?.hostObjects === 0 && row.runner === null && row.kind === 'node' && n.verdict === 'NEW' && ne !== null && ne.runner === null;
     return { ok, detail: `heading ${h.verdict}; row ${JSON.stringify(row)?.slice(0, 160)}; new ${n.verdict} ${JSON.stringify(ne)?.slice(0, 100)}` };
   }],
 ];

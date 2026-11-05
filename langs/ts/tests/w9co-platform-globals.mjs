@@ -40,7 +40,7 @@ const checks = [
     const read = (title.certificate?.lanes?.B?.witnesses ?? title.witnesses ?? []).length ? JSON.stringify(title).includes('global:document.title') : false;
     const ok = set && badge.verdict === 'WITNESS' && title.verdict === 'WITNESS' && read && same.verdict === 'PASS-bounded';
     return { ok, detail: `set: ${names.size} names (${set ? 'document, location, HTMLElement, DOMParser in; Event, URL, navigator, window, self, name, onload out' : 'not the declaration file\'s'}); badge ${badge.verdict}; title ${title.verdict}${read ? ' (the read of global:document.title on its witness)' : ''}; titleLength ${same.verdict}` };
-  }],
+  }, ['w9cy-environment-kind']], // (lane w9co2) the pairs' configs state a browser kind, whose host objects lane w9cy answers with the world's fakes when this set is off: the row breaks both, as tests/break.mjs has a row whose second mechanism also answers
   ['w9co-platform-reach', 'a unit naming document only through a member call it never makes gets a test; a value read keeps the stop', (m) => {
     const d = path.join(pairs, 'new_unit_platform');
     const tile = check(['--candidate', path.join(d, 'candidate.ts'), '--unit', 'tileCount'], m), has = check(['--candidate', path.join(d, 'candidate.ts'), '--unit', 'hasDocument'], m);
@@ -53,8 +53,8 @@ const checks = [
 ];
 
 let failed = 0;
-for (const [name, what, run] of checks) {
-  const r = run(brk ? name : null);
+for (const [name, what, run, also = []] of checks) {
+  const r = run(brk ? [name, ...also].join(',') : null);
   const green = brk ? !r.ok : r.ok; // under --break each check must turn red
   if (!green) failed++;
   console.log(`| ${name} | ${what} | ${brk ? `LEAN_BREAK=${name}: ${r.ok ? 'still green' : 'red'}` : r.ok ? 'green' : 'red'} | ${green ? 'PASS' : 'FAIL'} | ${r.detail} |`);

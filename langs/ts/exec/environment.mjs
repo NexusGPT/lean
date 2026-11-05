@@ -51,7 +51,12 @@ export const RUNNER_GLOBALS = {
   mocha: ['describe', 'it', 'test', 'context', 'specify', 'suite', 'before', 'after', 'beforeEach', 'afterEach', 'setup', 'teardown', 'suiteSetup', 'suiteTeardown', 'xit', 'xdescribe', 'xcontext', 'xspecify', 'run'],
   'node:test': [],
 };
-const DOM_KINDS = new Set(['jsdom', 'happy-dom']);
+const DOM_KINDS = new Set(['jsdom', 'happy-dom', 'browser']); // 'browser': vitest's browser mode (`test.browser.enabled`), a real browser
+// (lane w9co2, design/w9co2-platform-by-environment.md) whether the environment holds the browser's objects (lane w9co's
+// platform set, exec/fakes/web/index.mjs): under a browser kind the configuration states, never under node, a kind lean
+// cannot read (a custom environment that names no browser base) or no configuration. LEAN_BREAK=w9co2-platform-by-kind:
+// every environment holds them, as lane w9co had it
+export const hostObjects = (reading) => broken('w9co2-platform-by-kind') || (!!reading && !broken('w9cy-environment-kind') && DOM_KINDS.has(reading.kind));
 
 const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
 const isFile = (f) => { try { return fs.statSync(f).isFile(); } catch { return false; } };
@@ -132,6 +137,32 @@ function scriptConfig(dir, runner) {
     }
   }
   return { config: null, env: {}, wrapper };
+}
+
+// (lane w9co2) a package no unit-test runner above reads may still state where its tests run: its `test` script (and
+// the scripts it runs by `npm run x`) runs them in a browser page when it calls a runner whose tests run in one (karma,
+// web-test-runner: the runners' own binaries, as RUNNER_SCRIPT names vitest's) or a script file of the repository that
+// drives a browser to the test page (it imports a browser driver: puppeteer, playwright, selenium-webdriver,
+// webdriverio). The kind is then 'browser', its source the script; else null (no kind: the sandbox defaults)
+const BROWSER_RUNNER = /^(?:karma|wtr|web-test-runner)$/;
+const BROWSER_DRIVER = /(?:\bfrom\s*|\brequire\s*\(\s*|\bimport\s*\(\s*)['"](?:puppeteer(?:-core)?|playwright(?:-core|-chromium|-firefox|-webkit)?|selenium-webdriver|webdriverio)['"]/;
+export function browserScript(file) {
+  for (const dir of ancestors(file)) {
+    const pj = readJson(path.join(dir, 'package.json'));
+    const scripts = scriptsOf(pj);
+    if (typeof scripts.test !== 'string') { if (fs.existsSync(path.join(dir, '.git'))) break; continue; } // the nearest package that states a `test` script, inside the repository
+    for (const [name, t] of scriptChain(scripts)) {
+      for (const part of t.split(/&&|\|\||;/)) {
+        const ws = words(part).filter((w) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w) && !['npx', 'cross-env', 'exec', 'bunx', 'dotenv', '--'].includes(w));
+        if (!ws.length) continue;
+        const bin = path.basename(ws[0]);
+        if (BROWSER_RUNNER.test(bin)) return { dir, from: `the ${name} script of ${path.relative(dir, path.join(dir, 'package.json'))} runs ${bin}` };
+        if (bin === 'node') { const f = ws.slice(1).find((w) => !w.startsWith('-')); const abs = f ? path.resolve(dir, f) : null; if (abs && isFile(abs) && BROWSER_DRIVER.test(text(abs) ?? '')) return { dir, from: `the ${name} script of package.json runs ${path.relative(dir, abs)}, which drives a browser (${BROWSER_DRIVER.exec(text(abs))[0].replace(/^.*['"](.+)['"]$/, '$1')})` }; }
+      }
+    }
+    return null;
+  }
+  return null;
 }
 
 // ----- the static evaluation of a config file -----
@@ -392,6 +423,16 @@ function customKind(file) {
   if (/jest-environment-node/.test(src)) return 'node';
   return 'custom';
 }
+// a jest testEnvironment value as a kind: a name of jest's own environments, a package named for jsdom or happy-dom, or a
+// file of the repository read for the environment it extends (customKind)
+function jestKind(te, rootDir, cdir, dir, config) {
+  const t = te.replace(/<rootDir>/g, rootDir), from = `testEnvironment of ${rel(dir, config)}`;
+  if (/^(node|jsdom|happy-dom)$/.test(t) || /^jest-environment-(node|jsdom)$/.test(t)) return { kind: t.replace(/^jest-environment-/, ''), from };
+  if (/happy-dom/.test(t)) return { kind: 'happy-dom', from };
+  if (/jsdom/.test(t)) return { kind: 'jsdom', from };
+  const f = (t.startsWith('.') || path.isAbsolute(t)) ? (resolveConfigImport(cdir, t) ?? null) : null;
+  return { kind: f ? customKind(f) : 'custom', from: `testEnvironment ${te} of ${rel(dir, config)}${f ? ` (${rel(dir, f)})` : ''}` };
+}
 const aliasRows = (alias, from, dir) => {
   const out = [];
   const target = (t) => (typeof t === 'string' ? (t.startsWith('.') ? path.resolve(dir, t) : t) : isUnread(t) ? null : null);
@@ -454,12 +495,29 @@ export function environmentOf(file, { named = null } = {}) {
   const key = pkg ? `${pkg.dir}\0${pkg.runner}\0${named ?? ''}` : `\0${path.dirname(abs)}`;
   let base = readings.get(key);
   if (!base) { base = pkg ? readPackage(pkg, named) : defaults(abs); readings.set(key, base); }
-  // the file's own docblock overrides the kind (vitest, jest)
+  // the file's own docblock overrides the kind (vitest, jest), then a glob of vitest's environmentMatchGlobs that holds it
   const own = pkg && (pkg.runner === 'vitest' || pkg.runner === 'jest') ? docblockKind(abs) : null;
-  return own && own !== base.kind ? { ...base, kind: own, kindFrom: `docblock of ${path.basename(abs)}` } : base;
+  if (own) return own !== base.kind ? { ...base, kind: own, kindFrom: `docblock of ${path.basename(abs)}` } : base;
+  const glob = base.matchGlobs?.find((r) => globRegex(r.glob).test(path.relative(r.root, abs).split(path.sep).join('/')));
+  return glob && glob.kind !== base.kind ? { ...base, kind: glob.kind, kindFrom: `environmentMatchGlobs ${glob.glob}` } : base;
 }
+// a glob as a regular expression over a path relative to its root: `**` any folders, `*` within a segment, `{a,b}`
+const globRegex = (g) => {
+  let re = '', i = 0; const s = g.replace(/^\.\//, '');
+  while (i < s.length) {
+    const c = s[i];
+    if (s.startsWith('**/', i)) { re += '(?:.*/)?'; i += 3; }
+    else if (s.startsWith('**', i)) { re += '.*'; i += 2; }
+    else if (c === '*') { re += '[^/]*'; i++; }
+    else if (c === '?') { re += '[^/]'; i++; }
+    else if (c === '{') { const e = s.indexOf('}', i); if (e < 0) { re += '\\{'; i++; continue; } re += `(?:${s.slice(i + 1, e).split(',').map((a) => a.replace(/[.+^$()|[\]\\*?]/g, '\\$&')).join('|')})`; i = e + 1; }
+    else { re += /[.+^$()|[\]\\]/.test(c) ? '\\' + c : c; i++; }
+  }
+  return new RegExp('^' + re + '$');
+};
 export function defaults(abs) {
-  return { runner: null, config: null, kind: 'node', kindFrom: 'no test configuration: the sandbox defaults', setup: [], globals: { runner: [], declared: {} }, aliases: [], maps: mapsOf(path.dirname(abs)), packages: packagesOf(path.dirname(abs)), env: {}, unread: [], dir: null };
+  const b = browserScript(abs); // (lane w9co2) a test script that runs the tests in a browser page
+  return { runner: null, config: null, kind: b ? 'browser' : 'node', kindFrom: b ? b.from : 'no test configuration: the sandbox defaults', setup: [], globals: { runner: [], declared: {} }, aliases: [], maps: mapsOf(path.dirname(abs)), packages: packagesOf(path.dirname(abs)), env: {}, unread: [], dir: b ? b.dir : null };
 }
 const rel = (dir, f) => (f ? path.relative(dir, f) || '.' : null);
 function readPackage(pkg, named) {
@@ -490,6 +548,11 @@ function readPackage(pkg, named) {
     }
     const pdir = out.project && isFile(out.project) ? path.dirname(out.project) : out.project && isDir(out.project) ? out.project : cdir;
     const kind = str(test.environment); if (kind) { out.kind = kind; out.kindFrom = `test.environment of ${rel(dir, out.project ?? out.config)}`; } else if (isUnread(test.environment)) out.unread.push(`test.environment: ${test.environment.$unread}`);
+    // (lane w9co2) vitest's browser mode runs the tests in a browser: its kind whatever `environment` says
+    if (test.browser && typeof test.browser === 'object' && !isUnread(test.browser) && test.browser.enabled === true) { out.kind = 'browser'; out.kindFrom = `test.browser.enabled of ${rel(dir, out.project ?? out.config)}`; }
+    // (lane w9co2) vitest's per-file kinds (`environmentMatchGlobs: [[glob, kind]]`, globs from the config's root): the first match wins over `environment`, a docblock over both
+    if (Array.isArray(test.environmentMatchGlobs)) out.matchGlobs = test.environmentMatchGlobs.filter((r) => Array.isArray(r) && typeof r[0] === 'string' && typeof r[1] === 'string').map(([glob, k]) => ({ glob, kind: k, root: pdir }));
+    else if (isUnread(test.environmentMatchGlobs)) out.unread.push(`test.environmentMatchGlobs: ${test.environmentMatchGlobs.$unread}`);
     out.setup = setupPaths(test.setupFiles, pdir, pdir, ev);
     if (test.globals === true) out.globals.runner = RUNNER_GLOBALS.vitest.slice();
     const define = root && typeof root === 'object' && root.define && typeof root.define === 'object' && !isUnread(root.define) ? root.define : {};
@@ -503,14 +566,24 @@ function readPackage(pkg, named) {
     if (Array.isArray(c.projects)) { const p = projectFor(c.projects, path.join(dir, 'package.json'), cdir, ev); if (p) { const pc = p.inline ?? (p.config ? ev.module(p.config).default : null); if (pc && typeof pc === 'object' && !isUnread(pc)) { c = { ...c, ...pc }; out.project = p.config ?? p.dir; } } }
     const rootDir = str(c.rootDir) ? path.resolve(cdir, c.rootDir) : cdir;
     const te = c.testEnvironment;
-    if (typeof te === 'string') {
-      const t = te.replace(/<rootDir>/g, rootDir);
-      if (/^(node|jsdom|happy-dom)$/.test(t) || /^jest-environment-(node|jsdom)$/.test(t)) { out.kind = t.replace(/^jest-environment-/, ''); out.kindFrom = `testEnvironment of ${rel(dir, out.config)}`; }
-      else if (/happy-dom/.test(t)) { out.kind = 'happy-dom'; out.kindFrom = `testEnvironment of ${rel(dir, out.config)}`; }
-      else if (/jsdom/.test(t)) { out.kind = 'jsdom'; out.kindFrom = `testEnvironment of ${rel(dir, out.config)}`; }
-      else { const f = (t.startsWith('.') || path.isAbsolute(t)) ? (resolveConfigImport(cdir, t) ?? null) : null; out.kind = f ? customKind(f) : 'custom'; out.kindFrom = `testEnvironment ${te} of ${rel(dir, out.config)}${f ? ` (${rel(dir, f)})` : ''}`; }
-    } else if (isUnread(te)) out.unread.push(`testEnvironment: ${te.$unread}`);
-    else if (out.wrapper) out.kindFrom = `jest's default: the wrapper ${out.wrapper} picks the config`;
+    if (typeof te === 'string') { const k = jestKind(te, rootDir, cdir, dir, out.config); out.kind = k.kind; out.kindFrom = k.from; }
+    else if (isUnread(te)) out.unread.push(`testEnvironment: ${te.$unread}`);
+    else if (out.wrapper) {
+      out.kindFrom = `jest's default: the wrapper ${out.wrapper} picks the config`;
+      // (lane w9co2) the configs the wrapper names (a string literal that is a config file of the repository): when every
+      // one of them that states a testEnvironment states the same kind, the tests run under it whichever the wrapper picks
+      const w = path.join(dir, out.wrapper), kinds = [];
+      for (const m of (text(w) ?? '').matchAll(/['"`]([^'"`\s]+\.[cm]?js)['"`]/g)) {
+        const f = [path.resolve(dir, m[1]), path.resolve(path.dirname(w), m[1])].find((x) => isFile(x) && x !== w && /config/i.test(path.basename(x)));
+        if (!f || kinds.some((k) => k.file === f)) continue;
+        const wc = ev.module(f).default; if (!wc || typeof wc !== 'object' || isUnread(wc) || typeof wc.testEnvironment !== 'string') continue;
+        const wroot = str(wc.rootDir) ? path.resolve(path.dirname(f), wc.rootDir) : dir; // a config a wrapper hands `--config` is read from the package's folder
+        kinds.push({ file: f, ...jestKind(wc.testEnvironment, wroot, path.dirname(f), dir, f) });
+      }
+      const set = new Set(kinds.map((k) => k.kind));
+      if (set.size === 1) { out.kind = kinds[0].kind; out.kindFrom = `testEnvironment of every config the wrapper ${out.wrapper} names (${kinds.map((k) => rel(dir, k.file)).join(', ')}): ${kinds[0].from}`; }
+      else if (set.size > 1) out.unread.push(`the wrapper ${out.wrapper} picks among configs of kinds ${[...set].join(', ')}`);
+    }
     out.setup = [...setupPaths(c.setupFiles, cdir, rootDir, ev), ...setupPaths(c.setupFilesAfterEnv, cdir, rootDir, ev)];
     if (c.injectGlobals !== false) out.globals.runner = RUNNER_GLOBALS.jest.slice();
     if (c.globals && typeof c.globals === 'object' && !isUnread(c.globals)) for (const [k, v] of Object.entries(c.globals)) { if (k.startsWith('$')) continue; if (!isUnread(v)) out.globals.declared[k] = v; else out.unread.push(`globals.${k}: ${v.$unread}`); }
@@ -613,7 +686,7 @@ export function environmentRow(reading, did = {}) {
     runner: reading.runner, config: reading.config ? path.relative(dir, reading.config) : null, ...(reading.project ? { project: path.relative(dir, reading.project) } : {}), ...(reading.wrapper ? { wrapper: reading.wrapper } : {}),
     kind: reading.kind, kindFrom: reading.kindFrom,
     setup: reading.setup.map((s) => ({ file: s.file ? path.relative(dir, s.file) : null, ...(s.package ? { package: s.package } : {}), ...(s.missing ? { missing: s.missing } : {}), ...(s.unread ? { unread: s.unread } : {}), ...(s.defines?.length ? { defines: s.defines } : {}), ...(did.setup?.get(s.file) ?? {}) })),
-    globals: { runner: reading.globals.runner.length, declared: Object.keys(reading.globals.declared), hostObjects: DOM_KINDS.has(reading.kind) && !broken('w9cy-environment-kind') ? domNames().size : 0 },
+    globals: { runner: reading.globals.runner.length, declared: Object.keys(reading.globals.declared), hostObjects: hostObjects(reading) ? domNames().size : 0 },
     aliases: reading.aliases.length, maps: { paths: reading.maps.paths, imports: reading.maps.imports, workspace: reading.maps.workspace },
     packages: { declared: reading.packages.declared, present: reading.packages.present, absent: reading.packages.absent },
     ...(Object.keys(reading.env).length ? { env: Object.keys(reading.env) } : {}),

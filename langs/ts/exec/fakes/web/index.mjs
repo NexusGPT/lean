@@ -9,6 +9,7 @@ import { HostTextEncoder, HostTextDecoder, renderEncoder, renderDecoder } from '
 import { hostStructuredClone } from './clone.mjs';
 import { storageGlobals, storageOf } from './storage.mjs';
 import { platformGlobals } from './platform.mjs';
+import { hostObjects } from '../../environment.mjs';
 
 // global name -> the value lane B's sandbox holds under it
 export function webGlobals(env) {
@@ -42,11 +43,21 @@ export function renderWeb(v, render) {
 // `globalsOf`): a specifier (`global:<name>`) -> its fake, built once per environment. Module specifiers: none of the
 // web fakes is a module; the Node core modules are exec/fakes/index.mjs (modelAt), the member registry the recording
 // proxy asks on every operation. Any specifier under LEAN_FAKES=recording is the recording proxy's (fake.mjs BEHAVIOURAL).
-// the platform globals (platform.mjs, lane w9co) first: a web fake of the same name (localStorage) is applied after them
-const GLOBAL_SETS = [platformGlobals, webGlobals];
-export function globalsOf(env) { return (env.behaviouralGlobals ??= Object.assign({}, ...GLOBAL_SETS.map((make) => make(env)))); }
+// the platform globals (platform.mjs, lane w9co) first: a web fake of the same name (localStorage) is applied after them.
+// (lane w9co2, design/w9co2-platform-by-environment.md) A set exists where the environment the repository's tests run in
+// holds it, never everywhere: the web fakes stand for what every host holds (Node's own fetch, URL, AbortController); the
+// platform set for the browser's objects, present only under a browser kind the test configuration states (exec/
+// environment.mjs hostObjects: jsdom, happy-dom, a custom environment built on one, a file's docblock). An environment
+// a sandbox has not read yet (`env.environment === null`, exec/run.mjs sandbox) holds no browser object; one no sandbox
+// reads (a fake's own test, conformance/fakes.mjs) is the catalogue: every set
+const GLOBAL_SETS = [{ make: platformGlobals, browser: true }, { make: webGlobals }];
+const holds = (env, set) => !set.browser || env.environment === undefined || hostObjects(env.environment);
+const madeSet = (env, set) => { const made = (env.behaviouralSets ??= new Map()); if (!made.has(set)) made.set(set, set.make(env)); return made.get(set); }; // each set built once per environment: the sandbox's value and a lookup's are one object
+export function globalsOf(env) { return Object.assign({}, ...GLOBAL_SETS.filter((set) => holds(env, set)).map((set) => madeSet(env, set))); }
 export function lookup(env, specifier) {
-  if (specifier.startsWith('global:')) { const g = globalsOf(env); const name = specifier.slice(7); return Object.hasOwn(g, name) ? g[name] : null; }
+  if (!specifier.startsWith('global:')) return null;
+  const name = specifier.slice(7);
+  for (let i = GLOBAL_SETS.length - 1; i >= 0; i--) { const set = GLOBAL_SETS[i]; if (!holds(env, set)) continue; const g = madeSet(env, set); if (Object.hasOwn(g, name)) return g[name]; }
   return null;
 }
 // the rendering of a value a behavioural fake made whose state the generic rendering cannot read, or undefined
