@@ -27,6 +27,7 @@ import { projectConfigOf } from '../project-config.mjs'; // the tsconfig that co
 import { boundNow } from './cpu-clock.mjs'; // (lane w9cx) the receiver draws' bound is CPU time of the thread
 import { FAR_GUARD } from './cpu-bounds.mjs';
 import { aliasTarget as configAlias, environmentRow, hostObjects } from './environment.mjs'; // (lane w9cy) the environment the repository's own tests run in, read off its test configuration
+import { asRunnerReads, noteGuards, notedGuards, resetNoted } from './entry-guard.mjs'; // (lane w9dl) the run-as-main guards of a module, read as the runner reads them
 
 const here = fileURLToPath(import.meta.url);
 const compile = { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020, experimentalDecorators: true, emitDecoratorMetadata: false, importHelpers: false, jsx: ts.JsxEmit.ReactJSX };
@@ -311,7 +312,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
     }
     let compiled = sources.get(abs);
     if (!compiled) {
-      const src = virtualFiles.get(abs) ?? fs.readFileSync(abs, 'utf8');
+      const src = asRunnerReads(virtualFiles.get(abs) ?? fs.readFileSync(abs, 'utf8'), abs, activeReading, virtualFiles.has(abs) ? null : env.environmentDid); // (lane w9dl) a run-as-main guard is false under the runner the environment states (exec/entry-guard.mjs)
       const sf = ts.createSourceFile(abs, src, ts.ScriptTarget.Latest, true);
       // literal dynamic imports are checked even when their branch is not drawn; their modules are not evaluated here
       let commonjs = /\.c[jt]s$/.test(abs);
@@ -346,6 +347,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
       sources.set(abs, compiled);
     }
     if (compiled.wrapper) noteWorld(env, 'loader', '__dirname', 'load', 'repository');
+    noteGuards(abs, activeReading, virtualFiles.has(abs) ? null : env.environmentDid); // (lane w9dl) a compiled file's guards on this load's record
     const mod = new vm.SourceTextModule(compiled.js, {
       context: host.ctx, identifier: abs,
       initializeImportMeta(meta) {
@@ -554,11 +556,11 @@ function loadFailure(base, failure, inputs, bound) {
 }
 
 export async function runNew(opts) {
-  lastEnvironment = null;
+  lastEnvironment = null; resetNoted();
   const r = await runNewInner(opts);
   // (lane w9cy) the row names the environment the unit ran under (exec/environment.mjs environmentRow): the runner, its
   // config, the kind, the setup files loaded, the globals and aliases taken from it; a child's row carries its own
-  if (lastEnvironment && r && typeof r === 'object' && !r.records?.some((x) => x?.kind === 'new:environment')) { const row = environmentRow(lastEnvironment.reading, lastEnvironment.did); if (row) { r.records = [...(r.records ?? []), { kind: 'new:environment', environment: row }]; if (r.bound && typeof r.bound === 'object') r.bound.environment = row; } }
+  if (lastEnvironment && r && typeof r === 'object' && !r.records?.some((x) => x?.kind === 'new:environment')) { const row = environmentRow(lastEnvironment.reading, { ...lastEnvironment.did, entryGuards: notedGuards() }); /* (lane w9dl) the guards of every load of the run */ if (row) { r.records = [...(r.records ?? []), { kind: 'new:environment', environment: row }]; if (r.bound && typeof r.bound === 'object') r.bound.environment = row; } }
   return r;
 }
 async function runNewInner(opts) {

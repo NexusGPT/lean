@@ -1,0 +1,10 @@
+{
+  "why": "lane w9dl (exec/entry-guard.mjs; design/w9dl-entry-guard.md). A CommonJS module, the library of its jest tests and the program `node cli.js`, guarded three ways: `require.main === module`, `!module.parent`, `module === require.main`. Under jest the module is required by the runner, every guard is false, the load asks nothing of the world, and the pair row's environment names the three guards on each side (bound.environment entryGuards); parseList (a `> 0` made `>= 0`) is a WITNESS, total PASS-bounded. LEAN_BREAK=w9dl-entry-guard: `!module.parent` holds in lean's wrapper, the load reads `process.argv` (the witness record's first event on each side) and no row names a guard (tests/w9dl-entry-guard.mjs --break); the verdicts stand, lean's `require` having no `main`.",
+  "laneBOnly": true,
+  "scope": [],
+  "equal": {},
+  "b": {
+    "parseList": "WITNESS",
+    "total": "PASS-bounded"
+  }
+}
