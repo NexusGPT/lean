@@ -1418,7 +1418,9 @@ function unitWorld(reading, unit, loaded, options = null, { own = false } = {}) 
   if (broken('unit-reach') || !reading?.checker || !reading.sf) return null;
   if (broken('w9dv-reach-once')) return unitWalk(reading, unit, loaded, options, { own });
   const faked = new Set(loaded.fakes);
-  const key = JSON.stringify([unit, own, [...faked].sort(), loadReads(loaded, faked), loadAskedSpecs(loaded, faked), [...(loaded.kinds ?? new Map())].sort()]);
+  // (int7 merge) what loading asked, as w9do's loadAsk reads it (its specs, the requests that closed the stubs, its answers)
+  const askOf = (a) => (a ? [a.specs ? [...a.specs].sort() : null, a.closed ?? null, a.answers ?? null] : null);
+  const key = JSON.stringify([unit, own, [...faked].sort(), loadReads(loaded, faked), askOf(loaded.ask ?? loadAsk(loaded, faked)), [...(loaded.kinds ?? new Map())].sort()]);
   if (!reachMemo.has(reading)) reachMemo.set(reading, new Map());
   const byOptions = reachMemo.get(reading); if (!byOptions.has(options)) byOptions.set(options, new Map());
   const memo = byOptions.get(options);
