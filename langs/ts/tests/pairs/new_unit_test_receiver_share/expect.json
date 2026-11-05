@@ -1,0 +1,6 @@
+{
+ "why": "An unexported unit reached through two members of an exported class whose receiver draws are slow (design/w9dv-receiver-draws.md): the first member's draws take the unit's whole receiver bound, and before lane w9dv the second member, the only one that reaches the unit's first branch, got no draw at all, so the proposed test left that branch unreached. A share (one caller's kind) now draws what fits it by its measured draws, never past it, and once at least however little of the bound is left, so the test holds a case through the second member too; LEAN_BREAK=w9dv-draw-share takes that back. The pair keeps the family's verdict, NEW and never PASS (design/new-units.md).",
+ "candidateOnly": [
+  { "file": "candidate.ts", "unit": "depthOf", "verdict": "NEW", "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "expect(self.inner()).toEqual(\"inside\");", "check": { "failed": 0, "world": 0}}]}
+ ]
+}
