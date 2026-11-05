@@ -17,10 +17,12 @@ const env = { ...process.env, ...(BREAK ? { LEAN_BREAK: 'handed-key-order' } : {
 fs.writeFileSync(path.join(tmp, 'unit.ts'), `export type Pt = { a: number; b: string };
 export type Opt = { a: number; c?: number };
 function mk(x: number, y: string): Pt { return { a: x, b: y }; }
+function mkEither(f: boolean, x: number, y: string): Pt { if (f) return { a: x, b: y }; return { b: y, a: x }; }
 class Made { a = 1; b = 'b'; }
 class Cond { a?: number; b = 1; constructor(f: boolean) { if (f) this.a = 1; } }
 export function pushed(x: number, y: string): string { const out: Pt[] = []; out.push({ a: x, b: y }); return JSON.stringify(out); }
-export function sameFileResult(x: number, y: string): string { return JSON.stringify(mk(x, y)); }
+export function sameFileResult(f: boolean, x: number, y: string): string { return JSON.stringify(mkEither(f, x, y)); }
+export function sameFileBuilt(x: number, y: string): string { return JSON.stringify(mk(x, y)); }
 export function condSpread(c: boolean, x: number, y: string): string { return JSON.stringify({ a: x, ...(c ? { b: y } : {}) }); }
 export function condSpreadOnField(o: { on: boolean }, x: number, y: string): string { return JSON.stringify({ a: x, ...(o.on ? { b: y } : {}) }); }
 export function keyAdded(p: Opt): string { p.c = 1; return JSON.stringify(p); }
@@ -35,7 +37,9 @@ export function param(p: Pt): string { return JSON.stringify(p); }
 export function paramUntouched(p: Opt, q: Pt): string { q.a = 1; return JSON.stringify(p); }
 `);
 const refused = ['pushed', 'sameFileResult', 'condSpreadOnField', 'keyAdded', 'storedInParam', 'condClass', 'aliasedLocal'];
-const read = ['literal', 'constLocal', 'madeByClass', 'ownSpread', 'condSpread', 'param', 'paramUntouched'];
+// sameFileResult: a callee whose returns build two orders (the one-order callee, sameFileBuilt, is read since lane w9cu3:
+// translate.mjs calleeKeyOrder, design/w9cu-language-coverage.md 7)
+const read = ['literal', 'constLocal', 'madeByClass', 'ownSpread', 'condSpread', 'sameFileBuilt', 'param', 'paramUntouched'];
 let bad = 0, rows = 0;
 const row = (ok, text) => { rows++; if (!ok) bad++; console.log(`| ${ok ? 'PASS' : 'FAIL'} | ${text}`); };
 for (const fn of [...refused, ...read]) {
@@ -46,7 +50,7 @@ for (const fn of [...refused, ...read]) {
   else {
     const dfy = r.status === 0 ? fs.readFileSync(path.join(tmp, `${fn}.dfy`), 'utf8') : '';
     const ordered = /ext_key_order_/.test(dfy);
-    const wantOrdered = ['literal', 'constLocal', 'madeByClass', 'ownSpread', 'condSpread'].includes(fn); // a built tree is handed with its order; an own object as itself
+    const wantOrdered = ['literal', 'constLocal', 'madeByClass', 'ownSpread', 'condSpread', 'sameFileBuilt'].includes(fn); // a built tree is handed with its order; an own object as itself
     row(r.status === 0 && (BREAK || ordered === wantOrdered), `${fn}: read${wantOrdered ? ', with its key order' : ', as itself'} -- exit ${r.status}${r.status === 0 ? `, key order ${ordered ? 'beside it' : 'none'}` : `: ${text.split('\n').pop().slice(0, 200)}`}`);
   }
 }
