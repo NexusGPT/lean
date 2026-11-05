@@ -23,8 +23,13 @@
 //                  has the uses of `p[k]` (an alias of it, or a string method called on it)
 // The precedence is the order above: what callers pass, then a sibling's declaration, then the unit's own uses.
 // LEAN_BREAK=w9cl-proposed-type: no proposal, every untyped parameter stays `any`
+// (lane w9cl3, design/w9cl3-forin-reach.md) the for-in rule reads the loop's key and `p[k]` where usage.mjs's walk binds
+// them (the collection's `keys` and `value` nodes, lane w9bf), and keys the dictionary with the reach rule's own keys of
+// that key node (exec/forin.mjs keysOfKeyNode), each with the branch of the test it passes; spec.mjs folds the reach
+// rule's record of the same parameter into the dictionary. LEAN_BREAK=w9cl3-forin-reach: the two read the loop apart
 import { ts } from '../common.mjs';
-import { usage } from './usage.mjs';
+import { usage, mergeNodes } from './usage.mjs';
+import { keysOfKeyNode } from './forin.mjs';
 import { sampleRegex } from './regex-sample.mjs';
 import { valuesOf } from './conversions.mjs';
 import { broken } from '../break.mjs';
@@ -104,7 +109,7 @@ const within = (n, region) => { for (let x = n; x; x = x.parent) if (region.incl
 // loop compares the key with, its prefixes and suffixes, the samples of a pattern it is matched with (and those samples
 // carrying a suffix or prefix the loop tests inside the pattern's branch, that test's branch theirs), a conversion's
 // texts (usage.mjs on the key), and `k0`, a key no test names. [{ key, at: { region, cond } | null }]
-function keysOf(loop, keyNode, checker) {
+function keysOf(loop, keyNode, checker, one = false) {
   const out = [];
   const add = (k, at = null) => { if (typeof k === 'string' && k.length <= 80 && !out.some((x) => x.key === k) && out.length < 24) out.push({ key: k, at }); };
   const affixes = [], patterns = [], named = [];
@@ -125,12 +130,26 @@ function keysOf(loop, keyNode, checker) {
   };
   w(loop.statement);
   for (const x of named) add(x.key, governed(x.test, loop.statement));
-  for (const c of keyNode?.compares ?? []) add(c);
-  for (const f of keyNode?.converts ?? []) for (const v of valuesOf(f)) add(v);
+  const pats = patterns.map(({ re, test }) => { let rx = null; try { rx = new RegExp(re.source, re.flags.replace(/[gy]/g, '')); } catch { rx = null; } return { re, test, rx, at: governed(test, loop.statement) }; });
+  if (one) {
+    // (lane w9cl3) the reach rule's keys of the key node, each with the branch of the first pattern test it passes (and
+    // of an affix test inside that branch it carries); a pattern no such key passes is sampled below as before
+    const branchOf = (k) => {
+      for (const p of pats) {
+        if (!p.rx || !p.rx.test(k)) continue;
+        for (const x of affixes) { if (p.at && !within(x.test, p.at.region)) continue; if (x.prefix ? k.startsWith(x.text) : k.endsWith(x.text)) return governed(x.test, loop.statement) ?? p.at; }
+        return p.at;
+      }
+      return null;
+    };
+    for (const k of keysOfKeyNode(keyNode)) add(k, branchOf(k));
+  } else {
+    for (const c of keyNode?.compares ?? []) add(c);
+    for (const f of keyNode?.converts ?? []) for (const v of valuesOf(f)) add(v);
+  }
   const rng = fixedRng();
-  for (const { re, test } of patterns) {
-    let rx = null; try { rx = new RegExp(re.source, re.flags.replace(/[gy]/g, '')); } catch { rx = null; }
-    const at = governed(test, loop.statement);
+  for (const { re, test, rx, at } of pats) {
+    if (one && rx && out.some((x) => x.at === at && rx.test(x.key))) continue; // (lane w9cl3) the reach rule's sample of it stands
     const s = (sampleRegex(re.source, rng, 1) ?? []).find((x) => rx && rx.test(x));
     if (s === undefined) continue;
     add(s, at);
@@ -206,7 +225,7 @@ export function typeText(s, d = 0, written = false) {
 // the for-in reading of one root: the dictionary its loops make of it, its keys (keysOf) each with the value the branch
 // its test governs reads (`byKey`: a string method on `p[k]`, a typeof test, a loop over an alias of `p[k]`), the rest
 // with the value every read of `p[k]` makes (an alias read as an extra usage root, its own loops one level deeper)
-function forInDict(ctx, isTarget, depth) {
+function forInDict(ctx, isTarget, depth, collAt = () => null) {
   const { sf, checker, u, unitName } = ctx;
   if (depth > 2) return null;
   const loops = forInsOver(u.body, isTarget);
@@ -223,7 +242,8 @@ function forInDict(ctx, isTarget, depth) {
     w(loop.statement);
     const aliasSyms = aliases.map((id) => { try { return checker.getSymbolAtLocation(id); } catch { return null; } });
     const isAlias = (e) => { e = strip(e); if (!e || !ts.isIdentifier(e)) return -1; let s = null; try { s = checker.getSymbolAtLocation(e); } catch { s = null; } return s ? aliasSyms.indexOf(s) : -1; };
-    const inner = aliases.map((id, j) => forInDict(ctx, (e) => isAlias(e) === j, depth + 1));
+    const one = !broken('w9cl3-forin-reach');
+    const inner = aliases.map((id, j) => forInDict(ctx, (e) => isAlias(e) === j, depth + 1, (x) => collAt(x)?.value)); // (lane w9cl3) an alias of p[k] is bound to p's value node
     // what one region reads of `p[k]`: a string method on it or on an alias, an alias tested with typeof, a loop over an alias
     const readsIn = (region, cond) => {
       const got = [];
@@ -238,15 +258,19 @@ function forInDict(ctx, isTarget, depth) {
       return got.length === 0 ? null : got.length === 1 ? got[0] : { kind: 'union', options: got };
     };
     let use = null; try { use = usage(sf, unitName, checker, { roots: [keyId, ...aliases] }); } catch { use = null; }
-    const keyNode = use?.locals?.[0]?.node ?? null;
-    for (const { key, at } of keysOf(loop, keyNode, checker)) {
+    // (lane w9cl3) the key's and each alias's reads: the extra roots, and the collection's key and value nodes the walk
+    // binds them to (usage.mjs for-in and `p[k]`, lane w9bf), where every read lands while that binding is on
+    const coll = one ? collAt(use) : null;
+    const keyNode = one ? mergeNodes(use?.locals?.[0]?.node ?? null, coll?.keys ?? null) : use?.locals?.[0]?.node ?? null;
+    const aliasNode = (j) => (one ? mergeNodes(use?.locals?.[j + 1]?.node ?? null, coll?.value ?? null) : use?.locals?.[j + 1]?.node ?? null);
+    for (const { key, at } of keysOf(loop, keyNode, checker, one)) {
       if (keys.includes(key) || keys.length >= 24) continue;
       keys.push(key);
       const r = at ? readsIn(at.region, at.cond) : null;
       if (r && !broken('w9cl-key-branches')) byKey[key] = r; // LEAN_BREAK=w9cl-key-branches: every key takes the dictionary's own value
     }
     aliases.forEach((id, j) => {
-      const node = use?.locals?.[j + 1]?.node ?? null;
+      const node = aliasNode(j);
       const s = shapeOf(node, from, depth + 1, inner[j] ? { dict: inner[j] } : null);
       if (s) for (const o of s.kind === 'union' ? s.options : [s]) push(values, o);
     });
@@ -316,7 +340,7 @@ export function proposeParams({ sf, checker, u, unitName, typeSpec, use = null }
     const doc = ts.isIdentifier(p.name) ? siblingDoc(sf, checker, u, name) : null;
     if (doc) uses['sibling-jsdoc'] = 1;
     let sym = null; try { sym = ts.isIdentifier(p.name) ? checker.getSymbolAtLocation(p.name) : null; } catch { sym = null; }
-    const dict = sym ? forInDict({ sf, checker, u, unitName }, (e) => { try { return ts.isIdentifier(e) && checker.getSymbolAtLocation(e) === sym; } catch { return false; } }, 0) : null;
+    const dict = sym ? forInDict({ sf, checker, u, unitName }, (e) => { try { return ts.isIdentifier(e) && checker.getSymbolAtLocation(e) === sym; } catch { return false; } }, 0, (x) => x?.params?.[i]?.node ?? null) : null;
     if (dict) uses['for-in'] = 1;
     const optional = !!p.initializer || !!p.questionToken;
     let spec = null, text = null, written = null; const from = []; // written: the spec as the type check reads it (withdrawnBy)

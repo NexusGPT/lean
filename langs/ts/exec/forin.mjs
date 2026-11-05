@@ -16,7 +16,14 @@ import { createHash } from 'node:crypto';
 export const MAX_KEYS = 16;
 const CONVERTED_KEYS = ['', ' ', '1.5', '12px', '0x1A', '-0'];
 export function forInKeys(node) {
-  const kn = node?.keys; if (!kn || broken('reach-for-in')) return [];
+  if (broken('reach-for-in')) return [];
+  return keysOfKeyNode(node?.keys);
+}
+// (lane w9cl3, design/w9cl3-forin-reach.md) the keys of one key node: the list the reach rule draws an object with and the
+// list a proposal's for-in dictionary keys (exec/proposed.mjs keysOf) are the same list, so the keys the loop tests are
+// the keys the draw holds and the search keeps alone
+export function keysOfKeyNode(kn) {
+  if (!kn) return [];
   const out = [];
   const add = (k) => { if (typeof k === 'string' && k !== '__proto__' && k.length <= 200 && !out.includes(k) && out.length < MAX_KEYS) out.push(k); };
   for (const c of kn.compares ?? []) add(c);

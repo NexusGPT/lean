@@ -604,7 +604,16 @@ export function changesOf(inputs, params, defs, lits, { maxDepth = 5, aware = tr
     const dict = opts.find((o) => o.kind === 'dict');
     if (dict) {
       const keys = Object.keys(v);
-      keys.slice(0, 3).forEach((k) => walk(v[k], dict.value, [...at, k], d + 1));
+      // (lane w9cl3, design/w9cl3-forin-reach.md) a proposal's for-in dictionary holding the reach rule's keys (spec.mjs
+      // foldForIn): each held key kept alone and each absent key added last, as for the record it replaced; a held key's
+      // value walked by the value its branch reads
+      const valueAt = (k) => (dict.byKey && Object.hasOwn(dict.byKey, k) ? dict.byKey[k] : dict.value);
+      if (dict.forIn && dict.keys && !broken('w9cl3-forin-reach')) {
+        const held = dict.keys.filter((k) => Object.hasOwn(v, k));
+        if (held.length > 1) for (const k of held) out.push({ at: [...at, k], op: 'only', keys: dict.keys, tier: (lits.near?.inner ?? []).some((L) => L && k.includes(L)) ? 0 : 1 });
+        for (const k of dict.keys) if (!Object.hasOwn(v, k)) for (const c of valuesOf(valueAt(k), undefined, defs, lits)) out.push({ at: [...at, k], op: 'set', value: c.value, tier: 4 });
+      }
+      keys.slice(0, 3).forEach((k) => walk(v[k], dict.forIn ? valueAt(k) : dict.value, [...at, k], d + 1));
       const fill = keys.length ? (() => { try { return { value: copyOf(v[keys[0]]) }; } catch { return null; } })() : (valuesOf(dict.value, undefined, defs, lits)[0] ?? null);
       if (fill) for (const k of lits.strings) if (!Object.hasOwn(v, k)) out.push({ at: [...at, k], op: 'set', value: fill.value, tier: lits.near?.strings.includes(k) ? 0 : 1 });
       for (const k of keys.slice(0, 3)) out.push({ at: [...at, k], op: 'delete', tier: 2 });

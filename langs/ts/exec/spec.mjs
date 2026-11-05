@@ -466,7 +466,7 @@ export function specOf(file, unitName, opts = {}) {
     if (opts.usageFrom) { try { const o = other(); use = mergeUsage(use, usage(o.sf, unitName, o.checker)); } catch { /* the other side has no such unit: this side's reads */ } }
     if (use) shaped = shapeByUsage({ params, receiver, defs: usedDefs }, use);
   }
-  for (const p of params) if (p.lateDict) { const d = p.lateDict; delete p.lateDict; p.spec = { kind: 'union', options: [d, p.spec], prefer: 0 }; shaped = true; } // (lane w9cl) the proposal's for-in dictionary beside the usage-shaped draw, drawn first while walking
+  for (const p of params) if (p.lateDict) { const d = p.lateDict; delete p.lateDict; foldForIn(d, p.spec); p.spec = { kind: 'union', options: [d, p.spec], prefer: 0 }; shaped = true; } // (lane w9cl) the proposal's for-in dictionary beside the usage-shaped draw, drawn first while walking; (lane w9cl3) the reach rule's record of the same loop folded into it
   const known = opts.values ? knownOf({ params, defs: usedDefs }, opts.values, vfn) : null; // the listed values the declared types admit, the rest named
   // the changed-path tier (gen.mjs changedTurn): the comparisons the two versions do not share, as targets on the inputs
   let changed = null;
@@ -554,6 +554,21 @@ function admits(spec, v, optional, defs, d = 0) {
 // (lane w9al) the strings the platform's URL parser admits that a URL-parsing unit meets (spec above): an origin, and a path with a query
 export const URL_STRINGS = ['https://example.com/', 'https://example.com/a/b?c=1'];
 export const CONVERTED_TEXT = ['', ' ', '1.5', '12px', '0x1A', '1e3', 'Infinity', '0b11', '.5', '-0', '1_000'];
+// (lane w9cl3, design/w9cl3-forin-reach.md) one reading of a for-in over a parameter: the reach rule's record of the
+// parameter (shapeOpaque, `forIn`: the keys the loop reads, each field optional) and the proposal's dictionary (the same
+// keys, exec/proposed.mjs, each with the value its branch reads) are one draw. The record's keys join the dictionary's
+// (a key the other version's reads add), the record leaves the usage-shaped union, and the dictionary carries `forIn`:
+// the search keeps each key it holds alone and adds an absent one last (search.mjs changesOf), as it did the record's.
+// Beside it, the record drew every key at once while walking, so a key whose value tells the versions apart ran beside
+// one whose value swamps it (`'1e+21'` in a sum), and the dictionary's keys were never kept alone.
+// LEAN_BREAK=w9cl3-forin-reach: the record stays beside the dictionary
+function foldForIn(dict, spec) {
+  if (!dict || dict.kind !== 'dict' || !dict.keys || broken('w9cl3-forin-reach')) return;
+  const recs = spec?.kind === 'union' ? spec.options.filter((o) => o && o.kind === 'record' && o.forIn) : [];
+  for (const rec of recs) for (const k of rec.forIn) if (!dict.keys.includes(k)) dict.keys.push(k);
+  if (recs.length) { const prefer = spec.prefer != null ? spec.options[spec.prefer] : null; spec.options = spec.options.filter((o) => !recs.includes(o)); if (prefer && recs.includes(prefer)) delete spec.prefer; else if (prefer) spec.prefer = spec.options.indexOf(prefer); }
+  dict.forIn = true;
+}
 // (lane w9cl) the for-in dictionary of a proposed spec (exec/proposed.mjs), itself or as an option, or null
 const dictOf = (s) => (!s ? null : s.kind === 'dict' && s.keys ? s : s.kind === 'union' ? s.options.find((o) => o.kind === 'dict' && o.keys) ?? null : null);
 // the boundary of one usage node against a spec: the compared values the spec admits, then a draw, then the falsy
