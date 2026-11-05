@@ -59,6 +59,7 @@ export function heapBridge(model) {
       const key = byParam.get(a.name);
       const t = model.bridge.resolve(a.type);
       if (a.type.text === 'Ref') { if (!key) throw new NoBridge(`the Ref parameter ${a.name} has no shape in the hypothesis`); const ref = alloc(live[a.heapArg], key); positions.push([a.heapArg, { ref, name: a.name }]); args[i] = new BigNumber(ref); continue; }
+      if (a.none) model.bridge.state.none = a.none; // null or undefined: the one absence the parameter's type declares (pair.mjs prepare)
       args[i] = model.bridge.into(live[a.heapArg], t);
     }
     const heap = [...cells.entries()].reduce((m, [r, o]) => m.update(new BigNumber(r), o), D.Map.Empty);
