@@ -1,7 +1,10 @@
 # w9dk-hunk-proposals: result
 
-Lane `w9dk-hunk-proposals`, branch `lane/w9dk-hunk-proposals` from the shared head 5587638126, with the shared head
-d2745a81c6 merged (0ee41c43b8, no conflict). Commits: 5879e32601 (the mechanism, the pair, the test, the break name,
+Lane `w9dk-hunk-proposals`, branch `lane/w9dk-hunk-proposals` from the shared head 5587638126, with the shared heads
+d2745a81c6 (0ee41c43b8, no conflict) and f43db04b32 (e1097a6475; one conflict in search.mjs searchPlan: the head's
+conversions condition kept, the proposals after it) merged. On e1097a6475 the listed pairs and suites are green again
+(`pairs/merged-c992a20925.log`, the same tree before the message amend) and Checkmate#3304~h3 is WITNESS at
+`data.port = 0` in both views (one.py, multi.py). Commits: 5879e32601 (the mechanism, the pair, the test, the break name,
 the constants), ccbf97b6ae (design note), ca597a5746 (each expression pair evaluated; paired values ranked first; the
 tried proposals named in the summary), 5afeec994c (note). Design note: `langs/ts/design/w9dk-hunk-proposals.md`.
 Work dir `/root/da-bench/w9dk/work` (scripts, checkouts, rows, census).
