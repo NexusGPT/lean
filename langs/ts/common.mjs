@@ -2526,6 +2526,10 @@ function heldOf(checker, n, seen) {
   }
   if (ts.isElementAccessExpression(n)) return opaqueOperand(n.expression) ? any() : null;
   if (ts.isCallExpression(n)) {
+    // a faithful number operation (translate/faithful.mjs) is the operator it stands for: an arithmetic result over a held
+    // operand is held, as the binary rule below reads `n + n` (one term on both sides); a comparison, a truth test or a
+    // ToInt32 is not (tests/break.mjs number-held-op)
+    if (faithfulOp(n) && !broken('number-held-op')) return /^__lean_(lt|le|gt|ge|eq|truthy|int32)$/.test(n.expression.name.text) ? null : n.arguments.some((x) => opaqueOperand(x)) ? any() : null;
     const v = heldCall(checker, n, seen);
     if (v) return v.result; // a same-file unit read once more for this call: its result's real type when it is held there
     if (!broken('held-elements')) { const c = heldCallbackCall(checker, n); if (c) return c.array ? anyArray() : any(); } // a library result made of a held callback result: its elements Any (design/w9cu-language-coverage.md, 3)
@@ -3766,6 +3770,16 @@ export function payloadRead(checker, n) {
 // IS the operator it replaced: pure, total, reading only its operands. One predicate names it; a reader that treats a
 // call as an effect, an outside call or an impurity asks it first.
 export const faithfulOp = (n) => !!n && ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && ts.isIdentifier(n.expression.expression) && n.expression.expression.text === 'Math' && n.expression.name.text.startsWith('__lean_');
+// `arguments[k]` with a literal k below the declared parameters of the unit (`params`, `this` dropped), none before it a
+// rest and it neither optional nor defaulted, is the k-th parameter itself, typed as it is declared. One reading for the
+// translator (translate.mjs typeOf and its name) and the faithful number reading (translate/faithful.mjs typeAt), so a
+// sum over `arguments[0]` is a double operation to both, never an exact sum the faithful reading did not see as a number
+// (design/number-model.md). The caller checks `arguments` is the global binding.
+export function argumentsIndexParam(n, params) {
+  if (!(n && ts.isElementAccessExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === 'arguments' && ts.isNumericLiteral(n.argumentExpression) && params)) return null;
+  const k = Number(n.argumentExpression.text); const ps = [...params].filter((p) => !(ts.isIdentifier(p.name) && p.name.text === 'this')); const q = ps[k];
+  return Number.isInteger(k) && q && ts.isIdentifier(q.name) && !q.dotDotDotToken && !q.questionToken && !q.initializer && !ps.slice(0, k).some((x) => x.dotDotDotToken) ? q : null;
+}
 export function payloadStatement(checker, n, id) {
   const unit = fnOf(n);
   if (!unit || !ts.isFunctionLike(unit) || !unit.body || !ts.isBlock(unit.body)) return null;

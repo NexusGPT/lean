@@ -1,0 +1,22 @@
+{
+ "scope": ["bump", "cancel", "swapped", "held_sum", "length_back"],
+ "equal": {
+  "bump": true,
+  "cancel": false,
+  "swapped": true,
+  "held_sum": true,
+  "length_back": true
+ },
+ "why": "an integer past 2^53 (design/number-model.md). cancel: arguments[0] + b - b is the parameter a to the translator and, by one predicate, to the faithful number reading (common.mjs argumentsIndexParam), so the sum and the difference are double operations and the lemma against a is not proved: at a = 1, b = 2^53 the sum rounds to 2^53 and the result is 0; lane B witnesses it (a NaN or a fraction separates the two first). swapped: arguments[0] + b against b + a, one commutative double addition, proved. heldSum: bump read once more at Any for the held argument; its faithful sum over the held value is the operator over Any (translate.mjs call, common.mjs heldOf), so the file keeps the faithful reading and the bound local and the inline call are one term, proved. lengthBack: a length is below 2^32, so length + 1 - 1 is exact and proved. Read without the heap core, as operands_arguments is (the core admits a unit reading `arguments` on neither side, so a broken run is refused for its hypotheses before its lemma). Under LEAN_BREAK=number-arguments the faithful reading types arguments[0] as any and leaves the exact sum: cancel is proved (a false proof), swapped is not (an exact sum against a double one). Under LEAN_BREAK=number-held-op the faithful text of the file does not translate, the exact text is read with every unit unplaced, and heldSum is not proved.",
+ "heap": false,
+ "b": {
+  "cancel": "WITNESS",
+  "swapped": "PASS-bounded",
+  "heldSum": "PASS-bounded",
+  "lengthBack": "PASS-bounded"
+ },
+ "break": [
+  { "mechanism": "number-arguments", "equal": { "cancel": true, "swapped": false } },
+  { "mechanism": "number-held-op", "equal": { "held_sum": false } }
+ ]
+}

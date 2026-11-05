@@ -95,7 +95,7 @@ function prepare(m, fname, live, side) {
     if (p.name === 'fuel' && t.k === 'name' && t.name === 'nat') { args.push(new (m.heap.BigNumber)(FUEL)); continue; }
     if (p.name === 'slots') throw new NoBridge('callback slots');
     if (k >= live.length) { if (t.k === 'name' && (t.name === 'Option' || t.name === 'Nullish')) { args.push(m.bridge.into(undefined, p.type)); k++; continue; } throw new NoBridge('more model parameters than arguments'); }
-    if (hw) { args.push({ heapArg: k, type: p.type, name: p.name }); k++; continue; }
+    if (hw) { args.push({ heapArg: k, type: p.type, name: p.name, none: absenceIn(tsSig?.params?.[k]?.type, tsSig?.params?.[k]?.optional) }); k++; continue; } // the absence its TypeScript type names, as a plain argument reads it (heap.mjs fill)
     m.bridge.state.none = absenceIn(tsSig?.params?.[k]?.type, tsSig?.params?.[k]?.optional); roots.push({ name: p.name, value: live[k] }); args.push(m.bridge.into(live[k], p.type)); k++;
   }
   const mutated = mutatedNames(m.text, fname);
