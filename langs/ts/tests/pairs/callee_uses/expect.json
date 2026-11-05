@@ -1,0 +1,34 @@
+{
+ "why": "lane w9cl5 (design/w9cl5-callee-uses.md). An untyped JavaScript parameter whose shape is tested only inside the same-file functions it is handed to: lane B's usage reading (exec/usage.mjs) read one level of callees, each callee once, and bound an alias only at a declaration, so the test said nothing of the parameter and the draw never reached the branch past it. stackLine hands err to stackOf, which reads `e.stack` into a local by assignment (`let s; try { s = e.stack } catch {}`) and returns it only when `typeof s === 'string'`: the assignment makes the alias (w9cl5-assigned), err.stack is drawn as text and the changed slice past the test is reached. deepLine hands res to statusOf, which hands it to codeOf, where `typeof r.code === 'number'` is tested: the callee's callee is read (w9cl5-depth), the nearest reading deciding and a deeper one filling only a value the nearer leaves unshaped. secondLine hands a, then b, to textOf: the callee is read for each binding (w9cl5-depth), so b.text is drawn as a long enough string. WITNESS, WITNESS, WITNESS; under LEAN_BREAK=w9cl5-callee-uses all three are PASS-bounded, under w9cl5-assigned stackLine, under w9cl5-depth deepLine and secondLine.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "stackLine": "WITNESS",
+  "deepLine": "WITNESS",
+  "secondLine": "WITNESS"
+ },
+ "break": [
+  {
+   "mechanism": "w9cl5-callee-uses",
+   "b": {
+    "stackLine": "PASS-bounded",
+    "deepLine": "PASS-bounded",
+    "secondLine": "PASS-bounded"
+   }
+  },
+  {
+   "mechanism": "w9cl5-assigned",
+   "b": {
+    "stackLine": "PASS-bounded"
+   }
+  },
+  {
+   "mechanism": "w9cl5-depth",
+   "b": {
+    "deepLine": "PASS-bounded",
+    "secondLine": "PASS-bounded"
+   }
+  }
+ ]
+}
