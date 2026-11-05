@@ -127,7 +127,18 @@ rule needs before any entry is opened.
 
 ## Measured
 
-RESULTS
+The 11 ids through `one.py` (PR head against the mutant: the planted hunk alone; n 30), before = the shared head
+d2745a81c6, after = ca597a5746 (rows in `/root/da-bench/w9dk/work/out/`):
+
+- Checkmate#3304~h3: PASS-bounded → **WITNESS**, at the planted hunk 57: input `data.type = "port"`, `data.port = 0`
+  (parent `0 || 80` is 80, mutant `0 ?? 80` is 0). In the benchmark's own view (merge base against head + mutant, the
+  unit's two hunks; `scripts/multi.py`) hunk 57 goes from `reached, no difference within the bound` to `witness` at
+  the same input, beside the pull request's hunk 74-83: the ledger's `witness/edit-not-a-cause` reading for this id.
+- The other ten unchanged (six reach misses, gemini-cli#27570 masked by the world, typescript-go#4493 equivalent,
+  cline#14117 already a witness alone, n8n#42438 an ASK). Seconds per id fell on this run against the head's (the load
+  differed: 40 against 110), so no time claim is made.
+- `tests/search-inputs.mjs`, red on the head (search_boundary), green.
+- The quick set: `lane/w9dk-hunk-proposals-result.md`.
 
 ## What it does not do
 
