@@ -1,0 +1,6 @@
+{
+ "why": "A unit no parent holds whose branch only a changed input reaches (lane w3d, design/w3d-writer-reach.md): the seeded draws hold the unit's literals leaf by leaf, never the three that line 7's condition tests together, so the closed calls complete 4 of 6 statements and the writer's bar (reach all) refuses their test. The pair path's input search (search.mjs searchInputs) runs on the uncompleted statements and the conditions guarding them, from the rarest path the draws took, and keeps the input that completes lines 8 and 9; the test holds it, every statement reached, its self-check passing. LEAN_BREAK=new-test-search: the draws alone, below the bar (tests/new-unit-test.mjs search rows). The pair keeps the family's verdict, NEW and never PASS (design/new-units.md).",
+ "candidateOnly": [
+  { "file": "candidate.ts", "unit": "route", "verdict": "NEW", "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "toEqual(\"escalate:", "statements": { "listed": 6, "reached": 6, "missed": [] }, "search": { "statements": 2, "completed": 2 }, "check": { "failed": 0, "world": 0 } }] }
+ ]
+}
