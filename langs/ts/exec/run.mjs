@@ -808,7 +808,12 @@ export function sandbox(env, root) {
   }
   function loadInner(abs) {
     const src = virtualFiles.get(abs) ?? fs.readFileSync(abs, 'utf8');
-    const tsName = /\.(mjs|cjs|js)$/.test(abs) ? abs.replace(/\.(mjs|cjs|js)$/, '.ts') : abs; // a script file is read as TypeScript so its imports become requires
+    // a script file is read as TypeScript so its imports become requires; a file whose extension fixes its module format
+    // (`.mts` ESM, `.cts` CommonJS) is emitted in this loader's format, CommonJS, as a `.ts` file is: TypeScript emits a
+    // `.mts` file as ESM whatever `module` says, and its `import` failed the wrapper's load (lane w9di,
+    // design/w9di-asks.md). LEAN_BREAK=w9di-format-emit: the file's own extension names the emit, as before
+    const scriptExt = broken('w9di-format-emit') ? /\.(mjs|cjs|js)$/ : /\.(mjs|cjs|js|mts|cts)$/;
+    const tsName = scriptExt.test(abs) ? abs.replace(scriptExt, '.ts') : abs;
     const src2 = src.replace(/\bimport\.meta\.url\b/g, JSON.stringify('file://' + abs)).replace(/\bimport\.meta\b/g, '({})'); // a script's import.meta under CommonJS
     const compiled = compileWithSites(src2, tsName, abs);
     if (env.classFieldsDefine === undefined) env.classFieldsDefine = compiled.define; // the unit's file loads first: its emit mode is the record's
