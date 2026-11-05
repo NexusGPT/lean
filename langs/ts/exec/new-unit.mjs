@@ -10,7 +10,7 @@ import { sandbox, pickUnit, observe, guardedCall, workerSandbox, workerFlagsFrom
 import { guardSpawn, spawnRefusals } from './sandbox-list.mjs';
 import { Environment, BudgetError, render, programBuilt, escapeEntry, BEHAVIOURAL } from './fake.mjs';
 import { platformAnswered } from './fakes/web/platform.mjs';
-import { isWorldGlobal, trapAnswered, freeNameAnswered, globalKind, lackingKind, lackingAnswered, moduleKind, quietModule, LOADER_NAMES, BUILTIN_MODELLED, wrapperPrelude, noteWorld, worldRows, mergeWorldRows, registerSandbox, pathKind, assetModule, generatedOutput, installedPath } from './world.mjs'; // (lane w9cs) one model of a value from the outside world (design/w9cs-world-model.md)
+import { isWorldGlobal, trapAnswered, freeNameAnswered, globalKind, lackingKind, lackingAnswered, moduleKind, quietModule, LOADER_NAMES, BUILTIN_MODELLED, wrapperPrelude, noteWorld, worldRows, mergeWorldRows, registerSandbox, pathKind, assetModule, generatedOutput, installedPath, realmMember } from './world.mjs'; // (lane w9cs) one model of a value from the outside world (design/w9cs-world-model.md)
 import { bootstrapGlobal, definingFile } from './repo-map.mjs'; // (lane w9cp) a global the repository declares and one pure file of it defines
 import { admitted, member, mismatch, declaration, declaredThrow, edgePlan, edgeInput, refusalAt, freshInput } from './declared.mjs';
 export { freshInput };
@@ -59,6 +59,9 @@ let activeReading = null, lastEnvironment = null;
 function resolveModule(specifier, from, options) {
   const aliased = activeReading ? configAlias(activeReading, specifier) : null;
   if (aliased?.file) return { file: aliased.file };
+  // (lane w9dq) a virtual sibling (setVirtual: a mutant, the exported copy the self-check imports) resolves as a file beside
+  // the candidate would: by its path, or its path with a source extension (the runner model's test imports it by name)
+  if (specifier.startsWith('.') || path.isAbsolute(specifier)) { const at = path.resolve(path.dirname(from), specifier); const hit = [at, ...['.ts', '.tsx', '.mts', '.cts', '.js', '.mjs', '.cjs', '.jsx'].map((e) => at + e)].find((p) => virtualFiles.has(p)); if (hit) return { file: hit }; }
   const found = resolveFrom(specifier, from, options).resolvedModule; // (lane w9au) the file's own project, a workspace package's source
   // a declared package is provided by the recording environment, without running installed code
   const packageOf = name => name.startsWith('@') ? name.split('/').slice(0, 2).join('/') : /^[a-z][\w-]*:/.test(name) && !broken('w9bb-types-declared') ? name.split(':')[0] : name.split('/')[0]; // `bun:sqlite`: the runtime's package, bun
@@ -1323,11 +1326,15 @@ function taintedNames(sf, faked, worldName = null) { // worldName(identifier) ->
   const loaderName = (n) => ts.isIdentifier(n) && LOADER_NAMES.has(n.text) && (n.text === '__dirname' || n.text === '__filename') && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n);
   // a world global read free in a module constant's initialiser (`const EXT = chrome.runtime.id`, `const WIN = process.platform
   // === 'win32'`, `const DEV = typeof __DEV__ !== 'undefined' && __DEV__`): the constant holds a value lean's world answered
-  // at load, with no trap at the read, named by the global's kind
-  const mentions = (node) => { let hit = null; const w = (n) => { if (hit || ts.isFunctionLike(n) || ts.isClassLike(n)) return; if (ts.isIdentifier(n) && tainted.has(n.text) && !memberName(n)) hit = kinds.get(n.text) ?? 'package'; else if (loaderName(n)) hit = 'loader'; else if (worldName && ts.isIdentifier(n) && !memberName(n) && !bindsName(n) && !envRead(n)) { const k = worldName(n); if (k) hit = k; else ts.forEachChild(n, w); } else ts.forEachChild(n, w); }; if (node) w(node); return hit; };
+  // at load, with no trap at the read, named by the global's kind. (lane w9dr) A member the global's model does not answer
+  // (`const STEPS = [Math.PI, Math.floor(x)]`, `Date.UTC(…)`: world.mjs realmMember) is the realm's own: no taint
+  const mentions = (node) => { let hit = null; const w = (n) => { if (hit || ts.isFunctionLike(n) || ts.isClassLike(n)) return; if (ts.isIdentifier(n) && tainted.has(n.text) && !memberName(n)) hit = kinds.get(n.text) ?? 'package'; else if (loaderName(n)) hit = 'loader'; else if (worldName && ts.isIdentifier(n) && !memberName(n) && !bindsName(n) && !envRead(n)) { const k = worldName(n); if (k && !realmRead(n)) hit = k; else ts.forEachChild(n, w); } else ts.forEachChild(n, w); }; if (node) w(node); return hit; };
   for (let grew = true; grew;) { grew = false; for (const st of sf.statements) if (ts.isVariableStatement(st)) for (const d of st.declarationList.declarations) if (ts.isIdentifier(d.name) && !tainted.has(d.name.text)) { const k = mentions(d.initializer); if (k) { add(d.name.text, k); grew = true; } } }
   return tainted;
 }
+// (lane w9dr) a global read as the object of a member its model does not answer (`Math.PI`, `Math['floor']`, `Date.UTC`):
+// the realm's own value, handed on by the sandbox untouched (world.mjs realmMember)
+const realmRead = (n) => { const p = n.parent; if (!p || p.expression !== n) return false; const m = ts.isPropertyAccessExpression(p) ? p.name.text : ts.isElementAccessExpression(p) && ts.isStringLiteralLike(p.argumentExpression) ? p.argumentExpression.text : null; return m !== null && realmMember(n.text, m); };
 // a use of a value that runs a trap when it runs (a callee, a member's object, `new`'s target, a tag): a trace entry
 const trapUse = (n) => { const p = n.parent; return !!p && ((ts.isCallExpression(p) && p.expression === n) || (ts.isPropertyAccessExpression(p) && p.expression === n) || (ts.isElementAccessExpression(p) && p.expression === n) || (ts.isNewExpression(p) && p.expression === n) || (ts.isTaggedTemplateExpression(p) && p.tag === n)); };
 // an identifier that names a member or a declaration, not a value the code reads

@@ -62,7 +62,7 @@
 //                     `escalate:`), its recipe replayed against the mutants (a kill by the searched case)
 //   new-test-caller-none  exec/new-test.mjs throughCallers: no exported caller reaches the helper on an admitted draw, the
 //                     reason names the callers tried and the first statement none reached (special: label, line 16)
-// Its plain checks: a helper nothing calls gets no test (helpers.ts orphan: "not exported"); a helper only a class member calls keeps the member
+// Its plain checks: a helper nothing calls gets no test with the export proposal switched off (lane w9dq; helpers.ts orphan: "not exported"); a helper only a class member calls keeps the member
 // limit and names the member (helpers.ts pad: Ticket.code); a helper two calls below its exported caller (helpers.ts quote
 // through line); the shape of a private merge of two record lists (evidence.ts mergeNotes through buildPrompt); a helper
 // only the module's top level calls names where (helpers.ts banner).
@@ -263,8 +263,8 @@ const checks = [
     const ok = /^import \{ key \} from '\.\/helpers';$/m.test(text) && /expect\(key\(/.test(text) && !/normalise\(/.test(text) && inHelper.length > 0 && inHelper.length === mu.planted && mu.killed >= 1 && t.check?.passed === t.cases;
     return { ok, detail: t ? `${text.split('\n').find((l) => /expect\(/.test(l))?.trim().slice(0, 70)}; mutants planted ${mu?.planted} (in normalise ${inHelper.length}), killed ${mu?.killed}` : coverageTest(r)?.reason ?? 'no record' };
   }],
-  ['new-test-caller-none', 'no exported caller reaches the helper on an admitted draw: the reason names the callers tried and the first statement none reached', (m) => {
-    const r = run('special', helpers, m); const c = coverageTest(r);
+  ['new-test-caller-none', 'no exported caller reaches the helper on an admitted draw: the reason names the callers tried and the first statement none reached (the export proposal switched off, lane w9dq)', (m) => {
+    const r = run('special', helpers, m ? `w9dq-export-test,${m}` : 'w9dq-export-test'); const c = coverageTest(r);
     const ok = !proposed(r) && !!c && /no exported caller completes a statement of it on a drawn input: tried label \(24 admitted call\(s\)\); the first statement none reached: line 16/.test(c.reason);
     return { ok, detail: c?.reason ?? (proposed(r) ? 'a test was proposed' : 'no coverage record') };
   }],
@@ -314,15 +314,32 @@ const checks = [
     const ok = !proposed(r) && !!c && /performance/.test(c.reason);
     return { ok, detail: c?.reason ?? (proposed(r) ? 'a test was proposed' : 'no coverage record') };
   }],
-  [null, 'a helper only the module\'s top level calls gets no test, and the reason says where it is called', () => {
-    const r = run('banner', helpers); const c = coverageTest(r);
+  [null, 'a helper only the module\'s top level calls gets no test, and the reason says where it is called (the export proposal switched off, lane w9dq)', () => {
+    const r = run('banner', helpers, 'w9dq-export-test'); const c = coverageTest(r);
     const ok = !proposed(r) && !!c && /no exported function of its file calls it; called at the module's top level/.test(c.reason);
     return { ok, detail: c?.reason ?? (proposed(r) ? 'a test was proposed' : 'no coverage record') };
   }],
-  [null, 'a helper nothing calls gets no test, with the reason', () => {
-    const r = run('orphan', helpers); const c = coverageTest(r);
+  [null, 'a helper nothing calls gets no test, with the reason (the export proposal switched off, lane w9dq)', () => {
+    const r = run('orphan', helpers, 'w9dq-export-test'); const c = coverageTest(r);
     const ok = !proposed(r) && !!c && /not exported/.test(c.reason);
     return { ok, detail: c?.reason ?? (proposed(r) ? 'a test was proposed' : 'no coverage record') };
+  }],
+  // (lane w9dq, design/w9dq-export-test.md) a helper no exported caller reaches gets a test of its own under the export the
+  // proposal adds: the record's needs.export names the declaration line and the test imports the unit by name
+  ['w9dq-export-test', 'a helper nothing calls gets a test under the export the proposal adds: needs.export names its declaration line, the test imports it by name (helpers.ts orphan)', (m) => {
+    const r = run('orphan', helpers, m); const t = proposed(r); const e = t?.needs?.export?.edits ?? [];
+    const ok = !!t && e.length === 1 && e[0].line === 30 && e[0].column === 1 && e[0].insert === 'export ' && /^function orphan\(/.test(e[0].line_text) && /^import \{ orphan \} from '\.\/helpers';$/m.test(t.text) && t.check?.passed === t.cases && t.check.world === 0 && t.through?.direct === true;
+    return { ok, detail: t ? `needs ${JSON.stringify(t.needs)}, check ${JSON.stringify(t.check)}` : coverageTest(r)?.reason ?? 'no record' };
+  }],
+  ['w9dq-export-test', 'a helper only a member of an unexported class calls gets a test of its own too (members.ts slugOf)', (m) => {
+    const r = run('slugOf', members, m); const t = proposed(r);
+    const ok = !!t && (t.needs?.export?.edits?.length ?? 0) >= 1 && t.check?.passed === t.cases && t.check.world === 0;
+    return { ok, detail: t ? `needs ${JSON.stringify(t.needs)}, check ${JSON.stringify(t.check)}` : coverageTest(r)?.reason ?? 'no record' };
+  }],
+  ['w9dq-export-test', 'a member of a class its module does not export gets a test under the export the proposal adds: the class is imported by name and built (members.ts Index.add)', (m) => {
+    const r = run('Index.add', members, m); const t = proposed(r); const e = t?.needs?.export?.edits ?? [];
+    const ok = !!t && t.needs?.export?.name === 'Index' && e.length >= 1 && /^class Index\b/.test(e[0].line_text) && /^import \{ Index \} from '\.\/members';$/m.test(t.text) && /new Index\(/.test(t.text) && t.check?.passed === t.cases && t.check.world === 0;
+    return { ok, detail: t ? `needs ${JSON.stringify(t.needs)}, check ${JSON.stringify(t.check)}` : coverageTest(r)?.reason ?? 'no record' };
   }],
   [null, 'a promise-returning unit is awaited', () => {
     const t = proposed(run('later')); const text = t?.text ?? '';
@@ -478,8 +495,8 @@ const checks = [
     const ok = !proposed(r) && !!c && /call performance\.now: a clock no runner fakes by itself|names performance \(members-timer\.ts:7\)/.test(c.reason) && /receivers: constructed: 24 of 24 draws admitted; plain object: Timer holds a private name \(#\)/.test(c.reason); // (lane w9cs) `performance.now()` is a trapped use of a host global the sandbox answers: no reach stop; the writer refuses the clock surface by name
     return { ok, detail: c?.reason ?? 'no coverage record' };
   }],
-  ['new-test-receiver', 'a helper only a member of an unexported class calls: the reason names the class', (m) => {
-    const r = run('slugOf', members, m); const c = coverageTest(r);
+  ['new-test-receiver', 'a helper only a member of an unexported class calls: the reason names the class (the export proposal switched off, lane w9dq)', (m) => {
+    const r = run('slugOf', members, m ? `w9dq-export-test,${m}` : 'w9dq-export-test'); const c = coverageTest(r);
     const ok = !proposed(r) && !!c && /called by Index\.add \(its class Index is not exported\)/.test(c.reason);
     return { ok, detail: c?.reason ?? 'no coverage record' };
   }],
