@@ -171,3 +171,37 @@ A NEW row carries `new:world`: `rows: [{ kind, name, at, answer, n }]`, every wo
 provenance kind, name, when and what lean answered, counted over the inputs (`world.mjs noteWorld`, read at the load
 for each module linked and each free name answered, and at the run from the trace by `pathKind`). The census script
 (`/root/da-bench/w9cs/work/scripts/census.py`) reads it, so the census after any change is the records' own.
+
+## A dynamic import keeps the module whole (lane w9cs2, 2026-11-05)
+
+**What went wrong.** A faked module is a `vm.SyntheticModule` whose export names are fixed when it links
+(`new-unit.mjs link`). Before w9cs every property name and binding key of the whole importing file was an export of
+every faked module it imported. w9cs narrowed that to the names the file reads off the module's own identifiers (the
+names a static `import { a }` binds, and the members read on an `import * as ns` or default binding), so a graph of a
+hundred modules no longer spends the operation budget at link. That reading looks only at import and export
+*declarations*: a module reached by `import('x')` has no declaration, so its synthetic module held `default` alone.
+`const { call } = await import('lean-declared-fake')` then bound `call` to `undefined`, and `dynamicFake` threw
+`fake export missing` on every input (pair `new_unit`, 30 faults; 0 on the shared head 7059424d50).
+
+**The rule.** A dynamic import's namespace is the module's exports, as a static namespace import's is. `dynamicReads`
+follows every `import(<literal>)` of the specifier through parentheses, `!`, `as` and one `await`, and reads what the
+file takes of the namespace: a destructuring (`const { a } = await import('x')`), a member of the awaited value
+(`(await import('x')).a`), a binding (`const ns = await import('x')`, or a `.then((ns) => ...)` callback's parameter: read
+below as a static `import * as ns` is) or a `.then(({ a }) => ...)` parameter. When the namespace goes where the text does
+not follow (a promise kept in a variable, handed on, returned, a rest element, a computed key), every member name the
+file reads is an export (`memberNames`, the rule before w9cs, for that module only). It reads every kind of module the
+loader fakes (a declared package, a builtin, a module the world answers), not the declared fake alone.
+`LEAN_BREAK=w9cs2-dynamic-reads`: the integration's behaviour; pair `new_unit` rows `dynamic-fake.ts dynamicFake`,
+`dynamic-fake-namespace.ts viaNamespace`, `dynamic-fake-then.ts viaThen`, `dynamic-fake-open.ts viaKept` go from 0 to
+30 faults.
+
+**The new-unit rows re-cut to rule 1.** `new_unit`'s four rows that expected the earlier rule (`undeclared.ts`,
+`commonjs.ts`, `generated.ts`, `bundle.ts`, each an ASK) now assert what this design promises, never only `NEW`: the
+`new:world` row of the kind (`undeclared`, `loader __dirname` answered `repository`, `generated`), the coverage record
+that names the value read without a trap where the table's stub is `none`, the proposed test withheld (`loader`,
+`generated`) or kept with the package mocked (`undeclared`, rule 4). Each goes red under `w9cs-world-loader` (back to
+ASK) and `w9cs-world-record` (no `new:world`).
+
+**Open (not this lane's to fix).** At run `pathKind` calls every non-builtin `module:` path `package`, so an undeclared
+package reads as `undeclared` at load and `package` at run in the same `new:world` record (`undeclared.ts`: two rows).
+The loader's kinds (`link`'s `kinds`, runNew's `lastKinds`) could name the run rows too.
