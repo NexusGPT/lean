@@ -10,7 +10,10 @@ const stop = (kind) => {
 for (const name of ['spawnSync', 'spawn', 'execFile', 'execFileSync', 'exec', 'execSync', 'fork']) {
   const original = cp[name];
   cp[name] = function (command, ...args) {
-    if (command !== 'git') stop(name + ' ' + command);
+    // a tool's `--version` probe alone (the pin check, solve/pin.mjs, names the Z3 a run would use) starts no lane: it
+    // proves, runs and reads nothing of the change; any other argument vector is a lane process
+    const argv = Array.isArray(args[0]) ? args[0] : [];
+    if (command !== 'git' && !(argv.length === 1 && argv[0] === '--version')) stop(name + ' ' + command);
     return original.call(this, command, ...args);
   };
 }

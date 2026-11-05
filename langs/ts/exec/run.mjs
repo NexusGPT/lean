@@ -2093,7 +2093,7 @@ async function runPairOnce(opts) {
     const pairs = []; for (const s of [sides.parent, sides.candidate]) for (const m of s.env.siteState.meets ?? []) if (!pairs.some((x) => Object.is(x.a, m.a) && x.at === m.at && JSON.stringify(x.bs) === JSON.stringify(m.bs))) pairs.push(m);
     if (pairs.length) meetsBy.set(meetKey(recipe), { pairs, world: worldMeetChanges(worldLeavesOf(sides.parent.env), pairs, sides.parent.env.untyped ?? new Set()) });
   };
-  const hitsOf = (sides) => new Set([...sides.parent.env.siteState.hits, ...sides.candidate.env.siteState.hits]);
+  const hitsOf = (sides) => { const h = new Set([...sides.parent.env.siteState.hits, ...sides.candidate.env.siteState.hits]); return sPlan?.withSplits ? sPlan.withSplits(h) : h; }; // with the split targets the two sides' outcomes reach (search.mjs searchPlan, lane w9dd)
   // executed (design/w9bd-early-exit.md): whether a run ran the changed code, either side: a value of the changed lines
   // computed (the value probes), or, where the changed lines hold no value to compute, a changed statement completed; null
   // when no probe can tell

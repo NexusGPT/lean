@@ -204,12 +204,13 @@ const touches = (r, lines) => { if (!r) return false; for (let L = r[0]; L <= r[
 export function unitBranches(sf, unit, table, changed, reach = [], guards = false) {
   const u = topLevelFunctions(sf).get(unit);
   const node = u && (u.node ?? u.fn);
-  if (!node) return { targets: [], statements: [], loops: [], literals: { strings: [], numbers: [], near: { strings: [], numbers: [] } } };
+  if (!node) return { targets: [], owned: [], statements: [], loops: [], literals: { strings: [], numbers: [], near: { strings: [], numbers: [] } } };
   const from = node.getStart(sf), to = node.end;
-  const targets = [];
+  const targets = [], owned = []; // owned: the two-outcome conditions whose own text changed (searchPlan's split targets)
   for (const e of table) {
     if (e.start < from || e.end > to) continue;
     const own = touches(e.cond, changed);
+    if (own && e.mode !== 'enter') owned.push(e.k);
     for (const [o, arms] of Object.entries(e.arms)) if (own || arms.some((r) => touches(r, changed))) targets.push(`${e.k}${o}`);
   }
   if (guards) { // the conditions inside a target's condition (an operand of its && or ||, a ?? in it) are targets too: the steps toward it (design/w9i-reach.md)
@@ -240,7 +241,7 @@ export function unitBranches(sf, unit, table, changed, reach = [], guards = fals
     const lit = (n) => { if (ranges.some(([a, b]) => n.pos >= a && n.end <= b) && (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n))) inner.add(n.text); ts.forEachChild(n, lit); };
     if (ranges.length) lit(node);
   }
-  return { targets, statements, loops: loopsOf(sf, node, changed), literals: { strings: [...strings], numbers: [...numbers], near: { strings: [...near.strings], numbers: [...near.numbers], inner: [...inner] } } };
+  return { targets, owned, statements, loops: loopsOf(sf, node, changed), literals: { strings: [...strings], numbers: [...numbers], near: { strings: [...near.strings], numbers: [...near.numbers], inner: [...inner] } } };
 }
 // (lane w9bf, design/w9bf-reach-limits.md) The loops of a unit that hold a changed line, each with the collection that
 // drives it read as a chain from a parameter (`for (const x of p.items)`, `for (i = 0; i < p.items.length; i++)`, a
@@ -515,12 +516,25 @@ export function searchPlan(parent, candidate, unit, readText, { reach = false } 
   const P = files[path.resolve(parent)], C = files[path.resolve(candidate)], tables = { P: P.table, C: C.table }, reachOf = { P: P.reach, C: C.reach };
   const bP = unitBranches(sfP, unit, tables.P, ch.parent, P.reach, reach), bC = unitBranches(sfC, unit, tables.C, ch.candidate, C.reach, reach);
   const statements = [...bP.statements.map((t) => `P:${t}`), ...bC.statements.map((t) => `C:${t}`)];
-  const targets = [...bP.targets.map((t) => `P:${t}`), ...bC.targets.map((t) => `C:${t}`), ...statements];
+  // (lane w9dd) the split targets: a condition whose own text changed on both sides of one hunk (`Number.isInteger(r.id)`
+  // against `Number.isSafeInteger(r.id)`) is a target `X:<parent k>|<candidate k>` reached by an input on which the two
+  // sides answer it differently. Each side's T and F, reached on inputs where the sides agree, say nothing of where the
+  // change is: the input that splits the two conditions is the one the change acts on (reach, then infect). The owned
+  // conditions of a hunk pair in their order, when both sides hold as many; otherwise no split target for that hunk
+  // (tests/break.mjs search-split-target)
+  const splits = [];
+  if (!broken('search-split-target')) {
+    const byHunk = (side, F, owned, changed) => { const m = new Map(); for (const k of owned) for (const h of index.ofRange(side, F.table[k].cond, changed)) { if (!m.has(h)) m.set(h, []); m.get(h).push(k); } return m; };
+    const hp = byHunk('parent', P, bP.owned, ch.parent), hc = byHunk('candidate', C, bC.owned, ch.candidate);
+    for (const [h, ps] of hp) { const cs = hc.get(h); if (cs && cs.length === ps.length) ps.forEach((pk, j) => splits.push({ tag: `X:${pk}|${cs[j]}`, p: pk, c: cs[j], hunk: h })); }
+  }
+  const withSplits = (hits) => { for (const x of splits) if ((hits.has(`P:${x.p}T`) && hits.has(`C:${x.c}F`)) || (hits.has(`P:${x.p}F`) && hits.has(`C:${x.c}T`))) hits.add(x.tag); return hits; };
+  const targets = [...bP.targets.map((t) => `P:${t}`), ...bC.targets.map((t) => `C:${t}`), ...statements, ...splits.map((x) => x.tag)];
   const strings = [...new Set([...bC.literals.strings, ...bP.literals.strings])], numbers = [...new Set([...bC.literals.numbers, ...bP.literals.numbers])];
   const loops = [...bC.loops, ...bP.loops.filter((l) => !bC.loops.some((x) => JSON.stringify(x.at) === JSON.stringify(l.at)))]; // (lane w9bf) the loops a changed line sits in, either version
   const near = { strings: [...new Set([...bC.literals.near.strings, ...bP.literals.near.strings])], numbers: [...new Set([...bC.literals.near.numbers, ...bP.literals.near.numbers])], inner: [...new Set([...(bC.literals.near.inner ?? []), ...(bP.literals.near.inner ?? [])])] };
   const statementOf = (tag) => { const [side, rest] = tag.split(':'); const r = reachOf[side][Number(rest.slice(1))]; return { side: side === 'P' ? 'parent' : 'candidate', line: r.line, endLine: r.endLine, statement: r.text }; };
-  const describe = (tag) => { const [side, rest] = tag.split(':'); if (rest.startsWith('s')) return statementOf(tag); const k = Number(rest.slice(0, -1)); const e = tables[side][k]; return { side: side === 'P' ? 'parent' : 'candidate', line: e.cond[0], condition: e.text, outcome: rest.slice(-1) }; };
+  const describe = (tag) => { const [side, rest] = tag.split(':'); if (side === 'X') { const x = splits.find((y) => y.tag === tag); return { side: 'both', line: tables.P[x.p].cond[0], condition: `${tables.P[x.p].text} / ${tables.C[x.c].text}`, outcome: 'split' }; } if (rest.startsWith('s')) return statementOf(tag); const k = Number(rest.slice(0, -1)); const e = tables[side][k]; return { side: side === 'P' ? 'parent' : 'candidate', line: e.cond[0], condition: e.text, outcome: rest.slice(-1) }; };
   // the value sites are the unit's (the world search, w9l); the pair's probes are cached across its units (w9i), so each unit's plan holds its own copy of the file entries
   const values = { P: valueSites(sfP, unit, ch.parent), C: valueSites(sfC, unit, ch.candidate) };
   // the hunks (design/w9cw-hunk-witnesses.md): per value site its hunks (valueHunks, by the side's file), per target its
@@ -533,12 +547,12 @@ export function searchPlan(parent, candidate, unit, readText, { reach = false } 
   const inUnit = (h) => ['parent', 'candidate'].some((side) => { const s = spans[side]; if (!s) return false; const r = h[side]; return r ? r[0] <= s[1] && r[1] >= s[0] : h.before[side] !== null && s[0] < h.before[side] && h.before[side] <= s[1]; });
   const hunks = ch.hunks.map((h, id) => ({ id, lines: { parent: h.parent, candidate: h.candidate }, before: h.before, unit: inUnit(h) }));
   const hunkOf = (side, line) => index.of(side, line);
-  const hunksOfTarget = (tag) => { const [side, rest] = tag.split(':'); const F = side === 'P' ? P : C; return rest.startsWith('s') ? F.reachHunks[Number(rest.slice(1))] ?? [] : F.branchHunks[Number(rest.slice(0, -1))] ?? []; };
+  const hunksOfTarget = (tag) => { const [side, rest] = tag.split(':'); if (side === 'X') return [splits.find((y) => y.tag === tag)?.hunk].filter((h) => h !== undefined); const F = side === 'P' ? P : C; return rest.startsWith('s') ? F.reachHunks[Number(rest.slice(1))] ?? [] : F.branchHunks[Number(rest.slice(0, -1))] ?? []; };
   // the reads a changed numeric conversion takes, or a changed ordered comparison holds against a number (lane w9dh), on
   // either side (compared.mjs changedConversions; the world search's infection); each gated by its own break in comparedTable
   let conversions = new Map();
   if (!broken('w9aj-world-conversions') || !broken('w9dh-world-boundaries')) { try { for (const [t, f, c] of [[tP, parent, ch.parent], [tC, candidate, ch.candidate]]) for (const [k, ks] of changedConversions(comparedTable(t, f), c)) conversions.set(k, [...new Set([...(conversions.get(k) ?? []), ...ks])]); } catch { conversions = new Map(); } }
-  return { files: planFiles, targets, statements, literals: { strings, numbers, near, loops }, conversions, changed: { parent: ch.parent.size, candidate: ch.candidate.size }, changedLines: ch, values: { parent: values.P.length, candidate: values.C.length }, describe, statementOf, hunks, hunkOf, hunksOfTarget };
+  return { files: planFiles, targets, statements, literals: { strings, numbers, near, loops }, conversions, changed: { parent: ch.parent.size, candidate: ch.candidate.size }, changedLines: ch, splits: splits.map((x) => x.tag), withSplits, values: { parent: values.P.length, candidate: values.C.length }, describe, statementOf, hunks, hunkOf, hunksOfTarget };
 }
 
 // ----- the changes of one input: leaves walked with their declared types -----
@@ -692,7 +706,12 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
   const goalFrontier = (hits) => (goals && goals.size ? frontier(hits, goals) : 0);
   // (lane w9bm) among those, a drawn input whose run recorded a gate's pair that did not meet (run.mjs keepMeets) goes
   // first: a meet change takes it to the gate's other outcome (LEAN_BREAK=w9bm-meet: no meets, the order as before)
-  const order = start.map((s, j) => ({ s, j, gf: goalFrontier(s.hits), f: frontier(s.hits), m: s.meets ? 1 : 0, g: gain(s.hits) })).sort((a, b) => b.gf - a.gf || b.f - a.f || b.m - a.m || b.g - a.g || a.j - b.j).map((x) => ({ recipe: { from: x.s.input, changes: [] }, base: hitKey(x.s.hits), ops: null }));
+  const order = start.map((s, j) => ({ s, j, gf: goalFrontier(s.hits), f: frontier(s.hits), m: s.meets ? 1 : 0, g: gain(s.hits) })).sort((a, b) => b.gf - a.gf || b.f - a.f || b.m - a.m || b.g - a.g || a.j - b.j).map((x) => ({ recipe: { from: x.s.input, changes: [] }, base: hitKey(x.s.hits), hits: x.s.hits, ops: null }));
+  // (lane w9dd) a split target (searchPlan: the two sides answer one changed condition differently) shows no outcome
+  // before it is reached: a change that turns either side's outcome of an unreached split's condition, against the
+  // entry it changed, moves toward it (the leaf is read by that condition), so its leaf is not inert
+  const splitConds = [...T].map((t) => /^X:(\d+)\|(\d+)$/.exec(t)).filter(Boolean).map((m) => ({ t: m[0], conds: [`P:${m[1]}`, `C:${m[2]}`] }));
+  const splitMoved = (base, hits) => !!base && splitConds.some((x) => !reached.has(x.t) && x.conds.some((c) => ['T', 'F'].some((o) => base.has(c + o) !== hits.has(c + o))));
   const stack = order.reverse(); // the best drawn input on top; a kept input goes on top of everything
   const seen = new Set(stack.map((e) => recipeKey(e.recipe)));
   // an entry's changes: by tier, and within a tier one change per leaf in turn (the leaves rotated by the seed), so no
@@ -734,15 +753,15 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
     if (r.status === 'skip') continue;
     if (r.status === 'diff' && !onDiff) { for (const h of r.hits) if (T.has(h)) reached.add(h); return summary('divergence', { witness: r, recipe }); } // the witness's branches count as reached
     if (r.status === 'diff') { divergences++; if (await onDiff(r, recipe)) { for (const h of r.hits) if (T.has(h)) reached.add(h); return summary('sites held'); } }
-    const moved = shared ? [...(r.hits ?? [])].some((h) => !shared.seen.has(h)) : hitKey(r.hits) !== e.base; // with onDiff: a change moves when it hits an outcome no input hit before (one that leaves the frontier for a region the draws knew does not)
+    const moved = (shared ? [...(r.hits ?? [])].some((h) => !shared.seen.has(h)) : hitKey(r.hits) !== e.base) || splitMoved(e.hits, r.hits ?? new Set()); // with onDiff: a change moves when it hits an outcome no input hit before (one that leaves the frontier for a region the draws knew does not)
     if (shared) for (const h of r.hits ?? []) shared.seen.add(h);
     if (!moved) { const n = (e.still.get(o.leaf) ?? 0) + 1; e.still.set(o.leaf, n); if (n >= 2) e.inert.add(o.leaf); }
     const fresh = [...r.hits].filter((h) => T.has(h) && !reached.has(h));
-    if (!fresh.length && o.c.unblock && r.further && keep) { stack.push({ recipe, base: hitKey(r.hits), ops: null }); continue; } // (lane w9bm) an unblock change that took the run further is climbed: the gates past the answer that stopped it come next
+    if (!fresh.length && o.c.unblock && r.further && keep) { stack.push({ recipe, base: hitKey(r.hits), hits: r.hits, ops: null }); continue; } // (lane w9bm) an unblock change that took the run further is climbed: the gates past the answer that stopped it come next
     if (fresh.length) {
       fresh.forEach((h) => reached.add(h));
       kept.push({ recipe: recipeText(recipe), reached: fresh });
-      if (keep) stack.push({ recipe, base: hitKey(r.hits), ops: null });
+      if (keep) stack.push({ recipe, base: hitKey(r.hits), hits: r.hits, ops: null });
       if (reached.size === T.size) return summary('every target branch reached');
     }
   }

@@ -113,7 +113,7 @@ whose bytes are not the candidate's names no unit. The rows' cache key includes 
 
 ## Tests
 
-`tests/pairs/new_unit_fault`, `new_unit_shape`, `new_unit_test` (candidate-only rows with `records` and `absent` in
+`tests/pairs/new_unit_fault`, `new_unit_shape`, `new_unit_pr_tests` (candidate-only rows with `records` and `absent` in
 expect.json, read by tests/run.mjs), and `tests/w1h-new-units.mjs [--break]`: every pair green; under `--break` each of
 the nine mechanisms turns its pair red. Each pair was red before the mechanism existed (the result file). A break is a
 change outside the mechanism's own input: the pair's unit and its input stay the same, the switched-off reading of the

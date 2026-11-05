@@ -2413,6 +2413,53 @@ function translateOnce(file, fnName, opts = {}) {
     walk(body);
     return ok;
   }
+  // the order of a part `key` of a value whose order is `base` (e: the part's expression, for an own part's reading)
+  function partOrder(base, k, e, opts) {
+    if (base.k === 'own' || base.k === 'why' || base.k === 'needs') return base;
+    if (base.k === 'none') return own(e, opts); // a part of a value that holds no record the unit built: the outside's or the receiver's own
+    if (base.k === 'each') return base.of;
+    if (base.k === 'obj') { const hit = k !== null && base.keys.find(([n]) => n === k); return hit ? hit[1] : orderWhy('a part of a built record read by a key this reading does not name'); }
+    if (base.k === 'arr') { const plain = base.items.filter((x) => x.k !== 'spread'); return base.items.every((x) => x.k !== 'spread') && plain.length && plain.every((x) => sigText(x) === sigText(plain[0])) ? plain[0] : orderWhy('an element of a built array whose records differ in key order'); }
+    return orderWhy(`\`${e.getText(sf).slice(0, 40)}\`, a part of a value this reading cannot name`);
+  }
+  const partKey = (e) => (ts.isPropertyAccessExpression(e) ? e.name.text : (ts.isStringLiteralLike(unwrapE(e.argumentExpression)) ? unwrapE(e.argumentExpression).text : null));
+  // (lane w9dd) the result of a same-file call whose every return hands back a parameter, a path of named fields of one,
+  // or a copy `{ ...x }` of either (`return p`, `return p.owner`, `return { ...p }`): the records it answers are the
+  // caller's argument's, so the order is that argument's as the caller reads it (an own object as itself, a built record
+  // with its order), down the same path. A callee that builds a record, writes or reorders what it is handed, rebinds the
+  // parameter, or is handed no argument for it keeps the refusal (null) (tests/break.mjs callee-return-order)
+  function calleeReturnOrder(call, opts, seen) {
+    const u = sameFileCallUnit(call), fnNode = u?.fn ?? u?.node, body = fnNode?.body;
+    if (!body || !fnNode.parameters || seen.has(fnNode) || call.arguments.some(ts.isSpreadElement)) return null;
+    const params = [...fnNode.parameters];
+    const outs = [];
+    if (!ts.isBlock(body)) outs.push(body);
+    else { let bare = false; const w = (n) => { if (bare || (n !== body && ts.isFunctionLike(n))) return; if (ts.isReturnStatement(n)) { if (n.expression) outs.push(n.expression); else bare = true; } ts.forEachChild(n, w); }; w(body); if (bare) return null; }
+    if (!outs.length) return null;
+    const syms = new Set(params.map((q) => (ts.isIdentifier(q.name) ? checker.getSymbolAtLocation(q.name) : null)).filter(Boolean));
+    let rebound = false; const rb = (n) => { if (rebound) return; if (ts.isBinaryExpression(n) && assignOp(n.operatorToken.kind) && ts.isIdentifier(unwrapE(n.left)) && syms.has(checker.getSymbolAtLocation(unwrapE(n.left)))) rebound = true; ts.forEachChild(n, rb); }; rb(body);
+    if (rebound) return null;
+    if (reorderedTypes(fnNode).length) return null; // the callee writes or deletes a key of something (its own or what it is handed): the order it answers is not the argument's as handed
+    seen.add(fnNode);
+    try {
+      let got = null;
+      for (let x of outs) {
+        x = unwrapE(x);
+        if (ts.isObjectLiteralExpression(x) && x.properties.length === 1 && ts.isSpreadAssignment(x.properties[0])) x = unwrapE(x.properties[0].expression); // a copy keeps the source's order
+        const path = [];
+        while (ts.isPropertyAccessExpression(x) || ts.isElementAccessExpression(x)) { const k = partKey(x); if (k === null || (ts.isPropertyAccessExpression(x) && ts.isPrivateIdentifier(x.name))) return null; path.unshift(x); x = unwrapE(x.expression); }
+        if (!ts.isIdentifier(x)) return null;
+        const i = params.findIndex((q) => ts.isIdentifier(q.name) && !q.dotDotDotToken && checker.getSymbolAtLocation(q.name) === checker.getSymbolAtLocation(x));
+        if (i < 0 || i >= call.arguments.length) return null;
+        let o = keyOrderOf(call.arguments[i], opts, seen);
+        for (const p of path) o = partOrder(o, partKey(p), call, opts);
+        if (o.k === 'why' || o.k === 'needs') return null;
+        if (got && sigText(got) !== sigText(o)) return null; // two returns answering records of two orders
+        got ??= o;
+      }
+      return got;
+    } finally { seen.delete(fnNode); }
+  }
   function keyOrderOf(e, opts = {}, seen = new Set()) {
     e = unwrapE(e);
     if (ts.isAwaitExpression(e)) { const x = unwrapE(e.expression); return ts.isCallExpression(x) && !sameFileCallUnit(x) ? OWN : keyOrderOf(x, opts, seen); }
@@ -2471,15 +2518,7 @@ function translateOnce(file, fnName, opts = {}) {
       if (s.k === 'obj' || s.k === 'arr' || s.k === 'each') return keptKeys(sym, d, s, body) ? s : orderWhy(`\`${e.text}\`, a record the unit builds and then passes, stores, aliases or reorders`);
       return s;
     }
-    if (ts.isPropertyAccessExpression(e) || ts.isElementAccessExpression(e)) {
-      const base = keyOrderOf(e.expression, opts, seen);
-      if (base.k === 'own' || base.k === 'why' || base.k === 'needs') return base;
-      if (base.k === 'none') return own(e, opts); // a part of a value that holds no record the unit built: the outside's or the receiver's own
-      if (base.k === 'each') return base.of;
-      if (base.k === 'obj') { const k = ts.isPropertyAccessExpression(e) ? e.name.text : (ts.isStringLiteralLike(unwrapE(e.argumentExpression)) ? unwrapE(e.argumentExpression).text : null); const hit = k !== null && base.keys.find(([n]) => n === k); return hit ? hit[1] : orderWhy('a part of a built record read by a key this reading does not name'); }
-      if (base.k === 'arr') { const plain = base.items.filter((x) => x.k !== 'spread'); return base.items.every((x) => x.k !== 'spread') && plain.length && plain.every((x) => sigText(x) === sigText(plain[0])) ? plain[0] : orderWhy('an element of a built array whose records differ in key order'); }
-      return orderWhy(`\`${e.getText(sf).slice(0, 40)}\`, a part of a value this reading cannot name`);
-    }
+    if (ts.isPropertyAccessExpression(e) || ts.isElementAccessExpression(e)) return partOrder(keyOrderOf(e.expression, opts, seen), partKey(e), e, opts);
     if (ts.isConditionalExpression(e) || (ts.isBinaryExpression(e) && [K.QuestionQuestionToken, K.BarBarToken, K.AmpersandAmpersandToken].includes(e.operatorToken.kind))) {
       if (opts.pick?.has(e)) return keyOrderOf(opts.pick.get(e) ? e.whenTrue : e.whenFalse, opts, seen); // a choice the order term decides (keyOrderTop)
       const a = keyOrderOf(ts.isConditionalExpression(e) ? e.whenTrue : e.left, opts, seen), b = keyOrderOf(ts.isConditionalExpression(e) ? e.whenFalse : e.right, opts, seen);
@@ -2494,6 +2533,7 @@ function translateOnce(file, fnName, opts = {}) {
     }
     if (ts.isCallExpression(e)) {
       const f = e.expression, text = f.getText(sf);
+      if (sameFileCallUnit(e) && !broken('callee-return-order')) { const r = calleeReturnOrder(e, opts, seen); if (r) return r; }
       if (sameFileCallUnit(e) || (ts.isIdentifier(f) && originOf(checker, f, sf, currentUnit?.node ?? null).kind === 'unit')) { const r = calleeKeyOrder(e, opts, seen); if (r) return r; return orderWhy(`the result of the same-file call \`${text.slice(0, 40)}\`, a record it builds in an order this reading does not hold`); }
       if (text === 'structuredClone' && e.arguments.length >= 1) return keyOrderOf(e.arguments[0], opts, seen); // a copy keeps the source's order
       if (ts.isPropertyAccessExpression(f) && !isAny(typeOf(f.expression)) && isArrayLike(checker, baseOf(typeOf(f.expression)))) {
@@ -2734,7 +2774,32 @@ function translateOnce(file, fnName, opts = {}) {
         const u = sameFileCallUnit(c), q = u?.params?.[c.arguments.indexOf(x)];
         return !!q && !q.dotDotDotToken && !paramReadsOrder(u, q);
       };
-      const walk = (x) => { if (reads) return; if (ts.isIdentifier(x) && x !== nm && checker.getSymbolAtLocation(x) === sym && !fieldOnly(x) && !handedOn(x)) reads = true; ts.forEachChild(x, walk); };
+      // (lane w9dd) a destructuring of the parameter into names whose values hold no record (`const { a, b = 1 } = o`):
+      // the field reads it is, each by its name, no rest copying the keys (tests/break.mjs param-pattern-order)
+      const patternOnly = (x) => {
+        const d = x.parent;
+        if (broken('param-pattern-order') || !d || !ts.isVariableDeclaration(d) || d.initializer !== x || !ts.isObjectBindingPattern(d.name)) return false;
+        const leaves = (pat) => pat.elements.every((el) => !el.dotDotDotToken && (!el.propertyName || ts.isIdentifier(el.propertyName) || ts.isStringLiteralLike(el.propertyName)) && (ts.isIdentifier(el.name) ? (() => { const t = typeOf(el.name); return !!t && !isAny(t) && !orderBearing(t); })() : ts.isObjectBindingPattern(el.name) && leaves(el.name)));
+        return leaves(d.name);
+      };
+      // (lane w9dd) a method of a built-in container (an array, a Map, a Set) on the parameter or a field path of it,
+      // handed no function and answering a value that holds no record (`xs.push(r)`, `xs.length`, `m.has(k)`): it stores
+      // or tests, never shows a key order (a record it stores is the callee's own, read at the call by reorderedTypes);
+      // a callback (it is handed the elements) or an answer that holds a record reads (tests/break.mjs param-container-order)
+      const containerOnly = (x) => {
+        if (broken('param-container-order')) return false;
+        let top = x;
+        while (top.parent && ((ts.isPropertyAccessExpression(top.parent) && top.parent.expression === top && !ts.isPrivateIdentifier(top.parent.name)) || (ts.isElementAccessExpression(top.parent) && top.parent.expression === top && ts.isStringLiteralLike(top.parent.argumentExpression))) && !(top.parent.parent && ts.isCallExpression(top.parent.parent) && top.parent.parent.expression === top.parent)) top = top.parent;
+        const m = top.parent, c = m?.parent;
+        if (!m || !ts.isPropertyAccessExpression(m) || m.expression !== top || !c || !ts.isCallExpression(c) || c.expression !== m) return false;
+        const rt = typeOf(top); if (!rt || isAny(rt)) return false;
+        const b = baseOf(rt);
+        if (!(isArrayLike(checker, b) || isMapT(b) || isSetT(b))) return false;
+        if (c.arguments.some((a) => ts.isFunctionLike(a) || ts.isSpreadElement(a) || (() => { const t = typeOf(a); return !t || isAny(t) || t.getCallSignatures().length > 0; })())) return false;
+        const out = typeOf(c);
+        return !!out && !isAny(out) && !orderBearing(out);
+      };
+      const walk = (x) => { if (reads) return; if (ts.isIdentifier(x) && x !== nm && checker.getSymbolAtLocation(x) === sym && !fieldOnly(x) && !handedOn(x) && !patternOnly(x) && !containerOnly(x)) reads = true; ts.forEachChild(x, walk); };
       if (body) walk(body);
     }
     paramOrderCache.set(p, reads);

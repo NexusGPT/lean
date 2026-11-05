@@ -4,5 +4,7 @@
   "scope": [],
   "equal": {},
   "b": { "refKey": "WITNESS" },
-  "search": { "refKey": { "off": "PASS-bounded", "on": "WITNESS" } }
+  "search": { "refKey": { "off": "PASS-bounded", "on": "WITNESS" } },
+  "break": [{ "mechanism": "search-split-target", "b": { "refKey": "PASS-bounded" } }],
+  "splitWhy": "Each side's two outcomes of the changed condition are reached on inputs where the sides agree (an id of 0, of 1): after w9bm's meets set the kind to \"user\" early, the search stopped there, every branch reached, before the id's boundaries. The split target (exec/search.mjs searchPlan, lane w9dd) is the input on which the two conditions answer differently; the search goes on toward it and finds 2^53."
 }

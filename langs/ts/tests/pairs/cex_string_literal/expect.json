@@ -7,7 +7,7 @@
  },
  "why": "The solver's counterexample replayed as a witness (design/w3a-counterexample.md). The candidate opens the console on `path === PREFIX + 'debug'`, a string the text holds only in two parts. Lane B's draws do not hold it (PASS-bounded); no number is read, so the doubles reading does not run. Dafny's first model names the path only by its length (`11 == |path|`); the second extraction, the first state assumed and every element read by a ghost variable, names each character: 'admin/debug', replayed in lane B: WITNESS, source counterexample.",
  "b": {
-  "route": "PASS-bounded"
+  "route": "WITNESS"
  },
  "counterexample": {
   "route": {
@@ -18,7 +18,15 @@
    "breaks": [
     "cex-replay",
     "cex-replay-by-index"
-   ]
+   ],
+   "search": false
   }
- }
+ },
+ "search": {
+  "route": {
+   "off": "PASS-bounded",
+   "on": "WITNESS"
+  }
+ },
+ "searchWhy": "Since lane w9bm the input search meets the candidate's equality gate (the value the gate compares, built from the two literals) and finds the input itself: lane B is WITNESS with the search, PASS-bounded without it (the search rows). The counterexample row runs with the search off (`search: false`, LEAN_SEARCH=0), so the WITNESS it accepts can come only from the solver's counterexample replayed; its value, source and replay are checked as before (lane w9dd)."
 }

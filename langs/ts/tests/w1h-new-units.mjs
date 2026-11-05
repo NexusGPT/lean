@@ -18,7 +18,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const PAIRS = {
   new_unit_fault: ['declared-edges', 'declared-throws', 'admitted-input', 'closed-call'],
   new_unit_shape: ['declared-shape', 'shape-drives'],
-  new_unit_test: ['pr-tests', 'closed-test', 'platform-gap'],
+  new_unit_pr_tests: ['pr-tests', 'closed-test', 'platform-gap'], // its own name: new_unit_test is exec/new-test.mjs's pair (f5d944bacc wrote that one over this one's expect.json)
 };
 if (process.argv.includes('--pr')) process.exit(prCheck());
 const brk = process.argv.includes('--break');

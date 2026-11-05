@@ -1,1 +1,1 @@
-export function refused(xs: number[]): number { var n = xs.length + 2; return n; }
+export function refused(xs: number[]): number { const n = eval("xs.length") as number; return n + 2; }
