@@ -274,6 +274,7 @@ export const MECHANISMS = {
   // lane w9cn2 (design/w9cn2-var-hoisting.md; the pair var_hoisting drives both): one switch per rule of the reading
   'var-hoist': 'var-scope.mjs declare: a hoisted binding read before every declaration starts with no value (an unknown, as a `let` with no start value reads) instead of undefined (rule 1, lane w9cn2)',
   'var-one-binding': 'var-scope.mjs plainList: a `var` declared in a loop is a `let` where it stands, one binding per turn, though the loop reads the last turn\'s value or makes closures over it (rule 2, lane w9cn2)',
+  'model-identity': 'translate/identity.mjs with translate.mjs identityTest, identitySearch and conformance/bridge.mjs sharedWritten: the value reading compares two objects by their contents (===, !==, Object.is, includes and indexOf over object elements) and the conformance step reads one object at two places of a written input as two trees (lane w9de; pairs identity_copy, identity_alias, tests/model-identity.mjs)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';

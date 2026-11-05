@@ -58,6 +58,7 @@ import { readHandler, mentionsParam, localsOf } from '../handlers.mjs';
 import { cellWrite, captureKind, heldFunction } from '../react.mjs'; import { mentions } from '../handlers.mjs'; // a ref cell write in a held function: a cell step of the handler (design/ref-cell.md)
 import { generatorReading, asyncGenerator, steppedAsyncLoop } from '../generators.mjs';
 import { makeHeap } from './heap.mjs';
+import { identityReading, objectTyped } from './identity.mjs'; // the value reading's identity tests, decided from origins (design/model-identity.md)
 import { opaqueGrade, gradedRule, opaqueText, opaqueKey, opaqueForm, opaqueEntry, opaqueLine, statementCount, isReference, blockStart, heapOperation } from './opaque.mjs';
 import { broken } from '../break.mjs'; // the opacity ladder (design/w1a-opaque-mutation.md)
 import { ASYNC_OPAQUE, stepWrites, reachedFunctions } from '../opaque-async.mjs'; // the async family's expression steps (design/w1d-opaque-async.md)
@@ -476,6 +477,7 @@ function translateOnce(file, fnName, opts = {}) {
   }
   // ----- references, layer 2: the heap core (heap.mjs) is planned over the final order; its units are emitted there -----
   const reachOf = analyze('reach', () => makeReach(checker, sf));
+  const identity = identityReading(checker, sf); // object identity in the value reading: an identity test is decided from the operands' origins, never their contents
   const heapT = core ? makeHeap({ ts, checker, sf, fns, dn, fname: (n) => fname(n), isReal: real, recursive: recursiveUnits, typeOf: (n) => typeOf(n), suffix: sfx, helper: (k, t) => helper(k, t), bitwise: (n, ex) => bitwiseOf(n, ex), external: (n, ps, r) => external(n, ps, r), defineFields: classFieldsDefine(given.program.getCompilerOptions()), keyOrder: (a, u) => heapKeyOrder(a, u) }) : null; // every unit's identity guard (layer 1) is read through the heap translator; its core is planned only under --heap
   const heapHyps = [];
   const superObligations = new Set(); // `<unit>\u0000<method>`: a `super.m()` whose base code may change the receiver behind its transition: an obligation (design/inherited-method.md)
@@ -4195,6 +4197,7 @@ lemma JsMaskJoinEq(u: bv32, m: bv32) ensures u & ((m << 1) | 1) == (u & 1) | (((
     const map = { [K.EqualsEqualsEqualsToken]: '==', [K.ExclamationEqualsEqualsToken]: '!=', [K.EqualsEqualsToken]: '==', [K.ExclamationEqualsToken]: '!=' };
     const o = map[op] ?? n.operatorToken.getText(sf);
     const lt0 = typeOf(n.left), rt0 = typeOf(n.right);
+    if (map[op] && objectTyped(checker, lt0) && objectTyped(checker, rt0) && !broken('model-identity')) return identityTest(n, o === '!='); // two objects: identity (7.2.15 IsStrictlyEqual; 7.2.14 == on two objects is the same test), never their contents
     if ((op === K.EqualsEqualsToken || op === K.ExclamationEqualsToken) && !(isAny(lt0) || isAny(rt0))) { // loose equality between primitives: the ECMAScript coercion table (7.2.14), member by member on a union, with the one uninterpreted ToNumber that Number(s) uses
       const dl = dtype(lt0, n.left), dr = dtype(rt0, n.right);
       if (dl !== dr || isOptional(lt0) || isOptional(rt0) || sums.has(dl)) {
@@ -4255,6 +4258,34 @@ lemma JsMaskJoinEq(u: bv32, m: bv32) ensures u & ((m << 1) | 1) == (u & 1) | (((
       return `(${l} ${o} ${r})`;
     }
     return `(${expr(n.left)} ${o} ${expr(n.right)})`;
+  }
+  // an identity test of two objects in the value reading (translate/identity.mjs): decided from the operands' origins
+  // (the same parameter or allocation: true; an allocation of the unit against any other origin: false), else one
+  // uninterpreted test over the two values, the same term on both sides of a lemma, which proves nothing about contents
+  const keepEffects = (parts, value) => (parts.every(identity.plain) ? value : `(${parts.map((e) => `var id${tempCount++}_ := ${expr(e)};`).join(' ')} ${value})`);
+  function identityTest(n, negated) {
+    const d = identity.decide(n.left, n.right, identity.functionOf(n));
+    if (d !== null) return keepEffects([n.left, n.right], String(negated ? !d : d));
+    const lt = typeOf(n.left), rt = typeOf(n.right);
+    const l = isOptional(lt) ? rawOperand(n.left) : expr(n.left), r = isOptional(rt) ? rawOperand(n.right) : expr(n.right);
+    const test = `${external('identical', [dtype(lt, n.left), dtype(rt, n.right)], 'bool')}(${l}, ${r})`;
+    return negated ? `!${test}` : test;
+  }
+  // an array's includes, indexOf or lastIndexOf of an object (23.1.3.16 SameValueZero, 23.1.3.17, 23.1.3.20
+  // IsStrictlyEqual): an array literal's elements decided one by one (identity.mjs decideSearch); else the identity test
+  // per element, the one uninterpreted test `===` reads, so `xs.includes(b)` and `xs.some((x) => x === b)` are one term
+  function identitySearch(n, recv, R, A, name) {
+    const x = n.arguments[0];
+    const d = n.arguments.length === 1 ? identity.decideSearch(recv, x, name, identity.functionOf(n)) : null;
+    if (d) return keepEffects([recv, x], d.value < 0 ? '(-1)' : String(d.value));
+    const T = dtype(typeOf(x), x);
+    const xs = `xs${tempCount++}_`, ix = `ix${tempCount++}_`;
+    const same = `((e_: ${A}) => ${external('identical', [A, T], 'bool')}(e_, ${ix}))`;
+    if (n.arguments.length > 1) return `${external(`identity_${name}_from`, [`seq<${A}>`, T, NUM], NUM)}(${R}, ${expr(x, elemType(recv))}, ${expr(n.arguments[1])})`; // a start index: one uninterpreted search
+    if (name === 'includes') return `(var ${xs} := ${R}; var ${ix} := ${expr(x, elemType(recv))}; exists ii_ :: 0 <= ii_ < |${xs}| && ${same}(${xs}[ii_]))`;
+    const hit = name === 'indexOf' ? `${helper('FindIndex', [A])}(${xs}, ${same})` : `(var k_ := ${helper('FindIndex', [A])}(${helper('Reverse', [A])}(${xs}), ${same}); if k_ < 0 then -1 else |${xs}| - 1 - k_)`;
+    const r = `(var ${xs} := ${R}; var ${ix} := ${expr(x, elemType(recv))}; ${hit})`;
+    return real && name === 'lastIndexOf' ? `(${r} as real)` : r;
   }
   // an operand kept in its declared (Option) form
   // the unit's optional parameter declared `any` is an Option<Any> slot (emitUnit), while its reads are typed any
@@ -5743,6 +5774,7 @@ lemma JsMaskJoinEq(u: bv32, m: bv32) ensures u & ((m << 1) | 1) == (u & 1) | (((
       const schema = n.arguments.map((a) => absenceSchema(typeOf(a))).join('|');
       return externalCall(`JSON_stringify${schema.replace(/\|/g, '') ? '_absence_' + hash(schema) : ''}`, n, [...n.arguments]);
     }
+    if (!awaited && ts.isIdentifier(recv) && recv.text === 'Object' && name === 'is' && n.arguments.length === 2 && !n.arguments.some(ts.isSpreadElement) && objectTyped(checker, typeOf(n.arguments[0])) && objectTyped(checker, typeOf(n.arguments[1])) && originOf(checker, recv, sf, currentUnit?.node ?? null).kind === 'global' && !broken('model-identity')) return identityTest({ left: n.arguments[0], right: n.arguments[1], parent: n, pos: n.pos }, false); // 20.1.2.13 SameValue on two objects: identity
     if (!awaited && ts.isIdentifier(recv) && recv.text === 'Object' && originOf(checker, recv, sf, currentUnit?.node ?? null).kind === 'global' && ['keys', 'values', 'entries'].includes(name)) {
       const ordered = dictEnumeration(n, name); // a dictionary: its keys in property order, read from the carrier
       if (ordered !== null) return ordered;
@@ -5789,8 +5821,8 @@ lemma JsMaskJoinEq(u: bv32, m: bv32) ensures u & ((m << 1) | 1) == (u & 1) | (((
         case 'every': return `(forall ii_ :: 0 <= ii_ < |${R}| ==> ${lambda1(cb, 1)}(${R}[ii_]))`;
         case 'find': return foundValue(`${helper('Find', [A()])}(${R}, ${lambda1(cb, 1)})`, et(), typeOf(n), n);
         case 'findIndex': return `${helper('FindIndex', [A()])}(${R}, ${lambda1(cb, 1)})`;
-        case 'includes': return `(${expr(n.arguments[0], elemType(recv))} in ${R})`;
-        case 'indexOf': return `${helper('IndexOf', [A()])}(${R}, ${expr(n.arguments[0], elemType(recv))})`;
+        case 'includes': return objectTyped(checker, et()) && !broken('model-identity') ? identitySearch(n, recv, R, A(), name) : `(${expr(n.arguments[0], elemType(recv))} in ${R})`;
+        case 'indexOf': return objectTyped(checker, et()) && !broken('model-identity') ? identitySearch(n, recv, R, A(), name) : `${helper('IndexOf', [A()])}(${R}, ${expr(n.arguments[0], elemType(recv))})`;
         case 'slice': return `${helper('Slice', [A()])}(${R}, ${n.arguments[0] ? expr(n.arguments[0]) : '0'}, ${n.arguments[1] ? expr(n.arguments[1]) : `|${R}|`})`;
         case 'concat': { const S = seqOf(recv); return n.arguments.length ? `(${[S, ...n.arguments.map(seqOf)].join(' + ')})` : arrayCopyOf(recv, S, n); } // `x.concat()`: a new array (23.1.3.1 ArraySpeciesCreate) holding x's elements
         case 'join':
@@ -5808,6 +5840,7 @@ lemma JsMaskJoinEq(u: bv32, m: bv32) ensures u & ((m << 1) | 1) == (u & 1) | (((
         case 'toReversed': return `${helper('Reverse', [A()])}(${arrayCopyOf(recv, R, n)})`; // 23.1.3.33: the reverse of a copy (xs.reverse() reverses xs and returns xs itself)
         case 'findLast': return foundValue(`${helper('Find', [A()])}(${helper('Reverse', [A()])}(${R}), ${lambda1(cb, 1)})`, et(), typeOf(n), n); // 23.1.3.11: the first match from the end
         case 'findLastIndex': case 'lastIndexOf': { // 23.1.3.12, 23.1.3.20: the index of the first match from the end, counted from the start
+          if (name === 'lastIndexOf' && objectTyped(checker, et()) && !broken('model-identity')) return identitySearch(n, recv, R, A(), name);
           const v = `lx${tempCount++}_`, k = `lk${tempCount++}_`;
           const hit = name === 'findLastIndex' ? `${helper('FindIndex', [A()])}(${helper('Reverse', [A()])}(${v}), ${lambda1(cb, 1)})` : `${helper('IndexOf', [A()])}(${helper('Reverse', [A()])}(${v}), ${expr(n.arguments[0], elemType(recv))})`;
           const r = `(var ${v} := ${R}; var ${k} := ${hit}; if ${k} < 0 then -1 else |${v}| - 1 - ${k})`;
