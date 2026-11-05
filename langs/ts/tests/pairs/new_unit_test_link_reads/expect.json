@@ -1,0 +1,24 @@
+{
+ "why": "lane w9dj (design/w9dj-link-reads.md): the linker's reads are the linker's. labels.ts and ids.ts both import `randomUUID` from node:crypto, so the loader's synthetic modules read the binding twice at link; labelFor reads `fallback`, a let set at load, and asks the world nothing. Before, the second read counted as loading asking the world, the let's note carried no package a stub answers (node:crypto is modelled), and every case was refused on the unit's reach (a module binding the call reads was set at load, and loading asked the world): cline#13857's class, where `get module:node:crypto.randomUUID` came from two importers. Now the loader marks its reads (fake.mjs record `link`), the readers skip them, and the test is proposed with no load stub. LEAN_BREAK=w9dj-link-reads: the loader marks nothing, the readers fall back to the first-read rule, the refusal returns.",
+ "candidateOnly": [
+  {
+   "file": "labels.ts",
+   "unit": "labelFor",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "check": {
+      "failed": 0,
+      "world": 0
+     },
+     "statements": {
+      "missed": []
+     }
+    }
+   ]
+  }
+ ]
+}

@@ -13,7 +13,7 @@ import { platformAnswered } from './fakes/web/platform.mjs';
 import { isWorldGlobal, trapAnswered, freeNameAnswered, globalKind, lackingKind, lackingAnswered, moduleKind, quietModule, LOADER_NAMES, BUILTIN_MODELLED, wrapperPrelude, noteWorld, worldRows, mergeWorldRows, registerSandbox, pathKind, assetModule, generatedOutput, installedPath } from './world.mjs'; // (lane w9cs) one model of a value from the outside world (design/w9cs-world-model.md)
 import { bootstrapGlobal, definingFile } from './repo-map.mjs'; // (lane w9cp) a global the repository declares and one pure file of it defines
 import { admitted, member, mismatch, declaration, declaredThrow, edgePlan, edgeInput, refusalAt } from './declared.mjs';
-import { runTests, TEST_MODULES } from './new-tests.mjs';
+import { runTests, TEST_MODULES, ofRunner } from './new-tests.mjs'; // (lane w9dj) ofRunner: the runner's own surface, shared with the writer
 import { specOf, argsFor, HANDED_CALL } from './spec.mjs';
 import { inputsFor } from './gen.mjs';
 import { branchTable, reachTable, probeKeys, branchMarks, unitBranches } from './search.mjs';
@@ -273,7 +273,15 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
   // (lane w9cy) the environment of the unit's package, set up before its module links: the kind's host objects, the
   // runner's globals, the declared values, the setup files loaded (run.mjs sandbox installEnvironment); its aliases
   // resolve the imports below (resolveModule); the row of the run names it (runNew: new:environment)
+  const traceStart = env.trace.length;
   { const wasLoading = env.loading; env.loading = true; try { activeReading = host.environment(path.resolve(file)); } finally { env.loading = wasLoading; } lastEnvironment = { reading: activeReading, did: env.environmentDid }; }
+  // (lane w9dj, design/w9dj-link-reads.md) the entries the environment's install made (the setup files the runner loads
+  // before every test file, run.mjs installEnvironment) are the runner's: the module's load trace starts past them, and a
+  // script's run (scriptCases) reads its own trace past them too (`environmentEntries`). The runner's own surface for the
+  // readers (`runner`: new-tests.mjs ofRunner) is the globals the test configuration declares for it.
+  // LEAN_BREAK=w9dj-environment-trace: the environment's entries stay on the trace, as before
+  const environmentMark = broken('w9dj-environment-trace') ? traceStart : env.trace.length;
+  const runner = { globals: new Set(activeReading?.globals?.runner ?? []) };
   if (newProbes) vm.runInContext('globalThis', host.ctx)[newProbes.stateName] = env.siteState; // the probes' state (new-unit tests)
   if (extra.globals) { const g = vm.runInContext('globalThis', host.ctx); for (const [k, v] of Object.entries(extra.globals)) g[k] = v; }
   extra.onContext?.(vm.runInContext('globalThis', host.ctx)); // (lane w9al) a proposed test's stubs set the unit's globals (new-tests.mjs makeMocks)
@@ -288,7 +296,9 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
     noteWorld(env, kind, specifier, 'load', kind === 'builtin' && BUILTIN_MODELLED.has(specifier.startsWith('node:') ? specifier : `node:${specifier}`) ? 'model' : 'handle'); // (lane w9cs) the record's row
     const value = specifier === 'react' ? host.react : /^react\/jsx(-dev)?-runtime$/.test(specifier) ? host.jsxRuntime : env.module(specifier);
     const keys = [...new Set(['default', ...names])];
-    return new vm.SyntheticModule(keys, function () { for (const key of keys) this.setExport(key, key === 'default' ? value : value[key]); }, { context: host.ctx, identifier: `fake:${specifier}` });
+    // (lane w9dj, design/w9dj-link-reads.md) the exports read here are the linker's reads, one set per importer: marked `link` on the trace
+    // (fake.mjs record), so no reader tells them from the program's by their position. LEAN_BREAK=w9dj-link-reads: unmarked, as before
+    return new vm.SyntheticModule(keys, function () { const was = env.linking; env.linking = !broken('w9dj-link-reads'); try { for (const key of keys) this.setExport(key, key === 'default' ? value : value[key]); } finally { env.linking = was; } }, { context: host.ctx, identifier: `fake:${specifier}` });
   }
   function moduleFor(abs) {
     abs = path.resolve(abs);
@@ -425,7 +435,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
       try { mod.evaluate({ timeout: ms }).then(() => { state = 1; }, (e) => { state = 2; failure = e; }); } catch (e) { state = 2; failure = e; }
       for (let turn = 0; turn < BODY_TURNS * 4 && !state; turn++) await new Promise((r) => setImmediate(r));
       { const free = state === 2 && pass < FREE_PASSES ? freeNameOf(failure) : null; if (free) { env.loading = true; retry(free); continue; } }
-      return { exports: {}, fakes: [...fakeNames], loadTrace: [], graph: [...cache.keys()], body: state === 1 ? { state: 'fulfilled' } : state === 2 ? { state: 'rejected', error: failure } : { state: 'pending', at: lastWorld(env) } };
+      return { exports: {}, fakes: [...fakeNames], loadTrace: [], graph: [...cache.keys()], environmentEntries: environmentMark, runner, body: state === 1 ? { state: 'fulfilled' } : state === 2 ? { state: 'rejected', error: failure } : { state: 'pending', at: lastWorld(env) } };
     }
     let evaluation;
     try { evaluation = mod.evaluate({ timeout: ms }); if (!mod.leanAwaitFlag) await evaluation; }
@@ -440,7 +450,8 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
       else if (state === 2) body = { state: 'rejected', reason: String(failure?.message ?? failure).slice(0, 200) };
     }
     const slot = mod.namespace[mod.leanUnitSlot];
-    return { exports: { ...mod.namespace, __lean_units: typeof slot === 'function' ? slot() : slot }, fakes: [...fakeNames], loadTrace: env.trace.slice(), graph: [...cache.keys()], links, kinds, held: () => heldBindings(cache), modelled: env.trace.filter((t) => env.fakeModels?.byPath.get(t.path)).map((t) => t.path), /* (lane w9cq) read off the models' memo of the load's own lookups: env.modelOf would make a model the load never made */ ...(body ? { body } : {}) };
+    const loadTrace = env.trace.slice(environmentMark); // (lane w9dj) the module's own load, past the environment's install
+    return { exports: { ...mod.namespace, __lean_units: typeof slot === 'function' ? slot() : slot }, fakes: [...fakeNames], loadTrace, graph: [...cache.keys()], links, kinds, environmentEntries: environmentMark, runner, held: () => heldBindings(cache), modelled: loadTrace.filter((t) => env.fakeModels?.byPath.get(t.path)).map((t) => t.path), /* (lane w9cq) read off the models' memo of the load's own lookups: env.modelOf would make a model the load never made */ ...(body ? { body } : {}) };
     }
   } catch (error) {
     if (phase === 'evaluation') {
@@ -511,7 +522,7 @@ export async function scriptCases({ abs, options, ms, sources, seed, runs = SCRI
     const graph = graphWorld(loaded, sources); // the module graph's world a stub does not answer (a global read without a trap)
     const pending = [...env.pending.map((x) => x.op), ...(b.state === 'pending' ? [`nothing the body awaits at ${b.at}`] : [])];
     cases.push({ i, script: true, step: null, args: [], reached: newProbes ? newProbes.statements.filter((t) => env.siteState.hits?.has(t)) : null, outcome: b.state === 'rejected' ? { threw: render(b.error) } : { returned: { $undefined: true } }, drives: [], thenable: true, sync: false,
-      world: { answers: env.answers, trace: env.trace.map(({ op, path: p, args }) => ({ op, path: p, args })), pending, graph } });
+      world: { answers: env.answers, trace: env.trace.slice(loaded.environmentEntries ?? 0).map(({ op, path: p, args }) => ({ op, path: p, args })), pending, graph } }); // (lane w9dj) past the environment's install: the setup's requests are the runner's
     env.answers = null;
   }
   return { cases };
@@ -1211,13 +1222,20 @@ const platformTrap = (n) => trapUse(n) && (platformAnswered(n.text) ? BEHAVIOURA
 // variable (fake.mjs, process model), which a test stubs by its value (new-test.mjs surfaceOf `env`); the global named
 // so is no world value read without a trap. LEAN_BREAK=new-test-env: every naming of process is world, as before
 const envRead = (n) => !broken('new-test-env') && n.text === 'process' && ts.isPropertyAccessExpression(n.parent) && n.parent.expression === n && n.parent.name.text === 'env' && (ts.isPropertyAccessExpression(n.parent.parent) || ts.isElementAccessExpression(n.parent.parent)) && n.parent.parent.expression === n.parent;
-// the reads loading made past the linker's own (the linker reads each name it binds once, `get module:<package>.<name>`):
-// a second read, a call or anything else at load is the program asking the world
+// the reads loading made past the linker's own: a call, a write or a read of the program's own at load is the program
+// asking the world. (lane w9dj, design/w9dj-link-reads.md) the linker's reads are marked on the trace (fake.mjs record
+// `link`: the loader's synthetic modules read their exports once per importer, so a binding two files import is read
+// twice, both the linker's), and the runner's own surface (its modules, the globals the test configuration declares for
+// it: new-tests.mjs ofRunner) is the runner's; neither is a request of the program. LEAN_BREAK=w9dj-link-reads: the
+// reads are told by position (the first `get module:<package>.<name>` is the linker's, a second importer's read the
+// program's), as before
+const linkerOrRunner = (t, loaded) => !!t.link || ofRunner(t.path, loaded.runner);
 function loadReads(loaded, faked) {
   const linkReads = new Set(), out = [];
-  for (const { op, path: p } of loaded.loadTrace ?? []) {
-    const link = op === 'get' && [...faked].some((f) => p.startsWith(`module:${f}.`) && !p.slice(`module:${f}.`.length).includes('.'));
-    if (link && !linkReads.has(p)) { linkReads.add(p); continue; }
+  for (const t of loaded.loadTrace ?? []) {
+    const { op, path: p } = t;
+    if (linkerOrRunner(t, loaded)) continue;
+    if (broken('w9dj-link-reads')) { const link = op === 'get' && [...faked].some((f) => p.startsWith(`module:${f}.`) && !p.slice(`module:${f}.`.length).includes('.')); if (link && !linkReads.has(p)) { linkReads.add(p); continue; } }
     out.push(`loading: ${op} ${p}`); if (out.length >= 3) break;
   }
   return out;
@@ -1397,11 +1415,13 @@ const STUB_NAMES = /^names fetch \(/; // a global the writer stubs by name (new-
 // when loading asked anything else (a global, the clock, a builtin no import names), which no module stub answers
 function loadAskedSpecs(loaded, faked) {
   const linkReads = new Set(), specs = new Set(), modelled = new Set(loaded.modelled ?? []);
-  for (const { op, path: p } of loaded.loadTrace ?? []) {
+  for (const t of loaded.loadTrace ?? []) {
+    const { op, path: p } = t;
+    if (linkerOrRunner(t, loaded)) continue; // (lane w9dj) the linker's read, the runner's surface: no request of the program
     if (modelled.has(p)) return null; // a behavioural fake answered it (a file read, the process): a value no handle stub restates
     const spec = [...faked].filter((f) => p === `module:${f}` || p.startsWith(`module:${f}.`)).sort((a, b) => b.length - a.length)[0];
     if (!spec) return null;
-    if (op === 'get' && !p.slice(`module:${spec}.`.length).includes('.') && !linkReads.has(p)) { linkReads.add(p); continue; }
+    if (broken('w9dj-link-reads') && op === 'get' && !p.slice(`module:${spec}.`.length).includes('.') && !linkReads.has(p)) { linkReads.add(p); continue; }
     if (op !== 'get' && op !== 'call' && op !== 'new') return null; // a write, a key listing, a fault: the stub restates no such answer
     specs.add(spec);
   }

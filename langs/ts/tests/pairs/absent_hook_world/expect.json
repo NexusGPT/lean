@@ -1,0 +1,8 @@
+{
+ "why": "A unit that rests on a hook a browser extension sets (exec/bridge.mjs BRIDGE_DENY, worldAbsent/absentAnswer; exec/search.mjs searchWorld past the exit; lane w9dh). connectBackend returns early when `globalThis.__REACT_DEVTOOLS_GLOBAL_HOOK__` is absent; the candidate changes the tag it returns past that guard. The sandbox holds a deny-listed hook absent on every draw, so no draw runs the change and the world search had no answer to move: PASS-bounded on cc324c1c28. The hook's read is now an answer of the world, absent by default; the climb past the exit sets it present (a bridge fake) on both sides and the tags differ (WITNESS, source: world). Under LEAN_BREAK=w9dh-absent-global it is PASS-bounded again.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": { "connectBackend": "WITNESS" },
+ "break": [{ "mechanism": "w9dh-absent-global", "b": { "connectBackend": "PASS-bounded" } }]
+}
