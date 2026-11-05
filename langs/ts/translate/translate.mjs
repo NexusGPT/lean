@@ -2459,6 +2459,7 @@ function translateOnce(file, fnName, opts = {}) {
       if (!d) return own(e, opts);
       const body = currentUnit?.fn?.body ?? currentUnit?.node?.body;
       const local = body && d.getSourceFile() === sf && d.pos >= body.pos && d.end <= body.end;
+      if (ts.isParameter(d) && opts.params?.has(d)) { const po = opts.params.get(d); return po ?? keyOrderOf(d.initializer, opts, seen); } // a callee's parameter read for its result (calleeKeyOrder): the caller's argument, or the default the callee makes
       if (!local || ts.isParameter(d) || ts.isBindingElement(d) || !ts.isVariableDeclaration(d) || ts.isForOfStatement(d.parent?.parent) || ts.isForInStatement(d.parent?.parent)) return own(e, opts);
       if (seen.has(d)) return orderWhy(`\`${e.text}\`, a name read while it is being read`);
       seen.add(d);
@@ -2491,7 +2492,7 @@ function translateOnce(file, fnName, opts = {}) {
     }
     if (ts.isCallExpression(e)) {
       const f = e.expression, text = f.getText(sf);
-      if (sameFileCallUnit(e) || (ts.isIdentifier(f) && originOf(checker, f, sf, currentUnit?.node ?? null).kind === 'unit')) return orderWhy(`the result of the same-file call \`${text.slice(0, 40)}\`, a record it builds in an order this reading does not hold`);
+      if (sameFileCallUnit(e) || (ts.isIdentifier(f) && originOf(checker, f, sf, currentUnit?.node ?? null).kind === 'unit')) { const r = calleeKeyOrder(e, opts, seen); if (r) return r; return orderWhy(`the result of the same-file call \`${text.slice(0, 40)}\`, a record it builds in an order this reading does not hold`); }
       if (text === 'structuredClone' && e.arguments.length >= 1) return keyOrderOf(e.arguments[0], opts, seen); // a copy keeps the source's order
       if (ts.isPropertyAccessExpression(f) && !isAny(typeOf(f.expression)) && isArrayLike(checker, baseOf(typeOf(f.expression)))) {
         const m = f.name.text;
@@ -2512,6 +2513,49 @@ function translateOnce(file, fnName, opts = {}) {
       return own(e, opts); // an outside class: the instance the outside's constructor made
     }
     return orderWhy(`\`${e.getText(sf).slice(0, 40)}\`, a value whose records this reading cannot name`);
+  }
+  // The result of a same-file call `f(a, b)` or `this.m(a)`: the record its body returns, in the order the body builds
+  // it (design/w9cu-language-coverage.md, 7). Read in the callee (currentUnit the callee), every return giving one order
+  // (a choice is not resolved there: its test is the callee's), each plain parameter standing for the caller's argument,
+  // read in the caller; `this` is the caller's receiver (a this-call). An own part read in the callee is the caller's
+  // own object only where the caller reorders nothing its type reaches before the hand (own, in the caller). null where
+  // this reading does not apply: a this-call a subclass may replace, a call through `.call`/`.apply`, a generator, a
+  // callee being read already, a destructured or rest parameter handed a record the caller built. A changed callee is
+  // another term besides (copied-argument's handed_call names the result by the code its callee reaches), so this reading
+  // admits; tests/break.mjs callee-result-order refuses the result again (pair key_order_callee_result: no theorem)
+  function calleeKeyOrder(e, opts, seen) {
+    const f = e.expression;
+    if (!(ts.isIdentifier(f) || (ts.isPropertyAccessExpression(f) && f.expression.kind === K.ThisKeyword && !thisRequest(currentUnit, f.name.text)))) return null;
+    const cu = sameFileCallUnit(e); const fn = cu?.fn ?? cu?.node;
+    if (!fn || !fn.body || fn.asteriskToken || seen.has(fn) || broken('callee-result-order')) return null;
+    const params = new Map();
+    for (const [i, p] of (fn.parameters ?? []).entries()) {
+      const a = e.arguments[i];
+      const ao = a && !ts.isSpreadElement(a) ? keyOrderOf(a, opts, seen) : a ? orderWhy('a spread argument of a same-file call whose result is handed') : NONE;
+      if (ao.k === 'why' || ao.k === 'needs') return ao.k === 'why' ? ao : orderWhy(`\`${a.getText(sf).slice(0, 40)}\`, a choice of orders handed to a same-file call whose result is handed`);
+      if (!a && p.initializer) { params.set(p, null); continue; } // a default: read in the callee
+      if ((!ts.isIdentifier(p.name) || p.dotDotDotToken) && ao.k !== 'none' && ao.k !== 'own') return orderWhy(`a record handed to the destructured or rest parameter of \`${f.getText(sf).slice(0, 40)}\`, whose result is handed`);
+      if (ts.isIdentifier(p.name)) params.set(p, ao);
+    }
+    const rets = [];
+    if (!ts.isBlock(fn.body)) rets.push(fn.body);
+    else { const w = (x) => { if (ts.isFunctionLike(x) || ts.isClassLike(x)) return; if (ts.isReturnStatement(x)) rets.push(x.expression ?? null); ts.forEachChild(x, w); }; w(fn.body); }
+    const saved = currentUnit; currentUnit = cu;
+    const inner = new Set([...seen, fn]);
+    let out = null;
+    try {
+      for (const r of rets) {
+        const o = r ? keyOrderOf(r, { ...opts, noChoice: true, at: opts.at ?? e, pick: undefined, params }, inner) : NONE; // the hand is the caller's: every reordering in the callee runs before it
+        if (o.k === 'why') return o;
+        if (o.k === 'needs') return orderWhy(`the result of the same-file call \`${f.getText(sf).slice(0, 40)}\`, whose key order depends on a choice in its body`);
+        if (o.k === 'none') continue; // no record (absent, a primitive, an any value): handed bare whatever the order beside it, as a choice reads it
+        if (out !== null && sigText(out) !== sigText(o)) return orderWhy(`the result of the same-file call \`${f.getText(sf).slice(0, 40)}\`, whose returns build records of different key orders`);
+        out = o;
+      }
+    } finally { currentUnit = saved; }
+    out ??= NONE;
+    if (sigText(out).includes('*')) { const o = own(e, opts); if (o.k === 'why') return o; } // an own part inside: the caller's own test, at the hand
+    return out.k === 'own' ? OWN : out;
   }
   // the declaration a `new C(...)` constructs: an imported name is the binding it denotes (its import specifier, the
   // first declaration of the alias, is in this file but declares no class), so an imported class is another module's
