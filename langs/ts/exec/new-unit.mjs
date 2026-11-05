@@ -418,7 +418,10 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
   const freeNameOf = (error) => { const e = error instanceof LoadFailure ? error.original : error; let m; try { m = e && e.name === 'ReferenceError' && /^([A-Za-z_$][\w$]*) is not defined$/.exec(String(e.message)); } catch { m = null; } return m && !Object.prototype.hasOwnProperty.call(g, m[1]) && freeNameAnswered(m[1], { defines }) ? m[1] : null; }; // (`g` is read through the bridge proxy, whose `in` draws a bridge name present: the own property tells)
   const hostGlobal = (name) => { const b = bootstrapGlobal(env, host.ctx, name, path.dirname(file)); if (b && b.value !== undefined) { noteWorld(env, 'bootstrap', name, 'load', 'repository'); return b.value; } noteWorld(env, globalKind(name, { defines }), name, 'load', 'handle'); return env.fake(`global:${name}`); };
   const traceMark = env.trace.length, pendingMark = env.pending.length;
-  const retry = (name) => { g[name] = hostGlobal(name); cache.clear(); edges.length = 0; env.trace.length = traceMark; env.pending.length = pendingMark; };
+  // (lane w9do, design/w9do-load-answers.md) what lean answered the reads the module's own load made (fake.mjs readAnswer):
+  // a value a test restates at load (new-unit.mjs loadAsk). LEAN_BREAK=w9do-load-answers: none kept, as before
+  env.loadAnswers = broken('w9do-load-answers') ? null : [];
+  const retry = (name) => { g[name] = hostGlobal(name); cache.clear(); edges.length = 0; env.trace.length = traceMark; env.pending.length = pendingMark; if (env.loadAnswers) env.loadAnswers.length = 0; };
   env.loading = true;
   let phase = 'link';
   try {
@@ -451,7 +454,11 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
     }
     const slot = mod.namespace[mod.leanUnitSlot];
     const loadTrace = env.trace.slice(environmentMark); // (lane w9dj) the module's own load, past the environment's install
-    return { exports: { ...mod.namespace, __lean_units: typeof slot === 'function' ? slot() : slot }, fakes: [...fakeNames], loadTrace, graph: [...cache.keys()], links, kinds, environmentEntries: environmentMark, runner, held: () => heldBindings(cache), modelled: loadTrace.filter((t) => env.fakeModels?.byPath.get(t.path)).map((t) => t.path), /* (lane w9cq) read off the models' memo of the load's own lookups: env.modelOf would make a model the load never made */ ...(body ? { body } : {}) };
+    const out = { exports: { ...mod.namespace, __lean_units: typeof slot === 'function' ? slot() : slot }, fakes: [...fakeNames], loadTrace, graph: [...cache.keys()], links, kinds, environmentEntries: environmentMark, runner, held: () => heldBindings(cache), modelled: loadTrace.filter((t) => env.fakeModels?.byPath.get(t.path)).map((t) => t.path), /* (lane w9cq) read off the models' memo of the load's own lookups: env.modelOf would make a model the load never made */ loadAnswers: env.loadAnswers ?? [], ...(body ? { body } : {}) };
+    // (lane w9do) the load's requests read once, by whoever asks first (unitWorld, the case's record: caseRecord)
+    let ask = null; Object.defineProperty(out, 'ask', { get: () => (ask ??= loadAsk(out, new Set(out.fakes))), enumerable: false });
+    env.lastLoad = out;
+    return out;
     }
   } catch (error) {
     if (phase === 'evaluation') {
@@ -469,7 +476,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
     const link = missing && edges.find(edge => edge.specifier === missing[1]);
     if (link?.commonjs) throw new LoadFailure(error, { phase, environmentClass: 'CommonJS wrapper', link });
     throw new LoadFailure(error, { phase, ...(link ? { link: { ...link, export: missing[2] } } : { environmentClass: 'module preparation' }) });
-  } finally { env.loading = false; }
+  } finally { env.loading = false; env.loadAnswers = null; }
 }
 
 // (lane w9cq, design/w9cq-load-time-world-values.md) the module bindings that hold a handle of lean's world once the graph
@@ -776,7 +783,10 @@ async function runNewInner(opts) {
 // drives called what it handed out (they may write into it). A closed call that drew Math.random carries its draws in its
 // world. (lane w9bh) One shape for the unit's own calls and for an exported caller's (lane w9be callerCases)
 function caseRecord({ i, step, shown, env, observation, decl, threw, thenable, sync, world, answers, graph, requests, callbacks }) {
-  return { i, step, args: shown, reached: newProbes ? newProbes.statements.filter((t) => env.siteState.hits?.has(t)) : null, taken: newProbes && env.siteState.hits ? [...env.siteState.hits].filter((h) => !newProbes.statements.includes(h)) : null, outcome: threw ? { threw: render(observation.raw?.threw), declared: !!declaredThrow(decl, observation.raw?.threw) } : { returned: observation.drives?.length ? observation.outcome.returned : render(observation.raw?.returned) }, drives: drivesOf(observation.drives, env), ...(callbacks?.length ? { callbacks } : {}), thenable, sync,
+  // (lane w9do) what this input's own load answered that a test restates at load, and what closed its load stubs: each
+  // input loads the module afresh, under its own draws (new-test.mjs loadsOf, stubsOf)
+  const ask = graph?.load && env.lastLoad ? env.lastLoad.ask : null;
+  return { i, step, ...(ask && (ask.answers.length || ask.closed.length) ? { load: { answers: ask.answers, closed: ask.closed } } : {}), args: shown, reached: newProbes ? newProbes.statements.filter((t) => env.siteState.hits?.has(t)) : null, taken: newProbes && env.siteState.hits ? [...env.siteState.hits].filter((h) => !newProbes.statements.includes(h)) : null, outcome: threw ? { threw: render(observation.raw?.threw), declared: !!declaredThrow(decl, observation.raw?.threw) } : { returned: observation.drives?.length ? observation.outcome.returned : render(observation.raw?.returned) }, drives: drivesOf(observation.drives, env), ...(callbacks?.length ? { callbacks } : {}), thenable, sync,
     ...(world.length || answers.length || requests.length ? { world: { answers, trace: requests.map(({ op, path: p, args }) => ({ op, path: p, args })), pending: [...observation.pending.map((x) => x.op), ...(observation.drives ?? []).flatMap((d) => (Array.isArray(d.pending) ? d.pending.map((x) => x?.op ?? 'pending') : d.pending ? ['pending'] : []))], graph } } : {}) };
 }
 // the case of an admitted call, or null when the call asked the world and is no case. A call that asked the world is a
@@ -1329,7 +1339,7 @@ function unitWorld(reading, unit, loaded, options = null, { own = false } = {}) 
   // loading asked is answered by every package loading asked, when each is a package the run linked by name; a package
   // binding read without a trap by the package it is (or, a module constant made from packages, the packages its file
   // imports). LEAN_BREAK=w9cq-load-stubs: no entry is noted, so each stays a refusal of the writer (new-test.mjs worldOf)
-  const notes = new Map(), loadSpecs = loadAskedSpecs(loaded, faked);
+  const notes = new Map(), ask = loaded.ask ?? loadAsk(loaded, faked), loadSpecs = ask.specs, loadText = loadNamed(asked, ask); // (lane w9do) every request that closes the load stubs, named
   // The entries shown stay the first three (a repeated one counted), as before. Past them the walk goes on only while
   // every entry so far is one a stub at load answers (`open`), only through owners of the files it had reached by then
   // (reading a new file binds it for the checker: seconds each), and for at most REACH_OWNERS owners; a walk stopped by
@@ -1360,8 +1370,8 @@ function unitWorld(reading, unit, loaded, options = null, { own = false } = {}) 
     if (beyond(o)) break; walked.add(o); read.add(o.getSourceFile());
     const f = o.getSourceFile();
     if (asked.length && rootOf(o) === o) {
-      if (ts.isVariableStatement(o) && (!(o.declarationList.flags & ts.NodeFlags.Const) || o.declarationList.declarations.some((d) => runsAtLoad(d.initializer)))) note(`a module binding the call reads was set at load, and loading asked the world (${at(o)}; ${asked[0]})`, loadSpecs);
-      if (ts.isClassDeclaration(o) && (o.heritageClauses?.some((h) => runsAtLoad(h)) || o.members.some((m) => ts.isPropertyDeclaration(m) && m.modifiers?.some((x) => x.kind === ts.SyntaxKind.StaticKeyword) && runsAtLoad(m.initializer)) || o.members.some((m) => ts.isClassStaticBlockDeclaration(m)))) note(`a class the call reaches runs code at load, and loading asked the world (${at(o)}; ${asked[0]})`, loadSpecs);
+      if (ts.isVariableStatement(o) && (!(o.declarationList.flags & ts.NodeFlags.Const) || o.declarationList.declarations.some((d) => runsAtLoad(d.initializer)))) note(`a module binding the call reads was set at load, and loading asked the world (${at(o)}; ${loadText})`, loadSpecs);
+      if (ts.isClassDeclaration(o) && (o.heritageClauses?.some((h) => runsAtLoad(h)) || o.members.some((m) => ts.isPropertyDeclaration(m) && m.modifiers?.some((x) => x.kind === ts.SyntaxKind.StaticKeyword) && runsAtLoad(m.initializer)) || o.members.some((m) => ts.isClassStaticBlockDeclaration(m)))) note(`a class the call reaches runs code at load, and loading asked the world (${at(o)}; ${loadText})`, loadSpecs);
     }
     const w = (n) => {
       if (full()) return;
@@ -1405,28 +1415,59 @@ function unitWorld(reading, unit, loaded, options = null, { own = false } = {}) 
   if (asked.length) for (const file of files) for (const st of file.statements) {
     if (full()) break;
     if (ts.isImportDeclaration(st) || ts.isExportDeclaration(st) || ts.isFunctionDeclaration(st) || ts.isVariableStatement(st) || ts.isClassDeclaration(st) || ts.isInterfaceDeclaration(st) || ts.isTypeAliasDeclaration(st) || ts.isEnumDeclaration(st) || ts.isModuleDeclaration(st) || ts.isEmptyStatement(st) || ts.isImportEqualsDeclaration(st) || (ts.isExportAssignment(st) && !runsAtLoad(st.expression))) continue;
-    note(`a top-level statement of a file the call reaches runs at load, and loading asked the world (${at(st)}; ${asked[0]})`, loadSpecs);
+    note(`a top-level statement of a file the call reaches runs at load, and loading asked the world (${at(st)}; ${loadText})`, loadSpecs);
   }
-  return withLoad([...new Set(out)], { notes, loadSpecs, loaded, complete: open && !capped });
+  // (lane w9do rule 1) the requests that closed the load stubs, kept beside the entries whenever an entry rests on the load,
+  // so a refusal on any entry names them (new-test.mjs worldOf)
+  const r = withLoad([...new Set(out)], { notes, loadSpecs, loaded, complete: open && !capped });
+  if (ask.closed.length && [...notes.keys()].some((e) => e.includes('the load stubs are closed by'))) Object.defineProperty(r, 'closedBy', { value: ask.closed, enumerable: false });
+  return r;
 }
 const REACH_OWNERS = 64; // (lane w9cq) the owners the walk reads past its first three entries (design/w9cq-load-time-world-values.md)
 const STUB_NAMES = /^names fetch \(/; // a global the writer stubs by name (new-test.mjs STUB_GLOBALS): it does not close the walk
 // (lane w9cq) the packages loading asked past the linker's reads, each by the specifier the run linked it under; null
 // when loading asked anything else (a global, the clock, a builtin no import names), which no module stub answers
-function loadAskedSpecs(loaded, faked) {
-  const linkReads = new Set(), specs = new Set(), modelled = new Set(loaded.modelled ?? []);
-  for (const t of loaded.loadTrace ?? []) {
+// (lane w9do, design/w9do-load-answers.md) read whole: `specs` (null when any entry closes the load stubs), `closed` (every
+// entry that closes them, `op path` once each: rule 1, the refusal names them all) and `answers` (rule 2: a read of a
+// behavioural model a test restates before it imports the unit: an environment variable, `{ kind: 'env', name, value }`
+// (value undefined: absent), or a member of a host global the sandbox models, `{ kind: 'member', global, member, value }`,
+// each as lean answered it at load (fake.mjs readAnswer); the read of the namespace on the way (`process.env`) is no request
+// of its own). Any other request of a model (a file read, a spawn, a call) or of no faked module keeps closing them (rule 3).
+// LEAN_BREAK=w9do-load-answers: no read is restated, as before
+function loadAsk(loaded, faked) {
+  const linkReads = new Set(), specs = new Set(), modelled = new Set(loaded.modelled ?? []), closed = new Set(), answers = new Map();
+  const trace = (loaded.loadTrace ?? []).filter((t) => !linkerOrRunner(t, loaded)); // (lane w9dj) the linker's read, the runner's surface: no request of the program
+  const restated = (t, k) => {
+    if (broken('w9do-load-answers') || t.op !== 'get') return null;
+    const shown = (loaded.loadAnswers ?? []).filter((a) => a.path === t.path).map((a) => a.shown?.returns);
+    if (!shown.length || shown.some((v) => JSON.stringify(v) !== JSON.stringify(shown[0]))) return null; // one value, as every read of it answered
+    const v = shown[0], absent = !!v && typeof v === 'object' && Object.hasOwn(v, '$undefined');
+    // a namespace read on the way to a member the load read next (`process.env` before `process.env.HOME`)
+    if (v && typeof v === 'object' && Object.hasOwn(v, '$fake') && trace.slice(k + 1).some((b) => b.path.startsWith(`${t.path}.`))) return { nav: true };
+    const env = /^module:process\.env\.([^.]+)$/.exec(t.path);
+    if (env) return typeof v === 'string' || absent ? { kind: 'env', name: env[1], value: absent ? undefined : v } : null;
+    const m = memberStub({ op: 'get', path: t.path });
+    return m && plainValue(v) ? { kind: 'member', global: m.global, member: m.member, value: v } : null;
+  };
+  trace.forEach((t, k) => {
     const { op, path: p } = t;
-    if (linkerOrRunner(t, loaded)) continue; // (lane w9dj) the linker's read, the runner's surface: no request of the program
-    if (modelled.has(p)) return null; // a behavioural fake answered it (a file read, the process): a value no handle stub restates
-    const spec = [...faked].filter((f) => p === `module:${f}` || p.startsWith(`module:${f}.`)).sort((a, b) => b.length - a.length)[0];
-    if (!spec) return null;
-    if (broken('w9dj-link-reads') && op === 'get' && !p.slice(`module:${spec}.`.length).includes('.') && !linkReads.has(p)) { linkReads.add(p); continue; }
-    if (op !== 'get' && op !== 'call' && op !== 'new') return null; // a write, a key listing, a fault: the stub restates no such answer
+    const spec = modelled.has(p) ? null : [...faked].filter((f) => p === `module:${f}` || p.startsWith(`module:${f}.`)).sort((a, b) => b.length - a.length)[0];
+    if (!spec) { // a behavioural fake answered it (a file read, the process), or no module the run linked did: a value no handle stub restates, unless the test restates the read
+      const r = restated(t, k);
+      if (!r) closed.add(`${op} ${p}`); else if (!r.nav) answers.set(r.kind === 'env' ? `env:${r.name}` : `member:${r.global}.${r.member}`, r);
+      return;
+    }
+    if (broken('w9dj-link-reads') && op === 'get' && !p.slice(`module:${spec}.`.length).includes('.') && !linkReads.has(p)) { linkReads.add(p); return; }
+    if (op !== 'get' && op !== 'call' && op !== 'new') { closed.add(`${op} ${p}`); return; } // a write, a key listing, a fault: the stub restates no such answer
     specs.add(spec);
-  }
-  return [...specs];
+  });
+  return { specs: closed.size ? null : [...specs], closed: [...closed], answers: [...answers.values()] };
 }
+// a value a test writes as itself: a primitive, or a list or record of them (no handle of lean's world, no function)
+const plainValue = (v, d = 0) => (v === null || ['string', 'number', 'boolean'].includes(typeof v) ? true : d > 8 || typeof v !== 'object' ? false : Array.isArray(v) ? v.every((x) => plainValue(x, d + 1)) : Object.keys(v).every((k) => !k.startsWith('$') && plainValue(v[k], d + 1)));
+// (lane w9do) the entry's text names the load's first request (loadReads) and, when the load stubs are closed, every
+// request that closes them (rule 1). LEAN_BREAK=w9do-load-reasons: the first request only, as before
+const loadNamed = (asked, ask) => (ask && !ask.specs && ask.closed.length && !broken('w9do-load-reasons') ? `${asked[0]}; the load stubs are closed by: ${ask.closed.join(', ')}` : asked[0]);
 // (lane w9cq) a reach's entries with what answers them at load (the notes above), the packages each module stub exports
 // and the module bindings that hold a world handle; kept beside the entries (the array is what every reader reads)
 function withLoad(entries, { notes, loadSpecs, loaded, complete }) {
@@ -1438,6 +1479,7 @@ function withLoad(entries, { notes, loadSpecs, loaded, complete }) {
 // (lane w9cq) two reaches joined (a member's and its constructor's): the entries of both, each note kept
 export function joinWorld(a, b) {
   const out = [...new Set([...a, ...b])];
+  if (a.closedBy || b.closedBy) Object.defineProperty(out, 'closedBy', { value: [...new Set([...(a.closedBy ?? []), ...(b.closedBy ?? [])])], enumerable: false }); // (lane w9do)
   if (!a.load || !b.load) return out;
   const notes = new Map(a.load.notes); for (const [k, v] of b.load.notes) notes.set(k, notes.has(k) && notes.get(k) && v ? [...new Set([...notes.get(k), ...v])] : notes.has(k) ? null : v);
   Object.defineProperty(out, 'load', { value: { notes, loadSpecs: a.load.loadSpecs, links: a.load.links, get held() { return a.load.held; } }, enumerable: false }); // never a spread: `held` reads the graph's exports, only when a handle is bound
