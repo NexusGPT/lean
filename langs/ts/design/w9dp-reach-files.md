@@ -23,3 +23,9 @@ checker (seconds each), which is why a bound stays. LEAN_BREAK=w9dp-reach-files:
 - pair `new_unit_test_reach_files` (client.ts describeTarget: three env-set bindings in its file, a fourth in hub.ts
   behind a call): refused on w9do's head, a test with the mechanism, refused under the break.
 - cline#13857 m1 and m2 on the slice set with the full install cache, before and after.
+
+## Withdrawn (2026-11-05, the lead)
+
+The draw-time file reads (REACH_FILES) are withdrawn: lane w9ds's resumable walk (`design/w9ds-reach-resume.md`) reads
+a capped reach to its end in the writer, under a CPU bound, with no cost in the draws. The pair `new_unit_test_reach_files`
+stays as a check of that walk (red under LEAN_BREAK=w9ds-reach-resume).

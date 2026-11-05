@@ -17,7 +17,7 @@ import { HANDED_CALL } from './spec.mjs';
 import { pickUnit, observe } from './run.mjs';
 import { Environment, render } from './fake.mjs';
 import { sitesOf, mutate } from './mutate.mjs';
-import { setVirtual, callbackCalls, handedDraws, requestsOf, exportKind, classExport, freshInput } from './new-unit.mjs';
+import { setVirtual, callbackCalls, handedDraws, requestsOf, exportKind, classExport, freshInput, resumeReach } from './new-unit.mjs';
 import { ts } from '../common.mjs';
 import { CLOCK_EPOCH } from './record.mjs';
 import { clockBound } from './cpu-clock.mjs'; // (lane w9cx) the mutant loop's bound is CPU time of the thread
@@ -281,9 +281,14 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
 // variable, a host global's member: new-unit.mjs loadAsk) is stubbed so too: the case's own load answers (`c.load`) are set
 // before the test imports the unit (stubsOf `load`), in node:test and mocha as well, whose missing module mock refuses a
 // package's stub only; an input whose own load met a request no test restates (`c.load.closed`) is stubbed at load by none
+// (lane w9ds, design/w9ds-reach-resume.md) a reach whose walk a bound stopped in the draws, every entry so far answered, is
+// read on here once (new-unit.mjs resumeReach), within REACH_RESUME_MS of CPU time; a walk that bound stops stays unread
+// whole, and the case keeps its refusal
+export const REACH_RESUME_MS = 20000;
 export function loadsOf(c, dialect) {
   const g = c.world?.graph;
   if (!g?.load || broken('w9cq-load-stubs') || c.load?.closed?.length) return null;
+  if (!resumeReach(g.load, clockBound(REACH_RESUME_MS).over)) return null; // (lane w9ds) a capped walk read on, or the refusal stands
   const plain = dialect === 'node:test' || dialect === 'mocha';
   const specs = new Set();
   for (const [e, s] of g.load.notes) { const m = /^names ([A-Za-z_$][\w$]*) \(/.exec(e); if (m && STUB_GLOBALS.has(m[1])) continue; if (!s) return null; for (const x of s) if (!ofRunner(`module:${x}`, c.runner)) specs.add(x); } // every entry of the reach, the shown three and the rest (new-unit.mjs unitWorld); (lane w9cs3) a runner's own module is the runner's, never a stub

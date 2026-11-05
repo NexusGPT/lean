@@ -1399,15 +1399,18 @@ function unitWorld(reading, unit, loaded, options = null, { own = false } = {}) 
   // The entries shown stay the first three (a repeated one counted), as before. Past them the walk goes on only while
   // every entry so far is one a stub at load answers (`open`), only through owners of the files it had reached by then
   // (reading a new file binds it for the checker: seconds each), and for at most REACH_OWNERS owners; a walk stopped by
-  // either bound did not read the reach whole (`capped`), and no case of the unit is stubbed at load
+  // either bound did not read the reach whole (`capped`), and no case of the unit is stubbed at load.
+  // (lane w9ds, design/w9ds-reach-resume.md) Both bounds keep the draws' budget: the walk runs in the unit's first draw. A
+  // walk so stopped while every entry so far is answered keeps where it stopped, and the writer resumes it after the draws
+  // (`resume(over)`, new-test.mjs loadsOf): past the file bound and the owner bound, to its end or until the writer's own
+  // bound (`over`) says stop. The entries shown stay the first three. LEAN_BREAK=w9ds-reach-resume: no walk is resumed
   const note = (entry, specs) => { if (out.length < 3) out.push(entry); const was = notes.has(entry) ? notes.get(entry) : []; notes.set(entry, was && specs ? [...new Set([...was, ...specs])] : null); if (!notes.get(entry) && !STUB_NAMES.test(entry)) open = false; };
-  let open = !broken('w9cq-load-stubs'), past = null, capped = false; const read = new Set(); // the files whose owners the walk read
+  let open = !broken('w9cq-load-stubs'), past = null, capped = false, lifted = null; const read = new Set(); // the files whose owners the walk read; `lifted`: the writer's bound of a resumed walk
   const full = () => { if (out.length < 3) return false; past ??= { walked: walked.size, files: new Set(read) }; return !open || capped; };
-  // (lane w9dp, design/w9dp-reach-files.md) past the first three entries the walk reads the files its owners lead to, up
-  // to REACH_FILES new ones (each read binds the file for the checker: seconds), under the REACH_OWNERS bound as before; a
-  // walk stopped by either bound names it. LEAN_BREAK=w9dp-reach-files: the first new file stops the walk, as before
-  const newFiles = new Set();
-  const beyond = (o) => { if (!past || !open || capped) return false; const f = o.getSourceFile(); if (!past.files.has(f) && !newFiles.has(f)) { if (broken('w9dp-reach-files') || newFiles.size >= REACH_FILES) { capped = true; cappedAt = broken('w9dp-reach-files') ? `at ${path.basename(f.fileName)}, a file it had not read` : `at ${path.basename(f.fileName)}, past ${REACH_FILES} files it had not read`; return capped; } newFiles.add(f); } if (walked.size - past.walked >= REACH_OWNERS) { capped = true; cappedAt = `past ${REACH_OWNERS} owners`; } return capped; }; let cappedAt = null; // (lane w9do) which bound stopped it, for the refusal
+  // (lane w9ds, design/w9ds-reach-resume.md) past the first three entries the walk reads only files it had read, up to
+  // REACH_OWNERS owners (the draws' budget); a walk so stopped names where (cappedAt, lane w9do), and the writer may resume
+  // it past both bounds under its own bound (`lifted`). LEAN_BREAK=w9ds-reach-resume: no walk is resumed
+  const beyond = (o) => { if (!past || !open || capped) return false; const f = o.getSourceFile(); if (lifted ? lifted() : (!past.files.has(f) || walked.size - past.walked >= REACH_OWNERS)) { capped = true; cappedAt = lifted ? 'at the writer\'s own bound of the resumed walk' : !past.files.has(f) ? `at ${path.basename(f.fileName)}, a file it had not read` : `past ${REACH_OWNERS} owners`; } return capped; }; let cappedAt = null;
   const importedMemo = new Map(); // one reading per file: a file's imports are resolved once, however many reads note it
   const importedSpecs = (f) => { if (importedMemo.has(f)) return importedMemo.get(f); const specs = []; for (const st of f.statements) if (ts.isImportDeclaration(st) && ts.isStringLiteralLike(st.moduleSpecifier) && st.importClause && !st.importClause.isTypeOnly && fakedIn(f).has(st.moduleSpecifier.text)) specs.push(st.moduleSpecifier.text); const r = specs.every((x) => faked.has(x)) ? specs : null; importedMemo.set(f, r); return r; };
   // (lane w9au) an import of a file the run did not link is what the loader would link it as (importSurface)
@@ -1424,10 +1427,11 @@ function unitWorld(reading, unit, loaded, options = null, { own = false } = {}) 
   const queue = [];
   const enqueue = (root) => { if (!root || roots.has(root)) return; roots.add(root); const f = root.getSourceFile(); if (!sourceOf(f)) return; files.add(f); const owners = own && root === start ? reachFor(f).ownOwners(root) : reachFor(f).owners(root); for (const o of owners ?? f.statements) queue.push(o); };
   enqueue(start);
+  const walkOn = () => {
   while (queue.length && !full()) {
     const o = queue.shift();
     if (walked.has(o)) continue;
-    if (beyond(o)) break; walked.add(o); read.add(o.getSourceFile());
+    if (beyond(o)) { queue.unshift(o); break; } walked.add(o); read.add(o.getSourceFile()); // (lane w9ds) the owner a bound stopped at is the first a resumed walk reads
     const f = o.getSourceFile();
     if (asked.length && rootOf(o) === o) {
       if (ts.isVariableStatement(o) && (!(o.declarationList.flags & ts.NodeFlags.Const) || o.declarationList.declarations.some((d) => runsAtLoad(d.initializer)))) note(`a module binding the call reads was set at load, and loading asked the world (${at(o)}; ${loadText})`, loadSpecs);
@@ -1477,9 +1481,13 @@ function unitWorld(reading, unit, loaded, options = null, { own = false } = {}) 
     if (ts.isImportDeclaration(st) || ts.isExportDeclaration(st) || ts.isFunctionDeclaration(st) || ts.isVariableStatement(st) || ts.isClassDeclaration(st) || ts.isInterfaceDeclaration(st) || ts.isTypeAliasDeclaration(st) || ts.isEnumDeclaration(st) || ts.isModuleDeclaration(st) || ts.isEmptyStatement(st) || ts.isImportEqualsDeclaration(st) || (ts.isExportAssignment(st) && !runsAtLoad(st.expression))) continue;
     note(`a top-level statement of a file the call reaches runs at load, and loading asked the world (${at(st)}; ${loadText})`, loadSpecs);
   }
+  };
+  walkOn();
+  // (lane w9ds) a walk a bound stopped while every entry so far was answered: the writer may read it on to its end
+  const resume = open && capped && !broken('w9ds-reach-resume') ? (over) => { lifted = over; capped = false; walkOn(); return open && !capped; } : null;
   // (lane w9do rule 1) the requests that closed the load stubs, kept beside the entries whenever an entry rests on the load,
   // so a refusal on any entry names them (new-test.mjs worldOf)
-  const r = withLoad([...new Set(out)], { notes, loadSpecs, loaded, complete: open && !capped });
+  const r = withLoad([...new Set(out)], { notes, loadSpecs, loaded, complete: open && !capped, resume });
   // what closed them: the load's own requests (loadAsk), every entry of the reach no stub at load answers, and a walk its
   // bounds stopped before it read the reach whole (REACH_OWNERS, a file it had not read)
   if (!broken('w9do-load-reasons') && [...notes.keys()].some((e) => e.includes('and loading asked the world ('))) {
@@ -1489,7 +1497,6 @@ function unitWorld(reading, unit, loaded, options = null, { own = false } = {}) 
   return r;
 }
 const REACH_OWNERS = 64; // (lane w9cq) the owners the walk reads past its first three entries (design/w9cq-load-time-world-values.md)
-const REACH_FILES = 8; // (lane w9dp) the files the walk reads past its first three entries that it had not read by then (design/w9dp-reach-files.md)
 const STUB_NAMES = /^names fetch \(/; // a global the writer stubs by name (new-test.mjs STUB_GLOBALS): it does not close the walk
 // (lane w9cq) the packages loading asked past the linker's reads, each by the specifier the run linked it under; null
 // when loading asked anything else (a global, the clock, a builtin no import names), which no module stub answers
@@ -1536,19 +1543,33 @@ const plainValue = (v, d = 0) => (v === null || ['string', 'number', 'boolean'].
 const loadNamed = (asked, ask) => (ask && !ask.specs && ask.closed.length && !broken('w9do-load-reasons') ? `${asked[0]}; the load stubs are closed by: ${ask.closed.join(', ')}` : asked[0]);
 // (lane w9cq) a reach's entries with what answers them at load (the notes above), the packages each module stub exports
 // and the module bindings that hold a world handle; kept beside the entries (the array is what every reader reads)
-function withLoad(entries, { notes, loadSpecs, loaded, complete }) {
-  if (broken('w9cq-load-stubs') || !complete) return entries;
+// (lane w9ds) `resume`: a walk a bound stopped with every entry so far answered; its `load` says `complete: false` until the
+// writer reads it on (resumeReach), and nothing reads its notes before then
+function withLoad(entries, { notes, loadSpecs, loaded, complete, resume = null }) {
+  if (broken('w9cq-load-stubs') || (!complete && !resume)) return entries;
   let held = null;
-  Object.defineProperty(entries, 'load', { value: { notes, loadSpecs, links: loaded.links ?? new Map(), get held() { held ??= loaded.held ? loaded.held() : new Map(); return held; } }, enumerable: false });
+  Object.defineProperty(entries, 'load', { value: { notes, loadSpecs, links: loaded.links ?? new Map(), get held() { held ??= loaded.held ? loaded.held() : new Map(); return held; }, complete, resume }, enumerable: false });
   return entries;
+}
+// (lane w9ds) a reach read whole: at once, or by resuming the walk once (the outcome kept on the reach, so every case of the
+// unit shares one walk). `over`: the writer's bound, read before each owner the resumed walk reads
+export function resumeReach(load, over) {
+  if (!load) return false;
+  if (load.complete === undefined || load.complete) return true; // a reach before this lane's field, or one read whole at once
+  if (!load.resume) return false;
+  const r = load.resume; load.resume = null; load.complete = !!r(over);
+  return load.complete;
 }
 // (lane w9cq) two reaches joined (a member's and its constructor's): the entries of both, each note kept
 export function joinWorld(a, b) {
   const out = [...new Set([...a, ...b])];
   if (a.closedBy || b.closedBy) Object.defineProperty(out, 'closedBy', { value: [...new Set([...(a.closedBy ?? []), ...(b.closedBy ?? [])])], enumerable: false }); // (lane w9do)
   if (!a.load || !b.load) return out;
-  const notes = new Map(a.load.notes); for (const [k, v] of b.load.notes) notes.set(k, notes.has(k) && notes.get(k) && v ? [...new Set([...notes.get(k), ...v])] : notes.has(k) ? null : v);
-  Object.defineProperty(out, 'load', { value: { notes, loadSpecs: a.load.loadSpecs, links: a.load.links, get held() { return a.load.held; } }, enumerable: false }); // never a spread: `held` reads the graph's exports, only when a handle is bound
+  const join = () => { const notes = new Map(a.load.notes); for (const [k, v] of b.load.notes) notes.set(k, notes.has(k) && notes.get(k) && v ? [...new Set([...notes.get(k), ...v])] : notes.has(k) ? null : v); return notes; };
+  // (lane w9ds) a resumable side: the joined reach is complete when both are, its notes joined again after the resume
+  const load = { notes: join(), loadSpecs: a.load.loadSpecs, links: a.load.links, get held() { return a.load.held; } };
+  if (a.load.complete === false || b.load.complete === false) Object.assign(load, { complete: false, resume: (over) => { const ok = resumeReach(a.load, over) && resumeReach(b.load, over); load.notes = join(); return ok; } });
+  Object.defineProperty(out, 'load', { value: load, enumerable: false }); // never a spread: `held` reads the graph's exports, only when a handle is bound
   return out;
 }
 // whether the module graph holds a world value a program could read without a trap. A package lean fakes is linked as a
