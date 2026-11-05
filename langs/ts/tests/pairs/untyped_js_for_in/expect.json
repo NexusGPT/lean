@@ -1,5 +1,5 @@
 {
- "why": "lane w9cl (design/w9cl-untyped-js-parameter.md). A for-in over a parameter a JavaScript unit declares no type for: lane B drew lean's handle (no own keys) or a record of k0, k1, so no loop body ran on a key the changed conversion reads and both changes stayed PASS-bounded. The proposal reads the loop: the parameter is a dictionary whose keys are the strings the loop tests its key with (a compared literal, a pattern's sample, the sample carrying the suffix the pattern's branch tests, a conversion's texts) and each key a test names takes the value that test's branch reads. byDay reads its keys with parseInt, the candidate with Number (`12px`: 12 against NaN): WITNESS; PASS-bounded under LEAN_BREAK=w9cl-proposed-type and under w9cl-dict-keys. totals reads the amounts of a `<col>:<kind>#list` column with parseFloat, the candidate with Number: WITNESS, which needs the key that matches the pattern and ends in `#list` to hold a dictionary (its branch's loop) while the other columns hold text (`.trim()`) (PASS-bounded under w9cl-proposed-type and w9cl-dict-keys). The value each key's branch reads (w9cl-key-branches) is not what decides this small pair: its draws find the dictionary often enough either way (5 of 6 seeds both ways at n 30); three.js#34309~h3 is where it decides (PASS-bounded under the break), and tests/w9cl-untyped-js.mjs holds its row.",
+ "why": "lane w9cl (design/w9cl-untyped-js-parameter.md). A for-in over a parameter a JavaScript unit declares no type for: lane B drew lean's handle (no own keys) or a record of k0, k1, so no loop body ran on a key the changed conversion reads and both changes stayed PASS-bounded. The proposal reads the loop: the parameter is a dictionary whose keys are the strings the loop tests its key with (a compared literal, a pattern's sample, the sample carrying the suffix the pattern's branch tests, a conversion's texts) and each key a test names takes the value that test's branch reads. byDay reads its keys with parseInt, the candidate with Number (`12px`: 12 against NaN): WITNESS; PASS-bounded under LEAN_BREAK=w9cl-proposed-type and under w9cl-dict-keys. totals reads the amounts of a `<col>:<kind>#list` column with parseFloat, the candidate with Number: WITNESS, which needs the key that matches the pattern and ends in `#list` to hold a dictionary (its branch's loop) while the other columns hold text (`.trim()`) (PASS-bounded under w9cl-proposed-type and w9cl-dict-keys). The value each key's branch reads (w9cl-key-branches) is not what decides this small pair: its draws find the dictionary often enough either way (5 of 6 seeds both ways at n 30); three.js#34309~h3 is where it decides (PASS-bounded under the break), and tests/w9cl-untyped-js.mjs holds its row. (lane w9cl3, design/w9cl3-forin-reach.md) With lane w9bf's for-in reading merged, the loop's key and `sheet[key]` are bound to the collection's key and value nodes, so the proposal's own roots read nothing (the `#list` column's dictionary was keyed `k0` alone) and the reach rule's record drew every conversion key at once (`1e+21` swamps the sum): totals was PASS-bounded. One reading (the proposal reads those nodes and the reach rule's keys; the record folds into the dictionary; the search keeps its keys alone): WITNESS, PASS-bounded under LEAN_BREAK=w9cl3-forin-reach.",
  "laneBOnly": true,
  "scope": [],
  "equal": {},
@@ -19,6 +19,12 @@
    "mechanism": "w9cl-dict-keys",
    "b": {
     "byDay": "PASS-bounded",
+    "totals": "PASS-bounded"
+   }
+  },
+  {
+   "mechanism": "w9cl3-forin-reach",
+   "b": {
     "totals": "PASS-bounded"
    }
   }
