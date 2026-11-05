@@ -917,7 +917,7 @@ async function callerCases({ candidate, caller, reading, project, options, ms, s
 // and a `replay` (not enumerable) the mutant loop runs the same draw with. LEAN_BREAK=new-test-receiver: no member is
 // drawn on a receiver, a member stays the member limit
 export const RECEIVER_DRAWS = 50000;
-export const RECEIVER_MS = 30000; // the CPU time a unit's receiver draws may take, every member caller and kind together (design/w9bj-methods.md, design/w9cx-cpu-bounds.md), as KILL_MS bounds the mutants
+export const RECEIVER_MS = 30000; // the CPU time a unit's receiver draws may take, every member caller and kind together (design/w9bj-methods.md, design/w9cx-cpu-bounds.md), as KILL_MS bounds the mutants; (lane w9dv, design/w9dv-receiver-draws.md) the draws' own time, the reading of a member's reach aside, and each caller's kind draws once at least
 // (lane w9cx) the receiver draws' bound: RECEIVER_MS of the thread's CPU (exec/cpu-clock.mjs boundNow), the wall a far guard
 const receiverUntil = () => ({ at: boundNow() + RECEIVER_MS, wall: Date.now() + RECEIVER_MS * FAR_GUARD });
 const CTOR_SEED = 7; // the constructor's draws are seeded apart from the method's (the same seed would draw the same values for both)
@@ -981,6 +981,7 @@ async function memberCall({ file, kind, spec, ctor, seed, i, step, options, ms, 
     standIn = ok !== 'yes' && standInAdmits(ctor.spec.declared, ctorArgs, { nullable, exactOptional });
     if (ok !== 'yes' && !standIn) return { skip: 'ctorNotAdmitted', loaded: null };
   }
+  const t0 = boundNow(); // (lane w9dv) the draw's making: the module's load and the receiver's construction (`built`)
   const loaded = await loadCandidate(path.resolve(file), env, options, ms, sources);
   const Cls = (loaded.exports.__lean_units ?? {})[spec.className] ?? loaded.exports[spec.className];
   if (typeof Cls !== 'function') return { skip: 'not callable', loaded };
@@ -1029,6 +1030,7 @@ async function memberCall({ file, kind, spec, ctor, seed, i, step, options, ms, 
   if (!picked) picked = { call: (args) => (access && spec.accessor === 'get' ? self[name] : access && spec.accessor === 'set' ? ((self[name] = argsFor(spec, args)[0]), undefined) : self[name](...argsFor(spec, args))), receiver: null };
   let sync = false, thenable = false;
   const call = { ...picked, call: (args) => { let r; try { r = picked.call(args); } catch (e) { sync = true; throw e; } try { thenable = !!r && (typeof r === 'object' || typeof r === 'function') && typeof r.then === 'function'; } catch { /* a value that refuses its members */ } return r; } };
+  const built = boundNow() - t0;
   const drawn = inputsFor(spec, seed, i, env);
   const inputs = step ? edgeInput(drawn, step) : drawn;
   env.argPool = [...(env.argPool ?? []), ...inputs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake)];
@@ -1042,7 +1044,7 @@ async function memberCall({ file, kind, spec, ctor, seed, i, step, options, ms, 
   const after = own(), left = {};
   for (const [k, v] of Object.entries(after)) { try { left[k] = JSON.parse(v); } catch { left[k] = { $deep: true }; } }
   const changed = making ? !!self : Object.keys(after).some((k) => before[k] !== after[k]); // (lane w3e) what a constructor builds is its outcome
-  return { env, loaded, observation, inputs, shown, answers, receiver, left, changed, sync, thenable, standIn };
+  return { env, loaded, observation, inputs, shown, answers, receiver, left, changed, sync, thenable, standIn, built };
 }
 // (lane w3e, design/w3e-class-members.md) a constructor unit (`C.constructor`): its call is the construction.
 // LEAN_BREAK=new-test-constructor-unit: it is drawn as a method is, called on an instance built first (`self.constructor(...)`)
@@ -1050,6 +1052,13 @@ export const ctorUnit = (spec) => !!spec?.isMethod && !spec.isStatic && spec.uni
 // (lane w3e) arguments the declared types admit only through lean's handle for a type they cannot read (declared.mjs
 // unresolvedHandle, lane w9av): on the receiver path as on the unit's own draws. LEAN_BREAK=new-test-receiver-stand-in: none
 const standInAdmits = (declared, args, opts) => !broken('new-test-receiver-stand-in') && admitted(declared, args, { ...opts, standIn: true }) === 'yes';
+// (lane w9dv) a stop's measured draws: what one draw took in the share, and when one draw alone outran the share, how
+// much of it was the making (the module's load and the receiver's construction) before the call
+const drawTimes = (t, share) => {
+  if (!t.draws) return '';
+  const one = t.cpu / t.draws, s = (x) => `${(x / 1000).toFixed(x < 10000 ? 2 : 1)} s`;
+  return one > share ? `; one draw took ${s(one)}, more than the share of ${s(Math.max(0, share))}${t.built ? `, ${s(t.built)} of it the module's load and the receiver's construction` : ''}` : `; a draw took ${s(one)}`;
+};
 // `budget` (one per unit, shared by its member callers): `until`, the instant its receiver draws stop
 async function memberCases({ candidate, member, spec, decl, declared, reading, project, options, ms, sources, seed, n, nullable, exactOptional, fakes, budget = null }) {
   budget ??= { until: receiverUntil() };
@@ -1074,19 +1083,30 @@ async function memberCases({ candidate, member, spec, decl, declared, reading, p
     }
     graph = null; // each kind its own reach: an object of the prototype never runs the constructor
     // the constructed kind takes at most half of what is left when an object kind may follow; the object kind the rest
-    const now = boundNow(), until = kind === 'constructed' && !spec.branded ? now + Math.max(0, budget.until.at - now) / 2 : budget.until.at;
+    // (lane w9dv, design/w9dv-receiver-draws.md) a share (one caller's kind) draws what fits it, measured: its first draw
+    // always, however little of the shared bound is left, and a later one only when the share's own draws so far say it
+    // ends inside the share (LEAN_BREAK=w9dv-draw-share: none past the bound, each begun while the bound holds, as
+    // before); the bound counts the draws' own time, not the reading of the member's reach (LEAN_BREAK=w9dv-draw-clock)
+    const now = boundNow(); let until = kind === 'constructed' && !spec.branded ? now + Math.max(0, budget.until.at - now) / 2 : budget.until.at; const share = until - now;
+    const shares = !broken('w9dv-draw-share'), clock = !broken('w9dv-draw-clock'), timed = { cpu: 0, draws: 0, built: 0 };
     for (let i = 0; i < n; i++) {
-      if (boundNow() > until) { tally.budget = `stopped after ${i} of ${n} draws: the unit's receiver draws take ${RECEIVER_MS / 1000} s at most`; break; }
-      if (Date.now() > budget.until.wall) { tally.budget = `stopped after ${i} of ${n} draws: wall guard (${FAR_GUARD} times the receiver draws' ${RECEIVER_MS / 1000} s)`; break; }
+      const floor = shares && i === 0; // the share's first draw: never none
+      const next = shares && timed.draws ? timed.cpu / timed.draws : 0; // a draw's measured CPU in this share
+      if (!floor && boundNow() + next > until) { tally.budget = `stopped after ${i} of ${n} draws: the unit's receiver draws take ${RECEIVER_MS / 1000} s at most${shares ? drawTimes(timed, share) : ''}`; break; }
+      if (!floor && Date.now() > budget.until.wall) { tally.budget = `stopped after ${i} of ${n} draws: wall guard (${FAR_GUARD} times the receiver draws' ${RECEIVER_MS / 1000} s)`; break; }
       const step = i < edges ? plan[i] : null;
       const args = { file: candidate, kind, spec, ctor, seed, i, step, options, ms, sources, nullable, exactOptional };
-      let r; try { r = await memberCall(args); } catch (e) { tally.failed = (tally.failed ?? 0) + 1; tally.error ??= String(e?.message ?? e).slice(0, 120); continue; }
+      const d0 = boundNow();
+      let r; try { r = await memberCall(args); } catch (e) { tally.failed = (tally.failed ?? 0) + 1; tally.error ??= String(e?.message ?? e).slice(0, 120); continue; } finally { timed.cpu += boundNow() - d0; timed.draws++; }
+      if (r?.built !== undefined) timed.built = Math.max(timed.built, r.built);
       tally.draws++;
       for (const f of r.loaded?.fakes ?? []) fakes?.add(f);
       if (r.skip) { tally[r.skip] = (tally[r.skip] ?? 0) + 1; if (r.error) tally.error ??= r.error; continue; }
       if (graph === null) { // the member's reach, and a constructed receiver's constructor's own run (its observed requests aside)
+        const g0 = boundNow(), w0 = Date.now(); // (lane w9dv) the reading's time is no draw's: the bounds move past it
         let w = null; try { w = unitWorld(reading, member, r.loaded, options); if (w && kind === 'constructed' && ctor.spec && !making) { const c = unitWorld(reading, `${ctor.name}.constructor`, r.loaded, options, { own: true }); ctorWorld = c ? c.filter((x) => !w.includes(x)) : ['the constructor\'s reach was not read']; w = c ? joinWorld(w, c) : null; } } catch { w = null; }
         graph = w ?? graphWorld(r.loaded, sources);
+        if (clock) { const spent = boundNow() - g0; until += spent; budget.until.at += spent; budget.until.wall += Date.now() - w0; }
       }
       const { observation, env } = r;
       if (observation.harness) { tally.harness = observation.harness; break; }
@@ -1373,8 +1393,23 @@ function importSurface(spec, fromAbs, options) {
 // run may read that loading could have set is world too: a `let` or `var`, a constant or class whose initialiser runs
 // code at load, and any file of the reach holding a top-level statement that is no declaration. null: the unit's
 // declaration is not read, and the graph's rule (graphWorld) stands. LEAN_BREAK=unit-reach: the graph's rule always
-function unitWorld(reading, unit, loaded, options = null, { own = false } = {}) { // (lane w9bj) `own`: the unit's own run only (reach.mjs ownOwners), its start's carried code left to whoever runs it
+// (lane w9dv, design/w9dv-receiver-draws.md) the walk reads the load only through what loading asked and the packages the
+// run linked (their kinds), so one reading of a unit serves every load that asked the same: each receiver kind and each
+// draw of a member, read once. LEAN_BREAK=w9dv-reach-once: read again per kind, as before
+const reachMemo = new WeakMap(); // reading -> options -> key -> the walk's result
+function unitWorld(reading, unit, loaded, options = null, { own = false } = {}) {
   if (broken('unit-reach') || !reading?.checker || !reading.sf) return null;
+  if (broken('w9dv-reach-once')) return unitWalk(reading, unit, loaded, options, { own });
+  const faked = new Set(loaded.fakes);
+  const key = JSON.stringify([unit, own, [...faked].sort(), loadReads(loaded, faked), loadAskedSpecs(loaded, faked), [...(loaded.kinds ?? new Map())].sort()]);
+  if (!reachMemo.has(reading)) reachMemo.set(reading, new Map());
+  const byOptions = reachMemo.get(reading); if (!byOptions.has(options)) byOptions.set(options, new Map());
+  const memo = byOptions.get(options);
+  if (!memo.has(key)) memo.set(key, unitWalk(reading, unit, loaded, options, { own, walk: true }));
+  const w = memo.get(key);
+  return w && withLoad([...w.entries], { notes: w.notes, loadSpecs: w.loadSpecs, loaded, complete: w.complete });
+}
+function unitWalk(reading, unit, loaded, options = null, { own = false, walk = false } = {}) { // (lane w9bj) `own`: the unit's own run only (reach.mjs ownOwners), its start's carried code left to whoever runs it; (lane w9dv) `walk`: the walk's own result, wrapped by unitWorld per load
   const u = topLevelFunctions(reading.sf).get(unit);
   const start = u?.node ? rootOf(u.node) ?? u.node : null;
   if (!start) return null;
@@ -1463,6 +1498,7 @@ function unitWorld(reading, unit, loaded, options = null, { own = false } = {}) 
     if (ts.isImportDeclaration(st) || ts.isExportDeclaration(st) || ts.isFunctionDeclaration(st) || ts.isVariableStatement(st) || ts.isClassDeclaration(st) || ts.isInterfaceDeclaration(st) || ts.isTypeAliasDeclaration(st) || ts.isEnumDeclaration(st) || ts.isModuleDeclaration(st) || ts.isEmptyStatement(st) || ts.isImportEqualsDeclaration(st) || (ts.isExportAssignment(st) && !runsAtLoad(st.expression))) continue;
     note(`a top-level statement of a file the call reaches runs at load, and loading asked the world (${at(st)}; ${asked[0]})`, loadSpecs);
   }
+  if (walk) return { entries: [...new Set(out)], notes, loadSpecs, complete: open && !capped };
   return withLoad([...new Set(out)], { notes, loadSpecs, loaded, complete: open && !capped });
 }
 const REACH_OWNERS = 64; // (lane w9cq) the owners the walk reads past its first three entries (design/w9cq-load-time-world-values.md)
