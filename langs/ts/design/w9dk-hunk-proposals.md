@@ -66,12 +66,23 @@ expression's form names the values that separate it, on the read it takes:
 | `x.length OP n`, `i OP x.length` | x | the list cut or grown to n, n ± 1; to 0, 1, 2 |
 | `x OP n` (arithmetic with a number literal) | x | 0, n, -n |
 | a conversion (lane w9aj's families) | each read it takes (`flowsInto`) | the family's values |
-| a function of the language on each side over one read (a conversion, `Number.isInteger`, `Number.isSafeInteger`, `isNaN`, `Math.*`, `String`, `Boolean`, ...) | the read | only the values on which the two answer differently, evaluated with the functions themselves over the families' values and the edges of the safe integers and of the doubles |
+| a function of the language on each side over one read (a conversion, `Number.isInteger`, `Number.isSafeInteger`, `isNaN`, `Math.*`, `String`, `Boolean`, ...) | the read | the families' values and the edges of the safe integers and of the doubles (the pool the pairing evaluates) |
+
+**The pairing.** Every form above except the bounds over `.length` is also a function of its read, computed by the
+language's own operator or function (`x || D`, `x ?? D`, `x > 10`, `x + 1`, `Number(x)`, a default `x === undefined ? d
+: x`; an operand no literal gives is one stand-in per text, the same on both sides). When both sides compute the same
+read that way (an expression pair), the values proposed are only those on which the two answer differently, evaluated
+over both forms' values (and, for functions of the language, the pool): `data?.port || D` against `?? D` proposes 0,
+'', false, NaN and never absent or null (both give D there); `limit > 10` against `>= 10` proposes 10; a default
+`= false` against `= true` proposes the parameter absent. These values are `paired` and rank first (tier
+`PROPOSAL_TIER - 1`); a form with no evaluable twin on the other side (a line only one side holds, a bound) proposes
+its form's values after them (`PROPOSAL_TIER`). A function of the language with no twin proposes nothing.
 
 A read is a member chain (`data?.port`, `a['k'].b`) from a name the unit binds from its parameters: a parameter
 `[i]`, a key of a destructured parameter `[i, k]`, a local `const x = <read>` or `const { k } = <read>` (followed while
 new names bind). A read lean cannot place on an input (a module table, `this`, a call's result) proposes nothing. Per
-hunk at most `HUNK_PROPOSALS` (8) values, the reads in turn (each read's first value before any read's second).
+hunk at most `HUNK_PROPOSALS` (8) values, the paired before the unpaired, and within each the reads in turn (each
+read's first value before any read's second).
 
 **The draw** (`exec/search.mjs`). `searchPlan` carries the proposals in `literals.proposals`, each with the targets of
 its hunk (`hunksOfTarget`). `changesOf` emits a proposal as a change of its leaf at `PROPOSAL_TIER` (-1, before every
