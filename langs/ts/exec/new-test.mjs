@@ -1166,6 +1166,13 @@ export async function writeNewTest({ candidate, sourceName = null, unit, spec, d
     const d = await drawMember();
     own = d.member; receivers = d.receivers ?? null;
     if (!own) return cover(`the unit ${unit} is a member lean could not draw: ${d.reason ?? 'its declaration was not read'}`);
+    // (lane w9dq) a member of a class no export names: the test imports the class under the export the proposal adds
+    // (needs.export on the class's declaration) and builds the receiver as it would; a class the file cannot export that
+    // way keeps the refusal. LEAN_BREAK=w9dq-export-test: the refusal stands, as before
+    if (!own.exported && !broken('w9dq-export-test') && d.cases?.length) {
+      const edits = exportEdits(reading, candidate, own.class);
+      if (edits.length) { needsExport = { name: own.class, edits, tried: [], refused: `the unit ${unit} is a member of ${own.class}, a class its module does not export` }; own = { ...own, exported: own.class }; }
+    }
     if (!own.exported) return cover(`the unit ${unit} is a member of ${own.class}, a class its module does not export: the repository's runner cannot import it (needs a stub)`);
     binding = own.exported === 'default' ? own.class : own.exported; exported = own.exported;
     cases = d.cases;

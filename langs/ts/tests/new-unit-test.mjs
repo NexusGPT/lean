@@ -331,6 +331,11 @@ const checks = [
     const ok = !!t && (t.needs?.export?.edits?.length ?? 0) >= 1 && t.check?.passed === t.cases && t.check.world === 0;
     return { ok, detail: t ? `needs ${JSON.stringify(t.needs)}, check ${JSON.stringify(t.check)}` : coverageTest(r)?.reason ?? 'no record' };
   }],
+  ['w9dq-export-test', 'a member of a class its module does not export gets a test under the export the proposal adds: the class is imported by name and built (members.ts Index.add)', (m) => {
+    const r = run('Index.add', members, m); const t = proposed(r); const e = t?.needs?.export?.edits ?? [];
+    const ok = !!t && t.needs?.export?.name === 'Index' && e.length >= 1 && /^class Index\b/.test(e[0].line_text) && /^import \{ Index \} from '\.\/members';$/m.test(t.text) && /new Index\(/.test(t.text) && t.check?.passed === t.cases && t.check.world === 0;
+    return { ok, detail: t ? `needs ${JSON.stringify(t.needs)}, check ${JSON.stringify(t.check)}` : coverageTest(r)?.reason ?? 'no record' };
+  }],
   [null, 'a promise-returning unit is awaited', () => {
     const t = proposed(run('later')); const text = t?.text ?? '';
     const ok = /async \(\) =>/.test(text) && /\.resolves\.toEqual\(/.test(text);
