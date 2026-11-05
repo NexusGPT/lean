@@ -76,11 +76,14 @@ world_free_global, world_host_trap; tests w9aj-numeric-conversion (23), w9ac-com
 (26), w9ab-world-calls (3), w9cs-world-model (11), exec/bridge.test.mjs. `tests/search-inputs.mjs` is red on both the
 head and the branch (above).
 
-Quick set: see section 4.
+Quick set: not completed (section 4).
 
 The new wide run hard-all-cc324c1c28-dac7578e2a57-1 had no ledger when this lane ended (hour.py still running, 3 h 47
 min in at 08:40). Its recount of the 17 is still to do.
 
-## 4. Quick set
+## 4. Quick set: not completed
 
-(filled in below once the run ends)
+`quick-w9dh-pass-bounded-2e21a8fbd0-1` started at 10:22, when the one-minute load held under 30 (the lead's script
+with `--jobs 2`: `/root/da-bench/w9dh/work/scripts/quick-branch-j2.sh`). It was killed at 11:06 by the 2-hour limit
+on its waiter, with 15 instances left. No hour.md, so there is no MOVE number. The partial log is
+`/root/da-bench/lead-quick/quick-w9dh-pass-bounded-2e21a8fbd0-1.out`.
