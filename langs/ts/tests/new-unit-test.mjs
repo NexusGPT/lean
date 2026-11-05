@@ -109,6 +109,13 @@
 //                     check runs under w9dj-environment-trace, the sandbox's own mark)
 //   new-test-world-stubs exec/new-test.mjs madeHandle/inputsOf: a handle a stubbed call answered is an object of lean's
 //                     answers to its members (metrics.ts track: a lacking package's factory answers the client it calls)
+// (lane w3e, design/w3e-class-members.md) a class member's receiver as the repository builds it (pair new_unit_test_receiver):
+//   new-test-receiver-stand-in exec/new-unit.mjs memberCall/memberCases: a constructor's or a member's argument of a type the
+//                     program cannot resolve admits lean's handle as a stand-in, as runNew's draws do (QuotaController.update:
+//                     a handler on framework types; Notice.describe: a receiver built on an unresolved init)
+//   new-test-constructor-unit exec/new-unit.mjs memberCall + exec/new-test.mjs callExpr/testText/handedBody/wroteLines: a
+//                     constructor unit's call is `new C(...)`, its instance's own keys and fields asserted (Notice.constructor,
+//                     members.ts Meter.constructor), never `self.constructor(...)`
 //
 //   node tests/new-unit-test.mjs           each check green
 //   node tests/new-unit-test.mjs --break   each check once with its mechanism switched off: every one must be red
@@ -144,6 +151,7 @@ const surfacePair = path.join(here, 'pairs', 'new_unit_test_runner_surface'), st
 const linkPair = path.join(here, 'pairs', 'new_unit_test_link_reads'), setupPair = path.join(here, 'pairs', 'new_unit_test_setup_unit'); // (lane w9dj)
 const onSurface = (unit, file, m = null) => run(unit, path.join(surfacePair, file), m, 24, path.join(surfacePair, 'tsconfig.json'));
 const loadOk = (t, spec) => !!t && t.world?.loads?.includes(spec) && t.text.includes(`vi.mock(${JSON.stringify(spec)}, () => { const handle = `) && t.check?.passed === t.cases && t.check.world === 0 && t.statements.missed.length === 0;
+const receiverFile = path.join(here, 'pairs', 'new_unit_test_receiver', 'candidate.ts'); // (lane w3e)
 const reachReason = (r) => records(r).find((x) => x.kind === 'new:coverage' && x.phase === 'draw')?.reason ?? coverageTest(r)?.reason ?? '';
 
 const checks = [
@@ -519,6 +527,28 @@ const checks = [
     const r = onLoad('targetOf', m); const t = proposed(r); const text = t?.text ?? '';
     const ok = loadOk(t, 'enum-kit') && /^import \* as stub_enum_kit from "enum-kit";$/m.test(text) && /target: stub_enum_kit\.Target\.(?:Latest|Legacy) \}/.test(text);
     return { ok, detail: t ? `bound ${JSON.stringify(t.world.bound)}` : coverageTest(r)?.reason ?? 'no record' };
+  }],
+  // (lane w3e, design/w3e-class-members.md) a receiver built as the repository builds it where a declared type is one the
+  // program cannot resolve (pair new_unit_test_receiver), and a constructor unit, whose call is the construction
+  ['new-test-receiver-stand-in', 'a handler taking framework types no declaration resolves: its controller built on the injected service, called with the stand-ins\' input stubs (QuotaController.update)', (m) => {
+    const r = run('QuotaController.update', receiverFile, m, 30); const t = proposed(r); const text = t?.text ?? '';
+    const ok = !!t && t.receiver?.kind === 'constructed' && t.receiver.tried?.constructed?.standIn >= 1 && /const self = new QuotaController\(input_ctor0\);/.test(text) && /const input_arg0 = \{\};/.test(text) && /\)\)\.toThrow\("the limit is pinned"\);/.test(text) && t.statements.missed.length === 0 && t.mutants?.killed >= 1 && t.check?.passed === t.cases && t.check.world === 0;
+    return { ok, detail: t ? `tried ${JSON.stringify(t.receiver?.tried)}, mutants ${t.mutants?.killed}/${t.mutants?.planted}, check ${JSON.stringify(t.check)}` : coverageTest(r)?.reason ?? 'no record' };
+  }],
+  ['new-test-receiver-stand-in', 'a constructor taking an init of a type the program cannot resolve: the method\'s receiver is built on its input stub, not an object of the prototype (Notice.describe)', (m) => {
+    const r = run('Notice.describe', receiverFile, m, 30); const t = proposed(r); const text = t?.text ?? '';
+    const ok = !!t && t.receiver?.kind === 'constructed' && /const input_ctor1 = \{\};/.test(text) && /const self = new Notice\("[^"]*", input_ctor1, -?\d+\);/.test(text) && !/Object\.create/.test(text) && t.statements.missed.length === 0 && t.check?.passed === t.cases;
+    return { ok, detail: t ? `receiver ${JSON.stringify(t.receiver?.kinds)}, tried ${JSON.stringify(t.receiver?.tried)}` : coverageTest(r)?.reason ?? 'no record' };
+  }],
+  ['new-test-constructor-unit', 'a constructor unit is constructed: the instance\'s own keys and fields are asserted, and its throw (Notice.constructor)', (m) => {
+    const r = run('Notice.constructor', receiverFile, m, 30); const t = proposed(r); const text = t?.text ?? '';
+    const ok = !!t && /expect\(\(\) => \{ new Notice\("", input_arg1, -?\d+\); \}\)\.toThrow\("a notice needs a kind"\);/.test(text) && /const self = new Notice\("[^"]+", input_arg1, -?\d+\);/.test(text) && /expect\(Object\.keys\(self\)\.filter\(\(k\) => \["kind", "size", "handled"\]\.includes\(k\)\)\)\.toEqual\(\["kind", "size", "handled"\]\);/.test(text) && /expect\(self\["size"\]\)\.toEqual\(/.test(text) && !/self\.constructor/.test(text) && t.statements.missed.length === 0 && t.mutants?.killed >= 1 && t.check?.passed === t.cases && t.check.world === 0;
+    return { ok, detail: t ? `mutants ${t.mutants?.killed}/${t.mutants?.planted}, check ${JSON.stringify(t.check)}; ${text.split('\n').filter((l) => /self|toThrow/.test(l)).slice(0, 2).join(' / ').trim().slice(0, 100)}` : coverageTest(r)?.reason ?? 'no record' };
+  }],
+  ['new-test-constructor-unit', 'a constructor with a parameter property is constructed, never called on an instance (Meter.constructor: no `self.constructor(...)`)', (m) => {
+    const r = run('Meter.constructor', members, m); const t = proposed(r); const text = t?.text ?? '';
+    const ok = !!t && /const self = new Meter\(\{ [^}]*\}\);/.test(text) && /expect\(Object\.keys\(self\)\.filter\(\(k\) => \[[^\]]*\]\.includes\(k\)\)\)\.toEqual\(\[/.test(text) && /expect\(self\["config"\]\)\.toEqual\(\{/.test(text) && !/self\.constructor/.test(text) && t.check?.passed === t.cases;
+    return { ok, detail: t ? text.split('\n').filter((l) => /self/.test(l)).slice(0, 2).join(' / ').trim().slice(0, 140) : coverageTest(r)?.reason ?? 'no record' };
   }],
   [null, 'a binding a behavioural fake set at load (a file read) keeps its refusal, naming the read (fs-load.ts capped)', () => {
     const r = onLoad('capped', null, path.join(loadPair, 'fs-load.ts')); const c = coverageTest(r);

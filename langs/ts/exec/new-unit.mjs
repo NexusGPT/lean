@@ -914,11 +914,16 @@ function constructorOf({ candidate, reading, project, cls }) {
 async function memberCall({ file, kind, spec, ctor, seed, i, step, options, ms, sources, nullable, exactOptional }) {
   const env = new Environment(seed * 7919 + i); env.shapes = spec;
   // the constructor's arguments are drawn, and judged by its declared types, before the module is loaded: a draw its
-  // types do not admit costs no load
-  let ctorArgs = [];
-  if (kind === 'constructed' && ctor.spec) {
+  // types do not admit costs no load. (lane w3e) An argument of a type the program cannot resolve admits lean's handle as
+  // a stand-in, as the unit's own draws do (runNew, lane w9av): the receiver is built on it, and its case is the test's
+  // alone (`standIn`). A constructor unit draws no receiver: its call is the construction (below)
+  let ctorArgs = [], standIn = false;
+  const making = kind === 'constructed' && ctorUnit(spec);
+  if (kind === 'constructed' && ctor.spec && !making) {
     env.shapes = ctor.spec; ctorArgs = inputsFor(ctor.spec, seed + CTOR_SEED, i, env, 'ctor'); env.shapes = spec;
-    if (admitted(ctor.spec.declared, ctorArgs, { nullable, exactOptional }) !== 'yes') return { skip: 'ctorNotAdmitted', loaded: null };
+    const ok =admitted(ctor.spec.declared, ctorArgs, { nullable, exactOptional });
+    standIn = ok !== 'yes' && standInAdmits(ctor.spec.declared, ctorArgs, { nullable, exactOptional });
+    if (ok !== 'yes' && !standIn) return { skip: 'ctorNotAdmitted', loaded: null };
   }
   const loaded = await loadCandidate(path.resolve(file), env, options, ms, sources);
   const Cls = (loaded.exports.__lean_units ?? {})[spec.className] ?? loaded.exports[spec.className];
@@ -934,6 +939,11 @@ async function memberCall({ file, kind, spec, ctor, seed, i, step, options, ms, 
     picked = pickUnit(loaded.exports, spec, env);
     if (!picked) { env.answers = null; return { skip: 'not callable', loaded }; }
     receiver = { kind, class: spec.className };
+  } else if (making) {
+    // (lane w3e) the constructor unit: the call is `new C(args)`, the instance it builds the receiver whose fields are the
+    // outcome (`left`); the call itself returns nothing a test asserts
+    receiver = { kind, class: spec.className, made: true };
+    picked = { call: (args) => { self = Reflect.construct(Cls, argsFor(spec, args)); }, receiver: null };
   } else if (kind === 'constructed') {
     const ctorShown = ctorArgs.map((x) => render(x));
     env.argPool = ctorArgs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake);
@@ -975,18 +985,25 @@ async function memberCall({ file, kind, spec, ctor, seed, i, step, options, ms, 
   // the receiver's own fields after the call (`left`), and whether the call changed any of them
   const after = own(), left = {};
   for (const [k, v] of Object.entries(after)) { try { left[k] = JSON.parse(v); } catch { left[k] = { $deep: true }; } }
-  const changed = Object.keys(after).some((k) => before[k] !== after[k]);
-  return { env, loaded, observation, inputs, shown, answers, receiver, left, changed, sync, thenable };
+  const changed = making ? !!self : Object.keys(after).some((k) => before[k] !== after[k]); // (lane w3e) what a constructor builds is its outcome
+  return { env, loaded, observation, inputs, shown, answers, receiver, left, changed, sync, thenable, standIn };
 }
+// (lane w3e, design/w3e-class-members.md) a constructor unit (`C.constructor`): its call is the construction.
+// LEAN_BREAK=new-test-constructor-unit: it is drawn as a method is, called on an instance built first (`self.constructor(...)`)
+export const ctorUnit = (spec) => !!spec?.isMethod && !spec.isStatic && spec.unit?.split('.')[1] === 'constructor' && !broken('new-test-constructor-unit');
+// (lane w3e) arguments the declared types admit only through lean's handle for a type they cannot read (declared.mjs
+// unresolvedHandle, lane w9av): on the receiver path as on the unit's own draws. LEAN_BREAK=new-test-receiver-stand-in: none
+const standInAdmits = (declared, args, opts) => !broken('new-test-receiver-stand-in') && admitted(declared, args, { ...opts, standIn: true }) === 'yes';
 // `budget` (one per unit, shared by its member callers): `until`, the instant its receiver draws stop
 async function memberCases({ candidate, member, spec, decl, declared, reading, project, options, ms, sources, seed, n, nullable, exactOptional, fakes, budget = null }) {
   budget ??= { until: receiverUntil() };
   const plan = edgePlan(declared), edges = Math.min(plan.length, Math.floor(n / 2));
   const exported = classExport(reading.sf, spec.className), hidden = hiddenMember(reading.sf, member);
-  const info = { name: spec.member, isStatic: !!spec.isStatic, accessor: spec.accessor ?? null, hidden, class: spec.className, exported };
+  const making = ctorUnit(spec); // (lane w3e) a constructor unit: the construction is the call, on the constructed kind alone
+  const info = { name: spec.member, isStatic: !!spec.isStatic, accessor: spec.accessor ?? null, hidden, class: spec.className, exported, ...(making ? { ctor: true } : {}) };
   const cases = [], receivers = {}; let admittedCalls = 0, graph = null, ctorWorld = [];
   const ctor = spec.isStatic ? null : constructorOf({ candidate, reading, project, cls: spec.className });
-  const kinds = spec.isStatic ? ['static'] : ['constructed', 'object'];
+  const kinds = spec.isStatic ? ['static'] : making ? ['constructed'] : ['constructed', 'object'];
   for (const kind of kinds) {
     const refused = kind === 'constructed' ? ctor.refused : kind === 'object' && spec.branded ? `${spec.className} holds a private name (#): only an instance its constructor makes carries it, and an object of its prototype does not` : null;
     const tally = receivers[kind] = { draws: 0, admitted: 0, ...(refused ? { refused } : {}) };
@@ -1012,19 +1029,23 @@ async function memberCases({ candidate, member, spec, decl, declared, reading, p
       for (const f of r.loaded?.fakes ?? []) fakes?.add(f);
       if (r.skip) { tally[r.skip] = (tally[r.skip] ?? 0) + 1; if (r.error) tally.error ??= r.error; continue; }
       if (graph === null) { // the member's reach, and a constructed receiver's constructor's own run (its observed requests aside)
-        let w = null; try { w = unitWorld(reading, member, r.loaded, options); if (w && kind === 'constructed' && ctor.spec) { const c = unitWorld(reading, `${ctor.name}.constructor`, r.loaded, options, { own: true }); ctorWorld = c ? c.filter((x) => !w.includes(x)) : ['the constructor\'s reach was not read']; w = c ? joinWorld(w, c) : null; } } catch { w = null; }
+        let w = null; try { w = unitWorld(reading, member, r.loaded, options); if (w && kind === 'constructed' && ctor.spec && !making) { const c = unitWorld(reading, `${ctor.name}.constructor`, r.loaded, options, { own: true }); ctorWorld = c ? c.filter((x) => !w.includes(x)) : ['the constructor\'s reach was not read']; w = c ? joinWorld(w, c) : null; } } catch { w = null; }
         graph = w ?? graphWorld(r.loaded, sources);
       }
       const { observation, env } = r;
       if (observation.harness) { tally.harness = observation.harness; break; }
-      if (admitted(declared, r.inputs, { nullable, exactOptional }) !== 'yes') { tally.notAdmitted = (tally.notAdmitted ?? 0) + 1; continue; }
-      tally.admitted++; admittedCalls++;
+      // (lane w3e) the member's own arguments as the unit's own draws are judged: a stand-in admits lean's handle for a type
+      // the declarations cannot read, its call a case of the test alone, counted apart
+      const strict = admitted(declared, r.inputs, { nullable, exactOptional }) === 'yes', loose = !strict && standInAdmits(declared, r.inputs, { nullable, exactOptional });
+      if (!strict && !loose) { tally.notAdmitted = (tally.notAdmitted ?? 0) + 1; continue; }
+      const standIn = r.standIn || loose;
+      tally.admitted++; admittedCalls++; if (standIn) tally.standIn = (tally.standIn ?? 0) + 1;
       const world = broken('closed-call') ? [] : [...graph, ...observation.trace.map(({ op, path }) => `${op} ${path}`)];
       const c = callCase({ i, step, shown: [...r.shown, ...(r.receiver.args ?? [])], env, observation, decl, threw: Object.hasOwn(observation.outcome, 'threw'), thenable: r.thenable, sync: r.sync, world, answers: r.answers, graph });
       if (!c) continue;
       // the callbacks lean drew for the constructor's arguments are the case's own too (shown beside the call's)
       c.args = r.shown; c.i = (kind === 'object' ? RECEIVER_DRAWS : 0) + i; c.draw = i;
-      c.receiver = r.receiver; c.left = r.left; c.changed = r.changed;
+      c.receiver = r.receiver; c.left = r.left; c.changed = r.changed; if (standIn) c.standIn = true;
       Object.defineProperty(c, 'replay', { value: (file) => memberCall({ ...args, file }), enumerable: false });
       cases.push(c);
     }
