@@ -220,6 +220,8 @@ export const MECHANISMS = {
   // lane w9ca (tests/w9ca-reading-store.mjs drives them): the per-PR readings a mutant side shares with its parent
   'w9ca-typed-wanted': 'typed.mjs typedReading `wanted` (pr.mjs: the files holding a unit the run checks or refuses): every compared file is decided, as before, not the files a row reads alone (lane w9ca; tests/w9ca-reading-store.mjs)',
   'w9ca-store-verify': 'reading-store.mjs storedReading: a stored reading (LEAN_READING_STORE) is read back on its key alone, not only when every question of its build\'s trace (a file read, a path probed, a folder listed) gets the same answer now, so a change to a file the PR does not touch is read stale (lane w9ca; tests/w9ca-reading-store.mjs)',
+  // lane w9cn (design/w9cn-var-in-subset.md; the pair var_scope_let drives it): `var` read with its own scope
+  'var-scope': 'var-scope.mjs plainList: every `var` is read as a `let` where it stands, no hoisting, no shared binding (lane w9cn)',
   // lane w9cy (design/w9cy-environment-from-test-setup.md; tests/w9cy-environment.mjs drives them): the sandbox is built
   // from the repository's own test configuration (exec/environment.mjs), not from a rule per surface
   'w9cy-environment-kind': 'exec/environment.mjs environmentGlobals + exec/run.mjs sandbox installEnvironment: the environment kind the test configuration states (jsdom, happy-dom) gives the sandbox no host object, the runner\'s globals and the config\'s declared values are not set, so a module reading `document` (or `describe` under `globals: true`) fails its load as before (lane w9cy; pairs env_jsdom_document, env_jest_mapper, tests/w9cy-environment.mjs)',
