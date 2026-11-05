@@ -1,0 +1,6 @@
+{
+ "why": "(lane w9di) a signature whose every difference is a parameter's default (`loud = true` to `loud = false`) keeps the inputs both sides accept the same: an omitted argument is undefined on both, and the default is what the unit does with it, behaviour, not interface. Lane B's same-input difference (an input omitting `loud`) answers it: WITNESS. Before, lane A's theorem withheld the lemma (`interface differs: parameter 2 default true became false`) and the verdict was ASK whatever lane B found, as for a changed type or count, where the sides take different inputs (those stay ASK:interface). LEAN_BREAK=w9di-default-behaviour: ASK again.",
+ "candidateOnly": [
+  { "parent": "parent.ts", "file": "candidate.ts", "unit": "shout", "verdict": "WITNESS" }
+ ]
+}
