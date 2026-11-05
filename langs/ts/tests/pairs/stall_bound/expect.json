@@ -1,0 +1,18 @@
+{
+ "why": "Lane w9dt (design/w9dt-stall-bound.md). route holds two hunks: a want with no id is named 'missing' instead of 'none' (hunk 1, the pull request's own change: the draws take it and it is witnessed at once) and the size past 32 guards is e.size + 3 instead of + 2 (hunk 2, the planted change). Each guard compares a field of the entry the store answers (a world answer, store.get) with the same field of what the package wants (a draw): apart until the search meets them (lane w9bm, a world meet change), one kept input per guard. The climb reaches a new guard every one to three tries, about 50 tries in all: on the shared head cc4e509af0 the input bound (30 tries since the start) cut it at 20 kept inputs, hunk 2 `unreached`, and routeSize (hunk 2 alone, the cause stage's reading of the planted hunk) PASS-bounded (lane A asks: doubles-unknown). With the bound counted since the last kept input the climb goes on while it gains: hunk 2 has its own witness and routeSize is WITNESS. Under LEAN_BREAK=w9dt-stall-bound routeSize is PASS-bounded again; tests/w9dt-stall-bound.mjs checks route's hunk rows.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "route": "WITNESS",
+  "routeSize": "WITNESS"
+ },
+ "break": [
+  {
+   "mechanism": "w9dt-stall-bound",
+   "b": {
+    "routeSize": "PASS-bounded"
+   }
+  }
+ ]
+}
