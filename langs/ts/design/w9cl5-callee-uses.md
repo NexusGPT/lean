@@ -35,6 +35,17 @@ ways:
 The tree feeds both the usage-shaped draw and the proposal. `proposed.mjs` needs no change: for the pair's `stackLine`,
 `err` is proposed as `{ stack: string }` (`{ stack: unknown }` under the break).
 
-## Census and measurement
+## Measured
 
-See `lane/w9cl5-callee-uses-result.md`.
+The census and the full numbers are in `lane/w9cl5-callee-uses-result.md`.
+
+- Of 150 untyped parameters, 40 are handed to a same-file callee, and 11 trees gain.
+- On formatError (node#66159), 28 inputs of 30 get past `getStackString` instead of 6.
+- No benchmark verdict moves. The edit's difference needs a list `keys`, which spec.mjs's walk never draws there: a
+  list's `.length` boundary is drawn as strings, and `keys`'s walk digit lies beyond n.
+
+## Not landed: uncurried methods
+
+`IndexOf(list, k)` read as `list.indexOf(k)` (node's primordials, `uncurry(X.prototype.m)`). With the walk as it is,
+it draws `keys` as a string. Its witnesses on formatError were the PR's own block, and it cut node#66159~h2's reach
+(28 to 2 inputs past line 2006). It is held on a local branch until spec.mjs draws a list's length boundary as lists.
