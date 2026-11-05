@@ -184,7 +184,16 @@ export function generator(seed, defs = {}, literals = [], startEdge = 0, strings
   const materialize = (x, v, env, path) => (x && typeof x === 'object' ? (x.t === 'undefined' ? undefined : x.t === 'object' ? {} : x.t === 'array' ? [] : x.t === 'fn' ? (env ? env.fake(`${path}#fn`) : () => undefined) : v) : x);
   const choose = (b) => { // an index into b.cmp, or -1
     if (!b || !b.cmp || !b.cmp.length) return -1;
-    if (walking) { const q = Math.floor(walk / (b.radix ?? 1)); return b.rank === 1 && q === 0 && (b.radix ?? 1) >= walkLen ? -1 : q % b.cmp.length; } // a truthiness-only leaf whose digit never turns within the walk mixes its falsy values in at random
+    if (walking) {
+      const q = Math.floor(walk / (b.radix ?? 1)), starved = (b.radix ?? 1) >= walkLen; // starved: a digit the walk's cap never turns (its radix is past the walk's length)
+      if (starved && b.rank === 1 && q === 0) return -1;
+      // (lane w9dm, design/w9dm-walk-starved.md) a starved compared boundary cycles its values across the walk, skewed by
+      // one each period so it meets different partners, instead of holding its first value on every walk input (the
+      // walk enumerates the product of the sizes, so every boundary past the cap never moved: a late parameter's
+      // comparison was never met). LEAN_BREAK=w9dm-walk-starved: the first value on every walk input, as before
+      if (starved && !broken('w9dm-walk-starved')) return (walk + Math.floor(walk / b.cmp.length)) % b.cmp.length;
+      return q % b.cmp.length;
+    } // a truthiness-only leaf whose digit never turns within the walk mixes its falsy values in at random
     return brng() < 0.3 ? Math.floor(brng() * b.cmp.length) : -1;
   };
   // the declared-draw digit of a truthiness-only leaf is the truthy side of its test (its other digits are the falsy
