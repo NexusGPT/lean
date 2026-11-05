@@ -12,7 +12,8 @@ import { Environment, BudgetError, render, programBuilt, escapeEntry, BEHAVIOURA
 import { platformAnswered } from './fakes/web/platform.mjs';
 import { isWorldGlobal, trapAnswered, freeNameAnswered, globalKind, lackingKind, lackingAnswered, moduleKind, quietModule, LOADER_NAMES, BUILTIN_MODELLED, wrapperPrelude, noteWorld, worldRows, mergeWorldRows, registerSandbox, pathKind, assetModule, generatedOutput, installedPath } from './world.mjs'; // (lane w9cs) one model of a value from the outside world (design/w9cs-world-model.md)
 import { bootstrapGlobal, definingFile } from './repo-map.mjs'; // (lane w9cp) a global the repository declares and one pure file of it defines
-import { admitted, member, mismatch, declaration, declaredThrow, edgePlan, edgeInput, refusalAt } from './declared.mjs';
+import { admitted, member, mismatch, declaration, declaredThrow, edgePlan, edgeInput, refusalAt, freshInput } from './declared.mjs';
+export { freshInput };
 import { runTests, TEST_MODULES } from './new-tests.mjs';
 import { specOf, argsFor, HANDED_CALL } from './spec.mjs';
 import { inputsFor } from './gen.mjs';
@@ -789,15 +790,6 @@ function callCase(call) {
 // seed), the recipe's changes applied to the input, admitted by the declared types; changes are the input's leaves by the
 // declared parameter types (search.mjs changesOf, lists on). The bounds are the pair path's: the n inputs drawn, SEARCH_SHARE
 // of the unit's seconds in CPU time. null when the unit has no probes or no declaration to change its input by
-// a drawn input copied where it is plain (arrays, objects of Object's or no prototype) before a recipe changes it: an edge
-// step's value is the plan's own object (declared.mjs edgeInput), which a change made in place would carry to every later
-// run of that draw. A fake, an instance, a function stays the value drawn
-export function freshInput(v, d = 0) {
-  if (d > 16 || v === null || typeof v !== 'object' || v.__isFake) return v;
-  if (Array.isArray(v)) return v.map((x) => freshInput(x, d + 1));
-  const proto = Object.getPrototypeOf(v); if (proto !== Object.prototype && proto !== null) return v;
-  const o = Object.create(proto); for (const k of Object.keys(v)) o[k] = freshInput(v[k], d + 1); return o;
-}
 function ownSearch({ abs, spec, decl, declared, edgeSteps, seed, n, ms, options, sources, nullable, exactOptional, graph, unitSeconds }) {
   const P = newProbes;
   if (!P || !declared || !spec.params?.length) return null;

@@ -185,7 +185,20 @@ export function edgePlan(declared) {
   for (let j = 0; lists.some((xs) => j < xs.length); j++) lists.forEach((xs, k) => { if (j < xs.length) plan.push({ param: k, value: xs[j] }); });
   return plan;
 }
-export const edgeInput = (args, step) => { const out = args.slice(); while (out.length <= step.param) out.push(undefined); out[step.param] = step.value; return out; };
+// the plan's value copied where it is plain (freshInput, below): an edge step's object is the plan's own, and a run that
+// changes its input in place (the unit itself, or a search's recipe) must never carry that change to a later run of the
+// same draw (the lead, 2026-11-05, on lane w3d's finding)
+export const edgeInput = (args, step) => { const out = args.slice(); while (out.length <= step.param) out.push(undefined); out[step.param] = freshInput(step.value); return out; };
+// a drawn input copied where it is plain (arrays, objects of Object's or no prototype) before a recipe changes it: an edge
+// step's value is the plan's own object (declared.mjs edgeInput), which a change made in place would carry to every later
+// run of that draw. A fake, an instance, a function stays the value drawn
+export function freshInput(v, d = 0) {
+  if (d > 16 || v === null || typeof v !== 'object' || v.__isFake) return v;
+  if (Array.isArray(v)) return v.map((x) => freshInput(x, d + 1));
+  const proto = Object.getPrototypeOf(v); if (proto !== Object.prototype && proto !== null) return v;
+  const o = Object.create(proto); for (const k of Object.keys(v)) o[k] = freshInput(v[k], d + 1); return o;
+}
+
 
 // whether an argument list is one the declaration admits: every parameter's value is 'yes' (an optional parameter
 // admits undefined; a rest parameter its list)
