@@ -4,8 +4,8 @@
 export type Leaf = { v: number };
 // writes the first leaf, then reads the second: 1 when they are one object
 export function readAfterWrite(a: Leaf, b: Leaf): number { a.v = 1; return b.v; }
-// writes through the array, then reads the leaf: 7 when the leaf is the array's first element
-export function readAfterPush(xs: Leaf[], b: Leaf): number { if (xs.length > 0) xs[0].v = 7; return b.v; }
+// writes through the array, then reads the leaf: true when the leaf is the array's first element
+export function readAfterPush(xs: Leaf[], b: Leaf): boolean { if (xs.length > 0) xs[0].v = 7; return b.v > 5; }
 // the identity of the two arguments
 export function sameLeaf(a: Leaf, b: Leaf): boolean { return a === b; }
 // the leaf itself among the array's elements
