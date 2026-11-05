@@ -275,3 +275,28 @@ run.mjs's own known/NEW rule (`/root/da-bench/w9db/work/scripts/tally.mjs`):
 | (input, side) rows | 387 | 221 |
 | signed zero / past 2^53 | 84 + 3 units, 164 rows | 0 |
 | NEW | - | 0 |
+
+### The quick set (`bash /root/runs/quick-branch.sh w9db-number-model <tree> bd8049ae32`, after the merge of the shared head 5587638126; load 29 at the start)
+
+```
+quick-w9db-number-model-bd8049ae32-1 exit 0: bd8049ae32 M rendered 19 of 20 (95.0 %), record 17 of 20, completed 20 of 20, wall 44.2 min
+Raw: quick-w9db-number-model-bd8049ae32-1 completed 20, record 17, rendered 19; quick-c8eb6a1eef-lead-1 completed 17, record 17, rendered 19. Outcome differs on the intersection: none.
+quick: MOVE: outcomes equal on the intersection, M precision 0.6333 vs base 0.6333, comment sets differ (19 neither)
+```
+(`/root/runs/gate-decide.py` against quick-c8eb6a1eef-lead-1, as gate-lane.sh reads it.) The comment set's sha256
+(359ea00c…) is the one of quick-integrate-1-cc324c1c28-1 and quick-w3e-class-members-5587638126-1: byte-equal to both
+shared heads. The quick set does not move: no quick mutant turns on -0 or 2^53.
+
+## 4. What the lane landed, measured
+
+- The conformance step: 98 → 10 disagreeing units, 387 → 221 rows; the two number classes (87 units, 164 rows, 42.4%
+  of the rows) are 0, and 91 known entries are retired with the reason. One defect the one zero hid (a heap unit's
+  absence reading) is found and fixed.
+- Lane A: 7 lemmas proved that were not (`arguments[k]` a double operand; a held value through a summing callee no
+  longer sends the file to the exact text); one false proof the old reading allowed is now refused and witnessed
+  (past_2_53 cancel, shown by its break row).
+- Counterexample bridge: a model integer past 2^53 is handed to Node as its double, a rational rounded once.
+- The 24 hard ids and the quick set: no verdict moves (they turn on other boundaries); no regression.
+- Not done: an executable SameValue for Object.is over exact numbers (design/number-model.md, "What is left").
+
+Commits: 17ca1e28b9, 4f721aa160, 6bfb0814ae, f80b396a84, the merge bd8049ae32, and this file's last commit.
