@@ -1,0 +1,24 @@
+{
+ "why": "lane w9dj (design/w9dj-link-reads.md): the environment's requests are the runner's. The package's vitest config names test/setup.ts, which calls store-kit (declared, absent: a package lean fakes) at its top level and registers a beforeEach hook; the sandbox loads it before format.ts as the runner does (lane w9cy). pad reads `width`, a let set at load, and asks the world nothing. Before, the setup's requests stayed on the module's load trace, so loading had asked the world and every case was refused on the unit's reach (a module binding the call reads was set at load, and loading asked the world; the package was not one the module linked, so no load stub answered it). Now the loader marks where the environment's install ends and the readers start past it; the test is proposed with no stub of the setup's requests. LEAN_BREAK=w9dj-environment-trace: the setup's entries stay on the trace, the refusal returns.",
+ "candidateOnly": [
+  {
+   "file": "format.ts",
+   "unit": "pad",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "check": {
+      "failed": 0,
+      "world": 0
+     },
+     "statements": {
+      "missed": []
+     }
+    }
+   ]
+  }
+ ]
+}
