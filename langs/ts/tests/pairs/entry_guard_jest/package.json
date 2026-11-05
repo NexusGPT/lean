@@ -1,0 +1,1 @@
+{ "name": "lean-entry-guard-jest", "private": true, "scripts": { "test": "jest" }, "devDependencies": { "jest": "^29.0.0" } }
