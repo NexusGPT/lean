@@ -34,6 +34,7 @@ import { builtRecord } from '../common.mjs'; // the record-node build takes a sp
 import { makeReach } from '../reach.mjs'; // the code a unit reaches, one reading with the translator's opaque module identity
 import { copySourceWhy, copySource } from '../common.mjs'; // a record spread reads only keys the unit built: one test with the lint and the value reading
 import { sealedMember } from '../common.mjs';
+import { identityReading } from './identity.mjs'; // the identity slots the value reading leaves undecided (design/model-identity.md)
 import { broken } from '../break.mjs'; // the one --break convention (tests/break.mjs registers its names)
 import { decoratorMayReplace, replacinglyDecorated } from '../decorators.mjs'; // step 20: a member a decorator may replace, one test with the value reading // `this.m()` is the class's own m only when no subclass can hold another: one test with the value reading
 import { elementWritePath, voidReturn } from '../common.mjs'; // a field write through a parameter's element path: one test with the lint
@@ -1845,7 +1846,8 @@ lemma {:isolate_assertions} RemT_nat(n: int, d: int)
   // node identity in JavaScript, Ref equality in the heap core; a value tree compares contents, so a copy and an alias
   // are one tree there (heap shapes)
   const objT = (t) => { const ps = nonNull(t); return ps.length > 0 && ps.every((x) => !!(x.flags & TF.Object) && !x.getCallSignatures().length); };
-  const refCompare = (n) => ts.isBinaryExpression(n) && [K.EqualsEqualsEqualsToken, K.ExclamationEqualsEqualsToken, K.EqualsEqualsToken, K.ExclamationEqualsToken].includes(n.operatorToken.kind) && objT(typeOf(n.left)) && objT(typeOf(n.right));
+  let identitySlots = null; // an Object.is or an array search of an object the value reading leaves undecided (identity.mjs undecidedSlot): an uninterpreted test over values, which a copy and its source share
+  const refCompare = (n) => (!broken('model-identity') && (identitySlots ??= identityReading(checker, sf)).undecidedSlot(n)) || ts.isBinaryExpression(n) && [K.EqualsEqualsEqualsToken, K.ExclamationEqualsEqualsToken, K.EqualsEqualsToken, K.ExclamationEqualsToken].includes(n.operatorToken.kind) && objT(typeOf(n.left)) && objT(typeOf(n.right));
   // the same-file units that compare two references themselves or through a same-file callee (a fixpoint over the
   // calls by name and `this.m()`): a caller's value-reading lemma would unfold their bodies
   let refUnitsMemo = null;

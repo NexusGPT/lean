@@ -11,6 +11,27 @@ export class NoBridge extends Error { constructor(why) { super(why); this.why = 
 export class OutOfDomain extends Error { constructor(why) { super(why); this.why = why; } }
 export class Opaque extends Error { constructor(why) { super(why); this.why = why; } }
 
+// the value reading's trees and the input's identities (design/model-identity.md): the value reading holds each place of
+// an input as a tree of its own, so one object at two places of the input is two trees there. A read-only unit sees
+// the same contents at both places, so the trees answer as Node does; a write through one place shows through the
+// other in Node and never in the trees. An input where an object a parameter the value reading writes (rebinds and
+// returns after its result) reaches is also reached at another place is outside the value reading's domain.
+// roots: [{ name, value }] in argument order; written: the names of the parameters the value reading writes.
+export function sharedWritten(roots, written) {
+  const places = new Map(); // object -> how many places of the input hold it (an argument position, a field, an element, a key)
+  const kids = (v) => (v instanceof Map ? [...v.keys(), ...v.values()] : v instanceof Set ? [...v] : Object.values(v));
+  const visit = (v) => { if (v === null || typeof v !== 'object') return; const n = (places.get(v) ?? 0) + 1; places.set(v, n); if (n === 1) for (const x of kids(v)) visit(x); };
+  for (const r of roots) visit(r.value);
+  for (const r of roots) {
+    if (!written.has(r.name)) continue;
+    const seen = new Set(); let hit = null;
+    const reach = (v) => { if (hit || v === null || typeof v !== 'object' || seen.has(v)) return; seen.add(v); if (places.get(v) > 1) { hit = v; return; } for (const x of kids(v)) reach(x); };
+    reach(r.value);
+    if (hit) return `one object at two places of the input, ${r.name} written through: the value reading holds each place as a tree of its own, where a write through one place shows through the other`;
+  }
+  return null;
+}
+
 const OPEN_REST = 'open_rest_', OPEN_INDEX = 'open_index_';
 const isPlain = (v) => v !== null && typeof v === 'object' && !v.__isFake && !Array.isArray(v) && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null || Object.getPrototypeOf(v)?.constructor?.name === 'Object');
 const keysOf = (o) => Object.keys(o);

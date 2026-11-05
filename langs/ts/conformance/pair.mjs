@@ -15,7 +15,8 @@ import { fileURLToPath } from 'node:url';
 import { agreeCore, dafnyName } from '../check.mjs';
 import { ts, topLevelFunctions } from '../common.mjs';
 import { compileSide, compiledSide, loadSide, OpaqueHit, opaqueValue, canon } from './model.mjs';
-import { makeBridge, NoBridge, OutOfDomain, Opaque, show } from './bridge.mjs';
+import { makeBridge, NoBridge, OutOfDomain, Opaque, show, sharedWritten } from './bridge.mjs';
+import { broken } from '../break.mjs';
 import { domainOf } from './dafny-text.mjs';
 import { heapBridge } from './heap.mjs';
 import { causeOf } from './cause.mjs';
@@ -85,7 +86,7 @@ function prepare(m, fname, live, side) {
   const tsSig = sigOf(m, fname);
   if (/^(Async)?(Generator|Iterator|IterableIterator|Iterable)\b/.test(tsSig?.ret ?? '')) throw new NoBridge('a generator result: lane B renders the iterator object, not what it yields');
   if (/_constructor_(parent|candidate)$/.test(fname)) throw new NoBridge('a constructor: its result is the instance lane B builds on a receiver of fakes');
-  const args = []; let k = 0, world = null, hw = null;
+  const args = []; let k = 0, world = null, hw = null; const roots = [];
   for (const p of sig.params) {
     const t = m.bridge.resolve(p.type);
     if (t.k === 'name' && t.name === 'World') { world = m.bridge.into ? makeWorld(m) : null; args.push(world); continue; }
@@ -95,12 +96,14 @@ function prepare(m, fname, live, side) {
     if (p.name === 'slots') throw new NoBridge('callback slots');
     if (k >= live.length) { if (t.k === 'name' && (t.name === 'Option' || t.name === 'Nullish')) { args.push(m.bridge.into(undefined, p.type)); k++; continue; } throw new NoBridge('more model parameters than arguments'); }
     if (hw) { args.push({ heapArg: k, type: p.type, name: p.name }); k++; continue; }
-    m.bridge.state.none = absenceIn(tsSig?.params?.[k]?.type, tsSig?.params?.[k]?.optional); args.push(m.bridge.into(live[k], p.type)); k++;
+    m.bridge.state.none = absenceIn(tsSig?.params?.[k]?.type, tsSig?.params?.[k]?.optional); roots.push({ name: p.name, value: live[k] }); args.push(m.bridge.into(live[k], p.type)); k++;
   }
+  const mutated = mutatedNames(m.text, fname);
+  if (!hw && mutated.length && !broken('model-identity')) { const why = sharedWritten(roots, new Set(mutated)); if (why) throw new OutOfDomain(why); } // the heap core holds the input's identities itself (heap.mjs fill)
   if (k < live.length && live.slice(k).some((x) => x !== undefined)) throw new NoBridge('fewer model parameters than arguments');
   if (hw) m.heap.fill(args, hw.index, live, fname); // the heap world: every object the heap-typed arguments reach, allocated by shape
   const d = domainOf(m.text, fname);
-  return { sig, args, world, hw, domain: d, mutated: mutatedNames(m.text, fname) };
+  return { sig, args, world, hw, domain: d, mutated };
 }
 function makeWorld(m) { const W = m.M.World; const none = m.M.Option.create_None(); return W.create_World(opaqueValue('history:start'), none); }
 
