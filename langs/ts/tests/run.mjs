@@ -352,8 +352,12 @@ async function runPairStep(name, add = addChildRow) { // add: where its rows go 
   // under `breaks` is switched off (LEAN_BREAK) and the same acceptance must then refuse
   for (const [unit, want] of Object.entries(exp.counterexample ?? {})) {
     const { replayWitness } = await import('../solve/counterexample.mjs');
-    const accept = async (env) => {
-      const out = path.join(tmpd, `cex_${artifactName(unit)}${env ? '_' + env.LEAN_BREAK : ''}.json`);
+    // `search: false`: lane B's input search off for this acceptance (LEAN_SEARCH=0), so a WITNESS can come only from the
+    // draws or the counterexample: a pair whose input the search also meets (w9bm) keeps checking the counterexample's
+    // route; its `search` rows state what the search finds (lane w9dd)
+    const accept = async (env0) => {
+      const env = want.search === false ? { LEAN_SEARCH: '0', ...(env0 ?? {}) } : env0;
+      const out = path.join(tmpd, `cex_${artifactName(unit)}${env0 ? '_' + env0.LEAN_BREAK : ''}${want.search === false ? '_nosearch' : ''}.json`);
       await crunCheck(['--parent', pairFile(d, 'parent'), '--candidate', pairFile(d, 'candidate'), '--unit', unit, '--n', '30', ...projectArgs, '--dafny-seconds', '30', '--out', out], { files: [pairFile(d, 'parent'), pairFile(d, 'candidate'), ...projectFiles], outs: [out], env });
       let got = {}; try { got = JSON.parse(fs.readFileSync(out, 'utf8')); } catch { /* missing output fails */ }
       const A = got.certificate?.lanes?.A ?? {}, cx = A.counterexample ?? {}, w = got.witness ?? null;

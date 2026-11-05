@@ -7,7 +7,7 @@
  },
  "why": "The solver's counterexample replayed as a witness (design/w3a-counterexample.md). The candidate ships one account's slow orders fast, behind `!o.express && o.id === VIP + '-0001'`. The record parameter is a heap reference: the model's cell for it is read by the `// SHAPES` legend (conformance/heap.mjs) into { id, express }; the id's characters are read where the model evaluates them (the state after the ghost reads). {express: false, id: 'vip-0001'} replayed in lane B: WITNESS, source counterexample.",
  "b": {
-  "lane": "PASS-bounded"
+  "lane": "WITNESS"
  },
  "counterexample": {
   "lane": {
@@ -29,7 +29,15 @@
    "breaks": [
     "cex-replay",
     "cex-replay-by-index"
-   ]
+   ],
+   "search": false
   }
- }
+ },
+ "search": {
+  "lane": {
+   "off": "PASS-bounded",
+   "on": "WITNESS"
+  }
+ },
+ "searchWhy": "Since lane w9bm the input search meets the candidate's equality gate (the value the gate compares, built from the two literals) and finds the input itself: lane B is WITNESS with the search, PASS-bounded without it (the search rows). The counterexample row runs with the search off (`search: false`, LEAN_SEARCH=0), so the WITNESS it accepts can come only from the solver's counterexample replayed; its value, source and replay are checked as before (lane w9dd)."
 }
