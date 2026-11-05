@@ -22,6 +22,16 @@ export const RUNNER_MODULES = new Set(['vitest', '@jest/globals', 'bun:test', 'n
 // a runner feature that replaces what an import or the clock means: the file's tests are not the code's behaviour alone
 const MOCKS = /\b(?:vi|jest)\s*\.\s*(mock|doMock|unmock|hoisted|stubGlobal|stubEnv|useFakeTimers|spyOn|mocked|importActual|importMock|setSystemTime)\b/;
 
+// (lane w9cs3) an error is of a class the test names: by the prototype chain, and for the language's own error classes
+// by name along it too, since the unit's realm (lean's sandbox) and the test's may hold different copies of TypeError;
+// under the runner they are one realm, and instanceof is the reading this approximates
+const BUILTIN_ERRORS = new Set(['Error', 'TypeError', 'RangeError', 'SyntaxError', 'ReferenceError', 'EvalError', 'URIError', 'AggregateError']);
+function isA(err, cls) {
+  try { if (err instanceof cls) return true; } catch { return false; }
+  if (broken('new-test-world-stubs') || typeof cls !== 'function' || !BUILTIN_ERRORS.has(cls.name)) return false;
+  for (let p = err && typeof err === 'object' ? Object.getPrototypeOf(err) : null, k = 0; p && k < 32; p = Object.getPrototypeOf(p), k++) { let name; try { name = p.constructor?.name; } catch { name = null; } if (name === cls.name) return true; }
+  return false;
+}
 class Gap extends Error { constructor(what) { super(`not modelled: ${what}`); this.gap = what; } }
 class Failure extends Error { constructor(message) { super(message); this.name = 'AssertionError'; } }
 
@@ -117,7 +127,7 @@ function makeExpect(state) {
         toHaveProperty: (p, ...v) => { const keys = Array.isArray(p) ? p : String(p).split('.'); let cur = actual, has = true; for (const k of keys) { if (cur == null || !(k in Object(cur))) { has = false; break; } cur = cur[k]; } assert(has && (!v.length || equals(cur, v[0], false)), `to have property ${keys.join('.')}${v.length ? ' equal to ' + show(v[0]) : ''}`); },
         toThrow: (e) => {
           const r = thrownBy(actual); const err = r.error; const msg = err && typeof err === 'object' ? String(err.message) : String(err);
-          const ok = r.threw && (e === undefined || (typeof e === 'string' ? msg.includes(e) : e instanceof RegExp || tagOf(e) === '[object RegExp]' ? e.test(msg) : typeof e === 'function' ? err instanceof e : e && typeof e === 'object' ? msg === e.message : false));
+          const ok = r.threw && (e === undefined || (typeof e === 'string' ? (e === '' && state.runnerKind === 'vitest' ? msg === '' : msg.includes(e)) : e instanceof RegExp || tagOf(e) === '[object RegExp]' ? e.test(msg) : typeof e === 'function' ? isA(err, e) : e && typeof e === 'object' ? msg === e.message : false));
           state.assertions++; if (ok === negate) throw new Failure(`expected the function ${negate ? 'not ' : ''}to throw${e === undefined ? '' : ' ' + show(e)}${r.threw ? `; it threw ${show(err)}` : '; it returned'}`);
         },
       };
@@ -166,10 +176,10 @@ function makeAssert(state) { // node:assert, the part tests read
     strictEqual: (x, y, msg) => fail(Object.is(x, y), msg ?? `expected ${show(x)} to be ${show(y)}`), notStrictEqual: (x, y, msg) => fail(!Object.is(x, y), msg ?? `expected ${show(x)} not to be ${show(y)}`),
     deepEqual: (x, y, msg) => fail(equals(x, y, false), msg ?? `expected ${show(x)} to deep-equal ${show(y)}`), deepStrictEqual: (x, y, msg) => fail(equals(x, y, true), msg ?? `expected ${show(x)} to deep-strict-equal ${show(y)}`),
     notDeepStrictEqual: (x, y, msg) => fail(!equals(x, y, true), msg ?? `expected ${show(x)} not to deep-strict-equal ${show(y)}`),
-    throws: (fn, e, msg) => { let threw = false, err; try { fn(); } catch (x) { threw = true; err = x; } fail(threw && (e === undefined || typeof e === 'string' || (typeof e === 'function' ? err instanceof e : e instanceof RegExp ? e.test(String(err?.message)) : true)), msg ?? (typeof e === 'string' ? e : `expected the function to throw${threw ? ' ' + show(e) : ''}`)); },
+    throws: (fn, e, msg) => { let threw = false, err; try { fn(); } catch (x) { threw = true; err = x; } fail(threw && (e === undefined || typeof e === 'string' || (typeof e === 'function' ? isA(err, e) : e instanceof RegExp ? e.test(String(err?.message)) : true)), msg ?? (typeof e === 'string' ? e : `expected the function to throw${threw ? ' ' + show(e) : ''}`)); },
     match: (s, re, msg) => fail(typeof s === 'string' && re.test(s), msg ?? `expected ${show(s)} to match ${re}`),
     // (lane w9al) a promise (or a function returning one) that rejects; an object names fields the error must hold, as node:assert reads it
-    rejects: async (p, e, msg) => { let threw = false, err; try { await (typeof p === 'function' ? p() : p); } catch (x) { threw = true; err = x; } fail(threw && (e === undefined || typeof e === 'string' || (typeof e === 'function' ? err instanceof e : e instanceof RegExp ? e.test(String(err?.message)) : e && typeof e === 'object' ? Object.keys(e).every((k) => err != null && equals(err[k], e[k], false)) : true)), msg ?? (typeof e === 'string' ? e : `expected the promise to reject${threw ? ' with ' + show(e) + '; it rejected with ' + show(err) : ''}`)); },
+    rejects: async (p, e, msg) => { let threw = false, err; try { await (typeof p === 'function' ? p() : p); } catch (x) { threw = true; err = x; } fail(threw && (e === undefined || typeof e === 'string' || (typeof e === 'function' ? isA(err, e) : e instanceof RegExp ? e.test(String(err?.message)) : e && typeof e === 'object' ? Object.keys(e).every((k) => err != null && equals(err[k], e[k], false)) : true)), msg ?? (typeof e === 'string' ? e : `expected the promise to reject${threw ? ' with ' + show(e) + '; it rejected with ' + show(err) : ''}`)); },
   });
   a.strict = a;
   return new Proxy(a, { get: (t, k) => (Object.hasOwn(t, k) || typeof k === 'symbol' || k === 'prototype' ? t[k] : (() => { throw new Gap(`assert.${String(k)}`); })) });
@@ -179,7 +189,7 @@ function makeAssert(state) { // node:assert, the part tests read
 function makeQAssert(state) {
   const fail = (pass, text) => { state.assertions++; if (!pass) throw new Failure(text); };
   const thrown = (fn) => { let threw = false, err; try { fn(); } catch (x) { threw = true; err = x; } return { threw, err }; };
-  const matches = (err, e) => e === undefined || (typeof e === 'function' && !(e.prototype instanceof Error) && e !== Error ? !!e(err) : typeof e === 'function' ? err instanceof e : e instanceof RegExp || tagOf(e) === '[object RegExp]' ? e.test(String(err?.message ?? err)) : typeof e === 'string' ? String(err?.message ?? err) === e : true);
+  const matches = (err, e) => e === undefined || (typeof e === 'function' && !(e.prototype instanceof Error) && e !== Error ? !!e(err) : typeof e === 'function' ? isA(err, e) : e instanceof RegExp || tagOf(e) === '[object RegExp]' ? e.test(String(err?.message ?? err)) : typeof e === 'string' ? String(err?.message ?? err) === e : true);
   const a = {
     ok: (v, m) => fail(!!v, m ?? `expected ${show(v)} to be truthy`), notOk: (v, m) => fail(!v, m ?? `expected ${show(v)} to be falsy`),
     true: (v, m) => fail(v === true, m ?? `expected ${show(v)} to be true`), false: (v, m) => fail(v === false, m ?? `expected ${show(v)} to be false`),
@@ -362,7 +372,9 @@ const namesIn = (fn, names) => { let src; try { src = Function.prototype.toStrin
 // `slot`, the file's stubs run as the runner runs them, and no test is judged (no `new:test` record: the observation
 // reads values, never outcomes). LEAN_BREAK=w9cz-observed-stubs: a file that stubs a module, a global or the clock is
 // not modelled under the observation either, as it is not for the PR-test records
-export async function runTests({ candidate, aliases = [], unit, testFiles, texts = null, ms = 2000, seed = 1, load, graphWorld, options, mocks = false, observe = null }) {
+// `runnerKind` (lane w9cs3): the runner whose reading of a matcher differs where the runners differ (vitest reads
+// `toThrow("")` as an empty message, vitest#6618; jest as any message); null: jest's reading, as before
+export async function runTests({ candidate, aliases = [], unit, testFiles, texts = null, ms = 2000, seed = 1, load, graphWorld, options, mocks = false, observe = null, runnerKind = null }) {
   const records = [], summary = { files: 0, selected: 0, passed: 0, failed: 0, notModelled: 0, world: 0, unsettled: 0, skipped: 0, tests: 0 };
   const cover = (file, reason, tests) => records.push({ kind: 'new:coverage', phase: 'test', file: path.basename(file), reason, ...(tests ? { tests } : {}) });
   for (const file of testFiles) {
@@ -373,7 +385,7 @@ export async function runTests({ candidate, aliases = [], unit, testFiles, texts
     if (observe) sel.all = true; // an observation: every test of the file
     summary.files++;
     if (sel.mock && (!mocks || (observe && broken('w9cz-observed-stubs')))) { cover(file, `the file replaces a module, a global or the clock (${sel.mock}): its tests are not the unit's behaviour alone`); summary.notModelled++; continue; }
-    const state = { tests: [], assertions: 0, global: null, mocked: null, waits: [] };
+    const state = { tests: [], assertions: 0, global: null, mocked: null, waits: [], runnerKind };
     const runner = makeRunner(state, mocks);
     const env = new Environment(seed * 7919 + 104729);
     if (observe) { observe.api.state.env = env; observe.api.state.test = null; }
@@ -403,12 +415,13 @@ export async function runTests({ candidate, aliases = [], unit, testFiles, texts
       if (!t.fn) { if (named) summary.skipped++; continue; }
       env.trace.length = 0; env.pending.length = 0;
       if (observe) { observe.api.state.test = t.name; summary.tests++; }
-      let outcome;
+      let outcome, after = false;
       try {
         for (const s of scopes) if (!s.ran) { s.ran = true; for (const h of s.hooks.beforeAll) await call(h); }
         for (const s of scopes) for (const h of s.hooks.beforeEach) await call(h);
         state.assertions = 0;
         await call(t.fn);
+        after = true;
         for (const s of [...scopes].reverse()) for (const h of s.hooks.afterEach) await call(h);
         outcome = { passed: true };
       } catch (e) {
@@ -417,6 +430,10 @@ export async function runTests({ candidate, aliases = [], unit, testFiles, texts
         else if (platformGlobal(e)) outcome = { gap: `the global \`${platformGlobal(e)}\`, which Node holds and lean's sandbox does not` }; // lean's sandbox, not the code
         else outcome = { failed: e };
       }
+      // (lane w9cs3) the runners run a test's afterEach hooks when it failed too (a hook undoes its stubs: vi.resetAllMocks),
+      // so a failed test leaves the next one the state the runner leaves; the failure stands. LEAN_BREAK=new-test-world-stubs:
+      // they run after a passing test only, as before
+      if (!after && !broken('new-test-world-stubs') && (outcome.failed || outcome.gap)) for (const s of [...scopes].reverse()) for (const h of s.hooks.afterEach) { try { await call(h); } catch { /* the test's own failure is its outcome */ } }
       const world = broken('closed-test') ? null : tainted ?? (env.trace.length ? env.trace.slice(0, 3).map(({ op, path: p }) => `${op} ${p}`).join('; ') : null);
       if (env.trace.length && !tainted) tainted = `an earlier test or hook reached the world (${env.trace[0].op} ${env.trace[0].path})`;
       if (!named) continue;

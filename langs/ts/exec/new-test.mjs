@@ -605,25 +605,25 @@ export function testText({ unit, binding, defaultExport, importFrom, dialect, ca
       const err = threw ? c.outcome.threw : null, message = err && typeof err === 'object' ? String(err.message ?? '') : String(err ?? '');
       pre.unshift(`    ${D}.resetModules();`); async = true;
       name = nameOf(threw ? `the script rejects${message ? `: ${short(message, 60)}` : ''}` : 'the script completes');
-      body.push(threw ? `    await expect(${imp}).rejects.toThrow(${JSON.stringify(message)});` : `    await ${imp};`);
+      body.push(threw ? `    await expect(${imp}).rejects.toThrow(${thrownMatcher(err).expect});` : `    await ${imp};`);
     } else if (c.handed) { name = nameOf(c.handed.name); async = awaits || c.handed.async; body.push(...c.handed.body.map((l) => `    ${l}`)); } // (lane w9am) handedBody; (lane w9as) under the case's stubs
     else {
       c.shared = { defs: [], ...(c.bound?.size ? { bound: c.bound } : {}) }; // (lane w9cq) a handle the load stubs made prints as its binding
       const recv = receiverLine(c, binding, (a) => toSource(a, c.shared)); // (lane w9bj) the receiver the test builds
       const call = callOf(c), threw = Object.hasOwn(c.outcome, 'threw');
-      const err = threw ? c.outcome.threw : null, message = err && typeof err === 'object' ? String(err.message ?? '') : String(err ?? '');
+      const err = threw ? c.outcome.threw : null;
       const setter = memberOfCase(c, own)?.accessor === 'set' && !broken('new-test-static-and-getter');
       name = nameOf(threw ? `${short(call, 60)} throws` : setter ? short(call, 100) : `${short(call, 60)} -> ${short(toSource(c.outcome.returned, { defs: [], bound: c.bound }), 40)}`);
       for (const def of c.shared.defs) body.push(`    ${def}`);
       if (recv) body.push(`    ${recv}`);
       if (setter) { // (lane w9bj) a setter is an assignment: what it leaves on the receiver is its outcome
-        if (threw) body.push(d.style === 'expect' ? `    expect(() => { ${call}; }).toThrow(${JSON.stringify(message)});` : `    assert.throws(() => { ${call}; }, { message: ${JSON.stringify(message)} });`);
+        if (threw) body.push(d.style === 'expect' ? `    expect(() => { ${call}; }).toThrow(${thrownMatcher(err).expect});` : `    assert.throws(() => { ${call}; }, ${thrownMatcher(err).assert});`);
         else body.push(`    ${call};`);
       } else if (d.style === 'expect') {
-        if (threw) body.push(awaits ? `    await expect(${call}).rejects.toThrow(${JSON.stringify(message)});` : `    expect(() => ${call}).toThrow(${JSON.stringify(message)});`);
+        if (threw) body.push(awaits ? `    await expect(${call}).rejects.toThrow(${thrownMatcher(err).expect});` : `    expect(() => ${call}).toThrow(${thrownMatcher(err).expect});`);
         else { const m = holdsUndefined(c.outcome.returned) ? 'toStrictEqual' : 'toEqual'; body.push(awaits ? `    await expect(${call}).resolves.${m}(${toSource(c.outcome.returned, c.shared)});` : `    expect(${call}).${m}(${toSource(c.outcome.returned, c.shared)});`); }
       } else {
-        if (threw) body.push(awaits ? `    await assert.rejects(${call}, { message: ${JSON.stringify(message)} });` : `    assert.throws(() => ${call}, { message: ${JSON.stringify(message)} });`);
+        if (threw) body.push(awaits ? `    await assert.rejects(${call}, ${thrownMatcher(err).assert});` : `    assert.throws(() => ${call}, ${thrownMatcher(err).assert});`);
         else body.push(`    assert.deepStrictEqual(${awaits ? `await ${call}` : call}, ${toSource(c.outcome.returned, c.shared)});`);
       }
       body.push(...wroteLines(c, d.style, (v) => toSource(v, c.shared)).map((l) => `    ${l}`)); // (lane w9bj) the receiver's fields after it
@@ -712,6 +712,15 @@ function driveAdmitted(params, args, defs, nullable) {
   return true;
 }
 const errorText = (e) => (e && typeof e === 'object' ? String(e.message ?? '') : String(e ?? ''));
+// what a throw is asserted with: the message lean holds, or (lane w9cs3) the class of an error the engine raised, whose
+// message lean does not state (fake.mjs render: implementation-defined text, no outcome); vitest reads `toThrow("")` as
+// an empty message and node:assert `{ message: '' }` as one, so an unstated message is never asserted as the empty text.
+// LEAN_BREAK=new-test-world-stubs: the text, as before
+const engineError = (e) => !broken('new-test-world-stubs') && !!e && typeof e === 'object' && Object.hasOwn(e, '$error') && !Object.hasOwn(e, 'message');
+function thrownMatcher(err) {
+  if (engineError(err)) { const cls = ERRORS.has(err.$error) ? err.$error : null; return { expect: cls ?? '', assert: cls ?? 'Error' }; }
+  const m = JSON.stringify(errorText(err)); return { expect: m, assert: `{ message: ${m} }` };
+}
 // the lines of one handed case, in the dialect; throws `refuse(why)` when the case is one the test cannot restate
 export function handedBody(c, { binding, dialect, isAsync, handedParams = null, defs = {}, nullable = false, paramNames = [], typed = false, stubbed = false, member = null, classBinding = null }) {
   const expectStyle = (DIALECT[dialect] ?? DIALECT.vitest).style === 'expect';
@@ -750,7 +759,7 @@ export function handedBody(c, { binding, dialect, isAsync, handedParams = null, 
     if (v && typeof v === 'object' && Object.hasOwn(v, '$undefined')) return [`expect(${expr}).toBeUndefined();`];
     return [`expect(${expr}).${holdsUndefined(v) ? 'toStrictEqual' : 'toEqual'}(${src(v)});`];
   };
-  const assertThrow = (ex, err, awaited) => { const m = JSON.stringify(errorText(err)); if (awaited) async = true; return expectStyle ? (awaited ? `await expect((async () => ${ex})()).rejects.toThrow(${m});` : `expect(() => ${ex}).toThrow(${m});`) : (awaited ? `await assert.rejects(async () => ${ex}, { message: ${m} });` : `assert.throws(() => ${ex}, { message: ${m} });`); };
+  const assertThrow = (ex, err, awaited) => { const t = thrownMatcher(err); if (awaited) async = true; return expectStyle ? (awaited ? `await expect((async () => ${ex})()).rejects.toThrow(${t.expect});` : `expect(() => ${ex}).toThrow(${t.expect});`) : (awaited ? `await assert.rejects(async () => ${ex}, ${t.assert});` : `assert.throws(() => ${ex}, ${t.assert});`); };
   const call = `${binding}(${(c.argsShown ?? c.args).map((a) => src(a)).join(', ')})`; // (lane w9al) an input handle by its stub's name
   body.push(...pre);
   { const recv = receiverLine(c, classBinding, (a) => src(a)); if (recv) body.push(recv); } // (lane w9bj) after the spies its constructor may be handed
@@ -1165,7 +1174,7 @@ export async function writeNewTest({ candidate, sourceName = null, unit, spec, d
     for (const [at, here] of respec) textAt = textAt.replaceAll(`'${at}'`, `'${here}'`); // (lane w9cq) a bound binding's module, from the unit's folder
     const s = { files: 0, selected: 0, passed: 0, failed: 0, world: 0, notModelled: 0, unsettled: 0 }, bad = [];
     for (const name of callers ? [...new Set(callers.map((c) => c.binding))] : [own ? binding : unit]) { // (lane w9bj) a member's tests name its class
-      const r = await runTests({ candidate: path.resolve(candidate), unit: name, testFiles: [virtual], texts: new Map([[virtual, textAt]]), ms, seed, load, graphWorld: () => [], options, mocks: true }); // (lane w9al) the test's own stubs run as the runner runs them
+      const r = await runTests({ candidate: path.resolve(candidate), unit: name, testFiles: [virtual], texts: new Map([[virtual, textAt]]), ms, seed, load, graphWorld: () => [], options, mocks: true, runnerKind: dialect }); // (lane w9al) the test's own stubs run as the runner runs them; (lane w9cs3) its matchers as that runner reads them
       for (const k of Object.keys(s)) s[k] += r.summary[k] ?? 0;
       bad.push(...r.records.filter((x) => x.kind !== 'new:coverage' || x.phase !== 'test' || !/does not import/.test(String(x.reason))));
     }

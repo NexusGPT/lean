@@ -100,6 +100,14 @@
 //   w9cq-held-bindings exec/new-test.mjs boundOf: a handle the outcome holds is the module binding that holds it (userForm,
 //                     formFor's handed-out function: `schema: userSchema`) or the stub's member (targetOf: an enum member)
 // Its plain check: a binding a behavioural fake set at load (fs-load.ts capped: a file read) keeps its refusal, naming the read.
+// (lane w9cs3, design/w9cs3-writer-world.md) the writer under the repository's runner (pairs new_unit_test_runner_surface,
+// new_unit_test_world_stubs):
+//   new-test-runner-surface exec/new-test.mjs runnerSurfaceOf/pastRunner/runnerDrives: the runner's modules, its declared
+//                     globals and the setup's requests are the runner's (report.ts post: a script under a vitest setup that
+//                     registers a hook, cline#13799's class; hooks.ts resetAfter: the hook handed to afterEach is the
+//                     runner's to run, and dropping the registration is no kill)
+//   new-test-world-stubs exec/new-test.mjs madeHandle/inputsOf: a handle a stubbed call answered is an object of lean's
+//                     answers to its members (metrics.ts track: a lacking package's factory answers the client it calls)
 //
 //   node tests/new-unit-test.mjs           each check green
 //   node tests/new-unit-test.mjs --break   each check once with its mechanism switched off: every one must be red
