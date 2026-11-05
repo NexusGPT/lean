@@ -1022,6 +1022,28 @@
    "first": "input 16, parent: [{\"kind\": \"c\", \"r\": {\"$negativeZero\": true}}]: Node {\"returned\": {\"$negativeZero\": true}}; result: model 0 against {\"$negativeZero\":true}",
    "class": "signed-zero: model collapses -0 (the number model has one zero; the fix belongs to the number-model lane, doubles; known per unit until it lands, a new unit of the class is NEW)",
    "added": "31 Oct 2026, lane conformance-new-41 (base lead-09032a59): the pair is new that night (merge 7856986cf, lane fix-destructured-aliases); a drawn -0 passed on untouched (a field the unit does not write, or returned as drawn): the int model has one zero"
+  },
+  {
+   "kind": "disagree",
+   "pair": "held_callee_args",
+   "unit": "inc",
+   "cause": "an integer past 2^53: the model is exact, Node rounds to binary64",
+   "row": "d7e54baf",
+   "laneA": "real-only",
+   "first": "input 8, parent: result: model 9007200254740991 against 9007200254740992",
+   "class": "2^53: the model is exact, Node rounds to binary64 (the number model reads number as an exact integer; the fix belongs to the number-model lane, doubles; known per unit until it lands, a new unit of the class is NEW)",
+   "added": "5 Nov 2026, the lead (chain-int3 on the integration 2b7f461b74, run /root/runs/int3-conf): the pair is lane w9cu2's (held callee arguments, merged 905a6ec86e); the same 2^53 class as operands_arguments/first; inputs 8 on both sides"
+  },
+  {
+   "kind": "disagree",
+   "pair": "pure_globals",
+   "unit": "asCount",
+   "cause": "signed zero: Node -0, the model 0",
+   "row": "d7e54baf",
+   "laneA": "proved",
+   "first": "input 1, parent: [{\"count\": {\"$negativeZero\": true}, \"high\": -612, \"k0\": \" \", \"label\": \"abc\", \"low\": 1, \"ratio\": 438, \"text\": \"v20gs\", \"whole\": false}]: Node {\"returned\": {\"$negativeZero\": true}}; result: model 0/1 (0) against {\"$negativeZero\":true}",
+   "class": "signed-zero: model collapses -0 (the number model has one zero; the fix belongs to the number-model lane, doubles; known per unit until it lands, a new unit of the class is NEW)",
+   "added": "5 Nov 2026, the lead (chain-int3 on the integration 2b7f461b74, run /root/runs/int3-conf): the pair pure_globals is the platform-globals lanes' (w9co/w9co2, merged e66831c1db); a drawn -0 in `count`; the same signed-zero class as wider_record_argument/circ; 6 inputs on both sides"
   }
  ]
 }
