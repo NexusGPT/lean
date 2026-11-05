@@ -40,10 +40,13 @@ import { broken } from '../break.mjs';
 // name -> the model that answers it, and the stub a proposed test states a member of it with: `member` (a member read
 // is set to its value, a call is spied: new-test.mjs memberStub), `global` (the global itself is stubbed by name: a call),
 // `output` (a console line the test lets print, new-test.mjs isOutput: never a member stub), `clock`, `random`, `timer`,
-// `storage`, `object` (the global object by its names: exec/bridge.mjs)
+// `storage`, `object` (the global object by its names: exec/bridge.mjs). (lane w9dr) `answers`: a row whose model is the
+// realm's own object with named members overridden (exec/run.mjs sandbox: Math with `random`, Date with `now`, its
+// construction and its call) lists the members the model answers; every other member (Math.PI, Math.floor, Date.UTC)
+// is the realm's own, handed on untouched (realmMember). A row without `answers` is the world's whole
 export const HOST_ROWS = {
   process: { model: 'process', stub: 'member' }, console: { model: 'console', stub: 'output' }, crypto: { model: 'crypto', stub: 'member' },
-  performance: { model: 'clock', stub: 'member' }, Date: { model: 'clock', stub: 'clock' }, Math: { model: 'random', stub: 'random' },
+  performance: { model: 'clock', stub: 'member' }, Date: { model: 'clock', stub: 'clock', answers: ['now'] }, Math: { model: 'random', stub: 'random', answers: ['random'] },
   fetch: { model: 'network', stub: 'global' },
   setTimeout: { model: 'timer', stub: null }, setInterval: { model: 'timer', stub: null }, setImmediate: { model: 'timer', stub: null }, requestAnimationFrame: { model: 'timer', stub: null }, requestIdleCallback: { model: 'timer', stub: null }, queueMicrotask: { model: 'timer', stub: null },
   localStorage: { model: 'storage', stub: null }, sessionStorage: { model: 'storage', stub: null },
@@ -76,6 +79,11 @@ export function globalKind(name, { defines = null } = {}) {
   if (isBridgeName(name)) return 'bridge';
   return null;
 }
+// (lane w9dr, design/w9dr-realm-members.md) a member of a host global its row's model does not answer (HOST_ROWS
+// `answers`): the realm's own value (Math.PI, Math.floor, Date.UTC), no request of the world, so a value made from it
+// is the program's own. A read of the global itself, held or called, stays the world's. LEAN_BREAK=w9dr-realm-members:
+// every member of a host global is the world's, as before
+export const realmMember = (name, member) => !broken('w9dr-realm-members') && typeof member === 'string' && Object.hasOwn(HOST_ROWS, name) && Array.isArray(HOST_ROWS[name].answers) && !HOST_ROWS[name].answers.includes(member);
 // a world global the run answers: a naming of it through a trap is a request the run records (the reach's rule 3)
 export const isWorldGlobal = (name) => { const k = globalKind(name); return k === 'host' || k === 'platform' || k === 'loader'; }; // the loader's names hold lean's own place: a value no test restates. A bridge name read in a unit is not a stop: at run it is the platform's gap (new-unit.mjs platformGap), answered by presence in the pair path; a module constant made from one at load is tainted by its kind (new-unit.mjs taintedNames)
 export const trapAnswered = (name) => !broken('w9cs-world-trap') && isWorldGlobal(name);
