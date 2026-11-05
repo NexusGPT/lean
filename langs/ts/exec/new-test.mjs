@@ -17,7 +17,7 @@ import { HANDED_CALL } from './spec.mjs';
 import { pickUnit, observe } from './run.mjs';
 import { Environment, render } from './fake.mjs';
 import { sitesOf, mutate } from './mutate.mjs';
-import { setVirtual, callbackCalls, handedDraws, requestsOf, exportKind, classExport, freshInput } from './new-unit.mjs';
+import { setVirtual, callbackCalls, handedDraws, requestsOf, exportKind, classExport, freshInput, resumeReach } from './new-unit.mjs';
 import { ts } from '../common.mjs';
 import { CLOCK_EPOCH } from './record.mjs';
 import { clockBound } from './cpu-clock.mjs'; // (lane w9cx) the mutant loop's bound is CPU time of the thread
@@ -271,9 +271,14 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
 // a trap is the stub's in the test as it was the fake's in lean's run. The test's run under lean's runner model, with
 // these stubs linked in place of the packages, is what proves the outcome. LEAN_BREAK=w9cq-load-stubs: no entry is noted
 // (new-unit.mjs), so each stays the case's refusal, as before
+// (lane w9ds, design/w9ds-reach-resume.md) a reach whose walk a bound stopped in the draws, every entry so far answered, is
+// read on here once (new-unit.mjs resumeReach), within REACH_RESUME_MS of CPU time; a walk that bound stops stays unread
+// whole, and the case keeps its refusal
+export const REACH_RESUME_MS = 20000;
 export function loadsOf(c, dialect) {
   const g = c.world?.graph;
   if (!g?.load || broken('w9cq-load-stubs') || dialect === 'node:test' || dialect === 'mocha') return null;
+  if (!resumeReach(g.load, clockBound(REACH_RESUME_MS).over)) return null;
   const specs = new Set();
   for (const [e, s] of g.load.notes) { const m = /^names ([A-Za-z_$][\w$]*) \(/.exec(e); if (m && STUB_GLOBALS.has(m[1])) continue; if (!s) return null; for (const x of s) if (!ofRunner(`module:${x}`, c.runner)) specs.add(x); } // every entry of the reach, the shown three and the rest (new-unit.mjs unitWorld); (lane w9cs3) a runner's own module is the runner's, never a stub
   // a package's member the call read and lean answered with a handle (an enum's member, a class read as a value): the
