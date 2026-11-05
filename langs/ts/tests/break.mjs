@@ -313,6 +313,8 @@ export const MECHANISMS = {
   'w9dv-draw-share': 'exec/new-unit.mjs memberCases: a member caller\'s receiver kind (a share) draws nothing when the unit\'s shared receiver bound is spent before it starts, and begins a draw whenever the bound still holds, whatever its measured draws say, so one slow caller leaves a later one no draw at all; the stop names no draw time, as before',
   'w9dv-draw-clock': 'exec/new-unit.mjs memberCases: the receiver bound is charged with the reading of the member\'s reach (unitWorld) as if it were a draw, as before',
   'w9dv-reach-once': 'exec/new-unit.mjs unitWorld: the reach of a unit is walked again for every load (each receiver kind, each caller), not once per reading, unit and what loading asked, as before',
+  // lane w9dt (design/w9dt-stall-bound.md; pair stall_bound, tests/w9dt-stall-bound.mjs)
+  'w9dt-stall-bound': 'exec/search.mjs searchInputs: the input bound counts the tries since the search began, not since it last reached a new target branch, so a search still climbing a chain of guards toward a change (one kept input per guard, each within the bound of the one before) is cut at maxInputs tries and the change behind the chain stays unreached (lane w9dt; pair stall_bound, tests/w9dt-stall-bound.mjs)',
   // lane w9cn2 (design/w9cn2-var-hoisting.md; the pair var_hoisting drives both): one switch per rule of the reading
   'var-hoist': 'var-scope.mjs declare: a hoisted binding read before every declaration starts with no value (an unknown, as a `let` with no start value reads) instead of undefined (rule 1, lane w9cn2)',
   // lane w9dd (lane/w9dd-suite-debt-result.md): the key order a same-file call reads, the input search's split target
