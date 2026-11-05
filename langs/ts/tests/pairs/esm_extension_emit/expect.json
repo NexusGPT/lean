@@ -1,0 +1,6 @@
+{
+ "why": "(lane w9di) a file whose extension fixes its module format (`.mts`, `.cts`) is emitted in the sandbox loader's own format, CommonJS, as a `.ts` file is: TypeScript emits a `.mts` file as ESM whatever `module` says, so its `import` reached the CommonJS wrapper and the parent's load failed (`Cannot use import statement outside a module`, ASK). Its own `__filename` (declared, from `import.meta.url`) is the loader's wrapper-name rule. The edit (`<` to `<=` in a loop bound) is a WITNESS. LEAN_BREAK=w9di-format-emit: the parent's load fails again, ASK.",
+ "candidateOnly": [
+  { "parent": "parent.mts", "file": "candidate.mts", "unit": "lastBelow", "verdict": "WITNESS" }
+ ]
+}

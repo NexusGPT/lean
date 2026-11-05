@@ -303,6 +303,7 @@ function sideProbes(file, tag, sf, changed, reach, index = null) {
 // primitive pairs that did not meet (for a lookup: the argument and the collection's first primitive keys or elements)
 const MEET_OPS = new Set([ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken]);
 const MEET_LOOKUPS = new Set(['get', 'has', 'includes', 'indexOf']);
+const FROM_LOOKUPS = new Set(['includes', 'indexOf']); // (lane w9di) the start index a string's or an array's lookup takes (`indexOf(x, from)`)
 const ABSORB_OPS = new Set([ts.SyntaxKind.AmpersandToken, ts.SyntaxKind.AsteriskToken]);
 const unparen = (e) => { while (e && ts.isParenthesizedExpression(e)) e = e.expression; return e; };
 export function meetTable(sf, spans) {
@@ -316,7 +317,7 @@ export function meetTable(sf, spans) {
         // decides it; each operand is probed (`state.mz`) and one the draws made nonzero is met with 0
         if (!broken('w9bm-absorb')) for (const [x, y] of [[n.left, n.right], [n.right, n.left]]) { const lit = unparen(y), e = unparen(x); if (ts.isNumericLiteral(lit) && Number(lit.text) === 0 && ts.isBinaryExpression(e) && ABSORB_OPS.has(e.operatorToken.kind)) out.push({ k: out.length, key: keyOf(e), kind: 'absorb' }); }
       }
-      else if (ts.isCallExpression(n) && n.arguments.length === 1 && !n.questionDotToken && ts.isPropertyAccessExpression(n.expression) && !n.expression.questionDotToken && ts.isIdentifier(n.expression.name) && MEET_LOOKUPS.has(n.expression.name.text) && n.expression.expression.kind !== ts.SyntaxKind.SuperKeyword && !ts.isSpreadElement(n.arguments[0])) out.push({ k: out.length, key: keyOf(n), kind: 'lookup' });
+      else if (ts.isCallExpression(n) && (n.arguments.length === 1 || (n.arguments.length === 2 && FROM_LOOKUPS.has(n.expression?.name?.text) && !broken('w9di-text-meet'))) && !n.questionDotToken && ts.isPropertyAccessExpression(n.expression) && !n.expression.questionDotToken && ts.isIdentifier(n.expression.name) && MEET_LOOKUPS.has(n.expression.name.text) && n.expression.expression.kind !== ts.SyntaxKind.SuperKeyword && !ts.isSpreadElement(n.arguments[0])) out.push({ k: out.length, key: keyOf(n), kind: 'lookup' });
     }
     ts.forEachChild(n, visit);
   };
@@ -339,7 +340,7 @@ export function meetMarks(sites, abs, stateName) {
       if (!e || n.kind !== o.kind) return n;
       if (e.kind === 'compare' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('ml', e.k, n.left), n.operatorToken, call('m', e.k, n.right));
       if (e.kind === 'absorb' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('mz', e.k, n.left), n.operatorToken, call('mz', e.k, n.right));
-      if (e.kind === 'lookup' && ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.arguments.length === 1) return f.updateCallExpression(n, f.updatePropertyAccessExpression(n.expression, call('ml', e.k, n.expression.expression), n.expression.name), n.typeArguments, [call('m', e.k, n.arguments[0])]);
+      if (e.kind === 'lookup' && ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.arguments.length >= 1) return f.updateCallExpression(n, f.updatePropertyAccessExpression(n.expression, call('mt', e.k, n.expression.expression), n.expression.name), n.typeArguments, [call('m', e.k, n.arguments[0]), ...n.arguments.slice(1)]);
       return n;
     };
     return (sf) => ts.visitNode(sf, visit);
@@ -356,6 +357,10 @@ export function meetPairOf(held, v) {
     const out = [...(ks.length ? [{ a: v, bs: ks, lookup: true }] : []), ...at.map((p) => ({ a: undefined, at: p, bs: [v], lookup: true }))];
     return out.length ? out : null;
   }
+  // (lane w9di) a lookup of text in a string (`s.indexOf(x)`, `s.includes(x, from)`): the receiver met with itself and one
+  // more occurrence of the text at its end, so a guard that wants the text (once, or again past the first) meets it a step
+  // at a time. Only the receiver's leaf takes it (a lookup is met by its receiver here, as a collection's by its argument)
+  if (held && typeof held === 'object' && held.text !== undefined) return typeof v === 'string' && v.length && held.text.length + v.length <= 256 ? { a: held.text, bs: [held.text + v], lookup: true } : null;
   const l = held.value, handle = isHandle;
   if (handle(l) && meetPrimitive(v)) return { a: undefined, at: String(l.__fakePath), bs: [v] }; // a side the world answered as a handle: that answer may be the other side's value
   if (handle(v) && meetPrimitive(l)) return { a: undefined, at: String(v.__fakePath), bs: [l] };
@@ -426,6 +431,9 @@ export function meetHeld(v) {
   }
   return { value: v };
 }
+// (lane w9di) the receiver of a lookup site (run.mjs siteState.mt): a string is held as text, met by meetPairOf; anything
+// else as meetHeld holds it. LEAN_BREAK=w9di-text-meet: a string receiver is held as a value, so it meets nothing
+export const meetReceiver = (v) => (typeof v === 'string' && !broken('w9di-text-meet') ? { text: v } : meetHeld(v));
 // ----- the values of the changed lines (design/w9l-bounded-and-moves.md): reach, infect, propagate -----
 // The expressions of the unit whose value a changed line computes: a call's or a `new`'s arguments, an initialiser, the
 // right of an assignment, what a return or a throw hands back, a condition. A function or class expression is left

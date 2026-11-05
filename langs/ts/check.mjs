@@ -67,6 +67,7 @@ import { z3Binary } from './solve/z3.mjs';
 import { dafnyVerifyArgs, dafnyTimeLimitS, outOfResourceLines, DAFNY_RESOURCE_LIMIT } from './exec/dafny-args.mjs';
 import { spawnCollect, wallCapMs } from './exec/capped.mjs';
 import { counterexample } from './solve/counterexample.mjs';
+import { broken } from './break.mjs';
 import { confirmedFacts } from './callee-facts.mjs'; // the per-callee fact "writes none of its arguments", confirmed on lane B's record of each side (lane w8e)
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -215,6 +216,11 @@ export async function check(opts) {
     return finish(iface || adapter ? 'ASK' : (rung()), cert, iface ? {} : unreached({}));
   }
   const withheldLine = (fs.readFileSync(path.join(tmp, 'theorem.dfy'), 'utf8').match(new RegExp(`^// UNGUARDED Equal_${dafnyName(unit)}: (interface differs: .*)$`, 'm')) || [])[1] ?? null;
+  // a signature whose every difference is a parameter's default (`x = true` to `x = false`) takes the same inputs on both
+  // sides: an omitted argument is undefined on both, and what the unit makes of it is behaviour, so lane B's same-input
+  // difference answers it (lane w9di, design/w9di-asks.md). A changed type, count, optionality, receiver, return type or
+  // decorator stays ASK:interface. LEAN_BREAK=w9di-default-behaviour: every interface difference is ASK, as before
+  if (withheldLine && !adapter && witnessed && defaultsOnly(withheldLine) && !broken('w9di-default-behaviour')) return witnessOut();
   if (withheldLine && !adapter) { // a changed signature without an adapter: ASK:interface naming the door, whatever lane B found
     cert.lanes.A = { verdict: 'ASK:interface', identity: withheldLine, dir: tmp };
     if (b.verdict === 'WITNESS') cert.lanes.B.consulted = false; // ran and recorded; not the answer to an ill-posed comparison
@@ -317,6 +323,13 @@ export async function check(opts) {
 // keeps one per site, design/w7a-lean-witnesses.md): every result of that check carries them whole beside its
 // certificate, which keeps its own summary; check.mjs's own output is unchanged
 const laneBWitnesses = new WeakMap();
+// spec/theorem.py's `interface differs: <part>; <part>; <door>` (sig_difference, ADAPTER_DOOR): true when every part is a
+// parameter's default (`parameter 2 default true became false`); a list theorem.py cut at its 300 characters may hide a part
+function defaultsOnly(line) {
+  const m = /^interface differs: (.*?); (?:no adapter declared: |an adapter maps the parameters only)/.exec(line);
+  if (!m || m[1].length >= 300) return false;
+  return m[1].split('; ').every((part) => /^parameter \d+ default /.test(part));
+}
 function finish(verdict, cert, extra) { return { verdict, ...extra, ...(laneBWitnesses.has(cert) ? { witnesses: laneBWitnesses.get(cert) } : {}), certificate: cert }; }
 // lane A's number decision for one unit, as check.mjs takes it (for a reader that runs lane A without lane B, such
 // as harness/proof_hunt.py): a unit with no number operation keeps its lemma's result; a number-bearing unit is proved
