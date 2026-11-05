@@ -1,0 +1,6 @@
+{
+ "why": "lane w9ds (design/w9ds-reach-resume.md): a package binding read without a trap is answered by a stub at load (lane w9cq), but only on a reach read whole. The draws' walk stops past its first three entries at an owner of a file it had not read (here status.ts), so before this lane the reach was never complete and the unit was refused (needs a stub of a surface no test stubs: the unit's reach: a package binding `RemoteError` is read without a trap). The writer now resumes that walk once, after the draws, to its end: every entry is answered by remote-kit, the package is stubbed at load (vi.mock with handles of lean's kind), and the cases pass under lean's runner model. LEAN_BREAK=w9ds-reach-resume: no walk is resumed, the reach stays unread whole, the case keeps its refusal, no test.",
+ "candidateOnly": [
+  { "file": "candidate.ts", "unit": "classify", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "vi.mock(\"remote-kit\"", "world": { "stubs": 1, "surfaces": ["load:remote-kit"], "loads": ["remote-kit"] }, "statements": { "listed": 4, "reached": 4, "missed": [] }, "check": { "failed": 0, "world": 0 } }] }
+ ]
+}

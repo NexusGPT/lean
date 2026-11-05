@@ -104,6 +104,12 @@
 //   w9cq-held-bindings exec/new-test.mjs boundOf: a handle the outcome holds is the module binding that holds it (userForm,
 //                     formFor's handed-out function: `schema: userSchema`) or the stub's member (targetOf: an enum member)
 // Its plain check: a binding a behavioural fake set at load (fs-load.ts capped: a file read) keeps its refusal, naming the read.
+// (lane w9do, design/w9do-load-answers.md) what a behavioural model answered at load (pair new_unit_test_load_answers):
+//   w9do-load-answers exec/fake.mjs readAnswer + exec/new-unit.mjs loadAsk + exec/new-test.mjs loadsOf/stubsOf/testText: an
+//                     environment variable read at load is set as lean answered it before the test imports the unit inside
+//                     its first hook (endpoint.ts endpoint, beside a package stubbed at load: cline#13857's shape)
+//   w9do-load-reasons exec/new-unit.mjs loadNamed + exec/new-test.mjs loadClosers: a refusal names every request that
+//                     closed the load stubs (home.ts dataFile: `call module:node:os.homedir`, behind another entry)
 // (lane w9cs3, design/w9cs3-writer-world.md) the writer under the repository's runner (pairs new_unit_test_runner_surface,
 // new_unit_test_world_stubs):
 //   new-test-runner-surface exec/new-test.mjs runnerSurfaceOf/pastRunner/runnerDrives: the runner's modules and its declared
@@ -153,6 +159,9 @@ const loadPair = path.join(here, 'pairs', 'new_unit_test_load'), loadFile = path
 const onLoad = (unit, m = null, file = loadFile) => run(unit, file, m, 24, path.join(loadPair, 'tsconfig.json'));
 const surfacePair = path.join(here, 'pairs', 'new_unit_test_runner_surface'), stubsPair = path.join(here, 'pairs', 'new_unit_test_world_stubs'); // (lane w9cs3)
 const linkPair = path.join(here, 'pairs', 'new_unit_test_link_reads'), setupPair = path.join(here, 'pairs', 'new_unit_test_setup_unit'); // (lane w9dj)
+const plainMjs = path.join(fixtures, 'plain.mjs'); // (lane w9dn)
+const answersPair = path.join(here, 'pairs', 'new_unit_test_load_answers'); // (lane w9do)
+const onAnswers = (unit, file, m = null) => run(unit, path.join(answersPair, file), m, 24, path.join(answersPair, 'tsconfig.json'));
 const onSurface = (unit, file, m = null) => run(unit, path.join(surfacePair, file), m, 24, path.join(surfacePair, 'tsconfig.json'));
 const loadOk = (t, spec) => !!t && t.world?.loads?.includes(spec) && t.text.includes(`vi.mock(${JSON.stringify(spec)}, () => { const handle = `) && t.check?.passed === t.cases && t.check.world === 0 && t.statements.missed.length === 0;
 const searchFile = path.join(here, 'pairs', 'new_unit_test_search', 'candidate.ts'); // (lane w3d)
@@ -557,7 +566,7 @@ const checks = [
   }],
   [null, 'a binding a behavioural fake set at load (a file read) keeps its refusal, naming the read (fs-load.ts capped)', () => {
     const r = onLoad('capped', null, path.join(loadPair, 'fs-load.ts')); const c = coverageTest(r);
-    const ok = !proposed(r) && !!c && /set at load, and loading asked the world \(settings\.ts:12; loading: call module:node:fs\.existsSync\)/.test(c.reason);
+    const ok = !proposed(r) && !!c && /set at load, and loading asked the world \(settings\.ts:12; loading: call module:node:fs\.existsSync(?:; the load stubs are closed by: [^)]*call module:node:fs\.existsSync[^)]*)?\)/.test(c.reason); // (lane w9do) rule 1 appends what closed the load stubs
     return { ok, detail: c?.reason?.slice(0, 160) ?? 'a test was proposed' };
   }],
   [null, 'two runs of the writer on a load-stubbed unit are byte-equal (userForm; targetOf)', () => {
@@ -592,6 +601,23 @@ const checks = [
     const r = run('pad', path.join(setupPair, 'format.ts'), m, 24, path.join(setupPair, 'tsconfig.json')); const t = proposed(r);
     const ok = !!t && t.check?.passed === t.cases && t.check.world === 0 && t.statements.missed.length === 0 && !/vitest\.beforeEach|vi\.mock\("vitest"|vi\.mock\("store-kit"/.test(t.text);
     return { ok, detail: t ? `cases ${t.cases}, check ${JSON.stringify(t.check)}, loads ${JSON.stringify(t.world?.loads ?? [])}` : coverageTest(r)?.reason ?? reachReason(r) ?? 'no record' };
+  }],
+  // (lane w9do, design/w9do-load-answers.md) a behavioural model's answer at load, restated; the requests that closed the load stubs, named
+  ['w9do-load-answers', 'module constants process.env set at load, beside a package enum member read at load: each variable is set as lean answered it before a dynamic import in the first hook, the test passes (endpoint.ts endpoint)', (m) => {
+    const r = onAnswers('endpoint', 'endpoint.ts', m); const t = proposed(r); const text = t?.text ?? '';
+    const ok = loadOk(t, '@acme/flags') && /^  beforeAll\(async \(\) => \{$/m.test(text) && /\(\{ endpoint \} = await import\('\.\/endpoint'\)\);/.test(text) && !/^import \{ endpoint \}/m.test(text) && /process\.env\.ACME_PORT/.test(text) && t.world.surfaces.includes('load:env:ACME_PORT') && t.world.surfaces.includes('load:env:ACME_HOST');
+    return { ok, detail: t ? `cases ${t.cases}, check ${JSON.stringify(t.check)}, surfaces ${JSON.stringify(t.world.surfaces)}` : coverageTest(r)?.reason ?? reachReason(r) ?? 'no record' };
+  }],
+  ['w9do-load-reasons', 'a constant os.homedir() set at load, read behind another reach entry: the refusal names the call that closed the load stubs (home.ts dataFile)', (m) => {
+    const r = onAnswers('dataFile', 'home.ts', m); const c = coverageTest(r);
+    const ok = !proposed(r) && /the load stubs are closed by: call module:node:os\.homedir/.test(c?.reason ?? '') && (c?.surfaces ?? []).some((x) => x.includes('the load stubs are closed by: call module:node:os.homedir'));
+    return { ok, detail: c?.reason ?? 'no record' };
+  }],
+  // (lane w9dn) a JavaScript unit is imported with its extension
+  ['w9dn-js-import', 'a function unit in a .mjs file: the proposed test imports it as ./plain.mjs and passes the self-check (plain.mjs clamp)', (m) => {
+    const r = run('clamp', plainMjs, m, 24, null); const t = proposed(r);
+    const ok = !!t && /from '\.\/plain\.mjs'/.test(t.text) && t.check?.passed === t.cases && t.check.world === 0;
+    return { ok, detail: t ? `import ${(t.text.match(/from '[^']+'/) ?? ['none'])[0]}, check ${JSON.stringify(t.check)}` : coverageTest(r)?.reason ?? 'no record' };
   }],
   // (lane w3d) the reach search: the draws complete 4 of 6 statements of route; the searched input completes lines 8 and 9
   ['new-test-search', 'a statement only a changed input completes is reached by the searched input: the test reaches all (route)', (m) => {

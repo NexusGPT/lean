@@ -17,7 +17,7 @@ import { HANDED_CALL } from './spec.mjs';
 import { pickUnit, observe } from './run.mjs';
 import { Environment, render } from './fake.mjs';
 import { sitesOf, mutate } from './mutate.mjs';
-import { setVirtual, callbackCalls, handedDraws, requestsOf, exportKind, classExport, freshInput } from './new-unit.mjs';
+import { setVirtual, callbackCalls, handedDraws, requestsOf, exportKind, classExport, freshInput, resumeReach } from './new-unit.mjs';
 import { ts } from '../common.mjs';
 import { CLOCK_EPOCH } from './record.mjs';
 import { clockBound } from './cpu-clock.mjs'; // (lane w9cx) the mutant loop's bound is CPU time of the thread
@@ -226,12 +226,18 @@ function madeHandle(a, surface) {
 }
 
 // whether the case asked the world beyond its spied callbacks' calls: a request, an answer, armed work, a static reach
+// (lane w9do, design/w9do-load-answers.md rule 1) the requests that closed the load stubs (new-unit.mjs unitWorld `closedBy`, or
+// this input's own load: `c.load.closed`), when the entry shown does not name them. LEAN_BREAK=w9do-load-reasons: none
+function loadClosers(c, g) {
+  const by = (c.load?.closed?.length ? c.load.closed : c.world?.graph?.closedBy ?? []).filter((x) => x !== g && !g.includes(x));
+  return by.length && !broken('w9do-load-reasons') ? `; the load stubs are closed by: ${by.join('; ')}` : '';
+}
 export const asksWorld = (c, spied = new Set()) => { const w = worldBeyond(c, spied); return !!w && !!(w.trace.length || w.answers.length || w.pending?.length || w.graph?.length); };
 export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], spied = new Set(), loads = null, kinds = null } = {}) {
   const w = worldBeyond(c, spied);
   if (!asksWorld(c, spied)) return { answers: [] }; // an input handle the call never read is passed as an empty object
   if (broken('new-test-world')) return { refused: 'the world of a case is not read' };
-  for (const g of w.graph ?? []) { const m = /^names ([A-Za-z_$][\w$]*) \(/.exec(g); if ((!m || !STUB_GLOBALS.has(m[1])) && !loads) return { refused: `the unit's reach: ${g}` }; } // (lane w9cq) `loads`: every entry is one a stub at load answers (loadsOf)
+  for (const g of w.graph ?? []) { const m = /^names ([A-Za-z_$][\w$]*) \(/.exec(g); if ((!m || !STUB_GLOBALS.has(m[1])) && !loads) return { refused: `the unit's reach: ${g}${loadClosers(c, g)}` }; } // (lane w9do rule 1) the requests that closed the load stubs, named whatever entry is shown // (lane w9cq) `loads`: every entry is one a stub at load answers (loadsOf)
   for (const t of w.trace) if (!['get', 'call', 'new', 'fault'].includes(t.op)) return { refused: `${t.op} ${t.path}: a request no stub answers by itself` };
   for (const t of w.trace) if (t.op === 'fault' && ofRunner(t.path, c.runner)) return { refused: `fault ${t.path}: lean's world faulted a call of the runner's own surface, which the runner never does` }; // (lane w9cs3)
   if (w.pending?.length) return { refused: `the call armed ${w.pending[0]}, which a stub does not fire` };
@@ -271,15 +277,26 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
 // a trap is the stub's in the test as it was the fake's in lean's run. The test's run under lean's runner model, with
 // these stubs linked in place of the packages, is what proves the outcome. LEAN_BREAK=w9cq-load-stubs: no entry is noted
 // (new-unit.mjs), so each stays the case's refusal, as before
+// (lane w9do, design/w9do-load-answers.md) a load that asked a behavioural model only what a test restates (an environment
+// variable, a host global's member: new-unit.mjs loadAsk) is stubbed so too: the case's own load answers (`c.load`) are set
+// before the test imports the unit (stubsOf `load`), in node:test and mocha as well, whose missing module mock refuses a
+// package's stub only; an input whose own load met a request no test restates (`c.load.closed`) is stubbed at load by none
+// (lane w9ds, design/w9ds-reach-resume.md) a reach whose walk a bound stopped in the draws, every entry so far answered, is
+// read on here once (new-unit.mjs resumeReach), within REACH_RESUME_MS of CPU time; a walk that bound stops stays unread
+// whole, and the case keeps its refusal
+export const REACH_RESUME_MS = 20000;
 export function loadsOf(c, dialect) {
   const g = c.world?.graph;
-  if (!g?.load || broken('w9cq-load-stubs') || dialect === 'node:test' || dialect === 'mocha') return null;
+  if (!g?.load || broken('w9cq-load-stubs') || c.load?.closed?.length) return null;
+  if (!resumeReach(g.load, clockBound(REACH_RESUME_MS).over)) return null; // (lane w9ds) a capped walk read on, or the refusal stands
+  const plain = dialect === 'node:test' || dialect === 'mocha';
   const specs = new Set();
   for (const [e, s] of g.load.notes) { const m = /^names ([A-Za-z_$][\w$]*) \(/.exec(e); if (m && STUB_GLOBALS.has(m[1])) continue; if (!s) return null; for (const x of s) if (!ofRunner(`module:${x}`, c.runner)) specs.add(x); } // every entry of the reach, the shown three and the rest (new-unit.mjs unitWorld); (lane w9cs3) a runner's own module is the runner's, never a stub
   // a package's member the call read and lean answered with a handle (an enum's member, a class read as a value): the
   // package is stubbed at load too, and the stub's handle answers the read
   for (const a of c.world.answers ?? []) { const spec = heldRead(a, g.load.links); if (spec && !ofRunner(`module:${spec}`, c.runner)) specs.add(spec); }
-  return specs.size ? specs : null;
+  if (plain && specs.size) return null; // a package's stub needs the runner's module mock
+  return specs.size || c.load?.answers?.length ? specs : null;
 }
 // the package a read answered with a handle belongs to (a package the run linked), or null
 function heldRead(a, links) {
@@ -428,6 +445,26 @@ export function stubsOf(kept, dialect, imported = new Map(), { typed = false, li
     out.surfaces.add(`load:${spec}`); out.stubs++;
     modules.delete(spec);
   }
+  // (lane w9do, design/w9do-load-answers.md rule 2) the values the unit's load read from a behavioural model, set before the
+  // test imports the unit (testText: a dynamic import in the file's first hook) and put back once it has: each environment
+  // variable as lean's process answered it at load (or deleted), each host member defined to lean's value. The kept cases
+  // share one load (writeNewTest keeps the cases whose loads answered alike). LEAN_BREAK=w9do-load-answers: none
+  const atLoad = broken('w9do-load-answers') ? [] : kept.find((c) => c.loads && c.load?.answers?.length)?.load.answers ?? [];
+  if (atLoad.length) {
+    const set = [], undo = [], envs = atLoad.filter((a) => a.kind === 'env');
+    const at = (n) => (ident(n) ? `process.env.${n}` : `process.env[${JSON.stringify(n)}]`);
+    if (envs.length) {
+      set.push(`const loadEnvBefore${typed ? ': [string, string | undefined][]' : ''} = [${envs.map((a) => `[${JSON.stringify(a.name)}, ${at(a.name)}]`).join(', ')}];`, ...envs.map((a) => (typeof a.value === 'string' ? `${at(a.name)} = ${JSON.stringify(a.value)};` : `delete ${at(a.name)};`)));
+      undo.push('for (const [k, v] of loadEnvBefore) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }');
+    }
+    for (const a of atLoad.filter((x) => x.kind === 'member')) {
+      const was = `load_${a.global}_${a.member}Before`, key = JSON.stringify(a.member);
+      set.push(`const ${was} = Object.getOwnPropertyDescriptor(${a.global}, ${key});`, `Object.defineProperty(${a.global}, ${key}, { value: ${answerSource(a.value)}, configurable: true, writable: true, enumerable: true });`);
+      undo.push(`if (${was}) Object.defineProperty(${a.global}, ${key}, ${was}); else delete ${a.global}[${key}];`);
+    }
+    for (const a of atLoad) out.surfaces.add(a.kind === 'env' ? `load:env:${a.name}` : `load:${a.global}.${a.member}`);
+    out.load = { set, undo, typed, held: [] }; out.stubs += atLoad.length;
+  }
   for (const [spec, members] of modules) {
     const alias = aliasOf(spec), named = [...members].filter((m) => m !== '' && m !== 'default').sort();
     out.imports.push(`import * as ${alias} from ${JSON.stringify(spec)};`);
@@ -520,6 +557,18 @@ const DIALECT = {
 };
 const SPY = { vitest: { from: '{ describe, it, expect }', to: '{ describe, it, expect, vi }' }, jest: { from: '{ describe, it, expect }', to: '{ describe, it, expect, jest }' } };
 const short = (s, n = 70) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+// (lane w9do) the unit's module imported inside the file's first hook, after its load's values are set (stubsOf `load`) and
+// before they are put back: each binding the cases call (and each module binding a bound handle names: `load.held`) is a
+// `let` the hook assigns, typed as the module's own export where the test is TypeScript
+function loadLines(load, vias, importFrom, hook) {
+  const def = vias.find((v) => v.defaultExport), named = [...new Set(vias.filter((v) => !v.defaultExport).map((v) => v.binding))];
+  const groups = [{ spec: importFrom, names: [...(def ? [[def.binding, 'default']] : []), ...named.map((n) => [n, n])] }, ...load.held];
+  const out = [];
+  for (const g of groups) for (const [local, name] of g.names) out.push(`let ${local}${load.typed ? `: typeof import('${g.spec}').${name}` : ''};`);
+  const assign = groups.map((g) => `({ ${g.names.map(([local, name]) => (local === name ? local : `${name}: ${local}`)).join(', ')} } = await import('${g.spec}'));`);
+  out.push(`${hook}(async () => {`, ...load.set.map((l) => `  ${l}`), `  try { ${assign.join(' ')} } finally { ${load.undo.join(' ')} }`, '});');
+  return out;
+}
 // (lane w9be) the import of the bindings the cases call: the unit itself, or the exported callers a helper is tested through
 // (a case's `via`), the default one by its local name
 function importLine(vias, importFrom) {
@@ -583,8 +632,11 @@ export function testText({ unit, binding, defaultExport, importFrom, dialect, ca
   const world = stubs && (stubs.hoisted.length || stubs.hooks.length || [...stubs.cases.values()].some((x) => x.before.length));
   const head = (world || script || cases.some((c) => c.handed?.spies)) && SPY[dialect] ? d.head.replace(SPY[dialect].from, `${SPY[dialect].to.slice(0, -2)}${stubs?.hooks.length ? ', afterEach' : ''} }`) : d.head;
   const vias = cases.some(viaOf) ? cases.map((c) => viaOf(c) ?? { binding, defaultExport }) : [{ binding, defaultExport }];
-  const imports = script ? [] : [importLine(vias, importFrom)]; // (lane w9bg) a script is imported by each case, under its stubs
-  const lines = [head, ...(stubs?.imports ?? []), ...imports, ...(stubs?.hoisted.length ? ['', ...stubs.hoisted] : []), '', `describe(${JSON.stringify(title)}, () => {`, ...(stubs?.hooks ?? []).map((h) => `  ${h}`)];
+  const lazy = !script && stubs?.load ? stubs.load : null; // (lane w9do) the unit imported once its load's values are set
+  const imports = script || lazy ? [] : [importLine(vias, importFrom)]; // (lane w9bg) a script is imported by each case, under its stubs
+  const first = lazy ? (dialect === 'node:test' || dialect === 'mocha' ? 'before' : 'beforeAll') : null;
+  const top = first && dialect !== 'mocha' ? head.replace(/ \} from '(vitest|@jest\/globals|node:test)';/, `, ${first} } from '$1';`) : head; // mocha's hooks are its globals
+  const lines = [top, ...(stubs?.imports ?? []), ...imports, ...(stubs?.hoisted.length ? ['', ...stubs.hoisted] : []), '', `describe(${JSON.stringify(title)}, () => {`, ...(lazy ? loadLines(lazy, vias, importFrom, first).map((l) => `  ${l}`) : []), ...(stubs?.hooks ?? []).map((h) => `  ${h}`)];
   const callOf = (c) => callExpr(calleeOf(c, binding, own), memberOfCase(c, own), (c.argsShown ?? c.args).map((a) => toSource(a, c.shared))); // (lane w9al) an input handle by its stub's name; (lane w9bj) a member on its receiver
   const seen = new Map();
   const nameOf = (name) => { const k = (seen.get(name) ?? 0) + 1; seen.set(name, k); return k > 1 ? `${name} (${k})` : name; };
@@ -668,6 +720,7 @@ const WHY = {
   stub: 'a call that asks the world where no stub answers', // (lane w9al worldOf)
   accessor: 'a getter or setter whose access hands out or is handed a function', // (lane w9bj)
   driveStubs: 'a call that asks the world and hands out a function (LEAN_BREAK=new-test-drive-stubs: no drive under the stubs)',
+  loadOther: 'a call whose module loaded under other values than the load the test sets', // (lane w9do)
 };
 // a value that prints (toSource) as the value it stands for, so the declared types can judge it (declared.mjs member);
 // undefined-valued `fail` when it holds what no test prints
@@ -1170,7 +1223,7 @@ export async function writeNewTest({ candidate, sourceName = null, unit, spec, d
     const u = usableCase(c, { ...optsOf(c), stubbed: !broken('new-test-drive-stubs') });
     return u.ok || no(u.why);
   };
-  const usable = cases.filter((c) => admit(c));
+  let usable = cases.filter((c) => admit(c));
   // (lane w3d, design/w3d-writer-reach.md) the statements the usable cases leave uncompleted: the reach search of the pair
   // path runs on them (reachSearch), each input it keeps a case of the test
   const search = searchOwn && !through && !own && !scripted && !broken('new-test-search') ? await reachSearch({ searchOwn, listed, usable, cases, admit, seed }) : null;
@@ -1180,6 +1233,11 @@ export async function writeNewTest({ candidate, sourceName = null, unit, spec, d
   }
   if (search) for (const c of search.cases) for (const t of c.reached ?? []) reachedAny.add(t);
   const searched = search ? { search: search.summary } : {};
+  // (int5 merge) the reach search's cases joined above: the load filter below applies to them too
+  // (lane w9do) the test imports the unit once (testText): the cases kept are those whose loads answered as most usable
+  // cases' loads did (the first case's on a tie), each other one counted. LEAN_BREAK=w9do-load-answers: no load is set
+  { const keyOf = (c) => (c.loads && c.load?.answers?.length && !broken('w9do-load-answers') ? JSON.stringify(c.load.answers) : ''); const n = new Map(); for (const c of usable) n.set(keyOf(c), (n.get(keyOf(c)) ?? 0) + 1);
+    if (n.size > 1) { const best = [...n].sort((a, b) => b[1] - a[1])[0][0]; const other = usable.filter((c) => keyOf(c) !== best); whys.set('loadOther', other.length); usable = usable.filter((c) => keyOf(c) === best); } }
   const closed = cases.filter((c) => !c.world).length, asked = cases.length - closed; // a call that asked the world (its own requests, its drives', a callback's, Math.random) is no closed call
   const via = through ? `through ${[...new Set(cases.map((c) => c.via.name))].join(', ')}, ` : ''; // (lane w9be) the calls are the callers'
   // (lane w9bj) a member's reasons name what each receiver kind drew (a constructor not admitted, one that threw, a kind refused)
@@ -1194,7 +1252,11 @@ export async function writeNewTest({ candidate, sourceName = null, unit, spec, d
   const place = placeOf(candidate, unit, runner, broken('new-test-source-name') ? null : sourceName); // LEAN_BREAK=new-test-source-name: named after the file lean read
   // (lane w9bg) a JavaScript script is imported by its file name with its extension (Node's ESM resolves no other); a
   // TypeScript one without, as the unit's own binding is
-  if (scripted && /^\.[cm]?js$/.test(path.extname(candidate))) place.importFrom += path.extname(candidate);
+  // (lane w9dn) a JavaScript unit is imported with its extension whatever its kind (a script, a function, a member): an ESM
+  // resolution names the file, and lean's own loader and the runner model resolve no extensionless `.mjs`; a TypeScript
+  // unit keeps the bare name the runners resolve (bindingSpec rel does the same for a bound handle's module).
+  // LEAN_BREAK=w9dn-js-import: a script alone keeps its extension, as before
+  if ((scripted || !broken('w9dn-js-import')) && /^\.[cm]?js$/.test(path.extname(candidate))) place.importFrom += path.extname(candidate);
   const kills = await killsOf({ candidate, unit, spec, cases: usable, seed, ms, load, project, handedParams, scripted });
   const kept = selectCases(usable, listed, kills);
   const reached = new Set(kept.flatMap((c) => c.reached ?? []));
@@ -1222,7 +1284,7 @@ export async function writeNewTest({ candidate, sourceName = null, unit, spec, d
     const spec = at ?? place.importFrom; if (at && here && at !== here) respec.set(at, here);
     const set = heldImports.get(spec) ?? new Map(); heldImports.set(spec, set); set.set(b.expr, b.held.name);
   }
-  try { stubs = stubsOf(kept, dialect, imported, { typed: opts.typed, links }); for (const [spec, names] of heldImports) stubs.imports.push(`import { ${[...names].map(([local, name]) => (local === name ? name : `${name} as ${local}`)).join(', ')} } from '${spec}';`); text = testText({ unit, binding, defaultExport: exported === 'default', importFrom: place.importFrom, dialect, cases: kept, isAsync, stubs, script: scripted, title: callers ? `${unit} (through ${callers.map((c) => c.name).join(', ')})` : unit, own }); }
+  try { stubs = stubsOf(kept, dialect, imported, { typed: opts.typed, links }); for (const [spec, names] of heldImports) { if (stubs.load) stubs.load.held.push({ spec, names: [...names] }); else stubs.imports.push(`import { ${[...names].map(([local, name]) => (local === name ? name : `${name} as ${local}`)).join(', ')} } from '${spec}';`); } text = testText({ unit, binding, defaultExport: exported === 'default', importFrom: place.importFrom, dialect, cases: kept, isAsync, stubs, script: scripted, title: callers ? `${unit} (through ${callers.map((c) => c.name).join(', ')})` : unit, own }); }
   catch (e) { return cover(`no source for a case: ${String(e?.message ?? e).slice(0, 160)}`); }
   const record = { kind: 'new:proposed-test', unit, file: path.relative(dir, place.file), runner: runner ?? 'unknown (vitest dialect)', dialect, cases: kept.length, closed, usable: usable.length, drives: { cases: kept.filter((c) => c.drives?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.drives?.length ? c.handed?.calls ?? 0 : 0), 0) }, callbacks: { cases: kept.filter((c) => c.callbacks?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.handed?.callbackCalls ?? 0), 0) }, statements: { listed: listed.length, reached: reached.size, lines: listed.map(at), missed: missed.map(at), unreached: unreached.map(at), ...named }, mutants: mutantsOf(kills), ...(scripted ? { script: { runs: cases.length, imported: place.importFrom } } : {}),
     world: { asked, stubs: stubs.stubs, calls: stubs.calls ?? 0, surfaces: [...stubs.surfaces].sort(), ...(refusals.length ? { refused: [...new Set(refusals)].slice(0, 4) } : {}), ...(kept.some((c) => c.loads) ? { loads: [...new Set(kept.flatMap((c) => [...(c.loads ?? [])]))].sort(), bound: [...new Set(kept.flatMap((c) => [...(c.bound?.values() ?? [])].map((b) => b.expr)))].sort() } : {}) }, // (lane w9cq) the packages stubbed at load, the handles stated as bindings
@@ -1234,7 +1296,7 @@ export async function writeNewTest({ candidate, sourceName = null, unit, spec, d
   // the world. Through callers, each caller's tests are selected by its own name (runTests reads one unit at a time)
   if (!broken('new-test-check') && load) {
     const virtual = path.join(path.dirname(path.resolve(candidate)), `.lean_test_${process.pid}_${unit.replace(/[^\w$]+/g, '_')}.test${path.extname(candidate) || '.ts'}`);
-    let textAt = text.replaceAll(`'${place.importFrom}'`, `'./${path.basename(candidate, scripted && path.extname(place.importFrom) ? '' : path.extname(candidate))}'`);
+    let textAt = text.replaceAll(`'${place.importFrom}'`, `'./${path.basename(candidate, (scripted || !broken('w9dn-js-import')) && path.extname(place.importFrom) ? '' : path.extname(candidate))}'`);
     for (const [at, here] of respec) textAt = textAt.replaceAll(`'${at}'`, `'${here}'`); // (lane w9cq) a bound binding's module, from the unit's folder
     const s = { files: 0, selected: 0, passed: 0, failed: 0, world: 0, notModelled: 0, unsettled: 0 }, bad = [];
     for (const name of callers ? [...new Set(callers.map((c) => c.binding))] : [own ? binding : unit]) { // (lane w9bj) a member's tests name its class

@@ -1,0 +1,1 @@
+{ "name": "lean-new-unit-test-load-answers", "dependencies": { "@acme/flags": "1.0.0" }, "devDependencies": { "vitest": "5.0.3" } }
