@@ -33,9 +33,27 @@ export function literal(x: number, y: string): string { return JSON.stringify({ 
 export function constLocal(x: number, y: string): string { const r = { a: x, b: y }; r.a = 2; return JSON.stringify(r); }
 export function param(p: Pt): string { return JSON.stringify(p); }
 export function paramUntouched(p: Opt, q: Pt): string { q.a = 1; return JSON.stringify(p); }
+function enc(o: Opt): number { const { a, c = 0 } = o; return a + c; }
+export function destructured(x: number): number { return enc({ a: x }); }
+function rest(o: Opt): string { const { a, ...more } = o; return JSON.stringify(more) + a; }
+export function restPattern(x: number): string { return rest({ a: x, c: 1 }); }
+function attach(xs: Pt[], x: number): number { xs.push({ a: x, b: 'b' }); return xs.length; }
+export function attached(x: number): number { const xs: Pt[] = [{ a: 1, b: 'b' }]; return attach(xs, x) + xs.length; }
+function shown(xs: Pt[]): string { return JSON.stringify(xs.slice(0, 1)); }
+export function listed(x: number): string { const xs: Pt[] = [{ a: x, b: 'b' }]; return shown(xs); }
+function same(p: Pt): Pt { return p; }
+export function passThrough(p: Pt): string { return JSON.stringify(same(p)); }
+function copied(p: Pt): Pt { return { ...p }; }
+export function passThroughBuilt(x: number, y: string): string { return JSON.stringify(copied({ b: y, a: x })); }
 `);
-const refused = ['pushed', 'sameFileResult', 'condSpreadOnField', 'keyAdded', 'storedInParam', 'condClass', 'aliasedLocal'];
-const read = ['literal', 'constLocal', 'madeByClass', 'ownSpread', 'condSpread', 'param', 'paramUntouched'];
+const refused = ['pushed', 'sameFileResult', 'condSpreadOnField', 'keyAdded', 'storedInParam', 'condClass', 'aliasedLocal', 'listed'];
+const read = ['literal', 'constLocal', 'madeByClass', 'ownSpread', 'condSpread', 'param', 'paramUntouched', 'destructured', 'restPattern', 'attached', 'passThrough', 'passThroughBuilt'];
+// (lane w9dd) the levers of a same-file call's reading: a callee destructuring its parameter into order-free names
+// (destructured: handed bare; a rest copies the keys, restPattern: with its order), one calling a container method
+// answering no record on it (attached; listed's slice answers records: refused), one handing its parameter back
+// (passThrough as itself, passThroughBuilt with the caller's literal's order). Each lever switched off turns its rows
+// (LEAN_BREAK=<lever>, tests/break.mjs): checked below on every run but --break
+const LEVERS = { 'param-pattern-order': ['destructured'], 'param-container-order': ['attached'], 'callee-return-order': ['passThrough', 'passThroughBuilt'] };
 let bad = 0, rows = 0;
 const row = (ok, text) => { rows++; if (!ok) bad++; console.log(`| ${ok ? 'PASS' : 'FAIL'} | ${text}`); };
 for (const fn of [...refused, ...read]) {
@@ -46,9 +64,15 @@ for (const fn of [...refused, ...read]) {
   else {
     const dfy = r.status === 0 ? fs.readFileSync(path.join(tmp, `${fn}.dfy`), 'utf8') : '';
     const ordered = /ext_key_order_/.test(dfy);
-    const wantOrdered = ['literal', 'constLocal', 'madeByClass', 'ownSpread', 'condSpread'].includes(fn); // a built tree is handed with its order; an own object as itself
+    const wantOrdered = ['literal', 'constLocal', 'madeByClass', 'ownSpread', 'condSpread', 'restPattern', 'passThroughBuilt'].includes(fn); // a built tree is handed with its order; an own object as itself
     row(r.status === 0 && (BREAK || ordered === wantOrdered), `${fn}: read${wantOrdered ? ', with its key order' : ', as itself'} -- exit ${r.status}${r.status === 0 ? `, key order ${ordered ? 'beside it' : 'none'}` : `: ${text.split('\n').pop().slice(0, 200)}`}`);
   }
+}
+if (!BREAK) for (const [lever, fns] of Object.entries(LEVERS)) for (const fn of fns) {
+  const r = spawnSync(process.execPath, [path.join(ts, 'translate/translate.mjs'), path.join(tmp, 'unit.ts'), '--fn', fn, '--core', '--no-project', '--suffix', 'p', '--out', path.join(tmp, `${fn}.${lever}.dfy`), '--prelude', path.join(tmp, `${fn}.${lever}.pre.dfy`)], { encoding: 'utf8', env: { ...process.env, LEAN_BREAK: lever } });
+  const dfy = r.status === 0 ? fs.readFileSync(path.join(tmp, `${fn}.${lever}.dfy`), 'utf8') : '';
+  const wantOrdered = fn === 'passThroughBuilt', ordered = /ext_key_order_/.test(dfy);
+  row(r.status !== 0 || ordered !== wantOrdered, `${fn} under LEAN_BREAK=${lever}: the reading turns -- exit ${r.status}${r.status === 0 ? `, key order ${ordered ? 'beside it' : 'none'}` : `: ${(r.stdout + r.stderr).trim().split('\n').pop().slice(0, 160)}`}`);
 }
 console.log(`| HANDED KEY ORDER${BREAK ? ' --break' : ''} | ${rows} rows | ${bad === 0 ? 'ALL PASS' : `${bad} FAILED`} |`);
 process.exit(bad === 0 ? 0 : 1);
