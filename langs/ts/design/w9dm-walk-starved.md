@@ -24,6 +24,10 @@ LEAN_BREAK=w9dm-walk-starved: as before.
 
 ## Checks
 
-- pair `walk_starved` (score and age at two literals each, tag compared to "vip" at radix 49; the candidate differs on
-  "vip" alone): PASS-bounded on w9cl5's head, WITNESS with the rule, PASS-bounded under the break.
-- node#66159~m3 through `hour.py --set slice --only` on this tree, before (w9cl5's head) and after.
+- `tests/w9dm-walk-starved.mjs`: a spec shaped by hand (two numbers at two literals each, a string whose three values a
+  callee tests, at radix 49): with the rule the third parameter takes all three values across the 30 walk inputs while
+  the first still enumerates; under the break it holds its first value on every walk input. (A source pair cannot show
+  the class: a unit's own literals and the typeof kinds are in the draw pools, so a small pair witnesses without the
+  walk; the real case's values came through w9cl5's callee reading with no pool holding them.)
+- node#66159~m3 through `hour.py --set slice --only` on this tree: PASS-bounded on w9cl5's head (446ac82197) and on
+  the shared head, WITNESS with the rule (only-slice-w9dm-af5bbd8a3c-1: M rendered 1 of 1).
