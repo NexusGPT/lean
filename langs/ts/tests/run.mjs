@@ -720,6 +720,9 @@ async function proofHunt(add) {
 async function modelConformance(add) {
   const selectTest = runner('conformance/select').run('node', [path.join(here, '../conformance/select.test.mjs')]);
   const causeTest = runner('conformance/cause').run('node', [path.join(here, '../conformance/cause.test.mjs')]);
+  // one reading of a number on the bridges (design/number-model.md): green as is, red under --break (number-zero-sign, number-cex-exact)
+  const numberTest = runner('conformance/number').run('node', [path.join(here, '../conformance/number.test.mjs')]);
+  const numberBreak = runner('conformance/number --break').run('node', [path.join(here, '../conformance/number.test.mjs'), '--break']);
   // the protocol test of every behavioural fake against the real module (conformance/fakes.mjs, design/w2e-fake-conformance.md):
   // green on every fake under exec/fakes and the good fixtures, the wrong fixtures refused; under --break (no comparison) it must go red
   const fakesFile = path.join(here, '../conformance/fakes.mjs'), fakesJson = path.join(tmp, 'fakes.json');
@@ -733,6 +736,10 @@ async function modelConformance(add) {
   add('conformance', 'select', 'the running rule: a changed pair runs, an unchanged one is skipped (conformance/select.test.mjs)', t.status === 0, (t.stdout ?? '').trim().split('\n').pop() || (t.stderr ?? '').trim().slice(-200));
   const c = await causeTest;
   add('conformance', 'cause', "a disagreement's cause on the bridge's own difference: two exact bigints are a value difference, past 2^53 is a binary64 number (conformance/cause.test.mjs)", c.status === 0, (c.stdout ?? '').trim().split('\n').pop() || (c.stderr ?? '').trim().slice(-200));
+  {
+    const [nt, nb] = [await numberTest, await numberBreak];
+    add('conformance', 'number', 'one reading of a number on the bridges: a -0 handed in is -0 out, a key +0, a model integer past 2^53 handed to Node as its double; red with the mechanisms off (conformance/number.test.mjs, --break)', nt.status === 0 && nb.status === 1, `${(nt.stdout ?? '').trim().split('\n').pop() || (nt.stderr ?? '').trim().slice(-200)}; --break: ${(nb.stdout ?? '').trim().split('\n').pop() || (nb.stderr ?? '').trim().slice(-200)} (exit ${nb.status})`);
+  }
   {
     const [f, b] = [await fakesRun, await fakesBreak];
     const total = (r) => ((r.stdout ?? '').trim().split('\n').pop() ?? '').startsWith('| FAKE-CONFORMANCE TOTAL') ? r.stdout.trim().split('\n').pop() : null;

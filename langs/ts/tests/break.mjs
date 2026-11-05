@@ -273,6 +273,12 @@ export const MECHANISMS = {
   'w9co2-platform-by-kind': 'exec/environment.mjs hostObjects (read by exec/fakes/web/index.mjs GLOBAL_SETS, exec/run.mjs sandbox installEnvironment, exec/new-unit.mjs platformTrap): the browser\'s objects (lane w9co\'s platform set) are in every sandbox whatever the kind the test configuration states, so code of a node package that probes for a browser (`typeof document`) takes the branch its real environment never runs and a read of document answers (lane w9co2; pair env_node_document: where, heading, hostOf PASS-bounded -> WITNESS)',
   // lane w9cn2 (design/w9cn2-var-hoisting.md; the pair var_hoisting drives both): one switch per rule of the reading
   'var-hoist': 'var-scope.mjs declare: a hoisted binding read before every declaration starts with no value (an unknown, as a `let` with no start value reads) instead of undefined (rule 1, lane w9cn2)',
+  // lane w9db-number-model (design/number-model.md; pairs signed_zero and past_2_53, conformance/number.test.mjs): one
+  // reading of a number in every model lean runs
+  'number-arguments': 'translate/faithful.mjs typeAt: `arguments[k]` is the any the checker reports, not the k-th parameter the translator reads (common.mjs argumentsIndexParam), so `arguments[0] + b` is left an exact sum (lane w9db; pair past_2_53 cancel)',
+  'number-held-op': 'translate/translate.mjs call and common.mjs heldOf: a faithful number operation over a value read at Any takes its declared number slot, so the file falls back to the exact text (lane w9db; pair past_2_53 heldSum)',
+  'number-zero-sign': 'conformance/bridge.mjs negZero, intOf and model.mjs canon: a -0 handed to the executable model is its one zero, so a -0 passed through reads 0 (lane w9db; pair signed_zero, conformance/number.test.mjs)',
+  'number-cex-exact': 'solve/counterexample.mjs jsOf: a model integer past 2^53 is handed to the replay as a BigInt and a rational as a quotient of two doubles, not the double binary64 rounds it to (lane w9db; conformance/number.test.mjs)',
   'var-one-binding': 'var-scope.mjs plainList: a `var` declared in a loop is a `let` where it stands, one binding per turn, though the loop reads the last turn\'s value or makes closures over it (rule 2, lane w9cn2)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/

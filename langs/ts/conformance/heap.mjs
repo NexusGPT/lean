@@ -4,7 +4,7 @@
 // a field or element of an object shape is a Ref to its own cell, and an object reached twice is one cell. A Ref
 // parameter's shape is the one its hypothesis names (`// HYP <unit>: WF(hw_) && IsK(hw_, p)`).
 import { BigNumber, canon } from './model.mjs';
-import { NoBridge, OutOfDomain, Opaque, show, argRendering } from './bridge.mjs';
+import { NoBridge, OutOfDomain, Opaque, show, argRendering, modelDouble } from './bridge.mjs';
 import { render } from '../exec/fake.mjs';
 import { splitTop, legendOf } from './dafny-text.mjs';
 export { legendOf }; // the `// SHAPES` legend reader lives with the other pure text readers (dafny-text.mjs): check.mjs reads it without loading the model runner
@@ -85,7 +85,9 @@ export function heapBridge(model) {
     else { v = {}; memo.set(ref, v); s.fields.forEach((f, i) => { const x = parts[i], op = optOf(f.key); if (op && op.absent === 'u') { if (x.$tag === 1) v[f.name] = undefined; else if (x.$tag === 2) v[f.name] = jsPrim(fields(x)[0], op.inner); return; } v[f.name] = el(x, f.key); }); Object.assign(v, extras.get(ref) ?? {}); }
     return v;
   }
-  const jsPrim = (x, k) => { if (k === 'int') { const n = Number(x.toFixed()); return BigInt(n) === BigInt(x.toFixed()) ? n : BigInt(x.toFixed()); } if (k === 'real') return Number(x.num.dividedBy(x.den).toPrecision(40)); if (k === 'string') return x.toVerbatimString(false); return x; };
+  // a model number as the double it stands for, its zero signed (bridge.mjs modelDouble); an integer no double holds stays
+  // the exact BigInt, which Node's double never renders as, so the difference is shown and never rounded away here
+  const jsPrim = (x, k) => { if (k === 'int') { const n = modelDouble(x); return BigInt(n) === BigInt(x.toFixed()) ? n : BigInt(x.toFixed()); } if (k === 'real') return modelDouble(x); if (k === 'string') return x.toVerbatimString(false); return x; };
   // an argument after the call is shown with its sharing expanded (node-side.mjs), a result as lane B's observe renders it
   const sameRendering = (hw, ref, r, at, asArg = false) => { const v = rebuild(hw, ref, last.extras); const mine = asArg ? argRendering(v) : render(v); return JSON.stringify(mine) === JSON.stringify(r) ? null : `${at}: ${firstDiff(mine, r)}`; };
   const heapGet = (hw, ref) => { const heap = fields(hw)[0]; return heap.get(new BigNumber(ref)); };

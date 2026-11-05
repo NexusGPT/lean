@@ -34,7 +34,7 @@ import { mutationAnalysis, parameterMutationConflicts, loopElementBinding, first
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { normaliseApplyCalls, applyCall, faithfulOp, templateRaws, templateHoles, rawTag, matchGroups, matchGroupRead, matchCapture, matchGroupsDestructure, heldRegexLiteral } from '../common.mjs';
-import { colOf } from '../common.mjs';
+import { colOf, argumentsIndexParam } from '../common.mjs';
 import { ts, loadProgram, classFieldsDefine, lineOf, hintsOf, topLevelFunctions, isArrayLike, unitOf, originOf as sourceOriginOf, fileUsesReals, methodLiteralOf, receiverRecordPath, thisParamPath, untypedThisParam, untypedJsUnit, countedFor, syncLoopCallback, localProcedure, bucketMaps, execMatchMember } from '../common.mjs';
 import { moduleState, moduleLoader, outsideRoot, worldRead } from '../module-forms.mjs';
 import { libraryHook, hookDatatype, fieldKind, valueHook } from '../hooks.mjs';
@@ -1905,7 +1905,7 @@ function translateOnce(file, fnName, opts = {}) {
   // two explicit operands read with the type the program gives them, not the `any` the checker reports: `arguments[k]`
   // with a literal k below the declared parameters is the k-th parameter; `Object.create(null)` typed as a dictionary
   // (a string index and no declared field) is the empty dictionary
-  const argumentsParam = (n) => { if (!(ts.isElementAccessExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === 'arguments' && ts.isNumericLiteral(n.argumentExpression) && currentUnit && currentUnit.params)) return null; if (originOf(checker, n.expression, sf, currentUnit.node ?? null).kind !== 'global') return null; const k = Number(n.argumentExpression.text); const ps = currentUnit.params.filter((p) => !(ts.isIdentifier(p.name) && p.name.text === 'this')); const q = ps[k]; return Number.isInteger(k) && q && ts.isIdentifier(q.name) && !q.dotDotDotToken && !q.questionToken && !q.initializer && !ps.slice(0, k).some((x) => x.dotDotDotToken) ? q : null; };
+  const argumentsParam = (n) => { const q = argumentsIndexParam(n, currentUnit?.params); if (!q) return null; return originOf(checker, n.expression, sf, currentUnit.node ?? null).kind === 'global' ? q : null; }; // common.mjs argumentsIndexParam: one reading with the faithful number reading
   const isNullCreate = (n) => nullPrototypeCreate(checker, n, sf, currentUnit?.node ?? null); // one decision with the lint (lower.mjs)
   const dictionaryT = (t) => !!t && !!(t.flags & TF.Object) && !!checker.getIndexInfoOfType(t, ts.IndexKind.String) && checker.getPropertiesOfType(t).length === 0;
   // the hook table (moonshot 8): a listed library hook call is a transition of the world returning the table's record;
@@ -5501,6 +5501,17 @@ lemma JsMaskJoinEq(u: bv32, m: bv32) ensures u & ((m << 1) | 1) == (u & 1) | (((
       return hoist(`${external('await_value', ['World', dtype(pt, n)], `(World, ${rd})`)}(${WORLD}, ${handle})`, rd);
     }
     if (n.questionDotToken) { const read = optionalCall(n, awaited); if (read !== null) return read; }
+    // a faithful number operation (faithful.mjs `Math.__lean_<op>`) over a value read at Any (a held value, a callee's
+    // second reading at Any): the operator it stands for over Any, as the binary reading reads `v + by` there, never the
+    // number slot of its declaration, which refuses the held value and sent the whole file to the exact text
+    // (design/number-model.md; tests/break.mjs number-held-op)
+    if (faithfulOp(n) && !broken('number-held-op') && n.arguments.some((x) => isAny(typeOf(x)))) {
+      const op = n.expression.name.text.slice('__lean_'.length);
+      if (op === 'truthy') return truthy(n.arguments[0]);
+      const names = { add: 'plus', sub: 'minus', mul: 'times', lt: 'lt', le: 'le', gt: 'gt', ge: 'ge', eq: 'strict_eq' }, A = anyType();
+      const rd = /^(lt|le|gt|ge|eq)$/.test(op) ? 'bool' : isAny(typeOf(n)) ? A : dtype(typeOf(n), n);
+      return `${external(`op_${names[op] ?? `lean_${op}`}_Any`, n.arguments.map(() => A), rd)}(${n.arguments.map((x) => expr(x, anyTarget())).join(', ')})`;
+    }
     // the receiver precedes the arguments, including when await calls this reader directly
     if (valueOperands) {
       const callee = n.expression;

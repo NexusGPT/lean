@@ -5,6 +5,7 @@
 // has no reading for is not bridged (NoBridge, counted with its reason).
 import { BigNumber, canon, opaqueValue } from './model.mjs';
 import { dn } from '../common.mjs';
+import { broken } from '../break.mjs';
 import { render, renderDrawn } from '../exec/fake.mjs';
 
 export class NoBridge extends Error { constructor(why) { super(why); this.why = why; } }
@@ -22,6 +23,20 @@ export function exactRational(n) {
   return [BigInt(x), den];
 }
 const big = (b) => new BigNumber(b.toString());
+// The sign of zero (ECMA-262 6.1.6.1; design/number-model.md). The model's integer or rational zero carries the sign
+// Node's does: a -0 a side is handed enters as BigNumber's own -0, which Dafny's runtime keeps through + - * and negation
+// exactly as IEEE-754 does (-0 + 0 is 0, -0 * 5 is -0, 0 - 0 is 0), and which `==` and `<` read as 0, as `===` and `<`
+// do; out of the model a zero is -0 or 0 by that sign, compared under SameValue. Dafny's theorem has one zero, and the
+// faithful reading keeps every number that may be -0 out of its exact operations (translate/faithful.mjs), so the sign
+// changes no proof, only what the executable model returns. A Map or Set key is never -0 (Map.prototype.set step 5,
+// Set.prototype.add step 3: SameValueZero, the key is +0). tests/break.mjs number-zero-sign: the one zero again.
+export const negZero = (b) => !broken('number-zero-sign') && BigNumber.isBigNumber(b) && b.isZero() && b.isNegative();
+const intOf = (v) => (Object.is(v, -0) && !broken('number-zero-sign') ? new BigNumber(-0) : big(BigInt(v)));
+// a model number (an int, or a rational {num, den}) as the double it stands for, its zero signed
+export const modelDouble = (x) => (x?.num !== undefined ? (x.num.isZero() ? (negZero(x.num) !== x.den.isNegative() ? -0 : 0) : Number(x.num.dividedBy(x.den).toPrecision(40))) : negZero(x) ? -0 : Number(x.toFixed()));
+// a key or set element of the model as JavaScript holds it: a zero is +0
+const keyZero = (D, k) => (negZero(k) ? new BigNumber(0) : k?.num !== undefined && negZero(k.num) ? new D.BigRational(new BigNumber(0), k.den) : k);
+const isNegZeroRendering = (r) => !!r && typeof r === 'object' && r.$negativeZero === true;
 const toNumber = (b) => Number(b.toFixed()); // a BigNumber integer, rounded to the nearest double by Number's own parse
 
 export function makeBridge(model) {
@@ -83,12 +98,12 @@ export function makeBridge(model) {
         if (Number.isNaN(v) || !Number.isFinite(v)) throw new OutOfDomain('NaN or an infinity, outside the finite number model');
         if (!Number.isInteger(v)) throw new OutOfDomain('a fraction where the model reads number as int');
         if (t.name === 'nat' && v < 0) throw new OutOfDomain('a negative number where the model reads nat');
-        return big(BigInt(v)); // -0 is the model's one zero
+        return intOf(v); // a -0 keeps its sign (negZero, above)
       }
       case 'real': {
         if (typeof v !== 'number') throw new OutOfDomain(`a ${typeOfJs(v)} where the model reads real`);
         if (Number.isNaN(v) || !Number.isFinite(v)) throw new OutOfDomain('NaN or an infinity, outside the finite number model');
-        const [n, d] = exactRational(v); return new D.BigRational(big(n), big(d));
+        const [n, d] = exactRational(v); return new D.BigRational(Object.is(v, -0) ? intOf(v) : big(n), big(d));
       }
       case 'bool': if (typeof v !== 'boolean') throw new OutOfDomain(`a ${typeOfJs(v)} where the model reads bool`); return v;
       case 'string': {
@@ -179,10 +194,11 @@ export function makeBridge(model) {
     if (isBigInt(t)) return r && typeof r === 'object' && typeof r.$bigint === 'string' && BigInt(r.$bigint) === BigInt(x.toFixed()) ? null : no(`model ${x.toFixed()}n against ${show(r)}`); // lane B renders a bigint {$bigint: digits}, never a number
     switch (t.name) {
       case 'int': case 'nat': {
-        if (typeof r !== 'number') return no(`model ${x.toFixed()} against ${show(r)}`); // -0, NaN and the infinities render as objects: never SameValue an int
+        if (negZero(x)) return isNegZeroRendering(r) ? null : no(`model -0 against ${show(r)}`); // the model's -0 is Node's -0 alone (SameValue)
+        if (typeof r !== 'number') return no(`model ${x.toFixed()} against ${show(r)}`); // -0, NaN and the infinities render as objects: never SameValue a +0 or another int
         return Number.isInteger(r) && BigInt(r) === BigInt(x.toFixed()) ? null : no(`model ${x.toFixed()} against ${show(r)}`);
       }
-      case 'real': { const n = Number(x.num.dividedBy(x.den).toPrecision(40)); return Object.is(n, r) ? null : no(`model ${x.num.toFixed()}/${x.den.toFixed()} (${n}) against ${show(r)}`); }
+      case 'real': { const n = modelDouble(x); return Object.is(n, r) || (Object.is(n, -0) && isNegZeroRendering(r)) ? null : no(`model ${Object.is(n, -0) ? '-' : ''}${x.num.toFixed()}/${x.den.toFixed()} (${Object.is(n, -0) ? '-0' : n}) against ${show(r)}`); }
       case 'bool': return x === r ? null : no(`model ${x} against ${show(r)}`);
       case 'string': { const s = x.toVerbatimString(false); return s === r ? null : no(`model ${JSON.stringify(s)} against ${show(r)}`); }
       case 'char': { const s = String.fromCodePoint(x.value); return s === r ? null : no(`model ${JSON.stringify(s)} against ${show(r)}`); }
@@ -192,15 +208,15 @@ export function makeBridge(model) {
         for (let i = 0; i < x.length; i++) { const d = agree(x[i], t.args[0], r[i], `${at}[${i}]`); if (d) return d; }
         return null;
       }
-      case 'set': return unordered([...x].map((e) => [e]), r?.$set?.map((e) => [e]), [t.args[0]], at, 'set');
-      case 'map': return unordered([...x].map(([k, v]) => [k, v]), r?.$map ?? (isRecordRendering(r) ? Object.entries(r) : null), [t.args[0], t.args[1]], at, 'map');
+      case 'set': return unordered([...x].map((e) => [keyZero(D, e)]), r?.$set?.map((e) => [e]), [t.args[0]], at, 'set');
+      case 'map': return unordered([...x].map(([k, v]) => [keyZero(D, k), v]), r?.$map ?? (isRecordRendering(r) ? Object.entries(r) : null), [t.args[0], t.args[1]], at, 'map');
       case 'OMap': { // ordered keys: a JS Map keeps them in its rendering; a plain object's rendering sorts them, so only the entries compare
         const keys = fieldsOf(x)[0], m = fieldsOf(x)[1];
-        const es = [...keys].map((k) => [k, m.get(k)]);
+        const es = [...keys].map((k) => [keyZero(D, k), m.get(k)]);
         if (r && r.$map) { if (r.$map.length !== es.length) return no(`model ${es.length} entries against ${r.$map.length}`); for (let i = 0; i < es.length; i++) { const d = agree(es[i][0], t.args[0], r.$map[i][0], `${at}.key[${i}]`) ?? agree(es[i][1], t.args[1], r.$map[i][1], `${at}.value[${i}]`); if (d) return d; } return null; }
         return unordered(es, isRecordRendering(r) ? Object.entries(r) : null, [t.args[0], t.args[1]], at, 'dictionary');
       }
-      case 'OSet': { const items = fieldsOf(x)[0]; if (!r || !r.$set) return no(`model set against ${show(r)}`); if (r.$set.length !== items.length) return no(`model set of ${items.length} against ${r.$set.length}`); for (let i = 0; i < items.length; i++) { const d = agree(items[i], t.args[0], r.$set[i], `${at}{${i}}`); if (d) return d; } return null; }
+      case 'OSet': { const items = [...fieldsOf(x)[0]].map((e) => keyZero(D, e)); if (!r || !r.$set) return no(`model set against ${show(r)}`); if (r.$set.length !== items.length) return no(`model set of ${items.length} against ${r.$set.length}`); for (let i = 0; i < items.length; i++) { const d = agree(items[i], t.args[0], r.$set[i], `${at}{${i}}`); if (d) return d; } return null; }
       case 'Option': return x.$tag === 0 ? ((state.none !== 'null' && isUndef(r)) || (state.none !== 'undefined' && r === null) ? null : no(`model None (${state.none === 'either' ? 'null or undefined' : state.none}) against ${show(r)}`)) : agree(fieldsOf(x)[0], t.args[0], r, at);
       case 'Nullish': return x.$tag === 0 ? (r === null ? null : no(`model null against ${show(r)}`)) : x.$tag === 1 ? (isUndef(r) ? null : no(`model undefined against ${show(r)}`)) : agree(fieldsOf(x)[0], t.args[0], r, at);
       case 'Absent': return x.$tag === 0 ? (r === null ? null : no(`model null against ${show(r)}`)) : (isUndef(r) ? null : no(`model undefined against ${show(r)}`));
