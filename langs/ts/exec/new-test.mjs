@@ -70,20 +70,28 @@ export function toSource(v, shared = null) {
   return `{ ${keys.map((k) => `${/^[A-Za-z_$][\w$]*$/.test(k) ? k : JSON.stringify(k)}: ${toSource(v[k], shared)}`).join(', ')} }`;
 }
 
-// ----- the runner the repository uses, read from the nearest package.json (the dialect the test is written in) -----
+// ----- the runner the repository uses: the nearest package.json that declares one, up to the repository root (the dialect
+// the test is written in). `dir` is the unit's own package (the nearest manifest with a name or scripts): the test's home and
+// what the record's paths are relative to. (lane w9dx, design/w9dx-runner-root.md) a workspace package that declares no
+// runner of its own is tested by the runner a package above it declares (a monorepo's root runs jest over every package;
+// the package's manifest names only its name and its exports), so the walk reads on past it; a repository root (`.git`)
+// ends the walk, so a manifest outside the repository never names the runner. LEAN_BREAK=w9dx-runner-root: the nearest
+// manifest alone, as before (a package with no runner of its own gets the vitest default) -----
 export function runnerOf(file) {
+  let own = null;
   for (let dir = path.dirname(path.resolve(file)); ; dir = path.dirname(dir)) {
     const p = path.join(dir, 'package.json');
     if (fs.existsSync(p)) {
       let pkg = {}; try { pkg = JSON.parse(fs.readFileSync(p, 'utf8')); } catch { /* a manifest that does not parse names no runner */ }
       const deps = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) }, test = String(pkg.scripts?.test ?? '');
-      if (/\bvitest\b/.test(test) || deps.vitest) return { runner: 'vitest', dir };
-      if (/\bjest\b/.test(test) || deps.jest) return { runner: 'jest', dir };
-      if (/\bmocha\b/.test(test) || deps.mocha) return { runner: 'mocha', dir };
-      if (/\bnode\b.*--test\b/.test(test)) return { runner: 'node:test', dir };
-      if (pkg.name || pkg.scripts) return { runner: null, dir };
+      const home = own ?? dir;
+      if (/\bvitest\b/.test(test) || deps.vitest) return { runner: 'vitest', dir: home };
+      if (/\bjest\b/.test(test) || deps.jest) return { runner: 'jest', dir: home };
+      if (/\bmocha\b/.test(test) || deps.mocha) return { runner: 'mocha', dir: home };
+      if (/\bnode\b.*--test\b/.test(test)) return { runner: 'node:test', dir: home };
+      if ((pkg.name || pkg.scripts) && own === null) { own = dir; if (broken('w9dx-runner-root')) return { runner: null, dir }; }
     }
-    if (path.dirname(dir) === dir) return { runner: null, dir: path.dirname(path.resolve(file)) };
+    if (path.dirname(dir) === dir || fs.existsSync(path.join(dir, '.git'))) return { runner: null, dir: own ?? path.dirname(path.resolve(file)) };
   }
 }
 // where the test file goes: the package's `__tests__` folder beside the unit when the package uses one, else beside the unit

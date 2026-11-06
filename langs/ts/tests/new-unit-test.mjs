@@ -657,6 +657,20 @@ const checks = [
     const ok = !!a && !!b && a.text === b.text && JSON.stringify(a) === JSON.stringify(b);
     return { ok, detail: a && b ? `text ${a.text.length} bytes, ${a.text === b.text ? 'equal' : 'differs'}; record ${JSON.stringify(a) === JSON.stringify(b) ? 'equal' : 'differs'}` : 'no record' };
   }],
+  // (lane w9dx, design/w9dx-runner-root.md) a workspace package that declares no runner of its own is tested by the
+  // runner declared above it (fixtures/new-unit-test/workspace-root: the root declares jest, packages/lib names none)
+  ['w9dx-runner-root', 'a package with no runner of its own takes the runner declared above it, up to the repository root; the record and the text follow', (m) => {
+    const file = path.join(fixtures, 'workspace-root', 'packages', 'lib', 'src', 'clamp.ts');
+    const r = run('clamp', file, m); const t = proposed(r);
+    const ok = !!t && t.runner === 'jest' && t.dialect === 'jest' && /from '@jest\/globals'/.test(t.text) && !/vitest/.test(t.text) && t.check?.passed === t.cases;
+    return { ok, detail: t ? `runner ${t.runner}, dialect ${t.dialect}, file ${t.file}, head ${t.text.split('\n')[0]}, check ${JSON.stringify(t.check)}` : `no record: ${coverageTest(r)?.reason ?? ''}` };
+  }],
+  ['w9dx-runner-root', 'the test still lives in the unit\'s own package: its path is relative to that package, beside the unit', (m) => {
+    const file = path.join(fixtures, 'workspace-root', 'packages', 'lib', 'src', 'clamp.ts');
+    const t = proposed(run('clamp', file, m));
+    const ok = !!t && t.runner === 'jest' && t.file === path.join('src', 'clamp.clamp.lean.test.ts');
+    return { ok, detail: t ? `runner ${t.runner}, file ${t.file}` : 'no record' };
+  }],
 ];
 
 let red = 0;
