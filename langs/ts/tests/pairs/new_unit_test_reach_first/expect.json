@@ -1,0 +1,6 @@
+{
+ "why": "lane w9dy2 (design/w9dy2-installed-measure.md): the reach walk's first stretch, before its first three entries, has a bound in the draws (REACH_FIRST_OWNERS owners), as the stretch after them has (lane w9ds). classify's only entry is a package class read as instanceof's right side at the end of a 2100-function chain in chain.ts: the walk meets it past 2048 owners. The draws' walk stops there and the reach says it is not read whole, so no draw counts as a closed call; the writer reads the walk on to its end (the same end the unbounded walk had) and stubs remote-kit at load, as lane w9cq does for a reach read whole. The record names where the draws' bound stopped it (world.readOn). LEAN_BREAK=w9dy2-first-bound: no bound before the first entries (the head's walk), the same test with no readOn; LEAN_BREAK=w9ds-reach-resume: the walk is not read on, the case keeps its refusal.",
+ "candidateOnly": [
+  { "file": "candidate.ts", "unit": "classify", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "vi.mock(\"remote-kit\"", "world": { "stubs": 1, "surfaces": ["load:remote-kit"], "loads": ["remote-kit"], "readOn": { "stopped": "before its first three entries, past 2048 owners", "whole": true } }, "check": { "failed": 0, "world": 0 } }] }
+ ]
+}
