@@ -1,0 +1,6 @@
+{
+ "why": "lane w9ed (design/w9ed-stand-in-shape.md): a parameter of a type lean cannot read (fmt-kit's Formatter, declared, not installed) that the unit calls is a function by what the unit does with it, so its stand-in is a function lean draws (`arg1#fn`, as a declared function type's) and the test passes a spy answering what lean's function answered, asserting its calls. Before (and under LEAN_BREAK=w9ed-called-stand-in) the stand-in was the plain handle and its call a request no stub answers (call arg1: an argument the unit calls).",
+ "candidateOnly": [
+  { "file": "format.ts", "unit": "bracketed", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "expect(format).toHaveBeenCalledTimes(1);", "check": { "failed": 0, "world": 0 } }, { "kind": "new:coverage", "phase": "draw", "reason": "reached the world: call arg1#fn" }] }
+ ]
+}

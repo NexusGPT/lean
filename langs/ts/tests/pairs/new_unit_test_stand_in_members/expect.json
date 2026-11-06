@@ -1,0 +1,7 @@
+{
+ "why": "lane w9ed (design/w9ed-stand-in-shape.md): lean's handle for an interface it reads whole (Port: two declared members, no base it cannot resolve) is a plain object whose members are the ones the type declares; a read of another (`label`, reached through a cast) is recorded and answered absent, so every case of describePort takes the `label === undefined` branch and the test's literal holds `label: undefined`. WidePort extends port-kit's BasePort, which lean cannot resolve, so a member it does not see may be the base's: the read is answered as for a type lean cannot read, and describeWide's test holds the world's plain answer (`label: 0`). Before (and under LEAN_BREAK=w9ed-declared-members) describePort's test restated a member Port does not declare with a value (`label: 0`).",
+ "candidateOnly": [
+  { "file": "port.ts", "unit": "describePort", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "const input_arg0 = { label: undefined, name: \"\", send: vi.fn().mockReturnValueOnce(176) };", "check": { "failed": 0, "world": 0 } }] },
+  { "file": "port.ts", "unit": "describeWide", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "const input_arg0 = { label: 0, name: \"hello\" };", "check": { "failed": 0, "world": 0 } }] }
+ ]
+}

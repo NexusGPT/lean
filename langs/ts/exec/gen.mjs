@@ -4,6 +4,12 @@ import { sampleRegex } from './regex-sample.mjs';
 import { reshaper, familiesOn, familiesAt, applicableFamilies } from './repr.mjs';
 import { fits } from './spec.mjs';
 import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
+import { standInShape } from './declared.mjs';
+
+// (lane w9ed, design/w9ed-stand-in-shape.md) lean's handle for a value of a type it reads no member of, in the shape the
+// type or the unit's uses name (declared.mjs standInShape): a plain object, a function lean draws (`#fn`, as a declared
+// function type's: the test passes a spy for it), or the handle as before
+const standIn = (spec, env, path) => { const shape = standInShape(spec); return shape === 'function' ? env.fake(`${path}#fn`) : env.fake(path, null, shape); };
 
 const STR_EDGE = ['', 'a', 'abc', ' ', 'x y', '0', '-1', 'ÄÖü', '日本', 'a'.repeat(64), 'twelve-chars', 'Hello, World! 2024-01-31 10:30', 'abcdefghijklmnopqrstuvwxyz'.repeat(8), 'line one\nline two', 'null', 'undefined', '  padded  ', 'a,b,c', '/path/to/file.txt', 'user@example.com'];
 const NUM_EDGE = [0, 1, -1, 2, 10, 100, -100, 0.5, 1e9, Number.MAX_SAFE_INTEGER];
@@ -260,12 +266,12 @@ export function generator(seed, defs = {}, literals = [], startEdge = 0, strings
       // link has no cause (the option bag is omitted, so `'cause' in e` is false there)
       case 'error': { const n = pick([0, 1, 2, 3, spec.chain ?? 6], () => Math.floor(rng() * ((spec.chain ?? 6) + 1))); let e; for (let i = n; i >= 0; i--) { const m = gen({ kind: 'string' }, depth + 1, env, `${path}.cause${i}.message`); e = e === undefined ? new Error(m) : new Error(m, { cause: e }); } return e; }
       case 'function': return env ? env.fake(`${path}#fn`, spec.returns ? { kind: 'method', returns: spec.returns } : null) : () => undefined;
-      case 'service': return env ? (env.argPool?.length && rng() < 0.5 ? env.argPool[Math.floor(rng() * env.argPool.length)] : env.fake(path, spec)) : {}; // a handle: often one the unit was handed, so a lookup keyed by an argument can hit
+      case 'service': return env ? (env.argPool?.length && rng() < 0.5 ? env.argPool[Math.floor(rng() * env.argPool.length)] : env.fake(path, spec, standInShape(spec))) : {}; // a handle: often one the unit was handed, so a lookup keyed by an argument can hit; (lane w9ed) an object, as a value of an interface is (declared.mjs standInShape)
       case 'class': return env ? env.fake(path, spec) : function () {};
       case 'tparam': { const pool = [0, 1, 2, 'a', 'b', '', true, false, 7]; const x = pool[Math.floor(rng() * pool.length)]; return reach && reach.on.has('coercion-hooks') ? reach.coercible() : x; }
       // a special-number input: an opaque leaf (any, unknown) whose members the unit does not read takes its slot's special
       // value, as a number leaf does: any and unknown admit NaN and -0, which equality tells apart (design/gen-walk.md)
-      case 'opaque': default: { if (spec?.kind === 'opaque' && !membersRead && !leaf) { const sp = specialOf(spec, undefined, path, true); if (sp !== undefined) return sp; } const x = env ? (env.argPool?.length && rng() < 0.5 ? env.argPool[Math.floor(rng() * env.argPool.length)] : env.fake(path)) : {}; return reach && reach.on.has('coercion-hooks') && (spec?.kind === 'opaque') && !membersRead ? reach.coercible() : x; } // a value of an unread type converts itself on a representation input, its declared draw made first; one whose members or elements the unit reads (a union the reads shaped, usage.mjs) keeps its fake
+      case 'opaque': default: { if (spec?.kind === 'opaque' && !membersRead && !leaf) { const sp = specialOf(spec, undefined, path, true); if (sp !== undefined) return sp; } const x = env ? (env.argPool?.length && rng() < 0.5 ? env.argPool[Math.floor(rng() * env.argPool.length)] : standIn(spec, env, path)) : {}; return reach && reach.on.has('coercion-hooks') && (spec?.kind === 'opaque') && !membersRead ? reach.coercible() : x; } // a value of an unread type converts itself on a representation input, its declared draw made first; one whose members or elements the unit reads (a union the reads shaped, usage.mjs) keeps its fake
     }
   }
   // nullable optional fields draw both absent tags as well as omission

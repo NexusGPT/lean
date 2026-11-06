@@ -170,9 +170,20 @@ function inputOf(a, handles) {
   if (!member) return refuse('an argument the unit calls (a handed function: lane w9am)');
   if (!/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/.test(member)) return refuse('a member of an argument read by index or through a call');
   if (a.op !== 'get' && a.op !== 'call') return refuse('an argument constructed');
-  if (a.op === 'get' && a.shown?.returns && typeof a.shown.returns === 'object' && Object.hasOwn(a.shown.returns, '$fake')) return refuse('the unit holds a handle the argument answered as a value');
+  if (a.op === 'get' && a.shown?.returns && typeof a.shown.returns === 'object' && Object.hasOwn(a.shown.returns, '$fake')) return heldMember(a) ? { kind: 'input', root, member, holds: a.path } : refuse('the unit holds a handle the argument answered as a value');
   return { kind: 'input', root, member };
 }
+// (lane w9ed, design/w9ed-stand-in-shape.md) a member of an input handle that lean answered with a handle of its own, the
+// unit holding it as a value and reading nothing through it (a host function tests its truth: Event's `bubbles`), is one
+// more input handle, restated as an object of its reads (none: `{}`), as the argument is; its case is re-observed on that
+// literal (w9eb, `answered-handle`), which keeps it only where the object's outcome is the handle's.
+// LEAN_BREAK=w9ed-held-member: refused, as before
+// (lane w9ed) an input handle's own keys (`Object.keys`, a spread, a for-in) and an `in` test of a member of it are the
+// literal's: the object the test builds answers them by itself, its keys the members the unit read, and the case is
+// re-observed on it (w9eb), so an enumeration that would see other keys than lean's handle showed drops the case.
+// LEAN_BREAK=w9ed-literal-keys: a request no stub answers, as before
+const literalAnswers = (t, handles) => !broken('w9ed-literal-keys') && ((t.op === 'keys' && handles.includes(t.path)) || (t.op === 'has' && handles.some((h) => t.path.startsWith(`${h}.`) && /^[A-Za-z_$][\w$]*$/.test(t.path.slice(h.length + 1)))));
+const heldMember = (a) => !broken('w9ed-held-member') && a.shown.returns.$fake === a.path && Object.keys(a.shown.returns).length === 1;
 // ----- (lane w9cs3, design/w9cs3-writer-world.md rule 1) the runner's own surface is the runner's -----
 // A proposed test runs inside the repository's runner, so what the runner provides is no world a test must stub: its own
 // modules (new-tests.mjs RUNNER_MODULES: `vitest`'s beforeEach, describe, vi; `@jest/globals`; node:test), the globals the
@@ -238,7 +249,7 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
   if (!asksWorld(c, spied)) return { answers: [] }; // an input handle the call never read is passed as an empty object
   if (broken('new-test-world')) return { refused: 'the world of a case is not read' };
   for (const g of w.graph ?? []) { const m = /^names ([A-Za-z_$][\w$]*) \(/.exec(g); if ((!m || !STUB_GLOBALS.has(m[1])) && !loads) return { refused: `the unit's reach: ${g}${loadClosers(c, g)}` }; } // (lane w9do rule 1) the requests that closed the load stubs, named whatever entry is shown // (lane w9cq) `loads`: every entry is one a stub at load answers (loadsOf)
-  for (const t of w.trace) if (!['get', 'call', 'new', 'fault'].includes(t.op)) return { refused: `${t.op} ${t.path}: a request no stub answers by itself` };
+  for (const t of w.trace) if (!['get', 'call', 'new', 'fault'].includes(t.op) && !literalAnswers(t, handles)) return { refused: `${t.op} ${t.path}: a request no stub answers by itself` };
   for (const t of w.trace) if (t.op === 'fault' && ofRunner(t.path, c.runner)) return { refused: `fault ${t.path}: lean's world faulted a call of the runner's own surface, which the runner never does` }; // (lane w9cs3)
   if (w.pending?.length) return { refused: `the call armed ${w.pending[0]}, which a stub does not fire` };
   const answers = [], made = [];
@@ -253,7 +264,7 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
     if (surface.kind === 'module' && (dialect === 'node:test' || dialect === 'mocha')) return { refused: `${a.op} ${a.path}: a package stub needs the runner's module mock, which ${dialect} has not by default` };
     let shown = a.clock !== undefined ? { returns: (surface.read === 'string' ? 0 : CLOCK_EPOCH) + a.clock } : a.shown;
     if (surface.kind === 'clock' && surface.read === 'string') return { refused: `call ${a.path}: the clock read as a string` };
-    { const h = madeHandle(a, surface); if (h) { made.push(h); shown = inputArgs(shown, [h]); } } // (lane w9cs3 rule 2)
+    { const h = madeHandle(a, surface) ?? surface.holds; if (h) { made.push(h); shown = inputArgs(shown, [h]); } } // (lane w9cs3 rule 2; lane w9ed: a member held as a value)
     if (!shown || !stubPrintable(shown)) return { refused: `${a.op} ${a.path}: the world answered a value no test restates (${JSON.stringify(shown ?? null).slice(0, 80)})` };
     answers.push({ ...surface, op: a.op, path: a.path, args: a.args ?? [], shown });
   }
