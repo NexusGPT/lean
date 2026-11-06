@@ -1691,9 +1691,9 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
 // (lanes w9dv, w9ds, w9do, w9dy2) a walk's raw result wrapped for one load: its entries with `load` (withLoad: complete, resume,
 // early) and the load's closers (`closedBy`), read now, so a wrap after a resume sees the walk as read on; the wrap that
 // resumes reads the walk's entries again in place and takes its `readOn`
-function wrapWalk(w, loaded) {
+export function wrapWalk(w, loaded) { // exported for tests/new-unit-test.mjs (w9dv-resume-wraps)
   const r = withLoad([...w.entries], { notes: w.notes, loadSpecs: w.loadSpecs, loaded, complete: w.complete, early: w.early,
-    resume: w.resume ? (over) => { const ok = w.resume ? w.resume(over) : w.complete; r.length = 0; r.push(...w.entries); if (w.readOn && r.load) r.load.readOn = w.readOn; return ok; } : null }); // the raw resume runs once per unit and nulls itself: a wrap made before another wrap resumed it reads the walk as read on
+    resume: w.resume ? (over) => { const ok = w.resume || broken('w9dv-resume-wraps') ? w.resume(over) : w.complete; r.length = 0; r.push(...w.entries); if (w.readOn && r.load) r.load.readOn = w.readOn; return ok; } : null }); // the raw resume runs once per unit and nulls itself: a wrap made before another wrap resumed it reads the walk as read on (LEAN_BREAK=w9dv-resume-wraps: it calls the resume again, as before the fix)
   if (w.readOn && r.load) r.load.readOn = w.readOn;
   const by = w.closedBy?.(); if (by) Object.defineProperty(r, 'closedBy', { value: by, enumerable: false });
   return r;

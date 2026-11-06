@@ -133,6 +133,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { wrapWalk, resumeReach } from '../exec/new-unit.mjs'; // (int9) the two-wrap resume check, in process
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fixtures = path.join(here, 'fixtures', 'new-unit-test');
@@ -169,6 +170,23 @@ const receiverFile = path.join(here, 'pairs', 'new_unit_test_receiver', 'candida
 const reachReason = (r) => records(r).find((x) => x.kind === 'new:coverage' && x.phase === 'draw')?.reason ?? coverageTest(r)?.reason ?? '';
 
 const checks = [
+  ['w9dv-resume-wraps', 'one memoised walk wrapped for two loads: the second wrap resumes after the first read the walk on, and throws nothing', (m) => {
+    // (int9) lane w9dv memoises a unit's reach walk and wraps it per load (wrapWalk); lane w9ds's resume runs once on the raw
+    // walk and nulls itself. The candidate's full 75 lost cline#13857~m1/~m2 and three.js#35267~m3 to "the test writer failed:
+    // w.resume is not a function": the writer resumed one walk through a wrap made before another wrap had resumed it
+    const prev = process.env.LEAN_BREAK; if (m) process.env.LEAN_BREAK = m; else delete process.env.LEAN_BREAK;
+    try {
+      let resumed = 0, capped = true;
+      const raw = { entries: ['names fetch (global)'], notes: new Map(), loadSpecs: null, get complete() { return !capped; }, get early() { return capped; }, readOn: null, closedBy: null, resume: null };
+      raw.resume = (over) => { resumed++; capped = false; raw.resume = null; raw.entries = ['names fetch (global)', 'imports remote-kit']; raw.readOn = { stopped: 'before its first three entries', whole: true }; return true; };
+      const loaded = { links: new Map(), held: () => new Map() };
+      const a = wrapWalk(raw, loaded), b = wrapWalk(raw, loaded);
+      const first = resumeReach(a.load, () => false);
+      let second, threw = null; try { second = resumeReach(b.load, () => false); } catch (e) { threw = String(e?.message ?? e); }
+      const ok = first === true && second === true && threw === null && resumed === 1 && b.length === 2 && b.load.readOn?.whole === true;
+      return { ok, detail: threw ? `the second wrap threw: ${threw}` : `first ${first}, second ${second}, raw resumed ${resumed} time(s), second wrap entries ${b.length}, readOn ${JSON.stringify(b.load.readOn)}` };
+    } finally { if (prev === undefined) delete process.env.LEAN_BREAK; else process.env.LEAN_BREAK = prev; }
+  }],
   ['new-reach', 'the statements of a unit no parent holds are probed and counted', (m) => {
     const t = proposed(run('bucket', calc, m)); const s = t?.statements ?? {};
     const ok = !!t && s.listed === 7 && s.reached === 7 && s.missed.length === 0;
