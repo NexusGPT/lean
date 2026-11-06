@@ -1,0 +1,7 @@
+{
+ "why": "lane w9em (design/w9em-send-draws.md): the strings an input's arguments hold join the input's pool as they are drawn, and a later string leaf of that input (a later argument, a key or a field of a value lean's world answers: a receiver's map) takes one of them in a share of the draws, on a stream of its own. balanceOf(book, account): the map is drawn first, so account takes one of its keys and the lookup hits; before, the two were drawn apart (0 of 600 draws of the shape hit, tests/gen.test.mjs), the return line was never completed and the unit was below the bar (no test). Ledger.balanceOf: the receiver's book is a world answer drawn when the unit reads this.book, after account: its keys take account in a share, so a plain-object receiver returns a balance (line 19); before, no draw completed line 19 (statements.unreached [19]). LEAN_BREAK=w9em-input-pool: no pool, as before.",
+ "candidateOnly": [
+  { "file": "candidate.ts", "unit": "balanceOf", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "statements": { "missed": [], "unreached": [] }, "check": { "failed": 0, "world": 0 } }] },
+  { "file": "candidate.ts", "unit": "Ledger.balanceOf", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "const input_this = { book: new Map([", "statements": { "missed": [], "unreached": [] }, "check": { "failed": 0, "world": 0 } }] }
+ ]
+}

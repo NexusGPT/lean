@@ -1,0 +1,6 @@
+{
+ "why": "lane w9eq (design/w9eq-receiver-method-stub.md), the counter-case: a member calling two methods of its own receiver, `balance` (fetches, then hands the feed a function: a request no stub answers) and `format` (pure). Only the method whose run asked the world where no stub answers is spied (`method this.balance`); `format` runs for real in every case (no `method this.format` surface): a spy of it would hide behaviour the test holds. Before (7953a2b6fe) the test was below the bar (missed 29, 30, 31). LEAN_BREAK=w9eq-method-stubs: below the bar again.",
+ "candidateOnly": [
+  { "file": "candidate.ts", "unit": "Ledger.report", "verdict": "NEW", "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "vi.spyOn(self as any, \"balance\")", "statements": { "missed": [] }, "world": { "surfaces": ["global:fetch", "input", "method this.balance"] }, "check": { "failed": 0, "world": 0 } }, { "kind": "new:proposed-test", "text": "resolves.toEqual(\"+0\")" }] }
+ ]
+}

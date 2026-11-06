@@ -25,6 +25,8 @@
 //                     loader: a drive's file read is node:fs mocked; since: the clock of the call, drives closed)
 //   new-test-callback-stubs exec/new-unit.mjs callbackCalls `others` (lane w9as): a callback's calls beside a request the
 //                     world's stubs answer get a spy (joint.ts tagAll: the spy and the clock)
+//   w9eq-method-stubs exec/new-test.mjs methodStubs (lane w9eq): a refused request inside a receiver's own method's run makes
+//                     that method the test's spy with its outcome; a closed method runs for real (in process)
 // (lane w9au, design/w9au-import-follow.md) a unit whose reach crosses an import the checker follows only as the
 // repository resolves it (fixtures/new-unit-test/imports, a workspace read with its own tsconfig files):
 //   reach-resolve     common.mjs resolveFrom: an alias of another package's own tsconfig (later: a test), a workspace
@@ -135,6 +137,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { wrapWalk, resumeReach } from '../exec/new-unit.mjs'; // (int9) the two-wrap resume check, in process
 import { worldOf } from '../exec/new-test.mjs'; // (lane w9ek rule 2) the package-free bound check, in process
+import { methodStubs } from '../exec/new-test.mjs'; // (lane w9eq) the receiver method stubs, in process
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fixtures = path.join(here, 'fixtures', 'new-unit-test');
@@ -171,6 +174,24 @@ const receiverFile = path.join(here, 'pairs', 'new_unit_test_receiver', 'candida
 const reachReason = (r) => records(r).find((x) => x.kind === 'new:coverage' && x.phase === 'draw')?.reason ?? coverageTest(r)?.reason ?? '';
 
 const checks = [
+  ['w9eq-method-stubs', 'a request a receiver\'s own method\'s run made that no stub answers: that method is spied with its outcome, a closed one runs for real', (m) => {
+    // (lane w9eq, design/w9eq-receiver-method-stub.md) a case of `send` whose world holds `format` (closed: no request),
+    // then `connect` (a request no stub answers, `call this.hub.watch` handing a function, then a read the stub's literal
+    // answers); the judge refuses the callback request, as worldOf does
+    const prev = process.env.LEAN_BREAK; if (m) process.env.LEAN_BREAK = m; else delete process.env.LEAN_BREAK;
+    try {
+      const watch = { op: 'call', path: 'ctor0.watch', args: ['a', { $fn: '#0' }], callback: true, shown: { returns: { $undefined: true } } };
+      const after = { op: 'get', path: 'conn0.open', shown: { returns: true } };
+      const c = { outcome: { returned: 'ok' }, drives: [{ $fn: '#0', args: ['x'], returned: { $undefined: true } }], left: { inbox: [], sent: 1 },
+        world: { trace: [{ op: 'call', path: 'ctor0.watch', args: watch.args }], answers: [watch, after], pending: [], graph: [] },
+        methods: [{ name: 'format', depth: 0, args: [1], from: [0, 0], to: [0, 0], outcome: { returns: '+1' }, wrote: [] }, { name: 'connect', depth: 0, args: ['a'], from: [0, 0], to: [1, 1], outcome: { resolves: { $fake: 'conn0' } }, wrote: ['inbox'] }] };
+      const judge = (seen, made) => { const a = seen.world.answers.find((x) => x.callback); return a ? { refused: 'the unit hands the world a function', entry: a } : { answers: seen.world.answers.map((x) => ({ kind: 'input', root: made[0], op: x.op, path: x.path })) }; };
+      const r = methodStubs(c, judge);
+      const stub = r?.answers?.find((x) => x.kind === 'method');
+      const ok = !!r?.ok && !!stub && stub.name === 'connect' && JSON.stringify(stub.shown) === JSON.stringify({ resolves: { $input: 'input_conn0' } }) && !r.answers.some((x) => x.name === 'format') && r.world.answers.length === 1 && r.world.trace.length === 0 && r.drives.length === 0 && r.wrote === null && r.handles.join() === 'conn0';
+      return { ok, detail: r ? JSON.stringify({ ok: r.ok, refused: r.refused, stubs: r.answers?.filter((x) => x.kind === 'method').map((x) => x.name), world: r.world && [r.world.trace.length, r.world.answers.length], drives: r.drives?.length, wrote: r.wrote ? [...r.wrote] : r.wrote, handles: r.handles }) : 'no stub (null)' };
+    } finally { if (prev === undefined) delete process.env.LEAN_BREAK; else process.env.LEAN_BREAK = prev; }
+  }],
   ['w9dv-resume-wraps', 'one memoised walk wrapped for two loads: the second wrap resumes after the first read the walk on, and throws nothing', (m) => {
     // (int9) lane w9dv memoises a unit's reach walk and wraps it per load (wrapWalk); lane w9ds's resume runs once on the raw
     // walk and nulls itself. The candidate's full 75 lost cline#13857~m1/~m2 and three.js#35267~m3 to "the test writer failed:

@@ -1,0 +1,7 @@
+{
+ "why": "lane w9em (design/w9em-send-draws.md): a symbol lean draws is a value the test makes. A receiver field `Map<string, symbol>` (the cline#13857 sendAbortTokens shape) holds symbols lean drew; each is rendered by the path it was drawn at, so the test declares it once (`const sym_this_tokens_v0 = Symbol(\"lean\")`), puts it in the receiver's map and asserts the unit's return with toBe (identity). A registered symbol is restated as Symbol.for of its key. Before, every symbol was a world value: tokenOf's returning case was dropped (the world answered a value no test restates) and isCurrent's every case held a symbol argument, so both were below the bar. LEAN_BREAK=w9em-drawn-symbols: every symbol is the world's again, no test.",
+ "candidateOnly": [
+  { "file": "candidate.ts", "unit": "Turns.tokenOf", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": ").toBe(sym_this_tokens_v0);", "statements": { "missed": [] }, "check": { "failed": 0, "world": 0 } }] },
+  { "file": "candidate.ts", "unit": "Turns.isCurrent", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "Symbol.for(", "statements": { "missed": [] }, "check": { "failed": 0, "world": 0 } }] }
+ ]
+}

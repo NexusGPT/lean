@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import { createRequire, isBuiltin } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { ts, loadProgram, loadProgramOptions, parseProjectConfig, topLevelFunctions, resolveFrom } from '../common.mjs';
 import { sandbox, pickUnit, observe, guardedCall, workerSandbox, workerFlagsFrom, workerEnv, absentOutsideReads, scrubEnv, boundedChild, stderrCause, inUnitRun } from './run.mjs';
 import { guardSpawn, spawnRefusals } from './sandbox-list.mjs';
@@ -1167,13 +1168,78 @@ async function memberCall({ file, kind, spec, ctor, seed, i, step, options, ms, 
   const own = () => { const o = {}; const at = base ?? self; if (!at || kind === 'static') return o; for (const k of Object.keys(at)) { try { o[k] = JSON.stringify(render(at[k])); } catch { o[k] = '?'; } } return o; };
   const before = kind === 'object' ? {} : own();
   handedDraws(env, spec.handedParams);
-  const observation = await observe({ env, unit: call }, spec, inputs, ms);
+  const methods = kind === 'static' || making ? null : ownCalls(env, Cls, base ?? self, name);
+  let observation; try { observation = await observe({ env, unit: call }, spec, inputs, ms); } finally { methods?.done(); }
   const answers = env.answers ?? []; env.answers = null;
   // the receiver's own fields after the call (`left`), and whether the call changed any of them
   const after = own(), left = {};
   for (const [k, v] of Object.entries(after)) { try { left[k] = JSON.parse(v); } catch { left[k] = { $deep: true }; } }
   const changed = making ? !!self : Object.keys(after).some((k) => before[k] !== after[k]); // (lane w3e) what a constructor builds is its outcome
-  return { env, loaded, observation, inputs, shown, answers, receiver, left, changed, sync, thenable, standIn, built };
+  return { env, loaded, observation, inputs, shown, answers, receiver, left, changed, sync, thenable, standIn, built, methods: methods?.calls ?? [] };
+}
+// ----- (lane w9eq, design/w9eq-receiver-method-stub.md) the receiver's own methods the call ran -----
+// A member's call may call a method of its own receiver (`this.m(...)`: the class's, or a base class's, a method of the
+// prototype, not a field holding a function). Each such call is recorded, in call order (`depth` 0: one the member made
+// itself; 1 and on: one made inside another such call's run): its name, its arguments, the receiver's own fields its run changed (`wrote`), the requests and answers its own run added (`from`/`to`: positions in the
+// draw's trace and answers, both emptied before the receiver was built), and its outcome, a value returned or thrown, or a
+// promise's settled value (`resolves`/`rejects`; `pending` when it never settled in the call). The test writer stubs such a
+// call where its run asked the world where no stub answers (new-test.mjs methodStubs). The recorder is the instance's own
+// non-enumerable member for the call's length (the receiver's own keys the case asserts are unchanged), removed after.
+// LEAN_BREAK=w9eq-method-calls: none is recorded
+const quietShown = (v, depth = 0, seen = new Set()) => { // a value as render shows it, a function as an opaque mark (render would number it as an escape the call handed out)
+  if (typeof v === 'function' && !isFake(v)) return { $fn: 'held' };
+  if (!v || typeof v !== 'object' || isFake(v) || depth > 6) return render(v);
+  if (seen.has(v)) return { $cycle: true };
+  if (!Array.isArray(v) && !plainObject(v)) return render(v);
+  seen.add(v);
+  try { return Array.isArray(v) ? v.map((x) => quietShown(x, depth + 1, seen)) : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, quietShown(x, depth + 1, seen)])); } catch { return { $deep: true }; } finally { seen.delete(v); }
+};
+// the receiver's own fields as one comparable text each (no escape numbered, no accessor run): what a call's run changed
+const fingerprint = (v, depth = 0, seen = new Set()) => {
+  if (typeof v === 'function') return isFake(v) ? `fake:${v.__fakePath}` : 'fn';
+  if (!v || typeof v !== 'object') return JSON.stringify(render(v));
+  if (isFake(v)) return `fake:${v.__fakePath}`;
+  if (depth > 4 || seen.has(v)) return '…';
+  seen.add(v);
+  try {
+    if (v instanceof Map) return `Map(${[...v].slice(0, 200).map(([k, x]) => `${fingerprint(k, depth + 1, seen)}=>${fingerprint(x, depth + 1, seen)}`).join(',')})`;
+    if (v instanceof Set) return `Set(${[...v].slice(0, 200).map((x) => fingerprint(x, depth + 1, seen)).join(',')})`;
+    if (Array.isArray(v)) return `[${v.slice(0, 200).map((x) => fingerprint(x, depth + 1, seen)).join(',')}]`;
+    return `{${Object.keys(v).slice(0, 200).map((k) => { const d = Object.getOwnPropertyDescriptor(v, k); return `${k}:${d && 'value' in d ? fingerprint(d.value, depth + 1, seen) : 'get'}`; }).join(',')}}`;
+  } catch { return '?'; } finally { seen.delete(v); }
+};
+const fieldsOf = (at) => { const o = new Map(); try { for (const k of Object.keys(at)) { const d = Object.getOwnPropertyDescriptor(at, k); o.set(k, d && 'value' in d ? fingerprint(d.value) : 'get'); } } catch { /* a receiver that refuses its keys */ } return o; };
+const promiseLike = (v) => { try { return !!v && !isFake(v) && Object.prototype.toString.call(v) === '[object Promise]'; } catch { return false; } };
+const ownCallScope = new AsyncLocalStorage(); // the receiver method's call a run is inside of, across its awaits
+function ownCalls(env, Cls, at, unitName) {
+  if (broken('w9eq-method-calls') || !at) return null;
+  const names = new Map();
+  for (let p = Cls.prototype; p && p !== Object.prototype; p = Object.getPrototypeOf(p)) {
+    for (const k of Object.getOwnPropertyNames(p)) {
+      if (k === 'constructor' || k === unitName || names.has(k)) continue;
+      const d = Object.getOwnPropertyDescriptor(p, k); if (d && typeof d.value === 'function') names.set(k, d.value);
+    }
+  }
+  const calls = [], installed = [];
+  const mark = () => [env.trace.length, env.answers?.length ?? 0];
+  for (const [k, fn] of names) {
+    if (Object.hasOwn(at, k)) continue; // the instance's own member of that name (a field) is no prototype method
+    const wrapped = function (...args) {
+      const outer = ownCallScope.getStore(); // a call inside another one's run: recorded too, by its depth (a spy of the method answers it as well)
+      const rec = { name: k, depth: outer ? outer.depth + 1 : 0, args: args.map((x) => quietShown(x)), from: mark() };
+      calls.push(rec);
+      const was = fieldsOf(at);
+      const close = (how, v) => { rec.to = mark(); rec.outcome = { [how]: quietShown(v) }; delete rec.pending; const now = fieldsOf(at); rec.wrote = [...new Set([...was.keys(), ...now.keys()])].filter((f) => was.get(f) !== now.get(f)); };
+      let r;
+      try { r = ownCallScope.run(rec, () => fn.apply(this, args)); } catch (e) { close('throws', e); throw e; }
+      if (!promiseLike(r)) { close('returns', r); return r; }
+      rec.pending = true; rec.to = mark();
+      r.then((v) => close('resolves', v), (e) => close('rejects', e));
+      return r;
+    };
+    try { Object.defineProperty(at, k, { value: wrapped, configurable: true, writable: true, enumerable: false }); installed.push(k); } catch { /* a frozen receiver: its calls stay unrecorded */ }
+  }
+  return { calls, done: () => { for (const k of installed) { try { delete at[k]; } catch { /* already gone */ } } } };
 }
 // (lane w3e, design/w3e-class-members.md) a constructor unit (`C.constructor`): its call is the construction.
 // LEAN_BREAK=new-test-constructor-unit: it is drawn as a method is, called on an instance built first (`self.constructor(...)`)
@@ -1255,6 +1321,7 @@ async function memberCases({ candidate, member, spec, decl, declared, reading, p
       // the callbacks lean drew for the constructor's arguments are the case's own too (shown beside the call's)
       c.args = r.shown; c.i = (kind === 'object' ? RECEIVER_DRAWS : 0) + i; c.draw = i;
       c.receiver = r.receiver; c.left = r.left; c.changed = r.changed; if (standIn) c.standIn = true;
+      if (r.methods.length) c.methods = r.methods; // (lane w9eq) the receiver's own methods the call ran
       if (r.standIn) Object.defineProperty(c, 'builtOnStandIn', { value: true }); // (lane w9ed) the receiver's constructor took a stand-in
       Object.defineProperty(c, 'replay', { value: (file) => memberCall({ ...args, file }), enumerable: false });
       cases.push(c);
