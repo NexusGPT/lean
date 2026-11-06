@@ -12,3 +12,15 @@ export function eventLabel(type: string, settings: Settings): string {
 export function settingsKeys(settings: Settings): number {
   return Object.keys(settings).length;
 }
+
+// a getter of a constructor argument of that type: every constructed receiver is admitted only through the stand-in and
+// returns it, which no literal restates, so the receiver an object of the prototype holds is drawn too
+export class Configured {
+  readonly settings: Settings;
+  constructor(settings: Settings) {
+    this.settings = settings;
+  }
+  get current(): Settings {
+    return this.settings;
+  }
+}

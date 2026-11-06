@@ -1081,7 +1081,10 @@ async function memberCases({ candidate, member, spec, decl, declared, reading, p
     // constructed call completed, or a constructor whose own reach asks the world the member's does not (a test would be
     // refused for it). LEAN_BREAK=new-test-receiver-need: always drawn
     if (kind === 'object' && receivers.constructed && !receivers.constructed.refused && !broken('new-test-receiver-need')) {
-      const done = new Set(cases.flatMap((c) => c.reached ?? [])), probed = newProbes?.statements ?? [];
+      // (lane w9ed) a constructed call admitted only through a stand-in completes a statement for no test yet: its case may
+      // hold the stand-in in its outcome (a getter of a constructor argument), which no literal restates, so it leaves the
+      // need open. LEAN_BREAK=w9ed-stand-in-need: it counts as any other
+      const done = new Set(cases.filter((c) => !c.standIn || broken('w9ed-stand-in-need')).flatMap((c) => c.reached ?? [])), probed = newProbes?.statements ?? [];
       const why = !receivers.constructed.admitted ? null : probed.some((t) => !done.has(t)) ? null : ctorWorld.length ? null : 'not needed';
       if (why) { tally.skipped = 'every probed statement completed on a constructed receiver'; continue; }
     }
