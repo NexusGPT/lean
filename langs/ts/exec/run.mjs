@@ -456,6 +456,23 @@ async function commitRender(env, call, ms) {
   do { env.stateDirty = false; env.react?.__beginRender?.(); renders++; const r = call(); v = (r && typeof r.then === 'function') ? await awaitUnit(env, r, ms) : r; if (deepMode.depth > 0 && env.react && isJsxValue(v)) { const tree = v; v = guardedCall(env, () => deepExpand(env, tree, 0, '', { seq: 0 }), ms); } if (env.stateDirty && renders >= 25) throw new RenderLoop('a setter during render re-rendered 25 times'); } while (env.stateDirty && env.react);
   return v;
 }
+// A hook's next render (lane w9du, design/w9du-hook-rerender.md). A hook (a unit that returns no element and holds hook
+// slots or effects) is called by a component on every render of it, with the arguments that render passes, over the
+// slots the renders before it left; what it is for (a value that follows its argument after a delay, the argument of
+// the render before, a subscription that changes with its key) shows only on such a later render. After the call, its
+// effects and its timers, the hook renders once more on the arguments of the next draw (gen.mjs inputsFor, the draw
+// after this one, the same on both sides), over the slots the first render left: the effects whose deps changed run
+// (cleanup first), the timers they arm fire, a state they set renders again; the arguments and what that render
+// returned are a record of the trace (`rerender`); a throw of that render, or a stop of the harness in it, is that
+// record's own (`rerender-throw`), never the call's outcome. LEAN_BREAK=w9du-hook-rerender: one render, as before
+async function rerenderHook(env, unit, next, ms) {
+  const call = () => guardedCall(env, () => unit.call(next), ms);
+  try {
+    let v = await commitEffects(env, call, ms, await commitRender(env, call, ms));
+    if (env.timers.queue.some((e) => e.fired === 0)) { env.stateDirty = false; await runTimers(env, ms); if (env.stateDirty) v = await commitEffects(env, call, ms, await commitRender(env, call, ms)); }
+    env.record('rerender', 'react', [render(next), render(await observeJsx(v, env))]);
+  } catch (e) { env.record('rerender-throw', 'react', [render(next), e instanceof BudgetError || e instanceof RenderLoop || e instanceof Suspended || e instanceof CallTimeout || e?.message === '__timeout__' ? { stop: String(e.message).slice(0, 120) } : render(e)]); }
+}
 // after a commit: effects run (settleEffects), and an effect that set the state re-renders and settles again, bounded
 async function commitEffects(env, call, ms, v) {
   for (let rounds = 0; ; rounds++) {
@@ -1277,6 +1294,7 @@ async function observeWindow(side, spec, args, ms) {
     if ((isJsxValue(v) || env.reactEffects?.length) && env.react && env.stateDirty) v = await commitEffects(env, call, ms, await commitRender(env, call, ms)); // an effect set the state: React re-renders and settles again
     outcomeValue = await withTimeout(observeJsx(v, env), ms); hasOutcome = true;
     if (env.timers.queue.length) await runTimers(env, ms, 50, env.timerPerm ? { perm: env.timerPerm } : {}); // every timer the call armed, once, in due order; what they ask of the environment lands in the trace; on a timer-order input (gen.mjs, repr.mjs) the ties at one instant in another legal order
+    if (side.nextInputs && env.react && !isJsxValue(outcomeValue) && (env.hookSlots?.length || env.effectSlots?.length) && !broken('w9du-hook-rerender')) await rerenderHook(env, unit, side.nextInputs(), ms); // (lane w9du) a hook renders again on its caller's next arguments
     if (isJsxValue(outcomeValue)) side.sawJsx = true; // the unit rendered: the certificate names the front-end layer of this observation
     outcome = { returned: isJsxValue(outcomeValue) ? renderTree(outcomeValue) : render(outcomeValue) };
     if (returnedPromise) outcome.promise = returnedPromise;
@@ -2183,7 +2201,7 @@ async function runPairOnce(opts) {
       if (typed && !spec.params.every((p, k) => k >= inputs.length || fits(p.spec, inputs[k], spec.defs, 0, true))) { harnessAsk = `search: a change of input ${i} leaves its declared type`; break; } // the first inputs are the enumerated small heaps (stage 2: every sharing and cycle of the record shapes over a pool of two objects per shape, one input per non-isomorphic graph), then the i-th seeded input set, which may share objects between positions of one shape (stage 1)
       env.factLog = aside ? {} : factSides[name]; // from here the side's call sites are recorded (callee-trace.mjs): the unit's run, never its load or its draw
       env.argPool = inputs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake); // handles the unit was handed: a generated key or member may be one of them
-      sides[name] = { env, unit: u, state: exportsObj.__lean_state, inputs, args: snapshot(env, inputs), drawn: renderDrawn(inputs), ...(j < 0 ? { observed: observedTag(i) } : {}) }; // the input as drawn, rendered before either side runs: the witness's args (a call may write its arguments); (lane w9cz) an observed input names its test
+      sides[name] = { env, unit: u, state: exportsObj.__lean_state, inputs, args: snapshot(env, inputs), drawn: renderDrawn(inputs), ...(j < 0 ? { observed: observedTag(i) } : { nextInputs: () => inputsFor(spec, seed, j + 1, env, 'next') }) }; // the input as drawn, rendered before either side runs: the witness's args (a call may write its arguments); (lane w9cz) an observed input names its test; (lane w9du) nextInputs: the arguments of the draw after this one, a hook's next render (rerenderHook)
     }
     return sides;
   };

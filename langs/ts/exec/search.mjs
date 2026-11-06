@@ -719,13 +719,20 @@ export const REACH_CEILING = 0.75; // past a witness the search ends by this sha
 // tried on at most PROPOSAL_INPUTS inputs that ran its hunk (a goal hunk's, past a witness), first among an entry's
 // changes, and the search does not stop at "every target branch reached" while one is left: past that point only they run
 export const PROPOSAL_INPUTS = 2;
+// (lane w9dt, design/w9dt-stall-bound.md) the input bound counts the tries since the search last reached a target branch
+// no input had reached (a kept input), not the tries since it began: a search still climbing the guards toward the
+// change is not cut at a fixed count while the one that stalls stops where it stopped before. The CPU bound (maxMs) is
+// unchanged and a far cap, SEARCH_RENEWALS times maxInputs, ends any search. LEAN_BREAK=w9dt-stall-bound: the count
+// since the start, as before
+export const SEARCH_RENEWALS = 4;
 export async function searchInputs({ seed = 1, targets, start, run, changes, maxInputs, maxMs, keep = true, onDiff = null, goals = null, proposed = false }) { // keep false: the --break of tests/search-inputs.mjs, an input that reaches a new branch is not kept
   const clock = clockBound(maxMs);
   const T = new Set(targets), reached = new Set();
   for (const s of start) for (const h of s.hits) if (T.has(h)) reached.add(h);
   const before = reached.size;
   const summary = (stop, extra = {}) => ({ source: 'search', seed, targets: T.size, reachedByDraws: before, reached: reached.size, unreached: [...T].filter((t) => !reached.has(t)), tried: tried, kept: kept.length, ...(onDiff ? { divergences } : {}), stop, bound: { inputs: maxInputs, ms: maxMs, ...clock.read(stop === 'time bound' || stop === 'wall guard') }, ...extra });
-  let tried = 0, divergences = 0; const kept = [];
+  let tried = 0, divergences = 0, gainedAt = 0; const kept = []; // gainedAt: the tries when the search last reached a new target branch
+  const stall = !broken('w9dt-stall-bound'), bounded = () => (stall ? tried - gainedAt >= maxInputs || tried >= maxInputs * SEARCH_RENEWALS : tried >= maxInputs);
   const proposing = Array.isArray(proposed) && proposed.length > 0 && !broken('w9dk-hunk-proposals');
   let only = null, proposalsTried = 0; const proposalRuns = []; // only: every target reached, the stop the search gives once the proposals are spent
   const usedProposal = new Map();
@@ -776,7 +783,7 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
   const open = async (e) => { if (!e.ops) { e.ops = await listFor(e); e.inert = shared?.inert ?? new Set(); e.still = shared?.still ?? new Map(); } };
   const live = (e) => e.ops.find((o) => !o.done && spare(o) && (!only || o.c.proposal) && (!e.inert.has(o.leaf) || o.c.meet || o.c.unblock || o.c.proposal)) ?? null;
   while (stack.length) {
-    if (tried >= maxInputs) return summary(only ?? 'input bound', proposalsOf());
+    if (bounded()) return summary(only ?? 'input bound', proposalsOf());
     const over = clock.over(); if (over) return summary(only ?? (over === 'bound' ? 'time bound' : over), proposalsOf());
     let e = stack[stack.length - 1];
     if (!hosts(e)) { stack.pop(); continue; }
@@ -801,7 +808,7 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
     const fresh = [...r.hits].filter((h) => T.has(h) && !reached.has(h));
     if (!fresh.length && o.c.unblock && r.further && keep) { stack.push({ recipe, base: hitKey(r.hits), hits: new Set(r.hits), ops: null }); continue; } // (lane w9bm) an unblock change that took the run further is climbed: the gates past the answer that stopped it come next
     if (fresh.length) {
-      fresh.forEach((h) => reached.add(h));
+      fresh.forEach((h) => reached.add(h)); gainedAt = tried;
       kept.push({ recipe: recipeText(recipe), reached: fresh });
       if (keep) stack.push({ recipe, base: hitKey(r.hits), hits: new Set(r.hits), ops: null });
       if (reached.size === T.size) { if (!proposing) return summary('every target branch reached'); only ??= 'every target branch reached'; } // with proposals the kept input's go first, then the other entries' left
