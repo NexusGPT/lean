@@ -10,7 +10,7 @@ import { sandbox, pickUnit, observe, guardedCall, workerSandbox, workerFlagsFrom
 import { guardSpawn, spawnRefusals } from './sandbox-list.mjs';
 import { Environment, BudgetError, render, programBuilt, escapeEntry, BEHAVIOURAL } from './fake.mjs';
 import { platformAnswered } from './fakes/web/platform.mjs';
-import { isWorldGlobal, trapAnswered, freeNameAnswered, globalKind, lackingKind, lackingAnswered, moduleKind, quietModule, LOADER_NAMES, BUILTIN_MODELLED, wrapperPrelude, noteWorld, worldRows, mergeWorldRows, registerSandbox, pathKind, assetModule, generatedOutput, installedPath, realmMember } from './world.mjs'; // (lane w9cs) one model of a value from the outside world (design/w9cs-world-model.md)
+import { memberStub, isWorldGlobal, trapAnswered, freeNameAnswered, globalKind, lackingKind, lackingAnswered, moduleKind, quietModule, LOADER_NAMES, BUILTIN_MODELLED, wrapperPrelude, noteWorld, worldRows, mergeWorldRows, registerSandbox, pathKind, assetModule, generatedOutput, installedPath, realmMember } from './world.mjs'; // (lane w9cs) one model of a value from the outside world (design/w9cs-world-model.md)
 import { bootstrapGlobal, definingFile } from './repo-map.mjs'; // (lane w9cp) a global the repository declares and one pure file of it defines
 import { admitted, member, mismatch, declaration, declaredThrow, edgePlan, edgeInput, refusalAt, freshInput } from './declared.mjs';
 export { freshInput };
@@ -1586,7 +1586,11 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
   // (lane w9ds, design/w9ds-reach-resume.md) past the first three entries the walk reads only files it had read, up to
   // REACH_OWNERS owners (the draws' budget); a walk so stopped names where (cappedAt, lane w9do), and the writer may resume
   // it past both bounds under its own bound (`lifted`). LEAN_BREAK=w9ds-reach-resume: no walk is resumed
-  const beyond = (o) => { if (!past || !open || capped) return false; const f = o.getSourceFile(); if (lifted ? lifted() : (!past.files.has(f) || walked.size - past.walked >= REACH_OWNERS)) { capped = true; cappedAt = lifted ? 'at the writer\'s own bound of the resumed walk' : !past.files.has(f) ? `at ${path.basename(f.fileName)}, a file it had not read` : `past ${REACH_OWNERS} owners`; } return capped; }; let cappedAt = null;
+  // (lane w9dy2, design/w9dy2-installed-measure.md) the first stretch, before three entries, has its bound too: at most
+  // REACH_FIRST_OWNERS owners in the draws (`early`). A walk so stopped is not read whole whatever its entries so far: the
+  // reach carries FIRST_UNREAD, so no call of the unit counts as closed on it, and the writer reads it on (loadsOf) to the
+  // same end the unbounded walk had. LEAN_BREAK=w9dy2-first-bound: no bound before the first three entries
+  const beyond = (o) => { if (!past) { if (capped) return true; if (lifted ? lifted() : !broken('w9dy2-first-bound') && walked.size >= REACH_FIRST_OWNERS) { capped = true; early = true; cappedAt = lifted ? 'at the writer\'s own bound of the resumed walk' : `before its first three entries, past ${REACH_FIRST_OWNERS} owners`; } return capped; } if (!open || capped) return false; const f = o.getSourceFile(); if (lifted ? lifted() : (!past.files.has(f) || walked.size - past.walked >= REACH_OWNERS)) { capped = true; cappedAt = lifted ? 'at the writer\'s own bound of the resumed walk' : !past.files.has(f) ? `at ${path.basename(f.fileName)}, a file it had not read` : `past ${REACH_OWNERS} owners`; } return capped; }; let cappedAt = null, early = false;
   const importedMemo = new Map(); // one reading per file: a file's imports are resolved once, however many reads note it
   const importedSpecs = (f) => { if (importedMemo.has(f)) return importedMemo.get(f); const specs = []; for (const st of f.statements) if (ts.isImportDeclaration(st) && ts.isStringLiteralLike(st.moduleSpecifier) && st.importClause && !st.importClause.isTypeOnly && fakedIn(f).has(st.moduleSpecifier.text)) specs.push(st.moduleSpecifier.text); const r = specs.every((x) => faked.has(x)) ? specs : null; importedMemo.set(f, r); return r; };
   // (lane w9au) an import of a file the run did not link is what the loader would link it as (importSurface)
@@ -1652,7 +1656,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
     };
     w(o);
   }
-  if (asked.length) for (const file of files) for (const st of file.statements) {
+  if (asked.length && !early) for (const file of files) for (const st of file.statements) { // (lane w9dy2) a walk stopped before its first entries reads the top level at its resumed end
     if (full()) break;
     if (ts.isImportDeclaration(st) || ts.isExportDeclaration(st) || ts.isFunctionDeclaration(st) || ts.isVariableStatement(st) || ts.isClassDeclaration(st) || ts.isInterfaceDeclaration(st) || ts.isTypeAliasDeclaration(st) || ts.isEnumDeclaration(st) || ts.isModuleDeclaration(st) || ts.isEmptyStatement(st) || ts.isImportEqualsDeclaration(st) || (ts.isExportAssignment(st) && !runsAtLoad(st.expression))) continue;
     note(`a top-level statement of a file the call reaches runs at load, and loading asked the world (${at(st)}; ${loadText})`, loadSpecs);
@@ -1661,9 +1665,13 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
   walkOn();
   // (lane w9ds) a walk a bound stopped while every entry so far was answered: the writer may read it on to its end;
   // (lane w9dv) the walk's raw result is memoised per unit and wrapped per load (wrapWalk), so the resume runs once and
-  // nulls itself, and every load wrapped after it reads the walk as read on (`complete` is live)
-  const raw = { entries: [...new Set(out)], notes, loadSpecs, get complete() { return open && !capped; }, resume: null, closedBy: null };
-  raw.resume = open && capped && !broken('w9ds-reach-resume') ? (over) => { lifted = over; capped = false; walkOn(); raw.resume = null; raw.entries = [...new Set(out)]; return open && !capped; } : null;
+  // nulls itself, and every load wrapped after it reads the walk as read on (`complete` is live);
+  // (lane w9dy2) a walk stopped before its first entries (`early`) is resumed whatever they are: its entries carry
+  // FIRST_UNREAD until then, and the resume records where the draws' bound stopped the first stretch (`readOn`, read by
+  // the load that resumed and by every wrap after it); the wrap that resumed reads its entries again, in place
+  const entriesOf = () => [...new Set(out), ...(early ? [FIRST_UNREAD] : [])];
+  const raw = { entries: entriesOf(), notes, loadSpecs, get complete() { return open && !capped; }, get early() { return early; }, readOn: null, resume: null, closedBy: null };
+  raw.resume = capped && (open || early) && !broken('w9ds-reach-resume') ? (over) => { const stopped = early ? cappedAt : null; lifted = over; capped = false; early = false; walkOn(); raw.resume = null; raw.entries = entriesOf(); if (stopped) raw.readOn = { stopped, whole: !capped }; return open && !capped; } : null; // (lane w9dy2) `readOn`: where the draws' bound stopped the first stretch, and whether the writer read it to its end
   // (lane w9do rule 1) the requests that closed the load stubs, kept beside the entries whenever an entry rests on the load,
   // so a refusal on any entry names them (new-test.mjs worldOf): the load's own requests (loadAsk), every entry of the reach
   // no stub at load answers, and a walk its bounds stopped before it read the reach whole (read when wrapped: after a resume too)
@@ -1675,13 +1683,18 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
   if (walk) return raw;
   return wrapWalk(raw, loaded);
 }
-// (lanes w9dv, w9ds, w9do) a walk's raw result wrapped for one load: its entries with `load` (withLoad: complete, resume)
-// and the load's closers (`closedBy`), read now, so a wrap after a resume sees the walk as read on
+// (lanes w9dv, w9ds, w9do, w9dy2) a walk's raw result wrapped for one load: its entries with `load` (withLoad: complete, resume,
+// early) and the load's closers (`closedBy`), read now, so a wrap after a resume sees the walk as read on; the wrap that
+// resumes reads the walk's entries again in place and takes its `readOn`
 function wrapWalk(w, loaded) {
-  const r = withLoad([...w.entries], { notes: w.notes, loadSpecs: w.loadSpecs, loaded, complete: w.complete, resume: w.resume });
+  const r = withLoad([...w.entries], { notes: w.notes, loadSpecs: w.loadSpecs, loaded, complete: w.complete, early: w.early,
+    resume: w.resume ? (over) => { const ok = w.resume(over); r.length = 0; r.push(...w.entries); if (w.readOn && r.load) r.load.readOn = w.readOn; return ok; } : null });
+  if (w.readOn && r.load) r.load.readOn = w.readOn;
   const by = w.closedBy?.(); if (by) Object.defineProperty(r, 'closedBy', { value: by, enumerable: false });
   return r;
 }
+const REACH_FIRST_OWNERS = 2048; // (lane w9dy2) the owners the walk reads in the draws before its first three entries
+const FIRST_UNREAD = `the reach not read whole (its walk stopped before its first three entries, past ${REACH_FIRST_OWNERS} owners)`;
 const REACH_OWNERS = 64; // (lane w9cq) the owners the walk reads past its first three entries (design/w9cq-load-time-world-values.md)
 const STUB_NAMES = /^names fetch \(/; // a global the writer stubs by name (new-test.mjs STUB_GLOBALS): it does not close the walk
 // (lane w9cq) the packages loading asked past the linker's reads, each by the specifier the run linked it under; null
@@ -1731,10 +1744,10 @@ const loadNamed = (asked, ask) => (ask && !ask.specs && ask.closed.length && !br
 // and the module bindings that hold a world handle; kept beside the entries (the array is what every reader reads)
 // (lane w9ds) `resume`: a walk a bound stopped with every entry so far answered; its `load` says `complete: false` until the
 // writer reads it on (resumeReach), and nothing reads its notes before then
-function withLoad(entries, { notes, loadSpecs, loaded, complete, resume = null }) {
-  if (broken('w9cq-load-stubs') || (!complete && !resume)) return entries;
+function withLoad(entries, { notes, loadSpecs, loaded, complete, resume = null, early = false }) {
+  if ((broken('w9cq-load-stubs') && !early) || (!complete && !resume)) return entries;
   let held = null;
-  Object.defineProperty(entries, 'load', { value: { notes, loadSpecs, links: loaded.links ?? new Map(), get held() { held ??= loaded.held ? loaded.held() : new Map(); return held; }, complete, resume }, enumerable: false });
+  Object.defineProperty(entries, 'load', { value: { notes, loadSpecs, links: loaded.links ?? new Map(), get held() { held ??= loaded.held ? loaded.held() : new Map(); return held; }, complete, resume, ...(early ? { early: true } : {}) }, enumerable: false });
   return entries;
 }
 // (lane w9ds) a reach read whole: at once, or by resuming the walk once (the outcome kept on the reach, so every case of the
@@ -1754,7 +1767,8 @@ export function joinWorld(a, b) {
   const join = () => { const notes = new Map(a.load.notes); for (const [k, v] of b.load.notes) notes.set(k, notes.has(k) && notes.get(k) && v ? [...new Set([...notes.get(k), ...v])] : notes.has(k) ? null : v); return notes; };
   // (lane w9ds) a resumable side: the joined reach is complete when both are, its notes joined again after the resume
   const load = { notes: join(), loadSpecs: a.load.loadSpecs, links: a.load.links, get held() { return a.load.held; } };
-  if (a.load.complete === false || b.load.complete === false) Object.assign(load, { complete: false, resume: (over) => { const ok = resumeReach(a.load, over) && resumeReach(b.load, over); load.notes = join(); return ok; } });
+  // (lane w9dy2) a side stopped before its first entries: both read on, the joined entries read again in place
+  if (a.load.complete === false || b.load.complete === false) Object.assign(load, { complete: false, ...(a.load.early || b.load.early ? { early: true } : {}), resume: (over) => { const ok = [resumeReach(a.load, over), resumeReach(b.load, over)].every(Boolean); load.notes = join(); out.length = 0; out.push(...new Set([...a, ...b])); return ok; } });
   Object.defineProperty(out, 'load', { value: load, enumerable: false }); // never a spread: `held` reads the graph's exports, only when a handle is bound
   return out;
 }

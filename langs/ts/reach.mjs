@@ -19,6 +19,7 @@
 // whole file. The reading's assumption, stated in the design note: during the unit's run the outside runs file code
 // only through values this run touches, not through values other code handed it before the call.
 import { ts } from './common.mjs';
+import { broken } from './break.mjs';
 
 const K = ts.SyntaxKind, TF = ts.TypeFlags;
 const DYNAMIC = new Set(['eval', 'Function', 'Reflect', 'Proxy']);
@@ -50,18 +51,26 @@ export function makeReach(checker, sf) {
     return null;
   }
   const classOfMember = (m) => (m.parent && isClassLike(m.parent) ? m.parent : null);
-  const baseOf = (c) => { const h = c.heritageClauses?.find((x) => x.token === K.ExtendsKeyword)?.types?.[0]; if (!h) return null; const sym = checker.getSymbolAtLocation(h.expression); const d = sym && (sym.flags & ts.SymbolFlags.Alias ? null : sym.valueDeclaration ?? sym.declarations?.[0]); return isClassLike(d) && d.getSourceFile() === sf ? d : null; };
+  // (lane w9dy2) a class's base and its subclasses in this file, read once per class (each member a closure adds asked
+  // every class of the file again, the checker's symbol of each base included: most of a 2.4 MB bundle's reach time)
+  const bases = new Map(), subclasses = new Map();
+  const baseOf = (c) => { if (bases.has(c) && !broken('w9dy2-reach-steps')) return bases.get(c); const h = c.heritageClauses?.find((x) => x.token === K.ExtendsKeyword)?.types?.[0]; let r = null; if (h) { const sym = checker.getSymbolAtLocation(h.expression); const d = sym && (sym.flags & ts.SymbolFlags.Alias ? null : sym.valueDeclaration ?? sym.declarations?.[0]); r = isClassLike(d) && d.getSourceFile() === sf ? d : null; } bases.set(c, r); return r; };
   const extendsClass = (c, base) => { for (let b = baseOf(c), i = 0; b && i < 32; b = baseOf(b), i++) if (b === base) return true; return false; };
+  const subclassesOf = (c) => { let r = subclasses.get(c); if (!r || broken('w9dy2-reach-steps')) { r = classes.filter((d) => extendsClass(d, c)); subclasses.set(c, r); } return r; };
   const memberName = (m) => (m.name && (ts.isIdentifier(m.name) || ts.isStringLiteral(m.name) || ts.isPrivateIdentifier(m.name)) ? m.name.text : null);
   // a class's header: its decorators and its heritage clauses (a decorator may replace a member, the base supplies the inherited ones)
   const headerOf = (c) => [...(ts.getDecorators?.(c) ?? []).map((d) => d.getText(sf)), ...(c.heritageClauses ?? []).map((h) => h.getText(sf))].join(' ');
 
+  // (lane w9dy2) the classes whose instance type is assignable to t, in the file's order, read once per type: a type is
+  // met again under many others (a property's type), and each meeting asked every class of the file again
+  const direct = new Map();
+  const directOf = (t) => { let r = direct.get(t); if (!r || broken('w9dy2-reach-steps')) { r = []; for (const [c, inst] of instanceOf) if (t.flags & (TF.Any | TF.Unknown) || checker.isTypeAssignableTo(inst, t)) r.push(c); direct.set(t, r); } return r; };
   const objectish = (t) => !!(t.flags & (TF.Any | TF.Unknown | TF.NonPrimitive | TF.Object | TF.TypeParameter | TF.Intersection | TF.Union | TF.Index | TF.IndexedAccess | TF.Conditional));
   // the classes a value of type t may be or may lead to (through its properties, elements and type arguments)
   function classesOfType(t, out, seen, depth) {
     if (!t || seen.has(t) || depth > 3 || !objectish(t)) return;
     seen.add(t);
-    for (const [c, inst] of instanceOf) if (!out.has(c) && (t.flags & (TF.Any | TF.Unknown) || checker.isTypeAssignableTo(inst, t))) out.add(c);
+    for (const c of directOf(t)) if (!out.has(c)) out.add(c);
     if (t.flags & (TF.Any | TF.Unknown)) return;
     if (t.flags & (TF.Union | TF.Intersection)) for (const x of t.types) classesOfType(x, out, seen, depth);
     if (t.flags & TF.TypeParameter) { const c = checker.getBaseConstraintOfType(t); if (c && c !== t) classesOfType(c, out, seen, depth); }
@@ -97,6 +106,44 @@ export function makeReach(checker, sf) {
   }
 
   // the closure of a set of roots: the declarations their runs execute, and the code their values may carry out
+  // (lane w9dy2, design/w9dy2-installed-measure.md) what walking one owner finds depends on that owner alone: its walk is
+  // kept as the ordered list of what it adds (`stepOf`), read once per file, and every closure replays the lists through
+  // its own sets in the order the walk made them, so each closure is the one the walk gave, its order included. Before,
+  // every closure walked every owner again (closure: once per round of carried code, up to 16, and once per root): on a
+  // 2.4 MB bundle whose values are untyped, where every class is carried, that was the whole file's types read anew each
+  // time (45-65 s for a unit's reach). LEAN_BREAK=w9dy2-reach-steps: each owner walked again in every closure, as before
+  const steps = new Map();
+  function walkSteps(o, act) {
+    const w = (n) => {
+      if (ts.isIdentifier(n) || ts.isPrivateIdentifier(n)) {
+        if (ts.isIdentifier(n) && DYNAMIC.has(n.text) && outsideName(n) && !typePosition(n)) act('dynamic');
+        if (!typePosition(n)) {
+          const sym = checker.getSymbolAtLocation(n);
+          for (const d of sym?.declarations ?? []) {
+            const ow = ownerOf(d);
+            if (!ow || ow === o || (n.pos >= ow.pos && n.end <= ow.end)) continue; // a local of the code walked
+            const called = (ts.isCallExpression(n.parent) && n.parent.expression === n) || (ts.isNewExpression(n.parent) && n.parent.expression === n) || (ts.isPropertyAccessExpression(n.parent) && n.parent.name === n && ts.isCallExpression(n.parent.parent) && n.parent.parent.expression === n.parent);
+            if (isClassLike(ow)) { act('addClass', ow); if (!called && !(ts.isPropertyAccessExpression(n.parent) && n.parent.expression === n)) act('carried', ow); continue; } // a class named as a value may be constructed by whoever receives it
+            if (ow.parent && isClassLike(ow.parent)) act('addMember', ow); else act('add', ow);
+            const fnLike = ts.isFunctionDeclaration(d) || ts.isMethodDeclaration(d) || ((ts.isVariableDeclaration(d) || ts.isPropertyDeclaration(d)) && !!d.initializer && (ts.isArrowFunction(d.initializer) || ts.isFunctionExpression(d.initializer)));
+            if (!called && fnLike) act('valueFn', ow); // a function named as a value may be run by whoever receives it
+          }
+        }
+      }
+      if (n.kind === K.SuperKeyword) { let c = n.parent; while (c && !isClassLike(c)) c = c.parent; const b = c && baseOf(c); if (b) { if (ts.isCallExpression(n.parent) && n.parent.expression === n) { for (const m of b.members) if (ts.isConstructorDeclaration(m)) act('addMember', m); for (const m of b.members) if (ts.isPropertyDeclaration(m) && m.initializer) act('add', m); } } }
+      if (ts.isElementAccessExpression(n) && !(ts.isStringLiteral(n.argumentExpression) || ts.isNumericLiteral(n.argumentExpression))) { const out = new Set(); classesOfType(checker.getTypeAtLocation(n.expression), out, new Set(), 2); for (const c of out) act('addClass', c); } // a computed member of an instance may be any member
+      if (ts.isObjectLiteralExpression(n)) for (const p of n.properties) if (ts.isMethodDeclaration(p) || ts.isGetAccessorDeclaration(p) || ts.isSetAccessorDeclaration(p) || (ts.isPropertyAssignment(p) && (ts.isArrowFunction(p.initializer) || ts.isFunctionExpression(p.initializer)))) act('literal', p);
+      if ((ts.isExpression(n) || n.kind === K.ThisKeyword) && !ts.isLiteralExpression(n) && !declName(n) && !ts.isImportDeclaration(o) && !ts.isImportEqualsDeclaration(o) && !fieldReceiver(n) && !typePosition(n)) act('carriedAt', n); // the classes its value may be: read at replay (carriedAt)
+      ts.forEachChild(n, w);
+    };
+    return w;
+  }
+  // the classes the value of expression n may be, in the order the walk added them (none for a value straight from the
+  // outside), read once per expression
+  const carriedMemo = new Map();
+  const carriedAt = (n) => { let hit = carriedMemo.get(n); if (hit) return hit; hit = []; if (!fromOutside(n)) { let t; try { t = checker.getTypeAtLocation(n); } catch { t = null; } if (t && objectish(t)) { const key = t; let h = memo.get(key); if (!h) { h = new Set(); classesOfType(t, h, new Set(), 0); memo.set(key, h); } hit = [...h]; } } carriedMemo.set(n, hit); return hit; };
+  // the ordered list of what walking `n` (an owner, or a decorator of one) adds, with `o` the owner walked
+  const stepOf = (o, n) => { let at = steps.get(o); if (!at) steps.set(o, at = new Map()); const key = n ?? o; let got = at.get(key); if (!got) { got = []; walkSteps(o, (kind, x) => got.push([kind, x]))(key); at.set(key, got); } return got; };
   function close(roots) {
     const owners = new Set(), wholeClasses = new Set(), carried = new Set(), valueFns = new Set(), literalMethods = new Set();
     let dynamic = false;
@@ -107,36 +154,18 @@ export function makeReach(checker, sf) {
       add(m);
       const c = classOfMember(m); if (!c) return;
       const name = memberName(m);
-      if (name !== null) for (const d of classes) if (extendsClass(d, c)) for (const x of d.members) if (memberName(x) === name) add(x); // an override in a subclass of this file
+      if (name !== null) for (const d of subclassesOf(c)) for (const x of d.members) if (memberName(x) === name) add(x); // an override in a subclass of this file
       if (ts.isConstructorDeclaration(m)) for (const x of c.members) if (ts.isPropertyDeclaration(x) && x.initializer) add(x); // field initializers run with the constructor
     };
+    // (lane w9dy2) a value's classes are read only while some class of the file is not carried yet: once every class is
+    // (an untyped value carries them all), no read adds one
+    const act = (kind, x) => { if (kind === 'carriedAt') { if (carried.size < classes.length || broken('w9dy2-reach-steps')) for (const c of carriedAt(x)) carried.add(c); } else if (kind === 'dynamic') dynamic = true; else if (kind === 'addClass') addClass(x); else if (kind === 'carried') carried.add(x); else if (kind === 'addMember') addMember(x); else if (kind === 'add') add(x); else if (kind === 'valueFn') valueFns.add(x); else if (kind === 'literal') literalMethods.add(x); };
+    const replay = (o, n) => { if (broken('w9dy2-reach-steps')) { walkSteps(o, act)(n ?? o); return; } for (const [kind, x] of stepOf(o, n)) act(kind, x); };
     for (const r of roots) if (isClassLike(r)) addClass(r); else add(r); // a class root is its whole code
     while (queue.length) {
       const o = queue.shift();
-      const w = (n) => {
-        if (ts.isIdentifier(n) || ts.isPrivateIdentifier(n)) {
-          if (ts.isIdentifier(n) && DYNAMIC.has(n.text) && outsideName(n) && !typePosition(n)) dynamic = true;
-          if (!typePosition(n)) {
-            const sym = checker.getSymbolAtLocation(n);
-            for (const d of sym?.declarations ?? []) {
-              const ow = ownerOf(d);
-              if (!ow || ow === o || (n.pos >= ow.pos && n.end <= ow.end)) continue; // a local of the code walked
-              const called = (ts.isCallExpression(n.parent) && n.parent.expression === n) || (ts.isNewExpression(n.parent) && n.parent.expression === n) || (ts.isPropertyAccessExpression(n.parent) && n.parent.name === n && ts.isCallExpression(n.parent.parent) && n.parent.parent.expression === n.parent);
-              if (isClassLike(ow)) { addClass(ow); if (!called && !(ts.isPropertyAccessExpression(n.parent) && n.parent.expression === n)) carried.add(ow); continue; } // a class named as a value may be constructed by whoever receives it
-              if (ow.parent && isClassLike(ow.parent)) addMember(ow); else add(ow);
-              const fnLike = ts.isFunctionDeclaration(d) || ts.isMethodDeclaration(d) || ((ts.isVariableDeclaration(d) || ts.isPropertyDeclaration(d)) && !!d.initializer && (ts.isArrowFunction(d.initializer) || ts.isFunctionExpression(d.initializer)));
-              if (!called && fnLike) valueFns.add(ow); // a function named as a value may be run by whoever receives it
-            }
-          }
-        }
-        if (n.kind === K.SuperKeyword) { let c = n.parent; while (c && !isClassLike(c)) c = c.parent; const b = c && baseOf(c); if (b) { if (ts.isCallExpression(n.parent) && n.parent.expression === n) { for (const m of b.members) if (ts.isConstructorDeclaration(m)) addMember(m); for (const m of b.members) if (ts.isPropertyDeclaration(m) && m.initializer) add(m); } } }
-        if (ts.isElementAccessExpression(n) && !(ts.isStringLiteral(n.argumentExpression) || ts.isNumericLiteral(n.argumentExpression))) { const out = new Set(); classesOfType(checker.getTypeAtLocation(n.expression), out, new Set(), 2); for (const c of out) addClass(c); } // a computed member of an instance may be any member
-        if (ts.isObjectLiteralExpression(n)) for (const p of n.properties) if (ts.isMethodDeclaration(p) || ts.isGetAccessorDeclaration(p) || ts.isSetAccessorDeclaration(p) || (ts.isPropertyAssignment(p) && (ts.isArrowFunction(p.initializer) || ts.isFunctionExpression(p.initializer)))) literalMethods.add(p);
-        if ((ts.isExpression(n) || n.kind === K.ThisKeyword) && !ts.isLiteralExpression(n) && !declName(n) && !ts.isImportDeclaration(o) && !ts.isImportEqualsDeclaration(o) && !fieldReceiver(n) && !typePosition(n) && !fromOutside(n)) { let t; try { t = checker.getTypeAtLocation(n); } catch { t = null; } if (t && objectish(t)) { const key = t; let hit = memo.get(key); if (!hit) { hit = new Set(); classesOfType(t, hit, new Set(), 0); memo.set(key, hit); } for (const c of hit) carried.add(c); } }
-        ts.forEachChild(n, w);
-      };
-      w(o);
-      const c = classOfMember(o); if (c && !wholeClasses.has(c)) for (const dd of ts.getDecorators?.(c) ?? []) w(dd);
+      replay(o);
+      const c = classOfMember(o); if (c && !wholeClasses.has(c)) for (const dd of ts.getDecorators?.(c) ?? []) replay(o, dd);
     }
     return { owners, carried, valueFns, literalMethods, dynamic };
   }
