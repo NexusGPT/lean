@@ -1,0 +1,69 @@
+{
+ "why": "lane w9ed (design/w9ed-stand-in-shape.md): a stand-in, lean's handle for a type it cannot read, takes the shape lean reads of it. settings.ts eventLabel hands a Settings of settings-kit (declared, not installed) to the host's Event, which refuses a function: the unit reads nothing of it itself, so the stand-in is a plain object, Event reads its bubbles, cancelable and composed, and the test passes the object of those reads (a member lean answered with a handle that the host only tests for truth is `{}`, re-observed). settingsKeys enumerates its keys: the literal's own keys answer, none. Before (and under LEAN_BREAK=w9ed-stand-in-shape) every draw threw a TypeError on the callable handle and was dropped as a stand-in's outcome; under LEAN_BREAK=w9ed-held-member Event's reads are refused (the unit holds a handle the argument answered as a value); under LEAN_BREAK=w9ed-literal-keys `keys arg0` is a request no stub answers. Configured.current returns its constructor's argument: every constructed receiver is admitted only through the stand-in and returns it, which no literal restates, so such receivers leave the need open and the receiver an object of the prototype holds is drawn too (before, and under LEAN_BREAK=w9ed-stand-in-need, it was skipped: every probed statement completed on a constructed receiver).",
+ "candidateOnly": [
+  {
+   "file": "settings.ts",
+   "unit": "eventLabel",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "text": "const input_arg1 = { bubbles: input_arg1_bubbles, cancelable: input_arg1_cancelable, composed: false };",
+     "check": {
+      "failed": 0,
+      "world": 0
+     },
+     "reobserved": {
+      "dropped": 0
+     }
+    },
+    {
+     "kind": "new:coverage",
+     "phase": "draw",
+     "reason": "admitted only through a stand-in"
+    }
+   ]
+  },
+  {
+   "file": "settings.ts",
+   "unit": "settingsKeys",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "text": "const input_arg0 = {};",
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    },
+    {
+     "kind": "new:coverage",
+     "phase": "draw",
+     "reason": "reached the world: keys arg0"
+    }
+   ]
+  },
+  {
+   "file": "settings.ts",
+   "unit": "Configured.get_current",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "text": "const self = Object.assign(Object.create(Configured.prototype), input_this);",
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  }
+ ]
+}

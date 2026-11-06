@@ -143,7 +143,36 @@ export function specOf(file, unitName, opts = {}) {
     const objectLike = (x) => !!(x.flags & (TF.Object | TF.Intersection)) && !checker.isArrayType(x) && !checker.isTupleType(x);
     const parts = f & TF.Union ? t.types.filter((x) => !(x.flags & (TF.Null | TF.Undefined | TF.Void))) : [t];
     const o = { kind: 'opaque' };
-    return parts.length && parts.every(objectLike) ? Object.defineProperty(o, 'cut', { value: true }) : o;
+    if (!(parts.length && parts.every(objectLike))) return o;
+    Object.defineProperty(o, 'cut', { value: true });
+    // (lane w9ed) a cut type with a call or construct signature is a function: its stand-in stays callable (standInShape)
+    if (parts.some((x) => checker.getSignaturesOfType(x, ts.SignatureKind.Call).length || checker.getSignaturesOfType(x, ts.SignatureKind.Construct).length)) Object.defineProperty(o, 'callable', { value: true });
+    return o;
+  }
+  // (lane w9ed, design/w9ed-stand-in-shape.md) what the unit's own code does with a value whose type the program cannot
+  // resolve, the one reading lean has of it: `uses` (not enumerable, the serialised spec is unchanged) is 'call' when the
+  // unit calls or constructs it (usage.mjs `called`, through aliases and same-file callees, or the parameter named as a
+  // callee or constructed), 'value' when it reads it as a primitive or a list (a string or number method, arithmetic,
+  // a typeof, a compared constant, an element), else 'members': an object of which it reads members at most, or which it
+  // hands on whole. A position reached by two parameters keeps the strongest (call, then value). declared.mjs
+  // standInShape reads it
+  function standInUses(ps) {
+    let found = [];
+    // [spec, its usage node, whether it is the parameter itself (through a union), not a member or an element of it]
+    const walk = (s, node, top, d) => { if (!s || typeof s !== 'object' || d > 8) return; if (s.kind === 'opaque' && s.unresolved) found.push([s, node, top]); else if (s.kind === 'record') for (const [k, f] of Object.entries(s.fields)) walk(f.spec, node?.fields?.[k] ?? null, false, d + 1); else if (s.kind === 'union') for (const o of s.options) walk(o, node, top, d + 1); else if (s.kind === 'array') walk(s.of, node?.elem ?? null, false, d + 1); };
+    for (const p of ps) walk(p.spec, null, true, 0);
+    if (!found.length) return;
+    found = [];
+    let use = null; try { use = usage(sf, unitName, checker); } catch { use = null; }
+    const direct = new Set(); // a parameter the unit's own code calls or constructs by its name
+    const w = (n) => { if ((ts.isCallExpression(n) || ts.isNewExpression(n)) && ts.isIdentifier(n.expression)) direct.add(n.expression.text); else if (ts.isTaggedTemplateExpression(n) && ts.isIdentifier(n.tag)) direct.add(n.tag.text); ts.forEachChild(n, w); };
+    if (u.node) w(u.node);
+    ps.forEach((p, k) => { const at = found.length; walk(p.spec, use?.params[k]?.node ?? null, true, 0); if (direct.has(p.name)) for (const x of found.slice(at)) if (x[2]) x[3] = true; });
+    const RANK = { members: 0, value: 1, call: 2 };
+    for (const [s, n, , called] of found) {
+      const v = called || n?.called != null ? 'call' : n && (n.string || n.numeric || n.array || n.elem || n.len || n.typeofs.length || n.includes.length || n.converted || n.converts?.length || n.matches?.length || n.compares.some((c) => c !== null && !(typeof c === 'object' && c?.undefined))) ? 'value' : 'members';
+      if (!Object.hasOwn(s, 'uses') || RANK[v] > RANK[s.uses]) Object.defineProperty(s, 'uses', { value: v, writable: true, configurable: true });
+    }
   }
   // a symbol: `symbol` holds every symbol value, so one is drawn (gen.mjs); a `unique symbol` holds one value only, the
   // constant it was declared by, drawn as the unit's module exports it (`unique` its export name); one the module does
@@ -163,6 +192,16 @@ export function specOf(file, unitName, opts = {}) {
     const m = d.getSourceFile().fileName.match(/\/node_modules\/((?:@[^/]+\/)?[^/]+)\/(?!.*\/node_modules\/)/);
     return m ? m[1].replace(/^@types\//, '') : null;
   }
+  // (lane w9ed) whether a type extends (`extends`, `implements`, an intersection's part) a type the program cannot resolve
+  function openBase(t, d = 0) {
+    if (d > 6) return true;
+    if (t.flags & TF.Intersection) return t.types.some((x) => (x.flags & TF.Any) || openBase(x, d + 1));
+    for (const decl of (t.aliasSymbol ?? t.symbol)?.declarations ?? []) for (const h of decl.heritageClauses ?? []) for (const e of h.types) {
+      let b; try { b = checker.getTypeAtLocation(e); } catch { return true; }
+      if (!b || (b.flags & TF.Any) || openBase(b, d + 1)) return true;
+    }
+    return false;
+  }
   function recordSpec(t, depth) {
     const key = checker.typeToString(t);
     if (seen.has(key)) return { kind: 'ref', key }; // a recursive shape: the generator unfolds it to a bounded depth
@@ -175,6 +214,11 @@ export function specOf(file, unitName, opts = {}) {
       // a service: a handle whose members are typed, so a call of one of its methods answers a value of the declared
       // return type (an empty list, a record, null) and not a bare handle; the handle itself stays a fake
       const o = { kind: 'service', name: key.slice(0, 40), members: {} };
+      // (lane w9ed) every member the type declares (`members` holds the ones the file names), and whether lean reads the
+      // type whole: `open` when a base it extends is one the program cannot resolve or an index signature admits any key,
+      // so a member the type does not show may still be one of its values'. Not enumerable: the serialised spec is unchanged
+      Object.defineProperty(o, 'declares', { value: props.map((x) => x.name) });
+      if (ix || checker.getIndexInfoOfType(t, ts.IndexKind.Number) || openBase(t)) Object.defineProperty(o, 'open', { value: true });
       { const lib = declaringModule(t); if (lib) { o.module = lib; o.symbolName = (t.aliasSymbol ?? t.symbol).name; } } // a library's own type: a model of it may answer (exec/fakes/lib, design/w2d-library-rows.md)
       seen.set(key, o); defs[key] = o;
       // a thenable (a query builder that is awaited): what `await` yields is the argument of its `then` callback
@@ -218,6 +262,7 @@ export function specOf(file, unitName, opts = {}) {
   // unit no parent holds is checked against (exec/declared.mjs, design/w1h-new-units.md). `all`: the declared type is
   // any or unknown, every value is one of it (the checker's error type of an unresolved name is not: it names nothing)
   const declaredParams = params.map((p, i) => { const t = checker.getTypeAtLocation(u.params[i].name); const all = !!(t.flags & TF.Unknown) || (!!(t.flags & TF.Any) && t.intrinsicName !== 'error'); return { name: p.name, optional: p.optional, ...(p.rest ? { rest: true } : {}), spec: all && !p.rest ? Object.defineProperty({ ...p.spec }, 'all', { value: true }) : p.spec }; }); // `all` on a copy: lane B's spec is unchanged
+  standInUses(params);
   // (lane w9cl, design/w9cl-untyped-js-parameter.md) a parameter of a JavaScript unit that declares no type: the type its
   // uses, its same-file callers or a sibling's JSDoc propose (exec/proposed.mjs) is the declaration the unit is checked
   // against, in place of `any` (every value admitted), and lane B draws from it beside the handle it drew before. A unit lane

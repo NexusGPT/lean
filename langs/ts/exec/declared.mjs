@@ -35,6 +35,24 @@ function own(v, k) {
 // LEAN_BREAK=w9av-unread-type: those stay 'unknown'. A unique symbol lean cannot name, an opaque of a primitive kind, a
 // type parameter and a list stay 'unknown': lean's handle is no value of them
 const unresolvedHandle = (spec) => spec.kind === 'opaque' && ((!!spec.unresolved && !broken('w9av-unresolved')) || ((!!spec.cut || !!spec.name) && !broken('w9av-unread-type')));
+// (lane w9ed, design/w9ed-stand-in-shape.md) the shape lean's handle takes when it is drawn for a declared type, read as
+// far as lean reads the type: 'object' (a plain object: not callable, not iterable, no length, coerced as an object is) for
+// a service (an interface or a class instance lean reads members of: no call signature, or spec.mjs would read a function)
+// and for a type lean reads no member of (cut, or named with none) that has no call signature; 'function' for a cut type
+// with one, and for a type the program cannot resolve that the unit itself calls or constructs (spec.mjs `uses`); 'object'
+// for an unresolved one the unit reads members of or hands on whole; null (the handle as before, callable, iterable, coerced
+// by its seeded answers) for one it reads as a primitive or a list, one whose uses spec.mjs did not read, and every other spec.
+// LEAN_BREAK=w9ed-stand-in-shape: null everywhere, every handle callable as before. LEAN_BREAK=w9ed-called-stand-in: an
+// unresolved type the unit calls is the handle as before, not a function lean draws
+export function standInShape(spec) {
+  if (!spec || broken('w9ed-stand-in-shape')) return null;
+  if (spec.kind === 'service') return 'object';
+  if (spec.kind !== 'opaque' || spec.all) return null;
+  if (spec.unresolved) return spec.uses === 'call' ? (broken('w9ed-called-stand-in') ? null : 'function') : spec.uses === 'members' ? 'object' : null; // a position spec.mjs did not read the uses of keeps the handle
+  if (spec.cut) return spec.callable ? 'function' : 'object';
+  if (spec.name) return 'object';
+  return null;
+}
 // opts.nullable: the project reads without strictNullChecks, so null and undefined are values of every type;
 // opts.side 'input' | 'output': a lean fake drawn for a handle type (a function, a service, a class) is built to the
 // declaration as an input; as an output it is the world's value and says nothing of the unit

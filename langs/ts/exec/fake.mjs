@@ -270,15 +270,24 @@ export class Environment {
     this.cache.set(path, v);
     return v;
   }
-  fake(path, tspec = null) {
+  // `shape` (lane w9ed, design/w9ed-stand-in-shape.md): 'object' for a handle drawn for a declared object type
+  // (declared.mjs standInShape), else the handle as before: a callable proxy
+  fake(path, tspec = null, shape = null) {
     if (path.length > 400) throw new BudgetError('a fake path longer than 400 characters (unbounded recursion through the environment)');
     if (tspec?.module) { const lib = libraryTypeFake(this, path, tspec); if (lib) return lib; } // a value of a library type a model knows (exec/fakes/lib, design/w2d-library-rows.md): the model over this proxy
     const key = path;
     if (this.cache.has(key)) return this.cache.get(key);
     const typedMember = tspec && tspec.kind === 'service' && tspec.members ? (prop) => Object.hasOwn(tspec.members, prop) : () => false;
     const env = this;
-    const target = function fakeTarget() {};
-    target.__fakePath = path;
+    // (lane w9ed) a handle of an object type is a plain object, as every value of the type is: not callable (a host function
+    // that checks its argument's kind sees an object), its prototype Object's, no iteration and no `length` but a member
+    // read, coerced by Object.prototype's own toString and valueOf (the literal a test builds coerces so), and, for a type
+    // lean reads whole (spec.mjs `declares`, not `open`), a member the type does not declare is absent: the read is
+    // recorded and answers undefined (LEAN_BREAK=w9ed-declared-members: a handle, as for a type lean cannot read whole)
+    const plain = shape === 'object';
+    const declares = plain && tspec?.kind === 'service' && Array.isArray(tspec.declares) && !tspec.open && !broken('w9ed-declared-members') ? new Set(tspec.declares) : null;
+    const target = plain ? {} : function fakeTarget() {};
+    Object.defineProperty(target, '__fakePath', { value: path, enumerable: !plain, writable: true, configurable: true }); // a plain handle's own keys are none, as the literal's
     let defined = null; // (lane w9bm) the properties the unit defined on this handle (the defineProperty trap)
     const handler = {
       get(t, prop, receiver) {
@@ -287,22 +296,25 @@ export class Environment {
         if (defined && defined.has(prop)) return Reflect.get(t, prop, receiver); // (lane w9bm) a property the unit defined on the handle: what it defined (an accessor's getter runs on the handle)
         if (prop === 'then') return undefined; // never thenable
         if (prop === 'catch' || prop === 'finally') { return (h) => { env.record('call', `${path}.${prop}`, [typeof h === 'function' ? render(h) : String(h)]); return receiver; }; } // a promise-shaped chain on a fake: the handler is recorded by its handle (and driven like every escaped function), the fake flows on
-        if (prop === Symbol.toPrimitive) return fakeMember(`${path}[Symbol.toPrimitive]`, (h) => (h === 'number' ? env.primitive('number', path) : h === 'string' ? env.primitive('string', path) : env.primitive('number', path)));
-        if (prop === 'valueOf') return fakeMember(`${path}.valueOf`, () => env.primitive('number', path));
-        if (prop === 'toString') return fakeMember(`${path}.toString`, () => env.primitive('string', path));
-        if (prop === Symbol.iterator) return function* () { const n = env.listSize(path); listShape(env, path, n); for (let i = 0; i < n; i++) yield listElement(env, `${path}[${i}]`, env.answer(`${path}[${i}]`)); }; // a fake tree is finite: deep levels are empty; (lane w9ec) the shape and each element the writer's record
+        if (plain && (prop === Symbol.toPrimitive || prop === 'valueOf' || prop === 'toString') && !typedMember(prop)) return Reflect.get(t, prop, receiver); // (lane w9ed) an object's own coercion (Object.prototype's), no seeded answer
+        if (plain && prop === Symbol.iterator) return undefined; // (lane w9ed) an object is no list: its `length` and `forEach` are members like any other (below)
+        if (!plain && prop === Symbol.toPrimitive) return fakeMember(`${path}[Symbol.toPrimitive]`, (h) => (h === 'number' ? env.primitive('number', path) : h === 'string' ? env.primitive('string', path) : env.primitive('number', path)));
+        if (!plain && prop === 'valueOf') return fakeMember(`${path}.valueOf`, () => env.primitive('number', path));
+        if (!plain && prop === 'toString') return fakeMember(`${path}.toString`, () => env.primitive('string', path));
+        if (!plain && prop === Symbol.iterator) return function* () { const n = env.listSize(path); listShape(env, path, n); for (let i = 0; i < n; i++) yield listElement(env, `${path}[${i}]`, env.answer(`${path}[${i}]`)); }; // a fake tree is finite: deep levels are empty; (lane w9ec) the shape and each element the writer's record
         if (prop === Symbol.asyncIterator) return undefined;
         if (typeof prop === 'string') { const m = env.modelOf(`${path}.${prop}`); if (m) { env[m.quiet ? 'compute' : 'record']('get', `${path}.${prop}`); const v = m.value ? m.value() : env.fake(`${path}.${prop}`); if (!m.quiet) readAnswer(env, `${path}.${prop}`, v); return v; } } // a member a behavioural fake holds: its field's value, or a fake whose call the model answers
         if (typeof prop === 'string' && typedMember(prop)) { env.record('get', `${path}.${prop}`); return readAnswer(env, `${path}.${prop}`, env.member(path, prop, tspec)); }
-        if (typeof prop === 'string' && Object.hasOwn(ITERATION, prop) && !env.loading) return iterationMethod(env, receiver, path, prop); // an iteration method: the fake is read as an array when the call hands it a callback
-        if (prop === 'length') return listShape(env, path, env.listSize(path)); // the length of the array a fake stands for is its drawn shape and asks nothing of the world, as the iterator asks nothing: a loop that reads it once (forEach) and one that reads it per step (a counted for) make the same requests
+        if (declares && typeof prop === 'string' && !declares.has(prop)) { env.record('get', `${path}.${prop}`); return readAnswer(env, `${path}.${prop}`, undefined); } // (lane w9ed) a member the type does not declare
+        if (!plain && typeof prop === 'string' && Object.hasOwn(ITERATION, prop) && !env.loading) return iterationMethod(env, receiver, path, prop); // an iteration method: the fake is read as an array when the call hands it a callback
+        if (!plain && prop === 'length') return listShape(env, path, env.listSize(path)); // the length of the array a fake stands for is its drawn shape and asks nothing of the world, as the iterator asks nothing: a loop that reads it once (forEach) and one that reads it per step (a counted for) make the same requests
         if (prop === 'constructor') return Object;
         if (typeof prop === 'symbol') return undefined;
         env.record('get', `${path}.${String(prop)}`);
         return readAnswer(env, `${path}.${String(prop)}`, env.answer(`${path}.${String(prop)}`));
       },
       set(t, prop, value) { env.record('set', `${path}.${String(prop)}`, [render(value)]); if (typeof prop === 'string') env.modelOf(`${path}.${prop}`)?.set?.(value); if (typeof value === 'function' && !value.__isFake && env.knownCallables) env.knownCallables.push({ path: `${path}.${String(prop)}`, fn: value }); return true; }, // a handler assigned to the environment: a program may call it later
-      has(t, prop) { env.record('has', `${path}.${String(prop)}`); if (defined && defined.has(prop)) return true; const m = typeof prop === 'string' ? env.modelOf(`${path}.${prop}`) : null; return m?.has ? !!m.has() : false; },
+      has(t, prop) { env.record('has', `${path}.${String(prop)}`); if (defined && defined.has(prop)) return true; if (declares && typeof prop === 'string') return declares.has(prop); /* (lane w9ed) a type lean reads whole has the members it declares */ const m = typeof prop === 'string' ? env.modelOf(`${path}.${prop}`) : null; return m?.has ? !!m.has() : false; },
       deleteProperty(t, prop) { env.record('delete', `${path}.${String(prop)}`); if (typeof prop === 'string') env.modelOf(`${path}.${prop}`)?.delete?.(); if (defined && defined.delete(prop)) Reflect.deleteProperty(t, prop); return true; },
       // (lanes w9bs, w9bm; design/w9cc-merge.md) Object.defineProperty or Reflect.defineProperty on a handle of the world
       // (a proxy on an event, a getter installed on a request): a write the world sees, as `set` is, recorded as `define`
@@ -362,7 +374,7 @@ export class Environment {
       },
       construct(t, args) { return env.answers && !env.loading && !env.modelOf(path)?.quiet ? answerOf(env, { op: 'new', path, args }, () => handler.made(t, args)) : handler.made(t, args); },
       made(t, args) { const model = env.modelOf(path); env[model?.quiet ? 'compute' : 'record']('new', path, args.map((x) => render(x))); if (model?.construct) return model.construct(args); const k = (env.calls.get(path) ?? 0) + 1; env.calls.set(path, k); if (tspec && tspec.kind === 'class') return env.typed(`new ${path}#${k}`, tspec.instance); return env.fake(`new ${path}#${k}`); },
-      getPrototypeOf() { return Function.prototype; },
+      getPrototypeOf() { return plain ? Object.prototype : Function.prototype; },
       ownKeys(t) { env.record('keys', path); return Reflect.ownKeys(t); },
       getOwnPropertyDescriptor(t, prop) { return Reflect.getOwnPropertyDescriptor(t, prop); },
     };
