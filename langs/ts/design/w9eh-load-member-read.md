@@ -30,12 +30,21 @@ that package (`.get` on an instance) is a plain symbol, so its declaration was w
 
 ## The rule
 
-**The walk does not read a declaration in a source file the unit's load did not link** (new-unit.mjs `unlinkedOf`,
-used by unitWalk's `enqueue` and by both declaration loops). The linked files are loadCandidate's `graph`, the files
-lean evaluated for this load. A file outside it never runs. Under lean, any use of its code goes through a fake, whose
-trap records the request; under the test, the package's stub answers that request. So no entry of such a file is a
-world value read without a trap.
+**The walk does not read a declaration in a source file of a package the unit's load linked as lean's fake, a file
+that load did not evaluate** (new-unit.mjs `unlinkedOf`, used by unitWalk's `enqueue` and by both declaration loops).
 
+- The evaluated files are loadCandidate's `graph`.
+- The file's package is the `name` of its nearest package.json. It must be a specifier of the load's fakes, or the
+  prefix of one (`@cline/core` of `@cline/core/services/...`).
+
+Such code never runs. Under lean, any use of it goes through the package's fake, whose trap records the request;
+under the test, the package's stub answers that request. So no entry of such a file is a world value read without a
+trap.
+
+- A file of no faked package stays read, whether lean linked it or not. Examples: a file only a type names
+  (tests/new-unit-test.mjs reach-reason, banner.ts), a workspace package no value import links (reach-resolve,
+  `@fx/meter`), a package the loader links under another path (a build output). The first cut skipped every unlinked
+  file and turned those two checks red.
 - When there is no graph, or the unit's own file is not in it (a load under another name), the rule is off and every
   file is read, as before.
 - The memo of the walk (w9dv `reachMemo`) keys on the graph too, so two loads that linked different files never share
