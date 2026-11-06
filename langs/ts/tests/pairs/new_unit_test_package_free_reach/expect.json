@@ -1,0 +1,6 @@
+{
+ "why": "lane w9ek rule 2 (design/w9ek-console-load.md): a load that linked no package as a fake and whose requests closed no stub needs no walk of the unit's reach; the record says so (world.reach). Before, the walk ran and, on a large package-free graph (three.js's built bundle), stopped at its bound and refused every case. LEAN_BREAK=w9ek-package-free-reach: walked, as before, and the record carries no reach line.",
+ "candidateOnly": [
+  { "file": "candidate.ts", "unit": "total", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "expect(total(", "check": { "failed": 0, "world": 0 }, "world": { "reach": "no package the load linked as a fake and no load request a stub must answer: the case's trace judges its world" } }] }
+ ]
+}

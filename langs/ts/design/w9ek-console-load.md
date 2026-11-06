@@ -32,3 +32,24 @@ LEAN_BREAK=w9ek-console-load: as before.
 - three.js `intersectVolume` (VXGIConeTracer.js, the 35267 checkout holding the same files) on the writer path: before,
   refused on the console closer; after, the refusal moves to the next cause, "the reach not read whole (its walk stopped
   before its first three entries, past 2048 owners)", the bundle's own size.
+
+## Rule 2: a package-free load needs no walk of the reach
+
+With rule 1, `intersectVolume` moved to "the reach not read whole (its walk stopped before its first three entries,
+past 2048 owners)". The walk had reached the repository's own built bundle `build/three.core.js` (linked for real,
+through the self-reference `three/tsl`), where it named `fetch` (a global the writer stubs by name) and then met the
+draws' bound. The writer's resume (lane w9dy2) ran to its own budget (`REACH_RESUME_MS`, 20 s of CPU) and stopped
+again: the bundle's graph is larger than the budget reads.
+
+The walk exists for the load: which packages a test stubs at load (lane w9cq), and what loading asked that no stub
+answers (lane w9do). A load that linked no package as a fake, and whose requests closed no stub, has nothing for the walk
+to find that the test needs: no module is stubbed at load, and the case's own trace holds every request of its run (a
+global the reach names but the run never asked is no request of these inputs; one it asked is in the trace, judged by
+`surfaceOf`). So the reach is not walked (`exec/new-unit.mjs unitWorld`, `UNWALKED`), and the record says so
+(`world.reach` on `new:proposed-test`). LEAN_BREAK=w9ek-package-free-reach: walked, as before.
+
+- Pair `new_unit_test_package_free_reach` (a unit importing the repository's own module only): the record carries
+  `world.reach` with the rule, not under the break (red first: the line was absent).
+- three.js `intersectVolume` after rule 2: "a test from the closed calls completes 1 of 11 statements of the unit:
+  below the bar" — the next cause is its inputs: shader nodes lean cannot build (a stand-in reaches 1 statement). That
+  class (an opaque-typed input drawn through the repository's own factory, `float(1)`, `vec3(...)`) is open.
