@@ -134,6 +134,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { wrapWalk, resumeReach } from '../exec/new-unit.mjs'; // (int9) the two-wrap resume check, in process
+import { worldOf } from '../exec/new-test.mjs'; // (lane w9ek rule 2) the package-free bound check, in process
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fixtures = path.join(here, 'fixtures', 'new-unit-test');
@@ -185,6 +186,17 @@ const checks = [
       let second, threw = null; try { second = resumeReach(b.load, () => false); } catch (e) { threw = String(e?.message ?? e); }
       const ok = first === true && second === true && threw === null && resumed === 1 && b.length === 2 && b.load.readOn?.whole === true;
       return { ok, detail: threw ? `the second wrap threw: ${threw}` : `first ${first}, second ${second}, raw resumed ${resumed} time(s), second wrap entries ${b.length}, readOn ${JSON.stringify(b.load.readOn)}` };
+    } finally { if (prev === undefined) delete process.env.LEAN_BREAK; else process.env.LEAN_BREAK = prev; }
+  }],
+  ['w9ek-package-free-reach', 'a walk its bounds stopped is no refusal by itself when the load linked no package as a fake; with a package, the bound refuses as before', (m) => {
+    // (lane w9ek rule 2) three.js: the walk into the repository's built bundle three.core.js stops at the draws' bound and the
+    // writer's resume budget; with no package to stub at load, the entries read are judged as they are and the trace judges the rest
+    const prev = process.env.LEAN_BREAK; if (m) process.env.LEAN_BREAK = m; else delete process.env.LEAN_BREAK;
+    try {
+      const caseOf = (fakes) => { const graph = ['the reach not read whole (its walk stopped before its first three entries, past 2048 owners)']; Object.defineProperty(graph, 'load', { value: { notes: new Map(), loadSpecs: null, links: new Map(), held: new Map(), complete: false, resume: null, fakes }, enumerable: false }); return { world: { graph, trace: [], answers: [], pending: [] }, args: [], outcome: { returned: 1 } }; };
+      const free = worldOf(caseOf([]), {}), withPkg = worldOf(caseOf(['@acme/store']), {});
+      const ok = !free.refused && typeof withPkg.refused === 'string' && withPkg.refused.includes('the reach not read whole');
+      return { ok, detail: `package-free: ${free.refused ?? 'no refusal'}; with a package: ${withPkg.refused ?? 'no refusal'}` };
     } finally { if (prev === undefined) delete process.env.LEAN_BREAK; else process.env.LEAN_BREAK = prev; }
   }],
   ['new-reach', 'the statements of a unit no parent holds are probed and counted', (m) => {

@@ -892,7 +892,6 @@ async function runNewInner(opts) {
       const searchOwn = exported && !spec.isMethod && !broken('new-test-search') ? ownSearch({ abs, spec, decl, declared, edgeSteps: plan.slice(0, edges), seed, n, ms, options, sources, nullable, exactOptional, graph: reach.graphWorld ?? [], unitSeconds: opts.unitSeconds }) : null;
       proposed = await writeNewTest({ candidate: abs, sourceName: opts.sourceName ?? null, unit, spec: { ...spec, exported }, script, decl, declared, handedParams: spec.handedParams ?? null, nullable, cases, record, specifiers: [...fakes].filter((f) => !/^(?:module|global):/.test(f)), specifierKinds: lastKinds, statements: newProbes?.statements ?? null, lines: newProbes?.lines ?? null, seed, n, ms, options, sources, load: (file, env, extra) => loadCandidate(file, env, options, ms, sources, extra), reading, project, drawCaller, drawMember, searchOwn }); }
     catch (e) { proposed = { kind: 'new:coverage', phase: 'test', reason: `the test writer failed: ${String(e?.message ?? e).slice(0, 200)}` }; }
-    if (proposed?.kind === 'new:proposed-test' && reach.graphWorld?.load?.unwalked) proposed.world = { ...(proposed.world ?? {}), reach: reach.graphWorld.load.unwalked }; // (lane w9ek) rule 2: the record says the reach was not walked
     if (proposed) book.add(proposed, `${proposed.kind} proposed`);
   }
   if (refused.length) { bound.refusedWorlds = { inputs: refused.length, first: refused[0], reason: refusedReason }; book.add(coverage('load', `${refused.length} of ${n} inputs skipped: the module's evaluation refused their drawn world (first, input ${refused[0]}: ${refusedReason})`)); }
@@ -1579,12 +1578,6 @@ function unitWorld(reading, unit, loaded, options = null, { own = false } = {}) 
   if (broken('unit-reach') || !reading?.checker || !reading.sf) return null;
   if (broken('w9dv-reach-once')) return unitWalk(reading, unit, loaded, options, { own });
   const faked = new Set(loaded.fakes);
-  // (lane w9ek, design/w9ek-console-load.md rule 2) a load that linked no package as a fake, and whose requests closed no
-  // stub, needs no walk of the unit's reach: nothing is stubbed at load, and the case's own trace judges its world (a
-  // global the reach names but the run never asked is no request of these inputs; one it asked is in the trace). The
-  // walk of a large package-free graph refused every case before (three.js: the built bundle three.core.js, past the
-  // writer's resume budget). LEAN_BREAK=w9ek-package-free-reach: walked, as before
-  if (!broken('w9ek-package-free-reach') && !faked.size && !((loaded.ask ?? loadAsk(loaded, faked)).closed?.length)) return wrapWalk(UNWALKED, loaded);
   // (int7 merge) what loading asked, as w9do's loadAsk reads it (its specs, the requests that closed the stubs, its answers)
   const askOf = (a) => (a ? [a.specs ? [...a.specs].sort() : null, a.closed ?? null, a.answers ?? null] : null);
   const key = JSON.stringify([unit, own, [...faked].sort(), loadReads(loaded, faked), askOf(loaded.ask ?? loadAsk(loaded, faked)), [...(loaded.kinds ?? new Map())].sort(), broken('w9eh-unlinked-files') ? null : [...(loaded.graph ?? [])].sort()]); // (lane w9eh) the files the load linked: the walk reads no other
@@ -1724,9 +1717,8 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
 // (lanes w9dv, w9ds, w9do, w9dy2) a walk's raw result wrapped for one load: its entries with `load` (withLoad: complete, resume,
 // early) and the load's closers (`closedBy`, read when read: lane w9ei), so a wrap after a resume sees the walk as read on; the wrap that
 // resumes reads the walk's entries again in place and takes its `readOn`
-const UNWALKED = { entries: [], notes: new Map(), loadSpecs: [], complete: true, early: false, readOn: null, resume: null, closedBy: () => null, unwalked: 'no package the load linked as a fake and no load request a stub must answer: the case\'s trace judges its world' }; // (lane w9ek) rule 2
 export function wrapWalk(w, loaded) { // exported for tests/new-unit-test.mjs (w9dv-resume-wraps)
-  const r = withLoad([...w.entries], { notes: w.notes, loadSpecs: w.loadSpecs, loaded, complete: w.complete, early: w.early, unwalked: w.unwalked,
+  const r = withLoad([...w.entries], { notes: w.notes, loadSpecs: w.loadSpecs, loaded, complete: w.complete, early: w.early,
     resume: w.resume ? (over) => { const ok = w.resume || broken('w9dv-resume-wraps') ? w.resume(over) : w.complete; r.length = 0; r.push(...w.entries); if (w.readOn && r.load) r.load.readOn = w.readOn; return ok; } : null }); // the raw resume runs once per unit and nulls itself: a wrap made before another wrap resumed it reads the walk as read on (LEAN_BREAK=w9dv-resume-wraps: it calls the resume again, as before the fix)
   if (w.readOn && r.load) r.load.readOn = w.readOn;
   // (lane w9ei, design/w9ei-reach-resume-budget.md) the closers read when the writer reads them, so after the resume
@@ -1796,10 +1788,10 @@ const loadNamed = (asked, ask) => (ask && !ask.specs && ask.closed.length && !br
 // and the module bindings that hold a world handle; kept beside the entries (the array is what every reader reads)
 // (lane w9ds) `resume`: a walk a bound stopped with every entry so far answered; its `load` says `complete: false` until the
 // writer reads it on (resumeReach), and nothing reads its notes before then
-function withLoad(entries, { notes, loadSpecs, loaded, complete, resume = null, early = false, unwalked = null }) {
+function withLoad(entries, { notes, loadSpecs, loaded, complete, resume = null, early = false }) {
   if ((broken('w9cq-load-stubs') && !early) || (!complete && !resume)) return entries;
   let held = null;
-  Object.defineProperty(entries, 'load', { value: { notes, loadSpecs, links: loaded.links ?? new Map(), get held() { held ??= loaded.held ? loaded.held() : new Map(); return held; }, complete, resume, ...(early ? { early: true } : {}), ...(unwalked ? { unwalked } : {}) }, enumerable: false }); // (lane w9ek) `unwalked`: rule 2, the record says so
+  Object.defineProperty(entries, 'load', { value: { notes, loadSpecs, links: loaded.links ?? new Map(), get held() { held ??= loaded.held ? loaded.held() : new Map(); return held; }, complete, resume, ...(early ? { early: true } : {}), fakes: [...(loaded.fakes ?? [])] }, enumerable: false }); // (lane w9ek rule 2) `fakes`: the packages the load linked as fakes, read by new-test.mjs worldOf
   return entries;
 }
 // (lane w9ds) a reach read whole: at once, or by resuming the walk once (the outcome kept on the reach, so every case of the

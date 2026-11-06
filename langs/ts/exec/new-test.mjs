@@ -272,7 +272,13 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
   const w = worldBeyond(c, spied);
   if (!asksWorld(c, spied)) return { answers: [] }; // an input handle the call never read is passed as an empty object
   if (broken('new-test-world')) return { refused: 'the world of a case is not read' };
-  for (const g of w.graph ?? []) { const m = /^names ([A-Za-z_$][\w$]*) \(/.exec(g); if ((!m || !STUB_GLOBALS.has(m[1])) && !loads) return { refused: `the unit's reach: ${g}${loadClosers(c, g)}` }; } // (lane w9do rule 1) the requests that closed the load stubs, named whatever entry is shown // (lane w9cq) `loads`: every entry is one a stub at load answers (loadsOf)
+  // (lane w9ek rule 2, design/w9ek-console-load.md) a walk its bounds stopped (`the reach not read whole`, the draws' bound or the
+  // writer's resume budget) is no refusal by itself when the load linked no package as a fake: the walk exists for the load
+  // stubs (which packages, what loading asked), and with no package the entries it did read are judged as they are, the
+  // rest of the reach by the case's own trace (three.js: the built bundle three.core.js, larger than the budget reads).
+  // LEAN_BREAK=w9ek-package-free-reach: the bound refuses, as before
+  const unbounded = (g) => !broken('w9ek-package-free-reach') && /^the reach not read whole \(/.test(g) && c.world?.graph?.load && !(c.world.graph.load.fakes ?? []).length;
+  for (const g of w.graph ?? []) { const m = /^names ([A-Za-z_$][\w$]*) \(/.exec(g); if ((!m || !STUB_GLOBALS.has(m[1])) && !loads && !unbounded(g)) return { refused: `the unit's reach: ${g}${loadClosers(c, g)}` }; } // (lane w9do rule 1) the requests that closed the load stubs, named whatever entry is shown // (lane w9cq) `loads`: every entry is one a stub at load answers (loadsOf)
   for (const t of w.trace) if (!['get', 'call', 'new', 'fault'].includes(t.op) && !literalAnswers(t, handles)) return { refused: `${t.op} ${t.path}: a request no stub answers by itself` };
   for (const t of w.trace) if (t.op === 'fault' && ofRunner(t.path, c.runner)) return { refused: `fault ${t.path}: lean's world faulted a call of the runner's own surface, which the runner never does` }; // (lane w9cs3)
   if (w.pending?.length) return { refused: `the call armed ${w.pending[0]}, which a stub does not fire` };

@@ -33,7 +33,7 @@ LEAN_BREAK=w9ek-console-load: as before.
   refused on the console closer; after, the refusal moves to the next cause, "the reach not read whole (its walk stopped
   before its first three entries, past 2048 owners)", the bundle's own size.
 
-## Rule 2: a package-free load needs no walk of the reach
+## Rule 2: a walk its bounds stopped is no refusal by itself when the load linked no package
 
 With rule 1, `intersectVolume` moved to "the reach not read whole (its walk stopped before its first three entries,
 past 2048 owners)". The walk had reached the repository's own built bundle `build/three.core.js` (linked for real,
@@ -42,14 +42,22 @@ draws' bound. The writer's resume (lane w9dy2) ran to its own budget (`REACH_RES
 again: the bundle's graph is larger than the budget reads.
 
 The walk exists for the load: which packages a test stubs at load (lane w9cq), and what loading asked that no stub
-answers (lane w9do). A load that linked no package as a fake, and whose requests closed no stub, has nothing for the walk
-to find that the test needs: no module is stubbed at load, and the case's own trace holds every request of its run (a
-global the reach names but the run never asked is no request of these inputs; one it asked is in the trace, judged by
-`surfaceOf`). So the reach is not walked (`exec/new-unit.mjs unitWorld`, `UNWALKED`), and the record says so
-(`world.reach` on `new:proposed-test`). LEAN_BREAK=w9ek-package-free-reach: walked, as before.
+answers (lane w9do). Its entries still matter without a package (a module binding set at load from the world, a host
+global named: the writer restates them once for the file, or refuses), so the walk runs as before. What a package-free
+load does not need is the bound itself as a refusal: with no package to stub, the entries the walk did read are
+judged as they are, and the rest of the reach is judged by the case's own trace. So `new-test.mjs worldOf` passes over
+`the reach not read whole (...)` when the load linked no fake (`withLoad` carries `fakes`); every other entry stands.
+LEAN_BREAK=w9ek-package-free-reach: the bound refuses, as before.
 
-- Pair `new_unit_test_package_free_reach` (a unit importing the repository's own module only): the record carries
-  `world.reach` with the rule, not under the break (red first: the line was absent).
+A first cut skipped the walk whole for a package-free load. Three pairs caught it (`new_unit_test_reach_closers`,
+`_reach_files`, `_load_realm_member`): a module binding set at load from an environment variable, read by three cases
+with three values, became a test that failed its own self-check, and a host global the load reads lost its refusal. The
+walk's notes carry what the writer needs even with no package; only the bound is lifted.
+
+- Direct check `w9ek-package-free-reach` in `tests/new-unit-test.mjs`: a case whose graph holds the bound entry alone
+  is not refused with no fake, is refused with one, and is refused under the break (RED caught).
 - three.js `intersectVolume` after rule 2: "a test from the closed calls completes 1 of 11 statements of the unit:
   below the bar" — the next cause is its inputs: shader nodes lean cannot build (a stand-in reaches 1 statement). That
   class (an opaque-typed input drawn through the repository's own factory, `float(1)`, `vec3(...)`) is open.
+- Pairs: the families at the one known failure (`fake_fetch`), `new-unit-test` 96 of 96, `--break` with the one
+  pre-existing green (`new-reach` lines, the same on the base), `opaque-unit --break` exit 1.
