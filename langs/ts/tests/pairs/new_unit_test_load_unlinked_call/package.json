@@ -1,0 +1,1 @@
+{ "name": "lean-new-unit-test-load-unlinked-call", "private": true, "dependencies": { "@acme/store": "workspace:*" }, "devDependencies": { "vitest": "5.0.3" } }

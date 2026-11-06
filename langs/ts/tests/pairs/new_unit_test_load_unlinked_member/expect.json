@@ -1,0 +1,6 @@
+{
+ "why": "lane w9eh (design/w9eh-load-member-read.md): the reach walk reads no declaration in a source file the unit's load never linked. candidate.ts imports @acme/store, a declared dependency, so the run links it as lean's fake; the checker, through the tsconfig path, finds the package's own source (store/src/index.ts) and resolves `store.title` to its class's method there, whose body holds the host global Date as a value. Before, the walk read that method and every case was refused on it (the unit's reach: names Date (index.ts:7)), though no code of a file the load never linked runs under lean (a call of the package's member is a request of the fake, seen by its trap) or under the test. Now the walk skips the unlinked file and the test is written and passes under lean's runner model. LEAN_BREAK=w9eh-unlinked-files: the method is read again and the case is refused on names Date.",
+ "candidateOnly": [
+  { "file": "candidate.ts", "unit": "sessionTitle", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "expect(sessionTitle(", "check": { "failed": 0, "world": 0 }, "statements": { "missed": [] } }] }
+ ]
+}

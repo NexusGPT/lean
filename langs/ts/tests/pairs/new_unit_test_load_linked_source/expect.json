@@ -1,0 +1,7 @@
+{
+ "why": "lane w9eh (design/w9eh-load-member-read.md), the counter-cases of new_unit_test_load_unlinked_call. sessionTitle: the same store imported by a relative path, so the unit's load links store/src/index.ts and its method runs under lean's run: the host global Date it holds as a value is read without a trap, and the refusal stands, naming it (the load stubs are closed by: names Date). liveTitle: a handle a package call made at load (`openSession()`), which the unit calls: the call's outcome is lean's world, and the case keeps its refusal with its reason. A rule that skipped every file but the unit's own, or every file of a folder named like a package, would write a test for sessionTitle here.",
+ "candidateOnly": [
+  { "file": "candidate.ts", "unit": "sessionTitle", "verdict": "NEW", "project": true, "records": [{ "kind": "new:coverage", "phase": "test", "reason": "the load stubs are closed by: names Date (index.ts:11)" }], "absent": ["new:proposed-test"] },
+  { "file": "candidate.ts", "unit": "liveTitle", "verdict": "NEW", "project": true, "records": [{ "kind": "new:coverage", "phase": "test", "reason": "get module:@acme/live.openSession()#1.title: a value read from the package" }], "absent": ["new:proposed-test"] }
+ ]
+}

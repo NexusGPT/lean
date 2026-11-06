@@ -1,0 +1,6 @@
+{
+ "why": "lane w9eh (design/w9eh-load-member-read.md): cline#13857's CloudSessionManager.send shape. A module binding the unit reads is set at load by a package function's call (loading: call module:@acme/store.createLimits), which a stub of the package at load answers (lane w9cq); the unit also reaches `store.title`, a member whose declaration the checker finds in the package's own source (store/src/index.ts, through the tsconfig path), a file the unit's load never linked (the run links the declared package as lean's fake). Before, the walk read that method, met the host global Date held as a value there, and the load stubs were closed by it (the load stubs are closed by: names Date (index.ts:11)). Now the walk does not read the unlinked file, the package is stubbed at load (vi.mock with handles of lean's kind), and the test passes under lean's runner model. LEAN_BREAK=w9eh-unlinked-files: the load stubs are closed by names Date again, no test.",
+ "candidateOnly": [
+  { "file": "candidate.ts", "unit": "sessionTitle", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "vi.mock(\"@acme/store\"", "world": { "loads": ["@acme/store"] }, "check": { "failed": 0, "world": 0 }, "statements": { "missed": [] } }] }
+ ]
+}
