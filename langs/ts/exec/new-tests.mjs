@@ -105,6 +105,10 @@ export function makeSpy(impl) {
 }
 const spied = (v) => typeof v === 'function' && v[SPIED] === true;
 const show = (v) => { try { return JSON.stringify(render(v)).slice(0, 200); } catch { return String(v).slice(0, 200); } };
+// (lane w9eb) what a throw matcher expects: a class (`toThrow(TypeError)`, assert.throws(fn, TypeError)) is an error of that
+// class, named so; render reads any function as a handle, so the message said `{"$fn":"host:TypeError"}`, a function where the
+// matcher asks for an error. LEAN_BREAK=w9eb-throw-class: the class rendered as a function, as before
+const expectedShown = (e) => (typeof e === 'function' && !broken('w9eb-throw-class') ? `an error of class ${e.name || 'anonymous'}` : show(e));
 
 function makeExpect(state) {
   const asym = (test) => ({ [ASYM]: test });
@@ -138,7 +142,7 @@ function makeExpect(state) {
         toThrow: (e) => {
           const r = thrownBy(actual); const err = r.error; const msg = err && typeof err === 'object' ? String(err.message) : String(err);
           const ok = r.threw && (e === undefined || (typeof e === 'string' ? (e === '' && state.runnerKind === 'vitest' ? msg === '' : msg.includes(e)) : e instanceof RegExp || tagOf(e) === '[object RegExp]' ? e.test(msg) : typeof e === 'function' ? isA(err, e) : e && typeof e === 'object' ? msg === e.message : false));
-          state.assertions++; if (ok === negate) throw new Failure(`expected the function ${negate ? 'not ' : ''}to throw${e === undefined ? '' : ' ' + show(e)}${r.threw ? `; it threw ${show(err)}` : '; it returned'}`);
+          state.assertions++; if (ok === negate) throw new Failure(`expected the function ${negate ? 'not ' : ''}to throw${e === undefined ? '' : ' ' + expectedShown(e)}${r.threw ? `; it threw ${show(err)}` : '; it returned'}`);
         },
       };
       m.toThrowError = m.toThrow;
@@ -186,7 +190,7 @@ function makeAssert(state) { // node:assert, the part tests read
     strictEqual: (x, y, msg) => fail(Object.is(x, y), msg ?? `expected ${show(x)} to be ${show(y)}`), notStrictEqual: (x, y, msg) => fail(!Object.is(x, y), msg ?? `expected ${show(x)} not to be ${show(y)}`),
     deepEqual: (x, y, msg) => fail(equals(x, y, false), msg ?? `expected ${show(x)} to deep-equal ${show(y)}`), deepStrictEqual: (x, y, msg) => fail(equals(x, y, true), msg ?? `expected ${show(x)} to deep-strict-equal ${show(y)}`),
     notDeepStrictEqual: (x, y, msg) => fail(!equals(x, y, true), msg ?? `expected ${show(x)} not to deep-strict-equal ${show(y)}`),
-    throws: (fn, e, msg) => { let threw = false, err; try { fn(); } catch (x) { threw = true; err = x; } fail(threw && (e === undefined || typeof e === 'string' || (typeof e === 'function' ? isA(err, e) : e instanceof RegExp ? e.test(String(err?.message)) : true)), msg ?? (typeof e === 'string' ? e : `expected the function to throw${threw ? ' ' + show(e) : ''}`)); },
+    throws: (fn, e, msg) => { let threw = false, err; try { fn(); } catch (x) { threw = true; err = x; } fail(threw && (e === undefined || typeof e === 'string' || (typeof e === 'function' ? isA(err, e) : e instanceof RegExp ? e.test(String(err?.message)) : true)), msg ?? (typeof e === 'string' ? e : `expected the function to throw${threw ? ' ' + expectedShown(e) : ''}`)); },
     match: (s, re, msg) => fail(typeof s === 'string' && re.test(s), msg ?? `expected ${show(s)} to match ${re}`),
     // (lane w9al) a promise (or a function returning one) that rejects; an object names fields the error must hold, as node:assert reads it
     rejects: async (p, e, msg) => { let threw = false, err; try { await (typeof p === 'function' ? p() : p); } catch (x) { threw = true; err = x; } fail(threw && (e === undefined || typeof e === 'string' || (typeof e === 'function' ? isA(err, e) : e instanceof RegExp ? e.test(String(err?.message)) : e && typeof e === 'object' ? Object.keys(e).every((k) => err != null && equals(err[k], e[k], false)) : true)), msg ?? (typeof e === 'string' ? e : `expected the promise to reject${threw ? ' with ' + show(e) + '; it rejected with ' + show(err) : ''}`)); },
@@ -209,7 +213,7 @@ function makeQAssert(state) {
     propEqual: (x, y, m) => fail(equals(x, y, false), m ?? `expected ${show(x)} to prop-equal ${show(y)}`), notPropEqual: (x, y, m) => fail(!equals(x, y, false), m ?? `expected ${show(x)} not to prop-equal ${show(y)}`),
     propContains: (x, y, m) => fail(subset(x, y), m ?? `expected ${show(x)} to contain ${show(y)}`), notPropContains: (x, y, m) => fail(!subset(x, y), m ?? `expected ${show(x)} not to contain ${show(y)}`),
     closeTo: (x, y, d, m) => fail(typeof x === 'number' && Math.abs(x - y) <= d, m ?? `expected ${show(x)} within ${d} of ${show(y)}`),
-    throws: (fn, e, m) => { const r = thrown(fn); fail(r.threw && matches(r.err, typeof e === 'string' ? undefined : e), typeof e === 'string' ? e : m ?? `expected the function to throw${r.threw ? ' ' + show(e) + '; it threw ' + show(r.err) : ''}`); },
+    throws: (fn, e, m) => { const r = thrown(fn); fail(r.threw && matches(r.err, typeof e === 'string' ? undefined : e), typeof e === 'string' ? e : m ?? `expected the function to throw${r.threw ? ' ' + expectedShown(e) + '; it threw ' + show(r.err) : ''}`); },
     rejects: async (p, e, m) => { let threw = false, err; try { await p; } catch (x) { threw = true; err = x; } fail(threw && matches(err, typeof e === 'string' ? undefined : e), typeof e === 'string' ? e : m ?? 'expected the promise to reject'); },
     expect: () => {}, step: () => {}, verifySteps: () => {}, timeout: () => {}, pushResult: (r) => fail(!!r?.result, r?.message ?? 'pushResult'),
     async: (count = 1) => { let left = Math.max(1, Number(count) || 1), resolve; state.waits.push(new Promise((r) => { resolve = r; })); return () => { if (--left <= 0) resolve(); }; },
