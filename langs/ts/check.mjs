@@ -57,7 +57,7 @@ import { runPair, crumb, crumbText, verdictGuard, deepDepth, valuesOpt, unitSeco
 import { loadSandboxList, useSandboxList } from './exec/sandbox-list.mjs';
 import { formatOp } from './patch.mjs';
 import { unitTextEqual } from './exec/callees.mjs';
-import { ts, loadProgram, topLevelFunctions, dn, parseUnitList, formatUnitList, enclosingUnitName, MODULE_UNIT } from './common.mjs';
+import { ts, loadProgram, programReadings, parseCounts, topLevelFunctions, dn, parseUnitList, formatUnitList, enclosingUnitName, MODULE_UNIT } from './common.mjs';
 import { lintFile } from './lint/lint.mjs';
 import { opaqueLines } from './translate/opaque.mjs'; // the opaque steps a translation lists: the certificate's lanes.A.opaque
 import { rowById, rowStatus, rowContradicted } from './decorators.mjs';
@@ -94,7 +94,17 @@ export function checkWallCapMs(args) {
   return wallCapMs(unitSecondsValue(opt('--unit-seconds', undefined)) + dafnyTimeLimitS(opt('--dafny-seconds', 60)) + Number(opt('--fp-seconds', FP_SECONDS)));
 }
 
+// (lane w9ee, design/w9ee-installed-spin.md) the record names lean's own reading of the project's types for the unit:
+// the programs this process built for it, the files they parsed and the ones an earlier build of the process had
+// parsed already (common.mjs sharedParses), and their main thread's CPU; lane B's worker its own (readingsB)
 export async function check(opts) {
+  const p0 = { ...programReadings }, s0 = { ...parseCounts };
+  const result = await checkUnit(opts);
+  const t = result?.certificate?.timing;
+  if (t && !t.readings) t.readings = { programs: programReadings.programs - p0.programs, files: programReadings.files - p0.files, parsed: programReadings.parsed - p0.parsed, shared: parseCounts.shared - s0.shared, cpuSeconds: Math.round(programReadings.cpuMs - p0.cpuMs) / 1000 };
+  return result;
+}
+async function checkUnit(opts) {
   const owner = enclosingUnitName(opts.candidate, opts.unit);
   if (owner) {
     const result = await check({ ...opts, unit: owner });
@@ -111,6 +121,7 @@ export async function check(opts) {
   const timed = timer(cert.timing); // seconds per lane: B, correspondence, doubles, translate, theorem, dafny
   // ---- lane B ----
   const b = await timed('B', () => runPair({ parent, candidate, unit, n, seed, project, deep, values: opts.values, unitSeconds: opts.unitSeconds, ...(opts.tests?.length ? { tests: opts.tests, ...(opts.candidateAlias ? { candidateAlias: opts.candidateAlias } : {}) } : {}), ...(opts.sourceName ? { sourceName: opts.sourceName } : {}) })); // (lane w9bg) sourceName: the candidate's repository file name, when it is read from a temporary copy (pr.mjs)
+  if (b.readings) cert.timing.readingsB = b.readings; // (lane w9ee) the lane B worker's reading of the types, outside the unit's bound
   if (b.bound?.values) cert.values = { file: b.bound.values.file, sha256: b.bound.values.sha256, phase: b.bound.values.phase, inputs: b.bound.values.inputs, reachedBody: b.bound.values.reachedBody }; // the values file lane B drew from, by hash
   if (b.witnesses?.some((w) => w.where?.lines?.candidate)) {
     const findings = lintFile(candidate, null, { project });

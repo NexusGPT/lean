@@ -1,0 +1,1 @@
+{ "name": "w9ee-app", "private": true, "type": "module", "workspaces": ["packages/*"], "scripts": { "test": "vitest run" }, "dependencies": { "heavy-kit": "1.0.0", "@w9ee/core": "workspace:*" }, "devDependencies": { "vitest": "^1.6.0" } }

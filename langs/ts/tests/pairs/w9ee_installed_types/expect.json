@@ -1,0 +1,14 @@
+{
+ "why": "lane w9ee (design/w9ee-installed-spin.md; tests/w9ee-installed-spin.mjs drives the install's cost with the declarations it writes into its own copy): a vitest package whose setup file imports an installed package with a spinning, world-reading load (heavy-kit: never evaluated, its exports are lean's handles), and a workspace package (@w9ee/core) present as its source and as built copies, resolved to its source. Store.get and label are refactored without an observable change: PASS-bounded, their races explored (label's read the file's statements without a type program).",
+ "scope": [
+  "Store.get",
+  "label"
+ ],
+ "equal": {},
+ "laneBOnly": true,
+ "project": "tsconfig.json",
+ "b": {
+  "Store.get": "PASS-bounded",
+  "label": "PASS-bounded"
+ }
+}

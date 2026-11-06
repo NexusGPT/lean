@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import fs from 'node:fs';
+import v8 from 'node:v8';
 import { projectConfigOf } from './project-config.mjs'; // the tsconfig that covers a file (lane w9cr)
 import { flowStripped } from './exec/flow-syntax.mjs';
 
@@ -64,6 +65,19 @@ export const dn = (name) => { let n = stableKey(name).replace(/[^A-Za-z0-9_]/g, 
  * (single file, strict). Returns {program, sf, checker, diagnostics, abs, projectFile}.
  */
 export function loadProgram(file, opts = {}) {
+  const t0 = threadCpuMs(), shared0 = parseCounts.shared;
+  let files = 0;
+  try { const r = buildProgram(file, opts); files = r.program.getSourceFiles().length; return r; }
+  finally { programReadings.programs++; programReadings.files += files; programReadings.parsed += Math.max(0, files - (parseCounts.shared - shared0)); programReadings.cpuMs += threadCpuMs() - t0; programReadingListener?.(programReadings); }
+}
+// (lane w9ee) lean's own reading of a project's types: the programs this process built, the files they parsed and the
+// main thread's CPU time the builds took (files: the files the programs hold; parsed: those a build parsed itself). It is lean's work, not the unit's: lane B's bound (exec/run.mjs runPair)
+// leaves it out of a unit's CPU allowance and the unit's record names it (bound.readings)
+export const programReadings = { programs: 0, files: 0, parsed: 0, cpuMs: 0 };
+let programReadingListener = null;
+export const onProgramReading = (f) => { programReadingListener = f; };
+const threadCpuMs = () => { const u = typeof process.threadCpuUsage === 'function' ? process.threadCpuUsage() : process.cpuUsage(); return (u.user + u.system) / 1000; }; // the main thread's time, the clock lane B's bound reads (exec/run.mjs mainThreadSeconds)
+function buildProgram(file, opts) {
   const abs = path.resolve(file);
   const want = opts.project ?? true;
   let configFile = null;
@@ -93,7 +107,7 @@ export function loadProgram(file, opts = {}) {
     } else configFile = null;
   }
   if (!configFile) roots = [...roots, path.join(here, 'ambient.d.ts')]; // structuredClone and the like, declared for a file read without its project
-  const program = configFile ? ts.createProgram(roots, options, projectHost(options)) : ts.createProgram(roots, options); // (lane w9au) a file of another project resolves as its project does
+  const program = configFile ? ts.createProgram(roots, options, projectHost(options)) : ts.createProgram(roots, options, sharedParses(ts.createCompilerHost(options), options)); // (lane w9au) a file of another project resolves as its project does; (lane w9ee) a file parsed once per process (sharedParses)
   const sf = program.getSourceFile(abs);
   if (!sf) throw new Error(`cannot read ${file}`);
   const checker = program.getTypeChecker();
@@ -334,7 +348,10 @@ export function workspaceLinkHost(fromDir) {
 // workspace package resolves to ITS SOURCE in this tree, never to a built dist or a node_modules link that may point
 // at another checkout: the proof is about the commit, not the machine. Its entries are absolute targets, so they
 // hold whatever the base, and they are added only for a name no declared pattern already matches.
+// LEAN_BREAK=w9ee-workspace-source (lane w9ee, its guard: with the install linked a workspace package is also under
+// node_modules, and lean must read it once, as its source): neither this nor resolveFrom's workspaceEntry is read
 export function workspaceResolution(options, configFile) {
+  if (broken('w9ee-workspace-source')) return;
   const ws = workspacePaths(path.dirname(configFile));
   if (!ws) return;
   const declared = Object.keys(options.paths ?? {});
@@ -425,7 +442,7 @@ export function resolveFrom(spec, fromAbs, options, programConfig = options.conf
   // a package of the repository's own workspace is its source (workspaceResolution), never a build output or an
   // install's copy: the entry its manifest names, read back to the source that builds it
   const found = r.resolvedModule?.resolvedFileName;
-  if (!found || /[\\/]node_modules[\\/]/.test(found) || /\.d\.[mc]?ts$/.test(found)) {
+  if ((!found || /[\\/]node_modules[\\/]/.test(found) || /\.d\.[mc]?ts$/.test(found)) && !broken('w9ee-workspace-source')) {
     const entry = workspaceEntry(spec, fromAbs);
     if (entry) return { resolvedModule: { resolvedFileName: entry, extension: ts.extensionFromPath(entry), isExternalLibraryImport: false, resolvedUsingTsExtension: false }, failedLookupLocations: [] };
   }
@@ -448,11 +465,56 @@ export function workspaceEntry(spec, fromAbs) {
 }
 // a compiler host whose module resolution is resolveFrom's, each import in the mode its file imports it (loadProgram)
 function projectHost(options) {
-  const host = ts.createCompilerHost(options);
+  const host = sharedParses(ts.createCompilerHost(options), options);
   host.resolveModuleNameLiterals = (literals, containingFile, redirected, opts, containingSourceFile) => literals.map((l) => {
     let mode; try { mode = ts.getModeForUsageLocation(containingSourceFile, l, opts); } catch { mode = undefined; }
     return resolveFrom(l.text, containingFile, opts, opts.configFilePath ?? null, mode);
   });
+  return host;
+}
+// (lane w9ee, design/w9ee-installed-spin.md) one parse of a file per process, for each project, compile setting and
+// text. lean builds a program over a file many times in one process (lane A's rungs, the float facts, the confirmed
+// facts, lane B's spec, each for both sides, and pr.mjs runs every unit of a pull request in one process), and each
+// build used to parse every file it reaches again. With the repository's install linked, a file of a package that
+// imports a published one reaches that package's declaration files: n8n's cli test file reached 11441 files (6724
+// installed, 46 MB) where it reached 4716 without the install, and each build took 10-13 s and about 1.9 GB. A parsed
+// file is the same tree whichever program reads it when its text and the options that shape a parse are the same:
+// TypeScript's own rule for sharing source files between programs (the document registry keys a file by
+// `sourceFileAffectingCompilerOptions`), so the key is that, with the file's text compared in full and the project's
+// tsconfig (a program of another project never shares a tree). The checker stays each program's own: the types a
+// consumer reads, and their order, are as before. The registry is bounded by the text it holds (a share of the heap).
+// Past the bound a file no build of the last STALE_BUILDS used goes (another project's, a file since changed), the
+// least recently used first; when no such file is left the new file is not kept. Builds of one process read the same
+// files in the same order again and again (lane A's rungs, float facts and confirmed facts of both sides, unit after
+// unit), so a set of files larger than the bound keeps the part that fits; evicting in least-recent order instead
+// evicts each file just before the next build asks for it (n8n's cli, 65 M characters against a 4 GB heap's 64 M:
+// 502 of 70155 files shared). LEAN_BREAK=w9ee-shared-parse: every build parses every file again
+const PARSES = new Map(); // key -> { text, sf, build }
+let parsedChars = 0, builds = 0;
+const STALE_BUILDS = 8; // one unit's builds in one process: lane A's three readings of each side, the spec's two, the lint's (the map is in recency order, so its builds never decrease: the first fresh entry ends the search)
+export const parseCounts = { parsed: 0, shared: 0 };
+const parseCap = () => { try { return Math.floor(v8.getHeapStatistics().heap_size_limit / 64); } catch { return 64 * 1048576; } }; // characters of text; a parsed tree weighs some 30 to 40 times its text
+const settingsKey = (options) => ts.sourceFileAffectingCompilerOptions.map((o) => JSON.stringify(ts.getCompilerOptionValue(options, o) ?? null)).join(','); // the values as the compiler computes them (`strict` implies `alwaysStrict`)
+export function sharedParses(host, options, setParentNodes = false) {
+  if (broken('w9ee-shared-parse')) return host;
+  const own = host.getSourceFile, build = ++builds;
+  const scope = `${options.configFilePath ?? ''}\0${settingsKey(options)}\0${setParentNodes ? 1 : 0}`;
+  host.getSourceFile = (fileName, languageVersionOrOptions, onError, shouldCreateNewSourceFile) => {
+    if (shouldCreateNewSourceFile) return own.call(host, fileName, languageVersionOrOptions, onError, shouldCreateNewSourceFile);
+    let text; try { text = host.readFile(fileName); } catch { text = undefined; }
+    if (text === undefined) return own.call(host, fileName, languageVersionOrOptions, onError, shouldCreateNewSourceFile); // TypeScript's own report of a file it cannot read
+    const o = typeof languageVersionOrOptions === 'object' ? languageVersionOrOptions : { languageVersion: languageVersionOrOptions };
+    const key = `${scope}\0${o.languageVersion}\0${o.impliedNodeFormat ?? ''}\0${o.jsDocParsingMode ?? ''}\0${fileName}`;
+    const hit = PARSES.get(key);
+    if (hit && hit.text === text) { PARSES.delete(key); hit.build = build; PARSES.set(key, hit); parseCounts.shared++; return hit.sf; }
+    const sf = ts.createSourceFile(fileName, text, languageVersionOrOptions, setParentNodes);
+    parseCounts.parsed++;
+    if (hit) { PARSES.delete(key); parsedChars -= hit.text.length; }
+    const cap = parseCap();
+    for (const [k, v] of PARSES) { if (parsedChars + text.length <= cap) break; if (v.build > build - STALE_BUILDS) break; PARSES.delete(k); parsedChars -= v.text.length; }
+    if (parsedChars + text.length <= cap) { PARSES.set(key, { text, sf, build }); parsedChars += text.length; }
+    return sf;
+  };
   return host;
 }
 
@@ -644,6 +706,19 @@ export function unitOf(st) {
     }
   }
   return null;
+}
+
+// (lane w9ee, design/w9ee-installed-spin.md) a file's syntax, for a reading that needs no type: its statements, its
+// units' texts. Such a reading built the file's whole project program before (exec/program.mjs hiddenStateOf, the
+// constructor and method texts of exec/programs.mjs), four of them in one class unit's races; with the install linked
+// one program of n8n's cli was 11441 files and 1.9 GB, and the lane B worker ran out of heap there or past its bound.
+// LEAN_BREAK=w9ee-syntax-read: the reading builds the project program again (loadProgram with the caller's project)
+export function parseFile(file, project = true) {
+  if (broken('w9ee-syntax-read')) return loadProgram(file, { project }).sf;
+  const abs = path.resolve(file);
+  const text = ts.sys.readFile(abs); // read as a program's host reads it: lane w9ea's Flow stripping applies here too
+  if (text === undefined) throw new Error(`cannot read ${file}`);
+  return ts.createSourceFile(abs, text, ts.ScriptTarget.Latest, true);
 }
 
 export function topLevelFunctions(sf) {
