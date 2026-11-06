@@ -188,6 +188,7 @@ export class Environment {
     const h = set === undefined ? createHash('sha256').update(`${this.seed}:fault:${path}`).digest() : null;
     const fault = set === undefined ? !this.quietFaults && h.readUInt32BE(0) / 4294967296 < 1 / 12 : set === 'fault'; // quietFaults (lane w9bf, exec/drives.mjs): an input of a unit whose change sits in a function it hands out, run with no seeded fault
     if (fault) this.answered.push({ path: `fault:${path}`, kind: 'fault' }); // a fault is an answer of the world too: the world search may take it back
+    else if (set === undefined && !this.loading && this.catchMove?.()) this.answered.push({ path: `fault:${path}`, kind: 'ok', alts: ['fault'] }); // (lane w9eo) a call in a try block whose catch holds a change (search.mjs catchTries): the world search may make it fail
     return fault;
   }
   // a member of a handle: typed when the handle's shape names it, a plain answer otherwise

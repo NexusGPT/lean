@@ -1,0 +1,17 @@
+{
+ "why": "Lane w9eo (design/w9eo-hard-guards.md), the census's catch class (the change sits in a catch clause: n8n#41972~h2 deleteManyByBinaryDataId dropped, cline#14359~h3 disconnectRemoteSessionRuntime dropped, react#37778~h3 console.error dropped). persist drops x against x + 1 in the catch of a try that saves, past three truth tests on what the store's methods answer. The store is a typed handle (an interface parameter): its members are no world answer the search can move, so a draw that reaches the try enters the handler only on its seeded fault of the save (one call in twelve); the three draws that pass the guards hold none. On 2f7b2f46fe PASS-bounded (lane A asks: doubles-unknown). With a world call made inside a try block whose catch holds a change recorded as an answer `ok` the world search may set to `fault` (exec/search.mjs catchTries, exec/run.mjs catchMove, exec/fake.mjs faultDraw), the exit climb from the furthest draw makes the save fail: WITNESS. Under LEAN_BREAK=w9eo-catch-faults PASS-bounded again.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "persist": "WITNESS"
+ },
+ "break": [
+  {
+   "mechanism": "w9eo-catch-faults",
+   "b": {
+    "persist": "PASS-bounded"
+   }
+  }
+ ]
+}

@@ -292,7 +292,22 @@ function sideProbes(file, tag, sf, changed, reach, index = null) {
     for (const e of table) e.probe = spans.some(([a, b]) => e.start >= a && e.end <= b) || touches(e.cond, changed) || Object.values(e.arms).some((rs) => rs.some((r) => touches(r, changed)));
     if (!broken('w9bm-meet')) meets = meetTable(sf, spans);
   }
-  return { tag, table, reach: statements, meets, keys: probeKeys(tag, table, statements), reachHunks, branchHunks };
+  return { tag, table, reach: statements, meets, keys: probeKeys(tag, table, statements), reachHunks, branchHunks, catchTries: catchTries(sf, changed) };
+}
+
+// (lane w9eo, design/w9eo-hard-guards.md) the try blocks whose catch clause holds a changed line, as line spans: a world
+// call such a block makes is one the world search may make fail (fake.mjs faultDraw, run.mjs catchMove), since only a
+// throw inside the block runs the changed handler and the seeded faults (one call in twelve) reach it by chance alone.
+// Syntax only, each side its own changed lines. LEAN_BREAK=w9eo-catch-faults: none
+export function catchTries(sf, changed) {
+  if (broken('w9eo-catch-faults') || !changed || !changed.size) return [];
+  const out = [], lineOf = (p) => sf.getLineAndCharacterOfPosition(p).line + 1;
+  const walk = (n) => {
+    if (ts.isTryStatement(n) && n.catchClause && touches([lineOf(n.catchClause.getStart(sf)), lineOf(n.catchClause.end)], changed)) out.push([lineOf(n.tryBlock.getStart(sf)), lineOf(n.tryBlock.end)]);
+    ts.forEachChild(n, walk);
+  };
+  walk(sf);
+  return out;
 }
 
 // ----- the meets (design/w9bm-world-decided.md): an equality whose two sides the draws make apart -----
@@ -410,8 +425,8 @@ export function unblockChanges(answered, threw) {
   if (!threw || broken('w9bm-unblock')) return [];
   const out = [];
   for (let i = answered.length - 1; i >= 0 && out.length < UNBLOCK_PER_RUN; i--) {
-    const { path: p, kind } = answered[i];
-    if (kind === 'fake') continue;
+    const { path: p, kind, alts } = answered[i];
+    if (kind === 'fake' || alts) continue; // (lane w9eo) an answer with its own alternatives (a call a catch's try makes) is no stop of the run
     out.push(p.startsWith('fault:') ? { at: ['world', p], op: 'world-kind', value: 'ok', tier: MEET_TIER, unblock: true } : { at: ['world', p], op: 'world-kind', value: 'fake', tier: MEET_TIER, unblock: true });
   }
   return out;
@@ -837,7 +852,7 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
 // that took no run further is not tried again in that climb.
 // The answers a move sets: the three a guard tells apart (a handle, absent, null), absent first where the answer is no
 // handle (a cache or a lazy field read as missing builds its entry), a plain value first where it is one
-const ALTERNATIVES = { fake: ['undefined', 'null'], undefined: ['fake', 'null'], null: ['undefined', 'fake'], fault: ['ok'] }; // fault: a call the seeded draw made throw (fake.mjs faultDraw), taken back
+const ALTERNATIVES = { fake: ['undefined', 'null'], undefined: ['fake', 'null'], null: ['undefined', 'fake'], fault: ['ok'] }; // fault: a call the seeded draw made throw (fake.mjs faultDraw), taken back; an answer that carries `alts` (lane w9eo: a call in a try whose catch holds a change, `ok` -> `fault`) is moved to those
 // A move a climb kept is tried first on every later climb whose run consumed that path (the code is the same for every start)
 // A guided move (design/w9ac-compare-literals.md): an answer read through a member (or a call) that a function the run
 // entered compares against a literal (`d === undefined`, `xs.length === 0`, `case 'a':`; exec/compared.mjs) set to that
@@ -856,9 +871,9 @@ const worldMoves = (answered, world, at, rejected, threw, kept = new Map(), guid
     for (const k of guide.get(pathKey(p)) ?? []) if (k !== kind && !rejected.has(`${p}=${k}`) && kept.get(p) !== k) out.push([p, k, true]);
   }
   for (const i of order) {
-    const { path: p, kind } = answered[i];
+    const { path: p, kind, alts } = answered[i];
     if (set.has(p)) continue; // a path a kept move set stays as it set it
-    for (const k of ALTERNATIVES[kind] ?? ['undefined', 'fake']) if (!rejected.has(`${p}=${k}`) && kept.get(p) !== k) out.push([p, k]);
+    for (const k of alts ?? ALTERNATIVES[kind] ?? ['undefined', 'fake']) if (!rejected.has(`${p}=${k}`) && kept.get(p) !== k) out.push([p, k]);
   }
   return out;
 };
