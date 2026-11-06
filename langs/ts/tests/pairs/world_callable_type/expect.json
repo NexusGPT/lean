@@ -1,0 +1,8 @@
+{
+  "why": "lane w9ep (exec/spec.mjs callableType, exec/declared.mjs standInShape; design/w9ep-fake-fidelity.md rule 5). cb is declared `Function`, lib's interface that declares members (apply, call, bind) and no call signature; every value of it is a function, so lean's stand-in stays callable, the call is a request of the world, and the changed result is a WITNESS. On 2f7b2f46fe the stand-in was a plain object (lane w9ed's shape for an object type), `cb is not a function` on both sides alike: PASS-bounded. The same shape failed n8n's loads (`@Service()` declared to return Function: `d is not a function` in __decorate). LEAN_BREAK=w9ep-callable-service: PASS-bounded, as before.",
+  "laneBOnly": true,
+  "scope": [],
+  "equal": {},
+  "b": { "runOnce": "WITNESS" },
+  "break": [{ "mechanism": "w9ep-callable-service", "b": { "runOnce": "PASS-bounded" } }]
+}

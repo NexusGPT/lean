@@ -202,6 +202,11 @@ export function specOf(file, unitName, opts = {}) {
     }
     return false;
   }
+  function callableType(t) {
+    if (checker.getSignaturesOfType(t, ts.SignatureKind.Call).length || checker.getSignaturesOfType(t, ts.SignatureKind.Construct).length) return true;
+    const sym = t.aliasSymbol ?? t.symbol;
+    return !!sym && ['Function', 'CallableFunction', 'NewableFunction'].includes(sym.name) && !!sym.declarations?.length && sym.declarations.every((d) => d.getSourceFile().isDeclarationFile && /[\\/]lib\.[^\\/]*\.d\.ts$/.test(d.getSourceFile().fileName));
+  }
   function recordSpec(t, depth) {
     const key = checker.typeToString(t);
     if (seen.has(key)) return { kind: 'ref', key }; // a recursive shape: the generator unfolds it to a bounded depth
@@ -218,6 +223,12 @@ export function specOf(file, unitName, opts = {}) {
       // type whole: `open` when a base it extends is one the program cannot resolve or an index signature admits any key,
       // so a member the type does not show may still be one of its values'. Not enumerable: the serialised spec is unchanged
       Object.defineProperty(o, 'declares', { value: props.map((x) => x.name) });
+      // (lane w9ep, design/w9ep-fake-fidelity.md) a type whose values are functions: one with a call or construct
+      // signature, or the language's own function types (lib's `Function`, `CallableFunction`, `NewableFunction`, which
+      // declare members and no signature, yet every value of them is callable): its stand-in stays callable (declared.mjs
+      // standInShape), so a decorator, a factory's product or a callback typed so is called, never refused as `x is not a
+      // function` by lean's own handle. Not enumerable: the serialised spec is unchanged
+      if (callableType(t)) Object.defineProperty(o, 'callable', { value: true });
       // (int9, w9ef-open-object) a type whose every member is the platform library's (`Object`, `{}`, `object`, a JSDoc `@type {Object}`:
       // Object.prototype's members and nothing of its own) names no key of its values: it is open, never read whole
       const own = (x) => !(x.declarations?.length && x.declarations.every((d) => d.getSourceFile().isDeclarationFile && /[\\/]lib\.[^\\/]*\.d\.ts$/.test(d.getSourceFile().fileName)));

@@ -29,6 +29,22 @@ import { callsMember } from './called.mjs';
 import { broken } from '../break.mjs';
 
 export class BudgetError extends Error {}
+// (lane w9ep, design/w9ep-fake-fidelity.md) A handle of the world handed to a platform function at a position the
+// platform declares a primitive (a model's `params`, exec/fakes/common.mjs entries: `path.dirname(p: string)`) stands for a
+// value of that kind, as the world that made it holds one there: a string is the handle's own string (its seeded
+// coercion, the one `${h}` reads), a number its number, a boolean true (a handle is an object). The real function then
+// computes on it, as Node computes on what the world holds, never refusing lean's own handle (`The "path" argument must
+// be of type string. Received function`). A position of any other kind keeps the handle. LEAN_BREAK=w9ep-declared-kinds:
+// the handle is handed as it is, as before
+export function declaredArgs(kinds, args) {
+  if (!kinds || broken('w9ep-declared-kinds')) return args;
+  const rest = kinds.length && typeof kinds.at(-1) === 'string' && kinds.at(-1).endsWith('...') ? kinds.at(-1).slice(0, -3) : null;
+  return args.map((a, i) => {
+    const kind = i < kinds.length - (rest ? 1 : 0) ? kinds[i] : rest;
+    if (!kind || !a || (typeof a !== 'object' && typeof a !== 'function') || a.__isFake !== true) return a;
+    return kind === 'string' ? String(a) : kind === 'number' ? Number(a) : kind === 'boolean' ? true : a;
+  });
+}
 const EMPTY_LIST = Symbol('an empty list');
 const depthOf = (path) => (path.match(/[.\[(]/g) || []).length;
 // (lane w9bs) the depth, and the path length, past which a member the world answers is null (answer): above any chain of
@@ -339,7 +355,7 @@ export class Environment {
         if (model?.call) { // a behavioural fake answers from its state (exec/fakes): the call is recorded as every call is; a call that can fail still faults on its seeded draw, as the model's own failure (a rejected promise, an error handed to the callback)
           const k = (env.calls.get(path) ?? 0) + 1; env.calls.set(path, k);
           if (!model.pure && !env.loading && env.cbDepth === 0 && env.faultDraw(`${path}()#${k}`)) { env.record('fault', path, []); const error = new Error(`fault: ${path}`); programBuilt.add(error); if (model.onFault) return model.onFault(error, args, k, path); throw error; }
-          return model.call(args, thisArg, k, path);
+          return model.call(declaredArgs(model.params, args), thisArg, k, path);
         }
         // called with a real function first (a class or member decorator, a wrapper): the callee keeps what it was
         // given, so the result is undefined and the decorated class stays the class

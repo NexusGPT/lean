@@ -28,6 +28,7 @@
 //                change is read from lean's own records by kind (new:world on a NEW row)
 // LEAN_BREAK=w9cs-world-loader: the new-unit loader fails as before on every kind; LEAN_BREAK=w9cs-world-trap: every naming
 // of a host global is a stop; LEAN_BREAK=w9cs-world-member: no member stub; LEAN_BREAK=w9cs-world-record: no rows.
+import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { isBuiltin } from 'node:module';
@@ -114,6 +115,18 @@ export function lackingKind(spec, { declared = false, aliasTarget = null, local 
 }
 // whether the loader answers a module of this kind with a handle instead of failing the load (the loader's rule 1)
 export const lackingAnswered = (kind) => !broken('w9cs-world-loader') && kind !== 'missing';
+// (lane w9ep, design/w9ep-fake-fidelity.md) what `require.resolve(spec)` answers for a module the loader answers as the
+// world's (a package, declared or not, the checkout does not install): the file where Node finds it once installed, the
+// package's folder under the node_modules beside the nearest manifest from the requiring file, as an import of it is
+// answered by a handle and never fails the load. A builtin resolves to its own name, as Node answers. A relative file
+// stays the loader's to find. LEAN_BREAK=w9ep-resolve-installed: no answer (MODULE_NOT_FOUND at load, as before)
+export function installedAt(spec, from) {
+  if (broken('w9ep-resolve-installed') || typeof spec !== 'string' || !spec || spec.startsWith('.') || path.isAbsolute(spec)) return null;
+  if (isBuiltin(spec)) return spec;
+  let dir = path.dirname(from);
+  for (let d = dir; ; ) { if (fs.existsSync(path.join(d, 'package.json'))) { dir = d; break; } const up = path.dirname(d); if (up === d) break; d = up; }
+  return path.join(dir, 'node_modules', spec);
+}
 // the kind of a module specifier the loader linked: builtin, package (declared), or the above
 export function moduleKind(spec, { declared = false, mapped = false } = {}) {
   if (mapped) return 'mapped';

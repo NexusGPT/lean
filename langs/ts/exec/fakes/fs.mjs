@@ -17,6 +17,7 @@ import nodePath from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { drawOf, drawnString, nodeError, worldPromise, nodeCallback, listOf, methodOf, entries, worldError } from './common.mjs';
 import { resolveIn } from './path.mjs';
+import { broken } from '../../break.mjs';
 
 const P = nodePath.posix;
 const ROOTS = ['/', '/app', '/tmp', '/home', '/home/lean'];
@@ -34,13 +35,17 @@ function tree(env) {
     const n = up.kind === 'dir' && !up.made ? { kind: 'dir', mtime: 1700000000000 } : { kind: 'absent' };
     nodes.set(p, n); return n;
   };
-  // what the world holds at a path the run never touched: drawn once, by the seed and the path, then kept
-  const at = (p) => {
+  // what the world holds at a path the run never touched: drawn once, by the seed and the path, then kept. (lane w9ep,
+  // design/w9ep-fake-fidelity.md) While modules load, the path holds what the operation asks for (`want`: a file to read,
+  // a folder to list), as every other request at load is answered by a handle and never faults (fake.mjs answer,
+  // faultDraw): the module was written for a world that holds what its top level reads (its own manifest, an installed
+  // package's file), and a failed load is no behaviour of the unit's. LEAN_BREAK=w9ep-load-present: drawn as at run time
+  const at = (p, want = 'file') => {
     if (nodes.has(p)) return nodes.get(p);
     const parent = P.dirname(p);
     const up = parent === p ? { kind: 'dir' } : nodes.has(parent) ? nodes.get(parent) : folder(parent);
     if (up.kind !== 'dir' || up.made) { const n = { kind: 'absent' }; nodes.set(p, n); return n; } // inside a file, an absent folder, or a folder this run made (it began empty): nothing
-    const u = drawOf(env, `fs:${p}`);
+    const u = env.loading && !broken('w9ep-load-present') ? (want === 'dir' ? 0.9 : 0.5) : drawOf(env, `fs:${p}`);
     const n = u < 0.45 ? { kind: 'absent' } : u < 0.85 ? { kind: 'file', data: Buffer.from(drawnString(env, `fs:${p}`), 'utf8'), mtime: 1700000000000 } : { kind: 'dir', mtime: 1700000000000 };
     nodes.set(p, n); return n;
   };
@@ -118,7 +123,8 @@ export function fsModel(env) {
       return chain[0];
     },
     readdir(a) {
-      const p = pathArg(a[0]), n = t.reach(p, 'scandir', shown(a[0]));
+      const p = pathArg(a[0]); if (!t.walk(p)) t.at(p, 'dir'); // (lane w9ep) a folder to list, at load
+      const n = t.reach(p, 'scandir', shown(a[0]));
       if (n.kind === 'absent') throw nodeError('ENOENT', 'scandir', shown(a[0]));
       if (n.kind === 'file') throw nodeError('ENOTDIR', 'scandir', shown(a[0]));
       const names = t.listing(p);
@@ -202,5 +208,9 @@ export function fsModel(env) {
     faults[name] = (error, args, k, path) => { const cb = typeof args[args.length - 1] === 'function' ? args[args.length - 1] : null; if (!cb) throw error; if (name === 'exists') { Promise.resolve().then(() => cb(false)); return undefined; } nodeCallback(env, path, cb, () => { throw error; }); return undefined; };
   }
   const values = { constants: () => ({ F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1 }), 'promises.constants': () => ({ F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1 }) };
-  return { ...entries({ name: 'fs', calls, values, faults, objects: ['promises'] }), tree: t };
+  // (lane w9ep) the path parameters (PathLike: a string, a Buffer, a URL), each form of each operation: the first, and the
+  // second of the operations from one path to another
+  const params = {};
+  for (const name of Object.keys(calls)) { const op = name.replace(/^promises\./, '').replace(/Sync$/, ''); params[name] = /^(rename|copyFile|cp|link|symlink)$/.test(op) ? ['string', 'string'] : ['string']; }
+  return { ...entries({ name: 'fs', calls, values, faults, objects: ['promises'], params }), tree: t };
 }

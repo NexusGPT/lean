@@ -1,0 +1,8 @@
+{
+  "why": "lane w9ep (exec/instances.mjs slottedInstance; design/w9ep-fake-fidelity.md rule 4). countOf tests its argument with instanceof Set; lean hands an instance of the class on every other input. A Set holds its elements in an internal slot, so the instance is made by Set's own constructor (new.target the class): values() runs on it, and the changed count is a WITNESS. On 2f7b2f46fe the instance was a plain object given Set.prototype, which Set.prototype.values refuses, and the error escaped lane B's rendering of the input: ASK (harness: Method Set.prototype.values called on incompatible receiver). LEAN_BREAK=w9ep-slotted-instance: ASK, as before.",
+  "laneBOnly": true,
+  "scope": [],
+  "equal": {},
+  "b": { "countOf": "WITNESS" },
+  "break": [{ "mechanism": "w9ep-slotted-instance", "b": { "countOf": "ASK" } }]
+}

@@ -11,6 +11,7 @@
 // host (a browser) has the class. LEAN_BREAK=reach-instanceof: none of this
 import { ts } from '../common.mjs';
 import { broken } from '../break.mjs';
+import { types as utilTypes } from 'node:util';
 
 export const INSTANCE_BREAK = 'reach-instanceof';
 const SHIM_KEY = '__lean_classes';
@@ -128,6 +129,24 @@ const isPlainObject = (v) => !!v && typeof v === 'object' && !v.__isFake && !Arr
 // statement calls (fake.mjs calledHere, fake-callable-member); one it reads is drawn as a drive argument's field is
 // (design/w9bu-merge.md). LEAN_BREAK=w9bu-instance-fills: the field drawn as any lazy read, by the statement that ran last
 const fill = (env, path, called) => broken('w9bu-instance-fills') ? env.drawn(path) : called && !broken('fake-callable-member') ? env.fake(path) : env.drawn(path, false);
+// (lane w9ep, design/w9ep-fake-fidelity.md) An instance of a class whose instances hold internal slots (a Map, a Set,
+// their weak kinds, a Date, a RegExp, a Promise, a typed array, a buffer, a data view, a boxed primitive, and a class of
+// the program extending one) is made by the nearest native constructor on its chain, with the class as `new.target`
+// (its own constructor never runs, as a plain object made one by its prototype runs none): an object of that prototype
+// alone holds no slot, and every method of the builtin refuses it (`Method Set.prototype.values called on incompatible
+// receiver`), where a real instance never does. The drawn object's own fields are kept on it. Null for a class with no
+// such ancestor (the plain object made one by its prototype, as before). LEAN_BREAK=w9ep-slotted-instance: every class so
+const SLOT_TYPES = ['isMap', 'isSet', 'isWeakMap', 'isWeakSet', 'isDate', 'isRegExp', 'isPromise', 'isTypedArray', 'isArrayBuffer', 'isSharedArrayBuffer', 'isDataView', 'isBoxedPrimitive'];
+const nativeCode = (f) => { try { return /\{\s*\[native code\]\s*\}\s*$/.test(Function.prototype.toString.call(f)); } catch { return false; } };
+function slottedInstance(C, drawn) {
+  if (broken('w9ep-slotted-instance')) return null;
+  let N = C; for (let i = 0; N && i < 32 && !nativeCode(N); i++) { try { N = Object.getPrototypeOf(N); } catch { return null; } }
+  if (typeof N !== 'function' || N === Function.prototype) return null;
+  let v; try { v = Reflect.construct(N, [], C); } catch { return null; }
+  if (!v || (typeof v !== 'object' && typeof v !== 'function') || !SLOT_TYPES.some((k) => utilTypes[k](v))) return null;
+  if (isPlainObject(drawn)) for (const k of Object.keys(drawn)) { try { Object.defineProperty(v, k, { value: drawn[k], writable: true, enumerable: true, configurable: true }); } catch { /* a field the instance refuses */ } }
+  return v;
+}
 export function giveInstances(env, args, tests, at) {
   if (broken(INSTANCE_BREAK) || !tests.length || !Array.isArray(args)) return false;
   let any = false;
@@ -138,9 +157,9 @@ export function giveInstances(env, args, tests, at) {
     for (const f of t.path) { let h = holder[key]; if (!isPlainObject(h)) { h = {}; try { holder[key] = h; } catch { ok = false; break; } } holder = h; key = f; }
     if (!ok) continue;
     const drawn = holder[key];
-    const v = isPlainObject(drawn) ? drawn : {};
     try {
-      Object.setPrototypeOf(v, C.prototype);
+      const v = slottedInstance(C, drawn) ?? (isPlainObject(drawn) ? drawn : {});
+      if (Object.getPrototypeOf(v) !== C.prototype) Object.setPrototypeOf(v, C.prototype);
       for (const f of t.reads) if (!Object.prototype.hasOwnProperty.call(v, f)) { const d = fill(env, at(t, f), (t.calls ?? []).includes(f)); Object.defineProperty(v, f, { value: d, writable: true, enumerable: true, configurable: true }); }
       holder[key] = v; any = true;
     } catch { /* a class whose prototype refuses (a frozen chain) */ }

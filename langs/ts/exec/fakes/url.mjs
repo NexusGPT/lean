@@ -23,5 +23,7 @@ export function urlModel() {
     'URL.canParse': (a) => URL.canParse(...a), 'URL.parse': (a) => (URL.parse ? URL.parse(...a) : (() => { try { return new URL(...a); } catch { return null; } })()),
   };
   const classes = { URL: (a) => new URL(...a), URLSearchParams: (a) => new URLSearchParams(...a) };
-  return entries({ name: 'url', calls, classes, quiet: true });
+  // (lane w9ep) the string parameters Node declares: a file URL's string form (fileURLToPath also takes a URL), a path, a domain
+  const params = { fileURLToPath: ['string'], pathToFileURL: ['string'], domainToASCII: ['string'], domainToUnicode: ['string'], resolve: ['string', 'string'] };
+  return entries({ name: 'url', calls, classes, quiet: true, params });
 }
