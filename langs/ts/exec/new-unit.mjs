@@ -1508,6 +1508,18 @@ function rootOf(d) {
   return null;
 }
 const sourceOf = (f) => !f.isDeclarationFile && !/[\\/]node_modules[\\/]/.test(f.fileName);
+// (lane w9eh, design/w9eh-load-member-read.md) a source file the unit's load did not link (loadCandidate `graph`: the files
+// lean evaluated): the checker reads it (a declared package's own source through a tsconfig path or a workspace, a file
+// only a type names), but the run links the package as lean's fake, so none of its code runs: a read of its member is a
+// request of the fake, which its trap sees and the test's stub of the package answers. The walk does not read it. No
+// graph, or a unit's file outside it (a load under another name): every file is read. LEAN_BREAK=w9eh-unlinked-files:
+// every source file is read, as before
+function unlinkedOf(loaded, startFile) {
+  if (broken('w9eh-unlinked-files') || !loaded?.graph?.length) return () => false;
+  const linked = new Set(loaded.graph.map((f) => path.resolve(f)));
+  if (!linked.has(path.resolve(startFile.fileName))) return () => false;
+  return (f) => sourceOf(f) && !linked.has(path.resolve(f.fileName));
+}
 // (lane w9cs) a symbol every declaration of which is ambient (a `declare` statement of the program, a `declare global`
 // block, a declaration file): a type for a value the host holds, no value of the program's own
 const ambientDecl = (d) => { for (let p = d; p && !ts.isSourceFile(p); p = p.parent) { if (ts.canHaveModifiers(p) && (ts.getModifiers(p) ?? []).some((m) => m.kind === ts.SyntaxKind.DeclareKeyword)) return true; if (ts.isModuleDeclaration(p) && (p.flags & ts.NodeFlags.GlobalAugmentation)) return true; } return false; };
@@ -1557,7 +1569,7 @@ function unitWorld(reading, unit, loaded, options = null, { own = false } = {}) 
   const faked = new Set(loaded.fakes);
   // (int7 merge) what loading asked, as w9do's loadAsk reads it (its specs, the requests that closed the stubs, its answers)
   const askOf = (a) => (a ? [a.specs ? [...a.specs].sort() : null, a.closed ?? null, a.answers ?? null] : null);
-  const key = JSON.stringify([unit, own, [...faked].sort(), loadReads(loaded, faked), askOf(loaded.ask ?? loadAsk(loaded, faked)), [...(loaded.kinds ?? new Map())].sort()]);
+  const key = JSON.stringify([unit, own, [...faked].sort(), loadReads(loaded, faked), askOf(loaded.ask ?? loadAsk(loaded, faked)), [...(loaded.kinds ?? new Map())].sort(), broken('w9eh-unlinked-files') ? null : [...(loaded.graph ?? [])].sort()]); // (lane w9eh) the files the load linked: the walk reads no other
   if (!reachMemo.has(reading)) reachMemo.set(reading, new Map());
   const byOptions = reachMemo.get(reading); if (!byOptions.has(options)) byOptions.set(options, new Map());
   const memo = byOptions.get(options);
@@ -1610,7 +1622,8 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
   const out = [], walked = new Set(), roots = new Set(), files = new Set();
   const at = (n) => `${path.basename(n.getSourceFile().fileName)}:${n.getSourceFile().getLineAndCharacterOfPosition(n.getStart()).line + 1}`;
   const queue = [];
-  const enqueue = (root) => { if (!root || roots.has(root)) return; roots.add(root); const f = root.getSourceFile(); if (!sourceOf(f)) return; files.add(f); const owners = own && root === start ? reachFor(f).ownOwners(root) : reachFor(f).owners(root); for (const o of owners ?? f.statements) queue.push(o); };
+  const unlinked = unlinkedOf(loaded, start.getSourceFile()); // (lane w9eh) a source file the unit's load never linked: no code of it runs
+  const enqueue = (root) => { if (!root || roots.has(root)) return; roots.add(root); const f = root.getSourceFile(); if (!sourceOf(f) || unlinked(f)) return; files.add(f); const owners = own && root === start ? reachFor(f).ownOwners(root) : reachFor(f).owners(root); for (const o of owners ?? f.statements) queue.push(o); };
   enqueue(start);
   const walkOn = () => {
   while (queue.length && !full()) {
@@ -1641,6 +1654,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
             else if (!targets.length) { if (!member) note(`an import lean cannot follow: \`${n.text}\` (${at(n)})${surface?.why && !broken('reach-reason') ? `: ${surface.why}` : ''}`, null); }
             else for (const d of targets) {
               const df = d.getSourceFile();
+              if (unlinked(df)) continue; // (lane w9eh) a declaration in a file the load never linked: none of it runs
               if (ts.isSourceFile(d)) { if (sourceOf(df)) for (const s of df.statements) enqueue(s); continue; } // a namespace import: the module's statements
               if (!sourceOf(df)) { if (!member && !trapUse(n)) note(`a package binding \`${n.text}\` is read without a trap (${at(n)})`, spec !== null && faked.has(spec) ? [spec] : null); continue; }
               enqueue(rootOf(d));
@@ -1651,6 +1665,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
         } else {
           for (const d of sym.declarations ?? []) {
             const df = d.getSourceFile();
+            if (unlinked(df)) continue; // (lane w9eh) a member of a class of a package lean faked, read in its source: the fake's trap answers it
             if (!sourceOf(df)) { if (!member && worldGlobal(n.text) && !envRead(n) && !platformTrap(n)) note(`names ${n.text} (${at(n)})`, null); continue; } // a global the platform declares
             if (df !== f) enqueue(rootOf(d)); // a member of another file's class, a value of another file
             else if (!member && taintOf(df).has(n.text) && rootOf(d) && ts.isSourceFile(rootOf(d).parent) && !trapUse(n)) note(`${/^[aeiou]/.test(bindingKind(taintOf(df), n.text)) ? 'an' : 'a'} ${bindingKind(taintOf(df), n.text)} binding \`${n.text}\` is read without a trap (${at(n)})`, bindingKind(taintOf(df), n.text) === 'package' ? importedSpecs(df) : null);
