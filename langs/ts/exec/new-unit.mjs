@@ -1714,13 +1714,17 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
   return wrapWalk(raw, loaded);
 }
 // (lanes w9dv, w9ds, w9do, w9dy2) a walk's raw result wrapped for one load: its entries with `load` (withLoad: complete, resume,
-// early) and the load's closers (`closedBy`), read now, so a wrap after a resume sees the walk as read on; the wrap that
+// early) and the load's closers (`closedBy`, read when read: lane w9ei), so a wrap after a resume sees the walk as read on; the wrap that
 // resumes reads the walk's entries again in place and takes its `readOn`
 export function wrapWalk(w, loaded) { // exported for tests/new-unit-test.mjs (w9dv-resume-wraps)
   const r = withLoad([...w.entries], { notes: w.notes, loadSpecs: w.loadSpecs, loaded, complete: w.complete, early: w.early,
     resume: w.resume ? (over) => { const ok = w.resume || broken('w9dv-resume-wraps') ? w.resume(over) : w.complete; r.length = 0; r.push(...w.entries); if (w.readOn && r.load) r.load.readOn = w.readOn; return ok; } : null }); // the raw resume runs once per unit and nulls itself: a wrap made before another wrap resumed it reads the walk as read on (LEAN_BREAK=w9dv-resume-wraps: it calls the resume again, as before the fix)
   if (w.readOn && r.load) r.load.readOn = w.readOn;
-  const by = w.closedBy?.(); if (by) Object.defineProperty(r, 'closedBy', { value: by, enumerable: false });
+  // (lane w9ei, design/w9ei-reach-resume-budget.md) the closers read when the writer reads them, so after the resume
+  // (loadsOf): a walk the resume read on names what stopped it then (an entry no stub answers, or the writer's own bound),
+  // never the draws' bound it no longer stands at. LEAN_BREAK=w9ei-resume-closers: read at the wrap, as before
+  if (broken('w9ei-resume-closers')) { const by = w.closedBy?.(); if (by) Object.defineProperty(r, 'closedBy', { value: by, enumerable: false }); }
+  else Object.defineProperty(r, 'closedBy', { get: () => w.closedBy?.() ?? undefined, enumerable: false });
   return r;
 }
 const REACH_FIRST_OWNERS = 2048; // (lane w9dy2) the owners the walk reads in the draws before its first three entries
@@ -1792,7 +1796,9 @@ export function resumeReach(load, over) {
 // (lane w9cq) two reaches joined (a member's and its constructor's): the entries of both, each note kept
 export function joinWorld(a, b) {
   const out = [...new Set([...a, ...b])];
-  if (a.closedBy || b.closedBy) Object.defineProperty(out, 'closedBy', { value: [...new Set([...(a.closedBy ?? []), ...(b.closedBy ?? [])])], enumerable: false }); // (lane w9do)
+  const joinedBy = () => (a.closedBy || b.closedBy ? [...new Set([...(a.closedBy ?? []), ...(b.closedBy ?? [])])] : undefined);
+  if (!broken('w9ei-resume-closers')) Object.defineProperty(out, 'closedBy', { get: joinedBy, enumerable: false }); // (lane w9ei) each side's closers read after its resume
+  else if (a.closedBy || b.closedBy) Object.defineProperty(out, 'closedBy', { value: joinedBy(), enumerable: false }); // (lane w9do)
   if (!a.load || !b.load) return out;
   const join = () => { const notes = new Map(a.load.notes); for (const [k, v] of b.load.notes) notes.set(k, notes.has(k) && notes.get(k) && v ? [...new Set([...notes.get(k), ...v])] : notes.has(k) ? null : v); return notes; };
   // (lane w9ds) a resumable side: the joined reach is complete when both are, its notes joined again after the resume
