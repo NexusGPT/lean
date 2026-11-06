@@ -1693,7 +1693,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
 // resumes reads the walk's entries again in place and takes its `readOn`
 function wrapWalk(w, loaded) {
   const r = withLoad([...w.entries], { notes: w.notes, loadSpecs: w.loadSpecs, loaded, complete: w.complete, early: w.early,
-    resume: w.resume ? (over) => { const ok = w.resume(over); r.length = 0; r.push(...w.entries); if (w.readOn && r.load) r.load.readOn = w.readOn; return ok; } : null });
+    resume: w.resume ? (over) => { const ok = w.resume ? w.resume(over) : w.complete; r.length = 0; r.push(...w.entries); if (w.readOn && r.load) r.load.readOn = w.readOn; return ok; } : null }); // the raw resume runs once per unit and nulls itself: a wrap made before another wrap resumed it reads the walk as read on
   if (w.readOn && r.load) r.load.readOn = w.readOn;
   const by = w.closedBy?.(); if (by) Object.defineProperty(r, 'closedBy', { value: by, enumerable: false });
   return r;
