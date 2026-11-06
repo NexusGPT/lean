@@ -36,6 +36,10 @@ const depthOf = (path) => (path.match(/[.\[(]/g) || []).length;
 // the input. LEAN_BREAK=fake-finite-depth
 export const FAKE_DEPTH = 24, FAKE_PATH = 300;
 export const CB_DEPTH = 40; // the nesting of callbacks the world runs: a callback handed to a fake past it is not run (the tree ends there)
+// (lane w9em, design/w9em-send-draws.md) a symbol lean drew (gen.mjs, a fresh `Symbol(...)`), by the path it was drawn
+// at: both sides and every replay of a draw draw it at the same path, so the render names it the same, and a test declares
+// it once (new-test.mjs toSource) and passes it. A symbol the world made (a package's, a well-known one) is in no entry
+export const drawnSymbols = new WeakMap();
 export function makeRng(seed) {
   // the seed is scrambled first: two xorshift states from nearby seeds give nearly the same first outputs, so every
   // run's first draw (the branch of a union, an optional's presence) would fall the same way for every input
@@ -96,7 +100,7 @@ export class Environment {
     if (tspec.kind === 'function') return this.fake(`${path}#fn`, tspec.returns ? { kind: 'method', returns: tspec.returns } : null);
     const sh = this.shapes ?? {};
     const h = createHash('sha256').update(`${this.seed}:typed:${path}`).digest().readUInt32BE(0);
-    const g = generator(h, sh.defs ?? {}, sh.literals ?? [], 0, sh.strings ?? [], sh.regexes ?? []);
+    const g = generator(h, sh.defs ?? {}, sh.literals ?? [], 0, sh.strings ?? [], sh.regexes ?? [], null, null, undefined, null, null, { pool: this.inputPool ?? null, grows: false, parsed: sh.parsed ?? null }); // (lane w9em) the input's pool its arguments made, read; a string the unit parses
     const v = this.edited(path, optional && g.rng() < 0.3 ? undefined : g.gen(tspec, 0, this, path));
     this.cache.set(path, v);
     return v;
@@ -532,7 +536,11 @@ export function render(v, depth = 0, seen = new Set(), share = null) {
   if (t === 'boolean') return v;
   if (t === 'string') return withoutRoots(withoutFrames(v));
   if (t === 'bigint') return { $bigint: v.toString() };
-  if (t === 'symbol') return { $symbol: v.description ?? null }; // a symbol by its description: its identity is no value the other side can hold (each side draws and makes its own)
+  if (t === 'symbol') { // a symbol by its description: its identity is no value the other side can hold (each side draws and makes its own)
+    if (broken('w9em-drawn-symbols')) return { $symbol: v.description ?? null };
+    if (Symbol.keyFor(v) !== undefined) return { $symbol: v.description ?? null, for: true }; // (lane w9em) a registered symbol: `Symbol.for` of its key is the same symbol
+    const at = drawnSymbols.get(v); return at === undefined ? { $symbol: v.description ?? null } : { $symbol: v.description ?? null, at }; // (lane w9em) a drawn one by where it was drawn
+  }
   if (t === 'function') return v.__isFake ? { $fake: v.__fakePath } : escapeHandle(v);
   if (v.__isFake) return { $fake: v.__fakePath };
   if (depth > 6) return { $deep: true };

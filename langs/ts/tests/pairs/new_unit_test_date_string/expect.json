@@ -1,0 +1,8 @@
+{
+ "why": "lane w9em (design/w9em-send-draws.md): a string the unit hands to the platform's date parser (here through expiryOf, a function of its file, as cline#13857 send hands record.expiredAt to Date.parse in isExpiredRecord) is drawn as a date string too: the leaf the parser reads (the member expiresAt) takes, after its declared draw, a day far in the past, one far in the future or an unparsable string, each as often as the declared draw is kept. Before, every expiresAt was a word no parser reads, the unit always returned 'no expiry' and the test missed lines 12 and 13 (below the bar, no test). Now the test holds an expired case and an open one, and the clock read (Date.now) is restated as lean's instant. LEAN_BREAK=w9em-parsed-leaves: no date string is drawn, below the bar again.",
+ "candidateOnly": [
+  { "file": "candidate.ts", "unit": "access", "verdict": "NEW", "project": true, "records": [
+   { "kind": "new:proposed-test", "dialect": "vitest", "text": "1970-01-02T00:00:00.000Z", "statements": { "missed": [] }, "check": { "failed": 0, "world": 0 } },
+   { "kind": "new:proposed-test", "text": "2999-12-31T00:00:00.000Z" } ] }
+ ]
+}

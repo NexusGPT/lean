@@ -1,5 +1,5 @@
 // Lane B input generation from a spec (spec.mjs), seeded. Boundary values come first, then random ones.
-import { makeRng, namePromise } from './fake.mjs';
+import { makeRng, namePromise, drawnSymbols } from './fake.mjs';
 import { sampleRegex } from './regex-sample.mjs';
 import { reshaper, familiesOn, familiesAt, applicableFamilies } from './repr.mjs';
 import { fits } from './spec.mjs';
@@ -11,7 +11,20 @@ import { standInShape } from './declared.mjs';
 // function type's: the test passes a spy for it), or the handle as before
 const standIn = (spec, env, path) => { const shape = standInShape(spec); return shape === 'function' ? env.fake(`${path}#fn`) : env.fake(path, null, shape); };
 
-const STR_EDGE = ['', 'a', 'abc', ' ', 'x y', '0', '-1', 'ÄÖü', '日本', 'a'.repeat(64), 'twelve-chars', 'Hello, World! 2024-01-31 10:30', 'abcdefghijklmnopqrstuvwxyz'.repeat(8), 'line one\nline two', 'null', 'undefined', '  padded  ', 'a,b,c', '/path/to/file.txt', 'user@example.com'];
+// (lane w9em, design/w9em-send-draws.md) the input's pool: the strings and symbols an input's arguments hold join it as
+// they are drawn (at most POOL of each), and a later string or symbol leaf of the same input (a later argument, a key, a
+// field, a value lean's world answers the unit: a receiver's map) takes one of them, one leaf in POOL_SHARE, so a
+// `map.get(arg)`, a `set.has(arg)` or an `x.id === arg` meets the key it looks for. The choice is made on a stream of
+// its own after the declared draw, so every other value of the input is the one drawn before. A world answer reads the
+// pool its input's arguments made and adds nothing to it (it is drawn when the unit asks, in the unit's order; the pool
+// is fixed before the call, so both sides and every order meet the same answers). LEAN_BREAK=w9em-input-pool: no pool
+const POOL = 64, POOL_SHARE = 0.2;
+// a string leaf the unit hands to a parser (spec.mjs parsedLeaves: a member or a parameter read into `Date.parse`, `new
+// Date`) takes one of the parser's strings after its declared draw: each of the parser's strings (spec.mjs DATE_STRINGS: a
+// past, a future, an unparsable one) as often as the declared draw (absent, null, any word) is kept, one leaf in four
+const PARSED_SHARE = 0.75;
+export const inputPool = () => ({ strings: [], symbols: [] });
+const STR_EDGE = ['','a', 'abc', ' ', 'x y', '0', '-1', 'ÄÖü', '日本', 'a'.repeat(64), 'twelve-chars', 'Hello, World! 2024-01-31 10:30', 'abcdefghijklmnopqrstuvwxyz'.repeat(8), 'line one\nline two', 'null', 'undefined', '  padded  ', 'a,b,c', '/path/to/file.txt', 'user@example.com'];
 const NUM_EDGE = [0, 1, -1, 2, 10, 100, -100, 0.5, 1e9, Number.MAX_SAFE_INTEGER];
 
 // the walk: the generated inputs of a shaped spec (spec.mjs) that take its boundaries in order, every combination of
@@ -147,8 +160,19 @@ export function reachFamilies(spec, i) {
   return familiesAt(j, on);
 }
 
-export function generator(seed, defs = {}, literals = [], startEdge = 0, strings = [], regexes = [], walk = null, special = null, walkLen = WALK, known = null, reach = null) {
+export function generator(seed, defs = {}, literals = [], startEdge = 0, strings = [], regexes = [], walk = null, special = null, walkLen = WALK, known = null, reach = null, input = null) {
   const rng = makeRng(seed); // `reach`: the reshaper of a representation input (repr.mjs), else null
+  // (lane w9em) `input`: { pool (inputPool), grows (an argument's draw: its strings and symbols join the pool), parsed
+  // (spec.mjs parsedLeaves) }, else null; its choices use a stream of their own
+  const ipool = input?.pool && !broken('w9em-input-pool') ? input.pool : null, parsed = input?.parsed && !broken('w9em-parsed-leaves') ? input.parsed : null;
+  const prng = ipool || parsed ? makeRng((seed ^ 0x3c6ef372) >>> 0) : null;
+  const pooled = (kind, v) => { // the value a leaf of a pooled kind holds: one of the pool's, or its own draw, which joins the pool
+    const xs = ipool?.[kind]; if (!xs) return v;
+    if (xs.length && prng() < POOL_SHARE) return xs[Math.floor(prng() * xs.length)];
+    if (input.grows && xs.length < POOL && !xs.includes(v)) xs.push(v);
+    return v;
+  };
+  const parsedAt = (path) => { if (!parsed) return false; const m = path.match(/\.([A-Za-z_$][\w$]*)$/); if (m) return parsed.keys.includes(m[1]); const a = path.match(/^arg(\d+)$/); return !!a && parsed.params.includes(Number(a[1])); };
   // a listed value of a leaf in the known phase (`known` the phase index, inputsFor): a fresh copy, so neither side's call
   // writes into the other's input; undefined outside the phase or for a leaf with no list
   const listed = (holder) => (known != null && holder && Array.isArray(holder.known) && holder.known.length ? structuredClone(holder.known[known % holder.known.length]) : undefined);
@@ -218,7 +242,11 @@ export function generator(seed, defs = {}, literals = [], startEdge = 0, strings
   }
   let membersRead = false; // inside a union whose options the unit's reads shaped (an array, a record): the opaque option stands for that reader, not for a value it only converts
   function gen(spec, depth = 0, env = null, path = 'in', leaf = false) {
-    return genBoundary(spec, depth, env, path, leaf);
+    const v = genBoundary(spec, depth, env, path, leaf);
+    // (lane w9em) a parsed leaf of a union that admits a string (`expiredAt?: string | null`) holds the parser's string
+    // in its share whatever option the draw took (a string option takes it in its own case, below)
+    if (parsed && typeof v !== 'string' && spec?.kind === 'union' && admitsAnyString(spec) && parsedAt(path) && prng() < PARSED_SHARE) return parsed.strings[Math.floor(prng() * parsed.strings.length)];
+    return v;
   }
   function genBoundary(spec, depth = 0, env = null, path = 'in', leaf = false) {
     const v = gen0(spec, depth, env, path, leaf);
@@ -232,12 +260,16 @@ export function generator(seed, defs = {}, literals = [], startEdge = 0, strings
     switch (spec.kind) {
       case 'promise': { const value = gen(spec.of, depth + 1, env, path); return namePromise(env, reach && reach.on.has('thenable') ? reach.thenable(value) : reach && reach.on.has('settlement-order') ? reach.settleLater(value, reach.turn ?? 0) : Promise.resolve(value), path, { value }); } // an input promise is named by its position; on a representation input, a thenable settling to the same value, or a promise the caller settles later in the turn's order
       case 'number': return number();
-      case 'string': { if (spool.length && rng() < 0.3) return spool[Math.floor(rng() * spool.length)]; return pick(STR_EDGE, () => `v${Math.floor(rng() * 1e6).toString(36)}`); }
+      case 'string': {
+        const v = spool.length && rng() < 0.3 ? spool[Math.floor(rng() * spool.length)] : pick(STR_EDGE, () => `v${Math.floor(rng() * 1e6).toString(36)}`);
+        if (parsedAt(path) && prng() < PARSED_SHARE) return parsed.strings[Math.floor(prng() * parsed.strings.length)]; // (lane w9em) a string the unit parses
+        return pooled('strings', v); // (lane w9em) the input's pool
+      }
       case 'boolean': return rng() < 0.5;
       case 'bigint': return BigInt(Math.floor(rng() * 1000));
       // a symbol (spec.mjs symbolSpec): a unique symbol is the constant the side's module exports (env.exports, set
       // before the draw; a fake without it); any other a fresh Symbol('lean') or the registered Symbol.for of a drawn string
-      case 'symbol': { if (spec.unique) { const v = env?.exports?.[spec.unique]; return typeof v === 'symbol' ? v : env ? env.fake(path) : null; } return rng() < 0.5 ? Symbol('lean') : Symbol.for(gen({ kind: 'string' }, depth + 1, env, `${path}.description`)); }
+      case 'symbol': { if (spec.unique) { const v = env?.exports?.[spec.unique]; return typeof v === 'symbol' ? v : env ? env.fake(path) : null; } const s = rng() < 0.5 ? Symbol('lean') : Symbol.for(gen({ kind: 'string' }, depth + 1, env, `${path}.description`)); if (Symbol.keyFor(s) === undefined && !broken('w9em-drawn-symbols')) drawnSymbols.set(s, path); return pooled('symbols', s); } // (lane w9em) a fresh symbol is known by where it was drawn (fake.mjs render: a test declares it); one of the input's pool may stand in its place
       case 'null': return null;
       case 'undefined': return undefined;
       case 'literal': return spec.values[Math.floor(rng() * spec.values.length)];
@@ -297,10 +329,15 @@ export function inputsFor(spec, seed, i, env, prefix = 'arg') {
   const fams = reachFamilies(spec, i); // a representation input: the families of its turn reshape what the declared draw made
   const shaper = fams && fams.length ? Object.assign(reshaper(fams, seed * 1000003 + i, spec.strings ?? []), { turn: reachTurn(spec, i) }) : null;
   if (shaper && env && shaper.on.has('timer-order')) env.timerPerm = 1 + (reachTurn(spec, i) % 5); // the timers due at one instant fire in a legal order other than arm order (run.mjs observe and runTimers)
-  const g = generator(seed * 1000003 + i, spec.defs ?? {}, spec.literals ?? [], i, spec.strings ?? [], spec.regexes ?? [], walk, generated >= 0 && generated % SPECIAL === SPECIAL - 1 ? Math.floor(generated / SPECIAL) : null, walkLength(spec), known, shaper);
+  // (lane w9em) the input's pool: the draw's own (so a draw is the same whatever the environment drew before: program.mjs
+  // draws one input twice in one environment), joined after it to the environment's, whose world answers read it (fake.mjs
+  // typed): a constructor's arguments and the member's. `next` (run.mjs nextInputs) is the next input's draw and joins nothing
+  const pool = inputPool();
+  const g = generator(seed * 1000003 + i, spec.defs ?? {}, spec.literals ?? [], i, spec.strings ?? [], spec.regexes ?? [], walk, generated >= 0 && generated % SPECIAL === SPECIAL - 1 ? Math.floor(generated / SPECIAL) : null, walkLength(spec), known, shaper, { pool, grows: true, parsed: spec.parsed ?? null });
   const args = spec.params.map((p, k) => { const v = p.optional && g.rng() < 0.3 ? undefined : g.gen(p.spec, 0, env, `${prefix}${k}`); return g.isListed(p) ? g.listed(p) : v; }); // a listed parameter takes its listed value in the known phase, its declared draw made first
   if (shaper && shaper.on.has('proto-name-key')) spec.params.forEach((p, k) => { if (p.inputKey && typeof args[k] === 'string' && admitsAnyString(p.spec)) args[k] = shaper.keyString(args[k]); }); // a key into an object the caller passes names an Object.prototype member, its declared draw made first; a key of a literal type keeps its member
   const t = changedTurn(spec, i); if (t !== null) reachChanged(args, spec.changed, t, spec.defs ?? {}); // a changed-path input: the changed comparisons' targets after the declared draw
+  if (env && prefix !== 'next') { const to = (env.inputPool ??= inputPool()); for (const k of ['strings', 'symbols']) for (const x of pool[k]) if (to[k].length < POOL && !to[k].includes(x)) to[k].push(x); }
   return omitTrailing(args, spec.params, i);
 }
 // an optional parameter drawn absent at the end of the list is left out of the call on every other input (odd i), so

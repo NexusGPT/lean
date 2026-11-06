@@ -9,6 +9,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { inputsFor, SPECIAL } from './gen.mjs';
+import { render } from './fake.mjs';
 import { ts } from '../common.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -55,6 +56,33 @@ test('distinct slots take consecutive special values, whatever the number of sib
   // a list then a scalar: the list's elements are one slot, so the scalar takes the next value whatever the list's length
   const listThen = { params: [{ name: 'xs', spec: { kind: 'array', of: num } }, { name: 'y', spec: num }], defs: {} };
   for (const seed of SEEDS) for (const { i, turn, args } of evenTurns(listThen, seed)) assert.equal(rank(args[1]), (turn + 1) % L, `seed ${seed} input ${i}: ${args[0].length} elements, y=${args[1]}`);
+});
+
+// ---- (lane w9em, design/w9em-send-draws.md) the input's pool and a symbol's origin: a draw is the same whatever drew before ----
+const str = { kind: 'string' };
+const mapThenKey = () => ({ params: [{ name: 'table', spec: { kind: 'map', key: str, value: num } }, { name: 'id', spec: str }], defs: {} });
+const symbolSpec = () => ({ params: [{ name: 'id', spec: str }, { name: 'token', spec: { kind: 'symbol' } }], defs: {} });
+const shown = (args) => JSON.stringify(args.map((a) => render(a)));
+test('the same seed draws the same input, in a fresh environment and in one that drew before (program.mjs draws twice)', () => {
+  for (const spec of [mapThenKey(), symbolSpec(), listSpec()]) for (const seed of SEEDS) for (let i = 0; i < 30; i++) {
+    const env = { record() {}, fake: () => ({}) };
+    const a = shown(inputsFor(spec, seed, i, env)), b = shown(inputsFor(spec, seed, i, env)), c = shown(inputsFor(spec, seed, i, null));
+    assert.equal(a, b, `seed ${seed} input ${i}: a second draw in one environment differs`);
+    assert.equal(a, c, `seed ${seed} input ${i}: a draw with an environment differs from one without`);
+  }
+});
+test('the input pool: a later argument takes a key an earlier argument holds (LEAN_BREAK=w9em-input-pool: never, past the boundary words)', () => {
+  let hits = 0;
+  for (const seed of SEEDS) for (let i = 0; i < 30; i++) { const [m, id] = inputsFor(mapThenKey(), seed, i, null); if (m.has(id) && !['', 'a', 'abc', ' '].includes(id)) hits++; }
+  assert.ok(hits >= 20, `${hits} of 600 draws look up a key the map holds`);
+});
+test('a symbol lean draws renders by the path it was drawn at, the same on every draw of the input', () => {
+  for (const seed of SEEDS.slice(0, 5)) for (let i = 0; i < 30; i++) {
+    const [, s1] = inputsFor(symbolSpec(), seed, i, null), [, s2] = inputsFor(symbolSpec(), seed, i, null);
+    const r1 = render(s1), r2 = render(s2);
+    assert.deepEqual(r1, r2, `seed ${seed} input ${i}`);
+    assert.ok(Symbol.keyFor(s1) !== undefined ? r1.for === true : r1.at === 'arg1', JSON.stringify(r1));
+  }
 });
 
 // ---- the four units: a direct witness each (both sides compiled and run on one input, Object.is on the results) ----

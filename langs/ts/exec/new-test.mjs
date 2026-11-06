@@ -30,9 +30,27 @@ export const KILL_MS = 60000; // the CPU time the mutant loop may take per unit 
 
 // a rendered value (fake.mjs render) holds a value of lean's world, or one no test can restate by value
 const WORLD_TAGS = ['$fake', '$fn', '$deep', '$cycle', '$symbol'];
+// (lane w9em, design/w9em-send-draws.md) a symbol a test makes: one lean drew (fake.mjs render `at`: the test declares it
+// once, `const sym_<at> = Symbol(description)`, and passes that const wherever the draw held it, so identity holds) or a
+// registered one (`Symbol.for` of its key). A symbol the world made stays a world value. LEAN_BREAK=w9em-drawn-symbols:
+// every symbol is the world's, as before
+const madeSymbol = (v) => !!v && typeof v === 'object' && Object.hasOwn(v, '$symbol') && (typeof v.at === 'string' || v.for === true) && !broken('w9em-drawn-symbols');
+export const symbolName = (at) => `sym_${at.replace(/[^\w$]+/g, '_').replace(/_+$/, '')}`;
+// the declarations of the drawn symbols a case's values hold, in the order first met
+export function symbolDefs(c) {
+  const out = new Map(), seen = new WeakSet();
+  const walk = (v, d) => {
+    if (!v || typeof v !== 'object' || d > 16 || seen.has(v)) return; seen.add(v);
+    if (madeSymbol(v) && typeof v.at === 'string') { const n = symbolName(v.at); if (!out.has(n)) out.set(n, `const ${n} = Symbol(${v.$symbol === null ? '' : JSON.stringify(v.$symbol)});`); return; }
+    for (const x of Array.isArray(v) ? v : Object.values(v)) walk(x, d + 1);
+  };
+  for (const k of ['args', 'argsShown', 'receiver', 'worldAnswers', 'outcome', 'left', 'callbacks', 'drives', 'handed']) walk(c[k], 0);
+  return [...out.values()];
+}
 export function holdsWorld(v, depth = 0) {
   if (!v || typeof v !== 'object' || depth > 12) return false;
   if (Array.isArray(v)) return v.some((x) => holdsWorld(x, depth + 1));
+  if (madeSymbol(v)) return false;
   for (const t of WORLD_TAGS) if (Object.hasOwn(v, t)) return true;
   if (Object.hasOwn(v, '$promise') && !Object.hasOwn(v, 'settled')) return true;
   return Object.values(v).some((x) => holdsWorld(x, depth + 1));
@@ -56,6 +74,7 @@ export function toSource(v, shared = null) {
   if (Object.hasOwn(v, '$bigint')) return `${v.$bigint}n`;
   if (Object.hasOwn(v, '$date')) return v.$date === 'invalid' ? 'new Date(NaN)' : `new Date(${JSON.stringify(v.$date)})`;
   if (Object.hasOwn(v, '$regex')) return String(v.$regex);
+  if (madeSymbol(v)) return v.for ? `Symbol.for(${JSON.stringify(v.$symbol)})` : symbolName(v.at); // (lane w9em) declared by the case (symbolDefs)
   if (Object.hasOwn(v, '$map')) return `new Map([${v.$map.map(([k, x]) => `[${toSource(k, shared)}, ${toSource(x, shared)}]`).join(', ')}])`;
   if (Object.hasOwn(v, '$set')) return `new Set([${v.$set.map((x) => toSource(x, shared)).join(', ')}])`;
   if (Object.hasOwn(v, '$error')) return v.$error === 'Error' || !v.$error ? `new Error(${JSON.stringify(String(v.message ?? ''))})` : `Object.assign(new Error(${JSON.stringify(String(v.message ?? ''))}), { name: ${JSON.stringify(v.$error)} })`;
@@ -115,6 +134,7 @@ const STUB_TAGS = new Set(['$input', '$undefined','$nan', '$negativeZero', '$inf
 export function stubPrintable(v, depth = 0) {
   if (!v || typeof v !== 'object') return true;
   if (depth > 12 || holdsWorld(v)) return false;
+  if (madeSymbol(v)) return true; // (lane w9em) a symbol the test makes
   if (Array.isArray(v)) return v.every((x) => stubPrintable(x, depth + 1));
   return Object.keys(v).every((k) => (!k.startsWith('$') || STUB_TAGS.has(k)) && stubPrintable(v[k], depth + 1));
 }
@@ -163,6 +183,7 @@ export function inputHandles(args, spied = new Set()) {
     if (Array.isArray(v)) { v.forEach((x) => walk(x, d + 1)); return; }
     if (Object.hasOwn(v, '$fake') && spied.has(v.$fake)) return;
     if (Object.hasOwn(v, '$fake')) { if (/^(?:arg|ctor)\d+(?:\.[A-Za-z_$][\w$]*)*$/.test(String(v.$fake))) out.push(v.$fake); else other = true; return; } // (lane w9bj) `ctor<k>`: a constructor's argument
+    if (madeSymbol(v)) return; // (lane w9em) a symbol the test makes
     if (['$fn', '$deep', '$cycle', '$symbol'].some((t) => Object.hasOwn(v, t)) || (Object.hasOwn(v, '$promise') && !Object.hasOwn(v, 'settled'))) { other = true; return; }
     Object.values(v).forEach((x) => walk(x, d + 1));
   };
@@ -737,7 +758,7 @@ export function testText({ unit, binding, defaultExport, importFrom, dialect, ca
         else body.push(made ? `    const self = ${call};` : `    ${call};`);
       } else if (d.style === 'expect') {
         if (threw) body.push(awaits ? `    await expect(${call}).rejects.toThrow(${thrownMatcher(err).expect});` : `    expect(() => ${call}).toThrow(${thrownMatcher(err).expect});`);
-        else { const m = holdsUndefined(c.outcome.returned) ? 'toStrictEqual' : 'toEqual'; body.push(awaits ? `    await expect(${call}).resolves.${m}(${toSource(c.outcome.returned, c.shared)});` : `    expect(${call}).${m}(${toSource(c.outcome.returned, c.shared)});`); }
+        else { const m = madeSymbol(c.outcome.returned) ? 'toBe' /* (lane w9em) a symbol, by identity */ : holdsUndefined(c.outcome.returned) ? 'toStrictEqual' : 'toEqual'; body.push(awaits ? `    await expect(${call}).resolves.${m}(${toSource(c.outcome.returned, c.shared)});` : `    expect(${call}).${m}(${toSource(c.outcome.returned, c.shared)});`); }
       } else {
         if (threw) body.push(awaits ? `    await assert.rejects(${call}, ${thrownMatcher(err).assert});` : `    assert.throws(() => ${call}, ${thrownMatcher(err).assert});`);
         else body.push(`    assert.deepStrictEqual(${awaits ? `await ${call}` : call}, ${toSource(c.outcome.returned, c.shared)});`);
@@ -745,6 +766,7 @@ export function testText({ unit, binding, defaultExport, importFrom, dialect, ca
       body.push(...wroteLines(c, d.style, (v) => toSource(v, c.shared)).map((l) => `    ${l}`)); // (lane w9bj) the receiver's fields after it
     }
     const calls = callsOf(stub, dialect); body.push(...calls.lines); if (stubs) stubs.calls = (stubs.calls ?? 0) + calls.calls; // (lane w9al) the requests it made
+    pre.unshift(...symbolDefs(c).map((l) => `    ${l}`)); // (lane w9em) the symbols the case's values hold, made first
     const all = stub?.restore.length ? [...pre, '    try {', ...body.map((l) => `  ${l}`), `    } finally { ${stub.restore.join(' ')} }`] : [...pre, ...body]; // (lane w9al) a hand stub restored however the case ends
     lines.push(`  it(${JSON.stringify(name)}, ${async ? 'async ' : ''}() => {`, ...all, '  });');
   }
