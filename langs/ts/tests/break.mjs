@@ -336,6 +336,7 @@ export const MECHANISMS = {
   // lane w9dv (design/w9dv-receiver-draws.md; the pair new_unit_test_receiver_share): one switch per rule of the receiver draws' bound
   'w9dv-draw-share': 'exec/new-unit.mjs memberCases: a member caller\'s receiver kind (a share) draws nothing when the unit\'s shared receiver bound is spent before it starts, and begins a draw whenever the bound still holds, whatever its measured draws say, so one slow caller leaves a later one no draw at all; the stop names no draw time, as before',
   'w9dv-draw-clock': 'exec/new-unit.mjs memberCases: the receiver bound is charged with the reading of the member\'s reach (unitWorld) as if it were a draw, as before',
+  'w9ef-open-object': 'exec/spec.mjs recordSpec: a service type with no member of its own (Object, {}, object: the platform library\'s members only) is read whole, so a member read answers absent under lane w9ed\'s rule 2 where the real value holds the member (before, int9; three.js#35012: this.uniforms declared @type {Object})',
   'w9dv-resume-wraps': 'exec/new-unit.mjs wrapWalk: a wrap of a memoised walk made before another wrap resumed it calls the raw resume again, which ran once and nulled itself (the test writer failed: w.resume is not a function; before the int9 fix)',
   'w9dv-reach-once': 'exec/new-unit.mjs unitWorld: the reach of a unit is walked again for every load (each receiver kind, each caller), not once per reading, unit and what loading asked, as before',
   // lane w9dt (design/w9dt-stall-bound.md; pair stall_bound, tests/w9dt-stall-bound.mjs)

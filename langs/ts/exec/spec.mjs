@@ -218,7 +218,10 @@ export function specOf(file, unitName, opts = {}) {
       // type whole: `open` when a base it extends is one the program cannot resolve or an index signature admits any key,
       // so a member the type does not show may still be one of its values'. Not enumerable: the serialised spec is unchanged
       Object.defineProperty(o, 'declares', { value: props.map((x) => x.name) });
-      if (ix || checker.getIndexInfoOfType(t, ts.IndexKind.Number) || openBase(t)) Object.defineProperty(o, 'open', { value: true });
+      // (int9, w9ef-open-object) a type whose every member is the platform library's (`Object`, `{}`, `object`, a JSDoc `@type {Object}`:
+      // Object.prototype's members and nothing of its own) names no key of its values: it is open, never read whole
+      const own = (x) => !(x.declarations?.length && x.declarations.every((d) => d.getSourceFile().isDeclarationFile && /[\\/]lib\.[^\\/]*\.d\.ts$/.test(d.getSourceFile().fileName)));
+      if (ix || checker.getIndexInfoOfType(t, ts.IndexKind.Number) || openBase(t) || (!broken('w9ef-open-object') && !props.some(own))) Object.defineProperty(o, 'open', { value: true });
       { const lib = declaringModule(t); if (lib) { o.module = lib; o.symbolName = (t.aliasSymbol ?? t.symbol).name; } } // a library's own type: a model of it may answer (exec/fakes/lib, design/w2d-library-rows.md)
       seen.set(key, o); defs[key] = o;
       // a thenable (a query builder that is awaited): what `await` yields is the argument of its `then` callback

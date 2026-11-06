@@ -23,3 +23,11 @@ export function describeWide(port: WidePort): string {
   const label = (port as WidePort & { label?: unknown }).label;
   return label === undefined ? `${port.name}:${port.send('hello')}` : `${port.name} (${String(label)})`;
 }
+
+// (int9, w9ef-open-object) a parameter typed `Object` names no member of its own (Object.prototype's only), so lean cannot
+// read it whole: a member read keeps the world's answer, as describeWide's does. Before, rule 2 read `Object` as whole
+// (its declared members the library's) and answered `label` absent, where a real value holds whatever its maker set
+export function describeBag(bag: Object): string {
+  const label = (bag as Object & { label?: unknown }).label;
+  return label === undefined ? 'none' : `bag (${String(label)})`;
+}
