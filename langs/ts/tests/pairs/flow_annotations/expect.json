@@ -1,0 +1,27 @@
+{
+ "why": "(lane w9ea, design/w9ea-loader-failures.md) A JavaScript file with Flow annotations, read as TypeScript reads a JavaScript file: what TypeScript's parser rejects (the casts `(x: T)`, an exact object `{| |}`, a variance `+k`, `?T`, `opaque type`, `declare function`, `import typeof`, `new Map<K, V>()`) is blanked, every position kept (exec/flow-syntax.mjs). On the shared head the parent's load failed (`parent: load failed: \u2026: Unexpected token ':'`, ASK) and a unit no parent holds stopped at module preparation (ASK). labelOf's edit (`n > 9` to `n > 10`) is a WITNESS; labelOf, read alone as a unit no parent holds, gets a proposed test. LEAN_BREAK=w9ea-flow: nothing is blanked, both ASK again. view-*.js hold JSX besides their Flow annotations: the sandbox read every script as `.ts`, where the elements do not parse (`statement markers changed the function count`, react#35661's test files); a script that holds JSX is read as `.tsx` (exec/run.mjs loadInner). badgeText's edit (`> 99` to `>= 99`) is a WITNESS; LEAN_BREAK=w9ea-js-jsx: ASK again.",
+ "candidateOnly": [
+  {
+   "parent": "parent.js",
+   "file": "candidate.js",
+   "unit": "labelOf",
+   "verdict": "WITNESS"
+  },
+  {
+   "file": "candidate.js",
+   "unit": "labelOf",
+   "verdict": "NEW",
+   "records": [
+    {
+     "kind": "new:proposed-test"
+    }
+   ]
+  },
+  {
+   "parent": "view-parent.js",
+   "file": "view-candidate.js",
+   "unit": "badgeText",
+   "verdict": "WITNESS"
+  }
+ ]
+}

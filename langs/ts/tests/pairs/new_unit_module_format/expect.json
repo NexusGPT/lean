@@ -1,0 +1,9 @@
+{
+ "why": "(lane w9ea, design/w9ea-loader-failures.md) A file's module format by its extension and the nearest package.json `type`, the rule Node and TypeScript use (exec/new-unit.mjs moduleFormat), on the writer's path, where lean's loader linked every file as an ES module. cjs/unit.js (a CommonJS package: `require`, `module.exports = { grow }`) and cts/unit.cts (`require` in a .cts file) loaded with `require is not defined` / `exports is not defined` (ASK(CommonJS wrapper)); now TypeScript's CommonJS emit runs in an ES module that links each literal `require` (commonJsFacade), `module.exports = { grow }` exports grow (exportKind), and each gets a proposed test. esm/unit.mts's proposed test imports `./unit`, which neither TypeScript's nodenext resolution nor Node's finds; the runner resolves it by its extension list (runnerResolved), so the self-check passes. esm/required.js calls require in a `type: module` package: Node refuses it, so lean keeps ASK(CommonJS wrapper). LEAN_BREAK=w9ea-commonjs: the two CommonJS units ASK again; LEAN_BREAK=w9ea-runner-resolution: the .mts unit's self-check fails (new:coverage).",
+ "candidateOnly": [
+  { "file": "cjs/unit.js", "unit": "grow", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "text": "import { grow } from './unit.js';" }] },
+  { "file": "cts/unit.cts", "unit": "grow2", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test" }] },
+  { "file": "esm/unit.mts", "unit": "grow", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "text": "import { grow } from './unit';" }] },
+  { "file": "esm/required.js", "unit": "twice", "verdict": "ASK", "project": true, "environmentClass": "CommonJS wrapper" }
+ ]
+}

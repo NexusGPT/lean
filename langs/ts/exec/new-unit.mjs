@@ -29,6 +29,7 @@ import { boundNow } from './cpu-clock.mjs'; // (lane w9cx) the receiver draws' b
 import { FAR_GUARD } from './cpu-bounds.mjs';
 import { aliasTarget as configAlias, environmentRow, hostObjects } from './environment.mjs'; // (lane w9cy) the environment the repository's own tests run in, read off its test configuration
 import { asRunnerReads, noteGuards, notedGuards, resetNoted } from './entry-guard.mjs'; // (lane w9dl) the run-as-main guards of a module, read as the runner reads them
+import { flowStripped } from './flow-syntax.mjs'; // (lane w9ea) a JavaScript file's Flow annotations, read as TypeScript reads a JavaScript file (design/w9ea-loader-failures.md)
 
 const here = fileURLToPath(import.meta.url);
 const compile = { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020, experimentalDecorators: true, emitDecoratorMetadata: false, importHelpers: false, jsx: ts.JsxEmit.ReactJSX };
@@ -38,6 +39,9 @@ class LoadFailure extends Error {
   constructor(error, details) { super(error?.message ?? String(error)); this.original = error; Object.assign(this, details); }
 }
 const testModule = file => /(?:^|[/\\])__tests__(?:[/\\]|$)|\.(?:spec|test)\./.test(file);
+// (lane w9ea, design/w9ea-loader-failures.md) a file the runner collects by its name: its top level registers cases. A
+// module under a test folder that no such name marks is a helper of the tests, loaded as any module a test imports
+const testFile = file => /\.(?:spec|test)\.[^/\\]*$/.test(file);
 // assetModule, generatedOutput, installedPath: exec/world.mjs (lane w9cs), the one reading of a module the checkout lacks
 function aliasTargets(specifier, options) {
   return Object.entries(options.paths ?? {}).filter(([key]) => {
@@ -51,6 +55,98 @@ function sourceSpecifier(specifier, options) {
   const targets = aliasTargets(specifier, options);
   return targets.length > 0 && targets.every(target => !installedPath(target));
 }
+
+const RUNNER_EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'];
+function runnerResolved(specifier, from) {
+  if (!specifier.startsWith('.') && !path.isAbsolute(specifier)) return null;
+  const at = path.resolve(path.dirname(from), specifier);
+  const isFile = (p) => virtualFiles.has(p) || (() => { try { return fs.statSync(p).isFile(); } catch { return false; } })();
+  return [...RUNNER_EXTENSIONS.map((e) => at + e), ...RUNNER_EXTENSIONS.map((e) => path.join(at, `index${e}`))].find(isFile) ?? null;
+}
+// (lane w9ea, design/w9ea-loader-failures.md) a file's module format, the rule Node and TypeScript use: `.mjs`/`.mts` ES
+// module, `.cjs`/`.cts` CommonJS, any other by the `type` of the nearest package.json (`module`, else CommonJS)
+const packageTypes = new Map();
+function packageType(dir) {
+  if (packageTypes.has(dir)) return packageTypes.get(dir);
+  let type;
+  const manifest = path.join(dir, 'package.json');
+  if (fs.existsSync(manifest)) { try { type = JSON.parse(fs.readFileSync(manifest, 'utf8')).type === 'module' ? 'module' : 'commonjs'; } catch { type = 'commonjs'; } }
+  else { const up = path.dirname(dir); type = up === dir ? 'commonjs' : packageType(up); }
+  packageTypes.set(dir, type);
+  return type;
+}
+export function moduleFormat(file) {
+  if (/\.m[jt]sx?$/.test(file)) return 'module';
+  if (/\.c[jt]sx?$/.test(file)) return 'commonjs';
+  return packageType(path.dirname(path.resolve(file)));
+}
+// the CommonJS wrapper's names the code uses as free names: a call of `require`, `module.exports`, `exports.x`, a
+// TypeScript `import x = require('y')`; a file that binds the name itself at its top does not use the wrapper's
+function usesWrapper(sf) {
+  const own = new Set();
+  for (const st of sf.statements) {
+    if (ts.isVariableStatement(st)) for (const d of st.declarationList.declarations) { if (ts.isIdentifier(d.name)) own.add(d.name.text); }
+    else if ((ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st)) && st.name) own.add(st.name.text);
+    else if (ts.isImportDeclaration(st) && st.importClause) { const c = st.importClause; if (c.name) own.add(c.name.text); if (c.namedBindings) { if (ts.isNamespaceImport(c.namedBindings)) own.add(c.namedBindings.name.text); else for (const e of c.namedBindings.elements) own.add(e.name.text); } }
+  }
+  let uses = false;
+  const free = (n, name) => ts.isIdentifier(n) && n.text === name && !own.has(name);
+  const visit = (n) => {
+    if (uses) return;
+    if (ts.isImportEqualsDeclaration(n) && ts.isExternalModuleReference(n.moduleReference)) uses = true;
+    else if (ts.isCallExpression(n) && free(n.expression, 'require') && n.arguments.length === 1) uses = true;
+    else if (ts.isPropertyAccessExpression(n) && free(n.expression, 'require')) uses = true; // require.resolve, require.cache
+    else if (ts.isPropertyAccessExpression(n) && ((free(n.expression, 'module') && n.name.text === 'exports') || free(n.expression, 'exports'))) uses = true;
+    else ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return uses;
+}
+// an ES module that runs a CommonJS emit as its wrapper would: each literal `require('x')` linked as `import * as`,
+// `require` answering the module's exports (a CommonJS module's `module.exports`, else a module that exports a default
+// alone its default, else its namespace), `module.exports` the default export and each name the code assigns on it a
+// named export, as Node's CommonJS export reading lists them. A require of a computed name throws, named
+// `resolve(spec)`: lean's resolution of a specifier from the file, a repository file or null: `require.resolve('x')`
+// answers it, as Node answers in this checkout (a package the checkout does not install: MODULE_NOT_FOUND)
+function commonJsFacade(cjs, abs, resolve) {
+  const out = ts.createSourceFile(`${abs}.commonjs.js`, cjs, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const specs = [], named = new Set(), resolved = new Map();
+  const literal = (n) => n.arguments.length === 1 && ts.isStringLiteralLike(n.arguments[0]) ? n.arguments[0].text : null;
+  const visit = (n) => {
+    if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === 'require' && literal(n) !== null && !specs.includes(literal(n))) specs.push(literal(n));
+    if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && ts.isIdentifier(n.expression.expression) && n.expression.expression.text === 'require' && n.expression.name.text === 'resolve' && literal(n) !== null) resolved.set(literal(n), resolve(literal(n)));
+    ts.forEachChild(n, visit);
+  };
+  visit(out);
+  const exportsOf = (e) => (ts.isIdentifier(e) && e.text === 'exports') || (ts.isPropertyAccessExpression(e) && ts.isIdentifier(e.expression) && e.expression.text === 'module' && e.name.text === 'exports');
+  const assigned = (e) => {
+    if (!ts.isBinaryExpression(e) || e.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return;
+    if (ts.isPropertyAccessExpression(e.left) && exportsOf(e.left.expression)) named.add(e.left.name.text);
+    else if (exportsOf(e.left) && ts.isObjectLiteralExpression(e.right)) for (const p of e.right.properties) { if ((ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p) || ts.isMethodDeclaration(p)) && p.name && (ts.isIdentifier(p.name) || ts.isStringLiteralLike(p.name))) named.add(p.name.text); }
+    assigned(e.right);
+  };
+  for (const st of out.statements) {
+    if (!ts.isExpressionStatement(st)) continue;
+    const e = st.expression;
+    assigned(e);
+    if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && e.expression.name.text === 'defineProperty' && e.arguments.length >= 2 && exportsOf(e.arguments[0]) && ts.isStringLiteralLike(e.arguments[1])) named.add(e.arguments[1].text);
+  }
+  const names = [...named].filter((n) => /^[A-Za-z_$][\w$]*$/.test(n) && n !== 'default' && n !== '__esModule' && n !== CJS_MODULE);
+  let st = '__lean_cjs'; while (cjs.includes(st)) st += '_';
+  return [
+    ...specs.map((spec, i) => `import * as ${st}_r${i} from ${JSON.stringify(spec)};`),
+    `const ${st}_required = new Map([${specs.map((spec, i) => `[${JSON.stringify(spec)}, ${st}_r${i}]`).join(', ')}]);`,
+    `function require(specifier) { if (!${st}_required.has(specifier)) throw new Error("Cannot find module '" + specifier + "': a require whose name the code computes, which lean's loader does not link"); const ns = ${st}_required.get(specifier); if (Object.prototype.hasOwnProperty.call(ns, ${JSON.stringify(CJS_MODULE)})) return ns.${CJS_MODULE}.exports; const keys = Object.keys(ns); return keys.length === 1 && keys[0] === 'default' ? ns.default : ns; }`,
+    `const ${st}_resolved = new Map(${JSON.stringify([...resolved])});`,
+    `require.resolve = function (specifier) { const file = ${st}_resolved.get(specifier); if (file) return file; const e = new Error("Cannot find module '" + specifier + "' (require.resolve: a package the checkout does not install, or a name the code computes)"); e.code = 'MODULE_NOT_FOUND'; throw e; };`,
+    'var module = { exports: {} }; var exports = module.exports;',
+    cjs,
+    `export { module as ${CJS_MODULE} };`,
+    'export default module.exports;',
+    ...names.map((n) => `var ${st}_x_${n} = module.exports.${n}; export { ${st}_x_${n} as ${n} };`),
+  ].join('\n');
+}
+const CJS_MODULE = '__lean_cjs_module'; // the facade's own export: an importer's `require` reads `module.exports` through it
 
 // (lane w9cy) the environment reading of the unit being loaded (loadCandidate): its test configuration's aliases are the
 // loader's resolution before TypeScript's, as the runner resolves them; the row of the last unit run (runNew)
@@ -88,6 +184,12 @@ function resolveModule(specifier, from, options) {
     const file = req.resolve(specifier);
     return (specifier.startsWith('.') || path.isAbsolute(specifier)) && !installedPath(file) ? { file } : { external: specifier };
   } catch (error) {
+    // (lane w9ea, design/w9ea-loader-failures.md) a relative specifier neither TypeScript's resolution nor Node's finds
+    // resolves as the test runners resolve it (vite's and jest's extension lists): the path with a source extension, or
+    // its folder's index file, on disk or virtual (a proposed test's `./unit` for a unit.mts or unit.cts).
+    // LEAN_BREAK=w9ea-runner-resolution: unresolved, as before
+    const runner = !broken('w9ea-runner-resolution') && runnerResolved(specifier, from);
+    if (runner) return { file: runner };
     const local = sourceSpecifier(specifier, options);
     const environmentClass = !['MODULE_NOT_FOUND', 'ERR_MODULE_NOT_FOUND'].includes(error.code) ? 'module resolution' : generatedOutput(specifier) || found?.resolvedFileName.match(/\.d\.[cm]?ts$/) ? 'missing generated output' : assetModule(specifier) ? 'build asset' : !local ? 'undeclared external package' : null;
     // (lane w9cs) the kind of the module the checkout lacks (world.mjs lackingKind): every kind but `missing` is the
@@ -307,7 +409,10 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
   }
   function moduleFor(abs) {
     abs = path.resolve(abs);
-    if (testModule(abs) && !extra.allow?.has(abs)) throw new LoadFailure(new Error(`test module: ${abs}`), { phase: 'scope', environmentClass: 'test module' });
+    // under a test file's load (`extra.allow`) only another test file is refused; a unit's own reach refuses every module
+    // of a test folder, as before. LEAN_BREAK=w9ea-test-helper: a test's helper under its test folder is refused too
+    const refusedTest = extra.allow && !broken('w9ea-test-helper') ? testFile(abs) : testModule(abs);
+    if (refusedTest && !extra.allow?.has(abs)) throw new LoadFailure(new Error(`test module: ${path.relative(path.dirname(path.resolve(file)), abs) || abs}`), { phase: 'scope', environmentClass: 'test module' }); // named from the loaded file's folder: a record's reason (cut at 200) keeps the module's own name, not a run folder's
     if (cache.has(abs)) return cache.get(abs);
     if (/\.json$/.test(abs)) {
       const value = JSON.parse(fs.readFileSync(abs, 'utf8'));
@@ -316,7 +421,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
     }
     let compiled = sources.get(abs);
     if (!compiled) {
-      const src = asRunnerReads(virtualFiles.get(abs) ?? fs.readFileSync(abs, 'utf8'), abs, activeReading, virtualFiles.has(abs) ? null : env.environmentDid); // (lane w9dl) a run-as-main guard is false under the runner the environment states (exec/entry-guard.mjs)
+      const src = asRunnerReads(flowStripped(virtualFiles.get(abs) ?? fs.readFileSync(abs, 'utf8'), abs), abs, activeReading, virtualFiles.has(abs) ? null : env.environmentDid); // (lane w9dl) a run-as-main guard is false under the runner the environment states (exec/entry-guard.mjs); (lane w9ea) a Flow file's annotations TypeScript rejects are blanked (exec/flow-syntax.mjs)
       const sf = ts.createSourceFile(abs, src, ts.ScriptTarget.Latest, true);
       // literal dynamic imports are checked even when their branch is not drawn; their modules are not evaluated here
       let commonjs = /\.c[jt]s$/.test(abs);
@@ -330,7 +435,18 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
       }
       literals(sf);
       const names = [...new Set([...topLevelFunctions(sf).values()].map(u => u.className ?? u.name))].filter((name) => /^[A-Za-z_$][\w$]*$/.test(name)); // the module's own bindings: a callback or a literal member (`describe()#1`, `ops.add`) is reached through its holder, never by name
-      let js = ts.transpileModule(src, { compilerOptions: compile, fileName: abs, ...(newProbes && newProbes.abs === abs ? { transformers: { before: [branchMarks(newProbes.entry.table, abs, newProbes.stateName, newProbes.entry.reach)] } } : {}) }).outputText;
+      const emit = (module, fileName = abs) => ts.transpileModule(src, { compilerOptions: { ...compile, module }, fileName, ...(newProbes && newProbes.abs === abs ? { transformers: { before: [branchMarks(newProbes.entry.table, abs, newProbes.stateName, newProbes.entry.reach)] } } : {}) }).outputText;
+      // (lane w9ea, design/w9ea-loader-failures.md) a file whose module format is CommonJS (moduleFormat: its extension,
+      // else the nearest package.json `type`) and whose code uses the wrapper's names (`require`, `module.exports`,
+      // `exports.x`) is read in its own format: TypeScript's CommonJS emit inside an ES module that links each literal
+      // `require` as an import and exports `module.exports` (commonJsFacade). A file written as an ES module is emitted as
+      // one whatever its extension, as the test runners emit it: a `.cts`/`.cjs` name is not handed to the emit, which
+      // would make it CommonJS. LEAN_BREAK=w9ea-commonjs: every file emitted as ESM under its own name, so a `require`
+      // fails the load (ASK(CommonJS wrapper): require is not defined), as before
+      const facade = !broken('w9ea-commonjs') && moduleFormat(abs) === 'commonjs' && usesWrapper(sf);
+      if (facade) commonjs = true;
+      const resolveFile = (spec) => { try { return resolveModule(spec, abs, options).file ?? null; } catch { return null; } };
+      let js = facade ? commonJsFacade(emit(ts.ModuleKind.CommonJS), abs, resolveFile) : emit(compile.module, broken('w9ea-commonjs') ? abs : abs.replace(/\.c([jt]sx?)$/, '.$1'));
       const wrapper = wrapperPrelude(js, abs); if (wrapper) js = `${wrapper}\n${js}`; // (lane w9cs) __dirname and __filename, the loader's own, bound in a module loaded as ESM (world.mjs)
       let unitSlot = '__lean_units'; while (src.includes(unitSlot)) unitSlot += '_';
       // a module whose top level awaits (a script that asks a server, then polls it): the harness reads its units while
@@ -1242,6 +1358,22 @@ export function exportKind(reading, unit) {
     for (const st of sf.statements) {
       if (ts.isExportAssignment(st) && !st.isExportEquals && ts.isIdentifier(st.expression) && st.expression.text === name) return 'default';
       if (ts.isExportDeclaration(st) && st.exportClause && ts.isNamedExports(st.exportClause) && !st.moduleSpecifier) for (const el of st.exportClause.elements) if ((el.propertyName ?? el.name).text === name) return el.name.text;
+    }
+    // (lane w9ea) a CommonJS module's exports (commonJsFacade exports them by these names): `module.exports = name`,
+    // `module.exports = { key: name }`, `exports.key = name`, `module.exports.key = name`. LEAN_BREAK=w9ea-commonjs: none
+    if (!broken('w9ea-commonjs') && moduleFormat(sf.fileName) === 'commonjs' && usesWrapper(sf)) {
+      const exportsOf = (e) => (ts.isIdentifier(e) && e.text === 'exports') || (ts.isPropertyAccessExpression(e) && ts.isIdentifier(e.expression) && e.expression.text === 'module' && e.name.text === 'exports');
+      const isName = (e) => e && ts.isIdentifier(e) && e.text === name;
+      for (const st of sf.statements) {
+        const e = ts.isExpressionStatement(st) && ts.isBinaryExpression(st.expression) && st.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken ? st.expression : null;
+        if (!e) continue;
+        if (ts.isPropertyAccessExpression(e.left) && exportsOf(e.left.expression) && isName(e.right)) return e.left.name.text;
+        if (exportsOf(e.left) && isName(e.right)) return 'default';
+        if (exportsOf(e.left) && ts.isObjectLiteralExpression(e.right)) for (const p of e.right.properties) {
+          if (ts.isShorthandPropertyAssignment(p) && p.name.text === name) return name;
+          if (ts.isPropertyAssignment(p) && isName(p.initializer) && (ts.isIdentifier(p.name) || ts.isStringLiteralLike(p.name))) return p.name.text;
+        }
+      }
     }
     return false;
   } catch { return null; }

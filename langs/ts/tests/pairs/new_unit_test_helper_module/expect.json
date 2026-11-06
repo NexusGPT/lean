@@ -1,0 +1,8 @@
+{
+ "why": "(lane w9ea) A test the PR adds under a test folder (`__tests__/`) imports a helper module beside it (`./support/cases`): a module no runner collects (its name holds no `.test.`/`.spec.`), which the runner loads as any module the test imports. Lean's loader refused every file under a test folder as a test module (`the test file did not load: test module: …/__tests__/support/cases.ts`), so the PR's test never ran. Under a test file's load a helper loads; a file named as a test file (`./candidate.test`, imported by shared.test.ts) stays refused, as the runner collects it on its own. slugOf's test fails against the candidate (a new:test); wordsOf's passes. LEAN_BREAK=w9ea-test-helper: every file under a test folder is refused again.",
+ "candidateOnly": [
+  { "file": "candidate.ts", "unit": "slugOf", "verdict": "NEW", "inputs": 30, "tests": ["__tests__/candidate.test.ts"], "records": [{ "kind": "new:test", "file": "candidate.test.ts", "test": "slugOf > joins the words with a dash", "error": { "assertion": "expected \"hello_world\" to be \"hello-world\"" } }] },
+  { "file": "candidate.ts", "unit": "wordsOf", "verdict": "NEW", "inputs": 30, "tests": ["__tests__/candidate.test.ts"], "absent": ["new:test", "new:coverage"] },
+  { "file": "candidate.ts", "unit": "wordsOf", "verdict": "NEW", "inputs": 30, "tests": ["__tests__/shared.test.ts"], "records": [{ "kind": "new:coverage", "phase": "test", "reason": "the test file did not load: test module:" }], "absent": ["new:test"] }
+ ]
+}

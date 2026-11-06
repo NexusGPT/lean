@@ -28,6 +28,7 @@ import { repositoryModule, bootstrapGlobal, repositoryRows } from './repo-map.mj
 import { environmentOf, environmentGlobals, setupFiles as environmentSetup, environmentRows } from './environment.mjs'; // (lane w9cy) the environment the repository's own tests run in, read off its test configuration (design/w9cy-environment-from-test-setup.md)
 import { noteWorld, worldRows, mergeWorldRows, pathKind, globalKind } from './world.mjs'; // (lane w9cs) one model of a value from the outside world: the pair row's provenance rows (design/w9cs-world-model.md rule 5)
 import { asRunnerReads } from './entry-guard.mjs'; // (lane w9dl) the run-as-main guards of a module, read as the runner reads them (design/w9dl-entry-guard.md)
+import { flowStripped, holdsJsx } from './flow-syntax.mjs'; // (lane w9ea) a JavaScript file's Flow annotations, read as TypeScript reads a JavaScript file (design/w9ea-loader-failures.md)
 import { ts, loadProgram, topLevelFunctions, aliasTarget, literalMemberUnits, enclosingUnitName, MODULE_UNIT, moduleStatements, fileClassFieldsDefine } from '../common.mjs';
 import { Environment, render, renderTree, renderDrawn, programConstructor, programBuilt, BudgetError, promiseName, withSite, rememberFunctionSource, setRoots, bindRealm, ownFunction, resetEscapes, openEscapes, closeEscapes, escapeEntry, escapeKey, undecidedDrives, undrivenOf, pauseEscapes, resumeEscapes, canonHandles , enterWorld, behaviouralGlobals } from './fake.mjs';
 import { specOf, findValues, readValues, argsFor, fits } from './spec.mjs';
@@ -809,13 +810,16 @@ export function sandbox(env, root) {
     try { if (!wasLoading) installEnvironment(abs); const out = loadDefining(abs); if (!wasLoading && env.exports === undefined) env.exports = out; return out; } finally { env.loading = wasLoading; crumb.loading = wasCrumb; if (!wasLoading) resetEscapes(env); } // the module has loaded: the unit's functions are numbered from here (fake.mjs resetEscapes)
   }
   function loadInner(abs) {
-    const src = asRunnerReads(virtualFiles.get(abs) ?? fs.readFileSync(abs, 'utf8'), abs, env.environment, virtualFiles.has(abs) ? null : env.environmentDid); // (lane w9dl) a run-as-main guard is false under the runner the environment states (exec/entry-guard.mjs)
+    const src = asRunnerReads(flowStripped(virtualFiles.get(abs) ?? fs.readFileSync(abs, 'utf8'), abs), abs, env.environment, virtualFiles.has(abs) ? null : env.environmentDid); // (lane w9dl) a run-as-main guard is false under the runner the environment states (exec/entry-guard.mjs); (lane w9ea) a Flow file's annotations TypeScript rejects are blanked (exec/flow-syntax.mjs)
     // a script file is read as TypeScript so its imports become requires; a file whose extension fixes its module format
     // (`.mts` ESM, `.cts` CommonJS) is emitted in this loader's format, CommonJS, as a `.ts` file is: TypeScript emits a
     // `.mts` file as ESM whatever `module` says, and its `import` failed the wrapper's load (lane w9di,
     // design/w9di-asks.md). LEAN_BREAK=w9di-format-emit: the file's own extension names the emit, as before
     const scriptExt = broken('w9di-format-emit') ? /\.(mjs|cjs|js)$/ : /\.(mjs|cjs|js|mts|cts)$/;
-    const tsName = scriptExt.test(abs) ? abs.replace(scriptExt, '.ts') : abs;
+    // (lane w9ea, design/w9ea-loader-failures.md) a script that holds JSX (a `.js` component, a React test) is read as
+    // `.tsx`: as `.ts` its elements do not parse and the marks moved (`statement markers changed the function count`).
+    // LEAN_BREAK=w9ea-js-jsx: every script read as `.ts`, as before
+    const tsName = scriptExt.test(abs) ? abs.replace(scriptExt, !broken('w9ea-js-jsx') && holdsJsx(src) ? '.tsx' : '.ts') : abs;
     const src2 = src.replace(/\bimport\.meta\.url\b/g, JSON.stringify('file://' + abs)).replace(/\bimport\.meta\b/g, '({})'); // a script's import.meta under CommonJS
     const compiled = compileWithSites(src2, tsName, abs);
     if (env.classFieldsDefine === undefined) env.classFieldsDefine = compiled.define; // the unit's file loads first: its emit mode is the record's

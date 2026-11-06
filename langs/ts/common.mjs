@@ -8,9 +8,14 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import fs from 'node:fs';
 import { projectConfigOf } from './project-config.mjs'; // the tsconfig that covers a file (lane w9cr)
+import { flowStripped } from './exec/flow-syntax.mjs';
 
 const require = createRequire(import.meta.url);
 export const ts = require('./vendor/typescript/lib/typescript.js');
+// (lane w9ea, design/w9ea-loader-failures.md) a program reads a JavaScript file with Flow annotations as the loaders do
+// (exec/run.mjs loadInner, exec/new-unit.mjs moduleFor): the annotations TypeScript's parser rejects blanked, every
+// position kept, so the units, the reach probes and the loaded module read one text
+if (!ts.sys.leanFlow) { const read = ts.sys.readFile; ts.sys.readFile = (file, encoding) => { const text = read.call(ts.sys, file, encoding); return text === undefined ? text : flowStripped(text, file); }; ts.sys.leanFlow = true; }
 export const here = path.dirname(fileURLToPath(import.meta.url));
 
 export const COMPILER_OPTIONS = {
