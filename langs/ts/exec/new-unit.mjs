@@ -1461,6 +1461,7 @@ function loadReads(loaded, faked) {
   for (const t of loaded.loadTrace ?? []) {
     const { op, path: p } = t;
     if (linkerOrRunner(t, loaded)) continue;
+    if (!broken('w9ek-console-load') && consoleRequest(op, p)) continue; // (lane w9ek) the console is the platform's: loading asked the world nothing by it
     if (broken('w9dj-link-reads')) { const link = op === 'get' && [...faked].some((f) => p.startsWith(`module:${f}.`) && !p.slice(`module:${f}.`.length).includes('.')); if (link && !linkReads.has(p)) { linkReads.add(p); continue; } }
     out.push(`loading: ${op} ${p}`); if (out.length >= 3) break;
   }
@@ -1740,6 +1741,14 @@ const STUB_NAMES = /^names fetch \(/; // a global the writer stubs by name (new-
 // each as lean answered it at load (fake.mjs readAnswer); the read of the namespace on the way (`process.env`) is no request
 // of its own). Any other request of a model (a file read, a spawn, a call) or of no faked module keeps closing them (rule 3).
 // LEAN_BREAK=w9do-load-answers: no read is restated, as before
+// (lane w9ek, design/w9ek-console-load.md) a request of the console at load: a read of it or of a method (`console.warn`
+// held as a value) or an output line (a bundle's deprecation warning printed as it loads, three.js build/three.tsl.js). The
+// console is the platform's under lean (its console model, world.mjs) and under the repository's runner alike: the request
+// asks the world nothing a test must stub, as a console call at run is a script's output (new-test.mjs isOutput, lane
+// w9bg). LEAN_BREAK=w9ek-console-load: the request closes the load stubs, as before
+const CONSOLE_READ = /^module:console(?:\.[A-Za-z_$][\w$]*)?$/;
+const CONSOLE_LINE = /^module:console\.(?:log|info|warn|error|debug|trace|group|groupEnd|groupCollapsed|table|dir|dirxml|time|timeEnd|timeLog|count|countReset|assert)$/;
+const consoleRequest = (op, p) => (op === 'get' && CONSOLE_READ.test(p)) || (op === 'call' && CONSOLE_LINE.test(p));
 function loadAsk(loaded, faked) {
   const linkReads = new Set(), specs = new Set(), modelled = new Set(loaded.modelled ?? []), closed = new Set(), answers = new Map();
   const trace = (loaded.loadTrace ?? []).filter((t) => !linkerOrRunner(t, loaded)); // (lane w9dj) the linker's read, the runner's surface: no request of the program
@@ -1757,6 +1766,7 @@ function loadAsk(loaded, faked) {
   };
   trace.forEach((t, k) => {
     const { op, path: p } = t;
+    if (!broken('w9ek-console-load') && consoleRequest(op, p)) return; // (lane w9ek) the console is the platform's: neither a closer nor an answer
     const spec = modelled.has(p) ? null : [...faked].filter((f) => p === `module:${f}` || p.startsWith(`module:${f}.`)).sort((a, b) => b.length - a.length)[0];
     if (!spec) { // a behavioural fake answered it (a file read, the process), or no module the run linked did: a value no handle stub restates, unless the test restates the read
       const r = restated(t, k);

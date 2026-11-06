@@ -1,0 +1,6 @@
+{
+ "why": "lane w9ek: a read of a console method at module load (`const warn = console.warn`) is answered by the platform the test runs on, not by a stub. Before, loadAsk closed the load stubs on `get module:console.warn` (a function is no plain value a member stub restates), so every case of a unit whose file read a console method at load was refused (the unit's reach: loading: get module:console.warn; three.js#34402: 10 units). Now the read is the platform's, as a console call is a script's output (lane w9bg), and the test is written. LEAN_BREAK=w9ek-console-read: the read closes the load stubs again.",
+ "candidateOnly": [
+  { "file": "candidate.ts", "unit": "doubled", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "expect(doubled(", "check": { "failed": 0, "world": 0 }, "statements": { "missed": [] } }] }
+ ]
+}
