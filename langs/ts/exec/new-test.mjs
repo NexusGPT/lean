@@ -455,8 +455,8 @@ function inputsOf(c, D, before, targets, out) {
     restated.set(root, name);
     before.push(`const ${name} = ${print(tree, name)};`);
   }
-  return restated;
   if (roots.size) { c.argsShown = inputArgs(c.args, [...roots.keys()]); if (c.receiver?.args) c.receiver.argsShown = inputArgs(c.receiver.args, [...roots.keys()]); for (const r of roots.keys()) out.surfaces.add(r === 'this' ? 'receiver' : c.made?.includes(r) ? 'answered-handle' : 'input'); }
+  return restated;
 }
 // (lane w9ec) the path of a member or an element below a handle's path, and the paths that name one element (`[i]` as the
 // iterator yields it, `.i` as an index read)
