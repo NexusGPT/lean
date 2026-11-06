@@ -1,0 +1,6 @@
+{
+ "why": "lane w9ec (design/w9ec-handle-lists.md): a handle lean's world made, iterated, is a list of its elements. files.ts asks files-sdk (declared, not installed) for a folder's files and walks them with for…of, asking the package of each; lean answers the call with one of its handles, which iterates as its drawn elements (fake.mjs listSize, answer(path[i])). The writer's record now holds the list's shape and each element yielded, so the test restates the handle as an array of its elements (an element the unit only hands on is an empty object) and asserts the package was handed that element (`input_module_files_sdk_listFiles_1[0]`). Red on 21bb60264b: the literal is `{}`, every case on a handle is dropped as a handle's outcome, and the loop's count is below the bar. LEAN_BREAK=w9ec-list-reads: the record holds no list read, as before; LEAN_BREAK=w9ec-held-handle: an element held unread is refused, and no case asserts the element handed on.",
+ "candidateOnly": [
+  { "file": "files.ts", "unit": "countLarge", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "expect(stub_files_sdk.isLarge).toHaveBeenNthCalledWith(1, input_module_files_sdk_listFiles_1[0]);", "check": { "failed": 0, "world": 0 } }] }
+ ]
+}

@@ -1,0 +1,6 @@
+{
+ "why": "lane w9ec (design/w9ec-handle-lists.md): a handle read both by name and as a list restates as the shape the reads show. shelf.ts asks shelf-sdk (declared, not installed) for a shelf, iterates its books (each read by name) and reads its title; the test restates the handle as an array of its elements with its named members assigned onto it (`Object.assign([...], { title: ... })`). Red on 21bb60264b: the literal is `{}` (the read of `title` below the handle the world made is taken for the package's, and the iteration is unrecorded), so `for…of` throws not iterable and the cases are dropped. LEAN_BREAK=w9ec-list-literal: a read by index and a list read are refused, as before. (Under LEAN_BREAK=w9ec-list-reads the pair still passes: each book is read by name through its element's path, `openShelf()#1[0].label`, so the reads alone show the elements.)",
+ "candidateOnly": [
+  { "file": "shelf.ts", "unit": "summary", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "const input_module_shelf_sdk_openShelf_1 = Object.assign([", "check": { "failed": 0, "world": 0 } }] }
+ ]
+}

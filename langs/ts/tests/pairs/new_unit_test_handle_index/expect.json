@@ -1,0 +1,6 @@
+{
+ "why": "lane w9ec (design/w9ec-handle-lists.md): a handle lean's world made, measured and indexed, is a list of its elements. rows.ts asks rows-sdk (declared, not installed) for rows, reads their length and the first and last row's id; lean answers `length` from the handle's drawn shape (listSize) and each index read as a member read (`rows.0.id`). The test restates the handle as an array of that length whose elements are their own literals (`[{ id: [] }, true]`). Red on 21bb60264b: the literal is `{}`, whose `length` is undefined, and the cases on a handle are dropped as a handle's outcome. LEAN_BREAK=w9ec-list-literal: a read by index and a list read are refused, as before, and no case restates the rows.",
+ "candidateOnly": [
+  { "file": "rows.ts", "unit": "firstAndLast", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "const input_module_rows_sdk_query_1 = [{ id:", "check": { "failed": 0, "world": 0 } }] }
+ ]
+}

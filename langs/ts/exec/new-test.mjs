@@ -123,7 +123,7 @@ export function stubPrintable(v, depth = 0) {
 // LEAN_BREAK=new-test-output: a console call is a request no stub answers, as before
 const OUTPUT = /^module:console\.(?:log|info|warn|error|debug|trace)$/;
 const isOutput = (a) => !broken('new-test-output') && a.op === 'call' && OUTPUT.test(a.path) && (!a.shown || Object.hasOwn(a.shown.returns ?? {}, '$undefined'));
-const isNavigation = (a, rest) => a.op === 'get' && a.shown?.returns && typeof a.shown.returns === 'object' && Object.hasOwn(a.shown.returns, '$fake') && rest.some((b) => b.path === a.path || [`${a.path}.`, `${a.path}(`, `${a.path}#`].some((x) => b.path.startsWith(x)));
+const isNavigation = (a, rest) => a.op === 'get' && a.shown?.returns && typeof a.shown.returns === 'object' && Object.hasOwn(a.shown.returns, '$fake') && rest.some((b) => b.path === a.path || [`${a.path}.`, `${a.path}(`, `${a.path}#`, `${a.path}[`].some((x) => b.path.startsWith(x))); // (lane w9ec) `[`: an element the iterator yielded
 // the surface a request reaches: a package's member (by the specifier the unit imports it under), a global by name, the clock, Math.random
 function surfaceOf(a, specifiers, kinds = null) {
   const refuse = (why) => ({ refused: `${a.op} ${a.path}: ${why}` });
@@ -170,16 +170,32 @@ export function inputHandles(args, spied = new Set()) {
   return other ? null : out;
 }
 // a request on an input handle: a member read (its value) or a member called (its answers), by its path below the handle
+// (lane w9ec, design/w9ec-handle-lists.md) and a list read of it (fake.mjs listShape): the path's segments below the handle
+// are members by name and elements by index (`[i]` as the iterator yields an element, `.i` as an index read names it), so
+// a handle iterated, indexed or measured is a list of its elements (inputsOf); a member or an element answered a handle
+// the unit read nothing of (an element it hands on, counts or skips) is that handle unread, an empty object, as an input
+// handle never read is. LEAN_BREAK=w9ec-list-literal: a read by index and a list read are refused, as before;
+// LEAN_BREAK=w9ec-held-handle: a handle held unread is refused, as before
+const SEGMENT = /\.([A-Za-z_$][\w$]*)|\.(\d+)|\[(\d+)\]/y;
+function segmentsOf(rest) {
+  const out = []; SEGMENT.lastIndex = 0;
+  while (SEGMENT.lastIndex < rest.length) { const m = SEGMENT.exec(rest); if (!m) return null; out.push(m[1] ?? Number(m[2] ?? m[3])); }
+  return out;
+}
+const heldFake = (a) => a.op === 'get' && a.shown?.returns && typeof a.shown.returns === 'object' && Object.hasOwn(a.shown.returns, '$fake');
 function inputOf(a, handles) {
-  const root = handles.filter((h) => a.path === h || a.path.startsWith(`${h}.`)).sort((x, y) => y.length - x.length)[0];
+  const lists = !broken('w9ec-list-literal');
+  const root = handles.filter((h) => a.path === h || a.path.startsWith(`${h}.`) || (lists && a.path.startsWith(`${h}[`))).sort((x, y) => y.length - x.length)[0];
   if (!root) return null;
   const refuse = (why) => ({ refused: `${a.op} ${a.path}: ${why}` });
-  const member = a.path.slice(root.length + 1);
-  if (!member) return refuse('an argument the unit calls (a handed function: lane w9am)');
-  if (!/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/.test(member)) return refuse('a member of an argument read by index or through a call');
+  const rest = a.path.slice(root.length);
+  if (a.op === 'list') { const segs = lists ? segmentsOf(rest) : null; return segs ? { kind: 'input', root, segs, size: a.size } : refuse('a list of an argument read through a call'); }
+  if (!rest) return refuse('an argument the unit calls (a handed function: lane w9am)');
+  const segs = lists ? segmentsOf(rest) : /^\.[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/.test(rest) ? rest.slice(1).split('.') : null;
+  if (!segs) return refuse('a member of an argument read by index or through a call');
   if (a.op !== 'get' && a.op !== 'call') return refuse('an argument constructed');
-  if (a.op === 'get' && a.shown?.returns && typeof a.shown.returns === 'object' && Object.hasOwn(a.shown.returns, '$fake')) return refuse('the unit holds a handle the argument answered as a value');
-  return { kind: 'input', root, member };
+  if (heldFake(a)) return broken('w9ec-held-handle') ? refuse('the unit holds a handle the argument answered as a value') : { kind: 'input', root, segs, held: true };
+  return { kind: 'input', root, segs };
 }
 // ----- (lane w9cs3, design/w9cs3-writer-world.md rule 1) the runner's own surface is the runner's -----
 // A proposed test runs inside the repository's runner, so what the runner provides is no world a test must stub: its own
@@ -253,11 +269,15 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
   for (const [k, a] of w.answers.entries()) {
     if (isNavigation(a, w.answers.slice(k + 1))) continue;
     if (isOutput(a)) continue;
-    if (loads && loads.has(heldRead(a, c.world.graph?.load?.links))) continue; // (lane w9cq) the load stub's handle answers the read
-    if (a.op === 'get' && a.path.startsWith('module:') && a.shown?.returns && typeof a.shown.returns === 'object' && Object.hasOwn(a.shown.returns, '$fake')) return { refused: `get ${a.path}: the unit holds a handle of the package as a value` };
+    // (lane w9ec) a read below a handle the test restates (an input's, one the world made) is that handle's, before a load
+    // stub's or a package's: the handle's literal holds it (LEAN_BREAK=w9ec-made-reads: the package's reading first, as before)
+    const own = broken('w9ec-made-reads') ? null : inputOf(a, [...handles, ...made]);
+    if (!own && loads && loads.has(heldRead(a, c.world.graph?.load?.links))) continue; // (lane w9cq) the load stub's handle answers the read
+    if (!own && a.op === 'get' && a.path.startsWith('module:') && a.shown?.returns && typeof a.shown.returns === 'object' && Object.hasOwn(a.shown.returns, '$fake')) return { refused: `get ${a.path}: the unit holds a handle of the package as a value` };
     if (a.callback) return { refused: `${a.op} ${a.path}: the unit hands the world a function, which a stub would have to run` };
-    const surface = inputOf(a, [...handles, ...made]) ?? surfaceOf(a, specifiers, kinds);
+    const surface = own ?? inputOf(a, [...handles, ...made]) ?? surfaceOf(a, specifiers, kinds);
     if (surface.refused) return surface;
+    if (surface.kind === 'input' && (surface.held || a.op === 'list')) { answers.push({ ...surface, op: a.op, path: a.path, args: [] }); continue; } // (lane w9ec) a list's shape, a handle held unread
     if (surface.kind === 'module' && (dialect === 'node:test' || dialect === 'mocha')) return { refused: `${a.op} ${a.path}: a package stub needs the runner's module mock, which ${dialect} has not by default` };
     let shown = a.clock !== undefined ? { returns: (surface.read === 'string' ? 0 : CLOCK_EPOCH) + a.clock } : a.shown;
     if (surface.kind === 'clock' && surface.read === 'string') return { refused: `call ${a.path}: the clock read as a string` };
@@ -266,6 +286,9 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
     answers.push({ ...surface, op: a.op, path: a.path, args: a.args ?? [], shown });
   }
   c.made = made;
+  // (lane w9ec) an element read past the list's recorded length that answered something: no array gives both
+  { const sizes = new Map(); for (const x of answers) if (x.kind === 'input' && x.op === 'list') sizes.set(x.path, Math.max(sizes.get(x.path) ?? 0, x.size));
+    for (const x of answers) { const k = x.kind === 'input' ? x.segs.at(-1) : null; if (typeof k !== 'number' || x.op === 'list') continue; const n = sizes.get(x.path.replace(/(?:\.\d+|\[\d+\])$/, '')); if (n !== undefined && k >= n && !Object.hasOwn(x.shown?.returns ?? {}, '$undefined')) return { refused: `${x.op} ${x.path}: an element read past the list's length (${n})` }; } }
   // every request on the trace is one an answer restates (a bridge's call, a write, a read a stub does not answer refuse)
   const left = new Map(); for (const a of answers) left.set(`${a.op} ${a.path}`, (left.get(`${a.op} ${a.path}`) ?? 0) + 1);
   for (const t of w.trace) { if ((t.op !== 'call' && t.op !== 'new') || isOutput(t)) continue; const k = `${t.op} ${t.path}`; if (!left.get(k)) return { refused: `${k}: a request no answer restates` }; left.set(k, left.get(k) - 1); }
@@ -401,35 +424,56 @@ function inputsOf(c, D, before, targets, out) {
   const handles = c.handles ?? inputHandles(c.args, new Set((c.callbacks ?? []).map((x) => x.path))) ?? []; // (lane w9bj) with the receiver's
   for (const h of [...handles, ...(c.made ?? [])]) if (!roots.has(h)) roots.set(h, []); // (lane w9cs3) a handle the world answered, restated as an input's is
   const names = new Map([...roots.keys()].map((r) => [r, inputName(r)]));
+  const restated = new Map(); // (lane w9ec) a handle inside a literal (an element, a member held), by its path: the expression that reaches it
   for (const [root, as] of [...roots].sort((x, y) => y[0].length - x[0].length)) { // an inner handle first: an outer one may hold it
-    const tree = {};
+    // a node: its members by name and its elements by index (`$node`), and (lane w9ec) the list's shape read (`$size`)
+    const tree = { $node: {}, $path: root };
     for (const a of as) {
-      const segs = a.member.split('.'); let node = tree;
-      for (const sgm of segs.slice(0, -1)) { const next = node[sgm] ??= { $node: {} }; if (!next.$node) throw new Error(`${a.path}: a member read both as a value and through`); node = next.$node; }
-      const last = segs.at(-1), have = node[last];
-      if (a.op === 'get') { if (have && !Object.hasOwn(have, '$value')) throw new Error(`${a.path}: a member read both as a value and as a handle`); if (!have) { node[last] = { $value: a.shown.returns }; out.stubs++; } }
-      else { if (have && !have.$calls) throw new Error(`${a.path}: a member both read and called`); (node[last] ??= { $calls: [] }).$calls.push(a); out.stubs++; }
+      const segs = a.segs; let node = tree;
+      for (const sgm of a.op === 'list' ? segs : segs.slice(0, -1)) { const next = node.$node[sgm] ??= { $node: {}, $path: pathOf(node.$path, sgm) }; if (!next.$node) throw new Error(`${a.path}: a member read both as a value and through`); node = next; }
+      if (a.op === 'list') { node.$size = Math.max(node.$size ?? 0, a.size); continue; }
+      const last = segs.at(-1), have = node.$node[last];
+      if (a.held) { if (have && !have.$node) throw new Error(`${a.path}: a member read both as a value and as a handle`); if (!have) { node.$node[last] = { $node: {}, $path: pathOf(node.$path, last) }; out.stubs++; } continue; } // (lane w9ec) a handle held unread
+      if (a.op === 'get') { if (have && !Object.hasOwn(have, '$value')) throw new Error(`${a.path}: a member read both as a value and as a handle`); if (!have) { node.$node[last] = { $value: a.shown.returns }; out.stubs++; } }
+      else { if (have && !have.$calls) throw new Error(`${a.path}: a member both read and called`); (node.$node[last] ??= { $calls: [] }).$calls.push(a); out.stubs++; }
     }
-    const inner = [...names].filter(([r]) => r !== root && r.startsWith(`${root}.`));
-    for (const [r, n] of inner) { const segs = r.slice(root.length + 1).split('.'); let node = tree; for (const sgm of segs.slice(0, -1)) node = (node[sgm] ??= { $node: {} }).$node; node[segs.at(-1)] = { $ref: n }; }
+    const inner = [...names].filter(([r]) => r !== root && (r.startsWith(`${root}.`) || r.startsWith(`${root}[`)));
+    for (const [r, n] of inner) { const rest = r.slice(root.length), segs = segmentsOf(rest) ?? rest.slice(1).split('.'); let node = tree; for (const sgm of segs.slice(0, -1)) node = (node.$node[sgm] ??= { $node: {}, $path: pathOf(node.$path, sgm) }); node.$node[segs.at(-1)] = { $ref: n }; }
     const name = names.get(root);
-    const print = (node, at) => `{ ${Object.entries(node).map(([k, v]) => {
-      const key = /^[A-Za-z_$][\w$]*$/.test(k) ? k : JSON.stringify(k), expr = `${at}.${k}`;
-      if (v.$ref) return `${key}: ${v.$ref}`;
-      if (v.$node) return `${key}: ${print(v.$node, expr)}`;
-      if (Object.hasOwn(v, '$value')) return `${key}: ${answerSource(v.$value)}`;
-      if (D) { targets.push({ expr, answers: v.$calls }); return `${key}: ${D}.fn()${v.$calls.map((a) => onceOf(a.shown)).join('')}`; }
+    const item = (k, v, expr) => {
+      if (v.$ref) return v.$ref;
+      if (v.$node) { for (const p of pathsOf(v.$path)) restated.set(p, expr); return print(v, expr); } // (lane w9ec) the handle at this path is this expression of the literal
+      if (Object.hasOwn(v, '$value')) return answerSource(v.$value);
+      if (D) { targets.push({ expr, answers: v.$calls }); return `${D}.fn()${v.$calls.map((a) => onceOf(a.shown)).join('')}`; }
       const rec = `${expr.replace(/[^\w$]+/g, '_')}Stub`;
       before.push(`const ${rec} = { calls: [], answers: [${v.$calls.map((a) => thunkOf(a.shown)).join(', ')}] };`);
       targets.push({ plain: rec, answers: v.$calls });
-      return `${key}: (...args) => { ${rec}.calls.push(args); const next = ${rec}.answers.shift(); if (!next) throw new Error(${JSON.stringify(`${expr}: called past the answers the test holds`)}); return next(); }`;
-    }).join(', ')} }`.replace('{  }', '{}');
+      return `(...args) => { ${rec}.calls.push(args); const next = ${rec}.answers.shift(); if (!next) throw new Error(${JSON.stringify(`${expr}: called past the answers the test holds`)}); return next(); }`;
+    };
+    const named = (entries, at) => `{ ${entries.map(([k, v]) => `${/^[A-Za-z_$][\w$]*$/.test(k) ? k : JSON.stringify(k)}: ${item(k, v, `${at}.${k}`)}`).join(', ')} }`.replace('{  }', '{}');
+    // (lane w9ec) a node read as a list (its shape, or an element by index) is an array of its elements, each restated by
+    // its own reads (an element never read is an empty object), its members by name assigned onto the array
+    const print = (node, at) => {
+      const entries = Object.entries(node.$node), index = entries.filter(([k]) => /^\d+$/.test(k));
+      if (node.$size === undefined && !index.length) return named(entries, at);
+      const n = Math.max(node.$size ?? 0, ...index.map(([k]) => Number(k) + 1));
+      const list = `[${Array.from({ length: n }, (_, i) => (node.$node[i] ? item(String(i), node.$node[i], `${at}[${i}]`) : '{}')).join(', ')}]`;
+      const rest = entries.filter(([k]) => !/^\d+$/.test(k));
+      return rest.length ? `Object.assign(${list}, ${named(rest, at)})` : list;
+    };
+    restated.set(root, name);
     before.push(`const ${name} = ${print(tree, name)};`);
   }
   if (roots.size) { c.argsShown = inputArgs(c.args, [...roots.keys()]); if (c.receiver?.args) c.receiver.argsShown = inputArgs(c.receiver.args, [...roots.keys()]); for (const r of roots.keys()) out.surfaces.add(r === 'this' ? 'receiver' : c.made?.includes(r) ? 'answered-handle' : 'input'); }
+  return restated;
 }
+// (lane w9ec) the path of a member or an element below a handle's path, and the paths that name one element (`[i]` as the
+// iterator yields it, `.i` as an index read)
+const pathOf = (at, k) => (typeof k === 'number' ? `${at}[${k}]` : `${at}.${k}`);
+const pathsOf = (p) => { const m = /^(.*)\[(\d+)\]$/.exec(p); return m ? [p, `${m[1]}.${m[2]}`] : [p]; };
 // the arguments with each input handle as its stub's name (`$input`), as the call and the test print them
 const inputName = (r) => `input_${r.replace(/[^\w$]+/g, '_')}`;
+const swapIn = (v, restated) => (Array.isArray(v) ? v.map((x) => swapIn(x, restated)) : v && typeof v === 'object' ? (typeof v.$fake === 'string' && restated.has(v.$fake) ? { $input: restated.get(v.$fake) } : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, swapIn(x, restated)]))) : v);
 export function inputArgs(args, handles) {
   const names = new Set(handles);
   const swap = (v) => (Array.isArray(v) ? v.map(swap) : v && typeof v === 'object' ? (Object.hasOwn(v, '$fake') && names.has(v.$fake) ? { $input: inputName(v.$fake) } : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, swap(x)]))) : v);
@@ -486,7 +530,9 @@ export function stubsOf(kept, dialect, imported = new Map(), { typed = false, li
   }
   for (const c of kept) {
     const before = [], targets = [], restore = [], groups = new Map();
-    inputsOf(c, plain ? null : D, before, targets, out);
+    const restated = inputsOf(c, plain ? null : D, before, targets, out);
+    // (lane w9ec) a request handed a handle the literal holds (an element the unit passes on) is asserted with that expression
+    const asked = !restated.size || broken('w9ec-list-literal') ? c.worldAnswers ?? [] : (c.worldAnswers ?? []).map((a) => (a.kind === 'input' ? a : { ...a, args: (a.args ?? []).map((x) => swapIn(x, restated)) }));
     // (lane w9bg) the environment variables the case read, each as lean's process answered it the first time, put back
     // however the case ends
     const envs = new Map(); for (const a of c.worldAnswers ?? []) if (a.kind === 'env' && !envs.has(a.name)) envs.set(a.name, a.shown.returns);
@@ -496,7 +542,7 @@ export function stubsOf(kept, dialect, imported = new Map(), { typed = false, li
       restore.push('for (const [k, v] of envBefore) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }');
       out.stubs += envs.size;
     }
-    for (const a of c.worldAnswers ?? []) { if (a.kind === 'input' || a.kind === 'env') continue; const k = keyOf(a); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(a); }
+    for (const a of asked) { if (a.kind === 'input' || a.kind === 'env') continue; const k = keyOf(a); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(a); }
     for (const [k, as] of groups) {
       const a0 = as[0]; out.stubs += as.length;
       if (plain) {
