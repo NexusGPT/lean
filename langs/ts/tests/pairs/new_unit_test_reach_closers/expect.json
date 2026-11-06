@@ -1,0 +1,6 @@
+{
+ "why": "lane w9ei (design/w9ei-reach-resume-budget.md): the writer reads a reach's closers after it resumes the walk. describeTarget's three entries are module bindings set at load from process.env (each answered by a stub at load, lane w9do); its call reaches hub.ts, a file the draws' walk had not read, so the walk stops there and the writer resumes it (lane w9ds). The resumed walk reads hub.ts and relay.ts and meets `process` handed on as a value (relay.ts), which no stub at load answers, so the case keeps its refusal. Before this lane the refusal named the closers as they stood before the resume (the load stubs are closed by: the reach not read whole (its walk stopped at hub.ts, a file it had not read)), which hid the entry that closes them. With the rule it names that entry. LEAN_BREAK=w9ei-resume-closers: the closers as the draws left them, as before.",
+ "candidateOnly": [
+  { "file": "client.ts", "unit": "describeTarget", "verdict": "NEW", "project": true, "records": [{ "kind": "new:coverage", "phase": "test", "reason": "the load stubs are closed by: names process (relay.ts:3)" }], "absent": ["new:proposed-test"] }
+ ]
+}
