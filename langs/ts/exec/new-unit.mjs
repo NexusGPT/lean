@@ -1508,17 +1508,27 @@ function rootOf(d) {
   return null;
 }
 const sourceOf = (f) => !f.isDeclarationFile && !/[\\/]node_modules[\\/]/.test(f.fileName);
-// (lane w9eh, design/w9eh-load-member-read.md) a source file the unit's load did not link (loadCandidate `graph`: the files
-// lean evaluated): the checker reads it (a declared package's own source through a tsconfig path or a workspace, a file
-// only a type names), but the run links the package as lean's fake, so none of its code runs: a read of its member is a
-// request of the fake, which its trap sees and the test's stub of the package answers. The walk does not read it. No
-// graph, or a unit's file outside it (a load under another name): every file is read. LEAN_BREAK=w9eh-unlinked-files:
+// (lane w9eh, design/w9eh-load-member-read.md) a source file of a package the unit's load linked as lean's fake, which
+// the load did not evaluate (loadCandidate `graph`): the checker reads the package's own source (a tsconfig path, a
+// workspace), but the run links the package as a fake, so none of that code runs: a read of its member is a request of
+// the fake, which its trap sees and the test's stub of the package answers. The walk does not read it. A file of no
+// faked package (a file only a type names, a package loaded under another path) is read as before; so is every file
+// when there is no graph, or the unit's file is outside it (a load under another name). LEAN_BREAK=w9eh-unlinked-files:
 // every source file is read, as before
+const manifestNames = new Map(); // a folder -> the name of the nearest package.json at or above it (null: none)
+function packageNameOf(dir) {
+  if (manifestNames.has(dir)) return manifestNames.get(dir);
+  let name = null; const m = path.join(dir, 'package.json');
+  if (fs.existsSync(m)) { try { name = JSON.parse(fs.readFileSync(m, 'utf8')).name ?? null; } catch { name = null; } }
+  else { const up = path.dirname(dir); name = up === dir ? null : packageNameOf(up); }
+  manifestNames.set(dir, name); return name;
+}
 function unlinkedOf(loaded, startFile) {
   if (broken('w9eh-unlinked-files') || !loaded?.graph?.length) return () => false;
   const linked = new Set(loaded.graph.map((f) => path.resolve(f)));
   if (!linked.has(path.resolve(startFile.fileName))) return () => false;
-  return (f) => sourceOf(f) && !linked.has(path.resolve(f.fileName));
+  const faked = [...(loaded.fakes ?? [])];
+  return (f) => { if (!sourceOf(f) || linked.has(path.resolve(f.fileName))) return false; const name = packageNameOf(path.dirname(path.resolve(f.fileName))); return !!name && faked.some((s) => s === name || s.startsWith(`${name}/`)); };
 }
 // (lane w9cs) a symbol every declaration of which is ambient (a `declare` statement of the program, a `declare global`
 // block, a declaration file): a type for a value the host holds, no value of the program's own
