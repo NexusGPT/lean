@@ -327,6 +327,11 @@ export const MECHANISMS = {
   'number-zero-sign': 'conformance/bridge.mjs negZero, intOf and model.mjs canon: a -0 handed to the executable model is its one zero, so a -0 passed through reads 0 (lane w9db; pair signed_zero, conformance/number.test.mjs)',
   'number-cex-exact': 'solve/counterexample.mjs jsOf: a model integer past 2^53 is handed to the replay as a BigInt and a rational as a quotient of two doubles, not the double binary64 rounds it to (lane w9db; conformance/number.test.mjs)',
   'var-one-binding': 'var-scope.mjs plainList: a `var` declared in a loop is a `let` where it stands, one binding per turn, though the loop reads the last turn\'s value or makes closures over it (rule 2, lane w9cn2)',
+  // lane w9ee (design/w9ee-installed-spin.md; tests/w9ee-installed-spin.mjs, pairs w9ee_*)
+  'w9ee-shared-parse': 'common.mjs sharedParses (loadProgram, pr.mjs): every program lean builds parses every file it reaches again, an installed package\'s declaration files in each of the many builds of one process (before, lane w9ee)',
+  'w9ee-syntax-read': 'common.mjs parseFile (exec/program.mjs hiddenStateOf, exec/programs.mjs method and constructor texts): a reading of a file\'s statements builds its whole project program again (before, lane w9ee)',
+  'w9ee-workspace-source': 'common.mjs workspaceResolution and resolveFrom workspaceEntry: a workspace package (with the install linked, also under node_modules) resolves as TypeScript alone resolves it, to the install\'s built copy (a guard of lane w9ee: the source was read before it)',
+  'w9ee-reading-bound': 'exec/run.mjs runPair allowance: the CPU the lane B worker spends building the project\'s type programs is charged to the unit\'s own bound (before, lane w9ee)',
   'model-identity': 'translate/identity.mjs with translate.mjs identityTest, identitySearch and conformance/bridge.mjs sharedWritten: the value reading compares two objects by their contents (===, !==, Object.is, includes and indexOf over object elements) and the conformance step reads one object at two places of a written input as two trees (lane w9de; pairs identity_copy, identity_alias, tests/model-identity.mjs)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/

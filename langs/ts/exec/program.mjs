@@ -9,7 +9,7 @@
 // WITNESS is reported. A clean run states the program and command counts (bound.environmentPrograms); never a proof.
 import { Environment, render, BudgetError, promiseName, openEscapes, closeEscapes, undecidedDrives } from './fake.mjs';
 import { inputsFor } from './gen.mjs';
-import { ts, loadProgram } from '../common.mjs';
+import { ts, parseFile } from '../common.mjs';
 
 const fcPromise = import('../vendor/fast-check/lib/fast-check.js');
 const isGen = (v) => !!v && typeof v === 'object' && typeof v.next === 'function' && typeof v[Symbol.iterator] === 'function';
@@ -84,7 +84,7 @@ const harnessStop = (e) => e instanceof BudgetError || e?.message === '__timeout
 // static field, an accessor or a value import of a sibling module; with any of them every pair of events is dependent
 export function hiddenStateOf(file, project) {
   try {
-    const { sf } = loadProgram(file, { project });
+    const sf = parseFile(file, project); // (lane w9ee) the statements alone: no program
     for (const st of sf.statements) {
       if (ts.isVariableStatement(st)) { if (!(st.declarationList.flags & ts.NodeFlags.Const)) return 'a module variable'; for (const d of st.declarationList.declarations) { const i = d.initializer; if (i && !(ts.isLiteralExpression(i) || ts.isArrowFunction(i) || ts.isFunctionExpression(i) || ts.isNoSubstitutionTemplateLiteral(i) || i.kind === ts.SyntaxKind.TrueKeyword || i.kind === ts.SyntaxKind.FalseKeyword || ts.isPrefixUnaryExpression(i))) return 'a module constant holding a value that may be mutable'; } }
       if (ts.isImportDeclaration(st) && !st.importClause?.isTypeOnly && /^\./.test(st.moduleSpecifier.text) && st.importClause) return 'a value import of a sibling module';

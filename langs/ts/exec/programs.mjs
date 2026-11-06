@@ -8,7 +8,7 @@ import { snapshot, witnessRecord } from './record.mjs';
 import { Environment, renderDrawn, makeRng, render } from './fake.mjs';
 import { specOf, argsFor } from './spec.mjs';
 import { inputsFor } from './gen.mjs';
-import { loadProgram, topLevelFunctions } from '../common.mjs';
+import { parseFile, topLevelFunctions } from '../common.mjs'; // parseFile (lane w9ee): a text reading builds no program
 import { exploreRaces, hiddenStateOf } from './program.mjs';
 
 // maxCpuMs: the stage's share of the unit's CPU bound (exec/run.mjs: a quarter, the share the input search has). The
@@ -29,12 +29,12 @@ export async function runPrograms({ files, roots, spec, seed, ms, rt, project, r
   const member = spec.member ?? spec.unit.split('.')[1];
   const fold = (u) => (u ? u.fn.getText().replace(/\s+/g, ' ') : null);
   const texts = {};
-  for (const name of ['parent', 'candidate']) { try { const { sf } = loadProgram(files[name], { project }); const fns = topLevelFunctions(sf); texts[name] = Object.fromEntries(methodNames.map((m) => [m, fold(fns.get(`${className}.${m}`))])); } catch { texts[name] = {}; } }
+  for (const name of ['parent', 'candidate']) { try { const sf = parseFile(files[name], project); const fns = topLevelFunctions(sf); texts[name] = Object.fromEntries(methodNames.map((m) => [m, fold(fns.get(`${className}.${m}`))])); } catch { texts[name] = {}; } }
   const same = (m) => m === member || (texts.parent[m] && texts.parent[m] === texts.candidate[m]);
   // the instance both programs start from is the constructor's work: when the constructor changed, every program
   // diverges at its first command for the constructor's reason, which the constructor's own unit reports
   if (texts.parent.constructor !== undefined || texts.candidate.constructor !== undefined) { /* a member named constructor is never a method here */ }
-  const ctorText = (name) => { try { const { sf } = loadProgram(files[name], { project }); return fold(topLevelFunctions(sf).get(`${className}.constructor`)); } catch { return null; } };
+  const ctorText = (name) => { try { const sf = parseFile(files[name], project); return fold(topLevelFunctions(sf).get(`${className}.constructor`)); } catch { return null; } };
   if (ctorText('parent') !== ctorText('candidate')) return { verdict: 'PASS-bounded', programs: 0, commands: 0, methods: [], skipped: 'the constructor changed, so the instances differ before any command; its own unit reports it' };
   const specs = {};
   for (const m of methodNames) { if (spent() > maxCpuMs) return { verdict: 'PASS-bounded', programs: 0, commands: 0, methods: Object.keys(specs).sort(), stop: `${share} reading the commands' specs` }; if (!same(m)) continue; try { const s = specOf(files.candidate, `${className}.${m}`, { project }); if (!s.isStatic && !s.accessor) specs[m] = s; } catch { /* a member without a unit of its own (inherited, overloaded) is not a command */ } }
@@ -108,7 +108,7 @@ export async function runClassRaces({ files, roots, spec, seed, ms, rt, project 
   const hidden = hiddenStateOf(files.parent, project) ?? hiddenStateOf(files.candidate, project);
   if (hidden === 'private') return { verdict: 'PASS-bounded', stats: null, skipped: 'a private name (#field): the receiver cannot be observed through a proxy' };
   const fold = (u) => (u ? u.fn.getText().replace(/\s+/g, ' ') : null);
-  const ctorText = (name) => { try { const { sf } = loadProgram(files[name], { project }); return fold(topLevelFunctions(sf).get(`${className}.constructor`)); } catch { return null; } };
+  const ctorText = (name) => { try { const sf = parseFile(files[name], project); return fold(topLevelFunctions(sf).get(`${className}.constructor`)); } catch { return null; } };
   if (ctorText('parent') !== ctorText('candidate')) return { verdict: 'PASS-bounded', stats: null, skipped: 'the constructor changed, so the instances differ before any call; its own unit reports it' };
   let ctorSpec = null; try { ctorSpec = specOf(files.candidate, `${className}.constructor`, { project }); } catch { ctorSpec = null; }
   const mount = async (name, p) => {

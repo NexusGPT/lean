@@ -32,7 +32,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { ts, loadProgram, loadProgramOptions, fileDiagnostics, topLevelFunctions, findingUnit, parseUnitList, formatUnitList, MODULE_UNIT, TYPES_UNIT } from './common.mjs';
+import { ts, loadProgram, loadProgramOptions, sharedParses, fileDiagnostics, topLevelFunctions, findingUnit, parseUnitList, formatUnitList, MODULE_UNIT, TYPES_UNIT } from './common.mjs';
 import { typedReading, typedReason } from './typed.mjs';
 import { directiveRecords } from './lint/directives.mjs';
 import { check } from './check.mjs';
@@ -140,7 +140,7 @@ function sharedReadings(files, project) {
       if (options.jsx === undefined) options.jsx = ts.JsxEmit.ReactJSX;
     } catch (e) { for (const abs of roots) out.set(abs, { error: String(e.message) }); continue; }
     let program;
-    try { program = ts.createProgram(roots, options); }
+    try { program = ts.createProgram(roots, options, sharedParses(ts.createCompilerHost(options), options)); } // (lane w9ee) the files this reading parses are the ones each unit's programs read again
     catch (e) { for (const abs of roots) out.set(abs, { error: String(e.message) }); continue; }
     const checker = program.getTypeChecker();
     for (const abs of roots) {
