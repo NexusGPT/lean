@@ -1,0 +1,1 @@
+{ "name": "lean-new-unit-test-handle-list", "private": true, "dependencies": { "files-sdk": "1.0.0" }, "devDependencies": { "vitest": "^2.0.0" } }

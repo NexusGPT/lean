@@ -1,0 +1,6 @@
+{
+ "why": "lane w9ec (design/w9ec-handle-lists.md), the counter-case: a handle read by name alone, never iterated, indexed or measured, stays an object literal of its members. config.ts asks config-sdk (declared, not installed) for a config and reads `enabled` and `retries`; the test restates the handle the world made as `{ enabled: …, retries: … }` (a member answered a handle the unit only tests for truth is that handle unread, an empty object). Red on 21bb60264b: a read below the handle the world made was taken for a package's binding (a load stub's handle answered it), so the literal was `{}` and the case was dropped as a handle's outcome. LEAN_BREAK=w9ec-made-reads: as before.",
+ "candidateOnly": [
+  { "file": "config.ts", "unit": "mode", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "const input_module_config_sdk_loadConfig_1 = { enabled:", "check": { "failed": 0, "world": 0 } }] }
+ ]
+}

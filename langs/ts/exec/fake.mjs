@@ -290,12 +290,12 @@ export class Environment {
         if (prop === Symbol.toPrimitive) return fakeMember(`${path}[Symbol.toPrimitive]`, (h) => (h === 'number' ? env.primitive('number', path) : h === 'string' ? env.primitive('string', path) : env.primitive('number', path)));
         if (prop === 'valueOf') return fakeMember(`${path}.valueOf`, () => env.primitive('number', path));
         if (prop === 'toString') return fakeMember(`${path}.toString`, () => env.primitive('string', path));
-        if (prop === Symbol.iterator) return function* () { const n = env.listSize(path); for (let i = 0; i < n; i++) yield env.answer(`${path}[${i}]`); }; // a fake tree is finite: deep levels are empty
+        if (prop === Symbol.iterator) return function* () { const n = env.listSize(path); listShape(env, path, n); for (let i = 0; i < n; i++) yield listElement(env, `${path}[${i}]`, env.answer(`${path}[${i}]`)); }; // a fake tree is finite: deep levels are empty; (lane w9ec) the shape and each element the writer's record
         if (prop === Symbol.asyncIterator) return undefined;
         if (typeof prop === 'string') { const m = env.modelOf(`${path}.${prop}`); if (m) { env[m.quiet ? 'compute' : 'record']('get', `${path}.${prop}`); const v = m.value ? m.value() : env.fake(`${path}.${prop}`); if (!m.quiet) readAnswer(env, `${path}.${prop}`, v); return v; } } // a member a behavioural fake holds: its field's value, or a fake whose call the model answers
         if (typeof prop === 'string' && typedMember(prop)) { env.record('get', `${path}.${prop}`); return readAnswer(env, `${path}.${prop}`, env.member(path, prop, tspec)); }
         if (typeof prop === 'string' && Object.hasOwn(ITERATION, prop) && !env.loading) return iterationMethod(env, receiver, path, prop); // an iteration method: the fake is read as an array when the call hands it a callback
-        if (prop === 'length') return env.listSize(path); // the length of the array a fake stands for is its drawn shape and asks nothing of the world, as the iterator asks nothing: a loop that reads it once (forEach) and one that reads it per step (a counted for) make the same requests
+        if (prop === 'length') return listShape(env, path, env.listSize(path)); // the length of the array a fake stands for is its drawn shape and asks nothing of the world, as the iterator asks nothing: a loop that reads it once (forEach) and one that reads it per step (a counted for) make the same requests
         if (prop === 'constructor') return Object;
         if (typeof prop === 'symbol') return undefined;
         env.record('get', `${path}.${String(prop)}`);
@@ -396,6 +396,15 @@ export function answerOf(env, { op, path, args = [] }, run) {
   entry.shown ??= answerShown(v);
   return v;
 }
+// (lane w9ec, design/w9ec-handle-lists.md) A handle read as a list: its length read, or iterated (for…of, a spread,
+// Array.from, destructuring). The list's shape (listSize) and its elements (`answer(path[i])`) are lean's draw, so the
+// writer's record holds them as it holds a member read: `{ op: 'list', path, size }` when the shape is read, and an
+// element yielded is a read of `path[i]` with its answer (an element read by index, `path.0`, is a member read already).
+// Entered in `env.answers` alone, never on the trace: a loop reading `length` per step and a forEach reading it once ask
+// the world the same, so the two sides' traces stay what they were. LEAN_BREAK=w9ec-list-reads: none is entered
+const listed = (env) => env.answers && !env.loading && !broken('new-test-world') && !broken('w9ec-list-reads');
+function listShape(env, path, size) { if (listed(env)) env.answers.push({ op: 'list', path, size }); return size; }
+function listElement(env, path, v) { if (listed(env)) env.answers.push({ op: 'get', path, shown: { returns: render(v) } }); return v; }
 function readAnswer(env, path, v) {
   if (env.answers && !env.loading && !broken('new-test-world')) env.answers.push({ op: 'get', path, shown: { returns: render(v) } });
   else if (env.loading && env.loadAnswers && env.fakeModels?.byPath.get(path)) env.loadAnswers.push({ op: 'get', path, shown: { returns: render(v) } }); // (lane w9do) a read of a behavioural model the module's load made, with what lean answered it (new-unit.mjs loadAsk)
