@@ -1,0 +1,9 @@
+{
+ "why": "lane w9eb (design/w9eb-self-check-throws.md): what a throw matcher expects reads as an error of that class. port.ts parsePort with the PR's tests (port.test.ts): two tests expect toThrow(TypeError) where the unit throws a RangeError or returns; lean's runner model fails both and names the expected class (`an error of class TypeError`) and the thrown error by its class and message ($error). LEAN_BREAK=w9eb-throw-class: the class prints as a function, {\"$fn\":\"host:TypeError\"}, as the self-check's stop on facebook__react#36253~h1 read.",
+ "candidateOnly": [
+  { "file": "port.ts", "unit": "parsePort", "verdict": "NEW", "tests": ["port.test.ts"], "records": [
+   { "kind": "new:test", "test": "parsePort > refuses a port past the range", "error": { "assertion": "expected the function to throw an error of class TypeError; it threw {\"$error\":\"RangeError\",\"message\":\"out of range: 70000\"}" } },
+   { "kind": "new:test", "test": "parsePort > refuses a word", "error": { "assertion": "expected the function to throw an error of class TypeError; it returned" } }
+  ] }
+ ]
+}

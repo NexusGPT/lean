@@ -1,0 +1,6 @@
+{
+ "why": "lane w9eb (design/w9eb-self-check-throws.md): a case admitted only through a stand-in is re-observed on the test's literal. events.ts TaggedEvent's constructor takes an EventOptions of event-kit (declared, not installed), a type lean cannot read, so its draws are admitted through a stand-in, lean's callable handle; it hands that to the host's Event constructor, which refuses a function (and reads its `name` for the message), so on the stand-in the construction throws a TypeError, while on the literal `{ name: undefined }` the test builds from the recorded read it returns. No case of the stand-in is kept and the record names the stand-in's outcome, not a failed self-check. LEAN_BREAK=w9eb-reobserve: the stand-in's case is kept and the self-check fails (expected the function to throw an error of class TypeError; it returned).",
+ "candidateOnly": [
+  { "file": "events.ts", "unit": "TaggedEvent.constructor", "verdict": "NEW", "project": true, "absent": ["new:proposed-test"], "records": [{ "kind": "new:coverage", "phase": "test", "reason": "a call admitted only through a stand-in whose outcome the test's literal input does not give (a stand-in's outcome)", "reobserved": { "first": "a stand-in's outcome: on lean's handle the call threw {\"$error\":\"TypeError\"}; on the test's literal input" } }] }
+ ]
+}

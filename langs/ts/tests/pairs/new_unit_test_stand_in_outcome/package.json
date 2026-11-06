@@ -1,0 +1,1 @@
+{ "name": "lean-new-unit-test-stand-in-outcome", "private": true, "dependencies": { "event-kit": "1.0.0" }, "devDependencies": { "vitest": "^2.0.0" } }
