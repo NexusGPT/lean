@@ -1081,10 +1081,11 @@ async function memberCases({ candidate, member, spec, decl, declared, reading, p
     // constructed call completed, or a constructor whose own reach asks the world the member's does not (a test would be
     // refused for it). LEAN_BREAK=new-test-receiver-need: always drawn
     if (kind === 'object' && receivers.constructed && !receivers.constructed.refused && !broken('new-test-receiver-need')) {
-      // (lane w9ed) a constructed call admitted only through a stand-in completes a statement for no test yet: its case may
-      // hold the stand-in in its outcome (a getter of a constructor argument), which no literal restates, so it leaves the
-      // need open. LEAN_BREAK=w9ed-stand-in-need: it counts as any other
-      const done = new Set(cases.filter((c) => !c.standIn || broken('w9ed-stand-in-need')).flatMap((c) => c.reached ?? [])), probed = newProbes?.statements ?? [];
+      // (lane w9ed) a receiver constructed on a stand-in completes a statement for no test yet: its case may hold the
+      // stand-in in its outcome (a getter of a constructor argument), which no literal restates, so it leaves the need open
+      // (a stand-in among the member's own arguments does not: the plain object is called on the same ones).
+      // LEAN_BREAK=w9ed-stand-in-need: it counts as any other
+      const done = new Set(cases.filter((c) => !c.builtOnStandIn || broken('w9ed-stand-in-need')).flatMap((c) => c.reached ?? [])), probed = newProbes?.statements ?? [];
       const why = !receivers.constructed.admitted ? null : probed.some((t) => !done.has(t)) ? null : ctorWorld.length ? null : 'not needed';
       if (why) { tally.skipped = 'every probed statement completed on a constructed receiver'; continue; }
     }
@@ -1118,6 +1119,7 @@ async function memberCases({ candidate, member, spec, decl, declared, reading, p
       // the callbacks lean drew for the constructor's arguments are the case's own too (shown beside the call's)
       c.args = r.shown; c.i = (kind === 'object' ? RECEIVER_DRAWS : 0) + i; c.draw = i;
       c.receiver = r.receiver; c.left = r.left; c.changed = r.changed; if (standIn) c.standIn = true;
+      if (r.standIn) Object.defineProperty(c, 'builtOnStandIn', { value: true }); // (lane w9ed) the receiver's constructor took a stand-in
       Object.defineProperty(c, 'replay', { value: (file) => memberCall({ ...args, file }), enumerable: false });
       cases.push(c);
     }
