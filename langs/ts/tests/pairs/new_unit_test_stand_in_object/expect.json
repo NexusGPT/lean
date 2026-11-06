@@ -10,7 +10,7 @@
     {
      "kind": "new:proposed-test",
      "dialect": "vitest",
-     "text": "const input_arg1 = { bubbles: input_arg1_bubbles, cancelable: input_arg1_cancelable, composed: false };",
+     "text": "const input_arg1 = { bubbles: {}, cancelable: {}, composed: false };",
      "check": {
       "failed": 0,
       "world": 0
