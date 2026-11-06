@@ -1,0 +1,6 @@
+{
+ "why": "lane w9eq (design/w9eq-receiver-method-stub.md): a class member whose call runs a method of its own receiver that asks the world where no stub answers (`connect` hands the hub a function, `call ctor0.watch`) gets a test that spies that method on the receiver it builds, answering each call with what lean observed it resolve or reject (`vi.spyOn(self as any, \"connect\").mockResolvedValueOnce(...)`), its arguments asserted; the requests of the stubbed run are the spy's, and the case is judged again without them. Before (7953a2b6fe), every draw past `connect` was refused (the unit hands the world a function) and the test was below the bar (missed 26, 27, 28). LEAN_BREAK=w9eq-method-stubs or w9eq-method-calls: below the bar again.",
+ "candidateOnly": [
+  { "file": "candidate.ts", "unit": "SessionClient.send", "verdict": "NEW", "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "vi.spyOn(self as any, \"connect\")", "statements": { "missed": [] }, "world": { "surfaces": ["input", "method this.connect"] }, "check": { "failed": 0, "world": 0 } }, { "kind": "new:proposed-test", "text": ".mockResolvedValueOnce({ id: " }] }
+ ]
+}

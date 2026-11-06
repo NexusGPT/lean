@@ -1,0 +1,6 @@
+{
+ "why": "lane w9eq (design/w9eq-receiver-method-stub.md): an async method of the receiver that hands the world a function and then rejects (`push`: upload failed) is spied with the rejection lean observed (`mockRejectedValueOnce(new Error(\"upload failed: ...\"))`), and the unit's catch path is the test's (`resolves.toEqual(\"failed upload failed: ...\")`). Before (7953a2b6fe) the test was below the bar (missed 28, 29, 31, 32). LEAN_BREAK=w9eq-method-stubs: below the bar again.",
+ "candidateOnly": [
+  { "file": "candidate.ts", "unit": "Uploader.upload", "verdict": "NEW", "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": ".mockRejectedValueOnce(new Error(\"upload failed: ", "statements": { "missed": [] }, "world": { "surfaces": ["input", "method this.push"] }, "check": { "failed": 0, "world": 0 } }, { "kind": "new:proposed-test", "text": ".resolves.toEqual(\"failed upload failed: " }] }
+ ]
+}

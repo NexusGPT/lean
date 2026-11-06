@@ -294,8 +294,8 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
   if (!asksWorld(c, spied)) return { answers: [] }; // an input handle the call never read is passed as an empty object
   if (broken('new-test-world')) return { refused: 'the world of a case is not read' };
   for (const g of w.graph ?? []) { const m = /^names ([A-Za-z_$][\w$]*) \(/.exec(g); if ((!m || !STUB_GLOBALS.has(m[1])) && !loads) return { refused: `the unit's reach: ${g}${loadClosers(c, g)}` }; } // (lane w9do rule 1) the requests that closed the load stubs, named whatever entry is shown // (lane w9cq) `loads`: every entry is one a stub at load answers (loadsOf)
-  for (const t of w.trace) if (!['get', 'call', 'new', 'fault'].includes(t.op) && !literalAnswers(t, handles)) return { refused: `${t.op} ${t.path}: a request no stub answers by itself` };
-  for (const t of w.trace) if (t.op === 'fault' && ofRunner(t.path, c.runner)) return { refused: `fault ${t.path}: lean's world faulted a call of the runner's own surface, which the runner never does` }; // (lane w9cs3)
+  for (const t of w.trace) if (!['get', 'call', 'new', 'fault'].includes(t.op) && !literalAnswers(t, handles)) return { refused: `${t.op} ${t.path}: a request no stub answers by itself`, entry: t }; // (lane w9eq) `entry`: the request refused, which methodStubs places
+  for (const t of w.trace) if (t.op === 'fault' && ofRunner(t.path, c.runner)) return { refused: `fault ${t.path}: lean's world faulted a call of the runner's own surface, which the runner never does`, entry: t }; // (lane w9cs3)
   if (w.pending?.length) return { refused: `the call armed ${w.pending[0]}, which a stub does not fire` };
   const answers = [], made = [];
   for (const [k, a] of w.answers.entries()) {
@@ -305,16 +305,16 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
     // stub's or a package's: the handle's literal holds it (LEAN_BREAK=w9ec-made-reads: the package's reading first, as before)
     const own = broken('w9ec-made-reads') ? null : inputOf(a, [...handles, ...made]);
     if (!own && loads && loads.has(heldRead(a, c.world.graph?.load?.links))) continue; // (lane w9cq) the load stub's handle answers the read
-    if (!own && a.op === 'get' && a.path.startsWith('module:') && a.shown?.returns && typeof a.shown.returns === 'object' && Object.hasOwn(a.shown.returns, '$fake')) return { refused: `get ${a.path}: the unit holds a handle of the package as a value` };
-    if (a.callback) return { refused: `${a.op} ${a.path}: the unit hands the world a function, which a stub would have to run` };
+    if (!own && a.op === 'get' && a.path.startsWith('module:') && a.shown?.returns && typeof a.shown.returns === 'object' && Object.hasOwn(a.shown.returns, '$fake')) return { refused: `get ${a.path}: the unit holds a handle of the package as a value`, entry: a };
+    if (a.callback) return { refused: `${a.op} ${a.path}: the unit hands the world a function, which a stub would have to run`, entry: a };
     const surface = own ?? inputOf(a, [...handles, ...made]) ?? surfaceOf(a, specifiers, kinds);
-    if (surface.refused) return surface;
+    if (surface.refused) return { ...surface, entry: a };
     if (surface.kind === 'input' && (surface.held || a.op === 'list')) { answers.push({ ...surface, op: a.op, path: a.path, args: [] }); continue; } // (lane w9ec) a list's shape, a handle held unread
-    if (surface.kind === 'module' && (dialect === 'node:test' || dialect === 'mocha')) return { refused: `${a.op} ${a.path}: a package stub needs the runner's module mock, which ${dialect} has not by default` };
+    if (surface.kind === 'module' && (dialect === 'node:test' || dialect === 'mocha')) return { refused: `${a.op} ${a.path}: a package stub needs the runner's module mock, which ${dialect} has not by default`, entry: a };
     let shown = a.clock !== undefined ? { returns: (surface.read === 'string' ? 0 : CLOCK_EPOCH) + a.clock } : a.shown;
-    if (surface.kind === 'clock' && surface.read === 'string') return { refused: `call ${a.path}: the clock read as a string` };
+    if (surface.kind === 'clock' && surface.read === 'string') return { refused: `call ${a.path}: the clock read as a string`, entry: a };
     { const h = madeHandle(a, surface) ?? surface.holds; if (h) { made.push(h); shown = inputArgs(shown, [h]); } } // (lane w9cs3 rule 2; lane w9ed: a member held as a value)
-    if (!shown || !stubPrintable(shown)) return { refused: `${a.op} ${a.path}: the world answered a value no test restates (${JSON.stringify(shown ?? null).slice(0, 80)})` };
+    if (!shown || !stubPrintable(shown)) return { refused: `${a.op} ${a.path}: the world answered a value no test restates (${JSON.stringify(shown ?? null).slice(0, 80)})`, entry: a };
     answers.push({ ...surface, op: a.op, path: a.path, args: a.args ?? [], shown });
   }
   c.made = made;
@@ -323,11 +323,71 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
     for (const x of answers) { const k = x.kind === 'input' ? x.segs.at(-1) : null; if (typeof k !== 'number' || x.op === 'list') continue; const n = sizes.get(x.path.replace(/(?:\.\d+|\[\d+\])$/, '')); if (n !== undefined && k >= n && !Object.hasOwn(x.shown?.returns ?? {}, '$undefined')) return { refused: `${x.op} ${x.path}: an element read past the list's length (${n})` }; } }
   // every request on the trace is one an answer restates (a bridge's call, a write, a read a stub does not answer refuse)
   const left = new Map(); for (const a of answers) left.set(`${a.op} ${a.path}`, (left.get(`${a.op} ${a.path}`) ?? 0) + 1);
-  for (const t of w.trace) { if ((t.op !== 'call' && t.op !== 'new') || isOutput(t)) continue; const k = `${t.op} ${t.path}`; if (!left.get(k)) return { refused: `${k}: a request no answer restates` }; left.set(k, left.get(k) - 1); }
+  for (const t of w.trace) { if ((t.op !== 'call' && t.op !== 'new') || isOutput(t)) continue; const k = `${t.op} ${t.path}`; if (!left.get(k)) return { refused: `${k}: a request no answer restates`, entry: t }; left.set(k, left.get(k) - 1); }
   const clock = answers.filter((a) => a.kind === 'clock');
   if (new Set(clock.map((a) => a.shown.returns)).size > 1 && clock.some((a) => a.read !== 'now')) return { refused: `the clock read ${clock.length} times at different instants, through new Date` };
   if (clock.some((a) => a.read !== 'now') && (dialect === 'node:test' || dialect === 'mocha')) return { refused: `new Date: a fake clock needs the runner's timers, which ${dialect} has not by default` };
   return { answers };
+}
+
+// ----- (lane w9eq, design/w9eq-receiver-method-stub.md) a receiver's own method whose run asks the world is the test's stub -----
+// A member's call runs methods of its own receiver (new-unit.mjs ownCalls: each call of one, its arguments, the requests
+// and answers its run added, its outcome). Where the case's world is refused on a request that one of those calls' runs
+// made (the first unrestated entry lies inside the call the member made itself), the test spies that method on the
+// receiver it builds and answers each of its calls with what lean observed it return, throw, resolve or reject, in call
+// order, its arguments asserted as a callback spy's are; the requests and answers of those calls' runs are the spy's, not
+// the world's, and the case's world is judged again without them (a request of another method's run may name the next).
+// A handle the stubbed call handed back (lean's, of the world) is one more input of the case: the reads the member made of
+// it after the call are its literal (inputsOf), and the case is re-observed on it (w9eb). A method whose run asked nothing
+// no stub answers runs for real, as before: the spy would hide behaviour the test holds. The statements the method's
+// own body completed are none of the unit's (the bar counts the unit's own). The receiver's fields the stubbed runs
+// changed are theirs, not asserted after the call; a function such a run handed the world (lean drove it after the call)
+// goes with the run, and the case then asserts no field (the drives' writes are in them); a case with a drive of its own
+// is left as before. `judge(view, handles)`: the case's world judged on a view, with the handles the stubs hand back.
+// LEAN_BREAK=w9eq-method-stubs: no method is stubbed, the refusal stands, as before
+const methodName = (n) => `self_${n.replace(/[^\w$]+/g, '_')}Stub`;
+export function methodStubs(c, judge) {
+  const calls = (c.methods ?? []).filter((m) => m && m.from && m.to);
+  if (broken('w9eq-method-stubs') || !calls.length || !c.world) return null;
+  if (!c.worldWhole) Object.defineProperty(c, 'worldWhole', { value: c.world, enumerable: false, configurable: true });
+  if (!c.drivesWhole) Object.defineProperty(c, 'drivesWhole', { value: c.drives ?? [], enumerable: false, configurable: true });
+  if (!Object.hasOwn(c, 'leftWhole')) Object.defineProperty(c, 'leftWhole', { value: c.left, enumerable: false, configurable: true });
+  const whole = c.worldWhole, outcome = JSON.stringify(c.outcome ?? null);
+  const at = new Map([...whole.trace.map((t, i) => [t, [0, i]]), ...whole.answers.map((a, j) => [a, [1, j]])]);
+  const holds = (m, [k, i]) => m.from[k] <= i && i < m.to[k];
+  const within = (m, o) => m !== o && o.from[0] <= m.from[0] && m.to[0] <= o.to[0] && o.from[1] <= m.from[1] && m.to[1] <= o.to[1];
+  const names = new Set();
+  for (let round = 0; round <= calls.length; round++) {
+    // the calls the spies answer: every call of a spied method not made inside another answered call's run
+    const answered = []; for (const m of calls) if (names.has(m.name) && !answered.some((o) => within(m, o))) answered.push(m);
+    const unsettled = answered.find((m) => m.pending);
+    if (unsettled) return { refused: `call this.${unsettled.name}: the receiver's own method asked the world and its promise never settled in the call, which no spy restates` };
+    const view = { ...whole, trace: whole.trace.filter((t, i) => !answered.some((m) => holds(m, [0, i]))), answers: whole.answers.filter((a, j) => !answered.some((m) => holds(m, [1, j]))) };
+    // a function the run of an answered call handed the world (lean drove it after the call) is that run's, gone with it,
+    // unless the member's outcome holds it; a case left with a drive of its own stays as before
+    const spanned = JSON.stringify([...whole.trace.filter((t, i) => answered.some((m) => holds(m, [0, i]))), ...whole.answers.filter((a, j) => answered.some((m) => holds(m, [1, j])))]);
+    const fnOf = (d) => JSON.stringify({ $fn: d.$fn });
+    const drives = c.drivesWhole.filter((d) => !(typeof d.$fn === 'string' && spanned.includes(fnOf(d)) && !outcome.includes(fnOf(d))));
+    const made = [...new Set(answered.flatMap((m) => [...fakesIn(m.outcome)]))];
+    const seen = { ...c, world: view, drives };
+    const w = judge(seen, made);
+    if (!w.refused) {
+      if (drives.length) return null;
+      const stubs = [];
+      for (const m of answered) {
+        const shown = inputArgs(m.outcome, made);
+        if (!stubPrintable(shown)) return { refused: `call this.${m.name}: the receiver's own method answered a value no test restates (${JSON.stringify(m.outcome).slice(0, 80)})` };
+        stubs.push({ kind: 'method', name: m.name, op: 'call', path: `this.${m.name}`, args: inputArgs(m.args, made), shown });
+      }
+      // the receiver's fields after the call hold what the dropped drives wrote, which the test never runs: none is asserted then
+      return { ok: true, world: view, drives, wrote: drives.length < c.drivesWhole.length ? null : new Set(answered.flatMap((m) => m.wrote ?? [])), made: seen.made ?? [], handles: made, answers: [...w.answers, ...stubs] };
+    }
+    const e = w.entry && at.get(w.entry);
+    const m = e && calls.find((x) => !names.has(x.name) && holds(x, e)); // the outermost call whose run made it: the one the member made itself
+    if (!m) return w;
+    names.add(m.name);
+  }
+  return null;
 }
 
 // ----- (lane w9cq, design/w9cq-load-time-world-values.md) the world a module took at load, stated by the test's stubs -----
@@ -445,7 +505,7 @@ function answerSource(v) {
 const onceOf = (shown) => (Object.hasOwn(shown, 'returns') ? `.mockReturnValueOnce(${answerSource(shown.returns)})` : Object.hasOwn(shown, 'throws') ? `.mockImplementationOnce(() => { throw ${answerSource(shown.throws)}; })` : Object.hasOwn(shown, 'resolves') ? `.mockResolvedValueOnce(${answerSource(shown.resolves)})` : `.mockRejectedValueOnce(${answerSource(shown.rejects)})`);
 const thunkOf = (shown) => (Object.hasOwn(shown, 'returns') ? `() => ${answerSource(shown.returns)}` : Object.hasOwn(shown, 'throws') ? `() => { throw ${answerSource(shown.throws)}; }` : Object.hasOwn(shown, 'resolves') ? `() => Promise.resolve(${answerSource(shown.resolves)})` : `() => Promise.reject(${answerSource(shown.rejects)})`);
 const aliasOf = (spec) => `stub_${spec.replace(/[^\w$]+/g, '_')}`;
-const keyOf = (a) => (a.kind === 'module' ? `module ${a.spec} ${a.member}` : a.kind === 'global' ? `global ${a.name}` : a.kind === 'member' ? `member ${a.global} ${a.member} ${a.op}` : a.kind);
+const keyOf = (a) => (a.kind === 'module' ? `module ${a.spec} ${a.member}` : a.kind === 'global' ? `global ${a.name}` : a.kind === 'member' ? `member ${a.global} ${a.member} ${a.op}` : a.kind === 'method' ? `method ${a.name}` : a.kind);
 
 // (lane w9al) a case's input handles as object literals built from lean's answers: a member read is its value, a member
 // called a mock with its answers in call order (a recorder by hand in node:test and mocha), a member read through is a
@@ -470,7 +530,7 @@ function inputsOf(c, D, before, targets, out) {
       else { if (have && !have.$calls) throw new Error(`${a.path}: a member both read and called`); (node.$node[last] ??= { $calls: [] }).$calls.push(a); out.stubs++; }
     }
     const inner = [...names].filter(([r]) => r !== root && (r.startsWith(`${root}.`) || r.startsWith(`${root}[`)));
-    for (const [r, n] of inner) { const rest = r.slice(root.length), segs = segmentsOf(rest) ?? rest.slice(1).split('.'); let node = tree; for (const sgm of segs.slice(0, -1)) node = (node.$node[sgm] ??= { $node: {}, $path: pathOf(node.$path, sgm) }); node.$node[segs.at(-1)] = { $ref: n }; }
+    for (const [r, n] of inner) { const rest = r.slice(root.length), segs = segmentsOf(rest) ?? (broken('w9eq-method-stubs') ? rest.slice(1).split('.') : null); if (!segs) continue; let node = tree; for (const sgm of segs.slice(0, -1)) node = (node.$node[sgm] ??= { $node: {}, $path: pathOf(node.$path, sgm) }); node.$node[segs.at(-1)] = { $ref: n }; } // (lane w9eq) a handle below the root at no member's path (a map's value `<v1>`, a call's `(`) is its own literal, no member of the outer one
     const name = names.get(root);
     const item = (k, v, expr) => {
       if (v.$ref) return v.$ref;
@@ -521,7 +581,7 @@ export function stubsOf(kept, dialect, imported = new Map(), { typed = false, li
   if (broken('new-test-stubs')) { for (const c of kept) out.cases.set(c, { before: [], targets: [], restore: [] }); return out; }
   const D = dialect === 'jest' ? 'jest' : 'vi', plain = dialect === 'node:test' || dialect === 'mocha';
   const modules = new Map(); const used = new Set();
-  for (const c of kept) for (const a of c.worldAnswers ?? []) { out.surfaces.add(a.kind === 'module' ? `module:${a.spec}` : a.kind === 'global' ? `global:${a.name}` : a.kind === 'member' ? `member:${a.global}.${a.member}` : a.kind === 'clock' ? 'clock' : a.kind === 'input' ? 'input' : a.kind === 'env' ? 'env' : 'Math.random'); if (a.kind === 'module') { const m = modules.get(a.spec) ?? new Set(imported.get(a.spec) ?? []); m.add(a.member); modules.set(a.spec, m); } }
+  for (const c of kept) for (const a of c.worldAnswers ?? []) { out.surfaces.add(a.kind === 'module' ? `module:${a.spec}` : a.kind === 'global' ? `global:${a.name}` : a.kind === 'member' ? `member:${a.global}.${a.member}` : a.kind === 'clock' ? 'clock' : a.kind === 'input' ? 'input' : a.kind === 'env' ? 'env' : a.kind === 'method' ? `method this.${a.name}` : 'Math.random'); if (a.kind === 'module') { const m = modules.get(a.spec) ?? new Set(imported.get(a.spec) ?? []); m.add(a.member); modules.set(a.spec, m); } }
   // (lane w9cq) a package stubbed at load (loadsOf): handles of lean's kind for every name its importers bind, a mock for
   // each member a case calls; its alias is imported when a case calls a member or a bound handle is a member of it
   const loaded = new Set(kept.flatMap((c) => [...(c.loads ?? [])]));
@@ -561,7 +621,7 @@ export function stubsOf(kept, dialect, imported = new Map(), { typed = false, li
     out.hoisted.push(members.has('') ? `${D}.mock(${JSON.stringify(spec)}, () => { const m = ${m}; return { ...m, default: Object.assign(${D}.fn(), m) }; });` : `${D}.mock(${JSON.stringify(spec)}, () => { const m = ${m}; return { ...m, default: m }; });`);
   }
   for (const c of kept) {
-    const before = [], targets = [], restore = [], groups = new Map();
+    const before = [], targets = [], restore = [], groups = new Map(), receiver = []; // (lane w9eq) `receiver`: lines once the receiver is built
     const restated = inputsOf(c, plain ? null : D, before, targets, out);
     // (lane w9ec) a request handed a handle the literal holds (an element the unit passes on) is asserted with that expression
     const asked = !restated.size || broken('w9ec-list-literal') ? c.worldAnswers ?? [] : (c.worldAnswers ?? []).map((a) => (a.kind === 'input' ? a : { ...a, args: (a.args ?? []).map((x) => swapIn(x, restated)) }));
@@ -577,6 +637,15 @@ export function stubsOf(kept, dialect, imported = new Map(), { typed = false, li
     for (const a of asked) { if (a.kind === 'input' || a.kind === 'env') continue; const k = keyOf(a); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(a); }
     for (const [k, as] of groups) {
       const a0 = as[0]; out.stubs += as.length;
+      // (lane w9eq) a receiver's own method: spied on the receiver the case builds, each call answered as lean observed it, in
+      // call order, past them an error (the spy never runs the method's world); by hand in node:test and mocha, on the
+      // instance (the case's own, gone with it)
+      if (a0.kind === 'method') {
+        const v = methodName(a0.name), key = JSON.stringify(a0.name), past = `throw new Error(${JSON.stringify(`this.${a0.name}: called past the answers the test holds`)});`;
+        if (plain) { receiver.push(`const ${v} = { calls: []${typed ? ' as unknown[][]' : ''}, answers: [${as.map((a) => thunkOf(a.shown)).join(', ')}] };`, `Object.defineProperty(self, ${key}, { value: (...args${typed ? ': unknown[]' : ''}) => { ${v}.calls.push(args); const next = ${v}.answers.shift(); if (!next) ${past} return next(); }, configurable: true, writable: true });`); targets.push({ plain: v, answers: as }); continue; }
+        receiver.push(`const ${v} = ${D}.spyOn(self${typed ? ' as any' : ''}, ${key}).mockImplementation(() => { ${past} })${as.map((a) => onceOf(a.shown)).join('')};`);
+        targets.push({ expr: v, answers: as }); used.add('restore'); continue;
+      }
       if (plain) {
         const holder = a0.kind === 'random' ? 'Math' : a0.kind === 'clock' ? 'Date' : 'globalThis', member = a0.kind === 'random' ? 'random' : a0.kind === 'clock' ? 'now' : a0.name;
         const v = `${member}Stub`;
@@ -611,7 +680,7 @@ export function stubsOf(kept, dialect, imported = new Map(), { typed = false, li
         else { before.push(`${D}.spyOn(Date, 'now')${as.map((a) => onceOf(a.shown)).join('')};`); used.add('restore'); }
       }
     }
-    out.cases.set(c, { before, targets, restore });
+    out.cases.set(c, { before, targets, restore, receiver });
   }
   if (!plain && used.size) {
     const undo = [...(used.has('reset') ? [`${D}.resetAllMocks();`] : []), ...(used.has('restore') ? [`${D}.restoreAllMocks();`] : []), ...(used.has('globals') ? ['vi.unstubAllGlobals();'] : []), ...(used.has('timers') ? [`${D}.useRealTimers();`] : [])];
@@ -720,7 +789,7 @@ export function testText({ unit, binding, defaultExport, importFrom, dialect, ca
   const d = DIALECT[dialect] ?? DIALECT.vitest;
   // the runner's mock API joins the head: a spy of a callback (lane w9am), a stub of the world (lane w9al), the module
   // registry a script's case resets (lane w9bg)
-  const world = stubs && (stubs.hoisted.length || stubs.hooks.length || [...stubs.cases.values()].some((x) => x.before.length));
+  const world = stubs && (stubs.hoisted.length || stubs.hooks.length || [...stubs.cases.values()].some((x) => x.before.length || x.receiver?.length)); // (lane w9eq) a receiver's method spied
   const head = (world || script || cases.some((c) => c.handed?.spies)) && SPY[dialect] ? d.head.replace(SPY[dialect].from, `${SPY[dialect].to.slice(0, -2)}${stubs?.hooks.length ? ', afterEach' : ''} }`) : d.head;
   const vias = cases.some(viaOf) ? cases.map((c) => viaOf(c) ?? { binding, defaultExport }) : [{ binding, defaultExport }];
   const lazy = !script && stubs?.load ? stubs.load : null; // (lane w9do) the unit imported once its load's values are set
@@ -765,6 +834,7 @@ export function testText({ unit, binding, defaultExport, importFrom, dialect, ca
       }
       body.push(...wroteLines(c, d.style, (v) => toSource(v, c.shared)).map((l) => `    ${l}`)); // (lane w9bj) the receiver's fields after it
     }
+    if (stub?.receiver?.length) { const k = body.findIndex((l) => /^\s*const self = /.test(l)); if (k < 0) throw new Error('a receiver method stub with no receiver built'); body.splice(k + 1, 0, ...stub.receiver.map((l) => `    ${l}`)); } // (lane w9eq) the receiver's method spied once it is built
     const calls = callsOf(stub, dialect); body.push(...calls.lines); if (stubs) stubs.calls = (stubs.calls ?? 0) + calls.calls; // (lane w9al) the requests it made
     pre.unshift(...symbolDefs(c).map((l) => `    ${l}`)); // (lane w9em) the symbols the case's values hold, made first
     const all = stub?.restore.length ? [...pre, '    try {', ...body.map((l) => `  ${l}`), `    } finally { ${stub.restore.join(' ')} }`] : [...pre, ...body]; // (lane w9al) a hand stub restored however the case ends
@@ -1365,7 +1435,12 @@ export async function writeNewTest({ candidate, sourceName = null, unit, spec, d
     const outcome = c.outcome.returned ?? c.outcome.threw; // a function the unit handed out is w9am's to call (LEAN_BREAK=new-test-drives: a value of the world, as before it)
     if (handles === null || holdsWorld(broken('new-test-drives') ? outcome : withoutHandles(outcome, takenOf(spied, c.bound)))) return no(broken('new-test-drives') && c.drives?.length ? 'driveOff' : c.drives?.length && drivesAsk(c, spied) ? 'driveWorld' : 'world'); // the drive's reason first (lane w9am)
     if (broken('new-test-drive-stubs') && c.drives?.length && asksWorld(c, spied)) return no(drivesAsk(c, spied) ? 'driveWorld' : 'driveStubs'); // each lane alone: no case with drives meets the world's stubs
-    const w = worldOf(c, { specifiers: specs, dialect, handles, spied, loads, kinds: specifierKinds });
+    if (c.worldWhole) { c.world = c.worldWhole; c.drives = c.drivesWhole; c.left = c.leftWhole; } // (lane w9eq) judged afresh: a view an earlier judgement left is no request's
+    let w = worldOf(c, { specifiers: specs, dialect, handles, spied, loads, kinds: specifierKinds });
+    if (w.refused && c.methods?.length) { // (lane w9eq) a request a receiver's own method's run made: that method is the test's spy
+      const s = methodStubs(c, (seen, made) => worldOf(seen, { specifiers: specs, dialect, handles: [...handles, ...made], spied, loads, kinds: specifierKinds }));
+      if (s?.ok) { c.world = s.world; c.drives = s.drives; c.made = s.made; handles.push(...s.handles); w = { answers: s.answers }; if (c.left) c.left = s.wrote ? Object.fromEntries(Object.entries(c.left).filter(([k]) => !s.wrote.has(k))) : {}; } else if (s?.refused) w = s; // the fields a stubbed run wrote are its own: not asserted
+    }
     if (w.refused) return no(drivesAsk(c, spied) ? 'driveWorld' : 'stub', w.refused); // a drive that asked the world: the drive's reason first (lane w9am)
     c.worldAnswers = w.answers;
     if (handles.length) { c.argsShown = inputArgs(c.args, handles); if (c.receiver?.args) c.receiver.argsShown = inputArgs(c.receiver.args, handles); }
