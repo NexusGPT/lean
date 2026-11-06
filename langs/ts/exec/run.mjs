@@ -781,10 +781,10 @@ export function sandbox(env, root) {
   // exec/bridge.mjs isBridgeName) or the bridge's deny list holds stays the failure. Each pass sets one more name
   const hostGlobal = (name, from) => { const b = bootstrapGlobal(env, ctx, name, from); noteWorld(env, b?.value !== undefined ? 'bootstrap' : globalKind(name) ?? 'bridge', name, 'load', b?.value !== undefined ? 'repository' : 'handle'); return b?.value ?? env.fake(`global:${name}`); }; // (lane w9cp) a global the repository declares and one pure file of it defines is that file's (exec/repo-map.mjs), else the environment's fake; (lane w9cs) its row
   for (const name of env.freeGlobals ?? []) g[name] = hostGlobal(name, root); // the names this run found to be the environment's (sharedFreeReads): set before the module loads
-  const loadDefining = (abs) => {
+  const loadDefining = (abs, own = false) => {
     for (;;) {
       const mark = loadMark();
-      try { return loadInner(abs); }
+      try { return loadInner(abs, own); }
       catch (e) {
         const m = e && e.name === 'ReferenceError' && /^([A-Za-z_$][\w$]*) is not defined$/.exec(String(e.message));
         if (!m || m[1] in g || !isBridgeName(m[1]) || broken('free-global')) throw e;
@@ -825,9 +825,9 @@ export function sandbox(env, root) {
     if (cache.has(abs)) return cache.get(abs).exports;
     const wasLoading = env.loading, wasCrumb = crumb.loading; env.loading = true; crumb.loading = abs;
     // the unit's module is the first one loaded: a unique symbol is drawn as the constant it exports (gen.mjs)
-    try { if (!wasLoading) installEnvironment(abs); const out = loadDefining(abs); if (!wasLoading && env.exports === undefined) env.exports = out; return out; } finally { env.loading = wasLoading; crumb.loading = wasCrumb; if (!wasLoading) resetEscapes(env); } // the module has loaded: the unit's functions are numbered from here (fake.mjs resetEscapes)
+    try { if (!wasLoading) installEnvironment(abs); const out = loadDefining(abs, !wasLoading && env.exports === undefined); if (!wasLoading && env.exports === undefined) env.exports = out; return out; } finally { env.loading = wasLoading; crumb.loading = wasCrumb; if (!wasLoading) resetEscapes(env); } // the module has loaded: the unit's functions are numbered from here (fake.mjs resetEscapes)
   }
-  function loadInner(abs) {
+  function loadInner(abs, own = false) {
     const src = asRunnerReads(flowStripped(virtualFiles.get(abs) ?? fs.readFileSync(abs, 'utf8'), abs), abs, env.environment, virtualFiles.has(abs) ? null : env.environmentDid); // (lane w9dl) a run-as-main guard is false under the runner the environment states (exec/entry-guard.mjs); (lane w9ea) a Flow file's annotations TypeScript rejects are blanked (exec/flow-syntax.mjs)
     // a script file is read as TypeScript so its imports become requires; a file whose extension fixes its module format
     // (`.mts` ESM, `.cts` CommonJS) is emitted in this loader's format, CommonJS, as a `.ts` file is: TypeScript emits a
@@ -909,11 +909,27 @@ export function sandbox(env, root) {
       try { wrapper = vm.compileFunction(`return (async () => {${prologue}${early}${body.slice(prologue.length)}\n})();`, params, { parsingContext: ctx, filename: abs }); } // on the module's first line, so its lines keep their numbers; a hashbang is valid only at a file's start
       catch (e2) { throw new Error(`${path.relative(root || path.dirname(abs), abs)}: ${e2.message}`); }
     }
+    // (lane w9ep, design/w9ep-fake-fidelity.md) the unit's own module whose top level throws (a script that exits when a
+    // file it reads is absent, `process.exit(1)`; a value of the world it parses): its units are the bindings its
+    // evaluation defined up to the throw (a function declaration from the start, read through the early surface), and the
+    // throw is the load's outcome, kept on the environment (env.loadThrew); mountSides runs the unit when both sides'
+    // loads threw the same, its observation from the state the load reached. A name the module reads undeclared stays
+    // loadDefining's (a free global answered, the module evaluated again). LEAN_BREAK=w9ep-load-throw: the load fails
+    const keepThrow = own && !awaits && !broken('w9ep-load-throw');
+    if (keepThrow) {
+      const body = js.replace(/^#!.*/, ''), prologue = /^\s*(?:(?:"use strict"|'use strict');?)?/.exec(body)[0];
+      try { wrapper = vm.compileFunction(`${prologue}${compiled.early()}${body.slice(prologue.length)}`, params, { parsingContext: ctx, filename: abs }); } catch { /* the surface as before */ }
+    }
     const callbacks = {
       units: new Map(compiled.callbacks.map(u => [u.name, { inBody: u.inBody, instances: [] }])),
       capture(name, fn) { callbacks.units.get(name).instances.push(fn); return fn; },
     };
-    const evaluated = wrapper.call(mod.exports, mod.exports, req, mod, abs, path.dirname(abs), env.siteState, callbacks, g); // g: the global object, which the emit's prologue reads an intrinsic the file shadows from (intrinsicPrologue)
+    let evaluated;
+    try { evaluated = wrapper.call(mod.exports, mod.exports, req, mod, abs, path.dirname(abs), env.siteState, callbacks, g); } // g: the global object, which the emit's prologue reads an intrinsic the file shadows from (intrinsicPrologue)
+    catch (e) {
+      if (!keepThrow || harnessStop(e) || e instanceof BudgetError || (e && e.name === 'ReferenceError' && /^[A-Za-z_$][\w$]* is not defined$/.test(String(e.message)))) throw e;
+      env.loadThrew = { error: e, shown: JSON.stringify(render(e)) };
+    }
     // (lane w9bm, design/w9bm-world-decided.md) an imported module's state cells (stateCellsOf; never the pair's own two
     // files, whose state lane B reads after the call): read at run time while the program has set none, a cell still
     // absent is answered by the world (fake.mjs answer, `state:<file>.<name>`, the untyped menu, so the reach search may
@@ -2210,6 +2226,9 @@ async function runPairOnce(opts) {
       env.argPool = inputs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake); // handles the unit was handed: a generated key or member may be one of them
       sides[name] = { env, unit: u, state: exportsObj.__lean_state, inputs, args: snapshot(env, inputs), drawn: renderDrawn(inputs), ...(j < 0 ? { observed: observedTag(i) } : { nextInputs: () => inputsFor(spec, seed, j + 1, env, 'next') }) }; // the input as drawn, rendered before either side runs: the witness's args (a call may write its arguments); (lane w9cz) an observed input names its test; (lane w9du) nextInputs: the arguments of the draw after this one, a hook's next render (rerenderHook)
     }
+    // (lane w9ep) a load that threw (loadInner keepThrow) is the load's outcome: the unit runs when every side's load ended
+    // the same (both threw the same rendered error); a side whose load threw alone, or threw otherwise, is the load's failure
+    if (!harnessAsk) { const threw = files.map(([nm]) => [nm, mountedEnvs[nm]?.loadThrew ?? null]); const first = threw.find(([, t]) => t); if (first && !threw.every(([, t]) => t && t.shown === first[1].shown)) { const [nm, t] = first; harnessAsk = `${nm}: load failed: ${String(t.error && t.error.message).slice(0, 200)}`; } }
     return sides;
   };
   // a witness's args: the input as drawn, before either call; `parent` and `candidate` keep what each call left. The two

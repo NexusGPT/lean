@@ -15,8 +15,10 @@ export function pathModel(env) {
     parse: (a) => recordOf(env, P.parse(a[0])), resolve: (a) => resolveIn(...a), relative: (a) => P.relative(resolveIn(a[0]), resolveIn(a[1])),
     toNamespacedPath: (a) => P.toNamespacedPath(a[0]), matchesGlob: (a) => P.matchesGlob(...a),
   };
-  const calls = {}, values = { sep: () => P.sep, delimiter: () => P.delimiter };
-  for (const [k, f] of Object.entries(own)) { calls[k] = f; calls[`posix.${k}`] = f; }
+  // (lane w9ep) every parameter Node declares a string (lib/path.js validateString), but format's (a path object)
+  const kinds = { join: ['string...'], resolve: ['string...'], relative: ['string', 'string'], basename: ['string', 'string'], matchesGlob: ['string', 'string'], format: [null] };
+  const calls = {}, params = {}, values = { sep: () => P.sep, delimiter: () => P.delimiter };
+  for (const [k, f] of Object.entries(own)) { calls[k] = f; calls[`posix.${k}`] = f; params[k] = params[`posix.${k}`] = kinds[k] ?? ['string']; }
   values['posix.sep'] = values.sep; values['posix.delimiter'] = values.delimiter;
-  return entries({ name: 'path', calls, values, objects: ['posix'], quiet: true });
+  return entries({ name: 'path', calls, values, objects: ['posix'], quiet: true, params });
 }

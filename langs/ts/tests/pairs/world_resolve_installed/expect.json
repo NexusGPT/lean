@@ -1,0 +1,17 @@
+{
+ "why": "lane w9ep (exec/world.mjs installedAt, new-unit.mjs commonJsFacade resolveFile; design/w9ep-fake-fidelity.md rule 2). The module's top level asks `require.resolve('assist-kit')`, a package its manifest declares and the checkout does not install: its import would be a handle of the world, so require.resolve answers the place the package is installed at (its folder under the node_modules beside the manifest), never MODULE_NOT_FOUND. kitFile loads and runs: NEW with a proposed test, no load stop. On 2f7b2f46fe the load failed: `ASK(fake answering at module evaluation): Cannot find module 'assist-kit' (require.resolve: ...)`. LEAN_BREAK=w9ep-resolve-installed: the same load failure.",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "kitFile",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test"
+    }
+   ],
+   "absent": []
+  }
+ ]
+}

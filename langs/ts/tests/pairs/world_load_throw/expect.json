@@ -1,0 +1,8 @@
+{
+  "why": "lane w9ep (exec/run.mjs loadInner keepThrow, mountSides; design/w9ep-fake-fidelity.md rule 6). The module's top level calls process.exit(1), which lean's process model ends as a throw. Both sides' loads end the same way, so the throw is the load's outcome, not a failure: the unit is the binding the evaluation defined before it (a function declaration, read through the early surface), and its change is a WITNESS. On 2f7b2f46fe the load failed: ASK (parent: load failed: process.exit(1)). LEAN_BREAK=w9ep-load-throw: ASK, as before.",
+  "laneBOnly": true,
+  "scope": [],
+  "equal": {},
+  "b": { "scaled": "WITNESS" },
+  "break": [{ "mechanism": "w9ep-load-throw", "b": { "scaled": "ASK" } }]
+}

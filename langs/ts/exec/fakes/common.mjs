@@ -53,7 +53,10 @@ export const methodOf = (name, fn) => worldFunction(name, fn); // called at run 
 // when not as a throw), `values` name -> getter, `classes` name -> construct, `objects` the namespaces
 // `quiet`: the module (or the listed members) are functions of their arguments alone, with no effect: their operations
 // are computed, not requests (fake.mjs compute), and they never fault
-export function entries({ name, calls = {}, pure = [], values = {}, objects = [], classes = {}, faults = {}, quiet = false, dynamic = null }) {
+// `params` (lane w9ep, design/w9ep-fake-fidelity.md) name -> the kinds the platform declares for the call's parameters,
+// in order (`'string'`, `'number'`, `'boolean'`, `null` for any other; a last kind ending in `...` is a rest): a handle of
+// the world handed at a position of a primitive kind is a value of that kind (fake.mjs declaredArgs)
+export function entries({ name, calls = {}, pure = [], values = {}, objects = [], classes = {}, faults = {}, quiet = false, dynamic = null, params = {} }) {
   const pureSet = new Set(pure);
   const isQuiet = (m) => (quiet === true ? true : Array.isArray(quiet) ? quiet.includes(m) : false);
   const q = (m, e) => (e && isQuiet(m) ? { ...e, quiet: true, pure: true } : e);
@@ -61,7 +64,7 @@ export function entries({ name, calls = {}, pure = [], values = {}, objects = []
     name,
     quietModule: quiet === true,
     entry(member) {
-      if (Object.hasOwn(calls, member)) return q(member, { call: calls[member], pure: pureSet.has(member), ...(classes[member] ? { construct: classes[member] } : {}), ...(faults[member] ? { onFault: faults[member] } : {}) });
+      if (Object.hasOwn(calls, member)) return q(member, { call: calls[member], pure: pureSet.has(member), ...(classes[member] ? { construct: classes[member] } : {}), ...(faults[member] ? { onFault: faults[member] } : {}), ...(params[member] ? { params: params[member] } : {}) });
       if (Object.hasOwn(classes, member)) return q(member, { call: (args) => { throw worldError(TypeError, `Class constructor ${member} cannot be invoked without 'new'`); }, construct: classes[member], pure: true });
       if (Object.hasOwn(values, member)) return q(member, { value: values[member] });
       if (objects.includes(member)) return q(member, { object: true });

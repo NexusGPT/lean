@@ -1,0 +1,17 @@
+{
+ "why": "lane w9ep (exec/fake.mjs declaredArgs, exec/fakes/common.mjs entries params; design/w9ep-fake-fidelity.md rule 1). The module's top level hands path.dirname the answer of a call of a package the checkout lacks (a handle of lean's world); Node's path declares a string there, so the handle is the string the world holds. fileFor joins the name with another extension: a WITNESS. On 2f7b2f46fe the real path.dirname refused lean's handle (`The \"path\" argument must be of type string. Received function`) and the load failed: ASK. LEAN_BREAK=w9ep-declared-kinds: the load throws on both sides alike, so the unit runs on the state the load reached (rule 6) and reads `dir` before its initialisation on every input: PASS-bounded, the change hidden.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "fileFor": "WITNESS"
+ },
+ "break": [
+  {
+   "mechanism": "w9ep-declared-kinds",
+   "b": {
+    "fileFor": "PASS-bounded"
+   }
+  }
+ ]
+}

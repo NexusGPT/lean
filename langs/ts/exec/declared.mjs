@@ -46,7 +46,7 @@ const unresolvedHandle = (spec) => spec.kind === 'opaque' && ((!!spec.unresolved
 // unresolved type the unit calls is the handle as before, not a function lean draws
 export function standInShape(spec) {
   if (!spec || broken('w9ed-stand-in-shape')) return null;
-  if (spec.kind === 'service') return 'object';
+  if (spec.kind === 'service') return spec.callable && !broken('w9ep-callable-service') ? null : 'object'; // (lane w9ep) a type whose values are functions (spec.mjs callableType): the callable handle
   if (spec.kind !== 'opaque' || spec.all) return null;
   if (spec.unresolved) return spec.uses === 'call' ? (broken('w9ed-called-stand-in') ? null : 'function') : spec.uses === 'members' ? 'object' : null; // a position spec.mjs did not read the uses of keeps the handle
   if (spec.cut) return spec.callable ? 'function' : 'object';

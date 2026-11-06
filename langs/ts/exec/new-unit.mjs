@@ -10,7 +10,7 @@ import { sandbox, pickUnit, observe, guardedCall, workerSandbox, workerFlagsFrom
 import { guardSpawn, spawnRefusals } from './sandbox-list.mjs';
 import { Environment, BudgetError, render, programBuilt, escapeEntry, BEHAVIOURAL } from './fake.mjs';
 import { platformAnswered } from './fakes/web/platform.mjs';
-import { memberStub, isWorldGlobal, trapAnswered, freeNameAnswered, globalKind, lackingKind, lackingAnswered, moduleKind, quietModule, LOADER_NAMES, BUILTIN_MODELLED, wrapperPrelude, noteWorld, worldRows, mergeWorldRows, registerSandbox, pathKind, assetModule, generatedOutput, installedPath, realmMember } from './world.mjs'; // (lane w9cs) one model of a value from the outside world (design/w9cs-world-model.md)
+import { memberStub, isWorldGlobal, trapAnswered, freeNameAnswered, globalKind, lackingKind, lackingAnswered, installedAt, moduleKind, quietModule, LOADER_NAMES, BUILTIN_MODELLED, wrapperPrelude, noteWorld, worldRows, mergeWorldRows, registerSandbox, pathKind, assetModule, generatedOutput, installedPath, realmMember } from './world.mjs'; // (lane w9cs) one model of a value from the outside world (design/w9cs-world-model.md)
 import { bootstrapGlobal, definingFile } from './repo-map.mjs'; // (lane w9cp) a global the repository declares and one pure file of it defines
 import { admitted, member, mismatch, declaration, declaredThrow, edgePlan, edgeInput, refusalAt, freshInput } from './declared.mjs';
 export { freshInput };
@@ -106,8 +106,9 @@ function usesWrapper(sf) {
 // `require` answering the module's exports (a CommonJS module's `module.exports`, else a module that exports a default
 // alone its default, else its namespace), `module.exports` the default export and each name the code assigns on it a
 // named export, as Node's CommonJS export reading lists them. A require of a computed name throws, named
-// `resolve(spec)`: lean's resolution of a specifier from the file, a repository file or null: `require.resolve('x')`
-// answers it, as Node answers in this checkout (a package the checkout does not install: MODULE_NOT_FOUND)
+// `resolve(spec)`: lean's resolution of a specifier from the file, a repository file, the place a package the loader
+// answers as the world's is installed at (lane w9ep, world.mjs installedAt), or null: `require.resolve('x')` answers it
+// (null: MODULE_NOT_FOUND, a relative file the checkout lacks or a name the code computes)
 function commonJsFacade(cjs, abs, resolve) {
   const out = ts.createSourceFile(`${abs}.commonjs.js`, cjs, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   const specs = [], named = new Set(), resolved = new Map();
@@ -445,7 +446,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
       // fails the load (ASK(CommonJS wrapper): require is not defined), as before
       const facade = !broken('w9ea-commonjs') && moduleFormat(abs) === 'commonjs' && usesWrapper(sf);
       if (facade) commonjs = true;
-      const resolveFile = (spec) => { try { return resolveModule(spec, abs, options).file ?? null; } catch { return null; } };
+      const resolveFile = (spec) => { try { const r = resolveModule(spec, abs, options); return r.file ?? (r.external ? installedAt(spec, abs) : null); } catch (e) { return e instanceof LoadFailure && lackingAnswered(e.worldKind) ? installedAt(spec, abs) : null; } }; // (lane w9ep) a package the loader answers as the world's resolves where it is installed (world.mjs installedAt)
       let js = facade ? commonJsFacade(emit(ts.ModuleKind.CommonJS), abs, resolveFile) : emit(compile.module, broken('w9ea-commonjs') ? abs : abs.replace(/\.c([jt]sx?)$/, '.$1'));
       const wrapper = wrapperPrelude(js, abs); if (wrapper) js = `${wrapper}\n${js}`; // (lane w9cs) __dirname and __filename, the loader's own, bound in a module loaded as ESM (world.mjs)
       let unitSlot = '__lean_units'; while (src.includes(unitSlot)) unitSlot += '_';

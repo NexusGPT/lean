@@ -1,0 +1,17 @@
+{
+ "why": "lane w9ep (exec/fakes/fs.mjs tree at; design/w9ep-fake-fidelity.md rule 3). The module reads five files at load; while modules load a path the run never touched holds what the operation asks for (a file to read), as every other request at load is answered and never faults. label's change is a WITNESS. On 2f7b2f46fe the path was drawn as at run time, absent on most inputs (ENOENT at load): the load failed, ASK. The break row lists w9ep-load-throw too: with only w9ep-load-present broken, the loads that threw ENOENT on both sides alike run the unit (rule 6) and the inputs that drew a file still show the change. LEAN_BREAK=w9ep-load-present,w9ep-load-throw: ASK, as before.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "label": "WITNESS"
+ },
+ "break": [
+  {
+   "mechanism": "w9ep-load-present,w9ep-load-throw",
+   "b": {
+    "label": "ASK"
+   }
+  }
+ ]
+}
