@@ -84,3 +84,9 @@ getLocation is back to 3 cases, 2 of 2.
 
 See /root/lanes/hs-writer-marks/final.md: the suite's writer pairs read under the change, and the lane's three ids
 (gemini-cli#27631~h3, cline#14078~h1, cline#13857~m2) by hand and through the bench.
+
+Bench (hour.py --only, hard set, checker 08ee907c3f): gemini-cli#27631~h3 and cline#14078~h1 on f51ceffa15, 073d952ed2
+and e0acc92510. No hit either way; the edit's units the same (collectEvalCalls 2 cases, 7 of 9; attach 5 cases, 7 of
+16); of the 30 units scored in the two files only getLocation (1 of 2 under the marks alone, 2 of 2 with the route) and
+collectImportedHelperAliases (4 of 8, then 7 of 8 with the route) differ. The suite is at its known state except lane
+w9eh's new_unit_test_load_linked_source (its reason text, above).
