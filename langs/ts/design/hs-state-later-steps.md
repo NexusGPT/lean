@@ -1,5 +1,9 @@
 # hs-state: the later steps of a unit's state
 
+Two shapes of one class, a state an earlier step leaves that a later step reads: a class method's fields read by a
+later method (programs.mjs), and a binding of a function's body that one handed-out function writes and another reads
+(run.mjs drives).
+
 ## The gap
 
 A class method can leave state that shows only when a later call reads it: a stored deferred whose `.finally` gives
@@ -65,5 +69,54 @@ fakes, and the world settles a promise it answers within the window. What the dr
 completed `add` on a constructed instance (the later step's first try, without quiet faults, threw `fault: arg2.create`
 in `add`), which the later step's quiet world gives. The pair's deferred is
 a real promise, so there the reader is what shows the change.
+
+## The same class in handed-out functions: a handler run after the drive that leaves its state
+
+A free function can store handlers that share a binding of its body: react-devtools' `initialize(socket)` and
+`connectToDevTools` set `socket.onmessage` (it parses `event.data` and calls every listener) and build a `Bridge` on a
+wall whose `listen(fn)` pushes a listener and hands back an unsubscribe that splices it out. Lean drives each function the
+window shows once (`exec/run.mjs driveQueue`, DRIVE_CALLS calls in a row), in the order it first saw them, with drawn
+arguments. Two gaps:
+
+1. **Order.** The message handler is driven before `listen` fills `listeners` (react#37076: before `onopen` even builds
+   the bridge, and before the unsubscribe that the edit changed empties it), and never again, so no message meets the
+   state the later drives leave.
+2. **Payload.** A drawn `event.data` is a fake or a word of the unit's pool; none is a JSON text, so `JSON.parse` throws
+   and the handler returns before its listeners.
+
+The rules:
+
+- **Re-drive a reader after a write** (`hs-state-redrive`; `run.mjs driveQueue`, `capturesOf`, `outerUse`). The outer
+  names a driven function reads and writes in its own body (not in a function nested in it, which is a drive of its
+  own) are read from its emitted text (`Function.prototype.toString`; the emit's temporaries `(_a = listeners, …
+  _a.push(fn))` resolved to the name they hold; lean's `__lean*` names left out). A write is an assignment to the name or
+  through it, `delete`, `++`/`--`, or a writing member of a collection (`push`, `splice`, `set`, `delete`, …). After a
+  drive that writes a name, each function this window drove earlier that reads the name and writes it nowhere (a
+  handler over the listeners, not a `listen`, whose re-drive would hand out more) is driven again at once, on arguments
+  of its own (`#<k>.after<w>`), within the window's 64-drive budget.
+- **JSON texts** (`hs-state-json-texts`; `run.mjs parsedJsonKeys`, `inputPlan`; `fake.mjs JSON_TEXTS`, `drawn`). A unit
+  that hands a value to `JSON.parse` in its body or a nested function meets `'{}'` and `'[]'` among its strings, as a
+  URL-parsing unit meets URL strings (spec.mjs `URL_STRINGS`); and the member it parses (`JSON.parse(event.data)`:
+  `data`), as a date parser's leaves take its strings (spec.mjs `parsedLeaves`), draws a JSON text one time in five on a
+  drawn read (the pool alone gave one in about fifty).
+
+The pair `tests/pairs/hs_state_redrive`: `connect` stores the message handler, an open handler builds the bridge on the
+wall (`new Bridge(wall)`), the candidate's unsubscribe keeps index 0 (`index > 0`).
+
+| state | connect |
+|---|---|
+| base 74ffdd318e, `LEAN_BREAK=hs-state-redrive`, `LEAN_BREAK=hs-state-json-texts` | PASS-bounded |
+| with both rules | WITNESS: the message handler driven again after the first unsubscribe calls the kept listener on the candidate only (candidate.ts:20 `fn(message)`) |
+
+one.py:
+
+| id | base | with the rules | which rule it needs |
+|---|---|---|---|
+| react#37137~h3 | PASS-bounded | WITNESS at standalone.js:252 `fn(data);` (a drive of the message handler) | JSON texts (still WITNESS under `hs-state-redrive`) |
+| react#37076~h3 | PASS-bounded | WITNESS at backend.js:316 `fn(data);` (the message handler driven again after an unsubscribe) | both (PASS-bounded under either break) |
+
+Built and dropped: a function a callback hands back to a world call (the fake's call of a callback argument discards its
+result) taken as handed out. The first pair needed it, no id did (react registers through `new Bridge(...)`, whose
+arguments the fake renders and lean drives), so it is not landed.
 
 The bench numbers (hour.py) are in the lane's final report.

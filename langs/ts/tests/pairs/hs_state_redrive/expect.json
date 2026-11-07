@@ -1,0 +1,23 @@
+{
+  "why": "Handlers the unit stores share state an earlier handler leaves (lane hs-state, design/hs-state-later-steps.md): connect stores a message handler on the socket and an open handler that builds a bridge on a wall whose listen pushes a listener and hands back its unsubscribe; the candidate's unsubscribe keeps the listener at index 0 (`index > 0`). Lean drives each handed-out function once per window in the order it first saw them: the message handler runs before the open handler, listen and the unsubscribe, so it never meets a listener; and a drawn event's data is no JSON text, so the parse throws before the listeners. Now a handler that reads a binding another drive then writes (listeners: push, splice) is driven again right after the write, and the member the unit hands to JSON.parse (event.data) draws a JSON text: after the first unsubscribe the message reaches the kept listener on the candidate only: WITNESS. Under LEAN_BREAK=hs-state-redrive or LEAN_BREAK=hs-state-json-texts PASS-bounded.",
+  "laneBOnly": true,
+  "scope": [],
+  "equal": {},
+  "b": {
+    "connect": "WITNESS"
+  },
+  "break": [
+    {
+      "mechanism": "hs-state-redrive",
+      "b": {
+        "connect": "PASS-bounded"
+      }
+    },
+    {
+      "mechanism": "hs-state-json-texts",
+      "b": {
+        "connect": "PASS-bounded"
+      }
+    }
+  ]
+}

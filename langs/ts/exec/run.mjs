@@ -30,7 +30,7 @@ import { noteWorld, worldRows, mergeWorldRows, pathKind, globalKind } from './wo
 import { asRunnerReads } from './entry-guard.mjs'; // (lane w9dl) the run-as-main guards of a module, read as the runner reads them (design/w9dl-entry-guard.md)
 import { flowStripped, holdsJsx } from './flow-syntax.mjs'; // (lane w9ea) a JavaScript file's Flow annotations, read as TypeScript reads a JavaScript file (design/w9ea-loader-failures.md)
 import { ts, loadProgram, onProgramReading, programReadings, topLevelFunctions, aliasTarget, literalMemberUnits, enclosingUnitName, MODULE_UNIT, moduleStatements, fileClassFieldsDefine } from '../common.mjs';
-import { Environment, render, renderTree, renderDrawn, programConstructor, programBuilt, BudgetError, promiseName, withSite, rememberFunctionSource, setRoots, bindRealm, ownFunction, resetEscapes, openEscapes, closeEscapes, escapeEntry, escapeKey, undecidedDrives, undrivenOf, pauseEscapes, resumeEscapes, canonHandles , enterWorld, behaviouralGlobals } from './fake.mjs';
+import { Environment, JSON_TEXTS, render, renderTree, renderDrawn, programConstructor, programBuilt, BudgetError, promiseName, withSite, rememberFunctionSource, setRoots, bindRealm, ownFunction, resetEscapes, openEscapes, closeEscapes, escapeEntry, escapeKey, undecidedDrives, undrivenOf, pauseEscapes, resumeEscapes, canonHandles , enterWorld, behaviouralGlobals } from './fake.mjs';
 import { specOf, findValues, readValues, argsFor, fits } from './spec.mjs';
 import { inputsFor, aliasInputs, knownInput, knownLength, walkLength } from './gen.mjs';
 import { enumerateHeaps } from './korat.mjs';
@@ -1195,6 +1195,7 @@ export async function driveWindow(env, ms) {
   return out;
 }
 async function driveQueue(env, ms, queue, out, spent) {
+  const done = []; // (lane hs-state) the functions this window drove, with the outer names each reads (capturesOf)
   while (queue.length) {
     const { k, depth } = queue.shift(); const entry = escapeEntry(env, k);
     if (!entry || entry.driven) continue; // driven in an earlier window of this side (a program's earlier command): once per function object
@@ -1204,7 +1205,70 @@ async function driveQueue(env, ms, queue, out, spent) {
     const rec = await driveOne(env, entry.fn, k, ms);
     for (const j of closeEscapes(env)) queue.push({ k: j, depth: depth + 1 });
     out.push(rec);
+    // (lane hs-state, design/hs-state-later-steps.md) a handler driven before another one wrote what it reads runs again
+    // right after that write: the platform fires an event handler many times, and the state one handed-out function
+    // leaves in a binding they share (`listeners.push(fn)` in a listen, `splice` in its unsubscribe) shows only on the
+    // reader's next event. Writer and reader are told by their own text (capturesOf); each re-drive draws its own
+    // arguments (`#<k>.after<w>`), within the window's drive budget. A reader reads the name and writes it nowhere.
+    // LEAN_BREAK=hs-state-redrive: once per function.
+    if (broken('hs-state-redrive')) continue;
+    const w = capturesOf(entry.fn);
+    if (w?.writes.size) for (const d of done) {
+      if (spent >= MAX_DRIVES) break;
+      if (![...w.writes].some((n) => d.reads.has(n))) continue;
+      spent++; openEscapes(env);
+      const again = await driveOne(env, d.fn, `${d.k}.after${k}`, ms);
+      for (const j of closeEscapes(env)) queue.push({ k: j, depth: depth + 1 });
+      out.push({ ...again, after: `#${k}` });
+    }
+    if (w?.reads.size) { const only = new Set([...w.reads].filter((n) => !w.writes.has(n))); if (only.size) done.push({ k, fn: entry.fn, reads: only }); } // a reader of a name it does not write (a message handler over the listeners): one that writes it too (a listen) hands out more on every run
   }
+}
+// (lane hs-state) the outer names a function reads and writes in its own body (a function nested in it is driven on its
+// own), read from its own text (the sandbox's emitted text, as Function.prototype.toString gives it): a name it uses and
+// declares nowhere inside (a parameter, a binding, a nested function's name) is outer; it writes one by an assignment to it or through it (`b = …`, `b[k] = …`, `b.x = …`, `delete
+// b[k]`, `b++`) or by a writing member of a collection (`b.push(…)`, `splice`, `set`, `delete`, …). A native function, or a
+// text that does not parse, has none
+const WRITING_MEMBERS = new Set(['push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'fill', 'copyWithin', 'set', 'add', 'delete', 'clear']);
+const captureCache = new WeakMap();
+function capturesOf(fn) {
+  if (typeof fn !== 'function') return null;
+  if (captureCache.has(fn)) return captureCache.get(fn);
+  let out = null;
+  try {
+    const text = Function.prototype.toString.call(fn);
+    if (!/\[native code\]\s*\}$/.test(text)) {
+      let sf = ts.createSourceFile('fn.js', `(${text})`, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+      if (sf.parseDiagnostics?.length) sf = ts.createSourceFile('fn.js', `({ ${text} })`, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS); // a method's text (`listen(fn) { … }`)
+      if (!sf.parseDiagnostics?.length) out = outerUse(sf);
+    }
+  } catch { out = null; }
+  captureCache.set(fn, out);
+  return out;
+}
+function outerUse(sf) {
+  const declared = new Set(), used = [], writes = new Set(), alias = new Map(); // alias: a temporary the emit holds a name in (`(_a = listeners, … _a.push(fn))`, `_a = __lean_site.mt(…, listeners)`)
+  const held = (e) => { while (ts.isParenthesizedExpression(e)) e = e.expression; if (ts.isIdentifier(e)) return e.text; if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && ts.isIdentifier(e.expression.expression) && e.expression.expression.text.startsWith('__lean') && e.arguments.length) return held(e.arguments[e.arguments.length - 1]); return null; };
+  const named = (x) => { for (let i = 0; x && alias.has(x) && i < 8; i++) x = alias.get(x); return x; };
+  const bind = (n) => { if (!n) return; if (ts.isIdentifier(n)) declared.add(n.text); else if (ts.isObjectBindingPattern(n) || ts.isArrayBindingPattern(n)) for (const e of n.elements) if (!ts.isOmittedExpression(e)) bind(e.name); };
+  const base = (e) => { while (ts.isPropertyAccessExpression(e) || ts.isElementAccessExpression(e) || ts.isParenthesizedExpression(e) || ts.isNonNullExpression?.(e)) e = e.expression; return ts.isIdentifier(e) ? named(e.text) : null; };
+  let root = null; // the function itself: a function nested in it is driven on its own (its reads and writes are its own drive's)
+  const visit = (n) => {
+    if (ts.isFunctionLike(n) && n.body) { if (!root) root = n; else if (n !== root) { if (n.name && ts.isIdentifier(n.name)) declared.add(n.name.text); return; } }
+    if ((ts.isVariableDeclaration(n) || ts.isParameter(n) || ts.isBindingElement(n)) && n.name) bind(n.name);
+    else if ((ts.isFunctionDeclaration(n) || ts.isFunctionExpression(n) || ts.isClassDeclaration(n) || ts.isClassExpression(n)) && n.name) declared.add(n.name.text);
+    else if (ts.isCatchClause(n) && n.variableDeclaration) bind(n.variableDeclaration.name);
+    if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(n.left) && declared.has(n.left.text)) { const h = held(n.right); if (h && h !== n.left.text) alias.set(n.left.text, h); }
+    if (ts.isBinaryExpression(n) && n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && n.operatorToken.kind <= ts.SyntaxKind.LastAssignment) { const b = ts.isIdentifier(n.left) ? n.left.text : base(n.left); if (b) writes.add(b); } // a name assigned is that name, a temporary too; through a member, the name it holds
+    else if (ts.isDeleteExpression(n)) { const b = base(n.expression); if (b) writes.add(b); }
+    else if ((ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n)) && (n.operator === ts.SyntaxKind.PlusPlusToken || n.operator === ts.SyntaxKind.MinusMinusToken)) { const b = base(n.operand); if (b) writes.add(b); }
+    else if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && WRITING_MEMBERS.has(n.expression.name.text)) { const b = base(n.expression.expression); if (b) writes.add(b); }
+    if (ts.isIdentifier(n)) { const p = n.parent; const member = p && ((ts.isPropertyAccessExpression(p) && p.name === n) || (ts.isPropertyAssignment(p) && p.name === n) || (ts.isMethodDeclaration(p) && p.name === n) || ts.isPropertySignature?.(p)); if (!member) used.push(n.text); } // a member's name is no binding
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  const outer = (x) => !declared.has(x) && !x.startsWith('__lean'); // lean's own marks are no state of the program
+  return { reads: new Set(used.filter(outer)), writes: new Set([...writes].filter(outer)) };
 }
 
 // an error raised after the unit returned (a fire-and-forget promise, a timer): recorded as an observation, never a crash
@@ -1851,6 +1915,30 @@ function layersOf(styles) {
   Object.defineProperty(layers, 'styles', { enumerable: true, get: () => styles.result() });
   return layers;
 }
+// (lane hs-state, design/hs-state-later-steps.md) the texts the platform's JSON parser admits (fake.mjs JSON_TEXTS), met by
+// a unit that hands a value to `JSON.parse` in its body or a function nested in it (a message handler it stores): a drawn
+// word is no JSON text, so the parse throws and nothing after it runs, as a drawn word is no URL (spec.mjs URL_STRINGS).
+// They join the unit's strings; and the member the parser reads (`JSON.parse(event.data)`: data), as a date parser's
+// leaves take its strings (spec.mjs parsedLeaves), takes a JSON text on a drawn read of that member (fake.mjs drawn).
+// parsedJsonKeys: the members' names, '*' for a value read through no member; null when the unit calls no JSON.parse.
+// LEAN_BREAK=hs-state-json-texts: no such string, no such leaf
+function parsedJsonKeys(file, unit) {
+  try {
+    const sf = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, /x$/.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+    const u = topLevelFunctions(sf).get(unit); const node = u && (u.fn ?? u.node); if (!node) return null;
+    let keys = null;
+    const walk = (n) => {
+      if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === 'parse' && ts.isIdentifier(n.expression.expression) && n.expression.expression.text === 'JSON') {
+        keys ??= [];
+        let a = n.arguments[0]; while (a && (ts.isParenthesizedExpression(a) || ts.isAsExpression(a) || ts.isNonNullExpression(a))) a = a.expression;
+        keys.push(a && ts.isPropertyAccessExpression(a) ? a.name.text : a && ts.isElementAccessExpression(a) && ts.isStringLiteralLike(a.argumentExpression) ? a.argumentExpression.text : '*');
+      }
+      ts.forEachChild(n, walk);
+    };
+    walk(node);
+    return keys;
+  } catch { return null; }
+}
 // the inputs of a unit: its spec (shaped by what both versions read), the enumerated small heaps, and the i-th draw on
 // one side's environment (a heap builder first, then the seeded generator with its sharing); each side draws its own
 // copy, so a replay draws input i on a fresh environment seeded as that side's was and gets the input both runs started from
@@ -1858,6 +1946,7 @@ function layersOf(styles) {
 export function inputPlan(parent, candidate, unit, { project = true, seed = 1, values = undefined } = {}) {
   const vfile = values === undefined ? findValues(candidate) : values;
   const spec = specOf(candidate, unit, { project, usageFrom: parent, values: vfile ? readValues(vfile) : null }); // the inputs are shaped by what both versions read and compare against (usage.mjs), and the values the project lists come first
+  if (!broken('hs-state-json-texts')) { const parsedBy = [parent, candidate].map((f) => parsedJsonKeys(f, unit)); if (parsedBy.some(Boolean)) { for (const v of JSON_TEXTS) if (!spec.strings.includes(v)) spec.strings.push(v); Object.defineProperty(spec, 'jsonKeys', { value: [...new Set(parsedBy.flat().filter((k) => k && k !== '*'))], enumerable: false }); } } // (lane hs-state) a unit that parses JSON meets JSON texts (parsedJsonKeys)
   const heaps = enumerateHeaps(spec, 2, seed); // the small heaps of the unit's record shapes, enumerated once; a builder makes a fresh copy per side
   spec.walkFrom = heaps.builders.length; // the generated inputs walk the compared boundaries from the first one after the enumerated heaps
   return { spec, heaps, draw: (i, env) => { const inputs = i < heaps.builders.length ? heaps.builders[i](env) : aliasInputs(inputsFor(spec, seed, i, env), spec, seed, i); enterWorld(env, spec, i, inputs); return inputs; } }; // a full-world input after the draw (fake.mjs enterWorld)

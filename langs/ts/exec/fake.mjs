@@ -69,6 +69,9 @@ const MUTATORS = new Set(['push', 'pop', 'shift', 'unshift', 'splice', 'sort', '
 
 // the varied answer's menu (Environment.answer), by kind: what a world recipe may set a path to
 export const WORLD_KINDS = ['fake', 'null', 'undefined', 'list', 'empty', 'zero', 'false', 'true'];
+// (lane hs-state, design/hs-state-later-steps.md) the texts the platform's JSON parser admits: a unit that parses JSON
+// meets them among its strings, and a drawn read of a member it parses takes one (run.mjs parsedJsonKeys, drawn below)
+export const JSON_TEXTS = ['{}', '[]'];
 const WORLD_VALUES = { null: () => null, undefined: () => undefined, list: () => [], empty: () => '', zero: () => 0, false: () => false, true: () => true };
 const worldKind = (v) => (v && (typeof v === 'object' || typeof v === 'function') && v.__isFake ? 'fake' : v === null ? 'null' : v === undefined ? 'undefined' : Array.isArray(v) ? 'list' : v === '' ? 'empty' : v === 0 ? 'zero' : v === false ? 'false' : v === true ? 'true' : 'other');
 export class Environment {
@@ -295,7 +298,8 @@ export class Environment {
     const sh = this.shapes ?? {};
     const pool = [...(sh.strings ?? []), ...(sh.literals ?? []), null, undefined, true, false, 0, '', EMPTY_LIST];
     const u = createHash('sha256').update(`${this.drawSeed}:drawn:${path}`).digest().readUInt32BE(0) / 4294967296;
-    let v = u < 0.4 || (here && this.calledHere(path)) ? this.fake(path) : pool[Math.min(pool.length - 1, Math.floor(((u - 0.4) / 0.6) * pool.length))];
+    const parsed = sh.jsonKeys?.length && depthOf(path) > 0 && sh.jsonKeys.includes(/\.([A-Za-z_$][\w$]*)$/.exec(path)?.[1]); // (lane hs-state) a member the unit hands to JSON.parse: a JSON text one time in five
+    let v = u < 0.4 || (here && this.calledHere(path)) ? this.fake(path) : parsed && u < 0.6 ? JSON_TEXTS[Math.floor(((u - 0.4) / 0.2) * JSON_TEXTS.length)] : pool[Math.min(pool.length - 1, Math.floor(((u - 0.4) / 0.6) * pool.length))];
     if (v === EMPTY_LIST) v = [];
     this.cache.set(path, v);
     return v;
