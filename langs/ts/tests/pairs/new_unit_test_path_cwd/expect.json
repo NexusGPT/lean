@@ -1,0 +1,19 @@
+{
+ "why": "lane hs-other (exec/fakes/path.mjs cwdOf; design/hs-other-path-cwd.md). Node's path.resolve reads process.cwd() itself when no segment is absolute, and lean's path model answers it with the world's working directory (/app). The writer's record of the world's answers now holds that read as Node makes it, `process.cwd()` answering /app, so the proposed test stubs process.cwd (the member stub of lane w9cs) and the real path module the repository's runner loads gives the values lean saw. On 74ffdd318e the test hard-coded /app paths with no stub, and failed on a runner whose working directory is the package's. LEAN_BREAK=hs-other-path-cwd: no stub, as before.",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "insideRoot",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "text": "const process_cwdStub = vi.fn().mockReturnValueOnce(",
+     "check": { "failed": 0, "world": 0 }
+    }
+   ]
+  }
+ ]
+}
