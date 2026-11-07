@@ -242,7 +242,25 @@ export function unitBranches(sf, unit, table, changed, reach = [], guards = fals
     const lit = (n) => { if (ranges.some(([a, b]) => n.pos >= a && n.end <= b) && (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n))) inner.add(n.text); ts.forEachChild(n, lit); };
     if (ranges.length) lit(node);
   }
-  return { targets, owned, statements, loops: loopsOf(sf, node, changed), literals: { strings: [...strings], numbers: [...numbers], near: { strings: [...near.strings], numbers: [...near.numbers], inner: [...inner] } } };
+  return { targets, owned, statements, loops: loopsOf(sf, node, changed), literals: { strings: [...strings], numbers: [...numbers], near: { strings: [...near.strings], numbers: [...near.numbers], inner: [...inner], truths: truthKeys(conds.map(([a, b]) => conditionAt(node, a, b)).filter(Boolean)) } } };
+}
+// (lane hs-truth-keys, design/hs-truth-keys.md) the member names a target condition tests for truth: the condition
+// itself, an operand of its `&&`, `||` or `!`, read as `x.k` or `x['k']` (`if (texture.isCompressedTexture)`,
+// `o.flag && …`). A leaf at such a key whose type gives it no truthy value (changesOf `truths`) takes one. Syntax only
+const conditionAt = (node, a, b) => { let hit = null; const f = (n) => { if (hit) return; if (n.pos === a && n.end === b) { hit = n; return; } if (n.pos <= a && b <= n.end) ts.forEachChild(n, f); }; f(node); return hit; };
+const TRUTH_OPS = new Set([ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken]);
+export function truthKeys(conds) {
+  const out = new Set();
+  const visit = (e) => {
+    e = unparen(e);
+    if (!e) return;
+    if (ts.isBinaryExpression(e) && TRUTH_OPS.has(e.operatorToken.kind)) { visit(e.left); visit(e.right); return; }
+    if (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.ExclamationToken) { visit(e.operand); return; }
+    if (ts.isPropertyAccessExpression(e) && ts.isIdentifier(e.name)) out.add(e.name.text);
+    else if (ts.isElementAccessExpression(e) && ts.isStringLiteralLike(e.argumentExpression)) out.add(e.argumentExpression.text);
+  };
+  for (const c of conds) visit(c);
+  return [...out];
 }
 // (lane w9bf, design/w9bf-reach-limits.md) The loops of a unit that hold a changed line, each with the collection that
 // drives it read as a chain from a parameter (`for (const x of p.items)`, `for (i = 0; i < p.items.length; i++)`, a
@@ -703,7 +721,7 @@ export function searchPlan(parent, candidate, unit, readText, { reach = false, r
   const targets = [...bP.targets.map((t) => `P:${t}`), ...bC.targets.map((t) => `C:${t}`), ...statements, ...splits.map((x) => x.tag)];
   const strings = [...new Set([...bC.literals.strings, ...bP.literals.strings])], numbers = [...new Set([...bC.literals.numbers, ...bP.literals.numbers])];
   const loops = [...bC.loops, ...bP.loops.filter((l) => !bC.loops.some((x) => JSON.stringify(x.at) === JSON.stringify(l.at)))]; // (lane w9bf) the loops a changed line sits in, either version
-  const near = { strings: [...new Set([...bC.literals.near.strings, ...bP.literals.near.strings])], numbers: [...new Set([...bC.literals.near.numbers, ...bP.literals.near.numbers])], inner: [...new Set([...(bC.literals.near.inner ?? []), ...(bP.literals.near.inner ?? [])])] };
+  const near = { strings: [...new Set([...bC.literals.near.strings, ...bP.literals.near.strings])], numbers: [...new Set([...bC.literals.near.numbers, ...bP.literals.near.numbers])], inner: [...new Set([...(bC.literals.near.inner ?? []), ...(bP.literals.near.inner ?? [])])], truths: [...new Set([...(bC.literals.near.truths ?? []), ...(bP.literals.near.truths ?? [])])] };
   const statementOf = (tag) => { const [side, rest] = tag.split(':'); const r = reachOf[side][Number(rest.slice(1))]; return { side: side === 'P' ? 'parent' : 'candidate', line: r.line, endLine: r.endLine, statement: r.text }; };
   const describe = (tag) => { const [side, rest] = tag.split(':'); if (side === 'X') { const x = splits.find((y) => y.tag === tag); return { side: 'both', line: tables.P[x.p].cond[0], condition: `${tables.P[x.p].text} / ${tables.C[x.c].text}`, outcome: 'split' }; } if (rest.startsWith('s')) return statementOf(tag); const k = Number(rest.slice(0, -1)); const e = tables[side][k]; return { side: side === 'P' ? 'parent' : 'candidate', line: e.cond[0], condition: e.text, outcome: rest.slice(-1) }; };
   // the value sites are the unit's (the world search, w9l); the pair's probes are cached across its units (w9i), so each unit's plan holds its own copy of the file entries
@@ -773,12 +791,23 @@ export function changesOf(inputs, params, defs, lits, { maxDepth = 5, aware = tr
   // keys a gate past the loop compares), plain data a recipe holds, else none
   const elementOf = (es, d = 0) => { const v = valuesOf(es, undefined, defs, lits)[0]; if (v) return v; if (d >= 3) return null; const rec = optionsOf(es, defs).find((o) => o.kind === 'record' && o.fields); if (rec) { const o = {}; for (const [k, f] of Object.entries(rec.fields)) { const x = elementOf(f.spec, d + 1); if (!x) { if (f.optional) continue; return null; } if (f.optional && x.value !== null && typeof x.value === 'object') continue; o[k] = x.value; } return fits(es, o, defs) ? { value: o } : null; } return optionsOf(es, defs).some((o) => o.kind === 'array') ? { value: [] } : null; };
   const growOne = (at, s) => { const list = optionsOf(s, defs).find((o) => o.kind === 'array'), first = list && elementOf(list.of); if (first && fits(s, [first.value], defs)) out.push({ at, op: 'set', value: [first.value], tier: MEET_TIER, meet: true }); };
+  // (lane hs-truth-keys) a leaf at a key a target condition tests for truth (unitBranches `truths`), holding a falsy
+  // primitive or absent, whose type gives it no truthy value of its own (a member the declared type does not declare:
+  // an opaque leaf the reads shaped): `true`, in the meets' tier. LEAN_BREAK=hs-truth-keys: none
+  const truths = aware && !broken('hs-truth-keys') ? new Set(lits.near?.truths ?? []) : new Set();
+  const TRUTHLESS = new Set(['opaque', 'undefined', 'null']);
+  const truthMove = (v, s, at) => {
+    if (!truths.size || at.length < 2 || typeof at.at(-1) !== 'string' || !truths.has(at.at(-1)) || v || (v !== null && typeof v === 'object')) return;
+    const opts = optionsOf(s, defs);
+    if (opts.length && opts.every((o) => TRUTHLESS.has(o.kind)) && fits(s, true, defs)) out.push({ at, op: 'set', value: true, tier: MEET_TIER, truth: true, fromFalsy: true });
+  };
   const walk = (v, s, at, d, optional = false) => {
     if (d > maxDepth) return;
     propose(at, v, s, optional);
     const opts = optionsOf(s, defs);
     if (meets) for (const b of meetValues(meets, v)) if (fits(s, b, defs)) out.push({ at, op: 'set', value: b, tier: MEET_TIER, meet: true }); // a meet (design/w9bm-world-decided.md): the leaf holds one side of a gate's equality that did not meet, and takes the other's value
     if (meets && isHandle(v) && !broken('hs-meet-callees')) for (const b of handleMeets(meets, v)) if (fits(s, b, defs)) out.push({ at, op: 'set', value: b, tier: MEET_TIER, meet: true }); // (lane hs-meet-callees) a leaf the draw made a handle (an untyped field), compared with a primitive at the handle's own path: it takes that primitive
+    truthMove(v, s, at);
     for (const c of valuesOf(s, v, defs, lits)) out.push({ at, op: 'set', value: c.value, tier: c.tier, ...(!v && (v === null || typeof v !== 'object') ? { fromFalsy: true } : {}) }); // fromFalsy: the leaf held a falsy primitive (the world search's unmask)
     if ((v === null || v === undefined) && grown(at)) growOne(at, s);
     if (v === null || v === undefined) { // an absent dictionary the type admits present: one entry keyed by a literal of the unit, its value one the value type admits
@@ -807,9 +836,10 @@ export function changesOf(inputs, params, defs, lits, { maxDepth = 5, aware = tr
       // (lane w9bf) a record whose keys a for-in reads (spec.mjs `forIn`): each key it holds kept alone, so that key's
       // branch runs without the keys before it in the loop (exec/forin.mjs); before the fields' own changes
       if (rec.forIn && !broken('reach-for-in')) { const held = rec.forIn.filter((k) => Object.hasOwn(v, k)); if (held.length > 1) for (const k of held) out.push({ at: [...at, k], op: 'only', keys: rec.forIn, tier: (lits.near?.inner ?? []).some((L) => L && k.includes(L)) ? 0 : 1 }); } // at the kept key's own place: a leaf of its own in the search's turns; tier 0 where the key holds a literal of the condition the changed line sits under
+      for (const k of rec.undeclaredTruths ?? []) if (truths.has(k) && !v[k] && d + 1 <= maxDepth) out.push({ at: [...at, k], op: 'set', value: true, tier: MEET_TIER, truth: true, fromFalsy: true }); // (lane hs-truth-keys) a member the declared record does not declare, tested for truth by a target condition (spec.mjs refineSpec)
       for (const [k, fld] of Object.entries(rec.fields)) {
         if (Object.hasOwn(v, k)) { walk(v[k], fld.spec, [...at, k], d + 1, fld.optional); if (fld.optional) out.push({ at: [...at, k], op: 'delete', tier: 2 }); }
-        else if (propose([...at, k], undefined, fld.spec, fld.optional), grown([...at, k]) && growOne([...at, k], fld.spec), true) for (const c of valuesOf(fld.spec, undefined, defs, lits)) out.push({ at: [...at, k], op: 'set', value: c.value, tier: rec.forIn?.includes(k) && !broken('reach-for-in') ? 4 : c.tier + 1 }); // (lane w9bf) an absent for-in key added last: the draws hold the keys, the search first keeps one alone
+        else if (propose([...at, k], undefined, fld.spec, fld.optional), grown([...at, k]) && growOne([...at, k], fld.spec), truthMove(undefined, fld.spec, [...at, k]), true) for (const c of valuesOf(fld.spec, undefined, defs, lits)) out.push({ at: [...at, k], op: 'set', value: c.value, tier: rec.forIn?.includes(k) && !broken('reach-for-in') ? 4 : c.tier + 1 }); // (lane w9bf) an absent for-in key added last: the draws hold the keys, the search first keeps one alone
       }
       return;
     }

@@ -752,9 +752,15 @@ function refineSpec(spec, node, optional, defs, depth = 0, visiting = new Set())
       for (const k of fields) rec.fields[k] = { spec: refineSpec(JSON.parse(JSON.stringify(spec.value)), node.fields[k], true, defs, depth + 1, visiting), optional: true, ...(node.fields[k].inTested ? { presence: true } : {}) };
       return { kind: 'union', options: [rec, spec], prefer: 0 };
     }
-    case 'record':
-      for (const [k, child] of Object.entries(node.fields)) if (spec.fields[k]) spec.fields[k].spec = refineSpec(spec.fields[k].spec, child, spec.fields[k].optional, defs, depth + 1, visiting);
+    case 'record': {
+      const undeclared = [];
+      for (const [k, child] of Object.entries(node.fields)) { if (spec.fields[k]) spec.fields[k].spec = refineSpec(spec.fields[k].spec, child, spec.fields[k].optional, defs, depth + 1, visiting); else if (child.truthy && !Object.hasOwn(Object.prototype, k)) undeclared.push(k); }
+      // (lane hs-truth-keys, design/hs-truth-keys.md) the members the unit tests for truth that the declared record does
+      // not declare (a subclass's discriminant on its base type: `if ((s as any).isRound)`): never drawn, the search may
+      // set them (search.mjs changesOf `truths`). Not enumerable: the spec's serialised form and its draws are unchanged
+      if (undeclared.length && !broken('hs-truth-keys')) Object.defineProperty(spec, 'undeclaredTruths', { value: [...new Set([...(spec.undeclaredTruths ?? []), ...undeclared])], configurable: true });
       break;
+    }
     case 'array': { spec.of = refineSpec(spec.of, node.elem, false, defs, depth + 1, visiting); const L = lengthsOf(node); if (L) spec.lengths = L; return spec; }
     case 'union': spec.options = spec.options.map((o) => (['record', 'ref', 'array', 'dict', 'opaque'].includes(o.kind) ? refineSpec(o, node, false, defs, depth + 1, visiting) : o)); break;
     case 'string': case 'number': case 'boolean': case 'literal': case 'null': case 'undefined': break;

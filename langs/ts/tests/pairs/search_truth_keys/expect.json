@@ -1,0 +1,22 @@
+{
+  "why": "(lane hs-truth-keys, design/hs-truth-keys.md) A member a target condition tests for truth that the input's declared type does not declare gets `true` as a search move (exec/search.mjs unitBranches truthKeys, changesOf `truths`; exec/spec.mjs refineSpec `undeclaredTruths`). upload writes a texture's levels only when the texture is the subclass that declares `isCompressed`; the parameter's declared type is the base interface, which does not, so no draw holds the flag and no input runs the loop the candidate bounds one past the end: PASS-bounded on 60dfeda11c and under LEAN_BREAK=hs-truth-keys. With the rule the search sets `isCompressed` to true on a drawn texture and the loop runs: WITNESS (source: search).",
+  "laneBOnly": true,
+  "scope": [],
+  "equal": {},
+  "b": {
+    "upload": "WITNESS"
+  },
+  "bUnder": {
+    "LEAN_BREAK=hs-truth-keys": {
+      "upload": "PASS-bounded"
+    }
+  },
+  "break": [
+    {
+      "mechanism": "hs-truth-keys",
+      "b": {
+        "upload": "PASS-bounded"
+      }
+    }
+  ]
+}
