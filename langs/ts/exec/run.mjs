@@ -1917,13 +1917,16 @@ function moduleDifference(sides, oP, oC) {
 // inputs is spent, WITNESS_SITES sites are held, or WITNESS_SHARE of the unit's seconds (CPU time of the thread, lane
 // w9cx; the wall only as a far guard) has passed since the first witness (the verdict is already WITNESS; the unit's
 // bound must never turn it into a spin-bound ASK)
-function extraDraws(opts) {
+// (lane w9fd, design/w9fd-search-fit.md) `ceiling`: true once the unit's CPU time passed REACH_CEILING of its seconds; the
+// draws past the first witness end there too, so a unit whose draws reach their share late (lane w9ey keeps them going
+// while a hunk has no witness) never spends the searches' time, nor the unit's own bound. LEAN_BREAK=w9fd-search-fit: as before
+function extraDraws(opts, ceiling = null) {
   const ms = WITNESS_SHARE * unitSecondsValue(opts.unitSeconds) * 1000;
   let first = null, timed = null;
   return {
     full: false,
-    over(diffs) { if (!diffs.length || process.env.LEAN_BREAK === 'w8n-all-sites') return false; first ??= clockBound(ms); this.past = true; timed ??= first.over(); return !!timed; },
-    summary(diffs, n, stopped = null) { if (process.env.LEAN_BREAK === 'w8n-all-sites') return undefined; return { held: diffs.length, differing: diffs.differing ?? diffs.length, cap: WITNESS_SITES, stop: this.full ? `${WITNESS_SITES} sites held` : this.error ? `an error ended the draws (${this.error})` : stopped ? `a harness stop (${stopped})` : timed === 'wall guard' ? 'wall guard' : timed ? `${WITNESS_SHARE} of the unit's seconds past the first witness` : `the budget of ${n} inputs`, key: 'where.field, the two sides\' operations, the candidate line', ...(first ? { bound: first.read(!!timed) } : {}) }; },
+    over(diffs) { if (!diffs.length || process.env.LEAN_BREAK === 'w8n-all-sites') return false; first ??= clockBound(ms); this.past = true; timed ??= first.over(); if (!timed && ceiling && !broken('w9fd-search-fit') && ceiling()) timed = 'reach ceiling'; return !!timed; },
+    summary(diffs, n, stopped = null) { if (process.env.LEAN_BREAK === 'w8n-all-sites') return undefined; return { held: diffs.length, differing: diffs.differing ?? diffs.length, cap: WITNESS_SITES, stop: this.full ? `${WITNESS_SITES} sites held` : this.error ? `an error ended the draws (${this.error})` : stopped ? `a harness stop (${stopped})` : timed === 'wall guard' ? 'wall guard' : timed === 'reach ceiling' ? `${REACH_CEILING} of the unit's seconds since it began` : timed ? `${WITNESS_SHARE} of the unit's seconds past the first witness` : `the budget of ${n} inputs`, key: 'where.field, the two sides\' operations, the candidate line', ...(first ? { bound: first.read(!!timed) } : {}) }; },
   };
 }
 // the observation both sides are compared on: a binding counts when both sides declare it
@@ -2255,13 +2258,16 @@ async function runPairOnce(opts) {
     const { runPrograms } = await import('./programs.mjs'); step('programs');
     try { programRun = await recording(records, () => runPrograms({ files: { parent, candidate }, roots, spec, seed, ms, project, recordHead: opts.recordHead, rt: { sandbox, observe, guardedCall, firstDifference }, maxCpuMs: broken('programs-share') ? Infinity : (opts.boundSeconds ?? unitSecondsValue(opts.unitSeconds)) * 1000 / 4 })); } catch (e) { if (e instanceof BudgetError) programRun = { verdict: 'ASK', reason: `budget: ${e.message}`, programs: 0, commands: 0 }; else throw e; }
   }
-  const extra = extraDraws(opts);
+  const unitMsAll = unitSecondsValue(opts.unitSeconds) * 1000; let drawCpu = 0, drawCount = 0; // (lane w9fd) a draw's measured CPU: the searches past a witness start only with two draws' worth left
+  const extra = extraDraws(opts, () => boundNow() - unitStart > unitMsAll * REACH_CEILING);
   try { for (let i = 0; i < n + k; i++) { // past the first witness, an error escaping an input ends the draws, never the WITNESS; (lane w9cz) the k observed calls come first
     if (!treeDone && extra.over(diffs)) { if (!sawJsx) break; treeDone = true; } // past the first witness the draws look for further sites, within their share of the unit's time
+    const d0 = boundNow();
     step('lane B', i); let sides = await mountSides(i);
     if (harnessAsk) break;
     let [oP, oC] = await observeBoth(sides, !treeDone);
     for (let x; !harnessAsk && (x = freeThrown(oP) ?? freeThrown(oC));) { runFree.add(x); sides = await mountSides(i); if (!harnessAsk) [oP, oC] = await observeBoth(sides, !treeDone); } // a name the host sets (sharedFreeReads): the input once more with it set
+    drawCpu += boundNow() - d0; drawCount++;
     if (harnessAsk) break;
     if (!treeDone && (oP.harness === 'stack overflow' || oC.harness === 'stack overflow' || oP.harness === 'timeout' || oC.harness === 'timeout')) { // the stop may be the recorder's: once more without it, on fresh environments; a second stop stands
       recorderRetries++; sides = await mountSides(i); if (harnessAsk) break; [oP, oC] = await observeBoth(sides, false);
@@ -2315,7 +2321,11 @@ async function runPairOnce(opts) {
   // branches no draw reached, each divergence one more candidate site; past a witness within what is left of three
   // quarters of the unit's seconds, so the unit's bound never turns the WITNESS into an ASK
   const unitMs = unitSecondsValue(opts.unitSeconds) * 1000, searchMs = !diffs.length ? unitMs * SEARCH_SHARE : Math.min(unitMs * SEARCH_SHARE, unitMs * REACH_CEILING - (boundNow() - unitStart));
-  if (sPlan && !sPlan.error && (!diffs.length || reach) && !extra.full && searchMs > 0 && !harnessAsk && !sawJsx) {
+  // (lane w9fd, design/w9fd-search-fit.md) past a witness a search starts only when its share holds two draws' worth of CPU (a
+  // run and its replay), measured on the draws: a search started on a sliver overran the unit's bound by its first input
+  // (n8n#42024~h3, killed at search input 0). LEAN_BREAK=w9fd-search-fit: any share above zero starts it, as before
+  const meanDraw = drawCount ? drawCpu / drawCount : 0, fits = (left) => left > (diffs.length && !broken('w9fd-search-fit') ? 2 * meanDraw : 0);
+  if (sPlan && !sPlan.error && (!diffs.length || reach) && !extra.full && fits(searchMs) && !harnessAsk && !sawJsx) {
     const pairOf = async (recipe) => { step('search', recipe.from); const sides = await mountSides(recipe.from, recipe); if (harnessAsk) { harnessAsk = null; return null; } const [oP, oC] = await observeBoth(sides, false); return { sides, oP, oC }; };
     const statusOf = ({ sides, oP, oC }) => { if (oP.harness || oC.harness || oP.impure || oC.impure) return 'skip'; if (JSON.stringify(oP) === JSON.stringify(oC)) return 'equal'; return undecidedDrives(oP, oC) || unloadableOnly(oP, oC, sides) ? 'equal' : 'diff'; };
     let unconfirmed = 0;
@@ -2365,7 +2375,7 @@ async function runPairOnce(opts) {
   // LEAN_BREAK=hunk-objective: past a witness no world search, as before
   const goalHunks = diffs.length && hunkPlan && !broken('hunk-objective') ? new Set(unwitnessedHunks()) : null;
   const worldMs = unitMs / 4, worldLeft = unitMs * REACH_CEILING - (boundNow() - unitStart); // (the lead, integration) the same clock as unitStart: CPU time (lane w9cx); with Date.now() here the world search past a witness never ran
-  if (wPlan && !harnessAsk && !sawJsx && worldStarts.length && (!diffs.length || (goalHunks && goalHunks.size && !extra.full && worldLeft > 0))) {
+  if (wPlan && !harnessAsk && !sawJsx && worldStarts.length && (!diffs.length || (goalHunks && goalHunks.size && !extra.full && fits(worldLeft)))) { // (lane w9fd) two draws' worth left, past a witness
     let unconfirmed = 0;
     const pairOf = async (recipe, world) => { step('world', recipe.from); const sides = await mountSides(recipe.from, recipe, world); if (harnessAsk) { harnessAsk = null; return null; } const [oP, oC] = await observeBoth(sides, false); return { sides, oP, oC }; };
     const statusOf = ({ sides, oP, oC }) => { if (oP.harness || oC.harness || oP.impure || oC.impure) return 'skip'; if (JSON.stringify(oP) === JSON.stringify(oC)) return 'equal'; return undecidedDrives(oP, oC) || unloadableOnly(oP, oC, sides) ? 'equal' : 'diff'; };
