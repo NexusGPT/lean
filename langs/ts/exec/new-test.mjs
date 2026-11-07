@@ -412,6 +412,40 @@ export function ranOnce(a, answer, names, typed) {
   const runs = a.ran.map((r) => { const run = `try { const r = args[${r.at}]${r.key !== undefined ? `[${JSON.stringify(r.key)}]` : ''}(${r.handles.map(names).join(', ')}); if (r && typeof r.then === 'function') r.catch(() => {}); } catch {}`; return r.later ? `Promise.resolve().then(() => { ${run} });` : run; });
   return `(...args${typed ? ': any[]' : ''}) => { ${runs.join(' ')} return (${answer})(); }`;
 }
+// ----- (lane hs-writer-timers, design/hs-writer-timers.md) the timers lean's clock fired, fired by the runner's fake timers -----
+// lean's virtual clock fires the timers a call arms (fake.mjs arm, run.mjs onClock, runTimers): in due order, ties in arm
+// order, while the unit awaits and nothing else moves and again after the call settled, before its outcome and its fields
+// are read; a cleared timer never fires, an interval fires once per round and stays armed. The trace holds each firing
+// (`fire setTimeout [instant]`) and after it what the callback asked, and the case's world the clock the call began at
+// and the timers left armed (new-unit.mjs timersOf). The test restates that time line with the runner's fake timers: it
+// fakes the timer functions before the receiver and the call (and puts `AbortSignal.timeout`, which lean's clock holds
+// too, on them), starts the call, advances the fake clock to the instant lean's clock fired the last timer, then asserts
+// the outcome and the fields; the callbacks' requests are answered as every request is. The runner fires every timer due
+// by then, so a case is restated only where that is what lean fired: no timer left armed is due by that instant (an
+// interval's next turn, a loop's turn past the budget). What lean's clock holds that the runner's fake timers do not
+// (an animation frame, an idle callback, timers/promises, node:timers' own functions, a firing inside a drive) stays
+// refused, named; so does node:test and mocha, whose fake timers the writer does not write. `Date` stays the clock
+// surface's (Date.now spied with lean's answers): lean's clock reads are a stream of their own, not the timers' instants.
+// LEAN_BREAK=hs-writer-timers: a firing or an armed timer is a request no stub answers, as before
+const FAKED_TIMERS = new Set(['setTimeout', 'setInterval', 'setImmediate']);
+export function timerPlan(c, w, dialect, specifiers = []) {
+  const fires = w.trace.filter((t) => t.op === 'fire'), armed = w.pending ?? [], t = c.world?.timers;
+  if ((!fires.length && !armed.length) || broken('hs-writer-timers') || !t) return null;
+  const no = (why) => ({ refused: `${fires.length ? `fire ${fires[0].path}` : `the call armed ${armed[0]}`}: ${why}` });
+  if (armed.some((x) => !FAKED_TIMERS.has(x))) return null; // armed work no timer is (a cleanup, a drive's): refused as before
+  const other = fires.find((f) => !FAKED_TIMERS.has(f.path));
+  if (other) return { refused: `fire ${other.path}: a timer the runner's fake timers do not fire as lean's clock does` };
+  if (dialect !== 'vitest' && dialect !== 'jest') return no(`a timer lean's clock fired or left armed is restated with the runner's fake timers, which the writer writes in vitest's and jest's dialects, not ${dialect}'s`);
+  if (c.drives?.length) return no('a function the unit handed out is driven after the timers: the test fires no timer between its drives');
+  if (specifiers.some((x) => /^(?:node:)?timers(?:\/promises)?$/.test(x))) return no('the unit imports node:timers, whose functions the runner\'s fake timers do not replace');
+  if (w.answers.some((a) => a.clock !== undefined && !(a.op === 'call' && a.path === 'Date.now'))) return no('the clock read through Date beside timers: the test\'s fake timers would move the Date its clock stub fixes');
+  const at = fires.map((f) => Number(f.args?.[0]) - t.from);
+  if (at.some((x) => !Number.isFinite(x) || x < 0)) return no('a firing before the instant the call began');
+  const until = at.length ? Math.max(...at) : null;
+  const early = until === null ? null : t.pending.find((x) => x.at <= until);
+  if (early) return no(`lean's clock left ${early.interval ? 'an interval\'s next turn' : early.turn ? 'a loop\'s next turn' : 'a timer'} armed at ${early.at} ms, which the runner's fake timers fire by ${until} ms, the instant of lean's last firing`);
+  return { fires: fires.length, until, armed: t.pending.length };
+}
 export const asksWorld = (c, spied = new Set()) => { const w = worldBeyond(c, spied); return !!w && !!(w.trace.length || w.answers.length || w.pending?.length || w.graph?.length); };
 export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], spied = new Set(), loads = null, kinds = null, runs = false, mocks = false } = {}) { // `runs` (lane hs-newcode-callbacks): a world call's handed functions are run by its stub; `mocks` (lane hs-runner-manifest): node:test's mock API with its module mocks (moduleMocks)
   const w = worldBeyond(c, spied);
@@ -425,9 +459,11 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
   const unbounded = (g) => !broken('w9ek-package-free-reach') && /^the reach not read whole \(/.test(g) && c.world?.graph?.load && !(c.world.graph.load.fakes ?? []).length;
   for (const g of w.graph ?? []) { const m = /^names ([A-Za-z_$][\w$]*) \(/.exec(g); if ((!m || !stubbedByName(m[1])) && !loads && !unbounded(g)) return { refused: `the unit's reach: ${g}${loadClosers(c, g)}` }; } // (lane w9do rule 1) the requests that closed the load stubs, named whatever entry is shown // (lane w9cq) `loads`: every entry is one a stub at load answers (loadsOf)
   const sets = []; // (lane hs-http-server) a member the unit writes on a handle: judged once the handles the stubs make are known
-  for (const t of w.trace) if (!['get', 'call', 'new', 'fault'].includes(t.op) && !literalAnswers(t, handles) && !(runs && stubCaught(t, w.answers))) { if (t.op === 'set' && !broken('hs-http-server')) { sets.push(t); continue; } return { refused: `${t.op} ${t.path}: a request no stub answers by itself`, entry: t }; } // (lane w9eq) `entry`: the request refused, which methodStubs places
+  const timed = timerPlan(c, w, dialect, specifiers); // (lane hs-writer-timers) the timers lean's clock fired, the runner's fake timers' to fire
+  if (timed?.refused) return { refused: timed.refused };
+  for (const t of w.trace) if (!['get', 'call', 'new', 'fault', ...(timed ? ['fire'] : [])].includes(t.op) && !literalAnswers(t, handles) && !(runs && stubCaught(t, w.answers))) { if (t.op === 'set' && !broken('hs-http-server')) { sets.push(t); continue; } return { refused: `${t.op} ${t.path}: a request no stub answers by itself`, entry: t }; } // (lane w9eq) `entry`: the request refused, which methodStubs places
   for (const t of w.trace) if (t.op === 'fault' && ofRunner(t.path, c.runner)) return { refused: `fault ${t.path}: lean's world faulted a call of the runner's own surface, which the runner never does`, entry: t }; // (lane w9cs3)
-  if (w.pending?.length) return { refused: `the call armed ${w.pending[0]}, which a stub does not fire` };
+  if (w.pending?.length && !timed) return { refused: `the call armed ${w.pending[0]}, which a stub does not fire` };
   const answers = [], made = [];
   for (const [k, a] of w.answers.entries()) {
     if (isNavigation(a, w.answers.slice(k + 1))) continue;
@@ -478,7 +514,7 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
   const clock = answers.filter((a) => a.kind === 'clock');
   if (new Set(clock.map((a) => a.shown.returns)).size > 1 && clock.some((a) => a.read !== 'now')) return { refused: `the clock read ${clock.length} times at different instants, through new Date` };
   if (clock.some((a) => a.read !== 'now') && (dialect === 'node:test' || dialect === 'mocha') && !mocks) return { refused: `new Date: a fake clock needs the runner's timers, which ${dialect} has not by default` };
-  return { answers };
+  return { answers, ...(timed ? { timers: timed } : {}) };
 }
 
 // ----- (lane w9eq, design/w9eq-receiver-method-stub.md) a receiver's own method whose run asks the world is the test's stub -----
@@ -531,7 +567,7 @@ export function methodStubs(c, judge) {
         stubs.push({ kind: 'method', name: m.name, op: 'call', path: `this.${m.name}`, args: inputArgs(m.args, made), shown });
       }
       // the receiver's fields after the call hold what the dropped drives wrote, which the test never runs: none is asserted then
-      return { ok: true, world: view, drives, wrote: drives.length < c.drivesWhole.length ? null : new Set(answered.flatMap((m) => m.wrote ?? [])), made: seen.made ?? [], handles: made, answers: [...w.answers, ...stubs] };
+      return { ok: true, ...(w.timers ? { timers: w.timers } : {}), world: view, drives, wrote: drives.length < c.drivesWhole.length ? null : new Set(answered.flatMap((m) => m.wrote ?? [])), made: seen.made ?? [], handles: made, answers: [...w.answers, ...stubs] };
     }
     const e = w.entry && at.get(w.entry);
     const m = e && calls.find((x) => !names.has(x.name) && holds(x, e)); // the outermost call whose run made it: the one the member made itself
@@ -754,6 +790,11 @@ export function inputArgs(args, handles) {
 // undoes every stub after each test) and, per case, the lines before its call and the stubs whose calls it asserts.
 // The module mock holds every member the unit's file imports from the specifier and every member a case called.
 // LEAN_BREAK=new-test-stubs: no stub is written, so the test asks the real world
+// (lane hs-writer-timers) the runner's fake timers of the timer functions lean's clock holds, Date left to the clock surface;
+// `AbortSignal.timeout` aborts on them, as lean's fake does (fakes/web/abort.mjs): the runners do not fake it themselves
+const TIMER_APIS = ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate'];
+const fakeTimerLines = (D, typed) => [D === 'jest' ? "jest.useFakeTimers({ doNotFake: ['Date', 'hrtime', 'nextTick', 'performance', 'queueMicrotask', 'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback', 'cancelIdleCallback'] });" : `vi.useFakeTimers({ toFake: [${TIMER_APIS.map((x) => `'${x}'`).join(', ')}] });`,
+  `${D}.spyOn(AbortSignal, 'timeout').mockImplementation((ms${typed ? ': number' : ''}) => { const c = new AbortController(); setTimeout(() => c.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError')), ms); return c.signal; });`];
 export function stubsOf(kept, dialect, imported = new Map(), { typed = false, links = new Map(), mocks = false } = {}) {
   const out = { imports: [], hoisted: [], hooks: [], cases: new Map(), stubs: 0, surfaces: new Set() };
   if (broken('new-test-stubs')) { for (const c of kept) out.cases.set(c, { before: [], targets: [], restore: [] }); return out; }
@@ -863,11 +904,14 @@ export function stubsOf(kept, dialect, imported = new Map(), { typed = false, li
         before.push(`const ${v} = ${D}.fn()${as.map((a) => onceOf(a.shown, a, typed)).join('')};`, define(v)); targets.push({ expr: v, answers: as }); used.add('reset'); continue;
       }
       if (a0.kind === 'clock') {
-        if (new Set(as.map((a) => a.shown.returns)).size === 1) { before.push(`${D}.useFakeTimers(${D === 'vi' ? "{ toFake: ['Date'] }" : ''});`, `${D}.setSystemTime(${as[0].shown.returns});`); used.add('timers'); }
+        // (lane hs-writer-timers) beside the fake timers, Date.now is spied: the timers' fake clock is not lean's clock reads
+        if (new Set(as.map((a) => a.shown.returns)).size === 1 && !c.timers) { before.push(`${D}.useFakeTimers(${D === 'vi' ? "{ toFake: ['Date'] }" : ''});`, `${D}.setSystemTime(${as[0].shown.returns});`); used.add('timers'); }
         else { before.push(`${D}.spyOn(Date, 'now')${as.map((a) => onceOf(a.shown)).join('')};`); used.add('restore'); }
       }
     }
-    out.cases.set(c, { before, targets, restore, receiver });
+    // (lane hs-writer-timers) the runner's fake timers before anything the case builds, AbortSignal.timeout on them as on lean's clock
+    if (c.timers && !plain) { before.unshift(...fakeTimerLines(D, typed)); used.add('timers'); used.add('restore'); out.surfaces.add('timers'); }
+    out.cases.set(c, { before, targets, restore, receiver, ...(c.timers && !plain ? { timers: c.timers } : {}) });
   }
   if (M) {
     if (used.has('inTurn')) out.hoisted.unshift(inTurnOf(typed));
@@ -1022,12 +1066,20 @@ export function testText({ unit, binding, defaultExport, importFrom, dialect, ca
       name = nameOf(threw ? `${short(call, 60)} throws` : setter ? short(call, 100) : made ? `${short(call, 80)} builds its instance` : `${short(call, 60)} -> ${short(toSource(c.outcome.returned, { defs: [], bound: c.bound }), 40)}`);
       for (const def of c.shared.defs) body.push(`    ${def}`);
       if (recv) body.push(`    ${recv}`);
-      if (setter || made) { // (lane w9bj) a setter is an assignment: what it leaves on the receiver is its outcome; (lane w3e) so is a construction
+      // (lane hs-writer-timers) the fake clock advanced to the instant lean's clock fired its last timer. lean holds the outcome as
+      // the call returned it, or as its promise settled (the value crosses the sandbox's realm then), and the receiver's fields
+      // and the requests after the timers: the outcome is asserted as it comes (a promise's assertion made before the clock
+      // moves, awaited after it), then the clock advanced, then the fields and the requests
+      const advance = stub?.timers && stub.timers.until !== null ? `    await ${dialect === 'jest' ? 'jest' : 'vi'}.advanceTimersByTimeAsync(${stub.timers.until});` : null;
+      if (advance && !(threw && !awaits)) async = true;
+      const started = (asserted) => (!advance || (threw && !awaits) ? [asserted] : !awaits ? [asserted, advance] : [asserted.replace(/^(\s*)await (expect\()/, '$1const outcome = $2'), advance, '    await outcome;']);
+      if (advance && (setter || made) && !threw) { body.push(made ? `    const self = ${call};` : `    ${call};`, advance); }
+      else if (setter || made) { // (lane w9bj) a setter is an assignment: what it leaves on the receiver is its outcome; (lane w3e) so is a construction
         if (threw) body.push(d.style === 'expect' ? `    expect(() => { ${call}; }).toThrow(${thrownMatcher(err).expect});` : `    assert.throws(() => { ${call}; }, ${thrownMatcher(err).assert});`);
         else body.push(made ? `    const self = ${call};` : `    ${call};`);
       } else if (d.style === 'expect') {
-        if (threw) body.push(awaits ? `    await expect(${call}).rejects.toThrow(${thrownMatcher(err).expect});` : `    expect(() => ${call}).toThrow(${thrownMatcher(err).expect});`);
-        else { const m = madeSymbol(c.outcome.returned) ? 'toBe' /* (lane w9em) a symbol, by identity */ : holdsUndefined(c.outcome.returned) ? 'toStrictEqual' : 'toEqual'; body.push(awaits ? `    await expect(${call}).resolves.${m}(${toSource(c.outcome.returned, c.shared)});` : `    expect(${call}).${m}(${toSource(c.outcome.returned, c.shared)});`); }
+        if (threw) body.push(...(awaits ? started(`    await expect(${call}).rejects.toThrow(${thrownMatcher(err).expect});`) : [`    expect(() => ${call}).toThrow(${thrownMatcher(err).expect});`]));
+        else { const m = madeSymbol(c.outcome.returned) ? 'toBe' /* (lane w9em) a symbol, by identity */ : holdsUndefined(c.outcome.returned) ? 'toStrictEqual' : 'toEqual'; body.push(...started(awaits ? `    await expect(${call}).resolves.${m}(${toSource(c.outcome.returned, c.shared)});` : `    expect(${call}).${m}(${toSource(c.outcome.returned, c.shared)});`)); }
       } else {
         if (threw) body.push(awaits ? `    await assert.rejects(${call}, ${thrownMatcher(err).assert});` : `    assert.throws(() => ${call}, ${thrownMatcher(err).assert});`);
         else body.push(`    assert.deepStrictEqual(${awaits ? `await ${call}` : call}, ${toSource(c.outcome.returned, c.shared)});`);
@@ -1655,7 +1707,7 @@ export async function writeNewTest({ candidate, sourceName = null, unit, spec, d
     let w = worldOf(c, { specifiers: specs, dialect, mocks, handles, spied, loads, kinds: specifierKinds });
     if (w.refused && c.methods?.length) { // (lane w9eq) a request a receiver's own method's run made: that method is the test's spy
       const s = methodStubs(c, (seen, made) => worldOf(seen, { specifiers: specs, dialect, mocks, handles: [...handles, ...made], spied, loads, kinds: specifierKinds }));
-      if (s?.ok) { c.world = s.world; c.drives = s.drives; c.made = s.made; handles.push(...s.handles); w = { answers: s.answers }; if (c.left) c.left = s.wrote ? Object.fromEntries(Object.entries(c.left).filter(([k]) => !s.wrote.has(k))) : {}; } else if (s?.refused) w = s; // the fields a stubbed run wrote are its own: not asserted
+      if (s?.ok) { c.world = s.world; c.drives = s.drives; c.made = s.made; handles.push(...s.handles); w = { answers: s.answers, ...(s.timers ? { timers: s.timers } : {}) }; if (c.left) c.left = s.wrote ? Object.fromEntries(Object.entries(c.left).filter(([k]) => !s.wrote.has(k))) : {}; } else if (s?.refused) w = s; // the fields a stubbed run wrote are its own: not asserted
     }
     // (lane hs-newcode-callbacks) a case still refused is judged again with the stubs running the functions the unit handed
     // the world's calls, lean's drives of those set aside (stubRunView); the earlier judgements keep their order and outcome
@@ -1666,7 +1718,7 @@ export async function writeNewTest({ candidate, sourceName = null, unit, spec, d
     }
     if (w.refused) return no(drivesAsk(c, spied) ? 'driveWorld' : 'stub', w.refused); // a drive that asked the world: the drive's reason first (lane w9am)
     if (heldMade) { const bound = new Map(c.bound ?? []); for (const h of c.made ?? []) if (fakesIn(outcome).has(h)) bound.set(h, { expr: inputName(h) }); if (outcomeWorld(bound)) return outcomeNo(); c.bound = bound; } // (lane hs-http-server) the outcome's handles the stubs made
-    c.worldAnswers = w.answers;
+    c.worldAnswers = w.answers; c.timers = w.timers ?? null; // (lane hs-writer-timers) the fake timers' plan of the case
     if (handles.length) { c.argsShown = inputArgs(c.args, handles); if (c.receiver?.args) c.receiver.argsShown = inputArgs(c.receiver.args, handles); }
     const u = usableCase(c, { ...optsOf(c), stubbed: !broken('new-test-drive-stubs') });
     return u.ok || no(u.why);

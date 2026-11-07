@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { ts, loadProgram, loadProgramOptions, parseProjectConfig, topLevelFunctions, resolveFrom } from '../common.mjs';
-import { sandbox, pickUnit, observe, guardedCall, workerSandbox, workerFlagsFrom, workerEnv, absentOutsideReads, scrubEnv, boundedChild, stderrCause, inUnitRun } from './run.mjs';
+import { sandbox, pickUnit, observe as observeRun, guardedCall, workerSandbox, workerFlagsFrom, workerEnv, absentOutsideReads, scrubEnv, boundedChild, stderrCause, inUnitRun } from './run.mjs';
 import { guardSpawn, spawnRefusals } from './sandbox-list.mjs';
 import { Environment, BudgetError, render, programBuilt, escapeEntry, BEHAVIOURAL } from './fake.mjs';
 import { platformAnswered } from './fakes/web/platform.mjs';
@@ -908,12 +908,27 @@ async function runNewInner(opts) {
 // or its reach names it, what the world answered (lane w9al). A case's value is the one the call returned, before the
 // drives called what it handed out (they may write into it). A closed call that drew Math.random carries its draws in its
 // world. (lane w9bh) One shape for the unit's own calls and for an exported caller's (lane w9be callerCases)
+// ----- (lane hs-writer-timers, design/hs-writer-timers.md) the timers of a case, on the clock its observation began at -----
+// lean's virtual clock (fake.mjs arm, run.mjs onClock and runTimers) fires the timers a call armed in due order: while the
+// unit awaits and nothing else moves, and after the call settled. The trace holds each firing (`fire setTimeout [due]`);
+// the case's world holds the clock it began at, so each firing is an instant of the call's own time line, and the timers
+// left armed (an interval's next turn, a loop's turn past the budget, a timer a throwing call left) with their instants:
+// the writer restates the firings with the runner's fake timers (new-test.mjs timerPlan). LEAN_BREAK=hs-writer-timers: none
+const timersFrom = new WeakMap();
+async function observe(side, spec, args, ms) { const from = side.env?.timers?.now ?? 0; const o = await observeRun(side, spec, args, ms); if (o && typeof o === 'object') timersFrom.set(o, from); return o; }
+function timersOf(env, observation, requests) {
+  if (broken('hs-writer-timers') || !env?.timers || !timersFrom.has(observation)) return null;
+  const fired = requests.some((t) => t.op === 'fire'), queue = env.timers.queue;
+  if (!fired && !queue.length) return null;
+  const from = timersFrom.get(observation);
+  return { from, pending: queue.map((e) => ({ kind: e.kind, at: e.due - from, ...(e.interval ? { interval: e.interval } : {}), ...(e.turn ? { turn: true } : {}) })) };
+}
 function caseRecord({ i, step, shown, env, observation, decl, threw, thenable, sync, world, answers, graph, requests, callbacks }) {
   // (lane w9do) what this input's own load answered that a test restates at load, and what closed its load stubs: each
   // input loads the module afresh, under its own draws (new-test.mjs loadsOf, stubsOf)
   const ask = graph?.load && env.lastLoad ? env.lastLoad.ask : null;
   return { i, step, ...(ask && (ask.answers.length || ask.closed.length) ? { load: { answers: ask.answers, closed: ask.closed } } : {}), args: shown, reached: newProbes ? newProbes.statements.filter((t) => env.siteState.hits?.has(t)) : null, taken: newProbes && env.siteState.hits ? [...env.siteState.hits].filter((h) => !newProbes.statements.includes(h)) : null, outcome: threw ? { threw: render(observation.raw?.threw), declared: !!declaredThrow(decl, observation.raw?.threw) } : { returned: observation.drives?.length ? observation.outcome.returned : render(observation.raw?.returned) }, drives: drivesOf(observation.drives, env), ...(callbacks?.length ? { callbacks } : {}), thenable, sync,
-    ...(world.length || answers.length || requests.length ? { world: { answers, trace: requests.map(({ op, path: p, args }) => ({ op, path: p, args })), pending: [...observation.pending.map((x) => x.op), ...(observation.drives ?? []).flatMap((d) => (Array.isArray(d.pending) ? d.pending.map((x) => x?.op ?? 'pending') : d.pending ? ['pending'] : []))], graph, ...(observation.drives?.length && !broken('hs-world-callbacks') ? { driveSpans: observation.drives.map((d) => ({ fn: d.$fn, n: requestsOf({ drives: [d] }).length, pending: Array.isArray(d.pending) ? d.pending.length : d.pending ? 1 : 0 })) } : {}) } } : {}) }; // (lane hs-newcode-callbacks) each drive's requests and armed work, in requestsOf's order: a drive set aside takes them with it
+    ...(world.length || answers.length || requests.length ? { world: { answers, trace: requests.map(({ op, path: p, args }) => ({ op, path: p, args })), pending: [...observation.pending.map((x) => x.op), ...(observation.drives ?? []).flatMap((d) => (Array.isArray(d.pending) ? d.pending.map((x) => x?.op ?? 'pending') : d.pending ? ['pending'] : []))], graph, ...((t) => (t ? { timers: t } : {}))(timersOf(env, observation, requests)), ...(observation.drives?.length && !broken('hs-world-callbacks') ? { driveSpans: observation.drives.map((d) => ({ fn: d.$fn, n: requestsOf({ drives: [d] }).length, pending: Array.isArray(d.pending) ? d.pending.length : d.pending ? 1 : 0 })) } : {}) } } : {}) }; // (lane hs-newcode-callbacks) each drive's requests and armed work, in requestsOf's order: a drive set aside takes them with it
 }
 // the case of an admitted call, or null when the call asked the world and is no case. A call that asked the world is a
 // case (lane w9al); LEAN_BREAK=new-test-world keeps only a case whose every request is a callback's (lane w9am). A

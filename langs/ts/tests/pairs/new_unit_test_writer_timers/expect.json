@@ -1,0 +1,7 @@
+{
+ "why": "lane hs-writer-timers (design/hs-writer-timers.md): a new unit that arms a timer gets a test that drives it as lean's clock did. timers.ts settleAfter resolves its promise in a setTimeout's callback; schedule arms a timeout that pushes onto the log it returns, and clears it on a flag. lean's clock fires each timer (`fire setTimeout [instant]` on the trace; settleAfter's while the unit awaits, schedule's after the call), so before the rule every such case was refused (`fire setTimeout: a request no stub answers by itself`) and no case completed the callback's statements: no test. With the rule the test fakes the timer functions (vi.useFakeTimers), starts the call, advances the fake clock to the instant lean fired the last timer (vi.advanceTimersByTimeAsync) and asserts the outcome; a cleared timer is never fired. Each test passes under lean's runner model and completes every statement. LEAN_BREAK=hs-writer-timers: the refusal is back, no test.",
+ "candidateOnly": [
+  { "file": "timers.ts", "unit": "settleAfter", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "await vi.advanceTimersByTimeAsync(", "check": { "failed": 0, "world": 0 }, "statements": { "missed": [] } }] },
+  { "file": "timers.ts", "unit": "schedule", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'", "check": { "failed": 0, "world": 0 }, "statements": { "missed": [] } }] }
+ ]
+}

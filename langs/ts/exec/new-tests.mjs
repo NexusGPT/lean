@@ -249,6 +249,29 @@ function makeMocks(state) {
     return f;
   };
   const RealDate = Date;
+  // (lane hs-writer-timers, design/hs-writer-timers.md) the runners' fake timers of the timer functions (vitest's `toFake`,
+  // jest's `doNotFake`; with neither, every one and Date): a queue on a clock of its own, fired in due order (ties in arm
+  // order) as the fake clock advances to each due instant, an interval re-armed after each turn; the async forms yield a
+  // host turn before and between firings, as @sinonjs/fake-timers does. A handle is an object with Node's Timeout members.
+  // LEAN_BREAK=hs-writer-timers: Date alone is faked, as before
+  const TIMER_FNS = ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate'];
+  let clock = null;
+  const fakeClock = (names) => {
+    const k = { now: 0, queue: [], next: 1, saved: [] }, g = global();
+    const arm = (fn, ms, args, interval) => { if (typeof fn !== 'function') throw new Failure('a fake timer armed with no function'); const id = k.next++, d = Math.max(0, Number(ms) || 0); k.queue.push({ id, fn, args, due: k.now + d, interval: interval ? Math.max(1, d) : null }); const h = { ref: () => h, unref: () => h, hasRef: () => true, refresh: () => h, [Symbol.toPrimitive]: () => id }; return h; };
+    const clear = (h) => { const id = h == null ? h : typeof h === 'object' ? h[Symbol.toPrimitive]?.() : h; const i = k.queue.findIndex((e) => e.id === id); if (i >= 0) k.queue.splice(i, 1); if (k.firing?.id === id) k.firing.cleared = true; };
+    const fns = { setTimeout: (fn, ms, ...a) => arm(fn, ms, a, false), setInterval: (fn, ms, ...a) => arm(fn, ms, a, true), setImmediate: (fn, ...a) => arm(fn, 0, a, false), clearTimeout: clear, clearInterval: clear, clearImmediate: clear };
+    for (const n of TIMER_FNS) if (names.has(n)) { k.saved.push([n, Object.getOwnPropertyDescriptor(g, n)]); g[n] = fns[n]; }
+    const due = (until) => k.queue.filter((e) => e.due <= until).sort((a, b) => a.due - b.due || a.id - b.id)[0];
+    const fire = (e) => { k.queue.splice(k.queue.indexOf(e), 1); if (e.due > k.now) k.now = e.due; k.firing = e; try { e.fn(...e.args); } finally { k.firing = null; } if (e.interval && !e.cleared) { e.due = k.now + e.interval; k.queue.push(e); } };
+    const LOOP = 10000;
+    k.tick = (ms) => { const until = k.now + Math.max(0, Number(ms) || 0); for (let n = 0, e; (e = due(until)); n++) { if (n >= LOOP) throw new Failure(`Aborting after running ${LOOP} timers`); fire(e); } k.now = until; };
+    k.tickAsync = async (ms) => { const until = k.now + Math.max(0, Number(ms) || 0); await new Promise((r) => setImmediate(r)); for (let n = 0, e; (e = due(until)); n++) { if (n >= LOOP) throw new Failure(`Aborting after running ${LOOP} timers`); fire(e); await new Promise((r) => setImmediate(r)); } k.now = until; };
+    k.runAll = async (yieldTurns) => { for (let n = 0; k.queue.length; n++) { if (n >= LOOP) throw new Failure(`Aborting after running ${LOOP} timers, assuming an infinite loop!`); const e = due(Infinity); fire(e); if (yieldTurns) await new Promise((r) => setImmediate(r)); } };
+    k.uninstall = () => { for (const [n, d] of k.saved.reverse()) { if (d) Object.defineProperty(g, n, d); else delete g[n]; } k.queue.length = 0; };
+    return k;
+  };
+  const timersOff = () => { throw new Failure('timers are not faked: call useFakeTimers first'); };
   const vi = {
     fn, spyOn, mocked: (x) => x, isMockFunction: spied,
     mock: (spec) => { if (!state.mocked?.has(spec)) throw new Gap(`a module mock the file does not hoist (${spec})`); }, // made before the load (mockModules)
@@ -262,12 +285,23 @@ function makeMocks(state) {
         const now = { t: typeof opts?.now === 'number' ? opts.now : opts?.now instanceof RealDate ? opts.now.getTime() : RealDate.now() };
         function FixedDate(...a) { if (!new.target) return new RealDate(now.t).toString(); return a.length ? new RealDate(...a) : new RealDate(now.t); }
         Object.assign(FixedDate, { now: () => now.t, UTC: RealDate.UTC, parse: RealDate.parse }); FixedDate.prototype = RealDate.prototype;
-        const g = global(); timers = { now, saved: Object.getOwnPropertyDescriptor(g, 'Date') }; g.Date = FixedDate;
+        const g = global(); timers = { now, saved: Object.getOwnPropertyDescriptor(g, 'Date') };
+        // (lane hs-writer-timers) which functions are faked: vitest's `toFake`, jest's `doNotFake`, all of them and Date by default
+        const faked = Array.isArray(opts?.toFake) ? new Set(opts.toFake) : new Set([...TIMER_FNS, 'Date'].filter((n) => !(Array.isArray(opts?.doNotFake) && opts.doNotFake.includes(n))));
+        if (faked.has('Date') || broken('hs-writer-timers')) g.Date = FixedDate; else timers.saved = null;
+        if (!broken('hs-writer-timers') && TIMER_FNS.some((n) => faked.has(n))) clock = fakeClock(faked);
       }
       return vi;
     },
+    // (lane hs-writer-timers) the fake clock moved: the timers due by then fired; the Date the fake timers fix moves with it
+    advanceTimersByTime: (ms) => { if (!clock) timersOff(); clock.tick(ms); if (timers?.saved) timers.now.t += Math.max(0, Number(ms) || 0); return vi; },
+    advanceTimersByTimeAsync: async (ms) => { if (!clock) timersOff(); await clock.tickAsync(ms); if (timers?.saved) timers.now.t += Math.max(0, Number(ms) || 0); return vi; },
+    runAllTimers: () => { if (!clock) timersOff(); for (let n = 0; clock.queue.length; n++) { if (n >= 10000) throw new Failure('Aborting after running 10000 timers, assuming an infinite loop!'); clock.tick(Math.max(0, Math.min(...clock.queue.map((e) => e.due)) - clock.now)); } return vi; },
+    runAllTimersAsync: async () => { if (!clock) timersOff(); await clock.runAll(true); return vi; },
+    clearAllTimers: () => { if (clock) clock.queue.length = 0; return vi; },
+    getTimerCount: () => (clock ? clock.queue.length : 0),
     setSystemTime: (t) => { if (!timers) throw new Failure('setSystemTime without fake timers'); timers.now.t = t instanceof RealDate ? t.getTime() : Number(t); return vi; },
-    useRealTimers: () => { if (timers) { const g = global(); if (timers.saved) Object.defineProperty(g, 'Date', timers.saved); timers = null; } return vi; },
+    useRealTimers: () => { if (clock) { clock.uninstall(); clock = null; } if (timers) { const g = global(); if (timers.saved) Object.defineProperty(g, 'Date', timers.saved); timers = null; } return vi; },
     // (lane w9bg) the module registry emptied: the next import of a module evaluates it afresh (a script's case)
     resetModules: () => { if (!state.resetModules || broken('new-test-script')) throw new Gap('vi.resetModules'); state.resetModules(); return vi; },
   };
@@ -334,6 +368,14 @@ function nodeMock(vi, modules) {
   return new Proxy(api, { get: (t, k) => (typeof k === 'symbol' ? undefined : Object.hasOwn(t, k) ? t[k] : () => { throw new Gap(`mock.${String(k)}`); }) });
 }
 
+// (lane hs-writer-timers) a class of lean's sandbox whose static member its fake answers (AbortSignal.timeout on lean's clock,
+// fakes/web/abort.mjs) takes a member the test assigns, as Node's own class does: a spy of `AbortSignal.timeout` replaces it
+// for the unit too, and its restore puts lean's back. LEAN_BREAK=hs-writer-timers: the fake's member answers whatever is set
+function settableStatics(g, name) {
+  const C = g?.[name]; if (broken('hs-writer-timers') || typeof C !== 'function') return;
+  const own = new Map();
+  try { g[name] = new Proxy(C, { get: (t, p, r) => (own.has(p) ? own.get(p) : Reflect.get(t, p, r)), set: (t, p, v) => { own.set(p, v); return true; } }); } catch { /* a global the context does not let us replace: as before */ }
+}
 // the registration API: describe blocks run at load, tests and hooks are collected in their scope
 function makeRunner(state, mocks = false) {
   const root = { name: null, parent: null, hooks: { beforeAll: [], beforeEach: [], afterEach: [], afterAll: [] }, ran: false };
@@ -461,7 +503,7 @@ export async function runTests({ candidate, aliases = [], unit, testFiles, texts
     let loaded;
     try {
       if (mocks) { state.mocked = mockModules(file, text, runner.api.vi); for (const [spec, value] of state.mocked) runner.modules[spec] = value; }
-      loaded = await load(file, env, { allow: new Set([file]), globals: observe ? { ...runner.api, [observe.slot]: observe.api } : runner.api, modules: runner.modules, onContext: (g) => { state.global = g; }, onReset: (reset) => { state.resetModules = reset; } });
+      loaded = await load(file, env, { allow: new Set([file]), globals: observe ? { ...runner.api, [observe.slot]: observe.api } : runner.api, modules: runner.modules, onContext: (g) => { state.global = g; if (mocks) settableStatics(g, 'AbortSignal'); }, onReset: (reset) => { state.resetModules = reset; } });
     }
     catch (e) { cover(file, `the test file did not load: ${String(e?.message ?? e).slice(0, 200)}`); continue; }
     const worldAtLoad = graphWorld(loaded);
