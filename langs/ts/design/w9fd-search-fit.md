@@ -21,6 +21,14 @@ first input alone (two loads, two calls at 2 s each, a replay) passed the bound.
 Under `LEAN_BREAK=w9fd-search-fit` both are as before. The rule reads the unit's clock and its draws' measured cost,
 never a repository, a file or a unit.
 
+## Measured again (w9fd2)
+
+`only4-w9fc`: n8n#42024~h3 still spin-bound, now in the draws (input 20, 143 s of a 141 s bound). The ceiling was
+relative to lane B's own start (`unitStart`), while the harness's bound counts the worker's whole CPU: 21 s of lean's
+reading of the project's types came before the unit began. The ceiling now reads the worker's CPU itself (`boundNow()`
+alone, cpu-clock.mjs: the thread's CPU since the process began), for the draws past a witness and for what is left to
+the searches; a unit whose reading was long gets fewer draws past its first witness and no search on a sliver.
+
 ## Measured
 
 n8n#42024~h3 and the catch class (n8n#41972~h2, cline#14359~h3, react#37778~h3) on this head (`only4-w9fc`), then the

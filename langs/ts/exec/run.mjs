@@ -2259,7 +2259,7 @@ async function runPairOnce(opts) {
     try { programRun = await recording(records, () => runPrograms({ files: { parent, candidate }, roots, spec, seed, ms, project, recordHead: opts.recordHead, rt: { sandbox, observe, guardedCall, firstDifference }, maxCpuMs: broken('programs-share') ? Infinity : (opts.boundSeconds ?? unitSecondsValue(opts.unitSeconds)) * 1000 / 4 })); } catch (e) { if (e instanceof BudgetError) programRun = { verdict: 'ASK', reason: `budget: ${e.message}`, programs: 0, commands: 0 }; else throw e; }
   }
   const unitMsAll = unitSecondsValue(opts.unitSeconds) * 1000; let drawCpu = 0, drawCount = 0; // (lane w9fd) a draw's measured CPU: the searches past a witness start only with two draws' worth left
-  const extra = extraDraws(opts, () => boundNow() - unitStart > unitMsAll * REACH_CEILING);
+  const extra = extraDraws(opts, () => boundNow() > unitMsAll * REACH_CEILING); // (lane w9fd2) the ceiling in the worker's own CPU, as the harness's bound counts it: lean's reading of the project before the unit began is inside it
   try { for (let i = 0; i < n + k; i++) { // past the first witness, an error escaping an input ends the draws, never the WITNESS; (lane w9cz) the k observed calls come first
     if (!treeDone && extra.over(diffs)) { if (!sawJsx) break; treeDone = true; } // past the first witness the draws look for further sites, within their share of the unit's time
     const d0 = boundNow();
@@ -2324,7 +2324,7 @@ async function runPairOnce(opts) {
   // (lane w9fd, design/w9fd-search-fit.md) past a witness a search starts only when its share holds two draws' worth of CPU (a
   // run and its replay), measured on the draws: a search started on a sliver overran the unit's bound by its first input
   // (n8n#42024~h3, killed at search input 0). LEAN_BREAK=w9fd-search-fit: any share above zero starts it, as before
-  const meanDraw = drawCount ? drawCpu / drawCount : 0, fits = (left) => left > (diffs.length && !broken('w9fd-search-fit') ? 2 * meanDraw : 0);
+  const meanDraw = drawCount ? drawCpu / drawCount : 0, fits = (left) => Math.min(left, broken('w9fd-search-fit') ? Infinity : unitMsAll * REACH_CEILING - boundNow()) > (diffs.length && !broken('w9fd-search-fit') ? 2 * meanDraw : 0); // (lane w9fd2) what is left under the absolute ceiling too
   if (sPlan && !sPlan.error && (!diffs.length || reach) && !extra.full && fits(searchMs) && !harnessAsk && !sawJsx) {
     const pairOf = async (recipe) => { step('search', recipe.from); const sides = await mountSides(recipe.from, recipe); if (harnessAsk) { harnessAsk = null; return null; } const [oP, oC] = await observeBoth(sides, false); return { sides, oP, oC }; };
     const statusOf = ({ sides, oP, oC }) => { if (oP.harness || oC.harness || oP.impure || oC.impure) return 'skip'; if (JSON.stringify(oP) === JSON.stringify(oC)) return 'equal'; return undecidedDrives(oP, oC) || unloadableOnly(oP, oC, sides) ? 'equal' : 'diff'; };
