@@ -1569,10 +1569,10 @@ const addressable = (x) => (typeof x === 'string' || typeof x === 'number' ? x :
 const targetOf = ({ label, props }) => ({ label, path: label.slice(0, label.lastIndexOf(':')), key: addressable(props.key), id: addressable(props.id), testid: addressable(props['data-testid']), role: addressable(props.role), name: addressable(props['aria-label']) });
 const treeTargets = (v, observed = false) => (observed ? treeFunctions(v, (k, x) => /^on[A-Z]/.test(k) && !!x && typeof x === 'object' && Object.hasOwn(x, '$handler')) : treeHandlers(v)).map(targetOf);
 const addTargets = (into, targets) => { const seen = new Set(into.map((t) => JSON.stringify(t))); for (const t of targets) { const k = JSON.stringify(t); if (!seen.has(k)) { seen.add(k); into.push(t); } } }; // a label whose element changes its props between states gives one row per distinct target
-async function runSequences({ files, roots, spec, unit, seed, inputIndex, ms, depth, breadth, schedules = false, handlers = null }) { // schedules: the clock is a command (moonshot 9): a tick fires what is due at the next instant, ties in every order, and a handler may arrive before a timer fires
+async function runSequences({ files, roots, spec, unit, seed, inputIndex, ms, depth, breadth, schedules = false, handlers = null, reverted = null, fitsPath = null }) { // schedules: the clock is a command (moonshot 9): a tick fires what is due at the next instant, ties in every order, and a handler may arrive before a timer fires; reverted, fitsPath: the hunk sequences (lane hs-host2, below)
   const mount = async (name) => { // a fresh mount: the same seed gives the same fakes and the same inputs as the pair's run of this input
     const env = new Environment(seed * 7919 + inputIndex); env.shapes = spec;
-    const exportsObj = sandbox(env, roots[name]).load(files[name]); const u = pickUnit(exportsObj, spec, env); if (!u) throw new Error(`${name}: unit ${unit} not exported`);
+    const exportsObj = sandbox(env, roots[name] ?? roots.candidate).load(files[name]); const u = pickUnit(exportsObj, spec, env); if (!u) throw new Error(`${name}: unit ${unit} not exported`); // a reverted candidate loads from the candidate's root (lane hs-host2)
     await new Promise((r) => setImmediate(r)); env.trace.length = 0; env.pending.length = 0; env.calls.clear();
     const inputs = aliasInputs(inputsFor(spec, seed, inputIndex, env), spec, seed, inputIndex); env.argPool = inputs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake); enterWorld(env, spec, inputIndex, inputs); // the pair's run of this input meets the same world
     return { env, u, inputs };
@@ -1621,6 +1621,41 @@ async function runSequences({ files, roots, spec, unit, seed, inputIndex, ms, de
   };
   const targets = [], walked = []; // the render row: the targets of every tree the parent reached, every path walked with no difference (bound.render)
   let paths = 0; let frontier = [[]]; const done = new Set(); let maxTimers = 0; let undriven = null;
+  // (lane hs-host2, design/hs-host2-hunk-sequences.md) the hunk sequences: past the draws' witnesses, every path runs on
+  // the parent, the candidate, and the candidate with one hunk put back to the parent's text (`reverted`: one per hunk
+  // with no witness yet, the cause stage's A run inside lean). A step where the parent and the candidate differ and the
+  // reverted candidate differs from the candidate is that hunk's witness: the two sides differ there, and the hunk alone
+  // changes the candidate's observation there. The walk does not stop at the first difference (the draws' hunks differ on
+  // every path); it ends when every hunk has its witness, at the depth, or when the unit's share has no room for a path
+  // (`fitsPath`: the runs of one path). A reverted side that throws a ReferenceError the candidate does not (the hunk
+  // declares a name the others use) says nothing of its hunk there; one that cannot load says nothing at all
+  if (reverted) {
+    const live = reverted.slice(), hunkWitnesses = [], broke = /is not defined|has already been declared|before initialization/;
+    const stops = (e) => e instanceof BudgetError || e?.message === '__timeout__' || e instanceof Suspended || e instanceof RenderLoop;
+    let stop = null;
+    for (let level = 0; level <= depth && live.length && !stop; level++) {
+      const next = [];
+      for (const labels of frontier) {
+        if (!live.length || stop) break;
+        if (fitsPath && !fitsPath(2 + live.length)) { stop = 'no room left in the unit\'s share for a path'; break; }
+        const key = labels.join('>'); if (done.has(key)) continue; done.add(key); paths++;
+        let P, C;
+        try { P = await runPath('parent', labels); C = await runPath('candidate', labels); } catch (e) { if (stops(e)) { stop = `sequence ${JSON.stringify(labels)}: ${e.message}`; break; } throw e; }
+        const differing = []; for (let k = 0; k < Math.max(P.obs.length, C.obs.length); k++) { const a = P.obs[k] ?? null, b = C.obs[k] ?? null; if (JSON.stringify(a) !== JSON.stringify(b) && !undecidedDrives(a, b)) differing.push(k); }
+        for (const v of differing.length ? live.slice() : []) {
+          let R; try { R = await runPath(v.name, labels); } catch (e) { if (stops(e)) { stop = `sequence ${JSON.stringify(labels)}, hunk ${v.id}: ${e.message}`; break; } live.splice(live.indexOf(v), 1); continue; }
+          const k = differing.find((x) => { const r = JSON.stringify(R.obs[x] ?? null), c = JSON.stringify(C.obs[x] ?? null); return r !== c && !(broke.test(r) && !broke.test(c)); });
+          if (k === undefined) continue;
+          hunkWitnesses.push({ hunk: v.id, input: inputIndex, sequence: labels.slice(0, k + 1).concat(k >= labels.length ? ['unmount'] : []), step: k, parent: P.obs[k] ?? null, candidate: C.obs[k] ?? null, ...witnessPatch(P.obs[k] ?? null, C.obs[k] ?? null) });
+          live.splice(live.indexOf(v), 1);
+        }
+        if (labels.length && !differing.length) walked.push(labels);
+        if (level < depth) for (const label of (P.handlers ?? []).slice(0, breadth)) next.push([...labels, label]);
+      }
+      frontier = next;
+    }
+    return { paths, walked, targets, hunkWitnesses, ...(stop ? { stop } : {}) };
+  }
   for (let level = 0; level <= depth; level++) {
     const next = [];
     for (const labels of frontier) {
@@ -2298,10 +2333,11 @@ async function runPairOnce(opts) {
     };
     return (w) => {
       let id = siteHunk(w.where), how = 'site'; if (id < 0) [id, how] = pick(w.where);
-      if (id >= 0) w.where = { ...w.where, hunk: { id, lines: allHunks[id].lines, ...(allHunks[id].before.parent || allHunks[id].before.candidate ? { before: allHunks[id].before } : {}), ...(allHunks[id].unit ? {} : { unit: false }), by: how } };
+      if (id >= 0) w.where = { ...w.where, hunk: hunkMark(id, how) };
       return w;
     };
   };
+  const hunkMark = (id, how) => ({ id, lines: allHunks[id].lines, ...(allHunks[id].before.parent || allHunks[id].before.candidate ? { before: allHunks[id].before } : {}), ...(allHunks[id].unit ? {} : { unit: false }), by: how }); // a witness's `where.hunk`
   const witnessedHunks = () => new Set(diffs.map((w) => w.where?.hunk?.id).filter((x) => x !== undefined && x !== null));
   const unwitnessedHunks = () => { const won = witnessedHunks(); return hunks.map((h) => h.id).filter((id) => !won.has(id)); };
   // (lane w9ey, design/w9ey-hunk-sites.md) the sites' cap (WITNESS_SITES, sites.mjs) ends lane B only when every hunk of
@@ -2610,10 +2646,54 @@ async function runPairOnce(opts) {
   const renderRow = { component: states.some((x) => Object.hasOwn(x, 'tree') && isJsxValue(x.tree)), clock: { epoch: CLOCK_EPOCH }, sequences: [], targets: [], leanHead: opts.recordHead ?? 'unknown', bridge: { calls: bridgeSeen.calls.size, callbacks: bridgeSeen.callbacks.size } };
   for (const x of states) if (Object.hasOwn(x, 'tree')) addTargets(renderRow.targets, treeTargets(x.tree, true));
   const walkedInto = (i, r) => { if (!r) return; for (const labels of r.walked ?? []) if (!renderRow.sequences.some((x) => x.input === i && JSON.stringify(x.labels) === JSON.stringify(labels))) renderRow.sequences.push({ input: i, labels }); addTargets(renderRow.targets, r.targets ?? []); };
+  // (lane hs-host, design/hs-host-rerender-world.md) the sequences start from the draws whose mount rendered a tree, in
+  // draw order: a draw whose world made the mount throw (a hook's answer read on as an object) has no handler to fire,
+  // so its sequences walk nothing; with no draw rendered, the first inputs as before. LEAN_BREAK=hs-host-rendered-draws:
+  // the first inputs whatever they rendered
+  const sequenceFrom = () => { const renderedDraws = broken('hs-host-rendered-draws') ? [] : states.filter((x) => Object.hasOwn(x, 'tree') && isJsxValue(x.tree)).map((x) => drawnIndex(x.input)).filter((j) => j >= 0); return (renderedDraws.length ? renderedDraws : [...Array(n).keys()]).slice(0, Math.min(sequenceInputs, n)); };
+  // (lane hs-host2, design/hs-host2-hunk-sequences.md) the hunk sequences: a rendered unit whose draws already differ (a
+  // pull request's hunk the first render shows) returned those witnesses before any handler fired, so a hunk whose
+  // difference shows only after a handler or an effect (a state a submit sets, a condition on it in the JSX) had no
+  // witness and no search (the input and world searches skip rendered units). Now, while a hunk of the unit has no
+  // witness after the draws (hunksLeft, lane w9ey), the re-render sequences run past the witnesses, from the draws that
+  // rendered, each path also on the candidate with each such hunk reverted (runSequences `reverted`): a step where the
+  // sides differ and the hunk's reversion changes the candidate is a witness of that hunk, kept as a site like a draw's
+  // (keepSite) and attributed to it (`where.hunk`, by reversion at the site; `where.lines` the hunk's own lines, kind
+  // `hunk`: a sequence step has no statement of its own). Within what is left of REACH_CEILING of the worker's CPU, a
+  // path only with room for its runs at a draw's measured cost each (lane w9fd's fit). LEAN_BREAK=hs-host2-hunk-sequences:
+  // no sequence past a witness, as before; LEAN_BREAK=hs-host2-sequence-hunks: the sequences past a witness compare the
+  // two sides alone, the first differing step their witness, attributed to no hunk
+  const hunkSequences = { ran: false };
+  if (sawJsx && diffs.length && sequenceDepth > 0 && !harnessAsk && hunksLeft() && !broken('hs-host2-hunk-sequences')) {
+    const attributed = !broken('hs-host2-sequence-hunks'), goals = unwitnessedHunks().slice(0, REVERTED_HUNKS), dir = path.dirname(path.resolve(candidate)), base = path.basename(candidate);
+    const variants = goals.map((id) => ({ id, name: `hunk ${id}`, file: path.join(dir, `.lean_hunk_${id}_${base}`) })); // virtual siblings, served from memory by the loader (virtualFiles)
+    const fitsPath = (runs) => unitMsAll * REACH_CEILING - boundNow() > runs * meanDraw;
+    const texts = { parent: fs.readFileSync(parent, 'utf8').split('\n'), candidate: fs.readFileSync(candidate, 'utf8').split('\n') };
+    const sideLines = (side, L) => (L ? { file: path.resolve(side === 'parent' ? parent : candidate), start: L[0], end: L[1], text: texts[side].slice(L[0] - 1, L[1]).join('\n').trim() } : null);
+    const sequenceWitness = (x) => ({ input: x.input, sequence: x.sequence, step: x.step, parent: x.parent, candidate: x.candidate, patch: x.patch, patchSummary: x.patchSummary, source: 'sequence', where: { field: 'sequence', command: x.sequence[x.step] ?? 'unmount', ...(x.hunk !== undefined ? { lines: { kind: 'hunk', parent: sideLines('parent', allHunks[x.hunk].lines.parent), candidate: sideLines('candidate', allHunks[x.hunk].lines.candidate) }, hunk: hunkMark(x.hunk, 'reversion at the site') } : {}) } });
+    Object.assign(hunkSequences, { ran: true, goals: goals.length, attributed, inputs: [] });
+    if (attributed) for (const v of variants) virtualFiles.set(path.resolve(v.file), revertedText(v.id));
+    try {
+      for (const i of sequenceFrom()) {
+        const left = variants.filter((v) => !witnessedHunks().has(v.id));
+        if (!left.length) break;
+        if (!fitsPath(2 + (attributed ? left.length : 0))) { hunkSequences.stop = 'no room left in the unit\'s share for a path'; break; }
+        step('hunk sequences', i);
+        const r = await recording(records, () => runSequences({ files: { parent, candidate, ...Object.fromEntries(left.map((v) => [v.name, v.file])) }, roots, spec, unit, seed, inputIndex: i, ms, depth: sequenceDepth, breadth: sequenceBreadth, ...(attributed ? { reverted: left, fitsPath } : {}) }));
+        walkedInto(i, r);
+        const found = attributed ? r.hunkWitnesses ?? [] : r.witness ? [r.witness] : [];
+        for (const x of found) keepSite(sequenceWitness(x));
+        hunkSequences.inputs.push({ input: i, paths: r.paths ?? 0, witnessed: found.map((x) => x.hunk ?? null), ...(r.stop ?? r.ask ? { stop: r.stop ?? r.ask } : {}) });
+        if (r.ask || r.stop || !attributed) break;
+      }
+    } catch (e) { hunkSequences.error = `${crumb.phase} input ${crumb.input}: ${String(e && e.message).slice(0, 160)}`; } // past a witness an error ends the hunk sequences, never the WITNESS
+    finally { for (const v of variants) virtualFiles.delete(path.resolve(v.file)); }
+  }
   const bound = { n, seed, ms, reached, states, render: renderRow, ...(spec.known ? { values: { ...spec.known, phase: knownLength(spec), inputs: knownRun.inputs, reachedBody: knownRun.body } } : {}), heaps: { enumerated: heaps.distinct, assignments: heaps.assignments, space: heaps.space, pool: heaps.pool, shapes: heaps.shapes }, fakes: 'demand-driven proxies, seeded primitives, seeded recorded clocks', inputs: `${k ? `the ${k} call(s) the repository's tests make first (bound.observed, inputs 0..${k - 1}), then ` : ''}${spec.known ? 'the values the project lists first (bound.values), then ' : ''}from parameter types with boundary values first; positions of one shape sometimes share one object`, observation: 'outcome, the reachable object graph (identity up to a renaming of fresh objects), receiver fields, trace, pending work', schedule: 'after the call: every armed timer once, in due order (ties by arm order), intervals re-armed and left pending, at most 50 fired' };
   // (lane w9cz) the observed calls: how many the tests made, how many were replayed as inputs, from which files
   bound.observed = { calls: observed.found.recorded, replayed: k, files: observed.files.map((f) => ({ file: observedFile(f.file), depth: f.depth, pr: f.pr, tests: f.tests, calls: f.calls, ...(f.note ? { note: f.note } : {}) })), found: observed.found, ...(observed.skipped ? { skipped: observed.skipped } : {}), ...(observed.stopped ? { stopped: observed.stopped } : {}), ...(observed.wrapFailures ? { wrapFailures: observed.wrapFailures } : {}), ...(observed.error ? { error: observed.error } : {}), ...(broken('w9cz-observed-replay') && observed.calls.length ? { notReplayed: 'LEAN_BREAK=w9cz-observed-replay' } : {}), inputs: observedCalls.map((c, i) => ({ input: i, ...observedTag(i), admitted: spec.params.every((p, q) => (q >= c.args.length ? !!p.optional : admittedForm(p.spec, c.args[q], spec.defs))) })) };
   if (searchSummary) bound.search = searchSummary;
+  if (hunkSequences.ran) bound.hunkSequences = hunkSequences; // (lane hs-host2) the sequences past the draws' witnesses: per input the paths walked and the hunks witnessed
   if (behaviourRecords) bound.behaviour = compareRecords(behaviourRecords, { searched: !!searchSummary && searchSummary.tried > 0, unreached: searchSummary?.unreached ?? null, exit: bound.unreached?.exit ?? null }); // (lane w9ct) the changed statements' status (agree, witnessed, unreached) and the gaps named
   if (worldSummary) bound.world = worldSummary;
   { const rows = repositoryRows(Object.values(mountedEnvs)); if (rows) bound.repository = rows; } // (lane w9cp) each global and mapped module the loader took from the repository, or the reason it faked one
@@ -2710,13 +2790,7 @@ async function runPairOnce(opts) {
   }
   if (sawJsx && sequenceDepth > 0) { // not finite: re-render sequences from a fresh mount, on the first inputs
     let paths = 0; const schedulesRun = new WeakMap(), r2Of = (r) => schedulesRun.get(r) ?? null;
-    // (lane hs-host, design/hs-host-rerender-world.md) the sequences start from the draws whose mount rendered a tree, in
-    // draw order: a draw whose world made the mount throw (a hook's answer read on as an object) has no handler to fire,
-    // so its sequences walk nothing; with no draw rendered, the first inputs as before. LEAN_BREAK=hs-host-rendered-draws:
-    // the first inputs whatever they rendered
-    const renderedDraws = broken('hs-host-rendered-draws') ? [] : states.filter((x) => Object.hasOwn(x, 'tree') && isJsxValue(x.tree)).map((x) => drawnIndex(x.input)).filter((j) => j >= 0);
-    const sequenceFrom = (renderedDraws.length ? renderedDraws : [...Array(n).keys()]).slice(0, Math.min(sequenceInputs, n));
-    for (const i of sequenceFrom) {
+    for (const i of sequenceFrom()) {
       step('sequences', i);
       const r = await recording(records, () => runSequences({ files: { parent, candidate }, roots, spec, unit, seed, inputIndex: i, ms, depth: sequenceDepth, breadth: sequenceBreadth, handlers: handlerRun }));
       walkedInto(i, r);

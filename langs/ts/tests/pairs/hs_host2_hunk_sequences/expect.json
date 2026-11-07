@@ -1,0 +1,12 @@
+{
+ "why": "Lane hs-host2 (design/hs-host2-hunk-sequences.md). A form shows its errors until a submit clears them. The candidate changes it at two hunks: it adds a help line after the button (line 13: every first render differs there, every draw is a witness of that hunk) and keeps the warning when there are no errors (`>= 0`, line 11: equal at the mount, where the errors are not empty; it differs only after the submit). On the base lane B returns the draws' witnesses at line 13 and the re-render sequences never run, so no witness names line 11. With the rule the sequences run past the draws' witnesses while a hunk has none; the submit path runs on the parent, the candidate and the candidate with line 11 reverted, and the step where the reversion changes the candidate is line 11's witness, at its hunk. Each part's break is red: hs-host2-hunk-sequences (no sequence past a witness: no witness at line 11), hs-host2-sequence-hunks (the sequences' witness is their first differing step, attributed to no hunk: no witness at line 11).",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": { "Notice": "WITNESS" },
+ "pr": {
+  "rows": [
+   { "file": "index.tsx", "unit": "Notice", "verdict": "WITNESS", "siteLines": [11] }
+  ]
+ }
+}
