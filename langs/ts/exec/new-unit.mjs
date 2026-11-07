@@ -1703,6 +1703,26 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
   const queue = [];
   const unlinked = unlinkedOf(loaded, start.getSourceFile()); // (lane w9eh) a source file the unit's load never linked: no code of it runs
   const enqueue = (root) => { if (!root || roots.has(root)) return; roots.add(root); const f = root.getSourceFile(); if (!sourceOf(f) || unlinked(f)) return; files.add(f); const owners = own && root === start ? reachFor(f).ownOwners(root) : reachFor(f).owners(root); for (const o of owners ?? f.statements) queue.push(o); };
+  // (lane w9er, design/w9er-dynamic-import.md) a dynamic import of a literal specifier reaches what a static import of it
+  // reaches: the loader links and evaluates the module when the unit runs it (importModuleDynamically), so a source
+  // module's statements are walked (the owners of the names the file takes of it, dynamicReads; every statement when the
+  // namespace is held or goes where the text does not follow) and a package's or a builtin's namespace is lean's fake,
+  // read through its trap (nothing to note). A specifier no program file and no package answers is an import lean cannot
+  // follow, as a static one is. LEAN_BREAK=w9er-dynamic-import: every dynamic import is refused outright, as before
+  const dynamicImport = (n, spec, f) => {
+    let sym; try { sym = checker.getSymbolAtLocation(n.arguments[0]); } catch { sym = undefined; }
+    const target = sym?.declarations?.find((d) => ts.isSourceFile(d)) ?? null;
+    if (!target) { const s = faked.has(spec) ? { package: spec } : surfaceOf(spec, f); if (!s.package && !s.builtin) note(`an import lean cannot follow: '${spec}' (${at(n)})${s.why && !broken('reach-reason') ? `: ${s.why}` : ''}`, null); return; }
+    if (!sourceOf(target) || unlinked(target)) return; // a package's declarations: the namespace is the fake's; a file the load never linked: none of it runs
+    const reads = dynamicReads(f, spec);
+    if (reads.spaces.size || reads.open || !reads.names.length) { for (const st of target.statements) enqueue(st); return; }
+    let exports = []; try { exports = checker.getExportsOfModule(sym); } catch { exports = []; }
+    for (const name of reads.names) {
+      const e = exports.find((x) => x.name === name); if (!e) continue;
+      let t = e; if (e.flags & ts.SymbolFlags.Alias) { try { t = checker.getAliasedSymbol(e); } catch { t = e; } }
+      for (const d of t.declarations ?? []) { const df = d.getSourceFile(); if (!sourceOf(df) || unlinked(df)) continue; enqueue(rootOf(d)); }
+    }
+  };
   enqueue(start);
   const walkOn = () => {
   while (queue.length && !full()) {
@@ -1716,7 +1736,11 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
     }
     const w = (n) => {
       if (full()) return;
-      if (ts.isCallExpression(n) && n.expression.kind === ts.SyntaxKind.ImportKeyword) note(`imports a module dynamically (${at(n)})`, null);
+      if (ts.isCallExpression(n) && n.expression.kind === ts.SyntaxKind.ImportKeyword) { // (lane w9er) a literal specifier: the module a static import of it is (dynamicImport); a computed one, or under the break, refused as before
+        const arg = n.arguments[0], spec = arg && ts.isStringLiteralLike(arg) ? arg.text : null;
+        if (broken('w9er-dynamic-import') || spec === null) note(`imports a module ${spec === null ? 'whose name is computed' : 'dynamically'} (${at(n)})`, null);
+        else dynamicImport(n, spec, f);
+      }
       if (ts.isIdentifier(n) && !bindsName(n) && !inType(n)) {
         const member = memberName(n);
         let sym; try { sym = checker.getSymbolAtLocation(n); } catch { sym = undefined; }

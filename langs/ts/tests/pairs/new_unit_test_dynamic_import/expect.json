@@ -1,0 +1,6 @@
+{
+ "why": "lane w9er: a dynamic import of a literal specifier reaches what a static import of it reaches. The loader links and evaluates the module when the unit runs it (new-unit.mjs importModuleDynamically), so a source module's statements are walked (the owners of the names the file takes of it, dynamicReads; every statement when the namespace is held or goes where the text does not follow) and a package's or a builtin's namespace is lean's fake, read through its trap. Before, the reach walk refused every dynamic import outright (`imports a module dynamically`), so no test was written for a unit whose reach held one (n8n#41805~h2, typescript-go#4642~h3: 3 hard-set units). Under LEAN_BREAK=w9er-dynamic-import the refusal is back: no test.",
+ "candidateOnly": [
+  { "file": "candidate.ts", "unit": "lazyScale", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "lazyScale(", "check": { "failed": 0, "world": 0 }, "statements": { "missed": [] } }] }
+ ]
+}
