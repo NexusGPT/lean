@@ -1,0 +1,6 @@
+{
+ "why": "lane w9es: a reach entry naming a host global whose row names a stub kind (Date: the clock) is answered by that stub when the run reads it, so the entry alone is no refusal and no closer of the load stubs. Before, only fetch was stubbed by name and `names Date` refused every case (n8n#41890~h1: the load stubs closed by names Date (EntityManager.ts:711)). Under LEAN_BREAK=w9es-host-stub-names the refusal is back.",
+ "candidateOnly": [
+  { "file": "candidate.ts", "unit": "stamped", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "stamped(", "check": { "failed": 0 }, "statements": { "missed": [] } }] }
+ ]
+}

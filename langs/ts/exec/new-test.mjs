@@ -8,7 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { broken } from '../break.mjs';
-import { memberStub } from './world.mjs'; // (lane w9cs) a member of a host global read or called: the member stub (design/w9cs-world-model.md)
+import { memberStub, HOST_ROWS } from './world.mjs'; // (lane w9cs) a member of a host global read or called: the member stub (design/w9cs-world-model.md); (lane w9es) the rows' stub kinds
 import { runTests, ofRunner } from './new-tests.mjs'; // (lane w9dj) ofRunner: the runner's own surface, shared with the loader's readers
 import { environmentOf } from './environment.mjs'; // (lane w9cs3) the runner's globals, read off the test configuration
 import { inputsFor } from './gen.mjs';
@@ -129,6 +129,12 @@ function placeOf(file, unit, runner, sourceName = null) {
 // answered by its table, the clock, Math.random, a package lean fakes (its member called), each with the value it handed
 // the unit, in request order. The test stubs each surface with those answers in that order and asserts the requests made.
 const STUB_GLOBALS = new Set(['fetch']); // a global the unit's static reach names (`names G`) that a test stubs by name
+// (lane w9es, design/w9es-host-stub-names.md) a host global the reach names (`names G`) whose row names a stub kind (world.mjs
+// HOST_ROWS: Date the clock, Math random, process, crypto and performance a member, console the output, fetch a global) is
+// answered by that stub when the run reads it (the clock set, the member defined, the global stubbed), so the entry alone
+// is no refusal of the case and no closer of the load stubs; a row with no stub kind (a timer, storage, the window) is
+// refused as before. LEAN_BREAK=w9es-host-stub-names: fetch alone, as before
+const stubbedByName = (g) => STUB_GLOBALS.has(g) || (!broken('w9es-host-stub-names') && Object.hasOwn(HOST_ROWS, g) && HOST_ROWS[g].stub !== null);
 const STUB_TAGS = new Set(['$input', '$undefined','$nan', '$negativeZero', '$infinity', '$bigint', '$date', '$regex', '$map', '$set', '$error', '$promise', '$response', '$fields']);
 // a rendered value toSource prints as the value itself (no handle of lean's world, no rendering of a platform object it does not print)
 export function stubPrintable(v, depth = 0) {
@@ -299,7 +305,7 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
   // rest of the reach by the case's own trace (three.js: the built bundle three.core.js, larger than the budget reads).
   // LEAN_BREAK=w9ek-package-free-reach: the bound refuses, as before
   const unbounded = (g) => !broken('w9ek-package-free-reach') && /^the reach not read whole \(/.test(g) && c.world?.graph?.load && !(c.world.graph.load.fakes ?? []).length;
-  for (const g of w.graph ?? []) { const m = /^names ([A-Za-z_$][\w$]*) \(/.exec(g); if ((!m || !STUB_GLOBALS.has(m[1])) && !loads && !unbounded(g)) return { refused: `the unit's reach: ${g}${loadClosers(c, g)}` }; } // (lane w9do rule 1) the requests that closed the load stubs, named whatever entry is shown // (lane w9cq) `loads`: every entry is one a stub at load answers (loadsOf)
+  for (const g of w.graph ?? []) { const m = /^names ([A-Za-z_$][\w$]*) \(/.exec(g); if ((!m || !stubbedByName(m[1])) && !loads && !unbounded(g)) return { refused: `the unit's reach: ${g}${loadClosers(c, g)}` }; } // (lane w9do rule 1) the requests that closed the load stubs, named whatever entry is shown // (lane w9cq) `loads`: every entry is one a stub at load answers (loadsOf)
   for (const t of w.trace) if (!['get', 'call', 'new', 'fault'].includes(t.op) && !literalAnswers(t, handles)) return { refused: `${t.op} ${t.path}: a request no stub answers by itself`, entry: t }; // (lane w9eq) `entry`: the request refused, which methodStubs places
   for (const t of w.trace) if (t.op === 'fault' && ofRunner(t.path, c.runner)) return { refused: `fault ${t.path}: lean's world faulted a call of the runner's own surface, which the runner never does`, entry: t }; // (lane w9cs3)
   if (w.pending?.length) return { refused: `the call armed ${w.pending[0]}, which a stub does not fire` };
@@ -425,7 +431,7 @@ export function loadsOf(c, dialect) {
   if (!resumeReach(g.load, clockBound(REACH_RESUME_MS).over)) return null; // (lane w9ds) a capped walk read on, or the refusal stands
   const plain = dialect === 'node:test' || dialect === 'mocha';
   const specs = new Set();
-  for (const [e, s] of g.load.notes) { const m = /^names ([A-Za-z_$][\w$]*) \(/.exec(e); if (m && STUB_GLOBALS.has(m[1])) continue; if (!s) return null; for (const x of s) if (!ofRunner(`module:${x}`, c.runner)) specs.add(x); } // every entry of the reach, the shown three and the rest (new-unit.mjs unitWorld); (lane w9cs3) a runner's own module is the runner's, never a stub
+  for (const [e, s] of g.load.notes) { const m = /^names ([A-Za-z_$][\w$]*) \(/.exec(e); if (m && stubbedByName(m[1])) continue; if (!s) return null; for (const x of s) if (!ofRunner(`module:${x}`, c.runner)) specs.add(x); } // every entry of the reach, the shown three and the rest (new-unit.mjs unitWorld); (lane w9cs3) a runner's own module is the runner's, never a stub
   // a package's member the call read and lean answered with a handle (an enum's member, a class read as a value): the
   // package is stubbed at load too, and the stub's handle answers the read
   for (const a of c.world.answers ?? []) { const spec = heldRead(a, g.load.links); if (spec && !ofRunner(`module:${spec}`, c.runner)) specs.add(spec); }
