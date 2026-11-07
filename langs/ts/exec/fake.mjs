@@ -124,6 +124,7 @@ export class Environment {
     const sh = this.shapes ?? {};
     const h = createHash('sha256').update(`${this.drawSeed}:typed:${path}`).digest().readUInt32BE(0);
     const g = generator(h, sh.defs ?? {}, sh.literals ?? [], 0, sh.strings ?? [], sh.regexes ?? [], null, null, undefined, null, null, { pool: this.inputPool ?? null, grows: false, parsed: sh.parsed ?? null }); // (lane w9em) the input's pool its arguments made, read; a string the unit parses
+    (this.typedSpecs ??= new Map()).set(path, tspec); // (lane hs-typed) the declared shape of the answer: run.mjs worldListsOf reads a list's element type from it
     const v = this.edited(path, optional && g.rng() < 0.3 ? undefined : g.gen(tspec, 0, this, path));
     this.cache.set(path, v);
     return v;
@@ -133,7 +134,8 @@ export class Environment {
   edited(path, v) {
     const es = this.worldEdits?.get(path);
     if (!es) return v;
-    for (const { keys, value } of es) {
+    for (const { keys, value: set } of es) {
+      const value = Array.isArray(set) ? set.slice() : set; // (lane hs-typed) a list the search set (search.mjs worldListChanges): a copy per run, so the unit's writes to it stay in its run
       if (!keys.length) { v = value; continue; }
       let h = v; for (const k of keys.slice(0, -1)) { if (!h || typeof h !== 'object' || h.__isFake) { h = null; break; } h = h[k]; }
       if (h && typeof h === 'object' && !h.__isFake) try { h[keys.at(-1)] = value; } catch { /* a frozen holder keeps its value */ }

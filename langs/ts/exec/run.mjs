@@ -53,7 +53,7 @@ import { netMode, netFlags, denyNetwork, networkDenied, deniedAttempts, sandboxE
 import { currentSandboxList, applyList, guardSpawn, spawnRefusals } from './sandbox-list.mjs';
 import { factMarks, factHook } from './callee-trace.mjs'; // the per-callee fact's record: every call site of the pair's files (lane w8e, callee-facts.mjs)
 import { noteSource } from './called.mjs';
-import { searchPlan, branchMarks, valueMarks, meetMarks, meetHeld, meetReceiver, meetPairOf, absorbPairOf, worldMeetChanges, unblockChanges, seenValue, outcomeOf, searchInputs, searchWorld, worldText, applyRecipe, changesOf, recipeText, changedLines, SEARCH_SHARE, REACH_CEILING } from './search.mjs';
+import { searchPlan, branchMarks, valueMarks, meetMarks, meetHeld, meetReceiver, meetPairOf, absorbPairOf, worldMeetChanges, worldListChanges, elementOf, fieldOf, unblockChanges, seenValue, outcomeOf, searchInputs, searchWorld, worldText, applyRecipe, changesOf, recipeText, changedLines, SEARCH_SHARE, REACH_CEILING } from './search.mjs';
 import { keepDifference, WITNESS_SITES, WITNESS_SHARE } from './sites.mjs';
 import { clockBound, boundNow } from './cpu-clock.mjs'; // (lane w9cx) every bound inside a unit's run reads CPU time of the thread
 import { pairRecords, recordDraw, compareRecords, agreementReason } from './behaviour.mjs'; // (lane w9ct) one behaviour record per side, compared (design/w9ct-behaviour-records.md)
@@ -162,6 +162,26 @@ export function worldLeavesOf(env, max = 400) {
     for (const k of Object.keys(v).slice(0, 24)) walk(p, [...keys, k], v[k], d + 1);
   };
   for (const [p, v] of env.cache) { if (typeof p !== 'string' || (p.startsWith('module:') && !p.includes('('))) continue; walk(p, [], v, 0); }
+  return out;
+}
+// (lane hs-typed, design/hs-typed-lists.md) the lists of primitives a run's world answered at call time, empty ones
+// too, each with its path, the keys inside the answer, its first elements and the element's declared shape when the
+// answer was typed (fake.mjs typedSpecs; `any`: the untyped menu's empty list): the lists search.mjs worldListChanges
+// moves. Walked as worldLeavesOf walks
+const listPrimitive = (x) => x === null || ['string', 'number', 'boolean'].includes(typeof x);
+export function worldListsOf(env, max = 8) {
+  const out = [], defs = env.shapes?.defs ?? {};
+  const walk = (p, keys, v, s, d) => {
+    if (out.length >= max || d >= 4 || !v || typeof v !== 'object' || v.__isFake) return;
+    if (Array.isArray(v)) {
+      const of = s ? elementOf(s, defs) : null;
+      if (v.every(listPrimitive) && (v.length || of || (!keys.length && env.untyped?.has(p)))) { out.push({ path: p, keys, value: v.slice(0, 8), of, ...(!s && !keys.length && env.untyped?.has(p) ? { any: true } : {}) }); return; }
+      v.slice(0, 8).forEach((x, i) => walk(p, [...keys, i], x, of, d + 1)); return;
+    }
+    if (!isPlainValue(v)) return;
+    for (const k of Object.keys(v).slice(0, 24)) walk(p, [...keys, k], v[k], s ? fieldOf(s, k, defs) : null, d + 1);
+  };
+  for (const [p, v] of env.cache) { if (typeof p !== 'string' || (p.startsWith('module:') && !p.includes('('))) continue; walk(p, [], v, env.typedSpecs?.get(p) ?? null, 0); }
   return out;
 }
 const comparedOfFile = (abs) => { const c = siteCompiles.get(abs); return c ? (c.compared ??= comparedTable(c.src, abs)) : null; };
@@ -2144,6 +2164,7 @@ async function runPairOnce(opts) {
   // (lane w9bm, design/w9bm-world-decided.md) per recipe that ran on both sides: the pairs its meet probes recorded that
   // did not meet (either side) and the world changes that meet them; the search's changes of that recipe list them first
   const meetsBy = new Map(), meetKey = (recipe) => JSON.stringify(recipeText(recipe));
+  const listsBy = new Map(), metPool = []; // (lane hs-typed) per recipe the world's lists of its run (worldListsOf); the values every run's pairs compared against, the gates' other sides first
   // (lane w9bm) per recipe that ran on both sides: whether it threw and the untyped answers it consumed (the unblock
   // changes of its entry, search.mjs unblockChanges); a recipe one change further went further when it consumed more
   // of the world or no longer threw
@@ -2153,6 +2174,7 @@ async function runPairOnce(opts) {
     if (!sPlan || sPlan.error || broken('w9bm-meet')) return;
     const pairs = []; for (const s of [sides.parent, sides.candidate]) for (const m of s.env.siteState.meets ?? []) if (!pairs.some((x) => Object.is(x.a, m.a) && x.at === m.at && JSON.stringify(x.bs) === JSON.stringify(m.bs))) pairs.push(m);
     if (pairs.length) meetsBy.set(meetKey(recipe), { pairs, world: worldMeetChanges(worldLeavesOf(sides.parent.env), pairs, sides.parent.env.untyped ?? new Set()) });
+    if (!broken('hs-typed-lists')) { for (const m of pairs) for (const b of [...m.bs, m.a]) if (metPool.length < 16 && b !== null && b !== undefined && ['string', 'number', 'boolean'].includes(typeof b) && !metPool.some((x) => Object.is(x, b))) metPool.push(b); const ls = worldListsOf(sides.parent.env); if (ls.length) listsBy.set(meetKey(recipe), ls); }
   };
   const hitsOf = (sides) => { const h = new Set([...sides.parent.env.siteState.hits, ...sides.candidate.env.siteState.hits]); return sPlan?.withSplits ? sPlan.withSplits(h) : h; }; // with the split targets the two sides' outcomes reach (search.mjs searchPlan, lane w9dd)
   // executed (design/w9bd-early-exit.md): whether a run ran the changed code, either side: a value of the changed lines
@@ -2339,7 +2361,7 @@ async function runPairOnce(opts) {
       if (!b || JSON.stringify(b.oP) !== JSON.stringify(a.oP) || JSON.stringify(b.oC) !== JSON.stringify(a.oC)) { unconfirmed++; return { status: 'skip', hits }; }
       return { status, hits, ...a };
     };
-    const changes = async (recipe) => { const sides = await mountSides(recipe.from, recipe); if (harnessAsk) { harnessAsk = null; return null; } const mt = meetsBy.get(meetKey(recipe)), bl = blockBy.get(meetKey(recipe)); return [...unblockChanges(bl?.answered ?? [], !!bl?.threw), ...(mt?.world ?? []), ...changesOf(sides.parent.inputs, spec.params, spec.defs, sPlan.literals, { aware: !/\bvalues\b/.test(process.env.LEAN_SEARCH_BREAK ?? ''), lists: reach, meets: mt?.pairs ?? null })]; }; // (lane w9bm) a recipe's meets first: the world changes, then each input leaf's // LEAN_SEARCH_BREAK: tests/search-inputs.mjs --break removes a mechanism (values: the literal and boundary values; keep: the kept inputs)
+    const changes = async (recipe) => { const sides = await mountSides(recipe.from, recipe); if (harnessAsk) { harnessAsk = null; return null; } const mt = meetsBy.get(meetKey(recipe)), bl = blockBy.get(meetKey(recipe)), ls = listsBy.get(meetKey(recipe)); return [...unblockChanges(bl?.answered ?? [], !!bl?.threw), ...(mt?.world ?? []), ...(ls ? worldListChanges(ls, mt?.pairs ?? [], metPool, spec.defs ?? {}) : []), ...changesOf(sides.parent.inputs, spec.params, spec.defs, sPlan.literals, { aware: !/\bvalues\b/.test(process.env.LEAN_SEARCH_BREAK ?? ''), lists: reach, meets: mt?.pairs ?? null })]; }; // (lane w9bm) a recipe's meets first: the world changes, then each input leaf's // LEAN_SEARCH_BREAK: tests/search-inputs.mjs --break removes a mechanism (values: the literal and boundary values; keep: the kept inputs)
     const onDiff = reach ? async (r, recipe) => { // a divergence the search found: a site per differing field, as a draw's (keepDifference)
       const base = { input: { source: 'search', ...recipeText(recipe) }, ...drawnOf(r.sides), parent: r.oP, candidate: r.oC, source: 'search', replayed: true, reached: reachedOf(r.hits) };
       if (base.record) base.record.search = recipeText(recipe); // the record's input is draw `from` with these changes, not the plain draw

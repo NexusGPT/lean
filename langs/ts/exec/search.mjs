@@ -414,6 +414,31 @@ export function worldMeetChanges(leaves, meets, varied = new Set()) {
   }
   return out;
 }
+// (lane hs-typed, design/hs-typed-lists.md) The list changes of a run: a list of primitives the world answered (a typed
+// answer's list, or the untyped menu's empty list: run.mjs worldListsOf) decides a guard by its contents, a filter's
+// count (`kinds().filter((k) => k === K).length`), a loop over it, a lookup in it, and the draws give it elements apart
+// from what the unit compares them against, or none. Its moves: the list made one and two elements long, each element a
+// value the unit compares against: first the other side of a pair one of its own elements did not meet (meetValues),
+// then the values the pairs of every run so far compared against (`pool`, the gates' other sides first), each only when
+// the element's declared type admits it (the untyped menu: any primitive; no declared type: the elements' own type).
+// A change sets the whole list `{ at: ['world', path, ...keys], op: 'world', value: [v] | [v, v] }` (fake.mjs edited
+// copies it per run), in the meets' tier. LEAN_BREAK=hs-typed-lists: none
+const LIST_VALUES = 2;
+export function worldListChanges(lists, meets, pool, defs) {
+  if (broken('hs-typed-lists')) return [];
+  const out = [];
+  for (const { path: p, keys, value: xs, of, any } of lists) {
+    const admits = (b) => (any ? true : of ? fits(of, b, defs) : xs.length > 0 && typeof b === typeof xs[0]);
+    const vals = [], add = (b) => { if (vals.length < LIST_VALUES && b !== null && b !== undefined && meetPrimitive(b) && !vals.some((x) => Object.is(x, b)) && admits(b)) vals.push(b); };
+    for (const x of xs) for (const b of meetValues(meets, x, true)) add(b);
+    for (const b of pool) add(b);
+    for (const v of vals) for (const n of [1, 2]) out.push({ at: ['world', p, ...keys], op: 'world', value: Array(n).fill(v), tier: MEET_TIER + 1, meet: true });
+  }
+  return out;
+}
+// the element's and the field's declared shape inside a declared one (worldListsOf), else null
+export const elementOf = (s, defs) => optionsOf(s, defs).find((o) => o.kind === 'array')?.of ?? null;
+export const fieldOf = (s, k, defs) => { for (const o of optionsOf(s, defs)) { if (o.kind === 'record' && o.fields && Object.hasOwn(o.fields, k)) return o.fields[k].spec ?? null; if (o.kind === 'tuple' && typeof k === 'number') return o.items?.[k] ?? null; } return null; };
 // The unblock changes of a run that threw (design/w9bm-world-decided.md): the run stopped at an answer the world gave
 // from its untyped menu (a member read as null and then called, an empty value read further) or at a seeded fault, so
 // the gates past it never ran. The answers it consumed that are no handle, latest first (what stopped it), each set to a

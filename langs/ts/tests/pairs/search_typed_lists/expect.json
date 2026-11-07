@@ -1,0 +1,22 @@
+{
+  "why": "(lane hs-typed, design/hs-typed-lists.md) A list of primitives the world answered is a leaf of the search: it is made one and two elements long, each element a value the unit compares against (exec/search.mjs worldListChanges, exec/run.mjs worldListsOf, keepMeets metPool, exec/fake.mjs typedSpecs, edited). Router.route keeps the `main` ports a typed service answers (a list of twelve literals, empty on most draws) and, for every main output but the last, moves the negative items to the failed list; the candidate moves zero too. Only an input whose ports hold two `main` runs the changed line, and a meet on one element (lane w9bm) gives one `main`, which reaches no new branch: PASS-bounded on 74ffdd318e and under LEAN_BREAK=hs-typed-lists. With the rule the ports are set to `['main', 'main']` (the pool holds `main`, the other side of the filter's comparison on the draws), then an item to 0: WITNESS (source: search).",
+  "laneBOnly": true,
+  "scope": [],
+  "equal": {},
+  "b": {
+    "Router.route": "WITNESS"
+  },
+  "bUnder": {
+    "LEAN_BREAK=hs-typed-lists": {
+      "Router.route": "PASS-bounded"
+    }
+  },
+  "break": [
+    {
+      "mechanism": "hs-typed-lists",
+      "b": {
+        "Router.route": "PASS-bounded"
+      }
+    }
+  ]
+}
