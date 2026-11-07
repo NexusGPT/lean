@@ -1598,19 +1598,34 @@ function unlinkedOf(loaded, startFile) {
   const linked = new Set(loaded.graph.map((f) => path.resolve(f)));
   if (!linked.has(path.resolve(startFile.fileName))) return () => false;
   const faked = [...(loaded.fakes ?? [])];
-  const own = packageNameOf(path.dirname(path.resolve(startFile.fileName))); // (lane w9ew) the unit's own package
-  return (f) => {
-    if (!sourceOf(f) || linked.has(path.resolve(f.fileName))) return false;
-    const name = packageNameOf(path.dirname(path.resolve(f.fileName)));
-    if (!name) return false;
-    if (faked.some((s) => s === name || s.startsWith(`${name}/`))) return true;
-    // (lane w9ew, design/w9ew-unlinked-package.md) a file of another package the load never linked at all: the checker
-    // reaches it through an import the compiler erases (`import type`, a name used as a type), so no module of that
-    // package was loaded and none of its code runs; a read of its member at run is a trapped request, as for a faked
-    // package's source. The unit's own package stays read as before. LEAN_BREAK=w9ew-unlinked-package: the faked packages alone
-    return !broken('w9ew-unlinked-package') && name !== own;
-  };
+  return (f) => { if (!sourceOf(f) || linked.has(path.resolve(f.fileName))) return false; const name = packageNameOf(path.dirname(path.resolve(f.fileName))); return !!name && faked.some((s) => s === name || s.startsWith(`${name}/`)); };
 }
+// (lane w9ex, design/w9ex-unloaded-files.md) a source file the unit's load never linked, that no dynamic import of the
+// reach links either: the checker reaches it through an import the compiler erases (`import type`, a name used only as
+// a type), so no module of it was evaluated under the unit. Its members may still run under the unit (an instance
+// handed in, a method called on it: their bodies are read as before, lane w9au), but its load-time code never runs
+// under the unit: a class's heritage clause and decorators, a static initialiser or block, a top-level statement that
+// is no declaration, and the notes that read loading's own requests into them (`loading asked the world`). A package
+// lean faked is unlinked whole (unlinkedOf, above). `loadedAtCall`: the files a dynamic import of the reach links when
+// the unit runs it, with every file their value imports reach (unitWalk linksAtCall). Every file is read as loaded when
+// the load linked nothing or not the unit's own file (the graph is unknown), as before.
+// LEAN_BREAK=w9ex-unloaded-files: every file the walk reaches is read as loaded, as before
+function unloadedOf(loaded, startFile, loadedAtCall) {
+  if (broken('w9ex-unloaded-files') || !loaded?.graph?.length) return () => false;
+  const linked = new Set(loaded.graph.map((f) => path.resolve(f)));
+  if (!linked.has(path.resolve(startFile.fileName))) return () => false;
+  return (f) => sourceOf(f) && !linked.has(path.resolve(f.fileName)) && !loadedAtCall.has(f);
+}
+// (lane w9ex) a node whose code runs when its file loads, not when a member of the file is called: a class's heritage
+// clause, a decorator, a static initialiser or block, a top-level statement that is no declaration (an expression, a
+// branch, a loop, a try, a default export of a call)
+const atLoad = (n) => {
+  if (ts.isHeritageClause(n) || ts.isDecorator(n) || ts.isClassStaticBlockDeclaration(n)) return true;
+  if (ts.isPropertyDeclaration(n) && n.modifiers?.some((x) => x.kind === ts.SyntaxKind.StaticKeyword)) return true;
+  if (!n.parent || !ts.isSourceFile(n.parent) || !ts.isStatement(n)) return false;
+  if (ts.isExportAssignment(n)) return runsAtLoad(n.expression);
+  return !(ts.isImportDeclaration(n) || ts.isExportDeclaration(n) || ts.isFunctionDeclaration(n) || ts.isVariableStatement(n) || ts.isClassDeclaration(n) || ts.isInterfaceDeclaration(n) || ts.isTypeAliasDeclaration(n) || ts.isEnumDeclaration(n) || ts.isModuleDeclaration(n) || ts.isEmptyStatement(n) || ts.isImportEqualsDeclaration(n));
+};
 // (lane w9cs) a symbol every declaration of which is ambient (a `declare` statement of the program, a `declare global`
 // block, a declaration file): a type for a value the host holds, no value of the program's own
 const ambientDecl = (d) => { for (let p = d; p && !ts.isSourceFile(p); p = p.parent) { if (ts.canHaveModifiers(p) && (ts.getModifiers(p) ?? []).some((m) => m.kind === ts.SyntaxKind.DeclareKeyword)) return true; if (ts.isModuleDeclaration(p) && (p.flags & ts.NodeFlags.GlobalAugmentation)) return true; } return false; };
@@ -1718,7 +1733,23 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
   const out = [], walked = new Set(), roots = new Set(), files = new Set();
   const at = (n) => `${path.basename(n.getSourceFile().fileName)}:${n.getSourceFile().getLineAndCharacterOfPosition(n.getStart()).line + 1}`;
   const queue = [];
-  const unlinked = unlinkedOf(loaded, start.getSourceFile()); // (lane w9eh) a source file the unit's load never linked: no code of it runs
+  const unlinked = unlinkedOf(loaded, start.getSourceFile()); // (lane w9eh) a source file of a package lean faked that the unit's load never linked: no code of it runs
+  const loadedAtCall = new Set(); // (lane w9ex) the source files a dynamic import of the reach links when the unit runs it
+  const unloaded = unloadedOf(loaded, start.getSourceFile(), loadedAtCall); // (lane w9ex) a file the load never linked: its members may run under the unit, its load-time code never does
+  // (lane w9ex) a module the unit loads dynamically links what its value imports reach (a side-effect import, an export
+  // from, an import-equals of a module): their load-time code runs then, so none of them is unloaded
+  const linksAtCall = (sf) => {
+    const todo = [sf];
+    while (todo.length) {
+      const f = todo.pop(); if (!sourceOf(f) || loadedAtCall.has(f)) continue; loadedAtCall.add(f);
+      for (const st of f.statements) {
+        const spec = ts.isImportDeclaration(st) && (!st.importClause || !st.importClause.isTypeOnly) ? st.moduleSpecifier : ts.isExportDeclaration(st) && !st.isTypeOnly && st.moduleSpecifier ? st.moduleSpecifier : ts.isImportEqualsDeclaration(st) && ts.isExternalModuleReference(st.moduleReference) ? st.moduleReference.expression : null;
+        if (!spec) continue;
+        let s; try { s = checker.getSymbolAtLocation(spec); } catch { s = undefined; }
+        const t = s?.declarations?.find((d) => ts.isSourceFile(d)); if (t) todo.push(t);
+      }
+    }
+  };
   const enqueue = (root) => { if (!root || roots.has(root)) return; roots.add(root); const f = root.getSourceFile(); if (!sourceOf(f) || unlinked(f)) return; files.add(f); const owners = own && root === start ? reachFor(f).ownOwners(root) : reachFor(f).owners(root); for (const o of owners ?? f.statements) queue.push(o); };
   // (lane w9er, design/w9er-dynamic-import.md) a dynamic import of a literal specifier reaches what a static import of it
   // reaches: the loader links and evaluates the module when the unit runs it (importModuleDynamically), so a source
@@ -1731,6 +1762,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
     const target = sym?.declarations?.find((d) => ts.isSourceFile(d)) ?? null;
     if (!target) { const s = faked.has(spec) ? { package: spec } : surfaceOf(spec, f); if (!s.package && !s.builtin) note(`an import lean cannot follow: '${spec}' (${at(n)})${s.why && !broken('reach-reason') ? `: ${s.why}` : ''}`, null); return; }
     if (!sourceOf(target) || unlinked(target)) return; // a package's declarations: the namespace is the fake's; a file the load never linked: none of it runs
+    linksAtCall(target); // (lane w9ex) the module and what its value imports reach load when the unit runs the import
     const reads = dynamicReads(f, spec);
     if (reads.spaces.size || reads.open || !reads.names.length) { for (const st of target.statements) enqueue(st); return; }
     let exports = []; try { exports = checker.getExportsOfModule(sym); } catch { exports = []; }
@@ -1747,12 +1779,13 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
     if (walked.has(o)) continue;
     if (beyond(o)) { queue.unshift(o); break; } walked.add(o); read.add(o.getSourceFile()); // (lane w9ds) the owner a bound stopped at is the first a resumed walk reads
     const f = o.getSourceFile();
-    if (asked.length && rootOf(o) === o) {
+    if (asked.length && rootOf(o) === o && !unloaded(f)) { // (lane w9ex) an unloaded file's load-time code never ran under the unit: loading's requests reached none of it
       if (ts.isVariableStatement(o) && (!(o.declarationList.flags & ts.NodeFlags.Const) || o.declarationList.declarations.some((d) => runsAtLoad(d.initializer)))) note(`a module binding the call reads was set at load, and loading asked the world (${at(o)}; ${loadText})`, loadSpecs);
       if (ts.isClassDeclaration(o) && (o.heritageClauses?.some((h) => runsAtLoad(h)) || o.members.some((m) => ts.isPropertyDeclaration(m) && m.modifiers?.some((x) => x.kind === ts.SyntaxKind.StaticKeyword) && runsAtLoad(m.initializer)) || o.members.some((m) => ts.isClassStaticBlockDeclaration(m)))) note(`a class the call reaches runs code at load, and loading asked the world (${at(o)}; ${loadText})`, loadSpecs);
     }
     const w = (n) => {
       if (full()) return;
+      if (unloaded(f) && atLoad(n)) return; // (lane w9ex) the file's load-time code (a heritage clause, a decorator, a static initialiser, a top-level statement): never run under the unit
       if (ts.isCallExpression(n) && n.expression.kind === ts.SyntaxKind.ImportKeyword) { // (lane w9er) a literal specifier: the module a static import of it is (dynamicImport); a computed one, or under the break, refused as before
         const arg = n.arguments[0], spec = arg && ts.isStringLiteralLike(arg) ? arg.text : null;
         if (broken('w9er-dynamic-import') || spec === null) note(`imports a module ${spec === null ? 'whose name is computed' : 'dynamically'} (${at(n)})`, null);
@@ -1798,6 +1831,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
   }
   if (asked.length && !early) for (const file of files) for (const st of file.statements) { // (lane w9dy2) a walk stopped before its first entries reads the top level at its resumed end
     if (full()) break;
+    if (unloaded(file)) break; // (lane w9ex) an unloaded file's top level never ran under the unit
     if (ts.isImportDeclaration(st) || ts.isExportDeclaration(st) || ts.isFunctionDeclaration(st) || ts.isVariableStatement(st) || ts.isClassDeclaration(st) || ts.isInterfaceDeclaration(st) || ts.isTypeAliasDeclaration(st) || ts.isEnumDeclaration(st) || ts.isModuleDeclaration(st) || ts.isEmptyStatement(st) || ts.isImportEqualsDeclaration(st) || (ts.isExportAssignment(st) && !runsAtLoad(st.expression))) continue;
     note(`a top-level statement of a file the call reaches runs at load, and loading asked the world (${at(st)}; ${loadText})`, loadSpecs);
   }
