@@ -220,6 +220,36 @@ export function stateCellsOf(sf) {
   walk(sf, false);
   return [...assigned];
 }
+// (lane hs-other, design/hs-other-load-init.md) a module binding whose initialiser may throw while the module loads (it
+// makes a call, outside a function of its own): `const x = init;` becomes `let x; try { x = init; } catch (e) { if
+// (!state.loadInit) throw e; x = state.loadInit(file, "x", e); }`, the throw handed to the loader (sandbox loadInit),
+// which answers the binding in the unit's own module and throws it again everywhere else. Only a module's own top-level
+// statements, never an exported one (the emit's exports keep their form), never an initialiser that is a function or a
+// class (its name is the binding's) or that awaits. Last of the transforms, so every mark inside the initialiser stays
+const initMarks = (file, stateName, errName) => (context) => {
+  const f = context.factory;
+  const makesCall = (n) => { let hit = false; const w = (x) => { if (hit) return; if (ts.isFunctionLike(x) || ts.isClassLike(x)) return; if (ts.isAwaitExpression(x) || ts.isYieldExpression(x)) { hit = 'await'; return; } if (ts.isCallExpression(x) || ts.isNewExpression(x) || ts.isTaggedTemplateExpression(x)) hit = hit || true; ts.forEachChild(x, w); }; w(n); return hit === true; };
+  const named = (e) => { let x = e; while (ts.isParenthesizedExpression(x) || ts.isAsExpression(x) || ts.isSatisfiesExpression?.(x) || ts.isTypeAssertionExpression(x) || ts.isNonNullExpression(x)) x = x.expression; return ts.isFunctionLike(x) || ts.isClassLike(x); };
+  const wrap = (st) => {
+    const list = st.declarationList, flags = list.flags;
+    const kind = flags & ts.NodeFlags.BlockScoped; // Let, Const, or a `using` kind (AwaitUsing holds Const's bit)
+    if (st.modifiers?.length || (kind !== 0 && kind !== ts.NodeFlags.Let && kind !== ts.NodeFlags.Const)) return null; // `export`, `declare`; a `using` binding's disposal is its own
+    const ds = list.declarations;
+    if (!ds.length || !ds.every((d) => ts.isIdentifier(d.name)) || !ds.some((d) => d.initializer && !named(d.initializer) && makesCall(d.initializer))) return null;
+    const decl = f.createVariableStatement(undefined, f.createVariableDeclarationList(ds.map((d) => f.createVariableDeclaration(d.name.text)), kind ? ts.NodeFlags.Let : ts.NodeFlags.None)); // a const is a let assigned once: its dead zone ends where it did
+    const sets = ds.filter((d) => d.initializer).map((d) => {
+      const assign = f.createExpressionStatement(f.createAssignment(f.createIdentifier(d.name.text), d.initializer));
+      if (named(d.initializer) || !makesCall(d.initializer)) return assign;
+      const state = f.createIdentifier(stateName), hook = f.createPropertyAccessExpression(state, 'loadInit');
+      return f.createTryStatement(f.createBlock([assign], true), f.createCatchClause(errName, f.createBlock([
+        f.createIfStatement(f.createPrefixUnaryExpression(ts.SyntaxKind.ExclamationToken, f.createParenthesizedExpression(f.createLogicalAnd(state, hook))), f.createThrowStatement(f.createIdentifier(errName))),
+        f.createExpressionStatement(f.createAssignment(f.createIdentifier(d.name.text), f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(stateName), 'loadInit'), undefined, [f.createStringLiteral(file), f.createStringLiteral(d.name.text), f.createIdentifier(errName)]))),
+      ], true)), undefined);
+    });
+    return [decl, ...sets];
+  };
+  return (sf) => (ts.isSourceFile(sf) ? f.updateSourceFile(sf, sf.statements.flatMap((st) => (ts.isVariableStatement(st) ? wrap(st) ?? [st] : [st]))) : sf);
+};
 function compileWithSites(src, tsName, abs) {
   const define = fileClassFieldsDefine(abs, fieldsProject);
   const probe = probes?.get(abs) ?? null;
@@ -269,8 +299,10 @@ function compileWithSites(src, tsName, abs) {
   const original = emit([]); // a function's text key is its own text, never the loader's marks (whose positions move with the lines above)
   let globalName = '__lean_global';
   while (src.includes(globalName)) globalName += '_';
+  let initErrorName = '__lean_init_error';
+  while (src.includes(initErrorName)) initErrorName += '_';
   const shadowed = shadowedIntrinsics(sf);
-  const marked = intrinsicPrologue(emit([moduleMarks, callbackMarks, statementMarks(ts, abs, sites, stateName), leanMarks(abs), ...(probe?.table ? [branchMarks(probe.table, abs, stateName, probe.reach)] : []), ...(probe?.values?.length ? [valueMarks(probe.values, abs, stateName)] : []), ...(probe?.meets?.length ? [meetMarks(probe.meets, abs, stateName)] : []), ...(fact ? [factMarks(stateName)] : [])]), shadowed, globalName);
+  const marked = intrinsicPrologue(emit([moduleMarks, callbackMarks, statementMarks(ts, abs, sites, stateName), leanMarks(abs), ...(probe?.table ? [branchMarks(probe.table, abs, stateName, probe.reach)] : []), ...(probe?.values?.length ? [valueMarks(probe.values, abs, stateName)] : []), ...(probe?.meets?.length ? [meetMarks(probe.meets, abs, stateName)] : []), ...(fact ? [factMarks(stateName)] : []), ...(broken('hs-other-load-init') ? [] : [initMarks(abs, stateName, initErrorName)])]), shadowed, globalName);
   const functions = (text) => {
     const sf = ts.createSourceFile(abs, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS), out = [];
     const walk = (n) => { if ((ts.isFunctionLike(n) && n.body) || ts.isClassDeclaration(n) || ts.isClassExpression(n)) out.push(n.getText(sf)); ts.forEachChild(n, walk); };
@@ -727,6 +759,19 @@ export function sandbox(env, root) {
   env.packageRoot = root; // where the unit's package.json is looked for: the version ranges it declares (fakes/lib/range.mjs)
   const cache = new Map();
   env.siteState = { current: null, completed: null, fault: null, files: Object.create(null), hits: null };
+  // (lane hs-other, design/hs-other-load-init.md) a binding of the unit's own module whose initialiser threw while the
+  // module loaded (compileWithSites initMarks: a call, a parse of a value lean's world answered, a file the run drew)
+  // holds lean's varied answer for it (`load:<name>`), as an imported module's unset state cell does (w9bm), and
+  // the load goes on; the throw is kept (env.loadInits), and mountSides runs the unit only when every side's initialisers
+  // threw the same. A harness stop, a budget and a free name throw as before, and so does every other module's.
+  // LEAN_BREAK=hs-other-load-init: no initialiser is marked, so the throw ends the load (w9ep's keepThrow then holds it)
+  const ownLoads = new Set();
+  if (!broken('hs-other-load-differs')) env.siteState.enter = (f, index) => { if (ownLoads.has(f)) env.loadAt = index; }; // the unit's own module's top-level statement now running (moduleMarks); runModuleUnit sets its own
+  env.siteState.loadInit = (file, name, e) => {
+    if (!env.loading || !ownLoads.has(file) || harnessStop(e) || e instanceof BudgetError || (e && e.name === 'ReferenceError' && /^[A-Za-z_$][\w$]* is not defined$/.test(String(e.message)))) throw e;
+    (env.loadInits ??= []).push({ name, shown: JSON.stringify(render(e)) });
+    return env.answer(`load:${name}`); // named by the binding alone: the two sides' own files have two names
+  };
   env.catchMove = () => { const s = env.siteState.current?.site, p = s?.file ? probes?.get(s.file) : null; return !!p?.catchTries?.length && p.catchTries.some(([a, b]) => s.start >= a && s.start <= b); }; // (lane w9eo) the running statement lies in a try block whose catch holds a change (search.mjs catchTries)
   env.siteState.f = factHook(env); // a marked call site (callee-trace.mjs): recorded when env.factLog is set, else the call as written
   env.siteState.b = (file, k, v) => { const hits = env.siteState.hits, p = hits && probes?.get(file); if (p) { const key = p.keys.b[k]; hits.add(outcomeOf(p.table[k], v) === 'T' ? key.T : key.F); if (key.s) { hits.add(key.s); noteHunks(env, p.reachHunks?.[key.sid], 'statement'); } } return v; }; // a branch probe (search.mjs): the outcome is recorded while the unit runs, the value goes back unchanged; a branch that is a changed statement's point also records that statement
@@ -851,6 +896,7 @@ export function sandbox(env, root) {
     try { if (!wasLoading) installEnvironment(abs); const out = loadDefining(abs, !wasLoading && env.exports === undefined); if (!wasLoading && env.exports === undefined) env.exports = out; return out; } finally { env.loading = wasLoading; crumb.loading = wasCrumb; if (!wasLoading) resetEscapes(env); } // the module has loaded: the unit's functions are numbered from here (fake.mjs resetEscapes)
   }
   function loadInner(abs, own = false) {
+    if (own) ownLoads.add(abs);
     const src = asRunnerReads(flowStripped(virtualFiles.get(abs) ?? fs.readFileSync(abs, 'utf8'), abs), abs, env.environment, virtualFiles.has(abs) ? null : env.environmentDid); // (lane w9dl) a run-as-main guard is false under the runner the environment states (exec/entry-guard.mjs); (lane w9ea) a Flow file's annotations TypeScript rejects are blanked (exec/flow-syntax.mjs)
     typeofGlobals(env, g, src, abs); // (lane hs-faults) a bare name the file tests with typeof and binds nowhere: an absent answer of the world (exec/bridge.mjs)
     // a script file is read as TypeScript so its imports become requires; a file whose extension fixes its module format
@@ -952,7 +998,7 @@ export function sandbox(env, root) {
     try { evaluated = wrapper.call(mod.exports, mod.exports, req, mod, abs, path.dirname(abs), env.siteState, callbacks, g); } // g: the global object, which the emit's prologue reads an intrinsic the file shadows from (intrinsicPrologue)
     catch (e) {
       if (!keepThrow || harnessStop(e) || e instanceof BudgetError || (e && e.name === 'ReferenceError' && /^[A-Za-z_$][\w$]* is not defined$/.test(String(e.message)))) throw e;
-      env.loadThrew = { error: e, shown: JSON.stringify(render(e)) };
+      env.loadThrew = { error: e, shown: JSON.stringify(render(e)), at: env.loadAt ?? null }; // at: the top-level statement it threw in (hs-other)
     }
     // (lane w9bm, design/w9bm-world-decided.md) an imported module's state cells (stateCellsOf; never the pair's own two
     // files, whose state lane B reads after the call): read at run time while the program has set none, a cell still
@@ -2312,7 +2358,7 @@ async function runPairOnce(opts) {
   const diffs = [], records = []; // records: the unit's built-in calls of the library table, checked against it at the end
   const bridgeSeen = { calls: new Set(), callbacks: new Set() }; // the bridge calls the fake for an unset global answered on the parent's mounts, and the callbacks it fired, by path (exec/bridge.mjs)
   const states = []; // every state lane B reached: the input as drawn and, for a rendered unit, the tree it rendered (bound.states)
-  let harnessAsk = null, sawJsx = false, timeoutAt = null; const skipped = [], oneSided = []; // timeoutAt: where the first timed-out input stood (stoppedAt)
+  let harnessAsk = null, loadDiffers = null, sawJsx = false, timeoutAt = null; const skipped = [], oneSided = []; // timeoutAt: where the first timed-out input stood (stoppedAt)
   const reached = { body: 0, guard: 0 }; let firstGuard = null; // per input: whether the call got past its guards (atGuard), the bound's count
   const knownRun = spec.known ? { inputs: 0, body: 0 } : null; // the inputs of the known phase (the project's listed values) and how many of them reached the body
   let recorderRetries = 0; // inputs re-run without the recorder after a harness stop under it (its wrapper deepens the stack and costs a little time); the verdict never depends on the recorder
@@ -2362,7 +2408,13 @@ async function runPairOnce(opts) {
     }
     // (lane w9ep) a load that threw (loadInner keepThrow) is the load's outcome: the unit runs when every side's load ended
     // the same (both threw the same rendered error); a side whose load threw alone, or threw otherwise, is the load's failure
-    if (!harnessAsk) { const threw = files.map(([nm]) => [nm, mountedEnvs[nm]?.loadThrew ?? null]); const first = threw.find(([, t]) => t); if (first && !threw.every(([, t]) => t && t.shown === first[1].shown)) { const [nm, t] = first; harnessAsk = `${nm}: load failed: ${String(t.error && t.error.message).slice(0, 200)}`; } }
+    if (!harnessAsk && !broken('hs-other-load-init')) { const inits = files.map(([nm]) => [nm, JSON.stringify(mountedEnvs[nm]?.loadInits ?? [])]); const odd = inits.find(([, x]) => x !== inits[0][1]); if (odd) { const [nm] = (mountedEnvs[odd[0]]?.loadInits ?? []).length ? odd : inits[0]; const t = mountedEnvs[nm].loadInits[0]; harnessAsk = `${nm}: load failed: the initialiser of ${t.name} threw ${t.shown.slice(0, 160)}`; } } // (lane hs-other) the sides' initialisers threw otherwise: the load failed, as a throw that ended it would
+    if (!harnessAsk) { const threw = files.map(([nm]) => [nm, mountedEnvs[nm]?.loadThrew ?? null]); const first = threw.find(([, t]) => t); if (first && !threw.every(([, t]) => t && t.shown === first[1].shown)) { const [nm, t] = first; const why = `${nm}: load failed: ${String(t.error && t.error.message).slice(0, 200)}`;
+      // (lane hs-other, design/hs-other-load-init.md) every side threw in the same top-level statement, otherwise (the
+      // module's own top level calls the unit, whose change throws there): the unit runs from the state each load reached,
+      // and only a difference of its own runs is a witness; with none, the load's failure is the verdict, as before.
+      // LEAN_BREAK=hs-other-load-differs: the load fails at once
+      if (!broken('hs-other-load-differs') && t.at !== null && threw.every(([, x]) => x && x.at === t.at)) loadDiffers ??= why; else harnessAsk = why; } }
     return sides;
   };
   // a witness's args: the input as drawn, before either call; `parent` and `candidate` keep what each call left. The two
@@ -2612,6 +2664,7 @@ async function runPairOnce(opts) {
   }
   if (diffs.length && sawJsx) for (const d of diffs) Object.assign(d, witnessPatch(d.parent, d.candidate)); // a rendered unit: each witness carries the patch from the parent's tree to the candidate's
   if (diffs.length) return { verdict: 'WITNESS', unit, witnesses: diffs, ...(bound.hunks ? { hunks: bound.hunks } : {}), bound, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } }; // hunks: the record per hunk, beside the witnesses (design/w9cw-hunk-witnesses.md)
+  if (loadDiffers && !harnessAsk) return { verdict: 'ASK', reason: loadDiffers, unit, bound, ran: 0 }; // (lane hs-other) the loads threw otherwise and the unit's runs showed no difference: the load failed, as before
   if (diffs.unloadable) { const u = diffs.unloadable[0]; return { verdict: 'ASK', kind: 'unloadable-module', reason: `unloadable module ${u.module}: ${u.failure}; the difference passes through it`, unit, unloadable: u, bound, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } }; } // a difference elsewhere (outcome, another request, the heap) was a WITNESS above; here every difference ran through a module lean replaced by the environment's, so lean cannot say the inlined or changed call differs
   if (!spec.isMethod && !sawJsx && !harnessAsk && !diffs.length) { // environment programs with retained handles (program.mjs): what the environment may do later with what the unit handed it
     const { runEnvironmentPrograms } = await import('./program.mjs'); step('environment programs');

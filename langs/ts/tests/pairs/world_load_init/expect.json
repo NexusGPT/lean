@@ -1,0 +1,11 @@
+{
+ "why": "lane hs-other (exec/run.mjs compileWithSites initMarks, sandbox loadInit, mountSides loadDiffers; design/hs-other-load-init.md). The module's top level parses a file it reads into `model`; lean's drawn text is no JSON, so the initialiser throws while the module loads. The binding now holds lean's varied answer for it (`load:model`) and the load goes on, to the top-level call of `total`, which the candidate's change makes throw otherwise. Both sides threw in the same top-level statement, so the unit runs from the state each load reached, and its own runs differ: WITNESS. On 74ffdd318e `model` stayed in its dead zone: every input threw a ReferenceError on both sides, PASS-bounded. LEAN_BREAK=hs-other-load-init: PASS-bounded, as before; LEAN_BREAK=hs-other-load-differs: the differing load throws are the verdict, ASK.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": { "total": "WITNESS" },
+ "break": [
+  { "mechanism": "hs-other-load-init", "b": { "total": "PASS-bounded" } },
+  { "mechanism": "hs-other-load-differs", "b": { "total": "ASK" } }
+ ]
+}
