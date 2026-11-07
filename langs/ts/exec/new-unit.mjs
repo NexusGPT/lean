@@ -646,7 +646,7 @@ export function isScript(sf) {
 export async function scriptCases({ abs, options, ms, sources, seed, runs = SCRIPT_RUNS }) {
   const cases = [];
   for (let i = 0; i < runs; i++) {
-    const env = new Environment(seed * 7919 + i); env.answers = [];
+    const env = Environment.writer(seed, i); env.answers = [];
     let loaded; try { loaded = await loadCandidate(abs, env, options, ms, sources, { body: true }); } catch (e) { return { cases, refused: `the script did not link: ${String(e?.message ?? e).slice(0, 160)}` }; }
     const b = loaded.body;
     if (b.state === 'rejected' && (b.error instanceof BudgetError || b.error?.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT')) continue; // lean's bound, not the body's outcome
@@ -763,7 +763,7 @@ async function runNewInner(opts) {
   const record = beginRecord({ unit, file: abs, side: 'candidate', leanHead: opts.recordHead ?? 'unknown', seed, tag: 'C', statements: newProbes ? newProbes.entry.reach.filter((r) => newProbes.statements.includes(`C:s${r.id}`)) : [], branches: newProbes?.entry.table ?? [] });
   const stop = (extra) => { addStop(record, 'draw', extra.reason); return { ...base, verdict: 'ASK', loaded: true, faults, bound, ...extra, records: [...book.list(), coverage('draw', extra.reason)], declaration: declarationRecord(decl, reach, nullable, edges), ...(record ? { behaviour: record.summary ?? null } : {}) }; };
   for (let i = 0; i < n; i++) {
-    const env = new Environment(seed * 7919 + i); env.shapes = spec;
+    const env = Environment.writer(seed, i); env.shapes = spec;
     let loaded;
     try { loaded = await loadCandidate(path.resolve(candidate), env, options, ms, sources); }
     catch (e) {
@@ -947,13 +947,13 @@ function ownSearch({ abs, spec, decl, declared, edgeSteps, seed, n, ms, options,
       return { targets: [...missed, ...b.targets.map((t) => `C:${t}`)], literals: { ...b.literals, loops: b.loops } };
     },
     async changes(recipe, literals) {
-      const env = new Environment(seed * 7919 + recipe.from); env.shapes = spec;
+      const env = Environment.writer(seed, recipe.from); env.shapes = spec;
       const { inputs } = inputsOf(recipe.from, env);
       if (!applyRecipe(inputs, recipe)) return [];
       return changesOf(inputs, spec.params, spec.defs, literals, { lists: true });
     },
     async run(recipe) {
-      const env = new Environment(seed * 7919 + recipe.from); env.shapes = spec;
+      const env = Environment.writer(seed, recipe.from); env.shapes = spec;
       let loaded; try { loaded = await loadCandidate(abs, env, options, ms, sources); } catch { return null; }
       const picked0 = pickUnit(loaded.exports, spec, env); if (!picked0) return null;
       let sync = false, thenable = false;
@@ -993,7 +993,7 @@ async function callerCases({ candidate, caller, reading, project, options, ms, s
   const plan = edgePlan(declared), edges = Math.min(plan.length, Math.floor(n / 2));
   const cases = []; let graph = null, admittedCalls = 0;
   for (let i = 0; i < n; i++) {
-    const env = new Environment(seed * 7919 + i); env.shapes = spec;
+    const env = Environment.writer(seed, i); env.shapes = spec;
     let loaded; try { loaded = await loadCandidate(path.resolve(candidate), env, options, ms, sources); } catch { continue; }
     for (const f of loaded.fakes) fakes?.add(f);
     if (graph === null) { let own = null; try { own = unitWorld(reading, caller, loaded, options); } catch { own = null; } graph = own ?? graphWorld(loaded, sources); }
@@ -1099,7 +1099,7 @@ function constructorOf({ candidate, reading, project, cls }) {
 // receiver built, the arguments drawn and the call observed; `skip` when the draw is no call (a constructor's arguments
 // its types do not admit, a constructor that threw: the draw has no receiver)
 async function memberCall({ file, kind, spec, ctor, seed, i, step, options, ms, sources, nullable, exactOptional }) {
-  const env = new Environment(seed * 7919 + i); env.shapes = spec;
+  const env = Environment.writer(seed, i); env.shapes = spec;
   // the constructor's arguments are drawn, and judged by its declared types, before the module is loaded: a draw its
   // types do not admit costs no load. (lane w3e) An argument of a type the program cannot resolve admits lean's handle as
   // a stand-in, as the unit's own draws do (runNew, lane w9av): the receiver is built on it, and its case is the test's
@@ -1400,7 +1400,7 @@ function namesParameter(reading, unit, k) {
 // and left every other argument as the base left it. A base that does not return its first value again refuses them all
 async function parameterTrials({ candidate, unit, options, ms, sources, spec, seed, n, declared, nullable, exactOptional, bases, reading }) {
   const run = async (b, k, donorIndex) => {
-    const env = new Environment(seed * 7919 + b.i); env.shapes = spec;
+    const env = Environment.writer(seed, b.i); env.shapes = spec;
     const loaded = await loadCandidate(path.resolve(candidate), env, options, ms, sources);
     const picked = pickUnit(loaded.exports, spec, env); if (!picked) return null;
     await new Promise((r) => setImmediate(r));

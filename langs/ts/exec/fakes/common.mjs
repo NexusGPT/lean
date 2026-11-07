@@ -3,11 +3,11 @@ import { createHash } from 'node:crypto';
 import { programBuilt, namePromise, worldFunction } from '../fake.mjs';
 
 // a number in [0, 1) fixed by the seed and a tag: the same question has the same answer on both sides, in any order
-export const drawOf = (env, tag) => createHash('sha256').update(`${env.seed}:fake:${tag}`).digest().readUInt32BE(0) / 4294967296;
+export const drawOf = (env, tag) => createHash('sha256').update(`${env.drawSeed ?? env.seed}:fake:${tag}`).digest().readUInt32BE(0) / 4294967296;
 // `n` bytes fixed by the seed and a tag
 export function bytesOf(env, tag, n) {
   const out = Buffer.alloc(n); let filled = 0, block = 0;
-  while (filled < n) { const h = createHash('sha256').update(`${env.seed}:fake:${tag}:${block++}`).digest(); filled += h.copy(out, filled, 0, Math.min(h.length, n - filled)); }
+  while (filled < n) { const h = createHash('sha256').update(`${env.drawSeed ?? env.seed}:fake:${tag}:${block++}`).digest(); filled += h.copy(out, filled, 0, Math.min(h.length, n - filled)); }
   return out;
 }
 // a string the world holds, drawn from the unit's own strings (the literals it compares against, exec/spec.mjs) or a

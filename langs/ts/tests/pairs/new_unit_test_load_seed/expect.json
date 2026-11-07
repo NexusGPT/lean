@@ -1,0 +1,23 @@
+{
+ "why": "lane w9ff (design/w9ff-load-seed.md): tag reads an environment value the module took at load (process.env.TAG_MODE, restated at load by the test, lane w9do). Each input used to load the module under its own seed, so each case carried its own value and its own load; the writer keeps the cases sharing the most common load alone (new-test.mjs loadOther) and missed branches the other cases reached: below the bar, no test. Now the load draws from one seed per unit: every case shares the load, the four branches are reached and a test is proposed. Under LEAN_BREAK=w9ff-load-seed: below the bar again.",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "tag",
+   "verdict": "NEW",
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "text": "seven",
+     "statements": {
+      "unreached": [],
+      "missed": []
+     },
+     "check": {
+      "failed": 0
+     }
+    }
+   ]
+  }
+ ]
+}

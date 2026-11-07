@@ -72,6 +72,11 @@ export const WORLD_KINDS = ['fake', 'null', 'undefined', 'list', 'empty', 'zero'
 const WORLD_VALUES = { null: () => null, undefined: () => undefined, list: () => [], empty: () => '', zero: () => 0, false: () => false, true: () => true };
 const worldKind = (v) => (v && (typeof v === 'object' || typeof v === 'function') && v.__isFake ? 'fake' : v === null ? 'null' : v === undefined ? 'undefined' : Array.isArray(v) ? 'list' : v === '' ? 'empty' : v === 0 ? 'zero' : v === false ? 'false' : v === true ? 'true' : 'other');
 export class Environment {
+  // (lane w9ff) the seed an answer draws from: the load's own while modules load, when one is set
+  get drawSeed() { return this.loading && this.loadSeed !== null ? this.loadSeed : this.seed; }
+  // (lane w9ff) an environment of the test writer's draws: input i's seed for the call, the unit's for the load
+  // (LEAN_BREAK=w9ff-load-seed: the input's for both, as before)
+  static writer(seed, i) { const env = new Environment(seed * 7919 + i); if (!(process.env.LEAN_BREAK ?? '').split(',').includes('w9ff-load-seed')) env.loadSeed = seed * 7919; return env; }
   constructor(seed = 1) {
     this.seed = seed;
     this.trace = [];       // [{op, path, args}]
@@ -82,6 +87,8 @@ export class Environment {
     this.cache = new Map(); // path -> fake, so the same handle is one handle
     this.calls = new Map(); // path -> number of calls so far
     this.loading = false;   // true while modules load: every answer is a handle
+    this.clockSeed = null;  // (lane w9ff) the seed the clock's stream was made from
+    this.loadSeed = null;   // (lane w9ff, design/w9ff-load-seed.md) when set, the seed the load's answers draw from: the writer's draws load a unit's module under one seed per unit, so every case shares the load a test sets
     this.cbDepth = 0;       // nesting of callbacks the environment is running
     this.shapes = null;     // the unit's spec (defs, literals, strings, regexes, receiver, imports): typed answers draw from it
     this.world = null;      // a full-world input (enterWorld): its turn and the caller's keys, else null
@@ -95,8 +102,8 @@ export class Environment {
   }
   // clock answers advance with the seeded history and are recorded beside port requests
   clock(path, args = [], op = 'call') {
-    this.clockRng ??= makeRng(this.seed ^ 0x636c6f63);
-    this.clockMillis = (this.clockMillis ?? (this.seed >>> 0) % 1000000) + 1 + Math.floor(this.clockRng() * 17);
+    { const s = this.drawSeed; if (this.clockSeed !== s) { this.clockSeed = s; this.clockRng = makeRng(s ^ 0x636c6f63); } } // (lane w9ff) the clock's stream follows the draw seed: the load's while loading, the input's after
+    this.clockMillis = (this.clockMillis ?? (this.drawSeed >>> 0) % 1000000) + 1 + Math.floor(this.clockRng() * 17);
     this.record(op, path, args.map((x) => render(x)));
     if (this.answers && !this.loading && !broken('new-test-world')) this.answers.push({ op, path, args: args.map((x) => render(x)), clock: this.clockMillis }); // (lane w9al) the instant handed, before the reader's epoch
     return this.clockMillis;
@@ -115,7 +122,7 @@ export class Environment {
     if (tspec.kind === 'field') return this.typed(path, tspec.spec, tspec.optional);
     if (tspec.kind === 'function') return this.fake(`${path}#fn`, tspec.returns ? { kind: 'method', returns: tspec.returns } : null);
     const sh = this.shapes ?? {};
-    const h = createHash('sha256').update(`${this.seed}:typed:${path}`).digest().readUInt32BE(0);
+    const h = createHash('sha256').update(`${this.drawSeed}:typed:${path}`).digest().readUInt32BE(0);
     const g = generator(h, sh.defs ?? {}, sh.literals ?? [], 0, sh.strings ?? [], sh.regexes ?? [], null, null, undefined, null, null, { pool: this.inputPool ?? null, grows: false, parsed: sh.parsed ?? null }); // (lane w9em) the input's pool its arguments made, read; a string the unit parses
     const v = this.edited(path, optional && g.rng() < 0.3 ? undefined : g.gen(tspec, 0, this, path));
     this.cache.set(path, v);
@@ -144,7 +151,7 @@ export class Environment {
     let wrote = 0;
     values.forEach((o, i) => {
       if (!o || typeof o !== 'object' || o.__isFake || Array.isArray(o) || Object.isFrozen(o) || (Object.getPrototypeOf(o) !== Object.prototype && Object.getPrototypeOf(o) !== null)) return;
-      const h = createHash('sha256').update(`${this.seed}:write:${path}:${i}`).digest();
+      const h = createHash('sha256').update(`${this.drawSeed}:write:${path}:${i}`).digest();
       if (o !== always && h.readUInt32BE(0) / 4294967296 >= 0.5) return;
       for (const k of Object.keys(o)) {
         const d = Object.getOwnPropertyDescriptor(o, k);
@@ -185,7 +192,7 @@ export class Environment {
   // whether a call faults: about one call in twelve, decided by the seed and the call's path
   faultDraw(path) {
     const set = this.worldSet?.get(`fault:${path}`); // a world recipe's choice for this call (search.mjs searchWorld): 'fault' or 'ok'
-    const h = set === undefined ? createHash('sha256').update(`${this.seed}:fault:${path}`).digest() : null;
+    const h = set === undefined ? createHash('sha256').update(`${this.drawSeed}:fault:${path}`).digest() : null;
     const fault = set === undefined ? !this.quietFaults && h.readUInt32BE(0) / 4294967296 < 1 / 12 : set === 'fault'; // quietFaults (lane w9bf, exec/drives.mjs): an input of a unit whose change sits in a function it hands out, run with no seeded fault
     if (fault) this.answered.push({ path: `fault:${path}`, kind: 'fault' }); // a fault is an answer of the world too: the world search may take it back
     else if (set === undefined && !this.loading && this.catchMove?.()) this.answered.push({ path: `fault:${path}`, kind: 'ok', alts: ['fault'] }); // (lane w9eo) a call in a try block whose catch holds a change (search.mjs catchTries): the world search may make it fail
@@ -225,7 +232,7 @@ export class Environment {
   }
   primitive(kind, path) {
     // deterministic per (seed, demand index): the same demand sequence gives the same value on both sides
-    const h = createHash('sha256').update(`${this.seed}:${this.demand++}:${kind}:${path}`).digest();
+    const h = createHash('sha256').update(`${this.drawSeed}:${this.demand++}:${kind}:${path}`).digest();
     const u = h.readUInt32BE(0) / 4294967296;
     if (kind === 'number') return Math.floor(u * 200) - 50;
     if (kind === 'string') return `s${h.readUInt16BE(4).toString(36)}`;
@@ -245,7 +252,7 @@ export class Environment {
     if (path.startsWith('drive#')) return this.drawn(path); // a read through a drive's argument draws like the argument
     const leaf = (depthOf(path) > FAKE_DEPTH || path.length > FAKE_PATH) && !broken('fake-finite-depth'); // (lane w9bs) a fake tree is finite, as its lists are (listSize): past FAKE_DEPTH reads a member is a leaf (null), on every input, so a walk along the world's links (`n = n.parentNode || n.host`) ends there, not at the path budget
     if (this.world) { const m = path.match(/\.([A-Za-z_$][\w$]*)$/); const v = this.edited(path, m && this.world.keys.has(m[1]) ? this.world.keys.get(m[1]) : leaf ? null : this.fake(path)); this.cache.set(path, v); (this.untyped ??= new Set()).add(path); return v; } // a full-world input: every read a handle, a field named like a key the caller passed holds that key
-    const h = createHash('sha256').update(`${this.seed}:answer:${path}`).digest();
+    const h = createHash('sha256').update(`${this.drawSeed}:answer:${path}`).digest();
     const u = h.readUInt32BE(0) / 4294967296;
     const d = depthOf(path);
     let v;
@@ -285,7 +292,7 @@ export class Environment {
     if (this.loading || depthOf(path) > 8) return this.fake(path);
     const sh = this.shapes ?? {};
     const pool = [...(sh.strings ?? []), ...(sh.literals ?? []), null, undefined, true, false, 0, '', EMPTY_LIST];
-    const u = createHash('sha256').update(`${this.seed}:drawn:${path}`).digest().readUInt32BE(0) / 4294967296;
+    const u = createHash('sha256').update(`${this.drawSeed}:drawn:${path}`).digest().readUInt32BE(0) / 4294967296;
     let v = u < 0.4 || (here && this.calledHere(path)) ? this.fake(path) : pool[Math.min(pool.length - 1, Math.floor(((u - 0.4) / 0.6) * pool.length))];
     if (v === EMPTY_LIST) v = [];
     this.cache.set(path, v);

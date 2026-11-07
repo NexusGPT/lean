@@ -1067,7 +1067,7 @@ async function killsOf({ candidate, unit, spec, cases, seed, ms, load, project, 
     const entry = { k, kind: m.site.kind, lines: m.site.lines, was: String(m.site.was ?? '').slice(0, 40), killer: null };
     for (const c of cases) {
       if (scripted) { // (lane w9bg) a script's case is its body's run: the mutant's body run from the same seed, its outcome and requests compared
-        const env = new Environment(seed * 7919 + c.i); env.answers = [];
+        const env = Environment.writer(seed, c.i); env.answers = [];
         let loaded; try { loaded = await load(virtual, env, { body: true }); } catch (e) { entry.load = String(e?.message ?? e).slice(0, 120); break; }
         const b = loaded.body, out = b.state === 'rejected' ? { threw: render(b.error) } : b.state === 'fulfilled' ? { returned: c.outcome.returned ?? null } : { pending: b.at };
         const was = Object.hasOwn(c.outcome, 'threw') ? { threw: c.outcome.threw } : { returned: c.outcome.returned };
@@ -1083,7 +1083,7 @@ async function killsOf({ candidate, unit, spec, cases, seed, ms, load, project, 
         if (r.skip) { entry.killer = c.i; entry.how = r.skip === 'ctorThrew' ? 'the constructor threw' : `no receiver: ${r.skip}`; break; }
         ({ env, observation: o, left } = r);
       } else {
-        env = new Environment(seed * 7919 + draw); env.shapes = callSpec;
+        env = Environment.writer(seed, draw); env.shapes = callSpec;
         let loaded; try { loaded = await load(virtual, env, {}); } catch (e) { entry.load = String(e?.message ?? e).slice(0, 120); break; }
         const picked = pickUnit(loaded.exports, callSpec, env); if (!picked) { entry.load = 'unit not callable'; break; }
         await new Promise((r) => setImmediate(r)); env.trace.length = 0; env.pending.length = 0; env.calls.clear();
@@ -1473,7 +1473,7 @@ export async function writeNewTest({ candidate, sourceName = null, unit, spec, d
   // (lane w9do) the test imports the unit once (testText): the cases kept are those whose loads answered as most usable
   // cases' loads did (the first case's on a tie), each other one counted. LEAN_BREAK=w9do-load-answers: no load is set
   { const keyOf = (c) => (c.loads && c.load?.answers?.length && !broken('w9do-load-answers') ? JSON.stringify(c.load.answers) : ''); const n = new Map(); for (const c of usable) n.set(keyOf(c), (n.get(keyOf(c)) ?? 0) + 1);
-    if (n.size > 1) { const best = [...n].sort((a, b) => b[1] - a[1])[0][0]; const other = usable.filter((c) => keyOf(c) !== best); whys.set('loadOther', other.length); usable = usable.filter((c) => keyOf(c) === best); } }
+    if (n.size > 1) { const best = [...n].sort((a, b) => b[1] - a[1])[0][0]; const other = usable.filter((c) => keyOf(c) !== best); whys.set('loadOther', other.length); for (const [k, cnt] of [...n].sort((a, b) => b[1] - a[1]).slice(0, 3)) refusals.push(`load group of ${cnt}: ${k.slice(0, 400)}`); usable = usable.filter((c) => keyOf(c) === best); } } // (lane w9fe) the record names the load groups
   const closed = cases.filter((c) => !c.world).length, asked = cases.length - closed; // a call that asked the world (its own requests, its drives', a callback's, Math.random) is no closed call
   const via = through && !needsExport ? `through ${[...new Set(cases.map((c) => c.via.name))].join(', ')}, ` : ''; // (lane w9be) the calls are the callers'; (lane w9dq) the unit's own under an export
   // (lane w9bj) a member's reasons name what each receiver kind drew (a constructor not admitted, one that threw, a kind refused)

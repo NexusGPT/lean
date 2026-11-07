@@ -4,7 +4,7 @@
 import { createHash } from 'node:crypto';
 
 export const hashOf = (text) => createHash('sha256').update(text).digest();
-export const unitDraw = (env, tag, key) => hashOf(`${env.seed}:${tag}:${key}`).readUInt32BE(0) / 4294967296;
+export const unitDraw = (env, tag, key) => hashOf(`${env.drawSeed ?? env.seed}:${tag}:${key}`).readUInt32BE(0) / 4294967296;
 // a short stable name for a key, for fake paths: a URL's dots and brackets would count as nesting levels (fake.mjs depthOf)
 export const keyName = (key) => hashOf(key).toString('hex').slice(0, 12);
 // a text the world holds (a stored item, a response body): one of the unit's own strings (spec.mjs: the strings its source
