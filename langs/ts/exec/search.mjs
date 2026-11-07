@@ -920,13 +920,18 @@ export async function searchWorld({ seed = 1, starts, run, changes, maxInputs, m
   const over = () => { if (tried >= maxInputs) return 'input bound'; const o = clock.over(); return o === 'bound' ? 'time bound' : o; };
   // infect: one leaf change to a literal of a changed condition (the input search's tier 0), the m-th change of every
   // draw before the (m+1)-th of any; at most half the budget. The next infected input, or why there is none
+  // (lane hs-typed, design/hs-typed-lists.md) the draws that ran the changed code first, in their order, then the others:
+  // a change infects only a run that computes the changed values, and the half budget reaches the m-th change of a few
+  // draws only (LEAN_BREAK=hs-typed-infect-ran: the draws' order alone)
+  const infectOrder = broken('hs-typed-infect-ran') ? starts.map((_, k) => k) : [...starts.keys()].filter((k) => starts[k].executed !== false).concat([...starts.keys()].filter((k) => starts[k].executed === false));
   const lists = new Map();
   const listOf = async (j) => { if (!lists.has(j)) lists.set(j, ((await changes(starts[j].recipe)) ?? []).filter((c) => c.tier === 0)); return lists.get(j); };
-  let m = 0, j = 0;
+  let m = 0, oj = 0;
   const infectNext = async () => {
-    for (; ; m++, j = 0) {
+    for (; ; m++, oj = 0) {
       let any = false;
-      for (; j < starts.length; j++) {
+      for (; oj < starts.length; oj++) {
+        const j = infectOrder[oj];
         const l = await listOf(j);
         if (m >= l.length) continue;
         any = true;
@@ -935,7 +940,7 @@ export async function searchWorld({ seed = 1, starts, run, changes, maxInputs, m
         const recipe = { from: starts[j].recipe.from, changes: [...starts[j].recipe.changes, l[m]] };
         const r = await run(recipe, []); tried++; infectTried++;
         if (await taken(r, recipe, [])) return { diff: r, recipe };
-        if (r.status !== 'skip' && r.infected) { j++; byChange++; return { start: { recipe, answered: r.answered, ran: r.ran, threw: r.threw, infected: true, at: r.at, guide: r.guide ?? null, ...(r.falsy ? { falsy: true } : {}) } }; }
+        if (r.status !== 'skip' && r.infected) { oj++; byChange++; return { start: { recipe, answered: r.answered, ran: r.ran, threw: r.threw, infected: true, at: r.at, guide: r.guide ?? null, ...(r.falsy ? { falsy: true } : {}) } }; }
       }
       if (!any) return worldInfect();
     }

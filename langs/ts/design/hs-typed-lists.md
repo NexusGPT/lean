@@ -34,6 +34,22 @@ comparisons and the declared types; never a repository, a file or a unit.
 
 Under `LEAN_BREAK=hs-typed-lists` there is no list change and no pool.
 
+### Where the list changes are tried (second commit)
+
+Measured on n8n#41943~h1 the first commit moved nothing: every target branch was reached by the draws, so the input
+search never ran, and the world search's infection (one change to a draw, the m-th change of every draw before the
+(m+1)-th of any, within half the budget: 15 runs) listed the input's leaf changes alone. Three parts:
+
+1. **The world search's infection lists a draw's list changes first** (run.mjs, the world search's `changes`): before
+   the input's leaf changes, and also when no changed condition holds a literal.
+2. **A call's own list answer first, the latest answered first** (`worldListsOf`): a list that is the answer itself
+   (keys empty) before a list inside a record, then the shallower, and among those the one answered last (nearest the
+   changed code, as the world moves order a run's answers); at most eight per run. Before, the cache's order put the
+   lists of a node's description (`inputNames`, `outputNames`) first, which the unit never reads.
+3. **The draws that ran the changed code are infected first** (search.mjs `infectNext`, `LEAN_BREAK=hs-typed-infect-ran`:
+   the draws' order alone): a change infects only a run that computes the changed values; on n8n#41943~h1, 24 of the 30
+   draws left the unit before the changed loop, and the first 15 tries went to draws 0 to 14 in order.
+
 ## The pair
 
 `tests/pairs/search_typed_lists`: `Router.route` reads the ports a typed service answers (a list of twelve literals),

@@ -167,12 +167,13 @@ export function worldLeavesOf(env, max = 400) {
 // (lane hs-typed, design/hs-typed-lists.md) the lists of primitives a run's world answered at call time, empty ones
 // too, each with its path, the keys inside the answer, its first elements and the element's declared shape when the
 // answer was typed (fake.mjs typedSpecs; `any`: the untyped menu's empty list): the lists search.mjs worldListChanges
-// moves. Walked as worldLeavesOf walks
+// moves. Walked as worldLeavesOf walks; a list that is a call's answer itself first (what the unit asked for), then the
+// shallower ones, and among those the latest answered first (the nearest the changed code, as the world moves go)
 const listPrimitive = (x) => x === null || ['string', 'number', 'boolean'].includes(typeof x);
 export function worldListsOf(env, max = 8) {
   const out = [], defs = env.shapes?.defs ?? {};
   const walk = (p, keys, v, s, d) => {
-    if (out.length >= max || d >= 4 || !v || typeof v !== 'object' || v.__isFake) return;
+    if (out.length >= 64 || d >= 4 || !v || typeof v !== 'object' || v.__isFake) return;
     if (Array.isArray(v)) {
       const of = s ? elementOf(s, defs) : null;
       if (v.every(listPrimitive) && (v.length || of || (!keys.length && env.untyped?.has(p)))) { out.push({ path: p, keys, value: v.slice(0, 8), of, ...(!s && !keys.length && env.untyped?.has(p) ? { any: true } : {}) }); return; }
@@ -182,7 +183,7 @@ export function worldListsOf(env, max = 8) {
     for (const k of Object.keys(v).slice(0, 24)) walk(p, [...keys, k], v[k], s ? fieldOf(s, k, defs) : null, d + 1);
   };
   for (const [p, v] of env.cache) { if (typeof p !== 'string' || (p.startsWith('module:') && !p.includes('('))) continue; walk(p, [], v, env.typedSpecs?.get(p) ?? null, 0); }
-  return out;
+  return out.map((l, i) => ({ l, i })).sort((x, y) => x.l.keys.length - y.l.keys.length || y.i - x.i).slice(0, max).map((x) => x.l);
 }
 const comparedOfFile = (abs) => { const c = siteCompiles.get(abs); return c ? (c.compared ??= comparedTable(c.src, abs)) : null; };
 // the class-field emit mode is the file's own (common.mjs fileClassFieldsDefine, the rule lane A reads from its program):
@@ -2411,7 +2412,7 @@ async function runPairOnce(opts) {
       return { status, ...seen, ...a };
     };
     const near = wPlan.literals.near.strings.length + wPlan.literals.near.numbers.length > 0; // no literal in a changed condition: no leaf change to infect with, no mount to list them
-    const changes = async (recipe) => { if (!near) return []; const sides = await mountSides(recipe.from, recipe); if (harnessAsk) { harnessAsk = null; return null; } return changesOf(sides.parent.inputs, spec.params, spec.defs, wPlan.literals); };
+    const changes = async (recipe) => { const ls = listsBy.get(meetKey(recipe)), lc = ls ? worldListChanges(ls, meetsBy.get(meetKey(recipe))?.pairs ?? [], metPool, spec.defs ?? {}) : []; if (!near) return lc; const sides = await mountSides(recipe.from, recipe); if (harnessAsk) { harnessAsk = null; return null; } return [...lc, ...changesOf(sides.parent.inputs, spec.params, spec.defs, wPlan.literals)]; }; // (lane hs-typed) a draw's list changes infect first: a list the world answered decides the changed code as often as a leaf of the input
     const witnessOf = (witness, recipe, world) => { const input = { source: 'world', ...recipeText(recipe), world: worldText(world) }; const w = { input, ...drawnOf(witness.sides), parent: witness.oP, candidate: witness.oC, source: 'world', replayed: true }; if (w.record) w.record.search = input; return w; }; // the record's input is draw `from` with these changes, under these world answers
     // the starts read for the goals: each draw's view gives its `executed` and `infected` by the goal hunks alone
     const starts = goalHunks ? worldStarts.map((s) => { const inf = infectionIn(s.view, goalHunks); return { recipe: s.recipe, answered: s.answered, ran: s.ran, threw: s.threw, executed: executedIn(s.view, goalHunks), ...inf, ...(inf.infected && s.guide ? { guide: s.guide } : {}) }; }) : worldStarts;
