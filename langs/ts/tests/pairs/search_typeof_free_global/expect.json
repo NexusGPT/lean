@@ -1,0 +1,17 @@
+{
+ "why": "Lane hs-faults (design/hs-faults-world-reach.md), the free-global class (react#37778~h3: `typeof __REACT_DEVTOOLS_GLOBAL_HOOK__ === 'undefined'`, then `hook.isDisabled`). report sends id against id + 1 past a bare `typeof __HOST_HOOK__` test and a guard on the hook's member. The sandbox holds no such name, no lib declares it and the file binds it nowhere (its `declare const` is a type), so on 74ffdd318e `typeof` reads it absent on every run and no world answer stands for it: every draw returns at the test and the world search has no move (PASS-bounded). With such a name read as an absent answer of the world (exec/bridge.mjs typeofGlobals, from the file's syntax: the `typeof` in the comment and the one of a local are none), the exit climb sets it present (a world handle, whose members are varied answers) and `disabled` absent: WITNESS. Under LEAN_BREAK=hs-faults-typeof-global PASS-bounded again.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "report": "WITNESS"
+ },
+ "break": [
+  {
+   "mechanism": "hs-faults-typeof-global",
+   "b": {
+    "report": "PASS-bounded"
+   }
+  }
+ ]
+}

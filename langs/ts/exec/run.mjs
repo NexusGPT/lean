@@ -44,7 +44,7 @@ import { annotateWitness } from './callees.mjs';
 import { decoratorTable } from '../decorators.mjs';
 import { stylesLayer, projectConfig } from './styles.mjs';
 import { contextRow } from '../hooks.mjs';
-import { bridgeGlobal, bridgeCounts, isBridgeName, libGlobalNames } from './bridge.mjs';
+import { bridgeGlobal, bridgeCounts, isBridgeName, libGlobalNames, typeofGlobals } from './bridge.mjs';
 import { classShim, moduleClasses, standIns, instanceTestsOf, giveInstances, instanceInput } from './instances.mjs'; // the instance draws (design/w9bf-reach-limits.md)
 import { observeCalls, reviveCall, fillReceiver, admittedForm } from './observed.mjs'; // (lane w9cz) observed calls: the repository's tests' calls of the unit as its first inputs (design/w9cz-inputs-from-observation.md)
 const OBSERVED_SHARE = 0.25; // the share of the unit's CPU bound the observation of its tests may take (observed.mjs)
@@ -852,6 +852,7 @@ export function sandbox(env, root) {
   }
   function loadInner(abs, own = false) {
     const src = asRunnerReads(flowStripped(virtualFiles.get(abs) ?? fs.readFileSync(abs, 'utf8'), abs), abs, env.environment, virtualFiles.has(abs) ? null : env.environmentDid); // (lane w9dl) a run-as-main guard is false under the runner the environment states (exec/entry-guard.mjs); (lane w9ea) a Flow file's annotations TypeScript rejects are blanked (exec/flow-syntax.mjs)
+    typeofGlobals(env, g, src, abs); // (lane hs-faults) a bare name the file tests with typeof and binds nowhere: an absent answer of the world (exec/bridge.mjs)
     // a script file is read as TypeScript so its imports become requires; a file whose extension fixes its module format
     // (`.mts` ESM, `.cts` CommonJS) is emitted in this loader's format, CommonJS, as a `.ts` file is: TypeScript emits a
     // `.mts` file as ESM whatever `module` says, and its `import` failed the wrapper's load (lane w9di,

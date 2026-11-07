@@ -64,6 +64,52 @@ function absentAnswer(env, prop) {
   env.answered?.push({ path: p, kind: set ?? 'undefined' });
   return set === 'fake' ? bridgeFake(env, p) : set === 'null' ? null : undefined;
 }
+// (lane hs-faults, design/hs-faults-world-reach.md; w9eo's rule read again) a bare name a loaded file tests with
+// `typeof` (`typeof __REACT_DEVTOOLS_GLOBAL_HOOK__ === 'undefined'`, a host's or an extension's hook, a bundler's define
+// tested before it is read) is a name the program asks the host whether it holds: when the file declares no binding of
+// it (an ambient `declare` is a type, no binding), the sandbox does not hold it and no default lib declares it (or the
+// deny list holds it), it is an answer of the world, absent, as w9dh's read through the global object is: every draw
+// takes the branch it takes without it, as before, and the world search may set it present or null, the same on both
+// sides. Present it is a world handle (fake.mjs fake), whose members are the world's varied answers, which the search
+// moves as it moves any other (a bridge fake's members are handles on every read: a guard on one, `hook.isDisabled`,
+// would never be passed). Read from the file's syntax, not its text: a `typeof x` in a comment or a string, or of a
+// name the file binds (a parameter, a local), is none. Recorded once per run, as an answer is; a write makes it the
+// program's value. While a module loads it is absent (the world's varied answers are for what the unit asks at run
+// time). LEAN_BREAK=hs-faults-typeof-global: such a read is no answer, the name absent on every run
+export function typeofNames(src, file = 'x.ts') {
+  if (typeof src !== 'string' || !src.includes('typeof')) return [];
+  let sf; try { sf = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, false, /x$/.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS); } catch { return []; }
+  const tested = new Set(), bound = new Set();
+  const ambient = (n) => (ts.canHaveModifiers(n) ? ts.getModifiers(n) : undefined)?.some((m) => m.kind === ts.SyntaxKind.DeclareKeyword);
+  const bind = (n) => { if (!n) return; if (ts.isIdentifier(n)) bound.add(n.text); else if (ts.isObjectBindingPattern(n) || ts.isArrayBindingPattern(n)) for (const e of n.elements) if (!ts.isOmittedExpression(e)) bind(e.name); };
+  const walk = (n) => {
+    if (ts.isTypeOfExpression(n)) { let e = n.expression; while (ts.isParenthesizedExpression(e)) e = e.expression; if (ts.isIdentifier(e)) tested.add(e.text); }
+    if (ts.isVariableStatement(n) && ambient(n)) return; // `declare const X: T`: a type, the host's binding
+    if ((ts.isFunctionDeclaration(n) || ts.isClassDeclaration(n) || ts.isEnumDeclaration(n) || ts.isModuleDeclaration(n)) && ambient(n)) return;
+    if (ts.isVariableDeclaration(n) || ts.isParameter(n) || ts.isBindingElement(n)) bind(n.name);
+    else if ((ts.isFunctionDeclaration(n) || ts.isFunctionExpression(n) || ts.isClassDeclaration(n) || ts.isClassExpression(n) || ts.isEnumDeclaration(n)) && n.name) bound.add(n.name.text);
+    else if (ts.isImportClause(n) && n.name) bound.add(n.name.text);
+    else if (ts.isImportSpecifier(n) || ts.isNamespaceImport(n) || ts.isImportEqualsDeclaration(n)) bound.add(n.name.text);
+    ts.forEachChild(n, walk);
+  };
+  walk(sf);
+  return [...tested].filter((x) => !bound.has(x) && !['undefined', 'arguments', 'globalThis'].includes(x));
+}
+function typeofAnswer(env, name) {
+  const p = `global:${name}`, set = env.worldSet?.get(p);
+  if (env.answered && !env.answered.some((a) => a.path === p)) env.answered.push({ path: p, kind: set ?? 'undefined' });
+  return set === 'fake' ? env.fake(p) : set === 'null' ? null : undefined;
+}
+export function typeofGlobals(env, g, src, file) {
+  if (broken('hs-faults-typeof-global')) return [];
+  const out = [];
+  for (const name of typeofNames(src, file)) {
+    if (name in g || (libGlobalNames().has(name) && !BRIDGE_DENY.has(name))) continue;
+    Object.defineProperty(g, name, { configurable: true, enumerable: false, get: () => (env.loading ? undefined : typeofAnswer(env, name)), set: (v) => { Object.defineProperty(g, name, { value: v, writable: true, configurable: true, enumerable: true }); } });
+    out.push(name);
+  }
+  return out;
+}
 export function bridgeGlobal(env, g) {
   const named = (t, prop) => !(prop in t) && isBridgeName(prop) && bridgePresent(env, prop);
   return new Proxy(g, {
