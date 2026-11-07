@@ -1,0 +1,17 @@
+{
+ "why": "Lane hs-faults (design/hs-faults-world-reach.md), the catch class past the world search's budget (n8n#41972~h2 on the merge base against the mutant, cline#14359~h3). persist drops x against x + 1 in the catch of a try that saves. No draw's save faults, so no draw runs the handler: none is infected and none ran the change, and the world search climbs past the exit, the draws that ran the most statements first: those took the mode branch and walked the feed (twenty answers of the world, each with its alternatives), and their climbs spend the 30 tries before any draw that reached the try is climbed (PASS-bounded on 74ffdd318e). With the catch starts (exec/search.mjs searchWorld, exec/run.mjs catchAltsOf) the draws on which both sides made a call inside the try are tried first, each such call made to fail: the first one runs the handler on both sides: WITNESS in one try. Under LEAN_BREAK=hs-faults-catch-starts PASS-bounded again.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "persist": "WITNESS"
+ },
+ "break": [
+  {
+   "mechanism": "hs-faults-catch-starts",
+   "b": {
+    "persist": "PASS-bounded"
+   }
+  }
+ ]
+}

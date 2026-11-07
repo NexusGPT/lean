@@ -2051,6 +2051,7 @@ async function runPairOnce(opts) {
   // the guide of a run (compared.mjs): the literals the functions it entered on either side compare a read against; a
   // frame's site is a statement of its own function (patch.mjs statementMarks)
   const guideRunOf = (sides) => { const sites = new Map(); for (const s of [sides.parent, sides.candidate]) for (const f of s.env.siteState.frames?.() ?? []) { const x = f.site; if (x && x.file) sites.set(`${x.file}:${x.start}:${x.end}`, x); } return guideOf(sites.values(), comparedOfFile); };
+  const catchAltsOf = (sides) => { const c = new Set(sides.candidate.env.answered.filter((a) => a.alts).map((a) => a.path)); return sides.parent.env.answered.filter((a) => a.alts && c.has(a.path)).map((a) => a.path); }; // (lane hs-faults) the calls both sides made inside a try block whose catch holds a change (fake.mjs faultDraw alts)
   const answeredOf = (sides) => { const seen = new Set(), out = []; for (const s of [sides.parent, sides.candidate]) for (const a of s.env.answered) if (!seen.has(a.path)) { seen.add(a.path); out.push(a); } return out; };
   // infected: the changed lines' values differ between the sides; at: how many world answers the sides had consumed when the first differing value was computed
   const infectionOf = (sides) => {
@@ -2323,7 +2324,7 @@ async function runPairOnce(opts) {
     if (probes) drawHits.push({ input: i, hits: hitsOf(sides), ...(meetsBy.has(meetKey({ from: i, changes: [] })) ? { meets: true } : {}) });
     if (wPlan) exits.push(exitOf(sides, oP));
     if (probes) noteRun(sides);
-    if (wPlan) { const inf = infectionOf(sides); worldStarts.push({ recipe: { from: i, changes: [] }, answered: answeredOf(sides), ran: ranOf(sides), threw: threwOf(oP, oC), executed: ran0(sides), ...inf, ...(inf.infected ? { guide: guideRunOf(sides) } : {}), view: viewOf(sides) }); } // a climb starts only from an infected input: its guide is read for it alone; view: the hunks' reading of the run (design/w9cw-hunk-witnesses.md)
+    if (wPlan) { const inf = infectionOf(sides); worldStarts.push({ recipe: { from: i, changes: [] }, answered: answeredOf(sides), ran: ranOf(sides), threw: threwOf(oP, oC), executed: ran0(sides), ...inf, ...(inf.infected ? { guide: guideRunOf(sides) } : {}), view: viewOf(sides), catchAlts: catchAltsOf(sides) }); } // a climb starts only from an infected input: its guide is read for it alone; view: the hunks' reading of the run (design/w9cw-hunk-witnesses.md)
     const sP = JSON.stringify(oP), sC = JSON.stringify(oC);
     const undecided = sP !== sC ? undecidedDrives(oP, oC) : null; // the sides differ only from a drive that could not run on: undecided, never a difference (design/callbacks.md)
     const via = sP !== sC && !undecided ? unloadableOnly(oP, oC, sides) : null; // the sides differ only in requests to a module lean could not load: the inlined or changed call is no difference lean can show
@@ -2416,7 +2417,7 @@ async function runPairOnce(opts) {
     const changes = async (recipe) => { const ls = listsBy.get(meetKey(recipe)), lc = ls ? worldListChanges(ls, meetsBy.get(meetKey(recipe))?.pairs ?? [], metPool, spec.defs ?? {}) : []; if (!near) return lc; const sides = await mountSides(recipe.from, recipe); if (harnessAsk) { harnessAsk = null; return null; } return [...lc, ...changesOf(sides.parent.inputs, spec.params, spec.defs, wPlan.literals)]; }; // (lane hs-typed) a draw's list changes infect first: a list the world answered decides the changed code as often as a leaf of the input
     const witnessOf = (witness, recipe, world) => { const input = { source: 'world', ...recipeText(recipe), world: worldText(world) }; const w = { input, ...drawnOf(witness.sides), parent: witness.oP, candidate: witness.oC, source: 'world', replayed: true }; if (w.record) w.record.search = input; return w; }; // the record's input is draw `from` with these changes, under these world answers
     // the starts read for the goals: each draw's view gives its `executed` and `infected` by the goal hunks alone
-    const starts = goalHunks ? worldStarts.map((s) => { const inf = infectionIn(s.view, goalHunks); return { recipe: s.recipe, answered: s.answered, ran: s.ran, threw: s.threw, executed: executedIn(s.view, goalHunks), ...inf, ...(inf.infected && s.guide ? { guide: s.guide } : {}) }; }) : worldStarts;
+    const starts = goalHunks ? worldStarts.map((s) => { const inf = infectionIn(s.view, goalHunks); return { recipe: s.recipe, answered: s.answered, ran: s.ran, threw: s.threw, executed: executedIn(s.view, goalHunks), ...inf, ...(inf.infected && s.guide ? { guide: s.guide } : {}), catchAlts: s.catchAlts }; }) : worldStarts;
     const onDiff = goalHunks ? async (r, recipe, world) => { // a divergence past a witness: a site per differing field, as a draw's; it ends the search when a goal hunk is witnessed and no goal is left, or when the run holds enough sites
       // only a difference at a goal hunk is a site to hold here: a hunk with a witness has it, and its further sites would
       // spend the sites' cap (WITNESS_SITES) the search past a witness must not end on

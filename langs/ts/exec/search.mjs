@@ -906,6 +906,7 @@ export const worldText = (world) => world.map(([p, k]) => `${p} = ${k}`);
 // onDiff (design/w9cw-hunk-witnesses.md): a divergence is handed to it; when it returns false (the difference shows at a
 // hunk already witnessed, kept as its site by the caller) the search goes on from that run as from an equal one, with
 // what it tells (ran, answered, infected, executed). Without it the first divergence ends the search (w9l)
+export const CATCH_STARTS = 3; // (lane hs-faults) the draws whose try block of a changed catch ran on both sides, climbed first (searchWorld)
 export async function searchWorld({ seed = 1, starts, run, changes, maxInputs, maxMs, perStart = 12, conversions = null, onDiff = null }) {
   const clock = clockBound(maxMs);
   let tried = 0, infectTried = 0, climbed = 0, byChange = 0, reachedChange = 0, passed = 0;
@@ -916,7 +917,7 @@ export async function searchWorld({ seed = 1, starts, run, changes, maxInputs, m
   const infected = starts.filter((s) => s.infected), falsyLast = !broken('w9ac-falsy-last');
   const queue = falsyLast ? infected.filter((s) => !s.falsy) : infected, deferred = falsyLast ? infected.filter((s) => s.falsy) : [];
   const byDraws = infected.length, climbs = [], kept = new Map(); // kept: path -> the answer a kept move set, across climbs
-  const summary = (stop, extra = {}) => ({ source: 'world', seed, starts: starts.length, infectedByDraws: byDraws, infectedByChange: byChange, tried, climbed, climbs, ...(pastExit ? { pastExit: { climbs: exitAt, reachedChange } } : {}), ...(onDiff ? { passed } : {}), stop, bound: { inputs: maxInputs, ms: maxMs, ...clock.read(stop === 'time bound' || stop === 'wall guard') }, ...extra });
+  const summary = (stop, extra = {}) => ({ source: 'world', seed, starts: starts.length, infectedByDraws: byDraws, infectedByChange: byChange, tried, climbed, climbs, ...(pastExit ? { pastExit: { climbs: exitAt, reachedChange } } : {}), ...(onDiff ? { passed } : {}), ...(catchStarts.length ? { catchStarts: catchStarts.length, catchTried } : {}), stop, bound: { inputs: maxInputs, ms: maxMs, ...clock.read(stop === 'time bound' || stop === 'wall guard') }, ...extra });
   const over = () => { if (tried >= maxInputs) return 'input bound'; const o = clock.over(); return o === 'bound' ? 'time bound' : o; };
   // infect: one leaf change to a literal of a changed condition (the input search's tier 0), the m-th change of every
   // draw before the (m+1)-th of any; at most half the budget. The next infected input, or why there is none
@@ -1003,6 +1004,24 @@ export async function searchWorld({ seed = 1, starts, run, changes, maxInputs, m
   const exitOrder = pastExit ? starts.map((s, j) => ({ s, j })).sort((a, b) => b.s.ran - a.s.ran || a.j - b.j).map((x) => x.s) : [];
   let exitAt = 0; // the next draw an exit climb starts from
   const exitNext = () => (exitAt < exitOrder.length && !over() ? { ...exitOrder[exitAt++], exit: true } : null);
+  // (lane hs-faults, design/hs-faults-world-reach.md) the catch starts: a draw on which both sides ran a try block whose
+  // catch clause holds a change (each made a call there, fake.mjs faultDraw `alts`) reached the change's handler but for
+  // a throw, and is neither infected (the handler never ran) nor an exit (it ran past the change's place), so no climb
+  // started from it, and the climbs of the infected draws (one side left before the try: its difference is another
+  // hunk's) spent the budget. Before them, at most CATCH_STARTS such draws, the draws' order, each with the calls both
+  // sides made in the try made to fail, one at a time (only those moves): a difference is the search's as any is, a run
+  // the fault infects climbs next as an infected input. LEAN_BREAK=hs-faults-catch-starts: none, as before
+  const catchStarts = broken('hs-faults-catch-starts') ? [] : starts.filter((s) => !s.infected && s.catchAlts?.length).slice(0, CATCH_STARTS);
+  let catchTried = 0;
+  for (const s of catchStarts) {
+    for (const p of s.catchAlts) {
+      const stop = over(); if (stop) return summary(stop);
+      const world = [...(s.world ?? []), [p, 'fault']];
+      const r = await run(s.recipe, world); tried++; catchTried++;
+      if (await taken(r, s.recipe, world)) return summary('divergence', { witness: r, recipe: s.recipe, world });
+      if (r.status !== 'skip' && r.infected) { queue.unshift({ recipe: s.recipe, world, answered: r.answered, ran: r.ran, threw: r.threw, infected: true, at: r.at, guide: r.guide ?? null, ...(r.falsy ? { falsy: true } : {}) }); break; }
+    }
+  }
   for (;;) { // propagate: climb the world from each infected input, the draws' first, then the ones a change infects
     let s = queue.shift() ?? exitNext();
     if (!s && falsyLast && deferred.length) {
