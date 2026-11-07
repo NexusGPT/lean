@@ -16,8 +16,10 @@ export function siteKey(where) {
 // `sameInput`: a further field of an input already counted (run.mjs fieldDifferences). LEAN_BREAK=w8n-all-sites
 // restores the earlier rule (every differing input kept, stop at the third). `w.reached`: the unit's changed statements
 // the input completed (run.mjs reachedOf); a difference at a site already held is kept as its own site when the input
-// completed a changed statement no kept witness completed (LEAN_BREAK=w9i-reach: never)
-export function keepDifference(diffs, w, sameInput = false) {
+// completed a changed statement no kept witness completed (LEAN_BREAK=w9i-reach: never). `hold` (lane w9ey,
+// design/w9ey-hunk-sites.md): past the cap a new site is held only when hold(w) says so (run.mjs keepSite: a site of a
+// hunk with no witness yet); the cap's answer is the same, and the caller reads it with the hunks left
+export function keepDifference(diffs, w, sameInput = false, hold = null) {
   if (process.env.LEAN_BREAK === 'w8n-all-sites') { diffs.push(w); return diffs.length >= 3; }
   const sites = (diffs.sites ??= new Set()), held = (diffs.reached ??= new Set());
   let key = siteKey(w.where);
@@ -26,6 +28,6 @@ export function keepDifference(diffs, w, sameInput = false) {
     const fresh = (w.reached ?? []).filter((x) => !held.has(x));
     if (fresh.length) { w = { ...w, where: { ...w.where, reach: fresh } }; key = siteKey(w.where); }
   }
-  if (!sites.has(key)) { sites.add(key); diffs.push(w); for (const x of w.reached ?? []) held.add(x); }
+  if (!sites.has(key) && (diffs.length < WITNESS_SITES || !hold || hold(w))) { sites.add(key); diffs.push(w); for (const x of w.reached ?? []) held.add(x); }
   return diffs.length >= WITNESS_SITES;
 }

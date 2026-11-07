@@ -2122,6 +2122,17 @@ async function runPairOnce(opts) {
   };
   const witnessedHunks = () => new Set(diffs.map((w) => w.where?.hunk?.id).filter((x) => x !== undefined && x !== null));
   const unwitnessedHunks = () => { const won = witnessedHunks(); return hunks.map((h) => h.id).filter((id) => !won.has(id)); };
+  // (lane w9ey, design/w9ey-hunk-sites.md) the sites' cap (WITNESS_SITES, sites.mjs) ends lane B only when every hunk of
+  // the unit has a witness: a unit's first hunk may differ on every input at many sites and fill the cap before any
+  // input reaches its second, and the draws ended there, with no search past them (the input search and the world
+  // search run only while the cap is not held). Now, while a hunk has no witness: the cap holds no new site of a hunk
+  // already witnessed (sites.mjs `hold`), the draws go on to their own bound (WITNESS_SHARE of the unit's seconds past
+  // the first witness, the budget of n), and the searches run for the hunks left (their goals, lane w9cw) within their
+  // own bounds. `extra.full` says the cap is held and no hunk is left. A file pair with no hunk plan, or under the
+  // break, stops at the cap as before. LEAN_BREAK=w9ey-hunk-sites: the cap ends lane B whatever the hunks
+  const hunksLeft = () => !!hunkPlan && !broken('w9ey-hunk-sites') && !broken('hunk-objective') && unwitnessedHunks().length > 0;
+  const holdSite = (w) => { const id = w.where?.hunk?.id; return id !== undefined && id !== null && !witnessedHunks().has(id); };
+  const keepSite = (w, sameInput = false) => { const atCap = keepDifference(diffs, w, sameInput, hunksLeft() ? holdSite : null); return atCap && !hunksLeft(); };
   let hunkRuns = 0; const hunkRan = new Map(); // the runs that ran on both sides, and per hunk how many ran it (the record's `inputs`)
   const noteRun = (sides) => { hunkRuns++; for (const h of ranHunksOf(sides)) hunkRan.set(h, (hunkRan.get(h) ?? 0) + 1); };
   const drawHits = []; // per input that ran on both sides: the target branches it reached (the search's start)
@@ -2268,7 +2279,7 @@ async function runPairOnce(opts) {
     if ((oP.harness === 'stack overflow' && !oC.harness) || (oC.harness === 'stack overflow' && !oP.harness)) { // one side recursed past the stack where the other returned: the thrown RangeError is that side's outcome (SEMANTICS item 1), observed on the same stack without the recorder
       const side = oP.harness ? 'parent' : 'candidate';
       const w0 = { input: i, ...drawnOf(sides), parent: oP, candidate: oC, where: { field: 'outcome', note: `the ${side} exceeded the call stack (RangeError); the other side returned` } }, at0 = await attributionFor(sides, { i, oC }, [w0.where]);
-      if (keepDifference(diffs, at0(w0))) { extra.full = true; if (!sawJsx) break; treeDone = true; }
+      if (keepSite(at0(w0))) { extra.full = true; if (!sawJsx) break; treeDone = true; }
       continue;
     }
     if (oP.harness || oC.harness) { harnessAsk = `input ${i}: ${oP.harness ? 'parent ' + oP.harness : 'candidate ' + oC.harness}`; break; }
@@ -2291,7 +2302,7 @@ async function runPairOnce(opts) {
       else if (via) (diffs.unloadable ??= []).push({ input: i, ...via });
       else { // one witness per site (exec/sites.mjs), a site for each field this input differs on at its own statement; a rendered unit keeps running for the styles layer
         const drawn = drawnOf(sides), reached = probes ? reachedOf(drawHits.at(-1)?.hits) : null, wheres = fieldDifferences(oP, oC), at = await attributionFor(sides, { i, oC }, wheres);
-        if (wheres.some((where, j) => keepDifference(diffs, at({ input: i, ...drawn, parent: oP, candidate: oC, where, ...(reached ? { reached } : {}) }), j > 0))) { extra.full = true; if (!sawJsx) break; treeDone = true; }
+        if (wheres.some((where, j) => keepSite(at({ input: i, ...drawn, parent: oP, candidate: oC, where, ...(reached ? { reached } : {}) }), j > 0))) { extra.full = true; if (!sawJsx) break; treeDone = true; }
       }
     } else { const u = undrivenOf(oP) ?? undrivenOf(oC); if (u) (diffs.undriven ??= []).push({ input: i, reasons: [u] }); } // equal, with a callback lean could not drive: the gap is carried
   } } catch (e) { if (!extra.past) throw e; extra.error = `${crumb.phase} input ${crumb.input}: ${String(e && e.message).slice(0, 160)}`; }
@@ -2322,7 +2333,7 @@ async function runPairOnce(opts) {
       const base = { input: { source: 'search', ...recipeText(recipe) }, ...drawnOf(r.sides), parent: r.oP, candidate: r.oC, source: 'search', replayed: true, reached: reachedOf(r.hits) };
       if (base.record) base.record.search = recipeText(recipe); // the record's input is draw `from` with these changes, not the plain draw
       const wheres = fieldDifferences(r.oP, r.oC), at = await attributionFor(r.sides, { i: recipe.from, recipe, oC: r.oC }, wheres);
-      if (wheres.some((where, j) => keepDifference(diffs, at({ ...base, where: { ...where, source: 'search' } }), j > 0))) { extra.full = true; return true; }
+      if (wheres.some((where, j) => keepSite(at({ ...base, where: { ...where, source: 'search' } }), j > 0))) { extra.full = true; return true; }
       return false;
     } : null;
     // the goals (design/w9cw-hunk-witnesses.md, rule 2): past a witness, the targets of the hunks with no witness yet go first
@@ -2376,7 +2387,7 @@ async function runPairOnce(opts) {
       // spend the sites' cap (WITNESS_SITES) the search past a witness must not end on
       const base = witnessOf(r, recipe, world), wheres = fieldDifferences(r.oP, r.oC), at = await attributionFor(r.sides, { i: recipe.from, recipe, world, oC: r.oC }, wheres);
       const marked = wheres.map((where) => at({ ...base, where: { ...where, source: 'world' } })), goal = marked.filter((w) => goalHunks.has(w.where.hunk?.id));
-      if (goal.some((w, j) => keepDifference(diffs, w, j > 0))) { extra.full = true; return true; }
+      if (goal.some((w, j) => keepSite(w, j > 0))) { extra.full = true; return true; }
       for (const h of witnessedHunks()) goalHunks.delete(h);
       return goalHunks.size === 0;
     } : null;

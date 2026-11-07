@@ -1,0 +1,8 @@
+{
+ "why": "lane w9ey (design/w9ey-hunk-sites.md): nine hunks in one unit. Eight hunks each change one label the unit always reports (an unchanged report between them): every drawn input differs at eight sites, one per hunk, and lane B's cap of eight is held on the first input. The ninth hunk (Number.isSafeInteger against Number.isInteger) differs on one input the draws do not make, an integer past the safe range the input search sets. Before this lane the cap ended lane B on the first input, with no search past the draws, and the boundary's hunk had no witness; now the cap holds no new site of a hunk already witnessed while a hunk has none, the draws go on to their own bound and the input search runs for the boundary's hunk (its goal, lane w9cw): the row's witnesses name every hunk (tests/w9ey-hunk-sites.mjs). The verdict is WITNESS with the mechanism and under LEAN_BREAK=w9ey-hunk-sites alike.",
+
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": { "report": "WITNESS" }
+}
