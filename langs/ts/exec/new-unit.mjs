@@ -1736,6 +1736,15 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
   const unlinked = unlinkedOf(loaded, start.getSourceFile()); // (lane w9eh) a source file of a package lean faked that the unit's load never linked: no code of it runs
   const loadedAtCall = new Set(); // (lane w9ex) the source files a dynamic import of the reach links when the unit runs it
   const unloaded = unloadedOf(loaded, start.getSourceFile(), loadedAtCall); // (lane w9ex) a file the load never linked: its members may run under the unit, its load-time code never does
+  // (lane hs-newcode-load, design/hs-newcode-load-unloaded-package.md) a package that a file the load never linked imports
+  // (a file reached through a type, or one a dynamic import of the reach links when the unit runs it) is linked when that
+  // file loads, as the loader links every package (resolveModule: lean's recording fake): a read of its binding without a
+  // trap is the fake's, and the test's stub of that package answers it, as it answers a package the load linked (w9cq; a
+  // hoisted module mock answers a later import too). Before, the entry named no package (the load had linked none by that
+  // name), so it closed the load stubs. LEAN_BREAK=hs-newcode-load-unloaded-package: no package, as before
+  const outsideLoad = unloadedOf(loaded, start.getSourceFile(), new Set()); // a source file the load's graph does not hold (the graph known)
+  const atFileLoad = (spec, f) => (spec !== null && !faked.has(spec) && !broken('hs-newcode-load-unloaded-package') && outsideLoad(f) && !quietModule(spec) && surfaceOf(spec, f).package && ['package', 'undeclared'].includes(surfaceOf(spec, f).kind ?? 'package') ? [spec] : null);
+  const stubbedIn = (f) => ({ has: (s) => faked.has(s) || !!atFileLoad(s, f) }); // the packages a stub at load restates for a read in file f
   // (lane w9ex) a module the unit loads dynamically links what its value imports reach (a side-effect import, an export
   // from, an import-equals of a module): their load-time code runs then, so none of them is unloaded
   const linksAtCall = (sf) => {
@@ -1802,17 +1811,17 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
             let target = null; try { target = checker.getAliasedSymbol(sym); } catch { target = null; }
             const targets = (target?.declarations ?? []);
             const surface = spec !== null && !faked.has(spec) && !targets.length ? surfaceOf(spec, f) : null;
-            if (spec !== null && (faked.has(spec) || surface?.package)) { const kind = loaded.kinds?.get(spec) ?? surface?.kind ?? 'package'; if (!member && !trapUse(n) && !quietModule(spec)) note(`${/^[aeiou]/.test(kindText(kind)) ? 'an' : 'a'} ${kindText(kind)} binding \`${n.text}\` is read without a trap (${at(n)})`, faked.has(spec) && (kind === 'package' || kind === 'undeclared') ? [spec] : null); } // (lane w9cs) a module the world answers, by its kind; a stub at load restates a package's (w9cq), not a build output's
+            if (spec !== null && (faked.has(spec) || surface?.package)) { const kind = loaded.kinds?.get(spec) ?? surface?.kind ?? 'package'; if (!member && !trapUse(n) && !quietModule(spec)) note(`${/^[aeiou]/.test(kindText(kind)) ? 'an' : 'a'} ${kindText(kind)} binding \`${n.text}\` is read without a trap (${at(n)})`, faked.has(spec) && (kind === 'package' || kind === 'undeclared') ? [spec] : atFileLoad(spec, f)); } // (lane w9cs) a module the world answers, by its kind; a stub at load restates a package's (w9cq), not a build output's
             else if (surface?.builtin) { if (!member && !trapUse(n)) note(`a ${surface.builtin} binding \`${n.text}\` is read without a trap (${at(n)})`, null); }
             else if (!targets.length) { if (!member) note(`an import lean cannot follow: \`${n.text}\` (${at(n)})${surface?.why && !broken('reach-reason') ? `: ${surface.why}` : ''}`, null); }
             else for (const d of targets) {
               const df = d.getSourceFile();
               if (unlinked(df)) continue; // (lane w9eh) a declaration in a file the load never linked: none of it runs
               if (ts.isSourceFile(d)) { if (sourceOf(df)) for (const s of df.statements) enqueue(s); continue; } // a namespace import: the module's statements
-              if (!sourceOf(df)) { if (!member && !trapUse(n)) note(`a package binding \`${n.text}\` is read without a trap (${at(n)})`, spec !== null && faked.has(spec) ? [spec] : null); continue; }
+              if (!sourceOf(df)) { if (!member && !trapUse(n)) note(`a package binding \`${n.text}\` is read without a trap (${at(n)})`, spec !== null && faked.has(spec) ? [spec] : atFileLoad(spec, f)); continue; }
               enqueue(rootOf(d));
               const name = d.name && ts.isIdentifier(d.name) ? d.name.text : null;
-              if (name && taintOf(df).has(name) && !trapUse(n)) note(`${/^[aeiou]/.test(bindingKind(taintOf(df), name)) ? 'an' : 'a'} ${bindingKind(taintOf(df), name)} binding \`${n.text}\` is read without a trap (${at(n)})`, bindingKind(taintOf(df), name) === 'package' ? ownSpecs(taintOf(df), name, faked) ?? importedSpecs(df) : null);
+              if (name && taintOf(df).has(name) && !trapUse(n)) note(`${/^[aeiou]/.test(bindingKind(taintOf(df), name)) ? 'an' : 'a'} ${bindingKind(taintOf(df), name)} binding \`${n.text}\` is read without a trap (${at(n)})`, bindingKind(taintOf(df), name) === 'package' ? ownSpecs(taintOf(df), name, stubbedIn(df)) ?? importedSpecs(df) : null);
             }
           }
         } else {
@@ -1821,7 +1830,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
             if (unlinked(df)) continue; // (lane w9eh) a member of a class of a package lean faked, read in its source: the fake's trap answers it
             if (!sourceOf(df)) { if (!member && worldGlobal(n.text) && !envRead(n) && !platformTrap(n)) note(`names ${n.text} (${at(n)})`, null); continue; } // a global the platform declares
             if (df !== f) enqueue(rootOf(d)); // a member of another file's class, a value of another file
-            else if (!member && taintOf(df).has(n.text) && rootOf(d) && ts.isSourceFile(rootOf(d).parent) && !trapUse(n)) note(`${/^[aeiou]/.test(bindingKind(taintOf(df), n.text)) ? 'an' : 'a'} ${bindingKind(taintOf(df), n.text)} binding \`${n.text}\` is read without a trap (${at(n)})`, bindingKind(taintOf(df), n.text) === 'package' ? ownSpecs(taintOf(df), n.text, faked) ?? importedSpecs(df) : null);
+            else if (!member && taintOf(df).has(n.text) && rootOf(d) && ts.isSourceFile(rootOf(d).parent) && !trapUse(n)) note(`${/^[aeiou]/.test(bindingKind(taintOf(df), n.text)) ? 'an' : 'a'} ${bindingKind(taintOf(df), n.text)} binding \`${n.text}\` is read without a trap (${at(n)})`, bindingKind(taintOf(df), n.text) === 'package' ? ownSpecs(taintOf(df), n.text, stubbedIn(df)) ?? importedSpecs(df) : null);
           }
         }
       }

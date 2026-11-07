@@ -1,0 +1,37 @@
+{
+ "why": "lane hs-newcode-load: a package binding read without a trap in a file the unit's load never linked (a method of a class reached through `import type`, as n8n-workflow's isObjectEmpty reads `obj instanceof FormData`) (or in a file a dynamic import of the reach links when the unit runs it, `kindOf`) is answered by that package's stub, as the loader links the package when the file loads (a fake): the test stubs it at load with the packages the load linked. Before, the entry carried no package (the load never linked it), so it closed the load stubs and the unit got no test (n8n#41883~h1, n8n#41825~h3: utils.ts:39). Under LEAN_BREAK=hs-newcode-load-unloaded-package the refusal is back.",
+ "candidateOnly": [
+  {
+   "file": "packages/app/candidate.ts",
+   "unit": "labelOf",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "text": "labelOf(",
+     "check": {
+      "failed": 0
+     }
+    }
+   ]
+  },
+  {
+   "file": "packages/app/lazy.ts",
+   "unit": "kindOf",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "text": "kindOf(",
+     "check": {
+      "failed": 0
+     }
+    }
+   ]
+  }
+ ]
+}
