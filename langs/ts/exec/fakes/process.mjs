@@ -10,7 +10,7 @@ export class ProcessExit extends Error { constructor(code) { super(`process.exit
 
 export function processModel(env) {
   const vars = new Map(); // name -> string | undefined (absent)
-  const read = (k) => { if (!vars.has(k)) vars.set(k, drawOf(env, `env:${k}`) < 0.4 ? undefined : drawnString(env, `env:${k}`)); return vars.get(k); };
+  const read = (k) => { if (!vars.has(k)) { const preset = env.environmentEnv; vars.set(k, preset && preset.has(k) ? String(preset.get(k)) : drawOf(env, `env:${k}`) < 0.4 ? undefined : drawnString(env, `env:${k}`)); } return vars.get(k); }; // (lane w9eu) a variable the environment sets (run.mjs installEnvironment) is its value; the rest drawn as before
   let argv = null;
   const argvOf = () => { if (!argv) { const n = Math.floor(drawOf(env, 'argv') * 3); argv = ['/usr/local/bin/node', `${CWD}/main.js`, ...Array.from({ length: n }, (_, i) => drawnString(env, `argv:${i}`))]; } return listOf(env, argv); };
   let dir = CWD;

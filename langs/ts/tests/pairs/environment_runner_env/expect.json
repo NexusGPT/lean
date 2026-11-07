@@ -1,0 +1,6 @@
+{
+ "why": "lane w9eu rule 2: the variables the environment sets are the process fake's first values; the runner's own NODE_ENV is `test` (vitest and jest set it when nothing did), so the unit's `testing` branch is what its test asserts, as the repository's runner would run it. Before, the fake drew NODE_ENV and the test asserted `other` on a drawn value. Under LEAN_BREAK=w9eu-environment-vars drawn again.",
+ "candidateOnly": [
+  { "file": "candidate.ts", "unit": "mode", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "\"testing\"", "check": { "failed": 0 } }] }
+ ]
+}

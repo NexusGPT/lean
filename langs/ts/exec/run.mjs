@@ -805,6 +805,7 @@ export function sandbox(env, root) {
     if (env.environment) return env.environment;
     const reading = environmentOf(abs);
     env.environment = reading; env.environmentDid = { setup: new Map(), aliased: new Set(), globalsRead: new Set() };
+    env.environmentEnv = !broken('w9eu-environment-vars') && reading.env && typeof reading.env === 'object' ? new Map(Object.entries(reading.env)) : null; // (lane w9eu) the variables the environment sets: the process fake's first values (exec/fakes/process.mjs), a setup file and the unit's module read them so
     // (lane w9co2, design/w9co2-platform-by-environment.md) the behavioural sets the kind holds and the sandbox does not
     // yet: under a browser kind the platform set (lib.dom's classes and typed host objects, lane w9co), under node none
     for (const [name, v] of Object.entries(behaviouralGlobals(env))) if (!(name in g)) g[name] = v;

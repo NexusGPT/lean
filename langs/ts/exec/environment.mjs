@@ -519,6 +519,47 @@ export function defaults(abs) {
   const b = browserScript(abs); // (lane w9co2) a test script that runs the tests in a browser page
   return { runner: null, config: null, kind: b ? 'browser' : 'node', kindFrom: b ? b.from : 'no test configuration: the sandbox defaults', setup: [], globals: { runner: [], declared: {} }, aliases: [], maps: mapsOf(path.dirname(abs)), packages: packagesOf(path.dirname(abs)), env: {}, unread: [], dir: b ? b.dir : null };
 }
+
+// ----- (lane w9eu, design/w9eu-wrapper-environment.md) the variables the environment sets -----
+// the runner's own: jest and vitest set NODE_ENV to `test` when nothing set it (jest-cli run.js, vitest cli-api), vitest
+// TEST and VITEST too; the wrapper's unconditional values (wrapperEnv); the script's prefix (`TZ=UTC jest`), the later over
+// the earlier. LEAN_BREAK=w9eu-environment-vars: the script's prefix alone, as before (and the process fake draws every
+// variable, run.mjs installEnvironment)
+const RUNNER_ENV = { vitest: { NODE_ENV: 'test', TEST: 'true', VITEST: 'true' }, jest: { NODE_ENV: 'test', JEST_WORKER_ID: '1' }, mocha: {}, 'node:test': {} };
+function runnerEnv(runner, script, dir) {
+  if (broken('w9eu-environment-vars')) return { ...script.env };
+  return { ...(RUNNER_ENV[runner] ?? {}), ...wrapperEnv(script.wrapper ? path.join(dir, script.wrapper) : null), ...script.env };
+}
+// the variables a wrapper script sets for the runner it spawns, read off its text and never run: an upper-case key
+// assigned a string, a number or a boolean literal, or a `x || 'literal'` / `x ?? 'literal'` default (the value when the
+// option is absent), in an object literal or as `obj.KEY = ...`, outside any if, conditional, switch, loop or try (a value
+// the wrapper sets whatever its options); the first such value per name
+export function wrapperEnv(file) {
+  const out = {};
+  if (!file || broken('w9eu-environment-vars')) return out;
+  const src = text(file); if (!src) return out;
+  let sf; try { sf = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true); } catch { return out; }
+  const literal = (e) => {
+    while (e && ts.isParenthesizedExpression(e)) e = e.expression;
+    if (!e) return null;
+    if (ts.isStringLiteralLike(e) || ts.isNumericLiteral(e)) return e.text;
+    if (e.kind === ts.SyntaxKind.TrueKeyword) return 'true';
+    if (e.kind === ts.SyntaxKind.FalseKeyword) return 'false';
+    if (ts.isBinaryExpression(e) && (e.operatorToken.kind === ts.SyntaxKind.BarBarToken || e.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)) return literal(e.right);
+    return null;
+  };
+  const conditional = (n) => { for (let q = n.parent; q; q = q.parent) if (ts.isIfStatement(q) || ts.isConditionalExpression(q) || ts.isSwitchStatement(q) || ts.isIterationStatement(q, false) || ts.isTryStatement(q)) return true; return false; };
+  const NAME = /^[A-Z][A-Z0-9_]+$/;
+  const walk = (n) => {
+    let name = null, value = null;
+    if (ts.isPropertyAssignment(n) && ts.isIdentifier(n.name) && NAME.test(n.name.text)) { name = n.name.text; value = n.initializer; }
+    else if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isPropertyAccessExpression(n.left) && NAME.test(n.left.name.text)) { name = n.left.name.text; value = n.right; }
+    if (name && !Object.hasOwn(out, name) && !conditional(n)) { const v = literal(value); if (v !== null) out[name] = v; }
+    ts.forEachChild(n, walk);
+  };
+  walk(sf);
+  return out;
+}
 const rel = (dir, f) => (f ? path.relative(dir, f) || '.' : null);
 function readPackage(pkg, named) {
   const { dir, runner } = pkg;
@@ -526,7 +567,7 @@ function readPackage(pkg, named) {
   const script = scriptConfig(dir, runner);
   const configFile = configFileFor(dir, runner, named ?? script.config);
   const pj = readJson(path.join(dir, 'package.json')) ?? {};
-  const out = { runner, config: configFile, wrapper: script.wrapper, kind: 'node', kindFrom: `${runner}'s default`, setup: [], globals: { runner: [], declared: {} }, aliases: [], maps: mapsOf(dir), packages: packagesOf(dir), env: { ...script.env }, unread: [], dir };
+  const out = { runner, config: configFile, wrapper: script.wrapper, kind: 'node', kindFrom: `${runner}'s default`, setup: [], globals: { runner: [], declared: {} }, aliases: [], maps: mapsOf(dir), packages: packagesOf(dir), env: runnerEnv(runner, script, dir), unread: [], dir }; // (lane w9eu) env: the runner's own, the wrapper's, the script's prefix, the later over the earlier
   let cfg = null;
   if (configFile) cfg = ev.module(configFile).default;
   else if (runner === 'jest' && pj.jest && typeof pj.jest === 'object') { cfg = pj.jest; out.config = path.join(dir, 'package.json'); }
@@ -562,6 +603,7 @@ function readPackage(pkg, named) {
     if (test.environmentOptions && typeof test.environmentOptions === 'object' && !isUnread(test.environmentOptions)) out.environmentOptions = test.environmentOptions;
   } else if (runner === 'jest') {
     let c = cfg && typeof cfg === 'object' && !isUnread(cfg) && !Array.isArray(cfg) ? cfg : {};
+    let wrapperSetup = [], wrapperGlobals = {}; // (lane w9eu) what the wrapper's configs lend
     out.unread = ev.unreads.slice();
     if (Array.isArray(c.projects)) { const p = projectFor(c.projects, path.join(dir, 'package.json'), cdir, ev); if (p) { const pc = p.inline ?? (p.config ? ev.module(p.config).default : null); if (pc && typeof pc === 'object' && !isUnread(pc)) { c = { ...c, ...pc }; out.project = p.config ?? p.dir; } } }
     const rootDir = str(c.rootDir) ? path.resolve(cdir, c.rootDir) : cdir;
@@ -572,19 +614,33 @@ function readPackage(pkg, named) {
       out.kindFrom = `jest's default: the wrapper ${out.wrapper} picks the config`;
       // (lane w9co2) the configs the wrapper names (a string literal that is a config file of the repository): when every
       // one of them that states a testEnvironment states the same kind, the tests run under it whichever the wrapper picks
-      const w = path.join(dir, out.wrapper), kinds = [];
+      const w = path.join(dir, out.wrapper), kinds = [], named = []; // (lane w9eu) `named`: each config the wrapper names, read whole
       for (const m of (text(w) ?? '').matchAll(/['"`]([^'"`\s]+\.[cm]?js)['"`]/g)) {
         const f = [path.resolve(dir, m[1]), path.resolve(path.dirname(w), m[1])].find((x) => isFile(x) && x !== w && /config/i.test(path.basename(x)));
         if (!f || kinds.some((k) => k.file === f)) continue;
         const wc = ev.module(f).default; if (!wc || typeof wc !== 'object' || isUnread(wc) || typeof wc.testEnvironment !== 'string') continue;
         const wroot = str(wc.rootDir) ? path.resolve(path.dirname(f), wc.rootDir) : dir; // a config a wrapper hands `--config` is read from the package's folder
         kinds.push({ file: f, ...jestKind(wc.testEnvironment, wroot, path.dirname(f), dir, f) });
+        named.push({ file: f, cfg: wc, rootDir: wroot });
       }
       const set = new Set(kinds.map((k) => k.kind));
-      if (set.size === 1) { out.kind = kinds[0].kind; out.kindFrom = `testEnvironment of every config the wrapper ${out.wrapper} names (${kinds.map((k) => rel(dir, k.file)).join(', ')}): ${kinds[0].from}`; }
+      if (set.size === 1) {
+        out.kind = kinds[0].kind; out.kindFrom = `testEnvironment of every config the wrapper ${out.wrapper} names (${kinds.map((k) => rel(dir, k.file)).join(', ')}): ${kinds[0].from}`;
+        // (lane w9eu, design/w9eu-wrapper-environment.md) the setup files every named config holds (in the first's order) and the
+        // globals they declare alike run whichever config the wrapper picks: they are the environment's, as the kind is, when the
+        // package's own config names none (applied below, once the package's own setup is read). LEAN_BREAK=w9eu-wrapper-configs: the kind alone, as before
+        if (!broken('w9eu-wrapper-configs') && named.length) {
+          const lists = named.map((x) => [...setupPaths(x.cfg.setupFiles, path.dirname(x.file), x.rootDir, ev), ...setupPaths(x.cfg.setupFilesAfterEnv, path.dirname(x.file), x.rootDir, ev)].filter((t) => t.file));
+          wrapperSetup = lists[0].filter((t) => lists.every((l) => l.some((u) => u.file === t.file)));
+          const gl = named.map((x) => (x.cfg.globals && typeof x.cfg.globals === 'object' && !isUnread(x.cfg.globals) ? x.cfg.globals : {}));
+          for (const [k, v] of Object.entries(gl[0])) if (!k.startsWith('$') && !isUnread(v) && gl.every((g) => JSON.stringify(g[k]) === JSON.stringify(v))) wrapperGlobals[k] = v;
+        }
+      }
       else if (set.size > 1) out.unread.push(`the wrapper ${out.wrapper} picks among configs of kinds ${[...set].join(', ')}`);
     }
     out.setup = [...setupPaths(c.setupFiles, cdir, rootDir, ev), ...setupPaths(c.setupFilesAfterEnv, cdir, rootDir, ev)];
+    if (!out.setup.length && wrapperSetup.length) { out.setup = wrapperSetup; out.setupFrom = `the setup files every config the wrapper ${out.wrapper} names holds`; } // (lane w9eu)
+    for (const [k, v] of Object.entries(wrapperGlobals)) if (!Object.hasOwn(out.globals.declared, k)) out.globals.declared[k] = v; // (lane w9eu)
     if (c.injectGlobals !== false) out.globals.runner = RUNNER_GLOBALS.jest.slice();
     if (c.globals && typeof c.globals === 'object' && !isUnread(c.globals)) for (const [k, v] of Object.entries(c.globals)) { if (k.startsWith('$')) continue; if (!isUnread(v)) out.globals.declared[k] = v; else out.unread.push(`globals.${k}: ${v.$unread}`); }
     if (c.moduleNameMapper && typeof c.moduleNameMapper === 'object' && !isUnread(c.moduleNameMapper)) for (const [k, v] of Object.entries(c.moduleNameMapper)) { if (k.startsWith('$')) continue; const t = typeof v === 'string' ? v.replace(/<rootDir>/g, rootDir) : Array.isArray(v) && typeof v[0] === 'string' ? v[0].replace(/<rootDir>/g, rootDir) : null; out.aliases.push(t ? { key: k, target: t.startsWith('.') ? path.resolve(rootDir, t) : t, from: 'moduleNameMapper', regex: true } : { key: k, target: null, from: 'moduleNameMapper', unread: isUnread(v) ? v.$unread : 'not a path' }); }

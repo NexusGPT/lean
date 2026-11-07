@@ -1,0 +1,27 @@
+{
+ "why": "lane w9eu: a jest wrapper's configs lend the environment the setup files they share (rule 1), and the variables the environment sets (the wrapper's NODE_ENV default, the runner's own) are the process fake's first values (rule 2), so a setup file that defines a build global on NODE_ENV runs as the runner runs it and the unit guarded by that global has cases. Before, every input threw ReferenceError (`__DEV__` undefined: react#35661~h1). Under LEAN_BREAK=w9eu-wrapper-configs the setup is not read; under LEAN_BREAK=w9eu-environment-vars it reads a drawn NODE_ENV and throws: no test either way.",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "tagged",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "jest",
+     "text": "dev:",
+     "check": {
+      "failed": 0
+     },
+     "statements": {
+      "missed": []
+     }
+    }
+   ],
+   "absent": [
+    "new:coverage"
+   ]
+  }
+ ]
+}

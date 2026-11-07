@@ -1,0 +1,1 @@
+{ "name": "lean-environment-wrapper-setup", "private": true, "scripts": { "test": "node scripts/jest-cli.js" }, "devDependencies": { "jest": "30.0.0" } }
