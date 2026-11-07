@@ -1111,6 +1111,31 @@ function unitFunctionOf(exportsObj, spec) {
 // the hunks a run ran (design/w9cw-hunk-witnesses.md), in the order it first ran them, and by what: a changed statement
 // of the hunk completed (`statement`: the reach probes) or an own value of its changed lines computed (`value`)
 const noteHunks = (env, ids, by) => { const S = env.siteState; if (!ids || !ids.length || !S.ranHunks) return; for (const h of ids) { if (!S.ranHunks.includes(h)) S.ranHunks.push(h); const list = by === 'value' ? S.ranValue : S.ranStatement; if (!list.includes(h)) list.push(h); } };
+// (lane hs-constructed-receiver, design/hs-constructed-receiver.md) The receiver of a method that reads state only its
+// class's constructor builds (spec.mjs `constructed`, instances.mjs constructedState: a module binding only the
+// constructor's code assigns, a field it alone assigns a value it builds itself): the class's own constructor is run on
+// the side, before the call, as the program runs it before any method, on arguments drawn by its declared parameter
+// types (`new:<class>.arg<k>`). It runs as a module loads (env.loading: every answer of the world a handle, drawn on the
+// load seed), so it is the same construction on every input and on both sides; what it asked of the world is the load's,
+// cleared with it before the call (run.mjs runPairOnce). Of the instance it built only the fields it alone builds are
+// kept: every other field (one it was handed, `this.gl = backend.gl`; one another method assigns, `this.state = null`
+// until `init`) is deleted, so the world answers it as before. A constructor that throws (or passes its bound) leaves the
+// plain receiver (`env.constructedRefusal` names why). LEAN_BREAK=hs-constructed-receiver: the plain receiver always
+export const CONSTRUCT_MS = 2000;
+function constructedReceiver(env, Cls, spec) {
+  const c = spec.constructed;
+  if (!c || broken('hs-constructed-receiver')) return null;
+  const wasLoading = env.loading; env.loading = true;
+  try {
+    const args = (c.params ?? []).map((p, k) => env.typed(`new:${spec.className}.arg${k}`, p.spec, p.optional));
+    const inst = guardedCall(env, () => Reflect.construct(Cls, args), CONSTRUCT_MS);
+    if (!inst || typeof inst !== 'object' || Object.getPrototypeOf(inst) !== Cls.prototype) { env.constructedRefusal = 'the constructor returned an object of another prototype'; return null; }
+    const keep = new Set(c.fields ?? []);
+    for (const k of Reflect.ownKeys(inst)) if (typeof k === 'string' && !keep.has(k)) { try { delete inst[k]; } catch { /* a field the constructor froze */ } }
+    return inst;
+  } catch (e) { env.constructedRefusal = `the constructor threw: ${String(e && e.message).slice(0, 160)}`; return null; }
+  finally { env.loading = wasLoading; }
+}
 export function pickUnit(exportsObj, spec, env) {
   const callback = env.callbackUnits?.get(exportsObj)?.units.get(spec.unit);
   if (callback) {
@@ -1157,8 +1182,9 @@ export function pickUnit(exportsObj, spec, env) {
     const own = { __own: () => ({ ...inst }) };
     return { call: (args) => spec.accessor === 'get' ? inst[member] : spec.accessor === 'set' ? (inst[member] = args[0], undefined) : routeCall(env, Cls, member, args, spec, (a) => method.apply(inst, argsFor(spec, a))), receiver: own };
   }
-  // the receiver: real prototype methods, every field a fake
-  const base = Object.create(Cls.prototype);
+  // the receiver: real prototype methods, every field a fake; (lane hs-constructed-receiver) the constructor's own
+  // instance when the method reads state only the constructor builds (constructedReceiver)
+  const base = constructedReceiver(env, Cls, spec) ?? Object.create(Cls.prototype);
   const self = new Proxy(base, {
     get(t, p) {
       if (p === '__isFake') return false;

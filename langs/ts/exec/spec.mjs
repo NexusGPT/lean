@@ -14,6 +14,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
 import { proposeParams, contractOf, withdrawnBy } from './proposed.mjs';
+import { constructedState } from './instances.mjs';
 
 // (lane w9bm, design/w9bm-world-decided.md) a free function (a declaration or a function expression, never an arrow,
 // whose `this` is its module's) that reads `this` in its own body, outside every nested function and class: a handler
@@ -515,9 +516,20 @@ export function specOf(file, unitName, opts = {}) {
     }
     if (has) branded = { required: ctor ? ctor.parameters.filter((p) => !p.questionToken && !p.initializer && !p.dotDotDotToken).length : 0 };
   }
+  // (lane hs-constructed-receiver, design/hs-constructed-receiver.md) a method that reads state only its class's
+  // constructor builds (instances.mjs constructedState) runs on a receiver the constructor made (run.mjs pickUnit), on
+  // arguments drawn by the constructor's declared parameter types; a branded class's receiver is constructed already
+  let constructed = null;
+  if (u.cls && !u.isStatic && !branded && u.method !== 'constructor') {
+    try { constructed = constructedState(sf, u.cls, u.node ?? u.fn); } catch { constructed = null; }
+    if (constructed) {
+      const ctor = u.cls.members.find((m) => ts.isConstructorDeclaration(m) && m.body);
+      constructed.params = (ctor?.parameters ?? []).filter((p) => !p.dotDotDotToken).map((p) => { let s; try { s = spec(checker.getTypeAtLocation(p), 1); } catch { s = { kind: 'opaque' }; } return { name: ts.isIdentifier(p.name) ? p.name.text : null, optional: !!(p.questionToken || p.initializer), spec: s }; });
+    }
+  }
   // only the shapes a `ref` points at are emitted; a shape is written inline where it first occurs
   const used = new Set(); const mark = (x) => { if (!x || typeof x !== 'object') return; if (Array.isArray(x)) return x.forEach(mark); if (x.kind === 'ref' && !used.has(x.key)) { used.add(x.key); mark(defs[x.key]); } for (const v of Object.values(x)) mark(v); };
-  mark(params); mark(returns); mark(receiver); mark(imports);
+  mark(params); mark(returns); mark(receiver); mark(imports); mark(constructed);
   const usedDefs = {}; for (const k of used) usedDefs[k] = defs[k];
   // inputs shaped by what the unit reads (usage.mjs), on this file and on the other version's (`usageFrom`): only
   // where the declared type gives no shape, plus the compared literals a declared leaf admits drawn first
@@ -579,7 +591,7 @@ export function specOf(file, unitName, opts = {}) {
     params.unshift({ name: 'this', optional: false, spec: s }); declaredParams.unshift({ name: 'this', optional: false, spec: s });
     if (changed) changed = changed.map((tg) => ({ ...tg, at: { ...tg.at, param: tg.at.param + 1 } }));
   }
-  return Object.defineProperty(Object.defineProperty(Object.defineProperty({ unit: unitName, shaped, ...(known ? { known } : {}), ...(changed && changed.length ? { changed } : {}), ...(timers ? { timers } : {}), isMethod: !!u.cls, thisParam: tsThis || !!jsThis, ...(freeThis ? { freeThis: true } : {}), className: u.className ?? null, isStatic: !!u.isStatic, accessor: u.accessor ?? null, member: u.method ?? null, isAsync: !!u.isAsync, params, returns, defs: usedDefs, literals: literals.slice(0, 40), strings: strings.slice(0, 40), regexes: regexes.slice(0, 12), ...(parsed && (parsed.keys.length || parsed.params.length) ? { parsed: { keys: parsed.keys, params: parsed.params, strings: DATE_STRINGS } } : {}), receiver, imports, ...(metadataReaders.length ? { metadataReaders } : {}), ...(branded ? { branded } : {}) }, 'declared', { value: { params: declaredParams, returns, defs } }), 'handedParams', { value: handedParams }), 'proposed', { value: proposed }); // not enumerable: a spec's serialised form (records, caches) is unchanged
+  return Object.defineProperty(Object.defineProperty(Object.defineProperty({ unit: unitName, shaped, ...(known ? { known } : {}), ...(changed && changed.length ? { changed } : {}), ...(timers ? { timers } : {}), isMethod: !!u.cls, thisParam: tsThis || !!jsThis, ...(freeThis ? { freeThis: true } : {}), className: u.className ?? null, isStatic: !!u.isStatic, accessor: u.accessor ?? null, member: u.method ?? null, isAsync: !!u.isAsync, params, returns, defs: usedDefs, literals: literals.slice(0, 40), strings: strings.slice(0, 40), regexes: regexes.slice(0, 12), ...(parsed && (parsed.keys.length || parsed.params.length) ? { parsed: { keys: parsed.keys, params: parsed.params, strings: DATE_STRINGS } } : {}), receiver, imports, ...(metadataReaders.length ? { metadataReaders } : {}), ...(branded ? { branded } : {}), ...(constructed ? { constructed } : {}) }, 'declared', { value: { params: declaredParams, returns, defs } }), 'handedParams', { value: handedParams }), 'proposed', { value: proposed }); // not enumerable: a spec's serialised form (records, caches) is unchanged
 }
 export const HANDED_CALL = Symbol('a call of the handed-out function'); // a step of a handedParams route
 
@@ -718,6 +730,11 @@ function lengthsOf(node) {
   if (node && node.len) for (const c of node.len.compares) if (typeof c === 'number' && Number.isInteger(c)) for (const L of [c, c + 1, c - 1]) if (L >= 0 && L <= 256 && !out.includes(L)) out.push(L);
   return out.length ? { cmp: out, falsy: [] } : null;
 }
+// (lane hs-constructed-receiver) a member the reads only call (usage.mjs `called`, never tested, compared, `typeof`d or
+// read for members): present in every draw of a record the reads shape, as a function is on the value the program was
+// written for; a record whose members are each left out three times in ten leaves one of ten calls absent on nearly
+// every input. LEAN_BREAK=hs-called-members: optional as every shaped member
+const calledOnly = (n) => !!n && n.called != null && !n.truthy && !n.typeofs.length && !n.compares.length && !n.inTested && !Object.keys(n.fields).length && !n.elem && !n.len && !n.string && !n.numeric && !n.array && !n.includes.length && !n.keys && !broken('hs-called-members');
 // an input whose declared type gives no shape (any, unknown, an unresolved import): the shape its reads give it,
 // beside the original handle
 function shapeOpaque(node, base, defs, depth) {
@@ -726,13 +743,22 @@ function shapeOpaque(node, base, defs, depth) {
   const fields = Object.keys(node.fields);
   const keys = forInKeys(node).filter((k) => !fields.includes(k)); // (lane w9bf) the keys its for-in reads, each holding a value of the value node's shape
   const arrayish = (node.elem || node.array) && !node.string && !keys.length;
-  if (keys.length) { const rec = { kind: 'record', refined: true, fields: {} }; for (const k of fields) rec.fields[k] = { spec: shapeOpaque(node.fields[k], { kind: 'opaque' }, defs, depth + 1), optional: true }; for (const k of keys) rec.fields[k] = { spec: shapeOpaque(node.value ?? newNode(), { kind: 'opaque' }, defs, depth + 1), optional: true }; rec.forIn = keys; options.push(rec); }
+  if (keys.length) { const rec = { kind: 'record', refined: true, fields: {} }; for (const k of fields) rec.fields[k] = { spec: shapeOpaque(node.fields[k], { kind: 'opaque' }, defs, depth + 1), optional: !calledOnly(node.fields[k]) }; for (const k of keys) rec.fields[k] = { spec: shapeOpaque(node.value ?? newNode(), { kind: 'opaque' }, defs, depth + 1), optional: true }; rec.forIn = keys; options.push(rec); }
   else if (arrayish) options.push({ kind: 'array', of: shapeOpaque(node.elem ?? newNode(), { kind: 'opaque' }, defs, depth + 1), ...(lengthsOf(node) ? { lengths: lengthsOf(node) } : {}) });
-  else if (fields.length) { const rec = { kind: 'record', refined: true, fields: {} }; for (const k of fields) rec.fields[k] = { spec: shapeOpaque(node.fields[k], { kind: 'opaque' }, defs, depth + 1), optional: true, ...(node.fields[k].inTested ? { presence: true } : {}) }; options.push(rec); }
+  else if (fields.length) { const rec = { kind: 'record', refined: true, fields: {} }; for (const k of fields) rec.fields[k] = { spec: shapeOpaque(node.fields[k], { kind: 'opaque' }, defs, depth + 1), optional: !calledOnly(node.fields[k]), ...(node.fields[k].inTested ? { presence: true } : {}) }; options.push(rec); }
   const lit = (t) => node.compares.some((c) => typeof c === t);
   if (!arrayish && (node.string || lit('string') || node.includes.length || node.len || node.typeofs.includes('string'))) options.push({ kind: 'string' });
   if (node.numeric || lit('number') || node.typeofs.includes('number')) options.push({ kind: 'number' });
   if (lit('boolean') || node.typeofs.includes('boolean')) options.push({ kind: 'boolean' });
+  // (lane hs-constructed-receiver, design/hs-constructed-receiver.md) a value the reads call (usage.mjs `called`:
+  // `gl.texParameteri(...)`, through aliases and the callees) is a function in the world the program was written for:
+  // drawn as one, whose call the world answers, never an opaque leaf's draw (a handed input, a special number) that the
+  // call throws on as `x is not a function`, on the world's account. A value the reads also test (`if (o.m) o.m()`,
+  // `typeof`, a comparison) or read members of keeps the other draws beside it. LEAN_BREAK=hs-called-members: an
+  // opaque leaf as before
+  const calledFn = node.called != null && !broken('hs-called-members') ? { kind: 'function', returns: { kind: 'opaque' } } : null;
+  if (calledFn && calledOnly(node)) { const b = boundaryOf(node, calledFn, true, defs); return b ? { ...calledFn, boundary: b } : calledFn; }
+  if (calledFn) options.unshift(calledFn);
   options.push(base);
   const out = options.length === 1 ? { ...base } : { kind: 'union', options, prefer: 0 };
   const b = boundaryOf(keys.length ? { ...node, typeofs: node.typeofs.filter((t) => t !== 'object') } : node, out, true, defs); if (b) out.boundary = b; // (lane w9bf) an object whose keys a for-in reads is drawn with those keys, never as the bare `{}` the typeof tag stands for
@@ -749,7 +775,7 @@ function refineSpec(spec, node, optional, defs, depth = 0, visiting = new Set())
       if (keys.length) { const rec = { kind: 'record', refined: true, fields: {} }; for (const k of Object.keys(node.fields)) rec.fields[k] = { spec: refineSpec(JSON.parse(JSON.stringify(spec.value)), node.fields[k], true, defs, depth + 1, visiting), optional: true }; for (const k of keys) rec.fields[k] = { spec: JSON.parse(JSON.stringify(spec.value)), optional: true }; rec.forIn = keys; return { kind: 'union', options: [rec, spec], prefer: 0 }; }
       const fields = Object.keys(node.fields); if (!fields.length) return spec;
       const rec = { kind: 'record', refined: true, fields: {} };
-      for (const k of fields) rec.fields[k] = { spec: refineSpec(JSON.parse(JSON.stringify(spec.value)), node.fields[k], true, defs, depth + 1, visiting), optional: true, ...(node.fields[k].inTested ? { presence: true } : {}) };
+      for (const k of fields) rec.fields[k] = { spec: refineSpec(JSON.parse(JSON.stringify(spec.value)), node.fields[k], true, defs, depth + 1, visiting), optional: !(calledOnly(node.fields[k]) && spec.value?.kind === 'opaque'), ...(node.fields[k].inTested ? { presence: true } : {}) };
       return { kind: 'union', options: [rec, spec], prefer: 0 };
     }
     case 'record': {

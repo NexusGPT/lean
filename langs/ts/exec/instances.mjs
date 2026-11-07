@@ -169,3 +169,113 @@ export function giveInstances(env, args, tests, at) {
 // the inputs of a unit that carry instances: every other generated input, the odd ones (the even ones keep the plain
 // draw, so the other side of each test runs too)
 export const instanceInput = (i) => i % 2 === 1;
+
+// (lane hs-constructed-receiver, design/hs-constructed-receiver.md) The constructed state a method reads. Lane B's
+// receiver of a class method is an object of the class's prototype whose every field the world answers (run.mjs
+// pickUnit): the constructor never runs. State only the constructor builds is then never there, on any input and on both
+// sides alike: a module `let` that only the constructor (or a method it calls) assigns (a lookup table filled once,
+// `if (initialized === false) this._init()`), or a field it alone assigns a value it builds itself (`this.cache = {}`,
+// `this.state = new State(this)`), so a method that reads it throws there, at its first read, whatever it is handed.
+// Read from the class's own text (syntax only, both versions alike):
+//   the constructor's code: its body, the initializers of the class's instance fields, and the methods it calls as
+//     `this.m(...)`, transitively (a function nested in them runs later, so it is no part of it)
+//   a binding: a module-level `let` or `var` assigned in the constructor's code and in no other function and no
+//     top-level statement of the file (its declaration's initializer is the module's own)
+//   a field: `this.f = …` in the constructor's code, assigned by no other method of the class, its value reading none of
+//     the parameters of the function that assigns it and no other field (`this.gl = backend.gl` is handed, not built)
+//   the reads: the unit's own body and the functions it calls, `this.m(...)` of the class and a top-level function of
+//     the file by name, transitively; a `this.f` read and a name read that is no declaration of its own
+// Null unless the reads meet a binding or a field so built. Otherwise { fields, bindings, reads, params }: the fields the
+// construction keeps (every other field of the instance stays the world's), the bindings, what the unit reads of them,
+// and the constructor's declared parameters (`params`, filled by spec.mjs). LEAN_BREAK=hs-constructed-receiver: null
+export const CONSTRUCTED_BREAK = 'hs-constructed-receiver';
+const fnLike = (n) => ts.isFunctionDeclaration(n) || ts.isFunctionExpression(n) || ts.isArrowFunction(n) || ts.isMethodDeclaration(n) || ts.isConstructorDeclaration(n) || ts.isAccessor(n);
+const unwrapE = (e) => { while (e && (ts.isParenthesizedExpression(e) || ts.isNonNullExpression(e) || ts.isAsExpression(e) || ts.isTypeAssertionExpression(e) || ts.isSatisfiesExpression?.(e))) e = e.expression; return e; };
+const isAssignOp = (k) => k >= ts.SyntaxKind.FirstAssignment && k <= ts.SyntaxKind.LastAssignment;
+const thisMember = (e) => { e = unwrapE(e); return e && ts.isPropertyAccessExpression(e) && unwrapE(e.expression).kind === ts.SyntaxKind.ThisKeyword && ts.isIdentifier(e.name) ? e.name.text : null; };
+// the targets an expression writes: a name or `this.f`, through a destructuring assignment's elements
+function writtenBy(n, out) {
+  if (ts.isBinaryExpression(n) && isAssignOp(n.operatorToken.kind)) targetsOf(n.left, out, n.operatorToken.kind === ts.SyntaxKind.EqualsToken ? n.right : null);
+  else if ((ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n)) && (n.operator === ts.SyntaxKind.PlusPlusToken || n.operator === ts.SyntaxKind.MinusMinusToken)) targetsOf(n.operand, out, null);
+}
+function targetsOf(t, out, value) {
+  t = unwrapE(t);
+  if (!t) return;
+  if (ts.isIdentifier(t)) out.push({ name: t.text, value });
+  else if (thisMember(t)) out.push({ field: thisMember(t), value });
+  else if (ts.isObjectLiteralExpression(t)) for (const p of t.properties) targetsOf(ts.isPropertyAssignment(p) ? p.initializer : ts.isShorthandPropertyAssignment(p) ? p.name : ts.isSpreadAssignment(p) ? p.expression : null, out, null);
+  else if (ts.isArrayLiteralExpression(t)) for (const el of t.elements) targetsOf(ts.isSpreadElement(el) ? el.expression : el, out, null);
+  else if (ts.isBinaryExpression(t) && t.operatorToken.kind === ts.SyntaxKind.EqualsToken) targetsOf(t.left, out, null); // a default in a destructuring
+}
+// the names a function declares in its own scope (parameters, locals, nested declarations): a read of one is no read of a binding
+const declaredMemo = new WeakMap();
+function declaredIn(fn) {
+  if (declaredMemo.has(fn)) return declaredMemo.get(fn);
+  const out = new Set(); declaredMemo.set(fn, out);
+  const bind = (b) => { if (!b) return; if (ts.isIdentifier(b)) out.add(b.text); else if (ts.isObjectBindingPattern(b) || ts.isArrayBindingPattern(b)) for (const el of b.elements) if (!ts.isOmittedExpression(el)) bind(el.name); };
+  for (const p of fn.parameters ?? []) bind(p.name);
+  const walk = (n) => { if (ts.isVariableDeclaration(n)) bind(n.name); else if ((ts.isFunctionDeclaration(n) || ts.isClassDeclaration(n)) && n.name) out.add(n.name.text); if (n !== fn && fnLike(n)) { if (n.name && ts.isIdentifier(n.name) && !ts.isMethodDeclaration(n)) out.add(n.name.text); return; } ts.forEachChild(n, walk); };
+  if (fn.body) walk(fn.body);
+  return out;
+}
+export function constructedState(sf, cls, unitNode) {
+  if (broken(CONSTRUCTED_BREAK) || !sf || !cls || !unitNode) return null;
+  const methods = new Map(); let ctor = null; const inits = [];
+  for (const m of cls.members) {
+    if (m.modifiers?.some((x) => x.kind === ts.SyntaxKind.StaticKeyword)) continue;
+    if (ts.isConstructorDeclaration(m) && m.body) ctor = m;
+    else if (ts.isMethodDeclaration(m) && m.body && m.name && (ts.isIdentifier(m.name) || ts.isStringLiteral(m.name))) methods.set(m.name.text, m);
+    else if (ts.isPropertyDeclaration(m) && m.initializer && m.name && ts.isIdentifier(m.name)) inits.push(m);
+  }
+  if (!ctor && !inits.length) return null;
+  // the constructor's code: the constructor and the methods it calls as `this.m(...)`, transitively
+  const ctorFns = new Set(ctor ? [ctor] : []);
+  const callsOf = (fn) => { const out = []; const walk = (n) => { if (n !== fn && fnLike(n)) return; if (ts.isCallExpression(n)) { const m = thisMember(n.expression); if (m && methods.has(m)) out.push(methods.get(m)); } ts.forEachChild(n, walk); }; if (fn.body) walk(fn.body); return out; };
+  for (const q = [...ctorFns]; q.length; ) for (const g of callsOf(q.shift())) if (!ctorFns.has(g)) { ctorFns.add(g); q.push(g); }
+  // the module's reassignable bindings
+  const lets = new Set();
+  for (const st of sf.statements) if (ts.isVariableStatement(st) && !(st.declarationList.flags & ts.NodeFlags.Const) && !(st.declarationList.flags & ts.NodeFlags.Using)) for (const d of st.declarationList.declarations) if (ts.isIdentifier(d.name)) lets.add(d.name.text);
+  // every write of the file, by the function it runs in (the nearest enclosing function; an arrow keeps its function's `this`, not its time)
+  const ctorBind = new Set(), otherBind = new Set(), ctorField = new Map(), otherField = new Set();
+  const handedIn = (fn, value) => { // a value read from the assigning function's parameters or from another field
+    if (!value) return true;
+    const params = new Set(); for (const p of fn?.parameters ?? []) { const b = (x) => { if (ts.isIdentifier(x)) params.add(x.text); else if (ts.isObjectBindingPattern(x) || ts.isArrayBindingPattern(x)) for (const el of x.elements) if (!ts.isOmittedExpression(el)) b(el.name); }; b(p.name); }
+    let handed = false;
+    const walk = (n) => { if (handed) return; if (ts.isIdentifier(n) && (params.has(n.text) || n.text === 'arguments') && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n)) handed = true; else if (thisMember(n) && !(ts.isCallExpression(n.parent) && n.parent.expression === n)) handed = true; else ts.forEachChild(n, walk); };
+    walk(value);
+    return handed;
+  };
+  const visit = (n, fn) => {
+    const here = fnLike(n) ? n : fn;
+    const out = []; writtenBy(n, out);
+    for (const w of out) {
+      const inCtor = !!here && ctorFns.has(here);
+      if (w.name !== undefined && lets.has(w.name)) { if (here && declaredIn(here).has(w.name)) continue; (inCtor ? ctorBind : otherBind).add(w.name); }
+      else if (w.field !== undefined) { if (inCtor) { const v = ctorField.get(w.field) ?? []; v.push({ fn: here, value: w.value }); ctorField.set(w.field, v); } else otherField.add(w.field); }
+    }
+    ts.forEachChild(n, (c) => visit(c, ts.isClassLike(c) && c !== cls ? null : here));
+  };
+  visit(sf, null);
+  for (const p of inits) { const v = ctorField.get(p.name.text) ?? []; v.push({ fn: null, value: p.initializer }); ctorField.set(p.name.text, v); }
+  const bindings = [...ctorBind].filter((b) => !otherBind.has(b));
+  const fields = [...ctorField].filter(([f, ws]) => !otherField.has(f) && !methods.has(f) && ws.every((w) => !handedIn(w.fn, w.value))).map(([f]) => f);
+  if (!bindings.length && !fields.length) return null;
+  // the reads of the unit and of the functions it calls, transitively
+  const top = new Map(); for (const st of sf.statements) if (ts.isFunctionDeclaration(st) && st.name && st.body) top.set(st.name.text, st);
+  const want = new Set([...bindings.map((b) => `b:${b}`), ...fields.map((f) => `f:${f}`)]), reads = new Set();
+  const seen = new Set(), queue = [unitNode];
+  while (queue.length && seen.size < 64) {
+    const fn = queue.shift(); if (seen.has(fn)) continue; seen.add(fn);
+    const own = declaredIn(fn);
+    const walk = (n) => {
+      if (ts.isCallExpression(n)) { const e = unwrapE(n.expression), m = thisMember(e); if (m && methods.has(m)) queue.push(methods.get(m)); else if (e && ts.isIdentifier(e) && top.has(e.text) && !own.has(e.text)) queue.push(top.get(e.text)); }
+      const f = thisMember(n);
+      if (f && want.has(`f:${f}`) && !(ts.isBinaryExpression(n.parent) && n.parent.left === n && n.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken)) reads.add(`this.${f}`);
+      if (ts.isIdentifier(n) && want.has(`b:${n.text}`) && !own.has(n.text) && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n) && !(ts.isPropertyAssignment(n.parent) && n.parent.name === n)) reads.add(n.text);
+      ts.forEachChild(n, walk);
+    };
+    if (fn.body) walk(fn.body);
+  }
+  if (!reads.size) return null;
+  return { fields: fields.sort(), bindings: bindings.sort(), reads: [...reads].sort() };
+}
