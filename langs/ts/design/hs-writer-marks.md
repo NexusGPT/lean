@@ -64,6 +64,22 @@ module:@acme/live.openSession()#1.title: a member of a value the package answere
 `absent` holds), as w9eh's design says ("its outcome is lean's world, refused as before"); the pair's expected reason
 text is the one check that fails.
 
+## A second rule the marks made needed: the route that completes more (hs-writer-marks-route)
+
+Found by a per-unit census of the two hard ids' files (every unit the bench scores, base against the marks): one unit
+lost statements. gemini-cli's eval-analysis.ts `getLocation` (unexported) went from 3 cases, 2 of 2, to 1 case, 1 of 2.
+new-test.mjs `writeNewTest` takes the exported callers' cases (lane w9be, `throughCallers`) whenever one of them
+reaches the unit, and the unit's own drawn calls under an added export (lane w9dq) only when none does. On the base no
+call of `analyzeEvalSource` reached getLocation; with the marks its `sourceFile.getLineAndCharacterOfPosition(...)` is
+callable, one caller draw completes line 385, and that one case became the test.
+
+The rule: when the callers' cases reach the unit and the file can export it (w9dq `exportEdits`), the route whose cases
+complete more of the unit's listed statements is taken: the unit's own calls under the export when they complete more,
+else the callers', as before. Compared by the statements the probes count, never by a name. Pair
+`new_unit_test_writer_route` (size.ts sizeOf, called by its one export on a constant: the callers complete 2 of 3, its
+own calls 3 of 3): base 7e7aaddf1b 1 of 2 FAILED, rule ALL PASS, LEAN_BREAK=hs-writer-marks-route 1 of 2 FAILED.
+getLocation is back to 3 cases, 2 of 2.
+
 ## What was measured
 
 See /root/lanes/hs-writer-marks/final.md: the suite's writer pairs read under the change, and the lane's three ids

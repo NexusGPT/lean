@@ -1435,6 +1435,16 @@ export async function writeNewTest({ candidate, sourceName = null, unit, spec, d
       const edits = exportEdits(reading, candidate, unit);
       if (edits.length) { needsExport = { name: unit, edits, tried: through.tried ?? [], refused: through.refused }; cases = drawn; }
     }
+    // (lane hs-writer-marks, design/hs-writer-marks.md) the callers' cases reach the unit, but its own drawn calls complete
+    // more of its statements: the unit's own calls are the cases, under the export the proposal adds, as when no caller
+    // reaches it. The routes are compared by the statements their cases complete (`listed`), never by a name.
+    // LEAN_BREAK=hs-writer-marks-route: the callers' cases whenever one reaches the unit, as before
+    if (!through.refused && !broken('hs-writer-marks-route') && drawn.length && listed.length) {
+      const reachedBy = (xs) => new Set(xs.flatMap((x) => x.reached ?? []).filter((t) => listed.includes(t)));
+      const viaCallers = reachedBy(through.cases), own = reachedBy(drawn);
+      const edits = own.size > viaCallers.size ? exportEdits(reading, candidate, unit) : [];
+      if (edits.length) { needsExport = { name: unit, edits, tried: through.tried ?? [], refused: `the unit ${unit}'s exported callers complete ${viaCallers.size} of its ${listed.length} statements on drawn inputs, its own calls ${own.size}` }; cases = drawn; }
+    }
     if (through.refused && !needsExport) return cover(through.refused, through.extra);
     if (!needsExport) cases = through.cases;
   }
