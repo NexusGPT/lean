@@ -90,8 +90,20 @@ answers `{ port: address().port, listening }`.
 
 ## Measured
 
-See the lane report, /root/lanes/hs-http-server/final.md: the writer path per id on its checkout, and the bench before
-and after.
+On the bench (hour.py --only, hard set, checker 08ee907c3f; base `only-hs-http-server-67b8310b39-da08ee907c3f-1`,
+after `only-hs-http-server-30c52a31b9-da08ee907c3f-1`):
+
+| id | base 67b8310b39 | after 30c52a31b9 |
+|---|---|---|
+| n8n#41990~h2 `startSink` | new-code/no-test: 17 of 31 statements, below the bar | a new:proposed-test with 22 of 31 statements, none missed (self-check 2 of 2, 24 of 24 planted mutants killed); not rendered: the checker's runner verdict is `vitest: not found` |
+| n8n#41990~h3 | new-code/no-test: 18 of 32, below the bar | a new:proposed-test with 23 of 32 statements; not rendered, for the same reason |
+| gemini-cli#28167~h2 (an express route) | hit | hit |
+
+No hit was gained and none was lost. The checker renders a proposed test only when the repository's runner passes it.
+For files under n8n's `scripts/`, the checker runs `npx vitest` at the root, which declares no vitest. The repository
+runs those tests from `.github/scripts/package.json` with `node --test --experimental-test-module-mocks`, a manifest
+outside the file's ancestors that names the folder by a glob. Neither lean's `runnerOf` nor the checker's planner
+reads it. The lane report (/root/lanes/hs-http-server/final.md) has the whole census and the closers.
 
 ## Open
 
