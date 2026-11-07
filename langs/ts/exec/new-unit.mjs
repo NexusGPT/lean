@@ -30,6 +30,8 @@ import { boundNow } from './cpu-clock.mjs'; // (lane w9cx) the receiver draws' b
 import { FAR_GUARD } from './cpu-bounds.mjs';
 import { aliasTarget as configAlias, environmentRow, hostObjects } from './environment.mjs'; // (lane w9cy) the environment the repository's own tests run in, read off its test configuration
 import { asRunnerReads, noteGuards, notedGuards, resetNoted } from './entry-guard.mjs'; // (lane w9dl) the run-as-main guards of a module, read as the runner reads them
+import { statementMarks } from '../patch.mjs'; // (lane hs-writer-marks) the statement marks lane B's loader gives every file (run.mjs compileWithSites)
+import { noteSource } from './called.mjs';
 import { flowStripped } from './flow-syntax.mjs'; // (lane w9ea) a JavaScript file's Flow annotations, read as TypeScript reads a JavaScript file (design/w9ea-loader-failures.md)
 
 const here = fileURLToPath(import.meta.url);
@@ -391,7 +393,8 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
   // LEAN_BREAK=w9dj-environment-trace: the environment's entries stay on the trace, as before
   const environmentMark = broken('w9dj-environment-trace') ? traceStart : env.trace.length;
   const runner = { globals: new Set(activeReading?.globals?.runner ?? []) };
-  if (newProbes) vm.runInContext('globalThis', host.ctx)[newProbes.stateName] = env.siteState; // the probes' state (new-unit tests)
+  const ctxGlobal = vm.runInContext('globalThis', host.ctx);
+  if (newProbes) ctxGlobal[newProbes.stateName] = env.siteState; // the probes' state (new-unit tests)
   if (extra.globals) { const g = vm.runInContext('globalThis', host.ctx); for (const [k, v] of Object.entries(extra.globals)) g[k] = v; }
   extra.onContext?.(vm.runInContext('globalThis', host.ctx)); // (lane w9al) a proposed test's stubs set the unit's globals (new-tests.mjs makeMocks)
   const cache = new Map(), fakeNames = new Set(), edges = [];
@@ -437,7 +440,17 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
       }
       literals(sf);
       const names = [...new Set([...topLevelFunctions(sf).values()].map(u => u.className ?? u.name))].filter((name) => /^[A-Za-z_$][\w$]*$/.test(name)); // the module's own bindings: a callback or a literal member (`describe()#1`, `ops.add`) is reached through its holder, never by name
-      const emit = (module, fileName = abs) => ts.transpileModule(src, { compilerOptions: { ...compile, module }, fileName, ...(newProbes && newProbes.abs === abs ? { transformers: { before: [branchMarks(newProbes.entry.table, abs, newProbes.stateName, newProbes.entry.reach)] } } : {}) }).outputText;
+      // (lane hs-writer-marks, design/hs-writer-marks.md) a file of the program (a test module's is the runner's, not the
+      // program's; a mutant, an export sibling or a wrapped target held as text is the program's) runs under the statement
+      // marks lane B's loader gives it (run.mjs compileWithSites, patch.mjs statementMarks): the running statement is
+      // `env.siteState.current` on the writer's draws too, so every rule keyed on it applies there (fake.mjs calledHere: a
+      // member the statement calls is callable; the site of a request, of a thrown value).
+      // LEAN_BREAK=hs-writer-marks: the branch probes alone, as before
+      const marked = !broken('hs-writer-marks') && !testModule(abs);
+      let stateName = newProbes && newProbes.abs === abs ? newProbes.stateName : '__lean_site'; while (newProbes?.abs !== abs && src.includes(stateName)) stateName += '_';
+      const sites = [];
+      const before = [...(marked ? [statementMarks(ts, abs, sites, stateName)] : []), ...(newProbes && newProbes.abs === abs ? [branchMarks(newProbes.entry.table, abs, newProbes.stateName, newProbes.entry.reach)] : [])];
+      const emit = (module, fileName = abs) => { sites.length = 0; return ts.transpileModule(src, { compilerOptions: { ...compile, module }, fileName, ...(before.length ? { transformers: { before } } : {}) }).outputText; };
       // (lane w9ea, design/w9ea-loader-failures.md) a file whose module format is CommonJS (moduleFormat: its extension,
       // else the nearest package.json `type`) and whose code uses the wrapper's names (`require`, `module.exports`,
       // `exports.x`) is read in its own format: TypeScript's CommonJS emit inside an ES module that links each literal
@@ -465,9 +478,10 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
       // decorators are observed but cannot replace the code being checked
       js = js.replace(/var __decorate = \(this && this\.__decorate\) \|\| function \(decorators, target, key, desc\) \{[\s\S]*?\n\};/,
         'var __decorate = function (decorators, target, key, desc) { var c = arguments.length, r = c < 3 ? target : desc === null ? Object.getOwnPropertyDescriptor(target, key) : desc; for (var i = decorators.length - 1; i >= 0; i--) { var d = decorators[i]; if (d) { try { c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key); } catch (e) { if (!(e && e.__isFake)) throw e; } } } return r; };');
-      compiled = { js, unitSlot, awaitFlag, commonjs, wrapper: !!wrapper, sf: ts.createSourceFile(abs, js, ts.ScriptTarget.Latest, true) };
+      compiled = { js, unitSlot, awaitFlag, commonjs, wrapper: !!wrapper, sf: ts.createSourceFile(abs, js, ts.ScriptTarget.Latest, true), ...(marked ? { marks: { src, sites, stateName } } : {}) };
       sources.set(abs, compiled);
     }
+    if (compiled.marks) { noteSource(abs, compiled.marks.src); env.siteState.files[abs] = compiled.marks.sites; ctxGlobal[compiled.marks.stateName] = env.siteState; } // the marks' state on this load's sandbox; the members each statement calls (called.mjs)
     if (compiled.wrapper) noteWorld(env, 'loader', '__dirname', 'load', 'repository');
     noteGuards(abs, activeReading, virtualFiles.has(abs) ? null : env.environmentDid); // (lane w9dl) a compiled file's guards on this load's record
     const mod = new vm.SourceTextModule(compiled.js, {
