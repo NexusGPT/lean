@@ -1752,9 +1752,10 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
   // records, which the writer restates or refuses at run), so the naming is a trap use too. The alias is a const binding of
   // the naming itself (through `as`, `!`, parentheses, `satisfies`), every reference to it in its scope (the checker's
   // symbol) is a callee, a member's object, `new`'s target or a tag, and it has one at least. Any other use (handed on,
-  // compared, `typeof`) keeps the stop. LEAN_BREAK=hs-newcode-load-alias-trap: a held global is a stop, as before
-  const aliasTrap = (n) => {
-    if (broken('hs-newcode-load-alias-trap')) return false;
+  // compared, `typeof`) keeps the stop, and so does any alias in a file the load linked. LEAN_BREAK=hs-newcode-load-alias-trap:
+  // a held global is a stop, as before
+  const aliasTrap = (n, f) => {
+    if (broken('hs-newcode-load-alias-trap') || !outsideLoad(f)) return false; // (a file the load linked: its code ran under lean's run, the stop stands as before, w9eh new_unit_test_load_linked_source)
     let e = n; while (e.parent && (ts.isAsExpression(e.parent) || ts.isNonNullExpression(e.parent) || ts.isParenthesizedExpression(e.parent) || ts.isTypeAssertionExpression(e.parent) || (ts.isSatisfiesExpression && ts.isSatisfiesExpression(e.parent))) && e.parent.expression === e) e = e.parent;
     const d = e.parent; if (!d || !ts.isVariableDeclaration(d) || d.initializer !== e || !ts.isIdentifier(d.name) || !ts.isVariableDeclarationList(d.parent) || !(d.parent.flags & ts.NodeFlags.Const)) return false;
     let sym; try { sym = checker.getSymbolAtLocation(d.name); } catch { sym = undefined; } if (!sym) return false;
@@ -1838,7 +1839,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
       if (ts.isIdentifier(n) && !bindsName(n) && !inType(n)) {
         const member = memberName(n);
         let sym; try { sym = checker.getSymbolAtLocation(n); } catch { sym = undefined; }
-        if (!sym || ambientOnly(sym)) { if (!member && worldGlobal(n.text) && !envRead(n) && !platformTrap(n, trapUse(n) || aliasTrap(n))) note(`names ${n.text} (${at(n)})`, placeOf(n, f) ?? namedOutside(n, f)); } // (lane w9cs) a name declared only ambiently (`declare const chrome`, a .d.ts) is the host's
+        if (!sym || ambientOnly(sym)) { if (!member && worldGlobal(n.text) && !envRead(n) && !platformTrap(n, trapUse(n) || aliasTrap(n, f))) note(`names ${n.text} (${at(n)})`, placeOf(n, f) ?? namedOutside(n, f)); } // (lane w9cs) a name declared only ambiently (`declare const chrome`, a .d.ts) is the host's
         else if (sym.flags & ts.SymbolFlags.Alias) {
           if (!member || ts.isPropertyAccessExpression(n.parent)) {
             const imp = sym.declarations?.[0]; let decl = imp; while (decl && !ts.isImportDeclaration(decl) && !ts.isExportDeclaration(decl) && !ts.isImportEqualsDeclaration(decl)) decl = decl.parent;
@@ -1863,7 +1864,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
           for (const d of sym.declarations ?? []) {
             const df = d.getSourceFile();
             if (unlinked(df)) continue; // (lane w9eh) a member of a class of a package lean faked, read in its source: the fake's trap answers it
-            if (!sourceOf(df)) { if (!member && worldGlobal(n.text) && !envRead(n) && !platformTrap(n, trapUse(n) || aliasTrap(n))) note(`names ${n.text} (${at(n)})`, placeOf(n, f) ?? namedOutside(n, f)); continue; } // a global the platform declares
+            if (!sourceOf(df)) { if (!member && worldGlobal(n.text) && !envRead(n) && !platformTrap(n, trapUse(n) || aliasTrap(n, f))) note(`names ${n.text} (${at(n)})`, placeOf(n, f) ?? namedOutside(n, f)); continue; } // a global the platform declares
             if (df !== f) enqueue(rootOf(d)); // a member of another file's class, a value of another file
             else if (!member && taintOf(df).has(n.text) && rootOf(d) && ts.isSourceFile(rootOf(d).parent) && !trapUse(n)) note(`${/^[aeiou]/.test(bindingKind(taintOf(df), n.text)) ? 'an' : 'a'} ${bindingKind(taintOf(df), n.text)} binding \`${n.text}\` is read without a trap (${at(n)})`, bindingKind(taintOf(df), n.text) === 'package' ? ownSpecs(taintOf(df), n.text, stubbedIn(df)) ?? importedSpecs(df) : null);
           }

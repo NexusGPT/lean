@@ -15,7 +15,9 @@ use of the alias is a member read or write: the same object read through the sam
 
 `aliasTrap(n)`: the naming is the initialiser of a const binding (through `as`, `!`, parentheses, `satisfies`), and every
 reference to that binding in its scope (the checker's symbol) is a trap use, one at least. Then the naming is a trap use,
-judged by `platformTrap` as a direct one. Any other use of the alias (handed on, compared, `typeof`) keeps the stop. A
+judged by `platformTrap` as a direct one. Any other use of the alias (handed on, compared, `typeof`) keeps the stop, and so
+does an alias in a file the unit's load linked (its code ran under lean's run; w9eh's new_unit_test_load_linked_source holds
+`const clock = Date` there and keeps its refusal: the first cut broke it, narrowed in the commit after). A
 shape of the syntax and the checker's symbols, never a file, a repository or a unit. LEAN_BREAK=hs-newcode-load-alias-trap:
 a held global is a stop, as before.
 
