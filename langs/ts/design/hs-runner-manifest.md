@@ -80,3 +80,8 @@ n8n#41990~h2 and ~h3 (unit startSink, scripts/telemetry/sink.mjs), the writer pa
 
 The checker renders a proposed test once the repository's runner passes it; its planner must run the record's `command`
 in its `cwd` (the sibling checker lane's half).
+
+The bench (`only-hs-runner-manifest-27edb592da-da08ee907c3f-1`, checker 08ee907c3f): both rows now hold startSink's
+proposed test in node:test (`runner`, `dialect`, `command`, `cwd: .github/scripts` on lean's record; h2 24/31 and 24/24
+killed, h3 25/32 and 22/22), neither int11 nor w9ez had one; the checker still runs `npx vitest run` at the root (exit
+127), so 0 hits gained and 0 lost. The checker lane da-runner-manifest (d3f618dd2b) plans the record's command in its cwd.
