@@ -6,7 +6,7 @@
 //    hunk has a witness.
 // 2. under LEAN_BREAK=w9ey-hunk-sites: WITNESS; the cap held at the labels' sites on the first input, the boundary's
 //    hunk not witnessed, no search past the draws.
-// 3. two runs byte-equal.
+// 3. two runs give the same witnesses and hunk verdicts (the time-bounded searches' counts aside).
 // --break: LEAN_BREAK=w9ey-hunk-sites on every run: part 1 fails.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -43,9 +43,12 @@ const BOUNDARY = 9, LABELS = 11, HUNKS = 9; // the candidate lines of the bounda
   const before = new Set(r.witnesses.slice(0, WITNESS_SITES).map((x) => x.where?.hunk?.id)), past = r.witnesses.slice(WITNESS_SITES).map((x) => x.where?.hunk?.id);
   ok(past.length >= 1 && new Set(past).size === past.length && past.every((id) => id !== undefined && !before.has(id)), `hunk_sites: past the cap each site held is a hunk's first (${r.witnesses.length} witnesses; before the cap ${JSON.stringify([...before])}, past it ${JSON.stringify(past)})`);
   ok(r.bound.sites?.held === r.witnesses.length && r.witnesses.length >= WITNESS_SITES, `hunk_sites: the cap is held once every hunk has a witness (${JSON.stringify(r.bound.sites)})`);
-  // 3. two runs byte-equal
+  // 3. two runs give the same witnesses and hunk verdicts (the searches' own counts are bounded by CPU time and a far
+  //    wall guard, so under a loaded host two runs may try a different number of inputs: the verdict, the sites and the
+  //    hunks' verdicts are what the rule promises, and those are compared)
+  const shape = (x) => JSON.stringify({ verdict: x.verdict, witnesses: (x.witnesses ?? []).map((w) => [w.source ?? null, w.where?.field, w.where?.lines?.candidate?.start ?? null, w.where?.hunk?.id ?? null, w.where?.hunk?.by ?? null]), hunks: (x.bound?.hunks ?? []).map((h) => [h.lines, h.verdict]) });
   const again = runUnit('hunk_sites', 'report', [], 'again');
-  ok(JSON.stringify(again) === JSON.stringify(r), 'hunk_sites: two runs byte-equal');
+  ok(shape(again) === shape(r), `hunk_sites: two runs give the same witnesses and hunk verdicts (${shape(r)} against ${shape(again)})`);
 }
 // 2. under the break: the cap ends lane B at the second hunk
 {
