@@ -1,0 +1,17 @@
+{
+  "why": "A state the unit leaves for a later step (lane hs-state, design/hs-state-later-steps.md): Runs.start takes a slot of the gate and stores a deferred whose finally gives the slot back; only a later finish(id), named by the id start returned, settles it. The candidate drops the release. One call of start shows nothing (the deferred is pending when the call ends), and the drawn programs end at the unit, so no later finish runs; a drawn id would never name the stored run. The later steps run [start, reader] for every method that reads a field start writes (live), the reader handed the string start returned: [start, finish('run-0', 10)] releases the gate on the parent only: WITNESS. Under LEAN_BREAK=hs-state-later-steps PASS-bounded.",
+  "laneBOnly": true,
+  "scope": [],
+  "equal": {},
+  "b": {
+    "Runs.start": "WITNESS"
+  },
+  "break": [
+    {
+      "mechanism": "hs-state-later-steps",
+      "b": {
+        "Runs.start": "PASS-bounded"
+      }
+    }
+  ]
+}
