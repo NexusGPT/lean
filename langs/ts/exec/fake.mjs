@@ -394,7 +394,7 @@ export class Environment {
         if (model?.call) { // a behavioural fake answers from its state (exec/fakes): the call is recorded as every call is; a call that can fail still faults on its seeded draw, as the model's own failure (a rejected promise, an error handed to the callback)
           const k = (env.calls.get(path) ?? 0) + 1; env.calls.set(path, k);
           if (!model.pure && !env.loading && env.cbDepth === 0 && env.faultDraw(`${path}()#${k}`)) { env.record('fault', path, []); const error = new Error(`fault: ${path}`); programBuilt.add(error); if (model.onFault) return model.onFault(error, args, k, path); throw error; }
-          return model.call(declaredArgs(model.params, args), thisArg, k, path);
+          return model.call(declaredArgs(model.params, args), thisArg, k, path, entry); // `entry` (lane hs-http-server): the writer's record, where a model names the functions it ran
         }
         // called with a real function first (a class or member decorator, a wrapper): the callee keeps what it was
         // given, so the result is undefined and the decorated class stays the class
@@ -417,20 +417,7 @@ export class Environment {
             else if (a && typeof a === 'object' && !a.__isFake && !Array.isArray(a)) for (const k of Object.keys(a)) if (typeof a[k] === 'function' && !a[k].__isFake) cbs.push([a[k], '.' + k, at, k]);
           }
           for (const [a, tag] of cbs) if (env.knownCallables && !/^class\s/.test(Function.prototype.toString.call(a))) env.knownCallables.push({ path: path + tag, fn: a }); // a callback handed to the environment: a program may fire it again
-          for (const [a, tag, at, key] of cbs) if (a.length <= 2 && !/^class\s/.test(Function.prototype.toString.call(a))) {
-            // a callback that recurses through the environment (a visitor over fakes, `forEachChild(node, visit)`) meets a
-            // finite world: past CB_DEPTH nested callbacks the fake runs no further callback, as its iterator yields nothing
-            // past depth 8, so the visitor returns at the leaves, the same on both sides (design/fake-recursion.md)
-            if (env.cbDepth >= CB_DEPTH) continue;
-            env.cbDepth++;
-            // (lane hs-newcode-callbacks, design/hs-newcode-callbacks.md) the run named on the call's record: which argument,
-            // the handles it was handed, whether it threw; the writer's stub runs it so (new-test.mjs worldOf, ranOnce)
-            const ran = entry?.ran ? { at, ...(key !== undefined ? { key } : {}), handles: [`${path}#cb${tag}.arg0`, `${path}#cb${tag}.arg1`] } : null;
-            if (ran) entry.ran.push(ran);
-            try { const r = a(env.fake(`${path}#cb${tag}.arg0`), env.fake(`${path}#cb${tag}.arg1`)); if (r && typeof r.then === 'function') r.catch(() => {}); }
-            catch (e) { if (e instanceof BudgetError) throw e; if (e instanceof RangeError) throw new BudgetError('stack overflow inside a callback'); env.record('callback-throw', path + tag, [String(e && e.message)]); if (ran) ran.threw = true; }
-            finally { env.cbDepth--; }
-          }
+          for (const [a, tag, at, key] of cbs) if (a.length <= 2 && !/^class\s/.test(Function.prototype.toString.call(a))) runHanded(env, path, a, tag, at, key, entry);
         }
         const answer = tspec && tspec.kind === 'method' ? env.typed(`${path}()#${k}`, tspec.returns) : env.answer(`${path}()#${k}`); // the declared return type answers, else the varied answer
         env.callAnswers?.set(`${path}()#${k}`, { value: answer, wrote });
@@ -491,6 +478,24 @@ function readAnswer(env, path, v) {
   if (env.answers && !env.loading && !broken('new-test-world')) env.answers.push({ op: 'get', path, shown: { returns: render(v) }, ...driveTag(env) });
   else if (env.loading && env.loadAnswers && env.fakeModels?.byPath.get(path)) env.loadAnswers.push({ op: 'get', path, shown: { returns: render(v) } }); // (lane w9do) a read of a behavioural model the module's load made, with what lean answered it (new-unit.mjs loadAsk)
   return v;
+}
+
+// A function the unit handed a world call, run once at the call on two handles of the world (`<call>#cb<tag>.arg0`,
+// `.arg1`), as the generic fake runs every function it is handed and as a behavioural model runs a listener it is handed
+// (exec/fakes/http.mjs: a request handler). A callback that recurses through the environment (a visitor over fakes,
+// `forEachChild(node, visit)`) meets a finite world: past CB_DEPTH nested callbacks the fake runs no further callback, as
+// its iterator yields nothing past depth 8, so the visitor returns at the leaves, the same on both sides
+// (design/fake-recursion.md). (lane hs-newcode-callbacks, design/hs-newcode-callbacks.md) the run named on the call's
+// record (`entry.ran`, when the writer keeps one): which argument, the handles it was handed, whether it threw; the
+// writer's stub runs it so (new-test.mjs worldOf, ranOnce)
+export function runHanded(env, path, a, tag, at, key, entry) {
+  if (env.cbDepth >= CB_DEPTH) return;
+  env.cbDepth++;
+  const ran = entry?.ran ? { at, ...(key !== undefined ? { key } : {}), handles: [`${path}#cb${tag}.arg0`, `${path}#cb${tag}.arg1`] } : null;
+  if (ran) entry.ran.push(ran);
+  try { const r = a(env.fake(`${path}#cb${tag}.arg0`), env.fake(`${path}#cb${tag}.arg1`)); if (r && typeof r.then === 'function') r.catch(() => {}); }
+  catch (e) { if (e instanceof BudgetError) throw e; if (e instanceof RangeError) throw new BudgetError('stack overflow inside a callback'); env.record('callback-throw', path + tag, [String(e && e.message)]); if (ran) ran.threw = true; }
+  finally { env.cbDepth--; }
 }
 
 // The iteration methods a fake answers like an array. Called with a function, the fake is read as an array: its length

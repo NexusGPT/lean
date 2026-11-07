@@ -47,6 +47,9 @@ export function nodeCallback(env, path, cb, run) {
 // a list the unit receives: an array of the unit's realm when the sandbox made one (`instanceof Array` holds there)
 export const listOf = (env, xs) => (env.realm?.Array ? env.realm.Array.from(xs) : [...xs]);
 export const recordOf = (env, o) => (env.realm?.Object ? Object.assign(new env.realm.Object(), o) : { ...o });
+// (lane hs-http-server) a handle of the world a model made (a server `createServer` answered): its members are the model's
+// (`inst.entry(member)`, fakes/index.mjs modelAt), every operation on it recorded as on every handle
+export function modelHandle(env, path, inst) { ((env.fakeModels ??= { byPath: new Map(), state: new Map() }).handles ??= new Map()).set(path, inst); }
 export const methodOf = (name, fn) => worldFunction(name, fn); // called at run time: fake.mjs imports this module, so its bindings are read late
 
 // an entry table: `calls` name -> function (pure ones never fault; `faults` name -> how a drawn fault reaches the unit,

@@ -1,0 +1,6 @@
+{
+ "why": "lane hs-http-server (design/hs-http-server.md): a unit that creates a server, waits for listen and answers from the bound server. lean's model of node:http (exec/fakes/http.mjs) answers createServer with a server handle whose members the model holds: listen binds and calls its callback after the job, address() answers { address, family, port }, listening the bound state; the request handler runs once at the call on the world's request and a response whose setHeader and writeHead answer the response. The writer restates the server as the handle createServer made (its stub runs the handler, listen's stub runs the callback after the job). LEAN_BREAK=hs-http-server: no model answers a server member, createServer's answer is the generic proxy's, listen's callback is never run by a stub, no test.",
+ "candidateOnly": [
+  { "file": "server.ts", "unit": "startEcho", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "Promise.resolve().then(() => { try { const r = args[2](", "check": { "failed": 0, "world": 0 } }] }
+ ]
+}

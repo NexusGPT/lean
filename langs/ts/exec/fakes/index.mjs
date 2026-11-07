@@ -19,7 +19,9 @@ import { timersModel, timersPromisesModel } from './timers.mjs';
 import { processModel } from './process.mjs';
 import { consoleModel } from './console.mjs';
 import { bufferModel } from './buffer.mjs';
+import { broken } from '../../break.mjs';
 import { osModel } from './os.mjs';
+import { httpModel, httpsModel, netModel } from './http.mjs';
 
 // a specifier, with or without `node:`, to its model and the member chain it opens at
 const MODULES = {
@@ -32,6 +34,7 @@ const MODULES = {
   console: [consoleModel, ''],
   buffer: [bufferModel, ''],
   os: [osModel, ''],
+  http: [httpModel, '', 'hs-http-server'], https: [httpsModel, '', 'hs-http-server'], net: [netModel, '', 'hs-http-server'], // (lane hs-http-server) LEAN_BREAK=hs-http-server: the recording proxy alone, as before
 };
 export const MODELLED = Object.keys(MODULES);
 const SPEC = new RegExp(`^module:(?:node:)?(${MODELLED.slice().sort((a, b) => b.length - a.length).map((m) => m.replace('/', '\\/')).join('|')})(?=\\.|$)(.*)$`);
@@ -46,7 +49,8 @@ export function memberOf(path) {
   let rest = m[2].replace(/^\.default(?=\.|$)/, ''); // an interop default is the module itself
   if (rest.startsWith('.')) rest = rest.slice(1);
   if (rest.includes('(') || rest.includes('#') || rest.includes('[')) return null;
-  const [model, prefix] = MODULES[m[1]];
+  const [model, prefix, row] = MODULES[m[1]];
+  if (row && broken(row)) return null;
   return { model, member: prefix + rest, viaDefault };
 }
 
@@ -65,6 +69,9 @@ export function modelAt(env, path) {
     // the module itself: reached through its interop default it is a namespace, quiet when the whole module is (a pure
     // module's object is no request); reached by its own path it is the recording fake as before
     entry = at.member === '' ? (at.viaDefault && inst.quietModule ? { object: true, quiet: true } : null) : inst.entry(at.member) ?? null;
+  } else if (memo.handles && !broken('hs-http-server')) { // (lane hs-http-server) a member of a handle a model made (common.mjs modelHandle)
+    const i = path.lastIndexOf('.'), h = i > 0 ? memo.handles.get(path.slice(0, i)) : null;
+    if (h && /^[A-Za-z_$][\w$]*$/.test(path.slice(i + 1))) entry = h.entry(path.slice(i + 1)) ?? null;
   }
   memo.byPath.set(path, entry);
   return entry;
