@@ -21,3 +21,11 @@ a repository or a unit. `LEAN_BREAK=w9es-host-stub-names`: fetch alone, as befor
 `tests/pairs/new_unit_test_names_clock`: `stamped` reads the clock through a helper when its argument is not positive.
 Before: `new:coverage` (the unit's reach: names Date), no test. With the rule: `new:proposed-test`, the clock stubbed where a
 case read it. Under the break: refused again.
+
+## The boundary of lane w9cs's rule 3, moved
+
+Lane w9cs let a host global named through a trap pass (`process.platform`, `process.cwd()`) and kept the stop for one held
+as a value (`typeof process`, `v instanceof Date`: pair `world_host_trap`, `hasProcess`). With a stub kind on the row the
+value is no stop either: whatever the unit reads of it at run is a trapped request the test restates, and a value it hands
+out or keeps in its outcome is lean's handle, which the writer refuses at run as it refuses any. So `hasProcess` gets a
+test (`expect(hasProcess()).toEqual(true)`, true under Node's runners as under lean); the pair's expectation moved with it.
