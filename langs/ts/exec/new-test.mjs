@@ -323,6 +323,29 @@ function madeHandle(a, surface) {
   const h = v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 1 && typeof v.$fake === 'string' ? v.$fake : null;
   return h && [`${a.path}(`, `${a.path}#`].some((x) => h.startsWith(x)) ? h : null; // the handle this request made, named after it
 }
+// ----- (lane hs-receiver-fields, design/hs-receiver-fields.md) a value that holds handles named below the read that answered it -----
+// lean answers a member of a handle the test restates (a field of the receiver the test builds, `this.connections`; a member
+// of an input) by its declared type, and a value of a type that is in part a service holds lean's handles inside it: a Map
+// whose values are handles (`this.connections<v0>`, a map's value), a promise settled with one, a typed context whose deep
+// members are (`this.ctx.liveSessions<v0>.files<v1>`), a call's payload resolved with one in a field (`client.command()#1.payload`).
+// Each such handle is named below the request that answered it, so it is that request's own: one more made handle,
+// restated as the literal of the reads the case made of it (inputsOf; none: `{}`), the answer printed with it by name, as
+// madeHandle restates an answer that is one handle. A handle the value holds that is named otherwise stays a value no test
+// restates. The case is re-observed on the literals (w9eb `receiver`, `answered-handle`), which keeps it only where they
+// give lean's outcome. LEAN_BREAK=hs-receiver-fields: such a value is refused, as before
+const BELOW = ['.', '<', '[', '(', '#'];
+function heldHandles(a, surface, shown) {
+  if (broken('hs-receiver-fields') || !shown || !(surface.kind === 'input' ? a.op === 'get' || a.op === 'call' : (a.op === 'call' || a.op === 'new') && MADE_SURFACES.has(surface.kind))) return [];
+  const out = [];
+  const walk = (v, d) => {
+    if (!v || typeof v !== 'object' || d > 12) return;
+    if (Array.isArray(v)) { v.forEach((x) => walk(x, d + 1)); return; }
+    if (typeof v.$fake === 'string') { if (Object.keys(v).length === 1 && BELOW.some((x) => v.$fake.startsWith(`${a.path}${x}`)) && !out.includes(v.$fake)) out.push(v.$fake); return; }
+    Object.values(v).forEach((x) => walk(x, d + 1));
+  };
+  walk(shown, 0);
+  return out;
+}
 
 // whether the case asked the world beyond its spied callbacks' calls: a request, an answer, armed work, a static reach
 // (lane w9do, design/w9do-load-answers.md rule 1) the requests that closed the load stubs (new-unit.mjs unitWorld `closedBy`, or
@@ -410,6 +433,7 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
     if (surface.kind === 'clock' && surface.read === 'string') return { refused: `call ${a.path}: the clock read as a string`, entry: a };
     const madeNow = madeHandle(a, surface) ?? surface.holds;
     if (madeNow) { made.push(madeNow); shown = inputArgs(shown, [madeNow]); } // (lane w9cs3 rule 2; lane w9ed: a member held as a value)
+    { const hs = heldHandles(a, surface, shown); if (hs.length) { for (const h of hs) if (!made.includes(h)) made.push(h); shown = inputArgs(shown, hs); } } // (lane hs-receiver-fields) the handles a value holds below its request
     // (lane hs-http-server, design/hs-http-server.md) an answer that is a handle the case restates already (an input's, one
     // the world made: a response whose `setHeader` answers the response, a server whose `listen` answers the server) is
     // that literal, the same object in the test as in lean's run (fake.mjs keeps one handle per path).
@@ -664,7 +688,7 @@ function inputsOf(c, D, before, targets, out, typed = false) {
       else { if (have && !have.$calls) throw new Error(`${a.path}: a member both read and called`); (node.$node[last] ??= { $calls: [] }).$calls.push(a); out.stubs++; }
     }
     const inner = [...names].filter(([r]) => r !== root && (r.startsWith(`${root}.`) || r.startsWith(`${root}[`)));
-    for (const [r, n] of inner) { const rest = r.slice(root.length), segs = segmentsOf(rest) ?? (broken('w9eq-method-stubs') ? rest.slice(1).split('.') : null); if (!segs) continue; let node = tree; for (const sgm of segs.slice(0, -1)) node = (node.$node[sgm] ??= { $node: {}, $path: pathOf(node.$path, sgm) }); node.$node[segs.at(-1)] = { $ref: n }; } // (lane w9eq) a handle below the root at no member's path (a map's value `<v1>`, a call's `(`) is its own literal, no member of the outer one
+    for (const [r, n] of inner) { const rest = r.slice(root.length), segs = segmentsOf(rest) ?? (broken('w9eq-method-stubs') ? rest.slice(1).split('.') : null); if (!segs) continue; let node = tree; for (const sgm of segs.slice(0, -1)) { node = (node.$node[sgm] ??= { $node: {}, $path: pathOf(node.$path, sgm) }); if (!node.$node && !broken('hs-receiver-fields')) break; } if (!node.$node && !broken('hs-receiver-fields')) continue; node.$node[segs.at(-1)] = { $ref: n }; } // (lane w9eq) a handle below the root at no member's path (a map's value `<v1>`, a call's `(`) is its own literal, no member of the outer one; (lane hs-receiver-fields) one inside a member read as a value (`this.ctx.logger` in `this.ctx`'s value) is that value's, printed in it by name
     const name = names.get(root);
     const item = (k, v, expr) => {
       if (v.$ref) return v.$ref;

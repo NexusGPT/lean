@@ -1,0 +1,6 @@
+{
+ "why": "lane hs-receiver-fields (design/hs-receiver-fields.md): a class member that reads fields of the receiver the test builds which lean answered with values holding its handles (`this.connections`, a Map whose values are connections, `this.connections<v0>`; `this.ctx`, a context whose `logger` is one, `this.ctx.logger`) gets a test whose receiver holds those values with each handle restated as the literal of the reads the case made of it (`new Map([[\"…\", input_this_connections_v0_]])`, the client's `command` a mock with lean's answers, the logger's `log` one too). Before (67b8310b39) every draw that read such a field was refused (the world answered a value no test restates) and the test stayed below the bar. LEAN_BREAK=hs-receiver-fields: below the bar again.",
+ "candidateOnly": [
+  { "file": "candidate.ts", "unit": "Relay.send", "verdict": "NEW", "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "connections: new Map([[", "statements": { "missed": [] }, "world": { "surfaces": ["answered-handle", "input", "receiver"] }, "check": { "failed": 0, "world": 0 } }] }
+ ]
+}
