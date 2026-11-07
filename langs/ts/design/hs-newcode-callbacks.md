@@ -52,4 +52,11 @@ no test (every case refused).
 
 ## Measured
 
-See the lane's final report for the bench numbers per id (`/root/lanes/hs-newcode-callbacks/final.md`).
+The bench (hour.py --only, checker 08ee907c3f, lean 8cc16c6afb): gemini-cli#27631~h3 moves from new-code/no-test
+(`forEachChild: the unit hands the world a function`) to new-code/test-proposed, a lean:new-unit-test comment on the
+mutant that the PR instance has no record of (the writer on the PR head's file proposes none). It is not a hit: the
+statement holding the edit's line (229, the helper-call branch) is never completed, because lean's fake answers
+`node.expression.text` from its fixed menu, never the helper name the guard compares against. n8n#41990~h2/h3 move
+from the callback stop to below the bar (17 of 31 statements: lean's fake answers `createServer(cb)` with no server).
+The other ids of the lane (n8n#41805~h1, cline#14078~h1, n8n#42438~h3) are unchanged, as they are other shapes. No hit
+was lost on them. No-regression suite: at its known state.
