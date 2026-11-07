@@ -1511,7 +1511,8 @@ const worldGlobal = (name) => isWorldGlobal(name) || (name === 'Buffer' && broke
 // (lane w9cs, design/w9cs-world-model.md rule 3) generalised to every world global the sandbox answers (process, fetch, the
 // storage, the platform's objects): a naming through a trap is a request the run records, never a stop.
 // LEAN_BREAK=w9cs-world-trap: every naming of one is the stop, as before
-const platformTrap = (n) => trapUse(n) && (platformAnswered(n.text) ? BEHAVIOURAL && !broken('w9co-platform-reach') && hostObjects(activeReading) && trapAnswered(n.text) : trapAnswered(n.text));
+// (lane hs-newcode-load) `used`: the naming is a trap use, directly or through a const alias (unitWalk aliasTrap)
+const platformTrap = (n, used = trapUse(n)) => used && (platformAnswered(n.text) ? BEHAVIOURAL && !broken('w9co-platform-reach') && hostObjects(activeReading) && trapAnswered(n.text) : trapAnswered(n.text));
 // (lane w9bg) `process.env.NAME` (or `process.env[k]`): a member read of the environment, a trap that answers the
 // variable (fake.mjs, process model), which a test stubs by its value (new-test.mjs surfaceOf `env`); the global named
 // so is no world value read without a trap. LEAN_BREAK=new-test-env: every naming of process is world, as before
@@ -1745,6 +1746,24 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
   const outsideLoad = unloadedOf(loaded, start.getSourceFile(), new Set()); // a source file the load's graph does not hold (the graph known)
   const atFileLoad = (spec, f) => (spec !== null && !faked.has(spec) && !broken('hs-newcode-load-unloaded-package') && outsideLoad(f) && !quietModule(spec) && surfaceOf(spec, f).package && ['package', 'undeclared'].includes(surfaceOf(spec, f).kind ?? 'package') ? [spec] : null);
   const stubbedIn = (f) => ({ has: (s) => faked.has(s) || !!atFileLoad(s, f) }); // the packages a stub at load restates for a read in file f
+  // (lane hs-newcode-load, design/hs-newcode-load-alias-trap.md) a world global held under a const alias whose every use is a
+  // trap use (`const scope = global as any; if (!scope.x) scope.x = …; return scope.x`, typeorm's getMetadataArgsStorage) is
+  // the same object read through the same traps as a direct member read (`global.x`, w9cs rule 3: a request the run
+  // records, which the writer restates or refuses at run), so the naming is a trap use too. The alias is a const binding of
+  // the naming itself (through `as`, `!`, parentheses, `satisfies`), every reference to it in its scope (the checker's
+  // symbol) is a callee, a member's object, `new`'s target or a tag, and it has one at least. Any other use (handed on,
+  // compared, `typeof`) keeps the stop. LEAN_BREAK=hs-newcode-load-alias-trap: a held global is a stop, as before
+  const aliasTrap = (n) => {
+    if (broken('hs-newcode-load-alias-trap')) return false;
+    let e = n; while (e.parent && (ts.isAsExpression(e.parent) || ts.isNonNullExpression(e.parent) || ts.isParenthesizedExpression(e.parent) || ts.isTypeAssertionExpression(e.parent) || (ts.isSatisfiesExpression && ts.isSatisfiesExpression(e.parent))) && e.parent.expression === e) e = e.parent;
+    const d = e.parent; if (!d || !ts.isVariableDeclaration(d) || d.initializer !== e || !ts.isIdentifier(d.name) || !ts.isVariableDeclarationList(d.parent) || !(d.parent.flags & ts.NodeFlags.Const)) return false;
+    let sym; try { sym = checker.getSymbolAtLocation(d.name); } catch { sym = undefined; } if (!sym) return false;
+    const scope = d.parent.parent?.parent; if (!scope) return false; // the block or the file the declaring statement stands in
+    let uses = 0, held = false;
+    const look = (x) => { if (held) return; if (ts.isIdentifier(x) && x !== d.name && x.text === d.name.text) { let s2; try { s2 = checker.getSymbolAtLocation(x); } catch { s2 = undefined; } if (s2 === sym) { uses++; if (!trapUse(x)) held = true; } } ts.forEachChild(x, look); };
+    look(scope);
+    return !held && uses > 0;
+  };
   // (lane hs-newcode-load, design/hs-newcode-load-loader-place.md) a loader name (__filename, __dirname) read free in a file
   // of the reach other than the unit's own is that file's own place: lean's loader binds it to the file's path (world.mjs
   // wrapperPrelude, run.mjs's CommonJS wrapper), and the test's runner gives the same file the same place when the test
@@ -1811,7 +1830,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
       if (ts.isIdentifier(n) && !bindsName(n) && !inType(n)) {
         const member = memberName(n);
         let sym; try { sym = checker.getSymbolAtLocation(n); } catch { sym = undefined; }
-        if (!sym || ambientOnly(sym)) { if (!member && worldGlobal(n.text) && !envRead(n) && !platformTrap(n)) note(`names ${n.text} (${at(n)})`, placeOf(n, f)); } // (lane w9cs) a name declared only ambiently (`declare const chrome`, a .d.ts) is the host's
+        if (!sym || ambientOnly(sym)) { if (!member && worldGlobal(n.text) && !envRead(n) && !platformTrap(n, trapUse(n) || aliasTrap(n))) note(`names ${n.text} (${at(n)})`, placeOf(n, f)); } // (lane w9cs) a name declared only ambiently (`declare const chrome`, a .d.ts) is the host's
         else if (sym.flags & ts.SymbolFlags.Alias) {
           if (!member || ts.isPropertyAccessExpression(n.parent)) {
             const imp = sym.declarations?.[0]; let decl = imp; while (decl && !ts.isImportDeclaration(decl) && !ts.isExportDeclaration(decl) && !ts.isImportEqualsDeclaration(decl)) decl = decl.parent;
@@ -1836,7 +1855,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
           for (const d of sym.declarations ?? []) {
             const df = d.getSourceFile();
             if (unlinked(df)) continue; // (lane w9eh) a member of a class of a package lean faked, read in its source: the fake's trap answers it
-            if (!sourceOf(df)) { if (!member && worldGlobal(n.text) && !envRead(n) && !platformTrap(n)) note(`names ${n.text} (${at(n)})`, placeOf(n, f)); continue; } // a global the platform declares
+            if (!sourceOf(df)) { if (!member && worldGlobal(n.text) && !envRead(n) && !platformTrap(n, trapUse(n) || aliasTrap(n))) note(`names ${n.text} (${at(n)})`, placeOf(n, f)); continue; } // a global the platform declares
             if (df !== f) enqueue(rootOf(d)); // a member of another file's class, a value of another file
             else if (!member && taintOf(df).has(n.text) && rootOf(d) && ts.isSourceFile(rootOf(d).parent) && !trapUse(n)) note(`${/^[aeiou]/.test(bindingKind(taintOf(df), n.text)) ? 'an' : 'a'} ${bindingKind(taintOf(df), n.text)} binding \`${n.text}\` is read without a trap (${at(n)})`, bindingKind(taintOf(df), n.text) === 'package' ? ownSpecs(taintOf(df), n.text, stubbedIn(df)) ?? importedSpecs(df) : null);
           }
