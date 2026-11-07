@@ -1,0 +1,7 @@
+{
+ "why": "lane w9ez (design/w9ez-aligned-trace.md): close drops one request of three (the candidate no longer flushes), open adds one. Both are WITNESS with the mechanism and under LEAN_BREAK=w9ez-aligned-trace alike; the site of the dropped request moves from the next request's line (index by index: nine lines below the change) to the dropped request's own parent line, with no candidate record (tests/w9ez-aligned-trace.mjs).",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": { "close": "WITNESS", "open": "WITNESS" }
+}

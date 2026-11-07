@@ -2076,7 +2076,7 @@ async function runPairOnce(opts) {
     return revertedTexts.get(id);
   };
   const revertedRuns = new Map(); // per input (draw, recipe, world) and hunk: the sites at which the candidate with that hunk reverted differs from the candidate
-  const siteOf = (where) => JSON.stringify([where?.field ?? null, where?.lines?.candidate?.start ?? where?.lines?.candidate?.line ?? null]); // a site as the reversions compare it: the field and the candidate's statement (the reverted side's own lines are not the parent's)
+  const siteOf = (where) => JSON.stringify([where?.field ?? null, where?.lines?.candidate?.start ?? where?.lines?.candidate?.line ?? parentLineOf(where)]); // a site as the reversions compare it: the field and the candidate's statement (the reverted side's own lines are not the parent's); a call the candidate drops, by its parent statement (lane w9ez)
   const causeByReversion = async (run, cands) => {
     const key = JSON.stringify([run.i, run.recipe ? recipeText(run.recipe) : null, run.world ?? null]);
     if (revertedRuns.has(key)) return revertedRuns.get(key);
@@ -2604,13 +2604,17 @@ function siteLines(site) {
   if (!site) return null;
   return { file: site.file, start: site.start, end: site.end, text: site.text ?? '' };
 }
+// (lane w9ez) the place of a difference whose candidate record is absent (a call the candidate drops): the parent's
+// statement, named as such so no candidate line is taken for it; null under the break, as before
+export const parentLineOf = (where) => { const p = where?.lines?.parent; const l = p?.start ?? p?.line ?? null; return l === null || broken('w9ez-aligned-trace') ? null : `parent ${l}`; };
 export function firstDifference(a, b, only = null) {
   const where = differenceField(a, b, only);
   if (!where) return null;
   const trace = where.field === 'trace';
-  let parentSite = trace ? a.trace[where.index]?.site : a.site;
-  let candidateSite = trace ? b.trace[where.index]?.site : b.site;
-  let kind = trace ? (!a.trace[where.index] ? 'effect; parent record absent' : !b.trace[where.index] ? 'effect; candidate record absent' : 'effect') : where.field === 'outcome' ? 'completion' : 'completion fallback';
+  const pi = trace ? (where.pi !== undefined ? where.pi : where.index) : null, ci = trace ? (where.ci !== undefined ? where.ci : where.index) : null; // (lane w9ez) each side's own event, or none
+  let parentSite = trace ? (pi === null ? null : a.trace[pi]?.site) : a.site;
+  let candidateSite = trace ? (ci === null ? null : b.trace[ci]?.site) : b.site;
+  let kind = trace ? (pi === null || !a.trace[pi] ? 'effect; parent record absent' : ci === null || !b.trace[ci] ? 'effect; candidate record absent' : 'effect') : where.field === 'outcome' ? 'completion' : 'completion fallback';
   if (where.field === 'pending') {
     let i = 0; while (i < Math.max(a.pending.length, b.pending.length) && JSON.stringify(a.pending[i]) === JSON.stringify(b.pending[i])) i++;
     if (a.pending[i]?.site && b.pending[i]?.site) { parentSite = a.pending[i].site; candidateSite = b.pending[i].site; kind = 'pending arm'; }
@@ -2668,11 +2672,23 @@ function laterDrives(a, b) {
 // names a candidate statement no field before it named (fieldDifferences). Traces past TRACE_REGION_EVENTS events keep
 // the first difference alone. LEAN_BREAK=hunk-trace-regions: the first alone
 const TRACE_REGION_EVENTS = 2000;
+const traceText = (t) => t.map((e) => JSON.stringify(e).replace(/\n/g, ' ')).join('\n');
+// (lane w9ez, design/w9ez-aligned-trace.md) the first difference of two traces, aligned as the later regions are (the
+// line diff of the events as texts, traceRegions): the first hunk's first event on each side, or none on the side whose
+// record is absent (a call one side makes and the other does not). Read index by index, a call the candidate drops was
+// held against the candidate's next call and sited at that call's statement: another hunk's line, or lines away from
+// the change; now it is sited at its own statement on the side that holds it. Traces past TRACE_REGION_EVENTS keep the
+// index-wise first difference. LEAN_BREAK=w9ez-aligned-trace: index by index, as before
+function alignedFirst(x, y) {
+  if (broken('w9ez-aligned-trace') || x.length > TRACE_REGION_EVENTS || y.length > TRACE_REGION_EVENTS) return null;
+  const h = changedLines(traceText(x), traceText(y), 400).hunks?.[0];
+  return h ? { pi: h.parent ? h.parent[0] - 1 : null, ci: h.candidate ? h.candidate[0] - 1 : null } : null;
+}
 function traceRegions(a, b) {
   if (broken('hunk-trace-regions')) return [];
   const x = a.trace ?? [], y = b.trace ?? [];
   if (x.length > TRACE_REGION_EVENTS || y.length > TRACE_REGION_EVENTS) return [];
-  const text = (t) => t.map((e) => JSON.stringify(e).replace(/\n/g, ' ')).join('\n');
+  const text = traceText;
   const ch = changedLines(text(x), text(y), 400);
   return (ch.hunks ?? []).slice(1).map((h) => {
     const i = h.parent ? h.parent[0] - 1 : null, j = h.candidate ? h.candidate[0] - 1 : null, p = i !== null ? x[i] : null, c = j !== null ? y[j] : null;
@@ -2682,7 +2698,7 @@ function traceRegions(a, b) {
 export function fieldDifferences(a, b) {
   const all = DIFFERENCE_FIELDS.flatMap((k) => { const w = firstDifference(a, b, k); return !w ? [] : k === 'drives' ? [w, ...laterDrives(a, b)] : k === 'trace' ? [w, ...traceRegions(a, b)] : [w]; });
   if (['w8n-fields', 'w8n-all-sites'].includes(process.env.LEAN_BREAK)) return all.slice(0, 1); // the second restores the earlier rule whole
-  const lineOf = (w) => w.lines?.candidate?.start ?? w.lines?.candidate?.line ?? null, seen = new Set();
+  const lineOf = (w) => w.lines?.candidate?.start ?? w.lines?.candidate?.line ?? parentLineOf(w), seen = new Set(); // (lane w9ez) a call the candidate drops: its parent statement names the place
   return all.filter((w, j) => { const l = lineOf(w); if (j === 0) { seen.add(l); return true; } if (l === null || seen.has(l)) return false; seen.add(l); return true; });
 }
 function differenceField(a, b, only = null) {
@@ -2690,7 +2706,11 @@ function differenceField(a, b, only = null) {
     if (only && k !== only) continue;
     const x = JSON.stringify(a[k]), y = JSON.stringify(b[k]);
     if (x !== y) {
-      if (k === 'trace') { let i = 0; while (i < Math.max(a.trace.length, b.trace.length) && JSON.stringify(a.trace[i]) === JSON.stringify(b.trace[i])) i++; return { field: k, index: i, parent: a.trace[i] ?? null, candidate: b.trace[i] ?? null }; }
+      if (k === 'trace') {
+        const f = alignedFirst(a.trace ?? [], b.trace ?? []); // (lane w9ez) the aligned first difference; pi, ci: the event index on each side, null for an absent record (kept on the record only when they part)
+        if (f) return { field: k, index: f.ci ?? f.pi, ...(f.pi === f.ci ? {} : { pi: f.pi, ci: f.ci }), parent: f.pi === null ? null : a.trace[f.pi] ?? null, candidate: f.ci === null ? null : b.trace[f.ci] ?? null };
+        let i = 0; while (i < Math.max(a.trace.length, b.trace.length) && JSON.stringify(a.trace[i]) === JSON.stringify(b.trace[i])) i++; return { field: k, index: i, parent: a.trace[i] ?? null, candidate: b.trace[i] ?? null };
+      }
       if (k === 'drives') { const x = a.drives ?? [], y = b.drives ?? []; let i = 0; while (i < Math.max(x.length, y.length) && JSON.stringify(x[i]) === JSON.stringify(y[i])) i++; const h = (x[i] ?? y[i])?.$fn ?? null; return { field: k, index: i, handle: h, drive: h ? { called: `${h} on the drawn ${Array.from({ length: DRIVE_ARGS }, (_, j) => `drive${h}.arg${j}`).join(', ')}, this drive${h}.this`, args: (x[i] ?? y[i])?.args ?? null } : null, parent: x[i] ?? null, candidate: y[i] ?? null }; } // a function both sides handed out at one position does something else when called: the drive is the input
       if (k === 'heap') { const h = a.heap ?? {}, g = b.heap ?? {}; for (const part of ['roots', 'outcome', 'own']) if (JSON.stringify(h[part]) !== JSON.stringify(g[part])) return { field: 'heap', part }; const n = Math.max((h.heap ?? []).length, (g.heap ?? []).length); for (let j = 0; j < n; j++) if (JSON.stringify((h.heap ?? [])[j]) !== JSON.stringify((g.heap ?? [])[j])) return { field: 'heap', object: j, anchor: j < (h.anchors ?? 0), parent: (h.heap ?? [])[j] ?? null, candidate: (g.heap ?? [])[j] ?? null }; return { field: 'heap' }; }
       return { field: k };

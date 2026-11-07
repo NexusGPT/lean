@@ -8,8 +8,11 @@ export const WITNESS_SHARE = 0.25; // past its first witness, lane B draws for a
 // `where.reach` (design/w9i-reach.md): the changed statements a witness completed that no witness kept before it had;
 // a witness kept for them alone is its own site, so its key names them
 export function siteKey(where) {
-  const w = where ?? {}, site = w.lines?.candidate;
-  return JSON.stringify([w.field ?? null, w.parent?.op ?? null, w.candidate?.op ?? null, site?.start ?? site?.line ?? null, ...(w.reach ? [w.reach] : [])]);
+  const w = where ?? {}, site = w.lines?.candidate, par = w.lines?.parent;
+  // (lane w9ez) a difference whose candidate record is absent (a call the candidate drops) is a site of its own, at its
+  // parent statement; under LEAN_BREAK=w9ez-aligned-trace such sites share one key, as before
+  const line = site?.start ?? site?.line ?? ((par?.start ?? par?.line) !== undefined && (par?.start ?? par?.line) !== null && !(process.env.LEAN_BREAK ?? '').split(',').includes('w9ez-aligned-trace') ? `parent ${par.start ?? par.line}` : null);
+  return JSON.stringify([w.field ?? null, w.parent?.op ?? null, w.candidate?.op ?? null, line, ...(w.reach ? [w.reach] : [])]);
 }
 
 // a difference lane B found: kept when its site is new; true when the run holds enough and should stop drawing.
