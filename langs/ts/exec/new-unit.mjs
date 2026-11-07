@@ -20,7 +20,7 @@ import { specOf, argsFor, HANDED_CALL } from './spec.mjs';
 import { inputsFor } from './gen.mjs';
 import { branchTable, reachTable, probeKeys, branchMarks, unitBranches, changesOf, applyRecipe, SEARCH_SHARE } from './search.mjs';
 import { setProbes, unitSecondsValue } from './run.mjs';
-import { writeNewTest } from './new-test.mjs';
+import { writeNewTest, stubbedByName } from './new-test.mjs'; // (lane hs-newcode-load) stubbedByName: the writer's table of globals a test stubs by name, read by the reach walk (STUB_NAMES)
 import { netMode, denyNetwork, networkDenied, sandboxEntry } from './net-deny.mjs';
 import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
 import { makeReach } from '../reach.mjs'; // the code a unit's run executes (unitWorld)
@@ -1883,7 +1883,12 @@ export function wrapWalk(w, loaded) { // exported for tests/new-unit-test.mjs (w
 const REACH_FIRST_OWNERS = 2048; // (lane w9dy2) the owners the walk reads in the draws before its first three entries
 const FIRST_UNREAD = `the reach not read whole (its walk stopped before its first three entries, past ${REACH_FIRST_OWNERS} owners)`;
 const REACH_OWNERS = 64; // (lane w9cq) the owners the walk reads past its first three entries (design/w9cq-load-time-world-values.md)
-const STUB_NAMES = /^names fetch \(/; // a global the writer stubs by name (new-test.mjs STUB_GLOBALS): it does not close the walk
+// a global the writer stubs by name (new-test.mjs stubbedByName): it does not close the walk
+// (lane hs-newcode-load, design/hs-newcode-load-walk-stub-names.md) the walk reads the writer's own table (w9es: every host
+// global whose row names a stub kind, Date the clock, Math the random spy, process a member), as loadsOf and worldOf read it,
+// so `names Date` in a method the reach meets neither stops the walk past its first entries nor names a closer of the load
+// stubs. Before, the walk held fetch alone. LEAN_BREAK=hs-newcode-load-walk-stub-names: fetch alone, as before
+const STUB_NAMES = { test: (e) => { const m = /^names ([A-Za-z_$][\w$]*) \(/.exec(e); return !!m && (broken('hs-newcode-load-walk-stub-names') ? m[1] === 'fetch' : stubbedByName(m[1])); } };
 // (lane w9cq) the packages loading asked past the linker's reads, each by the specifier the run linked it under; null
 // when loading asked anything else (a global, the clock, a builtin no import names), which no module stub answers
 // (lane w9do, design/w9do-load-answers.md) read whole: `specs` (null when any entry closes the load stubs), `closed` (every

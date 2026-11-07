@@ -133,8 +133,9 @@ const STUB_GLOBALS = new Set(['fetch']); // a global the unit's static reach nam
 // HOST_ROWS: Date the clock, Math random, process, crypto and performance a member, console the output, fetch a global) is
 // answered by that stub when the run reads it (the clock set, the member defined, the global stubbed), so the entry alone
 // is no refusal of the case and no closer of the load stubs; a row with no stub kind (a timer, storage, the window) is
-// refused as before. LEAN_BREAK=w9es-host-stub-names: fetch alone, as before
-const stubbedByName = (g) => STUB_GLOBALS.has(g) || (!broken('w9es-host-stub-names') && Object.hasOwn(HOST_ROWS, g) && HOST_ROWS[g].stub !== null);
+// refused as before. LEAN_BREAK=w9es-host-stub-names: fetch alone, as before. (lane hs-newcode-load) exported: the reach
+// walk reads the same table (new-unit.mjs STUB_NAMES)
+export const stubbedByName = (g) => STUB_GLOBALS.has(g) || (!broken('w9es-host-stub-names') && Object.hasOwn(HOST_ROWS, g) && HOST_ROWS[g].stub !== null);
 const STUB_TAGS = new Set(['$input', '$undefined','$nan', '$negativeZero', '$infinity', '$bigint', '$date', '$regex', '$map', '$set', '$error', '$promise', '$response', '$fields']);
 // a rendered value toSource prints as the value itself (no handle of lean's world, no rendering of a platform object it does not print)
 export function stubPrintable(v, depth = 0) {
