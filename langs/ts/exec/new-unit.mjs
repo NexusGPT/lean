@@ -1598,7 +1598,18 @@ function unlinkedOf(loaded, startFile) {
   const linked = new Set(loaded.graph.map((f) => path.resolve(f)));
   if (!linked.has(path.resolve(startFile.fileName))) return () => false;
   const faked = [...(loaded.fakes ?? [])];
-  return (f) => { if (!sourceOf(f) || linked.has(path.resolve(f.fileName))) return false; const name = packageNameOf(path.dirname(path.resolve(f.fileName))); return !!name && faked.some((s) => s === name || s.startsWith(`${name}/`)); };
+  const own = packageNameOf(path.dirname(path.resolve(startFile.fileName))); // (lane w9ew) the unit's own package
+  return (f) => {
+    if (!sourceOf(f) || linked.has(path.resolve(f.fileName))) return false;
+    const name = packageNameOf(path.dirname(path.resolve(f.fileName)));
+    if (!name) return false;
+    if (faked.some((s) => s === name || s.startsWith(`${name}/`))) return true;
+    // (lane w9ew, design/w9ew-unlinked-package.md) a file of another package the load never linked at all: the checker
+    // reaches it through an import the compiler erases (`import type`, a name used as a type), so no module of that
+    // package was loaded and none of its code runs; a read of its member at run is a trapped request, as for a faked
+    // package's source. The unit's own package stays read as before. LEAN_BREAK=w9ew-unlinked-package: the faked packages alone
+    return !broken('w9ew-unlinked-package') && name !== own;
+  };
 }
 // (lane w9cs) a symbol every declaration of which is ambient (a `declare` statement of the program, a `declare global`
 // block, a declaration file): a type for a value the host holds, no value of the program's own

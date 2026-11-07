@@ -1,0 +1,6 @@
+{
+ "why": "lane w9ew: a source file of another package the load never linked at all (reached through `import type`, which the compiler erases) is unlinked: none of its code runs under the unit. Before, the walk read the class in the other package and refused the unit on its static initialiser (names window); the reads of the parameter's field at run are trapped as any (n8n#41890~h1: @n8n/api-types dto.ts). Under LEAN_BREAK=w9ew-unlinked-package the refusal is back.",
+ "candidateOnly": [
+  { "file": "packages/app/candidate.ts", "unit": "limitOf", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "limitOf(", "check": { "failed": 0 } }] }
+ ]
+}
