@@ -504,9 +504,20 @@ const jsxRuntimeFor = (env) => { const j = (type, props, key) => jsxValue(type, 
 
 class RenderLoop extends Error { constructor(why) { super(`render-loop: ${why}`); this.name = 'RenderLoop'; } } // React's own limits: 25 re-renders from a setter during render, then it throws; effects that keep setting state re-render without end
 // one commit: render until a setter during render stops changing the state (React re-renders at once, up to 25 times)
+// (lane hs-host, design/hs-host-rerender-world.md) a render asks the world the questions the environment's first render asked:
+// its calls are counted from where that render began (`useTheme()#1`, `t()#1` again, with their answers and their fault
+// draws), as the purity check's second render is; the counts outside a render (a handler's, an effect's) go on from
+// where they were. A re-render after a fired handler drew fresh answers and fresh faults for every call of the render,
+// so most re-renders threw at a seeded fault, on both sides alike. LEAN_BREAK=hs-host-render-calls: one count for all
+const renderCalls = (env, render) => {
+  if (!env.react || broken('hs-host-render-calls')) return render();
+  if (!env.renderCalls) { env.renderCalls = new Map(env.calls); return render(); }
+  const outside = env.calls; env.calls = new Map(env.renderCalls);
+  try { return render(); } finally { env.calls = outside; }
+};
 async function commitRender(env, call, ms) {
   let v, renders = 0;
-  do { env.stateDirty = false; env.react?.__beginRender?.(); renders++; const r = call(); v = (r && typeof r.then === 'function') ? await awaitUnit(env, r, ms) : r; if (deepMode.depth > 0 && env.react && isJsxValue(v)) { const tree = v; v = guardedCall(env, () => deepExpand(env, tree, 0, '', { seq: 0 }), ms); } if (env.stateDirty && renders >= 25) throw new RenderLoop('a setter during render re-rendered 25 times'); } while (env.stateDirty && env.react);
+  do { env.stateDirty = false; env.react?.__beginRender?.(); renders++; const r = renderCalls(env, call); v = (r && typeof r.then === 'function') ? await awaitUnit(env, r, ms) : r; if (deepMode.depth > 0 && env.react && isJsxValue(v)) { const tree = v; v = guardedCall(env, () => deepExpand(env, tree, 0, '', { seq: 0 }), ms); } if (env.stateDirty && renders >= 25) throw new RenderLoop('a setter during render re-rendered 25 times'); } while (env.stateDirty && env.react);
   return v;
 }
 // A hook's next render (lane w9du, design/w9du-hook-rerender.md). A hook (a unit that returns no element and holds hook
@@ -1539,7 +1550,12 @@ async function settleEffects(env, ms) {
   }
   await new Promise((r) => setImmediate(r)); await new Promise((r) => setImmediate(r));
 }
-const eraseHandlers = (v) => (Array.isArray(v) ? v.map(eraseHandlers) : v && typeof v === 'object' && !v.__isFake && Object.hasOwn(v, '$el') ? { $el: v.$el, props: Object.fromEntries(Object.entries(v.props).map(([k, x]) => [k, typeof x === 'function' ? 'fn' : eraseHandlers(x)])), children: v.children.map(eraseHandlers), ...(Object.hasOwn(v, 'rendered') ? { rendered: eraseHandlers(v.rendered) } : {}) } : v);
+// (lane hs-host) a value of the world a prop holds (a handle, or a handle inside a prop's object: `sx={{ color: theme.x }}`)
+// is named by its path: compared or sent as it is, JSON.stringify called the handle's `toJSON`, a call into the world that
+// may draw a fault, and a sequence's witness thrown that way killed the worker as it replied. LEAN_BREAK=hs-host-sequence-fakes
+const plainOfAnyRealm = (x) => { const p = Object.getPrototypeOf(x); return p === null || Object.getPrototypeOf(p) === null; }; // the unit's literal is made in the sandbox's realm
+const heldProp = (x, d = 0) => (broken('hs-host-sequence-fakes') || d > 8 || !x || (typeof x !== 'object' && typeof x !== 'function') ? x : x.__isFake ? render(x) : Array.isArray(x) ? x.map((y) => heldProp(y, d + 1)) : Object.hasOwn(x, '$el') || !plainOfAnyRealm(x) ? x : Object.fromEntries(Object.entries(x).map(([k, y]) => [k, heldProp(y, d + 1)])));
+const eraseHandlers = (v) => (Array.isArray(v) ? v.map(eraseHandlers) : v && typeof v === 'object' && !v.__isFake && Object.hasOwn(v, '$el') ? { $el: v.$el, props: Object.fromEntries(Object.entries(v.props).map(([k, x]) => [k, typeof x === 'function' ? 'fn' : heldProp(eraseHandlers(x))])), children: v.children.map(eraseHandlers), ...(Object.hasOwn(v, 'rendered') ? { rendered: eraseHandlers(v.rendered) } : {}) } : heldProp(v));
 const treeFunctions = (v, pick, at = [], out = []) => { if (Array.isArray(v)) { v.forEach((c, i) => treeFunctions(c, pick, [...at, `[${i}]`], out)); return out; } if (!v || typeof v !== 'object' || v.__isFake || !Object.hasOwn(v, '$el')) return out; for (const [k, x] of Object.entries(v.props)) if (pick(k, x)) out.push({ label: `${at.join('/')}:${k}`, fn: x, props: v.props }); v.children.forEach((c, i) => treeFunctions(c, pick, [...at, `${typeof v.$el === 'string' ? v.$el : 'C'}[${i}]`], out)); if (Object.hasOwn(v, 'rendered')) treeFunctions(v.rendered, pick, [...at, `${typeof v.$el === 'string' ? v.$el : 'C'}>`], out); return out; }; // a deep child's output: its handlers are the page's too
 // the commands of the re-render machine: every `on[A-Z]` handler of the tree first, in tree order, then every other
 // function the tree holds (a `select`, a render prop handed to a child), which the world may call as well: an escaped
@@ -2694,7 +2710,13 @@ async function runPairOnce(opts) {
   }
   if (sawJsx && sequenceDepth > 0) { // not finite: re-render sequences from a fresh mount, on the first inputs
     let paths = 0; const schedulesRun = new WeakMap(), r2Of = (r) => schedulesRun.get(r) ?? null;
-    for (let i = 0; i < Math.min(sequenceInputs, n); i++) {
+    // (lane hs-host, design/hs-host-rerender-world.md) the sequences start from the draws whose mount rendered a tree, in
+    // draw order: a draw whose world made the mount throw (a hook's answer read on as an object) has no handler to fire,
+    // so its sequences walk nothing; with no draw rendered, the first inputs as before. LEAN_BREAK=hs-host-rendered-draws:
+    // the first inputs whatever they rendered
+    const renderedDraws = broken('hs-host-rendered-draws') ? [] : states.filter((x) => Object.hasOwn(x, 'tree') && isJsxValue(x.tree)).map((x) => drawnIndex(x.input)).filter((j) => j >= 0);
+    const sequenceFrom = (renderedDraws.length ? renderedDraws : [...Array(n).keys()]).slice(0, Math.min(sequenceInputs, n));
+    for (const i of sequenceFrom) {
       step('sequences', i);
       const r = await recording(records, () => runSequences({ files: { parent, candidate }, roots, spec, unit, seed, inputIndex: i, ms, depth: sequenceDepth, breadth: sequenceBreadth, handlers: handlerRun }));
       walkedInto(i, r);

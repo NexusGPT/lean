@@ -1,0 +1,12 @@
+{
+ "why": "Lane hs-host (design/hs-host-rerender-world.md). A form without props shows its errors until a submit clears them; every render asks two packages' hooks (theme, labels) for values and calls their members about a dozen times. The candidate keeps the errors shown when there are none (`>= 0`). The difference shows only after the submit handler fires and the component re-renders. On 74ffdd318e the re-render sequences start from draws 0 and 1, whose mounts throw at a seeded fault, so no handler fires: PASS-bounded. With the rule the sequences start from the draws whose mount rendered; the re-render asks the world the mount's questions (the same answers, the same fault draws), so it renders again and the parent drops the warning the candidate keeps: WITNESS on the submit. Each part's break is red: hs-host-rendered-draws (no handler fired: PASS-bounded), hs-host-render-calls (every re-render throws at a fresh fault: PASS-bounded), hs-host-sequence-fakes (a theme handle inside a style prop is compared as it is, its toJSON faults: ASK).",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": { "Notice": "WITNESS" },
+ "break": [
+  { "mechanism": "hs-host-rendered-draws", "b": { "Notice": "PASS-bounded" } },
+  { "mechanism": "hs-host-render-calls", "b": { "Notice": "PASS-bounded" } },
+  { "mechanism": "hs-host-sequence-fakes", "b": { "Notice": "ASK" } }
+ ]
+}
