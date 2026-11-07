@@ -1,6 +1,21 @@
 {
- "why": "lane hs-newcode-load: the reach walk reads the writer's own table of globals a test stubs by name (world.mjs stubbedByName, lane w9es), so `names Date` (a helper's `v instanceof Date`) neither stops the walk nor closes the load stubs: the module constant set at load is answered by the stub of the package loading asked (pkg-di), and the unit gets a test. Before, the walk held fetch alone, so the entry closed the walk and the case was refused on its first entry, though loadsOf and worldOf answered it (n8n#41825~h3: EntityManager.ts:711). Under LEAN_BREAK=hs-newcode-load-walk-stub-names the refusal is back.",
+ "why": "lane hs-newcode-load: a host global the writer stubs by name (w9es: Date the clock) named in a file the unit's load never linked (a repository class reached through `import type`, its method's `criteria instanceof Date`, as @n8n/typeorm's EntityManager) neither stops the walk nor closes the load stubs: nothing of that file ran under lean's run, so no value of the global is kept where no trap sees it. The module constant set at load is answered by the stub of the package loading asked (pkg-di), and the unit gets a test. Before, the walk held fetch alone: the entry closed the walk and the case was refused (n8n#41825~h3: EntityManager.ts:711). In a file the load linked the entry closes them as before (w9eh new_unit_test_load_linked_source). Under LEAN_BREAK=hs-newcode-load-walk-stub-names the refusal is back.",
  "candidateOnly": [
-  { "file": "candidate.ts", "unit": "Describer.describe", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "describe(", "check": { "failed": 0 } }] }
+  {
+   "file": "packages/app/candidate.ts",
+   "unit": "Describer.describe",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "text": "describe(",
+     "check": {
+      "failed": 0
+     }
+    }
+   ]
+  }
  ]
 }

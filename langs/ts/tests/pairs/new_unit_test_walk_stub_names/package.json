@@ -1,1 +1,1 @@
-{"name": "lean-new-unit-test-walk-stub-names", "private": true, "devDependencies": {"vitest": "5.0.3"}, "dependencies": {"pkg-di": "1.0.0"}}
+{"name": "lean-new-unit-test-walk-stub-names", "private": true, "workspaces": ["packages/*"], "devDependencies": {"vitest": "5.0.3"}, "dependencies": {"pkg-di": "1.0.0"}}

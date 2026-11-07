@@ -1764,6 +1764,14 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
     look(scope);
     return !held && uses > 0;
   };
+  // (lane hs-newcode-load, design/hs-newcode-load-walk-stub-names.md) a host global the writer stubs by name (new-test.mjs
+  // stubbedByName, w9es: Date the clock, Math the random spy, process a member) named in a file the load's graph does not
+  // hold: none of that file ran under lean's run, so no value of the global sits in its state where no trap sees it, and
+  // whatever a case runs of it reads the global through the run's traps, which the stubs follow (w9es). The entry carries
+  // no package and closes nothing. In a file the load linked (its code ran: a held value may be kept), it closes the load
+  // stubs as before (w9eh new_unit_test_load_linked_source, w9ei new_unit_test_reach_closers).
+  // LEAN_BREAK=hs-newcode-load-walk-stub-names: it closes them everywhere, as before
+  const namedOutside = (n, f) => (!broken('hs-newcode-load-walk-stub-names') && outsideLoad(f) && stubbedByName(n.text) ? [] : null);
   // (lane hs-newcode-load, design/hs-newcode-load-loader-place.md) a loader name (__filename, __dirname) read free in a file
   // of the reach other than the unit's own is that file's own place: lean's loader binds it to the file's path (world.mjs
   // wrapperPrelude, run.mjs's CommonJS wrapper), and the test's runner gives the same file the same place when the test
@@ -1830,7 +1838,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
       if (ts.isIdentifier(n) && !bindsName(n) && !inType(n)) {
         const member = memberName(n);
         let sym; try { sym = checker.getSymbolAtLocation(n); } catch { sym = undefined; }
-        if (!sym || ambientOnly(sym)) { if (!member && worldGlobal(n.text) && !envRead(n) && !platformTrap(n, trapUse(n) || aliasTrap(n))) note(`names ${n.text} (${at(n)})`, placeOf(n, f)); } // (lane w9cs) a name declared only ambiently (`declare const chrome`, a .d.ts) is the host's
+        if (!sym || ambientOnly(sym)) { if (!member && worldGlobal(n.text) && !envRead(n) && !platformTrap(n, trapUse(n) || aliasTrap(n))) note(`names ${n.text} (${at(n)})`, placeOf(n, f) ?? namedOutside(n, f)); } // (lane w9cs) a name declared only ambiently (`declare const chrome`, a .d.ts) is the host's
         else if (sym.flags & ts.SymbolFlags.Alias) {
           if (!member || ts.isPropertyAccessExpression(n.parent)) {
             const imp = sym.declarations?.[0]; let decl = imp; while (decl && !ts.isImportDeclaration(decl) && !ts.isExportDeclaration(decl) && !ts.isImportEqualsDeclaration(decl)) decl = decl.parent;
@@ -1855,7 +1863,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
           for (const d of sym.declarations ?? []) {
             const df = d.getSourceFile();
             if (unlinked(df)) continue; // (lane w9eh) a member of a class of a package lean faked, read in its source: the fake's trap answers it
-            if (!sourceOf(df)) { if (!member && worldGlobal(n.text) && !envRead(n) && !platformTrap(n, trapUse(n) || aliasTrap(n))) note(`names ${n.text} (${at(n)})`, placeOf(n, f)); continue; } // a global the platform declares
+            if (!sourceOf(df)) { if (!member && worldGlobal(n.text) && !envRead(n) && !platformTrap(n, trapUse(n) || aliasTrap(n))) note(`names ${n.text} (${at(n)})`, placeOf(n, f) ?? namedOutside(n, f)); continue; } // a global the platform declares
             if (df !== f) enqueue(rootOf(d)); // a member of another file's class, a value of another file
             else if (!member && taintOf(df).has(n.text) && rootOf(d) && ts.isSourceFile(rootOf(d).parent) && !trapUse(n)) note(`${/^[aeiou]/.test(bindingKind(taintOf(df), n.text)) ? 'an' : 'a'} ${bindingKind(taintOf(df), n.text)} binding \`${n.text}\` is read without a trap (${at(n)})`, bindingKind(taintOf(df), n.text) === 'package' ? ownSpecs(taintOf(df), n.text, stubbedIn(df)) ?? importedSpecs(df) : null);
           }
@@ -1910,12 +1918,7 @@ export function wrapWalk(w, loaded) { // exported for tests/new-unit-test.mjs (w
 const REACH_FIRST_OWNERS = 2048; // (lane w9dy2) the owners the walk reads in the draws before its first three entries
 const FIRST_UNREAD = `the reach not read whole (its walk stopped before its first three entries, past ${REACH_FIRST_OWNERS} owners)`;
 const REACH_OWNERS = 64; // (lane w9cq) the owners the walk reads past its first three entries (design/w9cq-load-time-world-values.md)
-// a global the writer stubs by name (new-test.mjs stubbedByName): it does not close the walk
-// (lane hs-newcode-load, design/hs-newcode-load-walk-stub-names.md) the walk reads the writer's own table (w9es: every host
-// global whose row names a stub kind, Date the clock, Math the random spy, process a member), as loadsOf and worldOf read it,
-// so `names Date` in a method the reach meets neither stops the walk past its first entries nor names a closer of the load
-// stubs. Before, the walk held fetch alone. LEAN_BREAK=hs-newcode-load-walk-stub-names: fetch alone, as before
-const STUB_NAMES = { test: (e) => { const m = /^names ([A-Za-z_$][\w$]*) \(/.exec(e); return !!m && (broken('hs-newcode-load-walk-stub-names') ? m[1] === 'fetch' : stubbedByName(m[1])); } };
+const STUB_NAMES = /^names fetch \(/; // a global the writer stubs by name (new-test.mjs STUB_GLOBALS): it does not close the walk
 // (lane w9cq) the packages loading asked past the linker's reads, each by the specifier the run linked it under; null
 // when loading asked anything else (a global, the clock, a builtin no import names), which no module stub answers
 // (lane w9do, design/w9do-load-answers.md) read whole: `specs` (null when any entry closes the load stubs), `closed` (every

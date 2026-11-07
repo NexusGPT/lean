@@ -11,12 +11,18 @@ Date` in @n8n/typeorm, reached through the type of an injected repository) and n
 
 ## The rule
 
-The walk reads the writer's own table (`stubbedByName`, exported from new-test.mjs): an entry naming a global a test stubs
-by name neither stops the walk nor names a closer, as loadsOf and worldOf already read it. A shape of the sandbox's own
-table, never a file, a repository or a unit. LEAN_BREAK=hs-newcode-load-walk-stub-names: fetch alone, as before.
+A host global the writer stubs by name (`stubbedByName`, exported from new-test.mjs; w9es) named in a source file the unit's
+load never linked carries no package (`[]`): none of that file ran under lean's run, so no value of the global sits in its
+state where no trap sees it, and whatever a case runs of it reads the global through the run's traps, which the stubs follow
+(w9es). The entry neither stops the walk nor closes the load stubs. In a file the load linked the entry closes them as
+before: its code ran, and a held value may be kept (the first cut, which read the writer's table everywhere, broke w9eh's
+new_unit_test_load_linked_source and w9ei's new_unit_test_reach_closers; narrowed in the commit after). A shape of the
+load graph and the sandbox's own table, never a file, a repository or a unit. LEAN_BREAK=hs-newcode-load-walk-stub-names:
+it closes them everywhere, as before.
 
 ## Pair
 
 `tests/pairs/new_unit_test_walk_stub_names`: `Describer.describe`, a method of a class under a package's decorator, reads a
-module constant set at load (`new Set`) and reaches a helper reading `v instanceof Date`. Base: refused (the load stubs are
+module constant set at load (`new Set`) and calls a repository handed in, whose class (reached through `import type`) reads
+`criteria instanceof Date`. Base: refused (the load stubs are
 closed by: names Date). Branch: a test with pkg-di stubbed at load. Under the break: refused.

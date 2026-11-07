@@ -1,1 +1,1 @@
-{ "compilerOptions": { "target": "ES2022", "module": "ESNext", "moduleResolution": "Bundler", "strict": true, "skipLibCheck": true, "experimentalDecorators": true } }
+{ "compilerOptions": { "target": "ES2022", "module": "ESNext", "moduleResolution": "Bundler", "strict": true, "skipLibCheck": true, "experimentalDecorators": true, "baseUrl": ".", "paths": { "@fx/orm": ["packages/orm/src/index.ts"] } } }
