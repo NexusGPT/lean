@@ -182,9 +182,11 @@ export const instanceInput = (i) => i % 2 === 1;
 //   a binding: a module-level `let` or `var` assigned in the constructor's code and in no other function and no
 //     top-level statement of the file (its declaration's initializer is the module's own)
 //   a field: `this.f = …` in the constructor's code, assigned by no other method of the class, its value reading none of
-//     the parameters of the function that assigns it and no other field (`this.gl = backend.gl` is handed, not built)
+//     the parameters or locals of the function that assigns it and no other field (`this.gl = backend.gl`, and
+//     `const { getFallback } = parameters; this._getFallback = getFallback`, are handed, not built)
 //   the reads: the unit's own body and the functions it calls, `this.m(...)` of the class and a top-level function of
-//     the file by name, transitively; a `this.f` read and a name read that is no declaration of its own
+//     the file by name, transitively; a `this.f` read and a name read that is no declaration of its own, where the
+//     function trips over its absence (derefs: a member or element read of it, a call of it, a for-of over it)
 // Null unless the reads meet a binding or a field so built. Otherwise { fields, bindings, reads, params }: the fields the
 // construction keeps (every other field of the instance stays the world's), the bindings, what the unit reads of them,
 // and the constructor's declared parameters (`params`, filled by spec.mjs). LEAN_BREAK=hs-constructed-receiver: null
@@ -218,6 +220,17 @@ function declaredIn(fn) {
   if (fn.body) walk(fn.body);
   return out;
 }
+// a read the unit trips over when the value is absent: a member or an element of it read, it called, a for-of over it
+// (`table[k]`, `this.cache.get(k)`); a read handed on as an argument or stored is no such read (an absent value flows on)
+const derefs = (n) => {
+  let e = n; while (e.parent && (ts.isParenthesizedExpression(e.parent) || ts.isNonNullExpression(e.parent) || ts.isAsExpression(e.parent))) e = e.parent;
+  const up = e.parent;
+  if (!up) return false;
+  if ((ts.isPropertyAccessExpression(up) || ts.isElementAccessExpression(up)) && up.expression === e && !up.questionDotToken) return true;
+  if (ts.isCallExpression(up) && up.expression === e && !up.questionDotToken) return true;
+  if (ts.isForOfStatement(up) && up.expression === e) return true;
+  return false;
+};
 export function constructedState(sf, cls, unitNode) {
   if (broken(CONSTRUCTED_BREAK) || !sf || !cls || !unitNode) return null;
   const methods = new Map(); let ctor = null; const inits = [];
@@ -237,11 +250,11 @@ export function constructedState(sf, cls, unitNode) {
   for (const st of sf.statements) if (ts.isVariableStatement(st) && !(st.declarationList.flags & ts.NodeFlags.Const) && !(st.declarationList.flags & ts.NodeFlags.Using)) for (const d of st.declarationList.declarations) if (ts.isIdentifier(d.name)) lets.add(d.name.text);
   // every write of the file, by the function it runs in (the nearest enclosing function; an arrow keeps its function's `this`, not its time)
   const ctorBind = new Set(), otherBind = new Set(), ctorField = new Map(), otherField = new Set();
-  const handedIn = (fn, value) => { // a value read from the assigning function's parameters or from another field
+  const handedIn = (fn, value) => { // a value read from the assigning function's parameters or locals (`const { x } = options`), or from another field
     if (!value) return true;
-    const params = new Set(); for (const p of fn?.parameters ?? []) { const b = (x) => { if (ts.isIdentifier(x)) params.add(x.text); else if (ts.isObjectBindingPattern(x) || ts.isArrayBindingPattern(x)) for (const el of x.elements) if (!ts.isOmittedExpression(el)) b(el.name); }; b(p.name); }
+    const names = fn ? declaredIn(fn) : new Set();
     let handed = false;
-    const walk = (n) => { if (handed) return; if (ts.isIdentifier(n) && (params.has(n.text) || n.text === 'arguments') && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n)) handed = true; else if (thisMember(n) && !(ts.isCallExpression(n.parent) && n.parent.expression === n)) handed = true; else ts.forEachChild(n, walk); };
+    const walk = (n) => { if (handed) return; if (ts.isIdentifier(n) && (names.has(n.text) || n.text === 'arguments') && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n) && !(ts.isPropertyAssignment(n.parent) && n.parent.name === n)) handed = true; else if (thisMember(n) && !(ts.isCallExpression(n.parent) && n.parent.expression === n)) handed = true; else ts.forEachChild(n, walk); };
     walk(value);
     return handed;
   };
@@ -270,8 +283,8 @@ export function constructedState(sf, cls, unitNode) {
     const walk = (n) => {
       if (ts.isCallExpression(n)) { const e = unwrapE(n.expression), m = thisMember(e); if (m && methods.has(m)) queue.push(methods.get(m)); else if (e && ts.isIdentifier(e) && top.has(e.text) && !own.has(e.text)) queue.push(top.get(e.text)); }
       const f = thisMember(n);
-      if (f && want.has(`f:${f}`) && !(ts.isBinaryExpression(n.parent) && n.parent.left === n && n.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken)) reads.add(`this.${f}`);
-      if (ts.isIdentifier(n) && want.has(`b:${n.text}`) && !own.has(n.text) && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n) && !(ts.isPropertyAssignment(n.parent) && n.parent.name === n)) reads.add(n.text);
+      if (f && want.has(`f:${f}`) && derefs(n)) reads.add(`this.${f}`);
+      if (ts.isIdentifier(n) && want.has(`b:${n.text}`) && !own.has(n.text) && derefs(n)) reads.add(n.text);
       ts.forEachChild(n, walk);
     };
     if (fn.body) walk(fn.body);

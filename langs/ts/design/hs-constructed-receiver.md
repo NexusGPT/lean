@@ -32,11 +32,12 @@ set.
    - A binding: a module-level `let` or `var` that the constructor's code assigns and that no other function or
      top-level statement of the file assigns.
    - A field: `this.f = ...` (or a field initializer) in the constructor's code, which no other method assigns. Its
-     value must read none of the assigning function's parameters and no other field: `this.gl = backend.gl` is
-     handed, not built.
+     value must read none of the assigning function's parameters or locals and no other field: `this.gl =
+     backend.gl` and `const { getFallback } = parameters; this._getFallback = getFallback` are handed, not built.
    - The reads: the unit and the functions it calls (`this.m(...)` of the class and a top-level function of the file
      by name, transitively). Each read is a `this.f` read or a name read that is not one of the function's own
-     declarations.
+     declarations, and it must be one the function trips over when the value is absent: a member or element read
+     of it, a call of it, or a for-of over it (derefs). A value only handed on as an argument flows on absent.
 
    The spec carries `constructed` only when the reads meet one of these. It holds the fields kept, the bindings, the
    reads, and the constructor's declared parameter specs.
@@ -98,3 +99,24 @@ at 549.
 On three.js#34502~h2 it makes no change (2 of 13 targets, PASS-bounded): its stop is the input combination lane
 hs-truth-keys names, and its `this.state` stays the world's. The bench numbers and the census are in the lane's
 report.
+
+## The bench records of 04d1e3b419, and the second commit
+
+The lead stopped the run `only-hs-constructed-receiver-04d1e3b419-da08ee907c3f-1` before its ledger. Its finished
+records, read at the lane-B level against w9ez:
+- n8n#41943~h1 went from PASS-bounded to WITNESS.
+- Two w9ez hits lost their lane-B witness: three.js#34610~h3 (`Renderer.init`, now PASS-bounded) and n8n#41951~h1
+  (`AgentRuntime.maybeGenerateTitle`, now ASK callback-undriven).
+
+The second commit corrects the reader in two places:
+- A value read through a constructor local is handed. `config` and `getFallback` were kept as built.
+- Only a dereferencing read counts. `Renderer.init` only passes `this.info` on as an argument.
+
+With it, by hand (one.py on each instance's `commit`):
+- n8n#41951~h1 is WITNESS again.
+- three.js#35082~h3 stays WITNESS.
+- three.js#34610~h3 is no longer constructed, but it stays ASK. The cause is the called-members part: `backend.init`,
+  drawn as a function, resolves, and the real `init()` then builds the renderer's managers and never settles in the
+  sandbox (input 0, "unsettled"). The base's witness (input 24) took the `catch` that `_getFallback` sits in, only
+  because `init` was drawn as no function. Under `LEAN_BREAK=hs-called-members` it is WITNESS. That stays open (lane
+  report §6).
