@@ -1,0 +1,1 @@
+{ "name": "lean-new-unit-test-bar-reachable", "private": true, "devDependencies": { "vitest": "5.0.3" } }

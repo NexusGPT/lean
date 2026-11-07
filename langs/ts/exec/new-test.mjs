@@ -1588,7 +1588,12 @@ export async function writeNewTest({ candidate, sourceName = null, unit, spec, d
   // fields of the receiver it reads (the gate's), never a value guessed for them. LEAN_BREAK=new-test-receiver-reach: every
   // statement is the bar, and none is reported
   const ownReach = !!own && !broken('new-test-receiver-reach');
-  const missed = listed.filter((t) => !reached.has(t) && (!(through || ownReach) || reachedAny.has(t))), unreached = listed.filter((t) => !reachedAny.has(t));
+  // (lane w9et, design/w9et-bar-reachable.md) the bar is every statement lean reached, by any draw or the search's inputs:
+  // a statement no input completes (`unreached`) is reported beside the test, never held against it, for a unit called
+  // directly as for one reached through a caller or its receiver. LEAN_BREAK=w9et-bar-reachable: every listed statement
+  // of a unit called directly is the bar, as before (a dead or unreachable statement left the unit with no test)
+  const strict = !(through || ownReach) && broken('w9et-bar-reachable');
+  const missed = listed.filter((t) => !reached.has(t) && (strict || reachedAny.has(t))), unreached = listed.filter((t) => !reachedAny.has(t));
   let built;
   try { built = textOf(kept); }
   catch (e) { return cover(`no source for a case: ${String(e?.message ?? e).slice(0, 160)}`); }

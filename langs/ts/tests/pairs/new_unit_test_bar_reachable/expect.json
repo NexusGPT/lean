@@ -1,0 +1,6 @@
+{
+ "why": "lane w9et: the statement bar is every statement lean reached (any draw or search input); a statement no input completes is reported (`unreached`), never held against the test. Before, a unit called directly was held to every listed statement, so `clamp`, whose `return -1` no number reaches, got no test (gemini-cli#28305~h1: 16 of 17 reached, the 17th by no input). Under LEAN_BREAK=w9et-bar-reachable no test again.",
+ "candidateOnly": [
+  { "file": "candidate.ts", "unit": "clamp", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "clamp(", "check": { "failed": 0, "world": 0 }, "statements": { "missed": [], "unreached": [6] } }] }
+ ]
+}
