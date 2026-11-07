@@ -1554,12 +1554,17 @@ async function reachSearch({ searchOwn, listed, usable, cases, admit, seed }) {
   // draw's order: the draws are seeded and most take the common path, so a draw that went where few went (a condition's
   // operand true that the others found false) is the one nearest the statements none completed; searchInputs keeps this
   // order among starts of equal gain
-  const paths = new Map();
-  for (const c of cases) if (!callAsks(c) && !c.via && !c.receiver && !c.script) { const hits = hitsOf(c); const k = [...hits].sort().join(','); const p = paths.get(k) ?? { input: c.draw ?? c.i, hits, n: 0 }; p.n++; paths.set(k, p); }
-  const start = [...paths.values()].sort((a, b) => a.n - b.n || a.input - b.input).map(({ input, hits }) => ({ input, hits }));
-  const r = await searchInputs({ seed, targets: plan.targets, start, run, changes: (recipe) => searchOwn.changes(recipe, plan.literals), maxInputs: searchOwn.maxInputs, maxMs: searchOwn.ms });
-  const out = [...found.values()].map(({ c, recipe }, k) => ({ ...c, i: SEARCH_INDEX + k, draw: recipe.from, recipe, search: recipeText(recipe) }));
-  const summary = { targets: plan.targets.length, statements: missed.length, completed: missed.filter((t) => done.has(t)).length, tried: r.tried, kept: out.length, replays, unsettled, refused, stop: r.stop, bound: r.bound, recipes: out.map((c) => c.search) };
+  // (lane hs-member-search, design/hs-member-search.md) a member's receiver cases start its search (memberSearch): a case's
+  // index names its receiver kind and draw; among the draws that took one path, the first whose run recorded a meet (a
+  // gate's pair that did not meet, a world leaf a meet or a parser sets: memberCases) starts it, its meets its first
+  // changes. Every start takes its turn (searchInputs `turns`)
+  const paths = new Map(), member = !!searchOwn.member, met = (c) => !!(c.meets?.pairs?.length || c.meets?.world?.length);
+  for (const c of cases) if (!callAsks(c) && !c.via && (!c.receiver || member) && !c.script) { const hits = hitsOf(c); const k = [...hits].sort().join(','); const p = paths.get(k) ?? { input: member ? c.i : c.draw ?? c.i, hits, n: 0 }; p.n++; if (member && met(c) && !p.meets) { p.input = c.i; p.meets = c.meets; } paths.set(k, p); }
+  if (searchOwn.startMeets) for (const p of paths.values()) if (p.meets) searchOwn.startMeets(p.input, p.meets);
+  const start = [...paths.values()].sort((a, b) => a.n - b.n || a.input - b.input).map(({ input, hits, meets }) => ({ input, hits, ...(meets ? { meets: true } : {}) }));
+  const r = await searchInputs({ seed, targets: plan.targets, start, run, changes: (recipe) => searchOwn.changes(recipe, plan.literals), maxInputs: searchOwn.maxInputs, maxMs: searchOwn.ms, turns: !broken('hs-member-search-turns') });
+  const out = [...found.values()].map(({ c, recipe }, k) => { const o = { ...c, i: SEARCH_INDEX + k, draw: recipe.from, recipe, search: recipeText(recipe) }; for (const x of ['replay', 'builtOnStandIn']) if (c[x] !== undefined) Object.defineProperty(o, x, { value: c[x], enumerable: false }); return o; }); // a member's case keeps its replay (the same draw and changes on a receiver built again)
+  const summary = { targets: plan.targets.length, statements: missed.length, completed: missed.filter((t) => done.has(t)).length, tried: r.tried, kept: out.length, replays, unsettled, refused, stop: r.stop, bound: r.bound, ...(r.turns ? { turns: r.turns } : {}), recipes: out.map((c) => c.search) };
   return { cases: out, summary };
 }
 
@@ -1726,10 +1731,10 @@ export async function writeNewTest({ candidate, sourceName = null, unit, spec, d
   let usable = cases.filter((c) => admit(c));
   // (lane w3d, design/w3d-writer-reach.md) the statements the usable cases leave uncompleted: the reach search of the pair
   // path runs on them (reachSearch), each input it keeps a case of the test
-  const search = searchOwn && !through && !own && !scripted && !broken('new-test-search') ? await reachSearch({ searchOwn, listed, usable, cases, admit, seed }) : null;
+  const search = searchOwn && !through && (!own || searchOwn.member) && !scripted && !broken('new-test-search') ? await reachSearch({ searchOwn, listed, usable, cases, admit, seed }) : null; // (lane hs-member-search) a member's search runs on its receiver cases
   if (search) for (const c of search.cases) {
     usable.push(c);
-    if (behaviourRecord) addInput(behaviourRecord, { i: c.i, family: 'search', step: c.step ?? null, args: c.args ?? null, receiver: null, admitted: 'yes', outcome: Object.hasOwn(c.outcome ?? {}, 'threw') ? { threw: c.outcome.threw } : { returned: c.outcome?.returned }, completed: c.reached ?? null, taken: c.taken ?? null, asked: false, search: c.search });
+    if (behaviourRecord) addInput(behaviourRecord, { i: c.i, family: 'search', step: c.step ?? null, args: c.args ?? null, receiver: c.receiver ?? null, admitted: 'yes', outcome: Object.hasOwn(c.outcome ?? {}, 'threw') ? { threw: c.outcome.threw } : { returned: c.outcome?.returned }, completed: c.reached ?? null, taken: c.taken ?? null, asked: false, search: c.search });
   }
   if (search) for (const c of search.cases) for (const t of c.reached ?? []) reachedAny.add(t);
   const searched = search ? { search: search.summary } : {};

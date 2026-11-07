@@ -569,12 +569,19 @@ export function handleMeets(meets, h) {
 }
 // varied: the paths the world answered from its untyped menu (fake.mjs answer): any primitive is an answer there; a
 // primitive inside a typed answer takes only a value of its own type. After the input's own meets
-export function worldMeetChanges(leaves, meets, varied = new Set()) {
+// parsed (lane hs-member-search, design/hs-member-search.md): the unit's parsed leaves (spec.mjs parsedLeaves: a member it
+// hands to a date parser, `expiresAt` of any record it reads): a string leaf of the world under such a key (a row of a
+// receiver's Map among them, run.mjs worldLeavesOf) takes the parser's strings, as the input's parsed leaves do in the
+// draws (lane w9em), with no pair: a gate comparing a parse with the clock compares numbers no string meets.
+// LEAN_BREAK=hs-member-search-parsed-world: none, as before
+export function worldMeetChanges(leaves, meets, varied = new Set(), parsed = null) {
   const out = [], add = (at, b) => { if (!out.some((c) => JSON.stringify(c.at) === JSON.stringify(at) && Object.is(c.value, b))) out.push({ at, op: 'world', value: b, tier: MEET_TIER + 1, meet: true }); };
   for (const m of meets) if (m.at !== undefined && varied.has(m.at)) for (const b of m.bs) add(['world', m.at], b);
+  const parsedAt = parsed?.keys?.length && parsed.strings?.length && !broken('hs-member-search-parsed-world') ? new Set(parsed.keys) : null;
   for (const { path: p, keys, value } of leaves) {
     const untyped = !keys.length && varied.has(p);
     for (const b of meetValues(meets, value, true)) if (untyped || (typeof b === typeof value && b !== null && value !== null)) add(['world', p, ...keys], b);
+    if (parsedAt && keys.length && typeof keys.at(-1) === 'string' && parsedAt.has(keys.at(-1)) && (typeof value === 'string' || value === null)) for (const s of parsed.strings) if (s !== value) add(['world', p, ...keys], s);
   }
   return out;
 }
@@ -938,7 +945,8 @@ export function applyChange(inputs, c) {
 }
 export function applyRecipe(inputs, recipe) { for (const c of recipe.changes) if (!applyChange(inputs, c)) return false; return true; }
 const valueText = (v) => (v === undefined ? 'undefined' : Object.is(v, -0) ? '-0' : typeof v === 'number' && !Number.isFinite(v) ? String(v) : JSON.stringify(v));
-const changeText = (c) => c.op === 'world-kind' ? `world ${c.at[1]} := ${c.value}` : c.op === 'world' ? `world ${c.at[1]}${c.at.slice(2).map((k) => (typeof k === 'number' ? `[${k}]` : `.${k}`)).join('')} = ${valueText(c.value)}` : `${c.at.map((k, i) => (i === 0 ? `arg${k}` : typeof k === 'number' ? `[${k}]` : `.${k}`)).join('')} ${c.op}${c.op === 'set' || c.op === 'push' ? ' ' + valueText(c.value) : c.op === 'grow' ? ' ' + c.to : ''}`;
+const mapKey = (k) => !!k && typeof k === 'object' && Object.hasOwn(k, 'map'); // (lane hs-member-search) a Map's entry among a world leaf's keys (run.mjs worldLeavesOf)
+const changeText = (c) => c.op === 'world-kind' ? `world ${c.at[1]} := ${c.value}` : c.op === 'world' ? `world ${c.at[1]}${c.at.slice(2).map((k) => (typeof k === 'number' ? `[${k}]` : mapKey(k) ? `.get(${valueText(k.map)})` : `.${k}`)).join('')} = ${valueText(c.value)}` : `${c.at.map((k, i) => (i === 0 ? `arg${k}` : typeof k === 'number' ? `[${k}]` : `.${k}`)).join('')} ${c.op}${c.op === 'set' || c.op === 'push' ? ' ' + valueText(c.value) : c.op === 'grow' ? ' ' + c.to : ''}`;
 export const recipeText = (r) => ({ from: r.from, changes: r.changes.map(changeText) });
 const recipeKey = (r) => `${r.from}|${r.changes.map(changeText).join(';')}`;
 // a change on a leaf the recipe already changed replaces that change, so a kept input's next step is one leaf away from it
@@ -966,12 +974,22 @@ export const PROPOSAL_INPUTS = 2;
 // unchanged and a far cap, SEARCH_RENEWALS times maxInputs, ends any search. LEAN_BREAK=w9dt-stall-bound: the count
 // since the start, as before
 export const SEARCH_RENEWALS = 4;
-export async function searchInputs({ seed = 1, targets, start, run, changes, maxInputs, maxMs, keep = true, onDiff = null, goals = null, proposed = false }) { // keep false: the --break of tests/search-inputs.mjs, an input that reaches a new branch is not kept
+// (lane hs-member-search, design/hs-member-search.md) turns: each start (a drawn input and the inputs kept from it) spends
+// at most its share of the search's inputs and CPU time (maxInputs and maxMs over the starts, TURN_MIN inputs at least)
+// before the next start takes its turn: a start whose inputs stop completing new target branches yields (its entries go
+// below every other start's) and its turn begins anew when it comes back round, while the bounds last; a start that keeps
+// completing new targets keeps its turn. Without it the start on top may spend the whole stall bound on a path that never
+// meets its gate (an empty collection a lookup reads) while the next start's would. The test writer's searches take turns
+// (new-test.mjs reachSearch); LEAN_BREAK=hs-member-search-turns: the start on top runs until its changes or the bound end
+export const TURN_MIN = 3;
+export async function searchInputs({ seed = 1, targets, start, run, changes, maxInputs, maxMs, keep = true, onDiff = null, goals = null, proposed = false, turns = false }) { // keep false: the --break of tests/search-inputs.mjs, an input that reaches a new branch is not kept
   const clock = clockBound(maxMs);
   const T = new Set(targets), reached = new Set();
   for (const s of start) for (const h of s.hits) if (T.has(h)) reached.add(h);
   const before = reached.size;
-  const summary = (stop, extra = {}) => ({ source: 'search', seed, targets: T.size, reachedByDraws: before, reached: reached.size, unreached: [...T].filter((t) => !reached.has(t)), tried: tried, kept: kept.length, ...(onDiff ? { divergences } : {}), stop, bound: { inputs: maxInputs, ms: maxMs, ...clock.read(stop === 'time bound' || stop === 'wall guard') }, ...extra });
+  const turning = !!turns && start.length > 1, turnInputs = Math.max(TURN_MIN, Math.ceil(maxInputs / Math.max(1, start.length))), turnMs = maxMs / Math.max(1, start.length);
+  let turn = null, yields = 0; // the start whose turn it is: { root, tries, t0 } (tries since its turn began or its last new target)
+  const summary = (stop, extra = {}) => ({ source: 'search', seed, targets: T.size, reachedByDraws: before, reached: reached.size, unreached: [...T].filter((t) => !reached.has(t)), tried: tried, kept: kept.length, ...(onDiff ? { divergences } : {}), ...(turning ? { turns: { inputs: turnInputs, yields } } : {}), stop, bound: { inputs: maxInputs, ms: maxMs, ...clock.read(stop === 'time bound' || stop === 'wall guard') }, ...extra });
   let tried = 0, divergences = 0, gainedAt = 0; const kept = []; // gainedAt: the tries when the search last reached a new target branch
   const stall = !broken('w9dt-stall-bound'), bounded = () => (stall ? tried - gainedAt >= maxInputs || tried >= maxInputs * SEARCH_RENEWALS : tried >= maxInputs);
   const proposing = Array.isArray(proposed) && proposed.length > 0 && !broken('w9dk-hunk-proposals');
@@ -989,7 +1007,7 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
   const goalFrontier = (hits) => (goals && goals.size ? frontier(hits, goals) : 0);
   // (lane w9bm) among those, a drawn input whose run recorded a gate's pair that did not meet (run.mjs keepMeets) goes
   // first: a meet change takes it to the gate's other outcome (LEAN_BREAK=w9bm-meet: no meets, the order as before)
-  const order = start.map((s, j) => ({ s, j, gf: goalFrontier(s.hits), f: frontier(s.hits), m: s.meets ? 1 : 0, g: gain(s.hits) })).sort((a, b) => b.gf - a.gf || b.f - a.f || b.m - a.m || b.g - a.g || a.j - b.j).map((x) => ({ recipe: { from: x.s.input, changes: [] }, base: hitKey(x.s.hits), hits: x.s.hits, ops: null }));
+  const order = start.map((s, j) => ({ s, j, gf: goalFrontier(s.hits), f: frontier(s.hits), m: s.meets ? 1 : 0, g: gain(s.hits) })).sort((a, b) => b.gf - a.gf || b.f - a.f || b.m - a.m || b.g - a.g || a.j - b.j).map((x) => ({ recipe: { from: x.s.input, changes: [] }, base: hitKey(x.s.hits), hits: x.s.hits, ops: null, root: x.j }));
   // (lane w9dd) a split target (searchPlan: the two sides answer one changed condition differently) shows no outcome
   // before it is reached: a change that turns either side's outcome of an unreached split's condition, against the
   // entry it changed, moves toward it (the leaf is read by that condition), so its leaf is not inert
@@ -1028,6 +1046,10 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
     const over = clock.over(); if (over) return summary(only ?? (over === 'bound' ? 'time bound' : over), proposalsOf());
     let e = stack[stack.length - 1];
     if (!hosts(e)) { stack.pop(); continue; }
+    if (turning) { // (lane hs-member-search) the start on top has spent its share: it yields to the next start
+      if (turn?.root !== e.root) turn = { root: e.root, tries: 0, t0: clock.spent() };
+      else if ((turn.tries >= turnInputs || clock.spent() - turn.t0 >= turnMs) && stack.some((x) => x.root !== e.root)) { const mine = stack.filter((x) => x.root === e.root), rest = stack.filter((x) => x.root !== e.root); stack.length = 0; stack.push(...mine, ...rest); turn = null; yields++; continue; }
+    }
     await open(e);
     let o = shared ? live(e) : pick(e);
     if (shared && !o) {
@@ -1039,7 +1061,7 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
     if (o.c.proposal) { usedProposal.set(proposalKey(o.c), (usedProposal.get(proposalKey(o.c)) ?? 0) + 1); proposalsTried++; if (proposalRuns.length < 16) proposalRuns.push(`${e.recipe.from}:${[...e.recipe.changes, o.c].map(changeText).join(';')}`); }
     const recipe = extend(e.recipe, o.c);
     const key = recipeKey(recipe); if (seen.has(key)) continue; seen.add(key);
-    const r = await run(recipe); tried++;
+    const r = await run(recipe); tried++; if (turn) turn.tries++;
     if (r.status === 'skip') continue;
     if (r.status === 'diff' && !onDiff) { for (const h of r.hits) if (T.has(h)) reached.add(h); return summary('divergence', { witness: r, recipe, ...proposalsOf(o.c) }); } // the witness's branches count as reached
     if (r.status === 'diff') { divergences++; if (await onDiff(r, recipe)) { for (const h of r.hits) if (T.has(h)) reached.add(h); return summary('sites held', proposalsOf(o.c)); } }
@@ -1047,11 +1069,11 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
     if (shared) for (const h of r.hits ?? []) shared.seen.add(h);
     if (!moved) { const n = (e.still.get(o.leaf) ?? 0) + 1; e.still.set(o.leaf, n); if (n >= 2) e.inert.add(o.leaf); }
     const fresh = [...r.hits].filter((h) => T.has(h) && !reached.has(h));
-    if (!fresh.length && (o.c.unblock ? r.further : o.c.meet && r.deeper) && keep) { stack.push({ recipe, base: hitKey(r.hits), hits: new Set(r.hits), ops: null }); continue; } // (lane w9bm) an unblock change that took the run further is climbed: the gates past the answer that stopped it come next; (lane hs-meet-callees) so is a meet change that ran more statements than its entry (a gate past which the run had thrown, met: what is past it comes next; never a meet that returns early)
+    if (!fresh.length && (o.c.unblock ? r.further : o.c.meet && r.deeper) && keep) { stack.push({ recipe, base: hitKey(r.hits), hits: new Set(r.hits), ops: null, root: e.root }); continue; } // (lane w9bm) an unblock change that took the run further is climbed: the gates past the answer that stopped it come next; (lane hs-meet-callees) so is a meet change that ran more statements than its entry (a gate past which the run had thrown, met: what is past it comes next; never a meet that returns early)
     if (fresh.length) {
-      fresh.forEach((h) => reached.add(h)); gainedAt = tried;
+      fresh.forEach((h) => reached.add(h)); gainedAt = tried; if (turn) { turn.tries = 0; turn.t0 = clock.spent(); } // a start that completes new targets keeps its turn
       kept.push({ recipe: recipeText(recipe), reached: fresh });
-      if (keep) stack.push({ recipe, base: hitKey(r.hits), hits: new Set(r.hits), ops: null });
+      if (keep) stack.push({ recipe, base: hitKey(r.hits), hits: new Set(r.hits), ops: null, root: e.root });
       if (reached.size === T.size) { if (!proposing) return summary('every target branch reached'); only ??= 'every target branch reached'; } // with proposals the kept input's go first, then the other entries' left
     }
   }

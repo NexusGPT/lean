@@ -1,0 +1,50 @@
+{
+ "why": "lane hs-member-search (design/hs-member-search.md): a class member whose statement lies behind a lookup of its receiver's Map by an argument and a gate on a parsed field of the row the lookup found, compared with the clock (`Leases.renew`: `this.leases.get(name)`, `Date.parse(lease.expiresAt) < Date.now()` -> throw, the cline#13857 send shape). On 30 draws a drawn row whose key the argument holds (the input pool, lane w9em) never also holds an expiry the parser reads in the past, so line 14 stays unreached (225fd49646: statements.unreached [14], a test of 5 of 6). Now the writer's reach search runs on the member's receiver cases (new-unit.mjs memberSearch): a draw that recorded a meet starts its path, its meets its first changes (memberCases drawMeets), and the row inside the Map the receiver's field answered is a world leaf (run.mjs worldLeavesOf `{ map: k }`, fake.mjs edited) whose parsed field takes the parser's strings (search.mjs worldMeetChanges `parsed`): `world this.leases.get(\"…\").expiresAt = \"1970-01-02T00:00:00.000Z\"` completes the throw and the test holds it, every statement reached. `Seats.release`: the row the lookup found is compared with literals in three nested gates (`seat.owner === 'system-reserved'`, `seat.tier === 3`, `seat.zone === 'north-annex'`); the draws hold each literal leaf by leaf, never the three together (225fd49646: unreached [32, 33]); now the writer's loader marks the unit's meet sites (new-unit.mjs loadCandidate emit, lane B's order), the runs record the pairs the gates compared and did not meet, and the search sets the Map row's fields to them one gate after the other (`world this.seats.get(…).tier = 3`, then `.zone = \"north-annex\"`). Red again under LEAN_BREAK=hs-member-search, hs-member-search-map-leaves, hs-member-search-parsed-world, hs-member-search-start-meets (renew) and hs-member-search-meet-marks (release); the turns row is checked by tests/hs-member-search.mjs (the pair's first start meets its gate).",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "Leases.renew",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "text": "ran out\");",
+     "statements": {
+      "missed": [],
+      "unreached": []
+     },
+     "search": {
+      "completed": 1
+     },
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  },
+  {
+   "file": "candidate.ts",
+   "unit": "Seats.release",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "text": "toEqual(\"pinned\")",
+     "statements": {
+      "missed": [],
+      "unreached": []
+     },
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  }
+ ]
+}

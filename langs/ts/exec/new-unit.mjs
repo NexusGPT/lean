@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { ts, loadProgram, loadProgramOptions, parseProjectConfig, topLevelFunctions, resolveFrom } from '../common.mjs';
-import { sandbox, pickUnit, observe as observeRun, guardedCall, workerSandbox, workerFlagsFrom, workerEnv, absentOutsideReads, scrubEnv, boundedChild, stderrCause, inUnitRun } from './run.mjs';
+import { sandbox, pickUnit, observe as observeRun, guardedCall, workerSandbox, workerFlagsFrom, workerEnv, absentOutsideReads, scrubEnv, boundedChild, stderrCause, inUnitRun, worldLeavesOf, worldEditsOf } from './run.mjs';
 import { guardSpawn, spawnRefusals } from './sandbox-list.mjs';
 import { Environment, BudgetError, render, programBuilt, escapeEntry, BEHAVIOURAL } from './fake.mjs';
 import { platformAnswered } from './fakes/web/platform.mjs';
@@ -18,7 +18,7 @@ export { freshInput };
 import { runTests, TEST_MODULES, ofRunner } from './new-tests.mjs'; // (lane w9dj) ofRunner: the runner's own surface, shared with the writer
 import { specOf, argsFor, HANDED_CALL } from './spec.mjs';
 import { inputsFor } from './gen.mjs';
-import { branchTable, reachTable, probeKeys, branchMarks, unitBranches, changesOf, applyRecipe, SEARCH_SHARE } from './search.mjs';
+import { branchTable, reachTable, probeKeys, branchMarks, unitBranches, changesOf, applyRecipe, SEARCH_SHARE, meetTable, meetMarks, worldMeetChanges, recipeText } from './search.mjs';
 import { setProbes, unitSecondsValue } from './run.mjs';
 import { writeNewTest, stubbedByName } from './new-test.mjs'; // (lane hs-newcode-load) stubbedByName: the writer's table of globals a test stubs by name, read by the reach walk (STUB_NAMES)
 import { netMode, denyNetwork, networkDenied, sandboxEntry } from './net-deny.mjs';
@@ -278,7 +278,11 @@ function newUnitProbes(abs, unit) {
   const changed = new Set(); for (let L = lineOf(node.getStart(sf)); L <= lineOf(node.end); L++) changed.add(L);
   const table = branchTable(sf), statements = reachTable(sf, changed, table);
   for (const e of table) e.probe = e.start >= node.getStart(sf) && e.end <= node.end;
-  const entry = { tag: 'C', table, reach: statements, keys: probeKeys('C', table, statements) };
+  // (lane hs-member-search, design/hs-member-search.md) the meet sites of the unit (search.mjs meetTable, lane w9bm): the
+  // writer's loader marks them (loadCandidate emit) and its draws and searches record the pairs their gates compared and did
+  // not meet (searchMeets), as the pair path's do
+  let meets = []; try { meets = meetTable(sf, [[node.getStart(sf), node.end]]); } catch { meets = []; }
+  const entry = { tag: 'C', table, reach: statements, keys: probeKeys('C', table, statements), meets };
   const own = unitBranches(sf, unit, table, changed, statements, true).statements.map((t) => `C:${t}`);
   const lines = Object.fromEntries(statements.map((r) => [`C:s${r.id}`, r.line]));
   let stateName = '__lean_site'; while (src.includes(stateName)) stateName += '_';
@@ -437,7 +441,11 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
       }
       literals(sf);
       const names = [...new Set([...topLevelFunctions(sf).values()].map(u => u.className ?? u.name))].filter((name) => /^[A-Za-z_$][\w$]*$/.test(name)); // the module's own bindings: a callback or a literal member (`describe()#1`, `ops.add`) is reached through its holder, never by name
-      const emit = (module, fileName = abs) => ts.transpileModule(src, { compilerOptions: { ...compile, module }, fileName, ...(newProbes && newProbes.abs === abs ? { transformers: { before: [branchMarks(newProbes.entry.table, abs, newProbes.stateName, newProbes.entry.reach)] } } : {}) }).outputText;
+      // the unit's marks, in lane B's order (run.mjs compileWithSites): its branches, then (lane hs-member-search) its meet
+      // sites, so its draws and the search record the pairs its gates did not meet (searchMeets). LEAN_BREAK=
+      // hs-member-search-meet-marks: the branches alone, no meet ever recorded on the writer's path, as before
+      const marks = newProbes && newProbes.abs === abs ? [branchMarks(newProbes.entry.table, abs, newProbes.stateName, newProbes.entry.reach), ...(newProbes.entry.meets?.length && !broken('hs-member-search-meet-marks') ? [meetMarks(newProbes.entry.meets, abs, newProbes.stateName)] : [])] : [];
+      const emit = (module, fileName = abs) => ts.transpileModule(src, { compilerOptions: { ...compile, module }, fileName, ...(marks.length ? { transformers: { before: marks } } : {}) }).outputText;
       // (lane w9ea, design/w9ea-loader-failures.md) a file whose module format is CommonJS (moduleFormat: its extension,
       // else the nearest package.json `type`) and whose code uses the wrapper's names (`require`, `module.exports`,
       // `exports.x`) is read in its own format: TypeScript's CommonJS emit inside an ES module that links each literal
@@ -891,7 +899,8 @@ async function runNewInner(opts) {
       // (lane w9bg) the body's runs are a script's unit's cases; (lane w9bh) a script has no export, so its unit never goes to callers
       const script = exported === false && !broken('new-test-script') && isScript(reading.sf) ? await scriptCases({ abs, options, ms, sources, seed, runs: Math.min(n, SCRIPT_RUNS) }) : null;
       // (lane w3d) the reach search on the unit's own statements, when the closed calls leave some uncompleted
-      const searchOwn = exported && !spec.isMethod && !broken('new-test-search') ? ownSearch({ abs, spec, decl, declared, edgeSteps: plan.slice(0, edges), seed, n, ms, options, sources, nullable, exactOptional, graph: reach.graphWorld ?? [], unitSeconds: opts.unitSeconds }) : null;
+      // (lane hs-member-search) a class member's search runs on its receivers' draws (memberSearch)
+      const searchOwn = broken('new-test-search') ? null : exported && !spec.isMethod ? ownSearch({ abs, spec, decl, declared, edgeSteps: plan.slice(0, edges), seed, n, ms, options, sources, nullable, exactOptional, graph: reach.graphWorld ?? [], unitSeconds: opts.unitSeconds }) : spec.isMethod && declared && drawMember ? memberSearch({ candidate, spec, decl, declared, reading, project, options, ms, sources, seed, n, nullable, exactOptional, unitSeconds: opts.unitSeconds }) : null;
       proposed = await writeNewTest({ candidate: abs, sourceName: opts.sourceName ?? null, unit, spec: { ...spec, exported }, script, decl, declared, handedParams: spec.handedParams ?? null, nullable, cases, record, specifiers: [...fakes].filter((f) => !/^(?:module|global):/.test(f)), specifierKinds: lastKinds, statements: newProbes?.statements ?? null, lines: newProbes?.lines ?? null, seed, n, ms, options, sources, load: (file, env, extra) => loadCandidate(file, env, options, ms, sources, extra), reading, project, drawCaller, drawMember, searchOwn }); }
     catch (e) { proposed = { kind: 'new:coverage', phase: 'test', reason: `the test writer failed: ${String(e?.message ?? e).slice(0, 200)}` }; }
     if (proposed) book.add(proposed, `${proposed.kind} proposed`);
@@ -942,6 +951,25 @@ function callCase(call) {
   return !broken('new-test-world') || callbacks?.some((c) => c.calls.length) ? caseRecord({ ...call, requests, callbacks }) : null;
 }
 
+// (lane hs-member-search, design/hs-member-search.md) the meets of the writer's draws and searches, as the pair path keeps
+// them (run.mjs keepMeets): per recipe, the primitive pairs its run compared and did not meet (the unit's meet sites,
+// newUnitProbes) and the world changes that meet them (a primitive inside an answer: a receiver's field, an entry of a Map
+// the world answered, run.mjs worldLeavesOf), with the parsed leaves of the world taking the parser's strings
+// (search.mjs worldMeetChanges `parsed`). A recipe's changes list the world's first, then its input leaves', those that
+// meet a pair among them (changesOf `meets`). `start`: a drawn case's own meets, its search's first changes
+const searchMeets = () => {
+  const by = new Map(), key = (recipe) => JSON.stringify(recipeText(recipe));
+  return {
+    arm(env) { env.siteState.meets = []; env.siteState.meetHeld = null; },
+    keep(recipe, env) { const pairs = env.siteState.meets ?? []; env.siteState.meets = null; const world = worldMeetChanges(worldLeavesOf(env), pairs, env.untyped ?? new Set(), env.shapes?.parsed ?? null); if (pairs.length || world.length) by.set(key(recipe), { pairs, world }); },
+    of(recipe) { return by.get(key(recipe)) ?? null; },
+    start(from, mt) { const k = key({ from, changes: [] }); if (mt && !by.has(k)) by.set(k, mt); },
+    changes(recipe, inputs, spec, literals) { const mt = this.of(recipe); return [...(mt?.world ?? []), ...changesOf(inputs, spec.params, spec.defs, literals, { lists: true, meets: mt?.pairs ?? null })]; },
+  };
+};
+// a recipe's world changes applied to the answers an environment makes (run.mjs mountSides does the same on the pair path):
+// the edits are read when an answer is drawn (fake.mjs edited), and an answer the load already made takes them too
+const applyWorldEdits = (env, recipe) => { env.worldEdits = worldEditsOf(recipe); if (env.worldEdits) for (const [p, v] of env.cache) if (env.worldEdits.has(p)) env.cache.set(p, env.edited(p, v)); };
 // (lane w3d, design/w3d-writer-reach.md) the writer's reach search (new-test.mjs reachSearch) on the unit itself: its plan
 // reads the statements no case completed as the changed lines of the pair path's search (search.mjs unitBranches), so its
 // targets are those statements and the conditions guarding them, its literals those conditions' first (`near`, `inner`)
@@ -953,6 +981,7 @@ function ownSearch({ abs, spec, decl, declared, edgeSteps, seed, n, ms, options,
   const P = newProbes;
   if (!P || !declared || !spec.params?.length) return null;
   const inputsOf = (from, env) => { const step = from < edgeSteps.length ? edgeSteps[from] : null; const drawn = inputsFor(spec, seed, from, env); return { step, inputs: freshInput(step ? edgeInput(drawn, step) : drawn) }; };
+  const meets = searchMeets();
   return {
     maxInputs: n, ms: unitSecondsValue(unitSeconds) * 1000 * SEARCH_SHARE,
     plan(missed) {
@@ -965,7 +994,7 @@ function ownSearch({ abs, spec, decl, declared, edgeSteps, seed, n, ms, options,
       const env = Environment.writer(seed, recipe.from); env.shapes = spec;
       const { inputs } = inputsOf(recipe.from, env);
       if (!applyRecipe(inputs, recipe)) return [];
-      return changesOf(inputs, spec.params, spec.defs, literals, { lists: true });
+      return meets.changes(recipe, inputs, spec, literals);
     },
     async run(recipe) {
       const env = Environment.writer(seed, recipe.from); env.shapes = spec;
@@ -982,8 +1011,10 @@ function ownSearch({ abs, spec, decl, declared, edgeSteps, seed, n, ms, options,
       env.siteState.hits = new Set(); env.callAnswers = new Map();
       handedDraws(env, spec.handedParams);
       if (!broken('new-test-world')) env.answers = [];
+      meets.arm(env); applyWorldEdits(env, recipe); // (lane hs-member-search) the run's meet pairs recorded, the recipe's world changes applied
       const observation = await observe({ env, unit: picked }, spec, inputs, ms);
       const answers = env.answers ?? []; env.answers = null;
+      meets.keep(recipe, env);
       if (observation.harness) return null;
       if (admitted(declared, inputs, { nullable, exactOptional }) !== 'yes') return null;
       const world = broken('closed-call') ? [] : [...graph, ...observation.trace.map(({ op, path: p }) => `${op} ${p}`)];
@@ -993,6 +1024,60 @@ function ownSearch({ abs, spec, decl, declared, edgeSteps, seed, n, ms, options,
   };
 }
 
+// (lane hs-member-search, design/hs-member-search.md) the writer's reach search on a class member (new-test.mjs
+// reachSearch): ownSearch's plan (the statements no usable case completed and the conditions guarding them); a run is one
+// memberCall on the receiver kind and draw the recipe's `from` names (an object receiver's draw is RECEIVER_DRAWS past the
+// constructed one's, as memberCases indexes its cases), the recipe's changes applied to the member's arguments and to the
+// world's answers (the receiver's fields among them), its case built as memberCases builds one; the changes are the
+// arguments' leaves by their declared types and the run's meets (searchMeets); a drawn case's own meets are its start's
+// first changes (`startMeets`). A constructor unit has none: its call is the construction. The bounds are ownSearch's.
+// LEAN_BREAK=hs-member-search: no member is searched, its receivers' draws are its cases alone, as before
+function memberSearch({ candidate, spec, decl, declared, reading, project, options, ms, sources, seed, n, nullable, exactOptional, unitSeconds }) {
+  const P = newProbes;
+  if (!P || !declared || broken('hs-member-search') || ctorUnit(spec)) return null;
+  const ctor = spec.isStatic ? null : constructorOf({ candidate, reading, project, cls: spec.className });
+  const plan = edgePlan(declared), edges = Math.min(plan.length, Math.floor(n / 2));
+  const kindOf = (from) => (spec.isStatic ? 'static' : from >= RECEIVER_DRAWS ? 'object' : 'constructed'), drawOf = (from) => from % RECEIVER_DRAWS;
+  const meets = searchMeets(), graphs = new Map();
+  const argsOf = (recipe) => { const i = drawOf(recipe.from); return { file: candidate, kind: kindOf(recipe.from), spec, ctor, seed, i, step: i < edges ? plan[i] : null, options, ms, sources, nullable, exactOptional, recipe }; };
+  return {
+    member: true, maxInputs: n, ms: unitSecondsValue(unitSeconds) * 1000 * SEARCH_SHARE,
+    startMeets: (from, mt) => meets.start(from, mt),
+    plan(missed) {
+      const ids = new Set(missed.map((t) => Number(t.slice(t.indexOf(':s') + 2))));
+      const lines = new Set(P.rows.filter((r) => ids.has(r.id)).map((r) => r.line));
+      const b = unitBranches(P.sf, P.unit, P.entry.table, lines, P.rows, true);
+      return { targets: [...missed, ...b.targets.map((t) => `C:${t}`)], literals: { ...b.literals, loops: b.loops } };
+    },
+    async changes(recipe, literals) {
+      const i = drawOf(recipe.from), env = Environment.writer(seed, i); env.shapes = spec;
+      const drawn = inputsFor(spec, seed, i, env), inputs = freshInput(i < edges ? edgeInput(drawn, plan[i]) : drawn);
+      if (!applyRecipe(inputs, recipe)) return [];
+      return meets.changes(recipe, inputs, spec, literals);
+    },
+    async run(recipe) {
+      const kind = kindOf(recipe.from);
+      if (kind === 'constructed' && ctor?.refused) return null;
+      if (kind === 'object' && spec.branded) return null;
+      let r; try { r = await memberCall({ ...argsOf(recipe), meets }); } catch { return null; }
+      if (!r || r.skip || r.observation.harness) return null;
+      const strict = admitted(declared, r.inputs, { nullable, exactOptional }) === 'yes', loose = !strict && standInAdmits(declared, r.inputs, { nullable, exactOptional });
+      if (!strict && !loose) return null;
+      if (!graphs.has(kind)) { let w = null; try { w = unitWorld(reading, spec.unit, r.loaded, options); if (w && kind === 'constructed' && ctor?.spec) { const c = unitWorld(reading, `${ctor.name}.constructor`, r.loaded, options, { own: true }); w = c ? joinWorld(w, c) : null; } } catch { w = null; } graphs.set(kind, w ?? graphWorld(r.loaded, sources)); } // the member's reach once per kind, a constructed receiver's constructor's joined, as memberCases reads it
+      const graph = graphs.get(kind);
+      const world = broken('closed-call') ? [] : [...graph, ...r.observation.trace.map(({ op, path: p }) => `${op} ${p}`)];
+      const step = argsOf(recipe).step;
+      const c = callCase({ i: recipe.from, step, shown: [...r.shown, ...(r.receiver.args ?? [])], env: r.env, observation: r.observation, decl, threw: Object.hasOwn(r.observation.outcome, 'threw'), thenable: r.thenable, sync: r.sync, world, answers: r.answers, graph });
+      if (!c) return null;
+      c.args = r.shown; c.i = recipe.from; c.draw = drawOf(recipe.from);
+      c.receiver = r.receiver; c.left = r.left; c.changed = r.changed; if (r.standIn || loose) c.standIn = true;
+      if (r.methods.length) c.methods = r.methods;
+      if (r.standIn) Object.defineProperty(c, 'builtOnStandIn', { value: true });
+      Object.defineProperty(c, 'replay', { value: (file) => memberCall({ ...argsOf(recipe), file }), enumerable: false }); // the mutant loop's run: the same draw, the same changes, no meets kept
+      return { case: c, hits: new Set(r.env.siteState.hits ?? []) };
+    },
+  };
+}
 // (lane w9be, design/w9be-unexported-helpers.md) an exported caller of an unexported unit, drawn as runNew draws the unit
 // (its own declaration, the same seeds, the same admission) while the probes stay the unit's: each admitted call is a case
 // whose `reached` lists the statements of the unit the call completed through the caller. Nothing here is a record of the
@@ -1113,7 +1198,7 @@ function constructorOf({ candidate, reading, project, cls }) {
 // one draw of a member on a receiver of the kind: the module loaded in a fresh environment seeded as the draw, the
 // receiver built, the arguments drawn and the call observed; `skip` when the draw is no call (a constructor's arguments
 // its types do not admit, a constructor that threw: the draw has no receiver)
-async function memberCall({ file, kind, spec, ctor, seed, i, step, options, ms, sources, nullable, exactOptional }) {
+async function memberCall({ file, kind, spec, ctor, seed, i, step, options, ms, sources, nullable, exactOptional, recipe = null, meets = null, keepAs = recipe }) { // (lane hs-member-search) recipe: a search's changes on the arguments and the world's answers; meets: a meet keeper (searchMeets) armed for the call, its record kept under keepAs
   const env = Environment.writer(seed, i); env.shapes = spec;
   // the constructor's arguments are drawn, and judged by its declared types, before the module is loaded: a draw its
   // types do not admit costs no load. (lane w3e) An argument of a type the program cannot resolve admits lean's handle as
@@ -1135,6 +1220,7 @@ async function memberCall({ file, kind, spec, ctor, seed, i, step, options, ms, 
   env.trace.length = 0; env.pending.length = 0; env.calls.clear();
   if (newProbes) env.siteState.hits = new Set(); // the statements the receiver's making and the call complete
   env.callAnswers = new Map();
+  if (recipe) applyWorldEdits(env, recipe); // (lane hs-member-search) the search's world changes: the receiver's fields among the answers they edit
   if (!broken('new-test-world')) env.answers = []; // the constructor's requests first, then the call's (fake.mjs answerOf)
   const name = spec.member;
   let self = null, base = null, receiver, picked;
@@ -1178,7 +1264,9 @@ async function memberCall({ file, kind, spec, ctor, seed, i, step, options, ms, 
   const call = { ...picked, call: (args) => { let r; try { r = picked.call(args); } catch (e) { sync = true; throw e; } try { thenable = !!r && (typeof r === 'object' || typeof r === 'function') && typeof r.then === 'function'; } catch { /* a value that refuses its members */ } return r; } };
   const built = boundNow() - t0;
   const drawn = inputsFor(spec, seed, i, env);
-  const inputs = step ? edgeInput(drawn, step) : drawn;
+  const inputs = recipe ? freshInput(step ? edgeInput(drawn, step) : drawn) : step ? edgeInput(drawn, step) : drawn;
+  if (recipe && !applyRecipe(inputs, recipe)) { env.answers = null; return { skip: 'changeNotApplied', loaded }; } // (lane hs-member-search) a search's change that does not apply: no call
+  if (meets) meets.arm(env); // the call's meet pairs, not the load's or the construction's
   env.argPool = [...(env.argPool ?? []), ...inputs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake)];
   const shown = inputs.map((x) => render(x));
   const own = () => { const o = {}; const at = base ?? self; if (!at || kind === 'static') return o; for (const k of Object.keys(at)) { try { o[k] = JSON.stringify(render(at[k])); } catch { o[k] = '?'; } } return o; };
@@ -1187,6 +1275,7 @@ async function memberCall({ file, kind, spec, ctor, seed, i, step, options, ms, 
   const methods = kind === 'static' || making ? null : ownCalls(env, Cls, base ?? self, name);
   let observation; try { observation = await observe({ env, unit: call }, spec, inputs, ms); } finally { methods?.done(); }
   const answers = env.answers ?? []; env.answers = null;
+  if (meets && keepAs) meets.keep(keepAs, env); // (lane hs-member-search) what the call compared and did not meet, and the world changes that meet it
   // the receiver's own fields after the call (`left`), and whether the call changed any of them
   const after = own(), left = {};
   for (const [k, v] of Object.entries(after)) { try { left[k] = JSON.parse(v); } catch { left[k] = { $deep: true }; } }
@@ -1270,6 +1359,11 @@ const drawTimes = (t, share) => {
   const one = t.cpu / t.draws, s = (x) => `${(x / 1000).toFixed(x < 10000 ? 2 : 1)} s`;
   return one > share ? `; one draw took ${s(one)}, more than the share of ${s(Math.max(0, share))}${t.built ? `, ${s(t.built)} of it the module's load and the receiver's construction` : ''}` : `; a draw took ${s(one)}`;
 };
+// (lane hs-member-search, design/hs-member-search.md) a member's drawn case records its own meets as a search run does (the
+// pairs its gates compared and did not meet, the world changes that meet them), so the search that starts from the draw
+// lists them among its first changes (memberSearch startMeets) and a path's start is a draw whose run recorded one
+// (new-test.mjs reachSearch). LEAN_BREAK=hs-member-search-start-meets: no draw records its meets, as before
+const drawMeets = () => (newProbes?.entry?.meets?.length && !broken('hs-member-search-start-meets') && !broken('hs-member-search') ? searchMeets() : null);
 // `budget` (one per unit, shared by its member callers): `until`, the instant its receiver draws stop
 async function memberCases({ candidate, member, spec, decl, declared, reading, project, options, ms, sources, seed, n, nullable, exactOptional, fakes, budget = null }) {
   budget ??= { until: receiverUntil() };
@@ -1311,8 +1405,9 @@ async function memberCases({ candidate, member, spec, decl, declared, reading, p
       if (!floor && Date.now() > budget.until.wall) { tally.budget = `stopped after ${i} of ${n} draws: wall guard (${FAR_GUARD} times the receiver draws' ${RECEIVER_MS / 1000} s)`; break; }
       const step = i < edges ? plan[i] : null;
       const args = { file: candidate, kind, spec, ctor, seed, i, step, options, ms, sources, nullable, exactOptional };
+      const own = drawMeets(), from = (kind === 'object' ? RECEIVER_DRAWS : 0) + i; // (lane hs-member-search) the draw's own meets, kept for its search's start
       const d0 = boundNow();
-      let r; try { r = await memberCall(args); } catch (e) { tally.failed = (tally.failed ?? 0) + 1; tally.error ??= String(e?.message ?? e).slice(0, 120); continue; } finally { timed.cpu += boundNow() - d0; timed.draws++; }
+      let r; try { r = await memberCall({ ...args, meets: own, keepAs: own && { from, changes: [] } }); } catch (e) { tally.failed = (tally.failed ?? 0) + 1; tally.error ??= String(e?.message ?? e).slice(0, 120); continue; } finally { timed.cpu += boundNow() - d0; timed.draws++; }
       if (r?.built !== undefined) timed.built = Math.max(timed.built, r.built);
       tally.draws++;
       for (const f of r.loaded?.fakes ?? []) fakes?.add(f);
@@ -1338,6 +1433,7 @@ async function memberCases({ candidate, member, spec, decl, declared, reading, p
       c.args = r.shown; c.i = (kind === 'object' ? RECEIVER_DRAWS : 0) + i; c.draw = i;
       c.receiver = r.receiver; c.left = r.left; c.changed = r.changed; if (standIn) c.standIn = true;
       if (r.methods.length) c.methods = r.methods; // (lane w9eq) the receiver's own methods the call ran
+      if (own) Object.defineProperty(c, 'meets', { value: own.of({ from, changes: [] }), enumerable: false }); // (lane hs-member-search) the start's first changes
       if (r.standIn) Object.defineProperty(c, 'builtOnStandIn', { value: true }); // (lane w9ed) the receiver's constructor took a stand-in
       Object.defineProperty(c, 'replay', { value: (file) => memberCall({ ...args, file }), enumerable: false });
       cases.push(c);

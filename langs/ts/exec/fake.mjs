@@ -79,6 +79,8 @@ export const JSON_TEXTS = ['{}', '[]'];
 const MEET_SHARE = 0.5; // (lane hs-writer-meets) the share of the writer's draws a compared read meets its value on
 const WORLD_VALUES = { null: () => null, undefined: () => undefined, list: () => [], empty: () => '', zero: () => 0, false: () => false, true: () => true };
 const worldKind = (v) => (v && (typeof v === 'object' || typeof v === 'function') && v.__isFake ? 'fake' : v === null ? 'null' : v === undefined ? 'undefined' : Array.isArray(v) ? 'list' : v === '' ? 'empty' : v === 0 ? 'zero' : v === false ? 'false' : v === true ? 'true' : 'other');
+const entryKey = (k) => !!k && typeof k === 'object' && Object.hasOwn(k, 'map'); // (lane hs-member-search) a Map's entry among an edit's keys
+const isMap = (h) => { try { return Object.prototype.toString.call(h) === '[object Map]'; } catch { return false; } };
 export class Environment {
   // (lane w9ff) the seed an answer draws from: the load's own while modules load, when one is set
   get drawSeed() { return this.loading && this.loadSeed !== null ? this.loadSeed : this.seed; }
@@ -146,8 +148,10 @@ export class Environment {
     for (const { keys, value: set } of es) {
       const value = Array.isArray(set) ? set.slice() : set; // (lane hs-typed) a list the search set (search.mjs worldListChanges): a copy per run, so the unit's writes to it stay in its run
       if (!keys.length) { v = value; continue; }
-      let h = v; for (const k of keys.slice(0, -1)) { if (!h || typeof h !== 'object' || h.__isFake) { h = null; break; } h = h[k]; }
-      if (h && typeof h === 'object' && !h.__isFake) try { h[keys.at(-1)] = value; } catch { /* a frozen holder keeps its value */ }
+      // (lane hs-member-search) a key `{ map: k }` steps into a Map's entry (run.mjs worldLeavesOf); a plain key into a field or an element
+      let h = v; for (const k of keys.slice(0, -1)) { if (!h || typeof h !== 'object' || h.__isFake) { h = null; break; } h = entryKey(k) ? (isMap(h) ? Map.prototype.get.call(h, k.map) : null) : h[k]; }
+      const last = keys.at(-1);
+      if (h && typeof h === 'object' && !h.__isFake) try { if (!entryKey(last)) h[last] = value; else if (isMap(h)) Map.prototype.set.call(h, last.map, value); } catch { /* a frozen holder keeps its value */ }
     }
     return v;
   }
