@@ -172,13 +172,8 @@ export function writerMeets(node, checker) {
   const value = (read, v) => { if (v === undefined) return; if (typeof v === 'string') name(v); for (const k of keysOf(read)) { const m = at(k); if (!m.values.includes(v)) m.values.push(v); } };
   const lookup = (read) => { if (literalOf(read) !== undefined) return; for (const k of keysOf(read)) at(k).lookup = true; };
   const name = (t) => { if (t && t.length <= 40 && names.length < NAMES && !names.includes(t)) names.push(t); };
-  const seen = new Set([node]), todo = [node], consts = new Set(), calls = new Set(), reads = new Set();
+  const seen = new Set([node]), todo = [node], consts = new Set();
   const walk = (n) => {
-    if (ts.isPropertyAccessExpression(n)) { // (the writer's called members) a member called as `a.m(...)`, and one read otherwise
-      let up = n.parent; while (up && (ts.isParenthesizedExpression(up) || ts.isNonNullExpression(up) || ts.isAsExpression(up))) up = up.parent;
-      if (up && ts.isCallExpression(up) && strip(up.expression) === n && !up.questionDotToken) calls.add(n.name.text);
-      else if (!(up && ts.isBinaryExpression(up) && up.left === n && up.operatorToken.kind === ts.SyntaxKind.EqualsToken)) reads.add(n.name.text);
-    }
     if (ts.isBinaryExpression(n) && EQ.has(n.operatorToken.kind)) { value(n.left, literalOf(n.right)); value(n.right, literalOf(n.left)); }
     if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.InKeyword) lookup(n.left);
     if (ts.isSwitchStatement(n)) for (const c of n.caseBlock.clauses) if (ts.isCaseClause(c)) value(n.expression, literalOf(c.expression));
@@ -194,7 +189,7 @@ export function writerMeets(node, checker) {
   };
   while (todo.length) { const n = todo.shift(); if (n === node || !ts.isFunctionLike(n)) walk(n); else ts.forEachChild(n, walk); }
   for (const [k, m] of out) if (!m.values.length && !m.lookup) out.delete(k);
-  return Object.assign(out, { names, called: new Set([...calls].filter((k) => !reads.has(k))) });
+  return Object.assign(out, { names });
 }
 
 // the key a world path is read under: its last member, a call's `name()` without its count; null for a fault

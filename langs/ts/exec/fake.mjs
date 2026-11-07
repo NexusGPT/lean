@@ -309,10 +309,7 @@ export class Environment {
   calledHere(path) {
     if (broken('fake-callable-member')) return false;
     const m = /\.([A-Za-z_$][\w$]*)$/.exec(path);
-    if (!m) return false;
-    const site = this.siteState?.current?.site;
-    if (!site && this.writerDraws && !broken('hs-writer-called') && this.shapes?.meets?.called?.has(m[1])) return true; // (lane hs-writer-called, design/hs-writer-meets.md) the writer's draws run no statement marks (new-unit.mjs loadCandidate): a member the unit's reach only ever calls (compared.mjs writerMeets `called`) is a function
-    return callsMember(site, m[1]);
+    return !!m && callsMember(this.siteState?.current?.site, m[1]);
   }
   // A drawn argument of a drive (exec/run.mjs driveWindow) and every answer read through it: about two times in five a
   // fake (an object of the world, whose reads draw again), otherwise a value of the unit's own pools (the strings and

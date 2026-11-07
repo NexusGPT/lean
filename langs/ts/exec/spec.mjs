@@ -582,9 +582,8 @@ export function specOf(file, unitName, opts = {}) {
   }
   // (lane hs-writer-meets, design/hs-writer-meets.md) the member reads the unit compares with a literal or looks a key up
   // with (compared.mjs writerMeets): the test writer's draws answer such a read with that value on some inputs (fake.mjs
-  // answer), and the members its reach only ever calls (fake.mjs calledHere). Not enumerable, as `declared` is.
-  // LEAN_BREAK=hs-writer-meets (and hs-writer-called): none
-  let meets = null; if (!(broken('hs-writer-meets') && broken('hs-writer-called')) && u.node) try { meets = writerMeets(u.node, checker); if (!meets.size && !meets.called.size) meets = null; } catch { meets = null; }
+  // answer). Not enumerable, as `declared` is. LEAN_BREAK=hs-writer-meets: none
+  let meets = null; if (!broken('hs-writer-meets') && u.node) try { meets = writerMeets(u.node, checker); if (!meets.size) meets = null; } catch { meets = null; }
   return Object.defineProperty(Object.defineProperty(Object.defineProperty(Object.defineProperty({ unit: unitName, shaped, ...(known ? { known } : {}), ...(changed && changed.length ? { changed } : {}), ...(timers ? { timers } : {}), isMethod: !!u.cls, thisParam: tsThis || !!jsThis, ...(freeThis ? { freeThis: true } : {}), className: u.className ?? null, isStatic: !!u.isStatic, accessor: u.accessor ?? null, member: u.method ?? null, isAsync: !!u.isAsync, params, returns, defs: usedDefs, literals: literals.slice(0, 40), strings: strings.slice(0, 40), regexes: regexes.slice(0, 12), ...(parsed && (parsed.keys.length || parsed.params.length) ? { parsed: { keys: parsed.keys, params: parsed.params, strings: DATE_STRINGS } } : {}), receiver, imports, ...(metadataReaders.length ? { metadataReaders } : {}), ...(branded ? { branded } : {}) }, 'declared', { value: { params: declaredParams, returns, defs } }), 'handedParams', { value: handedParams }), 'proposed', { value: proposed }), 'meets', { value: meets }); // not enumerable: a spec's serialised form (records, caches) is unchanged
 }
 export const HANDED_CALL = Symbol('a call of the handed-out function'); // a step of a handedParams route

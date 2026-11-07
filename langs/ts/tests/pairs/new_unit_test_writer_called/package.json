@@ -1,1 +1,0 @@
-{ "name": "lean-new-unit-test-writer-called", "private": true, "dependencies": { "store-kit": "1.0.0" }, "devDependencies": { "vitest": "^2.0.0" } }

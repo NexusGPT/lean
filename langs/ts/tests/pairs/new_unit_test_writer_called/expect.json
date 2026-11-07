@@ -1,6 +1,0 @@
-{
- "why": "lane hs-writer-meets (design/hs-writer-meets.md, rule hs-writer-called): on the test writer's draws, which run no statement marks (exec/new-unit.mjs loadCandidate), a member the unit's reach only ever calls is a function. called.ts save calls nine members of the handle store-kit's open answers (declared, not installed), two of them through flushAll, and reads none as a value. On the base each read draws the untyped menu, so a draw completes the unit only when every one is a handle, and no case reaches `return 'saved'`; with the rule each is a function, the draws that open a handle and meet no seeded fault complete it (statements unreached []), and the cases pass under lean's runner model. LEAN_BREAK=hs-writer-called: the menu, as before.",
- "candidateOnly": [
-  { "file": "called.ts", "unit": "save", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "statements": { "unreached": [] }, "check": { "failed": 0, "world": 0 } }] }
- ]
-}
