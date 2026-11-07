@@ -1,0 +1,6 @@
+{
+ "why": "lane w9ev: a tainted module binding (a schema built from pkg-z) read without a trap is stubbed at load by its own package. Before, the note named every package import of the file or none when one was never linked (pkg-t, used as a type only, is erased by the compiler), so the entry closed the load stubs and the unit got no test (n8n#41890~h1, dto.ts:141). Under LEAN_BREAK=w9ev-binding-spec the refusal is back.",
+ "candidateOnly": [
+  { "file": "candidate.ts", "unit": "limited", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "limited(", "check": { "failed": 0 } }] }
+ ]
+}

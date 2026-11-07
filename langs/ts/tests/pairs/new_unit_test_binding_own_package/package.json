@@ -1,0 +1,1 @@
+{ "name": "lean-new-unit-test-binding-own-package", "private": true, "dependencies": { "pkg-z": "1.0.0", "pkg-t": "1.0.0" }, "devDependencies": { "vitest": "5.0.3" } }

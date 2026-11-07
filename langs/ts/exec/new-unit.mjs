@@ -1541,21 +1541,22 @@ function loadReads(loaded, faked) {
 // constant made from it is the program's own value. The loader's own names (`__dirname`, `__filename`: the file's place,
 // lean's own) taint the constants made from them, each named by its kind (`tainted.kinds`)
 function taintedNames(sf, faked, worldName = null) { // worldName(identifier) -> the kind of a world global it names free (unitWorld), or null
-  const tainted = new Set(); const kinds = new Map(); tainted.kinds = kinds;
-  const add = (name, kind) => { tainted.add(name); if (!kinds.has(name)) kinds.set(name, kind); };
+  const tainted = new Set(); const kinds = new Map(), specs = new Map(); tainted.kinds = kinds; tainted.specs = specs; // (lane w9ev) specs: each tainted name's own package (the import that binds it, or the one its initialiser mentions)
+  const add = (name, kind, spec = null) => { tainted.add(name); if (!kinds.has(name)) kinds.set(name, kind); if (spec && !specs.has(name)) specs.set(name, spec); };
   for (const st of sf.statements) {
     if (!ts.isImportDeclaration(st) || !ts.isStringLiteralLike(st.moduleSpecifier) || !faked.has(st.moduleSpecifier.text) || quietModule(st.moduleSpecifier.text) || !st.importClause || st.importClause.isTypeOnly) continue;
-    const kind = faked.kindOf?.(st.moduleSpecifier.text) ?? 'package';
-    const c = st.importClause; if (c.name) add(c.name.text, kind);
-    const nb = c.namedBindings; if (nb && ts.isNamespaceImport(nb)) add(nb.name.text, kind); if (nb && ts.isNamedImports(nb)) for (const el of nb.elements) if (!el.isTypeOnly) add(el.name.text, kind);
+    const kind = faked.kindOf?.(st.moduleSpecifier.text) ?? 'package', spec = st.moduleSpecifier.text;
+    const c = st.importClause; if (c.name) add(c.name.text, kind, spec);
+    const nb = c.namedBindings; if (nb && ts.isNamespaceImport(nb)) add(nb.name.text, kind, spec); if (nb && ts.isNamedImports(nb)) for (const el of nb.elements) if (!el.isTypeOnly) add(el.name.text, kind, spec);
   }
+  let hitSpec = null; // (lane w9ev) the package of the tainted name an initialiser mentions, set by `mentions`, read by the loop below
   const loaderName = (n) => ts.isIdentifier(n) && LOADER_NAMES.has(n.text) && (n.text === '__dirname' || n.text === '__filename') && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n);
   // a world global read free in a module constant's initialiser (`const EXT = chrome.runtime.id`, `const WIN = process.platform
   // === 'win32'`, `const DEV = typeof __DEV__ !== 'undefined' && __DEV__`): the constant holds a value lean's world answered
   // at load, with no trap at the read, named by the global's kind. (lane w9dr) A member the global's model does not answer
   // (`const STEPS = [Math.PI, Math.floor(x)]`, `Date.UTC(…)`: world.mjs realmMember) is the realm's own: no taint
-  const mentions = (node) => { let hit = null; const w = (n) => { if (hit || ts.isFunctionLike(n) || ts.isClassLike(n)) return; if (ts.isIdentifier(n) && tainted.has(n.text) && !memberName(n)) hit = kinds.get(n.text) ?? 'package'; else if (loaderName(n)) hit = 'loader'; else if (worldName && ts.isIdentifier(n) && !memberName(n) && !bindsName(n) && !envRead(n)) { const k = worldName(n); if (k && !realmRead(n)) hit = k; else ts.forEachChild(n, w); } else ts.forEachChild(n, w); }; if (node) w(node); return hit; };
-  for (let grew = true; grew;) { grew = false; for (const st of sf.statements) if (ts.isVariableStatement(st)) for (const d of st.declarationList.declarations) if (ts.isIdentifier(d.name) && !tainted.has(d.name.text)) { const k = mentions(d.initializer); if (k) { add(d.name.text, k); grew = true; } } }
+  const mentions = (node) => { let hit = null; hitSpec = null; const w = (n) => { if (hit || ts.isFunctionLike(n) || ts.isClassLike(n)) return; if (ts.isIdentifier(n) && tainted.has(n.text) && !memberName(n)) { hit = kinds.get(n.text) ?? 'package'; hitSpec = specs.get(n.text) ?? null; } else if (loaderName(n)) hit = 'loader'; else if (worldName && ts.isIdentifier(n) && !memberName(n) && !bindsName(n) && !envRead(n)) { const k = worldName(n); if (k && !realmRead(n)) hit = k; else ts.forEachChild(n, w); } else ts.forEachChild(n, w); }; if (node) w(node); return hit; };
+  for (let grew = true; grew;) { grew = false; for (const st of sf.statements) if (ts.isVariableStatement(st)) for (const d of st.declarationList.declarations) if (ts.isIdentifier(d.name) && !tainted.has(d.name.text)) { const k = mentions(d.initializer); if (k) { add(d.name.text, k, hitSpec); grew = true; } } }
   return tainted;
 }
 // (lane w9dr) a global read as the object of a member its model does not answer (`Math.PI`, `Math['floor']`, `Date.UTC`):
@@ -1606,6 +1607,11 @@ const ambientOnly = (sym) => !!sym.declarations?.length && sym.declarations.ever
 // (lane w9cs) the kind a tainted binding carries (taintedNames), as the reach's text names it
 const kindText = (kind) => (kind === 'package' ? 'package' : kind === 'loader' ? 'loader' : kind === 'asset' ? 'asset module' : kind === 'host' || kind === 'platform' || kind === 'bridge' ? `${kind} global` : `${kind} module`);
 const bindingKind = (taint, name) => kindText(taint.kinds?.get(name) ?? 'package');
+// (lane w9ev, design/w9ev-binding-spec.md) the package a tainted binding came from (taintedNames `specs`): the one stub at
+// load that restates a read of it without a trap. Before, the note named every package import of the file, or none when
+// one of them was never linked (an import the compiler erases, a type used without `import type`), and none made the
+// entry a closer of the load stubs. LEAN_BREAK=w9ev-binding-spec: the file's imports, all or none, as before
+const ownSpecs = (taint, name, faked) => { if (broken('w9ev-binding-spec')) return null; const s = taint.specs?.get(name); return s && faked.has(s) && !quietModule(s) ? [s] : null; };
 // (lane w9au) an import the checker does not follow (no declaration behind it: a checkout without an install, a builtin
 // without Node's declarations), read as lean's loader links it (resolveModule): a Node builtin, a world surface lean's
 // node fakes answer by name ({builtin}); a package lean fakes ({package}); a source file the loader reads ({file}); else
@@ -1762,7 +1768,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
               if (!sourceOf(df)) { if (!member && !trapUse(n)) note(`a package binding \`${n.text}\` is read without a trap (${at(n)})`, spec !== null && faked.has(spec) ? [spec] : null); continue; }
               enqueue(rootOf(d));
               const name = d.name && ts.isIdentifier(d.name) ? d.name.text : null;
-              if (name && taintOf(df).has(name) && !trapUse(n)) note(`${/^[aeiou]/.test(bindingKind(taintOf(df), name)) ? 'an' : 'a'} ${bindingKind(taintOf(df), name)} binding \`${n.text}\` is read without a trap (${at(n)})`, bindingKind(taintOf(df), name) === 'package' ? importedSpecs(df) : null);
+              if (name && taintOf(df).has(name) && !trapUse(n)) note(`${/^[aeiou]/.test(bindingKind(taintOf(df), name)) ? 'an' : 'a'} ${bindingKind(taintOf(df), name)} binding \`${n.text}\` is read without a trap (${at(n)})`, bindingKind(taintOf(df), name) === 'package' ? ownSpecs(taintOf(df), name, faked) ?? importedSpecs(df) : null);
             }
           }
         } else {
@@ -1771,7 +1777,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
             if (unlinked(df)) continue; // (lane w9eh) a member of a class of a package lean faked, read in its source: the fake's trap answers it
             if (!sourceOf(df)) { if (!member && worldGlobal(n.text) && !envRead(n) && !platformTrap(n)) note(`names ${n.text} (${at(n)})`, null); continue; } // a global the platform declares
             if (df !== f) enqueue(rootOf(d)); // a member of another file's class, a value of another file
-            else if (!member && taintOf(df).has(n.text) && rootOf(d) && ts.isSourceFile(rootOf(d).parent) && !trapUse(n)) note(`${/^[aeiou]/.test(bindingKind(taintOf(df), n.text)) ? 'an' : 'a'} ${bindingKind(taintOf(df), n.text)} binding \`${n.text}\` is read without a trap (${at(n)})`, bindingKind(taintOf(df), n.text) === 'package' ? importedSpecs(df) : null);
+            else if (!member && taintOf(df).has(n.text) && rootOf(d) && ts.isSourceFile(rootOf(d).parent) && !trapUse(n)) note(`${/^[aeiou]/.test(bindingKind(taintOf(df), n.text)) ? 'an' : 'a'} ${bindingKind(taintOf(df), n.text)} binding \`${n.text}\` is read without a trap (${at(n)})`, bindingKind(taintOf(df), n.text) === 'package' ? ownSpecs(taintOf(df), n.text, faked) ?? importedSpecs(df) : null);
           }
         }
       }
