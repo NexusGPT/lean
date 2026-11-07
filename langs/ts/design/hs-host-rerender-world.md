@@ -59,7 +59,20 @@ The lane's census in /root/lanes/hs-host/final.md; per id, `check.mjs` as hard_c
 | Checkmate#3185~h3 | PASS-bounded (no sequence walked) | WITNESS (sequence `C[0]:onSubmit`, the JSX return 138-298 holding line 257) | rendered-draws: PASS-bounded; render-calls: PASS-bounded; sequence-fakes: ASK |
 | gemini-cli#29612~h3 | PASS-bounded | PASS-bounded | - |
 
-The hour run's numbers are in final.md.
+Through the bench (hour.py --only, `only-hs-host-bc116dff3d-da08ee907c3f-1`, against the int11 ledger
+`hard-all-int11-2f7b2f46fe-da08ee907c3f-1`): no id is a hit before or after; no hit lost.
+
+| id | int11 | bc116dff3d |
+| --- | --- | --- |
+| Checkmate#3185~h3 | witness/edit-not-a-cause | witness/wrong-line (draw witnesses at PR hunks 34, 40, 87-99) |
+| gemini-cli#29612~h3 | no-witness/other-verdict | no-witness/other-verdict |
+| svelte#17728~h1 | witness/edit-not-a-cause | witness/edit-not-a-cause |
+| cline#15041~h3 | no-witness/pass-bounded | no-witness/pass-bounded |
+| node#66154~h2 | no-witness/pass-bounded | no-witness/ask spin-bound (124 s CPU of 120; check_one PASS-bounded in 165 s on both 74ffdd318e and bc116dff3d: the unit sits at its bound, the rule does not run outside a React environment) |
+
+In the bench's run the parent is the merge base and the candidate the PR head with the mutant: Checkmate's first-render
+draws already differ at the PR's own hunks, so lane B returns those witnesses and the sequences (which run only when the
+one render found no difference) never reach line 257.
 
 ## Built and dropped
 
@@ -71,6 +84,11 @@ The hour run's numbers are in final.md.
   skips rendered units too). Not landed.
 
 ## Open
+
+- Past the draws' witnesses a rendered unit's sequences do not run while a hunk of the unit has no witness (the w9cw
+  objective covers the input search only): Checkmate#3185~h3's line 257 shows only after a fired handler.
+- A sequence witness is sited at the whole JSX return (138-298), not at the hunk whose reversion removes it: even run, it
+  would land off-line in a unit whose return holds other hunks.
 
 - A rendered unit's world answers (a stubbed hook's members) are never searched: gemini-cli#29612~h3 needs
   `selectedMessageId` falsy and a conversation message of type `user` before line 290 runs.
