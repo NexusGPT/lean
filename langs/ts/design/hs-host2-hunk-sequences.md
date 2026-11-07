@@ -73,4 +73,28 @@ after the submit). Read as a pull request (`pr.rows[].siteLines`), the row's wit
 Locally as the bench's PR run reads the unit (merge base vs the mutant, the oracle's install linked;
 lane hs-host2's `measure/scripts/pr-one.py`), Checkmate#3185~h3: the base holds 8 draw witnesses at hunks 34-35, 40,
 87-99 and four hunks `reached, no difference`; with the rule every hunk of the unit has a witness, line 257's a sequence
-witness (input 4, by reversion at the site). The bench numbers: lane hs-host2's final.md.
+witness (input 4, by reversion at the site).
+
+Through the bench (hour.py --only, checker 08ee907c3f, installs read, the cause stage on), against the int11 and w9ez
+ledgers:
+
+| id | int11 | w9ez | 1805432fa4 (`only-hs-host2-1805432fa4-da08ee907c3f-1`, `-2`) | lean CPU s (w9ez / rule) |
+| --- | --- | --- | --- | --- |
+| Checkmate#3185~h3 | witness/edit-not-a-cause | witness/edit-not-a-cause | **hit** (new comment at [257], distance 0) | 29.2 / 33.5 |
+| Checkmate#3398~h3 | witness/edit-not-a-cause | witness/edit-not-a-cause | witness/edit-not-a-cause (no draw renders) | 46.6 / 58.6 |
+| gemini-cli#29612~h3 | no-witness/other-verdict | no-witness/other-verdict | no-witness/other-verdict (REFUSE render-impure) | 36.8 / 35.3 |
+| Checkmate#3304~h1 | hit | hit | hit | 50.4 / 57.6 |
+| Checkmate#3398~h1 | hit | hit | hit | 48.0 / 55.2 |
+| Checkmate#3797~h1 | hit | hit | hit | 43.7 / 45.8 |
+| cline#13831~h2 | new-code/no-test | new-code/no-test | new-code/no-test | 117.1 / 123.7 |
+
+The second run holds every hit and row of w9ez on a `.tsx`/`.jsx` unit: no hit lost.
+
+## What stays open
+
+- A rendered unit no draw renders (every mount throws at a world answer: Checkmate#3398~h3, the mutant in an effect)
+  has no tree to fire a handler on; the hunk sequences need a mount that completes.
+- A render that reads the clock inside a `useMemo` callback is refused as impure (gemini-cli#29612~h3): lean's `useMemo`
+  holds no slot, React 19 reuses the first render's memo in Strict Mode's second render. Past it, the mutant there
+  needs a world answer a sequence's handler consumes (`getStats(...).addedLines === 0`): a world search for rendered
+  units.
