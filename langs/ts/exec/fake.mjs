@@ -67,6 +67,10 @@ export function makeRng(seed) {
 
 const MUTATORS = new Set(['push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'set', 'add', 'delete', 'clear', 'fill', 'copyWithin', 'assign', 'write', 'save', 'create', 'update', 'remove', 'send', 'emit', 'log', 'warn', 'error', 'info']);
 
+// (lane hs-other) two timers of one arming: the same statement armed them (the site lean marks), or, unmarked, the same
+// callback text; a timer whose callback arms such a timer again is a loop (run.mjs runTimers keeps its next turn pending)
+const sameTimer = (a, b) => a.kind === b.kind && (a.site && b.site ? a.site.file === b.site.file && a.site.start === b.site.start && a.site.end === b.site.end : !a.site && !b.site && String(a.fn) === String(b.fn));
+
 // the varied answer's menu (Environment.answer), by kind: what a world recipe may set a path to
 export const WORLD_KINDS = ['fake', 'null', 'undefined', 'list', 'empty', 'zero', 'false', 'true'];
 // (lane hs-state, design/hs-state-later-steps.md) the texts the platform's JSON parser admits: a unit that parses JSON
@@ -214,6 +218,7 @@ export class Environment {
     const t = this.timers; const id = t.nextId++;
     const delay = kind === 'immediate' ? 0 : kind === 'frame' ? 16 : kind === 'idle' ? 1 : Math.max(0, Number(ms) || 0);
     const entry = { site: this.siteState?.current?.site ?? null, id, kind, fn, args, due: t.now + delay, interval: kind === 'interval' ? Math.max(1, Number(ms) || 0) : null, order: id, fired: 0 };
+    if (t.firing && kind !== 'interval' && sameTimer(t.firing, entry)) entry.turn = true; // (lane hs-other) a timer its own callback arms again (a poll that re-arms in its finally): a loop's next turn (run.mjs runTimers)
     t.queue.push(entry);
     this.pending.push(withSite({ op: { timeout: 'setTimeout', interval: 'setInterval', immediate: 'setImmediate', frame: 'requestAnimationFrame', idle: 'requestIdleCallback' }[kind], ms: kind === 'immediate' ? undefined : delay, id }, this.siteState?.current?.site));
     return id;

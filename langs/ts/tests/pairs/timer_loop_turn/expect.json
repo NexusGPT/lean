@@ -1,0 +1,8 @@
+{
+  "why": "lane hs-other (exec/fake.mjs arm, sameTimer; exec/run.mjs runTimers; design/hs-other-timer-loop.md). The unit's own run starts a flush whose callback arms its own timer again in its finally (a poll): a loop. Past the timers budget its next turn stays pending, as an interval's does, so the unit's other behaviour (the warn its catch drops) is a WITNESS. On 74ffdd318e every input ended in the budget: ASK (parent budget: more than 50 timers fired). LEAN_BREAK=hs-other-timer-loop: ASK, as before.",
+  "laneBOnly": true,
+  "scope": [],
+  "equal": {},
+  "b": { "start": "WITNESS" },
+  "break": [{ "mechanism": "hs-other-timer-loop", "b": { "start": "ASK" } }]
+}
