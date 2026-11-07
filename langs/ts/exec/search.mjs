@@ -340,6 +340,7 @@ const MEET_OPS = new Set([ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.E
 const MEET_LOOKUPS = new Set(['get', 'has', 'includes', 'indexOf']);
 const FROM_LOOKUPS = new Set(['includes', 'indexOf']); // (lane w9di) the start index a string's or an array's lookup takes (`indexOf(x, from)`)
 const ABSORB_OPS = new Set([ts.SyntaxKind.AmpersandToken, ts.SyntaxKind.AsteriskToken]);
+const BOUND_OPS = new Set([ts.SyntaxKind.LessThanToken, ts.SyntaxKind.LessThanEqualsToken, ts.SyntaxKind.GreaterThanToken, ts.SyntaxKind.GreaterThanEqualsToken]);
 const unparen = (e) => { while (e && ts.isParenthesizedExpression(e)) e = e.expression; return e; };
 export function meetTable(sf, spans) {
   const out = [];
@@ -355,6 +356,14 @@ export function meetTable(sf, spans) {
       // (lane hs-meet-callees) a for-of whose collection the run hands as an empty list: the gates of its body never run;
       // the collection is probed (`state.mo`), the left of `xs ?? []` / `xs || []` (the list the program was handed)
       else if (ts.isForOfStatement(n) && !broken('hs-meet-callees')) { let x = unparen(n.expression); if (ts.isBinaryExpression(x) && [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken].includes(x.operatorToken.kind)) x = unparen(x.left); if (!ts.isArrayLiteralExpression(x)) out.push({ k: out.length, key: keyOf(x), kind: 'loop' }); }
+      // (lane hs-meet-kinds, design/hs-meet-kinds.md) an order compare (`<`, `<=`, `>`, `>=`): its boundary meets it. Each
+      // side, or each operand of a side that is a sum or a difference (`Date.now() - c.checkedAt < TTL`), is probed with its
+      // sign in `L - R` (`state.ro`), the sides by `state.rl`/`state.rr` (run.mjs); boundaryPairOf
+      else if (ts.isBinaryExpression(n) && BOUND_OPS.has(n.operatorToken.kind) && !broken('hs-meet-bound')) {
+        const ops = [];
+        for (const [side, sign] of [[n.left, 1], [n.right, -1]]) { const e = unparen(side); if (ts.isBinaryExpression(e) && [ts.SyntaxKind.PlusToken, ts.SyntaxKind.MinusToken].includes(e.operatorToken.kind)) { ops.push({ node: e.left, sign }); ops.push({ node: e.right, sign: e.operatorToken.kind === ts.SyntaxKind.MinusToken ? -sign : sign }); } else ops.push({ node: side, sign }); }
+        out.push({ k: out.length, key: keyOf(n), kind: 'bound', operands: ops.map((o) => ({ key: keyOf(o.node), sign: o.sign })) });
+      }
       if ((ts.isCallExpression(n) || ts.isNewExpression(n)) && !broken('hs-meet-callees')) for (const a0 of n.arguments ?? []) { const a = unparen(a0); if (ts.isPropertyAccessExpression(a) && !a.questionDotToken && ts.isIdentifier(a.name) && (ts.isIdentifier(a.expression) || ts.isPropertyAccessExpression(a.expression)) && !out.some((x) => x.key === keyOf(a.expression))) out.push({ k: out.length, key: keyOf(a.expression), kind: 'held', name: a.name.text }); } // (lane hs-meet-callees) an argument `o.k`: its receiver held (`state.mk`), so a list it lacks or holds empty is found among the inputs (run.mjs inputPathsOf)
       if (ts.isCallExpression(n) && (n.arguments.length === 1 || (n.arguments.length === 2 && FROM_LOOKUPS.has(n.expression?.name?.text) && !broken('w9di-text-meet'))) && !n.questionDotToken && ts.isPropertyAccessExpression(n.expression) && !n.expression.questionDotToken && ts.isIdentifier(n.expression.name) && MEET_LOOKUPS.has(n.expression.name.text) && n.expression.expression.kind !== ts.SyntaxKind.SuperKeyword && !ts.isSpreadElement(n.arguments[0])) out.push({ k: out.length, key: keyOf(n), kind: 'lookup' });
     }
@@ -472,14 +481,20 @@ export function calleeSpans(file, sf, roots, { resolve, read } = {}) {
 // the argument recorded against it). The values come back unchanged
 export function meetMarks(sites, abs, stateName) {
   const byKey = new Map(sites.map((e) => [e.key, e]));
+  const operandOf = new Map(); for (const e of sites) if (e.kind === 'bound') e.operands.forEach((o) => { if (!operandOf.has(o.key)) operandOf.set(o.key, { k: e.k, sign: o.sign }); }); // (lane hs-meet-kinds) an order compare's operands
   return (context) => {
     const f = context.factory;
     const call = (name, k, e) => f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(stateName), name), undefined, [f.createStringLiteral(abs), f.createNumericLiteral(k), e]);
     const visit = (node) => {
+      const n = one(node), op = operandOf.get(keyOf(ts.getOriginalNode(node)));
+      return op ? f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(stateName), 'ro'), undefined, [f.createStringLiteral(abs), f.createNumericLiteral(op.k), op.sign < 0 ? f.createPrefixUnaryExpression(ts.SyntaxKind.MinusToken, f.createNumericLiteral(1)) : f.createNumericLiteral(1), n]) : n; // (lane hs-meet-kinds) an order compare's operand, after its own probe
+    };
+    const one = (node) => {
       const n = ts.visitEachChild(node, visit, context);
       const o = ts.getOriginalNode(node);
       const e = byKey.get(keyOf(o));
       if (!e || n.kind !== o.kind) return n;
+      if (e.kind === 'bound' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('rl', e.k, n.left), n.operatorToken, call('rr', e.k, n.right));
       if (e.kind === 'compare' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('ml', e.k, n.left), n.operatorToken, call('m', e.k, n.right));
       if (e.kind === 'absorb' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('mz', e.k, n.left), n.operatorToken, call('mz', e.k, n.right));
       if (e.kind === 'loop') return call('mo', e.k, n); // (lane hs-meet-callees) a for-of's collection
@@ -517,6 +532,21 @@ export function meetPairOf(held, v) {
 // type. A compared pair is met from either side; a lookup only by its argument. They go first (MEET_TIER), a few per
 // leaf. A world change is `{ at: ['world', path, ...keys], op: 'world', value }`: fake.mjs answers that path with the
 // value there, on both sides alike. LEAN_BREAK=w9bm-meet: no meet probe, no meet change
+// (lane hs-meet-kinds, design/hs-meet-kinds.md) the boundary of an order compare (meetTable 'bound'): with D = L - R
+// (both numbers), an operand x of sign s in L - R that moves alone moves D by s per unit, so at x - s·D the compare sits
+// on its boundary, where `<` and `<=` (and every bound one off) part; the leaf holding x takes that value and one either
+// side of it (`bound`: met from the operand only). LEAN_BREAK=hs-meet-bound: none
+const BOUND_SPAN = 2 ** 52;
+export function boundaryPairsOf(l, r, ops) {
+  if (typeof l !== 'number' || typeof r !== 'number' || !Number.isFinite(l) || !Number.isFinite(r) || l === r) return [];
+  const D = l - r, out = [];
+  for (const { v, sign } of ops) {
+    if (typeof v !== 'number' || !Number.isFinite(v)) continue;
+    const x = v - sign * D, bs = [x, x - 1, x + 1].filter((b) => Number.isFinite(b) && Math.abs(b) <= BOUND_SPAN && !Object.is(b, v));
+    if (bs.length && !out.some((p) => Object.is(p.a, v))) out.push({ a: v, bs, bound: true });
+  }
+  return out;
+}
 export const MEET_TIER = -1;
 const MEET_PER_LEAF = 4;
 export function meetValues(meets, v, world = false) { // world: a leaf of the world's answers, where a key of a lookup may also take the argument
@@ -525,7 +555,7 @@ export function meetValues(meets, v, world = false) { // world: a leaf of the wo
   for (const m of meets) {
     if (m.at !== undefined) continue; // a handle's pair is met at its own path (worldMeetChanges)
     if (Object.is(m.a, v)) for (const b of m.bs) if (!out.some((x) => Object.is(x, b))) out.push(b);
-    if ((!m.lookup || world) && m.bs.some((b) => Object.is(b, v)) && !out.some((x) => Object.is(x, m.a))) out.push(m.a);
+    if ((!m.lookup || world) && !m.bound && m.bs.some((b) => Object.is(b, v)) && !out.some((x) => Object.is(x, m.a))) out.push(m.a);
     if (out.length >= MEET_PER_LEAF) break;
   }
   return out.slice(0, MEET_PER_LEAF);
@@ -800,6 +830,9 @@ export function changesOf(inputs, params, defs, lits, { maxDepth = 5, aware = tr
     if (!truths.size || at.length < 2 || typeof at.at(-1) !== 'string' || !truths.has(at.at(-1)) || v || (v !== null && typeof v === 'object')) return;
     const opts = optionsOf(s, defs);
     if (opts.length && opts.every((o) => TRUTHLESS.has(o.kind)) && fits(s, true, defs)) out.push({ at, op: 'set', value: true, tier: MEET_TIER, truth: true, fromFalsy: true });
+    // (lane hs-meet-kinds, design/hs-meet-kinds.md) a falsy leaf whose declared type admits a record (`cache: Entry | null`):
+    // that record, built as a grown list's element is (its required fields, an optional primitive). LEAN_BREAK=hs-meet-truth-record
+    else if (!broken('hs-meet-truth-record')) { const rec = opts.find((o) => o.kind === 'record' && o.fields), x = rec && elementOf(rec); if (x && x.value && typeof x.value === 'object' && fits(s, x.value, defs)) out.push({ at, op: 'set', value: x.value, tier: MEET_TIER, truth: true, fromFalsy: true }); }
   };
   const walk = (v, s, at, d, optional = false) => {
     if (d > maxDepth) return;

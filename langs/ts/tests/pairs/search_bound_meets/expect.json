@@ -1,0 +1,15 @@
+{
+  "why": "(lane hs-meet-kinds, design/hs-meet-kinds.md) Two meet kinds a cache-freshness gate needs. An order compare (`<`, `<=`, `>`, `>=`) is a meet site: each side, or each operand of a side that is a sum or a difference, is probed with its sign in L - R, and the leaf holding an operand takes the value that puts the compare on its boundary and one either side (exec/search.mjs meetTable 'bound', boundaryPairsOf; exec/run.mjs siteState.ro/rl/rr). A falsy leaf a target condition tests for truth whose declared type admits a record takes that record (changesOf truthMove). cachedStatus answers from its cache only when the session's account is the scope's, a prior entry and the cache are present and `Date.now() - cache.checkedAt < TTL_MS`; the candidate's `<=` differs only on an entry exactly one TTL old. On 0b93b7e298, and under either break: PASS-bounded (the one input past the account gate holds no cache; no draw holds checkedAt on the boundary). With both: WITNESS (source: search, `arg1.cache set {...}` then `arg1.cache.checkedAt set <now - TTL>`).",
+  "laneBOnly": true,
+  "scope": [],
+  "equal": {},
+  "b": { "cachedStatus": "WITNESS" },
+  "bUnder": {
+    "LEAN_BREAK=hs-meet-bound": { "cachedStatus": "PASS-bounded" },
+    "LEAN_BREAK=hs-meet-truth-record": { "cachedStatus": "PASS-bounded" }
+  },
+  "break": [
+    { "mechanism": "hs-meet-bound", "b": { "cachedStatus": "PASS-bounded" } },
+    { "mechanism": "hs-meet-truth-record", "b": { "cachedStatus": "PASS-bounded" } }
+  ]
+}
