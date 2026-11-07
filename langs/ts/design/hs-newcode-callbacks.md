@@ -35,6 +35,11 @@ functions the same way before it answers.
    order) and its answers (`fake.mjs driveTag`: an answer made after a drive drew `drive#<k>.arg0` is that drive's).
    The mutant replay (`killsOf`) judges its run through the same view.
 
+The rule is a second judgement. worldOf first judges the case as before (and lane w9eq's method stubs run as before).
+Only a case still refused is judged again with `runs` and the drive view, and it is marked `stubRuns`, which the mutant
+replay reads. So every case an earlier rule admitted keeps its test (the w9eq pairs spy `connect`, whose run hands the
+hub a function), and a case only this rule admits gets one.
+
 Syntax- and run-only: the rule reads what lean's fake did, never a callee's name. Lane B's runs keep no answers, so
 they are unchanged. LEAN_BREAK=hs-world-callbacks puts back the refusal.
 
