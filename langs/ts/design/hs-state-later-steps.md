@@ -119,4 +119,21 @@ Built and dropped: a function a callback hands back to a world call (the fake's 
 result) taken as handed out. The first pair needed it, no id did (react registers through `new Bridge(...)`, whose
 arguments the fake renders and lean drives), so it is not landed.
 
-The bench numbers (hour.py) are in the lane's final report.
+## The bench
+
+hour.py `only-hs-state-ac6233278f-da08ee907c3f-1` (hard set, checker 08ee907c3f, lean ac6233278f) against int11
+(`hard-all-int11-2f7b2f46fe-da08ee907c3f-1`):
+
+| id | int11 | ac6233278f |
+|---|---|---|
+| react#37137~h3 | witness/edit-not-a-cause | **hit** (drives at 252, 286; distance 0 from the edit) |
+| react#37076~h3 | witness/edit-not-a-cause | **hit** (drives at 161, 183, 283; distance 0) |
+| n8n#42125~h3 | no-witness/pass-bounded | no-witness/pass-bounded |
+| cline#13974~h1 | no-witness/pass-bounded | no-witness/pass-bounded |
+
+n8n stays: the bench compares the merge base with the mutant, and the pull request adds a constructor parameter
+(`unsavedManualExecutionService`), so `runPrograms` ends at its existing bound ("the constructor changed") before any
+command; neither the later steps nor the quiet `add` run there. The one.py WITNESS (the instance's commit against the
+mutant, one constructor) is the rule's only measure on it. Past that bound the pull request's own hunk in `add`
+(`recordStarter`) would diverge at the same command, so the edit would read as no cause without a per-hunk objective in
+the programs (design/w9cw-hunk-witnesses.md).
