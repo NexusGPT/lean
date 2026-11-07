@@ -378,9 +378,10 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
     // the world made: a response whose `setHeader` answers the response, a server whose `listen` answers the server) is
     // that literal, the same object in the test as in lean's run (fake.mjs keeps one handle per path).
     // LEAN_BREAK=hs-http-server: a value no test restates, as before
-    else if (!broken('hs-http-server') && shown) { const held = [...fakesIn(shown)].filter((p) => handles.includes(p) || made.includes(p)); if (held.length) shown = inputArgs(shown, held); }
+    let lazy = false; // (lane hs-http-server) the answer names a literal that may be the one this mock is built into (namesLiteral)
+    if (!madeNow && !broken('hs-http-server') && shown) { const held = [...fakesIn(shown)].filter((p) => handles.includes(p) || made.includes(p)); if (held.length) { shown = inputArgs(shown, held); lazy = true; } }
     if (!shown || !stubPrintable(shown)) return { refused: `${a.op} ${a.path}: the world answered a value no test restates (${JSON.stringify(shown ?? null).slice(0, 80)})`, entry: a };
-    answers.push({ ...surface, op: a.op, path: a.path, args: a.args ?? [], shown, ...(a.callback ? { ran: a.ran } : {}) });
+    answers.push({ ...surface, op: a.op, path: a.path, args: a.args ?? [], shown, ...(a.callback ? { ran: a.ran } : {}), ...(lazy ? { lazy } : {}) });
   }
   c.made = made;
   // (lane hs-http-server, design/hs-http-server.md) a member the unit writes on a handle the test restates as a literal (an
@@ -582,10 +583,10 @@ function answerSource(v) {
 }
 // the answer as a mock's next result (the runners' mock API) or as a thunk (a stub written by hand)
 // (lane hs-newcode-callbacks) an answer whose call ran the functions it was handed (ranByStub): the stub runs them first
-const onceOf = (shown, a = null, typed = false) => (a && ranByStub(a) && a.ran.length ? `.mockImplementationOnce(${ranOnce(a, thunkOf(shown), inputName, typed)})` : namesLiteral(shown) ? `.mockImplementationOnce(${thunkOf(shown)})` : Object.hasOwn(shown, 'returns') ? `.mockReturnValueOnce(${answerSource(shown.returns)})` : Object.hasOwn(shown, 'throws') ? `.mockImplementationOnce(() => { throw ${answerSource(shown.throws)}; })` : Object.hasOwn(shown, 'resolves') ? `.mockResolvedValueOnce(${answerSource(shown.resolves)})` : `.mockRejectedValueOnce(${answerSource(shown.rejects)})`);
-// (lane hs-http-server) an answer that names a literal of the test (`$input`) is read when the mock is called, never when
-// the literal is built: a response's `setHeader` answers the response, whose own literal holds that mock
-const namesLiteral = (shown) => !broken('hs-http-server') && JSON.stringify(shown).includes('"$input"');
+const onceOf = (shown, a = null, typed = false) => (a && ranByStub(a) && a.ran.length ? `.mockImplementationOnce(${ranOnce(a, thunkOf(shown), inputName, typed)})` : namesLiteral(a) ? `.mockImplementationOnce(${thunkOf(shown)})` : Object.hasOwn(shown, 'returns') ? `.mockReturnValueOnce(${answerSource(shown.returns)})` : Object.hasOwn(shown, 'throws') ? `.mockImplementationOnce(() => { throw ${answerSource(shown.throws)}; })` : Object.hasOwn(shown, 'resolves') ? `.mockResolvedValueOnce(${answerSource(shown.resolves)})` : `.mockRejectedValueOnce(${answerSource(shown.rejects)})`);
+// (lane hs-http-server) an answer restated as a literal the case holds already (worldOf `lazy`) is read when the mock is
+// called, never when the literal is built: a response's `setHeader` answers the response, whose own literal holds that mock
+const namesLiteral = (a) => !!a?.lazy && !broken('hs-http-server');
 const ranThunk = (shown, a, typed) => (a && ranByStub(a) && a.ran.length ? ranOnce(a, thunkOf(shown), inputName, typed) : thunkOf(shown));
 const thunkOf = (shown) => (Object.hasOwn(shown, 'returns') ? `() => ${answerSource(shown.returns)}` : Object.hasOwn(shown, 'throws') ? `() => { throw ${answerSource(shown.throws)}; }` : Object.hasOwn(shown, 'resolves') ? `() => Promise.resolve(${answerSource(shown.resolves)})` : `() => Promise.reject(${answerSource(shown.rejects)})`);
 const aliasOf = (spec) => `stub_${spec.replace(/[^\w$]+/g, '_')}`;
