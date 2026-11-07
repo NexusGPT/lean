@@ -463,6 +463,10 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
       const resolveFile = (spec) => { try { const r = resolveModule(spec, abs, options); return r.file ?? (r.external ? installedAt(spec, abs) : null); } catch (e) { return e instanceof LoadFailure && lackingAnswered(e.worldKind) ? installedAt(spec, abs) : null; } }; // (lane w9ep) a package the loader answers as the world's resolves where it is installed (world.mjs installedAt)
       let js = facade ? commonJsFacade(emit(ts.ModuleKind.CommonJS), abs, resolveFile) : emit(compile.module, broken('w9ea-commonjs') ? abs : abs.replace(/\.c([jt]sx?)$/, '.$1'));
       const wrapper = wrapperPrelude(js, abs); if (wrapper) js = `${wrapper}\n${js}`; // (lane w9cs) __dirname and __filename, the loader's own, bound in a module loaded as ESM (world.mjs)
+      // (lane hs-writer-marks) the marks' state is a binding of the module's own scope, read once from the sandbox's
+      // global when the module evaluates, as lane B's wrapper hands it in as a parameter: a mark is a write of a local's
+      // member, not a write through the context's global object (a loop of 1e8 turns: 0.6 s, against 11.6 s that way)
+      if (marked) js = `const ${stateName} = globalThis.${stateName};\n${js}`;
       let unitSlot = '__lean_units'; while (src.includes(unitSlot)) unitSlot += '_';
       // a module whose top level awaits (a script that asks a server, then polls it): the harness reads its units while
       // the body waits at an await, as run.mjs's loader does (lane w9ab). The surface is a function declaration, which the
