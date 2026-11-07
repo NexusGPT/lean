@@ -1,0 +1,6 @@
+{
+ "why": "lane hs-newcode-load: a loader name (__filename, __dirname) read free in a file of the reach other than the unit's own is that file's own place: lean's loader binds it to the file's path (world.mjs wrapperPrelude), and vitest and jest give the same file the same place when the test imports it, so the entry names no world value: no stub, no closer of the load stubs (the builtin loading asked, node:module, is stubbed at load). Before, `names __filename` closed the load stubs and the unit got no test (n8n#41805~h2: langsmith-tracing.ts:83 `createRequire(__filename)`). Under LEAN_BREAK=hs-newcode-load-loader-place the refusal is back.",
+ "candidateOnly": [
+  { "file": "candidate.ts", "unit": "label", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "label(", "check": { "failed": 0 } }] }
+ ]
+}

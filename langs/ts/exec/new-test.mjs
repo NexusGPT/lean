@@ -463,6 +463,7 @@ export const REACH_RESUME_MS = 20000;
 export const REOBSERVE_MS = 20000;
 // the surfaces of a test's stubs that restate one of lean's handles as a literal (stubsOf, inputsOf)
 const LITERAL_SURFACES = ['input', 'receiver', 'answered-handle'];
+const LOADER_PLACE = new Set(['__filename', '__dirname']); // (lane hs-newcode-load, design/hs-newcode-load-loader-place.md) the loader names a file's own place
 export function loadsOf(c, dialect) {
   const g = c.world?.graph;
   if (g?.load?.early) resumeReach(g.load, clockBound(REACH_RESUME_MS).over); // (lane w9dy2) a walk stopped before its first entries is read on whatever they are: the entries every case shows are its own
@@ -470,7 +471,7 @@ export function loadsOf(c, dialect) {
   if (!resumeReach(g.load, clockBound(REACH_RESUME_MS).over)) return null; // (lane w9ds) a capped walk read on, or the refusal stands
   const plain = dialect === 'node:test' || dialect === 'mocha';
   const specs = new Set();
-  for (const [e, s] of g.load.notes) { const m = /^names ([A-Za-z_$][\w$]*) \(/.exec(e); if (m && stubbedByName(m[1])) continue; if (!s) return null; for (const x of s) if (!ofRunner(`module:${x}`, c.runner)) specs.add(x); } // every entry of the reach, the shown three and the rest (new-unit.mjs unitWorld); (lane w9cs3) a runner's own module is the runner's, never a stub
+  for (const [e, s] of g.load.notes) { const m = /^names ([A-Za-z_$][\w$]*) \(/.exec(e); if (m && stubbedByName(m[1])) continue; if (!s) return null; if (plain && m && LOADER_PLACE.has(m[1])) return null; /* (lane hs-newcode-load) a file's own place, which node:test's and mocha's ES modules do not name */ for (const x of s) if (!ofRunner(`module:${x}`, c.runner)) specs.add(x); } // every entry of the reach, the shown three and the rest (new-unit.mjs unitWorld); (lane w9cs3) a runner's own module is the runner's, never a stub
   // a package's member the call read and lean answered with a handle (an enum's member, a class read as a value): the
   // package is stubbed at load too, and the stub's handle answers the read
   for (const a of c.world.answers ?? []) { const spec = heldRead(a, g.load.links); if (spec && !ofRunner(`module:${spec}`, c.runner)) specs.add(spec); }
