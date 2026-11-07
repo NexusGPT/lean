@@ -24,8 +24,8 @@ A timer armed while a timer of the same arming is firing (`fake.mjs arm`, `sameT
 (`entry.turn`). "The same arming" means the same statement armed both (the site lean marks), or, when no site is
 marked, the same callback text. Below the budget a turn fires as before, so a finite retry chain is observed whole. Past
 the budget, a turn is not fired. It stays queued and pending, as an interval's next turn does (`fired = 1`, reset at the
-run's end). The other timers fire on under their own count. Only a chain that is no loop's turns (fifty more timers past
-the limit) still ends in the budget.
+run's end). The other timers fire on, and the limit counts them alone (`own`). A run with no loop counts exactly as before,
+and a chain of timers that is no loop's turns still ends in the budget at its 51st fire.
 
 The rule reads a run (which timer armed which), never a file or a name.
 

@@ -1453,7 +1453,7 @@ const PERMS = { 1: [[0]], 2: [[0, 1], [1, 0]], 3: [[0, 1, 2], [0, 2, 1], [1, 0, 
 // explorer's ticks) runs only orders Node can produce
 const mayPrecede = (a, b) => a.kind !== b.kind && !(['timeout', 'interval'].includes(a.kind) && ['timeout', 'interval'].includes(b.kind));
 async function runTimers(env, ms, limit = 50, { until = Infinity, perm = 0, legal = true } = {}) { // until: fire what is due up to this instant (the schedule explorer advances the clock step by step); perm: which order the timers due at one instant fire in (the event loop fixes none for equal instants)
-  const t = env.timers; let fired = 0, own = 0; // own: the timers fired past the limit that are no loop's turn
+  const t = env.timers; let fired = 0, own = 0; // own: the fired timers that are no loop's turn, under the limit as every timer was before
   for (;;) {
     const due = t.queue.filter((e) => e.fired === 0 && e.due <= until).sort((a, b) => a.due - b.due || a.order - b.order);
     if (!due.length) break;
@@ -1461,10 +1461,11 @@ async function runTimers(env, ms, limit = 50, { until = Infinity, perm = 0, lega
     if (legal && pick !== due[0] && !ties.every((x) => x === pick || x.order > pick.order || mayPrecede(pick, x))) pick = due[0]; // an order the event loop forbids is never run
     const e = pick;
     const loop = e.turn && !broken('hs-other-timer-loop');
-    if (loop && fired >= limit) { e.fired = 1; continue; } // (lane hs-other) a loop's next turn past the budget (a timer its own callback armed again, fake.mjs arm): it stays pending, as an interval's next turn does; the run's other timers fire on, under their own count
+    if (loop && fired >= limit) { e.fired = 1; continue; } // (lane hs-other) a loop's next turn past the budget (a timer its own callback armed again, fake.mjs arm): it stays pending, as an interval's next turn does; the run's other timers fire on, the limit counting them alone
     if (e.due > t.now) t.now = e.due;
     const i = t.queue.indexOf(e); t.queue.splice(i, 1); const j = env.pending.findIndex((x) => x.id === e.id); if (j >= 0) env.pending.splice(j, 1);
-    if (++fired > limit && (broken('hs-other-timer-loop') || ++own > limit)) throw new BudgetError(`more than ${limit} timers fired`);
+    fired++; if (!loop) own++;
+    if (broken('hs-other-timer-loop') ? fired > limit : own > limit) throw new BudgetError(`more than ${limit} timers fired`);
     env.record('fire', { timeout: 'setTimeout', interval: 'setInterval', immediate: 'setImmediate', frame: 'requestAnimationFrame', idle: 'requestIdleCallback' }[e.kind], [e.due]); // the instant, never the id: an id is an arm counter nobody outside sees
     const outer = t.firing; t.firing = e; // off the queue while its callback runs: a clear of its id in the callback (an interval that stops itself) reaches it here (fake.mjs clearTimer)
     try { const r = guardedCall(env, () => e.fn(...e.args), ms); if (r && typeof r.then === 'function') await awaitUnit(env, r, ms); } catch (x) { if (x instanceof BudgetError || x?.message === '__timeout__') throw x; env.record('timer-throw', e.kind, [render(x)]); } finally { t.firing = outer; }
