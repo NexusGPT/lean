@@ -53,7 +53,7 @@ import { netMode, netFlags, denyNetwork, networkDenied, deniedAttempts, sandboxE
 import { currentSandboxList, applyList, guardSpawn, spawnRefusals } from './sandbox-list.mjs';
 import { factMarks, factHook } from './callee-trace.mjs'; // the per-callee fact's record: every call site of the pair's files (lane w8e, callee-facts.mjs)
 import { noteSource } from './called.mjs';
-import { searchPlan, branchMarks, valueMarks, meetMarks, meetHeld, meetReceiver, meetPairOf, absorbPairOf, worldMeetChanges, worldListChanges, elementOf, fieldOf, unblockChanges, seenValue, outcomeOf, searchInputs, searchWorld, worldText, applyRecipe, changesOf, recipeText, changedLines, SEARCH_SHARE, REACH_CEILING } from './search.mjs';
+import { searchPlan, branchMarks, valueMarks, meetMarks, MEET_TIER, meetHeld, meetReceiver, meetPairOf, absorbPairOf, worldMeetChanges, worldListChanges, elementOf, fieldOf, unblockChanges, seenValue, outcomeOf, searchInputs, searchWorld, worldText, applyRecipe, changesOf, recipeText, changedLines, SEARCH_SHARE, REACH_CEILING } from './search.mjs';
 import { keepDifference, WITNESS_SITES, WITNESS_SHARE } from './sites.mjs';
 import { clockBound, boundNow } from './cpu-clock.mjs'; // (lane w9cx) every bound inside a unit's run reads CPU time of the thread
 import { pairRecords, recordDraw, compareRecords, agreementReason } from './behaviour.mjs'; // (lane w9ct) one behaviour record per side, compared (design/w9ct-behaviour-records.md)
@@ -151,6 +151,55 @@ const worldEditsOf = (recipe) => { const ws = recipe?.changes?.filter((c) => c.o
 // field, an element of a typed list, a receiver's field): the world leaves a meet may set. A module's own members (read
 // at load) and handles are no leaf; a plain object or a list is walked a few levels down
 const isPlainValue = (v) => { const p = Object.getPrototypeOf(v); return p === null || Object.getPrototypeOf(p) === null; };
+// (lane hs-meet-callees) where the given objects sit in a run's inputs, by identity: [paths] (an argument's index, then
+// keys), the input walked a few levels down as the search's changes walk it; an object the inputs do not hold is left out
+export function inputPathsOf(inputs, objs, maxDepth = 6) {
+  if (!objs.length || !Array.isArray(inputs)) return [];
+  const want = new Set(objs), out = [], seen = new Set();
+  const walk = (v, at, d) => {
+    if (!v || typeof v !== 'object' || v.__isFake || seen.has(v) || d > maxDepth || out.length >= objs.length) return;
+    seen.add(v);
+    if (want.has(v)) out.push(at);
+    if (Array.isArray(v)) { v.slice(0, 8).forEach((x, i) => walk(x, [...at, i], d + 1)); return; }
+    if (!isPlainValue(v)) return;
+    for (const k of Object.keys(v).slice(0, 32)) walk(v[k], [...at, k], d + 1);
+  };
+  inputs.forEach((x, i) => walk(x, [i], 0));
+  return out;
+}
+// (lane hs-meet-callees, design/hs-meet-callees.md) the input lists a run's gated loops (search.mjs meetTable 'loop') ran
+// over empty or absent: an empty list by its identity; when a loop ran over nothing, each argument `o.k` a meet span
+// handed (meetTable 'held') whose `o` is an input object that lacks `k` or holds it empty (an own data property only:
+// no getter runs). The search grows each by one element (changesOf `grows`)
+export function growsOf(side) {
+  const st = side.env.siteState, out = inputPathsOf(side.inputs, st.empties ?? []);
+  if (!(st.empties?.length || st.absentLoops)) return out;
+  for (const { o, k } of st.held ?? []) {
+    if (!isPlainValue(o)) continue;
+    const d = Object.getOwnPropertyDescriptor(o, k);
+    if (d && !('value' in d)) continue;
+    const x = d?.value;
+    if (x !== undefined && x !== null && !(Array.isArray(x) && x.length === 0)) continue;
+    const [at] = inputPathsOf(side.inputs, [o]);
+    if (at && out.length < 8 && !out.some((p) => JSON.stringify(p) === JSON.stringify([...at, k]))) out.push([...at, k]);
+  }
+  return out;
+}
+// (lane hs-meet-callees) an argument `o.k` a meet span handed (meetTable 'held') whose `o` is an input object without
+// `k`, while a gate compared an absent value (a pair whose own side is undefined): the key set to the gate's other
+// values, at most MEET_ABSENT, in the meets' tier (the input's declared type may not name the key: a schema's inferred row)
+const MEET_ABSENT = 3;
+export function absentMeetChanges(side, pairs) {
+  const bs = []; for (const m of pairs) if (m.a === undefined && m.at === undefined && !m.empty) for (const b of m.bs) if (b !== null && b !== undefined && !bs.some((x) => Object.is(x, b))) bs.push(b);
+  if (!bs.length) return [];
+  const out = [];
+  for (const { o, k } of side.env.siteState.held ?? []) {
+    if (!isPlainValue(o) || Object.hasOwn(o, k)) continue;
+    const [at] = inputPathsOf(side.inputs, [o]);
+    if (at) for (const b of bs.slice(0, MEET_ABSENT)) out.push({ at: [...at, k], op: 'set', value: b, tier: MEET_TIER, meet: true });
+  }
+  return out.slice(0, 2 * MEET_ABSENT);
+}
 export function worldLeavesOf(env, max = 400) {
   const out = [];
   const walk = (p, keys, v, d) => {
@@ -193,7 +242,19 @@ export const setFieldsProject = (p) => { fieldsProject = p; }; // a caller that 
 // the branch probes of the input search (search.mjs branchMarks): the files of the pair under search, by absolute path,
 // each with its branch table and its side's tag; null when no search runs (LEAN_SEARCH, --search), and then nothing changes
 let probes = null;
-export const setProbes = (m) => { probes = m; };
+export const setProbes = (m) => { probes = m; calleeProbes = null; };
+// (lane hs-meet-callees, design/hs-meet-callees.md) the meet probes of the files the changed functions' callees live in
+// (search.mjs calleeSpans): abs -> { meets }, the pair's own entries, so each such file compiles once per pair; only
+// while `probes` is set. A callee's file is no file of the pair: its module state and its other probes are as before
+let calleeProbes = null;
+// the loader's resolution of an import to a file of code inside the root (sandbox `req`): a relative path, else the
+// repository's own map (repo-map.mjs repositoryModule: a `paths` alias, node core's `internal/*`); null for a package
+function codeFileOf(fromAbs, spec) {
+  const root = findRoot(fromAbs), real = (f) => { try { return fs.realpathSync(f); } catch { return null; } }, top = root && real(root);
+  const inside = (f) => { if (!top) return true; const r = real(f); return !!r && (r === top || r.startsWith(top + path.sep)); };
+  const r = spec.startsWith('.') ? resolveRelative(fromAbs, spec) : repositoryModule(fromAbs, spec, inside)?.file ?? null;
+  return r && !/\.json$/i.test(r) && !/[\\/]node_modules[\\/]/.test(r) && inside(r) ? r : null;
+}
 // the files the loader reads from memory instead of the disk (design/w9cw-hunk-witnesses.md): the candidate with one hunk
 // reverted, by the absolute path it is loaded as (a sibling of the candidate, so its imports and project resolve as the
 // candidate's); the lane B worker may not write files
@@ -252,7 +313,7 @@ const initMarks = (file, stateName, errName) => (context) => {
 };
 function compileWithSites(src, tsName, abs) {
   const define = fileClassFieldsDefine(abs, fieldsProject);
-  const probe = probes?.get(abs) ?? null;
+  const probe = probes?.get(abs) ?? (probes && calleeProbes?.get(abs)) ?? null;
   const fact = factFiles.has(abs); // a file of the pair under check: its call sites are recorded (callee-trace.mjs factMarks)
   noteSource(abs, src); // the members each statement calls (called.mjs): the fake answers a called member a function (fake.mjs answer)
   const old = siteCompiles.get(abs);
@@ -793,6 +854,8 @@ export function sandbox(env, root) {
   env.siteState.ml = (file, k, v) => { if (env.siteState.meets) { const key = `${file}:${k}`; const st = (env.siteState.meetHeld ??= new Map()); if (!st.has(key)) st.set(key, []); st.get(key).push(meetHeld(v)); } return v; };
   env.siteState.mt = (file, k, v) => { if (env.siteState.meets) { const key = `${file}:${k}`; const st = (env.siteState.meetHeld ??= new Map()); if (!st.has(key)) st.set(key, []); st.get(key).push(meetReceiver(v)); } return v; }; // a lookup's receiver (search.mjs meetReceiver, lane w9di): a string is held as text
   env.siteState.mz = (file, k, v) => { const ms = env.siteState.meets; if (ms && ms.length < 64) { const pair = absorbPairOf(v); if (pair && !ms.some((x) => Object.is(x.a, pair.a) && x.at === pair.at && x.bs.length === 1 && x.bs[0] === 0)) ms.push(pair); } return v; }; // an operand of a flag or product compared with 0 (search.mjs meetTable 'absorb')
+  env.siteState.mo = (file, k, v) => { const es = env.siteState.meets && (env.siteState.empties ??= []); if (es) { if (v === null || v === undefined) env.siteState.absentLoops = (env.siteState.absentLoops ?? 0) + 1; else if (es.length < 8 && Array.isArray(v) && v.length === 0 && !es.includes(v)) es.push(v); } return v; }; // (lane hs-meet-callees) a for-of's collection (search.mjs meetTable 'loop'): an empty list kept by identity (inputPathsOf), an absent one counted
+  env.siteState.mk = (file, k, v, key) => { const hs = env.siteState.meets && (env.siteState.held ??= []); if (hs && hs.length < 16 && v && typeof v === 'object' && !v.__isFake && !hs.some((h) => h.o === v && h.k === key)) hs.push({ o: v, k: key }); return v; }; // (lane hs-meet-callees) the receiver of an argument `o.k` (search.mjs meetTable 'held')
   env.siteState.m = (file, k, v) => { const st = env.siteState.meetHeld?.get(`${file}:${k}`); const held = st?.pop(); if (held && env.siteState.meets && env.siteState.meets.length < 64) { const got = meetPairOf(held, v); for (const pair of !got ? [] : Array.isArray(got) ? got : [got]) if (!env.siteState.meets.some((x) => Object.is(x.a, pair.a) && x.at === pair.at && x.bs.length === pair.bs.length && x.bs.every((b, i) => Object.is(b, pair.bs[i])))) env.siteState.meets.push(pair); } return v; };
   env.siteState.v = (file, k, v) => { if (env.siteState.values && probes?.has(file)) { const p = probes.get(file); env.siteState.values.push(seenValue(v)); env.siteState.valueAt.push(env.answered.length); env.siteState.valueKeys?.push(k); if (p.values?.[k]?.own !== false) { env.siteState.ranOwn = true; noteHunks(env, p.valueHunks?.[k], 'value'); } } return v; }; // a value probe of a changed line (search.mjs valueMarks): its value, by a reading that runs no code of the program, the value goes back unchanged; valueKeys: which site each value is (the hunks' reading, design/w9cw-hunk-witnesses.md)
   const react = reactRuntime(env);
@@ -2194,7 +2257,7 @@ async function newModuleUnit(opts) {
 }
 
 async function runPairOnce(opts) {
-  probes = null; // the branch probes are this unit's, set below when its search runs
+  probes = null; calleeProbes = null; // the branch probes are this unit's, set below when its search runs
   if (opts.unit === MODULE_UNIT) return runModuleUnit(opts);
   const { parent, candidate, unit, n = 200, seed = 1, ms = 2000, project = true, sequenceDepth = 2, sequenceBreadth = 4, sequenceInputs = 2, deep = false } = opts;
   deepMode.depth = deepDepth(deep); deepLog.rendered.clear(); deepLog.handles.clear(); deepLog.contexts.clear();
@@ -2228,9 +2291,9 @@ async function runPairOnce(opts) {
   const searchOn = opts.search ?? (process.env.LEAN_SEARCH ? process.env.LEAN_SEARCH === '1' : reachOn);
   const reach = searchOn && reachOn;
   const worldOn = (opts.world ?? process.env.LEAN_WORLD_SEARCH !== '0') && !broken('w9l-bounds'); // the world search (search.mjs searchWorld): on unless LEAN_WORLD_SEARCH=0 or its break
-  let sPlan = null, wPlan = null; probes = null;
+  let sPlan = null, wPlan = null; probes = null; calleeProbes = null;
   if (searchOn || worldOn) { // one plan: the input search's branch and reach probes when it runs, the value probes of the changed lines when the world search runs
-    try { const p = searchPlan(parent, candidate, unit, (f) => fs.readFileSync(f, 'utf8'), { reach }); if (searchOn) sPlan = p; if (worldOn) wPlan = p; probes = new Map(Object.entries(p.files).map(([f, e]) => [f, { ...e, table: searchOn ? e.table : null, reach: searchOn ? e.reach : [], values: worldOn ? e.values : [], meets: searchOn ? e.meets ?? [] : [] }])); }
+    try { const p = searchPlan(parent, candidate, unit, (f) => fs.readFileSync(f, 'utf8'), { reach, resolve: codeFileOf }); if (searchOn) sPlan = p; if (worldOn) wPlan = p; probes = new Map(Object.entries(p.files).map(([f, e]) => [f, { ...e, table: searchOn ? e.table : null, reach: searchOn ? e.reach : [], values: worldOn ? e.values : [], meets: searchOn ? e.meets ?? [] : [] }])); calleeProbes = searchOn ? new Map(Object.entries(p.callees ?? {})) : null;  }
     catch (e) { if (searchOn) sPlan = { error: String(e && e.message).slice(0, 160) }; }
   }
   // (lane w9bf, exec/drives.mjs) a changed line inside a function the unit hands out: the odd inputs run with no seeded fault
@@ -2363,11 +2426,14 @@ async function runPairOnce(opts) {
   // changes of its entry, search.mjs unblockChanges); a recipe one change further went further when it consumed more
   // of the world or no longer threw
   const blockBy = new Map();
-  const keepBlock = (recipe, sides, oP, oC) => { if (!sPlan || sPlan.error || broken('w9bm-unblock')) return null; const now = { threw: threwOf(oP, oC), answered: answeredOf(sides) }; blockBy.set(meetKey(recipe), now); const prev = recipe.changes.length ? blockBy.get(meetKey({ from: recipe.from, changes: recipe.changes.slice(0, -1) })) : null; return !!prev && prev.threw && (!now.threw || now.answered.length > prev.answered.length); };
+  const keepBlock = (recipe, sides, oP, oC) => { if (!sPlan || sPlan.error || broken('w9bm-unblock')) return null; const now = { threw: threwOf(oP, oC), answered: answeredOf(sides), ran: ranOf(sides) }; blockBy.set(meetKey(recipe), now); const prev = recipe.changes.length ? blockBy.get(meetKey({ from: recipe.from, changes: recipe.changes.slice(0, -1) })) : null; return !!prev && prev.threw && (!now.threw || now.answered.length > prev.answered.length); };
+  // (lane hs-meet-callees) a recipe one change further ran more statements than the recipe it extends (either side)
+  const deeperOf = (recipe) => { if (!recipe.changes.length || broken('hs-meet-callees')) return false; const now = blockBy.get(meetKey(recipe)), prev = blockBy.get(meetKey({ from: recipe.from, changes: recipe.changes.slice(0, -1) })); return !!now && !!prev && now.ran > prev.ran; };
   const keepMeets = (recipe, sides) => {
     if (!sPlan || sPlan.error || broken('w9bm-meet')) return;
     const pairs = []; for (const s of [sides.parent, sides.candidate]) for (const m of s.env.siteState.meets ?? []) if (!pairs.some((x) => Object.is(x.a, m.a) && x.at === m.at && JSON.stringify(x.bs) === JSON.stringify(m.bs))) pairs.push(m);
-    if (pairs.length) meetsBy.set(meetKey(recipe), { pairs, world: worldMeetChanges(worldLeavesOf(sides.parent.env), pairs, sides.parent.env.untyped ?? new Set()) });
+    const grows = broken('hs-meet-callees') ? [] : growsOf(sides.parent); // (lane hs-meet-callees) the input lists a for-of of a meet span ran over empty or absent
+    if (pairs.length || grows.length) meetsBy.set(meetKey(recipe), { pairs, grows, absent: broken('hs-meet-callees') ? [] : absentMeetChanges(sides.parent, pairs), world: worldMeetChanges(worldLeavesOf(sides.parent.env), pairs, sides.parent.env.untyped ?? new Set()) });
     if (!broken('hs-typed-lists')) { for (const m of pairs) for (const b of [...m.bs, m.a]) if (metPool.length < 16 && b !== null && b !== undefined && ['string', 'number', 'boolean'].includes(typeof b) && !metPool.some((x) => Object.is(x, b))) metPool.push(b); const ls = worldListsOf(sides.parent.env); if (ls.length) listsBy.set(meetKey(recipe), ls); }
   };
   const hitsOf = (sides) => { const h = new Set([...sides.parent.env.siteState.hits, ...sides.candidate.env.siteState.hits]); return sPlan?.withSplits ? sPlan.withSplits(h) : h; }; // with the split targets the two sides' outcomes reach (search.mjs searchPlan, lane w9dd)
@@ -2436,7 +2502,7 @@ async function runPairOnce(opts) {
       if (probes) env.siteState.hits = new Set(); // the branches the call reaches, not the load
       const kinds = recipe?.changes?.filter((c) => c.op === 'world-kind').map((c) => [c.at[1], c.value]) ?? []; // (lane w9bm) the reach search's unblock changes (search.mjs unblockChanges): the world search's menu, set the same way
       env.answered.length = 0; env.worldSet = world?.length || kinds.length ? new Map([...(world ?? []), ...kinds]) : null; if (probes) { env.siteState.values = []; env.siteState.valueAt = []; env.siteState.valueKeys = []; env.siteState.ranOwn = false; env.siteState.ranHunks = []; env.siteState.ranValue = []; env.siteState.ranStatement = []; } // the hunks the call runs (noteHunks), not the load
-      if (sPlan && !sPlan.error) { env.siteState.meets = []; env.siteState.meetHeld = null; } // the meet pairs of the call (search.mjs meetMarks), not the load
+      if (sPlan && !sPlan.error) { env.siteState.meets = []; env.siteState.meetHeld = null; env.siteState.empties = []; env.siteState.held = []; env.siteState.absentLoops = 0; } // the meet pairs of the call (search.mjs meetMarks), not the load
       env.untyped = null; env.worldEdits = worldEditsOf(recipe); if (env.worldEdits) for (const [p, v] of env.cache) if (env.worldEdits.has(p)) env.cache.set(p, env.edited(p, v)); // (lane w9bm) the recipe's meet changes of the world's answers: one the load already made takes them too
       if (wPlan) { let at = env.siteState.current, ran = 0; const frames = new Set(); Object.defineProperty(env.siteState, 'current', { get: () => at, set: (v) => { at = v; ran++; if (v && frames.size < 4096) frames.add(v); }, enumerable: true, configurable: true }); env.siteState.ran = () => ran; env.siteState.frames = () => frames; } // the statements the call runs, every loaded file (each statement mark sets current): how far a world search's run got // the world answers and the changed lines' values of the call, not the load; a world recipe's answers (search.mjs searchWorld)
       let inputs;
@@ -2555,13 +2621,13 @@ async function runPairOnce(opts) {
       const a = await pairOf(recipe); if (!a) return { status: 'skip' };
       ran0(a.sides); noteRun(a.sides);
       const status = statusOf(a), hits = hitsOf(a.sides);
-      keepMeets(recipe, a.sides); const further = keepBlock(recipe, a.sides, a.oP, a.oC);
-      if (status !== 'diff') return { status, hits, further };
+      keepMeets(recipe, a.sides); const further = keepBlock(recipe, a.sides, a.oP, a.oC), deeper = deeperOf(recipe);
+      if (status !== 'diff') return { status, hits, further, deeper };
       const b = await pairOf(recipe); // the replay: the same recipe on fresh environments must give the same two observations
       if (!b || JSON.stringify(b.oP) !== JSON.stringify(a.oP) || JSON.stringify(b.oC) !== JSON.stringify(a.oC)) { unconfirmed++; return { status: 'skip', hits }; }
       return { status, hits, ...a };
     };
-    const changes = async (recipe) => { const sides = await mountSides(recipe.from, recipe); if (harnessAsk) { harnessAsk = null; return null; } const mt = meetsBy.get(meetKey(recipe)), bl = blockBy.get(meetKey(recipe)), ls = listsBy.get(meetKey(recipe)); return [...unblockChanges(bl?.answered ?? [], !!bl?.threw), ...(mt?.world ?? []), ...(ls ? worldListChanges(ls, mt?.pairs ?? [], metPool, spec.defs ?? {}) : []), ...changesOf(sides.parent.inputs, spec.params, spec.defs, sPlan.literals, { aware: !/\bvalues\b/.test(process.env.LEAN_SEARCH_BREAK ?? ''), lists: reach, meets: mt?.pairs ?? null })]; }; // (lane w9bm) a recipe's meets first: the world changes, then each input leaf's // LEAN_SEARCH_BREAK: tests/search-inputs.mjs --break removes a mechanism (values: the literal and boundary values; keep: the kept inputs)
+    const changes = async (recipe) => { const sides = await mountSides(recipe.from, recipe); if (harnessAsk) { harnessAsk = null; return null; } const mt = meetsBy.get(meetKey(recipe)), bl = blockBy.get(meetKey(recipe)), ls = listsBy.get(meetKey(recipe)); const out = [...unblockChanges(bl?.answered ?? [], !!bl?.threw), ...(mt?.absent ?? []), ...(mt?.world ?? []), ...(ls ? worldListChanges(ls, mt?.pairs ?? [], metPool, spec.defs ?? {}) : []), ...changesOf(sides.parent.inputs, spec.params, spec.defs, sPlan.literals, { aware: !/\bvalues\b/.test(process.env.LEAN_SEARCH_BREAK ?? ''), lists: reach, meets: mt?.pairs ?? null, grows: mt?.grows ?? null })]; return out; }; // (lane w9bm) a recipe's meets first: the world changes, then each input leaf's // LEAN_SEARCH_BREAK: tests/search-inputs.mjs --break removes a mechanism (values: the literal and boundary values; keep: the kept inputs)
     const onDiff = reach ? async (r, recipe) => { // a divergence the search found: a site per differing field, as a draw's (keepDifference)
       const base = { input: { source: 'search', ...recipeText(recipe) }, ...drawnOf(r.sides), parent: r.oP, candidate: r.oC, source: 'search', replayed: true, reached: reachedOf(r.hits) };
       if (base.record) base.record.search = recipeText(recipe); // the record's input is draw `from` with these changes, not the plain draw

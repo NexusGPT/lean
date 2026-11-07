@@ -280,7 +280,7 @@ export function loopsOf(sf, node, changed) {
 // is probed only inside a top-level function a changed line falls in (or when it touches one): an unchanged callee's
 // conditions are no target of any unit, and a probe in its loops is time
 const sideFiles = new Map();
-function sideProbes(file, tag, sf, changed, reach, index = null) {
+function sideProbes(file, tag, sf, changed, reach, index = null, calleeSpans = []) {
   const table = branchTable(sf);
   const statements = reach ? reachTable(sf, changed, table) : [];
   const side = tag === 'P' ? 'parent' : 'candidate';
@@ -290,7 +290,7 @@ function sideProbes(file, tag, sf, changed, reach, index = null) {
   if (reach) {
     const spans = [...topLevelFunctions(sf).values()].map((u) => u.node ?? u.fn).filter(Boolean).map((n) => [n.getStart(sf), n.end, sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1, sf.getLineAndCharacterOfPosition(n.end).line + 1]).filter(([, , a, b]) => touches([a, b], changed));
     for (const e of table) e.probe = spans.some(([a, b]) => e.start >= a && e.end <= b) || touches(e.cond, changed) || Object.values(e.arms).some((rs) => rs.some((r) => touches(r, changed)));
-    if (!broken('w9bm-meet')) meets = meetTable(sf, spans);
+    if (!broken('w9bm-meet')) meets = meetTable(sf, [...spans, ...calleeSpans]); // (lane hs-meet-callees) and the functions of this file the changed ones call (calleeSpans)
   }
   return { tag, table, reach: statements, meets, keys: probeKeys(tag, table, statements), reachHunks, branchHunks, catchTries: catchTries(sf, changed) };
 }
@@ -334,11 +334,118 @@ export function meetTable(sf, spans) {
         // decides it; each operand is probed (`state.mz`) and one the draws made nonzero is met with 0
         if (!broken('w9bm-absorb')) for (const [x, y] of [[n.left, n.right], [n.right, n.left]]) { const lit = unparen(y), e = unparen(x); if (ts.isNumericLiteral(lit) && Number(lit.text) === 0 && ts.isBinaryExpression(e) && ABSORB_OPS.has(e.operatorToken.kind)) out.push({ k: out.length, key: keyOf(e), kind: 'absorb' }); }
       }
-      else if (ts.isCallExpression(n) && (n.arguments.length === 1 || (n.arguments.length === 2 && FROM_LOOKUPS.has(n.expression?.name?.text) && !broken('w9di-text-meet'))) && !n.questionDotToken && ts.isPropertyAccessExpression(n.expression) && !n.expression.questionDotToken && ts.isIdentifier(n.expression.name) && MEET_LOOKUPS.has(n.expression.name.text) && n.expression.expression.kind !== ts.SyntaxKind.SuperKeyword && !ts.isSpreadElement(n.arguments[0])) out.push({ k: out.length, key: keyOf(n), kind: 'lookup' });
+      // (lane hs-meet-callees) a for-of whose collection the run hands as an empty list: the gates of its body never run;
+      // the collection is probed (`state.mo`), the left of `xs ?? []` / `xs || []` (the list the program was handed)
+      else if (ts.isForOfStatement(n) && !broken('hs-meet-callees')) { let x = unparen(n.expression); if (ts.isBinaryExpression(x) && [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken].includes(x.operatorToken.kind)) x = unparen(x.left); if (!ts.isArrayLiteralExpression(x)) out.push({ k: out.length, key: keyOf(x), kind: 'loop' }); }
+      if ((ts.isCallExpression(n) || ts.isNewExpression(n)) && !broken('hs-meet-callees')) for (const a0 of n.arguments ?? []) { const a = unparen(a0); if (ts.isPropertyAccessExpression(a) && !a.questionDotToken && ts.isIdentifier(a.name) && (ts.isIdentifier(a.expression) || ts.isPropertyAccessExpression(a.expression)) && !out.some((x) => x.key === keyOf(a.expression))) out.push({ k: out.length, key: keyOf(a.expression), kind: 'held', name: a.name.text }); } // (lane hs-meet-callees) an argument `o.k`: its receiver held (`state.mk`), so a list it lacks or holds empty is found among the inputs (run.mjs inputPathsOf)
+      if (ts.isCallExpression(n) && (n.arguments.length === 1 || (n.arguments.length === 2 && FROM_LOOKUPS.has(n.expression?.name?.text) && !broken('w9di-text-meet'))) && !n.questionDotToken && ts.isPropertyAccessExpression(n.expression) && !n.expression.questionDotToken && ts.isIdentifier(n.expression.name) && MEET_LOOKUPS.has(n.expression.name.text) && n.expression.expression.kind !== ts.SyntaxKind.SuperKeyword && !ts.isSpreadElement(n.arguments[0])) out.push({ k: out.length, key: keyOf(n), kind: 'lookup' });
     }
     ts.forEachChild(n, visit);
   };
   visit(sf);
+  return out;
+}
+// ----- (lane hs-meet-callees, design/hs-meet-callees.md) the meets of the callees -----
+// A gate the changed code passes through may sit in a function it calls, of its own file or of another: a membership
+// test of a helper (`sourceIds.has(requirement.id)`), a brand check of a validator (`value[kType] === brand`), a value
+// compared with an imported constant (`texture.colorSpace === NoColorSpace`) in a method `this.` calls. The probes of the
+// changed functions' own text never see it, so the search learns nothing of its other side. The callees are read from
+// syntax: every call and `new` in a changed function's text (its nested functions too) whose callee is a function of the
+// file (`f(...)`, `this.m(...)` in a class method, `C.m(...)`, `new C(...)`'s constructor) or a binding another module
+// exports (an import, named, default or a namespace's member; a CommonJS `require`, destructured or not), resolved by
+// the loader's own resolution (run.mjs codeFileOf), and a binding a top-level call of such a function made (`const
+// isReadable = isBrandCheck('ReadableStream')`: the function that binding holds is written inside the factory's text).
+// Then their callees, CALLEE_HOPS deep, at most CALLEE_FUNCTIONS functions, nearest first. Each callee's span is a meet
+// span of its file (meetTable). LEAN_BREAK=hs-meet-callees: the changed functions' own text only, as before
+export const CALLEE_HOPS = 2, CALLEE_FUNCTIONS = 16;
+const requireOf = (e) => { e = unparen(e); return e && ts.isCallExpression(e) && ts.isIdentifier(e.expression) && e.expression.text === 'require' && e.arguments.length === 1 && ts.isStringLiteralLike(e.arguments[0]) ? e.arguments[0].text : null; };
+// the module bindings of a file that name a function elsewhere: name -> { spec, name } ('*': the module itself) or
+// { factory: name } (a top-level `const f = g(...)`: f is what g returns)
+export function moduleBindings(sf) {
+  const out = new Map();
+  for (const st of sf.statements) {
+    if (ts.isImportDeclaration(st) && st.importClause && !st.importClause.isTypeOnly && ts.isStringLiteral(st.moduleSpecifier)) {
+      const spec = st.moduleSpecifier.text, c = st.importClause;
+      if (c.name) out.set(c.name.text, { spec, name: 'default' });
+      if (c.namedBindings && ts.isNamespaceImport(c.namedBindings)) out.set(c.namedBindings.name.text, { spec, name: '*' });
+      else if (c.namedBindings) for (const el of c.namedBindings.elements) if (!el.isTypeOnly) out.set(el.name.text, { spec, name: (el.propertyName ?? el.name).text });
+    }
+    if (ts.isImportEqualsDeclaration(st) && ts.isExternalModuleReference(st.moduleReference) && ts.isStringLiteral(st.moduleReference.expression)) out.set(st.name.text, { spec: st.moduleReference.expression.text, name: '*' });
+    if (!ts.isVariableStatement(st)) continue;
+    for (const d of st.declarationList.declarations) {
+      const init = unparen(d.initializer);
+      if (!init) continue;
+      const whole = requireOf(init), member = !whole && ts.isPropertyAccessExpression(init) ? requireOf(init.expression) : null;
+      if (ts.isIdentifier(d.name) && whole) out.set(d.name.text, { spec: whole, name: '*' });
+      else if (ts.isIdentifier(d.name) && member) out.set(d.name.text, { spec: member, name: init.name.text });
+      else if (ts.isObjectBindingPattern(d.name) && whole) { for (const el of d.name.elements) if (ts.isIdentifier(el.name) && !el.dotDotDotToken) { const key = el.propertyName ?? el.name; if (ts.isIdentifier(key) || ts.isStringLiteral(key)) out.set(el.name.text, { spec: whole, name: key.text }); } }
+      else if (ts.isIdentifier(d.name) && ts.isCallExpression(init) && ts.isIdentifier(unparen(init.expression))) out.set(d.name.text, { factory: unparen(init.expression).text });
+    }
+  }
+  return out;
+}
+// the functions one function's text calls: { key } (a unit of its own file, topLevelFunctions' name) or { spec, key }
+// (a unit of the module the binding names, by its name there)
+export function callTargets(node, unitName, units, binds) {
+  const cls = unitName.includes('.') ? unitName.slice(0, unitName.lastIndexOf('.')) : null; // a class method's class (`C.m`): its `this.x(...)` is `C.x`
+  const out = [], add = (t) => { if (t && !out.some((x) => x.key === t.key && x.spec === t.spec)) out.push(t); };
+  const ofName = (name, isNew, d = 0) => {
+    if (units.has(name) && !isNew) return { key: name };
+    if (units.has(`${name}.constructor`)) return { key: `${name}.constructor` };
+    const b = binds.get(name);
+    if (!b) return null;
+    if (b.factory) return d < 2 ? ofName(b.factory, false, d + 1) : null;
+    if (b.name === '*') return null;
+    return { spec: b.spec, key: isNew ? `${b.name === 'default' ? name : b.name}.constructor` : b.name };
+  };
+  const visit = (n) => {
+    if (ts.isCallExpression(n) || ts.isNewExpression(n)) {
+      const e = unparen(n.expression), isNew = ts.isNewExpression(n);
+      if (e && ts.isIdentifier(e)) add(ofName(e.text, isNew));
+      else if (e && ts.isPropertyAccessExpression(e) && ts.isIdentifier(e.name)) {
+        const o = unparen(e.expression), m = e.name.text;
+        if (o.kind === ts.SyntaxKind.ThisKeyword) { if (cls && units.has(`${cls}.${m}`)) add({ key: `${cls}.${m}` }); }
+        else if (ts.isIdentifier(o)) {
+          if (units.has(`${o.text}.${m}`)) add({ key: `${o.text}.${m}` });
+          else { const b = binds.get(o.text); if (b?.spec) add({ spec: b.spec, key: b.name === '*' ? m : `${b.name === 'default' ? o.text : b.name}.${m}` }); }
+        }
+      }
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(node);
+  return out;
+}
+// the callees of the changed functions `roots` ([name] of `file`'s units), breadth first: abs file -> [[start, end]]
+// spans; `resolve(fromAbs, spec)` is the loader's resolution to a file of code, `read(abs)` its text
+export function calleeSpans(file, sf, roots, { resolve, read } = {}) {
+  const out = new Map();
+  if (broken('hs-meet-callees') || !roots.length) return out;
+  const files = new Map(), fileOf = (abs) => {
+    if (!files.has(abs)) {
+      let f = null;
+      try { const text = abs === file ? null : read(abs); const s = abs === file ? sf : ts.createSourceFile(abs, text, ts.ScriptTarget.Latest, true, /x$/.test(abs) ? ts.ScriptKind.TSX : ts.ScriptKind.TS); f = { sf: s, units: topLevelFunctions(s), binds: moduleBindings(s) }; } catch { f = null; }
+      files.set(abs, f);
+    }
+    return files.get(abs);
+  };
+  const seen = new Set(roots.map((k) => `${file}\n${k}`)), queue = roots.map((key) => ({ abs: file, key, hop: 0 }));
+  let count = 0;
+  while (queue.length && count < CALLEE_FUNCTIONS) {
+    const { abs, key, hop } = queue.shift(), f = fileOf(abs), u = f?.units.get(key), node = u && (u.node ?? u.fn);
+    if (!node || hop >= CALLEE_HOPS) continue;
+    for (const t of callTargets(node, key, f.units, f.binds)) {
+      let to = abs;
+      if (t.spec) { try { to = resolve?.(abs, t.spec) ?? null; } catch { to = null; } if (!to) continue; to = path.resolve(to); }
+      const g = fileOf(to), v = g?.units.get(t.key), vn = v && (v.node ?? v.fn), id = `${to}\n${t.key}`;
+      if (!vn || seen.has(id)) continue;
+      seen.add(id);
+      if (!out.has(to)) out.set(to, []);
+      out.get(to).push([vn.getStart(g.sf), vn.end]);
+      queue.push({ abs: to, key: t.key, hop: hop + 1 });
+      if (++count >= CALLEE_FUNCTIONS) break;
+    }
+  }
   return out;
 }
 // the meet marks: `a === b` becomes `a === state.m(file, k, a', b)`'s shape without a second evaluation: the left is
@@ -357,6 +464,8 @@ export function meetMarks(sites, abs, stateName) {
       if (!e || n.kind !== o.kind) return n;
       if (e.kind === 'compare' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('ml', e.k, n.left), n.operatorToken, call('m', e.k, n.right));
       if (e.kind === 'absorb' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('mz', e.k, n.left), n.operatorToken, call('mz', e.k, n.right));
+      if (e.kind === 'loop') return call('mo', e.k, n); // (lane hs-meet-callees) a for-of's collection
+      if (e.kind === 'held') return f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(stateName), 'mk'), undefined, [f.createStringLiteral(abs), f.createNumericLiteral(e.k), n, f.createStringLiteral(e.name)]); // (lane hs-meet-callees) an argument's receiver
       if (e.kind === 'lookup' && ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.arguments.length >= 1) return f.updateCallExpression(n, f.updatePropertyAccessExpression(n.expression, call('mt', e.k, n.expression.expression), n.expression.name), n.typeArguments, [call('m', e.k, n.arguments[0]), ...n.arguments.slice(1)]);
       return n;
     };
@@ -371,7 +480,7 @@ export function meetPairOf(held, v) {
   if (held && typeof held === 'object' && held.collection) { // a lookup: the argument may take a primitive key; a key the world answered as a handle may be the argument
     if (!meetPrimitive(v) || held.has(v)) return null;
     const ks = [], at = []; for (const k of held.keys) { if (meetPrimitive(k) && !Object.is(k, v) && ks.length < MEET_KEYS) ks.push(k); else if (isHandle(k) && at.length < MEET_KEYS) at.push(String(k.__fakePath)); }
-    const out = [...(ks.length ? [{ a: v, bs: ks, lookup: true }] : []), ...at.map((p) => ({ a: undefined, at: p, bs: [v], lookup: true }))];
+    const out = [...(ks.length ? [{ a: v, bs: ks, lookup: true }] : []), ...at.map((p) => ({ a: undefined, at: p, bs: [v], lookup: true })), ...(!held.keys.length && v !== null && v !== undefined && !broken('hs-meet-callees') ? [{ a: v, bs: [], lookup: true, empty: true }] : [])]; // (lane hs-meet-callees) an empty collection: its argument is what an empty list of the world may hold (worldListChanges)
     return out.length ? out : null;
   }
   // (lane w9di) a lookup of text in a string (`s.indexOf(x)`, `s.includes(x, from)`): the receiver met with itself and one
@@ -403,6 +512,13 @@ export function meetValues(meets, v, world = false) { // world: a leaf of the wo
   }
   return out.slice(0, MEET_PER_LEAF);
 }
+// (lane hs-meet-callees) the primitives a handle was compared with (meetPairOf's `at` pairs at the handle's own path):
+// an input leaf holding that handle may take them, as a world answer at that path does (worldMeetChanges)
+export function handleMeets(meets, h) {
+  const p = String(h.__fakePath), out = [];
+  for (const m of meets) if (m.at === p) for (const b of m.bs) if (meetPrimitive(b) && !out.some((x) => Object.is(x, b))) out.push(b);
+  return out.slice(0, MEET_PER_LEAF);
+}
 // varied: the paths the world answered from its untyped menu (fake.mjs answer): any primitive is an answer there; a
 // primitive inside a typed answer takes only a value of its own type. After the input's own meets
 export function worldMeetChanges(leaves, meets, varied = new Set()) {
@@ -431,6 +547,7 @@ export function worldListChanges(lists, meets, pool, defs) {
     const admits = (b) => (any ? true : of ? fits(of, b, defs) : xs.length > 0 && typeof b === typeof xs[0]);
     const vals = [], add = (b) => { if (vals.length < LIST_VALUES && b !== null && b !== undefined && meetPrimitive(b) && !vals.some((x) => Object.is(x, b)) && admits(b)) vals.push(b); };
     for (const x of xs) for (const b of meetValues(meets, x, true)) add(b);
+    if (!xs.length) for (const m of meets) if (m.empty) add(m.a); // (lane hs-meet-callees) an empty list: first the arguments this run looked up in an empty collection
     for (const b of pool) add(b);
     for (const v of vals) for (const n of [1, 2]) out.push({ at: ['world', p, ...keys], op: 'world', value: Array(n).fill(v), tier: MEET_TIER + 1, meet: true });
   }
@@ -541,7 +658,7 @@ export const seenValue = (v) => (v === null ? 'null' : typeof v === 'object' ? (
 // the search's plan for a pair: the branch table of each file, the targets (side-tagged: P parent, C candidate) and the
 // literals of both versions of the unit; with `reach` (design/w9i-reach.md) also the unit's changed statements, as
 // targets `P:s<id>` / `C:s<id>` (`statements`)
-export function searchPlan(parent, candidate, unit, readText, { reach = false } = {}) {
+export function searchPlan(parent, candidate, unit, readText, { reach = false, resolve = null } = {}) {
   const tP = readText(parent), tC = readText(candidate);
   const pairKey = `${path.resolve(parent)}\n${path.resolve(candidate)}\n${reach}`;
   let pair = sideFiles.get(pairKey);
@@ -550,10 +667,23 @@ export function searchPlan(parent, candidate, unit, readText, { reach = false } 
     const sfC = ts.createSourceFile(candidate, tC, ts.ScriptTarget.Latest, true, candidate.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
     const ch = changedLines(tP, tC);
     const index = hunkIndex(ch.hunks);
-    pair = { tP, tC, sfP, sfC, ch, index, files: { [path.resolve(parent)]: sideProbes(parent, 'P', sfP, ch.parent, reach, index), [path.resolve(candidate)]: sideProbes(candidate, 'C', sfC, ch.candidate, reach, index) } };
+    // (lane hs-meet-callees) the callees of each side's changed functions: those of its own file join its meet spans,
+    // those of another file are that file's meet probes (`callees`: abs -> { meets }, one entry per pair, so the loader
+    // compiles each once, run.mjs compileWithSites)
+    const absP = path.resolve(parent), absC = path.resolve(candidate), own = { [absP]: [], [absC]: [] }, other = new Map();
+    if (reach && resolve && !broken('w9bm-meet')) for (const [abs, sf, changed] of [[absP, sfP, ch.parent], [absC, sfC, ch.candidate]]) {
+      const roots = [...topLevelFunctions(sf)].filter(([, u]) => { const n = u.node ?? u.fn; return n && touches([sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1, sf.getLineAndCharacterOfPosition(n.end).line + 1], changed); }).map(([k]) => k);
+      for (const [to, spans] of calleeSpans(abs, sf, roots, { resolve, read: readText })) {
+        if (to === abs) own[abs].push(...spans);
+        else if (to !== absP && to !== absC) { if (!other.has(to)) other.set(to, []); for (const s of spans) if (!other.get(to).some((x) => x[0] === s[0] && x[1] === s[1])) other.get(to).push(s); }
+      }
+    }
+    const callees = {};
+    for (const [to, spans] of other) { try { const sf = ts.createSourceFile(to, readText(to), ts.ScriptTarget.Latest, true, /x$/.test(to) ? ts.ScriptKind.TSX : ts.ScriptKind.TS), meets = meetTable(sf, spans); if (meets.length) callees[to] = { tag: 'callee', meets }; } catch { /* a file lean cannot read is no probe */ } }
+    pair = { tP, tC, sfP, sfC, ch, index, callees, files: { [absP]: sideProbes(parent, 'P', sfP, ch.parent, reach, index, own[absP]), [absC]: sideProbes(candidate, 'C', sfC, ch.candidate, reach, index, own[absC]) } };
     sideFiles.clear(); sideFiles.set(pairKey, pair); // one pair at a time: a worker checks the units of one pair in a row
   }
-  const { sfP, sfC, ch, files, index } = pair;
+  const { sfP, sfC, ch, files, index, callees } = pair;
   const P = files[path.resolve(parent)], C = files[path.resolve(candidate)], tables = { P: P.table, C: C.table }, reachOf = { P: P.reach, C: C.reach };
   const bP = unitBranches(sfP, unit, tables.P, ch.parent, P.reach, reach), bC = unitBranches(sfC, unit, tables.C, ch.candidate, C.reach, reach);
   const statements = [...bP.statements.map((t) => `P:${t}`), ...bC.statements.map((t) => `C:${t}`)];
@@ -597,7 +727,7 @@ export function searchPlan(parent, candidate, unit, readText, { reach = false } 
   // two sides disagree on, on the input paths they read; each with the targets of its hunk (the inputs that ran it)
   let proposals = [];
   if (!broken('w9dk-hunk-proposals')) { try { const uP = topLevelFunctions(sfP).get(unit), uC = topLevelFunctions(sfC).get(unit); proposals = hunkProposals({ parent: { sf: sfP, unit: uP }, candidate: { sf: sfC, unit: uC } }, ch.hunks, (h, id) => hunks[id].unit).map((p) => ({ ...p, targets: targets.filter((t) => hunksOfTarget(t).includes(p.hunk)) })); } catch { proposals = []; } }
-  return { files: planFiles, targets, statements, literals: { strings, numbers, near, loops, proposals }, conversions, changed: { parent: ch.parent.size, candidate: ch.candidate.size }, changedLines: ch, splits: splits.map((x) => x.tag), withSplits, values: { parent: values.P.length, candidate: values.C.length }, describe, statementOf, hunks, hunkOf, hunksOfTarget };
+  return { files: planFiles, callees, targets, statements, literals: { strings, numbers, near, loops, proposals }, conversions, changed: { parent: ch.parent.size, candidate: ch.candidate.size }, changedLines: ch, splits: splits.map((x) => x.tag), withSplits, values: { parent: values.P.length, candidate: values.C.length }, describe, statementOf, hunks, hunkOf, hunksOfTarget };
 }
 
 // ----- the changes of one input: leaves walked with their declared types -----
@@ -628,7 +758,7 @@ function leafValues(s, v, defs, lits, aware = true) {
   return out;
 }
 const copyOf = (x, d = 0) => { if (d > 8) throw new Error('deep'); if (x === null || typeof x !== 'object') { if (typeof x === 'function') throw new Error('function'); return x; } if (x.__isFake) throw new Error('fake'); if (Array.isArray(x)) return x.map((y) => copyOf(y, d + 1)); if (!isPlain(x)) throw new Error('instance'); const o = Object.create(Object.getPrototypeOf(x)); for (const k of Object.keys(x)) o[k] = copyOf(x[k], d + 1); return o; };
-export function changesOf(inputs, params, defs, lits, { maxDepth = 5, aware = true, lists = false, meets = null } = {}) { // lists (design/w9i-reach.md): an absent list may be made one element long, an empty one gains a literal of a target condition
+export function changesOf(inputs, params, defs, lits, { maxDepth = 5, aware = true, lists = false, meets = null, grows = null } = {}) { // lists (design/w9i-reach.md): an absent list may be made one element long, an empty one gains a literal of a target condition
   const out = [];
   // the hunk proposals (design/w9dk-hunk-proposals.md, searchPlan): on a leaf a changed hunk's expression reads, the
   // values its two sides disagree on, before every other change (PROPOSAL_TIER), when the declared type admits them
@@ -637,12 +767,20 @@ export function changesOf(inputs, params, defs, lits, { maxDepth = 5, aware = tr
   const propose = (at, v, s, optional) => { for (const p of proposed.get(JSON.stringify(at)) ?? []) { const c = proposalChange(p, at, v, s, optional, defs, lits); if (c) out.push({ ...c, tier: p.paired ? PROPOSAL_TIER - 1 : PROPOSAL_TIER, proposal: { hunk: p.hunk, form: p.form, targets: p.targets ?? [] } }); } };
   if (!aware) lits = { strings: [], numbers: [] };
   const valuesOf = (s, v, d, l) => leafValues(s, v, d, l, aware);
+  // (lane hs-meet-callees) a list a gated loop ran over empty or absent (run.mjs growsOf): one element, with the meets
+  const grown = (at) => !!grows?.some((g) => JSON.stringify(g) === JSON.stringify(at));
+  // the element: a leaf's first value, else a record of its fields' (each required one, and an optional primitive: the
+  // keys a gate past the loop compares), plain data a recipe holds, else none
+  const elementOf = (es, d = 0) => { const v = valuesOf(es, undefined, defs, lits)[0]; if (v) return v; if (d >= 3) return null; const rec = optionsOf(es, defs).find((o) => o.kind === 'record' && o.fields); if (rec) { const o = {}; for (const [k, f] of Object.entries(rec.fields)) { const x = elementOf(f.spec, d + 1); if (!x) { if (f.optional) continue; return null; } if (f.optional && x.value !== null && typeof x.value === 'object') continue; o[k] = x.value; } return fits(es, o, defs) ? { value: o } : null; } return optionsOf(es, defs).some((o) => o.kind === 'array') ? { value: [] } : null; };
+  const growOne = (at, s) => { const list = optionsOf(s, defs).find((o) => o.kind === 'array'), first = list && elementOf(list.of); if (first && fits(s, [first.value], defs)) out.push({ at, op: 'set', value: [first.value], tier: MEET_TIER, meet: true }); };
   const walk = (v, s, at, d, optional = false) => {
     if (d > maxDepth) return;
     propose(at, v, s, optional);
     const opts = optionsOf(s, defs);
     if (meets) for (const b of meetValues(meets, v)) if (fits(s, b, defs)) out.push({ at, op: 'set', value: b, tier: MEET_TIER, meet: true }); // a meet (design/w9bm-world-decided.md): the leaf holds one side of a gate's equality that did not meet, and takes the other's value
+    if (meets && isHandle(v) && !broken('hs-meet-callees')) for (const b of handleMeets(meets, v)) if (fits(s, b, defs)) out.push({ at, op: 'set', value: b, tier: MEET_TIER, meet: true }); // (lane hs-meet-callees) a leaf the draw made a handle (an untyped field), compared with a primitive at the handle's own path: it takes that primitive
     for (const c of valuesOf(s, v, defs, lits)) out.push({ at, op: 'set', value: c.value, tier: c.tier, ...(!v && (v === null || typeof v !== 'object') ? { fromFalsy: true } : {}) }); // fromFalsy: the leaf held a falsy primitive (the world search's unmask)
+    if ((v === null || v === undefined) && grown(at)) growOne(at, s);
     if (v === null || v === undefined) { // an absent dictionary the type admits present: one entry keyed by a literal of the unit, its value one the value type admits
       const dict = opts.find((o) => o.kind === 'dict'), val = dict && valuesOf(dict.value, undefined, defs, lits)[0];
       if (val) for (const k of lits.strings) { const o = {}; o[k] = val.value; if (fits(s, o, defs)) out.push({ at, op: 'set', value: o, tier: lits.near?.strings.includes(k) ? 1 : 2 }); }
@@ -660,7 +798,7 @@ export function changesOf(inputs, params, defs, lits, { maxDepth = 5, aware = tr
       v.slice(0, 3).forEach((x, i) => walk(x, arr.of, [...at, i], d + 1));
       if (loop && v.length > 3) walk(v[v.length - 1], arr.of, [...at, v.length - 1], d + 1); // (lane w9bf) a grown loop collection: its last element too, the one the deep iteration reads
       if (v.length) { out.push({ at, op: 'pop', tier: 4 }, { at, op: 'shift', tier: 4 }); try { copyOf(v[v.length - 1]); out.push({ at, op: 'dup', tier: 4 }); } catch { /* an element lean cannot copy (a function, a fake) */ } }
-      else { const vals = valuesOf(arr.of, undefined, defs, lits), first = vals[0]; if (first) out.push({ at, op: 'push', value: first.value, tier: 4 }); if (lists) for (const c of vals.filter((c) => c.tier === 0 && c !== first)) out.push({ at, op: 'push', value: c.value, tier: 1 }); }
+      else { const vals = valuesOf(arr.of, undefined, defs, lits), first = vals[0] ?? (grown(at) ? elementOf(arr.of) : null); if (first) out.push({ at, op: 'push', value: first.value, ...(grown(at) ? { tier: MEET_TIER, meet: true } : { tier: 4 }) }); if (lists) for (const c of vals.filter((c) => c.tier === 0 && c !== first)) out.push({ at, op: 'push', value: c.value, tier: 1 }); } // (lane hs-meet-callees) grown: a list a gated loop ran over empty (run.mjs inputPathsOf), its first element pushed with the meets
       return;
     }
     if (!isPlain(v)) return;
@@ -671,7 +809,7 @@ export function changesOf(inputs, params, defs, lits, { maxDepth = 5, aware = tr
       if (rec.forIn && !broken('reach-for-in')) { const held = rec.forIn.filter((k) => Object.hasOwn(v, k)); if (held.length > 1) for (const k of held) out.push({ at: [...at, k], op: 'only', keys: rec.forIn, tier: (lits.near?.inner ?? []).some((L) => L && k.includes(L)) ? 0 : 1 }); } // at the kept key's own place: a leaf of its own in the search's turns; tier 0 where the key holds a literal of the condition the changed line sits under
       for (const [k, fld] of Object.entries(rec.fields)) {
         if (Object.hasOwn(v, k)) { walk(v[k], fld.spec, [...at, k], d + 1, fld.optional); if (fld.optional) out.push({ at: [...at, k], op: 'delete', tier: 2 }); }
-        else if (propose([...at, k], undefined, fld.spec, fld.optional), true) for (const c of valuesOf(fld.spec, undefined, defs, lits)) out.push({ at: [...at, k], op: 'set', value: c.value, tier: rec.forIn?.includes(k) && !broken('reach-for-in') ? 4 : c.tier + 1 }); // (lane w9bf) an absent for-in key added last: the draws hold the keys, the search first keeps one alone
+        else if (propose([...at, k], undefined, fld.spec, fld.optional), grown([...at, k]) && growOne([...at, k], fld.spec), true) for (const c of valuesOf(fld.spec, undefined, defs, lits)) out.push({ at: [...at, k], op: 'set', value: c.value, tier: rec.forIn?.includes(k) && !broken('reach-for-in') ? 4 : c.tier + 1 }); // (lane w9bf) an absent for-in key added last: the draws hold the keys, the search first keeps one alone
       }
       return;
     }
@@ -846,7 +984,7 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
     if (shared) for (const h of r.hits ?? []) shared.seen.add(h);
     if (!moved) { const n = (e.still.get(o.leaf) ?? 0) + 1; e.still.set(o.leaf, n); if (n >= 2) e.inert.add(o.leaf); }
     const fresh = [...r.hits].filter((h) => T.has(h) && !reached.has(h));
-    if (!fresh.length && o.c.unblock && r.further && keep) { stack.push({ recipe, base: hitKey(r.hits), hits: new Set(r.hits), ops: null }); continue; } // (lane w9bm) an unblock change that took the run further is climbed: the gates past the answer that stopped it come next
+    if (!fresh.length && (o.c.unblock ? r.further : o.c.meet && r.deeper) && keep) { stack.push({ recipe, base: hitKey(r.hits), hits: new Set(r.hits), ops: null }); continue; } // (lane w9bm) an unblock change that took the run further is climbed: the gates past the answer that stopped it come next; (lane hs-meet-callees) so is a meet change that ran more statements than its entry (a gate past which the run had thrown, met: what is past it comes next; never a meet that returns early)
     if (fresh.length) {
       fresh.forEach((h) => reached.add(h)); gainedAt = tried;
       kept.push({ recipe: recipeText(recipe), reached: fresh });

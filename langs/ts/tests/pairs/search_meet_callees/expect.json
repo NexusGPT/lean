@@ -1,0 +1,22 @@
+{
+ "why": "The meets of a callee in another file (exec/search.mjs calleeSpans, moduleBindings, callTargets; exec/run.mjs codeFileOf, calleeProbes; design/hs-meet-callees.md). upload reads the image's primaries (spaces.ts primariesOf) before its data; the candidate reads one element past the data. primariesOf throws unless the image's space is a known one or equals NO_SPACE, a constant constants.ts builds and no literal spells, so every draw throws before the loop: ASK on e1946bea9c and under LEAN_BREAK=hs-meet-callees (`no input reached the body: every one of the 30 inputs threw at a guard`; the meet probes cover upload's own text, where no gate is). With the rule primariesOf's comparison is a meet site: the run records the drawn space against the constant's value, the input's space takes it, and the loop runs: WITNESS (source: search).",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "upload": "WITNESS"
+ },
+ "bUnder": {
+  "LEAN_BREAK=hs-meet-callees": {
+   "upload": "ASK"
+  }
+ },
+ "break": [
+  {
+   "mechanism": "hs-meet-callees",
+   "b": {
+    "upload": "ASK"
+   }
+  }
+ ]
+}
