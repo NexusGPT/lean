@@ -1,0 +1,41 @@
+{
+ "why": "lane hs-runner-manifest (design/hs-runner-manifest.md): a unit whose ancestors name no runner (the root runs `turbo run test`), run by a tooling package beside it whose test script names its folder by a glob (`node --test --experimental-test-module-mocks ../lib/sink/*.test.mjs`). The runner is read from that manifest (exec/environment.mjs namingRun) with its flags, so the test is node:test's and the record carries the command, its folder and flags; with --experimental-test-module-mocks the unit's package stub (node:fs) is node:test's mock.module and its clock (new Date) mock.timers, which the runner model runs. LEAN_BREAK=hs-runner-manifest-names: the ancestors alone, the vitest dialect, no command. LEAN_BREAK=hs-runner-manifest-mocks: node:test without module mocks refuses the package stub, no test. Second unit (rule hs-runner-manifest-output-held): `report({ items, log = console.log })`, typed from its call site without `log`, so its draws take the default: a member of the output read as a value is the runner's own console in the test, as an output call is, so the inputs whose items are empty (which read console.log and never call it) are cases and line 4 is completed. LEAN_BREAK=hs-runner-manifest-output-held: those inputs are refused on `get module:console.log: the unit holds a handle of the package as a value`, the test completes 3 of 4 statements, below the bar.",
+ "candidateOnly": [
+  {
+   "file": "lib/sink/sink.mjs",
+   "unit": "logLine",
+   "verdict": "NEW",
+   "project": false,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "runner": "node:test",
+     "dialect": "node:test",
+     "command": "node --test --experimental-test-module-mocks ../lib/sink/sink.logLine.lean.test.mjs",
+     "cwd": "tools",
+     "text": "mock.module(\"node:fs\", { namedExports: stub_node_fs, defaultExport: stub_node_fs.default });",
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  },
+  {
+   "file": "lib/sink/report.mjs",
+   "unit": "report",
+   "verdict": "NEW",
+   "project": false,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "unit": "report",
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  }
+ ]
+}

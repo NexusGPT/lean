@@ -139,6 +139,133 @@ function scriptConfig(dir, runner) {
   return { config: null, env: {}, wrapper };
 }
 
+// ----- (lane hs-runner-manifest, design/hs-runner-manifest.md) the repository's run of a file, read off a manifest -----
+// A runner is named for a file by a manifest whose test script runs it: an ancestor's (packageOf, new-test.mjs runnerOf),
+// and any manifest of the repository whose test script's command names the file by a path or a glob read from that
+// manifest's folder (a tooling package beside the code it tests: `"test": "node --test ../../scripts/x/*.test.mjs"`), its
+// flags kept (`--experimental-test-module-mocks`, `--import x`, a config file) since they change what a test may call.
+// A command is read word by word (`words`): the runner's word (RUNNER_SCRIPT), the environment assignments before it
+// (NODE_OPTIONS' words are flags too), and after it each flag (a known option's value with it) and each operand; `cd x &&`
+// moves the folder the next command runs in. An operand names a file when it is the file, a folder holding it whose
+// runner's default pattern names it, or a glob that matches it (`*`, `?`, `**`, `{a,b}`); a negated operand names none.
+// The repository is the nearest folder holding `.git` or a workspace root (pnpm-workspace.yaml, a manifest's
+// `workspaces`, lerna.json), and every package.json under it is read once per process, node_modules never, within
+// MANIFEST_DIRS folders. Nothing here names a repository, a package or a runner's flag by its meaning.
+const VALUE_FLAGS = new Set(['--import', '--require', '-r', '--loader', '--experimental-loader', '--conditions', '-C', '--env-file', '--test-name-pattern', '--test-skip-pattern', '--test-reporter', '--test-reporter-destination', '--test-concurrency', '--test-timeout', '--config', '-c', '--project', '--environment', '--reporter', '--root', '--rootDir', '--dir', '--testTimeout', '--timeout', '--spec', '--ui', '--file', '--extension']);
+const RUNNER_WORD = { vitest: (w) => RUNNER_SCRIPT.vitest.test(w), jest: (w) => RUNNER_SCRIPT.jest.test(w), mocha: (w) => RUNNER_SCRIPT.mocha.test(w), 'node:test': (w) => /^(?:.*\/)?node$/.test(w) };
+const SUBCOMMAND = new Set(['run', 'watch', 'related']); // vitest's
+// a command's reading: { runner, words, at, env, flags, operands } when one of RUNNERS runs in it, else null
+export function commandOf(part) {
+  const ws = words(part);
+  for (const r of RUNNERS) {
+    if (!RUNNER_SCRIPT[r].test(part)) continue;
+    const at = ws.findIndex((w, i) => RUNNER_WORD[r](w) && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w) && (r !== 'node:test' || ws.slice(i + 1).includes('--test')));
+    if (at < 0) continue;
+    const env = {}; for (let k = at - 1; k >= 0 && /^[A-Za-z_][A-Za-z0-9_]*=/.test(ws[k]); k--) { const [n, ...v] = ws[k].split('='); env[n] ??= v.join('='); }
+    const flags = [...words(env.NODE_OPTIONS ?? '')], operands = [];
+    for (let i = at + 1; i < ws.length; i++) {
+      const w = ws[i];
+      if (w.startsWith('-')) { flags.push(w); if (VALUE_FLAGS.has(w) && ws[i + 1] !== undefined) flags.push(ws[++i]); continue; }
+      if (i === at + 1 && r === 'vitest' && SUBCOMMAND.has(w)) continue;
+      operands.push(w);
+    }
+    return { runner: r, words: ws, at, env, flags, operands };
+  }
+  return null;
+}
+// a glob read as a pattern of absolute paths, from the folder it is read in
+const globRe = (dir, g) => {
+  const abs = path.resolve(dir, g).split(path.sep).join('/');
+  let re = '', depth = 0;
+  for (let i = 0; i < abs.length; i++) {
+    const ch = abs[i];
+    if (ch === '*' && abs[i + 1] === '*') { i++; if (abs[i + 1] === '/') { i++; re += '(?:[^/]*/)*'; } else re += '.*'; }
+    else if (ch === '*') re += '[^/]*';
+    else if (ch === '?') re += '[^/]';
+    else if (ch === '{') { depth++; re += '(?:'; }
+    else if (ch === '}' && depth) { depth--; re += ')'; }
+    else if (ch === ',' && depth) re += '|';
+    else re += ch.replace(/[.+^$()|[\]\\]/g, '\\$&');
+  }
+  return new RegExp(`^${re}$`);
+};
+// the file names a runner picks in a folder it is handed (node --test's documented patterns; vitest's, jest's and mocha's
+// `.test.` / `.spec.` files and a `__tests__` or `test` folder's)
+const DEFAULT_TEST = { 'node:test': (rel) => /(?:^|\/)(?:[^/]*[.\-_]test|test-[^/]*|test)\.[cm]?[jt]s$/.test(rel) || /(?:^|\/)test\//.test(rel), vitest: (rel) => /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(rel), jest: (rel) => /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(rel) || /(?:^|\/)__tests__\//.test(rel), mocha: (rel) => /(?:^|\/)test\//.test(rel) };
+export function namesFile(operand, dir, runner, file) {
+  if (operand.startsWith('!')) return false;
+  const abs = path.resolve(file).split(path.sep).join('/');
+  if (/[*?{]/.test(operand)) return globRe(dir, operand).test(abs);
+  const at = path.resolve(dir, operand);
+  if (at === path.resolve(file)) return true;
+  const rel = path.relative(at, path.resolve(file)).split(path.sep).join('/');
+  return isDir(at) && !rel.startsWith('..') && !path.isAbsolute(rel) && DEFAULT_TEST[runner](rel);
+}
+const WORKSPACE_ROOT = (d) => fs.existsSync(path.join(d, '.git')) || isFile(path.join(d, 'pnpm-workspace.yaml')) || isFile(path.join(d, 'lerna.json')) || !!readJson(path.join(d, 'package.json'))?.workspaces;
+export const MANIFEST_DIRS = 40000;
+const manifestsAt = new Map();
+function manifestsUnder(root) {
+  if (manifestsAt.has(root)) return manifestsAt.get(root);
+  const out = [], todo = [root]; let seen = 0;
+  while (todo.length && seen < MANIFEST_DIRS) {
+    const d = todo.shift(); seen++;
+    let ents; try { ents = fs.readdirSync(d, { withFileTypes: true }); } catch { continue; }
+    for (const e of ents) {
+      if (e.isDirectory() && e.name !== 'node_modules' && e.name !== '.git') todo.push(path.join(d, e.name));
+      else if (e.isFile() && e.name === 'package.json') out.push(path.join(d, e.name));
+    }
+  }
+  out.sort(); manifestsAt.set(root, out);
+  return out;
+}
+// the scripts of a manifest that run its tests: `test`, `test:*`/`test-*`, each with the scripts it runs (scriptChain)
+const testScripts = (scripts) => { const out = [], seen = new Set(); for (const n of Object.keys(scripts).filter((k) => /^test(?:$|[:_-])/.test(k)).sort((a, b) => (a === 'test' ? -1 : b === 'test' ? 1 : a < b ? -1 : 1))) for (const [m, t] of scriptChain(scripts, n)) if (!seen.has(m)) { seen.add(m); out.push([m, t]); } return out; };
+// each command of a manifest's test scripts, in order, with the folder it runs in
+function commandsAt(manifest) {
+  const dir = path.dirname(manifest), out = [];
+  for (const [name, t] of testScripts(scriptsOf(readJson(manifest)))) {
+    let cwd = dir;
+    for (const part of t.split(/&&|\|\||;/)) {
+      const cd = /^\s*cd\s+(\S+)\s*$/.exec(part); if (cd) { cwd = path.resolve(cwd, cd[1]); continue; }
+      const c = commandOf(part); if (c) out.push({ ...c, script: name, command: part.trim(), cwd, manifest });
+    }
+  }
+  return out;
+}
+// the run an ancestor's manifest names for its runner: the first command of its test scripts that runs it (or null)
+export function ownRun(dir, runner) {
+  const c = commandsAt(path.join(dir, 'package.json')).find((x) => x.runner === runner);
+  return c ? runOf(c, 'ancestor') : null;
+}
+const runOf = (c, via) => ({ via, runner: c.runner, manifest: c.manifest, script: c.script, command: c.command, cwd: c.cwd, flags: c.flags });
+// the repository's run that names `file` (the test lean writes): a manifest of the repository whose test command names
+// it, the nearest manifest first (by folder depth from the file), or null. LEAN_BREAK=hs-runner-manifest-names: none
+export function namingRun(file) {
+  if (broken('hs-runner-manifest-names')) return null;
+  const chain = ancestors(file), root = chain.find(WORKSPACE_ROOT);
+  if (!root) return null;
+  const found = [];
+  for (const m of manifestsUnder(root)) for (const c of commandsAt(m)) if (c.operands.some((o) => namesFile(o, c.cwd, c.runner, file))) { found.push(c); break; }
+  if (!found.length) return null;
+  const rel = (m) => path.relative(path.dirname(m), path.resolve(file)).split(path.sep).length;
+  found.sort((a, b) => rel(a.manifest) - rel(b.manifest) || (a.manifest < b.manifest ? -1 : 1));
+  return runOf(found[0], 'names');
+}
+// a runner a test file beside the unit imports (the PR's own `<name>.test.mjs`, `<name>.spec.ts`, in the folder or its
+// `__tests__`): node:test (its module mocks when the file calls `mock.module`, which node:test runs only with
+// --experimental-test-module-mocks), vitest, jest's globals module. LEAN_BREAK=hs-runner-manifest-names: none
+const IMPORTS_RUNNER = [['node:test', /(?:\bfrom\s*|\brequire\s*\(\s*|\bimport\s*\(\s*)['"]node:test['"]/], ['vitest', /(?:\bfrom\s*|\brequire\s*\(\s*)['"]vitest['"]/], ['jest', /(?:\bfrom\s*|\brequire\s*\(\s*)['"]@jest\/globals['"]/]];
+export function siblingRun(file, name = file) {
+  if (broken('hs-runner-manifest-names')) return null;
+  const dir = path.dirname(path.resolve(file)), base = path.basename(name, path.extname(name));
+  for (const d of [dir, path.join(dir, '__tests__')]) for (const n of listDir(d).sort()) {
+    if (!n.startsWith(`${base}.`) || !/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(n) || n.includes('.lean.test.')) continue;
+    const t = text(path.join(d, n)) ?? '';
+    for (const [runner, re] of IMPORTS_RUNNER) if (re.test(t)) return { via: 'sibling', runner, manifest: null, script: null, command: null, cwd: null, flags: runner === 'node:test' && /\bmock\s*\.\s*module\s*\(/.test(t) ? ['--experimental-test-module-mocks'] : [], test: path.join(d, n) };
+  }
+  return null;
+}
+
 // (lane w9co2) a package no unit-test runner above reads may still state where its tests run: its `test` script (and
 // the scripts it runs by `npm run x`) runs them in a browser page when it calls a runner whose tests run in one (karma,
 // web-test-runner: the runners' own binaries, as RUNNER_SCRIPT names vitest's) or a script file of the repository that

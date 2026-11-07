@@ -8,6 +8,7 @@
 // that does not settle within its bound. The runner here is a model of vitest's and jest's API, the part the tests read.
 import path from 'node:path';
 import vm from 'node:vm';
+import { isBuiltin } from 'node:module';
 import { ts } from '../common.mjs';
 import { Environment, BudgetError, render } from './fake.mjs';
 import { guardedCall } from './run.mjs';
@@ -290,6 +291,46 @@ function mockModules(file, text, vi) {
   return out;
 }
 
+// (lane hs-runner-manifest, design/hs-runner-manifest.md) node:test's `mock`, the part lean's own proposed test writes
+// (new-test.mjs stubsOf under node:test's module mocks): `mock.fn(original?, implementation?)`, whose context counts its calls
+// (`callCount()`, `calls[k].arguments`, `.result`, `.error`, `.this`) and takes an implementation for the call at an index
+// (`mockImplementationOnce(fn, onCall = callCount())`, consumed by that call), `resetCalls`, `mockImplementation`, `restore`;
+// `mock.module(specifier, { namedExports, defaultExport } | { exports })` links the module the next import of that specifier
+// (the runner's linker reads `modules` as it links); `mock.timers.enable({ apis: ['Date'], now = 0 })` fixes the clock (the
+// model's fake Date) and `reset` gives it back; every other member is a feature not modelled
+function nodeMock(vi, modules) {
+  const made = [];
+  const fn = (original, implementation) => {
+    const first = typeof original === 'function' ? original : null; let base = typeof implementation === 'function' ? implementation : first;
+    const once = new Map(), calls = [];
+    const f = function (...args) {
+      const k = calls.length, impl = once.has(k) ? once.get(k) : base; once.delete(k);
+      const call = { arguments: args, this: this, result: undefined, error: undefined };
+      try { call.result = impl ? Reflect.apply(impl, this, args) : undefined; } catch (e) { call.error = e; calls.push(call); throw e; }
+      calls.push(call); return call.result;
+    };
+    f.mock = { calls, callCount: () => calls.length, mockImplementation: (g) => { base = g; }, mockImplementationOnce: (g, onCall) => { once.set(onCall ?? calls.length, g); }, resetCalls: () => { calls.length = 0; }, restore: () => { base = first; once.clear(); } };
+    Object.defineProperty(f, SPIED, { value: true }); made.push(f);
+    return f;
+  };
+  const module = (spec, opts = {}) => {
+    if (typeof spec !== 'string') throw new Gap('a module mock of a specifier that is no string');
+    const named = opts.exports ? Object.fromEntries(Object.entries(opts.exports).filter(([k]) => k !== 'default')) : { ...(opts.namedExports ?? {}) };
+    const dflt = opts.exports ? opts.exports.default : opts.defaultExport;
+    // a builtin is a CommonJS module: its named exports are defined onto the default, which must be an object (Node's own check)
+    if (isBuiltin(spec) && Object.keys(named).length && (dflt === null || typeof dflt !== 'object')) throw new Failure('Cannot create mock because named exports cannot be applied to the provided default export.');
+    const was = Object.getOwnPropertyDescriptor(modules, spec);
+    modules[spec] = { ...named, default: dflt };
+    return { restore: () => { if (was) Object.defineProperty(modules, spec, was); else delete modules[spec]; } };
+  };
+  const timers = {
+    enable: (o = {}) => { const apis = o.apis ?? ['setInterval', 'setTimeout', 'setImmediate', 'Date']; if (apis.some((a) => a !== 'Date')) throw new Gap(`mock.timers.enable of ${apis.filter((a) => a !== 'Date').join(', ')}`); vi.useFakeTimers({ now: o.now ?? 0 }); vi.setSystemTime(o.now ?? 0); },
+    reset: () => { vi.useRealTimers(); },
+  };
+  const api = { fn, module, timers: new Proxy(timers, { get: (t, k) => (typeof k === 'symbol' ? undefined : Object.hasOwn(t, k) ? t[k] : () => { throw new Gap(`mock.timers.${String(k)}`); }) }), reset: () => { for (const f of made) { f.mock.resetCalls(); f.mock.restore(); } }, restoreAll: () => { for (const f of made) f.mock.restore(); } };
+  return new Proxy(api, { get: (t, k) => (typeof k === 'symbol' ? undefined : Object.hasOwn(t, k) ? t[k] : () => { throw new Gap(`mock.${String(k)}`); }) });
+}
+
 // the registration API: describe blocks run at load, tests and hooks are collected in their scope
 function makeRunner(state, mocks = false) {
   const root = { name: null, parent: null, hooks: { beforeAll: [], beforeEach: [], afterEach: [], afterAll: [] }, ran: false };
@@ -326,7 +367,7 @@ function makeRunner(state, mocks = false) {
   const api = { describe, it: test, test, expect, assert, beforeAll: hook('beforeAll'), afterAll: hook('afterAll'), beforeEach: hook('beforeEach'), afterEach: hook('afterEach'), before: hook('beforeAll'), after: hook('afterAll'), vi, jest: vi, suite: describe, QUnit };
   const modules = {};
   for (const m of ['vitest', '@jest/globals', 'bun:test']) modules[m] = api;
-  modules['node:test'] = { ...api, default: test };
+  modules['node:test'] = { ...api, default: test, ...(mocks && !broken('hs-runner-manifest-mocks') ? { mock: nodeMock(vi, modules) } : {}) };
   for (const m of ['node:assert', 'assert', 'node:assert/strict', 'assert/strict']) modules[m] = { ...assert, default: assert };
   modules.qunit = { ...QUnit, default: QUnit };
   return { api, modules, root };
@@ -361,6 +402,17 @@ function selection(testFile, text, candidates, unit, options) {
     if (nb && ts.isNamedImports(nb)) for (const el of nb.elements) if ((el.propertyName ?? el.name).text === exportName && !el.isTypeOnly) names.add(el.name.text);
     if (nb && ts.isNamespaceImport(nb)) names.add(nb.name.text);
     if (st.importClause.name) names.add(st.importClause.name.text); // a default import: the candidate's default may be the unit; naming it is over-approximated, never under
+  }
+  // (lane hs-runner-manifest) a top-level `const { unit, x: y } = await import('<candidate>')` (a test that imports the unit
+  // after its module mocks) binds the unit as a static import does. LEAN_BREAK=hs-runner-manifest-mocks: not read
+  if (!broken('hs-runner-manifest-mocks')) for (const st of sf.statements) {
+    if (!ts.isVariableStatement(st)) continue;
+    for (const d of st.declarationList.declarations) {
+      const init = d.initializer && ts.isAwaitExpression(d.initializer) ? d.initializer.expression : null;
+      if (!init || !ts.isCallExpression(init) || init.expression.kind !== ts.SyntaxKind.ImportKeyword || !init.arguments.length || !ts.isStringLiteralLike(init.arguments[0]) || !isCandidate(init.arguments[0].text)) continue;
+      if (ts.isIdentifier(d.name)) names.add(d.name.text);
+      else if (ts.isObjectBindingPattern(d.name)) for (const el of d.name.elements) { const key = el.propertyName ?? el.name; if (ts.isIdentifier(el.name) && (ts.isIdentifier(key) || ts.isStringLiteralLike(key)) && (key.text === exportName || key.text === 'default')) names.add(el.name.text); }
+    }
   }
   if (!names.size && !all && !dynamic.size) return null;
   const mentions = (node, set) => { let hit = false; const w = (n) => { if (hit) return; if (ts.isIdentifier(n) && set.has(n.text) && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n)) hit = true; else ts.forEachChild(n, w); }; w(node); return hit; };

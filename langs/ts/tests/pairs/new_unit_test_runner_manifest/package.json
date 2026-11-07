@@ -1,0 +1,5 @@
+{
+  "name": "runner-manifest-pair",
+  "private": true,
+  "scripts": { "test": "turbo run test" }
+}
