@@ -112,13 +112,14 @@ export class Environment {
     { const s = this.drawSeed; if (this.clockSeed !== s) { this.clockSeed = s; this.clockRng = makeRng(s ^ 0x636c6f63); } } // (lane w9ff) the clock's stream follows the draw seed: the load's while loading, the input's after
     this.clockMillis = (this.clockMillis ?? (this.drawSeed >>> 0) % 1000000) + 1 + Math.floor(this.clockRng() * 17);
     this.record(op, path, args.map((x) => render(x)));
-    if (this.answers && !this.loading && !broken('new-test-world')) this.answers.push({ op, path, args: args.map((x) => render(x)), clock: this.clockMillis }); // (lane w9al) the instant handed, before the reader's epoch
+    if (this.answers && !this.loading && !broken('new-test-world')) this.answers.push({ op, path, args: args.map((x) => render(x)), clock: this.clockMillis, ...driveTag(this) }); // (lane w9al) the instant handed, before the reader's epoch
     return this.clockMillis;
   }
   // A typed answer: the value at `path` generated from its declared shape, seeded by (seed, path) so the same question
   // has the same answer on both sides and in any order. A method member is a callable fake that answers its return
   // type; a service is a fake with typed members.
   typed(path, tspec, optional = false) {
+    driveOf(this, path);
     if (tspec?.kind === 'promise') { const value = this.typed(path, tspec.of); const v = Promise.resolve(value); const held = this.scheduler ? this.scheduler.hold(v, path) : v; return namePromise(this, held, path, { value }); } // under the race explorer a promise the world answers is held until the scheduler releases it; otherwise it resolves at once, in call order
     if (this.cache.has(path)) return this.cache.get(path);
     if (!tspec) return this.answer(path);
@@ -298,6 +299,7 @@ export class Environment {
   // list); chosen by the seed and the path only, so both sides are handed the same values, and another input (another
   // seed) hands other ones: a callback that compares against a constant meets that constant on some input.
   drawn(path, here = true) { // here: whether a statement of the unit is reading it now (calledHere); a fill drawn before the function runs is not (instances.mjs)
+    driveOf(this, path);
     if (this.cache.has(path)) return this.cache.get(path);
     if (this.loading || depthOf(path) > 8) return this.fake(path);
     const sh = this.shapes ?? {};
@@ -367,8 +369,8 @@ export class Environment {
         (defined ??= new Set()).add(prop);
         return true;
       },
-      apply(t, thisArg, args) { return env.answers && !env.loading && !env.modelOf(path)?.quiet ? answerOf(env, { op: 'call', path, args }, () => handler.request(t, thisArg, args)) : handler.request(t, thisArg, args); }, // (lane w9al) a quiet model's call is no request: the real module computes the same
-      request(t, thisArg, args) {
+      apply(t, thisArg, args) { return env.answers && !env.loading && !env.modelOf(path)?.quiet ? answerOf(env, { op: 'call', path, args }, (entry) => handler.request(t, thisArg, args, entry)) : handler.request(t, thisArg, args); }, // (lane w9al) a quiet model's call is no request: the real module computes the same
+      request(t, thisArg, args, entry = null) { // `entry` (lane hs-newcode-callbacks): the writer's record of this call (answerOf), which names the callbacks run
         const model = env.modelOf(path);
         env[model?.quiet ? 'compute' : 'record']('call', path, args.map((x) => render(x)));
         if (model?.call) { // a behavioural fake answers from its state (exec/fakes): the call is recorded as every call is; a call that can fail still faults on its seeded draw, as the model's own failure (a rejected promise, an error handed to the callback)
@@ -384,6 +386,7 @@ export class Environment {
           // own __decorate never lets a decorator's result replace the class
         }
         const k = (env.calls.get(path) ?? 0) + 1; env.calls.set(path, k); // every call is its own transition: two reads of a clock are two values
+        if (entry && !env.loading && !broken('hs-world-callbacks')) entry.ran ??= []; // (lane hs-newcode-callbacks) the generic fake: the functions it runs are named below (none when it faults or nests past CB_DEPTH)
         const wrote = env.writeHanded(`${path}()#${k}`, [...args, env.viewReceivers?.get(path)], env.viewReceivers?.get(path)); // the call may change what it is handed
         // a call into the world may fault: on a seeded draw (the same on both sides for the same call) it throws, so that
         // catch paths and error handling run and a dropped or changed handler is a difference the trace shows
@@ -391,19 +394,23 @@ export class Environment {
         // at run time a callback argument is invoked once with fakes, so its own reads reach the trace
         if (!env.loading) {
           const cbs = [];
-          for (const a of args) {
-            if (typeof a === 'function' && !a.__isFake) cbs.push([a, '']);
-            else if (a && typeof a === 'object' && !a.__isFake && !Array.isArray(a)) for (const k of Object.keys(a)) if (typeof a[k] === 'function' && !a[k].__isFake) cbs.push([a[k], '.' + k]);
+          for (const [at, a] of args.entries()) {
+            if (typeof a === 'function' && !a.__isFake) cbs.push([a, '', at]);
+            else if (a && typeof a === 'object' && !a.__isFake && !Array.isArray(a)) for (const k of Object.keys(a)) if (typeof a[k] === 'function' && !a[k].__isFake) cbs.push([a[k], '.' + k, at, k]);
           }
           for (const [a, tag] of cbs) if (env.knownCallables && !/^class\s/.test(Function.prototype.toString.call(a))) env.knownCallables.push({ path: path + tag, fn: a }); // a callback handed to the environment: a program may fire it again
-          for (const [a, tag] of cbs) if (a.length <= 2 && !/^class\s/.test(Function.prototype.toString.call(a))) {
+          for (const [a, tag, at, key] of cbs) if (a.length <= 2 && !/^class\s/.test(Function.prototype.toString.call(a))) {
             // a callback that recurses through the environment (a visitor over fakes, `forEachChild(node, visit)`) meets a
             // finite world: past CB_DEPTH nested callbacks the fake runs no further callback, as its iterator yields nothing
             // past depth 8, so the visitor returns at the leaves, the same on both sides (design/fake-recursion.md)
             if (env.cbDepth >= CB_DEPTH) continue;
             env.cbDepth++;
+            // (lane hs-newcode-callbacks, design/hs-newcode-callbacks.md) the run named on the call's record: which argument,
+            // the handles it was handed, whether it threw; the writer's stub runs it so (new-test.mjs worldOf, ranOnce)
+            const ran = entry?.ran ? { at, ...(key !== undefined ? { key } : {}), handles: [`${path}#cb${tag}.arg0`, `${path}#cb${tag}.arg1`] } : null;
+            if (ran) entry.ran.push(ran);
             try { const r = a(env.fake(`${path}#cb${tag}.arg0`), env.fake(`${path}#cb${tag}.arg1`)); if (r && typeof r.then === 'function') r.catch(() => {}); }
-            catch (e) { if (e instanceof BudgetError) throw e; if (e instanceof RangeError) throw new BudgetError('stack overflow inside a callback'); env.record('callback-throw', path + tag, [String(e && e.message)]); }
+            catch (e) { if (e instanceof BudgetError) throw e; if (e instanceof RangeError) throw new BudgetError('stack overflow inside a callback'); env.record('callback-throw', path + tag, [String(e && e.message)]); if (ran) ran.threw = true; }
             finally { env.cbDepth--; }
           }
         }
@@ -439,9 +446,15 @@ export function answerShown(v) {
   return { returns: render(v) };
 }
 const handsFunction = (args) => args.some((a) => (typeof a === 'function' && !a.__isFake) || (a && typeof a === 'object' && !a.__isFake && !Array.isArray(a) && (() => { try { return Object.values(a).some((x) => typeof x === 'function' && !x.__isFake); } catch { return false; } })()));
+// (lane hs-newcode-callbacks) the drive a writer's answer was made in (run.mjs driveOne draws `drive#<k>.arg0` first, then
+// runs the function): the answers past it are that drive's, so the writer can set a drive's answers aside with its requests
+// (new-test.mjs worldStubDrives). Only the writer's runs keep answers (env.answers), so lane B's runs are unchanged
+const DRIVE_FIRST = /^(drive#[^.]+)\.arg0$/;
+function driveOf(env, path) { if (env.answers && typeof path === 'string') { const m = DRIVE_FIRST.exec(path); if (m) env.answerDrive = m[1]; } }
+const driveTag = (env) => (env.answerDrive && !broken('hs-world-callbacks') ? { drive: env.answerDrive } : {});
 export function answerOf(env, { op, path, args = [] }, run) {
   if (!env.answers || broken('new-test-world')) return run(null);
-  const entry = { op, path, args: args.map((x) => render(x)), ...(handsFunction(args) ? { callback: true } : {}) };
+  const entry = { op, path, args: args.map((x) => render(x)), ...(handsFunction(args) ? { callback: true } : {}), ...driveTag(env) };
   env.answers.push(entry);
   let v; try { v = run(entry); } catch (e) { entry.shown ??= { throws: answerValue(e) }; throw e; }
   entry.shown ??= answerShown(v);
@@ -454,10 +467,10 @@ export function answerOf(env, { op, path, args = [] }, run) {
 // Entered in `env.answers` alone, never on the trace: a loop reading `length` per step and a forEach reading it once ask
 // the world the same, so the two sides' traces stay what they were. LEAN_BREAK=w9ec-list-reads: none is entered
 const listed = (env) => env.answers && !env.loading && !broken('new-test-world') && !broken('w9ec-list-reads');
-function listShape(env, path, size) { if (listed(env)) env.answers.push({ op: 'list', path, size }); return size; }
-function listElement(env, path, v) { if (listed(env)) env.answers.push({ op: 'get', path, shown: { returns: render(v) } }); return v; }
+function listShape(env, path, size) { if (listed(env)) env.answers.push({ op: 'list', path, size, ...driveTag(env) }); return size; }
+function listElement(env, path, v) { if (listed(env)) env.answers.push({ op: 'get', path, shown: { returns: render(v) }, ...driveTag(env) }); return v; }
 function readAnswer(env, path, v) {
-  if (env.answers && !env.loading && !broken('new-test-world')) env.answers.push({ op: 'get', path, shown: { returns: render(v) } });
+  if (env.answers && !env.loading && !broken('new-test-world')) env.answers.push({ op: 'get', path, shown: { returns: render(v) }, ...driveTag(env) });
   else if (env.loading && env.loadAnswers && env.fakeModels?.byPath.get(path)) env.loadAnswers.push({ op: 'get', path, shown: { returns: render(v) } }); // (lane w9do) a read of a behavioural model the module's load made, with what lean answered it (new-unit.mjs loadAsk)
   return v;
 }

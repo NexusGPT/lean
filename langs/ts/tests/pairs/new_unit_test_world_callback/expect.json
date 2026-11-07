@@ -1,0 +1,6 @@
+{
+ "why": "lane hs-newcode-callbacks (design/hs-newcode-callbacks.md): a function the unit hands a world call, run by its stub. visit.ts countLeaves hands walk of tree-kit, a package the manifest declares and the checkout lacks, a visitor; lean's fake of walk runs the visitor at the call on two handles of its own and the visitor reads the node's kind. The test stubs the package (vi.mock) and answers walk with mockImplementationOnce, which runs the visitor on a literal of the reads it made of the node, then answers what lean answered; its case passes under lean's runner model and kills the mutants planted in the unit and its visitor. LEAN_BREAK=hs-world-callbacks: every case is refused (the unit hands the world a function, which a stub would have to run), no test.",
+ "candidateOnly": [
+  { "file": "visit.ts", "unit": "countLeaves", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "args[1](input_module_tree_kit_walk_cb_arg0, input_module_tree_kit_walk_cb_arg1)", "check": { "failed": 0, "world": 0 } }] }
+ ]
+}

@@ -294,6 +294,42 @@ function loadClosers(c, g) {
   const by = (c.load?.closed?.length ? c.load.closed : c.world?.graph?.closedBy ?? []).filter((x) => x !== g && !g.includes(x));
   return by.length && !broken('w9do-load-reasons') ? `; the load stubs are closed by: ${by.join('; ')}` : '';
 }
+// ----- (lane hs-newcode-callbacks, design/hs-newcode-callbacks.md) a function the unit hands a world call, run by its stub -----
+// lean's fake of a world call runs every function it is handed (an argument, or a member of an object argument) once, at
+// the call, on two handles of its own (`<call>#cb.arg0`, `#cb.arg1`; fake.mjs request, nested up to CB_DEPTH), catching a
+// throw; the call's record names each run (`ran`: the argument, the member, the handles, whether it threw). Such a call is
+// restated as every answered call is, its stub running each of those functions in the same way before it answers (a
+// visitor handed `forEachChild`, a request handler handed `createServer`, a listener handed `on`): the handles are two
+// more of the case's made handles, each the literal of the reads the function made of it (inputsOf), and the throw the
+// fake caught is caught by the stub. A function a stub runs is the stub's, not one the test drives (worldStubDrives). A
+// call whose functions the fake did not run so (a behavioural model's callback, a call that faulted) stays refused.
+// LEAN_BREAK=hs-world-callbacks: no run is recorded, so such a call is refused, as before
+const ranByStub = (a) => !broken('hs-world-callbacks') && a.op === 'call' && Array.isArray(a.ran); // `ran` empty: the fake ran none (it faulted, or nested past CB_DEPTH), so the stub only answers
+const stubCaught = (t, answers) => t.op === 'callback-throw' && answers.some((a) => ranByStub(a) && a.ran.some((r) => r.threw && t.path === `${a.path}${r.key !== undefined ? `.${r.key}` : ''}`));
+// The drives of the functions a stub runs are set aside with their requests (new-unit.mjs caseRecord `driveSpans`, in
+// requestsOf's order), their answers (fake.mjs driveTag) and their armed work: the stub runs each as lean's fake did, and
+// lean's later drive of it on drawn arguments is no call the test makes. One the outcome holds stays a drive, as before.
+// `world` the case's (or a mutant replay's) world, `drives` its drives; null when nothing is set aside
+export function stubRunView({ world, drives, outcome }) {
+  if (broken('hs-world-callbacks') || !world || !drives?.length || !world.driveSpans) return null;
+  const fns = new Set((world.answers ?? []).filter((a) => a.callback && ranByStub(a)).flatMap((a) => a.ran.map((r) => { const v = a.args?.[r.at]; return JSON.stringify(r.key !== undefined ? v?.[r.key] : v); })));
+  const held = JSON.stringify(outcome ?? null);
+  const aside = new Set(drives.filter((d) => typeof d.$fn === 'string' && fns.has(JSON.stringify({ $fn: d.$fn })) && !held.includes(JSON.stringify({ $fn: d.$fn }))).map((d) => d.$fn));
+  if (!aside.size) return null;
+  const spans = world.driveSpans, total = spans.reduce((n, x) => n + x.n, 0), own = world.trace.length - total;
+  if (own < 0) return null;
+  const trace = world.trace.slice(0, own); let at = own;
+  for (const x of spans) { if (!aside.has(x.fn)) trace.push(...world.trace.slice(at, at + x.n)); at += x.n; }
+  const pendTotal = spans.reduce((n, x) => n + (x.pending ?? 0), 0), pendOwn = (world.pending ?? []).length - pendTotal, pending = (world.pending ?? []).slice(0, Math.max(0, pendOwn)); let p = Math.max(0, pendOwn);
+  for (const x of spans) { if (!aside.has(x.fn)) pending.push(...world.pending.slice(p, p + (x.pending ?? 0))); p += x.pending ?? 0; }
+  const answers = (world.answers ?? []).filter((a) => !(typeof a.drive === 'string' && aside.has(a.drive.slice('drive'.length))));
+  return { world: { ...world, trace, answers, pending, driveSpans: spans.filter((x) => !aside.has(x.fn)) }, drives: drives.filter((d) => !aside.has(d.$fn)) };
+}
+// the body of a stub that runs the functions it was handed as lean's fake ran them, then answers (`answer`: a thunk's text)
+export function ranOnce(a, answer, names, typed) {
+  const runs = a.ran.map((r) => `try { const r = args[${r.at}]${r.key !== undefined ? `[${JSON.stringify(r.key)}]` : ''}(${r.handles.map(names).join(', ')}); if (r && typeof r.then === 'function') r.catch(() => {}); } catch {}`);
+  return `(...args${typed ? ': any[]' : ''}) => { ${runs.join(' ')} return (${answer})(); }`;
+}
 export const asksWorld = (c, spied = new Set()) => { const w = worldBeyond(c, spied); return !!w && !!(w.trace.length || w.answers.length || w.pending?.length || w.graph?.length); };
 export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], spied = new Set(), loads = null, kinds = null } = {}) {
   const w = worldBeyond(c, spied);
@@ -306,7 +342,7 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
   // LEAN_BREAK=w9ek-package-free-reach: the bound refuses, as before
   const unbounded = (g) => !broken('w9ek-package-free-reach') && /^the reach not read whole \(/.test(g) && c.world?.graph?.load && !(c.world.graph.load.fakes ?? []).length;
   for (const g of w.graph ?? []) { const m = /^names ([A-Za-z_$][\w$]*) \(/.exec(g); if ((!m || !stubbedByName(m[1])) && !loads && !unbounded(g)) return { refused: `the unit's reach: ${g}${loadClosers(c, g)}` }; } // (lane w9do rule 1) the requests that closed the load stubs, named whatever entry is shown // (lane w9cq) `loads`: every entry is one a stub at load answers (loadsOf)
-  for (const t of w.trace) if (!['get', 'call', 'new', 'fault'].includes(t.op) && !literalAnswers(t, handles)) return { refused: `${t.op} ${t.path}: a request no stub answers by itself`, entry: t }; // (lane w9eq) `entry`: the request refused, which methodStubs places
+  for (const t of w.trace) if (!['get', 'call', 'new', 'fault'].includes(t.op) && !literalAnswers(t, handles) && !stubCaught(t, w.answers)) return { refused: `${t.op} ${t.path}: a request no stub answers by itself`, entry: t }; // (lane w9eq) `entry`: the request refused, which methodStubs places
   for (const t of w.trace) if (t.op === 'fault' && ofRunner(t.path, c.runner)) return { refused: `fault ${t.path}: lean's world faulted a call of the runner's own surface, which the runner never does`, entry: t }; // (lane w9cs3)
   if (w.pending?.length) return { refused: `the call armed ${w.pending[0]}, which a stub does not fire` };
   const answers = [], made = [];
@@ -318,7 +354,9 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
     const own = broken('w9ec-made-reads') ? null : inputOf(a, [...handles, ...made]);
     if (!own && loads && loads.has(heldRead(a, c.world.graph?.load?.links))) continue; // (lane w9cq) the load stub's handle answers the read
     if (!own && a.op === 'get' && a.path.startsWith('module:') && a.shown?.returns && typeof a.shown.returns === 'object' && Object.hasOwn(a.shown.returns, '$fake')) return { refused: `get ${a.path}: the unit holds a handle of the package as a value`, entry: a };
-    if (a.callback) return { refused: `${a.op} ${a.path}: the unit hands the world a function, which a stub would have to run`, entry: a };
+    if (a.callback && !ranByStub(a)) return { refused: `${a.op} ${a.path}: the unit hands the world a function, which a stub would have to run`, entry: a };
+    if (a.callback && (dialect === 'node:test' || dialect === 'mocha') && !inputOf(a, [...handles, ...made])) return { refused: `${a.op} ${a.path}: a stub that runs the functions it is handed is written with the runner's mocks, which ${dialect} has not by default`, entry: a };
+    if (a.callback) for (const r of a.ran) for (const h of r.handles) if (!made.includes(h)) made.push(h); // (lane hs-newcode-callbacks) the handles the stub hands the function: literals of the reads it made of them
     const surface = own ?? inputOf(a, [...handles, ...made]) ?? surfaceOf(a, specifiers, kinds);
     if (surface.refused) return { ...surface, entry: a };
     if (surface.kind === 'input' && (surface.held || a.op === 'list')) { answers.push({ ...surface, op: a.op, path: a.path, args: [] }); continue; } // (lane w9ec) a list's shape, a handle held unread
@@ -327,7 +365,7 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
     if (surface.kind === 'clock' && surface.read === 'string') return { refused: `call ${a.path}: the clock read as a string`, entry: a };
     { const h = madeHandle(a, surface) ?? surface.holds; if (h) { made.push(h); shown = inputArgs(shown, [h]); } } // (lane w9cs3 rule 2; lane w9ed: a member held as a value)
     if (!shown || !stubPrintable(shown)) return { refused: `${a.op} ${a.path}: the world answered a value no test restates (${JSON.stringify(shown ?? null).slice(0, 80)})`, entry: a };
-    answers.push({ ...surface, op: a.op, path: a.path, args: a.args ?? [], shown });
+    answers.push({ ...surface, op: a.op, path: a.path, args: a.args ?? [], shown, ...(a.callback ? { ran: a.ran } : {}) });
   }
   c.made = made;
   // (lane w9ec) an element read past the list's recorded length that answered something: no array gives both
@@ -514,7 +552,9 @@ function answerSource(v) {
   return toSource(v);
 }
 // the answer as a mock's next result (the runners' mock API) or as a thunk (a stub written by hand)
-const onceOf = (shown) => (Object.hasOwn(shown, 'returns') ? `.mockReturnValueOnce(${answerSource(shown.returns)})` : Object.hasOwn(shown, 'throws') ? `.mockImplementationOnce(() => { throw ${answerSource(shown.throws)}; })` : Object.hasOwn(shown, 'resolves') ? `.mockResolvedValueOnce(${answerSource(shown.resolves)})` : `.mockRejectedValueOnce(${answerSource(shown.rejects)})`);
+// (lane hs-newcode-callbacks) an answer whose call ran the functions it was handed (ranByStub): the stub runs them first
+const onceOf = (shown, a = null, typed = false) => (a && ranByStub(a) && a.ran.length ? `.mockImplementationOnce(${ranOnce(a, thunkOf(shown), inputName, typed)})` : Object.hasOwn(shown, 'returns') ? `.mockReturnValueOnce(${answerSource(shown.returns)})` : Object.hasOwn(shown, 'throws') ? `.mockImplementationOnce(() => { throw ${answerSource(shown.throws)}; })` : Object.hasOwn(shown, 'resolves') ? `.mockResolvedValueOnce(${answerSource(shown.resolves)})` : `.mockRejectedValueOnce(${answerSource(shown.rejects)})`);
+const ranThunk = (shown, a, typed) => (a && ranByStub(a) && a.ran.length ? ranOnce(a, thunkOf(shown), inputName, typed) : thunkOf(shown));
 const thunkOf = (shown) => (Object.hasOwn(shown, 'returns') ? `() => ${answerSource(shown.returns)}` : Object.hasOwn(shown, 'throws') ? `() => { throw ${answerSource(shown.throws)}; }` : Object.hasOwn(shown, 'resolves') ? `() => Promise.resolve(${answerSource(shown.resolves)})` : `() => Promise.reject(${answerSource(shown.rejects)})`);
 const aliasOf = (spec) => `stub_${spec.replace(/[^\w$]+/g, '_')}`;
 const keyOf = (a) => (a.kind === 'module' ? `module ${a.spec} ${a.member}` : a.kind === 'global' ? `global ${a.name}` : a.kind === 'member' ? `member ${a.global} ${a.member} ${a.op}` : a.kind === 'method' ? `method ${a.name}` : a.kind);
@@ -522,7 +562,7 @@ const keyOf = (a) => (a.kind === 'module' ? `module ${a.spec} ${a.member}` : a.k
 // (lane w9al) a case's input handles as object literals built from lean's answers: a member read is its value, a member
 // called a mock with its answers in call order (a recorder by hand in node:test and mocha), a member read through is a
 // nested object; the argument is passed by its name (`$input`) and its called members are asserted like every stub
-function inputsOf(c, D, before, targets, out) {
+function inputsOf(c, D, before, targets, out, typed = false) {
   const roots = new Map();
   for (const a of c.worldAnswers ?? []) if (a.kind === 'input') { if (!roots.has(a.root)) roots.set(a.root, []); roots.get(a.root).push(a); }
   const handles = c.handles ?? inputHandles(c.args, new Set((c.callbacks ?? []).map((x) => x.path))) ?? []; // (lane w9bj) with the receiver's
@@ -548,11 +588,11 @@ function inputsOf(c, D, before, targets, out) {
       if (v.$ref) return v.$ref;
       if (v.$node) { for (const p of pathsOf(v.$path)) restated.set(p, expr); return print(v, expr); } // (lane w9ec) the handle at this path is this expression of the literal
       if (Object.hasOwn(v, '$value')) return answerSource(v.$value);
-      if (D) { targets.push({ expr, answers: v.$calls }); return `${D}.fn()${v.$calls.map((a) => onceOf(a.shown)).join('')}`; }
+      if (D) { targets.push({ expr, answers: v.$calls }); return `${D}.fn()${v.$calls.map((a) => onceOf(a.shown, a, typed)).join('')}`; }
       const rec = `${expr.replace(/[^\w$]+/g, '_')}Stub`;
-      before.push(`const ${rec} = { calls: [], answers: [${v.$calls.map((a) => thunkOf(a.shown)).join(', ')}] };`);
+      before.push(`const ${rec} = { calls: [], answers: [${v.$calls.map((a) => ranThunk(a.shown, a, typed)).join(', ')}] };`);
       targets.push({ plain: rec, answers: v.$calls });
-      return `(...args) => { ${rec}.calls.push(args); const next = ${rec}.answers.shift(); if (!next) throw new Error(${JSON.stringify(`${expr}: called past the answers the test holds`)}); return next(); }`;
+      return `(...args) => { ${rec}.calls.push(args); const next = ${rec}.answers.shift(); if (!next) throw new Error(${JSON.stringify(`${expr}: called past the answers the test holds`)}); return next(...args); }`;
     };
     const named = (entries, at) => `{ ${entries.map(([k, v]) => `${/^[A-Za-z_$][\w$]*$/.test(k) ? k : JSON.stringify(k)}: ${item(k, v, `${at}.${k}`)}`).join(', ')} }`.replace('{  }', '{}');
     // (lane w9ec) a node read as a list (its shape, or an element by index) is an array of its elements, each restated by
@@ -634,7 +674,7 @@ export function stubsOf(kept, dialect, imported = new Map(), { typed = false, li
   }
   for (const c of kept) {
     const before = [], targets = [], restore = [], groups = new Map(), receiver = []; // (lane w9eq) `receiver`: lines once the receiver is built
-    const restated = inputsOf(c, plain ? null : D, before, targets, out);
+    const restated = inputsOf(c, plain ? null : D, before, targets, out, typed);
     // (lane w9ec) a request handed a handle the literal holds (an element the unit passes on) is asserted with that expression
     const asked = !restated.size || broken('w9ec-list-literal') ? c.worldAnswers ?? [] : (c.worldAnswers ?? []).map((a) => (a.kind === 'input' ? a : { ...a, args: (a.args ?? []).map((x) => swapIn(x, restated)) }));
     // (lane w9bg) the environment variables the case read, each as lean's process answered it the first time, put back
@@ -666,11 +706,11 @@ export function stubsOf(kept, dialect, imported = new Map(), { typed = false, li
         if (a0.kind !== 'clock') targets.push({ plain: v, answers: as });
         continue;
       }
-      if (a0.kind === 'module') { const target = `${aliasOf(a0.spec)}.${a0.member === '' ? 'default' : a0.member}`; before.push(`${D}.mocked(${target})${as.map((a) => onceOf(a.shown)).join('')};`); targets.push({ expr: target, answers: as }); used.add('reset'); continue; }
+      if (a0.kind === 'module') { const target = `${aliasOf(a0.spec)}.${a0.member === '' ? 'default' : a0.member}`; before.push(`${D}.mocked(${target})${as.map((a) => onceOf(a.shown, a, typed)).join('')};`); targets.push({ expr: target, answers: as }); used.add('reset'); continue; }
       if (a0.kind === 'global') {
         const v = `${a0.name}Stub`;
-        if (D === 'vi') { before.push(`const ${v} = vi.fn()${as.map((a) => onceOf(a.shown)).join('')};`, `vi.stubGlobal(${JSON.stringify(a0.name)}, ${v});`); used.add('globals'); }
-        else { before.push(`const ${v} = jest.spyOn(globalThis, ${JSON.stringify(a0.name)})${as.map((a) => onceOf(a.shown)).join('')};`); used.add('restore'); }
+        if (D === 'vi') { before.push(`const ${v} = vi.fn()${as.map((a) => onceOf(a.shown, a, typed)).join('')};`, `vi.stubGlobal(${JSON.stringify(a0.name)}, ${v});`); used.add('globals'); }
+        else { before.push(`const ${v} = jest.spyOn(globalThis, ${JSON.stringify(a0.name)})${as.map((a) => onceOf(a.shown, a, typed)).join('')};`); used.add('restore'); }
         targets.push({ expr: v, answers: as }); used.add('reset'); continue;
       }
       if (a0.kind === 'random') { before.push(`${D}.spyOn(Math, 'random')${as.map((a) => onceOf(a.shown)).join('')};`); targets.push({ expr: 'Math.random', answers: as }); used.add('restore'); continue; }
@@ -685,7 +725,7 @@ export function stubsOf(kept, dialect, imported = new Map(), { typed = false, li
         // a call: the member defined as a stub function (defined, not assigned: a host's own member may be an accessor,
         // and lean's fake stores a defined member), its answers in call order, its calls asserted
         if (plain) { before.push(`const ${v} = { calls: [], answers: [${as.map((a) => thunkOf(a.shown)).join(', ')}] };`, define(`(...args) => { ${v}.calls.push(args); const next = ${v}.answers.shift(); if (!next) throw new Error(${JSON.stringify(`${a0.global}.${a0.member}: called past the answers the test holds`)}); return next(); }`)); targets.push({ plain: v, answers: as }); continue; }
-        before.push(`const ${v} = ${D}.fn()${as.map((a) => onceOf(a.shown)).join('')};`, define(v)); targets.push({ expr: v, answers: as }); used.add('reset'); continue;
+        before.push(`const ${v} = ${D}.fn()${as.map((a) => onceOf(a.shown, a, typed)).join('')};`, define(v)); targets.push({ expr: v, answers: as }); used.add('reset'); continue;
       }
       if (a0.kind === 'clock') {
         if (new Set(as.map((a) => a.shown.returns)).size === 1) { before.push(`${D}.useFakeTimers(${D === 'vi' ? "{ toFake: ['Date'] }" : ''});`, `${D}.setSystemTime(${as[0].shown.returns});`); used.add('timers'); }
@@ -1099,6 +1139,7 @@ async function killsOf({ candidate, unit, spec, cases, seed, ms, load, project, 
       if (JSON.stringify(out) !== JSON.stringify(was)) { entry.killer = c.i; entry.how = 'a different outcome'; break; }
       // (lane w9al) a case that asked the world kills a mutant that asks it otherwise (its drives' requests too, lane w9as);
       // (lane w9am) a callback case's calls are what its spies answer and the test asserts; the drives are compared
+      { const v = stubRunView({ world: { trace: requestsOf(o), answers: env.answers ?? [], pending: [], driveSpans: (o.drives ?? []).map((d) => ({ fn: d.$fn, n: requestsOf({ drives: [d] }).length })) }, drives: o.drives, outcome: o.outcome }); if (v) o = { ...o, trace: v.world.trace.slice(0, v.world.trace.length - requestsOf({ drives: v.drives }).length), drives: v.drives }; } // (lane hs-newcode-callbacks) as the case was judged
       const requests = requestsOf(o), asked = JSON.stringify(pastRunner(requests.map(({ op, path: p, args }) => ({ op, path: p, args })), c.runner)), was2 = JSON.stringify(pastRunner(c.world?.trace ?? [], c.runner)); // (lane w9cs3) past the runner's surface, on both sides
       if (c.runner) o = { ...o, drives: runnerDrives(o.drives, { trace: requests, answers: env.answers ?? [], outcome: o.outcome }, c.runner) };
       if (asked !== was2) { entry.killer = c.i; entry.how = c.world ? 'other requests of the world' : 'asked the world'; break; }
@@ -1448,6 +1489,7 @@ export async function writeNewTest({ candidate, sourceName = null, unit, spec, d
     if (handles === null || holdsWorld(broken('new-test-drives') ? outcome : withoutHandles(outcome, takenOf(spied, c.bound)))) return no(broken('new-test-drives') && c.drives?.length ? 'driveOff' : c.drives?.length && drivesAsk(c, spied) ? 'driveWorld' : 'world'); // the drive's reason first (lane w9am)
     if (broken('new-test-drive-stubs') && c.drives?.length && asksWorld(c, spied)) return no(drivesAsk(c, spied) ? 'driveWorld' : 'driveStubs'); // each lane alone: no case with drives meets the world's stubs
     if (c.worldWhole) { c.world = c.worldWhole; c.drives = c.drivesWhole; c.left = c.leftWhole; } // (lane w9eq) judged afresh: a view an earlier judgement left is no request's
+    { const v = stubRunView(c); if (v) { c.world = v.world; c.drives = v.drives; } } // (lane hs-newcode-callbacks) a function a stub runs is the stub's
     let w = worldOf(c, { specifiers: specs, dialect, handles, spied, loads, kinds: specifierKinds });
     if (w.refused && c.methods?.length) { // (lane w9eq) a request a receiver's own method's run made: that method is the test's spy
       const s = methodStubs(c, (seen, made) => worldOf(seen, { specifiers: specs, dialect, handles: [...handles, ...made], spied, loads, kinds: specifierKinds }));
