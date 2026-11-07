@@ -338,6 +338,9 @@ export function inputsFor(spec, seed, i, env, prefix = 'arg') {
   if (shaper && shaper.on.has('proto-name-key')) spec.params.forEach((p, k) => { if (p.inputKey && typeof args[k] === 'string' && admitsAnyString(p.spec)) args[k] = shaper.keyString(args[k]); }); // a key into an object the caller passes names an Object.prototype member, its declared draw made first; a key of a literal type keeps its member
   const t = changedTurn(spec, i); if (t !== null) reachChanged(args, spec.changed, t, spec.defs ?? {}); // a changed-path input: the changed comparisons' targets after the declared draw
   if (env && prefix !== 'next') { const to = (env.inputPool ??= inputPool()); for (const k of ['strings', 'symbols']) for (const x of pool[k]) if (to[k].length < POOL && !to[k].includes(x)) to[k].push(x); }
+  // (lane hs-writer-meets, design/hs-writer-meets.md) the own keys of the input's plain objects (to depth 3, at most POOL):
+  // a world answer the unit looks a key up with meets one of them on the test writer's draws (fake.mjs answer)
+  if (env && prefix !== 'next' && !broken('hs-writer-meets')) { const ks = (env.inputKeys ??= []), seen = new Set(); const w = (v, d) => { if (!v || typeof v !== 'object' || d > 3 || seen.has(v) || v.__isFake) return; seen.add(v); if (Array.isArray(v)) { for (const x of v) w(x, d + 1); return; } const pr = Object.getPrototypeOf(v); if (pr !== Object.prototype && pr !== null) return; for (const k of Object.keys(v)) { if (ks.length < POOL && !ks.includes(k)) ks.push(k); w(v[k], d + 1); } }; for (const a of args) w(a, 0); }
   return omitTrailing(args, spec.params, i);
 }
 // an optional parameter drawn absent at the end of the list is left out of the call on every other input (odd i), so

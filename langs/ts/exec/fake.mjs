@@ -76,6 +76,7 @@ export const WORLD_KINDS = ['fake', 'null', 'undefined', 'list', 'empty', 'zero'
 // (lane hs-state, design/hs-state-later-steps.md) the texts the platform's JSON parser admits: a unit that parses JSON
 // meets them among its strings, and a drawn read of a member it parses takes one (run.mjs parsedJsonKeys, drawn below)
 export const JSON_TEXTS = ['{}', '[]'];
+const MEET_SHARE = 0.5; // (lane hs-writer-meets) the share of the writer's draws a compared read meets its value on
 const WORLD_VALUES = { null: () => null, undefined: () => undefined, list: () => [], empty: () => '', zero: () => 0, false: () => false, true: () => true };
 const worldKind = (v) => (v && (typeof v === 'object' || typeof v === 'function') && v.__isFake ? 'fake' : v === null ? 'null' : v === undefined ? 'undefined' : Array.isArray(v) ? 'list' : v === '' ? 'empty' : v === 0 ? 'zero' : v === false ? 'false' : v === true ? 'true' : 'other');
 export class Environment {
@@ -83,7 +84,7 @@ export class Environment {
   get drawSeed() { return this.loading && this.loadSeed !== null ? this.loadSeed : this.seed; }
   // (lane w9ff) an environment of the test writer's draws: input i's seed for the call, the unit's for the load
   // (LEAN_BREAK=w9ff-load-seed: the input's for both, as before)
-  static writer(seed, i) { const env = new Environment(seed * 7919 + i); if (!(process.env.LEAN_BREAK ?? '').split(',').includes('w9ff-load-seed')) env.loadSeed = seed * 7919; return env; }
+  static writer(seed, i) { const env = new Environment(seed * 7919 + i); if (!(process.env.LEAN_BREAK ?? '').split(',').includes('w9ff-load-seed')) env.loadSeed = seed * 7919; env.writerDraws = true; return env; } // writerDraws (lane hs-writer-meets): the test writer's, where a compared read meets its value (meetOf)
   constructor(seed = 1) {
     this.seed = seed;
     this.trace = [];       // [{op, path, args}]
@@ -259,6 +260,7 @@ export class Environment {
     if (this.cache.has(path)) return this.cache.get(path);
     // while a module loads (schemas, decorators, constants), and for a module's own members, the answer is always
     // a handle: varied answers are for what the unit itself asks at run time
+    { const v = this.meetOf(path); if (v !== undefined) { this.cache.set(path, v); this.answered.push({ path, kind: worldKind(v) }); (this.untyped ??= new Set()).add(path); return v; } } // (lane hs-writer-meets) a read the unit compares with a value, on the writer's draws: that value (meetOf), a callback handle's member too
     if (this.loading || (path.startsWith('module:') && !path.includes('('))) return this.fake(path);
     if (path.startsWith('drive#')) return this.drawn(path); // a read through a drive's argument draws like the argument
     const leaf = (depthOf(path) > FAKE_DEPTH || path.length > FAKE_PATH) && !broken('fake-finite-depth'); // (lane w9bs) a fake tree is finite, as its lists are (listSize): past FAKE_DEPTH reads a member is a leaf (null), on every input, so a walk along the world's links (`n = n.parentNode || n.host`) ends there, not at the path budget
@@ -283,6 +285,22 @@ export class Environment {
     if (d > 0) { this.answered.push({ path, kind: worldKind(v) }); (this.untyped ??= new Set()).add(path); } // (lane w9bm) untyped: the paths answered from the untyped menu, where a meet may set any primitive
     return v;
   }
+  // (lane hs-writer-meets, design/hs-writer-meets.md) on the test writer's draws, an untyped answer of a member the unit
+  // compares with a value (spec.mjs meets, compared.mjs writerMeets) is that value on MEET_SHARE of the draws, by the seed
+  // and the path on a hash of its own (every other answer draws as before): a literal it is compared against, or, read as
+  // a lookup's key, a name an object of the unit may be keyed by: a string literal of its reach (compared.mjs
+  // writerMeets names) or a key of the input's own objects (gen.mjs inputKeys). A member the running statement calls stays a
+  // function. Lane B's runs make no such draw (its own search moves the world: search.mjs searchWorld `lit:`, the meets).
+  // undefined: no meet, the menu answers
+  meetOf(path) {
+    if (!this.writerDraws || broken('hs-writer-meets') || this.loading || this.world || depthOf(path) === 0 || path.startsWith('drive#') || (path.startsWith('module:') && !/[(#]/.test(path)) || this.worldSet?.has(path) || this.calledHere(path)) return undefined; // a drive's argument draws from the unit's pools already (drawn); a module's own member is its export, a handle
+    const meets = this.shapes?.meets; const k = meets && path.slice(path.lastIndexOf('.') + 1).replace(/#\d+$/, ''); const m = k && meets.get(k); // a member's name, a call's `m()` (compared.mjs pathKey)
+    if (!m) return undefined;
+    const xs = [...m.values, ...(m.lookup ? [...(meets.names ?? []), ...(this.inputKeys ?? []).filter((x) => !meets.names?.includes(x))] : [])];
+    if (!xs.length) return undefined;
+    const h = createHash('sha256').update(`${this.drawSeed}:meet:${path}`).digest();
+    return h.readUInt32BE(0) / 4294967296 < MEET_SHARE ? xs[h.readUInt32BE(4) % xs.length] : undefined;
+  }
   // A member the running statement calls and reads nowhere else (called.mjs; design/w9bd-early-exit.md,
   // fake-callable-member): the world answers it a handle, a function whose call answers as every world call does (a
   // handle, a dead value by its draw, a fault on its seeded draw), never a dead value the call would throw on as `x is not
@@ -291,7 +309,10 @@ export class Environment {
   calledHere(path) {
     if (broken('fake-callable-member')) return false;
     const m = /\.([A-Za-z_$][\w$]*)$/.exec(path);
-    return !!m && callsMember(this.siteState?.current?.site, m[1]);
+    if (!m) return false;
+    const site = this.siteState?.current?.site;
+    if (!site && this.writerDraws && !broken('hs-writer-called') && this.shapes?.meets?.called?.has(m[1])) return true; // (lane hs-writer-called, design/hs-writer-meets.md) the writer's draws run no statement marks (new-unit.mjs loadCandidate): a member the unit's reach only ever calls (compared.mjs writerMeets `called`) is a function
+    return callsMember(site, m[1]);
   }
   // A drawn argument of a drive (exec/run.mjs driveWindow) and every answer read through it: about two times in five a
   // fake (an object of the world, whose reads draw again), otherwise a value of the unit's own pools (the strings and

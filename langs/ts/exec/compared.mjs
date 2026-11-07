@@ -140,6 +140,63 @@ export function guideOf(sitesRan, tableOf) {
   return out;
 }
 
+// (lane hs-writer-meets, design/hs-writer-meets.md) the values the unit's reach compares a member read with, for the
+// test writer's draws (fake.mjs answer): key -> { values, lookup }, and `names`. `values` the literals (a string, a
+// nonzero number) of an `===`/`!==`/`==`/`!=`, a case clause, or an `.includes` on an array of literals; `lookup` when the
+// read is the key of a lookup (`o[read]`, `o.has(read)`, `o.get(read)`, `read in o`), which meets the names an object
+// of the unit may be keyed by: the string literals its reach compares anything with (`names`: a name it tests for is
+// one it keys by) and the keys of the input's own objects.
+// A read is a member (`a.k`), a call (`m()`), a local initialised from one, or a call of a function of the project whose
+// every return is one; the branches of `??`, `||`, `&&` and `?:` each. The reach is the unit's node and the functions
+// of the project it calls, transitively (at most REACH_FNS; a declaration file or a package's is none), and the module
+// constants they read. Syntax and declarations only.
+const REACH_FNS = 64, NAMES = 64;
+export function writerMeets(node, checker) {
+  const out = new Map(), names = [];
+  const at = (k) => { if (!out.has(k)) out.set(k, { values: [], lookup: false }); return out.get(k); };
+  const declOf = (id) => { try { let s = checker.getSymbolAtLocation(id); if (s && (s.flags & ts.SymbolFlags.Alias)) s = checker.getAliasedSymbol(s); return s?.valueDeclaration ?? s?.declarations?.[0] ?? null; } catch { return null; } };
+  const own = (d) => { const f = d?.getSourceFile(); return !!f && !f.isDeclarationFile && !/[\\/]node_modules[\\/]/.test(f.fileName); };
+  const fnOf = (c) => { c = strip(c); const dl = c && (ts.isIdentifier(c) || ts.isPropertyAccessExpression(c)) ? declOf(ts.isPropertyAccessExpression(c) ? c.name : c) : null; const fn = dl && (ts.isFunctionLike(dl) ? dl : ts.isVariableDeclaration(dl) && dl.initializer && ts.isFunctionLike(strip(dl.initializer)) ? strip(dl.initializer) : null); return fn && fn.body && own(fn) ? fn : null; };
+  const returnsOf = (fn) => { if (!ts.isBlock(fn.body)) return [fn.body]; const rs = []; const w = (n) => { if (n !== fn && ts.isFunctionLike(n)) return; if (ts.isReturnStatement(n) && n.expression) rs.push(n.expression); ts.forEachChild(n, w); }; ts.forEachChild(fn.body, w); return rs; };
+  const keysOf = (e, d = 0) => {
+    e = strip(e);
+    if (!e || d > 3) return [];
+    if (ts.isBinaryExpression(e) && [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.AmpersandAmpersandToken].includes(e.operatorToken.kind)) return [...keysOf(e.left, d), ...keysOf(e.right, d)];
+    if (ts.isConditionalExpression(e)) return [...keysOf(e.whenTrue, d), ...keysOf(e.whenFalse, d)];
+    if (ts.isIdentifier(e)) { const dl = declOf(e); return dl && ts.isVariableDeclaration(dl) && dl.initializer && own(dl) ? keysOf(dl.initializer, d + 1) : []; }
+    if (ts.isCallExpression(e)) { const fn = fnOf(e.expression); if (fn) return returnsOf(fn).flatMap((r) => keysOf(r, d + 1)); } // a function of the project: what it returns
+    const k = readKey(e); return k ? [k] : [];
+  };
+  const literalOf = (e) => { e = strip(e); if (!e) return undefined; if (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) return e.text || undefined; if (ts.isNumericLiteral(e)) return Number(e.text) || undefined; if (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(e.operand)) return -Number(e.operand.text) || undefined; return undefined; }; // the menu already holds '', 0, null, undefined, true, false
+  const listOf = (e) => { e = strip(e); if (e && ts.isIdentifier(e)) { const dl = declOf(e); e = dl && ts.isVariableDeclaration(dl) ? strip(dl.initializer) : null; } return e && ts.isArrayLiteralExpression(e) ? e.elements.map(literalOf).filter((v) => v !== undefined) : []; };
+  const value = (read, v) => { if (v === undefined) return; if (typeof v === 'string') name(v); for (const k of keysOf(read)) { const m = at(k); if (!m.values.includes(v)) m.values.push(v); } };
+  const lookup = (read) => { if (literalOf(read) !== undefined) return; for (const k of keysOf(read)) at(k).lookup = true; };
+  const name = (t) => { if (t && t.length <= 40 && names.length < NAMES && !names.includes(t)) names.push(t); };
+  const seen = new Set([node]), todo = [node], consts = new Set(), calls = new Set(), reads = new Set();
+  const walk = (n) => {
+    if (ts.isPropertyAccessExpression(n)) { // (the writer's called members) a member called as `a.m(...)`, and one read otherwise
+      let up = n.parent; while (up && (ts.isParenthesizedExpression(up) || ts.isNonNullExpression(up) || ts.isAsExpression(up))) up = up.parent;
+      if (up && ts.isCallExpression(up) && strip(up.expression) === n && !up.questionDotToken) calls.add(n.name.text);
+      else if (!(up && ts.isBinaryExpression(up) && up.left === n && up.operatorToken.kind === ts.SyntaxKind.EqualsToken)) reads.add(n.name.text);
+    }
+    if (ts.isBinaryExpression(n) && EQ.has(n.operatorToken.kind)) { value(n.left, literalOf(n.right)); value(n.right, literalOf(n.left)); }
+    if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.InKeyword) lookup(n.left);
+    if (ts.isSwitchStatement(n)) for (const c of n.caseBlock.clauses) if (ts.isCaseClause(c)) value(n.expression, literalOf(c.expression));
+    if (ts.isElementAccessExpression(n)) lookup(n.argumentExpression);
+    if (ts.isCallExpression(n) && n.arguments.length === 1 && ts.isPropertyAccessExpression(n.expression)) {
+      const m = n.expression.name.text;
+      if (m === 'has' || m === 'get') lookup(n.arguments[0]);
+      if (m === 'includes') for (const v of listOf(n.expression.expression)) value(n.arguments[0], v);
+    }
+    if (ts.isCallExpression(n) || ts.isNewExpression(n)) { const fn = n.expression && fnOf(n.expression); if (fn && !seen.has(fn) && seen.size < REACH_FNS) { seen.add(fn); todo.push(fn); } }
+    if (ts.isIdentifier(n) && !ts.isDeclarationName?.(n)) { const dl = declOf(n); if (dl && ts.isVariableDeclaration(dl) && dl.initializer && own(dl) && !consts.has(dl) && ts.isSourceFile(dl.parent?.parent?.parent ?? n)) { consts.add(dl); const i = strip(dl.initializer); if (ts.isArrayLiteralExpression(i) || ts.isObjectLiteralExpression(i)) todo.push(i); } } // a module constant the reach reads: its literals are names of the unit
+    ts.forEachChild(n, walk);
+  };
+  while (todo.length) { const n = todo.shift(); if (n === node || !ts.isFunctionLike(n)) walk(n); else ts.forEachChild(n, walk); }
+  for (const [k, m] of out) if (!m.values.length && !m.lookup) out.delete(k);
+  return Object.assign(out, { names, called: new Set([...calls].filter((k) => !reads.has(k))) });
+}
+
 // the key a world path is read under: its last member, a call's `name()` without its count; null for a fault
 export function pathKey(p) {
   if (typeof p !== 'string' || p.startsWith('fault:')) return null;

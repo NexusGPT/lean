@@ -1,0 +1,6 @@
+{
+ "why": "lane hs-writer-meets (design/hs-writer-meets.md): on the test writer's draws a member read the unit compares with a value meets that value. meets.ts weightOf reads the document conf-kit (declared, not installed) parses: `doc.format === 'strict'` compares a member with a literal, and `table[name]`, with name read through levelName as `doc.level.name`, looks a key up in a table built from the names isLevel tests for. lean's menu never answers a member with 'strict' or a level's name, so the two guarded statements stay unreached; with the rule some draws answer `format` 'strict' and `name` 'debug', 'info' or 'warn', the test's cases complete every statement of the unit (statements unreached []) and pass under lean's runner model. LEAN_BREAK=hs-writer-meets: the menu alone, the guarded statements unreached.",
+ "candidateOnly": [
+  { "file": "meets.ts", "unit": "weightOf", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "statements": { "unreached": [] }, "check": { "failed": 0, "world": 0 } }] }
+ ]
+}
