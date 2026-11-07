@@ -39,7 +39,8 @@
 //                     the body's runs are the cases, each test imports the script afresh under its stubs and asserts the
 //                     requests (script.ts send; script-main.ts headers, reached through main's call chain)
 //   new-test-script-reach exec/new-test.mjs writeNewTest: the unit's statements the runs never complete under the stubs
-//                     are the bar, reported (script-main.ts main: the lines after a timer no stub fires)
+//                     are reported beside the test as unreached, the bar being what the runs reached (lane w9et; before:
+//                     the bar, no test; script-main.ts main: the lines after a timer no stub fires)
 //   new-test-env      exec/new-test.mjs surfaceOf/stubsOf, exec/new-unit.mjs envRead: an environment variable read is set
 //                     (or deleted) as lean's process answered, put back after (env.ts greeting)
 //   new-test-output   exec/new-test.mjs isOutput: a console call prints (script.ts: the run that completes logs)
@@ -476,10 +477,10 @@ const checks = [
     const ok = !!t && !!t.script && /await import\('\.\/script-main'\);/.test(text) && /expect\(fetchStub\)\.toHaveBeenNthCalledWith\(1, "https:\/\/files\.example\.test\/files\/notes\.txt", \{ body: "notes\.txt", headers: \{ accept: "text\/plain", "x-api-key": "[^"]*" \}, method: "POST" \}\);/.test(text) && t.check?.passed === t.cases && t.statements.missed.length === 0;
     return { ok, detail: t ? `cases ${t.cases}, ${(text.split('\n').find((l) => /NthCalledWith/.test(l)) ?? 'no request asserted').trim().slice(0, 120)}` : coverageTest(r)?.reason ?? 'no record' };
   }],
-  ['new-test-script-reach', 'a statement of a script\'s unit no run completes under the stubs is reported: no test below the bar', (m) => {
-    const r = run('main', scriptMain, m); const c = coverageTest(r);
-    const ok = !proposed(r) && !!c && /the script's runs completes 3 of 5 statements of the unit \(missed: lines 24, 25\): below the bar/.test(c.reason);
-    return { ok, detail: c?.reason ?? (proposed(r) ? `a test was proposed (${proposed(r).cases} cases, statements ${JSON.stringify(proposed(r).statements)})` : 'no coverage record') };
+  ['new-test-script-reach', 'a statement of a script\'s unit no run completes under the stubs is reported beside the test (unreached), never held against it: the bar is what the runs reached (lane w9et)', (m) => {
+    const r = run('main', scriptMain, m); const t = proposed(r); const st = t?.statements ?? {};
+    const ok = !!t && Array.isArray(st.unreached) && st.unreached.length === 2 && Array.isArray(st.missed) && st.missed.length === 0 && st.reached === 3 && st.listed === 5;
+    return { ok, detail: t ? `a test was proposed (${t.cases} cases, statements ${JSON.stringify({ listed: st.listed, reached: st.reached, missed: st.missed, unreached: st.unreached })})` : coverageTest(r)?.reason ?? 'no record' };
   }],
   ['new-test-env', 'an environment variable the unit reads is set as lean\'s process answered, then put back', (m) => {
     const r = run('greeting', envFile, m); const t = proposed(r); const text = t?.text ?? '';
