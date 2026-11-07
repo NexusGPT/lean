@@ -54,4 +54,17 @@ and not the flag. The candidate's loop runs one past the end.
 
 ## Measured
 
-See /root/lanes/hs-truth-keys/final.md (the census, the bench run on the ids).
+- **Census:** of the 31 misses of the w9ez run (pass-bounded and edit-not-a-cause), one reads this shape:
+  three.js#35082~h3. Its gate is `texture.isCompressedTexture`, an opaque leaf from the unresolved JSDoc `Texture`.
+- **three.js#35082~h3, edit alone (n 30):** the move `arg0.isCompressedTexture set true` is the first change tried on
+  draw 12, the only entry past the callee gate. It needs lane hs-meet-callees' callee meets (cherry-picked as 17b469b0c6),
+  because on 60dfeda11c no draw reaches line 543. Both sides then throw at line 339, `wrappingToGL[ texture.wrapS ]`: a
+  module table that only the constructor's `_init()` sets, while lane B's method receiver is `Object.create(prototype)`
+  (run.mjs), never constructed. PASS-bounded before and after (15.1 s → 18.9 s).
+- **Bench** (`only-hs-truth-keys-45ad0a4840-da08ee907c3f-1`, the two ids): 0 → 0 hits, no hit lost.
+  - three.js#35082~h3: no-witness/pass-bounded, cpu 16 → 21.7 s.
+  - three.js#34502~h2: witness/edit-not-a-cause, cpu 208 → 223 s. Its gate `color` is a declared boolean parameter, not
+    this class.
+- **No regression:** 103 of the 104 pairs of the craft's families pass, `fake_fetch` (the known red) is the one that
+  fails. new-unit-test 97/0, with `--break` 76/1. opaque-unit `--break` exits 1. gen.test 11/11. w9cw 25, w9ey 8,
+  w9ez 8, w9bm-world-decided 26/0.
