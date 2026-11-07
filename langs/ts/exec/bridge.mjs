@@ -76,8 +76,10 @@ function absentAnswer(env, prop) {
 // name the file binds (a parameter, a local), is none. Recorded once per run, as an answer is; a write makes it the
 // program's value. While a module loads it is absent (the world's varied answers are for what the unit asks at run
 // time). LEAN_BREAK=hs-faults-typeof-global: such a read is no answer, the name absent on every run
+const typeofCache = new Map(); // (lead, lane w9fj) per file the names of its last source: loadInner runs on every mount of a side, the parse once per source (compileWithSites keeps its own the same way)
 export function typeofNames(src, file = 'x.ts') {
   if (typeof src !== 'string' || !src.includes('typeof')) return [];
+  const cached = typeofCache.get(file); if (cached && cached.src === src) return cached.names;
   let sf; try { sf = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, false, /x$/.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS); } catch { return []; }
   const tested = new Set(), bound = new Set();
   const ambient = (n) => (ts.canHaveModifiers(n) ? ts.getModifiers(n) : undefined)?.some((m) => m.kind === ts.SyntaxKind.DeclareKeyword);
@@ -93,7 +95,9 @@ export function typeofNames(src, file = 'x.ts') {
     ts.forEachChild(n, walk);
   };
   walk(sf);
-  return [...tested].filter((x) => !bound.has(x) && !['undefined', 'arguments', 'globalThis'].includes(x));
+  const names = [...tested].filter((x) => !bound.has(x) && !['undefined', 'arguments', 'globalThis'].includes(x));
+  typeofCache.set(file, { src, names });
+  return names;
 }
 function typeofAnswer(env, name) {
   const p = `global:${name}`, set = env.worldSet?.get(p);
