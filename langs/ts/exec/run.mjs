@@ -483,6 +483,25 @@ function earlyUnitShim(src, abs, O = 'Object') {
 
 // a non-relative import the project's own `paths` map to a source file of this tree: common.mjs aliasTarget (lane paths-alias)
 
+// (lane w9g11, design/w9g11-side-copies.md) a side of a pair written as a dotted copy beside the real file (`.lean_head_<pid>_<name>`
+// and `.lean_base_<pid>_<name>` by pr.mjs; `.lean_cause<k>_<name>`, `.lean_callee<k>_<name>` by the checker's cause stage) is loaded
+// under its own path, while a module its imports reach that imports the file back (a cycle) resolved to the real path on
+// disk: that side ran two instances of the module, the copy and the on-disk version (whose text may be the other side's),
+// while a side whose entry is the on-disk file ran one. Module-level state then differed by side and the differential
+// reported it (node#66159~h2: a WITNESS whose recipe left the planted line equal on both sides), and a change read through
+// the cycle was the on-disk text on both sides, missed. Now, within a side's module graph, the real path resolves to that
+// side's copy: a copy named by the dotted pattern, or one a caller registers (check.mjs --parent-as, --candidate-as). A
+// mutant's or a proposed test's copy is its writer's to register. LEAN_BREAK=w9g11-side-copies: the real path, as before
+export const sideCopies = new Map(); // copy abs -> real abs
+export const registerSide = (copy, real) => { sideCopies.set(path.resolve(copy), path.resolve(real)); };
+const SIDE_COPY = /^\.lean_(?!mutant_|test_)[a-z]+\d*(?:_\d+)?_(.+)$/;
+export function realOfSide(abs) {
+  if (broken('w9g11-side-copies')) return null;
+  const known = sideCopies.get(abs); if (known) return known !== abs ? known : null;
+  const m = SIDE_COPY.exec(path.basename(abs)); if (!m) return null;
+  const real = path.join(path.dirname(abs), m[1]);
+  return real !== abs && fs.existsSync(real) ? real : null;
+}
 function resolveRelative(fromFile, spec) {
   const base = path.resolve(path.dirname(fromFile), spec);
   for (const c of [base, base + '.ts', base + '.tsx', base + '.mts', base + '.js', base + '.mjs', path.join(base, 'index.ts'), path.join(base, 'index.tsx'), path.join(base, 'index.js')]) {
@@ -833,6 +852,8 @@ function platformEvents(now) {
   return { Event: timed(Event), EventTarget, CustomEvent: timed(CustomEvent), DOMException };
 }
 export function sandbox(env, root) {
+  const sideAlias = new Map(); // (lane w9g11) real abs -> this side's copy, set when the side's entry loads
+  const aliased = (f) => (f ? sideAlias.get(path.resolve(f)) ?? f : f);
   captureEnvironment(env);
   env.packageRoot = root; // where the unit's package.json is looked for: the version ranges it declares (fakes/lib/range.mjs)
   const cache = new Map();
@@ -978,6 +999,7 @@ export function sandbox(env, root) {
     const abs = path.resolve(file);
     if (cache.has(abs)) return cache.get(abs).exports;
     const wasLoading = env.loading, wasCrumb = crumb.loading; env.loading = true; crumb.loading = abs;
+    if (!wasLoading) { const real = realOfSide(abs); if (real) sideAlias.set(real, abs); } // (lane w9g11) the side's copy stands for the real file within its own graph
     // the unit's module is the first one loaded: a unique symbol is drawn as the constant it exports (gen.mjs)
     try { if (!wasLoading) installEnvironment(abs); const out = loadDefining(abs, !wasLoading && env.exports === undefined); if (!wasLoading && env.exports === undefined) env.exports = out; return out; } finally { env.loading = wasLoading; crumb.loading = wasCrumb; if (!wasLoading) resetEscapes(env); } // the module has loaded: the unit's functions are numbered from here (fake.mjs resetEscapes)
   }
@@ -1031,7 +1053,7 @@ export function sandbox(env, root) {
       const out = {};
       if (spec.startsWith('.') ) {
         if (/\.(css|scss|sass|less|svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|md|txt|html|wasm)(\?.*)?$/i.test(spec)) return env.module(spec); // an asset, not code: a fake module
-        const r = resolveRelative(abs, spec);
+        const r = aliased(resolveRelative(abs, spec)); // (lane w9g11) a cycle back to the side's module reads the side's copy // (lane w9g11) a cycle back to the side's module reads the side's copy
         if (r && /\.json$/i.test(r) && insideRoot(r)) { try { return JSON.parse(fs.readFileSync(r, 'utf8')); } catch { return env.module(spec); } } // a .json outside the root falls through to the fake below
         if (r && !/\.json$/i.test(r) && insideRoot(r)) {
           if (broken('relative-unloadable')) return load(r);
@@ -1044,7 +1066,7 @@ export function sandbox(env, root) {
       const mapped = repositoryModule(abs, spec, insideRoot, env.environment); // the repository's own map (a `paths` alias, a package.json `imports` entry, the test configuration's alias) to a file of the repository is code, loaded like a relative import (exec/repo-map.mjs; lanes w9cp, w9cy)
       if (mapped?.reason) (env.repositoryRows ??= new Map()).set(`module:${spec}`, { module: spec, faked: mapped.reason });
       if (mapped?.file && mapped.via !== 'paths' && mapped.via !== 'imports') env.environmentDid?.aliased.add(spec); // (lane w9cy) an alias the test configuration declares
-      if (mapped?.file && loadOrEnvironment(spec, mapped.file, out)) return out.exports;
+      if (mapped?.file && loadOrEnvironment(spec, aliased(mapped.file), out)) return out.exports; // (lane w9g11) an alias to the side's module reads the side's copy
       return decoratedModule(env, spec) ?? env.module(spec); // packages, builtins, aliases that leave the package or resolve to nothing the tree holds: the environment (a package of the decorator table answers its listed exports by their rows)
     };
     // CommonJS gives __filename and __dirname; a script that declares its own gets them under other names
@@ -2043,7 +2065,8 @@ export async function runPair(opts) {
 export async function inUnitRun(f) { const on = !broken('w9bb-runner-late-errors'); if (on) runsInFlight++; try { return await f(); } finally { if (on) runsInFlight--; } }
 export async function runPairInProcess(opts) { runsInFlight++; try { return await runPairInFlight(opts); } finally { runsInFlight--; } } // a unit run in flight: the late hooks record what escapes it
 async function runPairInFlight(opts) {
-  readLoadFactor(); // the machine's share of a core for this unit: the wall allowance of every in-process watchdog
+  readLoadFactor();
+  if (opts.parentAs) registerSide(opts.parent, opts.parentAs); if (opts.candidateAs) registerSide(opts.candidate, opts.candidateAs); // (lane w9g11) the real file each side's copy stands for, in this process (the worker's too: the options travel) // the machine's share of a core for this unit: the wall allowance of every in-process watchdog
   fieldsProject = opts.project ?? true; // the emit mode every file of this run compiles with (compileWithSites)
   rateSamples.length = 0; sampleContention(); tellCrumb(); // this unit's CPU slowdown against the suite's idle-core baseline, re-sampled at every input: the process that holds the bound stretches it
   if (netMode() === 'deny') denyNetwork({ side: () => crumb.side }); // the network-denied mode (net-deny.mjs): once per process, before the unit's code loads
@@ -3141,7 +3164,7 @@ if (process.argv[1] && new URL(import.meta.url).pathname === path.resolve(proces
   const a = process.argv.slice(2);
   const opt = (k, d) => (a.includes(k) ? a[a.indexOf(k) + 1] : d);
   const guard = verdictGuard(opt('--out', null));
-  const res = await runPair({ parent: opt('--parent'), candidate: opt('--candidate'), unit: opt('--unit'), n: Number(opt('--n', 200)), seed: Number(opt('--seed', 1)), ms: Number(opt('--ms', 2000)), deep: deepDepth((a.find((x) => x === '--deep' || x.startsWith('--deep=')) ?? '--deep=0') === '--deep' ? 1 : (a.find((x) => x.startsWith('--deep=')) ?? '--deep=0').slice(7)), project: a.includes('--no-project') ? false : opt('--project', true), sequenceDepth: Number(opt('--sequence-depth', 2)), sequenceBreadth: Number(opt('--sequence-breadth', 4)), sequenceInputs: Number(opt('--sequence-inputs', 2)), values: valuesOpt(opt('--values', undefined)), unitSeconds: opt('--unit-seconds', undefined), ...(a.includes('--search') ? { search: true } : a.includes('--no-search') ? { search: false } : {}) }).catch((e) => ({ verdict: 'ASK', reason: `harness: ${crumbText()}: ${String(e && e.message || e).slice(0, 300)}` })); // an error that escapes the harness is ASK, never a crash and never a silent exit
+  const res = await runPair({ parent: opt('--parent'), candidate: opt('--candidate'), parentAs: opt('--parent-as', null), candidateAs: opt('--candidate-as', null), unit: opt('--unit'), n: Number(opt('--n', 200)), seed: Number(opt('--seed', 1)), ms: Number(opt('--ms', 2000)), deep: deepDepth((a.find((x) => x === '--deep' || x.startsWith('--deep=')) ?? '--deep=0') === '--deep' ? 1 : (a.find((x) => x.startsWith('--deep=')) ?? '--deep=0').slice(7)), project: a.includes('--no-project') ? false : opt('--project', true), sequenceDepth: Number(opt('--sequence-depth', 2)), sequenceBreadth: Number(opt('--sequence-breadth', 4)), sequenceInputs: Number(opt('--sequence-inputs', 2)), values: valuesOpt(opt('--values', undefined)), unitSeconds: opt('--unit-seconds', undefined), ...(a.includes('--search') ? { search: true } : a.includes('--no-search') ? { search: false } : {}) }).catch((e) => ({ verdict: 'ASK', reason: `harness: ${crumbText()}: ${String(e && e.message || e).slice(0, 300)}` })); // an error that escapes the harness is ASK, never a crash and never a silent exit
   const out = opt('--out', null);
   guard.settle();
   const text = JSON.stringify(res, null, 1);

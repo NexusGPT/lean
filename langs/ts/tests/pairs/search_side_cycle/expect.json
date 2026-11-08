@@ -1,0 +1,10 @@
+{
+ "why": "(lane w9g11, design/w9g11-side-copies.md) The parent side is a copy standing for candidate.ts (parentAs: check.mjs --parent-as, as pr.mjs's `.lean_base_<pid>_<name>` and the cause stage's `.lean_cause<k>_<name>` copies are named). helper.ts imports `./candidate` back: a cycle. Before, on the parent side that import resolved to candidate.ts on disk (LIMIT 3), so count returned 3 on both sides for a list of four and the pair was PASS-bounded, the parent's LIMIT 2 never read: a change read through a cycle was invisible, and a side with two instances of its module could differ from the other on module-level state alone. Now the real path resolves to the side's copy within its graph (run.mjs sandbox sideAlias): the parent returns 2 where the candidate returns 3, WITNESS. LEAN_BREAK=w9g11-side-copies: PASS-bounded, as before.",
+ "laneBOnly": true,
+ "parentAs": "candidate.ts",
+ "scope": [],
+ "equal": {},
+ "b": { "count": "WITNESS" },
+ "bUnder": { "LEAN_BREAK=w9g11-side-copies": { "count": "PASS-bounded" } },
+ "break": [ { "mechanism": "w9g11-side-copies", "b": { "count": "PASS-bounded" } } ]
+}

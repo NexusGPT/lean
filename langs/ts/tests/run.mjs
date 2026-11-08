@@ -243,7 +243,7 @@ async function runPairStep(name, add = addChildRow) { // add: where its rows go 
   }
   // lane B on the same pair
   for (const [unit, want] of Object.entries(exp.b ?? {})) {
-    const r = crun('node', [path.join(here, '../exec/run.mjs'), '--parent', pairFile(d, 'parent'), '--candidate', pairFile(d, 'candidate'), '--unit', unit, '--n', '30', ...projectArgs, '--out', path.join(tmpd, `b_${artifactName(unit)}.json`)], { files: pairFolderFiles(d), outs: [path.join(tmpd, `b_${artifactName(unit)}.json`)] });
+    const r = crun('node', [path.join(here, '../exec/run.mjs'), '--parent', pairFile(d, 'parent'), '--candidate', pairFile(d, 'candidate'), ...(exp.parentAs ? ['--parent-as', path.join(d, exp.parentAs)] : []), '--unit', unit, '--n', '30', ...projectArgs, '--out', path.join(tmpd, `b_${artifactName(unit)}.json`)], { files: pairFolderFiles(d), outs: [path.join(tmpd, `b_${artifactName(unit)}.json`)] });
     let got = 'no result';
     try { got = JSON.parse(fs.readFileSync(path.join(tmpd, `b_${artifactName(unit)}.json`), 'utf8')).verdict; } catch { /* keep */ }
     add('pair', name, `lane B ${unit} ${want}`, got === want, got);
@@ -256,7 +256,7 @@ async function runPairStep(name, add = addChildRow) { // add: where its rows go 
     const env = Object.fromEntries(vars.split(',').map((kv) => [kv.slice(0, kv.indexOf('=')), kv.slice(kv.indexOf('=') + 1)]));
     for (const [unit, want] of Object.entries(units)) {
       const out = path.join(tmpd, `bunder_${artifactName(vars)}_${artifactName(unit)}.json`);
-      crun('node', [path.join(here, '../exec/run.mjs'), '--parent', pairFile(d, 'parent'), '--candidate', pairFile(d, 'candidate'), '--unit', unit, '--n', '30', ...projectArgs, '--out', out], { files: pairFolderFiles(d), outs: [out], env });
+      crun('node', [path.join(here, '../exec/run.mjs'), '--parent', pairFile(d, 'parent'), '--candidate', pairFile(d, 'candidate'), ...(exp.parentAs ? ['--parent-as', path.join(d, exp.parentAs)] : []), '--unit', unit, '--n', '30', ...projectArgs, '--out', out], { files: pairFolderFiles(d), outs: [out], env });
       let got = 'no result'; try { got = JSON.parse(fs.readFileSync(out, 'utf8')).verdict; } catch { /* keep */ }
       add('pair', name, `lane B ${unit} under ${vars}: ${want}`, got === want, got);
     }
@@ -265,7 +265,7 @@ async function runPairStep(name, add = addChildRow) { // add: where its rows go 
   // sandbox entry naming the mode and every connection attempt it refused, each as `<api> <host>:<port>`
   for (const [unit, want] of Object.entries(exp.netDeny ?? {})) {
     const out = path.join(tmpd, `bnet_${artifactName(unit)}.json`);
-    crun('node', [path.join(here, '../exec/run.mjs'), '--parent', pairFile(d, 'parent'), '--candidate', pairFile(d, 'candidate'), '--unit', unit, '--n', '30', '--no-project', '--out', out], { files: [pairFile(d, 'parent'), pairFile(d, 'candidate')], outs: [out], env: { LEAN_NET: 'deny' } });
+    crun('node', [path.join(here, '../exec/run.mjs'), '--parent', pairFile(d, 'parent'), '--candidate', pairFile(d, 'candidate'), ...(exp.parentAs ? ['--parent-as', path.join(d, exp.parentAs)] : []), '--unit', unit, '--n', '30', '--no-project', '--out', out], { files: [pairFile(d, 'parent'), pairFile(d, 'candidate')], outs: [out], env: { LEAN_NET: 'deny' } });
     let got = null; try { got = JSON.parse(fs.readFileSync(out, 'utf8')); } catch { /* keep */ }
     const sb = got?.record?.sandbox;
     const denied = [...new Set((sb?.denied ?? []).map((a) => `${a.api} ${a.target}`))].sort();
@@ -276,8 +276,8 @@ async function runPairStep(name, add = addChildRow) { // add: where its rows go 
   // with --no-search) and with it (`on`, check.mjs, the certificate's witness naming `source: search`)
   for (const [unit, want] of Object.entries(exp.search ?? {})) {
     const outOff = path.join(tmpd, `search_off_${artifactName(unit)}.json`), outOn = path.join(tmpd, `search_on_${artifactName(unit)}.json`);
-    crun('node', [path.join(here, '../exec/run.mjs'), '--parent', pairFile(d, 'parent'), '--candidate', pairFile(d, 'candidate'), '--unit', unit, '--n', '30', ...projectArgs, '--no-search', '--out', outOff], { files: [pairFile(d, 'parent'), pairFile(d, 'candidate'), ...projectFiles], outs: [outOff] });
-    await crunCheck(['--parent', pairFile(d, 'parent'), '--candidate', pairFile(d, 'candidate'), '--unit', unit, '--n', '30', ...projectArgs, '--dafny-seconds', '30', '--out', outOn], { files: [pairFile(d, 'parent'), pairFile(d, 'candidate'), ...projectFiles], outs: [outOn], env: { LEAN_SEARCH: '1' } });
+    crun('node', [path.join(here, '../exec/run.mjs'), '--parent', pairFile(d, 'parent'), '--candidate', pairFile(d, 'candidate'), ...(exp.parentAs ? ['--parent-as', path.join(d, exp.parentAs)] : []), '--unit', unit, '--n', '30', ...projectArgs, '--no-search', '--out', outOff], { files: [pairFile(d, 'parent'), pairFile(d, 'candidate'), ...projectFiles], outs: [outOff] });
+    await crunCheck(['--parent', pairFile(d, 'parent'), '--candidate', pairFile(d, 'candidate'), ...(exp.parentAs ? ['--parent-as', path.join(d, exp.parentAs)] : []), '--unit', unit, '--n', '30', ...projectArgs, '--dafny-seconds', '30', '--out', outOn], { files: [pairFile(d, 'parent'), pairFile(d, 'candidate'), ...projectFiles], outs: [outOn], env: { LEAN_SEARCH: '1' } });
     let off = null, on = null; try { off = JSON.parse(fs.readFileSync(outOff, 'utf8')); } catch { /* keep */ } try { on = JSON.parse(fs.readFileSync(outOn, 'utf8')); } catch { /* keep */ }
     const w = on?.certificate?.lanes?.B?.witnesses?.[0];
     add('pair', name, `search ${unit}: ${want.off} without the search`, off?.verdict === want.off, off?.verdict ?? 'no result');
@@ -308,7 +308,7 @@ async function runPairStep(name, add = addChildRow) { // add: where its rows go 
   // deep render (moonshot 7): the unit run twice by lane B, with --deep (same-package children rendered one level down) and without (a tree of names)
   for (const [unit, want] of Object.entries(exp.deep ?? {})) {
     const got = {};
-    for (const mode of ['deep', 'names']) { const out = path.join(tmpd, `deep_${mode}_${artifactName(unit)}.json`); run('node', [path.join(here, '../exec/run.mjs'), '--parent', pairFile(d, 'parent'), '--candidate', pairFile(d, 'candidate'), '--unit', unit, '--n', '20', '--no-project', ...(mode === 'deep' ? ['--deep'] : []), '--out', out]); try { got[mode] = JSON.parse(fs.readFileSync(out, 'utf8')); } catch { got[mode] = null; } }
+    for (const mode of ['deep', 'names']) { const out = path.join(tmpd, `deep_${mode}_${artifactName(unit)}.json`); run('node', [path.join(here, '../exec/run.mjs'), '--parent', pairFile(d, 'parent'), '--candidate', pairFile(d, 'candidate'), ...(exp.parentAs ? ['--parent-as', path.join(d, exp.parentAs)] : []), '--unit', unit, '--n', '20', '--no-project', ...(mode === 'deep' ? ['--deep'] : []), '--out', out]); try { got[mode] = JSON.parse(fs.readFileSync(out, 'utf8')); } catch { got[mode] = null; } }
     const ok = !!got.deep && !!got.names && got.deep.verdict === want.deep && got.names.verdict === want.names && /one level down/.test(got.deep.bound?.frontEnd?.components ?? '');
     add('pair', name, `deep render ${unit} ${want.deep} / names ${want.names}`, ok, `deep ${got.deep?.verdict ?? 'no result'}, names ${got.names?.verdict ?? 'no result'}`);
   }
@@ -339,7 +339,7 @@ async function runPairStep(name, add = addChildRow) { // add: where its rows go 
   // PASS-proved through its adapter, a changed signature without one is ASK:interface naming the door whatever lane B found
   for (const [unit, want] of Object.entries(exp.check ?? {})) {
     const out = path.join(tmpd, `check_${artifactName(unit)}.json`);
-    await crunCheck(['--parent', pairFile(d, 'parent'), '--candidate', pairFile(d, 'candidate'), '--unit', unit, '--n', '30', '--no-project', '--dafny-seconds', '30', ...(typeof exp.adapters === 'string' ? ['--scope', path.join(d, exp.adapters)] : []), '--out', out], { files: [pairFile(d, 'parent'), pairFile(d, 'candidate'), ...(typeof exp.adapters === 'string' ? [path.join(d, exp.adapters)] : [])], outs: [out] });
+    await crunCheck(['--parent', pairFile(d, 'parent'), '--candidate', pairFile(d, 'candidate'), ...(exp.parentAs ? ['--parent-as', path.join(d, exp.parentAs)] : []), '--unit', unit, '--n', '30', '--no-project', '--dafny-seconds', '30', ...(typeof exp.adapters === 'string' ? ['--scope', path.join(d, exp.adapters)] : []), '--out', out], { files: [pairFile(d, 'parent'), pairFile(d, 'candidate'), ...(typeof exp.adapters === 'string' ? [path.join(d, exp.adapters)] : [])], outs: [out] });
     let got = {}; try { got = JSON.parse(fs.readFileSync(out, 'utf8')); } catch { /* missing output fails */ }
     const A = got.certificate?.lanes?.A ?? {};
     const ok = got.verdict === want.verdict && (!want.laneA || A.verdict === want.laneA) && (!want.reason || (got.reason ?? '').includes(want.reason)) && (!want.door || A.adapter?.door === want.door);
@@ -358,7 +358,7 @@ async function runPairStep(name, add = addChildRow) { // add: where its rows go 
     const accept = async (env0) => {
       const env = want.search === false ? { LEAN_SEARCH: '0', ...(env0 ?? {}) } : env0;
       const out = path.join(tmpd, `cex_${artifactName(unit)}${env0 ? '_' + env0.LEAN_BREAK : ''}${want.search === false ? '_nosearch' : ''}.json`);
-      await crunCheck(['--parent', pairFile(d, 'parent'), '--candidate', pairFile(d, 'candidate'), '--unit', unit, '--n', '30', ...projectArgs, '--dafny-seconds', '30', '--out', out], { files: [pairFile(d, 'parent'), pairFile(d, 'candidate'), ...projectFiles], outs: [out], env });
+      await crunCheck(['--parent', pairFile(d, 'parent'), '--candidate', pairFile(d, 'candidate'), ...(exp.parentAs ? ['--parent-as', path.join(d, exp.parentAs)] : []), '--unit', unit, '--n', '30', ...projectArgs, '--dafny-seconds', '30', '--out', out], { files: [pairFile(d, 'parent'), pairFile(d, 'candidate'), ...projectFiles], outs: [out], env });
       let got = {}; try { got = JSON.parse(fs.readFileSync(out, 'utf8')); } catch { /* missing output fails */ }
       const A = got.certificate?.lanes?.A ?? {}, cx = A.counterexample ?? {}, w = got.witness ?? null;
       const head = `${got.verdict ?? 'no result'} | A: ${A.verdict ?? '-'} | B: ${got.certificate?.lanes?.B?.verdict ?? '-'} | step ${cx.status ?? '-'}`;
@@ -392,7 +392,7 @@ async function runPairStep(name, add = addChildRow) { // add: where its rows go 
   // head are the witness record's own (exec/record.mjs witnessRecord, the unit record lane B writes)
   for (const [unit, want] of Object.entries(exp.render ?? {})) {
     const out = path.join(tmpd, `render_${artifactName(unit)}.json`);
-    await runCheck(['--parent', pairFile(d, 'parent'), '--candidate', pairFile(d, 'candidate'), '--unit', unit, '--n', '30', '--no-project', '--dafny-seconds', '30', '--out', out]);
+    await runCheck(['--parent', pairFile(d, 'parent'), '--candidate', pairFile(d, 'candidate'), ...(exp.parentAs ? ['--parent-as', path.join(d, exp.parentAs)] : []), '--unit', unit, '--n', '30', '--no-project', '--dafny-seconds', '30', '--out', out]);
     let got = {}; try { got = JSON.parse(fs.readFileSync(out, 'utf8')); } catch { /* missing output fails */ }
     const B = got.certificate?.lanes?.B ?? {}, R = B.bound?.render ?? null, J = (x) => JSON.stringify(x);
     const { witnessRecord } = await import('../exec/record.mjs'); const epoch = witnessRecord({ seed: 1, leanHead: 'h', input: 0, sides: {} }).clockEpoch;
@@ -435,7 +435,7 @@ async function runPairStep(name, add = addChildRow) { // add: where its rows go 
     add('pair', name, `handlers ${unit} agree`, ok, got && typeof got === 'object' ? `${got.agreed} of ${got.interpretable} interpretable agreed (${got.readable} readable, ${got.fired} fired); ${got.defects?.length ?? '?'} defects` : 'no handlers summary');
   }
   // the library table validated by the run: the built-in calls made from the unit's files, each checked against its row
-  const libraryOf = (unit, env, out) => { run('node', [path.join(here, '../exec/run.mjs'), '--parent', pairFile(d, 'parent'), '--candidate', pairFile(d, 'candidate'), '--unit', unit, '--n', '30', '--no-project', '--out', out], env); try { return JSON.parse(fs.readFileSync(out, 'utf8')).bound?.library ?? null; } catch { return null; } };
+  const libraryOf = (unit, env, out) => { run('node', [path.join(here, '../exec/run.mjs'), '--parent', pairFile(d, 'parent'), '--candidate', pairFile(d, 'candidate'), ...(exp.parentAs ? ['--parent-as', path.join(d, exp.parentAs)] : []), '--unit', unit, '--n', '30', '--no-project', '--out', out], env); try { return JSON.parse(fs.readFileSync(out, 'utf8')).bound?.library ?? null; } catch { return null; } };
   for (const [unit, want] of Object.entries(exp.library ?? {})) {
     const L = libraryOf(unit, undefined, path.join(tmpd, `lib_${artifactName(unit)}.json`));
     const ok = !!L && (want.ops ?? []).every((op) => (L.ops[op] ?? 0) > 0) && L.defects.length === (want.defects ?? 0);
@@ -448,7 +448,7 @@ async function runPairStep(name, add = addChildRow) { // add: where its rows go 
   }
   for (const [unit, want] of Object.entries(exp.libraryCheck ?? {})) { // the proof lane refuses the operation while the row is wrong; lane B's own verdict stands
     const out = path.join(tmpd, `libc_${artifactName(unit)}.json`);
-    await runCheck(['--parent', pairFile(d, 'parent'), '--candidate', pairFile(d, 'candidate'), '--unit', unit, '--n', '30', '--no-project', '--dafny-seconds', '30', '--out', out], { LEAN_LIBRARY_TABLE: path.join(here, want.table) });
+    await runCheck(['--parent', pairFile(d, 'parent'), '--candidate', pairFile(d, 'candidate'), ...(exp.parentAs ? ['--parent-as', path.join(d, exp.parentAs)] : []), '--unit', unit, '--n', '30', '--no-project', '--dafny-seconds', '30', '--out', out], { LEAN_LIBRARY_TABLE: path.join(here, want.table) });
     let got = {}; try { got = JSON.parse(fs.readFileSync(out, 'utf8')); } catch { /* missing output fails */ }
     const ok = got.verdict === want.verdict && new RegExp(want.reason).test(got.reason ?? '') && got.certificate?.lanes?.A?.verdict === 'ASK:library-model';
     add('pair', name, `library ${unit} proof refused on a wrong row`, ok, `${got.verdict ?? 'no result'}: ${(got.reason ?? '').slice(0, 120)} | A: ${got.certificate?.lanes?.A?.verdict ?? '-'} | B: ${got.certificate?.lanes?.B?.verdict ?? '-'}`);
