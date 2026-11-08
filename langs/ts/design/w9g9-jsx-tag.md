@@ -12,4 +12,4 @@ LEAN_BREAK=w9g9-jsx-tag: a tag is a value read, as before.
 `new_unit_test_jsx_tag`: Controls renders `<Minus />` of icon-kit (declared, not installed) when n > 0. Red on 3fed57bcbe (refused at the reach), a proposed test with the rule, red under the break.
 
 ## Measured
-(filled by the lead: cline#13831~h2 by hand, the six corpus units.)
+cline#13831~h2 by hand (the writer path, NEW=1, on the checkout with cline's install linked, lean 3fed57bcbe against b812b31ab7): the stop moves from `a package binding Minus is read without a trap (:100)` to `names window (desktop-client.ts:167)` (the global object as an `in` operand), with a load-time call of tailwind-merge.extendTailwindMerge and the react:state:0 hook behind it; 30 of 30 cases still refused, the planted line 65 not reached. The six corpus units that stopped at a JSX tag (lane hs-test-environment's census) are the next measure.
