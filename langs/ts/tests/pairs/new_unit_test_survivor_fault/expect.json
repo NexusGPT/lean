@@ -1,0 +1,20 @@
+{
+ "why": "lane hs-survivor-search (design/hs-survivor-search.md): readMarker, a helper no export names, runs two steps, each a world call wrapped so its failure names the step; its exported caller's draws (isReady) leave the step names' string mutants surviving (no kept case fails in a step whose name it reads apart from the other's). The survivor search draws a case again with each of its world calls made to fail in turn: resolveRoot's failure throws `setup failed during resolve-root: …` on the unit and the renamed step's text on the mutant, readEntry's the second step's; both cases are kept, both survivors told apart, the test self-checked. LEAN_BREAK=hs-survivor-search or hs-survivor-search-faults: the two survivors stay listed, one case.",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "readMarker",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "check": { "failed": 0, "world": 0 },
+     "mutants": { "searched": { "told": 2, "kept": 2 } },
+     "statements": { "survivors": [] },
+     "text": "setup failed during resolve-root: fault: module:workspace-kit.resolveRoot"
+    }
+   ]
+  }
+ ]
+}

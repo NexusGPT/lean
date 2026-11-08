@@ -902,7 +902,7 @@ async function runNewInner(opts) {
     let proposed;
     // (lane w9be) an exported caller of an unexported unit drawn as the unit is, the unit's own probes counting what it completes
     const budget = { until: null }; const receiverBudget = () => { budget.until ??= receiverUntil(); return budget; }; // (lane w9bj) one bound for all of the unit's receiver draws
-    const drawCaller = (caller) => callerCases({ candidate, caller, reading, project, options, ms, sources, seed, n, nullable, exactOptional, fakes, budget: receiverBudget });
+    const drawCaller = (caller, recipe = null) => callerCases({ candidate, caller, reading, project, options, ms, sources, seed, n, nullable, exactOptional, fakes, budget: receiverBudget, recipe }); // (lane hs-survivor-search) `recipe`: one draw again with its changes
     // (lane w9bj) a member unit drawn on receivers a test builds (memberCases); LEAN_BREAK=new-test-receiver: none
     const drawMember = spec.isMethod && declared && !broken('new-test-receiver') ? () => memberCases({ candidate, member: unit, spec, decl, declared, reading, project, options, ms, sources, seed, n, nullable, exactOptional, fakes, budget: receiverBudget() }) : null;
     try {
@@ -980,7 +980,9 @@ const searchMeets = () => {
 };
 // a recipe's world changes applied to the answers an environment makes (run.mjs mountSides does the same on the pair path):
 // the edits are read when an answer is drawn (fake.mjs edited), and an answer the load already made takes them too
-const applyWorldEdits = (env, recipe) => { env.worldEdits = worldEditsOf(recipe); if (env.worldEdits) for (const [p, v] of env.cache) if (env.worldEdits.has(p)) env.cache.set(p, env.edited(p, v)); };
+// (lane hs-survivor-search) and its world-kind changes (a world call made to fail, a seeded fault taken back: fake.mjs
+// faultDraw) set as the pair path's mountSides sets them (env.worldSet)
+const applyWorldEdits = (env, recipe) => { env.worldEdits = worldEditsOf(recipe); if (env.worldEdits) for (const [p, v] of env.cache) if (env.worldEdits.has(p)) env.cache.set(p, env.edited(p, v)); const kinds = broken('hs-survivor-search') ? [] : (recipe?.changes ?? []).filter((c) => c.op === 'world-kind').map((c) => [c.at[1], c.value]); if (kinds.length) env.worldSet = new Map(kinds); };
 // (lane w3d, design/w3d-writer-reach.md) the writer's reach search (new-test.mjs reachSearch) on the unit itself: its plan
 // reads the statements no case completed as the changed lines of the pair path's search (search.mjs unitBranches), so its
 // targets are those statements and the conditions guarding them, its literals those conditions' first (`near`, `inner`)
@@ -1093,21 +1095,26 @@ function memberSearch({ candidate, spec, decl, declared, reading, project, optio
 // (its own declaration, the same seeds, the same admission) while the probes stay the unit's: each admitted call is a case
 // whose `reached` lists the statements of the unit the call completed through the caller. Nothing here is a record of the
 // caller's own: its faults and shapes are its own row's
-async function callerCases({ candidate, caller, reading, project, options, ms, sources, seed, n, nullable, exactOptional, fakes, budget = null }) {
+// (lane hs-survivor-search) `recipe`: the one draw `recipe.from` called again with the recipe's changes (its input's and
+// the world's, applyWorldEdits), as the writer's survivor search asks (new-test.mjs survivorSearch); a member caller has none
+const callerGraphs = new WeakMap(); // reading -> caller -> the caller's reach (the world a draw's case holds)
+async function callerCases({ candidate, caller, reading, project, options, ms, sources, seed, n, nullable, exactOptional, fakes, budget = null, recipe = null }) {
   let spec, decl = null;
   try { spec = specOf(candidate, caller, { project, loaded: reading }); } catch (e) { return { cases: [], reason: `its declaration could not be read: ${String(e?.message ?? e).slice(0, 80)}` }; }
   try { decl = declaration(reading.sf, caller, reading.checker); } catch { decl = null; }
   const declared = decl?.overloaded ? null : spec.declared;
   if (!declared) return { spec, cases: [], reason: decl?.overloaded ? 'overloaded' : 'its declaration was not read' };
   // (lane w9bj) a member caller is called on a receiver a test builds (memberCases)
+  if (recipe && spec.isMethod) return { spec, cases: [] };
   if (spec.isMethod && !broken('new-test-receiver')) return memberCases({ candidate, member: caller, spec, decl, declared, reading, project, options, ms, sources, seed, n, nullable, exactOptional, fakes, budget: budget ? budget() : null });
   const plan = edgePlan(declared), edges = Math.min(plan.length, Math.floor(n / 2));
   const cases = []; let graph = null, admittedCalls = 0;
-  for (let i = 0; i < n; i++) {
+  for (let i = recipe ? recipe.from : 0; i < (recipe ? recipe.from + 1 : n); i++) {
     const env = Environment.writer(seed, i); env.shapes = spec;
     let loaded; try { loaded = await loadCandidate(path.resolve(candidate), env, options, ms, sources); } catch { continue; }
-    for (const f of loaded.fakes) fakes?.add(f);
-    if (graph === null) { let own = null; try { own = unitWorld(reading, caller, loaded, options); } catch { own = null; } graph = own ?? graphWorld(loaded, sources); }
+    if (!recipe) for (const f of loaded.fakes) fakes?.add(f);
+    if (graph === null && recipe) graph = callerGraphs.get(reading)?.get(caller) ?? null; // (lane hs-survivor-search) a draw called again reads the reach its first draws read
+    if (graph === null) { let own = null; try { own = unitWorld(reading, caller, loaded, options); } catch { own = null; } graph = own ?? graphWorld(loaded, sources); if (reading && typeof reading === 'object') { if (!callerGraphs.has(reading)) callerGraphs.set(reading, new Map()); callerGraphs.get(reading).set(caller, graph); } }
     const picked0 = pickUnit(loaded.exports, spec, env);
     if (!picked0) return { spec, cases, reason: 'not callable' };
     let sync = false, thenable = false;
@@ -1116,13 +1123,15 @@ async function callerCases({ candidate, caller, reading, project, options, ms, s
     env.trace.length = 0; env.pending.length = 0; pastLoad(env);
     const step = i < edges ? plan[i] : null;
     const drawn = inputsFor(spec, seed, i, env);
-    const inputs = step ? edgeInput(drawn, step) : drawn;
+    const inputs = recipe ? freshInput(step ? edgeInput(drawn, step) : drawn) : step ? edgeInput(drawn, step) : drawn; // a recipe's draw as the mutant loop makes it again (new-test.mjs killsOf)
+    if (recipe && !applyRecipe(inputs, recipe)) break;
     env.argPool = inputs.filter(x => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake);
     const shown = inputs.map((x) => render(x));
     if (newProbes) env.siteState.hits = new Set();
     env.callAnswers = new Map(); // (lane w9bh) the caller's call as runNew makes the unit's: its fakes' answers, its handed draws (lane w9am)
     if (!broken('new-test-through-cases')) handedDraws(env, spec.handedParams);
     if (!broken('new-test-world')) env.answers = [];
+    if (recipe) applyWorldEdits(env, recipe);
     const observation = await observe({ env, unit: picked }, spec, inputs, ms);
     const answers = env.answers ?? []; env.answers = null;
     if (observation.harness) break;
