@@ -83,7 +83,7 @@ A nested test's unit (`describe('sum')#1/it('adds a negative')#2`) is covered by
   `process.env.RUN_EVALS` (ALWAYS_PASSES short-circuits the gate). Every other test's registration rests on that read,
   which lean's world answers with a truthy handle, so all four register as `it` on every side. No outcome is a fact, so
   no comment, and neither id is a hit.
-- The `ASK(test module)` rows on four PR heads (gemini-cli#27631, #28167, #28305; n8n#41990): eight blocks, 44 tests.
+- The `ASK(test module)` rows on four PR heads (gemini-cli#27631, #28167, #28305; n8n#41990): seven blocks, 44 tests.
   All go ASK → NEW, with 25 tests passed and 19 world, 1 to 2 s each. There is no failure, so no `new:test` fact
   on a PR head.
 
