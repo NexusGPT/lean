@@ -65,13 +65,14 @@ function argOf(n) {
 
 const fieldsOf = new WeakMap();
 // the harvest of one module's package for one unit: { records: [{ keys, value, holes, from }], fields: { name: [v] },
-// calls: [{ args: [arg form], from }], files: { tests, fixtures } }, or null when nothing is read
+// calls: [{ args: [arg form], from, file }], files: { tests, fixtures } }, or null when nothing is read
 export function harvest(modules, unit, { project = true } = {}) {
   if (broken('hs-fixture-inputs')) return null;
   const abs = [...new Set(modules.filter(Boolean).map((f) => path.resolve(f)).filter((f) => fs.existsSync(f)))];
   if (!abs.length) return null;
   let tests = [];
-  try { tests = findTests({ targets: abs, options: optionsFor(abs[0], project) }).tests.map((t) => t.file).slice(0, MAX_TEST_FILES); } catch { tests = []; }
+  // the test files are lane w9cz's (observed.mjs findTests): LEAN_BREAK=w9cz-observed finds none, so none is read here either
+  if (!broken('w9cz-observed')) try { tests = findTests({ targets: abs, options: optionsFor(abs[0], project) }).tests.map((t) => t.file).slice(0, MAX_TEST_FILES); } catch { tests = []; }
   const segs = String(unit).split('.'), last = segs.at(-1), callee = last === 'constructor' ? segs.at(-2) : last; // the name a test calls the unit by
   const records = [], fields = new Map(), byFile = [], seenRec = new Set(), seenCall = new Set();
   const addField = (k, v) => { if (v === null || typeof v === 'object') return; const xs = fields.get(k) ?? (fields.set(k, []), fields.get(k)); if (xs.length < FIELD_VALUES && !xs.includes(v)) xs.push(v); };
@@ -89,7 +90,7 @@ export function harvest(modules, unit, { project = true } = {}) {
       if (ts.isObjectLiteralExpression(n)) { const o = objectOf(n); addRecord(o.value, o.holes, rel); }
       if ((ts.isCallExpression(n) || ts.isNewExpression(n)) && mine.length < FILE_CALLS) {
         const c = n.expression; const name = ts.isIdentifier(c) ? c.text : ts.isPropertyAccessExpression(c) ? c.name.text : null;
-        if (name === callee && (last !== 'constructor') === ts.isCallExpression(n)) { const args = (n.arguments ?? []).map(argOf); const sig = JSON.stringify(args); if (args.length && !args.every(isHole) && !seenCall.has(sig)) { seenCall.add(sig); mine.push({ args, from: rel }); } }
+        if (name === callee && (last !== 'constructor') === ts.isCallExpression(n)) { const args = (n.arguments ?? []).map(argOf); const sig = JSON.stringify(args); if (args.length && !args.every(isHole) && !seenCall.has(sig)) { seenCall.add(sig); mine.push({ args, from: rel, file }); } }
       }
       ts.forEachChild(n, walk);
     };
