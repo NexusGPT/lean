@@ -1,0 +1,14 @@
+{
+ "why": "lane hs-test-environment (design/hs-test-environment.md). The package's vitest config states `environment: 'node'` and `environmentMatchGlobs: [['__tests__/**', 'jsdom']]`: the module's test (__tests__/candidate.test.ts) runs under jsdom, while the module's own path matches no rule. Lean applied the rule to the module's path: node, and the reach stopped at `names document (candidate.ts:5)`. Now the rule is applied to the path of the module's test (environment.mjs testsKind): jsdom. The proposed test goes into the package's `__tests__` folder (new-test.mjs placeOf), where the same rule gives it jsdom, so it states no docblock of its own (environmentHeader: the runner's kind at its place is lean's). On the base 06dd121dca titleOr is refused at the reach. LEAN_BREAK=hs-test-environment-sibling: refused at the reach again.",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "titleOr",
+   "verdict": "NEW",
+   "records": [
+    { "kind": "new:environment", "environment": { "runner": "vitest", "kind": "jsdom" } },
+    { "kind": "new:proposed-test", "dialect": "vitest", "file": "__tests__/candidate.titleOr.lean.test.ts", "check": { "failed": 0, "world": 0 } }
+   ]
+  }
+ ]
+}
