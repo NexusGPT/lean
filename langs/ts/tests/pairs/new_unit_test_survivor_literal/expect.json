@@ -1,0 +1,20 @@
+{
+ "why": "lane hs-survivor-search (design/hs-survivor-search.md): grade's drawn scores fall on either side of its threshold but never on it, so its operator and boundary mutants (`>=` to `>`, `90` to another number) give every drawn case's grade again and survive. The survivor search changes a drawn input's leaf to a literal of the conditions guarding the survivor's statement (the unit's own search plan, tier 0): grade(90) is 'high' on the unit and 'low' on both mutants, so the one case kept tells both apart. LEAN_BREAK=hs-survivor-search or hs-survivor-search-literals: both survive, no grade(90) case.",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "grade",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "check": { "failed": 0, "world": 0 },
+     "mutants": { "searched": { "told": 2, "kept": 1 } },
+     "statements": { "survivors": [] },
+     "text": "expect(grade(90)).toEqual(\"high\")"
+    }
+   ]
+  }
+ ]
+}

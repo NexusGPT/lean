@@ -909,7 +909,7 @@ const TIMER_APIS = ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'
 const fakeTimerLines = (D, typed) => [D === 'jest' ? "jest.useFakeTimers({ doNotFake: ['Date', 'hrtime', 'nextTick', 'performance', 'queueMicrotask', 'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback', 'cancelIdleCallback'] });" : `vi.useFakeTimers({ toFake: [${TIMER_APIS.map((x) => `'${x}'`).join(', ')}] });`,
   `${D}.spyOn(AbortSignal, 'timeout').mockImplementation((ms${typed ? ': number' : ''}) => { const c = new AbortController(); setTimeout(() => c.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError')), ms); return c.signal; });`];
 export function stubsOf(kept, dialect, imported = new Map(), { typed = false, links = new Map(), mocks = false } = {}) {
-  const out = { imports: [], hoisted: [], hooks: [], cases: new Map(), stubs: 0, surfaces: new Set() };
+  const out = { imports: [], hoisted: [], hooks: [], cases: new Map(), stubs: 0, surfaces: new Set(), typed };
   if (broken('new-test-stubs')) { for (const c of kept) out.cases.set(c, { before: [], targets: [], restore: [] }); return out; }
   const D = dialect === 'jest' ? 'jest' : 'vi', plain = dialect === 'node:test' || dialect === 'mocha';
   const M = !!mocks && dialect === 'node:test', mocked = []; // (lane hs-runner-manifest) node:test's module mocks; the mock functions reset after each case
@@ -1085,13 +1085,14 @@ const short = (s, n = 70) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 // (lane w9do) the unit's module imported inside the file's first hook, after its load's values are set (stubsOf `load`) and
 // before they are put back: each binding the cases call (and each module binding a bound handle names: `load.held`) is a
 // `let` the hook assigns, typed as the module's own export where the test is TypeScript
-function loadLines(load, vias, importFrom, hook) {
+// (lane hs-call-time-load) `reset`: the lines that empty the runner's module registry before the import (a case's own load)
+function loadLines(load, vias, importFrom, hook, reset = []) {
   const def = vias.find((v) => v.defaultExport), named = [...new Set(vias.filter((v) => !v.defaultExport).map((v) => v.binding))];
   const groups = [{ spec: importFrom, names: [...(def ? [[def.binding, 'default']] : []), ...named.map((n) => [n, n])] }, ...load.held];
   const out = [];
   for (const g of groups) for (const [local, name] of g.names) out.push(`let ${local}${load.typed ? `: typeof import('${g.spec}').${name}` : ''};`);
   const assign = groups.map((g) => `({ ${g.names.map(([local, name]) => (local === name ? local : `${name}: ${local}`)).join(', ')} } = await import('${g.spec}'));`);
-  out.push(`${hook}(async () => {`, ...load.set.map((l) => `  ${l}`), `  try { ${assign.join(' ')} } finally { ${load.undo.join(' ')} }`, '});');
+  out.push(`${hook}(async () => {`, ...reset.map((l) => `  ${l}`), ...load.set.map((l) => `  ${l}`), load.undo.length || !reset.length ? `  try { ${assign.join(' ')} } finally { ${load.undo.join(' ')} }` : `  ${assign.join(' ')}`, '});');
   return out;
 }
 // (lane w9be) the import of the bindings the cases call: the unit itself, or the exported callers a helper is tested through
@@ -1150,8 +1151,11 @@ export function wroteLines(c, style, src) {
   }
   return out;
 }
-export function testText({ unit, binding, defaultExport, importFrom, dialect, cases, isAsync, stubs = null, script = false, title = unit, own = null }) {
+export function testText({ unit, binding, defaultExport, importFrom, dialect, cases, isAsync, stubs = null, script = false, title = unit, own = null, fresh = false }) {
   const d = DIALECT[dialect] ?? DIALECT.vitest;
+  // (lane hs-call-time-load, design/hs-call-time-load.md) `fresh`: each case loads the unit afresh, as lean drew it: the
+  // registry emptied and the unit imported again before each case (vitest keeps its module mocks across the reset)
+  if (fresh && !script) stubs.load ??= { set: [], undo: [], typed: !!stubs.typed, held: [] };
   // the runner's mock API joins the head: a spy of a callback (lane w9am), a stub of the world (lane w9al), the module
   // registry a script's case resets (lane w9bg)
   const world = stubs && (stubs.hoisted.length || stubs.hooks.length || [...stubs.cases.values()].some((x) => x.before.length || x.receiver?.length)); // (lane w9eq) a receiver's method spied
@@ -1159,11 +1163,13 @@ export function testText({ unit, binding, defaultExport, importFrom, dialect, ca
   const vias = cases.some(viaOf) ? cases.map((c) => viaOf(c) ?? { binding, defaultExport }) : [{ binding, defaultExport }];
   const lazy = !script && stubs?.load ? stubs.load : null; // (lane w9do) the unit imported once its load's values are set
   const imports = script || lazy ? [] : [importLine(vias, importFrom)]; // (lane w9bg) a script is imported by each case, under its stubs
-  const first = lazy ? (dialect === 'node:test' || dialect === 'mocha' ? 'before' : 'beforeAll') : null;
+  const perCase = fresh && !script; // (lane hs-call-time-load) each case its own load
+  const first = lazy ? (perCase ? 'beforeEach' : dialect === 'node:test' || dialect === 'mocha' ? 'before' : 'beforeAll') : null;
+  const reset = perCase ? [`${dialect === 'jest' ? 'jest' : 'vi'}.resetModules();`] : [];
   const top = first && dialect !== 'mocha' ? head.replace(/ \} from '(vitest|@jest\/globals|node:test)';/, `, ${first} } from '$1';`) : head; // mocha's hooks are its globals
   // (lane hs-runner-manifest) under node:test's module mocks every import but the runner's own runs after the mocks, dynamically
   const after = stubs?.mocks ? [...(stubs?.imports ?? []), ...imports].map(dynamicImport) : [];
-  const lines = stubs?.mocks ? [top, '', ...stubs.hoisted, ...after, '', `describe(${JSON.stringify(title)}, () => {`, ...(lazy ? loadLines(lazy, vias, importFrom, first).map((l) => `  ${l}`) : []), ...(stubs?.hooks ?? []).map((h) => `  ${h}`)] : [top, ...(stubs?.imports ?? []), ...imports, ...(stubs?.hoisted.length ? ['', ...stubs.hoisted] : []), '', `describe(${JSON.stringify(title)}, () => {`, ...(lazy ? loadLines(lazy, vias, importFrom, first).map((l) => `  ${l}`) : []), ...(stubs?.hooks ?? []).map((h) => `  ${h}`)];
+  const lines = stubs?.mocks ? [top, '', ...stubs.hoisted, ...after, '', `describe(${JSON.stringify(title)}, () => {`, ...(lazy ? loadLines(lazy, vias, importFrom, first, reset).map((l) => `  ${l}`) : []), ...(stubs?.hooks ?? []).map((h) => `  ${h}`)] : [top, ...(stubs?.imports ?? []), ...imports, ...(stubs?.hoisted.length ? ['', ...stubs.hoisted] : []), '', `describe(${JSON.stringify(title)}, () => {`, ...(lazy ? loadLines(lazy, vias, importFrom, first, reset).map((l) => `  ${l}`) : []), ...(stubs?.hooks ?? []).map((h) => `  ${h}`)];
   const callOf = (c) => callExpr(calleeOf(c, binding, own), memberOfCase(c, own), (c.argsShown ?? c.args).map((a) => toSource(a, c.shared))); // (lane w9al) an input handle by its stub's name; (lane w9bj) a member on its receiver
   const seen = new Map();
   const nameOf = (name) => { const k = (seen.get(name) ?? 0) + 1; seen.set(name, k); return k > 1 ? `${name} (${k})` : name; };
@@ -1412,6 +1418,56 @@ function usableCase(c, opts) {
 const outOf = (x) => ({ ...(Object.hasOwn(x, 'threw') ? { threw: x.threw } : { returned: x.returned }), ...(x.promise ? { promise: true } : {}), ...(x.steps ? { steps: x.steps } : {}) });
 const driveView = (ds) => (ds ?? []).map((d) => ({ fn: d.$fn, args: d.args, undriven: d.undriven ?? null, ...(d.undriven ? {} : outOf(d)), again: (d.again ?? []).map((x) => ({ args: x.args, ...outOf(x) })), omitted: (d.omitted ?? []).map((x) => ({ args: x.args, at: x.undefinedAt ?? null, ...outOf(x), world: !!x.trace?.length })), world: !!d.trace?.length || !!d.pending, constructed: d.constructed ?? null, methods: d.methods ?? null }));
 
+// one case replayed against a file (a mutant's virtual text, or the candidate itself): null when it gives the case's own
+// outcome and requests, { how } when it tells them apart, { load } when the file did not load or the case could not be made
+// again. (lane hs-survivor-search) a case's recipe sets the world's answers it names (world-kind: a call made to fail, a
+// seeded fault taken back), as its run set them (new-unit.mjs applyWorldEdits)
+const worldKinds = (recipe) => (broken('hs-survivor-search') ? [] : (recipe?.changes ?? []).filter((c) => c.op === 'world-kind').map((c) => [c.at[1], c.value]));
+async function replayCase(virtual, c, { spec, seed, ms, load, handedParams = null, scripted = false }) {
+  if (scripted) { // (lane w9bg) a script's case is its body's run: the mutant's body run from the same seed, its outcome and requests compared
+    const env = Environment.writer(seed, c.i); env.answers = [];
+    let loaded; try { loaded = await load(virtual, env, { body: true }); } catch (e) { return { load: String(e?.message ?? e).slice(0, 120) }; }
+    const b = loaded.body, out = b.state === 'rejected' ? { threw: render(b.error) } : b.state === 'fulfilled' ? { returned: c.outcome.returned ?? null } : { pending: b.at };
+    const was = Object.hasOwn(c.outcome, 'threw') ? { threw: c.outcome.threw } : { returned: c.outcome.returned };
+    if (JSON.stringify(out) !== JSON.stringify(was)) return { how: out.pending ? 'the body did not settle' : 'a different outcome' };
+    if (JSON.stringify(pastRunner(env.trace.slice(loaded.environmentEntries ?? 0).map(({ op, path: p, args }) => ({ op, path: p, args })), c.runner)) !== JSON.stringify(pastRunner(c.world?.trace ?? [], c.runner))) return { how: 'other requests of the world' }; // (lane w9cs3) the runner's requests are no request the test asserts; (lane w9dj) the environment's entries are cut at the sandbox's mark on both sides
+    return null;
+  }
+  // (lane w9be) a case through a caller replays the caller's draw under the caller's declaration (lane w9bh: and its handed draws)
+  const callSpec = c.via?.spec ?? spec, draw = c.draw ?? c.i;
+  let env, o, left = null;
+  if (c.replay) { // (lane w9bj) a member's case: the same draw on the same kind of receiver, built again on the mutant
+    let r; try { r = await c.replay(virtual); } catch (e) { return { load: String(e?.message ?? e).slice(0, 120) }; }
+    if (r.skip) return { how: r.skip === 'ctorThrew' ? 'the constructor threw' : `no receiver: ${r.skip}` };
+    ({ env, observation: o, left } = r);
+  } else {
+    env = Environment.writer(seed, draw); env.shapes = callSpec;
+    let loaded; try { loaded = await load(virtual, env, {}); } catch (e) { return { load: String(e?.message ?? e).slice(0, 120) }; }
+    const picked = pickUnit(loaded.exports, callSpec, env); if (!picked) return { load: 'unit not callable' };
+    await new Promise((r) => setImmediate(r)); env.trace.length = 0; env.pending.length = 0; env.calls.clear();
+    const drawn = inputsFor(callSpec, seed, draw, env); const inputs = c.recipe ? freshInput(c.step ? edgeInput(drawn, c.step) : drawn) : c.step ? edgeInput(drawn, c.step) : drawn;
+    if (c.recipe && !applyRecipe(inputs, c.recipe)) return { load: 'the searched input could not be made again' }; // (lane w3d) a searched case: its draw with the search's changes, as the search ran it
+    env.argPool = inputs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake);
+    env.callAnswers = new Map(); handedDraws(env, c.via ? c.via.spec?.handedParams ?? null : handedParams);
+    const kinds = worldKinds(c.recipe); if (kinds.length) env.worldSet = new Map(kinds);
+    try { o = await observe({ env, unit: picked }, callSpec, inputs, ms); } catch (e) { return { how: `the run failed: ${String(e?.message ?? e).slice(0, 80)}` }; }
+  }
+  if (o.harness) return { how: 'out of its bound' };
+  const out = Object.hasOwn(o.outcome, 'threw') ? { threw: render(o.raw?.threw) } : { returned: o.drives?.length ? o.outcome.returned : render(o.raw?.returned) }; // before the drives, as the case holds it
+  const was = Object.hasOwn(c.outcome, 'threw') ? { threw: c.outcome.threw } : { returned: c.outcome.returned };
+  if (JSON.stringify(out) !== JSON.stringify(was)) return { how: 'a different outcome' };
+  // (lane w9al) a case that asked the world kills a mutant that asks it otherwise (its drives' requests too, lane w9as);
+  // (lane w9am) a callback case's calls are what its spies answer and the test asserts; the drives are compared
+  if (c.stubRuns) { const v = stubRunView({ world: { trace: requestsOf(o), answers: env.answers ?? [], pending: [], driveSpans: (o.drives ?? []).map((d) => ({ fn: d.$fn, n: requestsOf({ drives: [d] }).length })) }, drives: o.drives, outcome: o.outcome }); if (v) o = { ...o, trace: v.world.trace.slice(0, v.world.trace.length - requestsOf({ drives: v.drives }).length), drives: v.drives }; } // (lane hs-newcode-callbacks) as the case was judged
+  const requests = requestsOf(o), asked = JSON.stringify(pastRunner(requests.map(({ op, path: p, args }) => ({ op, path: p, args })), c.runner)), was2 = JSON.stringify(pastRunner(c.world?.trace ?? [], c.runner)); // (lane w9cs3) past the runner's surface, on both sides
+  if (c.runner) o = { ...o, drives: runnerDrives(o.drives, { trace: requests, answers: env.answers ?? [], outcome: o.outcome }, c.runner) };
+  if (asked !== was2) return { how: c.world ? 'other requests of the world' : 'asked the world' };
+  if (c.callbacks && JSON.stringify(callbackCalls([...c.args, ...(c.receiver?.args ?? [])], requests, env, { others: true })) !== JSON.stringify(c.callbacks)) return { how: 'different calls of a callback' };
+  if (left && c.left && JSON.stringify(leftShown({ left, receiver: c.receiver }, c)) !== JSON.stringify(leftShown(c))) return { how: 'the receiver left otherwise' }; // (lane w9bj) its fields, as the test asserts them
+  if (JSON.stringify(driveView(o.drives)) !== JSON.stringify(driveView(c.drives))) return { how: 'a handed-out function did otherwise' };
+  return null;
+}
+
 // ----- the mutants: one edit per site of the unit (mutate.mjs), each compiled from its text beside the candidate, each
 // case replayed against it from the same seed (as the parameter trials replay a base); a mutant is killed when the case's
 // outcome differs, when the mutant asks the world where the unit did not, or when it runs out of its bound. Each mutant
@@ -1434,50 +1490,15 @@ async function killsOf({ candidate, unit, spec, cases, seed, ms, load, project, 
     setVirtual(virtual, m.source);
     const entry = { k, kind: m.site.kind, lines: m.site.lines, was: String(m.site.was ?? '').slice(0, 40), killer: null };
     for (const c of cases) {
-      if (scripted) { // (lane w9bg) a script's case is its body's run: the mutant's body run from the same seed, its outcome and requests compared
-        const env = Environment.writer(seed, c.i); env.answers = [];
-        let loaded; try { loaded = await load(virtual, env, { body: true }); } catch (e) { entry.load = String(e?.message ?? e).slice(0, 120); break; }
-        const b = loaded.body, out = b.state === 'rejected' ? { threw: render(b.error) } : b.state === 'fulfilled' ? { returned: c.outcome.returned ?? null } : { pending: b.at };
-        const was = Object.hasOwn(c.outcome, 'threw') ? { threw: c.outcome.threw } : { returned: c.outcome.returned };
-        if (JSON.stringify(out) !== JSON.stringify(was)) { entry.killer = c.i; entry.how = out.pending ? 'the body did not settle' : 'a different outcome'; break; }
-        if (JSON.stringify(pastRunner(env.trace.slice(loaded.environmentEntries ?? 0).map(({ op, path: p, args }) => ({ op, path: p, args })), c.runner)) !== JSON.stringify(pastRunner(c.world?.trace ?? [], c.runner))) { entry.killer = c.i; entry.how = 'other requests of the world'; break; } // (lane w9cs3) the runner's requests are no request the test asserts; (lane w9dj) the environment's entries are cut at the sandbox's mark on both sides
-        continue;
-      }
-      // (lane w9be) a case through a caller replays the caller's draw under the caller's declaration (lane w9bh: and its handed draws)
-      const callSpec = c.via?.spec ?? spec, draw = c.draw ?? c.i;
-      let env, o, left = null;
-      if (c.replay) { // (lane w9bj) a member's case: the same draw on the same kind of receiver, built again on the mutant
-        let r; try { r = await c.replay(virtual); } catch (e) { entry.load = String(e?.message ?? e).slice(0, 120); break; }
-        if (r.skip) { entry.killer = c.i; entry.how = r.skip === 'ctorThrew' ? 'the constructor threw' : `no receiver: ${r.skip}`; break; }
-        ({ env, observation: o, left } = r);
-      } else {
-        env = Environment.writer(seed, draw); env.shapes = callSpec;
-        let loaded; try { loaded = await load(virtual, env, {}); } catch (e) { entry.load = String(e?.message ?? e).slice(0, 120); break; }
-        const picked = pickUnit(loaded.exports, callSpec, env); if (!picked) { entry.load = 'unit not callable'; break; }
-        await new Promise((r) => setImmediate(r)); env.trace.length = 0; env.pending.length = 0; env.calls.clear();
-        const drawn = inputsFor(callSpec, seed, draw, env); const inputs = c.recipe ? freshInput(c.step ? edgeInput(drawn, c.step) : drawn) : c.step ? edgeInput(drawn, c.step) : drawn;
-        if (c.recipe && !applyRecipe(inputs, c.recipe)) { entry.load = 'the searched input could not be made again'; break; } // (lane w3d) a searched case: its draw with the search's changes, as the search ran it
-        env.argPool = inputs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake);
-        env.callAnswers = new Map(); handedDraws(env, c.via ? c.via.spec?.handedParams ?? null : handedParams);
-        try { o = await observe({ env, unit: picked }, callSpec, inputs, ms); } catch (e) { entry.killer = c.i; entry.how = `the run failed: ${String(e?.message ?? e).slice(0, 80)}`; break; }
-      }
-      if (o.harness) { entry.killer = c.i; entry.how = 'out of its bound'; break; }
-      const out = Object.hasOwn(o.outcome, 'threw') ? { threw: render(o.raw?.threw) } : { returned: o.drives?.length ? o.outcome.returned : render(o.raw?.returned) }; // before the drives, as the case holds it
-      const was = Object.hasOwn(c.outcome, 'threw') ? { threw: c.outcome.threw } : { returned: c.outcome.returned };
-      if (JSON.stringify(out) !== JSON.stringify(was)) { entry.killer = c.i; entry.how = 'a different outcome'; break; }
-      // (lane w9al) a case that asked the world kills a mutant that asks it otherwise (its drives' requests too, lane w9as);
-      // (lane w9am) a callback case's calls are what its spies answer and the test asserts; the drives are compared
-      if (c.stubRuns) { const v = stubRunView({ world: { trace: requestsOf(o), answers: env.answers ?? [], pending: [], driveSpans: (o.drives ?? []).map((d) => ({ fn: d.$fn, n: requestsOf({ drives: [d] }).length })) }, drives: o.drives, outcome: o.outcome }); if (v) o = { ...o, trace: v.world.trace.slice(0, v.world.trace.length - requestsOf({ drives: v.drives }).length), drives: v.drives }; } // (lane hs-newcode-callbacks) as the case was judged
-      const requests = requestsOf(o), asked = JSON.stringify(pastRunner(requests.map(({ op, path: p, args }) => ({ op, path: p, args })), c.runner)), was2 = JSON.stringify(pastRunner(c.world?.trace ?? [], c.runner)); // (lane w9cs3) past the runner's surface, on both sides
-      if (c.runner) o = { ...o, drives: runnerDrives(o.drives, { trace: requests, answers: env.answers ?? [], outcome: o.outcome }, c.runner) };
-      if (asked !== was2) { entry.killer = c.i; entry.how = c.world ? 'other requests of the world' : 'asked the world'; break; }
-      if (c.callbacks && JSON.stringify(callbackCalls([...c.args, ...(c.receiver?.args ?? [])], requests, env, { others: true })) !== JSON.stringify(c.callbacks)) { entry.killer = c.i; entry.how = 'different calls of a callback'; break; }
-      if (left && c.left && JSON.stringify(leftShown({ left, receiver: c.receiver }, c)) !== JSON.stringify(leftShown(c))) { entry.killer = c.i; entry.how = 'the receiver left otherwise'; break; } // (lane w9bj) its fields, as the test asserts them
-      if (JSON.stringify(driveView(o.drives)) !== JSON.stringify(driveView(c.drives))) { entry.killer = c.i; entry.how = 'a handed-out function did otherwise'; break; }
+      const r = await replayCase(virtual, c, { spec, seed, ms, load, handedParams, scripted });
+      if (r?.load) { entry.load = r.load; break; }
+      if (r) { entry.killer = c.i; entry.how = r.how; break; }
     }
+    Object.defineProperty(entry, 'virtual', { value: virtual, enumerable: false }); // (lane hs-survivor-search) a survivor's text, searched against
     planted.push(entry);
   }
-  return { planted, ...(budget ? { budget } : {}) };
+  const out = { planted, ...(budget ? { budget } : {}) }; Object.defineProperty(out, 'clock', { value: clock, enumerable: false }); // (lane hs-survivor-search) the loop's bound, the survivor search spends what it leaves
+  return out;
 }
 
 // ----- the cases kept: the ones that complete a statement no kept case completed, then one per distinct outcome -----
@@ -1497,12 +1518,13 @@ export function selectCases(usable, statements, kills = null) {
 }
 
 // the mutants as the record carries them: planted, killed, per kind, and the loads or bounds that stopped a mutant
-function mutantsOf(kills) {
+// (lane hs-survivor-search) `searched`: the survivors' search, what it told apart and by which move
+function mutantsOf(kills, searched = null) {
   if (!kills) return null;
   if (kills.error) return { error: kills.error };
   const kinds = {};
   for (const m of kills.planted) { const e = (kinds[m.kind] ??= { planted: 0, killed: 0 }); e.planted++; if (m.killer !== null) e.killed++; }
-  return { planted: kills.planted.length, killed: kills.planted.filter((m) => m.killer !== null).length, kinds, typechecked: false, ...(kills.budget ? { budget: kills.budget } : {}), sites: kills.planted.map((m) => ({ kind: m.kind, lines: m.lines, was: m.was, ...(m.killer !== null ? { killer: m.killer, how: m.how } : {}), ...(m.load ? { load: m.load } : {}) })) };
+  return { planted: kills.planted.length, killed: kills.planted.filter((m) => m.killer !== null).length, kinds, typechecked: false, ...(kills.budget ? { budget: kills.budget } : {}), ...(searched ? { searched } : {}), sites: kills.planted.map((m) => ({ kind: m.kind, lines: m.lines, was: m.was, ...(m.killer !== null ? { killer: m.killer, how: m.how } : {}), ...(m.load ? { load: m.load } : {}) })) };
 }
 
 // (lane w9al) the specifiers the candidate's file imports, each with the names it imports from it (a package mock holds them all)
@@ -1689,6 +1711,77 @@ async function reachSearch({ searchOwn, listed, usable, cases, admit, seed }) {
   const out = [...found.values()].map(({ c, recipe }, k) => { const o = { ...c, i: SEARCH_INDEX + k, draw: recipe.from, recipe, search: recipeText(recipe) }; for (const x of ['replay', 'builtOnStandIn']) if (c[x] !== undefined) Object.defineProperty(o, x, { value: c[x], enumerable: false }); return o; }); // a member's case keeps its replay (the same draw and changes on a receiver built again)
   const summary = { targets: plan.targets.length, statements: missed.length, completed: missed.filter((t) => done.has(t)).length, tried: r.tried, kept: out.length, replays, unsettled, refused, stop: r.stop, bound: r.bound, ...(r.turns ? { turns: r.turns } : {}), recipes: out.map((c) => c.search) };
   return { cases: out, summary };
+}
+
+// ----- (lane hs-survivor-search, design/hs-survivor-search.md) a surviving mutant and the search that tells it apart -----
+// The mutant loop (killsOf) plants mutants in the unit and replays the usable cases on each; a mutant no case tells apart
+// survives, and a test whose cases all take one path through a changed literal reads the same on the unit and on that
+// mutant. Each survivor is a pair of the unit and its own mutant, searched for a case that tells them apart with the
+// moves the pair path's search makes (search.mjs searchWorld, unblockChanges, catchTries; searchInputs' tier-0 changes):
+// from each usable case that completes the survivor's statement (then the others), first each world call the case made,
+// in the order it made them, made to fail (a seeded fault there taken back instead), so an earlier step of the unit fails
+// where the case failed later or not at all; then, for a unit with its own search (new-unit.mjs ownSearch), the input's
+// leaf changes to the literals of the conditions that guard the survivor's statement (its plan's literals, tier 0). A run
+// is the case's draw again with the move (rerun: the caller's draw for a case through a caller, the unit's own run
+// otherwise); it is kept when the writer's gates admit it as they admit every case (admit), its load answers as the
+// test's do, its replay on the unit gives it again (replayCase null) and its replay on the survivor tells them apart
+// (the mutant loop's own comparison); the kept case kills that survivor and every other one it tells apart, and joins the
+// usable cases (re-observed, self-checked, stubbed as every case is). Within what the mutant loop's bound leaves
+// (KILL_MS, the loop's own clock) and at most SURVIVOR_TRIES runs per survivor; a survivor no move tells apart stays
+// listed. The kill count stays reported, never required. LEAN_BREAK=hs-survivor-search: no survivor is searched;
+// hs-survivor-search-faults: no world call made to fail; hs-survivor-search-literals: no input change to a guard's literal
+export const SURVIVOR_INDEX = 950000; // a survivor case's index: past the reach search's (SEARCH_INDEX)
+export const SURVIVOR_TRIES = 24; // the runs one survivor's search may make (design/hs-survivor-search.md)
+export const SURVIVOR_STARTS = 3; // the usable cases a survivor's search starts from
+const statementOf = (listed, at, line) => { let best = null; for (const t of listed) { const l = at(t); if (typeof l === 'number' && l <= line && (best === null || l >= at(best))) best = t; } return best; };
+// the world moves of a case: each call it made, in its order, made to fail; a call the seeded draw made fail, taken back
+export function faultMoves(c) {
+  const out = [], n = new Map(), seen = new Set(), trace = c.world?.trace ?? [];
+  for (let j = 0; j < trace.length; j++) {
+    const e = trace[j];
+    if (e.op !== 'call') continue;
+    const k = (n.get(e.path) ?? 0) + 1; n.set(e.path, k);
+    const p = `fault:${e.path}()#${k}`; if (seen.has(p)) continue; seen.add(p);
+    const faulted = trace[j + 1]?.op === 'fault' && trace[j + 1].path === e.path;
+    out.push({ at: ['world', p], op: 'world-kind', value: faulted ? 'ok' : 'fault', tier: 0 });
+  }
+  return out;
+}
+async function survivorSearch({ kills, usable, rerun, admit, prepare, sameLoad, replay, searchOwn, listed, at }) {
+  const alive = (kills?.planted ?? []).filter((m) => m.killer === null && !m.load && m.virtual);
+  if (!alive.length || broken('hs-survivor-search')) return null;
+  const clock = kills.clock, found = []; let tried = 0, refused = 0, unsettled = 0, stop = null;
+  const told = [];
+  for (const m of alive) {
+    if (m.killer !== null) continue; // told apart by a case an earlier survivor's search kept
+    if (clock?.over()) { stop = 'the mutant loop\'s bound'; break; }
+    const t = statementOf(listed, at, m.lines[0]);
+    const starts = [...usable.filter((c) => t && c.reached?.includes(t)), ...usable.filter((c) => !(t && c.reached?.includes(t)))].filter((c) => !c.script && !c.replay && !c.receiver).slice(0, SURVIVOR_STARTS);
+    let literals = null; if (searchOwn && !searchOwn.member && t) { try { literals = searchOwn.plan([t]).literals; } catch { literals = null; } }
+    let n = 0;
+    search: for (const s of starts) {
+      const from = s.draw ?? s.i, base = s.recipe?.changes ?? [];
+      const moves = broken('hs-survivor-search-faults') ? [] : faultMoves(s);
+      if (literals && !s.via && !broken('hs-survivor-search-literals')) { try { moves.push(...((await searchOwn.changes({ from, changes: base }, literals)) ?? []).filter((c) => c.tier === 0)); } catch { /* no input change */ } }
+      for (const mv of moves) {
+        if (n >= SURVIVOR_TRIES) break search;
+        if (clock?.over()) { stop = 'the mutant loop\'s bound'; break search; }
+        n++; tried++;
+        const recipe = { from, changes: [...base.filter((c) => JSON.stringify(c.at) !== JSON.stringify(mv.at)), mv] };
+        let a; try { a = await rerun(s, recipe); } catch { a = null; }
+        if (!a || a.world?.pending?.length) continue;
+        Object.assign(a, { i: SURVIVOR_INDEX + found.length, draw: from, step: s.step ?? null, recipe, search: recipeText(recipe), ...(s.via ? { via: s.via, isAsync: !!a.thenable || !!s.via.spec?.isAsync } : {}) });
+        prepare(a);
+        if (!admit(a, false) || !sameLoad(a)) { refused++; continue; }
+        const k = await replay(m.virtual, a); if (!k || k.load) continue; // the survivor gives this case too
+        if ((await replay(null, a)) !== null) { unsettled++; continue; } // not the same case again on the unit: never kept
+        found.push(a); m.killer = a.i; m.how = `${k.how} (searched)`; told.push({ kind: m.kind, lines: m.lines, move: a.search.changes.at(-1) });
+        for (const o of alive) if (o !== m && o.killer === null) { if (clock?.over()) break; const r = await replay(o.virtual, a); if (r && !r.load) { o.killer = a.i; o.how = `${r.how} (searched)`; told.push({ kind: o.kind, lines: o.lines, move: a.search.changes.at(-1) }); } }
+        break search;
+      }
+    }
+  }
+  return { cases: found, summary: { survivors: alive.length, told: told.length, tried, kept: found.length, refused, unsettled, ...(stop ? { stop } : {}), sites: told } };
 }
 
 // (lane w9bj) what each receiver kind of a member drew, as a reason reads it: a kind refused names why, a drawn one its
@@ -1901,7 +1994,7 @@ export async function writeNewTest({ candidate, sourceName = null, unit, spec, d
   if ((scripted || !broken('w9dn-js-import')) && /^\.[cm]?js$/.test(path.extname(candidate))) place.importFrom += path.extname(candidate);
   // the test's text for a set of cases: its stubs, (lane w9cq) the module bindings a bound handle names, imported from the
   // test's folder (and, for lean's runner model, whose copy of the test sits beside the unit, from the unit's folder)
-  const textOf = (cs) => {
+  const textOf = (cs, { fresh = false } = {}) => { // `fresh` (lane hs-call-time-load): each case its own load of the unit
     const callers = through && !needsExport ? [...new Map(cs.map((c) => [c.via.name, c.via])).values()] : null; // (lane w9dq) no caller when the test is the unit's own
     const links = new Map(); for (const c of cs) for (const [k, v] of c.world?.graph?.load?.links ?? []) links.set(k, new Set([...(links.get(k) ?? []), ...v]));
     const heldImports = new Map(), respec = new Map();
@@ -1914,9 +2007,9 @@ export async function writeNewTest({ candidate, sourceName = null, unit, spec, d
     // (lane hs-own-location) a value under lean's copy of the repository is printed as its place under the runner (locatedScope)
     const scope = locatedScope({ candidate, importFrom: place.importFrom, esm: dialect === 'vitest' || esModuleAt(place.file) });
     return withLocated(scope, () => {
-      const stubs = stubsOf(cs, dialect, imported, { typed: opts.typed, links, mocks }); for (const [spec, names] of heldImports) { if (stubs.load) stubs.load.held.push({ spec, names: [...names] }); else stubs.imports.push(`import { ${[...names].map(([local, name]) => (local === name ? name : `${name} as ${local}`)).join(', ')} } from '${spec}';`); }
+      const stubs = stubsOf(cs, dialect, imported, { typed: opts.typed, links, mocks }); if (fresh && !scripted) stubs.load ??= { set: [], undo: [], typed: opts.typed, held: [] }; for (const [spec, names] of heldImports) { if (stubs.load) stubs.load.held.push({ spec, names: [...names] }); else stubs.imports.push(`import { ${[...names].map(([local, name]) => (local === name ? name : `${name} as ${local}`)).join(', ')} } from '${spec}';`); }
       const isAsync = cs.some((c) => c.thenable) || !!spec?.isAsync;
-      const text = testText({ unit, binding, defaultExport: exported === 'default', importFrom: place.importFrom, dialect, cases: cs, isAsync, stubs, script: scripted, title: callers ? `${unit} (through ${callers.map((c) => c.name).join(', ')})` : unit, own });
+      const text = testText({ unit, binding, defaultExport: exported === 'default', importFrom: place.importFrom, dialect, cases: cs, isAsync, stubs, script: scripted, title: callers ? `${unit} (through ${callers.map((c) => c.name).join(', ')})` : unit, own, fresh });
       return { text, stubs, respec, callers, isAsync, location: scope && (scope.restated || scope.unplaced.length) ? { restated: scope.restated, ...(scope.unplaced.length ? { unplaced: scope.unplaced } : {}) } : null };
     });
   };
@@ -1940,6 +2033,22 @@ export async function writeNewTest({ candidate, sourceName = null, unit, spec, d
     return { s, bad, why: bad.map((x) => x.reason ?? x.error?.assertion ?? x.error?.message ?? '').filter(Boolean) };
   };
   const checking = !broken('new-test-check') && !!load;
+  // ----- (lane hs-call-time-load, design/hs-call-time-load.md) the cases of one file, each on its own load of the unit -----
+  // lean draws every case on a fresh load of the unit's module, and a module the call imports (`await import('./x')` in the
+  // call) loads in every case's call, its top level's requests (a construction, a call) among that case's, restated by its
+  // stubs and asserted. The test imports the unit once, and the runner's registry keeps what the first case's call loaded:
+  // a later case's restated load requests never happen (`expected spy to have been called 2 time(s) (calls [])`), and the
+  // state the first case's run left in a module is the later cases' too. Where the text whose cases share one load fails
+  // lean's runner model, the text whose cases each load the unit afresh (testText `fresh`: vi.resetModules() and the
+  // import in a beforeEach, vitest's module mocks kept across the reset) is run, and kept when it passes: each case is then
+  // the load and the call lean observed. vitest alone: jest.resetModules() empties the mock registry too (the test's own
+  // imports of a mock are no longer the unit's), node:test has no registry reset. A test of one case is the same either
+  // way. LEAN_BREAK=hs-call-time-load: the cases share one load whatever the run, as before
+  const ownLoads = async (cs, was) => {
+    if (!checking || broken('hs-call-time-load') || dialect !== 'vitest' || scripted || cs.length < 2) return { fresh: false, r: was };
+    let built = null, r = null; try { built = textOf(cs, { fresh: true }); r = await checkOf(built); } catch { r = null; }
+    return r && r.s.selected === cs.length && r.s.passed === cs.length ? { fresh: true, r, built } : { fresh: false, r: was };
+  };
   // ----- (lane w9eb, design/w9eb-self-check-throws.md) an outcome on lean's handle is re-observed on the test's literal -----
   // A case whose test restates one of lean's handles as a literal (a stand-in, lean's handle for a type it cannot read; an
   // input handle; a handle the world made, lane w9cs3 rule 2) holds the outcome the unit had on the handle, which answers
@@ -1977,11 +2086,40 @@ export async function writeNewTest({ candidate, sourceName = null, unit, spec, d
   const reobserving = checking && !broken('w9eb-reobserve');
   if (reobserving) { while (usable.length && await reobserve(selectCases(usable, listed, null))); if (!usable.length) return noneLeft(); }
   let kills = await killsOf({ candidate, unit, spec, cases: usable, seed, ms, load, project, handedParams, scripted });
+  // (lane hs-survivor-search) each surviving mutant searched for a case that tells it apart (survivorSearch): the case
+  // drawn again with a move, through the caller it came by or the unit's own run; joined to the usable cases
+  const loadKey = (c) => (c.loads && c.load?.answers?.length && !broken('w9do-load-answers') ? JSON.stringify(c.load.answers) : '');
+  const rerun = async (c, recipe) => (c.via && !c.via.member ? (await drawCaller?.(c.via.name, recipe))?.cases?.[0] ?? null : !c.via && searchOwn && !searchOwn.member ? (await searchOwn.run(recipe))?.case ?? null : null);
+  const prepare = (c) => { c.runner = runnerSurface ?? (c.world ? runnerSurfaceOf(candidate) : null); c.drives = runnerDrives(c.drives, { trace: c.world?.trace, answers: c.world?.answers, outcome: c.outcome }, c.runner); };
+  const told = !scripted && !own ? await survivorSearch({ kills, usable, rerun, admit, prepare, sameLoad: (c) => loadKey(c) === loadKey(usable[0]), replay: (virtual, c) => replayCase(virtual ?? candidate, c, { spec, seed, ms, load, handedParams, scripted }), searchOwn, listed, at }) : null;
+  if (told) for (const c of told.cases) {
+    usable.push(c);
+    if (behaviourRecord) addInput(behaviourRecord, { i: c.i, family: 'search', step: c.step ?? null, args: c.args ?? null, receiver: null, admitted: 'yes', outcome: Object.hasOwn(c.outcome ?? {}, 'threw') ? { threw: c.outcome.threw } : { returned: c.outcome?.returned }, completed: c.reached ?? null, taken: c.taken ?? null, asked: !!c.world, search: c.search });
+  } // a survivor case never raises the bar (reachedAny): it may be dropped below, and the test it leaves is held to the bar it had
   let kept = selectCases(usable, listed, kills);
   if (reobserving) while (await reobserve(kept)) { // a killer or a distinct error dropped: the mutants run again on the cases left
     if (!usable.length) return noneLeft();
     kills = await killsOf({ candidate, unit, spec, cases: usable, seed, ms, load, project, handedParams, scripted });
     kept = selectCases(usable, listed, kills);
+  }
+  // (lane hs-survivor-search) a survivor's case is kept only where the test holding it passes lean's runner model: the
+  // cases of one test share one import of the unit (a module the call loads, the state its load builds, is the first
+  // case's), so a case lean drew on a fresh load may fail beside the others. When the test with them fails, the search's
+  // cases are dropped (`searched.dropped`, the first failure named), their kills taken back, and the test is the one the
+  // usable cases make without them. LEAN_BREAK=hs-survivor-search-check: they stay, the test fails the self-check
+  let joint = null;
+  if (told?.cases.length && checking && kept.some((c) => told.cases.includes(c)) && !broken('hs-survivor-search-check')) {
+    let r = null; try { r = await checkOf(textOf(kept)); } catch { r = null; }
+    if (r && r.s.selected === kept.length && r.s.passed === kept.length) joint = { kept: [...kept], r };
+    else if ((r = await ownLoads(kept, r)).fresh) joint = { kept: [...kept], r: r.r, fresh: true }; // (lane hs-call-time-load) each case its own load
+    else {
+      r = r.r;
+      usable = usable.filter((c) => !told.cases.includes(c));
+      for (const m of kills?.planted ?? []) if (m.killer !== null && m.killer >= SURVIVOR_INDEX) { m.killer = null; delete m.how; }
+      kept = selectCases(usable, listed, kills);
+      Object.assign(told.summary, { dropped: told.cases.length, droppedSites: told.summary.sites, kept: 0, told: 0, sites: [] });
+      told.summary.droppedWhy = String(r ? r.why[0] ?? `selected ${r.s.selected}, passed ${r.s.passed}` : 'the test could not be written').slice(0, 300);
+    }
   }
   const reached = new Set(kept.flatMap((c) => c.reached ?? []));
   // (lane w9ct) the record's statement table with the kept cases and the planted mutants: the lines no input completes
@@ -1999,12 +2137,12 @@ export async function writeNewTest({ candidate, sourceName = null, unit, spec, d
   // directly as for one reached through a caller or its receiver. LEAN_BREAK=w9et-bar-reachable: every listed statement
   // of a unit called directly is the bar, as before (a dead or unreachable statement left the unit with no test)
   const strict = !(through || ownReach) && broken('w9et-bar-reachable');
-  const missed = listed.filter((t) => !reached.has(t) && (strict || reachedAny.has(t))), unreached = listed.filter((t) => !reachedAny.has(t));
-  let built;
-  try { built = textOf(kept); }
+  const missed = listed.filter((t) => !reached.has(t) && (strict || reachedAny.has(t))), unreached = listed.filter((t) => !reachedAny.has(t) && !reached.has(t)); // (lane hs-survivor-search) a kept survivor case's statements are reached
+  let built, fresh = !!joint?.fresh && joint.kept.length === kept.length && joint.kept.every((c, k) => c === kept[k]);
+  try { built = textOf(kept, { fresh }); }
   catch (e) { return cover(`no source for a case: ${String(e?.message ?? e).slice(0, 160)}`); }
   const { text, stubs, callers, location } = built;
-  const record = { kind: 'new:proposed-test', unit, ...(needsExport ? { needs: { export: { name: needsExport.name, edits: needsExport.edits } }, through: { callers: [], tried: needsExport.tried, refused: needsExport.refused, direct: true } } : {}), file: path.relative(dir, place.file), runner: runner ?? 'unknown (vitest dialect)', dialect, ...runRecord(run, dir, place.file, mocks), cases: kept.length, closed, usable: usable.length, drives: { cases: kept.filter((c) => c.drives?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.drives?.length ? c.handed?.calls ?? 0 : 0), 0) }, callbacks: { cases: kept.filter((c) => c.callbacks?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.handed?.callbackCalls ?? 0), 0) }, statements: { listed: listed.length, reached: reached.size, lines: listed.map(at), missed: missed.map(at), unreached: unreached.map(at), ...named }, mutants: mutantsOf(kills), ...(scripted ? { script: { runs: cases.length, imported: place.importFrom } } : {}),
+  const record = { kind: 'new:proposed-test', unit, ...(needsExport ? { needs: { export: { name: needsExport.name, edits: needsExport.edits } }, through: { callers: [], tried: needsExport.tried, refused: needsExport.refused, direct: true } } : {}), file: path.relative(dir, place.file), runner: runner ?? 'unknown (vitest dialect)', dialect, ...runRecord(run, dir, place.file, mocks), cases: kept.length, closed, usable: usable.length, drives: { cases: kept.filter((c) => c.drives?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.drives?.length ? c.handed?.calls ?? 0 : 0), 0) }, callbacks: { cases: kept.filter((c) => c.callbacks?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.handed?.callbackCalls ?? 0), 0) }, statements: { listed: listed.length, reached: reached.size, lines: listed.map(at), missed: missed.map(at), unreached: unreached.map(at), ...named }, mutants: mutantsOf(kills, told?.summary), ...(scripted ? { script: { runs: cases.length, imported: place.importFrom } } : {}),
     world: { asked, stubs: stubs.stubs, calls: stubs.calls ?? 0, surfaces: [...stubs.surfaces].sort(), ...(refusals.length ? { refused: [...new Set(refusals)].slice(0, 4) } : {}), ...(kept.some((c) => c.world?.graph?.load?.readOn) ? { readOn: kept.find((c) => c.world?.graph?.load?.readOn).world.graph.load.readOn } : {}), /* (lane w9dy2) a reach the draws' bound stopped before its first entries, read on by the writer */ ...(kept.some((c) => c.loads) ? { loads: [...new Set(kept.flatMap((c) => [...(c.loads ?? [])]))].sort(), bound: [...new Set(kept.flatMap((c) => [...(c.bound?.values() ?? [])].map((b) => b.expr)))].sort() } : {}) }, // (lane w9cq) the packages stubbed at load, the handles stated as bindings
     ...(callers ? { through: { callers: callers.map((c) => c.name), tried: through.tried, reaches: [...reached].map(at) } } : {}),
     ...searched, // (lane w3d) the reach search's summary: its targets, what the draws reached, the inputs tried and kept, its stop
@@ -2014,7 +2152,9 @@ export async function writeNewTest({ candidate, sourceName = null, unit, spec, d
   if (missed.length) return cover(`${via}a test from the ${scripted ? 'script\'s runs' : search?.cases.length ? 'closed calls and the searched inputs' : 'closed calls'} completes ${reached.size} of ${listed.length} statements of the unit (missed: lines ${missed.map(at).join(', ')}): below the bar, no test proposed`, { statements: record.statements, cases: kept.length, ...searched, ...(reobserved.tried ? { reobserved: reobservedNote() } : {}), ...(own || kept.some((c) => c.receiver) ? { receiver: receiverRecord(kept, own, receivers, null) } : {}), ...(whys.size ? { refused: Object.fromEntries(whys), refusals: refusals.slice(0, 12) } : {}) }); // (lane w9fe) a member's record names the receivers tried, as a proposed test's does, and why the other cases were refused
   // the self-check, the last guard: the whole text, every kept case, as the runner will run it
   if (checking) {
-    const { s, why } = await checkOf(built);
+    let { s, why } = joint && joint.kept.length === kept.length && joint.kept.every((c, k) => c === kept[k]) ? joint.r : await checkOf(built); // (lane hs-survivor-search) the same text, checked above
+    if (!fresh && (s.selected !== kept.length || s.passed !== kept.length)) { const o = await ownLoads(kept, { s, why }); if (o.fresh) { ({ s, why } = o.r); fresh = true; built = o.built; record.text = built.text; record.world.stubs = built.stubs.stubs; record.world.calls = built.stubs.calls ?? 0; } } // (lane hs-call-time-load) each case its own load
+    if (fresh) record.load = { perCase: true }; // (lane hs-call-time-load) the record says the cases each load the unit
     record.check = s;
     if (s.selected !== kept.length || s.passed !== kept.length) return cover(`${via}the test does not pass under lean's runner model on the candidate (selected ${s.selected}, passed ${s.passed}, failed ${s.failed}, world ${s.world}, not modelled ${s.notModelled}, unsettled ${s.unsettled}; ${why.slice(0, 2).join('; ').slice(0, 200)})`, { statements: record.statements, cases: kept.length, ...(reobserved.tried || reobserved.unverified ? { reobserved: reobservedNote() } : {}) });
   }
