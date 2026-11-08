@@ -12,8 +12,9 @@
 import path from 'node:path';
 import { ts, topLevelFunctions } from '../common.mjs';
 import { makeRng } from './fake.mjs';
+import { elementDraw } from './gen.mjs';
 import { fits } from './spec.mjs';
-import { pathKey, comparedTable, changedConversions } from './compared.mjs';
+import { pathKey, comparedTable, changedConversions, lookupOf } from './compared.mjs';
 import { broken } from '../break.mjs';
 import { calledNow } from './drives.mjs';
 import { clockBound } from './cpu-clock.mjs';
@@ -243,7 +244,7 @@ export function unitBranches(sf, unit, table, changed, reach = [], guards = fals
     if (ranges.length) lit(node);
   }
   const condNodes = conds.map(([a, b]) => conditionAt(node, a, b)).filter(Boolean);
-  return { targets, owned, statements, loops: loopsOf(sf, node, changed), literals: { strings: [...strings], numbers: [...numbers], near: { strings: [...near.strings], numbers: [...near.numbers], inner: [...inner], truths: truthKeys(condNodes), owns: ownKeys(condNodes), classes: classTests(condNodes, node) } } };
+  return { targets, owned, statements, loops: loopsOf(sf, node, changed), literals: { strings: [...strings], numbers: [...numbers], near: { strings: [...near.strings], numbers: [...near.numbers], inner: [...inner], truths: truthKeys(condNodes), owns: ownKeys(condNodes), classes: classTests(condNodes, node), pairs: readRelations(condNodes, node, sf) } } };
 }
 // (lane hs-guard-shapes, design/hs-guard-shapes-class-answers.md) the class tests of the target conditions: `x
 // instanceof C`, `x.constructor === C` (`!==`, `==`, `!=`), C a name or a chain of names. Each as { key, cls }: `key`
@@ -316,6 +317,67 @@ export function ownKeys(conds) {
   };
   for (const c of conds) visit(c);
   return [...out];
+}
+// (lane hs-paired-leaves, design/hs-paired-leaves.md) the relations a target condition expresses between two reads: a
+// lookup of one text in another (compared.mjs lookupOf: `s.indexOf(x)`, `s.includes(x)`, `s.startsWith(x)`, `s.endsWith(x)`,
+// `s.lastIndexOf(x)`, their primordial forms `StringPrototypeIndexOf(s, x)`) and an equality `a === b` (`!==`, `==`, `!=`),
+// neither side a literal. One leaf at a time never meets such a relation when the draws make both reads apart, and the
+// meets (meetValues) meet only a pair a run recorded: a relation behind a truth test of one of its reads (`message &&
+// StringPrototypeIndexOf(stack, message)`) never runs on the draws that leave the read falsy. Each read is followed to the
+// keys it is read under (readKeysOf: a member's name, a call's `m()`, a local's declarations and assignments in the unit, a
+// function of the unit's own file to what its returns read), and each relation carries the texts the unit itself looks up
+// in a text (a lookup's literal argument: the ones on the relation's own receiver first): `{ form, a: keys, b: keys,
+// texts }`, `a` the receiver's (an equality's left), `b` the argument's. changesOf `pairs` sets both leaves in one change.
+// Syntax only. LEAN_BREAK=hs-paired-leaves: none
+export const PAIRED_TEXTS = 3, PAIRED_RELATIONS = 8, READ_HOPS = 3;
+const isLiteralRead = (e) => { e = stripRead(e); return !e || ts.isStringLiteralLike(e) || ts.isNumericLiteral(e) || ts.isTemplateExpression(e) || e.kind === ts.SyntaxKind.NullKeyword || e.kind === ts.SyntaxKind.TrueKeyword || e.kind === ts.SyntaxKind.FalseKeyword || ts.isVoidExpression(e) || ts.isTypeOfExpression(e) || (ts.isIdentifier(e) && e.text === 'undefined') || (ts.isPrefixUnaryExpression(e) && ts.isNumericLiteral(e.operand)); };
+const TEXT_FORMS = new Set(['indexOf', 'includes', 'lastIndexOf', 'startsWith', 'endsWith']);
+const textLookup = (lk) => !!lk && TEXT_FORMS.has(lk.name) && (!lk.primordial || lk.primordial === 'String'); // a lookup that may be of a text: the method form, or a String primordial
+// the keys a read is answered under: a member's name, a call's `m()`, a local's (its declarations and assignments in the
+// function `scope`), an own-file function's returns (`units`: topLevelFunctions of the file), READ_HOPS deep
+function readKeysOf(e, scope, units, d = 0, seen = new Set()) {
+  e = stripRead(e);
+  const out = new Set();
+  if (!e || d > READ_HOPS) return out;
+  const k = readKeyOf(e);
+  if (k && !(ts.isCallExpression(e) && ts.isIdentifier(unparen(e.expression)) && units.has(unparen(e.expression).text))) out.add(k);
+  if (ts.isCallExpression(e) && ts.isIdentifier(unparen(e.expression)) && units.has(unparen(e.expression).text) && !seen.has(unparen(e.expression).text)) { // an own-file function: what its returns read
+    const name = unparen(e.expression).text, u = units.get(name), fn = u && (u.node ?? u.fn); seen.add(name);
+    if (fn) { const rets = (n) => { if (ts.isReturnStatement(n) && n.expression) for (const x of readKeysOf(n.expression, fn, units, d + 1, seen)) out.add(x); if (n === fn || !ts.isFunctionLike(n)) ts.forEachChild(n, rets); }; rets(fn); }
+  }
+  if (ts.isIdentifier(e) && scope && !seen.has(`${e.text}@${scope.pos}`)) { // a local: what its declarations and assignments hold
+    seen.add(`${e.text}@${scope.pos}`);
+    const holds = (n) => { if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === e.text && n.initializer) for (const x of readKeysOf(n.initializer, scope, units, d + 1, seen)) out.add(x); if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(n.left) && n.left.text === e.text) for (const x of readKeysOf(n.right, scope, units, d + 1, seen)) out.add(x); if (n === scope || !ts.isFunctionLike(n)) ts.forEachChild(n, holds); };
+    holds(scope);
+  }
+  if (ts.isConditionalExpression(e)) for (const x of [e.whenTrue, e.whenFalse]) for (const y of readKeysOf(x, scope, units, d + 1, seen)) out.add(y);
+  if (ts.isBinaryExpression(e) && [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.AmpersandAmpersandToken].includes(e.operatorToken.kind)) for (const x of [e.left, e.right]) for (const y of readKeysOf(x, scope, units, d + 1, seen)) out.add(y);
+  return out;
+}
+export function readRelations(conds, unitNode, sf) {
+  if (broken('hs-paired-leaves') || !conds.length || !unitNode) return [];
+  const units = topLevelFunctions(sf), rels = [];
+  const visit = (n) => {
+    const lk = ts.isCallExpression(n) ? lookupOf(n) : null;
+    if (textLookup(lk) && !isLiteralRead(lk.receiver) && !isLiteralRead(lk.argument)) rels.push({ form: lk.name, a: lk.receiver, b: lk.argument });
+    if (ts.isBinaryExpression(n) && MEET_OPS.has(n.operatorToken.kind) && !isLiteralRead(n.left) && !isLiteralRead(n.right)) rels.push({ form: 'equal', a: n.left, b: n.right });
+    if (!ts.isFunctionLike(n)) ts.forEachChild(n, visit);
+  };
+  for (const c of conds) visit(c);
+  if (!rels.length) return [];
+  // the texts the unit looks up in a text: each lookup's literal argument, those on the relation's receiver (its text) first
+  const looked = [];
+  const lits = (n) => { const lk = ts.isCallExpression(n) ? lookupOf(n) : null; if (textLookup(lk)) { const x = stripRead(lk.argument); if (x && ts.isStringLiteralLike(x) && x.text && !looked.some((y) => y.text === x.text && y.on === lk.receiver.getText(sf))) looked.push({ text: x.text, on: stripRead(lk.receiver).getText(sf) }); } ts.forEachChild(n, lits); };
+  lits(unitNode);
+  const out = [];
+  for (const r of rels) {
+    const a = [...readKeysOf(r.a, unitNode, units)].slice(0, 16), b = [...readKeysOf(r.b, unitNode, units)].slice(0, 16);
+    if (!a.length || !b.length) continue;
+    const on = stripRead(r.a).getText(sf);
+    const texts = [...new Set([...looked.filter((x) => x.on === on), ...looked.filter((x) => x.on !== on)].map((x) => x.text))].slice(0, PAIRED_TEXTS);
+    if (!out.some((x) => x.form === r.form && JSON.stringify(x.a) === JSON.stringify(a) && JSON.stringify(x.b) === JSON.stringify(b))) out.push({ form: r.form, a, b, texts });
+  }
+  return out.slice(0, PAIRED_RELATIONS);
 }
 // (lane hs-truth-keys, design/hs-truth-keys.md) the member names a target condition tests for truth: the condition
 // itself, an operand of its `&&`, `||` or `!`, read as `x.k` or `x['k']` (`if (texture.isCompressedTexture)`,
@@ -438,7 +500,9 @@ export function meetTable(sf, spans) {
         out.push({ k: out.length, key: keyOf(n), kind: 'bound', operands: ops.map((o) => ({ key: keyOf(o.node), sign: o.sign })) });
       }
       if ((ts.isCallExpression(n) || ts.isNewExpression(n)) && !broken('hs-meet-callees')) for (const a0 of n.arguments ?? []) { const a = unparen(a0); if (ts.isPropertyAccessExpression(a) && !a.questionDotToken && ts.isIdentifier(a.name) && (ts.isIdentifier(a.expression) || ts.isPropertyAccessExpression(a.expression)) && !out.some((x) => x.key === keyOf(a.expression))) out.push({ k: out.length, key: keyOf(a.expression), kind: 'held', name: a.name.text }); } // (lane hs-meet-callees) an argument `o.k`: its receiver held (`state.mk`), so a list it lacks or holds empty is found among the inputs (run.mjs inputPathsOf)
-      if (ts.isCallExpression(n) && (n.arguments.length === 1 || (n.arguments.length === 2 && FROM_LOOKUPS.has(n.expression?.name?.text) && !broken('w9di-text-meet'))) && !n.questionDotToken && ts.isPropertyAccessExpression(n.expression) && !n.expression.questionDotToken && ts.isIdentifier(n.expression.name) && MEET_LOOKUPS.has(n.expression.name.text) && n.expression.expression.kind !== ts.SyntaxKind.SuperKeyword && !ts.isSpreadElement(n.arguments[0])) out.push({ k: out.length, key: keyOf(n), kind: 'lookup' });
+      // a lookup (compared.mjs lookupOf): the method form, and (lane hs-paired-leaves) the primordial form `StringPrototypeIndexOf(s, x)`
+      const lk = ts.isCallExpression(n) ? lookupOf(n) : null;
+      if (lk && MEET_LOOKUPS.has(lk.name) && (lk.rest.length === 0 || (lk.rest.length === 1 && FROM_LOOKUPS.has(lk.name) && !broken('w9di-text-meet')))) out.push({ k: out.length, key: keyOf(n), kind: 'lookup', ...(lk.primordial ? { primordial: lk.primordial } : {}) });
     }
     ts.forEachChild(n, visit);
   };
@@ -572,6 +636,7 @@ export function meetMarks(sites, abs, stateName) {
       if (e.kind === 'absorb' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('mz', e.k, n.left), n.operatorToken, call('mz', e.k, n.right));
       if (e.kind === 'loop') return call('mo', e.k, n); // (lane hs-meet-callees) a for-of's collection
       if (e.kind === 'held') return f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(stateName), 'mk'), undefined, [f.createStringLiteral(abs), f.createNumericLiteral(e.k), n, f.createStringLiteral(e.name)]); // (lane hs-meet-callees) an argument's receiver
+      if (e.kind === 'lookup' && e.primordial && ts.isCallExpression(n) && n.arguments.length >= 2) return f.updateCallExpression(n, n.expression, n.typeArguments, [call('mt', e.k, n.arguments[0]), call('m', e.k, n.arguments[1]), ...n.arguments.slice(2)]); // (lane hs-paired-leaves) the primordial form: its receiver is its first argument
       if (e.kind === 'lookup' && ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.arguments.length >= 1) return f.updateCallExpression(n, f.updatePropertyAccessExpression(n.expression, call('mt', e.k, n.expression.expression), n.expression.name), n.typeArguments, [call('m', e.k, n.arguments[0]), ...n.arguments.slice(1)]);
       return n;
     };
@@ -831,7 +896,7 @@ export function searchPlan(parent, candidate, unit, readText, { reach = false, r
   const targets = [...bP.targets.map((t) => `P:${t}`), ...bC.targets.map((t) => `C:${t}`), ...statements, ...splits.map((x) => x.tag)];
   const strings = [...new Set([...bC.literals.strings, ...bP.literals.strings])], numbers = [...new Set([...bC.literals.numbers, ...bP.literals.numbers])];
   const loops = [...bC.loops, ...bP.loops.filter((l) => !bC.loops.some((x) => JSON.stringify(x.at) === JSON.stringify(l.at)))]; // (lane w9bf) the loops a changed line sits in, either version
-  const near = { strings: [...new Set([...bC.literals.near.strings, ...bP.literals.near.strings])], numbers: [...new Set([...bC.literals.near.numbers, ...bP.literals.near.numbers])], inner: [...new Set([...(bC.literals.near.inner ?? []), ...(bP.literals.near.inner ?? [])])], truths: [...new Set([...(bC.literals.near.truths ?? []), ...(bP.literals.near.truths ?? [])])], owns: [...new Set([...(bC.literals.near.owns ?? []), ...(bP.literals.near.owns ?? [])])], classes: [...(bC.literals.near.classes ?? []), ...(bP.literals.near.classes ?? []).filter((t) => !(bC.literals.near.classes ?? []).some((x) => x.key === t.key && x.cls === t.cls))] };
+  const near = { strings: [...new Set([...bC.literals.near.strings, ...bP.literals.near.strings])], numbers: [...new Set([...bC.literals.near.numbers, ...bP.literals.near.numbers])], inner: [...new Set([...(bC.literals.near.inner ?? []), ...(bP.literals.near.inner ?? [])])], truths: [...new Set([...(bC.literals.near.truths ?? []), ...(bP.literals.near.truths ?? [])])], owns: [...new Set([...(bC.literals.near.owns ?? []), ...(bP.literals.near.owns ?? [])])], classes: [...(bC.literals.near.classes ?? []), ...(bP.literals.near.classes ?? []).filter((t) => !(bC.literals.near.classes ?? []).some((x) => x.key === t.key && x.cls === t.cls))], pairs: [...(bC.literals.near.pairs ?? []), ...(bP.literals.near.pairs ?? []).filter((t) => !(bC.literals.near.pairs ?? []).some((x) => JSON.stringify(x) === JSON.stringify(t)))] };
   const statementOf = (tag) => { const [side, rest] = tag.split(':'); const r = reachOf[side][Number(rest.slice(1))]; return { side: side === 'P' ? 'parent' : 'candidate', line: r.line, endLine: r.endLine, statement: r.text }; };
   const describe = (tag) => { const [side, rest] = tag.split(':'); if (side === 'X') { const x = splits.find((y) => y.tag === tag); return { side: 'both', line: tables.P[x.p].cond[0], condition: `${tables.P[x.p].text} / ${tables.C[x.c].text}`, outcome: 'split' }; } if (rest.startsWith('s')) return statementOf(tag); const k = Number(rest.slice(0, -1)); const e = tables[side][k]; return { side: side === 'P' ? 'parent' : 'candidate', line: e.cond[0], condition: e.text, outcome: rest.slice(-1) }; };
   // the value sites are the unit's (the world search, w9l); the pair's probes are cached across its units (w9i), so each unit's plan holds its own copy of the file entries
@@ -900,6 +965,15 @@ export function changesOf(inputs, params, defs, lits, { maxDepth = 5, aware = tr
   // the element: a leaf's first value, else a record of its fields' (each required one, and an optional primitive: the
   // keys a gate past the loop compares), plain data a recipe holds, else none
   const elementOf = (es, d = 0) => { const v = valuesOf(es, undefined, defs, lits)[0]; if (v) return v; if (d >= 3) return null; const rec = optionsOf(es, defs).find((o) => o.kind === 'record' && o.fields); if (rec) { const o = {}; for (const [k, f] of Object.entries(rec.fields)) { const x = elementOf(f.spec, d + 1); if (!x) { if (f.optional) continue; return null; } if (f.optional && x.value !== null && typeof x.value === 'object') continue; o[k] = x.value; } return fits(es, o, defs) ? { value: o } : null; } return optionsOf(es, defs).some((o) => o.kind === 'array') ? { value: [] } : null; };
+  // (lane hs-paired-leaves, design/hs-paired-leaves.md) a list whose element type gives no leaf value (a record, a list, a
+  // dictionary: valuesOf none) and that the input holds empty or absent: the list made one element long, the element drawn
+  // from its type by the generator (gen.mjs elementDraw: every required field given), once plain and once a
+  // special-number draw, in the meets' tier; seeded by the leaf's place, so a recipe is the same from run to run
+  const placeSeed = (at) => { let h = 2166136261; for (const ch of JSON.stringify(at)) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0; return h; };
+  const drawnList = (at, s, of) => { if (!aware || broken('hs-paired-leaves-elements')) return; const xs = []; for (const sp of [null, 0]) { const x = elementDraw(of, defs, placeSeed(at), sp); if (x && !xs.some((y) => JSON.stringify(y) === JSON.stringify(x.value)) && fits(s, [x.value], defs)) xs.push(x.value); } for (const x of xs) out.push({ at, op: 'set', value: [x], tier: MEET_TIER, meet: true, element: true }); };
+  // the same draw for a leaf held null or absent whose declared type admits a record no leaf value builds (`source:
+  // Source | null` compared with null): the record drawn, every required field given, in the meets' tier
+  const drawnRecord = (at, s) => { if (!aware || broken('hs-paired-leaves-elements') || at.length < 2) return; const rec = optionsOf(s, defs).find((o) => o.kind === 'record' && o.fields && Object.keys(o.fields).length); const x = rec && elementDraw(rec, defs, placeSeed(at)); if (x && x.value && typeof x.value === 'object' && fits(s, x.value, defs)) out.push({ at, op: 'set', value: x.value, tier: MEET_TIER, meet: true, element: true }); };
   const growOne = (at, s) => { const list = optionsOf(s, defs).find((o) => o.kind === 'array'), first = list && elementOf(list.of); if (first && fits(s, [first.value], defs)) out.push({ at, op: 'set', value: [first.value], tier: MEET_TIER, meet: true }); };
   // (lane hs-truth-keys) a leaf at a key a target condition tests for truth (unitBranches `truths`), holding a falsy
   // primitive or absent, whose type gives it no truthy value of its own (a member the declared type does not declare:
@@ -915,8 +989,13 @@ export function changesOf(inputs, params, defs, lits, { maxDepth = 5, aware = tr
     // that record, built as a grown list's element is (its required fields, an optional primitive). LEAN_BREAK=hs-meet-truth-record
     else if (!broken('hs-meet-truth-record')) { const rec = opts.find((o) => o.kind === 'record' && o.fields), x = rec && elementOf(rec); if (x && x.value && typeof x.value === 'object' && fits(s, x.value, defs)) out.push({ at, op: 'set', value: x.value, tier: MEET_TIER, truth: true, fromFalsy: true }); }
   };
+  // (lane hs-paired-leaves) the leaves under a key a relation of a target condition reads (unitBranches `pairs`), held or
+  // a declared field the input lacks: the paired changes below set two of them at once
+  const pairs = aware && !broken('hs-paired-leaves') ? (lits.near?.pairs ?? []) : [], pairKeys = new Set(pairs.flatMap((r) => [...r.a, ...r.b]));
+  const keyed = [], note = (at, v, s) => { if (pairKeys.size && at.length >= 2 && typeof at.at(-1) === 'string' && pairKeys.has(at.at(-1)) && (v === null || v === undefined || typeof v !== 'object') && keyed.length < 64) keyed.push({ at, v, s }); };
   const walk = (v, s, at, d, optional = false) => {
     if (d > maxDepth) return;
+    note(at, v, s);
     propose(at, v, s, optional);
     const opts = optionsOf(s, defs);
     if (meets) for (const b of meetValues(meets, v)) if (fits(s, b, defs)) out.push({ at, op: 'set', value: b, tier: MEET_TIER, meet: true }); // a meet (design/w9bm-world-decided.md): the leaf holds one side of a gate's equality that did not meet, and takes the other's value
@@ -924,11 +1003,13 @@ export function changesOf(inputs, params, defs, lits, { maxDepth = 5, aware = tr
     truthMove(v, s, at);
     for (const c of valuesOf(s, v, defs, lits)) out.push({ at, op: 'set', value: c.value, tier: c.tier, ...(!v && (v === null || typeof v !== 'object') ? { fromFalsy: true } : {}) }); // fromFalsy: the leaf held a falsy primitive (the world search's unmask)
     if ((v === null || v === undefined) && grown(at)) growOne(at, s);
+    if (v === null || v === undefined) drawnRecord(at, s); // (lane hs-paired-leaves) a record the draws left null or absent
     if (v === null || v === undefined) { // an absent dictionary the type admits present: one entry keyed by a literal of the unit, its value one the value type admits
       const dict = opts.find((o) => o.kind === 'dict'), val = dict && valuesOf(dict.value, undefined, defs, lits)[0];
       if (val) for (const k of lits.strings) { const o = {}; o[k] = val.value; if (fits(s, o, defs)) out.push({ at, op: 'set', value: o, tier: lits.near?.strings.includes(k) ? 1 : 2 }); }
       const list = lists && opts.find((o) => o.kind === 'array');
       if (list) for (const c of valuesOf(list.of, undefined, defs, lits).filter((c) => c.tier <= 1)) if (fits(s, [c.value], defs)) out.push({ at, op: 'set', value: [c.value], tier: c.tier + 1 });
+      if (list && !grown(at) && !valuesOf(list.of, undefined, defs, lits).length) drawnList(at, s, list.of); // (lane hs-paired-leaves) an absent list of records
       return;
     }
     if (typeof v !== 'object' || v.__isFake) return;
@@ -941,7 +1022,7 @@ export function changesOf(inputs, params, defs, lits, { maxDepth = 5, aware = tr
       v.slice(0, 3).forEach((x, i) => walk(x, arr.of, [...at, i], d + 1));
       if (loop && v.length > 3) walk(v[v.length - 1], arr.of, [...at, v.length - 1], d + 1); // (lane w9bf) a grown loop collection: its last element too, the one the deep iteration reads
       if (v.length) { out.push({ at, op: 'pop', tier: 4 }, { at, op: 'shift', tier: 4 }); try { copyOf(v[v.length - 1]); out.push({ at, op: 'dup', tier: 4 }); } catch { /* an element lean cannot copy (a function, a fake) */ } }
-      else { const vals = valuesOf(arr.of, undefined, defs, lits), first = vals[0] ?? (grown(at) ? elementOf(arr.of) : null); if (first) out.push({ at, op: 'push', value: first.value, ...(grown(at) ? { tier: MEET_TIER, meet: true } : { tier: 4 }) }); if (lists) for (const c of vals.filter((c) => c.tier === 0 && c !== first)) out.push({ at, op: 'push', value: c.value, tier: 1 }); } // (lane hs-meet-callees) grown: a list a gated loop ran over empty (run.mjs inputPathsOf), its first element pushed with the meets
+      else { const vals = valuesOf(arr.of, undefined, defs, lits), first = vals[0] ?? (grown(at) ? elementOf(arr.of) : null); if (!vals.length) drawnList(at, s, arr.of); /* (lane hs-paired-leaves) an empty list of records: a drawn first element */ if (first) out.push({ at, op: 'push', value: first.value, ...(grown(at) ? { tier: MEET_TIER, meet: true } : { tier: 4 }) }); if (lists) for (const c of vals.filter((c) => c.tier === 0 && c !== first)) out.push({ at, op: 'push', value: c.value, tier: 1 }); } // (lane hs-meet-callees) grown: a list a gated loop ran over empty (run.mjs inputPathsOf), its first element pushed with the meets
       return;
     }
     if (!isPlain(v)) return;
@@ -960,7 +1041,7 @@ export function changesOf(inputs, params, defs, lits, { maxDepth = 5, aware = tr
       for (const k of rec.undeclaredTruths ?? []) if (truths.has(k) && !v[k] && d + 1 <= maxDepth) out.push({ at: [...at, k], op: 'set', value: true, tier: MEET_TIER, truth: true, fromFalsy: true }); // (lane hs-truth-keys) a member the declared record does not declare, tested for truth by a target condition (spec.mjs refineSpec)
       for (const [k, fld] of Object.entries(rec.fields)) {
         if (Object.hasOwn(v, k)) { walk(v[k], fld.spec, [...at, k], d + 1, fld.optional); if (fld.optional) out.push({ at: [...at, k], op: 'delete', tier: 2 }); }
-        else if (propose([...at, k], undefined, fld.spec, fld.optional), grown([...at, k]) && growOne([...at, k], fld.spec), truthMove(undefined, fld.spec, [...at, k]), true) for (const c of valuesOf(fld.spec, undefined, defs, lits)) out.push({ at: [...at, k], op: 'set', value: c.value, tier: rec.forIn?.includes(k) && !broken('reach-for-in') ? 4 : c.tier + 1 }); // (lane w9bf) an absent for-in key added last: the draws hold the keys, the search first keeps one alone
+        else if (note([...at, k], undefined, fld.spec), drawnRecord([...at, k], fld.spec), propose([...at, k], undefined, fld.spec, fld.optional), grown([...at, k]) && growOne([...at, k], fld.spec), truthMove(undefined, fld.spec, [...at, k]), true) for (const c of valuesOf(fld.spec, undefined, defs, lits)) out.push({ at: [...at, k], op: 'set', value: c.value, tier: rec.forIn?.includes(k) && !broken('reach-for-in') ? 4 : c.tier + 1 }); // (lane w9bf) an absent for-in key added last: the draws hold the keys, the search first keeps one alone
       }
       return;
     }
@@ -978,11 +1059,44 @@ export function changesOf(inputs, params, defs, lits, { maxDepth = 5, aware = tr
       }
       keys.slice(0, 3).forEach((k) => walk(v[k], dict.forIn ? valueAt(k) : dict.value, [...at, k], d + 1));
       const fill = keys.length ? (() => { try { return { value: copyOf(v[keys[0]]) }; } catch { return null; } })() : (valuesOf(dict.value, undefined, defs, lits)[0] ?? null);
+      if (!keys.length && !fill && aware && !broken('hs-paired-leaves-elements')) { const x = elementDraw(dict.value, defs, placeSeed(at)); if (x) out.push({ at: [...at, lits.near?.strings?.[0] ?? 'k0'], op: 'set', value: x.value, tier: MEET_TIER, meet: true, element: true }); } // (lane hs-paired-leaves) an empty index-signature dictionary whose value type gives no leaf value: one key (a literal of a target condition, else k0) holding a drawn value
       if (fill) for (const k of lits.strings) if (!Object.hasOwn(v, k)) out.push({ at: [...at, k], op: 'set', value: fill.value, tier: lits.near?.strings.includes(k) ? 0 : 1 });
       for (const k of keys.slice(0, 3)) out.push({ at: [...at, k], op: 'delete', tier: 2 });
     }
   };
   params.forEach((p, i) => { if (i < inputs.length) walk(inputs[i], p.spec, [i], 0, p.optional); else propose([i], undefined, p.spec, true); });
+  for (const c of pairedChanges(pairs, keyed, defs)) out.push(c);
+  return out;
+}
+// (lane hs-paired-leaves, design/hs-paired-leaves.md) the paired changes: for a relation a target condition expresses
+// between two reads (unitBranches `pairs`), a leaf under one of the receiver's keys (`a`) and one under the argument's
+// (`b`), two different leaves of the same parameter (the nearest holders first, PAIRED_LEAVES pairs at most), each set
+// in ONE change to a text the unit looks up in a text (the relation's `texts`; none: a text of the search's own): `b`
+// takes it, and `a` takes `b`'s new value, then that value twice, so the receiver holds the argument at its start, the
+// lookup finds it at 0 (`indexOf`, `startsWith`, `includes` alike; an equality holds), and the unit's own lookups find
+// their texts inside it, and again past its end. An equality's leaves also meet at `b`'s held primitive (`a := b`). Each only where both declared types admit
+// the value; PAIRED_PER_INPUT per input, one tier ahead of the meets (PAIRED_TIER, as a hunk's paired proposal is: a
+// relation of a target condition met on the draw itself, before a single leaf's change takes the run elsewhere).
+// LEAN_BREAK=hs-paired-leaves: none
+export const PAIRED_LEAVES = 2, PAIRED_PER_INPUT = 6, PAIRED_TIER = MEET_TIER - 1, PAIRED_OWN_TEXT = 'lean';
+const sharedPrefix = (x, y) => { let n = 0; while (n < x.length && n < y.length && x[n] === y[n]) n++; return n; };
+function pairedChanges(pairs, keyed, defs) {
+  const out = [], seen = new Set();
+  for (const r of pairs) {
+    const as = keyed.filter((l) => r.a.includes(l.at.at(-1))), bs = keyed.filter((l) => r.b.includes(l.at.at(-1)));
+    const two = [];
+    for (const A of as) for (const B of bs) if (A.at[0] === B.at[0] && JSON.stringify(A.at) !== JSON.stringify(B.at)) two.push({ A, B, near: sharedPrefix(A.at, B.at) });
+    two.sort((x, y) => y.near - x.near);
+    for (const { A, B } of two.slice(0, PAIRED_LEAVES)) {
+      const values = [...(r.texts.length ? r.texts : [PAIRED_OWN_TEXT])];
+      if (r.form === 'equal' && B.v !== undefined && (B.v === null || typeof B.v !== 'object') && !Object.is(A.v, B.v)) values.unshift(B.v);
+      for (const t of values) for (const a of typeof t === 'string' && r.form !== 'equal' ? [t, t + t] : [t]) { // a text lookup: the receiver the argument alone, then the argument followed by the text again (a lookup past the argument's end finds the text there)
+        if (!fits(A.s, a, defs) || !fits(B.s, t, defs)) continue;
+        const key = `${JSON.stringify(A.at)}|${JSON.stringify(B.at)}|${valueText(a)}|${valueText(t)}`; if (seen.has(key)) continue; seen.add(key);
+        if (out.length < PAIRED_PER_INPUT) out.push(Object.is(B.v, t) ? { at: A.at, op: 'set', value: a, tier: PAIRED_TIER, meet: true, paired: true } : { at: A.at, op: 'set', value: a, also: [{ at: B.at, op: 'set', value: t }], tier: PAIRED_TIER, meet: true, paired: true });
+      }
+    }
+  }
   return out;
 }
 // one proposal as a change of the leaf at `at` holding v (spec s): the read absent (a key deleted, a parameter not
@@ -1024,14 +1138,15 @@ export function applyChange(inputs, c) {
   } catch { return false; }
   return false;
 }
-export function applyRecipe(inputs, recipe) { for (const c of recipe.changes) if (!applyChange(inputs, c)) return false; return true; }
+export function applyRecipe(inputs, recipe) { for (const c of recipe.changes) { if (!applyChange(inputs, c)) return false; for (const x of c.also ?? []) if (!applyChange(inputs, x)) return false; } return true; } // (lane hs-paired-leaves) a paired change sets its other leaf too
 const valueText = (v) => (v === undefined ? 'undefined' : Object.is(v, -0) ? '-0' : typeof v === 'number' && !Number.isFinite(v) ? String(v) : JSON.stringify(v));
 const mapKey = (k) => !!k && typeof k === 'object' && Object.hasOwn(k, 'map'); // (lane hs-member-search) a Map's entry among a world leaf's keys (run.mjs worldLeavesOf)
 const changeText = (c) => c.op === 'world-kind' ? `world ${c.at[1]} := ${c.value}` : c.op === 'world' ? `world ${c.at[1]}${c.at.slice(2).map((k) => (typeof k === 'number' ? `[${k}]` : mapKey(k) ? `.get(${valueText(k.map)})` : `.${k}`)).join('')} = ${valueText(c.value)}` : `${c.at.map((k, i) => (i === 0 ? `arg${k}` : typeof k === 'number' ? `[${k}]` : `.${k}`)).join('')} ${c.op}${c.op === 'set' || c.op === 'push' ? ' ' + valueText(c.value) : c.op === 'grow' ? ' ' + c.to : ''}`;
-export const recipeText = (r) => ({ from: r.from, changes: r.changes.map(changeText) });
-const recipeKey = (r) => `${r.from}|${r.changes.map(changeText).join(';')}`;
+const changeTexts = (c) => [changeText(c), ...(c.also ?? []).map(changeText)].join(' & '); // (lane hs-paired-leaves) a paired change: both leaves, in one change
+export const recipeText = (r) => ({ from: r.from, changes: r.changes.map(changeTexts) });
+const recipeKey = (r) => `${r.from}|${r.changes.map(changeTexts).join(';')}`;
 // a change on a leaf the recipe already changed replaces that change, so a kept input's next step is one leaf away from it
-const extend = (r, c) => { const k = JSON.stringify(c.at); const keep = r.changes.filter((x) => !(JSON.stringify(x.at) === k && ['set', 'delete', 'world', 'world-kind'].includes(x.op) && ['set', 'delete', 'world', 'world-kind'].includes(c.op))); return { from: r.from, changes: [...keep, c] }; };
+const extend = (r, c) => { const ks = new Set([c, ...(c.also ?? [])].map((x) => JSON.stringify(x.at))), leafOp = (x) => ['set', 'delete', 'world', 'world-kind'].includes(x.op); const keep = r.changes.filter((x) => !(ks.has(JSON.stringify(x.at)) && leafOp(x) && leafOp(c))); return { from: r.from, changes: [...keep, c] }; }; // (lane hs-paired-leaves) a paired change replaces the changes on both its leaves
 
 // ----- the search -----
 export const SEARCH_SHARE = 0.25; // the share of the unit's seconds the search may take, in CPU time of the thread (design/w3c-search-inputs.md, design/w9cx-cpu-bounds.md, design/constants.md)

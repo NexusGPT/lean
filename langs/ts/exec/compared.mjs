@@ -198,3 +198,21 @@ export function pathKey(p) {
   const i = p.lastIndexOf('.');
   return (i < 0 ? p : p.slice(i + 1)).replace(/#\d+$/, '');
 }
+
+// (lane hs-paired-leaves, design/hs-paired-leaves.md) a call read as a lookup of one value in another: the method form
+// `r.indexOf(a, from)` (`includes`, `lastIndexOf`, `startsWith`, `endsWith`, `get`, `has`) and the primordial form a
+// runtime's own library writes it in, `StringPrototypeIndexOf(r, a, from)` (`ArrayPrototypeIncludes`,
+// `SafeMapPrototypeGet`, …: the prototype's method called with its receiver first), read as the method form. Returns
+// { receiver, argument, rest, name, primordial } (`name` the method's name, lower camel case; `primordial` the prototype's
+// family, `String`, `Array`, …, or false for the method form), else null. Syntax only.
+// LEAN_BREAK=hs-paired-leaves-primordials: the method form only
+export const LOOKUP_NAMES = new Set(['indexOf', 'includes', 'lastIndexOf', 'startsWith', 'endsWith', 'get', 'has']);
+const PRIMORDIAL_LOOKUP = /^(?:Safe)?(String|Array|TypedArray|Map|Set|WeakMap|WeakSet)Prototype(IndexOf|Includes|LastIndexOf|StartsWith|EndsWith|Get|Has)$/;
+export function lookupOf(n) {
+  if (!n || !ts.isCallExpression(n) || n.questionDotToken || n.arguments.some((a) => ts.isSpreadElement(a))) return null;
+  const c = n.expression;
+  if (c && ts.isPropertyAccessExpression(c) && !c.questionDotToken && ts.isIdentifier(c.name) && LOOKUP_NAMES.has(c.name.text) && c.expression.kind !== ts.SyntaxKind.SuperKeyword && n.arguments.length >= 1) return { receiver: c.expression, argument: n.arguments[0], rest: n.arguments.slice(1), name: c.name.text, primordial: false };
+  const m = c && ts.isIdentifier(c) && !broken('hs-paired-leaves-primordials') ? PRIMORDIAL_LOOKUP.exec(c.text) : null;
+  if (m && n.arguments.length >= 2) return { receiver: n.arguments[0], argument: n.arguments[1], rest: n.arguments.slice(2), name: m[2][0].toLowerCase() + m[2].slice(1), primordial: m[1] };
+  return null;
+}

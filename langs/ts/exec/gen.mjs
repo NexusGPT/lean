@@ -447,3 +447,48 @@ export function aliasInputs(args, spec, seed, i) {
   }
   return args;
 }
+
+// (lane hs-paired-leaves, design/hs-paired-leaves.md) the element draw: one value of a declared element type, drawn by
+// the generator as an input's own leaf is (every required field given, an optional one in the draw's share), as plain
+// data a search recipe holds: no environment, so a function, a handle or an instance is left out where its field is
+// optional and the draw refused where it is required. A list in it holds one element and a dictionary one key (`k0`),
+// each drawn the same way, so an empty list of records or of lists takes a first element the gates past its loop read
+// (search.mjs changesOf). `special`: a special-number draw (NaN, the infinities, -0 on its number leaves, as the
+// generator's special inputs). DRAW_TRIES seeds at most; null when none fits. LEAN_BREAK=hs-paired-leaves-elements: null
+export const DRAW_TRIES = 4;
+const DROP = Symbol('drop');
+export function elementDraw(spec, defs = {}, seed = 1, special = null) {
+  if (broken('hs-paired-leaves-elements') || !spec) return null;
+  const resolve = (s, d = 0) => (s && s.kind === 'ref' && d < 8 ? resolve(defs[s.key], d + 1) : s);
+  for (let k = 0; k < DRAW_TRIES; k++) {
+    const g = generator((seed * 2654435761 + k) >>> 0, defs, [], k, [], [], null, special);
+    const plain = (v, s, d) => { // the drawn value as plain data, its empty lists and dictionaries given one element
+      s = resolve(s);
+      if (d > 6) return DROP;
+      if (typeof v === 'function' || typeof v === 'symbol') return DROP;
+      if (v === null || typeof v !== 'object') return v;
+      if (v instanceof Date) return DROP;
+      const opts = s?.kind === 'union' ? s.options.map((o) => resolve(o)).filter(Boolean) : [s].filter(Boolean);
+      if (Array.isArray(v)) {
+        const arr = opts.find((o) => o.kind === 'array');
+        const xs = v.length || !arr ? v : [g.gen(arr.of, d + 1, null, `in[0]`)];
+        const ys = xs.map((x) => plain(x, arr?.of ?? opts.find((o) => o.kind === 'tuple')?.items?.[0], d + 1));
+        return ys.includes(DROP) ? DROP : ys;
+      }
+      const proto = Object.getPrototypeOf(v); if (proto !== Object.prototype && proto !== null) return DROP;
+      const rec = opts.find((o) => o.kind === 'record' && o.fields), dict = opts.find((o) => o.kind === 'dict');
+      const o = {};
+      const keys = Object.keys(v);
+      if (!keys.length && dict && !rec) { const x = plain(g.gen(dict.value, d + 1, null, 'in.k0'), dict.value, d + 1); if (x !== DROP) o.k0 = x; return o; }
+      for (const key of keys) {
+        const f = rec?.fields?.[key], x = plain(v[key], f ? f.spec : dict?.value, d + 1);
+        if (x === DROP) { if (f && !f.optional) return DROP; continue; }
+        o[key] = x;
+      }
+      return o;
+    };
+    const x = plain(g.gen(spec, 0, null, 'in'), spec, 0);
+    if (x !== DROP && fits(spec, x, defs)) return { value: x };
+  }
+  return null;
+}
