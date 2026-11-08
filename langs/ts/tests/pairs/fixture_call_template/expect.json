@@ -1,0 +1,13 @@
+{
+  "why": "(lane hs-fixture-inputs, design/hs-fixture-inputs.md) A gate only a test's literal opens. quote prices an order only when its account id's check value is the one the registry knows (a hash no draw, boundary or meet inverts); the candidate's `>=` for `>` differs on an order of exactly ten items. The package's test (candidate.test.ts) calls `quote('quote', { accountId: 'acct-7f3k', items: 10 })`, but the observation cannot run the file (an async module mock factory is not modelled), so no observed call is replayed. The harvest (exec/fixtures.mjs) reads the file with TypeScript's parser alone: the call is a call template, an input after the observed calls and before the draws (run.mjs templateCalls, gen.mjs applyCallTemplate), and its literals pass the gate at the boundary. On ff342b76f8 and under LEAN_BREAK=hs-fixture-inputs: PASS-bounded (every draw stops at the check value). With the harvest: WITNESS (the template input).",
+  "laneBOnly": true,
+  "scope": [],
+  "equal": {},
+  "b": { "quote": "WITNESS" },
+  "bUnder": {
+    "LEAN_BREAK=hs-fixture-inputs": { "quote": "PASS-bounded" }
+  },
+  "break": [
+    { "mechanism": "hs-fixture-inputs", "b": { "quote": "PASS-bounded" } }
+  ]
+}

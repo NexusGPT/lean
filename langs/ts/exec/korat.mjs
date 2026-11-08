@@ -17,6 +17,7 @@
 // objects and the two copies serialise the same.
 import { generator } from './gen.mjs';
 import { Graph } from './graph.mjs';
+import { broken } from '../break.mjs';
 
 const DEPTH = 4;
 
@@ -46,7 +47,7 @@ export function enumerateHeaps(spec, k = 2, seed = 1, cap = 48, maxAssignments =
       for (const [name, f] of Object.entries(r.fields)) {
         const fs = f.spec ?? f; const fr = inner(fs);
         if (d + 1 > DEPTH) entry.prims.push(name); // past the depth the field is no pool slot (its shape is never enumerated): the seeded generator draws it, as a primitive field
-        else if (fr && fr.kind === 'record') { entry.slots.push({ name, kind: 'ref', shape: shapeKey(fs), nullable: nullable(resolve(fs)) || !!f.optional }); visit(fs, d + 1); }
+        else if (fr && fr.kind === 'record') { entry.slots.push({ name, kind: 'ref', shape: shapeKey(fs), nullable: nullable(resolve(fs)) || !!f.optional, none: absentOf(fs) }); visit(fs, d + 1); }
         else if (fr && fr.kind === 'array' && inner(fr.of) && inner(fr.of).kind === 'record') { entry.slots.push({ name, kind: 'list', shape: shapeKey(fr.of) }); visit(fr.of, d + 1); }
         else if (collOf(fs) && !f.optional && !nullable(resolve(fs))) { const c = collOf(fs); entry.slots.push({ name, ...collSlot(c) }); visitColl(c, d + 1); }
         else entry.prims.push(name);
@@ -54,7 +55,7 @@ export function enumerateHeaps(spec, k = 2, seed = 1, cap = 48, maxAssignments =
     } else if (r.kind === 'array') visit(r.of, d + 1);
   };
   const opaque = (s) => { const r = resolve(s); return !!r && (r.kind === 'opaque' || (r.kind === 'union' && r.options.some((o) => resolve(o)?.kind === 'opaque'))); }; // any or unknown, a shape its reads refined included
-  const paramSlots = spec.params.map((p) => { const r = inner(p.spec); if (r && r.kind === 'record') { visit(p.spec, 0); return { kind: 'ref', shape: shapeKey(p.spec), nullable: nullable(resolve(p.spec)) }; } if (r && r.kind === 'array' && inner(r.of) && inner(r.of).kind === 'record') { visit(r.of, 1); return { kind: 'list', shape: shapeKey(r.of) }; } const c = collOf(p.spec); if (c) { visitColl(c, 1); return collSlot(c); } return null; });
+  const paramSlots = spec.params.map((p) => { const r = inner(p.spec); if (r && r.kind === 'record') { visit(p.spec, 0); return { kind: 'ref', shape: shapeKey(p.spec), nullable: nullable(resolve(p.spec)), none: absentOf(p.spec) }; } if (r && r.kind === 'array' && inner(r.of) && inner(r.of).kind === 'record') { visit(r.of, 1); return { kind: 'list', shape: shapeKey(r.of) }; } const c = collOf(p.spec); if (c) { visitColl(c, 1); return collSlot(c); } return null; });
   if (!paramSlots.some(Boolean)) return { builders: [], assignments: 0, shapes: {}, pool: k };
   const keys = [...shapes.keys()];
   // an any or unknown argument may be one of the pool's records too (SEMANTICS.md: aliasing counts): its own draw, or a
@@ -88,7 +89,11 @@ export function enumerateHeaps(spec, k = 2, seed = 1, cap = 48, maxAssignments =
       return new Map(keysOut.map((key, i) => [key, V ? letter(V, vs[i], objs) : g.gen(slot.valueSpec, 1, env, `${path}<v${i}>`)]));
     } };
   };
-  const refDim = (nul, shape, owner, slotName, put) => { const opts = [...(nul ? [null] : []), ...Array.from({ length: k }, (_, j) => j)]; return { choices: opts.length, owner, slot: slotName, nullAt: -1, targets: (c) => (opts[c] === null ? [] : [[shape, opts[c]]]), apply: (objs, args, c) => put(objs, args, opts[c] === null ? null : objs.get(shape)[opts[c]]) }; };
+  // (lane hs-fixture-inputs, design/hs-fixture-inputs.md) the absent letter of a nullable reference slot is the absent value
+  // its type admits (absentOf: null where it admits null, else undefined: an optional parameter, a `?:` field, `T |
+  // undefined`), as a collection side's is; it was null for every slot, a value outside an undefined-only type, so a unit
+  // testing `=== undefined` never took that branch on an enumerated heap. LEAN_BREAK=hs-heap-absent: null, as before
+  const refDim = (nul, shape, owner, slotName, put, none) => { const absent = broken('hs-heap-absent') ? null : none; const opts = [...(nul ? [null] : []), ...Array.from({ length: k }, (_, j) => j)]; return { choices: opts.length, owner, slot: slotName, nullAt: -1, targets: (c) => (opts[c] === null ? [] : [[shape, opts[c]]]), apply: (objs, args, c) => put(objs, args, opts[c] === null ? absent : objs.get(shape)[opts[c]]) }; };
   const listDim = (shape, owner, slotName, put) => { const opts = lists(); return { choices: opts.length, owner, slot: slotName, nullAt: -1, targets: (c) => opts[c].map((j) => [shape, j]), apply: (objs, args, c) => put(objs, args, opts[c].map((j) => objs.get(shape)[j])) }; };
   const cellDim = (slot, owner, slotName, path, put) => { const m = cell(slot, dims.length, path); return { choices: m.choices, owner, slot: slotName, nullAt: m.nullAt, targets: m.targets, apply: (objs, args, c, env) => put(objs, args, m.make(objs, c, env)) }; };
   paramSlots.forEach((ps, ai) => {
@@ -99,13 +104,13 @@ export function enumerateHeaps(spec, k = 2, seed = 1, cap = 48, maxAssignments =
       const opts = [null, ...keys.flatMap((key) => Array.from({ length: k }, (_, j) => [key, j]))];
       dims.push({ choices: opts.length, owner: null, slot: `arg${ai}`, nullAt: -1, targets: (c) => (opts[c] ? [opts[c]] : []), apply: (objs, args, c, env) => { if (!opts[c]) return; const [key, j] = opts[c], o = objs.get(key)[j]; for (const m of members) if (shapes.get(key).spec.fields[m]?.extra) delete o[m]; args[ai] = env ? env.view(`arg${ai}`, o) : o; } });
     }
-    else if (ps.kind === 'ref') dims.push(refDim(ps.nullable, ps.shape, null, `arg${ai}`, putArg));
+    else if (ps.kind === 'ref') dims.push(refDim(ps.nullable, ps.shape, null, `arg${ai}`, putArg, Object.hasOwn(ps, 'none') ? ps.none : null));
     else if (ps.kind === 'set' || ps.kind === 'map') dims.push(cellDim(ps, null, `arg${ai}`, `arg${ai}`, putArg));
     else dims.push(listDim(ps.shape, null, `arg${ai}`, putArg));
   });
   for (const key of keys) for (let o = 0; o < k; o++) for (const slot of shapes.get(key).slots) {
     const put = (objs, args, v) => { objs.get(key)[o][slot.name] = v; }, owner = [key, o], name = `heap${keys.indexOf(key)}.${slot.name}`;
-    if (slot.kind === 'ref') dims.push(refDim(slot.nullable, slot.shape, owner, name, put));
+    if (slot.kind === 'ref') dims.push(refDim(slot.nullable, slot.shape, owner, name, put, Object.hasOwn(slot, 'none') ? slot.none : null));
     else if (slot.kind === 'set' || slot.kind === 'map') dims.push(cellDim(slot, owner, name, name, put));
     else dims.push(listDim(slot.shape, owner, name, put));
   }

@@ -1,0 +1,13 @@
+{
+  "why": "(lane hs-fixture-inputs, design/hs-fixture-inputs.md 'The heap layer's absent value') An optional record parameter on enumerated heaps. start(job, resume?) starts a fresh job when `resume === undefined`, and only a heap makes a job whose run loops back to it (`job.next.next === job`); the candidate's 'cycle-' for 'cycle:' differs there. The heap layer (exec/korat.mjs) enumerates 48 heaps of Job's shape, which fill every input, and gave the nullable slot of `resume` the absent letter null: a value outside `Resume | undefined`, so the fresh branch never ran on a heap and no draw made the cycle. On ff342b76f8 and under LEAN_BREAK=hs-heap-absent: PASS-bounded (`resume === undefined` never took its true branch). Now the absent letter is the one the type admits (absentOf): undefined here, WITNESS on a heap input.",
+  "laneBOnly": true,
+  "scope": [],
+  "equal": {},
+  "b": { "start": "WITNESS" },
+  "bUnder": {
+    "LEAN_BREAK=hs-heap-absent": { "start": "PASS-bounded" }
+  },
+  "break": [
+    { "mechanism": "hs-heap-absent", "b": { "start": "PASS-bounded" } }
+  ]
+}

@@ -32,6 +32,8 @@ import { aliasTarget as configAlias, environmentRow, hostObjects } from './envir
 import { asRunnerReads, noteGuards, notedGuards, resetNoted } from './entry-guard.mjs'; // (lane w9dl) the run-as-main guards of a module, read as the runner reads them
 import { statementMarks } from '../patch.mjs'; // (lane hs-writer-marks) the statement marks lane B's loader gives every file (run.mjs compileWithSites)
 import { noteSource } from './called.mjs';
+import { attachFixtures } from './fixtures.mjs'; // (lane hs-fixture-inputs) the literal values the package's tests and fixture files hold, as draw options (design/hs-fixture-inputs.md)
+let fixtureModules = []; // (lane hs-fixture-inputs) the unit's module by every name a test may import it by: the candidate and its source name
 import { flowStripped } from './flow-syntax.mjs'; // (lane w9ea) a JavaScript file's Flow annotations, read as TypeScript reads a JavaScript file (design/w9ea-loader-failures.md)
 
 const here = fileURLToPath(import.meta.url);
@@ -740,6 +742,7 @@ async function blockRun({ base, abs, unit, block, options, ms, seed, sources }) 
 }
 async function runNewInner(opts) {
   const { candidate, unit, n = 200, seed = 1, ms = 2000, project = true } = opts;
+  fixtureModules = [candidate, opts.sourceName ?? null];
   const base = { candidateOnly: true, unit, file: candidate, assumptions: { externalPackages: 'declared packages, their aliases and resolved node_modules targets are recording fakes; declared packages need no installation', sourceImports: 'local and aliased source resolve with TypeScript; named exports link with Node', undeclaredPackages: 'Node supplies the error; missing external packages are ASK, not repository linkage refusals', dynamicImports: 'literal specifiers are resolved before inputs; computed specifiers are checked only when drawn', loadVerdicts: 'REFUSE only for local linkage; generated/build output and all evaluation failures are ASK with their environment class; test modules are excluded before loading', observation: 'bounded inputs under fakes, no equality or correctness claim' } };
   if (!candidate || !unit) return { ...base, verdict: 'ASK', reason: '--candidate and --unit are required', loaded: false, inputs: 0 };
   // (lane hs-eval-units, design/hs-eval-units.md) a unit that is a block of tests (a callback a test-runner call registers,
@@ -786,7 +789,7 @@ async function runNewInner(opts) {
   let spec, reading, decl, nullable = false, exactOptional = false;
   try {
     reading = typeof opts.loaded === 'function' ? opts.loaded() : opts.loaded ?? loadProgram(candidate, { project });
-    spec = specOf(candidate, unit, { project, loaded: reading });
+    spec = attachFixtures(specOf(candidate, unit, { project, loaded: reading }), fixtureModules, unit, { project });
   } catch (e) { return { ...base, verdict: 'ASK', reason: `spec: ${e.message}`, loaded: true, inputs: 0, bound, records: [coverage('spec', `the declaration could not be read: ${e.message}`)] }; }
   try {
     decl = declaration(reading.sf, unit, reading.checker);
@@ -952,7 +955,7 @@ async function runNewInner(opts) {
       // (lane w3d) the reach search on the unit's own statements, when the closed calls leave some uncompleted
       // (lane hs-member-search) a class member's search runs on its receivers' draws (memberSearch)
       const searchOwn = broken('new-test-search') ? null : exported && !spec.isMethod ? ownSearch({ abs, spec, decl, declared, edgeSteps: plan.slice(0, edges), seed, n, ms, options, sources, nullable, exactOptional, graph: reach.graphWorld ?? [], unitSeconds: opts.unitSeconds }) : spec.isMethod && declared && drawMember ? memberSearch({ candidate, spec, decl, declared, reading, project, options, ms, sources, seed, n, nullable, exactOptional, unitSeconds: opts.unitSeconds }) : null;
-      proposed = await writeNewTest({ candidate: abs, sourceName: opts.sourceName ?? null, unit, spec: { ...spec, exported }, script, decl, declared, handedParams: spec.handedParams ?? null, nullable, cases, record, specifiers: [...fakes].filter((f) => !/^(?:module|global):/.test(f)), specifierKinds: lastKinds, statements: newProbes?.statements ?? null, lines: newProbes?.lines ?? null, seed, n, ms, options, sources, load: (file, env, extra) => loadCandidate(file, env, options, ms, sources, extra), reading, project, drawCaller, drawMember, searchOwn }); }
+      proposed = await writeNewTest({ candidate: abs, sourceName: opts.sourceName ?? null, unit, spec: Object.defineProperty({ ...spec, exported }, 'fixtures', { value: spec.fixtures, enumerable: false }), script, decl, declared, handedParams: spec.handedParams ?? null, nullable, cases, record, specifiers: [...fakes].filter((f) => !/^(?:module|global):/.test(f)), specifierKinds: lastKinds, statements: newProbes?.statements ?? null, lines: newProbes?.lines ?? null, seed, n, ms, options, sources, load: (file, env, extra) => loadCandidate(file, env, options, ms, sources, extra), reading, project, drawCaller, drawMember, searchOwn }); }
     catch (e) { proposed = { kind: 'new:coverage', phase: 'test', reason: `the test writer failed: ${String(e?.message ?? e).slice(0, 200)}` }; }
     if (proposed) book.add(proposed, `${proposed.kind} proposed`);
   }
@@ -1135,7 +1138,7 @@ function memberSearch({ candidate, spec, decl, declared, reading, project, optio
 // caller's own: its faults and shapes are its own row's
 async function callerCases({ candidate, caller, reading, project, options, ms, sources, seed, n, nullable, exactOptional, fakes, budget = null }) {
   let spec, decl = null;
-  try { spec = specOf(candidate, caller, { project, loaded: reading }); } catch (e) { return { cases: [], reason: `its declaration could not be read: ${String(e?.message ?? e).slice(0, 80)}` }; }
+  try { spec = attachFixtures(specOf(candidate, caller, { project, loaded: reading }), fixtureModules, caller, { project }); } catch (e) { return { cases: [], reason: `its declaration could not be read: ${String(e?.message ?? e).slice(0, 80)}` }; }
   try { decl = declaration(reading.sf, caller, reading.checker); } catch { decl = null; }
   const declared = decl?.overloaded ? null : spec.declared;
   if (!declared) return { spec, cases: [], reason: decl?.overloaded ? 'overloaded' : 'its declaration was not read' };
@@ -1233,7 +1236,7 @@ function constructorOf({ candidate, reading, project, cls }) {
       if (own.modifiers?.some((m) => m.kind === ts.SyntaxKind.PrivateKeyword || m.kind === ts.SyntaxKind.ProtectedKeyword)) return { refused: `the constructor of ${name} is not public` };
       if (!units.get(`${name}.constructor`)) return { refused: `the constructor of ${name} is not a unit lean reads` };
       let spec, decl = null;
-      try { spec = specOf(candidate, `${name}.constructor`, { project, loaded: reading }); } catch (e) { return { refused: `the constructor of ${name} could not be read: ${String(e?.message ?? e).slice(0, 80)}` }; }
+      try { spec = attachFixtures(specOf(candidate, `${name}.constructor`, { project, loaded: reading }), fixtureModules, `${name}.constructor`, { project }); } catch (e) { return { refused: `the constructor of ${name} could not be read: ${String(e?.message ?? e).slice(0, 80)}` }; }
       try { decl = declaration(reading.sf, `${name}.constructor`, reading.checker); } catch { decl = null; }
       if (decl?.overloaded || !spec.declared) return { refused: `the constructor of ${name} is ${decl?.overloaded ? 'overloaded' : 'not declared'}` };
       return { spec, name };
