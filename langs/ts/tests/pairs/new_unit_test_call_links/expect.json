@@ -1,0 +1,6 @@
+{
+ "why": "lane hs-load-closers-2 (design/hs-load-closers-2-call-links.md): a package the loader links by name while the call runs (wire-kit, imported by client.ts, which the unit imports dynamically) is a package the run linked by name, as one its load linked is, so the case's call of its member (`call module:wire-kit.post`) is stubbed by the test's module mock, which the runner applies to the dynamic import too; ping gets a proposed test that passes its self-check. Under LEAN_BREAK=hs-load-closers-2-call-links (and before, ff342b76f8) the case is refused (`a package the run did not link by name`) and no test is written (n8n#41805~h2: @opentelemetry/api of the langsmith tracing module).",
+ "candidateOnly": [
+  { "file": "candidate.ts", "unit": "ping", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "vi.mocked(stub_wire_kit.post)", "check": { "failed": 0, "world": 0 } }] }
+ ]
+}

@@ -587,6 +587,9 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
     const slot = mod.namespace[mod.leanUnitSlot];
     const loadTrace = env.trace.slice(environmentMark); // (lane w9dj) the module's own load, past the environment's install
     const out = { exports: { ...mod.namespace, __lean_units: typeof slot === 'function' ? slot() : slot }, fakes: [...fakeNames], loadTrace, graph: [...cache.keys()], links, kinds, environmentEntries: environmentMark, runner, held: () => heldBindings(cache), modelled: loadTrace.filter((t) => env.fakeModels?.byPath.get(t.path)).map((t) => t.path), /* (lane w9cq) read off the models' memo of the load's own lookups: env.modelOf would make a model the load never made */ loadAnswers: env.loadAnswers ?? [], ...(body ? { body } : {}) };
+    // (lane hs-load-closers-2, design/hs-load-closers-2-call-links.md) every package the loader has linked by name so far,
+    // read after a call: a module the call imports dynamically links its packages then (importModuleDynamically, link)
+    Object.defineProperty(out, 'linked', { value: () => [...fakeNames], enumerable: false });
     // (lane w9do) the load's requests read once, by whoever asks first (unitWorld, the case's record: caseRecord)
     let ask = null; Object.defineProperty(out, 'ask', { get: () => (ask ??= loadAsk(out, new Set(out.fakes))), enumerable: false });
     env.lastLoad = out;
@@ -809,6 +812,14 @@ async function runNewInner(opts) {
     const threw = Object.hasOwn(observation.outcome, 'threw');
     if (threw) { faults++; if (faultExamples.length < 3) faultExamples.push({ input: i, error: observation.outcome.threw }); }
     for (const [key, value] of env.cache) if (value && value.__isFake) fakes.add(key);
+    // (lane hs-load-closers-2, design/hs-load-closers-2-call-links.md) a package the loader linked by name while the call ran
+    // (the packages of a module the unit imports dynamically, linked when the import runs) is a package the run linked by
+    // name, as one the load linked is: its specifier is the writer's (`specifiers`), so a case's call of its member is
+    // stubbed by a module mock (new-test.mjs surfaceOf), which the runner applies to the dynamic import too (vi.mock and
+    // jest.mock hoist over the test file's whole module graph). Before, only the load's own packages were named; a request
+    // of a package linked at the call was `a package the run did not link by name`.
+    // LEAN_BREAK=hs-load-closers-2-call-links: the load's packages alone, as before
+    if (!broken('hs-load-closers-2-call-links')) for (const f of loaded.linked?.() ?? []) fakes.add(f);
     const shape = { outcome: threw ? 'threw' : 'returned', trace: observation.trace.map(({ op, path }) => ({ op, path })), pending: observation.pending.map(x => x.op) };
     for (const { path: p } of observation.trace) { const k = pathKind(p); if (k) noteWorld(env, k.kind, k.name, 'run', k.answer); } // (lane w9cs) the run's reads by provenance (the record's new:world rows)
     worldAll.push(worldRows(env));
