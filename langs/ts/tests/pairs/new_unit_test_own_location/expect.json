@@ -1,0 +1,34 @@
+{
+ "why": "lane hs-own-location (design/hs-own-location.md): a value the program derives from its own file's place (`import.meta.url` handed to createRequire, a path joined from its folder, a message naming it) is observed under lean's copy of the repository (pr.mjs's run folder `<run>/sources/<repo path>`, or the checkout), where the repository's runner has the file at the checkout's own path. The writer prints such a value as the same place under the runner, resolved from the module the test imports the unit by: `new URL(<relative>, new URL('<unit>', import.meta.url)).href` where lean saw a URL, its decoded pathname where it saw a path, joined into a message's text. On 278b051da2 the test held lean's absolute path as a literal (n8n#41805~h2: `toHaveBeenNthCalledWith(1, \"…/.lean-run/runs/run-4W7Yad/sources/packages/@n8n/instance-ai/src/tracing/langsmith-tracing.ts\")`; n8n#41990~h2/h3: parseArgs' default `…/sources/.output/telemetry.ndjson`), which passes lean's own runner model and fails the repository's. LEAN_BREAK=hs-own-location: every string prints as observed, as before.",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "pluginPath",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "text": "toHaveBeenNthCalledWith(1, new URL(\"",
+     "location": {},
+     "check": {
+      "failed": 0
+     }
+    },
+    {
+     "kind": "new:proposed-test",
+     "text": ", new URL('./candidate', import.meta.url)).href.slice(0, -1) + \""
+    },
+    {
+     "kind": "new:proposed-test",
+     "text": ".toThrow(\"no plugin named under \" + decodeURIComponent(new URL(\""
+    },
+    {
+     "kind": "new:proposed-test",
+     "text": "import.meta.url)).pathname).slice(0, -1) + \""
+    }
+   ]
+  }
+ ]
+}
