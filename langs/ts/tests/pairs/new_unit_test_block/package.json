@@ -1,0 +1,12 @@
+{
+  "name": "test-block",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "test:evals": "vitest run --config evals.vitest.config.ts"
+  },
+  "devDependencies": {
+    "vitest": "^3.2.0"
+  }
+}

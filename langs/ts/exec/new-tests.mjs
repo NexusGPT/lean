@@ -14,6 +14,8 @@ import { Environment, BudgetError, render } from './fake.mjs';
 import { guardedCall } from './run.mjs';
 import { setVirtual } from './new-unit.mjs';
 import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
+import fs from 'node:fs';
+import { commandOf, readConfig } from './environment.mjs';
 
 // the specifiers the runner answers itself: the test frameworks' own modules
 export const TEST_MODULES = new Set(['vitest', '@jest/globals', 'bun:test', 'node:test', 'node:assert', 'assert', 'node:assert/strict', 'assert/strict', 'qunit']);
@@ -30,6 +32,136 @@ export function ofRunner(p, surface) {
   const g = /^global:([A-Za-z_$][\w$]*)(?:$|[.#(])/.exec(p);
   return !!g && surface.globals.has(g[1]);
 }
+// ----- (lane hs-eval-units, design/hs-eval-units.md) a unit that is a test: a callback a test-runner call registers -----
+// A callback handed to a registration call of the runner's API (`describe`, `it`, `test`, `suite`, their `.skip`/`.only`/
+// `.each(…)`/`.concurrent` members), whose callee is the runner's own binding (an import of a runner module or a name the
+// file never declares: the runner's global), in a file the repository's runner collects, runs only when the runner runs
+// it: it is checked as the runner checks it, by running the file's tests under the runner model and reading the tests the
+// callback registers (runTests `block`). The block is read off the unit's chain of holder calls (common.mjs callbackUnits:
+// `describe('a')#1/it('b')#1`): each step's kind (a suite or a test), its literal name and its order among the steps of
+// its scope with the same kind and name, which is the order the runner registers them in
+const SUITE_CALLS = new Set(['describe', 'suite', 'context', 'fdescribe', 'xdescribe']);
+const TEST_CALLS = new Set(['it', 'test', 'specify', 'fit', 'xit']);
+const peel = (n) => { while (n && (ts.isParenthesizedExpression(n) || ts.isAsExpression(n) || ts.isNonNullExpression(n) || ts.isSatisfiesExpression?.(n))) n = n.expression; return n; };
+// the runner binding a call's callee starts at (`describe`, `it.each(t)`, `test.skip`), with whether a table names its tests
+function runnerCallee(call) {
+  let e = peel(call.expression), each = false;
+  for (;;) {
+    if (ts.isCallExpression(e)) { e = peel(e.expression); continue; }
+    if (ts.isPropertyAccessExpression(e)) { if (e.name.text === 'each' || e.name.text === 'for') each = true; e = peel(e.expression); continue; }
+    if (ts.isTaggedTemplateExpression(e)) { each = true; e = peel(e.tag); continue; }
+    break;
+  }
+  if (!ts.isIdentifier(e)) return null;
+  const kind = SUITE_CALLS.has(e.text) ? 'suite' : TEST_CALLS.has(e.text) ? 'test' : null;
+  return kind ? { root: e, kind, each } : null;
+}
+// whether a name is the runner's in the file: imported from a runner module, or declared nowhere in it (a global)
+function runnersName(sf, name) {
+  for (const st of sf.statements) {
+    if (ts.isImportDeclaration(st) && st.importClause && ts.isStringLiteral(st.moduleSpecifier)) {
+      const c = st.importClause, own = RUNNER_MODULES.has(st.moduleSpecifier.text);
+      if (c.name?.text === name) return own;
+      const nb = c.namedBindings;
+      if (nb && ts.isNamedImports(nb)) for (const el of nb.elements) if (el.name.text === name) return own;
+      if (nb && ts.isNamespaceImport(nb) && nb.name.text === name) return own;
+    }
+  }
+  let declared = false;
+  const w = (n) => { if (declared) return; if ((ts.isVariableDeclaration(n) || ts.isFunctionDeclaration(n) || ts.isClassDeclaration(n) || ts.isParameter(n) || ts.isBindingElement(n) || ts.isImportEqualsDeclaration(n)) && n.name && ts.isIdentifier(n.name) && n.name.text === name) declared = true; else ts.forEachChild(n, w); };
+  w(sf);
+  return !declared;
+}
+const literalName = (n) => (n && (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) ? n.text : null);
+// the registration calls of a scope (a callback's body, or the file's top level), in source order, nested functions not
+// entered: the calls the runner meets when it runs that body
+function registrations(sf, scope) {
+  const out = [];
+  const w = (n) => {
+    if (n !== scope && (ts.isFunctionLike(n) || ts.isClassLike(n))) return;
+    if (ts.isCallExpression(n)) { const r = runnerCallee(n); if (r && runnersName(sf, r.root.text)) out.push({ call: n, ...r, name: literalName(n.arguments[0]) }); }
+    ts.forEachChild(n, w);
+  };
+  w(scope ?? sf);
+  return out;
+}
+// the block a unit registers: { steps: [{ kind, name, k }], line } when the unit is a callback a runner call registers,
+// { unmapped } when it is one whose tests no step names (a computed name, a table's), null when it is no runner callback
+export function runnerBlock(sf, u) {
+  if (broken('hs-eval-units') || !u || u.form !== 'callback' || !u.call) return null;
+  const chain = []; for (let x = u; x; x = x.enclosingUnit) chain.unshift(x);
+  const steps = [];
+  for (const x of chain) {
+    if (x.form !== 'callback' || !x.call || !ts.isCallExpression(x.call)) return null;
+    const r = runnerCallee(x.call);
+    if (!r || !runnersName(sf, r.root.text) || x.argumentIndex < 1) return null;
+    const name = literalName(x.call.arguments[0]);
+    if (r.each || name === null) return { unmapped: `${x.call.expression.getText(sf)}: its tests are named at run time (a computed name or a table), so no registration names the unit` };
+    const holder = x.enclosingUnit ? x.enclosingUnit.fn : null;
+    const k = registrations(sf, holder ? holder.body : null).filter((s) => s.kind === r.kind && s.name === name).findIndex((s) => s.call === x.call) + 1;
+    if (k < 1) return { unmapped: `${x.call.expression.getText(sf)}: its registration is not one its scope runs` };
+    steps.push({ kind: r.kind, name, k });
+  }
+  return { steps, line: sf.getLineAndCharacterOfPosition(u.call.getStart(sf)).line + 1 };
+}
+// whether a registered test is in the block: its suites are the block's steps (the block a suite), or its suites and its
+// own registration are (the block a test)
+function inBlock(t, steps) {
+  const scopes = []; for (let s = t.scope; s && s.name !== null; s = s.parent) scopes.unshift(s);
+  const last = steps[steps.length - 1];
+  const suites = last.kind === 'test' ? steps.slice(0, -1) : steps;
+  if (scopes.length < suites.length || (last.kind === 'test' && scopes.length !== suites.length)) return false;
+  if (!suites.every((st, i) => scopes[i].name === st.name && scopes[i].k === st.k)) return false;
+  return last.kind !== 'test' || (t.own === last.name && t.k === last.k);
+}
+// the file is one the repository's runner collects: by its name (`.test.`, `.spec.`, a `__tests__` folder), or by the
+// `include` of a config a test script of an ancestor manifest hands the runner (`vitest run --config evals/vitest.config.ts`,
+// whose include is `**/*.eval.ts`), read from the folder the command runs in. Returns the config that collects it (null
+// when its name does, or nothing does), with `collected`
+const TEST_NAME = /(?:^|[/\\])__tests__(?:[/\\]|$)|\.(?:spec|test)\./;
+export function collectedBy(file) {
+  const abs = path.resolve(file);
+  if (TEST_NAME.test(abs)) return { collected: true, config: null, via: 'name' };
+  if (broken('hs-eval-units-config')) return { collected: false, config: null };
+  const read = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
+  for (let d = path.dirname(abs), i = 0; i < 24; i++) {
+    const pj = read(path.join(d, 'package.json'));
+    const scripts = pj && typeof pj.scripts === 'object' && pj.scripts ? pj.scripts : {};
+    for (const [name, t] of Object.entries(scripts)) {
+      if (!/^test(?:$|[:_-])/.test(name) || typeof t !== 'string') continue;
+      for (const part of t.split(/&&|\|\||;/)) {
+        const c = commandOf(part); if (!c || (c.runner !== 'vitest' && c.runner !== 'jest')) continue;
+        const at = c.flags.findIndex((f) => f === '--config' || f === '-c'), given = at >= 0 ? c.flags[at + 1] : c.flags.find((f) => /^(?:--config|-c)=/.test(f))?.replace(/^[^=]*=/, '');
+        if (!given) continue;
+        const config = path.resolve(d, given);
+        let cfg; try { cfg = readConfig(config).default; } catch { continue; }
+        const block = c.runner === 'vitest' ? cfg?.test : cfg;
+        const globs = c.runner === 'vitest' ? block?.include : block?.testMatch;
+        if (!Array.isArray(globs)) continue;
+        const root = typeof (c.runner === 'vitest' ? cfg?.root : cfg?.rootDir) === 'string' ? path.resolve(path.dirname(config), c.runner === 'vitest' ? cfg.root : cfg.rootDir) : d;
+        const rel = path.relative(root, abs).split(path.sep).join('/');
+        if (!rel.startsWith('..') && globs.some((g) => typeof g === 'string' && globMatch(g.replace(/^<rootDir>\//, ''), rel))) return { collected: true, config, via: `the ${name} script of ${path.relative(d, path.join(d, 'package.json')) || 'package.json'}` };
+      }
+    }
+    if (fs.existsSync(path.join(d, '.git'))) break;
+    const up = path.dirname(d); if (up === d) break; d = up;
+  }
+  return { collected: false, config: null };
+}
+const globMatch = (g, rel) => {
+  let re = '', i = 0; const s = g.replace(/^\.\//, '');
+  while (i < s.length) {
+    const c = s[i];
+    if (s.startsWith('**/', i)) { re += '(?:.*/)?'; i += 3; }
+    else if (s.startsWith('**', i)) { re += '.*'; i += 2; }
+    else if (c === '*') { re += '[^/]*'; i++; }
+    else if (c === '?') { re += '[^/]'; i++; }
+    else if (c === '{') { const e = s.indexOf('}', i); if (e < 0) { re += '\\{'; i++; continue; } re += `(?:${s.slice(i + 1, e).split(',').map((a) => a.replace(/[.+^$()|[\]\\*?]/g, '\\$&')).join('|')})`; i = e + 1; }
+    else { re += /[.+^$()|[\]\\]/.test(c) ? '\\' + c : c; i++; }
+  }
+  return new RegExp(`^${re}$`).test(rel);
+};
+
 // a runner feature that replaces what an import or the clock means: the file's tests are not the code's behaviour alone
 const MOCKS = /\b(?:vi|jest)\s*\.\s*(mock|doMock|unmock|hoisted|stubGlobal|stubEnv|useFakeTimers|spyOn|mocked|importActual|importMock|setSystemTime)\b/;
 
@@ -392,16 +524,26 @@ function makeRunner(state, mocks = false) {
   let scope = root;
   const fullName = (s, name) => { const parts = []; for (let x = s; x && x.name !== null; x = x.parent) parts.unshift(x.name); return [...parts, name].join(' > '); };
   const format = (name, row, i) => { const args = Array.isArray(row) ? row : [row]; let k = 0; let out = String(name).replace(/%[sdifjop#%]/g, (m) => (m === '%%' ? '%' : m === '%#' ? String(i) : show(args[k++]).replace(/^"|"$/g, ''))); if (row && typeof row === 'object' && !Array.isArray(row)) out = out.replace(/\$([\w.]+)/g, (m, key) => show(key.split('.').reduce((o, p) => o?.[p], row)).replace(/^"|"$/g, '')); return out; };
-  const add = (name, fn, opts = {}) => { state.tests.push({ name: fullName(scope, String(name)), fn, scope, ...opts }); };
+  // (lane hs-eval-units) each registration's own name and its order among its scope's registrations of the same kind and
+  // name (`k`), as runnerBlock reads a unit's steps off the source
+  const order = (s, kind, name) => { const key = `${kind}\0${name}`; s.counts ??= new Map(); const k = (s.counts.get(key) ?? 0) + 1; s.counts.set(key, k); return k; };
+  // (lane hs-eval-units) and the world its file asked since the registration before it (a test registered or skipped on
+  // what `process.env` answered): a registration that rests on lean's world is no reading of the file's own run
+  const asked = () => { const tr = state.env?.trace; if (!tr) return null; const from = Math.min(state.registeredAt ?? 0, tr.length); state.registeredAt = tr.length; const xs = tr.slice(from).map(({ op, path: p }) => `${op} ${p}`); return xs.length ? [...new Set(xs)].slice(0, 6) : null; };
+  const add = (name, fn, opts = {}) => { const world = asked(); state.tests.push({ name: fullName(scope, String(name)), own: String(name), k: order(scope, 'test', String(name)), fn, scope, ...(world ? { registeredOn: world } : {}), ...opts }); };
   const each = (register) => (table) => (name, fn) => { if (!Array.isArray(table)) throw new Gap('a tagged-template .each table'); table.forEach((row, i) => register(format(name, row, i), Object.assign(function () { return fn.apply(this, Array.isArray(row) ? row : [row]); }, { source: fn }))); }; // a row's test is read by the text of the callback it runs
-  const test = (name, fn) => { if (typeof fn !== 'function') { if (fn && typeof fn === 'object') throw new Gap('test options'); add(name, null, { skipped: 'todo' }); return; } add(name, fn); };
+  // (lane hs-eval-units) vitest's options form, `test(name, { timeout, skip, todo, … }, fn)`: the callback is the third
+  // argument, `skip`/`todo` mark it so, any other option (a timeout, retries, meta) changes nothing the model reads;
+  // `test(name, fn, timeout)` as before. LEAN_BREAK=hs-eval-units-options: an options object is not modelled, as before
+  const optioned = (fn, more) => (fn && typeof fn === 'object' && !Array.isArray(fn) && !broken('hs-eval-units-options') ? { opts: fn, fn: more } : { opts: null, fn });
+  const test = (name, a, b) => { const { opts, fn } = optioned(a, b); if (typeof fn !== 'function') { if (a && typeof a === 'object') throw new Gap('test options'); add(name, null, { skipped: 'todo' }); return; } if (opts?.skip || opts?.todo) { add(name, null, { skipped: opts.todo ? 'todo' : 'skip' }); return; } if (opts?.fails) throw new Gap('test.fails'); add(name, fn); };
   test.skip = (name) => add(name, null, { skipped: 'skip' }); test.todo = (name) => add(name, null, { skipped: 'todo' });
   test.only = test; test.concurrent = test; test.sequential = test;
   test.each = each(test); test.skip.each = () => (name) => add(name, null, { skipped: 'skip' }); test.only.each = test.each;
   test.skipIf = (c) => (c ? test.skip : test); test.runIf = (c) => (c ? test : test.skip);
   test.fails = () => { throw new Gap('test.fails'); };
-  const describe = (name, fn) => { if (typeof fn !== 'function') { if (fn && typeof fn === 'object') throw new Gap('describe options'); return; } const s = { name: String(name), parent: scope, hooks: { beforeAll: [], beforeEach: [], afterEach: [], afterAll: [] }, ran: false }; const was = scope; scope = s; try { const r = fn(); if (r && typeof r.then === 'function') throw new Gap('an async describe body'); } finally { scope = was; } };
-  describe.skip = () => {}; describe.only = describe; describe.concurrent = describe; describe.sequential = describe; describe.todo = () => {};
+  const describe = (name, a, b) => { const { opts, fn } = optioned(a, b); if (opts?.skip || opts?.todo) { order(scope, 'suite', String(name)); return; } if (typeof fn !== 'function') { if (fn && typeof fn === 'object') throw new Gap('describe options'); return; } const s = { name: String(name), k: order(scope, 'suite', String(name)), parent: scope, hooks: { beforeAll: [], beforeEach: [], afterEach: [], afterAll: [] }, ran: false }; const was = scope; scope = s; if (state.env?.trace) state.registeredAt = state.env.trace.length; try { const r = fn(); if (r && typeof r.then === 'function') throw new Gap('an async describe body'); } finally { scope = was; } };
+  describe.skip = (name) => { order(scope, 'suite', String(name)); }; describe.only = describe; describe.concurrent = describe; describe.sequential = describe; describe.todo = () => {};
   describe.each = each(describe); describe.skipIf = (c) => (c ? describe.skip : describe); describe.runIf = (c) => (c ? describe : describe.skip);
   const hook = (kind) => (fn) => { scope.hooks[kind].push(fn); };
   const spies = { fn: makeSpy, isMockFunction: spied }; // (lane w9am) the spy; every other member is a feature not modelled
@@ -495,13 +637,16 @@ const namesIn = (fn, names) => { let src; try { src = Function.prototype.toStrin
 // not modelled under the observation either, as it is not for the PR-test records
 // `runnerKind` (lane w9cs3): the runner whose reading of a matcher differs where the runners differ (vitest reads
 // `toThrow("")` as an empty message, vitest#6618; jest as any message); null: jest's reading, as before
-export async function runTests({ candidate, aliases = [], unit, testFiles, texts = null, ms = 2000, seed = 1, load, graphWorld, options, mocks = false, observe = null, runnerKind = null }) {
+export async function runTests({ candidate, aliases = [], unit, testFiles, texts = null, ms = 2000, seed = 1, load, graphWorld, options, mocks = false, observe = null, runnerKind = null, block = null, named = null }) {
   const records = [], summary = { files: 0, selected: 0, passed: 0, failed: 0, notModelled: 0, world: 0, unsettled: 0, skipped: 0, tests: 0 };
+  const ran = []; // (lane hs-eval-units) the block's tests, each with its outcome, in the order the runner ran them
   const cover = (file, reason, tests) => records.push({ kind: 'new:coverage', phase: 'test', file: path.basename(file), reason, ...(tests ? { tests } : {}) });
   for (const file of testFiles) {
     let text; try { text = texts?.get(file) ?? (await import('node:fs')).readFileSync(file, 'utf8'); } catch (e) { cover(file, `unreadable: ${e.message}`); continue; }
     if (texts?.has(file)) setVirtual(file, text); // a proposed test (new-test.mjs): its module compiles from its text
-    const sel = selection(file, text, [candidate, ...aliases], unit, options) ?? (observe ? { names: new Set(), all: true, dynamic: [], mock: MOCKS.exec(text)?.[0] ?? null } : null);
+    // (lane hs-eval-units) the unit is a block of the file's own tests: the tests it registers are the ones read
+    const own = block && path.resolve(file) === path.resolve(candidate);
+    const sel = own ? { names: new Set(), all: false, dynamic: [], mock: MOCKS.exec(text)?.[0] ?? null } : selection(file, text, [candidate, ...aliases], unit, options) ?? (observe ? { names: new Set(), all: true, dynamic: [], mock: MOCKS.exec(text)?.[0] ?? null } : null);
     if (!sel) continue; // the file does not import the unit
     if (observe) sel.all = true; // an observation: every test of the file
     summary.files++;
@@ -509,6 +654,8 @@ export async function runTests({ candidate, aliases = [], unit, testFiles, texts
     const state = { tests: [], assertions: 0, global: null, mocked: null, waits: [], runnerKind };
     const runner = makeRunner(state, mocks);
     const env = new Environment(seed * 7919 + 104729);
+    if (named) env.environmentNamed = named;
+    if (block) state.env = env; // (lane hs-eval-units) the config that collects the file, which its environment is read from
     if (observe) { observe.api.state.env = env; observe.api.state.test = null; }
     let loaded;
     try {
@@ -531,9 +678,9 @@ export async function runTests({ candidate, aliases = [], unit, testFiles, texts
     const selected = [];
     for (const t of state.tests) {
       const scopes = chain(t.scope);
-      const named = !!t.fn && (sel.all || namesIn(t.fn, sel.names) || importsIn(t.fn, sel.dynamic) || scopes.some((s) => [...s.hooks.beforeAll, ...s.hooks.beforeEach, ...s.hooks.afterEach].some((h) => namesIn(h, sel.names) || importsIn(h, sel.dynamic))));
+      const named = own ? inBlock(t, block.steps) : !!t.fn && (sel.all || namesIn(t.fn, sel.names) || importsIn(t.fn, sel.dynamic) || scopes.some((s) => [...s.hooks.beforeAll, ...s.hooks.beforeEach, ...s.hooks.afterEach].some((h) => namesIn(h, sel.names) || importsIn(h, sel.dynamic))));
       if (named) summary.selected++;
-      if (!t.fn) { if (named) summary.skipped++; continue; }
+      if (!t.fn) { if (named) { summary.skipped++; if (own) ran.push({ test: t.name, outcome: t.skipped ?? 'skip', ...(t.registeredOn ? { registeredOn: t.registeredOn } : {}) }); } continue; }
       env.trace.length = 0; env.pending.length = 0;
       if (observe) { observe.api.state.test = t.name; summary.tests++; }
       let outcome, after = false;
@@ -558,6 +705,7 @@ export async function runTests({ candidate, aliases = [], unit, testFiles, texts
       const world = broken('closed-test') ? null : tainted ?? (env.trace.length ? env.trace.slice(0, 3).map(({ op, path: p }) => `${op} ${p}`).join('; ') : null);
       if (env.trace.length && !tainted) tainted = `an earlier test or hook reached the world (${env.trace[0].op} ${env.trace[0].path})`;
       if (!named) continue;
+      if (own) ran.push({ test: t.name, ...(t.registeredOn ? { registeredOn: t.registeredOn } : {}), outcome: world && !outcome.passed ? 'world' : outcome.passed ? 'passed' : outcome.unsettled ? 'unsettled' : outcome.gap ? 'not modelled' : 'failed', ...(world && !outcome.passed ? { world } : outcome.gap ? { gap: outcome.gap } : {}) });
       if (world && !outcome.passed) { summary.world++; selected.push({ test: t.name, world }); continue; }
       if (outcome.passed) { summary.passed++; continue; }
       if (outcome.unsettled) { summary.unsettled++; selected.push({ test: t.name, unsettled: true }); continue; }
@@ -565,12 +713,12 @@ export async function runTests({ candidate, aliases = [], unit, testFiles, texts
       summary.failed++;
       if (observe) continue; // an observation judges no test: the calls it made are its record
       const e = outcome.failed;
-      records.push({ kind: 'new:test', file: path.basename(file), test: t.name, error: e instanceof Failure ? { assertion: e.message } : e && typeof e === 'object' && typeof e.message === 'string' ? { name: String(e.name ?? 'Error'), message: render(e.message.slice(0, 300)) } : render(e), claim: 'this test, which the PR adds and which names the unit, fails when run against the candidate (under lean\'s runner model, the run asking nothing of the world)' });
+      records.push({ kind: 'new:test', file: path.basename(file), test: t.name, error: e instanceof Failure ? { assertion: e.message } : e && typeof e === 'object' && typeof e.message === 'string' ? { name: String(e.name ?? 'Error'), message: render(e.message.slice(0, 300)) } : render(e), claim: own ? 'this test, which the unit registers (a callback a test-runner call is handed), fails when its file runs under lean\'s runner model, the run asking nothing of the world' : 'this test, which the PR adds and which names the unit, fails when run against the candidate (under lean\'s runner model, the run asking nothing of the world)' });
     }
     const gaps = selected.filter((x) => x.gap), worlds = selected.filter((x) => x.world), unsettled = selected.filter((x) => x.unsettled);
     if (gaps.length) cover(file, `not modelled: ${[...new Set(gaps.map((x) => x.gap))].slice(0, 3).join(', ')}`, gaps.length);
     if (worlds.length) cover(file, `the test reached the world: ${worlds[0].world}`, worlds.length);
     if (unsettled.length) cover(file, 'the test did not settle within its bound', unsettled.length);
   }
-  return { records, summary };
+  return { records, summary, ...(block ? { block: ran } : {}) };
 }

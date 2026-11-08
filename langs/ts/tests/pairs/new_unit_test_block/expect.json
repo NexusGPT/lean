@@ -1,0 +1,36 @@
+{
+  "why": "lane hs-eval-units (design/hs-eval-units.md): a unit that is a block of tests, a callback handed to a test-runner registration call (`describe`, `it`) in a file the repository's runner collects, has no parent here and is checked as the runner checks it: its file's tests run under lean's runner model (exec/new-tests.mjs runTests `block`), the tests it registers are read with their outcomes (new:test-block) and each failure, in a run that asked nothing of the world, is new:test. checks.eval.ts is collected by the include of the config the `test:evals` script hands vitest (`--config evals.vitest.config.ts`, `**/*.eval.ts`); sum.test.ts by its name. describe('sum')#1's second test, written in vitest's options form `it(name, { timeout }, fn)`, expects sum(1, -2) to be 1 and it is -1; its skipped test is read as skipped; the tests of describe('sum again') and the top-level it are not the block's. it('adds itself')#1 is a block of one test. Before the rule: describe('sum')#1 of checks.eval.ts is ASK `not callable` (the new-unit loader reaches a callback through its holder, and no runner calls the holder's callback), describe('sum')#1 of sum.test.ts ASK(test module). LEAN_BREAK=hs-eval-units: both as before. LEAN_BREAK=hs-eval-units-config: the eval file is not collected (its name is no test name), so its units are `not callable` again; sum.test.ts keeps its block. LEAN_BREAK=hs-eval-units-options: `it(name, { timeout }, fn)` is not modelled, the file does not load and no test of it is read.",
+  "candidateOnly": [
+    {
+      "file": "checks.eval.ts",
+      "unit": "describe('sum')#1",
+      "verdict": "NEW",
+      "records": [
+        { "kind": "new:test", "file": "checks.eval.ts", "test": "sum > adds a negative", "error": { "assertion": "expected -1 to be 1" } },
+        { "kind": "new:test-block", "block": "suite \"sum\"", "line": 4, "config": "evals.vitest.config.ts", "tests": [
+          { "test": "sum > adds two numbers", "outcome": "passed" },
+          { "test": "sum > adds a negative", "outcome": "failed" },
+          { "test": "sum > adds later", "outcome": "skip" }
+        ] }
+      ]
+    },
+    {
+      "file": "checks.eval.ts",
+      "unit": "it('adds itself')#1",
+      "verdict": "NEW",
+      "records": [
+        { "kind": "new:test", "test": "adds itself", "error": { "assertion": "expected 4 to be 5" } },
+        { "kind": "new:test-block", "block": "test \"adds itself\"", "line": 22, "tests": [{ "test": "adds itself", "outcome": "failed" }] }
+      ]
+    },
+    {
+      "file": "sum.test.ts",
+      "unit": "describe('sum')#1",
+      "verdict": "NEW",
+      "records": [
+        { "kind": "new:test", "file": "sum.test.ts", "test": "sum > adds two numbers", "error": { "assertion": "expected 5 to be 6" } },
+        { "kind": "new:test-block", "block": "suite \"sum\"", "tests": [{ "test": "sum > adds two numbers", "outcome": "failed" }] }
+      ]
+    }
+  ]
+}
