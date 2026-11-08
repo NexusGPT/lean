@@ -850,7 +850,13 @@ export function stubsOf(kept, dialect, imported = new Map(), { typed = false, li
   const D = dialect === 'jest' ? 'jest' : 'vi', plain = dialect === 'node:test' || dialect === 'mocha';
   const M = !!mocks && dialect === 'node:test', mocked = []; // (lane hs-runner-manifest) node:test's module mocks; the mock functions reset after each case
   const modules = new Map(); const used = new Set();
-  for (const c of kept) for (const a of c.worldAnswers ?? []) { out.surfaces.add(a.kind === 'module' ? `module:${a.spec}` : a.kind === 'global' ? `global:${a.name}` : a.kind === 'member' ? `member:${a.global}.${a.member}` : a.kind === 'clock' ? 'clock' : a.kind === 'input' ? 'input' : a.kind === 'env' ? 'env' : a.kind === 'method' ? `method this.${a.name}` : 'Math.random'); if (a.kind === 'module') { const m = modules.get(a.spec) ?? new Set(imported.get(a.spec) ?? []); m.add(a.member); modules.set(a.spec, m); } }
+  // (lane hs-load-closers-2, design/hs-load-closers-2-mock-names.md) a package's module mock holds every name the run's
+  // importers bind from it (`links`: the unit's file and every other module the run linked, a module the call imports
+  // dynamically among them), as the unit's own imports were held: the runner links each importer against the mock, and
+  // a name it lacks fails the import (`does not provide an export named …`). LEAN_BREAK=hs-load-closers-2-mock-names: the
+  // unit's file's names alone, as before
+  const boundBy = (spec) => (broken('hs-load-closers-2-mock-names') ? [] : [...(links.get(spec) ?? [])].filter((x) => x !== 'default' && ident(x)));
+  for (const c of kept) for (const a of c.worldAnswers ?? []) { out.surfaces.add(a.kind === 'module' ? `module:${a.spec}` : a.kind === 'global' ? `global:${a.name}` : a.kind === 'member' ? `member:${a.global}.${a.member}` : a.kind === 'clock' ? 'clock' : a.kind === 'input' ? 'input' : a.kind === 'env' ? 'env' : a.kind === 'method' ? `method this.${a.name}` : 'Math.random'); if (a.kind === 'module') { const m = modules.get(a.spec) ?? new Set([...(imported.get(a.spec) ?? []), ...boundBy(a.spec)]); m.add(a.member); modules.set(a.spec, m); } }
   // (lane w9cq) a package stubbed at load (loadsOf): handles of lean's kind for every name its importers bind, a mock for
   // each member a case calls; its alias is imported when a case calls a member or a bound handle is a member of it
   const loaded = new Set(kept.flatMap((c) => [...(c.loads ?? [])]));
