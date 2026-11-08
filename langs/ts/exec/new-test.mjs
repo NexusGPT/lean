@@ -14,15 +14,15 @@ import { environmentOf, ownRun, namingRun, siblingRun } from './environment.mjs'
 import { inputsFor } from './gen.mjs';
 import { edgeInput, member } from './declared.mjs';
 import { HANDED_CALL } from './spec.mjs';
-import { pickUnit, observe, treeOf } from './run.mjs';
+import { pickUnit, observe, treeOf, worldEditsOf } from './run.mjs';
 import { Environment, render } from './fake.mjs';
 import { sitesOf, mutate } from './mutate.mjs';
 import { setVirtual, callbackCalls, handedDraws, requestsOf, exportKind, classExport, freshInput, resumeReach } from './new-unit.mjs';
-import { ts } from '../common.mjs';
+import { ts, topLevelFunctions } from '../common.mjs';
 import { CLOCK_EPOCH } from './record.mjs';
 import { clockBound } from './cpu-clock.mjs'; // (lane w9cx) the mutant loop's bound is CPU time of the thread
 import { addInput, statementTable, summaryOf } from './behaviour.mjs'; // (lane w9ct) the behaviour record the writer prints (design/w9ct-behaviour-records.md)
-import { searchInputs, applyRecipe, recipeText } from './search.mjs'; // (lane w3d) the reach search of the pair path, on the unit's own statements (design/w3d-writer-reach.md)
+import { searchInputs, applyRecipe, recipeText, changesOf } from './search.mjs'; // (lane w3d) the reach search of the pair path, on the unit's own statements (design/w3d-writer-reach.md)
 
 export const CASES = 12; // the cases a proposed test holds at most (design/constants.md)
 export const MUTANTS = 24; // the mutants planted in the unit at most, every kind once first (design/constants.md)
@@ -1444,6 +1444,7 @@ async function replayCase(virtual, c, { spec, seed, ms, load, handedParams = nul
     env.argPool = inputs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake);
     env.callAnswers = new Map(); handedDraws(env, c.via ? c.via.spec?.handedParams ?? null : handedParams);
     const kinds = worldKinds(c.recipe); if (kinds.length) env.worldSet = new Map(kinds);
+    if (c.survivor) { env.worldEdits = worldEditsOf(c.recipe); if (env.worldEdits) for (const [p, v] of env.cache) if (env.worldEdits.has(p)) env.cache.set(p, env.edited(p, v)); } // (lane hs-survivor-search) a survivor case's world changes (a meet), as its run applied them (new-unit.mjs applyWorldEdits)
     try { o = await observe({ env, unit: picked }, callSpec, inputs, ms); } catch (e) { return { how: `the run failed: ${String(e?.message ?? e).slice(0, 80)}` }; }
   }
   if (o.harness) return { how: 'out of its bound' };
@@ -1723,11 +1724,30 @@ async function reachSearch({ searchOwn, listed, usable, cases, admit, seed }) {
 // usable cases (re-observed, self-checked, stubbed as every case is). Within what the mutant loop's bound leaves
 // (KILL_MS, the loop's own clock) and at most SURVIVOR_TRIES runs per survivor; a survivor no move tells apart stays
 // listed. The kill count stays reported, never required. LEAN_BREAK=hs-survivor-search: no survivor is searched;
-// hs-survivor-search-faults: no world call made to fail; hs-survivor-search-literals: no input change to a guard's literal
+// hs-survivor-search-faults: no world call made to fail; hs-survivor-search-literals: no input change to a literal;
+// hs-survivor-search-meets: a start's meets are not read first (only those its search already recorded)
 export const SURVIVOR_INDEX = 950000; // a survivor case's index: past the reach search's (SEARCH_INDEX)
 export const SURVIVOR_TRIES = 24; // the runs one survivor's search may make (design/hs-survivor-search.md)
 export const SURVIVOR_STARTS = 3; // the usable cases a survivor's search starts from
 const statementOf = (listed, at, line) => { let best = null; for (const t of listed) { const l = at(t); if (typeof l === 'number' && l <= line && (best === null || l >= at(best))) best = t; } return best; };
+// the literals the input moves take (search.mjs changesOf `lits`): the unit's own strings and numbers, those on the
+// survivor's lines first (`near`, tier 0: the literal a mutated condition compares, the one a mutated string holds). Syntax only
+export function siteLiterals(candidate, unit, lines) {
+  let sf; try { sf = ts.createSourceFile(candidate, fs.readFileSync(candidate, 'utf8'), ts.ScriptTarget.Latest, true); } catch { return null; }
+  const u = topLevelFunctions(sf).get(unit), node = u && (u.node ?? u.fn); if (!node) return null;
+  const strings = new Set(), numbers = new Set(), near = { strings: new Set(), numbers: new Set() };
+  const lineOf = (n) => sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1;
+  const walk = (n) => {
+    const on = lineOf(n) >= lines[0] && lineOf(n) <= lines[1];
+    if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) { strings.add(n.text); if (on) near.strings.add(n.text); }
+    else if (ts.isNumericLiteral(n)) { const v = ts.isPrefixUnaryExpression(n.parent) && n.parent.operator === ts.SyntaxKind.MinusToken ? -Number(n.text) : Number(n.text); numbers.add(v); if (on) near.numbers.add(v); }
+    ts.forEachChild(n, walk);
+  };
+  walk(node);
+  return { strings: [...strings], numbers: [...numbers], near: { strings: [...near.strings], numbers: [...near.numbers] } };
+}
+// the mutant kinds that change what a condition decides: their input moves come before the world's
+const CONDITION_KINDS = new Set(['operator', 'boundary', 'negated-if', 'boolean', 'unary', 'nullish', 'coalesce']);
 // the world moves of a case: each call it made, in its order, made to fail; a call the seeded draw made fail, taken back
 export function faultMoves(c) {
   const out = [], n = new Map(), seen = new Set(), trace = c.world?.trace ?? [];
@@ -1741,7 +1761,7 @@ export function faultMoves(c) {
   }
   return out;
 }
-async function survivorSearch({ kills, usable, rerun, admit, prepare, sameLoad, replay, searchOwn, listed, at }) {
+async function survivorSearch({ kills, usable, rerun, admit, prepare, sameLoad, replay, searchOwn, listed, at, candidate, unit, seed }) {
   const alive = (kills?.planted ?? []).filter((m) => m.killer === null && !m.load && m.virtual);
   if (!alive.length || broken('hs-survivor-search')) return null;
   const clock = kills.clock, found = []; let tried = 0, refused = 0, unsettled = 0, stop = null;
@@ -1750,13 +1770,25 @@ async function survivorSearch({ kills, usable, rerun, admit, prepare, sameLoad, 
     if (m.killer !== null) continue; // told apart by a case an earlier survivor's search kept
     if (clock?.over()) { stop = 'the mutant loop\'s bound'; break; }
     const t = statementOf(listed, at, m.lines[0]);
-    const starts = [...usable.filter((c) => t && c.reached?.includes(t)), ...usable.filter((c) => !(t && c.reached?.includes(t)))].filter((c) => !c.script && !c.replay && !c.receiver).slice(0, SURVIVOR_STARTS);
-    let literals = null; if (searchOwn && !searchOwn.member && t) { try { literals = searchOwn.plan([t]).literals; } catch { literals = null; } }
+    const member = !!searchOwn?.member; // (lane hs-member-search) a member's cases are its receiver draws, its search's runs take them again
+    const starts = [...usable.filter((c) => t && c.reached?.includes(t)), ...usable.filter((c) => !(t && c.reached?.includes(t)))].filter((c) => !c.script && (member ? !c.via : !c.replay && !c.receiver)).slice(0, SURVIVOR_STARTS);
+    const literals = broken('hs-survivor-search-literals') ? null : siteLiterals(candidate, unit, m.lines);
     let n = 0;
     search: for (const s of starts) {
-      const from = s.draw ?? s.i, base = s.recipe?.changes ?? [];
-      const moves = broken('hs-survivor-search-faults') ? [] : faultMoves(s);
-      if (literals && !s.via && !broken('hs-survivor-search-literals')) { try { moves.push(...((await searchOwn.changes({ from, changes: base }, literals)) ?? []).filter((c) => c.tier === 0)); } catch { /* no input change */ } }
+      const from = member ? s.i : s.draw ?? s.i, base = s.recipe?.changes ?? [];
+      const world = broken('hs-survivor-search-faults') ? [] : faultMoves(s), inputs = [];
+      // the input's leaves set to those literals (tiers 0 and 1, in order): the unit's own draw through its search
+      // (ownSearch.changes, its meets among them), a caller's draw by the caller's declared parameters
+      if (literals) {
+        try {
+          // the start run once through the search first, so its meets are recorded (a compared pair that did not meet, a
+          // world answer that meets it: search.mjs meetValues, worldMeetChanges), the meet changes first (MEET_TIER)
+          if (!s.via && searchOwn) { if (member && s.meets) searchOwn.startMeets?.(from, s.meets); if (!broken('hs-survivor-search-meets') && n < SURVIVOR_TRIES) { n++; tried++; try { await searchOwn.run({ from, changes: base }); } catch { /* the start's meets unread */ } } inputs.push(...((await searchOwn.changes({ from, changes: base }, literals)) ?? [])); }
+          else if (s.via && !s.via.member && s.via.spec?.params) { const env = Environment.writer(seed, from); env.shapes = s.via.spec; const drawn = inputsFor(s.via.spec, seed, from, env), xs = freshInput(s.step ? edgeInput(drawn, s.step) : drawn); if (applyRecipe(xs, { from, changes: base })) inputs.push(...changesOf(xs, s.via.spec.params, s.via.spec.defs ?? {}, literals, { lists: true })); }
+        } catch { /* no input change */ }
+      }
+      const lit = inputs.filter((c) => c.tier <= 1).sort((a, b) => a.tier - b.tier);
+      const moves = CONDITION_KINDS.has(m.kind) ? [...lit, ...world] : [...world, ...lit];
       for (const mv of moves) {
         if (n >= SURVIVOR_TRIES) break search;
         if (clock?.over()) { stop = 'the mutant loop\'s bound'; break search; }
@@ -1764,8 +1796,8 @@ async function survivorSearch({ kills, usable, rerun, admit, prepare, sameLoad, 
         const recipe = { from, changes: [...base.filter((c) => JSON.stringify(c.at) !== JSON.stringify(mv.at)), mv] };
         let a; try { a = await rerun(s, recipe); } catch { a = null; }
         if (!a || a.world?.pending?.length) continue;
-        Object.assign(a, { i: SURVIVOR_INDEX + found.length, draw: from, step: s.step ?? null, recipe, search: recipeText(recipe), ...(s.via ? { via: s.via, isAsync: !!a.thenable || !!s.via.spec?.isAsync } : {}) });
-        prepare(a);
+        Object.assign(a, { i: SURVIVOR_INDEX + found.length, ...(member ? {} : { draw: from, step: s.step ?? null }), recipe, search: recipeText(recipe), ...(s.via ? { via: s.via, isAsync: !!a.thenable || !!s.via.spec?.isAsync } : {}) });
+        Object.defineProperty(a, 'survivor', { value: true, enumerable: false }); prepare(a);
         if (!admit(a, false) || !sameLoad(a)) { refused++; continue; }
         const k = await replay(m.virtual, a); if (!k || k.load) continue; // the survivor gives this case too
         if ((await replay(null, a)) !== null) { unsettled++; continue; } // not the same case again on the unit: never kept
@@ -2057,14 +2089,13 @@ export async function writeNewTest({ candidate, sourceName = null, unit, spec, d
   // (lane hs-survivor-search) each surviving mutant searched for a case that tells it apart (survivorSearch): the case
   // drawn again with a move, through the caller it came by or the unit's own run; joined to the usable cases
   const loadKey = (c) => (c.loads && c.load?.answers?.length && !broken('w9do-load-answers') ? JSON.stringify(c.load.answers) : '');
-  const rerun = async (c, recipe) => (c.via && !c.via.member ? (await drawCaller?.(c.via.name, recipe))?.cases?.[0] ?? null : !c.via && searchOwn && !searchOwn.member ? (await searchOwn.run(recipe))?.case ?? null : null);
+  const rerun = async (c, recipe) => (c.via && !c.via.member ? (await drawCaller?.(c.via.name, recipe))?.cases?.[0] ?? null : !c.via && searchOwn ? (await searchOwn.run(recipe))?.case ?? null : null);
   const prepare = (c) => { c.runner = runnerSurface ?? (c.world ? runnerSurfaceOf(candidate) : null); c.drives = runnerDrives(c.drives, { trace: c.world?.trace, answers: c.world?.answers, outcome: c.outcome }, c.runner); };
-  const told = !scripted && !own ? await survivorSearch({ kills, usable, rerun, admit, prepare, sameLoad: (c) => loadKey(c) === loadKey(usable[0]), replay: (virtual, c) => replayCase(virtual ?? candidate, c, { spec, seed, ms, load, handedParams, scripted }), searchOwn, listed, at }) : null;
+  const told = !scripted && (!own || searchOwn?.member) ? await survivorSearch({ kills, usable, rerun, admit, prepare, sameLoad: (c) => loadKey(c) === loadKey(usable[0]), replay: (virtual, c) => replayCase(virtual ?? candidate, c, { spec, seed, ms, load, handedParams, scripted }), searchOwn, listed, at, candidate, unit, seed }) : null;
   if (told) for (const c of told.cases) {
     usable.push(c);
     if (behaviourRecord) addInput(behaviourRecord, { i: c.i, family: 'search', step: c.step ?? null, args: c.args ?? null, receiver: null, admitted: 'yes', outcome: Object.hasOwn(c.outcome ?? {}, 'threw') ? { threw: c.outcome.threw } : { returned: c.outcome?.returned }, completed: c.reached ?? null, taken: c.taken ?? null, asked: !!c.world, search: c.search });
-    for (const t of c.reached ?? []) reachedAny.add(t);
-  }
+  } // a survivor case never raises the bar (reachedAny): it may be dropped below, and the test it leaves is held to the bar it had
   let kept = selectCases(usable, listed, kills);
   if (reobserving) while (await reobserve(kept)) { // a killer or a distinct error dropped: the mutants run again on the cases left
     if (!usable.length) return noneLeft();
@@ -2104,7 +2135,7 @@ export async function writeNewTest({ candidate, sourceName = null, unit, spec, d
   // directly as for one reached through a caller or its receiver. LEAN_BREAK=w9et-bar-reachable: every listed statement
   // of a unit called directly is the bar, as before (a dead or unreachable statement left the unit with no test)
   const strict = !(through || ownReach) && broken('w9et-bar-reachable');
-  const missed = listed.filter((t) => !reached.has(t) && (strict || reachedAny.has(t))), unreached = listed.filter((t) => !reachedAny.has(t));
+  const missed = listed.filter((t) => !reached.has(t) && (strict || reachedAny.has(t))), unreached = listed.filter((t) => !reachedAny.has(t) && !reached.has(t)); // (lane hs-survivor-search) a kept survivor case's statements are reached
   let built;
   try { built = textOf(kept); }
   catch (e) { return cover(`no source for a case: ${String(e?.message ?? e).slice(0, 160)}`); }

@@ -23,19 +23,25 @@ Each survivor is a pair: the unit and its own mutant. After the mutant loop, for
 1. **World moves** (faultMoves; the moves of search.mjs searchWorld/unblockChanges/catchTries, fake.mjs faultDraw): from a
    usable case, each world call it made, in the order it made them, made to fail (`fault:<path>()#k := fault`); a call
    the seeded draw made fail is taken back (`:= ok`). An earlier step fails where the case failed later or not at all.
-2. **Input moves** (a unit with its own search, new-unit.mjs ownSearch): the input's leaf changes to the literals of the
-   conditions guarding the survivor's statement (ownSearch.plan of that statement, tier 0 of search.mjs changesOf).
+2. **Input moves**: the input's leaves set to the unit's literals, those on the survivor's own lines first (siteLiterals:
+   syntax, `near` = tier 0, the unit's others tier 1; search.mjs changesOf). A unit with its own search (new-unit.mjs
+   ownSearch, memberSearch) runs the start once through it first, so the start's meets are recorded and its changes
+   lead with them (a world answer set to the value a condition compares it with, MEET_TIER); a case through an
+   exported caller changes the caller's draw by the caller's declared parameters. For a mutant of a condition
+   (operator, boundary, negated-if, boolean, unary, nullish, coalesce) the input moves come before the world's.
 
 The starts are the usable cases that complete the survivor's statement, then the others (at most SURVIVOR_STARTS = 3); a
 run is the case's draw again with the move: through the exported caller it came by (new-unit.mjs callerCases `recipe`,
 one draw) or the unit's own run (ownSearch.run). The world-kind changes are set on the writer's environment as the pair
 path's mountSides sets them (new-unit.mjs applyWorldEdits → `env.worldSet`; the mutant loop's replay the same,
-replayCase `worldKinds`). A run is kept when:
+replayCase `worldKinds`), and a survivor case's world edits (a meet) are applied on its replay as its run applied them
+(the replay of the reach search's cases still applies none: unchanged here). A run is kept when:
 
 - the writer's gates admit it as every case (admit: its world restated by stubs, its outcome printable), its load answers
   as the test's do (one import per test, lane w9do);
 - its replay on the survivor tells them apart (replayCase: the mutant loop's own comparison of outcome, requests,
   callbacks, drives), and its replay on the unit gives it again (replayCase null);
+- its statements never raise the unit's bar (a dropped case leaves the test held to the bar it had);
 - the test holding it passes lean's runner model (the self-check, before the final one; else the search's cases are
   dropped, their kills taken back, `searched.dropped` and the first failure named).
 
@@ -57,7 +63,8 @@ world-kind changes. killsOf's per-case replay is `replayCase(virtual, c)`, the s
 
 - `hs-survivor-search`: no survivor is searched (both pairs red).
 - `hs-survivor-search-faults`: no world call is made to fail (new_unit_test_survivor_fault red).
-- `hs-survivor-search-literals`: no input change to a guard's literal (new_unit_test_survivor_literal red).
+- `hs-survivor-search-literals`: no input change to a literal (new_unit_test_survivor_literal red).
+- `hs-survivor-search-meets`: a start's meets are not read first (no meet change unless the reach search ran that start).
 - `hs-survivor-search-check`: the search's cases stay even when the test with them fails lean's runner model.
 
 ## Pairs
