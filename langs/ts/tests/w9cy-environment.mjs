@@ -46,10 +46,10 @@ const envRow = (b) => b.bound?.environment?.[0] ?? null;
 const newEnv = (v) => (v.certificate?.newUnit?.records ?? []).find((r) => r.kind === 'new:environment')?.environment ?? null;
 
 const checks = [
-  ['w9cy-environment-kind', 'jsdom and globals: true in the vitest config: a load-time read of navigator (which the platform set leaves to the sandbox) and a beforeEach call load, heading WITNESS, sameHeading PASS-bounded, the row says kind jsdom and the names read; the new-unit path: heading NEW', (m) => {
+  ['w9cy-environment-kind', 'jsdom and globals: true in the vitest config: a load-time read of navigator.language (navigator: a platform object under a browser kind since lane hs-world-globals, answered by the typed fake, so not among the environment\x27s names read) and a beforeEach call load, heading WITNESS, sameHeading PASS-bounded, the row says kind jsdom and the names read (beforeEach, not navigator); the new-unit path: heading NEW', (m) => {
     const h = laneB('env_jsdom_document', 'heading', m), s = laneB('env_jsdom_document', 'sameHeading', m), n = newUnit('env_jsdom_document', 'heading', m);
     const row = envRow(h), ne = newEnv(n);
-    const ok = h.verdict === 'WITNESS' && s.verdict === 'PASS-bounded' && row?.kind === 'jsdom' && row?.runner === 'vitest' && row?.globals?.hostObjects > 100 && row?.globals?.runner === 15 && (row?.globalsRead ?? []).includes('navigator') && (row?.globalsRead ?? []).includes('beforeEach') && n.verdict === 'NEW' && ne?.kind === 'jsdom';
+    const ok = h.verdict === 'WITNESS' && s.verdict === 'PASS-bounded' && row?.kind === 'jsdom' && row?.runner === 'vitest' && row?.globals?.hostObjects > 100 && row?.globals?.runner === 15 && !(row?.globalsRead ?? []).includes('navigator') && (row?.globalsRead ?? []).includes('beforeEach') && JSON.stringify(h).includes('"global:navigator"') && n.verdict === 'NEW' && ne?.kind === 'jsdom';
     return { ok, detail: `heading ${h.verdict}${h.reason ? ` (${String(h.reason).slice(0, 80)})` : ''}; sameHeading ${s.verdict}; row ${JSON.stringify(row)?.slice(0, 160)}; new ${n.verdict} ${n.environmentClass ?? ''} ${JSON.stringify(ne)?.slice(0, 80)}` };
   }],
   ['w9cy-environment-kind', 'jest: testEnvironment jsdom and a declared global (globals.__FEATURE__ = beta) gating the changed branch: label WITNESS', (m) => {

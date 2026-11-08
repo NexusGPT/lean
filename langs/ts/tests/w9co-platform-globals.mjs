@@ -35,11 +35,11 @@ const recordsOf = (v) => v.certificate?.newUnit?.records ?? [];
 const checks = [
   ['w9co-platform-globals', 'a class extending HTMLElement loads and its change is seen; document.title is a typed read of the world', (m) => {
     const names = platformNames();
-    const set = ['document', 'location', 'HTMLElement', 'DOMParser'].every((n) => names.has(n)) && !['Event', 'URL', 'navigator', 'window', 'self', 'name', 'onload'].some((n) => names.has(n));
+    const set = ['document', 'location', 'HTMLElement', 'DOMParser', 'navigator'].every((n) => names.has(n)) && !['Event', 'URL', 'window', 'self', 'name', 'onload'].some((n) => names.has(n)); // (lane hs-world-globals) navigator: an object the engine holds and the sandbox does not model is in the set (platform.mjs engineObject); the engine's classes (Event, URL) stay out
     const badge = pair('platform_extends', 'badge', m), title = pair('platform_reads', 'title', m), same = pair('platform_reads', 'titleLength', m);
     const read = (title.certificate?.lanes?.B?.witnesses ?? title.witnesses ?? []).length ? JSON.stringify(title).includes('global:document.title') : false;
     const ok = set && badge.verdict === 'WITNESS' && title.verdict === 'WITNESS' && read && same.verdict === 'PASS-bounded';
-    return { ok, detail: `set: ${names.size} names (${set ? 'document, location, HTMLElement, DOMParser in; Event, URL, navigator, window, self, name, onload out' : 'not the declaration file\'s'}); badge ${badge.verdict}; title ${title.verdict}${read ? ' (the read of global:document.title on its witness)' : ''}; titleLength ${same.verdict}` };
+    return { ok, detail: `set: ${names.size} names (${set ? 'document, location, HTMLElement, DOMParser, navigator in; Event, URL, window, self, name, onload out' : 'not the declaration file\'s'}); badge ${badge.verdict}; title ${title.verdict}${read ? ' (the read of global:document.title on its witness)' : ''}; titleLength ${same.verdict}` };
   }, ['w9cy-environment-kind']], // (lane w9co2) the pairs' configs state a browser kind, whose host objects lane w9cy answers with the world's fakes when this set is off: the row breaks both, as tests/break.mjs has a row whose second mechanism also answers
   ['w9co-platform-reach', 'a unit naming document only through a member call it never makes gets a test; a value read keeps the stop', (m) => {
     const d = path.join(pairs, 'new_unit_platform');
