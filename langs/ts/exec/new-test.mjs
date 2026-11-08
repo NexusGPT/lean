@@ -676,13 +676,14 @@ export function handleStub(spec, names, called, D, typed, node = false) { // `no
 // not for the unit's file alone: a package of the unit's file that lean's tree lacks (a workspace package lean faked, built
 // and linked where the repository's runner runs) imports names of the mocked package no file of lean's graph binds, and
 // vitest refuses each one (`No "X" export is defined on the "<spec>" mock`), so the unit's import fails before any case and
-// the runner runs none. The factory starts from the original (vitest's `importOriginal`, jest's `requireActual`; none
-// when it does not load, as in lean's own world) and lays lean's names over it: the unit's file reads lean's stubs, every
+// the runner runs none. The factory starts from the original (`vi.importActual` of the specifier, a promise vitest awaits;
+// none when it does not load, as in lean's own world) and lays lean's names over it: the unit's file reads lean's stubs, every
 // other module the original's names. vitest alone: jest's mock is no refusing proxy (a name it lacks reads undefined) and
 // no jest run of a mocked package was measured, so jest's factory stays lean's names. LEAN_BREAK=hs-proposed-runs: the
 // names lean saw alone, as before
 function overOriginal(spec, typed, body, ret) {
-  return `vi.mock(${JSON.stringify(spec)}, async (importOriginal) => { const real${typed ? ': any' : ''} = await importOriginal().catch(() => ({})); ${body} return ${ret}; });`;
+  const s = JSON.stringify(spec);
+  return `vi.mock(${s}, () => { ${body} return vi.importActual(${s}).catch(() => ({})).then((real${typed ? ': any' : ''}) => (${ret})); });`;
 }
 // ----- (lane hs-runner-manifest, design/hs-runner-manifest.md) node:test's module mocks, the dialect of a run whose flags hold
 // --experimental-test-module-mocks (moduleMocks): a package's stub is a const of mock functions (`mock.fn()`) the test registers

@@ -48,8 +48,11 @@ shimmed by a specific renderer", a module whose load throws, no mock), 8 n8n#419
 new-test.mjs `overOriginal`, used by both module-mock writers (handleStub for a package stubbed at load, stubsOf for a
 package whose members a case calls):
 
-- vitest: `vi.mock(spec, async (importOriginal) => { const real = await importOriginal().catch(() => ({})); …; return
-  over })`. jest is left as before. Its mock is no refusing proxy (a name the factory lacks reads `undefined`), and no
+- vitest: `vi.mock(spec, () => { …; return vi.importActual(spec).catch(() => ({})).then((real) => (over)); })`. The
+  factory stays parameterless and returns the promise, which vitest awaits (`importOriginal` is the same call). The
+  first form measured, `async (importOriginal) => …`, passed real vitest too, but it broke the suite's own reading of a
+  load stub (tests/new-unit-test.mjs `loadOk`, the prefix `vi.mock("<spec>", () => { const handle = `: 7 checks), so
+  the rule writes this form. jest is left as before. Its mock is no refusing proxy (a name the factory lacks reads `undefined`), and no
   jest run of a mocked package is in either set (every mocked proposed test of the base runs is vitest), so no jest form
   was measured.
 - `over` is `{ ...real, ...m, default }`: lean's names (handles, mock functions) over the original's. The unit's file
@@ -62,11 +65,11 @@ The first form tried, a module object whose every name is lean's handle, fails o
 `@cline/shared` constant at load (`TypeError: function is not iterable`). A handle does not stand in for a real package's
 values, so the rule uses the original's own values.
 
-The runner model (new-tests.mjs mockModules) runs this form of lean's own text: a factory taking one parameter is
-admitted for a proposed test (`texts.has(file)`) and awaited. Its `importOriginal` rejects, because lean's world holds no
+The runner model (new-tests.mjs mockModules) runs this form of lean's own text: `vi.importActual` is
+answered for a proposed test (`texts.has(file)`: the factory's `vi.importActual` rejects) and the factory's promise is
+awaited. `importActual` rejects because lean's world holds no
 original for a package it answered, so the factory keeps lean's names alone and the model's run is the run it was. A
-PR's test file keeps its refusals (`a module mock whose factory takes the original module`, `an async module mock
-factory`). The model gains no strict-name refusal. Every importer it loads is in `links`, so a refusal there would
+PR's test file keeps its refusals (`vi.importActual` not modelled, `an async module mock factory`). The model gains no strict-name refusal. Every importer it loads is in `links`, so a refusal there would
 never fire and would have no measured effect.
 
 ## The pair

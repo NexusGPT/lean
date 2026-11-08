@@ -310,9 +310,10 @@ function makeMocks(state) {
 // the module mocks a test file hoists: each top-level `vi.mock('<specifier>', factory)` (or `jest.mock`), its factory run
 // before the file loads, on a context that holds the mock API alone; the factory's object stands for the package
 // (lane hs-proposed-runs, design/hs-proposed-runs.md) `own`: lean's proposed test, whose factory starts from the original
-// (`async (importOriginal) => …`, new-test.mjs overOriginal): the packages it stubs are the ones lean's world answered, so the
-// original is none here (`importOriginal` rejects, the factory keeps lean's names alone), as where the package does not load;
-// a PR's test file keeps its refusal. LEAN_BREAK=hs-proposed-runs: every such factory refused, as before
+// (`vi.importActual(spec)`, then lean's names over it: new-test.mjs overOriginal): the packages it stubs are the ones lean's
+// world answered, so the original is none here (`importActual` rejects, the factory keeps lean's names alone), as where the
+// package does not load; the factory's promise is awaited. A PR's test file keeps its refusals (`vi.importActual` not
+// modelled, an async factory). LEAN_BREAK=hs-proposed-runs: as before
 async function mockModules(file, text, vi, own = false) {
   const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true), out = new Map();
   const ownForm = own && !broken('hs-proposed-runs');
@@ -321,10 +322,10 @@ async function mockModules(file, text, vi, own = false) {
     if (!e || !ts.isCallExpression(e) || !ts.isPropertyAccessExpression(e.expression) || !ts.isIdentifier(e.expression.expression) || !['vi', 'jest'].includes(e.expression.expression.text) || e.expression.name.text !== 'mock') continue;
     const [spec, factory] = e.arguments;
     if (!spec || !ts.isStringLiteral(spec) || !factory || !(ts.isArrowFunction(factory) || ts.isFunctionExpression(factory))) throw new Gap('a module mock without a factory');
-    if (factory.parameters.length && !(ownForm && factory.parameters.length === 1)) throw new Gap('a module mock whose factory takes the original module'); // (lane w9cz) `vi.mock(x, async (importOriginal) => …)`: the original is the loader's, which this reader runs before
+    if (factory.parameters.length) throw new Gap('a module mock whose factory takes the original module'); // (lane w9cz) `vi.mock(x, async (importOriginal) => …)`: the original is the loader's, which this reader runs before
     const js = ts.transpileModule(`(${factory.getText(sf)})`, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
-    const original = () => Promise.reject(new Gap('the original of a mocked module')); // lean's world holds no original
-    let value = vm.runInNewContext(js, { vi, jest: vi }, { timeout: 1000 })(original);
+    const api = ownForm ? new Proxy(vi, { get: (t, k) => (k === 'importActual' ? () => Promise.reject(new Gap('the original of a mocked module')) : t[k]) }) : vi; // lean's world holds no original
+    let value = vm.runInNewContext(js, { vi: api, jest: api }, { timeout: 1000 })();
     if (value && typeof value.then === 'function') {
       if (!ownForm) { value.then(() => {}, () => {}); throw new Gap('an async module mock factory'); } // never an unhandled rejection
       value = await value;
