@@ -1,13 +1,10 @@
-// a Date's text for a transfer: an invalid Date has none
-function wrap(value: unknown): unknown {
-  if (value instanceof Date) return { iso: Number.isNaN(value.getTime()) ? '' : value.toISOString() };
-  if (Array.isArray(value)) return value.map(wrap);
-  if (value !== null && typeof value === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const k of Object.keys(value)) out[k] = wrap((value as any)[k]);
-    return out;
-  }
-  return value;
+// a time's text for a transfer: a time that is no number has none
+function wrap(ms: number): string {
+  return Number.isNaN(ms) ? '' : new Date(ms).toISOString();
 }
-export function transfer(value: unknown): unknown { return wrap(value); }
+export function transfer(times: readonly number[], extra: unknown): unknown {
+  const out: Record<string, unknown> = {};
+  for (const k of Object.keys(extra ?? {})) out[k] = (extra as any)[k];
+  return { times: [...times].map(wrap), at: wrap(Math.floor(times.length / 2)), out };
+}
 export async function codec(): Promise<unknown> { return import('node:path'); }

@@ -36,7 +36,7 @@ const why = (r) => JSON.stringify({ status: r.status, rung: r.rung, why: r.why, 
 {
   const r = decide(nanP, nanC, 'wrap');
   ok(r.status === 'decided-equal' && r.rung === 'rewritten', `nan pair decided by rewritten (${why(r)})`);
-  ok(r.evidence.rewrites.length === 1 && r.evidence.rewrites[0].rule === 'nan-number' && r.evidence.rewrites[0].line === 3 && /value\.getTime\(\)` is a number/.test(r.evidence.rewrites[0].words), `nan pair: one nan-number site at line 3 with its words (${why(r)})`);
+  ok(r.evidence.rewrites.length === 1 && r.evidence.rewrites[0].rule === 'nan-number' && r.evidence.rewrites[0].line === 3 && /`ms` is a number/.test(r.evidence.rewrites[0].words), `nan pair: one nan-number site at line 3 with its words (${why(r)})`);
   ok(r.evidence.assumptions.includes('values hold their declared types') && r.evidence.assumptions.some((a) => /Array\.prototype\.map/.test(a)), `nan pair names its assumptions (${JSON.stringify(r.evidence.assumptions)})`);
   const e = decide(endP, endC, 'presentMask');
   ok(e.status === 'decided-equal' && e.rung === 'rewritten' && e.evidence.rewrites[0].rule === 'end-iteration' && e.evidence.rewrites[0].line === 4, `end pair decided by end-iteration at line 4 (${why(e)})`);
@@ -51,6 +51,15 @@ const [strP, strC] = nanOn('string', 's'), [uniP, uniC] = nanOn('string | number
 ok(decide(numP, numC, 'f').status === 'decided-equal', 'isNaN on a number is decided');
 ok(decide(strP, strC, 'f').status === 'undecided', 'isNaN on a string is not decided (isNaN converts it)');
 ok(decide(uniP, uniC, 'f').status === 'undecided', 'isNaN on a union holding a string is not decided');
+// n8n#42766~h1's shape: `value` narrowed from unknown by instanceof; an own getTime may return a string, on which
+// isNaN and Number.isNaN part (the bench's separating input: Object.assign(new Date(0), { getTime: () => 'x' }))
+const dateOf = (f) => `export function f(value: unknown): unknown {\n  if (value instanceof Date) return ${f}(value.getTime()) ? '' : value.toISOString();\n  return value;\n}\n`;
+ok(decide(dateOf('isNaN'), dateOf('Number.isNaN'), 'f').status === 'undecided', 'isNaN of a method of a value narrowed from unknown is not decided');
+const lib = (f) => `export function f(x: number): boolean { return ${f}(Math.floor(x / 2) + 1); }\n`;
+ok(decide(lib('isNaN'), lib('Number.isNaN'), 'f').status === 'decided-equal', 'isNaN of arithmetic over a library call is decided');
+const narrowed = (f, call) => `function h(v: unknown): unknown { return ${f}(1) ? v : 0; }\nexport function g(v: unknown, xs: readonly unknown[]): unknown { return Array.isArray(v) ? ${call} : h(v); }\n`;
+ok(decide(narrowed('isNaN', 'v.map(h)'), narrowed('Number.isNaN', 'v.map(h)'), 'h').status === 'undecided', 'a function handed to the map of a value narrowed from unknown is a value (a subclass or a Proxy of an array may observe it)');
+ok(decide(narrowed('isNaN', 'xs.map(h)'), narrowed('Number.isNaN', 'xs.map(h)'), 'h').status === 'decided-equal', 'a function handed to the map of a name declared an array is invoked');
 const local = (t) => `function isNaN(x: number): boolean { return x > 1; }\n${t}`;
 ok(decide(local(numP), local(numC), 'f').status === 'undecided', 'a local isNaN is not the global');
 const loop = (op, body, type = 'readonly number[]') => `export function g(xs: ${type}): number {\n  let m = 0;\n  for (let i = 0; i ${op} xs.length; i++) {\n${body}\n  }\n  return m;\n}\n`;

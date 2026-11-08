@@ -161,7 +161,21 @@ function changedFunctions(P, C) {
 // LEAN_BREAK=hs-dead-change-callback: such a value is a value, as before.
 const ITERATES = new Set(['map', 'forEach', 'filter', 'some', 'every', 'find', 'findIndex', 'findLast', 'findLastIndex', 'flatMap']);
 const libDeclared = (S, decls) => !!decls?.length && !!S.program?.isSourceFileDefaultLibrary && decls.every(d => S.program.isSourceFileDefaultLibrary(d.getSourceFile()));
-const arrayTyped = (S, e) => { const t = S.checker.getTypeAtLocation(e); const xs = t.isUnion() ? t.types : [t]; return xs.every(x => S.checker.isArrayType(x) || S.checker.isTupleType(x)); };
+// (lane hs-dead-change) what a value is, read where the code itself fixes it, never from a type a narrowing or a method's
+// declaration gave it: a value narrowed from an open input (`Array.isArray(v)` on unknown: a subclass or a Proxy of an
+// array passes; `v instanceof Date`: an own `getTime` returning a string passes) holds no declared type. A name holds the
+// type of its own declaration (a parameter's annotation, a binding's annotation or initializer), null and undefined
+// removed (a nullish check never changes what kind of value is left)
+const constituents = (t) => (t.isUnion() ? t.types : [t]);
+const declaredType = (S, id) => {
+  if (!ts.isIdentifier(id)) return null;
+  const sym = S.checker.getSymbolAtLocation(id), d = sym?.valueDeclaration;
+  if (!d || !(ts.isParameter(d) || ts.isVariableDeclaration(d)) || !ts.isIdentifier(d.name)) return null;
+  return S.checker.getNonNullableType(S.checker.getTypeOfSymbolAtLocation(sym, d));
+};
+const isArrayLike = (S, t) => constituents(t).every(x => S.checker.isArrayType(x) || S.checker.isTupleType(x));
+// an array by construction (a literal) or by the declaration of the name that holds it
+const arrayTyped = (S, e) => ts.isArrayLiteralExpression(e) || (() => { const t = declaredType(S, e); return !!t && isArrayLike(S, t); })();
 function builtinCallback(S, n, notes) {
   if (broken('hs-dead-change-callback')) return false;
   const call = n.parent;
@@ -408,9 +422,27 @@ export function congruence(P, C, env) {
 // LEAN_BREAK=hs-dead-change-rewrites: the rung decides nothing; hs-dead-change-number: nan-number skips its type
 // condition; hs-dead-change-inert: end-iteration skips its body reading.
 const TYPE = ts.TypeFlags;
-const numberTyped = (S, e) => { const t = S.checker.getTypeAtLocation(e); const xs = t.isUnion() ? t.types : [t]; return xs.every(x => !!(x.flags & (TYPE.Number | TYPE.NumberLiteral))); };
-const stringTyped = (S, e) => { const t = S.checker.getTypeAtLocation(e); const xs = t.isUnion() ? t.types : [t]; return xs.every(x => !!(x.flags & (TYPE.String | TYPE.StringLiteral))); };
+const onlyFlags = (t, f) => constituents(t).every(x => !!(x.flags & f));
+const stringTyped = (S, e) => { const t = declaredType(S, e); return !!t && onlyFlags(t, TYPE.String | TYPE.StringLiteral); };
 const pastEndUndefined = (S, e) => arrayTyped(S, e) || stringTyped(S, e);
+// a number by construction: a numeric literal, `+e` (a number or a throw on both sides alike), a name declared number,
+// `X.length` of a name declared an array or a string, arithmetic of such numbers, a call of the default library's own
+// function or namespace member (`Number(x)`, `Math.floor(x)`, `Date.now()`) typed number. A method of a value
+// (`value.getTime()`) is the value's: an own property may return anything
+const numberTyped = (S, e) => {
+  while (ts.isParenthesizedExpression(e)) e = e.expression;
+  if (ts.isNumericLiteral(e)) return true;
+  if (ts.isPrefixUnaryExpression(e)) return e.operator === K.PlusToken || e.operator === K.MinusToken && numberTyped(S, e.operand);
+  if (ts.isIdentifier(e)) { const t = declaredType(S, e); return !!t && onlyFlags(t, TYPE.Number | TYPE.NumberLiteral); }
+  if (ts.isPropertyAccessExpression(e) && !e.questionDotToken && e.name.text === 'length') return pastEndUndefined(S, e.expression);
+  if (ts.isBinaryExpression(e) && [K.MinusToken, K.AsteriskToken, K.SlashToken, K.PercentToken, K.AsteriskAsteriskToken, K.PlusToken].includes(e.operatorToken.kind)) return numberTyped(S, e.left) && numberTyped(S, e.right);
+  if (ts.isCallExpression(e) && !e.questionDotToken) {
+    const f = e.expression, root = ts.isPropertyAccessExpression(f) && !f.questionDotToken ? f.expression : f;
+    const lib = ts.isIdentifier(root) && libDeclared(S, S.checker.getSymbolAtLocation(root)?.declarations) && (root === f || ['Math', 'Number', 'Date'].includes(root.text));
+    return lib && onlyFlags(S.checker.getTypeAtLocation(e), TYPE.Number | TYPE.NumberLiteral);
+  }
+  return false;
+};
 const libGlobal = (S, id, name) => ts.isIdentifier(id) && id.text === name && libDeclared(S, S.checker.getSymbolAtLocation(id)?.declarations);
 const symOf = (S, n) => n && ts.isIdentifier(n) ? S.checker.getSymbolAtLocation(n) : null;
 const lineOf = (S, n) => S.sf.getLineAndCharacterOfPosition(n.getStart()).line + 1;
