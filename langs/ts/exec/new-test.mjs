@@ -2090,9 +2090,9 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     return withLocated(scope, () => {
       const stubs = stubsOf(cs, dialect, imported, { typed: opts.typed, links, mocks }); if (fresh && !scripted) stubs.load ??= { set: [], undo: [], typed: opts.typed, held: [] }; for (const [spec, names] of heldImports) { if (stubs.load) stubs.load.held.push({ spec, names: [...names] }); else stubs.imports.push(`import { ${[...names].map(([local, name]) => (local === name ? name : `${name} as ${local}`)).join(', ')} } from '${spec}';`); }
       const isAsync = cs.some((c) => c.thenable) || !!spec?.isAsync;
-      const names = []; // (lane hs-writer-route-fallback) each case's test name, the self-check's outcomes read by it
-      const text = (header ? `${header.line}\n` : '') + testText({ unit, binding, defaultExport: exported === 'default', importFrom: place.importFrom, dialect, cases: cs, isAsync, stubs, script: scripted, title: callers ? `${unit} (through ${callers.map((c) => c.name).join(', ')})` : unit, own, fresh, names }); // (lane hs-test-environment) the environment's docblock first
-      return { text, stubs, respec, callers, isAsync, names, cases: cs, location: scope && (scope.restated || scope.unplaced.length) ? { restated: scope.restated, ...(scope.unplaced.length ? { unplaced: scope.unplaced } : {}) } : null };
+      const names = [], title = callers ? `${unit} (through ${callers.map((c) => c.name).join(', ')})` : unit; // (lane hs-writer-route-fallback) each case's test name, the self-check's outcomes read by it
+      const text = (header ? `${header.line}\n` : '') + testText({ unit, binding, defaultExport: exported === 'default', importFrom: place.importFrom, dialect, cases: cs, isAsync, stubs, script: scripted, title, own, fresh, names }); // (lane hs-test-environment) the environment's docblock first
+      return { text, stubs, respec, callers, isAsync, names: names.map((n) => `${title} > ${n}`), cases: cs, location: scope && (scope.restated || scope.unplaced.length) ? { restated: scope.restated, ...(scope.unplaced.length ? { unplaced: scope.unplaced } : {}) } : null };
     });
   };
   // the self-check's run: the text under lean's runner model against the candidate; every case passes, the run asks nothing
@@ -2209,7 +2209,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   // whose test the run never selected did not pass either
   const failingCases = (b, outcomes) => {
     if (!b?.names || !Array.isArray(outcomes)) return [];
-    const named = (k) => outcomes.filter((o) => o.test === b.names[k] || o.test.endsWith(` > ${b.names[k]}`)); // the runner names a test under its describe's title
+    const named = (k) => outcomes.filter((o) => o.test === b.names[k]); // the runner's full name: the describe's title, then the test's (new-tests.mjs fullName)
     return b.cases.map((c, k) => { const os = named(k); const no = os.find((o) => o.outcome !== 'passed'); return !os.length ? { c, test: b.names[k], outcome: 'not selected', why: 'the run selected no test of this case' } : no ? { c, test: b.names[k], outcome: no.outcome, why: no.why ?? null } : null; }).filter(Boolean);
   };
   const droppedNote = () => (droppedCases.length ? `; ${droppedCases.length} case(s) dropped as failing under lean's runner model (first: ${droppedCases[0].test}: ${droppedCases[0].why})`.slice(0, 300) : '');
@@ -2272,7 +2272,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
         const bad = failingCases(built, outcomes);
         if (!broken('hs-writer-case-drop') && bad.length && bad.length < kept.length && droppedCases.length < CASES) {
           bad.splice(1); // the first in the run's order: a later failure may rest on the state the first one's run left
-          for (const { c, test, outcome, why: w } of bad) droppedCases.push({ case: c.i, test, ...(c.via ? { via: c.via.name } : {}), outcome, why: String(w ?? '').slice(0, 200) });
+          for (const { c, test, outcome, why: w } of bad) droppedCases.push({ case: c.i, test: test.slice(test.indexOf(' > ') + 3), ...(c.via ? { via: c.via.name } : {}), outcome, why: String(w ?? '').slice(0, 200) });
           const out = new Set(bad.map((x) => x.c)), outIndex = new Set(bad.map((x) => x.c.i)), prior = kept.filter((c) => !out.has(c));
           usable = usable.filter((c) => !out.has(c));
           await killsAgain(kills, outIndex, prior);
