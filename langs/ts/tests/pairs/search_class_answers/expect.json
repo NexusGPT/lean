@@ -1,0 +1,22 @@
+{
+  "why": "(lane hs-guard-shapes, design/hs-guard-shapes-class-answers.md) A target condition that tests a world answer against a class (`list.constructor === Uint16Array`, `x instanceof C`) gives the reach search a world move: the answer read under the tested key becomes an instance of the class (exec/search.mjs unitBranches classTests, classChanges; exec/fake.mjs classAnswer `cls:`). widen copies the store's 16-bit list only when its constructor is Uint16Array; the store is untyped, its answers handles whose constructor is Object, so no input runs the line the candidate changes: PASS-bounded on d720abb994 and under LEAN_BREAK=hs-guard-shapes-class-answers. With the rule `arg0.lookup()#1.data` is an empty Uint16Array and the two sides write 7 and 8: WITNESS (source: search).",
+  "laneBOnly": true,
+  "scope": [],
+  "equal": {},
+  "b": {
+    "widen": "WITNESS"
+  },
+  "bUnder": {
+    "LEAN_BREAK=hs-guard-shapes-class-answers": {
+      "widen": "PASS-bounded"
+    }
+  },
+  "break": [
+    {
+      "mechanism": "hs-guard-shapes-class-answers",
+      "b": {
+        "widen": "PASS-bounded"
+      }
+    }
+  ]
+}
