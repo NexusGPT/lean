@@ -1,0 +1,14 @@
+{
+ "why": "lane hs-test-environment (design/hs-test-environment.md). The package's vitest config states `environment: 'node'`; the module's own test beside it (candidate.test.ts) states `@vitest-environment jsdom`, and vitest picks the environment per test file, so the repository runs the module under jsdom. Lean read the module's file alone (environment.mjs environmentOf: its docblock, the config's rule for its path): the kind was node, no platform object was held and the reach stopped at `names document (candidate.ts:5)` (cline#13831 WindowControls' shape). Now the module is read under the kind its sibling tests run under (testsKind), and the proposed test, placed beside the unit where the runner gives it `node`, states `@vitest-environment jsdom` in its own docblock (new-test.mjs environmentHeader), which lean's self-check reads from the test's text (run.mjs installEnvironment). On the base 06dd121dca titleOr is refused at the reach. LEAN_BREAK=hs-test-environment-sibling: refused at the reach again; LEAN_BREAK=hs-test-environment-header: the test has no docblock and fails its self-check under node; LEAN_BREAK=hs-test-environment-virtual: the self-check reads no docblock, the same.",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "titleOr",
+   "verdict": "NEW",
+   "records": [
+    { "kind": "new:environment", "environment": { "runner": "vitest", "kind": "jsdom" } },
+    { "kind": "new:proposed-test", "dialect": "vitest", "environment": { "kind": "jsdom", "docblock": true }, "text": "@vitest-environment jsdom", "check": { "failed": 0, "world": 0 } }
+   ]
+  }
+ ]
+}

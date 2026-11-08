@@ -1,0 +1,13 @@
+{
+ "why": "lane hs-test-environment (design/hs-test-environment.md). A jest package with no testEnvironment (jest's default, node); the module's own test beside it (candidate.test.ts) states `@jest-environment jsdom` in its docblock, and jest picks the environment per test file. Lean read the module's file alone: node, and the reach stopped at `names document (candidate.ts:5)`. Now the module is read under its sibling test's kind (environment.mjs testsKind) and the proposed test, placed beside the unit where jest gives it node, carries the jest docblock (new-test.mjs environmentHeader). On the base 06dd121dca titleOr is refused at the reach. LEAN_BREAK=hs-test-environment-sibling: refused at the reach again; LEAN_BREAK=hs-test-environment-header: the test has no docblock and fails its self-check under node.",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "titleOr",
+   "verdict": "NEW",
+   "records": [
+    { "kind": "new:proposed-test", "dialect": "jest", "environment": { "kind": "jsdom", "docblock": true }, "text": "@jest-environment jsdom", "check": { "failed": 0, "world": 0 } }
+   ]
+  }
+ ]
+}

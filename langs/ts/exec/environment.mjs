@@ -257,13 +257,21 @@ export function namingRun(file) {
 const IMPORTS_RUNNER = [['node:test', /(?:\bfrom\s*|\brequire\s*\(\s*|\bimport\s*\(\s*)['"]node:test['"]/], ['vitest', /(?:\bfrom\s*|\brequire\s*\(\s*)['"]vitest['"]/], ['jest', /(?:\bfrom\s*|\brequire\s*\(\s*)['"]@jest\/globals['"]/]];
 export function siblingRun(file, name = file) {
   if (broken('hs-runner-manifest-names')) return null;
-  const dir = path.dirname(path.resolve(file)), base = path.basename(name, path.extname(name));
-  for (const d of [dir, path.join(dir, '__tests__')]) for (const n of listDir(d).sort()) {
-    if (!n.startsWith(`${base}.`) || !/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(n) || n.includes('.lean.test.')) continue;
-    const t = text(path.join(d, n)) ?? '';
-    for (const [runner, re] of IMPORTS_RUNNER) if (re.test(t)) return { via: 'sibling', runner, manifest: null, script: null, command: null, cwd: null, flags: runner === 'node:test' && /\bmock\s*\.\s*module\s*\(/.test(t) ? ['--experimental-test-module-mocks'] : [], test: path.join(d, n) };
+  for (const f of siblingTests(file, name)) {
+    const t = text(f) ?? '';
+    for (const [runner, re] of IMPORTS_RUNNER) if (re.test(t)) return { via: 'sibling', runner, manifest: null, script: null, command: null, cwd: null, flags: runner === 'node:test' && /\bmock\s*\.\s*module\s*\(/.test(t) ? ['--experimental-test-module-mocks'] : [], test: f };
   }
   return null;
+}
+// the repository's test files of a module by its name: `<name>.<x>.test|spec.<ext>` in its folder or the folder's
+// `__tests__`, in name order (a test lean wrote, `.lean.test.`, is none of them). `name`: the module's repository name
+export function siblingTests(file, name = file) {
+  const dir = path.dirname(path.resolve(file)), base = path.basename(name, path.extname(name)), out = [];
+  for (const d of [dir, path.join(dir, '__tests__')]) for (const n of listDir(d).sort()) {
+    if (!n.startsWith(`${base}.`) || !/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(n) || n.includes('.lean.test.')) continue;
+    if (isFile(path.join(d, n))) out.push(path.join(d, n));
+  }
+  return out;
 }
 
 // (lane w9co2) a package no unit-test runner above reads may still state where its tests run: its `test` script (and
@@ -536,8 +544,8 @@ export function setupDefines(file) {
   return [...out];
 }
 // a file's own environment docblock (`@vitest-environment jsdom`, `@jest-environment jsdom`), vitest's and jest's per-file rule
-export function docblockKind(file) {
-  const src = text(file); if (src === null) return null;
+export function docblockKind(file, own = null) {
+  const src = own ?? text(file); if (src === null) return null; // `own`: the file's text when lean holds it in memory (a proposed test's virtual file)
   const head = src.slice(0, 2000);
   const m = /@(?:vitest|jest)-environment\s+([\w-]+)/.exec(head);
   return m ? m[1] : null;
@@ -616,17 +624,42 @@ function globFiles(dir, pattern, within = null) {
 
 // ----- the reading, one per package (memoised) -----
 const readings = new Map(); // package dir + runner + named config -> reading
-export function environmentOf(file, { named = null } = {}) {
+// (lane hs-test-environment) the repository name of a file lean reads from a temporary copy (check.mjs --source-name, a
+// mutant's or a PR file's sibling; the self-check's copy of a proposed test, named by the test's place): its tests are the
+// repository file's, found by that name, and the config's per-file rule is the one for that name's path
+const repositoryNames = new Map();
+export function readsAs(file, name) { if (file && name) repositoryNames.set(path.resolve(file), path.resolve(name)); }
+export function environmentOf(file, { named = null, text: ownText = null } = {}) {
   const abs = path.resolve(file);
   const pkg = packageOf(abs);
   const key = pkg ? `${pkg.dir}\0${pkg.runner}\0${named ?? ''}` : `\0${path.dirname(abs)}`;
   let base = readings.get(key);
   if (!base) { base = pkg ? readPackage(pkg, named) : defaults(abs); readings.set(key, base); }
+  const perFile = !!pkg && (pkg.runner === 'vitest' || pkg.runner === 'jest');
+  const as = (kind, kindFrom) => (kind !== base.kind ? { ...base, kind, kindFrom } : base);
   // the file's own docblock overrides the kind (vitest, jest), then a glob of vitest's environmentMatchGlobs that holds it
-  const own = pkg && (pkg.runner === 'vitest' || pkg.runner === 'jest') ? docblockKind(abs) : null;
-  if (own) return own !== base.kind ? { ...base, kind: own, kindFrom: `docblock of ${path.basename(abs)}` } : base;
-  const glob = base.matchGlobs?.find((r) => globRegex(r.glob).test(path.relative(r.root, abs).split(path.sep).join('/')));
-  return glob && glob.kind !== base.kind ? { ...base, kind: glob.kind, kindFrom: `environmentMatchGlobs ${glob.glob}` } : base;
+  const own = perFile ? docblockKind(abs, ownText) : null;
+  if (own) return as(own, `docblock of ${path.basename(abs)}`);
+  const moduleKind = perFile ? testsKind(abs, base) : null;
+  if (moduleKind) return as(moduleKind.kind, moduleKind.from);
+  const glob = fileGlob(base, broken('hs-test-environment-sibling') ? abs : repositoryNames.get(abs) ?? abs); // (lane hs-test-environment) a copy is under its repository name's rule
+  return glob ? as(glob.kind, `environmentMatchGlobs ${glob.glob}`) : base;
+}
+const fileGlob = (base, abs) => base.matchGlobs?.find((r) => globRegex(r.glob).test(path.relative(r.root, abs).split(path.sep).join('/'))) ?? null;
+// (lane hs-test-environment, design/hs-test-environment.md) vitest and jest pick the environment per TEST file: its own
+// docblock, else the config's per-file rule that holds its path, else the config's kind. A module is run by its tests, so
+// a module (a file the runner does not collect as a test) is read under the kind its repository's tests of it run under:
+// each sibling test (siblingTests, found by the module's repository name) under its own reading, the kind when every one
+// of them agrees and none comes from the config's kind alone (a test with no rule of its own runs where the module's path
+// already says). A proposed test placed where that kind is not the runner's carries the docblock (new-test.mjs).
+// LEAN_BREAK=hs-test-environment-sibling: the module's own file alone decides, as before
+function testsKind(abs, base) {
+  if (broken('hs-test-environment-sibling')) return null;
+  const name = repositoryNames.get(abs) ?? abs;
+  if (/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(name) || /(?:^|[\/])__tests__[\/]/.test(name)) return null; // a test file is read by its own rules
+  const kinds = siblingTests(abs, name).map((f) => { const d = docblockKind(f); if (d) return { kind: d, from: `docblock of ${path.basename(f)}, the module's test` }; const g = fileGlob(base, f); return g ? { kind: g.kind, from: `environmentMatchGlobs ${g.glob}, which holds ${path.basename(f)}, the module's test` } : null; });
+  if (!kinds.length || kinds.some((k) => !k) || new Set(kinds.map((k) => k.kind)).size !== 1) return null;
+  return kinds[0];
 }
 // a glob as a regular expression over a path relative to its root: `**` any folders, `*` within a segment, `{a,b}`
 const globRegex = (g) => {

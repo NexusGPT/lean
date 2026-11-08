@@ -11,7 +11,7 @@ import { broken } from '../break.mjs';
 import { memberStub, HOST_ROWS } from './world.mjs'; // (lane w9cs) a member of a host global read or called: the member stub (design/w9cs-world-model.md); (lane w9es) the rows' stub kinds
 import { platformMember } from './fakes/web/platform.mjs'; // (lane hs-world-globals) a platform object's member typed a primitive
 import { runTests, ofRunner } from './new-tests.mjs'; // (lane w9dj) ofRunner: the runner's own surface, shared with the loader's readers
-import { environmentOf, ownRun, namingRun, siblingRun } from './environment.mjs'; // (lane w9cs3) the runner's globals, read off the test configuration; (lane hs-runner-manifest) the repository's run of a file
+import { environmentOf, ownRun, namingRun, siblingRun, readsAs } from './environment.mjs'; // (lane w9cs3) the runner's globals, read off the test configuration; (lane hs-runner-manifest) the repository's run of a file
 import { inputsFor } from './gen.mjs';
 import { edgeInput, member } from './declared.mjs';
 import { HANDED_CALL } from './spec.mjs';
@@ -210,6 +210,19 @@ function esModuleAt(file) {
 // (lane hs-runner-manifest) node:test's module mocks: the run's flags carry --experimental-test-module-mocks (its own words
 // or NODE_OPTIONS'), so the test may call `mock.module`. LEAN_BREAK=hs-runner-manifest-mocks: never, as before
 export const moduleMocks = (runner, run) => runner === 'node:test' && !broken('hs-runner-manifest-mocks') && !!run?.flags?.includes('--experimental-test-module-mocks');
+// (lane hs-test-environment, design/hs-test-environment.md) vitest and jest run a test file under its own docblock's kind,
+// else under the config's rule for its path, else the config's kind (environment.mjs environmentOf). Lean read the unit
+// under the kind its repository's tests of the module run under (a sibling test's docblock, a per-file rule holding that
+// test); where the runner gives the proposed test, at its place and with no docblock, another kind, the test states lean's
+// kind in its own docblock, so the repository's runner runs it as lean did. A kind no docblock names (vitest's browser
+// mode, a custom environment) is never written. LEAN_BREAK=hs-test-environment-header: no docblock, as before
+const DOCBLOCK_KINDS = new Set(['node', 'jsdom', 'happy-dom', 'edge-runtime']);
+function environmentHeader(candidate, testFile, dialect) {
+  if (broken('hs-test-environment-header') || (dialect !== 'vitest' && dialect !== 'jest')) return null;
+  let lean, placed; try { lean = environmentOf(candidate); placed = environmentOf(testFile, { text: '' }); } catch { return null; }
+  if (!lean || lean.runner !== dialect || lean.kind === placed?.kind || !DOCBLOCK_KINDS.has(lean.kind)) return null;
+  return { kind: lean.kind, from: lean.kindFrom, line: `/**\n * @${dialect}-environment ${lean.kind}\n */` };
+}
 // where the test file goes: the package's `__tests__` folder beside the unit when the package uses one, else beside the unit
 // `sourceName` (lane w9bg): the file's repository name when lean reads it from a temporary sibling (pr.mjs)
 function placeOf(file, unit, runner, sourceName = null) {
@@ -2007,6 +2020,7 @@ export async function writeNewTest({ candidate, sourceName = null, unit, spec, d
   // unit keeps the bare name the runners resolve (bindingSpec rel does the same for a bound handle's module).
   // LEAN_BREAK=w9dn-js-import: a script alone keeps its extension, as before
   if ((scripted || !broken('w9dn-js-import')) && /^\.[cm]?js$/.test(path.extname(candidate))) place.importFrom += path.extname(candidate);
+  const header = environmentHeader(candidate, place.file, dialect); // (lane hs-test-environment) the kind lean read the unit under, when the runner would not apply it at the test's place
   // the test's text for a set of cases: its stubs, (lane w9cq) the module bindings a bound handle names, imported from the
   // test's folder (and, for lean's runner model, whose copy of the test sits beside the unit, from the unit's folder)
   const textOf = (cs, { fresh = false } = {}) => { // `fresh` (lane hs-call-time-load): each case its own load of the unit
@@ -2024,7 +2038,7 @@ export async function writeNewTest({ candidate, sourceName = null, unit, spec, d
     return withLocated(scope, () => {
       const stubs = stubsOf(cs, dialect, imported, { typed: opts.typed, links, mocks }); if (fresh && !scripted) stubs.load ??= { set: [], undo: [], typed: opts.typed, held: [] }; for (const [spec, names] of heldImports) { if (stubs.load) stubs.load.held.push({ spec, names: [...names] }); else stubs.imports.push(`import { ${[...names].map(([local, name]) => (local === name ? name : `${name} as ${local}`)).join(', ')} } from '${spec}';`); }
       const isAsync = cs.some((c) => c.thenable) || !!spec?.isAsync;
-      const text = testText({ unit, binding, defaultExport: exported === 'default', importFrom: place.importFrom, dialect, cases: cs, isAsync, stubs, script: scripted, title: callers ? `${unit} (through ${callers.map((c) => c.name).join(', ')})` : unit, own, fresh });
+      const text = (header ? `${header.line}\n` : '') + testText({ unit, binding, defaultExport: exported === 'default', importFrom: place.importFrom, dialect, cases: cs, isAsync, stubs, script: scripted, title: callers ? `${unit} (through ${callers.map((c) => c.name).join(', ')})` : unit, own, fresh }); // (lane hs-test-environment) the environment's docblock first
       return { text, stubs, respec, callers, isAsync, location: scope && (scope.restated || scope.unplaced.length) ? { restated: scope.restated, ...(scope.unplaced.length ? { unplaced: scope.unplaced } : {}) } : null };
     });
   };
@@ -2034,6 +2048,7 @@ export async function writeNewTest({ candidate, sourceName = null, unit, spec, d
   let runs = 0;
   const checkOf = async ({ text, respec, callers }) => {
     const virtual = path.join(path.dirname(path.resolve(candidate)), `.lean_test_${process.pid}_${unit.replace(/[^\w$]+/g, '_')}${runs++ ? `_${runs}` : ''}.test${path.extname(candidate) || '.ts'}`);
+    readsAs(virtual, place.file); // (lane hs-test-environment) the copy runs under the environment of the test's place
     // (lane w9dq) the test imports the unit under the export the proposal adds: the self-check runs against a virtual sibling
     // of the candidate holding that edit (its own imports resolve from the same folder, as a mutant's do)
     const checked = needsExport ? exportedSibling(candidate, unit, needsExport.edits) : candidate;
@@ -2163,6 +2178,7 @@ export async function writeNewTest({ candidate, sourceName = null, unit, spec, d
     ...searched, // (lane w3d) the reach search's summary: its targets, what the draws reached, the inputs tried and kept, its stop
     ...(reobserved.tried || reobserved.unverified ? { reobserved: reobservedNote() } : {}), // (lane w9eb) the cases run alone on their literal inputs, those dropped, the first difference
     ...(own || kept.some((c) => c.receiver) ? { receiver: receiverRecord(kept, own, receivers, ownReach ? unreached.map((t) => ({ line: at(t), reads: readsAt(candidate, reading, unit, at(t)) })) : null) } : {}),
+    ...(header ? { environment: { kind: header.kind, from: header.from, docblock: true } } : {}), // (lane hs-test-environment) the kind the test states for itself, and where lean read it
     ...(location ? { location } : {}), /* (lane hs-own-location) the values printed as a place under the runner, and those under lean's run folder no place of the repository holds */ text };
   if (missed.length) return cover(`${via}a test from the ${scripted ? 'script\'s runs' : search?.cases.length ? 'closed calls and the searched inputs' : 'closed calls'} completes ${reached.size} of ${listed.length} statements of the unit (missed: lines ${missed.map(at).join(', ')}): below the bar, no test proposed`, { statements: record.statements, cases: kept.length, ...searched, ...(reobserved.tried ? { reobserved: reobservedNote() } : {}), ...(own || kept.some((c) => c.receiver) ? { receiver: receiverRecord(kept, own, receivers, null) } : {}), ...(whys.size ? { refused: Object.fromEntries(whys), refusals: refusals.slice(0, 12) } : {}) }); // (lane w9fe) a member's record names the receivers tried, as a proposed test's does, and why the other cases were refused
   // the self-check, the last guard: the whole text, every kept case, as the runner will run it

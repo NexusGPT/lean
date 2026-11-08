@@ -28,7 +28,7 @@ import { beginRecord, addInput, inputEntry, addStop } from './behaviour.mjs'; //
 import { projectConfigOf } from '../project-config.mjs'; // the tsconfig that covers a file (lane w9cr)
 import { boundNow } from './cpu-clock.mjs'; // (lane w9cx) the receiver draws' bound is CPU time of the thread
 import { FAR_GUARD } from './cpu-bounds.mjs';
-import { aliasTarget as configAlias, environmentRow, hostObjects } from './environment.mjs'; // (lane w9cy) the environment the repository's own tests run in, read off its test configuration
+import { aliasTarget as configAlias, environmentRow, hostObjects, readsAs } from './environment.mjs'; // (lane w9cy) the environment the repository's own tests run in, read off its test configuration
 import { asRunnerReads, noteGuards, notedGuards, resetNoted } from './entry-guard.mjs'; // (lane w9dl) the run-as-main guards of a module, read as the runner reads them
 import { statementMarks } from '../patch.mjs'; // (lane hs-writer-marks) the statement marks lane B's loader gives every file (run.mjs compileWithSites)
 import { noteSource } from './called.mjs';
@@ -391,7 +391,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
   // runner's globals, the declared values, the setup files loaded (run.mjs sandbox installEnvironment); its aliases
   // resolve the imports below (resolveModule); the row of the run names it (runNew: new:environment)
   const traceStart = env.trace.length;
-  { const wasLoading = env.loading; env.loading = true; try { activeReading = host.environment(path.resolve(file)); } finally { env.loading = wasLoading; } lastEnvironment = { reading: activeReading, did: env.environmentDid }; }
+  { const wasLoading = env.loading; env.loading = true; try { activeReading = host.environment(path.resolve(file), virtualFiles.get(path.resolve(file)) ?? null); /* (lane hs-test-environment) a proposed test's docblock is in its text */ } finally { env.loading = wasLoading; } lastEnvironment = { reading: activeReading, did: env.environmentDid }; }
   // (lane w9dj, design/w9dj-link-reads.md) the entries the environment's install made (the setup files the runner loads
   // before every test file, run.mjs installEnvironment) are the runner's: the module's load trace starts past them, and a
   // script's run (scriptCases) reads its own trace past them too (`environmentEntries`). The runner's own surface for the
@@ -743,6 +743,7 @@ async function blockRun({ base, abs, unit, block, options, ms, seed, sources }) 
 async function runNewInner(opts) {
   const { candidate, unit, n = 200, seed = 1, ms = 2000, project = true } = opts;
   fixtureModules = [candidate, opts.sourceName ?? null];
+  readsAs(candidate, opts.sourceName ?? null); // (lane hs-test-environment) the module's tests are found by its repository name
   const base = { candidateOnly: true, unit, file: candidate, assumptions: { externalPackages: 'declared packages, their aliases and resolved node_modules targets are recording fakes; declared packages need no installation', sourceImports: 'local and aliased source resolve with TypeScript; named exports link with Node', undeclaredPackages: 'Node supplies the error; missing external packages are ASK, not repository linkage refusals', dynamicImports: 'literal specifiers are resolved before inputs; computed specifiers are checked only when drawn', loadVerdicts: 'REFUSE only for local linkage; generated/build output and all evaluation failures are ASK with their environment class; test modules are excluded before loading', observation: 'bounded inputs under fakes, no equality or correctness claim' } };
   if (!candidate || !unit) return { ...base, verdict: 'ASK', reason: '--candidate and --unit are required', loaded: false, inputs: 0 };
   // (lane hs-eval-units, design/hs-eval-units.md) a unit that is a block of tests (a callback a test-runner call registers,
