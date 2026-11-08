@@ -1,0 +1,1 @@
+{ "name": "lean-new-unit-test-mock-original", "dependencies": { "@acme/di": "1.0.0", "@acme/remote": "1.0.0", "store-kit": "1.0.0" }, "devDependencies": { "vitest": "5.0.3" } }
