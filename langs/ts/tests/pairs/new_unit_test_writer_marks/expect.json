@@ -1,0 +1,6 @@
+{
+ "why": "lane hs-writer-marks (design/hs-writer-marks.md): the test writer's loader marks the program's statements as lane B's does, so a member the running statement calls is answered callable on the writer's draws (fake.mjs calledHere, lane w9bd). scan.ts scan calls eight members, one per statement, of the document doc-kit (declared, not installed) answers. Without the marks each call's member is drawn from the menu, dead about two times in five, so no draw passes all eight calls and the last statements stay unreached; with them every call's member is a handle, the draws whose document is a handle and whose calls draw no fault complete every statement (statements unreached []), and the test passes under lean's runner model. LEAN_BREAK=hs-writer-marks: the branch probes alone, the last statements unreached.",
+ "candidateOnly": [
+  { "file": "scan.ts", "unit": "scan", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "statements": { "unreached": [] }, "check": { "failed": 0, "world": 0 } }] }
+ ]
+}

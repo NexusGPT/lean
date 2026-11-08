@@ -1,0 +1,6 @@
+{
+ "why": "lane hs-writer-marks (design/hs-writer-marks.md): an unexported unit's test is the route whose cases complete more of its statements. size.ts sizeOf is called by its file's one export, label, always on 1, so the callers' cases complete `if` and `return 'small'` but never `return 'big'`; the unit's own drawn calls, under the export the proposal adds (lane w9dq), complete all three. Before, the callers' cases were taken whenever one reached the unit, and the test left `return 'big'` unreached. LEAN_BREAK=hs-writer-marks-route: the callers' route, one statement unreached.",
+ "candidateOnly": [
+  { "file": "size.ts", "unit": "sizeOf", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "statements": { "unreached": [] }, "check": { "failed": 0, "world": 0 } }] }
+ ]
+}
