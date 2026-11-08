@@ -1,0 +1,6 @@
+{
+ "why": "lane hs-own-location (design/hs-own-location.md, the second rule): a test that fails while entries sit on its trace (here the clock it read; in n8n#41805~h2 the beforeAll that restates the env and imports the unit) is counted with the world by new-tests.mjs runTests, and its reason named the entries alone ('the test reached the world: get module:process.env; …'), so a proposed case dropped by its re-observation read as a run that asked the world when an assertion failed. The reason names the failure before the entries. LEAN_BREAK=hs-own-location-world-failure: the entries alone, as before.",
+ "candidateOnly": [
+  { "file": "candidate.ts", "unit": "elapsed", "verdict": "NEW", "inputs": 30, "tests": ["candidate.test.ts"], "records": [{ "kind": "new:coverage", "phase": "test", "reason": "the test reached the world and failed (expected " }], "absent": ["new:test"] }
+ ]
+}

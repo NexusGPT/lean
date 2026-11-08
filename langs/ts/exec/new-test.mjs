@@ -14,7 +14,7 @@ import { environmentOf, ownRun, namingRun, siblingRun } from './environment.mjs'
 import { inputsFor } from './gen.mjs';
 import { edgeInput, member } from './declared.mjs';
 import { HANDED_CALL } from './spec.mjs';
-import { pickUnit, observe } from './run.mjs';
+import { pickUnit, observe, treeOf } from './run.mjs';
 import { Environment, render } from './fake.mjs';
 import { sitesOf, mutate } from './mutate.mjs';
 import { setVirtual, callbackCalls, handedDraws, requestsOf, exportKind, classExport, freshInput, resumeReach } from './new-unit.mjs';
@@ -57,13 +57,77 @@ export function holdsWorld(v, depth = 0) {
 }
 const holdsUndefined = (v, depth = 0) => !!v && typeof v === 'object' && depth < 12 && (Object.hasOwn(v, '$undefined') || (Array.isArray(v) ? v : Object.values(v)).some((x) => holdsUndefined(x, depth + 1)));
 
+// ----- (lane hs-own-location, design/hs-own-location.md) a value under lean's own copy of the repository -----
+// lean runs the unit on a copy of the repository: pr.mjs's run folder (`<run>/sources/<repo path>`, ci/supervise.mjs
+// materializeSources, whose manifest `sources.json` it writes beside the copy), or a checkout read in place (the folder
+// holding `.git`; with none, the package root: run.mjs treeOf, the tree a run is given). A value the program derives from its own file's place (`__filename`, `__dirname`, `import.meta.url`, a
+// path joined or resolved from them, `createRequire`'s argument) is observed under that copy, where the repository's runner
+// has the file at the checkout's own path. Such a path, or a `file:` URL of one, alone or inside a text (a message), is
+// printed as the same place under the runner, resolved in the test from the unit's module (the specifier the test imports
+// it by: lean's self-check, which imports the unit from beside it, reads that specifier too, so both runs resolve the same
+// file): a URL where lean saw a URL (`.href`), a path where it saw a path (the URL's decoded pathname). A test that is an
+// ES module reads its place from `import.meta.url`, one in CommonJS from `__filename`. A path under lean's run folder
+// outside the copy (a temporary file lean made) is no place of the repository: it prints as observed and the record names
+// it (`location.unplaced`). Every string a test prints passes here (toSource, a thrown message, a stub's answer).
+// LEAN_BREAK=hs-own-location: every string prints as observed, as before
+const manifests = new Map();
+const snapshotAt = (dir) => { const p = path.join(path.dirname(dir), 'sources.json'); if (!manifests.has(p)) { let m = null; try { m = fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, 'utf8')) : null; } catch { m = null; } manifests.set(p, !!m && typeof m.repo === 'string' && Array.isArray(m.files)); } return manifests.get(p); };
+export function copyOf(file) {
+  for (let d = path.dirname(path.resolve(file)); ; d = path.dirname(d)) {
+    if (snapshotAt(d)) return { root: d, run: path.dirname(d) };
+    if (fs.existsSync(path.join(d, '.git'))) return { root: d, run: null };
+    if (path.dirname(d) === d) return { root: treeOf(file), run: null }; // no checkout: the tree a run is given (its package root)
+  }
+}
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const urlUnsafe = (s) => s.replace(/[%#?\\\n\r\t]/g, (c) => encodeURIComponent(c)); // what pathToFileURL escapes in a path that the URL parser keeps
+const PATH_END = '\\s"\'`:;,()<>\\[\\]{}|*?#'; // a character no path of the place holds as lean prints it: where the path inside a text ends
+let located = null;
+export function locatedScope({ candidate, importFrom, esm }) {
+  if (broken('hs-own-location')) return null;
+  const copy = copyOf(candidate); if (!copy) return null;
+  const roots = [...new Set([copy.root, (() => { try { return fs.realpathSync(copy.root); } catch { return copy.root; } })()])];
+  const alt = (xs) => xs.sort((a, b) => b.length - a.length).map(escapeRe).join('|');
+  const urls = roots.map((r) => new URL(`file://${urlUnsafe(r)}`).href);
+  const re = new RegExp(`(?<![\\w.~%-])(?:(${alt(urls)})|(${alt(roots)}))((?:/[^${PATH_END}]*)?)(?![^${PATH_END}])`, 'g');
+  const base = `new URL('${importFrom}', ${esm ? 'import.meta.url' : `'file://' + __filename.replace(/[%#?\\\\\\n\\r\\t]/g, encodeURIComponent)`})`;
+  return { re, roots, urls, run: copy.run, unitDir: path.dirname(path.resolve(candidate)), base, restated: 0, unplaced: [] };
+}
+export function withLocated(scope, fn) { const was = located; located = scope; try { return fn(); } finally { located = was; } }
+// the match's place: the copy's root as the runner has it (a URL resolved from the unit's module, its trailing `/` cut),
+// then the repository path below the root as lean saw it (the same text under the runner: a URL's escapes are the ones
+// the program's own `pathToFileURL` made of the same path), or null when the path leaves the root
+function placeSource(m) {
+  const [, url, , rest] = m, root = url ? located.roots[located.urls.indexOf(url)] : m[2];
+  let tail = rest; if (url) { try { tail = decodeURIComponent(rest); } catch { return null; } }
+  const within = path.relative(root, path.join(root, tail));
+  if (within.startsWith('..') || path.isAbsolute(within)) return null;
+  const up = path.relative(located.unitDir, root).split(path.sep).map(urlUnsafe).join('/'), u = `new URL(${JSON.stringify(`${up || '.'}/`)}, ${located.base})`;
+  return { expr: `${url ? `${u}.href` : `decodeURIComponent(${u}.pathname)`}.slice(0, -1)`, tail: rest };
+}
+export function stringSource(s) {
+  if (!located || typeof s !== 'string') return JSON.stringify(s);
+  const parts = [], texts = []; let last = 0, open = null;
+  const text = (t) => { texts.push(t); open = (open ?? '') + t; }; // a literal run: the text lean saw, after the tail of a place before it
+  const close = () => { if (open !== null) parts.push(JSON.stringify(open)); open = null; };
+  for (const m of s.matchAll(located.re)) {
+    const p = placeSource(m); if (!p) continue;
+    if (m.index > last) text(s.slice(last, m.index));
+    close(); parts.push(p.expr); open = p.tail; last = m.index + m[0].length; located.restated++;
+  }
+  if (last < s.length || !parts.length) text(s.slice(last));
+  close();
+  if (located.run && texts.some((t) => t.includes(located.run)) && located.unplaced.length < 4 && !located.unplaced.includes(s.slice(0, 200))) located.unplaced.push(s.slice(0, 200));
+  return parts.join(' + ');
+}
+
 // ----- the source: a rendered value printed as JavaScript (LEAN_BREAK=new-test-source: every value prints as null) -----
 export function toSource(v, shared = null) {
   if (broken('new-test-source')) return 'null';
   if (v === null) return 'null';
   if (typeof v === 'number') return Object.is(v, -0) ? '-0' : String(v);
   if (typeof v === 'boolean') return String(v);
-  if (typeof v === 'string') return JSON.stringify(v);
+  if (typeof v === 'string') return stringSource(v);
   if (Array.isArray(v)) return `[${v.map((x) => toSource(x, shared)).join(', ')}]`;
   if (typeof v !== 'object') throw new Error(`no source for a ${typeof v}`);
   if (Object.hasOwn(v, '$undefined')) return 'undefined';
@@ -77,7 +141,7 @@ export function toSource(v, shared = null) {
   if (madeSymbol(v)) return v.for ? `Symbol.for(${JSON.stringify(v.$symbol)})` : symbolName(v.at); // (lane w9em) declared by the case (symbolDefs)
   if (Object.hasOwn(v, '$map')) return `new Map([${v.$map.map(([k, x]) => `[${toSource(k, shared)}, ${toSource(x, shared)}]`).join(', ')}])`;
   if (Object.hasOwn(v, '$set')) return `new Set([${v.$set.map((x) => toSource(x, shared)).join(', ')}])`;
-  if (Object.hasOwn(v, '$error')) return v.$error === 'Error' || !v.$error ? `new Error(${JSON.stringify(String(v.message ?? ''))})` : `Object.assign(new Error(${JSON.stringify(String(v.message ?? ''))}), { name: ${JSON.stringify(v.$error)} })`;
+  if (Object.hasOwn(v, '$error')) return v.$error === 'Error' || !v.$error ? `new Error(${stringSource(String(v.message ?? ''))})` : `Object.assign(new Error(${stringSource(String(v.message ?? ''))}), { name: ${JSON.stringify(v.$error)} })`;
   if (Object.hasOwn(v, '$promise')) return `Promise.resolve(${toSource(v.settled, shared)})`;
   if (Object.hasOwn(v, '$ref')) { if (!shared) throw new Error('a shared value outside a sharing scope'); if (Object.hasOwn(v, 'value')) { shared.defs.push(`const s${v.$ref} = ${toSource(v.value, shared)};`); } return `s${v.$ref}`; }
   if (shared?.spies && typeof v.$fake === 'string' && shared.spies.has(v.$fake)) return shared.spies.get(v.$fake); // (lane w9am) a callback lean drew: the test's spy for it
@@ -746,7 +810,7 @@ const ERRORS = new Set(['Error', 'TypeError', 'RangeError', 'SyntaxError', 'Refe
 function answerSource(v) {
   if (v && typeof v === 'object' && Object.hasOwn(v, '$response')) { const r = v.$response; return `new Response(${toSource(r.body ?? null)}, { status: ${r.status}, statusText: ${JSON.stringify(r.statusText ?? '')}, headers: ${toSource(Object.fromEntries(r.headers ?? []))} })`; }
   if (v && typeof v === 'object' && Object.hasOwn(v, '$error')) {
-    const cls = ERRORS.has(v.$error) ? v.$error : 'Error', made = `new ${cls}(${JSON.stringify(String(v.message ?? ''))})`;
+    const cls = ERRORS.has(v.$error) ? v.$error : 'Error', made = `new ${cls}(${stringSource(String(v.message ?? ''))})`;
     const fields = { ...(v.$fields ?? {}), ...(cls !== v.$error && v.$error ? { name: v.$error } : {}) };
     return Object.keys(fields).length ? `Object.assign(${made}, ${toSource(fields)})` : made;
   }
@@ -1243,7 +1307,7 @@ const errorText = (e) => (e && typeof e === 'object' ? String(e.message ?? '') :
 const engineError = (e) => !broken('new-test-world-stubs') && !!e && typeof e === 'object' && Object.hasOwn(e, '$error') && !Object.hasOwn(e, 'message');
 function thrownMatcher(err) {
   if (engineError(err)) { const cls = ERRORS.has(err.$error) ? err.$error : null; return { expect: cls ?? '', assert: cls ?? 'Error' }; }
-  const m = JSON.stringify(errorText(err)); return { expect: m, assert: `{ message: ${m} }` };
+  const m = stringSource(errorText(err)); return { expect: m, assert: `{ message: ${m} }` };
 }
 // the lines of one handed case, in the dialect; throws `refuse(why)` when the case is one the test cannot restate
 export function handedBody(c, { binding, dialect, isAsync, handedParams = null, defs = {}, nullable = false, paramNames = [], typed = false, stubbed = false, member = null, classBinding = null }) {
@@ -1847,10 +1911,14 @@ export async function writeNewTest({ candidate, sourceName = null, unit, spec, d
       const spec = at ?? place.importFrom; if (at && here && at !== here) respec.set(at, here);
       const set = heldImports.get(spec) ?? new Map(); heldImports.set(spec, set); set.set(b.expr, b.held.name);
     }
-    const stubs = stubsOf(cs, dialect, imported, { typed: opts.typed, links, mocks }); for (const [spec, names] of heldImports) { if (stubs.load) stubs.load.held.push({ spec, names: [...names] }); else stubs.imports.push(`import { ${[...names].map(([local, name]) => (local === name ? name : `${name} as ${local}`)).join(', ')} } from '${spec}';`); }
-    const isAsync = cs.some((c) => c.thenable) || !!spec?.isAsync;
-    const text = testText({ unit, binding, defaultExport: exported === 'default', importFrom: place.importFrom, dialect, cases: cs, isAsync, stubs, script: scripted, title: callers ? `${unit} (through ${callers.map((c) => c.name).join(', ')})` : unit, own });
-    return { text, stubs, respec, callers, isAsync };
+    // (lane hs-own-location) a value under lean's copy of the repository is printed as its place under the runner (locatedScope)
+    const scope = locatedScope({ candidate, importFrom: place.importFrom, esm: dialect === 'vitest' || esModuleAt(place.file) });
+    return withLocated(scope, () => {
+      const stubs = stubsOf(cs, dialect, imported, { typed: opts.typed, links, mocks }); for (const [spec, names] of heldImports) { if (stubs.load) stubs.load.held.push({ spec, names: [...names] }); else stubs.imports.push(`import { ${[...names].map(([local, name]) => (local === name ? name : `${name} as ${local}`)).join(', ')} } from '${spec}';`); }
+      const isAsync = cs.some((c) => c.thenable) || !!spec?.isAsync;
+      const text = testText({ unit, binding, defaultExport: exported === 'default', importFrom: place.importFrom, dialect, cases: cs, isAsync, stubs, script: scripted, title: callers ? `${unit} (through ${callers.map((c) => c.name).join(', ')})` : unit, own });
+      return { text, stubs, respec, callers, isAsync, location: scope && (scope.restated || scope.unplaced.length) ? { restated: scope.restated, ...(scope.unplaced.length ? { unplaced: scope.unplaced } : {}) } : null };
+    });
   };
   // the self-check's run: the text under lean's runner model against the candidate; every case passes, the run asks nothing
   // of the world. Through callers, each caller's tests are selected by its own name (runTests reads one unit at a time)
@@ -1935,13 +2003,14 @@ export async function writeNewTest({ candidate, sourceName = null, unit, spec, d
   let built;
   try { built = textOf(kept); }
   catch (e) { return cover(`no source for a case: ${String(e?.message ?? e).slice(0, 160)}`); }
-  const { text, stubs, callers } = built;
+  const { text, stubs, callers, location } = built;
   const record = { kind: 'new:proposed-test', unit, ...(needsExport ? { needs: { export: { name: needsExport.name, edits: needsExport.edits } }, through: { callers: [], tried: needsExport.tried, refused: needsExport.refused, direct: true } } : {}), file: path.relative(dir, place.file), runner: runner ?? 'unknown (vitest dialect)', dialect, ...runRecord(run, dir, place.file, mocks), cases: kept.length, closed, usable: usable.length, drives: { cases: kept.filter((c) => c.drives?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.drives?.length ? c.handed?.calls ?? 0 : 0), 0) }, callbacks: { cases: kept.filter((c) => c.callbacks?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.handed?.callbackCalls ?? 0), 0) }, statements: { listed: listed.length, reached: reached.size, lines: listed.map(at), missed: missed.map(at), unreached: unreached.map(at), ...named }, mutants: mutantsOf(kills), ...(scripted ? { script: { runs: cases.length, imported: place.importFrom } } : {}),
     world: { asked, stubs: stubs.stubs, calls: stubs.calls ?? 0, surfaces: [...stubs.surfaces].sort(), ...(refusals.length ? { refused: [...new Set(refusals)].slice(0, 4) } : {}), ...(kept.some((c) => c.world?.graph?.load?.readOn) ? { readOn: kept.find((c) => c.world?.graph?.load?.readOn).world.graph.load.readOn } : {}), /* (lane w9dy2) a reach the draws' bound stopped before its first entries, read on by the writer */ ...(kept.some((c) => c.loads) ? { loads: [...new Set(kept.flatMap((c) => [...(c.loads ?? [])]))].sort(), bound: [...new Set(kept.flatMap((c) => [...(c.bound?.values() ?? [])].map((b) => b.expr)))].sort() } : {}) }, // (lane w9cq) the packages stubbed at load, the handles stated as bindings
     ...(callers ? { through: { callers: callers.map((c) => c.name), tried: through.tried, reaches: [...reached].map(at) } } : {}),
     ...searched, // (lane w3d) the reach search's summary: its targets, what the draws reached, the inputs tried and kept, its stop
     ...(reobserved.tried || reobserved.unverified ? { reobserved: reobservedNote() } : {}), // (lane w9eb) the cases run alone on their literal inputs, those dropped, the first difference
-    ...(own || kept.some((c) => c.receiver) ? { receiver: receiverRecord(kept, own, receivers, ownReach ? unreached.map((t) => ({ line: at(t), reads: readsAt(candidate, reading, unit, at(t)) })) : null) } : {}), text };
+    ...(own || kept.some((c) => c.receiver) ? { receiver: receiverRecord(kept, own, receivers, ownReach ? unreached.map((t) => ({ line: at(t), reads: readsAt(candidate, reading, unit, at(t)) })) : null) } : {}),
+    ...(location ? { location } : {}), /* (lane hs-own-location) the values printed as a place under the runner, and those under lean's run folder no place of the repository holds */ text };
   if (missed.length) return cover(`${via}a test from the ${scripted ? 'script\'s runs' : search?.cases.length ? 'closed calls and the searched inputs' : 'closed calls'} completes ${reached.size} of ${listed.length} statements of the unit (missed: lines ${missed.map(at).join(', ')}): below the bar, no test proposed`, { statements: record.statements, cases: kept.length, ...searched, ...(reobserved.tried ? { reobserved: reobservedNote() } : {}), ...(own || kept.some((c) => c.receiver) ? { receiver: receiverRecord(kept, own, receivers, null) } : {}), ...(whys.size ? { refused: Object.fromEntries(whys), refusals: refusals.slice(0, 12) } : {}) }); // (lane w9fe) a member's record names the receivers tried, as a proposed test's does, and why the other cases were refused
   // the self-check, the last guard: the whole text, every kept case, as the runner will run it
   if (checking) {
