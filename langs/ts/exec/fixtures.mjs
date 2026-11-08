@@ -68,7 +68,10 @@ const fieldsOf = new WeakMap();
 // calls: [{ args: [arg form], from, file }], files: { tests, fixtures } }, or null when nothing is read
 export function harvest(modules, unit, { project = true } = {}) {
   if (broken('hs-fixture-inputs')) return null;
-  const abs = [...new Set(modules.filter(Boolean).map((f) => path.resolve(f)).filter((f) => fs.existsSync(f)))];
+  // a temporary sibling pr.mjs reads a version from (`.lean_head_<pid>_<name>`, `.lean_base_<pid>_<name>`) stands for the
+  // file of the repository's own name, the one the tests import
+  const named = modules.filter(Boolean).flatMap((f) => { const r = path.resolve(f), b = path.basename(r).replace(/^\.lean_(?:head|base)_\d+_/, ''); return b !== path.basename(r) ? [r, path.join(path.dirname(r), b)] : [r]; });
+  const abs = [...new Set(named.filter((f) => fs.existsSync(f)))];
   if (!abs.length) return null;
   let tests = [];
   // the test files are lane w9cz's (observed.mjs findTests): LEAN_BREAK=w9cz-observed finds none, so none is read here either
