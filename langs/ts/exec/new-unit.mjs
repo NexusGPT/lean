@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { ts, loadProgram, loadProgramOptions, parseProjectConfig, topLevelFunctions, resolveFrom } from '../common.mjs';
-import { sandbox, pickUnit, observe as observeRun, guardedCall, workerSandbox, workerFlagsFrom, workerEnv, absentOutsideReads, scrubEnv, boundedChild, stderrCause, inUnitRun, worldLeavesOf, worldEditsOf } from './run.mjs';
+import { realOfSide, sandbox, pickUnit, observe as observeRun, guardedCall, workerSandbox, workerFlagsFrom, workerEnv, absentOutsideReads, scrubEnv, boundedChild, stderrCause, inUnitRun, worldLeavesOf, worldEditsOf } from './run.mjs';
 import { guardSpawn, spawnRefusals } from './sandbox-list.mjs';
 import { Environment, BudgetError, render, programBuilt, escapeEntry, BEHAVIOURAL } from './fake.mjs';
 import { platformAnswered, platformMember } from './fakes/web/platform.mjs';
@@ -157,6 +157,13 @@ const CJS_MODULE = '__lean_cjs_module'; // the facade's own export: an importer'
 // (lane w9cy) the environment reading of the unit being loaded (loadCandidate): its test configuration's aliases are the
 // loader's resolution before TypeScript's, as the runner resolves them; the row of the last unit run (runNew)
 let activeReading = null, lastEnvironment = null;
+// (lane w9g11, design/w9g11-side-copies.md) the side the entry being loaded stands for: a mutant's copy, the exported
+// sibling (new-test.mjs registers them: run.mjs registerSide), or a dotted copy (pr.mjs, the cause stage): within its
+// graph the real path resolves to the copy, so a module that imports the unit's file back (a cycle, a helper calling the
+// unit) reaches the copy, never the real file beside it. Before, a mutant re-entered through a helper ran the unmutated
+// code and the kill was lost. LEAN_BREAK=w9g11-side-copies: the real path, as before
+let activeSide = null;
+const sideOf = (abs) => { const real = realOfSide(abs); return real ? { real, copy: abs } : null; };
 // source paths use TypeScript resolution; Node supplies errors for unresolved runtime specifiers
 function resolveModule(specifier, from, options) {
   const aliased = activeReading ? configAlias(activeReading, specifier) : null;
@@ -387,6 +394,7 @@ export function callbackCalls(shown, trace, env, { others = false } = {}) {
 // the runner's globals (describe, it, expect) set on the context, `modules` the runner's own modules ('vitest' and its kin)
 export async function loadCandidate(file, env, options, ms, sources = new Map(), extra = {}) {
   const host = sandbox(env, path.dirname(file));
+  activeSide = sideOf(path.resolve(file)); // (lane w9g11) the entry's side, for every link of this load
   // (lane w9cy) the environment of the unit's package, set up before its module links: the kind's host objects, the
   // runner's globals, the declared values, the setup files loaded (run.mjs sandbox installEnvironment); its aliases
   // resolve the imports below (resolveModule); the row of the run names it (runNew: new:environment)
@@ -518,6 +526,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
       if (!(e instanceof LoadFailure) || !lackingAnswered(e.worldKind)) throw e;
       resolved = { external: specifier, kind: e.worldKind };
     }
+    if (resolved.file && activeSide && path.resolve(resolved.file) === activeSide.real) resolved = { ...resolved, file: activeSide.copy }; // (lane w9g11) a cycle back to the entry's module reads the entry's copy
     if (resolved.file && !assetModule(resolved.file)) {
       const dependency = moduleFor(resolved.file);
       edges.push({ kind: 'missing named export', from: referencing.identifier, specifier, target: resolved.file, local: true, ...(dependency.leanCommonJs ? { commonjs: true } : {}) });

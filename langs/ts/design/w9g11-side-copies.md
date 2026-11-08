@@ -15,4 +15,10 @@ LEAN_BREAK=w9g11-side-copies: the real path, as before.
 `tests/pairs/search_side_cycle` (parentAs candidate.ts; laneBOnly): count(xs) returns clamp(xs.length) through helper.ts, which imports LIMIT back from `./candidate`; the parent copy's LIMIT is 2, the candidate's 3. Base: PASS-bounded (both sides read the on-disk LIMIT 3). With the rule: WITNESS. Under the break: PASS-bounded.
 
 ## Measured
-(filled by the lead: node#66159~h2's A run by hand on a fresh checkout; the dev facts and the next full runs for the attribution effect.)
+## The NEW path
+The writer's copies have the same hazard: a mutant (`.lean_mutant_<pid>_<unit>_<k>`, new-test.mjs killsOf) and the exported sibling the self-check imports (`.lean_export_<pid>_<unit>`) sit beside the candidate, and a helper that imports the candidate back reached the real file. Their names do not carry the real file, so their writers register the pair (run.mjs `registerSide`), and new-unit.mjs `loadCandidate` sets the entry's side; `link` resolves the real path to the copy within that load. Pair `new_unit_test_side_cycle`: depth re-entered through a helper on a path only the helper's private token opens; mutants on the inner path survived (15 of 22 killed) and are now killed (19 of 22); under the break 15 of 22.
+
+## Measured
+- Pairs: `search_side_cycle` PASS-bounded on the base, WITNESS with the rule, PASS-bounded under the break; `new_unit_test_side_cycle` 15 of 22 mutants killed on the base, 19 of 22 with the rule.
+- node#66159~h2's edit-only run (the cause stage's A run by hand, the mutant applied to a fresh node checkout): PASS-bounded on w9g10 and on w9g11 alike (`the records agree on the 28 inputs that complete line 2006`); the false WITNESS lane hs-paired-leaves saw needs its paired move to reach the input, so it is measured on paired-leaves alone against paired-leaves with this rule (below).
+

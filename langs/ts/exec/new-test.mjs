@@ -15,7 +15,7 @@ import { environmentOf, ownRun, namingRun, siblingRun, readsAs } from './environ
 import { inputsFor } from './gen.mjs';
 import { edgeInput, member } from './declared.mjs';
 import { HANDED_CALL } from './spec.mjs';
-import { pickUnit, observe, treeOf } from './run.mjs';
+import { pickUnit, observe, treeOf, registerSide } from './run.mjs'; // (lane w9g11) registerSide: a mutant's or a sibling's copy stands for the candidate
 import { Environment, render } from './fake.mjs';
 import { sitesOf, mutate } from './mutate.mjs';
 import { setVirtual, callbackCalls, handedDraws, requestsOf, exportKind, classExport, freshInput, resumeReach, pastLoad } from './new-unit.mjs';
@@ -1525,7 +1525,7 @@ async function killsOf({ candidate, unit, spec, cases, seed, ms, load, project, 
     const m = mutate(candidate, unit, k, { project: project ?? false, typecheck: false });
     if (!m) continue;
     const virtual = path.join(dir, `.lean_mutant_${process.pid}_${unit.replace(/[^\w$]+/g, '_')}_${k}${ext}`);
-    setVirtual(virtual, m.source);
+    setVirtual(virtual, m.source); registerSide(virtual, candidate); // (lane w9g11) the mutant's copy stands for the candidate within its own graph
     const entry = { k, kind: m.site.kind, lines: m.site.lines, was: String(m.site.was ?? '').slice(0, 40), killer: null };
     for (const c of cases) {
       const r = await replayCase(virtual, c, { spec, seed, ms, load, handedParams, scripted });
@@ -1614,7 +1614,7 @@ export function applyExport(source, edits) {
 function exportedSibling(candidate, unit, edits) {
   const abs = path.resolve(candidate), ext = path.extname(abs) || '.ts';
   const virtual = path.join(path.dirname(abs), `.lean_export_${process.pid}_${unit.replace(/[^\w$]+/g, '_')}${ext}`);
-  setVirtual(virtual, applyExport(fs.readFileSync(abs, 'utf8'), edits));
+  setVirtual(virtual, applyExport(fs.readFileSync(abs, 'utf8'), edits)); registerSide(virtual, abs); // (lane w9g11) the sibling stands for the candidate within its own graph
   return virtual;
 }
 
