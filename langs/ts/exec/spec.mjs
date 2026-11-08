@@ -545,17 +545,63 @@ export function specOf(file, unitName, opts = {}) {
   // route has not exactly one call signature, or no member of that name. A test calls a handed-out function only on
   // arguments these admit, as it calls the unit only on arguments its declaration admits
   const awaitedOf = (t) => { try { return checker.getAwaitedType?.(t) ?? t; } catch { return t; } };
-  const handedParams = (route) => {
+  // (lane hs-fn-drive, design/hs-fn-drive.md) a route whose type names no parameters (lib's `Function`, `any`: a JSDoc
+  // `@return {Function}`, the result of calling such a value) holds a function the source still declares: the function
+  // expressions the unit's return expressions reach by syntax (handedExpressions). A driven function is one of them by its
+  // parameter list (`hint`: the function lean drives, or the key its drive recorded, new-unit.mjs drivesOf); the value the
+  // unit returns itself, when no expression is that function, is a call that wrapped them (`Fn(arrow)`, `memoize(fn)`),
+  // which hands its arguments on: the union of their declarations. LEAN_BREAK=hs-fn-drive: null there, as before
+  const openFn = (t) => !!(t.flags & TF.Any) || (!checker.getSignaturesOfType(t, ts.SignatureKind.Call).length && callableType(t));
+  const declaredHanded = (route, hint) => {
+    if (broken('hs-fn-drive')) return null;
+    const xs = handedExpressions(); if (!xs.length) return null;
+    const open = (d) => d && Object.defineProperties([...d], { open: { value: true }, ...(d.declared ? { declared: { value: d.declared } } : {}) }); // a value typed Function or any takes any arguments past its declaration (new-test.mjs driveAdmitted)
+    const key = typeof hint === 'function' ? functionKey(hint) : typeof hint === 'string' ? hint : null;
+    const hit = key === null ? [] : xs.filter((x) => x.key === key && (!route.length || x.wrapped)); // deeper than the returned value: an expression a call wrapped (a returned one is that value)
+    if (hit.length) return new Set(hit.map((x) => x.node)).size === 1 ? open(declarationOf(hit[0])) : null; // two expressions with one parameter list: neither
+    if (route.length || key !== null && xs.some((x) => !x.wrapped)) return null; // deeper (or a function no expression is): unknown, as before
+    return open(xs.length === 1 ? declarationOf(xs[0]) : unionDeclaration(xs.map(declarationOf)));
+  };
+  let handed = null;
+  const handedExpressions = () => (handed ??= (() => { try { return handedFunctionExpressions(u.fn, sf, checker).map((x) => ({ ...x, key: paramsKey(x.node.parameters.map((p) => ({ name: p.name.getText(sf), rest: !!p.dotDotDotToken }))) })); } catch { return []; } })());
+  const declarations = new Map();
+  const declarationOf = (x) => {
+    if (declarations.has(x.node)) return declarations.get(x.node);
+    let use = null; // the reads the expression's body makes of its parameters (and its callees', usage.mjs): the open record by reads
+    if (!broken('hs-fn-drive-reads')) try { const n = x.node; use = usage(sf, [...topLevelFunctions(sf).values()].find((v) => v.fn === n) ?? { name: '(handed)', node: n, fn: n, params: n.parameters, body: n.body }, checker); } catch { use = null; }
+    const out = x.node.parameters.map((p, i) => {
+      const pt = checker.getTypeAtLocation(p), rest = !!p.dotDotDotToken, optional = !!(p.questionToken || p.initializer);
+      const all = !!(pt.flags & TF.Unknown) || (!!(pt.flags & TF.Any) && pt.intrinsicName !== 'error');
+      const sp = spec(pt, 1), node = use?.params[i]?.node;
+      // drawn by the reads (a copy: the declared spec and the unit's defs stay as they are; a named type's ref is not refined)
+      const drawn = node && !rest ? readsShape(refineSpec(JSON.parse(JSON.stringify(sp)), node, optional, {})) : sp;
+      const q = { name: ts.isIdentifier(p.name) ? p.name.text : `arg${i}`, optional, ...(rest ? { rest: true } : {}), spec: all && !rest ? Object.defineProperty({ ...drawn }, 'all', { value: true }) : drawn };
+      return Object.defineProperty(q, 'admits', { value: rest ? sp : admitsAll(sp) }); // what a caller may pass there, by the declared types (new-test.mjs driveAdmitted)
+    });
+    Object.defineProperty(out, 'declared', { value: x.key }); // the key a drive records (new-unit.mjs drivesOf), so the writer reads the same declaration
+    declarations.set(x.node, out); return out;
+  };
+  const unionDeclaration = (ds) => {
+    const n = Math.max(...ds.map((d) => d.length));
+    return Array.from({ length: n }, (_, i) => {
+      const ps = ds.map((d) => d[i] ?? null), here = ps.filter(Boolean), specs = [];
+      for (const p of here) if (!specs.some((s) => JSON.stringify(s) === JSON.stringify(p.spec))) specs.push(p.spec);
+      const admits = here.map((p) => p.admits ?? p.spec);
+      return Object.defineProperty({ name: here[0].name, optional: ps.some((p) => !p || p.optional), spec: specs.length === 1 ? specs[0] : { kind: 'union', options: specs, prefer: 0 } }, 'admits', { value: admits.length === 1 ? admits[0] : { kind: 'union', options: admits } });
+    });
+  };
+  const handedParams = (route, hint = null) => {
     try {
       let t = awaitedOf(checker.getSignatureFromDeclaration(u.fn).getReturnType());
       for (const step of route) {
         t = checker.getNonNullableType(t);
+        if (openFn(t) && !broken('hs-fn-drive')) return declaredHanded(route, hint);
         if (step === HANDED_CALL) { const sg = checker.getSignaturesOfType(t, ts.SignatureKind.Call); if (sg.length !== 1) return null; t = awaitedOf(sg[0].getReturnType()); continue; }
         if (typeof step === 'number' && (checker.isArrayType(t) || checker.isTupleType(t))) { const a = checker.getTypeArguments(t); t = checker.isTupleType(t) ? a[step] : a[0]; if (!t) return null; continue; }
         const p = checker.getPropertyOfType(t, String(step)); if (!p) return null;
         t = checker.getTypeOfSymbolAtLocation(p, u.fn);
       }
-      const sg = checker.getSignaturesOfType(checker.getNonNullableType(t), ts.SignatureKind.Call); if (sg.length !== 1) return null;
+      const sg = checker.getSignaturesOfType(checker.getNonNullableType(t), ts.SignatureKind.Call); if (!sg.length && openFn(checker.getNonNullableType(t))) return declaredHanded(route, hint); if (sg.length !== 1) return null;
       return sg[0].getParameters().map((ps) => {
         const d = ps.valueDeclaration, pt = checker.getTypeOfSymbolAtLocation(ps, u.fn);
         const rest = !!(d && ts.isParameter(d) && d.dotDotDotToken), optional = !!(d && ts.isParameter(d) && (d.questionToken || d.initializer)) || !!(ps.flags & ts.SymbolFlags.Optional);
@@ -587,6 +633,84 @@ export function specOf(file, unitName, opts = {}) {
   return Object.defineProperty(Object.defineProperty(Object.defineProperty(Object.defineProperty({ unit: unitName, shaped, ...(known ? { known } : {}), ...(changed && changed.length ? { changed } : {}), ...(timers ? { timers } : {}), isMethod: !!u.cls, thisParam: tsThis || !!jsThis, ...(freeThis ? { freeThis: true } : {}), className: u.className ?? null, isStatic: !!u.isStatic, accessor: u.accessor ?? null, member: u.method ?? null, isAsync: !!u.isAsync, params, returns, defs: usedDefs, literals: literals.slice(0, 40), strings: strings.slice(0, 40), regexes: regexes.slice(0, 12), ...(parsed && (parsed.keys.length || parsed.params.length) ? { parsed: { keys: parsed.keys, params: parsed.params, strings: DATE_STRINGS } } : {}), receiver, imports, ...(metadataReaders.length ? { metadataReaders } : {}), ...(branded ? { branded } : {}) }, 'declared', { value: { params: declaredParams, returns, defs } }), 'handedParams', { value: handedParams }), 'proposed', { value: proposed }), 'meets', { value: meets }); // not enumerable: a spec's serialised form (records, caches) is unchanged
 }
 export const HANDED_CALL = Symbol('a call of the handed-out function'); // a step of a handedParams route
+
+// ----- (lane hs-fn-drive, design/hs-fn-drive.md) the function expressions a unit hands out, read by syntax -----
+// From each return expression of the unit's own body (not a nested function's; an arrow's expression body): a function
+// expression or arrow (`return (x) => ...`), or a call whose argument is one (`return Fn((inputs, builder) => ...)`,
+// `memoize((k) => ...)`, `useCallback((e) => ...)`: `wrapped`), through parentheses and casts, both arms of a conditional or
+// a logical operator, and a name bound in the file to one of those (`const Filter = Fn(...)`; `return t ? A : B`), at most
+// four names deep. A function declaration a name binds is one too.
+const unwrapExpr = (e) => { while (e && (ts.isParenthesizedExpression(e) || ts.isAsExpression(e) || ts.isNonNullExpression(e) || ts.isTypeAssertionExpression(e) || (ts.isSatisfiesExpression && ts.isSatisfiesExpression(e)))) e = e.expression; return e; };
+const fnExpr = (e) => !!e && (ts.isArrowFunction(e) || ts.isFunctionExpression(e));
+export function handedFunctionExpressions(fn, sf, checker) {
+  const out = [], seen = new Set();
+  const add = (node, wrapped) => { if (node.parameters && !seen.has(node)) { seen.add(node); out.push({ node, wrapped }); } };
+  const read = (e, depth) => {
+    e = unwrapExpr(e); if (!e || depth > 4) return;
+    if (fnExpr(e)) return add(e, false);
+    if (ts.isConditionalExpression(e)) { read(e.whenTrue, depth); read(e.whenFalse, depth); return; }
+    if (ts.isBinaryExpression(e) && [ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.AmpersandAmpersandToken].includes(e.operatorToken.kind)) { read(e.left, depth); read(e.right, depth); return; }
+    if (ts.isCallExpression(e)) { const a = e.arguments.map(unwrapExpr).find(fnExpr); if (a) add(a, true); return; }
+    if (ts.isIdentifier(e)) {
+      let sym = checker.getSymbolAtLocation(e); if (sym && (sym.flags & ts.SymbolFlags.Alias)) return; // an import: another file's
+      const d = sym?.valueDeclaration; if (!d || d.getSourceFile() !== sf) return;
+      if (ts.isFunctionDeclaration(d) && d.body) return add(d, false);
+      if (ts.isVariableDeclaration(d) && d.initializer && (d.parent.flags & ts.NodeFlags.Const)) read(d.initializer, depth + 1);
+    }
+  };
+  if (!fn?.body) return out;
+  if (!ts.isBlock(fn.body)) read(fn.body, 0);
+  else { const w = (n) => { if (ts.isFunctionLike(n)) return; if (ts.isReturnStatement(n) && n.expression) read(n.expression, 0); ts.forEachChild(n, w); }; ts.forEachChild(fn.body, w); }
+  return out;
+}
+// a function's parameter list as a key: each binding as written, without blanks (the loader's emit prints them again, a
+// TypeScript annotation is not part of it); a rest one marked. The same key on the source's expression and on the
+// function lean drives (functionKey: its own text, parsed), which is how a driven function is known for that expression
+export const paramsKey = (ps) => ps.map((p) => `${p.rest ? '...' : ''}${p.name.replace(/\s+/g, '')}`).join(',');
+const keyOfText = new Map();
+export function functionKey(fn) {
+  let src; try { src = Function.prototype.toString.call(fn); } catch { return null; }
+  if (/\{\s*\[native code\]\s*\}\s*$/.test(src)) return null;
+  if (keyOfText.has(src)) return keyOfText.get(src);
+  let key = null;
+  for (const text of [`(${src})`, `({ ${src} })`]) {
+    const f = ts.createSourceFile('fn.js', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+    if (f.parseDiagnostics?.length) continue;
+    let node = null; const find = (n) => { if (node) return; if (ts.isFunctionLike(n) && n.parameters) { node = n; return; } ts.forEachChild(n, find); }; find(f);
+    if (node) { key = paramsKey(node.parameters.map((p) => ({ name: p.name.getText(f), rest: !!p.dotDotDotToken }))); break; }
+  }
+  if (keyOfText.size > 5000) keyOfText.clear();
+  keyOfText.set(src, key); return key;
+}
+// a value a caller hands a function expression, drawn by the reads its body makes of it: a union the reads shaped (refineSpec
+// on an `any`: [the reads' shape, lean's bare stand-in]) is drawn as the reads' shape, its boundary kept (its falsy values,
+// null and undefined, still drawn): lean's stand-in handle is no value of the source, and every read of one is a request of
+// lean's world; a member only tested for truth is a boolean. LEAN_BREAK=hs-fn-drive-reads: the declared types alone
+const falsyCmp = (x) => x === null || x === false || x === 0 || x === '' || (!!x && typeof x === 'object' && x.t === 'undefined');
+function readsShape(s, depth = 0) {
+  if (!s || typeof s !== 'object' || depth > 8) return s;
+  // a member the body only tests for truth (its boundary: the draw and falsy values): a boolean, both of its values a test writes
+  if (s.kind === 'opaque' && !s.name && !s.unresolved && s.boundary?.cmp?.some((x) => x && x.t === 'draw') && s.boundary.cmp.every((x) => (x && x.t === 'draw') || falsyCmp(x))) return { kind: 'boolean', boundary: s.boundary };
+  if (s.kind === 'union') {
+    const bare = (o) => o && o.kind === 'opaque' && !o.name && !o.unresolved && !o.boundary;
+    const kept = s.options.filter((o) => !bare(o)), opts = (kept.length && kept.length < s.options.length ? kept : s.options).map((o) => readsShape(o, depth + 1));
+    if (opts.length > 1) return { ...s, options: opts };
+    const b = s.boundary ?? opts[0].boundary; return { ...opts[0], ...(b ? { boundary: b } : {}) };
+  }
+  if (s.kind === 'record') return { ...s, fields: Object.fromEntries(Object.entries(s.fields).map(([k, f]) => [k, { ...f, spec: readsShape(f.spec, depth + 1) }])) };
+  if (s.kind === 'array') return { ...s, of: readsShape(s.of, depth + 1) };
+  return s;
+}
+// the declared spec as a caller's argument meets it: a position typed `any` or `unknown` (a plain opaque: no name, not
+// unresolved) admits every value there, as the top of a parameter does (`all`); the rest as declared
+function admitsAll(s, depth = 0) {
+  if (!s || typeof s !== 'object' || depth > 8) return s;
+  if (s.kind === 'opaque' && !s.name && !s.unresolved) return Object.defineProperty({ ...s }, 'all', { value: true });
+  if (s.kind === 'record') return { ...s, fields: Object.fromEntries(Object.entries(s.fields).map(([k, f]) => [k, { ...f, spec: admitsAll(f.spec, depth + 1) }])) };
+  if (s.kind === 'array') return { ...s, of: admitsAll(s.of, depth + 1) };
+  if (s.kind === 'union') return { ...s, options: s.options.map((o) => admitsAll(o, depth + 1)) };
+  return s;
+}
 
 // ---- inputs shaped by usage ------------------------------------------------------------------------------------
 // A boundary is attached to a spec as { cmp: [values], falsy: [values], radix }: `cmp` the values a comparison in

@@ -68,7 +68,8 @@ function fillNode(near, far) {
 
 function readUsage(sf, unitName, checker, opts, calleeDepth) {
   const fns = topLevelFunctions(sf);
-  const u = fns.get(unitName);
+  // (lane hs-fn-drive) a function expression that is no unit of the file (one the unit returns): its record, as a unit's
+  const u = typeof unitName === 'string' ? fns.get(unitName) : unitName;
   if (!u) throw new Error(`no unit ${unitName}`);
   // a literal written in the source, or the literal a name or `CONST.field` is bound to in this file
   const constOf = (n) => { try {
@@ -341,7 +342,7 @@ function readUsage(sf, unitName, checker, opts, calleeDepth) {
   extraRoots.forEach((id, i) => bind(env, id, localNodes[i]));
   if (thisNode) env.set('this', thisNode);
   if (u.body) walk(u.body, env, 0);
-  const out = { unit: unitName, params: u.params.map((p, i) => ({ name: ts.isIdentifier(p.name) ? p.name.text : p.name.getText(sf), node: roots[i] })), this: thisNode };
+  const out = { unit: typeof unitName === 'string' ? unitName : u.name, params: u.params.map((p, i) => ({ name: ts.isIdentifier(p.name) ? p.name.text : p.name.getText(sf), node: roots[i] })), this: thisNode };
   if (extraRoots.length) out.locals = extraRoots.map((id, i) => ({ name: id.text, node: localNodes[i] }));
   return out;
 }
