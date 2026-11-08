@@ -23,19 +23,14 @@ Each survivor is a pair: the unit and its own mutant. After the mutant loop, for
 1. **World moves** (faultMoves; the moves of search.mjs searchWorld/unblockChanges/catchTries, fake.mjs faultDraw): from a
    usable case, each world call it made, in the order it made them, made to fail (`fault:<path>()#k := fault`); a call
    the seeded draw made fail is taken back (`:= ok`). An earlier step fails where the case failed later or not at all.
-2. **Input moves**: the input's leaves set to the unit's literals, those on the survivor's own lines first (siteLiterals:
-   syntax, `near` = tier 0, the unit's others tier 1; search.mjs changesOf). A unit with its own search (new-unit.mjs
-   ownSearch, memberSearch) runs the start once through it first, so the start's meets are recorded and its changes
-   lead with them (a world answer set to the value a condition compares it with, MEET_TIER); a case through an
-   exported caller changes the caller's draw by the caller's declared parameters. For a mutant of a condition
-   (operator, boundary, negated-if, boolean, unary, nullish, coalesce) the input moves come before the world's.
+2. **Input moves** (a unit with its own search, new-unit.mjs ownSearch): the input's leaf changes to the literals of the
+   conditions guarding the survivor's statement (ownSearch.plan of that statement, tier 0 of search.mjs changesOf).
 
 The starts are the usable cases that complete the survivor's statement, then the others (at most SURVIVOR_STARTS = 3); a
 run is the case's draw again with the move: through the exported caller it came by (new-unit.mjs callerCases `recipe`,
 one draw) or the unit's own run (ownSearch.run). The world-kind changes are set on the writer's environment as the pair
 path's mountSides sets them (new-unit.mjs applyWorldEdits → `env.worldSet`; the mutant loop's replay the same,
-replayCase `worldKinds`), and a survivor case's world edits (a meet) are applied on its replay as its run applied them
-(the replay of the reach search's cases still applies none: unchanged here). A run is kept when:
+replayCase `worldKinds`). A run is kept when:
 
 - the writer's gates admit it as every case (admit: its world restated by stubs, its outcome printable), its load answers
   as the test's do (one import per test, lane w9do);
@@ -63,8 +58,7 @@ world-kind changes. killsOf's per-case replay is `replayCase(virtual, c)`, the s
 
 - `hs-survivor-search`: no survivor is searched (both pairs red).
 - `hs-survivor-search-faults`: no world call is made to fail (new_unit_test_survivor_fault red).
-- `hs-survivor-search-literals`: no input change to a literal (new_unit_test_survivor_literal red).
-- `hs-survivor-search-meets`: a start's meets are not read first (no meet change unless the reach search ran that start).
+- `hs-survivor-search-literals`: no input change to a guard's literal (new_unit_test_survivor_literal red).
 - `hs-survivor-search-check`: the search's cases stay even when the test with them fails lean's runner model.
 
 ## Pairs
@@ -80,3 +74,14 @@ world-kind changes. killsOf's per-case replay is `replayCase(virtual, c)`, the s
 
 See /root/lanes/hs-survivor-search/final.md (n8n#41805~h2 through pr.mjs on the pull request and on the mutant; the
 census of survivors on a sample of the base runs' proposed tests).
+
+## Tried and not kept (714d70c9ae, reverted in the next commit)
+
+Input moves from the unit's literals read off its source (the survivor's lines first, tiers 0 and 1), applied to a
+caller's draw by the caller's parameters too; each start run once through the unit's own search so its meets lead the
+changes; member units searched on their receiver cases; a survivor case's world edits applied on its replay. On the
+census sample (14 proposed tests of n8n#41890/41990/42094) they made 481 more runs (452 → 933) and told no further
+survivor apart in a kept case: the meet moves told 10 of buildAlwaysAllowKey's survivors apart, but the cases set a world
+answer to a package constant the test's module stub does not restate, so lean's runner model failed them and the guard
+dropped them; the writer's own draws already meet a primitive compare (hs-writer-meets). Their CPU cost (3 to 13 s per
+unit) bought nothing measured, so they are not landed. Kept from it: a survivor case never raises the bar.
