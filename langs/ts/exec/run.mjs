@@ -2712,18 +2712,22 @@ async function runPairOnce(opts) {
   }
   // (lane hs-unreached-budget, design/hs-unreached-budget.md) the unreached targets' turns: the input search stopped at its
   // stall bound or its share's clock with targets no input reached, and the unit's phases left seconds unspent; the search
-  // goes on from where it stopped (search.mjs resume), aimed at the unreached targets one turn each, within what is left
-  // of REACH_CEILING of the worker's CPU (lean's reading of the project inside it), only with two draws' worth left (lane
+  // goes on from where it stopped (search.mjs resume), aimed at the unreached targets in turns, within what is left of
+  // REACH_CEILING of the worker's process CPU (lean's reading of the project inside it), only with two draws' worth left (lane
   // w9fd's fit), each try with two of the search's own tries' worth left: the margin under the unit's bound is the
   // ceiling's, for the replay of a witness and the records. LEAN_BREAK=hs-unreached-budget: the search ends at its bound
   if (searchResume && (!diffs.length || reach) && !harnessAsk && !sawJsx && !extra.full && !broken('hs-unreached-budget')) {
-    const left = unitMsAll * REACH_CEILING - boundNow();
+    // the ceiling in the worker's process CPU, as the parent's bound counts it (its helper threads inside: at the ceiling
+    // in the thread's CPU the process read a quarter more), turned into the thread's clock the search reads by their
+    // measured ratio
+    const proc = ((u) => (u.user + u.system) / 1000)(process.cpuUsage()), thread = boundNow();
+    const left = broken('cpu-bounds') ? unitMsAll * REACH_CEILING - thread : (unitMsAll * REACH_CEILING - proc) * Math.min(1, thread / Math.max(1, proc));
     if (left > 2 * meanDraw && left > 0) {
       step('unreached turns');
       let r = null;
       try { r = await searchResume.resume(left); } catch (e) { if (!diffs.length) throw e; extra.error ??= `unreached turns: ${String(e && e.message).slice(0, 160)}`; } // past a witness an error ends the turns, never the WITNESS
       if (r) await searchResume.take(r);
-    } else if (searchSummary) searchSummary.resumed = { ms: Math.max(0, Math.round(left)), stop: 'no time left for a turn' };
+    } else if (searchSummary) searchSummary.resumed = { stop: 'no time left for a turn' };
   }
   // the witness lane B leads with (design/w9i-reach.md): the first found, unless the search found one whose difference
   // shows at a changed statement no draw completed (a part of the change only the search ran); then the first such
@@ -2786,7 +2790,7 @@ async function runPairOnce(opts) {
   // (lane w9cz) the observed calls: how many the tests made, how many were replayed as inputs, from which files
   bound.observed = { calls: observed.found.recorded, replayed: k, files: observed.files.map((f) => ({ file: observedFile(f.file), depth: f.depth, pr: f.pr, tests: f.tests, calls: f.calls, ...(f.note ? { note: f.note } : {}) })), found: observed.found, ...(observed.skipped ? { skipped: observed.skipped } : {}), ...(observed.stopped ? { stopped: observed.stopped } : {}), ...(observed.wrapFailures ? { wrapFailures: observed.wrapFailures } : {}), ...(observed.error ? { error: observed.error } : {}), ...(broken('w9cz-observed-replay') && observed.calls.length ? { notReplayed: 'LEAN_BREAK=w9cz-observed-replay' } : {}), inputs: observedCalls.map((c, i) => ({ input: i, ...observedTag(i), admitted: spec.params.every((p, q) => (q >= c.args.length ? !!p.optional : admittedForm(p.spec, c.args[q], spec.defs))) })) };
   if (searchSummary) bound.search = searchSummary;
-  bound.seconds = { unit: unitMsAll / 1000, ceiling: unitMsAll * REACH_CEILING / 1000, used: Math.round(boundNow() / 100) / 10, process: (() => { const u = process.cpuUsage(); return Math.round((u.user + u.system) / 1e5) / 10; })() }; // (lane hs-unreached-budget) the worker's CPU at the records against the unit's seconds: the thread's (the ceiling's clock) and the process's (what the parent's bound counts, its helper threads inside)
+  if (process.env.LEAN_RECORD_CPU === '1') bound.seconds = { unit: unitMsAll / 1000, ceiling: unitMsAll * REACH_CEILING / 1000, used: Math.round(boundNow() / 100) / 10, process: (() => { const u = process.cpuUsage(); return Math.round((u.user + u.system) / 1e5) / 10; })() }; // (lane hs-unreached-budget) a measuring aid: the worker's CPU at the records against the unit's seconds, the thread's (the ceiling's clock) and the process's (what the parent's bound counts); off by default, a record carries no CPU reading its time did not stop
   if (hunkSequences.ran) bound.hunkSequences = hunkSequences; // (lane hs-host2) the sequences past the draws' witnesses: per input the paths walked and the hunks witnessed
   if (behaviourRecords) bound.behaviour = compareRecords(behaviourRecords, { searched: !!searchSummary && searchSummary.tried > 0, unreached: searchSummary?.unreached ?? null, exit: bound.unreached?.exit ?? null }); // (lane w9ct) the changed statements' status (agree, witnessed, unreached) and the gaps named
   if (worldSummary) bound.world = worldSummary;
