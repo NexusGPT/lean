@@ -54,7 +54,7 @@ import { netMode, netFlags, denyNetwork, networkDenied, deniedAttempts, sandboxE
 import { currentSandboxList, applyList, guardSpawn, spawnRefusals } from './sandbox-list.mjs';
 import { factMarks, factHook } from './callee-trace.mjs'; // the per-callee fact's record: every call site of the pair's files (lane w8e, callee-facts.mjs)
 import { noteSource } from './called.mjs';
-import { searchPlan, branchMarks, valueMarks, meetMarks, MEET_TIER, meetHeld, meetReceiver, meetPairOf, absorbPairOf, boundaryPairsOf, worldMeetChanges, worldListChanges, elementOf, fieldOf, unblockChanges, seenValue, outcomeOf, searchInputs, searchWorld, worldText, applyRecipe, changesOf, recipeText, changedLines, SEARCH_SHARE, REACH_CEILING } from './search.mjs';
+import { searchPlan, branchMarks, valueMarks, meetMarks, MEET_TIER, meetHeld, meetReceiver, meetPairOf, absorbPairOf, boundaryPairsOf, worldMeetChanges, worldListChanges, elementOf, fieldOf, unblockChanges, seenValue, outcomeOf, searchInputs, searchWorld, worldText, applyRecipe, changesOf, recipeText, changedLines, SEARCH_SHARE, REACH_CEILING, TURNS_CEILING } from './search.mjs';
 import { keepDifference, WITNESS_SITES, WITNESS_SHARE } from './sites.mjs';
 import { clockBound, boundNow } from './cpu-clock.mjs'; // (lane w9cx) every bound inside a unit's run reads CPU time of the thread
 import { pairRecords, recordDraw, compareRecords, agreementReason } from './behaviour.mjs'; // (lane w9ct) one behaviour record per side, compared (design/w9ct-behaviour-records.md)
@@ -2631,7 +2631,7 @@ async function runPairOnce(opts) {
   // the branch-guided input search (search.mjs, design/w3c-search-inputs.md): the draws agreed and reached the body; a
   // changed input runs both sides as a draw does, and a difference is a WITNESS only when a second run on fresh
   // environments gives the same two observations
-  let searchSummary = null;
+  let searchSummary = null, searchResume = null; // searchResume: the stalled search's state (search.mjs resume), for the unreached targets' turns below
   // with reach (design/w9i-reach.md) the search runs past the draws' witnesses too, for the changed statements and
   // branches no draw reached, each divergence one more candidate site; past a witness within what is left of three
   // quarters of the unit's seconds, so the unit's bound never turns the WITNESS into an ASK
@@ -2667,7 +2667,7 @@ async function runPairOnce(opts) {
     let r;
     try { r = await searchInputs({ seed, targets: sPlan.targets, start: drawHits, run, changes, maxInputs: n, maxMs: searchMs, keep: !/\bkeep\b/.test(process.env.LEAN_SEARCH_BREAK ?? ''), onDiff, goals, proposed: sPlan.literals.proposals }); } // proposed: the hunk proposals (design/w9dk-hunk-proposals.md)
     catch (e) { if (!diffs.length) throw e; r = null; extra.error ??= `search: ${String(e && e.message).slice(0, 160)}`; } // past a witness an error ends the search, never the WITNESS
-    if (r) {
+    const take = async (r) => {
       const { witness, recipe, ...rest } = r;
       searchSummary = { ...rest, unconfirmed, changedLines: sPlan.changed, unreached: rest.unreached.map(sPlan.describe), ...(goals ? { goals: goals.size } : {}) };
       if (reach) { const byDraws = new Set(drawHits.flatMap((x) => [...x.hits])), un = new Set(rest.unreached); searchSummary.statements = { targets: sPlan.statements.length, reachedByDraws: sPlan.statements.filter((t) => byDraws.has(t)).length, reached: sPlan.statements.filter((t) => !un.has(t)).length }; }
@@ -2676,7 +2676,8 @@ async function runPairOnce(opts) {
         if (w.record) w.record.search = recipeText(recipe); // the record's input is draw `from` with these changes, not the plain draw
         diffs.push((await attributionFor(witness.sides, { i: recipe.from, recipe, oC: witness.oC }, [w.where]))(w));
       }
-    }
+    };
+    if (r) { await take(r); if (r.resume) searchResume = { resume: r.resume, take }; }
   } else if (sPlan) { const T = new Set(sPlan.targets ?? []), got = new Set(drawHits.flatMap((x) => [...x.hits].filter((h) => T.has(h)))); searchSummary = { source: 'search', stop: sPlan.error ? `plan: ${sPlan.error}` : diffs.length && !reach ? 'the draws differ' : harnessAsk ? 'harness stop' : sawJsx ? 'rendered unit' : extra.full ? `${WITNESS_SITES} sites held` : 'no time left past the witness', targets: T.size, reachedByDraws: got.size, reached: got.size, tried: 0, ...(reach && sPlan.statements ? { statements: { targets: sPlan.statements.length, reachedByDraws: sPlan.statements.filter((t) => got.has(t)).length, reached: sPlan.statements.filter((t) => got.has(t)).length } } : {}) }; } // not searched: the branches the draws reached, for the before/after count
   // the world search (search.mjs searchWorld, design/w9l-bounded-and-moves.md): the draws and the input search agree; an
   // input on which the changed lines' values differ had its difference masked by the world's answers after it: the same
@@ -2724,6 +2725,26 @@ async function runPairOnce(opts) {
       const w = witnessOf(witness, recipe, world); w.where = { ...firstDifference(witness.oP, witness.oC), source: 'world' };
       diffs.push((await attributionFor(witness.sides, { i: recipe.from, recipe, world, oC: witness.oC }, [w.where]))(w));
     }
+  }
+  // (lane hs-unreached-budget, design/hs-unreached-budget.md) the unreached targets' turns: the input search stopped at its
+  // stall bound or its share's clock with targets no input reached, and the unit's phases left seconds unspent; the search
+  // goes on from where it stopped (search.mjs resume), aimed at the unreached targets in turns, within what is left of
+  // TURNS_CEILING of the unit's allowance in the worker's process CPU, only with two draws' worth left (lane w9fd's fit),
+  // each try with two of the search's own tries' worth left: the last tenth of the bound is the margin for the replay of
+  // a witness and the records. LEAN_BREAK=hs-unreached-budget: the search ends at its bound
+  if (searchResume && (!diffs.length || reach) && !harnessAsk && !sawJsx && !extra.full && !broken('hs-unreached-budget')) {
+    // TURNS_CEILING of the allowance the parent's bound enforces (boundedChild: the unit's seconds, plus lean's own reading
+    // of the project's types and each call at its own bound, crumb.reading and crumb.timedOut), in the worker's process
+    // CPU as that bound counts it (its helper threads inside: at the ceiling in the thread's CPU the process read a
+    // quarter more), turned into the thread's clock the search reads by their measured ratio
+    const proc = ((u) => (u.user + u.system) / 1000)(process.cpuUsage()), thread = boundNow(), allowance = unitMsAll + (broken('w9ee-reading-bound') ? 0 : crumb.reading * 1000) + crumb.timedOut * ms;
+    const left = broken('cpu-bounds') ? unitMsAll * REACH_CEILING - thread : (allowance * TURNS_CEILING - proc) * Math.min(1, thread / Math.max(1, proc));
+    if (left > 2 * meanDraw && left > 0) {
+      step('unreached turns');
+      let r = null;
+      try { r = await searchResume.resume(left); } catch (e) { if (!diffs.length) throw e; extra.error ??= `unreached turns: ${String(e && e.message).slice(0, 160)}`; } // past a witness an error ends the turns, never the WITNESS
+      if (r) await searchResume.take(r);
+    } else if (searchSummary) searchSummary.resumed = { stop: 'no time left for a turn' };
   }
   // the witness lane B leads with (design/w9i-reach.md): the first found, unless the search found one whose difference
   // shows at a changed statement no draw completed (a part of the change only the search ran); then the first such
@@ -2787,6 +2808,7 @@ async function runPairOnce(opts) {
   bound.observed = { calls: observed.found.recorded, replayed: replayed.length, files: observed.files.map((f) => ({ file: observedFile(f.file), depth: f.depth, pr: f.pr, tests: f.tests, calls: f.calls, ...(f.note ? { note: f.note } : {}) })), found: observed.found, ...(observed.skipped ? { skipped: observed.skipped } : {}), ...(observed.stopped ? { stopped: observed.stopped } : {}), ...(observed.wrapFailures ? { wrapFailures: observed.wrapFailures } : {}), ...(observed.error ? { error: observed.error } : {}), ...(broken('w9cz-observed-replay') && observed.calls.length ? { notReplayed: 'LEAN_BREAK=w9cz-observed-replay' } : {}), inputs: replayed.map((c, i) => ({ input: i, ...observedTag(i), admitted: spec.params.every((p, q) => (q >= c.args.length ? !!p.optional : admittedForm(p.spec, c.args[q], spec.defs))) })) };
   if (bound.fixtures) bound.fixtures.inputs = templateCalls.map((c, t) => ({ input: replayed.length + t, file: c.from, draw: c.draw }));
   if (searchSummary) bound.search = searchSummary;
+  if (process.env.LEAN_RECORD_CPU === '1') bound.seconds = { unit: unitMsAll / 1000, ceiling: unitMsAll * REACH_CEILING / 1000, used: Math.round(boundNow() / 100) / 10, process: (() => { const u = process.cpuUsage(); return Math.round((u.user + u.system) / 1e5) / 10; })() }; // (lane hs-unreached-budget) a measuring aid: the worker's CPU at the records against the unit's seconds, the thread's (the ceiling's clock) and the process's (what the parent's bound counts); off by default, a record carries no CPU reading its time did not stop
   if (hunkSequences.ran) bound.hunkSequences = hunkSequences; // (lane hs-host2) the sequences past the draws' witnesses: per input the paths walked and the hunks witnessed
   if (behaviourRecords) bound.behaviour = compareRecords(behaviourRecords, { searched: !!searchSummary && searchSummary.tried > 0, unreached: searchSummary?.unreached ?? null, exit: bound.unreached?.exit ?? null }); // (lane w9ct) the changed statements' status (agree, witnessed, unreached) and the gaps named
   if (worldSummary) bound.world = worldSummary;

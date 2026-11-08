@@ -982,8 +982,22 @@ export const SEARCH_RENEWALS = 4;
 // meets its gate (an empty collection a lookup reads) while the next start's would. The test writer's searches take turns
 // (new-test.mjs reachSearch); LEAN_BREAK=hs-member-search-turns: the start on top runs until its changes or the bound end
 export const TURN_MIN = 3;
+// (lane hs-unreached-budget, design/hs-unreached-budget.md) a search that stops at its stall bound or its share's clock
+// with targets unreached keeps its state (its stack, its kept inputs, its inert leaves): the result's `resume(maxMs)`
+// (not enumerable) goes on from where it stopped with the seconds the unit did not spend, aimed at the unreached targets
+// alone, in rounds: in a round each unreached target takes one turn, the targets with the most entries at their
+// frontier (an entry that evaluated the target's condition and took the other outcome) first. A turn's frontier entries
+// go on top (a start's turns among them, the writer's, yield by their count alone), and it ends when its target is
+// reached or at maxInputs tries since its last new target (its share: one target never
+// takes the rest). Rounds go on while targets are left, SEARCH_RENEWALS rounds with no new target at most (the first
+// search's own far cap). The time is the outer bound alone, as the first search's: every try starts only with
+// RESUME_TRIES tries' worth of the time left, measured on the search's own tries, and a run it never stopped is
+// byte-equal from run to run.
+// LEAN_BREAK=hs-unreached-budget: no resume, the search ends at its bound as before
+export const RESUME_TRIES = 2;
+export const TURNS_CEILING = 0.9; // the pair path's turns end by this share of the unit's allowance in the worker's process CPU (run.mjs runPair): the last tenth is the margin for a witness's replay, the records after the turns (1.8 s measured on cline#14359~h3) and the parent's CPU poll (CPU_POLL_MS)
 export async function searchInputs({ seed = 1, targets, start, run, changes, maxInputs, maxMs, keep = true, onDiff = null, goals = null, proposed = false, turns = false }) { // keep false: the --break of tests/search-inputs.mjs, an input that reaches a new branch is not kept
-  const clock = clockBound(maxMs);
+  const clock = clockBound(maxMs); let resumed = null; // resumed: the turn's clock, target, share and last gain, while resume() runs
   const T = new Set(targets), reached = new Set();
   for (const s of start) for (const h of s.hits) if (T.has(h)) reached.add(h);
   const before = reached.size;
@@ -991,7 +1005,9 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
   let turn = null, yields = 0; // the start whose turn it is: { root, tries, t0 } (tries since its turn began or its last new target)
   const summary = (stop, extra = {}) => ({ source: 'search', seed, targets: T.size, reachedByDraws: before, reached: reached.size, unreached: [...T].filter((t) => !reached.has(t)), tried: tried, kept: kept.length, ...(onDiff ? { divergences } : {}), ...(turning ? { turns: { inputs: turnInputs, yields } } : {}), stop, bound: { inputs: maxInputs, ms: maxMs, ...clock.read(stop === 'time bound' || stop === 'wall guard') }, ...extra });
   let tried = 0, divergences = 0, gainedAt = 0; const kept = []; // gainedAt: the tries when the search last reached a new target branch
-  const stall = !broken('w9dt-stall-bound'), bounded = () => (stall ? tried - gainedAt >= maxInputs || tried >= maxInputs * SEARCH_RENEWALS : tried >= maxInputs);
+  const stall = !broken('w9dt-stall-bound'), bounded = () => (resumed ? tried - resumed.gainedAt >= maxInputs : stall ? tried - gainedAt >= maxInputs || tried >= maxInputs * SEARCH_RENEWALS : tried >= maxInputs);
+  const firstMs = { spent: 0, tried: 0 }; // the first search's CPU and tries: a try's measured cost, for resume()
+  const overNow = () => { if (!resumed) return clock.over(); const o = resumed.clock.over(); if (o) return o === 'bound' ? 'time bound' : o; const left = resumed.ms - resumed.clock.spent(), per = tried > 0 ? (firstMs.spent + resumed.clock.spent()) / tried : 0; if (left < RESUME_TRIES * per) return 'time bound'; return null; }; // the turns' clock is their outer bound alone: a turn ends by its count, so a run the time never stopped stays byte-equal from run to run
   const proposing = Array.isArray(proposed) && proposed.length > 0 && !broken('w9dk-hunk-proposals');
   let only = null, proposalsTried = 0; const proposalRuns = []; // only: every target reached, the stop the search gives once the proposals are spent
   const usedProposal = new Map();
@@ -1041,14 +1057,14 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
   const shared = onDiff ? { inert: new Set(), still: new Map(), seen: new Set(start.flatMap((x) => [...x.hits])) } : null;
   const open = async (e) => { if (!e.ops) { e.ops = await listFor(e); e.inert = shared?.inert ?? new Set(); e.still = shared?.still ?? new Map(); } };
   const live = (e) => e.ops.find((o) => !o.done && spare(o) && (!only || o.c.proposal) && (!e.inert.has(o.leaf) || o.c.meet || o.c.unblock || o.c.proposal)) ?? null;
-  while (stack.length) {
+  const loop = async () => { while (stack.length) {
     if (bounded()) return summary(only ?? 'input bound', proposalsOf());
-    const over = clock.over(); if (over) return summary(only ?? (over === 'bound' ? 'time bound' : over), proposalsOf());
+    const over = overNow(); if (over) return summary(only ?? (over === 'bound' ? 'time bound' : over), proposalsOf());
     let e = stack[stack.length - 1];
     if (!hosts(e)) { stack.pop(); continue; }
-    if (turning) { // (lane hs-member-search) the start on top has spent its share: it yields to the next start
+    if (turning) { // (lane hs-member-search) the start on top has spent its share: it yields to the next start; (lane hs-unreached-budget) in the unreached targets' turns by its count alone
       if (turn?.root !== e.root) turn = { root: e.root, tries: 0, t0: clock.spent() };
-      else if ((turn.tries >= turnInputs || clock.spent() - turn.t0 >= turnMs) && stack.some((x) => x.root !== e.root)) { const mine = stack.filter((x) => x.root === e.root), rest = stack.filter((x) => x.root !== e.root); stack.length = 0; stack.push(...mine, ...rest); turn = null; yields++; continue; }
+      else if ((turn.tries >= turnInputs || (!resumed && clock.spent() - turn.t0 >= turnMs)) && stack.some((x) => x.root !== e.root)) { const mine = stack.filter((x) => x.root === e.root), rest = stack.filter((x) => x.root !== e.root); stack.length = 0; stack.push(...mine, ...rest); turn = null; yields++; continue; }
     }
     await open(e);
     let o = shared ? live(e) : pick(e);
@@ -1071,13 +1087,44 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
     const fresh = [...r.hits].filter((h) => T.has(h) && !reached.has(h));
     if (!fresh.length && (o.c.unblock ? r.further : o.c.meet && r.deeper) && keep) { stack.push({ recipe, base: hitKey(r.hits), hits: new Set(r.hits), ops: null, root: e.root }); continue; } // (lane w9bm) an unblock change that took the run further is climbed: the gates past the answer that stopped it come next; (lane hs-meet-callees) so is a meet change that ran more statements than its entry (a gate past which the run had thrown, met: what is past it comes next; never a meet that returns early)
     if (fresh.length) {
-      fresh.forEach((h) => reached.add(h)); gainedAt = tried; if (turn) { turn.tries = 0; turn.t0 = clock.spent(); } // a start that completes new targets keeps its turn
+      fresh.forEach((h) => reached.add(h)); gainedAt = tried; if (resumed) resumed.gainedAt = tried; if (turn) { turn.tries = 0; turn.t0 = clock.spent(); } // a start that completes new targets keeps its turn
       kept.push({ recipe: recipeText(recipe), reached: fresh });
       if (keep) stack.push({ recipe, base: hitKey(r.hits), hits: new Set(r.hits), ops: null, root: e.root });
       if (reached.size === T.size) { if (!proposing) return summary('every target branch reached'); only ??= 'every target branch reached'; } // with proposals the kept input's go first, then the other entries' left
+      if (resumed && reached.has(resumed.target)) return summary('turn target reached');
     }
   }
-  return summary(only ?? 'no change left', proposalsOf());
+  return summary(only ?? 'no change left', proposalsOf()); };
+  const first = await loop();
+  firstMs.spent = clock.spent(); firstMs.tried = tried;
+  Object.defineProperty(first, 'spentMs', { value: firstMs.spent, enumerable: false }); // the search's CPU time, for a caller whose resume takes what is left of the search's own share
+  if ((first.stop === 'input bound' || first.stop === 'time bound') && stack.length && reached.size < T.size && !broken('hs-unreached-budget')) Object.defineProperty(first, 'resume', { value: resume, enumerable: false });
+  return first;
+  // the unreached targets' turns (RESUME_TRIES above): within ms of CPU time, the targets left in the order of the
+  // entries at their frontier (most first, then the targets' order); the summary is the whole search's, with `resumed`
+  async function resume(ms) {
+    const c0 = clockBound(ms), tried0 = tried, reached0 = reached.size, turnsRun = [];
+    const at = (e, t) => !!other(t) && !!e.hits?.has?.(other(t));
+    const ahead = (t) => stack.filter((e) => at(e, t)).length; // the entries at t's frontier: they evaluated its condition and took the other outcome
+    let last = null, rounds = 0, idle = 0;
+    rounds: while (idle < SEARCH_RENEWALS && stack.length && reached.size < T.size) { // a round: each target left one turn, the most entries at its frontier first; the rounds go on while time is left, SEARCH_RENEWALS rounds with no new target at most (the first search's own far cap)
+      const round = [...T].filter((t) => !reached.has(t)).map((t, j) => ({ t, j, f: ahead(t) })).sort((a, b) => b.f - a.f || a.j - b.j).map((x) => x.t);
+      const gained0 = reached.size; rounds++;
+      for (let k = 0; k < round.length && stack.length; k++) {
+        const t = round[k]; if (reached.has(t)) continue;
+        const k0 = tried;
+        resumed = { clock: c0, ms, target: t, gainedAt: tried };
+        const near = stack.filter((e) => at(e, t)), far = stack.filter((e) => !at(e, t)); stack.length = 0; stack.push(...far, ...near); // the turn's frontier on top, each part in its order
+        last = await loop();
+        if (turnsRun.length < 64) turnsRun.push({ round: rounds - 1, target: t, tried: tried - k0, reached: reached.has(t), stop: last.stop });
+        if (!['input bound', 'turn target reached'].includes(last.stop)) break rounds; // a witness, the sites held, every target, the time left, no change left
+      }
+      idle = reached.size > gained0 ? 0 : idle + 1;
+    }
+    resumed = null;
+    const stop = last?.stop === 'turn target reached' || last?.stop === 'input bound' || !last ? (reached.size === T.size ? 'every target branch reached' : 'every unreached target had its turn') : last.stop;
+    return { ...(last ?? summary(stop)), ...summary(stop), ...(last?.witness ? { witness: last.witness, recipe: last.recipe } : {}), resumed: { tried: tried - tried0, reached: reached.size - reached0, rounds, turns: turnsRun, ...(stop === 'time bound' || stop === 'wall guard' ? { ms: Math.round(ms), cpuMs: Math.round(c0.spent()) } : {}) } }; // the CPU only when the time stopped the turns: a run it never stopped stays byte-equal
+  }
   function proposalsOf(c = null) { return proposing ? { proposals: { tried: proposalsTried, runs: proposalRuns, ...(c?.proposal ? { witness: { hunk: c.proposal.hunk, form: c.proposal.form, change: changeText(c) } } : {}) } } : {}; }
 }
 
