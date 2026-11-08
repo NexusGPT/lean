@@ -1492,6 +1492,7 @@ export function handedBody(c, { binding, dialect, isAsync, handedParams = null, 
       if (!stubbed && (!spiedOnly(dv.trace) || dv.pending || (dv.omitted ?? []).some((x) => !spiedOnly(x.trace)))) throw refuse('driveWorld', `drive ${dv.$fn} asked the world`); // (lane w9as) stubbed: the case's stubs answer it
       const at = where.get(dv.$fn); if (!at) throw refuse('unreached', `drive ${dv.$fn}`);
       const callee = at.expr, params = broken('new-test-drive-types') ? 'any' : handedParams ? handedParams(at.route, dv.declared ?? null) : null; // (lane hs-fn-drive) the declaration its draws were read from
+      if (Array.isArray(params)) { if (!Object.hasOwn(c, 'drivePlaces')) Object.defineProperty(c, 'drivePlaces', { value: new Map(), configurable: true, writable: true }); c.drivePlaces.set(dv.$fn, { params, defs }); } // (lane hs-coerced-handles) the declared parameters a drive's arguments stand at (literalPlaceRefused)
       const cut = (a) => (dv.formals === null || dv.formals === undefined ? a : a.slice(0, dv.formals));
       const forms = [{ args: cut(dv.args), out: dv, route: ['drive', di, 'first', 0] }, ...(dv.again ?? []).map((x, j) => ({ args: cut(x.args), out: x, route: ['drive', di, 'again', j] })), ...(dv.omitted ?? []).map((x, j) => ({ args: x.undefinedAt !== undefined ? [...dv.args.slice(0, x.undefinedAt), { $undefined: true }] : dv.args.slice(0, x.args), out: x, route: ['drive', di, 'omitted', j] }))] // (lane hs-literal-redraw) each form by its route
         .map((f) => (driven.length ? { route: f.route, args: inputArgs(f.args, driven), out: { ...f.out, ...(Object.hasOwn(f.out, 'returned') ? { returned: inputArgs(f.out.returned, driven) } : {}), ...(Object.hasOwn(f.out, 'threw') ? { threw: inputArgs(f.out.threw, driven) } : {}) } } : f)); // (lane hs-drive-args) a drive's own argument by its literal's name, in what it is passed and in what it gives back
@@ -1611,12 +1612,13 @@ function setValueAt(c, route, v) {
 // or a place whose type the writer has not read (a handle a stub made or ran a function on, a drive's argument) refuses
 // it, and the case is dropped as before. LEAN_BREAK=hs-coerced-handles-redraw-types: every literal re-drawn, as before
 const PLACE = /^(arg|ctor)(\d+)((?:\.[A-Za-z_$][\w$]*|\.\d+|\[\d+\])*)$/;
+const DRIVE_PLACE = /^drive(#\d+)\.(?:call\d+\.)?arg(\d+)((?:\.[A-Za-z_$][\w$]*|\.\d+|\[\d+\])*)$/;
 const ANY = { kind: 'opaque' };
 function memberSpecOf(spec, seg, defs, d = 0) {
   if (!spec || d > 12) return null;
   if (spec.kind === 'ref') return memberSpecOf(defs?.[spec.key], seg, defs, d + 1);
   if (spec.all || (spec.kind === 'opaque' && !spec.narrowed)) return ANY;
-  if (spec.kind === 'union') { const xs = spec.options.filter((o) => !['null', 'undefined'].includes(o.kind)).map((o) => memberSpecOf(o, seg, defs, d + 1)); return xs.length && xs.every(Boolean) ? (xs.length === 1 ? xs[0] : { kind: 'union', options: xs }) : null; }
+  if (spec.kind === 'union') { const xs = spec.options.map((o) => memberSpecOf(o, seg, defs, d + 1)).filter(Boolean); return xs.length ? (xs.length === 1 ? xs[0] : { kind: 'union', options: xs }) : null; } // the literal is a value of the options that hold the member
   if (typeof seg === 'number') return spec.kind === 'array' ? spec.of : spec.kind === 'tuple' ? spec.items[seg] ?? null : spec.kind === 'dict' ? spec.value : null;
   if (spec.kind === 'record') return spec.fields?.[seg]?.spec ?? (spec.refined ? ANY : null);
   if (spec.kind === 'service') { const m = spec.members?.[seg]; return m ? (m.kind === 'field' ? m.spec : { kind: 'function' }) : spec.open ? ANY : null; }
@@ -1637,12 +1639,18 @@ function literalPlaceRefused(c, declared) {
   for (const [p, shape] of c.restatedObjects ?? []) {
     if (shape === 'primitive') continue; // lean's own answer to its coercion
     if (p === 'this' || p.startsWith('this.')) continue; // the receiver the test builds: an object of its fields
-    const m = PLACE.exec(p);
-    if (!m) return `${p}: a handle whose place's type the writer has not read`;
-    const d = m[1] === 'arg' ? decl : c.receiver?.declared;
-    let sp = d?.params?.[Number(m[2])]?.spec ?? null;
-    for (const sg of m[3] ? segmentsOf(m[3]) ?? [] : []) sp = sp && memberSpecOf(sp, sg, d?.defs);
-    if (!sp) return `${p}: a handle whose place's type the writer has not read`;
+    const m = PLACE.exec(p), dm = m ? null : DRIVE_PLACE.exec(p);
+    if (!m && !dm) return `${p}: a handle whose place's type the writer has not read`;
+    // a drive's argument: the handed-out function's declared parameter (handedBody, as driveAdmitted judged it)
+    const dp = dm ? c.drivePlaces?.get(dm[1]) : null, k = Number((m ?? dm)[2]);
+    const d = dm ? (dp ? { params: dp.params, defs: dp.defs } : null) : m[1] === 'arg' ? decl : c.receiver?.declared;
+    const at = d?.params ? (d.params[k] ?? d.params.find((x) => x.rest) ?? null) : null;
+    let sp = at ? (dm ? at.admits ?? at.spec : at.spec) ?? null : null;
+    if (sp && at.rest) sp = sp.kind === 'array' ? sp.of : sp.kind === 'tuple' ? sp.items[k - d.params.indexOf(at)] ?? null : sp.all || sp.kind === 'opaque' ? ANY : null;
+    if (!sp && dm && d?.params?.open && k >= d.params.length) sp = ANY; // (lane hs-fn-drive) past the declaration of a value typed Function or any
+    const m3 = (m ?? dm)[3];
+    if (!sp) return `${p}: a handle whose place's type the writer has not read (${dm && !dp ? 'no declared parameters of the drive' : `parameter ${k} undeclared`})`;
+    for (const sg of m3 ? segmentsOf(m3) ?? [] : []) { const up = sp; sp = memberSpecOf(sp, sg, d?.defs); if (!sp) return `${p}: a handle whose place's type the writer has not read (member ${sg} of a ${up.kind === 'ref' ? d?.defs?.[up.key]?.kind ?? 'ref' : up.kind})`; }
     if (!admitsLiteral(sp, shape, d?.defs)) return `${p}: restated as ${shape === 'list' ? 'a list' : 'an object'} where its declared type (${sp.kind}) admits none`;
   }
   return null;
