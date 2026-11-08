@@ -10,7 +10,7 @@ import { ts, loadProgram, loadProgramOptions, parseProjectConfig, topLevelFuncti
 import { sandbox, pickUnit, observe as observeRun, guardedCall, workerSandbox, workerFlagsFrom, workerEnv, absentOutsideReads, scrubEnv, boundedChild, stderrCause, inUnitRun, worldLeavesOf, worldEditsOf } from './run.mjs';
 import { guardSpawn, spawnRefusals } from './sandbox-list.mjs';
 import { Environment, BudgetError, render, programBuilt, escapeEntry, BEHAVIOURAL } from './fake.mjs';
-import { platformAnswered } from './fakes/web/platform.mjs';
+import { platformAnswered, platformMember } from './fakes/web/platform.mjs';
 import { memberStub, isWorldGlobal, trapAnswered, freeNameAnswered, globalKind, lackingKind, lackingAnswered, installedAt, moduleKind, quietModule, LOADER_NAMES, BUILTIN_MODELLED, wrapperPrelude, noteWorld, worldRows, mergeWorldRows, registerSandbox, pathKind, assetModule, generatedOutput, installedPath, realmMember } from './world.mjs'; // (lane w9cs) one model of a value from the outside world (design/w9cs-world-model.md)
 import { bootstrapGlobal, definingFile } from './repo-map.mjs'; // (lane w9cp) a global the repository declares and one pure file of it defines
 import { admitted, member, mismatch, declaration, declaredThrow, edgePlan, edgeInput, refusalAt, freshInput } from './declared.mjs';
@@ -1686,10 +1686,21 @@ const worldGlobal = (name) => isWorldGlobal(name) || (name === 'Buffer' && broke
 // storage, the platform's objects): a naming through a trap is a request the run records, never a stop.
 // LEAN_BREAK=w9cs-world-trap: every naming of one is the stop, as before
 // (lane hs-newcode-load) `used`: the naming is a trap use, directly or through a const alias (unitWalk aliasTrap)
-const platformTrap = (n, used = trapUse(n)) => used && (platformAnswered(n.text) ? BEHAVIOURAL && !broken('w9co-platform-reach') && hostObjects(activeReading) && trapAnswered(n.text) : trapAnswered(n.text));
+// (lane hs-world-globals, design/hs-world-globals.md) `typeof <platform object>` where the environment holds the platform's
+// objects reads `'object'` on every input, in lean's sandbox (the typed fake) and in the runner's (jsdom's, a browser's)
+// alike: no world value, so no stop (`if (typeof navigator !== 'undefined')`, three.js GLTFLoader's parser). Under node
+// the object is absent and the reading stays the stop, as before. LEAN_BREAK=hs-world-globals-typeof: the stop, as before
+const platformTypeof = (n) => !broken('hs-world-globals-typeof') && !!n.parent && ts.isTypeOfExpression(n.parent) && platformAnswered(n.text);
+const platformTrap = (n, used = trapUse(n)) => (used || platformTypeof(n)) && (platformAnswered(n.text) ? BEHAVIOURAL && !broken('w9co-platform-reach') && hostObjects(activeReading) && trapAnswered(n.text) : trapAnswered(n.text));
 // (lane w9bg) `process.env.NAME` (or `process.env[k]`): a member read of the environment, a trap that answers the
 // variable (fake.mjs, process model), which a test stubs by its value (new-test.mjs surfaceOf `env`); the global named
 // so is no world value read without a trap. LEAN_BREAK=new-test-env: every naming of process is world, as before
+// (lane hs-world-globals, design/hs-world-globals.md) a platform object named as the object of a member read whose declared
+// type is a primitive (`navigator.userAgent`, `document.title`), where the environment holds the platform's objects: the
+// load's answer of it is restated (fake.mjs readAnswer, loadAsk), so a constant made from it is noted with the load's
+// stubs (taintedNames RESTATED). LEAN_BREAK=hs-world-globals-member: none, as before
+const RESTATED = 'restated';
+const platformRead = (n) => { const p = n.parent; return !!p && ts.isPropertyAccessExpression(p) && p.expression === n && !(ts.isCallExpression(p.parent) && p.parent.expression === p) && BEHAVIOURAL && hostObjects(activeReading) && !!platformMember({ op: 'get', path: `global:${n.text}.${p.name.text}` }); };
 const envRead = (n) => !broken('new-test-env') && n.text === 'process' && ts.isPropertyAccessExpression(n.parent) && n.parent.expression === n && n.parent.name.text === 'env' && (ts.isPropertyAccessExpression(n.parent.parent) || ts.isElementAccessExpression(n.parent.parent)) && n.parent.parent.expression === n.parent;
 // (lane hs-load-closers-2, design/hs-load-closers-2-load-made.md) the run past the load: the trace and the armed work are the
 // call's own, and the count of each fake's calls and constructions goes on from the load's. A handle a call or `new` answers is
@@ -1737,7 +1748,11 @@ function taintedNames(sf, faked, worldName = null) { // worldName(identifier) ->
   // === 'win32'`, `const DEV = typeof __DEV__ !== 'undefined' && __DEV__`): the constant holds a value lean's world answered
   // at load, with no trap at the read, named by the global's kind. (lane w9dr) A member the global's model does not answer
   // (`const STEPS = [Math.PI, Math.floor(x)]`, `Date.UTC(…)`: world.mjs realmMember) is the realm's own: no taint
-  const mentions = (node) => { let hit = null; hitSpec = null; const w = (n) => { if (hit || ts.isFunctionLike(n) || ts.isClassLike(n)) return; if (ts.isIdentifier(n) && tainted.has(n.text) && !memberName(n)) { hit = kinds.get(n.text) ?? 'package'; hitSpec = specs.get(n.text) ?? null; } else if (loaderName(n)) hit = 'loader'; else if (worldName && ts.isIdentifier(n) && !memberName(n) && !bindsName(n) && !envRead(n)) { const k = worldName(n); if (k && !realmRead(n)) hit = k; else ts.forEachChild(n, w); } else ts.forEachChild(n, w); }; if (node) w(node); return hit; };
+  // (lane hs-world-globals, design/hs-world-globals.md) a platform object's member typed a primitive (`navigator.userAgent`,
+  // `document.title`: platformRead) is a read the load's answers restate (loadAsk): a constant made from such reads alone is
+  // of its own kind (RESTATED), answered by the load's stubs, never a world value the stubs miss; any other world name wins
+  let restated = false;
+  const mentions = (node) => { let hit = null; hitSpec = null; restated = false; const w = (n) => { if (hit || ts.isFunctionLike(n) || ts.isClassLike(n)) return; if (ts.isIdentifier(n) && tainted.has(n.text) && !memberName(n)) { if (kinds.get(n.text) === RESTATED) restated = true; else { hit = kinds.get(n.text) ?? 'package'; hitSpec = specs.get(n.text) ?? null; } } else if (loaderName(n)) hit = 'loader'; else if (worldName && ts.isIdentifier(n) && !memberName(n) && !bindsName(n) && !envRead(n)) { const k = worldName(n); if (k && platformRead(n)) restated = true; else if (k && !realmRead(n)) hit = k; else ts.forEachChild(n, w); } else ts.forEachChild(n, w); }; if (node) w(node); return hit ?? (restated ? RESTATED : null); };
   for (let grew = true; grew;) { grew = false; for (const st of sf.statements) if (ts.isVariableStatement(st)) for (const d of st.declarationList.declarations) if (ts.isIdentifier(d.name) && !tainted.has(d.name.text)) { const k = mentions(d.initializer); if (k) { add(d.name.text, k, hitSpec); grew = true; } } }
   return tainted;
 }
@@ -1813,7 +1828,7 @@ const atLoad = (n) => {
 const ambientDecl = (d) => { for (let p = d; p && !ts.isSourceFile(p); p = p.parent) { if (ts.canHaveModifiers(p) && (ts.getModifiers(p) ?? []).some((m) => m.kind === ts.SyntaxKind.DeclareKeyword)) return true; if (ts.isModuleDeclaration(p) && (p.flags & ts.NodeFlags.GlobalAugmentation)) return true; } return false; };
 const ambientOnly = (sym) => !!sym.declarations?.length && sym.declarations.every((d) => !sourceOf(d.getSourceFile()) || ambientDecl(d));
 // (lane w9cs) the kind a tainted binding carries (taintedNames), as the reach's text names it
-const kindText = (kind) => (kind === 'package' ? 'package' : kind === 'loader' ? 'loader' : kind === 'asset' ? 'asset module' : kind === 'host' || kind === 'platform' || kind === 'bridge' ? `${kind} global` : `${kind} module`);
+const kindText = (kind) => (kind === 'package' ? 'package' : kind === RESTATED ? 'platform member' : kind === 'loader' ? 'loader' : kind === 'asset' ? 'asset module' : kind === 'host' || kind === 'platform' || kind === 'bridge' ? `${kind} global` : `${kind} module`);
 const bindingKind = (taint, name) => kindText(taint.kinds?.get(name) ?? 'package');
 // (lane w9ev, design/w9ev-binding-spec.md) the package a tainted binding came from (taintedNames `specs`): the one stub at
 // load that restates a read of it without a trap. Before, the note named every package import of the file, or none when
@@ -2038,7 +2053,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
               if (!sourceOf(df)) { if (!member && !trapUse(n)) note(`a package binding \`${n.text}\` is read without a trap (${at(n)})`, spec !== null && faked.has(spec) ? [spec] : atFileLoad(spec, f)); continue; }
               enqueue(rootOf(d));
               const name = d.name && ts.isIdentifier(d.name) ? d.name.text : null;
-              if (name && taintOf(df).has(name) && !trapUse(n)) note(`${/^[aeiou]/.test(bindingKind(taintOf(df), name)) ? 'an' : 'a'} ${bindingKind(taintOf(df), name)} binding \`${n.text}\` is read without a trap (${at(n)})`, bindingKind(taintOf(df), name) === 'package' ? ownSpecs(taintOf(df), name, stubbedIn(df)) ?? importedSpecs(df) : null);
+              if (name && taintOf(df).has(name) && !trapUse(n)) note(`${/^[aeiou]/.test(bindingKind(taintOf(df), name)) ? 'an' : 'a'} ${bindingKind(taintOf(df), name)} binding \`${n.text}\` is read without a trap (${at(n)})`, bindingKind(taintOf(df), name) === 'package' ? ownSpecs(taintOf(df), name, stubbedIn(df)) ?? importedSpecs(df) : taintOf(df).kinds?.get(name) === RESTATED ? loadSpecs : null);
             }
           }
         } else {
@@ -2047,7 +2062,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
             if (unlinked(df)) continue; // (lane w9eh) a member of a class of a package lean faked, read in its source: the fake's trap answers it
             if (!sourceOf(df)) { if (!member && worldGlobal(n.text) && !envRead(n) && !platformTrap(n, trapUse(n) || aliasTrap(n, f))) note(`names ${n.text} (${at(n)})`, placeOf(n, f) ?? namedOutside(n, f)); continue; } // a global the platform declares
             if (df !== f) enqueue(rootOf(d)); // a member of another file's class, a value of another file
-            else if (!member && taintOf(df).has(n.text) && rootOf(d) && ts.isSourceFile(rootOf(d).parent) && !trapUse(n)) note(`${/^[aeiou]/.test(bindingKind(taintOf(df), n.text)) ? 'an' : 'a'} ${bindingKind(taintOf(df), n.text)} binding \`${n.text}\` is read without a trap (${at(n)})`, bindingKind(taintOf(df), n.text) === 'package' ? ownSpecs(taintOf(df), n.text, stubbedIn(df)) ?? importedSpecs(df) : null);
+            else if (!member && taintOf(df).has(n.text) && rootOf(d) && ts.isSourceFile(rootOf(d).parent) && !trapUse(n)) note(`${/^[aeiou]/.test(bindingKind(taintOf(df), n.text)) ? 'an' : 'a'} ${bindingKind(taintOf(df), n.text)} binding \`${n.text}\` is read without a trap (${at(n)})`, bindingKind(taintOf(df), n.text) === 'package' ? ownSpecs(taintOf(df), n.text, stubbedIn(df)) ?? importedSpecs(df) : taintOf(df).kinds?.get(n.text) === RESTATED ? loadSpecs : null);
           }
         }
       }
@@ -2130,7 +2145,7 @@ function loadAsk(loaded, faked) {
     if (v && typeof v === 'object' && Object.hasOwn(v, '$fake') && trace.slice(k + 1).some((b) => b.path.startsWith(`${t.path}.`))) return { nav: true };
     const env = /^module:process\.env\.([^.]+)$/.exec(t.path);
     if (env) return typeof v === 'string' || absent ? { kind: 'env', name: env[1], value: absent ? undefined : v } : null;
-    const m = memberStub({ op: 'get', path: t.path });
+    const m = memberStub({ op: 'get', path: t.path }) ?? platformMember({ op: 'get', path: t.path }); // (lane hs-world-globals, design/hs-world-globals.md) a platform object's member typed a primitive (`navigator.userAgent`), defined on the runner's object before the import
     return m && plainValue(v) ? { kind: 'member', global: m.global, member: m.member, value: v } : null;
   };
   trace.forEach((t, k) => {

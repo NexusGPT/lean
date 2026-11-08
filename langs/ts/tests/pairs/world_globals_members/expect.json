@@ -1,0 +1,122 @@
+{
+ "why": "lane hs-world-globals (design/hs-world-globals.md): a member of a host object that lib.dom.d.ts types a primitive, read as a value at load or at run, is a drawn primitive of its type and the proposed test restates it on the runner's own object (Object.defineProperty, put back after). agent.ts is three.js#34402's shape (three.webgpu.js `/Firefox|Deno/g.test(navigator.userAgent)` at load): navigator is an object Node holds too, which the platform set left out, so under a browser kind the environment answered it with an untyped handle that only the regex's coercion read (rule 1, platform.mjs engineObject); the load's read is now restated before the import in the hook that imports the unit (rule 2, loadAsk). title.ts: a module constant made from `document.title` at load is answered by the load's stubs (taintedNames RESTATED). run.ts locale/online read navigator.language and navigator.onLine at run (surfaceOf `member`). canCopy reads navigator.clipboard, an object, as a value: no primitive to restate, refused as before. On the base 278b051da2 the four are refused (the load stubs closed by get global:navigator.userAgent; a platform global binding `BASE` read without a trap; a global read as a value). LEAN_BREAK=hs-world-globals-engine-objects: columns, locale and online refused again; LEAN_BREAK=hs-world-globals-member: all four refused.",
+ "candidateOnly": [
+  {
+   "file": "agent.ts",
+   "unit": "columns",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "text": "Object.defineProperty(navigator, \"userAgent\"",
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  },
+  {
+   "file": "title.ts",
+   "unit": "label",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "text": "Object.defineProperty(document, \"title\"",
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  },
+  {
+   "file": "run.ts",
+   "unit": "locale",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "text": "Object.defineProperty(navigator, \"language\"",
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  },
+  {
+   "file": "run.ts",
+   "unit": "online",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "text": "Object.defineProperty(navigator, \"onLine\"",
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  },
+  {
+   "file": "run.ts",
+   "unit": "agentLength",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "text": "Object.defineProperty(navigator, \"userAgent\"",
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  },
+  {
+   "file": "run.ts",
+   "unit": "titleOr",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "text": "Object.defineProperty(document, \"title\"",
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  },
+  {
+   "file": "run.ts",
+   "unit": "canCopy",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:coverage",
+     "phase": "test"
+    }
+   ],
+   "absent": [
+    "new:proposed-test"
+   ]
+  }
+ ]
+}

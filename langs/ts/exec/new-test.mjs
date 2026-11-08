@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { broken } from '../break.mjs';
 import { memberStub, HOST_ROWS } from './world.mjs'; // (lane w9cs) a member of a host global read or called: the member stub (design/w9cs-world-model.md); (lane w9es) the rows' stub kinds
+import { platformMember } from './fakes/web/platform.mjs'; // (lane hs-world-globals) a platform object's member typed a primitive
 import { runTests, ofRunner } from './new-tests.mjs'; // (lane w9dj) ofRunner: the runner's own surface, shared with the loader's readers
 import { environmentOf, ownRun, namingRun, siblingRun } from './environment.mjs'; // (lane w9cs3) the runner's globals, read off the test configuration; (lane hs-runner-manifest) the repository's run of a file
 import { inputsFor } from './gen.mjs';
@@ -275,6 +276,10 @@ function surfaceOf(a, specifiers, kinds = null) {
   // answered, or deletes it, and puts it back after. LEAN_BREAK=new-test-env: no stub restates it
   const envVar = /^module:process\.env\.(.+)$/.exec(a.path);
   if (envVar && !broken('new-test-env')) return a.op === 'get' && !envVar[1].includes('.') && (typeof a.shown?.returns === 'string' || Object.hasOwn(a.shown?.returns ?? {}, '$undefined')) ? { kind: 'env', name: envVar[1] } : refuse('an environment variable read other than as a string');
+  // (lane hs-world-globals, design/hs-world-globals.md) a platform object's member typed a primitive, read at run
+  // (`navigator.userAgent`, `document.title`): the test defines it on the runner's object to lean's drawn value and puts
+  // it back, as a host global's member (memberStub below)
+  { const m = typeof a.shown?.returns !== 'object' || a.shown.returns === null ? platformMember(a) : null; if (m) return m; }
   if (a.path.startsWith('global:')) { const name = a.path.slice(7); return (a.op === 'call' || (a.op === 'new' && constructs())) && /^[A-Za-z_$][\w$]*$/.test(name) ? { kind: 'global', name, ...(a.op === 'new' ? { ctor: true } : {}) } : refuse('a global read as a value'); }
   // (lane w9cs) a member of a host global the sandbox models (`process.platform` read, `process.cwd()` called): the test
   // sets the member to lean's value (and puts it back), or spies the call. LEAN_BREAK=w9cs-world-member: as before
@@ -685,11 +690,17 @@ export const REOBSERVE_MS = 20000;
 // the surfaces of a test's stubs that restate one of lean's handles as a literal (stubsOf, inputsOf)
 const LITERAL_SURFACES = ['input', 'receiver', 'answered-handle'];
 const LOADER_PLACE = new Set(['__filename', '__dirname']); // (lane hs-newcode-load, design/hs-newcode-load-loader-place.md) the loader names a file's own place
+const packageFree = (load) => !broken('hs-world-globals-package-free') && !broken('w9ek-package-free-reach') && !load.early && !(load.fakes ?? []).length && [...load.notes.values()].every((s) => !!s);
 export function loadsOf(c, dialect, mocks = false) { // `mocks` (lane hs-runner-manifest): node:test's module mocks stub a package at load
   const g = c.world?.graph;
   if (g?.load?.early) resumeReach(g.load, clockBound(REACH_RESUME_MS).over); // (lane w9dy2) a walk stopped before its first entries is read on whatever they are: the entries every case shows are its own
   if (!g?.load || broken('w9cq-load-stubs') || c.load?.closed?.length) return null;
-  if (!resumeReach(g.load, clockBound(REACH_RESUME_MS).over)) return null; // (lane w9ds) a capped walk read on, or the refusal stands
+  // (lane w9ds) a capped walk read on, or the refusal stands; (lane hs-world-globals, design/hs-world-globals.md) a walk the
+  // writer's own bound stopped, every entry it read answered, of a load that linked no package as a fake, is judged on the
+  // entries it read, the rest of the reach by the case's own trace, as worldOf judges such a walk (w9ek `unbounded`): with no
+  // package faked no module stub is missing, and the load's own requests are the restated answers (`c.load.answers`).
+  // LEAN_BREAK=hs-world-globals-package-free: the refusal stands, as before
+  if (!resumeReach(g.load, clockBound(REACH_RESUME_MS).over) && !(packageFree(g.load) && c.load?.answers?.length)) return null;
   const plain = dialect === 'node:test' || dialect === 'mocha';
   const specs = new Set();
   for (const [e, s] of g.load.notes) { const m = /^names ([A-Za-z_$][\w$]*) \(/.exec(e); if (m && stubbedByName(m[1])) continue; if (!s) return null; if (plain && m && LOADER_PLACE.has(m[1])) return null; /* (lane hs-newcode-load) a file's own place, which node:test's and mocha's ES modules do not name */ for (const x of s) if (!ofRunner(`module:${x}`, c.runner)) specs.add(x); } // every entry of the reach, the shown three and the rest (new-unit.mjs unitWorld); (lane w9cs3) a runner's own module is the runner's, never a stub

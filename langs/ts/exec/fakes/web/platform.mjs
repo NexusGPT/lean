@@ -11,8 +11,9 @@
 //   - an object of a declared interface (`document: Document`, `location: Location`, `customElements:
 //     CustomElementRegistry`), answered by a typed fake;
 // leaving to the sandbox
-//   - a name the host engine itself holds (Node's Event, URL, navigator, crypto, performance): the sandbox gives it or
-//     leaves it absent (exec/run.mjs, design/lib-globals.md);
+//   - a class the host engine itself holds (Node's Event, URL, Blob): the sandbox gives it (exec/run.mjs), and an object
+//     it holds that the sandbox models itself (console, crypto, performance: world.mjs HOST_ROWS); an object the engine
+//     holds and the sandbox does not (Node's `navigator`) is in the set (lane hs-world-globals, engineObject);
 //   - the global object by another name (`window`, `self`: `Window & typeof globalThis`): exec/bridge.mjs;
 //   - a property of the Window itself whose type is a primitive, a union or a function (`name`, `length`, `onload`,
 //     `top`), never a host object.
@@ -36,6 +37,7 @@ import path from 'node:path';
 import { ts } from '../../../common.mjs';
 import { broken } from '../../../break.mjs';
 import { render } from '../../fake.mjs';
+import { HOST_ROWS } from '../../world.mjs';
 
 const LIB_DIR = path.dirname(ts.sys.getExecutingFilePath());
 const DOM = path.join(LIB_DIR, 'lib.dom.d.ts');
@@ -50,7 +52,8 @@ export function platformNames() {
   const interfaces = new Set([...text.matchAll(/^interface ([A-Za-z_$][\w$]*)\b/gm)].map((m) => m[1]));
   for (const m of text.matchAll(/^declare (?:var|let|const) ([A-Za-z_$][\w$]*): ([^\n]*)$/gm)) {
     const [, name, head] = m;
-    if (Object.hasOwn(globalThis, name) || name in globalThis) continue; // the host engine's own: the sandbox gives it or leaves it absent
+    const engine = Object.hasOwn(globalThis, name) || name in globalThis;
+    if (engine && !engineObject(name, head)) continue; // the host engine's own class: the sandbox gives it
     if (head.trim() === '{') {
       const end = text.indexOf('\n};', m.index);
       const block = end < 0 ? '' : text.slice(m.index + m[0].length, end);
@@ -62,6 +65,17 @@ export function platformNames() {
     if (t && interfaces.has(t[1])) names.set(name, { kind: 'object', type: t[1] });
   }
   return names;
+}
+// (lane hs-world-globals, design/hs-world-globals.md) a host object of a declared interface the host engine holds too
+// (Node's `navigator`): the sandbox hands no engine object on (design/lib-globals.md), so where lean's sandbox has no model
+// of its own under the name (world.mjs HOST_ROWS: console, crypto, performance) it is the platform's typed object, as
+// `document` is, held under a browser kind alone (exec/fakes/web/index.mjs). Before, the environment's untyped fake
+// answered it (`global:navigator`), so a member read as a plain value (`navigator.userAgent`) was a handle no test
+// restates. LEAN_BREAK=hs-world-globals-engine-objects: the engine's names stay out of the set, as before
+function engineObject(name, head) {
+  if (broken('hs-world-globals-engine-objects') || Object.hasOwn(HOST_ROWS, name)) return false;
+  let v; try { v = globalThis[name]; } catch { return false; }
+  return !!v && typeof v === 'object' && /^[A-Za-z_$][\w$]*;$/.test(head.trim());
 }
 
 // ----- the declared types, read lazily -----
@@ -222,5 +236,20 @@ export const platformAnswered = (name) => !broken('w9co-platform-globals') && pl
 // the members the declaration file gives a platform global (side 'value': an object's; 'instance', 'static': a class's),
 // as lane B answers them (conformance/fakes.mjs, the platform family)
 export const platformDeclared = (name, side) => Reflect.ownKeys(lazySpec(name, side).members);
+// (lane hs-world-globals, design/hs-world-globals.md) a member of a platform object whose declared type is a primitive
+// (`navigator.userAgent: string`, `document.title`, `screen.width: number`, `navigator.onLine: boolean`), read as a
+// value at load or at run (`get global:<object>.<member>`): lean's answer is a drawn primitive of that type, which a test
+// restates by defining the member on the runner's own object before the read (new-test.mjs stubsOf `member`), as a host
+// global's modelled member is (world.mjs memberStub, lane w9cs). A method, an object, a function-typed handler or a
+// member the type does not declare is none. LEAN_BREAK=hs-world-globals-member: no member is one, as before
+const PRIMITIVE_SPECS = new Set(['string', 'number', 'boolean', 'literal', 'null', 'undefined']);
+const primitiveSpec = (s) => !!s && (PRIMITIVE_SPECS.has(s.kind) || (s.kind === 'union' && s.options.every(primitiveSpec)));
+export function platformMember(a) {
+  if (broken('hs-world-globals-member') || broken('w9co-platform-globals') || a?.op !== 'get' || typeof a.path !== 'string') return null;
+  const m = /^global:([A-Za-z_$][\w$]*)\.([A-Za-z_$][\w$]*)$/.exec(a.path);
+  if (!m || !platformAnswered(m[1])) return null;
+  const s = lazySpec(m[1], 'value').members[m[2]];
+  return s?.kind === 'field' && primitiveSpec(s.spec) ? { kind: 'member', global: m[1], member: m[2], op: 'get' } : null;
+}
 // whether this process has built the checker over lib.dom.d.ts (tests: the cost of a unit that reads no member)
 export const platformCheckerBuilt = () => lib !== null;
