@@ -1,0 +1,6 @@
+{
+  "why": "lane hs-world-globals (design/hs-world-globals.md), the guard: under vitest's `environment: 'node'` the runner holds no document, and lean's sandbox leaves the platform's objects absent too (lane w9co2, exec/environment.mjs hostObjects), so a platform object's member is never a restated answer here: `typeof document` reads it as a value and the reach stops at `names document`, as on the base (cline#13831's WindowControls stops so, design/hs-world-globals.md). The rule restates a member only where the environment holds the object; this pair stays as it is under every break row.",
+  "candidateOnly": [
+    { "file": "heading.ts", "unit": "heading", "verdict": "NEW", "project": true, "records": [{ "kind": "new:coverage", "phase": "draw", "reason": "names document (heading.ts:4)" }], "absent": ["new:proposed-test"] }
+  ]
+}

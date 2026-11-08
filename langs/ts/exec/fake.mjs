@@ -14,6 +14,7 @@ import { createHash } from 'node:crypto';
 import { generator, worldTurn } from './gen.mjs';
 import { modelAt } from './fakes/index.mjs';
 import * as behavioural from './fakes/web/index.mjs';
+import { platformMember } from './fakes/web/platform.mjs'; // (lane hs-world-globals) a platform object's member typed a primitive
 
 // Behavioural fakes (exec/fakes/, briefs w2-world.md): a module or a global answered by a small stateful model of its
 // behaviour (fetch as a table of requests, localStorage as a record) instead of the recording proxy. The trace stays the
@@ -484,7 +485,7 @@ function listShape(env, path, size) { if (listed(env)) env.answers.push({ op: 'l
 function listElement(env, path, v) { if (listed(env)) env.answers.push({ op: 'get', path, shown: { returns: render(v) }, ...driveTag(env) }); return v; }
 function readAnswer(env, path, v) {
   if (env.answers && !env.loading && !broken('new-test-world')) env.answers.push({ op: 'get', path, shown: { returns: render(v) }, ...driveTag(env) });
-  else if (env.loading && env.loadAnswers && env.fakeModels?.byPath.get(path)) env.loadAnswers.push({ op: 'get', path, shown: { returns: render(v) } }); // (lane w9do) a read of a behavioural model the module's load made, with what lean answered it (new-unit.mjs loadAsk)
+  else if (env.loading && env.loadAnswers && (env.fakeModels?.byPath.get(path) || platformMember({ op: 'get', path }))) env.loadAnswers.push({ op: 'get', path, shown: { returns: render(v) } }); // (lane w9do) a read of a behavioural model the module's load made, with what lean answered it (new-unit.mjs loadAsk); (lane hs-world-globals) a platform object's member typed a primitive, lean's drawn value of its type
   return v;
 }
 
