@@ -18,7 +18,7 @@ import { HANDED_CALL } from './spec.mjs';
 import { pickUnit, observe, treeOf } from './run.mjs';
 import { Environment, render } from './fake.mjs';
 import { sitesOf, mutate } from './mutate.mjs';
-import { setVirtual, callbackCalls, handedDraws, requestsOf, exportKind, classExport, freshInput, resumeReach } from './new-unit.mjs';
+import { setVirtual, callbackCalls, handedDraws, requestsOf, exportKind, classExport, freshInput, resumeReach, pastLoad } from './new-unit.mjs';
 import { ts } from '../common.mjs';
 import { CLOCK_EPOCH } from './record.mjs';
 import { clockBound } from './cpu-clock.mjs'; // (lane w9cx) the mutant loop's bound is CPU time of the thread
@@ -687,6 +687,8 @@ export function methodStubs(c, judge) {
 export const REACH_RESUME_MS = 20000;
 // (lane w9eb) the CPU time the cases' re-observation on their literal inputs may take per unit (writeNewTest)
 export const REOBSERVE_MS = 20000;
+// (lane w9g7) a list literal is dense up to this many elements; past it the elements read are assigned by index (inputsOf print)
+const DENSE_LIST = 64, MAX_LENGTH = 2 ** 32 - 1;
 // the surfaces of a test's stubs that restate one of lean's handles as a literal (stubsOf, inputsOf)
 const LITERAL_SURFACES = ['input', 'receiver', 'answered-handle'];
 const LOADER_PLACE = new Set(['__filename', '__dirname']); // (lane hs-newcode-load, design/hs-newcode-load-loader-place.md) the loader names a file's own place
@@ -884,7 +886,14 @@ function inputsOf(c, D, before, targets, out, typed = false) {
       const entries = Object.entries(node.$node), index = entries.filter(([k]) => /^\d+$/.test(k));
       if (node.$size === undefined && !index.length) return named(entries, at);
       const n = Math.max(node.$size ?? 0, ...index.map(([k]) => Number(k) + 1));
-      const list = `[${Array.from({ length: n }, (_, i) => (node.$node[i] ? item(String(i), node.$node[i], `${at}[${i}]`) : '{}')).join(', ')}]`;
+      // (lane w9g7, design/w9g7-replay-and-sparse-lists.md) a list read far into its indices (`rows[1000]`; `rows[4294967296]`, an
+      // index no array length holds) is a sparse literal: the elements read, assigned by index onto an array of the shape read
+      // (or an empty one), never one entry per index up to the largest. Before, Array.from over n elements threw `Invalid array
+      // length` past the array bound (three.js#34379: the case lost as `no source for a case`) and printed n entries below it.
+      // LEAN_BREAK=w9g7-sparse-list: the dense literal, as before
+      const list = n <= DENSE_LIST || broken('w9g7-sparse-list')
+        ? `[${Array.from({ length: n }, (_, i) => (node.$node[i] ? item(String(i), node.$node[i], `${at}[${i}]`) : '{}')).join(', ')}]`
+        : `Object.assign(${node.$size !== undefined && n <= MAX_LENGTH ? `Array(${n})` : '[]'}, { ${index.map(([k, v]) => `${JSON.stringify(k)}: ${item(k, v, `${at}[${k}]`)}`).join(', ')} })`;
       const rest = entries.filter(([k]) => !/^\d+$/.test(k));
       return rest.length ? `Object.assign(${list}, ${named(rest, at)})` : list;
     };
@@ -1455,7 +1464,12 @@ async function replayCase(virtual, c, { spec, seed, ms, load, handedParams = nul
     env = Environment.writer(seed, draw); env.shapes = callSpec;
     let loaded; try { loaded = await load(virtual, env, {}); } catch (e) { return { load: String(e?.message ?? e).slice(0, 120) }; }
     const picked = pickUnit(loaded.exports, callSpec, env); if (!picked) return { load: 'unit not callable' };
-    await new Promise((r) => setImmediate(r)); env.trace.length = 0; env.pending.length = 0; env.calls.clear();
+    // (lane w9g7, design/w9g7-replay-and-sparse-lists.md) the replay counts a fake's calls and constructions on from the load's,
+    // as the unit's own run does (new-unit.mjs pastLoad): a count started again named the call's first construction `#1`, the
+    // load's one, so lean answered it with the load's object where the program makes two, and a mutant the test kills replayed
+    // as the case did (pair new_unit_test_load_made fresh: 2 mutants, 0 killed). LEAN_BREAK=w9g7-replay-past-load: the count
+    // starts again at the call, as before
+    await new Promise((r) => setImmediate(r)); env.trace.length = 0; env.pending.length = 0; if (broken('w9g7-replay-past-load')) env.calls.clear(); else pastLoad(env);
     const drawn = inputsFor(callSpec, seed, draw, env); const inputs = c.recipe ? freshInput(c.step ? edgeInput(drawn, c.step) : drawn) : c.step ? edgeInput(drawn, c.step) : drawn;
     if (c.recipe && !applyRecipe(inputs, c.recipe)) return { load: 'the searched input could not be made again' }; // (lane w3d) a searched case: its draw with the search's changes, as the search ran it
     env.argPool = inputs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake);

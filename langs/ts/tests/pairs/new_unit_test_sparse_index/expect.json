@@ -1,0 +1,7 @@
+{
+ "why": "lane w9g7 (design/w9g7-replay-and-sparse-lists.md): a handle read by an index no array length holds (`rows[4294967296]`), or far past the elements read (`rows[1000]`), is restated as a sparse literal: the elements read, assigned by index onto an empty array (`Object.assign([], { \"4294967296\": {} })`), never one entry per index up to the largest. Red on 06dd121dca: the dense literal's Array.from throws `Invalid array length` and far's case is lost (`no source for a case`); near printed 1001 entries. LEAN_BREAK=w9g7-sparse-list: the dense literal, as before: far refused, near's literal a thousand entries long.",
+ "candidateOnly": [
+  { "file": "far.ts", "unit": "far", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "Object.assign([], { \"4294967296\":", "check": { "failed": 0, "world": 0 } }] },
+  { "file": "far.ts", "unit": "near", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "Object.assign([], { \"1000\":", "check": { "failed": 0, "world": 0 } }] }
+ ]
+}

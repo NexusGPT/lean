@@ -1708,7 +1708,7 @@ const envRead = (n) => !broken('new-test-env') && n.text === 'process' && ts.isP
 // the call's first `new Store()` `#1`, the name of the store the module built at load, and the fake answered the call with that
 // very handle: the unit met one object where the program makes two. LEAN_BREAK=hs-load-closers-2-load-numbering: the count
 // starts again at the call, as before
-const pastLoad = (env) => { if (broken('hs-load-closers-2-load-numbering')) env.calls.clear(); };
+export const pastLoad = (env) => { if (broken('hs-load-closers-2-load-numbering')) env.calls.clear(); }; // exported (lane w9g7): the writer's replay of a case counts on from the load too (new-test.mjs replayCase)
 // the reads loading made past the linker's own: a call, a write or a read of the program's own at load is the program
 // asking the world. (lane w9dj, design/w9dj-link-reads.md) the linker's reads are marked on the trace (fake.mjs record
 // `link`: the loader's synthetic modules read their exports once per importer, so a binding two files import is read
