@@ -1995,12 +1995,16 @@ export async function runPair(opts) {
   // stretch with load: a spinning call under a load of k per core takes k times the wall but burns the same CPU
   const seconds = unitSecondsValue(opts.unitSeconds);
   const callMs = Number(opts.ms ?? 2000);
-  const { unitSeconds, inProcess, ...rest } = opts;
+  // (lane hs-writer-marks-determinism) the record is a function of the inputs: the CPU seconds of lean's reading of the
+  // types are a fact about this run on this machine (design/certificate-timing.md), so they go to the caller's timing
+  // sink (check.mjs: certificate.timing.readingsB), never into the record; the record keeps the counts the inputs fix.
+  // LEAN_BREAK=readings-seconds-record: the seconds in the record, as before (two runs differ at 0.2 against 0.3)
+  const { unitSeconds, inProcess, timing = null, ...rest } = opts;
   return new Promise((resolve) => {
     let last = null, done = false;
     const box = workerSandbox(opts);
     const child = fork(workerFile, [], { execArgv: [...workerFlagsFrom(box.flags), '--experimental-vm-modules', '--disable-warning=ExperimentalWarning'], env: workerEnv(), stdio: ['ignore', 'inherit', 'inherit', 'ipc'], serialization: 'json' }); // (lane w9cz) vm modules: the observation runs the repository's tests through the module loader (new-unit.mjs loadCandidate)
-    const end = (res) => { if (done) return; done = true; clearTimeout(timer); cpuWatch.stop(); if (reading > 0) res.readings = { programs: last?.programs?.built ?? null, files: last?.programs?.files ?? null, parsed: last?.programs?.parsed ?? null, cpuSeconds: Math.round(reading * 10) / 10, charged: broken('w9ee-reading-bound') ? 'the unit' : 'lean' }; if (!res.record) res.record = incompleteUnitRecord(opts, res.reason ?? 'worker returned no capture'); if (box.entry) res.sandboxList = box.entry(res.sandboxSpawned); delete res.sandboxSpawned; resolve(res); };
+    const end = (res) => { if (done) return; done = true; clearTimeout(timer); cpuWatch.stop(); if (last?.programs?.built > 0 || reading > 0) { const full = { programs: last?.programs?.built ?? null, files: last?.programs?.files ?? null, parsed: last?.programs?.parsed ?? null, cpuSeconds: Math.round(reading * 10) / 10, charged: broken('w9ee-reading-bound') ? 'the unit' : 'lean' }; const { cpuSeconds, ...fixed } = full; res.readings = broken('readings-seconds-record') ? full : fixed; if (timing) timing.readingsB = full; } if (!res.record) res.record = incompleteUnitRecord(opts, res.reason ?? 'worker returned no capture'); if (box.entry) res.sandboxList = box.entry(res.sandboxSpawned); delete res.sandboxSpawned; resolve(res); };
     const started = Date.now();
     let cpuSeen = 0, timedOut = 0, contention = 1, reading = 0;
     // (lane w9ee, design/w9ee-installed-spin.md) the CPU the worker spent building the project's type programs (lean's

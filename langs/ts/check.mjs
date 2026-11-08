@@ -120,8 +120,9 @@ async function checkUnit(opts) {
   const cert = { tool: 'lean-ts v3', ...(opts.identity === undefined ? {} : { identity: opts.identity }), unit, parent: { file: parent, sha256: sha(parent) }, candidate: { file: candidate, sha256: sha(candidate) }, lanes: {}, tools: { node: process.version }, timing: {} };
   const timed = timer(cert.timing); // seconds per lane: B, correspondence, doubles, translate, theorem, dafny
   // ---- lane B ----
-  const b = await timed('B', () => runPair({ parent, candidate, unit, n, seed, project, deep, values: opts.values, unitSeconds: opts.unitSeconds, ...(opts.tests?.length ? { tests: opts.tests, ...(opts.candidateAlias ? { candidateAlias: opts.candidateAlias } : {}) } : {}), ...(opts.sourceName ? { sourceName: opts.sourceName } : {}) })); // (lane w9bg) sourceName: the candidate's repository file name, when it is read from a temporary copy (pr.mjs)
-  if (b.readings) cert.timing.readingsB = b.readings; // (lane w9ee) the lane B worker's reading of the types, outside the unit's bound
+  const bTiming = {}; // (lane hs-writer-marks-determinism) runPair's timing sink: the seconds that stay out of its record
+  const b = await timed('B', () => runPair({ parent, candidate, unit, n, seed, project, deep, timing: bTiming, values: opts.values, unitSeconds: opts.unitSeconds, ...(opts.tests?.length ? { tests: opts.tests, ...(opts.candidateAlias ? { candidateAlias: opts.candidateAlias } : {}) } : {}), ...(opts.sourceName ? { sourceName: opts.sourceName } : {}) })); // (lane w9bg) sourceName: the candidate's repository file name, when it is read from a temporary copy (pr.mjs)
+  if (bTiming.readingsB) cert.timing.readingsB = bTiming.readingsB; // (lane w9ee) the lane B worker's reading of the types, outside the unit's bound, with its CPU seconds
   if (b.bound?.values) cert.values = { file: b.bound.values.file, sha256: b.bound.values.sha256, phase: b.bound.values.phase, inputs: b.bound.values.inputs, reachedBody: b.bound.values.reachedBody }; // the values file lane B drew from, by hash
   if (b.witnesses?.some((w) => w.where?.lines?.candidate)) {
     const findings = lintFile(candidate, null, { project });

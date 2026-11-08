@@ -10,7 +10,8 @@
 //    add different entries, a later region of the trace, at a callee's statement, attributed by reversion at the site.
 // 5. hunk_exit (rule 2, behind an exit): every input returns in the loop at a world answer; the exit climbs reach the
 //    summary and the second hunk is witnessed; under hunk-objective it stays unreached.
-// 6. two runs byte-equal.
+// 6. two runs byte-equal; the record carries no measured seconds (readings counts the type programs, never their CPU:
+//    LEAN_BREAK=readings-seconds-record puts it back and this part fails at once, the byte-equal check on some runs).
 // --break: LEAN_BREAK=hunk-attribution,hunk-objective,hunk-trace-regions,hunk-record on every run: part 2's record check and parts 3, 4 and 5 fail.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -98,6 +99,7 @@ const witnessOf = (r, line) => (r.witnesses ?? []).find((w) => w.where?.hunk?.li
   const noObj = runUnit('hunk_exit', 'summary', ['hunk-objective'], 'noobj');
   ok(hunkAt(noObj, 20)?.verdict === 'unreached' && hunkAt(noObj, 20).inputs.ran === 0, `hunk_exit: under hunk-objective the summary's hunk stays unreached (${JSON.stringify(hunkAt(noObj, 20))})`);
   // 6. two runs equal
+  ok(r.readings?.programs > 0 && !('cpuSeconds' in r.readings), `hunk_exit: the record names lean's reading of the types by its counts, not by its measured seconds (${JSON.stringify(r.readings)})`);
   const again = runUnit('hunk_exit', 'summary', [], 'again');
   ok(JSON.stringify(again) === JSON.stringify(r), 'hunk_exit: two runs byte-equal');
 }

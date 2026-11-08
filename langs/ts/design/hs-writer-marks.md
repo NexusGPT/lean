@@ -90,3 +90,23 @@ and e0acc92510. No hit either way; the edit's units the same (collectEvalCalls 2
 16); of the 30 units scored in the two files only getLocation (1 of 2 under the marks alone, 2 of 2 with the route) and
 collectImportedHelperAliases (4 of 8, then 7 of 8 with the route) differ. The suite is at its known state except lane
 w9eh's new_unit_test_load_linked_source (its reason text, above).
+
+## Determinism (lane hs-writer-marks-determinism, 2026-11-08)
+
+On c168341991 `tests/w9cw-hunk-witnesses.mjs` failed `hunk_exit: two runs byte-equal` on some runs at load 20 to 26.
+The two records of pair hunk_exit (unit summary, --n 30 --seed 1 --no-project) differ in one field, at byte 173022:
+`readings.cpuSeconds`, 0.3 against 0.2.
+
+**Cause.** `exec/run.mjs` runPair wrote the measured CPU seconds of the lane B worker's reading of the types (lane w9ee)
+into the run record, so the record depended on the machine's timing (0.2 or 0.3 s around a rounding edge) and not only
+on the inputs; the statement marks are not involved: the base lane/w9fz 278b051da2 varies the same way (10 of 12 runs at
+0.2, 2 at 0.3; c168341991 15 of 20 at 0.2, 5 at 0.3).
+
+**Fix.** The run record keeps the counts the inputs fix (`readings`: programs, files, parsed, charged) and gives the CPU
+seconds to the caller's timing sink alone (`runPair({ timing })`; check.mjs puts them in `certificate.timing.readingsB`,
+where seconds belong, design/certificate-timing.md), and whether `readings` is written at all is read from the programs
+built, not from the CPU being above zero.
+
+Check: `tests/w9cw-hunk-witnesses.mjs` part 6 asserts the record has no `readings.cpuSeconds`; break
+`readings-seconds-record` puts it back (that check fails at once, the byte-equal check on some runs). The pair's record is
+otherwise byte-equal to the one before the fix. The marks' mechanism and its three states are untouched.
