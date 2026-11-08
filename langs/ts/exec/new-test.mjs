@@ -666,11 +666,11 @@ export function handleStub(spec, names, called, D, typed, node = false) { // `no
   // (lane hs-runner-manifest) node:test defines a CommonJS module's named exports (a builtin's) onto its default, which must then
   // be an object: the default is an object whose members are the mocks, every other name the handle's
   if (node) return `const ${aliasOf(spec)}${t.any} = (() => { ${handle} const h = handle(); const m = ${m}; return { ...m, default: new Proxy({}, { get: (_t, k) => (typeof k === 'string' && Object.hasOwn(m, k) ? (${typed ? 'm as any' : 'm'})[k] : (h as any)[k]) }) }; })();\n${nodeModule(spec)}`.replace('(h as any)', typed ? '(h as any)' : 'h');
-  if (broken('hs-proposed-runs')) return `${D}.mock(${JSON.stringify(spec)}, () => { ${handle} const h = handle(); const m = ${m}; return { ...m, default: ${dflt} }; });`;
+  if (D === 'jest' || broken('hs-proposed-runs')) return `${D}.mock(${JSON.stringify(spec)}, () => { ${handle} const h = handle(); const m = ${m}; return { ...m, default: ${dflt} }; });`;
   // (lane hs-proposed-runs) every other name of the package is the original's, and lean's handle where the original holds none
   // (the package not installed, not built): `in` answers every name, as vitest's own check of a mock's names reads it
   const rest = `new Proxy({ ...real, ...m, default: ${dflt} }, { has: (t, k) => typeof k === 'string' || k in t, get: (t${t.any}, k) => (k in t ? t[k] : typeof k === 'string' ? ${typed ? '(h as any)' : 'h'}[k] : undefined) })`;
-  return overOriginal(D, spec, typed, `${handle} const h = handle(); const m = ${m};`, rest);
+  return overOriginal(spec, typed, `${handle} const h = handle(); const m = ${m};`, rest);
 }
 // (lane hs-proposed-runs, design/hs-proposed-runs.md) a module mock replaces the package for every module of the run's graph,
 // not for the unit's file alone: a package of the unit's file that lean's tree lacks (a workspace package lean faked, built
@@ -678,11 +678,11 @@ export function handleStub(spec, names, called, D, typed, node = false) { // `no
 // vitest refuses each one (`No "X" export is defined on the "<spec>" mock`), so the unit's import fails before any case and
 // the runner runs none. The factory starts from the original (vitest's `importOriginal`, jest's `requireActual`; none
 // when it does not load, as in lean's own world) and lays lean's names over it: the unit's file reads lean's stubs, every
-// other module the original's names. LEAN_BREAK=hs-proposed-runs: the names lean saw alone, as before
-function overOriginal(D, spec, typed, body, ret) {
-  const s = JSON.stringify(spec), any = typed ? ': any' : '';
-  if (D === 'jest') return `jest.mock(${s}, () => { let real${any} = {}; try { real = jest.requireActual(${s}); } catch { /* the original does not load: lean's names alone */ } ${body} return ${ret}; });`;
-  return `${D}.mock(${s}, async (importOriginal) => { const real${any} = await importOriginal().catch(() => ({})); ${body} return ${ret}; });`;
+// other module the original's names. vitest alone: jest's mock is no refusing proxy (a name it lacks reads undefined) and
+// no jest run of a mocked package was measured, so jest's factory stays lean's names. LEAN_BREAK=hs-proposed-runs: the
+// names lean saw alone, as before
+function overOriginal(spec, typed, body, ret) {
+  return `vi.mock(${JSON.stringify(spec)}, async (importOriginal) => { const real${typed ? ': any' : ''} = await importOriginal().catch(() => ({})); ${body} return ${ret}; });`;
 }
 // ----- (lane hs-runner-manifest, design/hs-runner-manifest.md) node:test's module mocks, the dialect of a run whose flags hold
 // --experimental-test-module-mocks (moduleMocks): a package's stub is a const of mock functions (`mock.fn()`) the test registers
@@ -861,7 +861,7 @@ export function stubsOf(kept, dialect, imported = new Map(), { typed = false, li
     out.imports.push(`import * as ${alias} from ${JSON.stringify(spec)};`);
     const m = `{ ${named.map((x) => `${x}: ${D}.fn()`).join(', ')} }`;
     const dflt = members.has('') ? `Object.assign(${D}.fn(), m)` : 'm';
-    out.hoisted.push(broken('hs-proposed-runs') ? `${D}.mock(${JSON.stringify(spec)}, () => { const m = ${m}; return { ...m, default: ${dflt} }; });` : overOriginal(D, spec, typed, `const m = ${m};`, `{ ...real, ...m, default: ${dflt} }`)); // (lane hs-proposed-runs) the original's other names
+    out.hoisted.push(D === 'jest' || broken('hs-proposed-runs') ? `${D}.mock(${JSON.stringify(spec)}, () => { const m = ${m}; return { ...m, default: ${dflt} }; });` : overOriginal(spec, typed, `const m = ${m};`, `{ ...real, ...m, default: ${dflt} }`)); // (lane hs-proposed-runs) the original's other names
   }
   for (const c of kept) {
     const before = [], targets = [], restore = [], groups = new Map(), receiver = []; // (lane w9eq) `receiver`: lines once the receiver is built

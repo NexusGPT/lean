@@ -49,8 +49,9 @@ new-test.mjs `overOriginal`, used by both module-mock writers (handleStub for a 
 package whose members a case calls):
 
 - vitest: `vi.mock(spec, async (importOriginal) => { const real = await importOriginal().catch(() => ({})); …; return
-  over })`; jest: `jest.mock(spec, () => { let real = {}; try { real = jest.requireActual(spec); } catch {} …; return over
-  })`.
+  over })`. jest is left as before. Its mock is no refusing proxy (a name the factory lacks reads `undefined`), and no
+  jest run of a mocked package is in either set (every mocked proposed test of the base runs is vitest), so no jest form
+  was measured.
 - `over` is `{ ...real, ...m, default }`: lean's names (handles, mock functions) over the original's. The unit's file
   reads lean's stubs as before. Every other module reads the original's names.
 - For a package stubbed with handles, `over` is also wrapped so that `in` answers every string name and a name the
