@@ -97,7 +97,11 @@ export function harvest(modules, unit, { project = true } = {}) {
   }
   // fixture files: JSON under a fixture folder of the module's folder, a test file's folder or a folder above them in the package
   const fixtures = [];
-  const near = new Set(); for (const f of [...abs, ...tests]) { let d = path.dirname(f); for (let i = 0; i < 4; i++) { near.add(d); const up = path.dirname(d); if (up === d || fs.existsSync(path.join(d, 'package.json'))) break; d = up; } }
+  // the package folder: the nearest folder holding a package.json above the module, else the module's own folder (a
+  // folder above the package is another package's or the repository's)
+  const pkg = (() => { let d = path.dirname(abs[0]); for (let i = 0; i < 12; i++) { if (fs.existsSync(path.join(d, 'package.json'))) return d; const up = path.dirname(d); if (up === d) break; d = up; } return path.dirname(abs[0]); })();
+  const inside = (d) => d === pkg || d.startsWith(pkg + path.sep);
+  const near = new Set(); for (const f of [...abs, ...tests]) { let d = path.dirname(f); for (let i = 0; i < 4 && inside(d); i++) { near.add(d); if (d === pkg) break; d = path.dirname(d); } }
   for (const d of [...near].sort()) {
     let entries; try { entries = fs.readdirSync(d, { withFileTypes: true }); } catch { continue; }
     for (const e of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) if (e.isDirectory() && FIXTURE_DIRS.has(e.name)) {
