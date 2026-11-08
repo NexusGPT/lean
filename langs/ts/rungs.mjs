@@ -576,17 +576,20 @@ function endIteration(P, C, p, c) {
 const NULL_BODY = new Set(['101', '103', '204', '205', '304']);
 const unparenAwait = (n) => { while (n && (ts.isParenthesizedExpression(n) || ts.isAwaitExpression(n))) n = n.expression; return n; };
 const unparenOnly = (n) => { while (n && ts.isParenthesizedExpression(n)) n = n.expression; return n; };
-// `fetch` is the global when the program declares it nowhere, or in the default library alone
-const fetchGlobal = (S, callee) => { if (!ts.isIdentifier(callee) || callee.text !== 'fetch') return false; const sym = S.getSymbolAtLocation(callee); const decls = (sym && sym.declarations) || []; return !decls.length || libDeclared(S, decls); };
+// a platform declaration: the default library, or a declaration file installed under node_modules (@types/node's
+// undici-types declares the global fetch and Response); the program's own sources declare nothing of it
+const ambientDeclared = (S, decls) => !!decls?.length && decls.every(d => { const sf = d.getSourceFile(); return sf.isDeclarationFile && ((S.program?.isSourceFileDefaultLibrary && S.program.isSourceFileDefaultLibrary(sf)) || /[\\/]node_modules[\\/]/.test(sf.fileName)); });
+// `fetch` is the global when the program declares it nowhere, or in a platform declaration alone
+const fetchGlobal = (S, callee) => { if (!ts.isIdentifier(callee) || callee.text !== 'fetch') return false; const sym = S.checker.getSymbolAtLocation(callee); const decls = (sym && sym.declarations) || []; return !decls.length || ambientDeclared(S, decls); };
 // a const bound once to `await fetch(...)` (or `fetch(...)`): a Fetch response whatever the program's library says
 const fetchBound = (S, e) => {
   if (!ts.isIdentifier(e)) return false;
-  const sym = S.getSymbolAtLocation(e); const d = sym && sym.declarations && sym.declarations.length === 1 ? sym.declarations[0] : null;
+  const sym = S.checker.getSymbolAtLocation(e); const d = sym && sym.declarations && sym.declarations.length === 1 ? sym.declarations[0] : null;
   if (!d || !ts.isVariableDeclaration(d) || !d.initializer || !ts.isVariableDeclarationList(d.parent) || !(d.parent.flags & ts.NodeFlags.Const)) return false;
   const init = unparenAwait(d.initializer);
   return !!init && ts.isCallExpression(init) && !init.questionDotToken && fetchGlobal(S, unparenOnly(init.expression));
 };
-const responseTyped = (S, e) => { const t = declaredType(S, e); const sym = t && (t.getSymbol ? t.getSymbol() : t.symbol); return (!!sym && sym.getName() === 'Response' && libDeclared(S, sym.declarations)) || fetchBound(S, e); };
+const responseTyped = (S, e) => { const t = declaredType(S, e); const sym = t && (t.getSymbol ? t.getSymbol() : t.symbol); return (!!sym && sym.getName() === 'Response' && ambientDeclared(S, sym.declarations)) || fetchBound(S, e); };
 function nullBodyStatus(P, C, p, c) {
   if (broken('hs-dead-change-null-body')) return null;
   const read = (S, n) => {
