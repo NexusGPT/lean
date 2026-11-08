@@ -1326,14 +1326,16 @@ function fromRendered(v, depth = 0) {
 function driveAdmitted(params, args, defs, nullable) {
   if (!params) return false;
   const restAt = params.findIndex((p) => p.rest);
-  if (restAt < 0 && args.length > params.length) return false;
+  if (restAt < 0 && args.length > params.length && !params.open) return false;
   const opts = { nullable, side: 'input' };
   for (let k = 0; k < Math.max(args.length, restAt < 0 ? params.length : restAt); k++) {
+    if (restAt < 0 && k >= params.length) continue; // (lane hs-fn-drive) past the declaration of a value typed Function or any (`open`): any argument type-checks
     const p = restAt >= 0 && k >= restAt ? params[restAt] : params[k];
     if (k >= args.length) { if (!p.optional && !p.rest) return false; continue; }
     const v = fromRendered(args[k]); if (v === FAIL) return false;
     if (p.optional && v === undefined) continue;
-    const s = p.rest ? (p.spec.kind === 'array' ? p.spec.of : p.spec.kind === 'tuple' ? p.spec.items[k - restAt] : null) : p.spec;
+    const ps = p.admits ?? p.spec; // (lane hs-fn-drive) a function expression's declaration: what its declared types admit, its draws read by the reads
+    const s = p.rest ? (ps.kind === 'array' ? ps.of : ps.kind === 'tuple' ? ps.items[k - restAt] : null) : ps;
     if (!s || member(s, v, defs, opts) !== 'yes') return false;
   }
   return true;
@@ -1411,7 +1413,7 @@ export function handedBody(c, { binding, dialect, isAsync, handedParams = null, 
       const spiedOnly = (tr) => (tr ?? []).every((t) => t.op === 'call' && shared.spies.has(t.path)); // a call of a callback the test spies on is the spy's (asserted after)
       if (!stubbed && (!spiedOnly(dv.trace) || dv.pending || (dv.omitted ?? []).some((x) => !spiedOnly(x.trace)))) throw refuse('driveWorld', `drive ${dv.$fn} asked the world`); // (lane w9as) stubbed: the case's stubs answer it
       const at = where.get(dv.$fn); if (!at) throw refuse('unreached', `drive ${dv.$fn}`);
-      const callee = at.expr, params = broken('new-test-drive-types') ? 'any' : handedParams ? handedParams(at.route) : null;
+      const callee = at.expr, params = broken('new-test-drive-types') ? 'any' : handedParams ? handedParams(at.route, dv.declared ?? null) : null; // (lane hs-fn-drive) the declaration its draws were read from
       const cut = (a) => (dv.formals === null || dv.formals === undefined ? a : a.slice(0, dv.formals));
       const forms = [{ args: cut(dv.args), out: dv }, ...(dv.again ?? []).map((x) => ({ args: cut(x.args), out: x })), ...(dv.omitted ?? []).map((x) => ({ args: x.undefinedAt !== undefined ? [...dv.args.slice(0, x.undefinedAt), { $undefined: true }] : dv.args.slice(0, x.args), out: x }))];
       for (const f of forms) {

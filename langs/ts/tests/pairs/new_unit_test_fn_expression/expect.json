@@ -1,0 +1,78 @@
+{
+ "why": "lane hs-fn-drive (design/hs-fn-drive.md): a unit's JSDoc types what it hands out `Function` (lib's Function declares no call signature), so spec.mjs handedParams had no parameters at that route and no drive was admitted (driveType); and its draws came from the unit's pools. The function is a function expression the unit's return reaches by syntax: returned as it is (makeTracer), wrapped by a call that hands its arguments on (makeGreeter: once(fn)), the expression a call wrapped, found inside what calling the wrapper returned (makeShade: node(impl) returns { impl, inputs }, lean drives impl), or a name of the file bound to such a call, on either arm of a conditional (pickGreeter: two consts once(fn), the union of their declarations). Its declaration is that expression's: its parameters, refined by the reads its body makes of them (options.fast, user.admin, builder.flags.linear; a member only tested for truth drawn as a boolean), draw the drive's arguments, and its declared types admit them. LEAN_BREAK=hs-fn-drive: the four refused again (driveType); hs-fn-drive-reads: draws by the declared types alone (any), so the branches the body tests are missed.",
+ "candidateOnly": [
+  {
+   "file": "candidate.js",
+   "unit": "makeTracer",
+   "verdict": "NEW",
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "text": ".toEqual(\"fast\")",
+     "statements": {
+      "missed": []
+     },
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  },
+  {
+   "file": "candidate.js",
+   "unit": "makeGreeter",
+   "verdict": "NEW",
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "text": "admin",
+     "statements": {
+      "missed": []
+     },
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  },
+  {
+   "file": "candidate.js",
+   "unit": "makeShade",
+   "verdict": "NEW",
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "text": "hands out",
+     "statements": {
+      "missed": []
+     },
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  },
+  {
+   "file": "candidate.js",
+   "unit": "pickGreeter",
+   "verdict": "NEW",
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "text": "hands out",
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  }
+ ]
+}

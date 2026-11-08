@@ -326,8 +326,10 @@ function formalsOfText(src) {
 const asyncFn = (fn) => { try { return /^Async/.test(Object.getPrototypeOf(fn)?.constructor?.name ?? ''); } catch { return false; } };
 // the observation's drives as a test restates them: each record with its function's formals and whether it is async
 // (LEAN_BREAK=new-test-drives: the writer keeps no case whose call handed out a function, new-test.mjs usableCase)
+// (lane hs-fn-drive, design/hs-fn-drive.md) `declared`: the key of the function expression whose declaration its draws
+// were read from where its route is typed Function or any (spec.mjs handedParams), so the writer admits the drive by the same
 function drivesOf(drives, env) {
-  return (drives ?? []).map((rec) => { const k = /^#(\d+)$/.exec(rec.$fn ?? '')?.[1]; const fn = k === undefined ? null : escapeEntry(env, Number(k))?.fn ?? null; return { ...rec, formals: fn ? formalsOf(fn) : null, async: fn ? asyncFn(fn) : false }; });
+  return (drives ?? []).map((rec) => { const k = /^#(\d+)$/.exec(rec.$fn ?? '')?.[1]; const fn = k === undefined ? null : escapeEntry(env, Number(k))?.fn ?? null; const declared = fn && env.handedAt ? env.handedAt(fn)?.params?.declared : undefined; return { ...rec, formals: fn ? formalsOf(fn) : null, async: fn ? asyncFn(fn) : false, ...(typeof declared === 'string' ? { declared } : {}) }; });
 }
 // The drive's draws by type: on the candidate-only path a driven function is found in what the unit returned (by
 // identity, through own data members and elements), or in what a drive of a function found so returned, and its
@@ -353,7 +355,7 @@ export function handedDraws(env, handedParams) {
   };
   const routes = new Map();
   const locate = (fn) => { if (routes.has(fn)) return routes.get(fn); let r = find(env.handedRoot, [], fn); for (let j = 0; !r && j < results.length; j++) r = find(results[j].value, results[j].route, fn); routes.set(fn, r); return r; };
-  env.handedAt = (fn) => { const r = locate(fn); return r ? { params: handedParams(r.route), holder: r.holder } : null; };
+  env.handedAt = (fn) => { const r = locate(fn); return r ? { params: handedParams(r.route, fn), holder: r.holder } : null; }; // (lane hs-fn-drive) the function itself: a route typed Function or any reads its declaration by it
   env.handedResult = (fn, value) => { const r = routes.get(fn); if (r && value && (typeof value === 'object' || typeof value === 'function')) results.push({ value, route: [...r.route, HANDED_CALL] }); };
 }
 // The callbacks a call was handed: every function argument lean drew is a fake (gen.mjs `function`: a path ending `#fn`),
