@@ -1640,7 +1640,9 @@ export function selectCases(usable, statements, kills = null, { from = [], extra
   const byIndex = new Map(usable.map((c) => [c.i, c]));
   const add = (c) => { if (c && !kept.includes(c) && kept.length < CASES) { kept.push(c); for (const t of c.reached ?? []) have.add(t); } };
   for (const c of from) if (usable.includes(c)) add(c);
-  for (const c of usable) if ((c.reached ?? []).some((t) => !have.has(t))) add(c); // the statements, each by the first case completing it
+  // the statements, each by the first case completing it; (lane hs-literal-redraw) a case that holds on lean's outcome before
+  // one re-drawn on its literals (a literal case joins for the statements no other case completes)
+  for (const c of [...usable.filter((x) => !x.literal), ...usable.filter((x) => x.literal)]) if ((c.reached ?? []).some((t) => !have.has(t))) add(c);
   for (const m of kills?.planted ?? []) if (m.killer !== null) add(byIndex.get(m.killer)); // each killed mutant by its first killer
   // one case per distinct error: its class and its message with the case's own strings and every number templated
   const errorKey = (c) => { const e = c.outcome.threw; let m = e && typeof e === 'object' ? String(e.message ?? '') : String(e ?? ''); for (const a of c.args) if (typeof a === 'string' && a.length) m = m.split(a).join('<q>'); return `${e && typeof e === 'object' ? e.$error ?? '' : typeof e}:${m.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, '<q>').replace(/-?\d+(?:\.\d+)?/g, '<n>')}`; };
@@ -2381,10 +2383,10 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     // directly as for one reached through a caller or its receiver. LEAN_BREAK=w9et-bar-reachable: every listed statement
     // of a unit called directly is the bar, as before (a dead or unreachable statement left the unit with no test)
     const strict = !(through || ownReach) && broken('w9et-bar-reachable');
-    // (lane hs-literal-redraw) the bar reads measured reach: a literal case's statements are its passing run's, never the
-    // ones lean's handles let it complete (`handleReached`); every other draw's as lean read it
-    const barAny = usable.some((c) => c.literal) ? new Set([...cases, ...(search?.cases ?? [])].flatMap((c) => c.reached ?? [])) : reachedAny;
-    const missed = listed.filter((t) => !reached.has(t) && (strict || barAny.has(t))), unreached = listed.filter((t) => !barAny.has(t) && !reached.has(t)); // (lane hs-survivor-search) a kept survivor case's statements are reached
+    // (lane hs-literal-redraw) a kept literal case's statements (`reached`) are its passing run's; the bar stays every
+    // statement lean reached on any draw, a re-drawn case's handle reach (`handleReached`) included: a literal that
+    // completes less than lean's handle did never lowers the bar (another route may reach them all)
+    const missed = listed.filter((t) => !reached.has(t) && (strict || reachedAny.has(t))), unreached = listed.filter((t) => !reachedAny.has(t) && !reached.has(t)); // (lane hs-survivor-search) a kept survivor case's statements are reached
     let built, fresh = !!joint?.fresh && joint.kept.length === kept.length && joint.kept.every((c, k) => c === kept[k]);
     try { built = textOf(kept, { fresh }); }
     catch (e) { return cover(`no source for a case: ${String(e?.message ?? e).slice(0, 160)}`); }
