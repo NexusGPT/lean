@@ -1212,7 +1212,11 @@ export function wroteLines(c, style, src) {
   }
   return out;
 }
-export function testText({ unit, binding, defaultExport, importFrom, dialect, cases, isAsync, stubs = null, script = false, title = unit, own = null, fresh = false, names = null }) { // `names` (lane hs-writer-route-fallback): each case's test name, in case order
+// `asserts` (lane hs-literal-redraw): each case's assertions in text order, as far as the writer knows their order: a value
+// assertion by the route of the value it states (['outcome'], or ['drive', k, form, j]: handedBody), null for another (a
+// throw, a part of a value that holds functions); the spies', the requests' and the receiver fields' assertions come after
+// and are not listed. The k-th assertion the test's run counts (the runner model's `index`) is the k-th of the list
+export function testText({ unit, binding, defaultExport, importFrom, dialect, cases, isAsync, stubs = null, script = false, title = unit, own = null, fresh = false, names = null, asserts = null }) { // `names` (lane hs-writer-route-fallback): each case's test name, in case order
   const d = DIALECT[dialect] ?? DIALECT.vitest;
   // (lane hs-call-time-load, design/hs-call-time-load.md) `fresh`: each case loads the unit afresh, as lean drew it: the
   // registry emptied and the unit imported again before each case (vitest keeps its module mocks across the reset)
@@ -1236,7 +1240,7 @@ export function testText({ unit, binding, defaultExport, importFrom, dialect, ca
   const nameOf = (name) => { const k = (seen.get(name) ?? 0) + 1; seen.set(name, k); return k > 1 ? `${name} (${k})` : name; };
   for (const c of cases) {
     const stub = stubs?.cases.get(c) ?? null; // (lane w9al) the case's stubs before its call, its requests asserted after its outcome
-    const pre = (stub?.before ?? []).map((l) => `    ${l}`), body = [];
+    const pre = (stub?.before ?? []).map((l) => `    ${l}`), body = [], stated = []; // `stated`: the case's assertions in order (lane hs-literal-redraw)
     const awaits = c.isAsync ?? isAsync; // (lane w9be) a case through an exported caller awaits when that caller is async
     let name, async = awaits;
     if (c.script) { // (lane w9bg) the script run afresh under the case's stubs: its body's outcome is the import's
@@ -1244,8 +1248,8 @@ export function testText({ unit, binding, defaultExport, importFrom, dialect, ca
       const err = threw ? c.outcome.threw : null, message = err && typeof err === 'object' ? String(err.message ?? '') : String(err ?? '');
       pre.unshift(`    ${D}.resetModules();`); async = true;
       name = nameOf(threw ? `the script rejects${message ? `: ${short(message, 60)}` : ''}` : 'the script completes');
-      body.push(threw ? `    await expect(${imp}).rejects.toThrow(${thrownMatcher(err).expect});` : `    await ${imp};`);
-    } else if (c.handed) { name = nameOf(c.handed.name); async = awaits || c.handed.async; body.push(...c.handed.body.map((l) => `    ${l}`)); } // (lane w9am) handedBody; (lane w9as) under the case's stubs
+      body.push(threw ? `    await expect(${imp}).rejects.toThrow(${thrownMatcher(err).expect});` : `    await ${imp};`); stated.push(null);
+    } else if (c.handed) { name = nameOf(c.handed.name); async = awaits || c.handed.async; body.push(...c.handed.body.map((l) => `    ${l}`)); stated.push(...(c.handed.asserts ?? [])); } // (lane w9am) handedBody; (lane w9as) under the case's stubs
     else {
       c.shared = { defs: [], ...(c.bound?.size ? { bound: c.bound } : {}) }; // (lane w9cq) a handle the load stubs made prints as its binding
       const recv = receiverLine(c, binding, (a) => toSource(a, c.shared)); // (lane w9bj) the receiver the test builds
@@ -1268,9 +1272,11 @@ export function testText({ unit, binding, defaultExport, importFrom, dialect, ca
         if (threw) body.push(d.style === 'expect' ? `    expect(() => { ${call}; }).toThrow(${thrownMatcher(err).expect});` : `    assert.throws(() => { ${call}; }, ${thrownMatcher(err).assert});`);
         else body.push(made ? `    const self = ${call};` : `    ${call};`);
       } else if (d.style === 'expect') {
+        stated.push(threw ? null : ['outcome']);
         if (threw) body.push(...(awaits ? started(`    await expect(${call}).rejects.toThrow(${thrownMatcher(err).expect});`) : [`    expect(() => ${call}).toThrow(${thrownMatcher(err).expect});`]));
-        else { const m = madeSymbol(c.outcome.returned) ? 'toBe' /* (lane w9em) a symbol, by identity */ : holdsUndefined(c.outcome.returned) ? 'toStrictEqual' : 'toEqual'; body.push(...started(awaits ? `    await expect(${call}).resolves.${m}(${toSource(c.outcome.returned, c.shared)});` : `    expect(${call}).${m}(${toSource(c.outcome.returned, c.shared)});`)); }
+        else { const m = madeSymbol(c.outcome.returned) ? 'toBe' /* (lane w9em) a symbol, by identity */ : holdsUndefined(c.outcome.returned) && !redrawnAt(c, ['outcome']) ? 'toStrictEqual' : 'toEqual'; body.push(...started(awaits ? `    await expect(${call}).resolves.${m}(${toSource(c.outcome.returned, c.shared)});` : `    expect(${call}).${m}(${toSource(c.outcome.returned, c.shared)});`)); }
       } else {
+        stated.push(threw ? null : ['outcome']);
         if (threw) body.push(awaits ? `    await assert.rejects(${call}, ${thrownMatcher(err).assert});` : `    assert.throws(() => ${call}, ${thrownMatcher(err).assert});`);
         else body.push(`    assert.deepStrictEqual(${awaits ? `await ${call}` : call}, ${toSource(c.outcome.returned, c.shared)});`);
       }
@@ -1280,7 +1286,7 @@ export function testText({ unit, binding, defaultExport, importFrom, dialect, ca
     const calls = callsOf(stub, dialect); body.push(...calls.lines); if (stubs) stubs.calls = (stubs.calls ?? 0) + calls.calls; // (lane w9al) the requests it made
     pre.unshift(...symbolDefs(c).map((l) => `    ${l}`)); // (lane w9em) the symbols the case's values hold, made first
     const all = stub?.restore.length ? [...pre, '    try {', ...body.map((l) => `  ${l}`), `    } finally { ${stub.restore.join(' ')} }`] : [...pre, ...body]; // (lane w9al) a hand stub restored however the case ends
-    names?.push(name);
+    names?.push(name); asserts?.push(stated);
     lines.push(`  it(${JSON.stringify(name)}, ${async ? 'async ' : ''}() => {`, ...all, '  });');
   }
   lines.push('});', '');
@@ -1396,7 +1402,7 @@ export function handedBody(c, { binding, dialect, isAsync, handedParams = null, 
   const shared = { defs: [], spies: new Map(), fnAs: expectStyle ? 'expect.any(Function)' : null, ...(c.bound?.size ? { bound: c.bound } : {}) }; // (lane w9cq) bound: a handle the load stubs made
   const taken = takenOf(shared.spies, c.bound);
   const src = (v, why = 'world') => { if (holdsWorld(withoutHandles(v, taken))) throw refuse(why, 'a value of the world'); try { return toSource(v, shared); } catch (e) { throw refuse(why, e.message); } };
-  const used = new Set([binding, 'out', 'self']), pre = [], post = [], body = [];
+  const used = new Set([binding, 'out', 'self']), pre = [], post = [], body = [], asserts = []; // `asserts` (lane hs-literal-redraw): the body's assertions in order, a value one by its route
   let async = !!isAsync, calls = 0;
   const callbacks = (c.callbacks ?? []).filter((cb) => { const m = /^drive(#\d+)\./.exec(cb.path); return !m || (c.drives ?? []).some((d) => d.$fn === m[1]); }); // (lane hs-drive-args) a drive's callback goes with its drive: one set aside (a stub runs that function) has no spy here
   for (const cb of callbacks) { // a spy per callback, named after the parameter lean drew it for
@@ -1424,12 +1430,13 @@ export function handedBody(c, { binding, dialect, isAsync, handedParams = null, 
     if (v && typeof v === 'object' && !Object.keys(v).some((k) => k.startsWith('$'))) { out.push(`assert.deepStrictEqual(Object.keys(${expr}).sort(), ${JSON.stringify(Object.keys(v).sort())});`); for (const [k, x] of Object.entries(v)) assertParts(access(expr, [k]), x, out); return; }
     throw refuse('unreached', 'a function inside a value no path reads');
   };
-  const assertValue = (expr, v) => {
-    if (!expectStyle) { const out = []; assertParts(expr, v, out); return out; }
+  const assertValue = (expr, v, route) => {
+    if (!expectStyle) { const out = []; assertParts(expr, v, out); asserts.push(...(out.length === 1 && !anyHandle(v) ? [route] : out.map(() => null))); return out; } // a value that holds functions is asserted part by part: no value of its own
+    asserts.push(route);
     if (v && typeof v === 'object' && Object.hasOwn(v, '$undefined')) return [`expect(${expr}).toBeUndefined();`];
-    return [`expect(${expr}).${holdsUndefined(v) ? 'toStrictEqual' : 'toEqual'}(${src(v)});`];
+    return [`expect(${expr}).${holdsUndefined(v) && !redrawnAt(c, route) ? 'toStrictEqual' : 'toEqual'}(${src(v)});`]; // (lane hs-literal-redraw) a re-drawn value by toEqual
   };
-  const assertThrow = (ex, err, awaited) => { const t = thrownMatcher(err); if (awaited) async = true; return expectStyle ? (awaited ? `await expect((async () => ${ex})()).rejects.toThrow(${t.expect});` : `expect(() => ${ex}).toThrow(${t.expect});`) : (awaited ? `await assert.rejects(async () => ${ex}, ${t.assert});` : `assert.throws(() => ${ex}, ${t.assert});`); };
+  const assertThrow = (ex, err, awaited) => { const t = thrownMatcher(err); if (awaited) async = true; asserts.push(null); return expectStyle ? (awaited ? `await expect((async () => ${ex})()).rejects.toThrow(${t.expect});` : `expect(() => ${ex}).toThrow(${t.expect});`) : (awaited ? `await assert.rejects(async () => ${ex}, ${t.assert});` : `assert.throws(() => ${ex}, ${t.assert});`); };
   const call = `${member?.ctor ? 'new ' : ''}${binding}(${(c.argsShown ?? c.args).map((a) => src(a)).join(', ')})`; // (lane w9al) an input handle by its stub's name; (lane w3e) a constructor unit is constructed
   body.push(...pre);
   { const recv = receiverLine(c, classBinding, (a) => src(a)); if (recv) body.push(recv); } // (lane w9bj) after the spies its constructor may be handed
@@ -1441,9 +1448,9 @@ export function handedBody(c, { binding, dialect, isAsync, handedParams = null, 
     if (c.drives.length || anyHandle(c.outcome.threw)) throw refuse('thrownHandle', 'a thrown value that holds a function');
     body.push(assertThrow(call, c.outcome.threw, isAsync));
   } else if (!c.drives.length && !anyHandle(c.outcome.returned)) {
-    body.push(...assertValue(isAsync ? `await ${call}` : call, c.outcome.returned));
+    body.push(...assertValue(isAsync ? `await ${call}` : call, c.outcome.returned, ['outcome']));
   } else {
-    body.push(`const out = ${isAsync ? 'await ' : ''}${call};`, ...assertValue('out', c.outcome.returned));
+    body.push(`const out = ${isAsync ? 'await ' : ''}${call};`, ...assertValue('out', c.outcome.returned, ['outcome']));
     const where = new Map([...handlesIn(c.outcome.returned)].map(([h, at]) => [h, { expr: access('out', at), route: at }]));
     // (lane hs-http-server) a function the unit wrote on a handle the outcome holds (`server.stop = fn`, the server returned)
     // is reached through that member of it. LEAN_BREAK=hs-http-server: unreached, as before
@@ -1451,15 +1458,15 @@ export function handedBody(c, { binding, dialect, isAsync, handedParams = null, 
     // (lane hs-drive-args) a drive's argument the case restates: its own (driveArgHandles), or a handle the case restates already
     // (an input's, the receiver's, one the world made: lean drew it from the unit's pools, the same handle as the unit's), by its literal
     let r = 0; const driven = broken('hs-drive-args') ? [] : [...new Set([...driveArgHandles(c.drives), ...(c.handles ?? inputHandles([...c.args, ...(c.receiver?.args ?? [])], new Set(callbacks.map((x) => x.path))) ?? []), ...(c.made ?? [])])];
-    for (const dv of c.drives) {
+    for (const [di, dv] of c.drives.entries()) {
       if (dv.undriven || dv.constructed !== undefined || dv.methods || dv.steps || dv.slots || (dv.again ?? []).some((x) => x.steps) || (dv.omitted ?? []).some((x) => x.steps)) throw refuse('driveShape', `drive ${dv.$fn}: ${dv.undriven ?? 'a class, an iterator or a hook'}`);
       const spiedOnly = (tr) => (tr ?? []).every((t) => t.op === 'call' && shared.spies.has(t.path)); // a call of a callback the test spies on is the spy's (asserted after)
       if (!stubbed && (!spiedOnly(dv.trace) || dv.pending || (dv.omitted ?? []).some((x) => !spiedOnly(x.trace)))) throw refuse('driveWorld', `drive ${dv.$fn} asked the world`); // (lane w9as) stubbed: the case's stubs answer it
       const at = where.get(dv.$fn); if (!at) throw refuse('unreached', `drive ${dv.$fn}`);
       const callee = at.expr, params = broken('new-test-drive-types') ? 'any' : handedParams ? handedParams(at.route, dv.declared ?? null) : null; // (lane hs-fn-drive) the declaration its draws were read from
       const cut = (a) => (dv.formals === null || dv.formals === undefined ? a : a.slice(0, dv.formals));
-      const forms = [{ args: cut(dv.args), out: dv }, ...(dv.again ?? []).map((x) => ({ args: cut(x.args), out: x })), ...(dv.omitted ?? []).map((x) => ({ args: x.undefinedAt !== undefined ? [...dv.args.slice(0, x.undefinedAt), { $undefined: true }] : dv.args.slice(0, x.args), out: x }))]
-        .map((f) => (driven.length ? { args: inputArgs(f.args, driven), out: { ...f.out, ...(Object.hasOwn(f.out, 'returned') ? { returned: inputArgs(f.out.returned, driven) } : {}), ...(Object.hasOwn(f.out, 'threw') ? { threw: inputArgs(f.out.threw, driven) } : {}) } } : f)); // (lane hs-drive-args) a drive's own argument by its literal's name, in what it is passed and in what it gives back
+      const forms = [{ args: cut(dv.args), out: dv, route: ['drive', di, 'first', 0] }, ...(dv.again ?? []).map((x, j) => ({ args: cut(x.args), out: x, route: ['drive', di, 'again', j] })), ...(dv.omitted ?? []).map((x, j) => ({ args: x.undefinedAt !== undefined ? [...dv.args.slice(0, x.undefinedAt), { $undefined: true }] : dv.args.slice(0, x.args), out: x, route: ['drive', di, 'omitted', j] }))] // (lane hs-literal-redraw) each form by its route
+        .map((f) => (driven.length ? { route: f.route, args: inputArgs(f.args, driven), out: { ...f.out, ...(Object.hasOwn(f.out, 'returned') ? { returned: inputArgs(f.out.returned, driven) } : {}), ...(Object.hasOwn(f.out, 'threw') ? { threw: inputArgs(f.out.threw, driven) } : {}) } } : f)); // (lane hs-drive-args) a drive's own argument by its literal's name, in what it is passed and in what it gives back
       for (const f of forms) {
         calls++;
         if (holdsWorld(withoutHandles(f.args, taken))) throw refuse('driveWorld', `drive ${dv.$fn}: an argument of lean's world`); // a drawn fake: the world's reason before the type's
@@ -1469,13 +1476,13 @@ export function handedBody(c, { binding, dialect, isAsync, handedParams = null, 
         if (awaited) async = true;
         const fresh = [...handlesIn(f.out.returned)].filter(([h]) => !where.has(h));
         const v = f.out.returned; if (holdsWorld(withoutHandles(v, taken))) throw refuse('driveWorld', `drive ${dv.$fn} returned a value of the world`);
-        if (fresh.length) { const name = `r${++r}`; body.push(`const ${name} = ${awaited ? 'await ' : ''}${ex};`, ...assertValue(name, v)); for (const [h, p] of fresh) where.set(h, { expr: access(name, p), route: [...at.route, HANDED_CALL, ...p] }); }
-        else body.push(...assertValue(`${awaited ? 'await ' : ''}${ex}`, v));
+        if (fresh.length) { const name = `r${++r}`; body.push(`const ${name} = ${awaited ? 'await ' : ''}${ex};`, ...assertValue(name, v, f.route)); for (const [h, p] of fresh) where.set(h, { expr: access(name, p), route: [...at.route, HANDED_CALL, ...p] }); }
+        else body.push(...assertValue(`${awaited ? 'await ' : ''}${ex}`, v, f.route));
       }
     }
   }
   body.push(...post, ...wroteLines(c, expectStyle ? 'expect' : 'assert', (v) => src(v)));
-  return { body: [...shared.defs, ...body], name: c.drives.length ? `${short(call, 60)} hands out ${c.drives.length} function(s), called ${calls} time(s)` : `${short(call, 60)} with ${callbacks.map((x) => `${shared.spies.get(x.path)} called ${x.calls.length} time(s)`).join(', ')}`, async, spies: !!callbacks.length, calls, callbackCalls: callbacks.reduce((n, x) => n + x.calls.length, 0) };
+  return { body: [...shared.defs, ...body], asserts, name: c.drives.length ? `${short(call, 60)} hands out ${c.drives.length} function(s), called ${calls} time(s)` : `${short(call, 60)} with ${callbacks.map((x) => `${shared.spies.get(x.path)} called ${x.calls.length} time(s)`).join(', ')}`, async, spies: !!callbacks.length, calls, callbackCalls: callbacks.reduce((n, x) => n + x.calls.length, 0) };
 }
 // a drive that asked the world beyond the calls of a callback the test spies on (its requests, its omitted forms', armed work)
 const drivesAsk = (c, spied) => (c.drives ?? []).some((d) => d.pending || [...(d.trace ?? []), ...(d.omitted ?? []).flatMap((x) => x.trace ?? [])].some((t) => !(t.op === 'call' && spied.has(t.path))));
@@ -1553,12 +1560,51 @@ async function replayCase(virtual, c, { spec, seed, ms, load, handedParams = nul
   return null;
 }
 
+// ----- (lane hs-literal-redraw, design/hs-literal-redraw.md) a value of a case, by the route its assertion states -----
+export const REDRAWS = 6; // the rounds a case is re-drawn on its literals at most (design/hs-literal-redraw.md)
+const formOf = (d, kind, j) => (kind === 'first' ? d : d?.[kind]?.[j]);
+const valueAt = (c, route) => (route[0] === 'outcome' ? c.outcome?.returned : formOf(c.drives?.[route[1]], route[2], route[3])?.returned);
+// copied on write: the case's drives are shared with the views earlier judgements left (worldWhole, drivesWhole)
+function setValueAt(c, route, v) {
+  if (route[0] === 'outcome') { c.outcome = { ...c.outcome, returned: v }; return; }
+  const [, di, kind, j] = route;
+  c.drives = c.drives.map((d, k) => (k !== di ? d : kind === 'first' ? { ...d, returned: v } : { ...d, [kind]: d[kind].map((x, m) => (m === j ? { ...x, returned: v } : x)) }));
+}
+// a value the run gave is its own members as render reads them (own enumerable keys, whatever the class): asserted by toEqual,
+// which reads the same; toStrictEqual compares the classes too, which no literal of the test states
+const redrawnAt = (c, route) => !!c.redrawn?.some((x) => x.route === JSON.stringify(route));
+const routeText = (route) => (route[0] === 'outcome' ? 'outcome' : `drive ${route[1]} ${route[2] === 'first' ? 'call' : `${route[2]} ${route[3]}`}`);
+// the run's value as the case states it: a function where the value it replaces held one of lean's handed-out functions
+// at the same place is that handle (asserted a function, its drives reached through it); any other function is the run's
+// own (`$fn: 'run'`), which prints no source
+function redrawnValue(was, now, depth = 0) {
+  if (!now || typeof now !== 'object' || depth > 12) return now;
+  if (typeof now.$fn === 'string') return handled(was) ? was : { $fn: 'run' };
+  const plain = (x) => !!x && typeof x === 'object' && !Object.keys(x).some((k) => k.startsWith('$'));
+  if (Array.isArray(now)) return now.map((x, i) => redrawnValue(Array.isArray(was) ? was[i] : undefined, x, depth + 1));
+  if (!plain(now)) return now; // a tagged leaf ($date, $map, $error, ...) as rendered
+  return Object.fromEntries(Object.entries(now).map(([k, x]) => [k, redrawnValue(plain(was) && !Array.isArray(was) ? was[k] : undefined, x, depth + 1)]));
+}
+// the first place two rendered values differ, for the record
+function firstDifference(a, b, at = '') {
+  const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
+  if (same(a, b)) return null;
+  const walkable = (x) => !!x && typeof x === 'object' && !Object.keys(x).some((k) => k.startsWith('$'));
+  if (walkable(a) && walkable(b) && Array.isArray(a) === Array.isArray(b)) {
+    for (const k of [...new Set([...Object.keys(a), ...Object.keys(b)])]) { const d = firstDifference(a[k], b[k], Array.isArray(a) ? `${at}[${k}]` : `${at}.${k}`); if (d) return d; }
+  }
+  const shown = (x) => (x === undefined ? 'absent' : String(JSON.stringify(x)).slice(0, 80));
+  return { where: at || '(the value)', was: shown(a), now: shown(b) };
+}
+
 // ----- the mutants: one edit per site of the unit (mutate.mjs), each compiled from its text beside the candidate, each
 // case replayed against it from the same seed (as the parameter trials replay a base); a mutant is killed when the case's
 // outcome differs, when the mutant asks the world where the unit did not, or when it runs out of its bound. Each mutant
 // stops at its first killer. No type check of a mutant here (a child under the permission model writes no file; the
 // bench's planted mutants are type-checked at their making). LEAN_BREAK=new-test-mutants: no mutant planted
-async function killsOf({ candidate, unit, spec, cases, seed, ms, load, project, handedParams = null, scripted = false }) {
+// (lane hs-literal-redraw) `literal`: a literal case's mutant judged by its test's run against the mutant (writeRoute
+// literalRun), never by a replay on lean's handles, whose outcome the case no longer asserts
+async function killsOf({ candidate, unit, spec, cases, seed, ms, load, project, handedParams = null, scripted = false, literal = null }) {
   if (broken('new-test-mutants') || !load) return null;
   let sites; try { sites = sitesOf(candidate, unit, { project: project ?? false, hard: false }).sites; } catch (e) { return { error: `the mutation sites could not be read: ${String(e?.message ?? e).slice(0, 160)}` }; }
   const order = [], seenKind = new Set();
@@ -1575,7 +1621,7 @@ async function killsOf({ candidate, unit, spec, cases, seed, ms, load, project, 
     setVirtual(virtual, m.source); registerSide(virtual, candidate); // (lane w9g11) the mutant's copy stands for the candidate within its own graph
     const entry = { k, kind: m.site.kind, lines: m.site.lines, was: String(m.site.was ?? '').slice(0, 40), killer: null };
     for (const c of cases) {
-      const r = await replayCase(virtual, c, { spec, seed, ms, load, handedParams, scripted });
+      const r = c.literal && literal ? await literal(virtual, c) : await replayCase(virtual, c, { spec, seed, ms, load, handedParams, scripted });
       if (r?.load) { entry.load = r.load; break; }
       if (r) { entry.killer = c.i; entry.how = r.how; break; }
     }
@@ -1594,7 +1640,9 @@ export function selectCases(usable, statements, kills = null, { from = [], extra
   const byIndex = new Map(usable.map((c) => [c.i, c]));
   const add = (c) => { if (c && !kept.includes(c) && kept.length < CASES) { kept.push(c); for (const t of c.reached ?? []) have.add(t); } };
   for (const c of from) if (usable.includes(c)) add(c);
-  for (const c of usable) if ((c.reached ?? []).some((t) => !have.has(t))) add(c); // the statements, each by the first case completing it
+  // the statements, each by the first case completing it; (lane hs-literal-redraw) a case that holds on lean's outcome before
+  // one re-drawn on its literals (a literal case joins for the statements no other case completes)
+  for (const c of [...usable.filter((x) => !x.literal), ...usable.filter((x) => x.literal)]) if ((c.reached ?? []).some((t) => !have.has(t))) add(c);
   for (const m of kills?.planted ?? []) if (m.killer !== null) add(byIndex.get(m.killer)); // each killed mutant by its first killer
   // one case per distinct error: its class and its message with the case's own strings and every number templated
   const errorKey = (c) => { const e = c.outcome.threw; let m = e && typeof e === 'object' ? String(e.message ?? '') : String(e ?? ''); for (const a of c.args) if (typeof a === 'string' && a.length) m = m.split(a).join('<q>'); return `${e && typeof e === 'object' ? e.$error ?? '' : typeof e}:${m.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, '<q>').replace(/-?\d+(?:\.\d+)?/g, '<n>')}`; };
@@ -2106,8 +2154,8 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     const why = refusals.length ? ` (needs a stub of a surface no test stubs: ${[...new Set(refusals)].slice(0, 2).join('; ').slice(0, 240)})` : ' (needs a stub)'; const differ = reobserved.first ? `; ${reobserved.first}` : '';
     return cover(via + (asked ? `${cases.length} call(s), ${asked} of them asking lean's world, none a test can restate: ${counted}${why}${differ}` : `${closed} closed call(s), none a test can restate by value: ${counted}${why}${differ}`) + recvNote, { ...(own ? { receiver: { class: own.class, tried: receivers } } : {}), ...(refusals.length ? { surfaces: [...new Set(refusals)].slice(0, 4) } : {}), ...(through ? { through: { tried: through.tried } } : {}), ...searched, ...(reobserved.tried ? { reobserved: reobservedNote() } : {}) });
   };
-  const reobserved = { tried: 0, dropped: 0, unverified: 0, first: null };
-  const reobservedNote = () => ({ tried: reobserved.tried, dropped: reobserved.dropped, unverified: reobserved.unverified, ...(reobserved.first ? { first: reobserved.first } : {}) });
+  const reobserved = { tried: 0, dropped: 0, unverified: 0, redrawn: 0, first: null };
+  const reobservedNote = () => ({ tried: reobserved.tried, dropped: reobserved.dropped, unverified: reobserved.unverified, ...(reobserved.redrawn ? { redrawn: reobserved.redrawn } : {}), ...(reobserved.first ? { first: reobserved.first } : {}) });
   if (!usable.length) return noneLeft();
   if (!binding) return cover(`the unit ${unit} is a member (a class method or a property): the runner cannot call it by name (needs a stub)`);
   const place = placeOf(candidate, unit, runner, broken('new-test-source-name') ? null : sourceName); // LEAN_BREAK=new-test-source-name: named after the file lean read
@@ -2136,26 +2184,28 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     return withLocated(scope, () => {
       const stubs = stubsOf(cs, dialect, imported, { typed: opts.typed, links, mocks }); if (fresh && !scripted) stubs.load ??= { set: [], undo: [], typed: opts.typed, held: [] }; for (const [spec, names] of heldImports) { if (stubs.load) stubs.load.held.push({ spec, names: [...names] }); else stubs.imports.push(`import { ${[...names].map(([local, name]) => (local === name ? name : `${name} as ${local}`)).join(', ')} } from '${spec}';`); }
       const isAsync = cs.some((c) => c.thenable) || !!spec?.isAsync;
-      const names = [], title = callers ? `${unit} (through ${callers.map((c) => c.name).join(', ')})` : unit; // (lane hs-writer-route-fallback) each case's test name, the self-check's outcomes read by it
-      const text = (header ? `${header.line}\n` : '') + testText({ unit, binding, defaultExport: exported === 'default', importFrom: place.importFrom, dialect, cases: cs, isAsync, stubs, script: scripted, title, own, fresh, names }); // (lane hs-test-environment) the environment's docblock first
-      return { text, stubs, respec, callers, isAsync, names: names.map((n) => `${title} > ${n}`), cases: cs, location: scope && (scope.restated || scope.unplaced.length) ? { restated: scope.restated, ...(scope.unplaced.length ? { unplaced: scope.unplaced } : {}) } : null };
+      const names = [], asserts = [], title = callers ? `${unit} (through ${callers.map((c) => c.name).join(', ')})` : unit; // (lane hs-writer-route-fallback) each case's test name, the self-check's outcomes read by it
+      const text = (header ? `${header.line}\n` : '') + testText({ unit, binding, defaultExport: exported === 'default', importFrom: place.importFrom, dialect, cases: cs, isAsync, stubs, script: scripted, title, own, fresh, names, asserts }); // (lane hs-test-environment) the environment's docblock first
+      return { text, stubs, respec, callers, isAsync, names: names.map((n) => `${title} > ${n}`), asserts, cases: cs, location: scope && (scope.restated || scope.unplaced.length) ? { restated: scope.restated, ...(scope.unplaced.length ? { unplaced: scope.unplaced } : {}) } : null };
     });
   };
   // the self-check's run: the text under lean's runner model against the candidate; every case passes, the run asks nothing
   // of the world. Through callers, each caller's tests are selected by its own name (runTests reads one unit at a time)
   // (lane w9eb) each run its own file: the loader keeps what it read under a path, so a second text under the first's name runs the first
   let runs = 0;
-  const checkOf = async ({ text, respec, callers }) => {
+  // `against` (lane hs-literal-redraw): the file the test runs against in place of the candidate (a mutant's virtual text);
+  // on the candidate itself each outcome names the statements its test completed (runTests `reach`)
+  const checkOf = async ({ text, respec, callers }, { against = null } = {}) => {
     const virtual = path.join(path.dirname(path.resolve(candidate)), `.lean_test_${process.pid}_${unit.replace(/[^\w$]+/g, '_')}${pick.attempt ? `_r${pick.attempt}` : ''}${runs++ ? `_${runs}` : ''}.test${path.extname(candidate) || '.ts'}`); // (lane hs-writer-route-fallback) the second route's runs their own files
     readsAs(virtual, place.file); // (lane hs-test-environment) the copy runs under the environment of the test's place
     // (lane w9dq) the test imports the unit under the export the proposal adds: the self-check runs against a virtual sibling
     // of the candidate holding that edit (its own imports resolve from the same folder, as a mutant's do)
-    const checked = needsExport ? exportedSibling(candidate, unit, needsExport.edits) : candidate;
+    const checked = against ?? (needsExport ? exportedSibling(candidate, unit, needsExport.edits) : candidate);
     let textAt = text.replaceAll(`'${place.importFrom}'`, `'./${path.basename(checked, (scripted || !broken('w9dn-js-import')) && path.extname(place.importFrom) ? '' : path.extname(candidate))}'`);
     for (const [at, here] of respec) textAt = textAt.replaceAll(`'${at}'`, `'${here}'`); // (lane w9cq) a bound binding's module, from the unit's folder
     const s = { files: 0, selected: 0, passed: 0, failed: 0, world: 0, notModelled: 0, unsettled: 0 }, bad = [], outcomes = [];
     for (const name of callers ? [...new Set(callers.map((c) => c.binding))] : [own ? binding : unit]) { // (lane w9bj) a member's tests name its class
-      const r = await runTests({ candidate: path.resolve(checked), unit: name, testFiles: [virtual], texts: new Map([[virtual, textAt]]), ms, seed, load, graphWorld: () => [], options, mocks: true, runnerKind: dialect }); // (lane w9al) the test's own stubs run as the runner runs them; (lane w9cs3) its matchers as that runner reads them
+      const r = await runTests({ candidate: path.resolve(checked), unit: name, testFiles: [virtual], texts: new Map([[virtual, textAt]]), ms, seed, load, graphWorld: () => [], options, mocks: true, runnerKind: dialect, reach: checked === candidate ? listed : null }); // (lane w9al) the test's own stubs run as the runner runs them; (lane w9cs3) its matchers as that runner reads them
       for (const k of Object.keys(s)) s[k] += r.summary[k] ?? 0;
       outcomes.push(...(r.outcomes ?? []));
       bad.push(...r.records.filter((x) => x.kind !== 'new:coverage' || x.phase !== 'test' || !/does not import/.test(String(x.reason))));
@@ -2194,6 +2244,35 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   // killers and the distinct errors); a case dropped is out of `usable`, and the selection is made again until it keeps none
   // to drop. The cases of one selection run together first (one run, the common case), each alone when that run fails
   const verdicts = new Map(), clock = clockBound(REOBSERVE_MS);
+  // ----- (lane hs-literal-redraw, design/hs-literal-redraw.md) a case re-drawn on its literals -----
+  // A case whose test fails on its literal inputs is still a case of the unit on those inputs: what the test must assert is
+  // what the unit gives on them, measured by the test's own run (runTests' outcome: the failing assertion's index and the
+  // value the run gave), never what lean saw on a handle. When the failing assertion is one of the case's value assertions
+  // (its outcome, a handed-out function's form outcome: textOf's `asserts`, in text order), that value is replaced by the
+  // run's (rendered; a function where lean's handed-out function stood stays that handle, the test reaches its drives
+  // through it), the text rebuilt and checked again, at most REDRAWS rounds; a round whose value holds one of lean's world
+  // (or a function, a cut, a cycle: nothing prints) ends the re-draw and the case is dropped as before. A case that passes
+  // is `literal`: its `redrawn` names each value replaced (its route, the first difference), its `reached` is the statements
+  // its passing run completed (the probes), and its mutants are judged by its test's run (literalRun). The case's own
+  // reading stays (`handleReached`). Against the candidate only: an exported sibling's run (needsExport) has no probes.
+  // LEAN_BREAK=hs-literal-redraw: the case is dropped, as before
+  const redraw = async (c, built, r) => {
+    if (broken('hs-literal-redraw') || needsExport || scripted || !built?.asserts) return false;
+    const saved = { outcome: c.outcome, drives: c.drives, handed: c.handed }, notes = [];
+    for (let round = 0; round < REDRAWS && !clock.over(); round++) {
+      const o = r.outcomes.find((x) => x.test === built.names[0]);
+      if (!o || o.outcome !== 'failed' || !Number.isInteger(o.index) || !Object.hasOwn(o, 'actual')) break;
+      const route = built.asserts[0]?.[o.index]; if (!route) break; // a throw, a spy's call, a receiver field: no value to re-draw
+      const was = valueAt(c, route), now = redrawnValue(was, o.actual);
+      if (was === undefined || holdsWorld(withoutHandles(now))) break;
+      setValueAt(c, route, now); notes.push({ at: routeText(route), ...firstDifference(was, now) }); Object.defineProperty(notes.at(-1), 'route', { value: JSON.stringify(route), enumerable: false }); c.redrawn = notes;
+      if (c.handed) { const u = usableCase(c, { ...optsOf(c), stubbed: !broken('new-test-drive-stubs') }); if (!u.ok) break; }
+      try { built = textOf([c]); r = await checkOf(built); } catch { break; }
+      const p = r.outcomes.find((x) => x.test === built.names[0]);
+      if (r.s.selected === 1 && r.s.passed === 1 && Array.isArray(p?.reached)) { c.literal = true; c.redrawn = notes; c.handleReached = c.reached; c.reached = p.reached; return true; }
+    }
+    Object.assign(c, saved); delete c.redrawn; return false;
+  };
   const reobserve = async (cs) => {
     const held = cs.filter((c) => { if (verdicts.has(c)) return false; try { return c.standIn || LITERAL_SURFACES.some((x) => textOf([c]).stubs.surfaces.has(x)); } catch { return false; } }); // a case no text holds is the text's own refusal, below
     if (!held.length) return false;
@@ -2203,9 +2282,10 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     for (const c of held) {
       if (clock.over()) { verdicts.set(c, true); reobserved.unverified++; continue; }
       reobserved.tried++;
-      const r = await checkOf(textOf([c]));
+      const built = textOf([c]), r = await checkOf(built);
       const holds = r.s.selected === 1 && r.s.passed === 1; verdicts.set(c, holds);
       if (holds) continue;
+      if (await redraw(c, built, r)) { verdicts.set(c, true); reobserved.redrawn++; dropped = true; continue; } // (lane hs-literal-redraw) kept on its literals: the mutants run again on it
       dropped = true; reobserved.dropped++; const w = c.standIn ? 'standInOutcome' : 'handleOutcome'; whys.set(w, (whys.get(w) ?? 0) + 1);
       const m = c.outcome.threw?.message, fault = typeof m === 'string' && m.startsWith('fault: ') ? ` (lean's seeded fault at ${m.slice(7)}, met past the handle)` : '';
       reobserved.first ??= `${c.standIn ? 'a stand-in\'s outcome' : 'a handle\'s outcome'}: on lean's handle the call ${Object.hasOwn(c.outcome, 'threw') ? `threw ${JSON.stringify(c.outcome.threw)}${fault}` : `returned ${JSON.stringify(c.outcome.returned)}`}; on the test's literal input ${r.why[0] ?? 'the case did not run'}`.slice(0, 300);
@@ -2213,15 +2293,24 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     if (dropped) usable = usable.filter((c) => verdicts.get(c) !== false);
     return dropped;
   };
+  // (lane hs-literal-redraw) a literal case against a file (a mutant's virtual text, or the candidate): null when its test
+  // passes there, { how } when it does not (the mutant killed), { load } when the test selected nothing (the file did not
+  // load). LEAN_BREAK=hs-literal-redraw-kills: replayed on lean's handles, as before
+  const literalRun = broken('hs-literal-redraw-kills') ? null : async (virtual, c) => {
+    let r; try { r = await checkOf(textOf([c]), { against: virtual === candidate ? null : virtual }); } catch (e) { return { load: `the case's test could not be run: ${String(e?.message ?? e).slice(0, 100)}` }; }
+    if (!r.s.selected) return { load: String(r.why[0] ?? 'the case\'s test selected nothing against the file').slice(0, 120) };
+    return r.s.passed === r.s.selected ? null : { how: `the case's test fails on it (${String(r.outcomes.find((o) => o.outcome !== 'passed')?.why ?? r.why[0] ?? '').slice(0, 100)})` };
+  };
+  const replayOf = (virtual, c) => (c.literal && literalRun ? literalRun(virtual ?? candidate, c) : replayCase(virtual ?? candidate, c, { spec, seed, ms, load, handedParams, scripted }));
   const reobserving = checking && !broken('w9eb-reobserve');
   if (reobserving) { while (usable.length && await reobserve(selectCases(usable, listed, null))); if (!usable.length) return noneLeft(); }
-  let kills = await killsOf({ candidate, unit, spec, cases: usable, seed, ms, load, project, handedParams, scripted });
+  let kills = await killsOf({ candidate, unit, spec, cases: usable, seed, ms, load, project, handedParams, scripted, literal: literalRun });
   // (lane hs-survivor-search) each surviving mutant searched for a case that tells it apart (survivorSearch): the case
   // drawn again with a move, through the caller it came by or the unit's own run; joined to the usable cases
   const loadKey = (c) => (c.loads && c.load?.answers?.length && !broken('w9do-load-answers') ? JSON.stringify(c.load.answers) : '');
   const rerun = async (c, recipe) => (c.via && !c.via.member ? (await drawCaller?.(c.via.name, recipe))?.cases?.[0] ?? null : !c.via && searchOwn && !searchOwn.member ? (await searchOwn.run(recipe))?.case ?? null : null);
   const prepare = (c) => { c.runner = runnerSurface ?? (c.world ? runnerSurfaceOf(candidate) : null); c.drives = runnerDrives(c.drives, { trace: c.world?.trace, answers: c.world?.answers, outcome: c.outcome }, c.runner); };
-  const told = !scripted && !own ? await survivorSearch({ kills, usable, rerun, admit, prepare, sameLoad: (c) => loadKey(c) === loadKey(usable[0]), replay: (virtual, c) => replayCase(virtual ?? candidate, c, { spec, seed, ms, load, handedParams, scripted }), searchOwn, listed, at }) : null;
+  const told = !scripted && !own ? await survivorSearch({ kills, usable, rerun, admit, prepare, sameLoad: (c) => loadKey(c) === loadKey(usable[0]), replay: replayOf, searchOwn, listed, at }) : null; // (lane hs-literal-redraw) a literal case by its test's run
   if (told) for (const c of told.cases) {
     usable.push(c);
     if (behaviourRecord) addInput(behaviourRecord, { i: c.i, family: 'search', step: c.step ?? null, args: c.args ?? null, receiver: null, admitted: 'yes', outcome: Object.hasOwn(c.outcome ?? {}, 'threw') ? { threw: c.outcome.threw } : { returned: c.outcome?.returned }, completed: c.reached ?? null, taken: c.taken ?? null, asked: !!c.world, search: c.search });
@@ -2229,7 +2318,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   let kept = selectCases(usable, listed, kills);
   if (reobserving) while (await reobserve(kept)) { // a killer or a distinct error dropped: the mutants run again on the cases left
     if (!usable.length) return noneLeft();
-    kills = await killsOf({ candidate, unit, spec, cases: usable, seed, ms, load, project, handedParams, scripted });
+    kills = await killsOf({ candidate, unit, spec, cases: usable, seed, ms, load, project, handedParams, scripted, literal: literalRun });
     kept = selectCases(usable, listed, kills);
   }
   // (lane hs-survivor-search) a survivor's case is kept only where the test holding it passes lean's runner model: the
@@ -2266,7 +2355,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
       if (m.killer === null || !outIndex.has(m.killer)) continue;
       m.killer = null; delete m.how;
       if (!m.virtual || k.clock?.over()) continue;
-      for (const c of left) { const r = await replayCase(m.virtual, c, { spec, seed, ms, load, handedParams, scripted }); if (r?.load) { m.load = r.load; break; } if (r) { m.killer = c.i; m.how = r.how; break; } }
+      for (const c of left) { const r = await replayOf(m.virtual, c); if (r?.load) { m.load = r.load; break; } if (r) { m.killer = c.i; m.how = r.how; break; } }
     }
   };
   // (lane hs-writer-route-fallback, design/hs-writer-route-fallback.md) a case whose test fails the self-check is dropped,
@@ -2294,6 +2383,9 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     // directly as for one reached through a caller or its receiver. LEAN_BREAK=w9et-bar-reachable: every listed statement
     // of a unit called directly is the bar, as before (a dead or unreachable statement left the unit with no test)
     const strict = !(through || ownReach) && broken('w9et-bar-reachable');
+    // (lane hs-literal-redraw) a kept literal case's statements (`reached`) are its passing run's; the bar stays every
+    // statement lean reached on any draw, a re-drawn case's handle reach (`handleReached`) included: a literal that
+    // completes less than lean's handle did never lowers the bar (another route may reach them all)
     const missed = listed.filter((t) => !reached.has(t) && (strict || reachedAny.has(t))), unreached = listed.filter((t) => !reachedAny.has(t) && !reached.has(t)); // (lane hs-survivor-search) a kept survivor case's statements are reached
     let built, fresh = !!joint?.fresh && joint.kept.length === kept.length && joint.kept.every((c, k) => c === kept[k]);
     try { built = textOf(kept, { fresh }); }
@@ -2304,6 +2396,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
       ...(callers ? { through: { callers: callers.map((c) => c.name), tried: through.tried, reaches: [...reached].map(at) } } : {}),
       ...searched, // (lane w3d) the reach search's summary: its targets, what the draws reached, the inputs tried and kept, its stop
       ...(reobserved.tried || reobserved.unverified ? { reobserved: reobservedNote() } : {}), // (lane w9eb) the cases run alone on their literal inputs, those dropped, the first difference
+      ...(kept.some((c) => c.literal) ? { redrawn: kept.filter((c) => c.literal).map((c) => ({ case: c.i, ...(c.via ? { via: c.via.name } : {}), values: c.redrawn })) } : {}), // (lane hs-literal-redraw) the cases re-drawn on their literals: each value replaced, its first difference
       ...(own || kept.some((c) => c.receiver) ? { receiver: receiverRecord(kept, own, receivers, ownReach ? unreached.map((t) => ({ line: at(t), reads: readsAt(candidate, reading, unit, at(t)) })) : null) } : {}),
       ...(header ? { environment: { kind: header.kind, from: header.from, docblock: true } } : {}), // (lane hs-test-environment) the kind the test states for itself, and where lean read it
       ...(location ? { location } : {}), /* (lane hs-own-location) the values printed as a place under the runner, and those under lean's run folder no place of the repository holds */ text };
