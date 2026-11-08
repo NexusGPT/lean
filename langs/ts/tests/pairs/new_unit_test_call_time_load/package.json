@@ -1,0 +1,1 @@
+{ "name": "lean-new-unit-test-call-time-load", "private": true, "devDependencies": { "vitest": "^2.0.0" } }
