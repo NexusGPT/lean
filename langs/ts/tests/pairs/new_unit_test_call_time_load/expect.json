@@ -1,6 +1,22 @@
 {
- "why": "lane hs-call-time-load (design/hs-call-time-load.md): describeUser imports ./directory in its call, whose top level connects (`connect('users')` of db-kit) once per load. lean draws each case on a fresh load, so every case that reaches the import restates the connection and asserts it; a test whose cases share one import of the unit (the hook, or the file's own import) connects in its first such case alone, and lean's runner model fails the others (`expected the promise to resolve; it rejected with TypeError`, the second case's call reads `get` of no connection), as vitest does. The text whose cases each load the unit afresh (`vi.resetModules()` and the import in a beforeEach) passes both: 5 cases. Before (cdc36b6cf5) and under LEAN_BREAK=hs-call-time-load: the shared-load test fails the self-check (selected 5, passed 2) and no test is proposed.",
+ "why": "lane hs-call-time-load (design/hs-call-time-load.md): describeUser imports ./directory in its call, whose top level connects (`connect('users')` of db-kit) once per load. lean draws each case on a fresh load, so every case that reaches the import restates the connection and asserts it; a test whose cases share one import of the unit (the hook, or the file's own import) connects in its first such case alone, and lean's runner model fails the others (`expected the promise to resolve; it rejected with TypeError`, the second case's call reads `get` of no connection), as vitest does. The text whose cases each load the unit afresh (`vi.resetModules()` and the import in a beforeEach) passes both: 5 cases. Before (cdc36b6cf5) and under LEAN_BREAK=hs-call-time-load: the shared-load test fails the self-check (selected 5, passed 2) and no test is proposed. (lead, 2026-11-08: the case count is not pinned: 5 on the lane's base, 7 with the statement marks of lane hs-writer-marks stacked; the rule's mark is the reset and the per-case import in the text, and the self-check passing every case.)",
  "candidateOnly": [
-  { "file": "candidate.ts", "unit": "describeUser", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "cases": 5, "text": "    vi.resetModules();\n    ({ describeUser } = await import('./candidate'));", "check": { "failed": 0, "world": 0 } }] }
+  {
+   "file": "candidate.ts",
+   "unit": "describeUser",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "text": "    vi.resetModules();\n    ({ describeUser } = await import('./candidate'));",
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  }
  ]
 }
