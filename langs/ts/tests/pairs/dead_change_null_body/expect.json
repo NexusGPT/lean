@@ -1,0 +1,21 @@
+{
+ "scope": [],
+ "equal": {},
+ "why": "lane w9g13 (design/w9g13-null-body-status.md): the response comes from fetch (lean's fetch model gives a 204 an empty body, so lane B agrees: PASS-bounded); the two sides differ only in `response.status === 204` against `=== 205`, both statuses the Fetch standard gives a null body; the body arm `await response.json().catch(() => undefined)` yields `undefined` at either, the status arm's own value, so the unit is equal in every state. The rung rewritten (rungs.mjs nullBodyStatus) proves it. LEAN_BREAK=hs-dead-change-null-body: the proof is lost.",
+ "laneBOnly": true,
+ "b": {
+  "readBody": "PASS-bounded"
+ },
+ "check": {
+  "readBody": {
+   "verdict": "PASS-proved",
+   "laneA": "PASS-proved"
+  }
+ },
+ "bUnder": {
+  "LEAN_BREAK=hs-dead-change-null-body": {
+   "readBody": "PASS-bounded"
+  }
+ },
+ "project": "tsconfig.json"
+}

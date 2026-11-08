@@ -565,7 +565,57 @@ function endIteration(P, C, p, c) {
   return { rule: 'end-iteration', line: lineOf(C, c), parent: p.getText(), candidate: c.getText(),
     words: `the extra iteration at \`${a.i} === ${a.X}.length\` reads \`${a.X}[${a.i}]\` past the end (undefined) and its body does nothing with it` };
 }
-const REWRITES = [nanNumber, endIteration];
+// null-body-status (lane w9g13, design/w9g13-null-body-status.md): `R.status === L1 ? V : B` and `R.status === L2 ? V : B`
+// (`!==` with the arms swapped alike), L1 and L2 numeric literals among the statuses the Fetch standard gives a null body
+// (101, 103, 204, 205, 304), R a name typed the default library's Response or a const bound to `await fetch(...)` with
+// `fetch` the global (a JS file, a run with no project: the type is unknown there), V and B the same on both sides, B the body
+// read `R.json().catch(() => V)` (awaited or not, the handler an arrow returning V). On a null-body response `.json()`
+// rejects (an empty body is no JSON text) and the catch yields V, the status arm's own value, so both forms yield V at
+// either status and run the same code at every other. The fact assumed is the standard's, named in the evidence.
+// LEAN_BREAK=hs-dead-change-null-body: the rewrite is off
+const NULL_BODY = new Set(['101', '103', '204', '205', '304']);
+const unparenAwait = (n) => { while (n && (ts.isParenthesizedExpression(n) || ts.isAwaitExpression(n))) n = n.expression; return n; };
+const unparenOnly = (n) => { while (n && ts.isParenthesizedExpression(n)) n = n.expression; return n; };
+// `fetch` is the global when the program declares it nowhere, or in the default library alone
+const fetchGlobal = (S, callee) => { if (!ts.isIdentifier(callee) || callee.text !== 'fetch') return false; const sym = S.getSymbolAtLocation(callee); const decls = (sym && sym.declarations) || []; return !decls.length || libDeclared(S, decls); };
+// a const bound once to `await fetch(...)` (or `fetch(...)`): a Fetch response whatever the program's library says
+const fetchBound = (S, e) => {
+  if (!ts.isIdentifier(e)) return false;
+  const sym = S.getSymbolAtLocation(e); const d = sym && sym.declarations && sym.declarations.length === 1 ? sym.declarations[0] : null;
+  if (!d || !ts.isVariableDeclaration(d) || !d.initializer || !ts.isVariableDeclarationList(d.parent) || !(d.parent.flags & ts.NodeFlags.Const)) return false;
+  const init = unparenAwait(d.initializer);
+  return !!init && ts.isCallExpression(init) && !init.questionDotToken && fetchGlobal(S, unparenOnly(init.expression));
+};
+const responseTyped = (S, e) => { const t = declaredType(S, e); const sym = t && (t.getSymbol ? t.getSymbol() : t.symbol); return (!!sym && sym.getName() === 'Response' && libDeclared(S, sym.declarations)) || fetchBound(S, e); };
+function nullBodyStatus(P, C, p, c) {
+  if (broken('hs-dead-change-null-body')) return null;
+  const read = (S, n) => {
+    if (!ts.isConditionalExpression(n)) return null;
+    let t = n.condition; while (ts.isParenthesizedExpression(t)) t = t.expression;
+    if (!ts.isBinaryExpression(t)) return null;
+    const op = t.operatorToken.kind;
+    if (op !== K.EqualsEqualsEqualsToken && op !== K.ExclamationEqualsEqualsToken) return null;
+    const [lhs, lit] = ts.isNumericLiteral(t.right) ? [t.left, t.right] : ts.isNumericLiteral(t.left) ? [t.right, t.left] : [null, null];
+    if (!lhs || !NULL_BODY.has(lit.text)) return null;
+    let s = lhs; while (ts.isParenthesizedExpression(s)) s = s.expression;
+    if (!ts.isPropertyAccessExpression(s) || s.questionDotToken || s.name.text !== 'status' || !responseTyped(S, s.expression)) return null;
+    const [v, b] = op === K.EqualsEqualsEqualsToken ? [n.whenTrue, n.whenFalse] : [n.whenFalse, n.whenTrue];
+    const body = unparenAwait(b);
+    if (!body || !ts.isCallExpression(body) || body.questionDotToken || !ts.isPropertyAccessExpression(body.expression) || body.expression.name.text !== 'catch' || body.arguments.length !== 1) return null;
+    const inner = unparenAwait(body.expression.expression);
+    if (!inner || !ts.isCallExpression(inner) || inner.questionDotToken || inner.arguments.length || !ts.isPropertyAccessExpression(inner.expression) || inner.expression.name.text !== 'json' || tree(inner.expression.expression) !== tree(s.expression)) return null;
+    const h = body.arguments[0];
+    if (!ts.isArrowFunction(h) || h.parameters.length > 1) return null;
+    const hv = ts.isBlock(h.body) ? (h.body.statements.length === 1 && ts.isReturnStatement(h.body.statements[0]) ? h.body.statements[0].expression : null) : h.body;
+    if (!hv || tree(hv) !== tree(v)) return null;
+    return { status: lit.text, R: s.expression.getText(), V: v.getText(), vTree: tree(v), bTree: tree(b), rTree: tree(s.expression), op };
+  };
+  const a = read(P, p), b = read(C, c);
+  if (!a || !b || a.status === b.status || a.op !== b.op || a.vTree !== b.vTree || a.bTree !== b.bTree || a.rTree !== b.rTree) return null;
+  return { rule: 'null-body-status', line: lineOf(C, c), parent: p.getText(), candidate: c.getText(),
+    words: `\`${a.R}.status === ${a.status}\` and \`${a.R}.status === ${b.status}\` agree: both are statuses with no body (Fetch: 101, 103, 204, 205, 304), so \`${a.R}.json()\` rejects at either and the catch yields \`${a.V}\`, the status arm's own value; every other status runs the same code` };
+}
+const REWRITES = [nanNumber, endIteration, nullBodyStatus];
 // the sites where the unit's two trees differ, each matched by a rewrite: [site] or null (a difference no rewrite takes)
 function rewriteSites(P, C, p, c, out) {
   if (tree(p) === tree(c)) return out;
@@ -586,7 +636,7 @@ export function rewritten(P, C, env) {
   if (!sites) return no('the unit differs where no rewrite applies');
   if (!sites.length) return no('no rewrite site');
   return yes('rewritten', { rewrites: sites, environment: env.evidence ?? 'caller-established identical environment',
-    assumptions: ['values hold their declared types', ...(sites.some(s => s.rule === 'end-iteration') ? ['an array\'s element past its length is undefined (no indexed property on Array.prototype or Object.prototype)'] : []), ...notes],
+    assumptions: ['values hold their declared types', ...(sites.some(s => s.rule === 'end-iteration') ? ['an array\'s element past its length is undefined (no indexed property on Array.prototype or Object.prototype)'] : []), ...(sites.some(s => s.rule === 'null-body-status') ? ['a response whose status is 101, 103, 204, 205 or 304 has a null body (Fetch standard), so its json() rejects'] : []), ...notes],
     contract: 'the module outside the unit corresponds; inside it the trees are equal but at the rewritten sites, each pair equal in every state' });
 }
 export function decideRungs(P,C,env) {
