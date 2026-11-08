@@ -1,0 +1,31 @@
+{
+  "why": "(lane hs-paired-leaves, design/hs-paired-leaves.md) A relation a target condition expresses between two reads of the input, here the primordial lookup `StringPrototypeIndexOf(e.text, e.heading)` behind the truth test `e.heading &&`, is met by ONE change that sets both leaves (exec/search.mjs readRelations, changesOf `pairs`; exec/compared.mjs lookupOf reads the primordial form as `e.text.indexOf(e.heading)`). bodyOf drops a heading its text repeats and keeps the text up to its first '#'; `|| -1` against `?? -1` differs only when the text starts with a non-empty heading that holds the '#'. No single field's change reaches a branch the draws did not, and the meets read no primordial lookup: PASS-bounded on 91923aeb13, under LEAN_BREAK=hs-paired-leaves and under LEAN_BREAK=hs-paired-leaves-primordials. With the rule the search sets `text := '##'` and `heading := '#'` in one change: WITNESS (source: search).",
+  "laneBOnly": true,
+  "scope": [],
+  "equal": {},
+  "b": {
+    "bodyOf": "WITNESS"
+  },
+  "bUnder": {
+    "LEAN_BREAK=hs-paired-leaves": {
+      "bodyOf": "PASS-bounded"
+    },
+    "LEAN_BREAK=hs-paired-leaves-primordials": {
+      "bodyOf": "PASS-bounded"
+    }
+  },
+  "break": [
+    {
+      "mechanism": "hs-paired-leaves",
+      "b": {
+        "bodyOf": "PASS-bounded"
+      }
+    },
+    {
+      "mechanism": "hs-paired-leaves-primordials",
+      "b": {
+        "bodyOf": "PASS-bounded"
+      }
+    }
+  ]
+}
