@@ -1,0 +1,24 @@
+{
+ "why": "lane hs-fn-drive (design/hs-fn-drive-args.md): a function the unit hands out (typed `Function`: its declaration is the arrow's, design/hs-fn-drive.md) takes a record whose field is a service (`charge.account`, an interface with a method). lean draws the record by its declared type and the field as a handle of its own below the drive's argument (`drive#0.arg0.account`); hs-drive-args restated a drive's argument handles at the top only (`drive#0.arg0`), so a read of the inner one was a request no stub answers (`call drive#0.arg0.account.balance`) and, once restated, the record holding its literal printed by no value, so the drive was not admitted (driveType). Now every handle a drive's draws named below its argument is restated as the literal of the reads the drive made of it, passed inside the record where lean's handle was, and admitted where the declared type admits lean's handle (a service). LEAN_BREAK=hs-fn-drive-inner-args: refused again.",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "makeCharger",
+   "verdict": "NEW",
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "text": "balance: vi.fn()",
+     "statements": {
+      "missed": []
+     },
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  }
+ ]
+}

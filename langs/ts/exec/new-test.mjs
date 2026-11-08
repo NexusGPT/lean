@@ -508,13 +508,19 @@ export function stubRunView({ world, drives, outcome }) {
 // The case is re-observed on the literals (w9eb `answered-handle`), which keeps it only where they give lean's outcome.
 // LEAN_BREAK=hs-drive-args: no drive argument is restated, so a read of one is a request no stub answers, as before
 const DRIVE_ARG = /^drive#\d+\.(?:call\d+\.)?arg\d+$/;
+// (lane hs-fn-drive, design/hs-fn-drive-args.md) and every handle the drive's draws named below such an argument (a field of
+// a record drawn by its declared type, `drive#0.arg0.account`; a member of a function expression's declaration lean could
+// not read, `drive#1.arg0.distance`): the same handle of the case, restated as the literal of the reads made of it, inside
+// the literal that holds it (inputsOf restates an inner handle first). LEAN_BREAK=hs-fn-drive-inner-args: the top ones only
+const DRIVE_ARG_INNER = /^drive#\d+\.(?:call\d+\.)?arg\d+(?:\.[^.#[\]]+)+$/;
 export function driveArgHandles(drives) {
   if (broken('hs-drive-args')) return [];
+  const inner = !broken('hs-fn-drive-inner-args');
   const out = [];
   for (const d of drives ?? []) {
     if (typeof d.$fn !== 'string') continue;
     const cut = (a) => (typeof d.formals === 'number' ? (a ?? []).slice(0, d.formals) : a ?? []);
-    for (const args of [d.args, ...(d.again ?? []).map((x) => x.args)]) for (const p of fakesIn(cut(args))) if (DRIVE_ARG.test(p) && p.startsWith(`drive${d.$fn}.`) && !out.includes(p)) out.push(p);
+    for (const args of [d.args, ...(d.again ?? []).map((x) => x.args)]) for (const p of fakesIn(cut(args))) if ((DRIVE_ARG.test(p) || (inner && DRIVE_ARG_INNER.test(p))) && p.startsWith(`drive${d.$fn}.`) && !out.includes(p)) out.push(p);
   }
   return out;
 }
@@ -1327,10 +1333,13 @@ const WHY = {
 // a value that prints (toSource) as the value it stands for, so the declared types can judge it (declared.mjs member);
 // undefined-valued `fail` when it holds what no test prints
 const FAIL = Symbol('no value');
-function fromRendered(v, depth = 0) {
+// (lane hs-fn-drive) `asHandle`: a value inside the argument that the test restates from lean's handle (driveAdmitted), read
+// as that handle
+function fromRendered(v, depth = 0, asHandle = null) {
   if (v === null || typeof v !== 'object') return v;
   if (depth > 12) return FAIL;
-  if (Array.isArray(v)) { const out = v.map((x) => fromRendered(x, depth + 1)); return out.includes(FAIL) ? FAIL : out; }
+  if (asHandle && depth > 0 && asHandle(v)) return AS_HANDLE;
+  if (Array.isArray(v)) { const out = v.map((x) => fromRendered(x, depth + 1, asHandle)); return out.includes(FAIL) ? FAIL : out; }
   if (Object.hasOwn(v, '$undefined')) return undefined;
   if (Object.hasOwn(v, '$nan')) return NaN;
   if (Object.hasOwn(v, '$negativeZero')) return -0;
@@ -1339,7 +1348,7 @@ function fromRendered(v, depth = 0) {
   if (Object.hasOwn(v, '$date')) return new Date(v.$date === 'invalid' ? NaN : v.$date);
   if (Object.hasOwn(v, '$ref')) return Object.hasOwn(v, 'value') ? fromRendered(v.value, depth + 1) : FAIL;
   if (Object.keys(v).some((k) => k.startsWith('$'))) return FAIL; // a map, a set, a regex, an error, a value of the world: the declared types judge none of them here
-  const out = {}; for (const [k, x] of Object.entries(v)) { const y = fromRendered(x, depth + 1); if (y === FAIL) return FAIL; out[k] = y; }
+  const out = {}; for (const [k, x] of Object.entries(v)) { const y = fromRendered(x, depth + 1, asHandle); if (y === FAIL) return FAIL; out[k] = y; }
   return out;
 }
 // whether a drive's arguments are ones the handed-out function's declared parameters admit (spec.mjs handedParams): the
@@ -1359,8 +1368,9 @@ function driveAdmitted(params, args, defs, nullable, held = () => false) {
     if (restAt < 0 && k >= params.length) continue; // (lane hs-fn-drive) past the declaration of a value typed Function or any (`open`): any argument type-checks
     const p = restAt >= 0 && k >= restAt ? params[restAt] : params[k];
     if (k >= args.length) { if (!p.optional && !p.rest) return false; continue; }
-    const restated = !broken('hs-drive-args') && !!args[k] && typeof args[k] === 'object' && (Object.hasOwn(args[k], '$input') || held(args[k]));
-    const v = restated ? AS_HANDLE : fromRendered(args[k]); if (v === FAIL) return false;
+    const restatedHere = (x) => !broken('hs-drive-args') && !!x && typeof x === 'object' && (Object.hasOwn(x, '$input') || held(x));
+    const restated = restatedHere(args[k]);
+    const v = restated ? AS_HANDLE : fromRendered(args[k], 0, broken('hs-fn-drive-inner-args') ? null : restatedHere); if (v === FAIL) return false; // (lane hs-fn-drive) an inner one judged as lean's handle there
     if (p.optional && v === undefined) continue;
     const ps = p.admits ?? p.spec; // (lane hs-fn-drive) a function expression's declaration: what its declared types admit, its draws read by the reads
     const s = p.rest ? (ps.kind === 'array' ? ps.of : ps.kind === 'tuple' ? ps.items[k - restAt] : null) : ps;
