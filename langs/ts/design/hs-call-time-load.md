@@ -42,10 +42,11 @@ text whose cases each load the unit afresh and runs it; it is kept when every ca
   own `import * as stub_x` is the mock every fresh load links, and lean's runner model does the same (new-tests.mjs
   makeMocks `resetModules`, lane w9bg: every module but the test file's evaluates afresh; `extra.modules` holds the
   mocks outside the registry);
-- a handle the unit's load made that a case restates (lane hs-load-closers-2 `leanMade`) is answered again on every load:
-  the mock's `leanLoad()`, called in the beforeEach before the import, starts the load's order again and sets its answer
-  as the implementation again (vitest 2 and jest reset a `vi.fn(impl)` to none in the afterEach's `resetAllMocks`,
-  vitest 3+ back to `impl`; the text does not depend on which).
+- a handle the unit's load made that a case restates (lane hs-load-closers-2 `leanMade`) keeps its one order of the
+  load's constructions, which the first case's load spends: a later case that restates one fails the fresh text too, and
+  the shared-load outcome stands (the guard drops a searched case). A refill per load (`leanLoad()` before each import,
+  its answer set again after the afterEach's reset) was built and measured: n8n#41805~h2's later case restates none, so
+  it changed nothing measured and is not landed.
 
 A text that passes with shared loads is unchanged (byte-equal): the fresh form is written only after the shared one
 fails. A test of one case is the same either way.
@@ -70,8 +71,6 @@ case record does not carry (fake.mjs answers hold no load mark; new-unit.mjs, fa
 `tests/pairs/new_unit_test_survivor_shared_load` (lane hs-survivor-search's guard) changes its expectation: the two
 searched cases now stay (told 2, dropped 0, 3 cases; vitest 5.0.1 passes the 3, and fails 2 of them with the shared
 import); under `LEAN_BREAK=hs-call-time-load` the guard drops them, as before.
-
-`LEAN_BREAK=hs-call-time-load-load-made` (no `leanLoad`) has no pair of its own; n8n#41805~h2 measures it.
 
 ## Measured
 
