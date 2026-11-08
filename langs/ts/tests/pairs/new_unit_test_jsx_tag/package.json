@@ -1,0 +1,1 @@
+{ "name": "lean-new-unit-test-jsx-tag", "private": true, "dependencies": { "react": "^18.0.0", "icon-kit": "1.0.0" }, "devDependencies": { "vitest": "^2.0.0" } }

@@ -1,0 +1,6 @@
+{
+ "why": "lane w9g9 (design/w9g9-jsx-tag.md): a component of a package the checkout lacks (icon-kit, declared and not installed) rendered as a JSX tag. The sandbox's JSX runtime names the tag in the element tree (run.mjs jsxValue: a fake tag is its path) and never reads it as a value, so the reach needs no trap at the read (new-unit.mjs trapUse jsxTag). Red on 3fed57bcbe: every case refused, `a package binding `Minus` is read without a trap` (cline#13831 WindowControls' next stop). LEAN_BREAK=w9g9-jsx-tag: refused again.",
+ "candidateOnly": [
+  { "file": "candidate.tsx", "unit": "Controls", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "check": { "failed": 0, "world": 0 } }] }
+ ]
+}
