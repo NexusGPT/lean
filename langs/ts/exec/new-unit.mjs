@@ -796,7 +796,7 @@ async function runNewInner(opts) {
     let sync = false, thenable = false; // a throw before the call returned, or a promise it returned: a rejection is a fault too
     const picked = { ...picked0, call: (args) => { let r; try { r = picked0.call(args); } catch (e) { sync = true; throw e; } try { thenable = !!r && (typeof r === 'object' || typeof r === 'function') && typeof r.then === 'function'; } catch { /* a value that refuses its members */ } return r; } };
     await new Promise(r => setImmediate(r));
-    env.trace.length = 0; env.pending.length = 0; env.calls.clear();
+    env.trace.length = 0; env.pending.length = 0; pastLoad(env);
     const step = i < edges ? plan[i] : null;
     const drawn = inputsFor(spec, seed, i, env);
     const inputs = step ? edgeInput(drawn, step) : drawn;
@@ -947,7 +947,7 @@ function caseRecord({ i, step, shown, env, observation, decl, threw, thenable, s
   // (lane w9do) what this input's own load answered that a test restates at load, and what closed its load stubs: each
   // input loads the module afresh, under its own draws (new-test.mjs loadsOf, stubsOf)
   const ask = graph?.load && env.lastLoad ? env.lastLoad.ask : null;
-  return { i, step, ...(ask && (ask.answers.length || ask.closed.length) ? { load: { answers: ask.answers, closed: ask.closed } } : {}), args: shown, reached: newProbes ? newProbes.statements.filter((t) => env.siteState.hits?.has(t)) : null, taken: newProbes && env.siteState.hits ? [...env.siteState.hits].filter((h) => !newProbes.statements.includes(h)) : null, outcome: threw ? { threw: render(observation.raw?.threw), declared: !!declaredThrow(decl, observation.raw?.threw) } : { returned: observation.drives?.length ? observation.outcome.returned : render(observation.raw?.returned) }, drives: drivesOf(observation.drives, env), ...(callbacks?.length ? { callbacks } : {}), thenable, sync,
+  return { i, step, ...(ask && (ask.answers.length || ask.closed.length || ask.made?.length) ? { load: { answers: ask.answers, closed: ask.closed, ...(ask.made?.length ? { made: ask.made } : {}) } } : {}), args: shown, reached: newProbes ? newProbes.statements.filter((t) => env.siteState.hits?.has(t)) : null, taken: newProbes && env.siteState.hits ? [...env.siteState.hits].filter((h) => !newProbes.statements.includes(h)) : null, outcome: threw ? { threw: render(observation.raw?.threw), declared: !!declaredThrow(decl, observation.raw?.threw) } : { returned: observation.drives?.length ? observation.outcome.returned : render(observation.raw?.returned) }, drives: drivesOf(observation.drives, env), ...(callbacks?.length ? { callbacks } : {}), thenable, sync,
     ...(world.length || answers.length || requests.length ? { world: { answers, trace: requests.map(({ op, path: p, args }) => ({ op, path: p, args })), pending: [...observation.pending.map((x) => x.op), ...(observation.drives ?? []).flatMap((d) => (Array.isArray(d.pending) ? d.pending.map((x) => x?.op ?? 'pending') : d.pending ? ['pending'] : []))], graph, ...((t) => (t ? { timers: t } : {}))(timersOf(env, observation, requests)), ...(observation.drives?.length && !broken('hs-world-callbacks') ? { driveSpans: observation.drives.map((d) => ({ fn: d.$fn, n: requestsOf({ drives: [d] }).length, pending: Array.isArray(d.pending) ? d.pending.length : d.pending ? 1 : 0 })) } : {}) } } : {}) }; // (lane hs-newcode-callbacks) each drive's requests and armed work, in requestsOf's order: a drive set aside takes them with it
 }
 // the case of an admitted call, or null when the call asked the world and is no case. A call that asked the world is a
@@ -1014,7 +1014,7 @@ function ownSearch({ abs, spec, decl, declared, edgeSteps, seed, n, ms, options,
       let sync = false, thenable = false;
       const picked = { ...picked0, call: (args) => { let r; try { r = picked0.call(args); } catch (e) { sync = true; throw e; } try { thenable = !!r && (typeof r === 'object' || typeof r === 'function') && typeof r.then === 'function'; } catch { /* a value that refuses its members */ } return r; } };
       await new Promise((r) => setImmediate(r));
-      env.trace.length = 0; env.pending.length = 0; env.calls.clear();
+      env.trace.length = 0; env.pending.length = 0; pastLoad(env);
       const { step, inputs } = inputsOf(recipe.from, env);
       if (!applyRecipe(inputs, recipe)) return null;
       env.argPool = inputs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake);
@@ -1113,7 +1113,7 @@ async function callerCases({ candidate, caller, reading, project, options, ms, s
     let sync = false, thenable = false;
     const picked = { ...picked0, call: (args) => { let r; try { r = picked0.call(args); } catch (e) { sync = true; throw e; } try { thenable = !!r && (typeof r === 'object' || typeof r === 'function') && typeof r.then === 'function'; } catch { /* a value that refuses its members */ } return r; } };
     await new Promise(r => setImmediate(r));
-    env.trace.length = 0; env.pending.length = 0; env.calls.clear();
+    env.trace.length = 0; env.pending.length = 0; pastLoad(env);
     const step = i < edges ? plan[i] : null;
     const drawn = inputsFor(spec, seed, i, env);
     const inputs = step ? edgeInput(drawn, step) : drawn;
@@ -1228,7 +1228,7 @@ async function memberCall({ file, kind, spec, ctor, seed, i, step, options, ms, 
   const Cls = (loaded.exports.__lean_units ?? {})[spec.className] ?? loaded.exports[spec.className];
   if (typeof Cls !== 'function') return { skip: 'not callable', loaded };
   await new Promise((r) => setImmediate(r));
-  env.trace.length = 0; env.pending.length = 0; env.calls.clear();
+  env.trace.length = 0; env.pending.length = 0; pastLoad(env);
   if (newProbes) env.siteState.hits = new Set(); // the statements the receiver's making and the call complete
   env.callAnswers = new Map();
   if (recipe) applyWorldEdits(env, recipe); // (lane hs-member-search) the search's world changes: the receiver's fields among the answers they edit
@@ -1526,7 +1526,7 @@ async function parameterTrials({ candidate, unit, options, ms, sources, spec, se
     const loaded = await loadCandidate(path.resolve(candidate), env, options, ms, sources);
     const picked = pickUnit(loaded.exports, spec, env); if (!picked) return null;
     await new Promise((r) => setImmediate(r));
-    env.trace.length = 0; env.pending.length = 0; env.calls.clear();
+    env.trace.length = 0; env.pending.length = 0; pastLoad(env);
     const drawn = inputsFor(spec, seed, b.i, env);
     const inputs = b.step ? edgeInput(drawn, b.step) : drawn;
     const donor = donorIndex === null ? null : inputsFor(spec, seed, donorIndex, env)[k];
@@ -1639,6 +1639,13 @@ const platformTrap = (n, used = trapUse(n)) => used && (platformAnswered(n.text)
 // variable (fake.mjs, process model), which a test stubs by its value (new-test.mjs surfaceOf `env`); the global named
 // so is no world value read without a trap. LEAN_BREAK=new-test-env: every naming of process is world, as before
 const envRead = (n) => !broken('new-test-env') && n.text === 'process' && ts.isPropertyAccessExpression(n.parent) && n.parent.expression === n && n.parent.name.text === 'env' && (ts.isPropertyAccessExpression(n.parent.parent) || ts.isElementAccessExpression(n.parent.parent)) && n.parent.parent.expression === n.parent;
+// (lane hs-load-closers-2, design/hs-load-closers-2-load-made.md) the run past the load: the trace and the armed work are the
+// call's own, and the count of each fake's calls and constructions goes on from the load's. A handle a call or `new` answers is
+// named by that count (fake.mjs: `new <path>#k`, `<path>()#k`) and kept per name, so a count started again at the call named
+// the call's first `new Store()` `#1`, the name of the store the module built at load, and the fake answered the call with that
+// very handle: the unit met one object where the program makes two. LEAN_BREAK=hs-load-closers-2-load-numbering: the count
+// starts again at the call, as before
+const pastLoad = (env) => { if (broken('hs-load-closers-2-load-numbering')) env.calls.clear(); };
 // the reads loading made past the linker's own: a call, a write or a read of the program's own at load is the program
 // asking the world. (lane w9dj, design/w9dj-link-reads.md) the linker's reads are marked on the trace (fake.mjs record
 // `link`: the loader's synthetic modules read their exports once per importer, so a binding two files import is read
@@ -2060,7 +2067,7 @@ const CONSOLE_READ = /^module:console(?:\.[A-Za-z_$][\w$]*)?$/;
 const CONSOLE_LINE = /^module:console\.(?:log|info|warn|error|debug|trace|group|groupEnd|groupCollapsed|table|dir|dirxml|time|timeEnd|timeLog|count|countReset|assert)$/;
 const consoleRequest = (op, p) => (op === 'get' && CONSOLE_READ.test(p)) || (op === 'call' && CONSOLE_LINE.test(p));
 function loadAsk(loaded, faked) {
-  const linkReads = new Set(), specs = new Set(), modelled = new Set(loaded.modelled ?? []), closed = new Set(), answers = new Map();
+  const linkReads = new Set(), specs = new Set(), modelled = new Set(loaded.modelled ?? []), closed = new Set(), answers = new Map(), made = [], counts = new Map(); // (lane hs-load-closers-2) `made`: the handles the load's calls and constructions of a package member answered
   const trace = (loaded.loadTrace ?? []).filter((t) => !linkerOrRunner(t, loaded)); // (lane w9dj) the linker's read, the runner's surface: no request of the program
   const restated = (t, k) => {
     if (broken('w9do-load-answers') || t.op !== 'get') return null;
@@ -2087,10 +2094,20 @@ function loadAsk(loaded, faked) {
     const listed = op === 'keys' && !broken('hs-load-closers-2-keys') && p.startsWith(`module:${spec}.`); // (lane hs-load-closers-2, design/hs-load-closers-2-keys.md) a key listing of a member of the package: the stub's handle lists none, as lean's handle does (new-test.mjs stubbedMember)
     if (op !== 'get' && op !== 'call' && op !== 'new' && !listed) { closed.add(`${op} ${p}`); return; } // a write, a listing of the namespace, a fault: the stub restates no such answer
     specs.add(spec);
+    // (lane hs-load-closers-2, design/hs-load-closers-2-load-made.md) a named member of the package called or constructed at
+    // load answers a handle named by its count (fake.mjs: `new <path>#k`, `<path>()#k`): a value the load made, which a module
+    // binding may hold (`const store = new Store()`). `atLoad`: the load itself asked something of it
+    const member = p.slice(`module:${spec}.`.length);
+    if ((op === 'call' || op === 'new') && p.startsWith(`module:${spec}.`) && /^[A-Za-z_$][\w$]*$/.test(member) && !broken('hs-load-closers-2-load-made')) {
+      const n = (counts.get(`${op} ${p}`) ?? 0) + 1; counts.set(`${op} ${p}`, n);
+      const handle = op === 'new' ? `new ${p}#${n}` : `${p}()#${n}`;
+      made.push({ path: handle, spec, member, ctor: op === 'new', atLoad: trace.slice(k + 1).some((b) => BELOW_HANDLE.some((x) => b.path.startsWith(`${handle}${x}`))) });
+    }
   });
-  return { specs: closed.size ? null : [...specs], closed: [...closed], answers: [...answers.values()] };
+  return { specs: closed.size ? null : [...specs], closed: [...closed], answers: [...answers.values()], made };
 }
 // a value a test writes as itself: a primitive, or a list or record of them (no handle of lean's world, no function)
+const BELOW_HANDLE = ['.', '(', '#', '[', '<']; // a request on a handle or below it, by its path
 const plainValue = (v, d = 0) => (v === null || ['string', 'number', 'boolean'].includes(typeof v) ? true : d > 8 || typeof v !== 'object' ? false : Array.isArray(v) ? v.every((x) => plainValue(x, d + 1)) : Object.keys(v).every((k) => !k.startsWith('$') && plainValue(v[k], d + 1)));
 // (lane w9do) the entry's text names the load's first request (loadReads) and, when the load stubs are closed, every
 // request that closes them (rule 1). LEAN_BREAK=w9do-load-reasons: the first request only, as before

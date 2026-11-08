@@ -475,6 +475,16 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
   for (const t of w.trace) if (t.op === 'fault' && ofRunner(t.path, c.runner)) return { refused: `fault ${t.path}: lean's world faulted a call of the runner's own surface, which the runner never does`, entry: t }; // (lane w9cs3)
   if (w.pending?.length && !timed) return { refused: `the call armed ${w.pending[0]}, which a stub does not fire` };
   const answers = [], made = [];
+  // (lane hs-load-closers-2, design/hs-load-closers-2-load-made.md) a handle the load made (a module binding holding what a
+  // package member's call or construction answered at load: `const store = new Store()`), the package stubbed at load and
+  // the load asking nothing of the handle itself: a request of the case below it is that handle's, restated as the literal
+  // of the reads the case made of it (inputsOf), which the stub's member answered at load in the test (handleStub `leanMade`).
+  // LEAN_BREAK=hs-load-closers-2-load-made: such a request is one no stub answers, as before
+  const loadMade = !loads || broken('hs-load-closers-2-load-made') ? [] : (c.load?.made ?? []).filter((m) => loads.has(m.spec) && !m.atLoad);
+  const madeAtLoad = (p) => loadMade.find((m) => p !== m.path && [...BELOW].some((x) => p.startsWith(`${m.path}${x}`)));
+  c.loadMade = [];
+  const takeLoadMade = (p) => { const m = madeAtLoad(p); if (m && !made.includes(m.path)) { made.push(m.path); c.loadMade.push(m); } };
+  for (const t of w.trace) takeLoadMade(t.path);
   for (const [k, a] of w.answers.entries()) {
     if (isNavigation(a, w.answers.slice(k + 1))) continue;
     if (isOutput(a) || heldOutput(a)) continue;
@@ -662,26 +672,34 @@ export function boundOf(c, loads, binding) {
 const takenOf = (spies, bound) => (bound?.size ? { has: (p) => !!spies?.has(p) || bound.has(p) } : spies);
 // the module stub of a package the test stubs at load: a handle of lean's kind for each name its importers bind, a mock
 // for each member a case calls; the package's default is the handle itself, so `default.a` is `a`
-export function handleStub(spec, names, called, D, typed, node = false) { // `node` (lane hs-runner-manifest): node:test's mock.module, the stub a const the test holds
+export function handleStub(spec, names, called, D, typed, node = false, made = []) { // `node` (lane hs-runner-manifest): node:test's mock.module, the stub a const the test holds; `made` (lane hs-load-closers-2): the handles its members answered at load that a case restates
   // the runners' own protocol reads (`then`, `__esModule`, `asymmetricMatch`) find nothing, so a handle is no promise, no
 // module wrapper and no matcher to them; a decorator applied (a class handed first, or a target with a member's key: TypeScript's own helper calls it so) answers
   // nothing, so the decorated class stays the class, as lean's loader keeps it (new-unit.mjs loadCandidate __decorate)
   const t = typed ? { any: ': any', map: '<PropertyKey, any>', args: ': any[]' } : { any: '', map: '', args: '' };
   const handle = `const handle = ()${t.any} => { const kids = new Map${t.map}(); return new Proxy(function () {}, { get: (_t, k) => (k === 'then' || k === '__esModule' || k === 'asymmetricMatch' || typeof k === 'symbol' ? undefined : kids.has(k) ? kids.get(k) : kids.set(k, handle()).get(k)), apply: (_t, _s, args${t.args}) => ((typeof args[0] === 'function' && /^class[\\s{]/.test(Function.prototype.toString.call(args[0]))) || (args[0] && typeof args[0] === 'object' && ['string', 'symbol'].includes(typeof args[1])) ? undefined : handle()), construct: () => handle() }); };`;
-  const members = [...new Set([...names, ...called])].filter((x) => x !== '' && x !== 'default' && ident(x)).sort();
-  const m = `{ ${members.map((x) => `${x}: ${called.has(x) ? (node ? 'mock.fn()' : `${D}.fn()`) : `h.${x}`}`).join(', ')} }`.replace('{  }', '{}');
+  // (lane hs-load-closers-2, design/hs-load-closers-2-load-made.md) a member whose call or construction at load made a handle a
+  // case restates: a mock whose every such call, in the load's order, answers a forward (callable, as lean's handle is) to the
+  // literal the running case sets in its `leanMade` (inputsOf), then a handle of lean's kind; the case's own calls take their
+  // answers once each, as any called member's
+  const madeBy = new Map(); for (const x of made) { if (!madeBy.has(x.member)) madeBy.set(x.member, []); if (!madeBy.get(x.member).includes(x.path)) madeBy.get(x.member).push(x.path); }
+  const forward = madeBy.size ? `const forward = (made${t.any}, key${typed ? ': string' : ''})${t.any} => new Proxy(function () {}, { get: (_t, k) => { const v = made.get(key); return v == null ? undefined : v[k]; }, has: (_t, k) => { const v = made.get(key); return v != null && k in v; }, set: (_t, k, x) => { const v = made.get(key); if (v != null) v[k] = x; return true; }, apply: (_t, s, args${t.args}) => made.get(key)?.apply(s, args) });` : '';
+  const inOrder = (paths) => { const at = (p) => Number(/#(\d+)$/.exec(p)?.[1] ?? 0); const n = Math.max(0, ...paths.map(at)); return Array.from({ length: n }, (_, i) => paths.find((p) => at(p) === i + 1) ?? null); }; // the k-th call at load answers handle #k
+  const madeMock = (x) => `(() => { const made = new Map${t.map}(), keys${typed ? ': (string | null)[]' : ''} = ${JSON.stringify(inOrder(madeBy.get(x)))}; return Object.assign(${node ? 'mock.fn' : `${D}.fn`}(function () { const key = keys.shift(); return key == null ? handle() : forward(made, key); }), { leanMade: made }); })()`;
+  const members = [...new Set([...names, ...called, ...madeBy.keys()])].filter((x) => x !== '' && x !== 'default' && ident(x)).sort();
+  const m = `{ ${members.map((x) => `${x}: ${madeBy.has(x) ? madeMock(x) : called.has(x) ? (node ? 'mock.fn()' : `${D}.fn()`) : `h.${x}`}`).join(', ')} }`.replace('{  }', '{}');
   // (lane hs-http-server) the default a unit imports (`import http from 'node:http'`, then `http.createServer(...)`) is the
   // module itself, as an interop default is (fakes/index.mjs memberOf): a member a case calls is the same mock through it,
   // every other name the handle's. LEAN_BREAK=hs-http-server: the handle alone, so a call through the default met no mock
   const dflt = broken('hs-http-server') ? 'h' : `new Proxy(h, { get: (t${t.any}, k) => (typeof k === 'string' && Object.hasOwn(m, k) ? (${typed ? 'm as any' : 'm'})[k] : Reflect.get(t, k)) })`;
   // (lane hs-runner-manifest) node:test defines a CommonJS module's named exports (a builtin's) onto its default, which must then
   // be an object: the default is an object whose members are the mocks, every other name the handle's
-  if (node) return `const ${aliasOf(spec)}${t.any} = (() => { ${handle} const h = handle(); const m = ${m}; return { ...m, default: new Proxy({}, { get: (_t, k) => (typeof k === 'string' && Object.hasOwn(m, k) ? (${typed ? 'm as any' : 'm'})[k] : (h as any)[k]) }) }; })();\n${nodeModule(spec)}`.replace('(h as any)', typed ? '(h as any)' : 'h');
-  if (D === 'jest' || broken('hs-proposed-runs')) return `${D}.mock(${JSON.stringify(spec)}, () => { ${handle} const h = handle(); const m = ${m}; return { ...m, default: ${dflt} }; });`;
+  if (node) return `const ${aliasOf(spec)}${t.any} = (() => { ${handle}${forward ? ` ${forward}` : ''} const h = handle(); const m = ${m}; return { ...m, default: new Proxy({}, { get: (_t, k) => (typeof k === 'string' && Object.hasOwn(m, k) ? (${typed ? 'm as any' : 'm'})[k] : (h as any)[k]) }) }; })();\n${nodeModule(spec)}`.replace('(h as any)', typed ? '(h as any)' : 'h');
+  if (D === 'jest' || broken('hs-proposed-runs')) return `${D}.mock(${JSON.stringify(spec)}, () => { ${handle}${forward ? ` ${forward}` : ''} const h = handle(); const m = ${m}; return { ...m, default: ${dflt} }; });`;
   // (lane hs-proposed-runs) every other name of the package is the original's, and lean's handle where the original holds none
   // (the package not installed, not built): `in` answers every name, as vitest's own check of a mock's names reads it
   const rest = `new Proxy({ ...real, ...m, default: ${dflt} }, { has: (t, k) => typeof k === 'string' || k in t, get: (t${t.any}, k) => (k in t ? t[k] : typeof k === 'string' ? ${typed ? '(h as any)' : 'h'}[k] : undefined) })`;
-  return overOriginal(spec, typed, `${handle} const h = handle(); const m = ${m};`, rest);
+  return overOriginal(spec, typed, `${handle}${forward ? ` ${forward}` : ''} const h = handle(); const m = ${m};`, rest);
 }
 // (lane hs-proposed-runs, design/hs-proposed-runs.md) a module mock replaces the package for every module of the run's graph,
 // not for the unit's file alone: a package of the unit's file that lean's tree lacks (a workspace package lean faked, built
@@ -797,6 +815,9 @@ function inputsOf(c, D, before, targets, out, typed = false) {
     };
     restated.set(root, name);
     before.push(`const ${name} = ${print(tree, name)};`);
+    // (lane hs-load-closers-2) a handle the load made: the object the load got (the stub's forward) answers through this literal
+    const atLoad = (c.loadMade ?? []).find((m) => m.path === root);
+    if (atLoad) before.push(`${typed ? `(${aliasOf(atLoad.spec)}.${atLoad.member} as any)` : `${aliasOf(atLoad.spec)}.${atLoad.member}`}.leanMade.set(${JSON.stringify(root)}, ${name});`);
   }
   if (roots.size) { c.argsShown = inputArgs(c.args, [...roots.keys()]); if (c.receiver?.args) c.receiver.argsShown = inputArgs(c.receiver.args, [...roots.keys()]); for (const r of roots.keys()) out.surfaces.add(r === 'this' ? 'receiver' : c.made?.includes(r) ? 'answered-handle' : 'input'); }
   return restated;
@@ -836,9 +857,11 @@ export function stubsOf(kept, dialect, imported = new Map(), { typed = false, li
   for (const spec of [...loaded].sort()) {
     const called = new Set(kept.flatMap((c) => (c.worldAnswers ?? []).filter((a) => a.kind === 'module' && a.spec === spec).map((a) => a.member)));
     const named = new Set([...(links.get(spec) ?? []), ...(imported.get(spec) ?? [])]);
-    const usesAlias = modules.has(spec) || kept.some((c) => [...(c.bound?.values() ?? [])].some((b) => b.spec === spec));
+    const atLoad = kept.flatMap((c) => c.loadMade ?? []).filter((x) => x.spec === spec); // (lane hs-load-closers-2) the handles its members made at load that a case restates
+    const usesAlias = modules.has(spec) || atLoad.length > 0 || kept.some((c) => [...(c.bound?.values() ?? [])].some((b) => b.spec === spec));
     if (usesAlias && !M) out.imports.push(`import * as ${aliasOf(spec)} from ${JSON.stringify(spec)};`);
-    out.hoisted.push(handleStub(spec, named, called, D, typed, M));
+    out.hoisted.push(handleStub(spec, named, called, D, typed, M, atLoad));
+    if (!M && !broken('hs-load-closers-2-load-made') && kept.some((c) => (c.load?.made ?? []).some((x) => x.spec === spec && (called.has(x.member) || atLoad.some((y) => y.member === x.member))))) out.loadCalls = true; // (lane hs-load-closers-2) a member the load called is one a case asserts: the load's calls are no request of the case
     if (M) mocked.push(...[...called].filter((x) => x !== '' && x !== 'default' && ident(x)).sort().map((x) => `${aliasOf(spec)}.${x}`));
     out.surfaces.add(`load:${spec}`); out.stubs++;
     modules.delete(spec);
@@ -877,6 +900,7 @@ export function stubsOf(kept, dialect, imported = new Map(), { typed = false, li
   }
   for (const c of kept) {
     const before = [], targets = [], restore = [], groups = new Map(), receiver = []; // (lane w9eq) `receiver`: lines once the receiver is built
+    if (out.loadCalls && !plain) before.push(`${D}.clearAllMocks();`); // (lane hs-load-closers-2, design/hs-load-closers-2-load-made.md) the records of the load's calls cleared, the answers kept
     const restated = inputsOf(c, plain ? null : D, before, targets, out, typed);
     // (lane w9ec) a request handed a handle the literal holds (an element the unit passes on) is asserted with that expression
     const asked = !restated.size || broken('w9ec-list-literal') ? c.worldAnswers ?? [] : (c.worldAnswers ?? []).map((a) => (a.kind === 'input' ? a : { ...a, args: (a.args ?? []).map((x) => swapIn(x, restated)) }));
