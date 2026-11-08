@@ -55,6 +55,19 @@ file or a unit: the shapes read are a literal in a test or fixture file of the s
   known account id; `fixtures/profile.json` holds one. ff342b76f8: the proposed test leaves lines 21-22 unreached; the
   rule: every statement reached (the typed world answer takes the fixture's fields); under the break: unreached again.
 
+## The heap layer's absent value (second commit)
+
+The census found that two of the lane's ids (n8n#42125~h2, ~h3, `ActiveExecutions.add(executionData, existingExecution?)`)
+need no test value: they need `undefined`. 29 of 30 inputs of the PR-shaped pair are enumerated heaps (exec/korat.mjs),
+and `refDim` gave every nullable reference slot the absent letter `null`, whatever the type admits; a collection side
+already used `absentOf`. `existingExecution: ResumableExecution | undefined` held null on every heap, a value outside its
+type, so `existingExecution === undefined` never took its true branch and the `catch`'s `release()` (h2) and the
+`.finally`'s (h3) were never observed after a reservation. The rule: the absent letter is the absent value the type
+admits (`absentOf`: null where it admits null, else undefined), for a parameter and for a record field. Pair
+`heap_absent_undefined` (a fresh job whose run loops back to it: only a heap makes the cycle, only `undefined` takes the
+fresh branch): ff342b76f8 PASS-bounded, the rule WITNESS, LEAN_BREAK=hs-heap-absent PASS-bounded. Trap met while
+building it: a default parameter (`none = null`) or `x ?? null` turns the undefined letter back into null.
+
 ## Measured
 
 See `/root/lanes/hs-fixture-inputs/final.md` (by hand on the lane's ids; the bench run's ledger).
