@@ -37,8 +37,12 @@ and the bar (`reachedAny`, read on lean's handles) then held the test to stateme
    the survivor search's `replay`): the case's test run against the mutant's virtual file (`checkOf` `against`); killed
    when it does not pass, `load` when it selects nothing. Never `replayCase` on lean's handles. The kill count stays
    reported, never required.
-5. **The bar reads measured reach**: with a literal case among the usable ones, `reachedAny` is rebuilt from every draw's
-   `reached`, a literal case's being its run's.
+5. **The bar** (b70b8ec7bb): the kept cases' `reached` is measured (a literal case's is its run's), the bar stays
+   `reachedAny`, every statement lean reached on any draw, a re-drawn case's handle reach included: a literal that
+   completes less than lean's handle did never lowers the bar (pair new_unit_test_route_fallback: a re-drawn
+   `"0[object Object]"` case of the callers route at 2 of 3 statements took the place of the own route at 3 of 3).
+   `selectCases` takes a case that holds on lean's outcome before a re-drawn one for the same statements (pair
+   new_unit_test_stand_in_members). Deviation from the brief's point 4, which read the bar on measured reach.
 6. **The record**: `redrawn` on the proposed test (case index, caller, each value's route and first difference);
    `reobserved.redrawn` beside `tried`/`dropped`.
 
@@ -58,6 +62,10 @@ mutants are replayed on lean's handles (every mutant counts as killed: the repla
   gives each case the run it was re-drawn on; jest and node:test keep lane hs-writer-route-fallback's case drop.
 - A throw where a value was asserted (or the reverse) is no value to re-draw: the case is dropped as before.
 
-## Pair
+## Pair (red on b70b8ec7bb: to be redesigned)
+
+With the bar of point 5 the pair's `computed` branch (line 14), reached only on lean's handles, holds the test to the bar:
+nodeOf and nodeMaker are below the bar again, as on the base. A pair needs a statement the dropped cases reached on the
+handles and the re-drawn ones reach on their literals (the id's 82 and 84), with no case passing un-redrawn there.
 
 `tests/pairs/new_unit_test_literal_redraw` (nodes.ts: `nodeOf` directly, `nodeMaker` through the function it hands out).
