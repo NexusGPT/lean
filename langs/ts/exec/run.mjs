@@ -955,7 +955,7 @@ export function sandbox(env, root) {
   // (Event, URL, fetch, console) stays the sandbox's. The bound names the reading (bound.environment)
   const installEnvironment = (abs) => {
     if (env.environment) return env.environment;
-    const reading = environmentOf(abs);
+    const reading = environmentOf(abs, env.environmentNamed ? { named: env.environmentNamed } : {}); // (lane hs-eval-units) a block of tests runs under the config that collects its file
     env.environment = reading; env.environmentDid = { setup: new Map(), aliased: new Set(), globalsRead: new Set() };
     env.environmentEnv = !broken('w9eu-environment-vars') && reading.env && typeof reading.env === 'object' ? new Map(Object.entries(reading.env)) : null; // (lane w9eu) the variables the environment sets: the process fake's first values (exec/fakes/process.mjs), a setup file and the unit's module read them so
     // (lane w9co2, design/w9co2-platform-by-environment.md) the behavioural sets the kind holds and the sandbox does not

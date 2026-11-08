@@ -15,7 +15,7 @@ import { memberStub, isWorldGlobal, trapAnswered, freeNameAnswered, globalKind, 
 import { bootstrapGlobal, definingFile } from './repo-map.mjs'; // (lane w9cp) a global the repository declares and one pure file of it defines
 import { admitted, member, mismatch, declaration, declaredThrow, edgePlan, edgeInput, refusalAt, freshInput } from './declared.mjs';
 export { freshInput };
-import { runTests, TEST_MODULES, ofRunner } from './new-tests.mjs'; // (lane w9dj) ofRunner: the runner's own surface, shared with the writer
+import { runTests, TEST_MODULES, ofRunner, runnerBlock, collectedBy } from './new-tests.mjs'; // (lane w9dj) ofRunner: the runner's own surface, shared with the writer
 import { specOf, argsFor, HANDED_CALL } from './spec.mjs';
 import { inputsFor } from './gen.mjs';
 import { branchTable, reachTable, probeKeys, branchMarks, unitBranches, changesOf, applyRecipe, SEARCH_SHARE, meetTable, meetMarks, worldMeetChanges, recipeText } from './search.mjs';
@@ -717,11 +717,36 @@ export async function runNew(opts) {
   if (lastEnvironment && r && typeof r === 'object' && !r.records?.some((x) => x?.kind === 'new:environment')) { const row = environmentRow(lastEnvironment.reading, { ...lastEnvironment.did, entryGuards: notedGuards() }); /* (lane w9dl) the guards of every load of the run */ if (row) { r.records = [...(r.records ?? []), { kind: 'new:environment', environment: row }]; if (r.bound && typeof r.bound === 'object') r.bound.environment = row; } }
   return r;
 }
+// (lane hs-eval-units) the block of tests a unit is, when it is one: runnerBlock's steps, and the config that collects the
+// file (new-tests.mjs collectedBy: its name, or a test script's config whose include names it); null for any other unit
+function testBlock(file, unit) {
+  if (!file || !unit || broken('hs-eval-units')) return null;
+  let sf; try { sf = ts.createSourceFile(path.resolve(file), fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true); } catch { return null; }
+  let b; try { b = runnerBlock(sf, topLevelFunctions(sf).get(unit)); } catch { return null; }
+  if (!b?.steps) return null;
+  const c = collectedBy(file);
+  return c.collected ? { ...b, config: c.config, via: c.via } : null;
+}
+// the block's run: the file's tests under the runner model (new-tests.mjs runTests, the PR tests' rule: a failure is a
+// fact only when the run asked nothing of the world), the block's tests read. The verdict is NEW: the unit has no parent,
+// and its record is the block's tests with their outcomes (new:test-block) and every failure as new:test
+async function blockRun({ base, abs, unit, block, options, ms, seed, sources }) {
+  const tests = await runTests({ candidate: abs, unit, testFiles: [abs], ms, seed, load: (file, env, extra) => loadCandidate(file, env, options, ms, sources, extra), graphWorld: (loaded) => graphWorld(loaded, sources, TEST_MODULES), options, block, named: block.config, runnerKind: lastEnvironment?.reading?.runner === 'vitest' ? 'vitest' : null });
+  const records = [...tests.records];
+  const ran = tests.block ?? [];
+  records.push({ kind: 'new:test-block', block: block.steps.map((s) => `${s.kind} ${JSON.stringify(s.name)}${s.k > 1 ? ` (#${s.k})` : ''}`).join(' > '), line: block.line, ...(block.config ? { config: path.relative(path.dirname(abs), block.config), via: block.via } : {}), tests: ran, claim: 'the tests the unit registers, run under lean\'s runner model with the file\'s other tests in their order: each test\'s outcome; a failure is a fact (new:test) only when the run asked nothing of the world' });
+  if (!ran.length && !tests.records.some((r) => r.kind === 'new:coverage')) records.push({ kind: 'new:coverage', phase: 'test', reason: 'the block registered no test when its file ran under the runner model' });
+  return { ...base, verdict: 'NEW', loaded: true, inputs: 0, seed, fakes: [], faults: 0, traceShape: [], records, tests: tests.summary, bound: { ms, seed, runner: 'lean\'s runner model (exec/new-tests.mjs)' } };
+}
 async function runNewInner(opts) {
   const { candidate, unit, n = 200, seed = 1, ms = 2000, project = true } = opts;
   const base = { candidateOnly: true, unit, file: candidate, assumptions: { externalPackages: 'declared packages, their aliases and resolved node_modules targets are recording fakes; declared packages need no installation', sourceImports: 'local and aliased source resolve with TypeScript; named exports link with Node', undeclaredPackages: 'Node supplies the error; missing external packages are ASK, not repository linkage refusals', dynamicImports: 'literal specifiers are resolved before inputs; computed specifiers are checked only when drawn', loadVerdicts: 'REFUSE only for local linkage; generated/build output and all evaluation failures are ASK with their environment class; test modules are excluded before loading', observation: 'bounded inputs under fakes, no equality or correctness claim' } };
   if (!candidate || !unit) return { ...base, verdict: 'ASK', reason: '--candidate and --unit are required', loaded: false, inputs: 0 };
-  if (testModule(candidate)) return { ...base, verdict: 'ASK', kind: 'scope', phase: 'scope', environmentClass: 'test module', reason: `ASK(test module): ${candidate}`, loaded: false, inputs: 0 };
+  // (lane hs-eval-units, design/hs-eval-units.md) a unit that is a block of tests (a callback a test-runner call registers,
+  // in a file the repository's runner collects) is checked as the runner checks it: its file's tests run under the runner
+  // model (testBlock); any other unit of a test module is out of scope, as before. LEAN_BREAK=hs-eval-units: no block
+  const block = testBlock(candidate, unit);
+  if (testModule(candidate) && !block) return { ...base, verdict: 'ASK', kind: 'scope', phase: 'scope', environmentClass: 'test module', reason: `ASK(test module): ${candidate}`, loaded: false, inputs: 0 };
   if (!Number.isInteger(n) || n < 1) return { ...base, verdict: 'ASK', reason: 'n must be a positive integer', loaded: false, inputs: 0 };
   // the unit's code runs in a child of its own, under the lane B worker's sandbox (design/sandbox-boundary.md): the
   // worker's flags (the permission model, its read trees, the network flag of the mode), its reduced environment, and vm
@@ -754,6 +779,7 @@ async function runNewInner(opts) {
         for (const [key, targets] of Object.entries(parsed.options.paths ?? {})) options.paths[key] = targets.map(target => path.resolve(base, target));
       }
     }
+    if (block) return await blockRun({ base, abs, unit, block, options, ms, seed, sources });
     newProbes = newUnitProbes(abs, unit); setProbes(newProbes ? new Map([[abs, newProbes.entry]]) : null);
     await loadCandidate(abs, new Environment(seed * 7919), options, ms, sources);
   } catch (e) { const r = loadFailure(base, e, 0, bound); return { ...r, records: [coverage('load', r.reason)] }; }
