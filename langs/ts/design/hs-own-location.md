@@ -62,6 +62,18 @@ the records miss the restated forms. The proposed text, run by a real vitest (3.
 path: 3/3 passed with the rule, 0/3 on the base text (`expected 1st "spy" call to have been called with [ Array(1) ]`, the
 bench's failure).
 
+## The second rule: a failed test's reason names its failure
+
+new-tests.mjs runTests counts a test that failed while entries sit on its trace with the world (its failure may rest on an
+answer of lean's world), and its reason named the entries alone: `the test reached the world: get module:process.env; …`.
+The entries are often the test's own: the beforeAll that restates the env and imports the unit runs inside the first
+test's window. In n8n#41805~h2 the second case lean drew was dropped by its re-observation with that reason, while the
+run had failed an assertion (`expected spy to have been called 2 time(s) (calls [])`: the literal restates
+`AsyncLocalStorage#1.getStore` as `0`, and the engine's TypeError it then raises is printed as `new Error("")` named
+TypeError; no literal of lean's location is behind it). The reason now names the failure before the entries:
+`the test reached the world and failed (<message>): <entries>`. Pair `new_unit_test_world_failure` (a PR test that reads
+the clock and fails its assertion); LEAN_BREAK=hs-own-location-world-failure: the entries alone, as before.
+
 ## Measured
 
 See the lane's final.md (n8n#41805~h2 by hand: check.mjs on the checkout, then the checker's proposed step).

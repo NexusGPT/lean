@@ -558,7 +558,11 @@ export async function runTests({ candidate, aliases = [], unit, testFiles, texts
       const world = broken('closed-test') ? null : tainted ?? (env.trace.length ? env.trace.slice(0, 3).map(({ op, path: p }) => `${op} ${p}`).join('; ') : null);
       if (env.trace.length && !tainted) tainted = `an earlier test or hook reached the world (${env.trace[0].op} ${env.trace[0].path})`;
       if (!named) continue;
-      if (world && !outcome.passed) { summary.world++; selected.push({ test: t.name, world }); continue; }
+      // (lane hs-own-location) a test that failed with entries on its trace (a hook's own reads among them: the beforeAll that
+      // restates the env and imports the unit) is counted with the world, and its reason names the failure before the
+      // entries, so a record's reason tells an assertion that failed from a run that asked. LEAN_BREAK=hs-own-location-world-failure:
+      // the entries alone, as before
+      if (world && !outcome.passed) { summary.world++; selected.push({ test: t.name, world, failed: outcome.failed && !broken('hs-own-location-world-failure') ? String(outcome.failed?.message ?? outcome.failed).slice(0, 160) : null }); continue; }
       if (outcome.passed) { summary.passed++; continue; }
       if (outcome.unsettled) { summary.unsettled++; selected.push({ test: t.name, unsettled: true }); continue; }
       if (outcome.gap) { summary.notModelled++; selected.push({ test: t.name, gap: outcome.gap }); continue; }
@@ -569,7 +573,7 @@ export async function runTests({ candidate, aliases = [], unit, testFiles, texts
     }
     const gaps = selected.filter((x) => x.gap), worlds = selected.filter((x) => x.world), unsettled = selected.filter((x) => x.unsettled);
     if (gaps.length) cover(file, `not modelled: ${[...new Set(gaps.map((x) => x.gap))].slice(0, 3).join(', ')}`, gaps.length);
-    if (worlds.length) cover(file, `the test reached the world: ${worlds[0].world}`, worlds.length);
+    if (worlds.length) cover(file, `the test reached the world${worlds[0].failed ? ` and failed (${worlds[0].failed})` : ''}: ${worlds[0].world}`, worlds.length);
     if (unsettled.length) cover(file, 'the test did not settle within its bound', unsettled.length);
   }
   return { records, summary };
