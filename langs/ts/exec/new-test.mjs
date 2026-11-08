@@ -18,7 +18,7 @@ import { HANDED_CALL } from './spec.mjs';
 import { pickUnit, observe, treeOf, registerSide } from './run.mjs'; // (lane w9g11) registerSide: a mutant's or a sibling's copy stands for the candidate
 import { Environment, render } from './fake.mjs';
 import { sitesOf, mutate } from './mutate.mjs';
-import { setVirtual, callbackCalls, handedDraws, requestsOf, exportKind, classExport, freshInput, resumeReach, pastLoad } from './new-unit.mjs';
+import { setVirtual, callbackCalls, withDriveFns, handedDraws, requestsOf, exportKind, classExport, freshInput, resumeReach, pastLoad } from './new-unit.mjs';
 import { ts } from '../common.mjs';
 import { CLOCK_EPOCH } from './record.mjs';
 import { clockBound } from './cpu-clock.mjs'; // (lane w9cx) the mutant loop's bound is CPU time of the thread
@@ -496,6 +496,28 @@ export function stubRunView({ world, drives, outcome }) {
   const answers = (world.answers ?? []).filter((a) => !(typeof a.drive === 'string' && aside.has(a.drive.slice('drive'.length))));
   return { world: { ...world, trace, answers, pending, driveSpans: spans.filter((x) => !aside.has(x.fn)) }, drives: drives.filter((d) => !aside.has(d.$fn)) };
 }
+// ----- (lane hs-drive-args, design/hs-drive-args.md) a drive's arguments, restated as the literals of the reads made of them -----
+// lean drives a function the unit hands out (run.mjs driveOne) on arguments it draws for that drive (`drive#<k>.arg<i>`,
+// `drive#<k>.call<j>.arg<i>` for its later calls: fake.mjs drawn), and the function reads and calls members of them as of
+// any input. The test makes the same call (handedBody), so each such argument handle is one more handle the case restates:
+// the literal of the reads the drives made of it (inputsOf: a member read is its value, a member called a mock with lean's
+// answers in call order, a member held unread `{}`; one never read is `{}`, as an input handle never read is), passed by
+// name where lean passed its handle, and its value wherever a drive's outcome holds it. An argument drawn as a function
+// (`…#fn`) is a spy (new-unit.mjs callCase, `hs-drive-args-spies`). Only the arguments a drive's own draws named, and only
+// those the test passes (the driven function's formals): a handle drawn elsewhere, the drive's `this`, keep their reasons.
+// The case is re-observed on the literals (w9eb `answered-handle`), which keeps it only where they give lean's outcome.
+// LEAN_BREAK=hs-drive-args: no drive argument is restated, so a read of one is a request no stub answers, as before
+const DRIVE_ARG = /^drive#\d+\.(?:call\d+\.)?arg\d+$/;
+export function driveArgHandles(drives) {
+  if (broken('hs-drive-args')) return [];
+  const out = [];
+  for (const d of drives ?? []) {
+    if (typeof d.$fn !== 'string') continue;
+    const cut = (a) => (typeof d.formals === 'number' ? (a ?? []).slice(0, d.formals) : a ?? []);
+    for (const args of [d.args, ...(d.again ?? []).map((x) => x.args)]) for (const p of fakesIn(cut(args))) if (DRIVE_ARG.test(p) && p.startsWith(`drive${d.$fn}.`) && !out.includes(p)) out.push(p);
+  }
+  return out;
+}
 // the body of a stub that runs the functions it was handed as lean's fake ran them, then answers (`answer`: a thunk's text)
 export function ranOnce(a, answer, names, typed) {
   // (lane hs-http-server) `later`: a function the model ran after the current job (a server's listen callback, as Node
@@ -556,7 +578,7 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
   for (const t of w.trace) if (!['get', 'call', 'new', 'fault', ...(timed ? ['fire'] : [])].includes(t.op) && !literalAnswers(t, handles) && !(runs && stubCaught(t, w.answers))) { if (t.op === 'set' && !broken('hs-http-server')) { sets.push(t); continue; } if (t.op === 'keys' && !broken('hs-load-closers-2-keys')) { lists.push(t); continue; } return { refused: `${t.op} ${t.path}: a request no stub answers by itself`, entry: t }; } // (lane w9eq) `entry`: the request refused, which methodStubs places
   for (const t of w.trace) if (t.op === 'fault' && ofRunner(t.path, c.runner)) return { refused: `fault ${t.path}: lean's world faulted a call of the runner's own surface, which the runner never does`, entry: t }; // (lane w9cs3)
   if (w.pending?.length && !timed) return { refused: `the call armed ${w.pending[0]}, which a stub does not fire` };
-  const answers = [], made = [];
+  const answers = [], made = [...driveArgHandles(c.drives)]; // (lane hs-drive-args) a drive's own arguments, restated as the reads made of them
   // (lane hs-load-closers-2, design/hs-load-closers-2-load-made.md) a handle the load made (a module binding holding what a
   // package member's call or construction answered at load: `const store = new Store()`), the package stubbed at load and
   // the load asking nothing of the handle itself: a request of the case below it is that handle's, restated as the literal
@@ -864,7 +886,7 @@ function inputsOf(c, D, before, targets, out, typed = false) {
   const roots = new Map();
   for (const a of c.worldAnswers ?? []) if (a.kind === 'input') { if (!roots.has(a.root)) roots.set(a.root, []); roots.get(a.root).push(a); }
   const handles = c.handles ?? inputHandles(c.args, new Set((c.callbacks ?? []).map((x) => x.path))) ?? []; // (lane w9bj) with the receiver's
-  for (const h of [...handles, ...(c.made ?? [])]) if (!roots.has(h)) roots.set(h, []); // (lane w9cs3) a handle the world answered, restated as an input's is
+  for (const h of [...handles, ...(c.made ?? []), ...driveArgHandles(c.drives)]) if (!roots.has(h)) roots.set(h, []); // (lane w9cs3) a handle the world answered, restated as an input's is; (lane hs-drive-args) a drive's argument, read or not
   const names = new Map([...roots.keys()].map((r) => [r, inputName(r)]));
   const restated = new Map(); // (lane w9ec) a handle inside a literal (an element, a member held), by its path: the expression that reaches it
   for (const [root, as] of [...roots].sort((x, y) => y[0].length - x[0].length)) { // an inner handle first: an outer one may hold it
@@ -1323,7 +1345,12 @@ function fromRendered(v, depth = 0) {
 // whether a drive's arguments are ones the handed-out function's declared parameters admit (spec.mjs handedParams): the
 // test calls it as the declared type lets a caller call it (every argument 'yes', a left-out one optional), so the test
 // file type-checks where the unit's declaration does; lean's drawn arguments are drawn from the unit's pools, not its types
-function driveAdmitted(params, args, defs, nullable) {
+// (lane hs-drive-args) an argument the test restates from lean's handle (a drive's own argument as its literal, `$input`; a
+// drawn function as its spy, `held`) stands where that handle stood: the declared type admits it as declared.mjs admits
+// lean's handle drawn for an input (a function, a service, a class: `member` on a handle), never by the literal's own fields.
+// LEAN_BREAK=hs-drive-args: such an argument prints by no value, so the call is not admitted, as before
+const AS_HANDLE = Object.freeze({ __isFake: true });
+function driveAdmitted(params, args, defs, nullable, held = () => false) {
   if (!params) return false;
   const restAt = params.findIndex((p) => p.rest);
   if (restAt < 0 && args.length > params.length && !params.open) return false;
@@ -1332,7 +1359,8 @@ function driveAdmitted(params, args, defs, nullable) {
     if (restAt < 0 && k >= params.length) continue; // (lane hs-fn-drive) past the declaration of a value typed Function or any (`open`): any argument type-checks
     const p = restAt >= 0 && k >= restAt ? params[restAt] : params[k];
     if (k >= args.length) { if (!p.optional && !p.rest) return false; continue; }
-    const v = fromRendered(args[k]); if (v === FAIL) return false;
+    const restated = !broken('hs-drive-args') && !!args[k] && typeof args[k] === 'object' && (Object.hasOwn(args[k], '$input') || held(args[k]));
+    const v = restated ? AS_HANDLE : fromRendered(args[k]); if (v === FAIL) return false;
     if (p.optional && v === undefined) continue;
     const ps = p.admits ?? p.spec; // (lane hs-fn-drive) a function expression's declaration: what its declared types admit, its draws read by the reads
     const s = p.rest ? (ps.kind === 'array' ? ps.of : ps.kind === 'tuple' ? ps.items[k - restAt] : null) : ps;
@@ -1359,20 +1387,22 @@ export function handedBody(c, { binding, dialect, isAsync, handedParams = null, 
   const src = (v, why = 'world') => { if (holdsWorld(withoutHandles(v, taken))) throw refuse(why, 'a value of the world'); try { return toSource(v, shared); } catch (e) { throw refuse(why, e.message); } };
   const used = new Set([binding, 'out', 'self']), pre = [], post = [], body = [];
   let async = !!isAsync, calls = 0;
-  for (const cb of c.callbacks ?? []) { // a spy per callback, named after the parameter lean drew it for
+  const callbacks = (c.callbacks ?? []).filter((cb) => { const m = /^drive(#\d+)\./.exec(cb.path); return !m || (c.drives ?? []).some((d) => d.$fn === m[1]); }); // (lane hs-drive-args) a drive's callback goes with its drive: one set aside (a stub runs that function) has no spy here
+  for (const cb of callbacks) { // a spy per callback, named after the parameter lean drew it for
     const top = /^arg(\d+)#fn$/.exec(cb.path); // a parameter of the unit's own: its declared name
-    let base = top && paramNames[Number(top[1])] && ident(paramNames[Number(top[1])]) ? paramNames[Number(top[1])] : (cb.path.replace(/#fn$/, '').split(/[^\w$]+/).filter(Boolean).pop() ?? 'fn'); if (!/^[A-Za-z_$]/.test(base)) base = `fn${base}`;
+    let base = top && paramNames[Number(top[1])] && ident(paramNames[Number(top[1])]) ? paramNames[Number(top[1])] : /^drive#/.test(cb.path) ? `fn_${cb.path.replace(/#fn$/, '').replace(/[^\w$]+/g, '_')}` : (cb.path.replace(/#fn$/, '').split(/[^\w$]+/).filter(Boolean).pop() ?? 'fn'); if (!/^[A-Za-z_$]/.test(base)) base = `fn${base}`; // (lane hs-drive-args) a drive's callback by its drive's path
     let name = base; for (let j = 2; used.has(name) || used.has(`${name}Calls`); j++) name = `${base}${j}`;
     used.add(name); used.add(`${name}Calls`); shared.spies.set(cb.path, name);
   }
-  for (const cb of c.callbacks ?? []) {
-    const name = shared.spies.get(cb.path), answers = cb.calls.map((x) => src(x.returned)), argsOf = (x) => x.args.map((a) => src(a));
+  for (const cb of callbacks) {
+    const name = shared.spies.get(cb.path), threw = (x) => Object.hasOwn(x, 'threw'), answers = cb.calls.map((x) => (threw(x) ? null : src(x.returned))), argsOf = (x) => x.args.map((a) => src(a));
+    const thrown = cb.calls.some(threw), thunks = () => cb.calls.map((x, j) => (threw(x) ? `() => { throw ${answerSource(x.threw)}; }` : `() => ${answers[j]}`)); // (lane hs-drive-args) a call lean's fake faulted throws in the spy
     if (expectStyle) {
-      pre.push(`const ${name} = ${dialect === 'jest' ? 'jest' : 'vi'}.fn()${answers.map((a) => `.mockReturnValueOnce(${a})`).join('')};`);
+      pre.push(`const ${name} = ${dialect === 'jest' ? 'jest' : 'vi'}.fn()${cb.calls.map((x, j) => (threw(x) ? `.mockImplementationOnce(() => { throw ${answerSource(x.threw)}; })` : `.mockReturnValueOnce(${answers[j]})`)).join('')};`);
       post.push(`expect(${name}).toHaveBeenCalledTimes(${cb.calls.length});`, ...cb.calls.map((x, j) => `expect(${name}).toHaveBeenNthCalledWith(${[j + 1, ...argsOf(x)].join(', ')});`));
     } else {
       const t = typed ? ': unknown[]' : ''; // a TypeScript test under noImplicitAny
-      pre.push(`const ${name}Calls${typed ? ': unknown[][]' : ''} = [];`, `const ${name} = (...args${t})${typed && !answers.length ? ': any' : ''} => { ${name}Calls.push(args);${answers.length ? ` return [${answers.join(', ')}][${name}Calls.length - 1];` : ''} };`); // a spy never called answers nothing: in TypeScript it stands for any callback type
+      pre.push(`const ${name}Calls${typed ? ': unknown[][]' : ''} = [];`, `const ${name} = (...args${t})${typed && !answers.length ? ': any' : ''} => { ${name}Calls.push(args);${thrown ? ` const next = [${thunks().join(', ')}][${name}Calls.length - 1]; return next ? next() : undefined;` : answers.length ? ` return [${answers.join(', ')}][${name}Calls.length - 1];` : ''} };`); // a spy never called answers nothing: in TypeScript it stands for any callback type
       post.push(`assert.deepStrictEqual(${name}Calls, [${cb.calls.map((x) => `[${argsOf(x).join(', ')}]`).join(', ')}]);`);
     }
   }
@@ -1407,7 +1437,9 @@ export function handedBody(c, { binding, dialect, isAsync, handedParams = null, 
     // (lane hs-http-server) a function the unit wrote on a handle the outcome holds (`server.stop = fn`, the server returned)
     // is reached through that member of it. LEAN_BREAK=hs-http-server: unreached, as before
     if (!broken('hs-http-server')) for (const [h, at] of fakeRoutes(c.outcome.returned)) for (const t of c.world?.trace ?? []) if (t.op === 'set' && t.path.startsWith(`${h}.`) && handled(t.args?.[0]) && !where.has(t.args[0].$fn)) { const k = t.path.slice(h.length + 1); if (ident(k)) where.set(t.args[0].$fn, { expr: access('out', [...at, k]), route: [...at, k] }); }
-    let r = 0;
+    // (lane hs-drive-args) a drive's argument the case restates: its own (driveArgHandles), or a handle the case restates already
+    // (an input's, the receiver's, one the world made: lean drew it from the unit's pools, the same handle as the unit's), by its literal
+    let r = 0; const driven = broken('hs-drive-args') ? [] : [...new Set([...driveArgHandles(c.drives), ...(c.handles ?? inputHandles([...c.args, ...(c.receiver?.args ?? [])], new Set(callbacks.map((x) => x.path))) ?? []), ...(c.made ?? [])])];
     for (const dv of c.drives) {
       if (dv.undriven || dv.constructed !== undefined || dv.methods || dv.steps || dv.slots || (dv.again ?? []).some((x) => x.steps) || (dv.omitted ?? []).some((x) => x.steps)) throw refuse('driveShape', `drive ${dv.$fn}: ${dv.undriven ?? 'a class, an iterator or a hook'}`);
       const spiedOnly = (tr) => (tr ?? []).every((t) => t.op === 'call' && shared.spies.has(t.path)); // a call of a callback the test spies on is the spy's (asserted after)
@@ -1415,11 +1447,12 @@ export function handedBody(c, { binding, dialect, isAsync, handedParams = null, 
       const at = where.get(dv.$fn); if (!at) throw refuse('unreached', `drive ${dv.$fn}`);
       const callee = at.expr, params = broken('new-test-drive-types') ? 'any' : handedParams ? handedParams(at.route, dv.declared ?? null) : null; // (lane hs-fn-drive) the declaration its draws were read from
       const cut = (a) => (dv.formals === null || dv.formals === undefined ? a : a.slice(0, dv.formals));
-      const forms = [{ args: cut(dv.args), out: dv }, ...(dv.again ?? []).map((x) => ({ args: cut(x.args), out: x })), ...(dv.omitted ?? []).map((x) => ({ args: x.undefinedAt !== undefined ? [...dv.args.slice(0, x.undefinedAt), { $undefined: true }] : dv.args.slice(0, x.args), out: x }))];
+      const forms = [{ args: cut(dv.args), out: dv }, ...(dv.again ?? []).map((x) => ({ args: cut(x.args), out: x })), ...(dv.omitted ?? []).map((x) => ({ args: x.undefinedAt !== undefined ? [...dv.args.slice(0, x.undefinedAt), { $undefined: true }] : dv.args.slice(0, x.args), out: x }))]
+        .map((f) => (driven.length ? { args: inputArgs(f.args, driven), out: { ...f.out, ...(Object.hasOwn(f.out, 'returned') ? { returned: inputArgs(f.out.returned, driven) } : {}), ...(Object.hasOwn(f.out, 'threw') ? { threw: inputArgs(f.out.threw, driven) } : {}) } } : f)); // (lane hs-drive-args) a drive's own argument by its literal's name, in what it is passed and in what it gives back
       for (const f of forms) {
         calls++;
         if (holdsWorld(withoutHandles(f.args, taken))) throw refuse('driveWorld', `drive ${dv.$fn}: an argument of lean's world`); // a drawn fake: the world's reason before the type's
-        if (params !== 'any' && !(f.args.length === 0 && dv.formals === 0 && !broken('hs-http-server')) && !driveAdmitted(params, f.args, defs, nullable)) throw refuse('driveType', `drive ${dv.$fn}: arguments the declared parameters do not admit`);
+        if (params !== 'any' && !(f.args.length === 0 && dv.formals === 0 && !broken('hs-http-server')) && !driveAdmitted(params, f.args, defs, nullable, (x) => typeof x.$fake === 'string' && shared.spies.has(x.$fake))) throw refuse('driveType', `drive ${dv.$fn}: arguments the declared parameters do not admit`);
         const ex = `${callee}(${f.args.map((a) => src(a, 'driveWorld')).join(', ')})`, awaited = !!(dv.async || f.out.promise);
         if (Object.hasOwn(f.out, 'threw')) { if (anyHandle(f.out.threw)) throw refuse('thrownHandle', 'a drive threw a function'); body.push(assertThrow(ex, f.out.threw, awaited)); continue; }
         if (awaited) async = true;
@@ -1431,7 +1464,7 @@ export function handedBody(c, { binding, dialect, isAsync, handedParams = null, 
     }
   }
   body.push(...post, ...wroteLines(c, expectStyle ? 'expect' : 'assert', (v) => src(v)));
-  return { body: [...shared.defs, ...body], name: c.drives.length ? `${short(call, 60)} hands out ${c.drives.length} function(s), called ${calls} time(s)` : `${short(call, 60)} with ${(c.callbacks ?? []).map((x) => `${shared.spies.get(x.path)} called ${x.calls.length} time(s)`).join(', ')}`, async, spies: !!c.callbacks?.length, calls, callbackCalls: (c.callbacks ?? []).reduce((n, x) => n + x.calls.length, 0) };
+  return { body: [...shared.defs, ...body], name: c.drives.length ? `${short(call, 60)} hands out ${c.drives.length} function(s), called ${calls} time(s)` : `${short(call, 60)} with ${callbacks.map((x) => `${shared.spies.get(x.path)} called ${x.calls.length} time(s)`).join(', ')}`, async, spies: !!callbacks.length, calls, callbackCalls: callbacks.reduce((n, x) => n + x.calls.length, 0) };
 }
 // a drive that asked the world beyond the calls of a callback the test spies on (its requests, its omitted forms', armed work)
 const drivesAsk = (c, spied) => (c.drives ?? []).some((d) => d.pending || [...(d.trace ?? []), ...(d.omitted ?? []).flatMap((x) => x.trace ?? [])].some((t) => !(t.op === 'call' && spied.has(t.path))));
@@ -1498,11 +1531,12 @@ async function replayCase(virtual, c, { spec, seed, ms, load, handedParams = nul
   if (JSON.stringify(out) !== JSON.stringify(was)) return { how: 'a different outcome' };
   // (lane w9al) a case that asked the world kills a mutant that asks it otherwise (its drives' requests too, lane w9as);
   // (lane w9am) a callback case's calls are what its spies answer and the test asserts; the drives are compared
+  const drawnDrives = o.drives; // (lane hs-drive-args) every drive, as callCase read the case's callbacks from them
   if (c.stubRuns) { const v = stubRunView({ world: { trace: requestsOf(o), answers: env.answers ?? [], pending: [], driveSpans: (o.drives ?? []).map((d) => ({ fn: d.$fn, n: requestsOf({ drives: [d] }).length })) }, drives: o.drives, outcome: o.outcome }); if (v) o = { ...o, trace: v.world.trace.slice(0, v.world.trace.length - requestsOf({ drives: v.drives }).length), drives: v.drives }; } // (lane hs-newcode-callbacks) as the case was judged
   const requests = requestsOf(o), asked = JSON.stringify(pastRunner(requests.map(({ op, path: p, args }) => ({ op, path: p, args })), c.runner)), was2 = JSON.stringify(pastRunner(c.world?.trace ?? [], c.runner)); // (lane w9cs3) past the runner's surface, on both sides
   if (c.runner) o = { ...o, drives: runnerDrives(o.drives, { trace: requests, answers: env.answers ?? [], outcome: o.outcome }, c.runner) };
   if (asked !== was2) return { how: c.world ? 'other requests of the world' : 'asked the world' };
-  if (c.callbacks && JSON.stringify(callbackCalls([...c.args, ...(c.receiver?.args ?? [])], requests, env, { others: true })) !== JSON.stringify(c.callbacks)) return { how: 'different calls of a callback' };
+  if (c.callbacks && JSON.stringify(callbackCalls(withDriveFns([...c.args, ...(c.receiver?.args ?? [])], drawnDrives), requests, env, { others: true })) !== JSON.stringify(c.callbacks)) return { how: 'different calls of a callback' };
   if (left && c.left && JSON.stringify(leftShown({ left, receiver: c.receiver }, c)) !== JSON.stringify(leftShown(c))) return { how: 'the receiver left otherwise' }; // (lane w9bj) its fields, as the test asserts them
   if (JSON.stringify(driveView(o.drives)) !== JSON.stringify(driveView(c.drives))) return { how: 'a handed-out function did otherwise' };
   return null;

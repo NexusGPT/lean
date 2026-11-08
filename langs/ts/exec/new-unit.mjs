@@ -377,14 +377,23 @@ function fakePathsOf(v, out = new Set(), depth = 0) {
 // `others` (lane w9as): a request that is no call of a drawn callback is left to the world's stubs (new-test.mjs worldOf),
 // which answer it or refuse the case; without it such a request makes the call no callback case.
 // LEAN_BREAK=new-test-callback-stubs: never `others`, so a callback's calls beside a stubbed request get no spy
+// (lane hs-drive-args, design/hs-drive-args.md) a call of a function lean drew as a drive's argument (`drive#<k>…#fn`) that
+// lean's fake faulted (its seeded draw: the call's entry, then `fault <path>`, fake.mjs apply) is a call the spy answers by
+// throwing lean's fault error (`fault: <path>`), as a world stub restates a seeded fault as its own throw: the unit meets in
+// the test the throw it met in lean's run. A callback of the unit's own parameters keeps its refusal (not measured here:
+// tests/new-unit-test.mjs `reader` holds that no test is written for it). LEAN_BREAK=hs-drive-args-faults: such a call has
+// no answer, so the case has no callback case, as before
 export function callbackCalls(shown, trace, env, { others = false } = {}) {
   if (broken('new-test-callbacks')) return trace.length ? null : [];
+  const faults = !broken('hs-drive-args-faults'), faulted = (p) => faults && p.startsWith('drive#');
   const paths = [...fakePathsOf(shown)].filter((p) => FN_FAKE.test(p));
   const calls = new Map(paths.map((p) => [p, []])), seen = new Map();
-  for (const t of trace) {
+  for (const [j, t] of trace.entries()) {
+    if (faulted(t.path) && t.op === 'fault' && calls.has(t.path) && trace[j - 1]?.op === 'call' && trace[j - 1].path === t.path) continue; // read with its call, below
     if (t.op !== 'call' || !calls.has(t.path)) { if (others) continue; return null; }
     if (JSON.stringify(t.args ?? []).includes('"$fn"')) return null; // the unit hands the callback a function: lean's fake runs it, a spy would not
     const k = (seen.get(t.path) ?? 0) + 1; seen.set(t.path, k);
+    if (faulted(t.path) && trace[j + 1]?.op === 'fault' && trace[j + 1].path === t.path) { calls.get(t.path).push({ args: t.args, threw: { $error: 'Error', message: `fault: ${t.path}` } }); continue; } // (lane hs-drive-args) the fake's seeded fault, the spy's throw
     const a = env.callAnswers?.get(`${t.path}()#${k}`);
     if (!a || a.wrote) return null;
     calls.get(t.path).push({ args: t.args, returned: render(a.value) });
@@ -1008,12 +1017,20 @@ function caseRecord({ i, step, shown, env, observation, decl, threw, thenable, s
 // the case of an admitted call, or null when the call asked the world and is no case. A call that asked the world is a
 // case (lane w9al); LEAN_BREAK=new-test-world keeps only a case whose every request is a callback's (lane w9am). A
 // callback's calls beside requests the world's stubs answer are read with `others` (lane w9as), unless one lane is off
+// (lane hs-drive-args, design/hs-drive-args.md) a function lean drew as an argument of a drive of a function the unit handed
+// out (`drive#<k>.arg<i>#fn`: the middleware's `next`, a visitor's continuation) is a callback of the case as one drawn for the
+// unit's own parameter is: the test passes a spy where the drive passed it, answering what lean's fake answered in call order,
+// and asserts its calls (new-test.mjs handedBody). Its calls are the spy's, not the world's.
+// LEAN_BREAK=hs-drive-args-spies: such a call is a request no stub answers, as before
+// `withDriveFns`: what the case's callbacks are read from (callCase, and new-test.mjs killsOf on a mutant's replay, alike)
+export const withDriveFns = (shown, drives) => (broken('hs-drive-args-spies') ? shown : [shown, ...(drives ?? []).map((d) => [d.args ?? [], ...(d.again ?? []).map((x) => x.args ?? [])])]);
 function callCase(call) {
   const { shown, env, observation, world, graph } = call;
   const requests = requestsOf(observation);
   const joint = !broken('new-test-world') && !broken('new-test-callback-stubs');
-  if (!world.length) return caseRecord({ ...call, requests, callbacks: callbackCalls(shown, requests, env, { others: joint }) ?? [] });
-  const callbacks = graph.length && !joint ? null : callbackCalls(shown, requests, env, { others: joint });
+  const handed = withDriveFns(shown, observation.drives); // (lane hs-drive-args) the drives' drawn functions too
+  if (!world.length) return caseRecord({ ...call, requests, callbacks: callbackCalls(handed, requests, env, { others: joint }) ?? [] });
+  const callbacks = graph.length && !joint ? null : callbackCalls(handed, requests, env, { others: joint });
   return !broken('new-test-world') || callbacks?.some((c) => c.calls.length) ? caseRecord({ ...call, requests, callbacks }) : null;
 }
 
