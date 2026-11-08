@@ -5,6 +5,7 @@ import { reshaper, familiesOn, familiesAt, applicableFamilies } from './repr.mjs
 import { fits } from './spec.mjs';
 import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
 import { standInShape } from './declared.mjs';
+import { isHole, recordsFor } from './fixtures.mjs';
 
 // (lane w9ed, design/w9ed-stand-in-shape.md) lean's handle for a value of a type it reads no member of, in the shape the
 // type or the unit's uses name (declared.mjs standInShape): a plain object, a function lean draws (`#fn`, as a declared
@@ -24,6 +25,12 @@ const POOL = 64, POOL_SHARE = 0.2;
 // past, a future, an unparsable one) as often as the declared draw (absent, null, any word) is kept, one leaf in four
 const PARSED_SHARE = 0.75;
 export const inputPool = () => ({ strings: [], symbols: [] });
+// (lane hs-fixture-inputs, design/hs-fixture-inputs.md) the harvest of the package's tests and fixtures (fixtures.mjs): a
+// record leaf whose fields a harvested record names takes that record's literal fields over its declared draw, one record
+// in FIX_RECORD_SHARE; a primitive leaf of a field name the harvest holds takes one of its values, one in FIX_FIELD_SHARE;
+// a test's call of the unit is an input of its own (applyCallTemplate, run.mjs). Each choice is made on a stream of its own
+// after the declared draw, and a value joins only where the declared type admits it
+const FIX_RECORD_SHARE = 0.3, FIX_FIELD_SHARE = 0.2;
 const STR_EDGE = ['','a', 'abc', ' ', 'x y', '0', '-1', 'ÄÖü', '日本', 'a'.repeat(64), 'twelve-chars', 'Hello, World! 2024-01-31 10:30', 'abcdefghijklmnopqrstuvwxyz'.repeat(8), 'line one\nline two', 'null', 'undefined', '  padded  ', 'a,b,c', '/path/to/file.txt', 'user@example.com'];
 const NUM_EDGE = [0, 1, -1, 2, 10, 100, -100, 0.5, 1e9, Number.MAX_SAFE_INTEGER];
 
@@ -172,6 +179,10 @@ export function generator(seed, defs = {}, literals = [], startEdge = 0, strings
     if (input.grows && xs.length < POOL && !xs.includes(v)) xs.push(v);
     return v;
   };
+  const fx = input?.fixtures ?? null, frng = fx ? makeRng((seed ^ 0x1b873593) >>> 0) : null;
+  const fieldOf = (path) => { const m = path.match(/\.([A-Za-z_$][\w$-]*)$/); return m ? m[1] : null; };
+  // a harvested value of the leaf's field name the declared type admits, or undefined
+  const fixField = (spec, path) => { if (!fx) return undefined; const k = fieldOf(path); const xs = k && Object.hasOwn(fx.fields, k) ? fx.fields[k].filter((x) => fits(spec, x, defs, 0, true)) : []; return xs.length && frng() < FIX_FIELD_SHARE ? xs[Math.floor(frng() * xs.length)] : undefined; };
   const parsedAt = (path) => { if (!parsed) return false; const m = path.match(/\.([A-Za-z_$][\w$]*)$/); if (m) return parsed.keys.includes(m[1]); const a = path.match(/^arg(\d+)$/); return !!a && parsed.params.includes(Number(a[1])); };
   // a listed value of a leaf in the known phase (`known` the phase index, inputsFor): a fresh copy, so neither side's call
   // writes into the other's input; undefined outside the phase or for a leaf with no list
@@ -242,7 +253,8 @@ export function generator(seed, defs = {}, literals = [], startEdge = 0, strings
   }
   let membersRead = false; // inside a union whose options the unit's reads shaped (an array, a record): the opaque option stands for that reader, not for a value it only converts
   function gen(spec, depth = 0, env = null, path = 'in', leaf = false) {
-    const v = genBoundary(spec, depth, env, path, leaf);
+    let v = genBoundary(spec, depth, env, path, leaf);
+    if (fx && (v === null || v === undefined || typeof v !== 'object') && typeof v !== 'function') { const x = fixField(spec, path); if (x !== undefined) v = x; } // (lane hs-fixture-inputs) a field name's harvested value
     // (lane w9em) a parsed leaf of a union that admits a string (`expiredAt?: string | null`) holds the parser's string
     // in its share whatever option the draw took (a string option takes it in its own case, below)
     if (parsed && typeof v !== 'string' && spec?.kind === 'union' && admitsAnyString(spec) && parsedAt(path) && prng() < PARSED_SHARE) return parsed.strings[Math.floor(prng() * parsed.strings.length)];
@@ -290,7 +302,7 @@ export function generator(seed, defs = {}, literals = [], startEdge = 0, strings
       case 'map': return new Map(Array.from({ length: Math.floor(rng() * 4) }, (_, i) => [gen(spec.key, depth + 1, env, `${path}<k${i}>`), gen(spec.value, depth + 1, env, `${path}<v${i}>`)]));
       case 'dict': { const o = {}; if (spec.keys?.length && !broken('w9cl-dict-keys')) { const ks = spec.keys; for (let i = 0, n = 1 + Math.floor(rng() * 3); i < n; i++) { const k = ks[Math.floor(rng() * ks.length)]; if (!Object.hasOwn(o, k)) o[k] = gen(spec.byKey && Object.hasOwn(spec.byKey, k) ? spec.byKey[k] : spec.value, depth + 1, env, `${path}.k${i}`); } return reach ? reach.dict(o) : o; } for (let i = 0, n = Math.floor(rng() * 4); i < n; i++) o[`k${i}`] = gen(spec.value, depth + 1, env, `${path}.k${i}`); return reach ? reach.dict(o) : o; } // (lane w9cl) a dictionary a proposal keys (exec/proposed.mjs for-in): one to three of the keys the unit's loop tests, each with the value its test's branch reads (byKey) or the dictionary's own, LEAN_BREAK=w9cl-dict-keys: k0, k1, ... as any other
       // a record: a field leading to a compared leaf stays present while walking, unless the unit tests its key with `in`
-      case 'record': { const o = {}; for (const [k, f] of Object.entries(spec.fields)) { if (f.optional && rng() < 0.3 && !((spec.refined || f.shaped) && walking && !f.presence) && !isListed(f)) continue; o[k] = gen(f.optional && f.spec.kind === 'union' ? present(f.spec) : f.spec, depth + 1, env, `${path}.${k}`, leaf); if (isListed(f)) o[k] = listed(f); } return reach ? reach.record(o, spec) : o; } // a listed field holds its listed value in the known phase (its declared draw made first)
+      case 'record': { const o = {}; for (const [k, f] of Object.entries(spec.fields)) { if (f.optional && rng() < 0.3 && !((spec.refined || f.shaped) && walking && !f.presence) && !isListed(f)) continue; o[k] = gen(f.optional && f.spec.kind === 'union' ? present(f.spec) : f.spec, depth + 1, env, `${path}.${k}`, leaf); if (isListed(f)) o[k] = listed(f); } if (fx) overlayRecord(spec, o); return reach ? reach.record(o, spec) : o; } // a listed field holds its listed value in the known phase (its declared draw made first)
       case 'union': { const j = Math.floor(rng() * spec.options.length); let o = spec.options[spec.prefer != null && walking && brng() >= 1 / 3 ? spec.prefer : j]; const k = tie ? siblingOf(path) : -1; if (k >= 0 && spec.options.some(isAbsent) && spec.options.some((x) => x && x.kind === 'number')) o = (k % 2 === 0) === (special % 4 === 0) ? spec.options.find(isAbsent) : spec.options.find((x) => x && x.kind === 'number'); const read = spec.options.some((x) => x && ['array', 'record', 'dict', 'function', 'service', 'ref'].includes(x.kind)); const was = membersRead; if (read) membersRead = true; try { return gen(o, depth + 1, env, path); } finally { membersRead = was; } } // while walking, the option leading to a compared leaf two times in three; the declared draw stays reachable // an even special-number input: a sibling's absent option beside another's special number (special slots, header), the option drawn first
       case 'ref': return defs[spec.key] ? gen(defs[spec.key], depth + 1, env, path, leaf || depth >= 3) : (env ? env.fake(path) : null); // a recursive shape unfolds to depth 3, then ends in leaves (empty lists, no deeper refs)
       case 'date': return new Date(1700000000000 + Math.floor(rng() * 1e9));
@@ -306,13 +318,20 @@ export function generator(seed, defs = {}, literals = [], startEdge = 0, strings
       case 'opaque': default: { if (spec?.kind === 'opaque' && !membersRead && !leaf) { const sp = specialOf(spec, undefined, path, true); if (sp !== undefined) return sp; } const x = env ? (env.argPool?.length && rng() < 0.5 ? env.argPool[Math.floor(rng() * env.argPool.length)] : standIn(spec, env, path)) : {}; return reach && reach.on.has('coercion-hooks') && (spec?.kind === 'opaque') && !membersRead ? reach.coercible() : x; } // a value of an unread type converts itself on a representation input, its declared draw made first; one whose members or elements the unit reads (a union the reads shaped, usage.mjs) keeps its fake
     }
   }
+  // (lane hs-fixture-inputs) a harvested record the spec's fields name, its literal fields laid over the drawn ones where
+  // each field's declared type admits the value
+  function overlayRecord(spec, o) {
+    const rs = recordsFor(fx, spec); if (!rs.length || frng() >= FIX_RECORD_SHARE) return;
+    const r = rs[Math.floor(frng() * rs.length)];
+    for (const [k, x] of Object.entries(r.value)) if (fits(spec.fields[k].spec, x, defs, 0, true)) o[k] = structuredClone(x);
+  }
   // nullable optional fields draw both absent tags as well as omission
   function present(u) { if (u.options.some((o) => o.kind === 'null')) return u; const opts = u.options.filter((o) => o.kind !== 'undefined'); const r = opts.length && opts.length < u.options.length ? (opts.length === 1 ? opts[0] : { kind: 'union', options: opts }) : u; return r !== u && u.boundary ? { ...r, boundary: u.boundary } : r; } // a shaped union keeps its boundary
   function pick(edges, random) {
     if (rng() < 0.6) return edges[(edge + leafIx++) % edges.length];
     return random();
   }
-  return { gen, rng, listed, isListed };
+  return { gen, rng, listed, isListed, frng };
 }
 
 // the i-th input set for a unit: a list of argument values; each call gets a fresh generator seeded by (seed, i)
@@ -333,7 +352,7 @@ export function inputsFor(spec, seed, i, env, prefix = 'arg') {
   // draws one input twice in one environment), joined after it to the environment's, whose world answers read it (fake.mjs
   // typed): a constructor's arguments and the member's. `next` (run.mjs nextInputs) is the next input's draw and joins nothing
   const pool = inputPool();
-  const g = generator(seed * 1000003 + i, spec.defs ?? {}, spec.literals ?? [], i, spec.strings ?? [], spec.regexes ?? [], walk, generated >= 0 && generated % SPECIAL === SPECIAL - 1 ? Math.floor(generated / SPECIAL) : null, walkLength(spec), known, shaper, { pool, grows: true, parsed: spec.parsed ?? null });
+  const g = generator(seed * 1000003 + i, spec.defs ?? {}, spec.literals ?? [], i, spec.strings ?? [], spec.regexes ?? [], walk, generated >= 0 && generated % SPECIAL === SPECIAL - 1 ? Math.floor(generated / SPECIAL) : null, walkLength(spec), known, shaper, { pool, grows: true, parsed: spec.parsed ?? null, fixtures: spec.fixtures ?? null });
   const args = spec.params.map((p, k) => { const v = p.optional && g.rng() < 0.3 ? undefined : g.gen(p.spec, 0, env, `${prefix}${k}`); return g.isListed(p) ? g.listed(p) : v; }); // a listed parameter takes its listed value in the known phase, its declared draw made first
   if (shaper && shaper.on.has('proto-name-key')) spec.params.forEach((p, k) => { if (p.inputKey && typeof args[k] === 'string' && admitsAnyString(p.spec)) args[k] = shaper.keyString(args[k]); }); // a key into an object the caller passes names an Object.prototype member, its declared draw made first; a key of a literal type keeps its member
   const t = changedTurn(spec, i); if (t !== null) reachChanged(args, spec.changed, t, spec.defs ?? {}); // a changed-path input: the changed comparisons' targets after the declared draw
@@ -342,6 +361,27 @@ export function inputsFor(spec, seed, i, env, prefix = 'arg') {
   // a world answer the unit looks a key up with meets one of them on the test writer's draws (fake.mjs answer)
   if (env && prefix !== 'next' && !broken('hs-writer-meets')) { const ks = (env.inputKeys ??= []), seen = new Set(); const w = (v, d) => { if (!v || typeof v !== 'object' || d > 3 || seen.has(v) || v.__isFake) return; seen.add(v); if (Array.isArray(v)) { for (const x of v) w(x, d + 1); return; } const pr = Object.getPrototypeOf(v); if (pr !== Object.prototype && pr !== null) return; for (const k of Object.keys(v)) { if (ks.length < POOL && !ks.includes(k)) ks.push(k); w(v[k], d + 1); } }; for (const a of args) w(a, 0); }
   return omitTrailing(args, spec.params, i);
+}
+// (lane hs-fixture-inputs) a call template (fixtures.mjs: the arguments of a test's call of the unit) laid over a draw
+// (run.mjs: a template input): each literal argument the parameter's declared type admits replaces the draw; an object
+// literal with keys the test computes lays its literal keys over the drawn object (a fresh one when the draw is absent)
+// and gives each computed key a value the harvest holds for that field name (`rng` chooses); the object replaces the
+// draw where the declared type admits it. A computed argument (a hole) keeps its draw
+export function applyCallTemplate(args, spec, t, rng) {
+  const fx = spec.fixtures, defs = spec.defs ?? {};
+  while (args.length < Math.min(t.length, spec.params.length)) args.push(undefined); // an omitted optional parameter the test passes
+  t.forEach((form, k) => {
+    const p = spec.params[k]; if (!p || p.rest || isHole(form)) return;
+    if (form && typeof form === 'object' && !Array.isArray(form) && Object.hasOwn(form, '$object')) {
+      const cur = args[k], o = cur && typeof cur === 'object' && !Array.isArray(cur) && !cur.__isFake && Object.getPrototypeOf(cur) === Object.prototype ? { ...cur } : {};
+      for (const [key, x] of Object.entries(form.$object)) o[key] = structuredClone(x);
+      for (const key of form.$holes) { if (o[key] !== undefined) continue; const xs = fx && Object.hasOwn(fx.fields, key) ? fx.fields[key] : []; if (xs.length) o[key] = xs[Math.floor(rng() * xs.length)]; }
+      if (fits(p.spec, o, defs, 0, true)) args[k] = o;
+      return;
+    }
+    if (fits(p.spec, form, defs, 0, true)) args[k] = structuredClone(form);
+  });
+  return args;
 }
 // an optional parameter drawn absent at the end of the list is left out of the call on every other input (odd i), so
 // `arguments.length` is shorter there, and passed as an explicit undefined on the rest (its own boundary: a default

@@ -134,7 +134,7 @@ export class Environment {
     if (tspec.kind === 'function') return this.fake(`${path}#fn`, tspec.returns ? { kind: 'method', returns: tspec.returns } : null);
     const sh = this.shapes ?? {};
     const h = createHash('sha256').update(`${this.drawSeed}:typed:${path}`).digest().readUInt32BE(0);
-    const g = generator(h, sh.defs ?? {}, sh.literals ?? [], 0, sh.strings ?? [], sh.regexes ?? [], null, null, undefined, null, null, { pool: this.inputPool ?? null, grows: false, parsed: sh.parsed ?? null }); // (lane w9em) the input's pool its arguments made, read; a string the unit parses
+    const g = generator(h, sh.defs ?? {}, sh.literals ?? [], 0, sh.strings ?? [], sh.regexes ?? [], null, null, undefined, null, null, { pool: this.inputPool ?? null, grows: false, parsed: sh.parsed ?? null, fixtures: sh.fixtures ?? null }); // (lane w9em) the input's pool its arguments made, read; a string the unit parses; (lane hs-fixture-inputs) the package's harvested records and field values
     (this.typedSpecs ??= new Map()).set(path, tspec); // (lane hs-typed) the declared shape of the answer: run.mjs worldListsOf reads a list's element type from it
     const v = this.edited(path, optional && g.rng() < 0.3 ? undefined : g.gen(tspec, 0, this, path));
     this.cache.set(path, v);

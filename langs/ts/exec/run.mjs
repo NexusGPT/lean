@@ -30,9 +30,10 @@ import { noteWorld, worldRows, mergeWorldRows, pathKind, globalKind } from './wo
 import { asRunnerReads } from './entry-guard.mjs'; // (lane w9dl) the run-as-main guards of a module, read as the runner reads them (design/w9dl-entry-guard.md)
 import { flowStripped, holdsJsx } from './flow-syntax.mjs'; // (lane w9ea) a JavaScript file's Flow annotations, read as TypeScript reads a JavaScript file (design/w9ea-loader-failures.md)
 import { ts, loadProgram, onProgramReading, programReadings, topLevelFunctions, aliasTarget, literalMemberUnits, enclosingUnitName, MODULE_UNIT, moduleStatements, fileClassFieldsDefine } from '../common.mjs';
-import { Environment, JSON_TEXTS, render, renderTree, renderDrawn, programConstructor, programBuilt, BudgetError, promiseName, withSite, rememberFunctionSource, setRoots, bindRealm, ownFunction, resetEscapes, openEscapes, closeEscapes, escapeEntry, escapeKey, undecidedDrives, undrivenOf, pauseEscapes, resumeEscapes, canonHandles , enterWorld, behaviouralGlobals } from './fake.mjs';
+import { makeRng, Environment, JSON_TEXTS, render, renderTree, renderDrawn, programConstructor, programBuilt, BudgetError, promiseName, withSite, rememberFunctionSource, setRoots, bindRealm, ownFunction, resetEscapes, openEscapes, closeEscapes, escapeEntry, escapeKey, undecidedDrives, undrivenOf, pauseEscapes, resumeEscapes, canonHandles , enterWorld, behaviouralGlobals } from './fake.mjs';
 import { specOf, findValues, readValues, argsFor, fits } from './spec.mjs';
-import { inputsFor, aliasInputs, knownInput, knownLength, walkLength } from './gen.mjs';
+import { inputsFor, aliasInputs, knownInput, knownLength, walkLength, applyCallTemplate } from './gen.mjs';
+import { attachFixtures, guardLiterals, templateInputs, MAX_CALLS as FIXTURE_CALLS } from './fixtures.mjs'; // (lane hs-fixture-inputs) the package's tests' and fixtures' literal values (design/hs-fixture-inputs.md)
 import { enumerateHeaps } from './korat.mjs';
 import { runNew } from './new-unit.mjs';
 import { Graph, isNode } from './graph.mjs';
@@ -2118,9 +2119,10 @@ function parsedJsonKeys(file, unit) {
 // one side's environment (a heap builder first, then the seeded generator with its sharing); each side draws its own
 // copy, so a replay draws input i on a fresh environment seeded as that side's was and gets the input both runs started from
 // `values`: the project's values file (a path; null for none; undefined: the nearest `.lean/values.json` above the candidate)
-export function inputPlan(parent, candidate, unit, { project = true, seed = 1, values = undefined } = {}) {
+export function inputPlan(parent, candidate, unit, { project = true, seed = 1, values = undefined, aliases = [] } = {}) {
   const vfile = values === undefined ? findValues(candidate) : values;
   const spec = specOf(candidate, unit, { project, usageFrom: parent, values: vfile ? readValues(vfile) : null }); // the inputs are shaped by what both versions read and compare against (usage.mjs), and the values the project lists come first
+  attachFixtures(spec, [candidate, parent, ...aliases], unit, { project }); // (lane hs-fixture-inputs) the literal values the package's tests and fixture files hold, as draw options (fixtures.mjs)
   if (!broken('hs-state-json-texts')) { const parsedBy = [parent, candidate].map((f) => parsedJsonKeys(f, unit)); if (parsedBy.some(Boolean)) { for (const v of JSON_TEXTS) if (!spec.strings.includes(v)) spec.strings.push(v); Object.defineProperty(spec, 'jsonKeys', { value: [...new Set(parsedBy.flat().filter((k) => k && k !== '*'))], enumerable: false }); } } // (lane hs-state) a unit that parses JSON meets JSON texts (parsedJsonKeys)
   const heaps = enumerateHeaps(spec, 2, seed); // the small heaps of the unit's record shapes, enumerated once; a builder makes a fresh copy per side
   spec.walkFrom = heaps.builders.length; // the generated inputs walk the compared boundaries from the first one after the enumerated heaps
@@ -2278,7 +2280,7 @@ async function runPairOnce(opts) {
     return runNew(opts);
   }
   let plan; step('inputs');
-  try { plan = inputPlan(parent, candidate, unit, { project, seed, values: opts.values }); } catch (e) { return { verdict: 'ASK', reason: `spec: ${e.message}` }; }
+  try { plan = inputPlan(parent, candidate, unit, { project, seed, values: opts.values, aliases: opts.candidateAlias ? [opts.candidateAlias] : [] }); } catch (e) { return { verdict: 'ASK', reason: `spec: ${e.message}` }; }
   const { spec, heaps } = plan;
   // (lane w9cz, design/w9cz-inputs-from-observation.md) observed calls first: the repository's test files whose imports
   // reach the unit's module (and the PR's own tests) run under the runner model with the unit wrapped; each call they
@@ -2291,9 +2293,15 @@ async function runPairOnce(opts) {
     try { observed = await observeCalls({ parent, candidate, unit, aliases: opts.candidateAlias ? [opts.candidateAlias] : [], prTests: opts.tests ?? [], seed, ms, project, maxCalls: n, budgetMs: unitSecondsValue(opts.unitSeconds) * 1000 * OBSERVED_SHARE }); }
     catch (e) { observed = { ...observed, error: String(e && e.message).slice(0, 200) }; }
   }
-  const observedCalls = broken('w9cz-observed-replay') ? [] : observed.calls, k = observedCalls.length; // inputs 0..k-1 are the observed calls; input i >= k is drawn input i - k, seeded as before
+  // (lane hs-fixture-inputs, design/hs-fixture-inputs.md) the calls of the unit the package's test files write (fixtures.mjs
+  // call templates), each an input after the observed calls and before the draws: draw t (the t-th generated draw, past the
+  // enumerated heaps) with the template's literal arguments laid over it (gen.mjs applyCallTemplate): a test file the
+  // observation could not run (a module it cannot load, a dialect the runner model lacks) still gives its calls' literals
+  const replayed = broken('w9cz-observed-replay') ? [] : observed.calls;
+  const templateCalls = (() => { if (!spec.fixtures?.calls?.length) return []; let guard = new Set(); try { guard = guardLiterals(candidate, unit, changedLines(fs.readFileSync(parent, 'utf8'), fs.readFileSync(candidate, 'utf8')).candidate); } catch { /* no changed line read: harvest order */ } return templateInputs(spec.fixtures, guard, Math.min(FIXTURE_CALLS, Math.max(0, n - replayed.length))).map((c, t) => ({ template: c.args, from: c.from, draw: heaps.builders.length + t })); })(); // the calls of the branch the change sits in first (fixtures.mjs guardLiterals)
+  const observedCalls = [...replayed, ...templateCalls], k = observedCalls.length; // inputs 0..k-1 are the observed calls (then the templates); input i >= k is drawn input i - k, seeded as before
   const drawnIndex = (i) => i - k;
-  const observedTag = (i) => ({ file: observedFile(observed.calls[i].file), test: observed.calls[i].test, ...(observed.calls[i].handles ? { handles: true } : {}) });
+  const observedTag = (i) => (observedCalls[i].template ? { file: observedCalls[i].from, test: 'call template' } : { file: observedFile(observed.calls[i].file), test: observed.calls[i].test, ...(observed.calls[i].handles ? { handles: true } : {}) });
   const observedFile = (f) => (f ? path.relative(findRoot(candidate), f) : null);
   const classesOf = (env) => { const m = new Map(env.loadedClasses ?? []); for (const [name, C] of Object.entries(env.instanceClasses ?? {})) if (typeof C === 'function') m.set(name, C); return m; }; // the side's classes by name: the loader's (loadInner), the module's own instanceof operands first
   // the input search (search.mjs): on unless LEAN_SEARCH=0 or --no-search; with it lane B reaches for the unit's changed
@@ -2522,9 +2530,12 @@ async function runPairOnce(opts) {
         if (j >= 0) inputs = plan.draw(j, env);
         else { // (lane w9cz) an observed call: its values revived on this side, its receiver's fields set on the side's receiver, the world entered as for a draw
           const call = observedCalls[i], classes = classesOf(env);
+          if (call.template) inputs = applyCallTemplate(plan.draw(call.draw, env), spec, call.template, makeRng(seed * 7919 + n + i)); // (lane hs-fixture-inputs) a test's call written in its file: a draw with its literal arguments
+          else {
           inputs = reviveCall(call, env, spec, i, classes);
           if (spec.isMethod && call.this && u.receiver) fillReceiver(u.receiver, call.this, env, `obs#${i}`, classes);
           enterWorld(env, spec, n + i, inputs);
+          }
         }
       } catch (e) { if (e instanceof BudgetError) { harnessAsk = `input ${i}: budget: ${e.message}`; break; } throw e; }
       if (j >= 0 && instanceInput(j)) giveInstances(env, inputs, instanceTestsOf(unitFunctionOf(exportsObj, spec)), (t, f) => `instance#arg${t.param}.${[...t.path, f].join('.')}`); // a parameter the unit tests with instanceof: an instance of the class on every other input (instances.mjs)
@@ -2571,7 +2582,7 @@ async function runPairOnce(opts) {
     if (!treeDone && (oP.harness === 'stack overflow' || oC.harness === 'stack overflow' || oP.harness === 'timeout' || oC.harness === 'timeout')) { // the stop may be the recorder's: once more without it, on fresh environments; a second stop stands
       recorderRetries++; sides = await mountSides(i); if (harnessAsk) break; [oP, oC] = await observeBoth(sides, false);
     }
-    const j = drawnIndex(i), family = j < 0 ? 'observed call' : j < heaps.builders.length ? 'enumerated heaps' : knownInput(spec, j) ? 'listed values' : spec.shaped && j - heaps.builders.length - knownLength(spec) < walkLength(spec) ? 'boundary walk' : 'seeded type-directed draw';
+    const j = drawnIndex(i), family = j < 0 ? (observedCalls[i]?.template ? 'call template' : 'observed call') : j < heaps.builders.length ? 'enumerated heaps' : knownInput(spec, j) ? 'listed values' : spec.shaped && j - heaps.builders.length - knownLength(spec) < walkLength(spec) ? 'boundary walk' : 'seeded type-directed draw';
     const drawnRecord = witnessRecord({ seed, leanHead: opts.recordHead ?? 'unknown', input: i, sides, invocation: { kind: 'call', isMethod: spec.isMethod, isStatic: spec.isStatic, accessor: spec.accessor ?? null } });
     unitRecord.draws.push({ ...drawSummary(drawnRecord), family, completion: { parent: oP.harness ?? (oP.impure ? 'impure' : 'observed'), candidate: oC.harness ?? (oC.impure ? 'impure' : 'observed') } });
     for (const p of unitRecord.drawDomain.parameters) { p.count++; p.families[family] = (p.families[family] ?? 0) + 1; }
@@ -2766,9 +2777,10 @@ async function runPairOnce(opts) {
     } catch (e) { hunkSequences.error = `${crumb.phase} input ${crumb.input}: ${String(e && e.message).slice(0, 160)}`; } // past a witness an error ends the hunk sequences, never the WITNESS
     finally { for (const v of variants) virtualFiles.delete(path.resolve(v.file)); }
   }
-  const bound = { n, seed, ms, reached, states, render: renderRow, ...(spec.known ? { values: { ...spec.known, phase: knownLength(spec), inputs: knownRun.inputs, reachedBody: knownRun.body } } : {}), heaps: { enumerated: heaps.distinct, assignments: heaps.assignments, space: heaps.space, pool: heaps.pool, shapes: heaps.shapes }, fakes: 'demand-driven proxies, seeded primitives, seeded recorded clocks', inputs: `${k ? `the ${k} call(s) the repository's tests make first (bound.observed, inputs 0..${k - 1}), then ` : ''}${spec.known ? 'the values the project lists first (bound.values), then ' : ''}from parameter types with boundary values first; positions of one shape sometimes share one object`, observation: 'outcome, the reachable object graph (identity up to a renaming of fresh objects), receiver fields, trace, pending work', schedule: 'after the call: every armed timer once, in due order (ties by arm order), intervals re-armed and left pending, at most 50 fired' };
+  const bound = { n, seed, ms, reached, states, render: renderRow, ...(spec.known ? { values: { ...spec.known, phase: knownLength(spec), inputs: knownRun.inputs, reachedBody: knownRun.body } } : {}), ...(spec.fixtures ? { fixtures: { tests: spec.fixtures.files.tests, files: spec.fixtures.files.fixtures, records: spec.fixtures.records.length, fields: Object.keys(spec.fixtures.fields).length, calls: spec.fixtures.calls.length } } : {}), heaps: { enumerated: heaps.distinct, assignments: heaps.assignments, space: heaps.space, pool: heaps.pool, shapes: heaps.shapes }, fakes: 'demand-driven proxies, seeded primitives, seeded recorded clocks', inputs: `${k ? `the ${k} call(s) the repository's tests make first (bound.observed, inputs 0..${k - 1}), then ` : ''}${spec.known ? 'the values the project lists first (bound.values), then ' : ''}from parameter types with boundary values first; positions of one shape sometimes share one object`, observation: 'outcome, the reachable object graph (identity up to a renaming of fresh objects), receiver fields, trace, pending work', schedule: 'after the call: every armed timer once, in due order (ties by arm order), intervals re-armed and left pending, at most 50 fired' };
   // (lane w9cz) the observed calls: how many the tests made, how many were replayed as inputs, from which files
-  bound.observed = { calls: observed.found.recorded, replayed: k, files: observed.files.map((f) => ({ file: observedFile(f.file), depth: f.depth, pr: f.pr, tests: f.tests, calls: f.calls, ...(f.note ? { note: f.note } : {}) })), found: observed.found, ...(observed.skipped ? { skipped: observed.skipped } : {}), ...(observed.stopped ? { stopped: observed.stopped } : {}), ...(observed.wrapFailures ? { wrapFailures: observed.wrapFailures } : {}), ...(observed.error ? { error: observed.error } : {}), ...(broken('w9cz-observed-replay') && observed.calls.length ? { notReplayed: 'LEAN_BREAK=w9cz-observed-replay' } : {}), inputs: observedCalls.map((c, i) => ({ input: i, ...observedTag(i), admitted: spec.params.every((p, q) => (q >= c.args.length ? !!p.optional : admittedForm(p.spec, c.args[q], spec.defs))) })) };
+  bound.observed = { calls: observed.found.recorded, replayed: replayed.length, files: observed.files.map((f) => ({ file: observedFile(f.file), depth: f.depth, pr: f.pr, tests: f.tests, calls: f.calls, ...(f.note ? { note: f.note } : {}) })), found: observed.found, ...(observed.skipped ? { skipped: observed.skipped } : {}), ...(observed.stopped ? { stopped: observed.stopped } : {}), ...(observed.wrapFailures ? { wrapFailures: observed.wrapFailures } : {}), ...(observed.error ? { error: observed.error } : {}), ...(broken('w9cz-observed-replay') && observed.calls.length ? { notReplayed: 'LEAN_BREAK=w9cz-observed-replay' } : {}), inputs: replayed.map((c, i) => ({ input: i, ...observedTag(i), admitted: spec.params.every((p, q) => (q >= c.args.length ? !!p.optional : admittedForm(p.spec, c.args[q], spec.defs))) })) };
+  if (bound.fixtures) bound.fixtures.inputs = templateCalls.map((c, t) => ({ input: replayed.length + t, file: c.from, draw: c.draw }));
   if (searchSummary) bound.search = searchSummary;
   if (hunkSequences.ran) bound.hunkSequences = hunkSequences; // (lane hs-host2) the sequences past the draws' witnesses: per input the paths walked and the hunks witnessed
   if (behaviourRecords) bound.behaviour = compareRecords(behaviourRecords, { searched: !!searchSummary && searchSummary.tried > 0, unreached: searchSummary?.unreached ?? null, exit: bound.unreached?.exit ?? null }); // (lane w9ct) the changed statements' status (agree, witnessed, unreached) and the gaps named

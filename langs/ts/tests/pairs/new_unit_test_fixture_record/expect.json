@@ -1,0 +1,25 @@
+{
+ "why": "lane hs-fixture-inputs (design/hs-fixture-inputs.md): a record the world answers holds a value only the package's fixture states. seatsLeft counts a profile the store loads only when its account id's check value is the one the registry knows (a hash no draw, boundary or meet inverts), so on ff342b76f8 every draw of `store.load(id)` stops at the gate and the proposed test leaves lines 21 and 22 unreached. The harvest (exec/fixtures.mjs) reads the JSON files under the module folder's `fixtures`: `fixtures/profile.json` is a record whose keys are all fields of Profile, so a typed world answer of that shape lays its literal fields over the draw on its share (gen.mjs overlayRecord, fake.mjs typed): the team branch is reached and the test restates the answer. Red under LEAN_BREAK=hs-fixture-inputs.",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "seatsLeft",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "statements": {
+      "missed": [],
+      "unreached": []
+     },
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  }
+ ]
+}
