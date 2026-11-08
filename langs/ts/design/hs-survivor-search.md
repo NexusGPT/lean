@@ -64,6 +64,8 @@ world-kind changes. killsOf's per-case replay is `replayCase(virtual, c)`, the s
 
 - `new_unit_test_survivor_fault`: a two-step setup helper no export names, reached through its exported caller; the
   survivors are the two step names' string mutants; the search keeps `resolveRoot` failing and `readEntry` failing.
+- `new_unit_test_survivor_shared_load`: the fault pair's steps traced through a module the call loads at its first run;
+  the searched cases fail beside the drawn one under one import and are dropped (the guard; red under `-check`).
 - `new_unit_test_survivor_literal`: `grade(score)` with `score >= 90`; the operator and boundary mutants survive the
   draws; the search keeps `grade(90)`.
 

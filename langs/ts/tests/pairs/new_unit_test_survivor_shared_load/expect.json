@@ -1,0 +1,19 @@
+{
+ "why": "lane hs-survivor-search (design/hs-survivor-search.md, the self-check guard): new_unit_test_survivor_fault's two steps, each traced through a module the call loads on its first run (`await import('./tracing')`, whose top level opens a channel of the world). The survivor search finds a case per step name (the channel's note made to fail in the first step, then in the second), but lean draws each case on a fresh load while the test imports the unit once: beside the drawn case, those cases' load requests never happen and they fail lean's runner model. The searched cases are dropped (`searched.dropped` 2, the first failure named) and the test is the drawn case's alone, passing. LEAN_BREAK=hs-survivor-search-check: the searched cases stay, the test fails the self-check and no test is proposed; LEAN_BREAK=hs-survivor-search: no search, no `searched`.",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "readMarker",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "cases": 1,
+     "check": { "failed": 0, "world": 0 },
+     "mutants": { "searched": { "told": 0, "dropped": 2 } }
+    }
+   ]
+  }
+ ]
+}
