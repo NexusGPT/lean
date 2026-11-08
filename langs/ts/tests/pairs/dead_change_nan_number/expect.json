@@ -1,0 +1,15 @@
+{
+ "scope": [],
+ "equal": {},
+ "why": "lane hs-dead-change (n8n#42766~h1's shape): the two sides differ only in `isNaN(value.getTime())` against `Number.isNaN(value.getTime())`, an operand typed number, in an ES module's own unexported function that is handed to an array's map and holds a dynamic import of another module elsewhere; the rung rewritten (rungs.mjs) proves the unit equal. tests/hs-dead-change.mjs checks the rung, its refusals and its break rows.",
+ "laneBOnly": true,
+ "b": {
+  "wrap": "PASS-bounded"
+ },
+ "check": {
+  "wrap": {
+   "verdict": "PASS-proved",
+   "laneA": "PASS-proved"
+  }
+ }
+}

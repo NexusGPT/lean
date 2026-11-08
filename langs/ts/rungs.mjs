@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { ts, loadProgram, topLevelFunctions } from './common.mjs';
+import { broken } from './break.mjs';
 const K = ts.SyntaxKind;
 const hash = s => createHash('sha256').update(s).digest('hex');
 const no = why => ({ status: 'undecided', why });
@@ -77,7 +78,13 @@ function containerHandle(S) {
       const c = ts.getThisContainer(n, false, false); // arrows are looked through: their `this` is the enclosing one
       const inClass = c && ts.isClassLike(c.parent) && (ts.isMethodDeclaration(c) || ts.isConstructorDeclaration(c) || ts.isGetAccessor(c) || ts.isSetAccessor(c) || ts.isPropertyDeclaration(c) || ts.isClassStaticBlockDeclaration(c));
       if (!inClass) why = 'receiver outside a class body';
-    } else if (ts.isCallExpression(n) && n.expression.kind === K.ImportKeyword) why = 'dynamic import';
+    } else if (ts.isCallExpression(n) && n.expression.kind === K.ImportKeyword) {
+      // (lane hs-dead-change) an import of another module by a literal name gives that module's namespace, as a static
+      // import does; only a computed name or this module's own is a container. LEAN_BREAK=hs-dead-change-import: every
+      // dynamic import refuses, as before
+      const spec = n.arguments[0], m = spec && ts.isStringLiteralLike(spec) ? S.checker?.getSymbolAtLocation(spec) : null;
+      if (broken('hs-dead-change-import') || !spec || !ts.isStringLiteralLike(spec) || m?.valueDeclaration === S.sf || selfSpecifier(S, spec.text)) why = 'dynamic import';
+    }
     else if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === 'require' && (!n.arguments[0] || !ts.isStringLiteralLike(n.arguments[0]) || selfSpecifier(S, n.arguments[0].text))) why = 'self or computed require';
     else if ((ts.isImportDeclaration(n) || ts.isExportDeclaration(n)) && n.moduleSpecifier) {
       const m = S.checker?.getSymbolAtLocation(n.moduleSpecifier);
@@ -147,7 +154,26 @@ function changedFunctions(P, C) {
   for (let i = 0; i < ps.length; i++) if (ps[i].getText() !== cs[i].getText()) out.push([ps[i], cs[i]]);
   return out;
 }
-function sourceGuard(P, C) {
+// (lane hs-dead-change) a value handed to the engine's own iteration methods of an array (`xs.map(f)`): the method
+// calls it with (element, index, array) and keeps it nowhere, so the function object is invoked, never observed. The
+// receiver is an array by its declared type (an array literal is one by construction) and the method resolves to the
+// default library's declaration; a receiver of an open type (any) may be anything and is refused.
+// LEAN_BREAK=hs-dead-change-callback: such a value is a value, as before.
+const ITERATES = new Set(['map', 'forEach', 'filter', 'some', 'every', 'find', 'findIndex', 'findLast', 'findLastIndex', 'flatMap']);
+const libDeclared = (S, decls) => !!decls?.length && !!S.program?.isSourceFileDefaultLibrary && decls.every(d => S.program.isSourceFileDefaultLibrary(d.getSourceFile()));
+const arrayTyped = (S, e) => { const t = S.checker.getTypeAtLocation(e); const xs = t.isUnion() ? t.types : [t]; return xs.every(x => S.checker.isArrayType(x) || S.checker.isTupleType(x)); };
+function builtinCallback(S, n, notes) {
+  if (broken('hs-dead-change-callback')) return false;
+  const call = n.parent;
+  if (!ts.isCallExpression(call) || call.arguments[0] !== n || call.questionDotToken || !ts.isPropertyAccessExpression(call.expression)) return false;
+  const m = call.expression;
+  if (m.questionDotToken || !ITERATES.has(m.name.text) || !arrayTyped(S, m.expression)) return false;
+  const d = S.checker.getResolvedSignature(call)?.declaration;
+  if (!libDeclared(S, d ? [d] : null)) return false;
+  notes?.add(`an array's ${m.name.text} is the engine's (Array.prototype.${m.name.text})`);
+  return true;
+}
+function sourceGuard(P, C, notes = null) {
   const changed = changedFunctions(P, C);
   if (!changed) return 'function structure changed';
   if (!changed.length) return null;
@@ -159,10 +185,14 @@ function sourceGuard(P, C) {
         let bad = false;
         walk(S.sf, n => {
           if (!ts.isIdentifier(n) || n === fn.name || referencedSymbol(S, n) !== symbol) return;
-          if (!ts.isCallExpression(n.parent) || n.parent.expression !== n) bad = true;
+          if ((!ts.isCallExpression(n.parent) || n.parent.expression !== n) && !builtinCallback(S, n, notes)) bad = true;
         });
         if (bad) return 'changed function used as a value or reflected';
-        const why = memberEscape(S, fn.name.text, fn); // the same binding as a property of a container
+        // (lane hs-dead-change) an ES module's own function that it does not export is a binding of the module scope,
+        // never a property of an object (no global object, no exports object, no namespace: a self import is refused
+        // below; an export by name is a use as a value above), so no read by its key can reach it. LEAN_BREAK=hs-dead-change-module-scope: its key is checked as before
+        const moduleOwn = ts.isExternalModule(S.sf) && !fn.modifiers?.some(m => m.kind === K.ExportKeyword || m.kind === K.DefaultKeyword) && !broken('hs-dead-change-module-scope');
+        const why = moduleOwn ? null : memberEscape(S, fn.name.text, fn); // the same binding as a property of a container
         if (why) return `changed function reachable by its name (${why})`;
       } else if (isMethodLike(fn)) {
         const name = ts.isConstructorDeclaration(fn) ? null : memberName(fn);
@@ -362,9 +392,174 @@ export function congruence(P, C, env) {
   if (!proofs.some(p => p.provedBy !== 'parsed-equal')) return no('no changed callee discharged');
   return yes('congruence', { callees: proofs, callerTreeSha256: hash(tree(P.unit.node)), environment: env.evidence ?? 'caller-established identical environment', contract: 'same ordered call sites and arguments; total primitive callee transitions' });
 }
+// (lane hs-dead-change, design/hs-dead-change.md) Equal up to local rewrites. The module outside the unit corresponds
+// and the unit's two trees are equal except at sites where each side's subtree is one of a pair of forms that agree in
+// every state, each pair named by its syntax and holding under the conditions it states:
+//   nan-number     `isNaN(e)` / `Number.isNaN(e)`, the same e, typed number on both sides (no union with a non-number,
+//                  never any): isNaN converts its argument to a number first, the identity on a number. Both names are
+//                  the default library's globals (a local `isNaN` or `Number` is refused).
+//   end-iteration  the test `i < X.length` / `i <= X.length` of a `for (let i = <integer literal>; …; i++)` loop, X a
+//                  name typed an array, a tuple or a string, i and X assigned nowhere in the body: the second runs one
+//                  more iteration, at i === X.length, and the rung reads that iteration's body with `X[i]` undefined
+//                  (past the end): it must decide every branch it takes and do nothing (inert: below), so the next test
+//                  ends the loop with every cell as the first left it.
+// What a proof here assumes, named in its evidence: values hold their declared types (as lane B draws them), and an
+// array's element past its length is undefined (no indexed property on Array.prototype or Object.prototype).
+// LEAN_BREAK=hs-dead-change-rewrites: the rung decides nothing; hs-dead-change-number: nan-number skips its type
+// condition; hs-dead-change-inert: end-iteration skips its body reading.
+const TYPE = ts.TypeFlags;
+const numberTyped = (S, e) => { const t = S.checker.getTypeAtLocation(e); const xs = t.isUnion() ? t.types : [t]; return xs.every(x => !!(x.flags & (TYPE.Number | TYPE.NumberLiteral))); };
+const stringTyped = (S, e) => { const t = S.checker.getTypeAtLocation(e); const xs = t.isUnion() ? t.types : [t]; return xs.every(x => !!(x.flags & (TYPE.String | TYPE.StringLiteral))); };
+const pastEndUndefined = (S, e) => arrayTyped(S, e) || stringTyped(S, e);
+const libGlobal = (S, id, name) => ts.isIdentifier(id) && id.text === name && libDeclared(S, S.checker.getSymbolAtLocation(id)?.declarations);
+const symOf = (S, n) => n && ts.isIdentifier(n) ? S.checker.getSymbolAtLocation(n) : null;
+const lineOf = (S, n) => S.sf.getLineAndCharacterOfPosition(n.getStart()).line + 1;
+// nan-number: the parent's site p and the candidate's c, either way round
+function nanNumber(P, C, p, c) {
+  const form = (S, n) => {
+    if (!ts.isCallExpression(n) || n.questionDotToken || n.arguments.length !== 1 || ts.isSpreadElement(n.arguments[0]) || n.typeArguments?.length) return null;
+    const f = n.expression;
+    if (libGlobal(S, f, 'isNaN')) return 'global';
+    if (ts.isPropertyAccessExpression(f) && !f.questionDotToken && f.name.text === 'isNaN' && libGlobal(S, f.expression, 'Number')) return 'number';
+    return null;
+  };
+  const a = form(P, p), b = form(C, c);
+  if (!a || !b || a === b || tree(p.arguments[0]) !== tree(c.arguments[0])) return null;
+  if (!broken('hs-dead-change-number') && !(numberTyped(P, p.arguments[0]) && numberTyped(C, c.arguments[0]))) return null;
+  const e = c.arguments[0].getText();
+  return { rule: 'nan-number', line: lineOf(C, c), parent: p.getText(), candidate: c.getText(),
+    words: `\`isNaN(${e})\` and \`Number.isNaN(${e})\` agree: \`${e}\` is a number, and isNaN converts its argument to a number first` };
+}
+// the body of a loop's extra iteration read with X[i] undefined: true when every statement it runs is decided and does
+// nothing. Values: U (undefined, known), V (some value, read without effect). An expression is read when it can run no
+// code (no call, no write, no getter but an array's own elements and length), a condition decided when its truth is known
+function inertBody(S, body, X, I, loop) {
+  const U = 'U', V = 'V', env = new Map();
+  const before = n => { const s = symOf(S, n); const d = s?.declarations?.[0]; return !!d && (ts.isParameter(d) || ts.isImportSpecifier(d) || ts.isImportClause(d) || ts.isNamespaceImport(d) || (ts.isVariableDeclaration(d) && d.end <= loop.pos) || ts.isFunctionDeclaration(d)); };
+  const value = n => {
+    while (ts.isParenthesizedExpression(n)) n = n.expression;
+    if (ts.isIdentifier(n)) { const s = symOf(S, n); if (env.has(s)) return env.get(s); if (n.text === 'undefined' && s && !s.declarations?.length) return U; return s === X || s === I || before(n) ? V : null; } // the global undefined has no declaration (a local one has)
+    if (ts.isNumericLiteral(n) || ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n) || n.kind === K.TrueKeyword || n.kind === K.FalseKeyword || n.kind === K.NullKeyword) return { lit: n.kind === K.NullKeyword ? null : n.kind };
+    if (ts.isElementAccessExpression(n) && !n.questionDotToken && ts.isIdentifier(n.expression) && symOf(S, n.argumentExpression) === I) {
+      if (symOf(S, n.expression) === X) return U;
+      return pastEndUndefined(S, n.expression) && value(n.expression) ? V : null;
+    }
+    if (ts.isPropertyAccessExpression(n) && !n.questionDotToken && n.name.text === 'length' && ts.isIdentifier(n.expression) && pastEndUndefined(S, n.expression)) return value(n.expression) ? V : null;
+    const t = truth(n);
+    return t === null ? null : V;
+  };
+  // the truth of a condition: true, false, '?' (read, unknown) or null (not read)
+  const truth = n => {
+    while (ts.isParenthesizedExpression(n)) n = n.expression;
+    if (ts.isPrefixUnaryExpression(n) && n.operator === K.ExclamationToken) { const t = truth(n.operand); return t === '?' || t === null ? t : !t; }
+    if (ts.isBinaryExpression(n)) {
+      const op = n.operatorToken.kind;
+      if (op === K.AmpersandAmpersandToken || op === K.BarBarToken) {
+        const l = truth(n.left);
+        if (l === null) return null;
+        if (op === K.AmpersandAmpersandToken ? l === false : l === true) return l; // the right side never runs
+        const r = truth(n.right);
+        return r === null ? null : l === '?' ? (r === (op === K.AmpersandAmpersandToken ? false : true) ? r : '?') : r;
+      }
+      if ([K.EqualsEqualsEqualsToken, K.ExclamationEqualsEqualsToken, K.EqualsEqualsToken, K.ExclamationEqualsToken].includes(op)) {
+        const l = value(n.left), r = value(n.right);
+        if (l === null || r === null) return null;
+        const strict = op === K.EqualsEqualsEqualsToken || op === K.ExclamationEqualsEqualsToken, neg = op === K.ExclamationEqualsEqualsToken || op === K.ExclamationEqualsToken;
+        let eq = '?';
+        if (l === U && r === U) eq = true;
+        else if (l === U || r === U) { const o = l === U ? r : l; if (typeof o === 'object') eq = o.lit === null ? !strict : false; else if (strict) eq = '?'; else eq = '?'; }
+        else if (!strict) return null; // a loose compare of two values may convert an object (valueOf)
+        return eq === '?' ? '?' : neg ? !eq : eq;
+      }
+      return null;
+    }
+    const v = value(n);
+    if (v === null) return null;
+    if (v === U) return false;
+    if (typeof v === 'object') return null;
+    return '?';
+  };
+  // a statement: 'next' (falls through, nothing done), 'end' (continue or break: the iteration ends), null (not inert)
+  const stmt = s => {
+    if (ts.isBlock(s)) { for (const x of s.statements) { const r = stmt(x); if (r !== 'next') return r; } return 'next'; }
+    if (ts.isEmptyStatement(s)) return 'next';
+    if ((ts.isContinueStatement(s) || ts.isBreakStatement(s)) && !s.label) return 'end';
+    if (ts.isVariableStatement(s)) {
+      const list = s.declarationList;
+      if (!(list.flags & (ts.NodeFlags.Const | ts.NodeFlags.Let)) || s.modifiers?.length) return null;
+      for (const d of list.declarations) { if (!ts.isIdentifier(d.name) || !d.initializer) return null; const v = value(d.initializer); if (v === null) return null; env.set(symOf(S, d.name), v); }
+      return 'next';
+    }
+    if (ts.isIfStatement(s)) {
+      const t = truth(s.expression);
+      if (t === null) return null;
+      if (t === true) return stmt(s.thenStatement);
+      if (t === false) return s.elseStatement ? stmt(s.elseStatement) : 'next';
+      const a = stmt(s.thenStatement), b = s.elseStatement ? stmt(s.elseStatement) : 'next';
+      return a === null || b === null ? null : a === b ? a : null;
+    }
+    return null;
+  };
+  return stmt(body) !== null;
+}
+function endIteration(P, C, p, c) {
+  const ops = [p, c].map(n => ts.isBinaryExpression(n) ? n.operatorToken.kind : null);
+  if (!(ops[0] === K.LessThanToken && ops[1] === K.LessThanEqualsToken || ops[0] === K.LessThanEqualsToken && ops[1] === K.LessThanToken)) return null;
+  if (tree(p.left) !== tree(c.left) || tree(p.right) !== tree(c.right)) return null;
+  const read = (S, n) => {
+    const loop = n.parent;
+    if (!ts.isForStatement(loop) || loop.condition !== n || !loop.initializer || !ts.isVariableDeclarationList(loop.initializer) || !(loop.initializer.flags & ts.NodeFlags.Let)) return null;
+    const ds = loop.initializer.declarations;
+    if (ds.length !== 1 || !ts.isIdentifier(ds[0].name) || !ds[0].initializer || !ts.isNumericLiteral(ds[0].initializer) || !/^\d+$/.test(ds[0].initializer.text)) return null;
+    const I = symOf(S, ds[0].name);
+    if (!ts.isIdentifier(n.left) || symOf(S, n.left) !== I || !ts.isPropertyAccessExpression(n.right) || n.right.questionDotToken || n.right.name.text !== 'length' || !ts.isIdentifier(n.right.expression)) return null;
+    const X = symOf(S, n.right.expression);
+    if (!X || !pastEndUndefined(S, n.right.expression)) return null;
+    const inc = loop.incrementor;
+    const step = inc && ((ts.isPostfixUnaryExpression(inc) || ts.isPrefixUnaryExpression(inc)) && inc.operator === K.PlusPlusToken && symOf(S, inc.operand) === I ||
+      ts.isBinaryExpression(inc) && inc.operatorToken.kind === K.PlusEqualsToken && symOf(S, inc.left) === I && ts.isNumericLiteral(inc.right) && inc.right.text === '1');
+    if (!step) return null;
+    let written = false; // i and X are assigned nowhere in the body (a closure there could run later and is refused by the body reading)
+    walk(loop.statement, x => {
+      const target = ts.isBinaryExpression(x) && x.operatorToken.kind >= K.FirstAssignment && x.operatorToken.kind <= K.LastAssignment ? x.left : (ts.isPostfixUnaryExpression(x) || ts.isPrefixUnaryExpression(x)) && [K.PlusPlusToken, K.MinusMinusToken].includes(x.operator) ? x.operand : null;
+      if (target && [I, X].includes(symOf(S, target))) written = true;
+    });
+    if (written) return null;
+    if (!broken('hs-dead-change-inert') && !inertBody(S, loop.statement, X, I, loop)) return null;
+    return { X: n.right.expression.getText(), i: n.left.getText() };
+  };
+  const a = read(P, p), b = read(C, c);
+  if (!a || !b) return null;
+  return { rule: 'end-iteration', line: lineOf(C, c), parent: p.getText(), candidate: c.getText(),
+    words: `the extra iteration at \`${a.i} === ${a.X}.length\` reads \`${a.X}[${a.i}]\` past the end (undefined) and its body does nothing with it` };
+}
+const REWRITES = [nanNumber, endIteration];
+// the sites where the unit's two trees differ, each matched by a rewrite: [site] or null (a difference no rewrite takes)
+function rewriteSites(P, C, p, c, out) {
+  if (tree(p) === tree(c)) return out;
+  for (const r of REWRITES) { const site = r(P, C, p, c); if (site) { out.push(site); return out; } }
+  const a = p.getChildren(), b = c.getChildren();
+  if (p.kind !== c.kind || a.length !== b.length || !a.length) return null;
+  for (let i = 0; i < a.length; i++) if (!rewriteSites(P, C, a[i], b[i], out)) return null;
+  return out;
+}
+export function rewritten(P, C, env) {
+  if (broken('hs-dead-change-rewrites')) return no('rewrites off');
+  const notes = new Set();
+  const why = common(P, C, env) || sourceGuard(P, C, notes);
+  if (why) return no(why);
+  const context = S => tree(S.sf, new Map([[S.unit.node, ['unit', S.unit.name]]]));
+  if (context(P) !== context(C)) return no('module outside the unit differs');
+  const sites = rewriteSites(P, C, P.unit.node, C.unit.node, []);
+  if (!sites) return no('the unit differs where no rewrite applies');
+  if (!sites.length) return no('no rewrite site');
+  return yes('rewritten', { rewrites: sites, environment: env.evidence ?? 'caller-established identical environment',
+    assumptions: ['values hold their declared types', ...(sites.some(s => s.rule === 'end-iteration') ? ['an array\'s element past its length is undefined (no indexed property on Array.prototype or Object.prototype)'] : []), ...notes],
+    contract: 'the module outside the unit corresponds; inside it the trees are equal but at the rewritten sites, each pair equal in every state' });
+}
 export function decideRungs(P,C,env) {
   const attempts = [];
-  for (const rung of [parsedEqual,normalised,congruence]) {
+  for (const rung of [parsedEqual,normalised,congruence,rewritten]) {
     const result = rung(P,C,env);
     if (result.status === 'decided-equal') return result;
     attempts.push(result.why);

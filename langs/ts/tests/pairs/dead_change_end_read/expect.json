@@ -1,0 +1,15 @@
+{
+ "scope": [],
+ "equal": {},
+ "why": "lane hs-dead-change (typescript-go#4493~h2's shape): the loop test `i < names.length` against `i <= names.length`; the extra iteration reads `names[i]` past the end (undefined) and its guard `name !== undefined && ...` skips it, so the rung rewritten (rungs.mjs) proves the unit equal. tests/hs-dead-change.mjs checks the rung, its refusals and its break rows.",
+ "laneBOnly": true,
+ "b": {
+  "presentMask": "PASS-bounded"
+ },
+ "check": {
+  "presentMask": {
+   "verdict": "PASS-proved",
+   "laneA": "PASS-proved"
+  }
+ }
+}
