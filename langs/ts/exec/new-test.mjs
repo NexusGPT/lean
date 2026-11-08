@@ -187,6 +187,21 @@ const isOutput = (a) => !broken('new-test-output') && a.op === 'call' && OUTPUT.
 // call through it is an output call. LEAN_BREAK=hs-runner-manifest-output-held: the held handle refuses the case, as before
 const heldOutput = (a) => !broken('hs-runner-manifest-output-held') && !broken('new-test-output') && a.op === 'get' && OUTPUT.test(a.path) && !!a.shown?.returns && typeof a.shown.returns === 'object' && Object.hasOwn(a.shown.returns, '$fake');
 const isNavigation = (a, rest) => a.op === 'get' && a.shown?.returns && typeof a.shown.returns === 'object' && Object.hasOwn(a.shown.returns, '$fake') && rest.some((b) => b.path === a.path || [`${a.path}.`, `${a.path}(`, `${a.path}#`, `${a.path}[`].some((x) => b.path.startsWith(x))); // (lane w9ec) `[`: an element the iterator yielded
+// ----- (lane hs-package-class, design/hs-package-class.md) a class of a package (or a global) the unit constructs -----
+// `new X(...)` of a module binding (or of a member of one: `new pkg.X()`, a default export) or of a global is the same
+// request as a call of it, made with `new`: lean's fake answers it with a fresh handle named after it (`new <path>#k`,
+// fake.mjs `made`), and the unit then reads and calls members of that instance. The stub is the call's: the package's
+// mock (vi.mock / jest.mock / node:test's mock.module) holds the binding as a mock function, each construction answered
+// in call order by a constructible implementation (`function () { return <literal>; }`: `new` on a function returning
+// an object gives that object, in every runner; an arrow function is no constructor) whose literal is the instance
+// restated from the reads the case made of it (madeHandle, inputsOf: a member read is its value, a member called a mock
+// with lean's answers), and its constructions asserted as a call's (toHaveBeenNthCalledWith). An instance the unit tests
+// with `instanceof`, or hands on as a value, meets the literal, not the class: the case is re-observed on the literals
+// (w9eb `answered-handle`), which keeps it only where they give lean's outcome. A member both called and constructed
+// keeps a refusal (one mock would answer both in one order). LEAN_BREAK=hs-package-class: a construction is refused
+// ("a class of the package constructed"), as before
+const constructs = () => !broken('hs-package-class');
+const ctorOf = (a) => a.op === 'new' && !!a.ctor;
 // the surface a request reaches: a package's member (by the specifier the unit imports it under), a global by name, the clock, Math.random
 function surfaceOf(a, specifiers, kinds = null) {
   const refuse = (why) => ({ refused: `${a.op} ${a.path}: ${why}` });
@@ -196,7 +211,7 @@ function surfaceOf(a, specifiers, kinds = null) {
   // answered, or deletes it, and puts it back after. LEAN_BREAK=new-test-env: no stub restates it
   const envVar = /^module:process\.env\.(.+)$/.exec(a.path);
   if (envVar && !broken('new-test-env')) return a.op === 'get' && !envVar[1].includes('.') && (typeof a.shown?.returns === 'string' || Object.hasOwn(a.shown?.returns ?? {}, '$undefined')) ? { kind: 'env', name: envVar[1] } : refuse('an environment variable read other than as a string');
-  if (a.path.startsWith('global:')) { const name = a.path.slice(7); return a.op === 'call' && /^[A-Za-z_$][\w$]*$/.test(name) ? { kind: 'global', name } : refuse('a global read as a value'); }
+  if (a.path.startsWith('global:')) { const name = a.path.slice(7); return (a.op === 'call' || (a.op === 'new' && constructs())) && /^[A-Za-z_$][\w$]*$/.test(name) ? { kind: 'global', name, ...(a.op === 'new' ? { ctor: true } : {}) } : refuse('a global read as a value'); }
   // (lane w9cs) a member of a host global the sandbox models (`process.platform` read, `process.cwd()` called): the test
   // sets the member to lean's value (and puts it back), or spies the call. LEAN_BREAK=w9cs-world-member: as before
   { const m = memberStub(a); if (m) return m; }
@@ -208,9 +223,9 @@ function surfaceOf(a, specifiers, kinds = null) {
     { const k = kinds?.get(spec); if (k === 'generated' || k === 'asset') return refuse(`a ${k === 'asset' ? 'build asset' : 'build output'} the checkout lacks (${spec}), which the repository's runner cannot resolve here`); }
     let rest = a.path.slice(`module:${spec}`.length).replace(/^\./, '');
     if (rest === 'default') rest = ''; else if (rest.startsWith('default.')) rest = rest.slice(8);
-    if (a.op !== 'call') return refuse(a.op === 'get' ? 'a value read from the package (a stub of a module answers calls)' : 'a class of the package constructed');
+    if (a.op !== 'call' && !(a.op === 'new' && constructs())) return refuse(a.op === 'get' ? 'a value read from the package (a stub of a module answers calls)' : 'a class of the package constructed');
     if (rest !== '' && !/^[A-Za-z_$][\w$]*$/.test(rest)) return refuse('a member of a value the package answered');
-    return { kind: 'module', spec, member: rest };
+    return { kind: 'module', spec, member: rest, ...(a.op === 'new' ? { ctor: true } : {}) };
   }
   return refuse('a request no stub answers by itself');
 }
@@ -321,7 +336,7 @@ function madeHandle(a, surface) {
   if (broken('new-test-world-stubs') || (a.op !== 'call' && a.op !== 'new') || !MADE_SURFACES.has(surface.kind)) return null;
   const v = a.shown && (Object.hasOwn(a.shown, 'returns') ? a.shown.returns : Object.hasOwn(a.shown, 'resolves') ? a.shown.resolves : null);
   const h = v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 1 && typeof v.$fake === 'string' ? v.$fake : null;
-  return h && [`${a.path}(`, `${a.path}#`].some((x) => h.startsWith(x)) ? h : null; // the handle this request made, named after it
+  return h && [`${a.path}(`, `${a.path}#`, ...(a.op === 'new' && constructs() ? [`new ${a.path}#`] : [])].some((x) => h.startsWith(x)) ? h : null; // the handle this request made, named after it; (lane hs-package-class) an instance `new <path>#k`
 }
 // ----- (lane hs-receiver-fields, design/hs-receiver-fields.md) a value that holds handles named below the read that answered it -----
 // lean answers a member of a handle the test restates (a field of the receiver the test builds, `this.connections`; a member
@@ -443,6 +458,7 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
     if (!shown || !stubPrintable(shown)) return { refused: `${a.op} ${a.path}: the world answered a value no test restates (${JSON.stringify(shown ?? null).slice(0, 80)})`, entry: a };
     answers.push({ ...surface, op: a.op, path: a.path, args: a.args ?? [], shown, ...(a.callback ? { ran: a.ran } : {}), ...(lazy ? { lazy } : {}) });
   }
+  { const how = new Map(); for (const x of answers) if (x.kind === 'module' || x.kind === 'global') { const k = keyOf(x); if (how.has(k) && how.get(k) !== ctorOf(x)) return { refused: `${x.op} ${x.path}: a member of the package both called and constructed, which one mock answers in one order` }; how.set(k, ctorOf(x)); } } // (lane hs-package-class)
   c.made = made;
   // (lane hs-http-server, design/hs-http-server.md) a member the unit writes on a handle the test restates as a literal (an
   // input's, one a stub made: `server.stop = () => ...` on the server createServer answered) is the literal's own write, as
@@ -659,6 +675,10 @@ function answerSource(v) {
 const onceOf = (shown, a = null, typed = false) => (a && ranByStub(a) && a.ran.length ? `.mockImplementationOnce(${ranOnce(a, thunkOf(shown), inputName, typed)})` : namesLiteral(a) ? `.mockImplementationOnce(${thunkOf(shown)})` : Object.hasOwn(shown, 'returns') ? `.mockReturnValueOnce(${answerSource(shown.returns)})` : Object.hasOwn(shown, 'throws') ? `.mockImplementationOnce(() => { throw ${answerSource(shown.throws)}; })` : Object.hasOwn(shown, 'resolves') ? `.mockResolvedValueOnce(${answerSource(shown.resolves)})` : `.mockRejectedValueOnce(${answerSource(shown.rejects)})`);
 // (lane hs-http-server) an answer restated as a literal the case holds already (worldOf `lazy`) is read when the mock is
 // called, never when the literal is built: a response's `setHeader` answers the response, whose own literal holds that mock
+// (lane hs-package-class) a construction's answer: a constructible implementation (a function, never an arrow) that returns it
+const ctorOnce = (shown, a, typed) => (!(ranByStub(a) && a.ran.length) && !namesLiteral(a) && Object.hasOwn(shown, 'returns') ? `.mockImplementationOnce(function () { return ${answerSource(shown.returns)}; })` : `.mockImplementationOnce(function (...args${typed ? ': any[]' : ''}) { return (${ranThunk(shown, a, typed)})(...args); })`);
+const onceFor = (a, typed) => (ctorOf(a) ? ctorOnce(a.shown, a, typed) : onceOf(a.shown, a, typed));
+const ctorThunk = (a, typed) => (ctorOf(a) ? `function (...args${typed ? ': any[]' : ''}) { return (${ranThunk(a.shown, a, typed)})(...args); }` : ranThunk(a.shown, a, typed)); // node:test's inTurn
 const namesLiteral = (a) => !!a?.lazy && !broken('hs-http-server');
 const ranThunk = (shown, a, typed) => (a && ranByStub(a) && a.ran.length ? ranOnce(a, thunkOf(shown), inputName, typed) : thunkOf(shown));
 const thunkOf = (shown) => (Object.hasOwn(shown, 'returns') ? `() => ${answerSource(shown.returns)}` : Object.hasOwn(shown, 'throws') ? `() => { throw ${answerSource(shown.throws)}; }` : Object.hasOwn(shown, 'resolves') ? `() => Promise.resolve(${answerSource(shown.resolves)})` : `() => Promise.reject(${answerSource(shown.rejects)})`);
@@ -811,21 +831,21 @@ export function stubsOf(kept, dialect, imported = new Map(), { typed = false, li
         receiver.push(`const ${v} = ${D}.spyOn(self${typed ? ' as any' : ''}, ${key}).mockImplementation(() => { ${past} })${as.map((a) => onceOf(a.shown)).join('')};`);
         targets.push({ expr: v, answers: as }); used.add('restore'); continue;
       }
-      if (M && a0.kind === 'module') { const target = `${aliasOf(a0.spec)}.${a0.member === '' ? 'default' : a0.member}`; before.push(`inTurn(${target}, ${as.map((a) => ranThunk(a.shown, a, typed)).join(', ')});`); targets.push({ expr: target, answers: as, mock: true }); used.add('inTurn'); continue; }
+      if (M && a0.kind === 'module') { const target = `${aliasOf(a0.spec)}.${a0.member === '' ? 'default' : a0.member}`; before.push(`inTurn(${target}, ${as.map((a) => ctorThunk(a, typed)).join(', ')});`); targets.push({ expr: target, answers: as, mock: true }); used.add('inTurn'); continue; }
       if (M && a0.kind === 'clock' && as.some((a) => a.read !== 'now')) { before.push(`mock.timers.enable({ apis: ['Date'], now: ${as[0].shown.returns} });`); used.add('timers'); continue; }
       if (plain) {
         const holder = a0.kind === 'random' ? 'Math' : a0.kind === 'clock' ? 'Date' : 'globalThis', member = a0.kind === 'random' ? 'random' : a0.kind === 'clock' ? 'now' : a0.name;
         const v = `${member}Stub`;
-        before.push(`const ${v} = { calls: [], answers: [${as.map((a) => thunkOf(a.shown)).join(', ')}], saved: ${holder}.${member} };`, `${holder}.${member} = (...args) => { ${v}.calls.push(args); const next = ${v}.answers.shift(); if (!next) throw new Error(${JSON.stringify(`${holder}.${member}: called past the answers the test holds`)}); return next(); };`);
+        before.push(`const ${v} = { calls: [], answers: [${as.map((a) => thunkOf(a.shown)).join(', ')}], saved: ${holder}.${member} };`, `${holder}.${member} = ${as.some(ctorOf) ? 'function ' : ''}(...args) ${as.some(ctorOf) ? '' : '=> '}{ ${v}.calls.push(args); const next = ${v}.answers.shift(); if (!next) throw new Error(${JSON.stringify(`${holder}.${member}: called past the answers the test holds`)}); return next(); };`); // (lane hs-package-class) a global constructed: a function, which `new` can call
         restore.push(`${holder}.${member} = ${v}.saved;`);
         if (a0.kind !== 'clock') targets.push({ plain: v, answers: as });
         continue;
       }
-      if (a0.kind === 'module') { const target = `${aliasOf(a0.spec)}.${a0.member === '' ? 'default' : a0.member}`; before.push(`${D}.mocked(${target})${as.map((a) => onceOf(a.shown, a, typed)).join('')};`); targets.push({ expr: target, answers: as }); used.add('reset'); continue; }
+      if (a0.kind === 'module') { const target = `${aliasOf(a0.spec)}.${a0.member === '' ? 'default' : a0.member}`; before.push(`${D}.mocked(${target})${as.map((a) => onceFor(a, typed)).join('')};`); targets.push({ expr: target, answers: as }); used.add('reset'); continue; }
       if (a0.kind === 'global') {
         const v = `${a0.name}Stub`;
-        if (D === 'vi') { before.push(`const ${v} = vi.fn()${as.map((a) => onceOf(a.shown, a, typed)).join('')};`, `vi.stubGlobal(${JSON.stringify(a0.name)}, ${v});`); used.add('globals'); }
-        else { before.push(`const ${v} = jest.spyOn(globalThis, ${JSON.stringify(a0.name)})${as.map((a) => onceOf(a.shown, a, typed)).join('')};`); used.add('restore'); }
+        if (D === 'vi') { before.push(`const ${v} = vi.fn()${as.map((a) => onceFor(a, typed)).join('')};`, `vi.stubGlobal(${JSON.stringify(a0.name)}, ${v});`); used.add('globals'); }
+        else { before.push(`const ${v} = jest.spyOn(globalThis, ${JSON.stringify(a0.name)})${as.map((a) => onceFor(a, typed)).join('')};`); used.add('restore'); }
         targets.push({ expr: v, answers: as }); used.add('reset'); continue;
       }
       if (a0.kind === 'random') { before.push(`${D}.spyOn(Math, 'random')${as.map((a) => onceOf(a.shown)).join('')};`); targets.push({ expr: 'Math.random', answers: as }); used.add('restore'); continue; }

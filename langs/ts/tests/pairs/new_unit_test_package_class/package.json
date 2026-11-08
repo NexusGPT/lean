@@ -1,0 +1,1 @@
+{ "name": "lean-new-unit-test-package-class", "private": true, "dependencies": { "store-client": "1.0.0" }, "devDependencies": { "vitest": "^2.0.0" } }

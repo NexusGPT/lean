@@ -1,0 +1,7 @@
+{
+ "why": "lane hs-package-class (design/hs-package-class.md): a unit that constructs a class of a package the checkout lacks (store-client, declared and not installed: `new StoreClient({ region })`, in the call or in its receiver's constructor) and calls members of the instance gets a test that stubs the class as the package's functions are stubbed: the module mock's `StoreClient` is a mock constructor answering each construction with an object of lean's answers to the members the unit called (`exists`, `size`: mocks with lean's answers in call order), its constructions asserted as calls are. Before (da8399dff8) every case was refused (`new module:store-client.StoreClient: a class of the package constructed`) and no test was proposed. LEAN_BREAK=hs-package-class: refused again, no test.",
+ "candidateOnly": [
+  { "file": "candidate.ts", "unit": "labelOf", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "mockImplementationOnce(function () { return input_new_module_store_client_StoreClient_1; })", "statements": { "missed": [] }, "check": { "failed": 0, "world": 0 } }] },
+  { "file": "candidate.ts", "unit": "Catalog.count", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "expect(stub_store_client.StoreClient).toHaveBeenCalledTimes(1);", "statements": { "missed": [] }, "check": { "failed": 0, "world": 0 } }] }
+ ]
+}
