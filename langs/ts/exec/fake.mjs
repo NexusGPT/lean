@@ -350,7 +350,11 @@ export class Environment {
     const plain = shape === 'object';
     const declares = plain && tspec?.kind === 'service' && Array.isArray(tspec.declares) && !tspec.open && !broken('w9ed-declared-members') ? new Set(tspec.declares) : null;
     const target = plain ? {} : function fakeTarget() {};
-    Object.defineProperty(target, '__fakePath', { value: path, enumerable: !plain, writable: true, configurable: true }); // a plain handle's own keys are none, as the literal's
+    // a plain handle's own keys are none, as the literal's; (lane hs-load-closers-2, design/hs-load-closers-2-keys.md) a
+    // callable handle's none either: its path is lean's own bookkeeping (read through the get trap above), no member of the
+    // world, so a key listing of it (`Object.keys`, `Object.values`, a spread, a for-in) lists what a test's handle stub
+    // lists: nothing. LEAN_BREAK=hs-load-closers-2-handle-keys: the path an enumerable key of a callable handle, as before
+    Object.defineProperty(target, '__fakePath', { value: path, enumerable: !plain && broken('hs-load-closers-2-handle-keys'), writable: true, configurable: true });
     let defined = null; // (lane w9bm) the properties the unit defined on this handle (the defineProperty trap)
     const handler = {
       get(t, prop, receiver) {

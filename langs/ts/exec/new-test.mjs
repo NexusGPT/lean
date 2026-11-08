@@ -286,6 +286,15 @@ function inputOf(a, handles) {
 // re-observed on it (w9eb), so an enumeration that would see other keys than lean's handle showed drops the case.
 // LEAN_BREAK=w9ed-literal-keys: a request no stub answers, as before
 const literalAnswers = (t, handles) => !broken('w9ed-literal-keys') && ((t.op === 'keys' && handles.includes(t.path)) || (t.op === 'has' && handles.some((h) => t.path.startsWith(`${h}.`) && /^[A-Za-z_$][\w$]*$/.test(t.path.slice(h.length + 1)))));
+// (lane hs-load-closers-2, design/hs-load-closers-2-keys.md) the same for every handle the test restates: a key listing of
+// a handle a stub made (a call's answer, a value held below it: restated as the literal of its reads, whose keys are the
+// members the unit read, the case re-observed on it as an input's is) or of a member of a package the test stubs at load
+// (`loads`: the stub's handle for it, a proxy of a function that lists no key of its own). lean's handle lists none either
+// (fake.mjs fake: its path is no enumerable key), so the listing the unit made in lean's run is the one it makes in the
+// test; the self-check decides. A listing of a package's namespace itself (the stub's export names) or of a handle no stub
+// restates stays a request no stub answers. LEAN_BREAK=hs-load-closers-2-keys: every such listing refused, as before
+export const stubbedMember = (p, loads) => !!loads && [...loads].some((x) => p.startsWith(`module:${x}.`) && p.length > `module:${x}.`.length);
+const restatedKeys = (p, handles, made, loads) => handles.includes(p) || made.includes(p) || stubbedMember(p, loads);
 const heldMember = (a) => !broken('w9ed-held-member') && a.shown.returns.$fake === a.path && Object.keys(a.shown.returns).length === 1;
 // ----- (lane w9cs3, design/w9cs3-writer-world.md rule 1) the runner's own surface is the runner's -----
 // A proposed test runs inside the repository's runner, so what the runner provides is no world a test must stub: its own
@@ -461,7 +470,8 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
   const sets = []; // (lane hs-http-server) a member the unit writes on a handle: judged once the handles the stubs make are known
   const timed = timerPlan(c, w, dialect, specifiers); // (lane hs-writer-timers) the timers lean's clock fired, the runner's fake timers' to fire
   if (timed?.refused) return { refused: timed.refused };
-  for (const t of w.trace) if (!['get', 'call', 'new', 'fault', ...(timed ? ['fire'] : [])].includes(t.op) && !literalAnswers(t, handles) && !(runs && stubCaught(t, w.answers))) { if (t.op === 'set' && !broken('hs-http-server')) { sets.push(t); continue; } return { refused: `${t.op} ${t.path}: a request no stub answers by itself`, entry: t }; } // (lane w9eq) `entry`: the request refused, which methodStubs places
+  const lists = []; // (lane hs-load-closers-2) a key listing: judged once the handles the stubs make are known (restatedKeys)
+  for (const t of w.trace) if (!['get', 'call', 'new', 'fault', ...(timed ? ['fire'] : [])].includes(t.op) && !literalAnswers(t, handles) && !(runs && stubCaught(t, w.answers))) { if (t.op === 'set' && !broken('hs-http-server')) { sets.push(t); continue; } if (t.op === 'keys' && !broken('hs-load-closers-2-keys')) { lists.push(t); continue; } return { refused: `${t.op} ${t.path}: a request no stub answers by itself`, entry: t }; } // (lane w9eq) `entry`: the request refused, which methodStubs places
   for (const t of w.trace) if (t.op === 'fault' && ofRunner(t.path, c.runner)) return { refused: `fault ${t.path}: lean's world faulted a call of the runner's own surface, which the runner never does`, entry: t }; // (lane w9cs3)
   if (w.pending?.length && !timed) return { refused: `the call armed ${w.pending[0]}, which a stub does not fire` };
   const answers = [], made = [];
@@ -496,6 +506,7 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
   }
   { const how = new Map(); for (const x of answers) if (x.kind === 'module' || x.kind === 'global') { const k = keyOf(x); if (how.has(k) && how.get(k) !== ctorOf(x)) return { refused: `${x.op} ${x.path}: a member of the package both called and constructed, which one mock answers in one order` }; how.set(k, ctorOf(x)); } } // (lane hs-package-class)
   c.made = made;
+  for (const t of lists) if (!restatedKeys(t.path, handles, made, loads)) return { refused: `${t.op} ${t.path}: a request no stub answers by itself`, entry: t };
   // (lane hs-http-server, design/hs-http-server.md) a member the unit writes on a handle the test restates as a literal (an
   // input's, one a stub made: `server.stop = () => ...` on the server createServer answered) is the literal's own write, as
   // a property of the object the test built; a member the unit reads back after writing it is refused (lean's handle never

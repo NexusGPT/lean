@@ -2073,7 +2073,8 @@ function loadAsk(loaded, faked) {
       return;
     }
     if (broken('w9dj-link-reads') && op === 'get' && !p.slice(`module:${spec}.`.length).includes('.') && !linkReads.has(p)) { linkReads.add(p); return; }
-    if (op !== 'get' && op !== 'call' && op !== 'new') { closed.add(`${op} ${p}`); return; } // a write, a key listing, a fault: the stub restates no such answer
+    const listed = op === 'keys' && !broken('hs-load-closers-2-keys') && p.startsWith(`module:${spec}.`); // (lane hs-load-closers-2, design/hs-load-closers-2-keys.md) a key listing of a member of the package: the stub's handle lists none, as lean's handle does (new-test.mjs stubbedMember)
+    if (op !== 'get' && op !== 'call' && op !== 'new' && !listed) { closed.add(`${op} ${p}`); return; } // a write, a listing of the namespace, a fault: the stub restates no such answer
     specs.add(spec);
   });
   return { specs: closed.size ? null : [...specs], closed: [...closed], answers: [...answers.values()] };

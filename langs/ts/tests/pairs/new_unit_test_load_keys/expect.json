@@ -1,0 +1,7 @@
+{
+ "why": "lane hs-load-closers-2 (design/hs-load-closers-2-keys.md): a key listing (Object.keys, Object.values) of a member of a package the test stubs at load is the stub handle's own, a list of no key, as lean's callable handle lists none. At the load of a module the unit's file imports (toolCount: loadAsk no longer closes the load stubs on `keys module:tool-names.TOOL_NAMES`) and at the load of a module the call imports dynamically (lazyToolCount: worldOf no longer refuses the case's `keys` request), each unit gets a proposed test that stubs tool-names at load and passes its self-check. Under LEAN_BREAK=hs-load-closers-2-keys both are refused again (no test); under LEAN_BREAK=hs-load-closers-2-handle-keys lean's handle lists its own path as a key (one element where the stub lists none) and no test passes its self-check. Before (ff342b76f8) both were refused (n8n#41805~h2: `Object.values(AGENT_BUILDER_TOOL_NAMES)` of @n8n/api-types).",
+ "candidateOnly": [
+  { "file": "candidate.ts", "unit": "toolCount", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "vi.mock(\"tool-names\"", "world": { "loads": ["tool-names"] }, "check": { "failed": 0, "world": 0 } }] },
+  { "file": "candidate.ts", "unit": "lazyToolCount", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "vi.mock(\"tool-names\"", "world": { "loads": ["tool-names"] }, "check": { "failed": 0, "world": 0 } }] }
+ ]
+}
