@@ -1,0 +1,22 @@
+{
+  "why": "(lane hs-guard-shapes, design/hs-guard-shapes-own-keys.md) A key a target condition tests an object for owning (`Object.prototype.hasOwnProperty.call(err, 'cause')`, `Object.hasOwn`, a primordial `ObjectPrototypeHasOwnProperty`, `'k' in o`) is added to an input object lacking it and removed from one holding it, as a search move (exec/search.mjs unitBranches ownKeys, changesOf `owns`). labelsOf lists `cause` only for a failure that owns it; the declared type does not declare it, so no draw holds it and no input runs the line the candidate changes (push to unshift): PASS-bounded on d720abb994 and under LEAN_BREAK=hs-guard-shapes-own-keys. With the rule the search adds `cause` to a drawn failure and the two orders differ: WITNESS (source: search).",
+  "laneBOnly": true,
+  "scope": [],
+  "equal": {},
+  "b": {
+    "labelsOf": "WITNESS"
+  },
+  "bUnder": {
+    "LEAN_BREAK=hs-guard-shapes-own-keys": {
+      "labelsOf": "PASS-bounded"
+    }
+  },
+  "break": [
+    {
+      "mechanism": "hs-guard-shapes-own-keys",
+      "b": {
+        "labelsOf": "PASS-bounded"
+      }
+    }
+  ]
+}
