@@ -243,7 +243,52 @@ export function unitBranches(sf, unit, table, changed, reach = [], guards = fals
     if (ranges.length) lit(node);
   }
   const condNodes = conds.map(([a, b]) => conditionAt(node, a, b)).filter(Boolean);
-  return { targets, owned, statements, loops: loopsOf(sf, node, changed), literals: { strings: [...strings], numbers: [...numbers], near: { strings: [...near.strings], numbers: [...near.numbers], inner: [...inner], truths: truthKeys(condNodes), owns: ownKeys(condNodes) } } };
+  return { targets, owned, statements, loops: loopsOf(sf, node, changed), literals: { strings: [...strings], numbers: [...numbers], near: { strings: [...near.strings], numbers: [...near.numbers], inner: [...inner], truths: truthKeys(condNodes), owns: ownKeys(condNodes), classes: classTests(condNodes, node) } } };
+}
+// (lane hs-guard-shapes, design/hs-guard-shapes-class-answers.md) the class tests of the target conditions: `x
+// instanceof C`, `x.constructor === C` (`!==`, `==`, `!=`), C a name or a chain of names. Each as { key, cls }: `key`
+// the read x is answered under in a world path (its member's name, a call's `m()`, or, for a local, those of the reads
+// its declarations and assignments in the unit hold), `cls` C's text. A world answer under that key takes an instance
+// of C (classChanges; fake.mjs classAnswer `cls:`). Syntax only. LEAN_BREAK=hs-guard-shapes-class-answers: none
+const stripRead = (e) => { while (e && (ts.isParenthesizedExpression(e) || ts.isNonNullExpression(e) || ts.isAsExpression(e) || ts.isAwaitExpression(e))) e = e.expression; return e; };
+const readKeyOf = (e) => { e = stripRead(e); if (!e) return null; if (ts.isPropertyAccessExpression(e) && ts.isIdentifier(e.name)) return e.name.text; if (ts.isElementAccessExpression(e)) { const a = stripRead(e.argumentExpression); return a && ts.isStringLiteralLike(a) ? a.text : null; } if (ts.isCallExpression(e)) { const k = calleeName(e.expression); return k ? `${k}()` : null; } return null; };
+const classText = (e) => { e = unparen(e); if (ts.isIdentifier(e)) return e.text; if (ts.isPropertyAccessExpression(e) && ts.isIdentifier(e.name)) { const r = classText(e.expression); return r ? `${r}.${e.name.text}` : null; } return null; };
+export function classTests(conds, unitNode) {
+  if (broken('hs-guard-shapes-class-answers') || !conds.length) return [];
+  const tests = [];
+  const visit = (n) => {
+    if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword) { const c = classText(n.right); if (c) tests.push([n.left, c]); }
+    if (ts.isBinaryExpression(n) && MEET_OPS.has(n.operatorToken.kind)) for (const [a, b] of [[n.left, n.right], [n.right, n.left]]) { const x = unparen(a), c = classText(b); if (c && ts.isPropertyAccessExpression(x) && x.name.text === 'constructor' && !c.endsWith('constructor')) tests.push([x.expression, c]); }
+    if (!ts.isFunctionLike(n)) ts.forEachChild(n, visit);
+  };
+  for (const c of conds) visit(c);
+  if (!tests.length) return [];
+  const locals = new Map(); // a local's name -> the read keys its declarations and assignments in the unit hold
+  const note = (name, init) => { const k = readKeyOf(init); if (k) { if (!locals.has(name)) locals.set(name, new Set()); locals.get(name).add(k); } };
+  const walk = (n) => { if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer) note(n.name.text, n.initializer); if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(n.left)) note(n.left.text, n.right); ts.forEachChild(n, walk); };
+  if (unitNode) walk(unitNode);
+  const out = [];
+  for (const [x, cls] of tests) {
+    const e = stripRead(x);
+    const keys = e && ts.isIdentifier(e) ? [...(locals.get(e.text) ?? [])] : [readKeyOf(e)].filter(Boolean);
+    for (const key of keys) if (!out.some((t) => t.key === key && t.cls === cls)) out.push({ key, cls });
+  }
+  return out.slice(0, 16);
+}
+// the class changes of a run (classTests): each answer it consumed under a tested key set to an instance of the class,
+// as the reach search's world-kind changes are (`{ at: ['world', path], op: 'world-kind', value: 'cls:<name>' }`), in
+// the meets' tier; the latest answers first, CLASS_PER_RUN at most
+export const CLASS_PER_RUN = 6;
+export function classChanges(answered, classes) {
+  if (!classes?.length || broken('hs-guard-shapes-class-answers')) return [];
+  const out = [];
+  for (let i = answered.length - 1; i >= 0 && out.length < CLASS_PER_RUN; i--) {
+    const { path: p } = answered[i];
+    if (typeof p !== 'string' || p.startsWith('fault:')) continue;
+    const k = pathKey(p);
+    for (const t of classes) if (t.key === k && out.length < CLASS_PER_RUN && !out.some((c) => c.at[1] === p && c.value === `cls:${t.cls}`)) out.push({ at: ['world', p], op: 'world-kind', value: `cls:${t.cls}`, tier: MEET_TIER, guard: true });
+  }
+  return out;
 }
 // (lane hs-guard-shapes, design/hs-guard-shapes-own-keys.md) the keys a target condition tests an object for owning: an
 // own-property test whose key is a string literal, in any of its spellings: a call of a function named `hasOwn`,
@@ -786,7 +831,7 @@ export function searchPlan(parent, candidate, unit, readText, { reach = false, r
   const targets = [...bP.targets.map((t) => `P:${t}`), ...bC.targets.map((t) => `C:${t}`), ...statements, ...splits.map((x) => x.tag)];
   const strings = [...new Set([...bC.literals.strings, ...bP.literals.strings])], numbers = [...new Set([...bC.literals.numbers, ...bP.literals.numbers])];
   const loops = [...bC.loops, ...bP.loops.filter((l) => !bC.loops.some((x) => JSON.stringify(x.at) === JSON.stringify(l.at)))]; // (lane w9bf) the loops a changed line sits in, either version
-  const near = { strings: [...new Set([...bC.literals.near.strings, ...bP.literals.near.strings])], numbers: [...new Set([...bC.literals.near.numbers, ...bP.literals.near.numbers])], inner: [...new Set([...(bC.literals.near.inner ?? []), ...(bP.literals.near.inner ?? [])])], truths: [...new Set([...(bC.literals.near.truths ?? []), ...(bP.literals.near.truths ?? [])])], owns: [...new Set([...(bC.literals.near.owns ?? []), ...(bP.literals.near.owns ?? [])])] };
+  const near = { strings: [...new Set([...bC.literals.near.strings, ...bP.literals.near.strings])], numbers: [...new Set([...bC.literals.near.numbers, ...bP.literals.near.numbers])], inner: [...new Set([...(bC.literals.near.inner ?? []), ...(bP.literals.near.inner ?? [])])], truths: [...new Set([...(bC.literals.near.truths ?? []), ...(bP.literals.near.truths ?? [])])], owns: [...new Set([...(bC.literals.near.owns ?? []), ...(bP.literals.near.owns ?? [])])], classes: [...(bC.literals.near.classes ?? []), ...(bP.literals.near.classes ?? []).filter((t) => !(bC.literals.near.classes ?? []).some((x) => x.key === t.key && x.cls === t.cls))] };
   const statementOf = (tag) => { const [side, rest] = tag.split(':'); const r = reachOf[side][Number(rest.slice(1))]; return { side: side === 'P' ? 'parent' : 'candidate', line: r.line, endLine: r.endLine, statement: r.text }; };
   const describe = (tag) => { const [side, rest] = tag.split(':'); if (side === 'X') { const x = splits.find((y) => y.tag === tag); return { side: 'both', line: tables.P[x.p].cond[0], condition: `${tables.P[x.p].text} / ${tables.C[x.c].text}`, outcome: 'split' }; } if (rest.startsWith('s')) return statementOf(tag); const k = Number(rest.slice(0, -1)); const e = tables[side][k]; return { side: side === 'P' ? 'parent' : 'candidate', line: e.cond[0], condition: e.text, outcome: rest.slice(-1) }; };
   // the value sites are the unit's (the world search, w9l); the pair's probes are cached across its units (w9i), so each unit's plan holds its own copy of the file entries

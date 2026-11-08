@@ -11,6 +11,7 @@
 // structurally equal outcomes, agree. A candidate that asks something new, or reads a field the parent never read,
 // diverges on the trace.
 import { createHash } from 'node:crypto';
+import vm from 'node:vm';
 import { generator, worldTurn } from './gen.mjs';
 import { modelAt } from './fakes/index.mjs';
 import * as behavioural from './fakes/web/index.mjs';
@@ -79,6 +80,20 @@ export const WORLD_KINDS = ['fake', 'null', 'undefined', 'list', 'empty', 'zero'
 export const JSON_TEXTS = ['{}', '[]'];
 const MEET_SHARE = 0.5; // (lane hs-writer-meets) the share of the writer's draws a compared read meets its value on
 const WORLD_VALUES = { null: () => null, undefined: () => undefined, list: () => [], empty: () => '', zero: () => 0, false: () => false, true: () => true };
+// (lane hs-guard-shapes, design/hs-guard-shapes-class-answers.md) `cls:<name>`: the world answers a read with an instance
+// of the class a target condition tests it against (`x instanceof C`, `x.constructor === C`; search.mjs classTests):
+// the class is the module's value of the name the test writes (instances.mjs classShim), else the unit's realm's global
+// of that name, so the test's own `C` is the instance's constructor. A built-in (native code) is constructed with no
+// argument, its internal slots its own; a class of the program is an object of its prototype (its constructor never
+// runs, as an instance draw's never does, instances.mjs). Null when no class of that name is there, or it refuses.
+// LEAN_BREAK=hs-guard-shapes-class-answers: none (search.mjs makes no such change)
+const nativeClass = (f) => { try { return /\{\s*\[native code\]\s*\}\s*$/.test(Function.prototype.toString.call(f)); } catch { return false; } };
+export function classAnswer(env, name) {
+  let C = env.instanceClasses?.[name];
+  if (typeof C !== 'function' && env.ctx && /^[A-Za-z_$][\w$]*$/.test(name)) { try { C = vm.runInContext(`typeof ${name} === 'function' ? ${name} : undefined`, env.ctx); } catch { C = undefined; } }
+  if (typeof C !== 'function' || C.__isFake || !C.prototype || typeof C.prototype !== 'object') return null;
+  try { return nativeClass(C) ? Reflect.construct(C, []) : Object.create(C.prototype); } catch { return null; }
+}
 const worldKind = (v) => (v && (typeof v === 'object' || typeof v === 'function') && v.__isFake ? 'fake' : v === null ? 'null' : v === undefined ? 'undefined' : Array.isArray(v) ? 'list' : v === '' ? 'empty' : v === 0 ? 'zero' : v === false ? 'false' : v === true ? 'true' : 'other');
 const entryKey = (k) => !!k && typeof k === 'object' && Object.hasOwn(k, 'map'); // (lane hs-member-search) a Map's entry among an edit's keys
 const isMap = (h) => { try { return Object.prototype.toString.call(h) === '[object Map]'; } catch { return false; } };
@@ -275,7 +290,7 @@ export class Environment {
     const d = depthOf(path);
     let v;
     const set = d === 0 ? undefined : this.worldSet?.get(path); // a world recipe's answer: one of the same menu, on both sides alike
-    if (set !== undefined) v = set === 'fake' ? this.fake(path) : set.startsWith('lit:') ? JSON.parse(set.slice(4)) : set.startsWith('num:') ? Number(set.slice(4)) : WORLD_VALUES[set](); // `lit:<json>`: a literal a guard compares the read against (exec/compared.mjs), outside the menu; `num:<text>` a number JSON cannot hold (NaN, -0; exec/conversions.mjs)
+    if (set !== undefined) v = set === 'fake' ? this.fake(path) : set.startsWith('lit:') ? JSON.parse(set.slice(4)) : set.startsWith('num:') ? Number(set.slice(4)) : set.startsWith('cls:') ? classAnswer(this, set.slice(4)) : WORLD_VALUES[set](); // `lit:<json>`: a literal a guard compares the read against (exec/compared.mjs), outside the menu; `num:<text>` a number JSON cannot hold (NaN, -0; exec/conversions.mjs)
     else if (leaf) v = null;
     else if (d === 0 || u < 0.55 || this.calledHere(path)) v = this.fake(path); // a member the running statement calls: a function (calledHere)
     else if (u < 0.65) v = null;
