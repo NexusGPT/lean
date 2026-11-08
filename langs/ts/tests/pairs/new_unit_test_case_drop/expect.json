@@ -1,0 +1,6 @@
+{
+ "why": "lane hs-writer-route-fallback (design/hs-writer-route-fallback.md): a case that fails under lean's runner model is dropped alone, not the test. entry.ts parseEntry (unexported, through its exported caller loadEntry; jest, whose test imports the module once) throws an error naming a count its module keeps: lean draws every call on a fresh load, so each error case says `entry 1`, while in the test a case run after another sees a later count. Of the 5 cases kept, 3 fail the self-check; each is dropped in turn (the first failing one per run, its kills replayed on the cases left), and the 2 left (an error, a value) still complete the 3 statements every draw completed (lane w9et), so the test is kept, its record naming each dropped case and why. Before, one failing case refused the whole text (and the own route under an export fails the same way). LEAN_BREAK=hs-writer-case-drop: no test, as before.",
+ "candidateOnly": [
+  { "file": "entry.ts", "unit": "parseEntry", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "jest", "through": { "callers": ["loadEntry"] }, "statements": { "reached": 3, "missed": [], "unreached": [] }, "check": { "failed": 0, "world": 0 } }] }
+ ]
+}

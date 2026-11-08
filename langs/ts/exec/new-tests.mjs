@@ -640,6 +640,9 @@ const namesIn = (fn, names) => { let src; try { src = Function.prototype.toStrin
 export async function runTests({ candidate, aliases = [], unit, testFiles, texts = null, ms = 2000, seed = 1, load, graphWorld, options, mocks = false, observe = null, runnerKind = null, block = null, named = null }) {
   const records = [], summary = { files: 0, selected: 0, passed: 0, failed: 0, notModelled: 0, world: 0, unsettled: 0, skipped: 0, tests: 0 };
   const ran = []; // (lane hs-eval-units) the block's tests, each with its outcome, in the order the runner ran them
+  // (lane hs-writer-route-fallback) every selected test with its outcome, in run order: the writer's self-check drops the
+  // case whose test did not pass, not the text (new-test.mjs writeNewTest)
+  const outcomes = [];
   const cover = (file, reason, tests) => records.push({ kind: 'new:coverage', phase: 'test', file: path.basename(file), reason, ...(tests ? { tests } : {}) });
   for (const file of testFiles) {
     let text; try { text = texts?.get(file) ?? (await import('node:fs')).readFileSync(file, 'utf8'); } catch (e) { cover(file, `unreadable: ${e.message}`); continue; }
@@ -680,7 +683,7 @@ export async function runTests({ candidate, aliases = [], unit, testFiles, texts
       const scopes = chain(t.scope);
       const named = own ? inBlock(t, block.steps) : !!t.fn && (sel.all || namesIn(t.fn, sel.names) || importsIn(t.fn, sel.dynamic) || scopes.some((s) => [...s.hooks.beforeAll, ...s.hooks.beforeEach, ...s.hooks.afterEach].some((h) => namesIn(h, sel.names) || importsIn(h, sel.dynamic))));
       if (named) summary.selected++;
-      if (!t.fn) { if (named) { summary.skipped++; if (own) ran.push({ test: t.name, outcome: t.skipped ?? 'skip', ...(t.registeredOn ? { registeredOn: t.registeredOn } : {}) }); } continue; }
+      if (!t.fn) { if (named) { summary.skipped++; outcomes.push({ test: t.name, outcome: 'skipped' }); if (own) ran.push({ test: t.name, outcome: t.skipped ?? 'skip', ...(t.registeredOn ? { registeredOn: t.registeredOn } : {}) }); } continue; }
       env.trace.length = 0; env.pending.length = 0;
       if (observe) { observe.api.state.test = t.name; summary.tests++; }
       let outcome, after = false;
@@ -705,6 +708,7 @@ export async function runTests({ candidate, aliases = [], unit, testFiles, texts
       const world = broken('closed-test') ? null : tainted ?? (env.trace.length ? env.trace.slice(0, 3).map(({ op, path: p }) => `${op} ${p}`).join('; ') : null);
       if (env.trace.length && !tainted) tainted = `an earlier test or hook reached the world (${env.trace[0].op} ${env.trace[0].path})`;
       if (!named) continue;
+      outcomes.push({ test: t.name, outcome: world && !outcome.passed ? 'world' : outcome.passed ? 'passed' : outcome.unsettled ? 'unsettled' : outcome.gap ? 'not modelled' : 'failed', ...(outcome.passed ? {} : { why: world ? `the test reached the world (${world})` : outcome.gap ? `not modelled: ${outcome.gap}` : outcome.unsettled ? 'the test did not settle within its bound' : String(outcome.failed instanceof Failure ? outcome.failed.message : outcome.failed?.message ?? outcome.failed).slice(0, 200) }) });
       if (own) ran.push({ test: t.name, ...(t.registeredOn ? { registeredOn: t.registeredOn } : {}), outcome: world && !outcome.passed ? 'world' : outcome.passed ? 'passed' : outcome.unsettled ? 'unsettled' : outcome.gap ? 'not modelled' : 'failed', ...(world && !outcome.passed ? { world } : outcome.gap ? { gap: outcome.gap } : {}) });
       // (lane hs-own-location) a test that failed with entries on its trace (a hook's own reads among them: the beforeAll that
       // restates the env and imports the unit) is counted with the world, and its reason names the failure before the
@@ -724,5 +728,5 @@ export async function runTests({ candidate, aliases = [], unit, testFiles, texts
     if (worlds.length) cover(file, `the test reached the world${worlds[0].failed ? ` and failed (${worlds[0].failed})` : ''}: ${worlds[0].world}`, worlds.length);
     if (unsettled.length) cover(file, 'the test did not settle within its bound', unsettled.length);
   }
-  return { records, summary, ...(block ? { block: ran } : {}) };
+  return { records, summary, outcomes, ...(block ? { block: ran } : {}) };
 }
