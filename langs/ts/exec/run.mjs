@@ -53,7 +53,7 @@ import { netMode, netFlags, denyNetwork, networkDenied, deniedAttempts, sandboxE
 import { currentSandboxList, applyList, guardSpawn, spawnRefusals } from './sandbox-list.mjs';
 import { factMarks, factHook } from './callee-trace.mjs'; // the per-callee fact's record: every call site of the pair's files (lane w8e, callee-facts.mjs)
 import { noteSource } from './called.mjs';
-import { searchPlan, branchMarks, valueMarks, meetMarks, MEET_TIER, meetHeld, meetReceiver, meetPairOf, absorbPairOf, boundaryPairsOf, worldMeetChanges, worldListChanges, elementOf, fieldOf, unblockChanges, seenValue, outcomeOf, searchInputs, searchWorld, worldText, applyRecipe, changesOf, recipeText, changedLines, SEARCH_SHARE, REACH_CEILING } from './search.mjs';
+import { searchPlan, branchMarks, valueMarks, meetMarks, MEET_TIER, meetHeld, meetReceiver, meetPairOf, absorbPairOf, boundaryPairsOf, worldMeetChanges, worldListChanges, elementOf, fieldOf, unblockChanges, seenValue, outcomeOf, searchInputs, searchWorld, worldText, applyRecipe, changesOf, recipeText, changedLines, SEARCH_SHARE, REACH_CEILING, TURNS_CEILING } from './search.mjs';
 import { keepDifference, WITNESS_SITES, WITNESS_SHARE } from './sites.mjs';
 import { clockBound, boundNow } from './cpu-clock.mjs'; // (lane w9cx) every bound inside a unit's run reads CPU time of the thread
 import { pairRecords, recordDraw, compareRecords, agreementReason } from './behaviour.mjs'; // (lane w9ct) one behaviour record per side, compared (design/w9ct-behaviour-records.md)
@@ -2713,15 +2713,16 @@ async function runPairOnce(opts) {
   // (lane hs-unreached-budget, design/hs-unreached-budget.md) the unreached targets' turns: the input search stopped at its
   // stall bound or its share's clock with targets no input reached, and the unit's phases left seconds unspent; the search
   // goes on from where it stopped (search.mjs resume), aimed at the unreached targets in turns, within what is left of
-  // REACH_CEILING of the worker's process CPU (lean's reading of the project inside it), only with two draws' worth left (lane
-  // w9fd's fit), each try with two of the search's own tries' worth left: the margin under the unit's bound is the
-  // ceiling's, for the replay of a witness and the records. LEAN_BREAK=hs-unreached-budget: the search ends at its bound
+  // TURNS_CEILING of the unit's allowance in the worker's process CPU, only with two draws' worth left (lane w9fd's fit),
+  // each try with two of the search's own tries' worth left: the last tenth of the bound is the margin for the replay of
+  // a witness and the records. LEAN_BREAK=hs-unreached-budget: the search ends at its bound
   if (searchResume && (!diffs.length || reach) && !harnessAsk && !sawJsx && !extra.full && !broken('hs-unreached-budget')) {
-    // the ceiling in the worker's process CPU, as the parent's bound counts it (its helper threads inside: at the ceiling
-    // in the thread's CPU the process read a quarter more), turned into the thread's clock the search reads by their
-    // measured ratio
-    const proc = ((u) => (u.user + u.system) / 1000)(process.cpuUsage()), thread = boundNow();
-    const left = broken('cpu-bounds') ? unitMsAll * REACH_CEILING - thread : (unitMsAll * REACH_CEILING - proc) * Math.min(1, thread / Math.max(1, proc));
+    // TURNS_CEILING of the allowance the parent's bound enforces (boundedChild: the unit's seconds, plus lean's own reading
+    // of the project's types and each call at its own bound, crumb.reading and crumb.timedOut), in the worker's process
+    // CPU as that bound counts it (its helper threads inside: at the ceiling in the thread's CPU the process read a
+    // quarter more), turned into the thread's clock the search reads by their measured ratio
+    const proc = ((u) => (u.user + u.system) / 1000)(process.cpuUsage()), thread = boundNow(), allowance = unitMsAll + (broken('w9ee-reading-bound') ? 0 : crumb.reading * 1000) + crumb.timedOut * ms;
+    const left = broken('cpu-bounds') ? unitMsAll * REACH_CEILING - thread : (allowance * TURNS_CEILING - proc) * Math.min(1, thread / Math.max(1, proc));
     if (left > 2 * meanDraw && left > 0) {
       step('unreached turns');
       let r = null;
