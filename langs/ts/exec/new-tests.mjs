@@ -306,7 +306,10 @@ function nodeMock(vi, modules) {
     const f = function (...args) {
       const k = calls.length, impl = once.has(k) ? once.get(k) : base; once.delete(k);
       const call = { arguments: args, this: this, result: undefined, error: undefined };
-      try { call.result = impl ? Reflect.apply(impl, this, args) : undefined; } catch (e) { call.error = e; calls.push(call); throw e; }
+      // (lane hs-package-class, design/hs-package-class.md) a mock called with `new` constructs its implementation, as node's mock
+      // does (Reflect.construct): an arrow function is no constructor, so a test that answers a construction with one fails
+      // here as under node. LEAN_BREAK=hs-package-class: applied, as before
+      try { call.result = impl ? (new.target && !broken('hs-package-class') ? Reflect.construct(impl, args, new.target) : Reflect.apply(impl, this, args)) : undefined; } catch (e) { call.error = e; calls.push(call); throw e; }
       calls.push(call); return call.result;
     };
     f.mock = { calls, callCount: () => calls.length, mockImplementation: (g) => { base = g; }, mockImplementationOnce: (g, onCall) => { once.set(onCall ?? calls.length, g); }, resetCalls: () => { calls.length = 0; }, restore: () => { base = first; once.clear(); } };

@@ -1,0 +1,6 @@
+{
+ "why": "lane hs-package-class (design/hs-package-class.md), the node:test dialect: the package's manifest runs `node --test --experimental-test-module-mocks`, so the class a unit constructs (`new StoreClient({ region, retries: 2 })` of store-client, declared and not installed) is a member of node:test's module mock (`mock.module`, `mock.fn()`), each construction answered by a constructible implementation (`function (...args) { ... }`, never an arrow: node's mock constructs its implementation, and the runner model now does so too) returning the instance's literal, its constructions asserted through `mock.calls[k].arguments`. Before (da8399dff8) every case was refused (`a class of the package constructed`), no test. LEAN_BREAK=hs-package-class: refused again, no test.",
+ "candidateOnly": [
+  { "file": "label.mjs", "unit": "labelOf", "verdict": "NEW", "project": false, "records": [{ "kind": "new:proposed-test", "dialect": "node:test", "text": "inTurn(stub_store_client.StoreClient, function (...args) {", "statements": { "missed": [] }, "check": { "failed": 0, "world": 0 } }] }
+ ]
+}
