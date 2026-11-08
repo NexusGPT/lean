@@ -176,7 +176,11 @@ function isA(err, cls) {
   return false;
 }
 class Gap extends Error { constructor(what) { super(`not modelled: ${what}`); this.gap = what; } }
-class Failure extends Error { constructor(message) { super(message); this.name = 'AssertionError'; } }
+// (lane hs-literal-redraw, design/hs-literal-redraw.md) a failed assertion carries its place among the test's assertions
+// (`index`: the runner's count at the throw, less one) and, for a value matcher (toBe, toEqual, toStrictEqual,
+// toBeUndefined, toBeNull; node:assert's equal forms), the value the test's run gave (`actual`): runTests reports both,
+// so the writer can state a case on the value its own test's run gives (new-test.mjs reobserve)
+class Failure extends Error { constructor(message, at = null) { super(message); this.name = 'AssertionError'; if (at) { this.index = at.index; if (Object.hasOwn(at, 'actual')) this.actual = at.actual; } } }
 
 // ---- equality, as the runners define it (toEqual: recursive, undefined members ignored; toStrictEqual: they count) ----
 const tagOf = (v) => Object.prototype.toString.call(v);
@@ -247,14 +251,14 @@ function makeExpect(state) {
   const asym = (test) => ({ [ASYM]: test });
   function expect(actual, message) {
     const build = (negate, mode) => {
-      const assert = (pass, text) => { state.assertions++; if (pass === negate) throw new Failure(`${message ? message + ': ' : ''}expected ${show(actual)} ${negate ? 'not ' : ''}${text}`); };
+      const assert = (pass, text, valued = false) => { state.assertions++; if (pass === negate) throw new Failure(`${message ? message + ': ' : ''}expected ${show(actual)} ${negate ? 'not ' : ''}${text}`, { index: state.assertions - 1, ...(valued && !negate ? { actual } : {}) }); }; // (lane hs-literal-redraw) a value matcher's actual value
       const thrownBy = (fn) => { if (typeof fn !== 'function') throw new Failure(`expected a function, got ${show(fn)}`); try { fn(); } catch (e) { return { threw: true, error: e }; } return { threw: false }; };
       const m = {
-        toBe: (e) => assert(Object.is(actual, e), `to be ${show(e)}`),
-        toEqual: (e) => assert(equals(actual, e, false), `to equal ${show(e)}`),
-        toStrictEqual: (e) => assert(equals(actual, e, true), `to strictly equal ${show(e)}`),
-        toBeNull: () => assert(actual === null, 'to be null'),
-        toBeUndefined: () => assert(actual === undefined, 'to be undefined'),
+        toBe: (e) => assert(Object.is(actual, e), `to be ${show(e)}`, true),
+        toEqual: (e) => assert(equals(actual, e, false), `to equal ${show(e)}`, true),
+        toStrictEqual: (e) => assert(equals(actual, e, true), `to strictly equal ${show(e)}`, true),
+        toBeNull: () => assert(actual === null, 'to be null', true),
+        toBeUndefined: () => assert(actual === undefined, 'to be undefined', true),
         toBeDefined: () => assert(actual !== undefined, 'to be defined'),
         toBeTruthy: () => assert(!!actual, 'to be truthy'),
         toBeFalsy: () => assert(!actual, 'to be falsy'),
@@ -275,7 +279,7 @@ function makeExpect(state) {
         toThrow: (e) => {
           const r = thrownBy(actual); const err = r.error; const msg = err && typeof err === 'object' ? String(err.message) : String(err);
           const ok = r.threw && (e === undefined || (typeof e === 'string' ? (e === '' && state.runnerKind === 'vitest' ? msg === '' : msg.includes(e)) : e instanceof RegExp || tagOf(e) === '[object RegExp]' ? e.test(msg) : typeof e === 'function' ? isA(err, e) : e && typeof e === 'object' ? msg === e.message : false));
-          state.assertions++; if (ok === negate) throw new Failure(`expected the function ${negate ? 'not ' : ''}to throw${e === undefined ? '' : ' ' + expectedShown(e)}${r.threw ? `; it threw ${show(err)}` : '; it returned'}`);
+          state.assertions++; if (ok === negate) throw new Failure(`expected the function ${negate ? 'not ' : ''}to throw${e === undefined ? '' : ' ' + expectedShown(e)}${r.threw ? `; it threw ${show(err)}` : '; it returned'}`, { index: state.assertions - 1 });
         },
       };
       m.toThrowError = m.toThrow;
@@ -316,12 +320,12 @@ function makeExpect(state) {
   return new Proxy(expect, { get: (t, k) => (Object.hasOwn(t, k) || k === 'prototype' || typeof k === 'symbol' ? t[k] : (() => { throw new Gap(`expect.${String(k)}`); })) });
 }
 function makeAssert(state) { // node:assert, the part tests read
-  const fail = (pass, text) => { state.assertions++; if (!pass) throw new Failure(text); };
+  const fail = (pass, text, valued = undefined) => { state.assertions++; if (!pass) throw new Failure(text, { index: state.assertions - 1, ...(valued ? { actual: valued.actual } : {}) }); }; // (lane hs-literal-redraw) an equal form's actual value
   const a = (v, msg) => fail(!!v, msg ?? `expected ${show(v)} to be truthy`);
   Object.assign(a, {
     ok: a, equal: (x, y, msg) => fail(x == y, msg ?? `expected ${show(x)} == ${show(y)}`), notEqual: (x, y, msg) => fail(x != y, msg ?? `expected ${show(x)} != ${show(y)}`),
-    strictEqual: (x, y, msg) => fail(Object.is(x, y), msg ?? `expected ${show(x)} to be ${show(y)}`), notStrictEqual: (x, y, msg) => fail(!Object.is(x, y), msg ?? `expected ${show(x)} not to be ${show(y)}`),
-    deepEqual: (x, y, msg) => fail(equals(x, y, false), msg ?? `expected ${show(x)} to deep-equal ${show(y)}`), deepStrictEqual: (x, y, msg) => fail(equals(x, y, true), msg ?? `expected ${show(x)} to deep-strict-equal ${show(y)}`),
+    strictEqual: (x, y, msg) => fail(Object.is(x, y), msg ?? `expected ${show(x)} to be ${show(y)}`, { actual: x }), notStrictEqual: (x, y, msg) => fail(!Object.is(x, y), msg ?? `expected ${show(x)} not to be ${show(y)}`),
+    deepEqual: (x, y, msg) => fail(equals(x, y, false), msg ?? `expected ${show(x)} to deep-equal ${show(y)}`, { actual: x }), deepStrictEqual: (x, y, msg) => fail(equals(x, y, true), msg ?? `expected ${show(x)} to deep-strict-equal ${show(y)}`, { actual: x }),
     notDeepStrictEqual: (x, y, msg) => fail(!equals(x, y, true), msg ?? `expected ${show(x)} not to deep-strict-equal ${show(y)}`),
     throws: (fn, e, msg) => { let threw = false, err; try { fn(); } catch (x) { threw = true; err = x; } fail(threw && (e === undefined || typeof e === 'string' || (typeof e === 'function' ? isA(err, e) : e instanceof RegExp ? e.test(String(err?.message)) : true)), msg ?? (typeof e === 'string' ? e : `expected the function to throw${threw ? ' ' + expectedShown(e) : ''}`)); },
     match: (s, re, msg) => fail(typeof s === 'string' && re.test(s), msg ?? `expected ${show(s)} to match ${re}`),
@@ -628,6 +632,9 @@ const importsIn = (fn, specs) => { if (!specs.length) return false; let src; try
 const platformGlobal = (e) => { if (broken('platform-gap')) return null; try { const m = e && e.name === 'ReferenceError' && /^([A-Za-z_$][\w$]*) is not defined$/.exec(String(e.message)); return m && m[1] in globalThis ? m[1] : null; } catch { return null; } };
 const namesIn = (fn, names) => { let src; try { src = Function.prototype.toString.call(fn.source ?? fn); } catch { return true; } return [...names].some((n) => new RegExp(`(?<![\\w$.])${n.replace(/\$/g, '\\$')}(?![\\w$])`).test(src)); };
 
+// (lane hs-literal-redraw) a failed assertion's place among the test's assertions and the value its run gave, rendered by
+// value (fake.mjs render: a value of lean's world stays a `$fake`, a function a `$fn` handle)
+const failedAt = (e) => { if (!(e instanceof Failure) || !Number.isInteger(e.index)) return {}; let actual; try { actual = Object.hasOwn(e, 'actual') ? { actual: render(e.actual) } : {}; } catch { actual = {}; } return { index: e.index, ...actual }; };
 // run every test file's tests in their order (a file's tests share its module state, as the runners run them), report
 // the ones that name the unit
 // (lane w9cz, exec/observed.mjs) `observe`: { slot, api } runs the files as an observation of the unit's calls: every test
@@ -637,7 +644,10 @@ const namesIn = (fn, names) => { let src; try { src = Function.prototype.toStrin
 // not modelled under the observation either, as it is not for the PR-test records
 // `runnerKind` (lane w9cs3): the runner whose reading of a matcher differs where the runners differ (vitest reads
 // `toThrow("")` as an empty message, vitest#6618; jest as any message); null: jest's reading, as before
-export async function runTests({ candidate, aliases = [], unit, testFiles, texts = null, ms = 2000, seed = 1, load, graphWorld, options, mocks = false, observe = null, runnerKind = null, block = null, named = null }) {
+// `reach` (lane hs-literal-redraw): the unit's statement keys (new-unit.mjs newUnitProbes): each outcome then names the
+// statements the test's run completed (`reached`), read from the candidate's probes, which record into the run's
+// `env.siteState.hits` while it is a Set: one set per test, from its hooks to its end
+export async function runTests({ candidate, aliases = [], unit, testFiles, texts = null, ms = 2000, seed = 1, load, graphWorld, options, mocks = false, observe = null, runnerKind = null, block = null, named = null, reach = null }) {
   const records = [], summary = { files: 0, selected: 0, passed: 0, failed: 0, notModelled: 0, world: 0, unsettled: 0, skipped: 0, tests: 0 };
   const ran = []; // (lane hs-eval-units) the block's tests, each with its outcome, in the order the runner ran them
   // (lane hs-writer-route-fallback) every selected test with its outcome, in run order: the writer's self-check drops the
@@ -687,6 +697,7 @@ export async function runTests({ candidate, aliases = [], unit, testFiles, texts
       env.trace.length = 0; env.pending.length = 0;
       if (observe) { observe.api.state.test = t.name; summary.tests++; }
       let outcome, after = false;
+      const hitsWas = env.siteState?.hits ?? null; if (reach && env.siteState) env.siteState.hits = new Set(); // (lane hs-literal-redraw) the test's own statements
       try {
         for (const s of scopes) if (!s.ran) { s.ran = true; for (const h of s.hooks.beforeAll) await call(h); }
         for (const s of scopes) for (const h of s.hooks.beforeEach) await call(h);
@@ -705,10 +716,11 @@ export async function runTests({ candidate, aliases = [], unit, testFiles, texts
       // so a failed test leaves the next one the state the runner leaves; the failure stands. LEAN_BREAK=new-test-world-stubs:
       // they run after a passing test only, as before
       if (!after && !broken('new-test-world-stubs') && (outcome.failed || outcome.gap)) for (const s of [...scopes].reverse()) for (const h of s.hooks.afterEach) { try { await call(h); } catch { /* the test's own failure is its outcome */ } }
+      const reached = reach && env.siteState?.hits ? reach.filter((t) => env.siteState.hits.has(t)) : null; if (reach && env.siteState) env.siteState.hits = hitsWas;
       const world = broken('closed-test') ? null : tainted ?? (env.trace.length ? env.trace.slice(0, 3).map(({ op, path: p }) => `${op} ${p}`).join('; ') : null);
       if (env.trace.length && !tainted) tainted = `an earlier test or hook reached the world (${env.trace[0].op} ${env.trace[0].path})`;
       if (!named) continue;
-      outcomes.push({ test: t.name, outcome: world && !outcome.passed ? 'world' : outcome.passed ? 'passed' : outcome.unsettled ? 'unsettled' : outcome.gap ? 'not modelled' : 'failed', ...(outcome.passed ? {} : { why: world ? `the test reached the world (${world})` : outcome.gap ? `not modelled: ${outcome.gap}` : outcome.unsettled ? 'the test did not settle within its bound' : String(outcome.failed instanceof Failure ? outcome.failed.message : outcome.failed?.message ?? outcome.failed).slice(0, 200) }) });
+      outcomes.push({ test: t.name, outcome: world && !outcome.passed ? 'world' : outcome.passed ? 'passed' : outcome.unsettled ? 'unsettled' : outcome.gap ? 'not modelled' : 'failed', ...(outcome.passed ? {} : { why: world ? `the test reached the world (${world})` : outcome.gap ? `not modelled: ${outcome.gap}` : outcome.unsettled ? 'the test did not settle within its bound' : String(outcome.failed instanceof Failure ? outcome.failed.message : outcome.failed?.message ?? outcome.failed).slice(0, 200) }), ...failedAt(outcome.failed), ...(reached ? { reached } : {}) }); // (lane hs-literal-redraw) the failing assertion's place and actual value, the statements completed
       if (own) ran.push({ test: t.name, ...(t.registeredOn ? { registeredOn: t.registeredOn } : {}), outcome: world && !outcome.passed ? 'world' : outcome.passed ? 'passed' : outcome.unsettled ? 'unsettled' : outcome.gap ? 'not modelled' : 'failed', ...(world && !outcome.passed ? { world } : outcome.gap ? { gap: outcome.gap } : {}) });
       // (lane hs-own-location) a test that failed with entries on its trace (a hook's own reads among them: the beforeAll that
       // restates the env and imports the unit) is counted with the world, and its reason names the failure before the
