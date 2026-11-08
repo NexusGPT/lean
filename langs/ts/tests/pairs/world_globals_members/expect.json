@@ -71,6 +71,40 @@
   },
   {
    "file": "run.ts",
+   "unit": "agentLength",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "text": "Object.defineProperty(navigator, \"userAgent\"",
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  },
+  {
+   "file": "run.ts",
+   "unit": "titleOr",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "text": "Object.defineProperty(document, \"title\"",
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  },
+  {
+   "file": "run.ts",
    "unit": "canCopy",
    "verdict": "NEW",
    "project": true,

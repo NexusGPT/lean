@@ -52,6 +52,15 @@ lean's writer could not restate any of them:
    requests must have restated answers. Then the case is judged on what the walk read, and the rest of the reach by the
    case's own trace, as worldOf does (w9ek). LEAN_BREAK=hs-world-globals-package-free.
 
+4. **`typeof` of a platform object is no stop where the environment holds it** (new-unit.mjs platformTrap
+   `platformTypeof`). Under a browser kind, `typeof navigator` and `typeof document` read `'object'` on every input:
+   lean's typed fake is a plain object, and jsdom's or a browser's object is too (w9co: "the host is a browser on every
+   input"). Before rule 1, `typeof navigator` named an intrinsic and never stopped the walk. Once navigator was a platform
+   object, every guard `typeof navigator !== 'undefined'` became a `names navigator` stop, and the dev corpus measured it:
+   three.js#34379 `GLTFMaterialsDiffuseRoughnessExtension.constructor` and `.getMaterialType` lost their proposed tests
+   (GLTFLoader's parser reads `typeof navigator`). Under node the object is absent and the reading stays the stop.
+   LEAN_BREAK=hs-world-globals-typeof.
+
 None of the rules names a file, a repository or a global. The set comes from the declaration file and the sandbox's own
 table. The primitive test reads the declared type.
 
@@ -77,10 +86,12 @@ table. The primitive test reads the declared type.
 
 - `world_globals_members` (vitest jsdom): `columns` (agent.ts: `const MOBILE = /Mobi|Android/i.test(navigator.userAgent)`
   at load), `label` (title.ts: `const BASE = document.title` at load), `locale` and `online` (navigator.language and
-  navigator.onLine at run) each get a proposed test that defines the member, self-check passing. `canCopy`
+  navigator.onLine at run), `agentLength` and `titleOr` (`typeof navigator` / `typeof document` guards, then a member
+  read) each get a proposed test that defines the member, self-check passing. `canCopy`
   (`navigator.clipboard`, an object) stays refused. Base 278b051da2: the four refused. Under
   `hs-world-globals-engine-objects`: columns, locale and online are refused. Under `hs-world-globals-member`: all four are
-  refused.
+  refused. On the base agentLength and titleOr are refused too; under `hs-world-globals-typeof` they stop at `names
+  navigator` / `names document`.
 - `world_globals_node` (vitest node): `heading` stops at `names document`, the same on the base and under every row.
 - `tests/hs-world-globals.mjs`: the set, platformMember, and loadsOf's package-free bound (21 checks; `--break` fails 7).
 

@@ -12,3 +12,13 @@ export function online(n: number): number {
 export function canCopy(n: number): number {
   return navigator.clipboard ? n + 1 : n;
 }
+
+// `typeof` of a platform object the environment holds: `'object'` on every input, no stop; its member then read at run
+export function agentLength(n: number): string {
+  if (typeof navigator === 'undefined') return 'none';
+  return navigator.userAgent.length > n ? 'long' : 'short';
+}
+
+export function titleOr(fallback: string): string {
+  return typeof document !== 'undefined' && document.title ? document.title : fallback;
+}

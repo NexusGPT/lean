@@ -1634,7 +1634,12 @@ const worldGlobal = (name) => isWorldGlobal(name) || (name === 'Buffer' && broke
 // storage, the platform's objects): a naming through a trap is a request the run records, never a stop.
 // LEAN_BREAK=w9cs-world-trap: every naming of one is the stop, as before
 // (lane hs-newcode-load) `used`: the naming is a trap use, directly or through a const alias (unitWalk aliasTrap)
-const platformTrap = (n, used = trapUse(n)) => used && (platformAnswered(n.text) ? BEHAVIOURAL && !broken('w9co-platform-reach') && hostObjects(activeReading) && trapAnswered(n.text) : trapAnswered(n.text));
+// (lane hs-world-globals, design/hs-world-globals.md) `typeof <platform object>` where the environment holds the platform's
+// objects reads `'object'` on every input, in lean's sandbox (the typed fake) and in the runner's (jsdom's, a browser's)
+// alike: no world value, so no stop (`if (typeof navigator !== 'undefined')`, three.js GLTFLoader's parser). Under node
+// the object is absent and the reading stays the stop, as before. LEAN_BREAK=hs-world-globals-typeof: the stop, as before
+const platformTypeof = (n) => !broken('hs-world-globals-typeof') && !!n.parent && ts.isTypeOfExpression(n.parent) && platformAnswered(n.text);
+const platformTrap = (n, used = trapUse(n)) => (used || platformTypeof(n)) && (platformAnswered(n.text) ? BEHAVIOURAL && !broken('w9co-platform-reach') && hostObjects(activeReading) && trapAnswered(n.text) : trapAnswered(n.text));
 // (lane w9bg) `process.env.NAME` (or `process.env[k]`): a member read of the environment, a trap that answers the
 // variable (fake.mjs, process model), which a test stubs by its value (new-test.mjs surfaceOf `env`); the global named
 // so is no world value read without a trap. LEAN_BREAK=new-test-env: every naming of process is world, as before
