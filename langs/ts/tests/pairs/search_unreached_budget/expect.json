@@ -1,0 +1,22 @@
+{
+ "why": "The unreached targets' turns (exec/search.mjs searchInputs resume; exec/run.mjs runPair; design/hs-unreached-budget.md). grade's changed statement runs only for a count past the safe integers (`r.a7 - 1 === r.a7`) with another count exact; no literal of the unit spells such a count and no draw of the 30 takes it, so the input search reaches the gate only among the number edges of the twenty counts, after every count's first edges were tried: on ff342b76f8 and under LEAN_BREAK=hs-unreached-budget the search stops at its stall bound (30 tries since its last new target, 4 of 8 targets) with the unit at under 2 s of its 90 s ceiling: PASS-bounded (`no input completes line 29`). With the rule the search goes on with the seconds the unit left, the unreached targets one turn each per round; in its second round a7 takes -2^53 (one of the number edges) and the returned texts differ: WITNESS (source: search).",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "grade": "WITNESS"
+ },
+ "bUnder": {
+  "LEAN_BREAK=hs-unreached-budget": {
+   "grade": "PASS-bounded"
+  }
+ },
+ "break": [
+  {
+   "mechanism": "hs-unreached-budget",
+   "b": {
+    "grade": "PASS-bounded"
+   }
+  }
+ ]
+}
