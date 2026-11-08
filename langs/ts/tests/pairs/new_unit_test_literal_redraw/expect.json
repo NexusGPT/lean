@@ -1,7 +1,46 @@
 {
- "why": "lane hs-literal-redraw (design/hs-literal-redraw.md): a case re-drawn on its literals. nodes.ts reads a Shape of shape-kit (declared, not installed), a type lean cannot read, so every draw is admitted only through a stand-in: on lean's handle `String(shape.name)` is the handle's own text and `shape.size` a callable member, on the literal the test builds from lean's reads (`{ name: {}, size: ... }`) neither, so lane w9eb's re-observation drops every case whose outcome rests on them (standInOutcome) and the one case left misses the branch only the dropped cases completed: below the bar, no test (nodeOf directly, nodeMaker through the function it hands out, its drive form outcomes). With the rule the test's own run under the runner model reports the failing assertion's index and the value it gave (new-tests.mjs Failure/runTests), the writer replaces that value (the outcome, a drive form's outcome) and checks again: the case is kept `literal`, its reached statements its passing run's probes, the bar read on them (the branch only lean's handles completed is unreached, not missed), the record names the re-drawn values, and its mutants are judged by its test's run against each mutant (3 of 6 killed). LEAN_BREAK=hs-literal-redraw: the cases are dropped, below the bar, no test, as before. LEAN_BREAK=hs-literal-redraw-kills: the literal case's mutants are replayed on lean's handles, whose outcome the case no longer asserts, so every mutant counts as killed (6 of 6, `a different outcome`).",
+ "why": "lane hs-literal-redraw (design/hs-literal-redraw.md), redesigned by lane hs-coerced-handles (design/hs-coerced-handles.md): a case re-drawn on its literals. nodes.ts reads a Shape of shape-kit (declared, not installed), a type lean cannot read, so every draw is admitted only through a stand-in, whose member `kind` lean answers with one more handle, a function. The unit's branch takes a member that holds an object or a function (not a list, a flag or nothing), and returns the member's kind: on lean's handle `function`, on the literal the test builds from lean's reads (`{ kind: {} }`) `object`. The literal takes the same branch, so the case reaches the branch's statement (line 14) on the literal as on the handle, and no case passes there un-redrawn (lean's other answers, null, a list, a flag, take the other branch). With the rule the case is re-drawn to what the test's run gives (`of: \"object\"`), kept, and the test reaches every statement. LEAN_BREAK=hs-literal-redraw: the cases are dropped, line 14 missed, below the bar, no test, as before. The literal's place is a member of a type lean cannot resolve, which admits an object (`any`): rule 2 of lane hs-coerced-handles (the re-draw's type guard) lets it re-draw.",
  "candidateOnly": [
-  { "file": "nodes.ts", "unit": "nodeOf", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "toEqual({ id: 1, kind: \"plain\", label: \"[object Object]\"", "check": { "failed": 0, "world": 0 }, "statements": { "missed": [], "unreached": [14] }, "mutants": { "planted": 6, "killed": 3 }, "reobserved": { "dropped": 0, "redrawn": 10 } }] },
-  { "file": "nodes.ts", "unit": "nodeMaker", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "expect(out(0)).toEqual({ id: 1, kind: \"plain\", label: \"[object Object]\"", "check": { "failed": 0, "world": 0 }, "statements": { "missed": [] }, "mutants": { "planted": 6, "killed": 3 } }] }
+  {
+   "file": "nodes.ts",
+   "unit": "nodeOf",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "text": "const input_arg0 = { kind: {} };\n    expect(nodeOf(input_arg0)).toEqual({ id: 1, of: \"object\" });",
+     "check": {
+      "failed": 0,
+      "world": 0
+     },
+     "statements": {
+      "missed": [],
+      "unreached": []
+     }
+    }
+   ]
+  },
+  {
+   "file": "nodes.ts",
+   "unit": "nodeMaker",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "text": "expect(out(0)).toEqual({ id: 1, of: \"object\", scale: 0 });",
+     "check": {
+      "failed": 0,
+      "world": 0
+     },
+     "statements": {
+      "missed": []
+     }
+    }
+   ]
+  }
  ]
 }

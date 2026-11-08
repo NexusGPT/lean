@@ -1330,7 +1330,7 @@ async function memberCall({ file, kind, spec, ctor, seed, i, step, options, ms, 
     env.argPool = ctorArgs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake);
     try { self = guardedCall(env, () => Reflect.construct(Cls, ctor.spec ? argsFor(ctor.spec, ctorArgs) : []), ms); }
     catch (e) { env.answers = null; return { skip: 'ctorThrew', error: String(e?.message ?? e).slice(0, 120), loaded }; }
-    receiver = { kind, class: spec.className, args: ctorShown };
+    receiver = { kind, class: spec.className, args: ctorShown }; if (ctor.spec?.declared) Object.defineProperty(receiver, 'declared', { value: ctor.spec.declared }); // (lane hs-coerced-handles) the constructor's declared parameters, the places of its handles (new-test.mjs placeOf); not enumerable: the record is unchanged
   } else {
     // the object: the prototype's own members are the class's; a field the method reads is drawn by its declared type
     // (as pickUnit's proxy draws it) and entered as the receiver's answer; a field the call writes is the object's own

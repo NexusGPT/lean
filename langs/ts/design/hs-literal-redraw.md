@@ -69,3 +69,12 @@ nodeOf and nodeMaker are below the bar again, as on the base. A pair needs a sta
 handles and the re-drawn ones reach on their literals (the id's 82 and 84), with no case passing un-redrawn there.
 
 `tests/pairs/new_unit_test_literal_redraw` (nodes.ts: `nodeOf` directly, `nodeMaker` through the function it hands out).
+
+## Lane hs-coerced-handles (design/hs-coerced-handles.md)
+
+A handle the unit coerced is restated by lean's coercion answer (no more `"[object Object]"` re-draws: the pairs
+route_fallback and stand_in_members now pass un-redrawn on their coerced values), and the re-draw runs only when every
+handle restated as an object or list literal stands where its declared type admits one (`literalPlaceRefused`): a
+handle a stub or the load made, a drive's argument, a primitive-typed place refuse it. The pair of this lane was
+redesigned there (a member's kind, `function` on lean's handle, `object` on the literal, same branch), red under
+LEAN_BREAK=hs-literal-redraw; the masked row hs-load-closers-2-load-numbering is red again.

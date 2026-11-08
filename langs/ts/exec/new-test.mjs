@@ -351,6 +351,7 @@ function inputOf(a, handles) {
   const refuse = (why) => ({ refused: `${a.op} ${a.path}: ${why}` });
   const rest = a.path.slice(root.length);
   if (a.op === 'list') { const segs = lists ? segmentsOf(rest) : null; return segs ? { kind: 'input', root, segs, size: a.size } : refuse('a list of an argument read through a call'); }
+  if (a.op === 'coerce') { const segs = rest ? segmentsOf(rest) : []; return segs ? { kind: 'input', root, segs } : refuse('a member of an argument coerced through a call'); } // (lane hs-coerced-handles) the handle, or a member of it, coerced to lean's seeded primitive
   if (!rest) return refuse('an argument the unit calls (a handed function: lane w9am)');
   const segs = lists ? segmentsOf(rest) : /^\.[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/.test(rest) ? rest.slice(1).split('.') : null;
   if (!segs) return refuse('a member of an argument read by index or through a call');
@@ -413,7 +414,7 @@ function pastRunner(trace, surface) {
 // `spied` (lane w9as): the calls of a callback the test passes a spy for (lane w9am) are the spy's, not a stub's
 // `c.runner` (lane w9cs3): the runner's surface (runnerSurfaceOf) is the runner's, not a stub's
 const ofSpy = (a, spied) => a.op === 'call' && spied.has(a.path);
-const worldBeyond = (c, spied) => c.world && { ...c.world, trace: pastRunner(c.world.trace, c.runner).filter((t) => !ofSpy(t, spied)), answers: c.world.answers.filter((a) => !ofSpy(a, spied) && !ofRunner(a.path, c.runner)) };
+const worldBeyond = (c, spied) => c.world && { ...c.world, trace: pastRunner(c.world.trace, c.runner).filter((t) => !ofSpy(t, spied)), answers: c.world.answers.filter((a) => !ofSpy(a, spied) && !ofRunner(a.path, c.runner) && (a.op !== 'coerce' || !broken('hs-coerced-handles'))) }; // (lane hs-coerced-handles) LEAN_BREAK=hs-coerced-handles: a coercion is no answer, as before
 // ----- (lane w9cs3, design/w9cs3-writer-world.md rule 2) every other answered call becomes the test's stub -----
 // A call (or `new`) of a surface the test stubs that lean's world answered with a fresh handle (a package the checkout
 // lacks: its factory's client, `createClient()#1`; a member of a handle answered so in turn) is restated as that handle's
@@ -596,6 +597,7 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
   const takeLoadMade = (p) => { const m = madeAtLoad(p); if (m && !made.includes(m.path)) { made.push(m.path); c.loadMade.push(m); } };
   for (const t of w.trace) takeLoadMade(t.path);
   for (const [k, a] of w.answers.entries()) {
+    if (a.op === 'coerce') { const s = inputOf(a, [...handles, ...made]); if (s && !s.refused) answers.push({ ...s, op: 'coerce', path: a.path, via: a.via, args: [], shown: a.shown }); continue; } // (lane hs-coerced-handles) a coercion of a handle the test restates is its literal's (inputsOf); of another, no request, as before
     if (isNavigation(a, w.answers.slice(k + 1))) continue;
     if (isOutput(a) || heldOutput(a)) continue;
     // (lane w9ec) a read below a handle the test restates (an input's, one the world made) is that handle's, before a load
@@ -895,6 +897,7 @@ function inputsOf(c, D, before, targets, out, typed = false) {
   for (const h of [...handles, ...(c.made ?? []), ...driveArgHandles(c.drives)]) if (!roots.has(h)) roots.set(h, []); // (lane w9cs3) a handle the world answered, restated as an input's is; (lane hs-drive-args) a drive's argument, read or not
   const names = new Map([...roots.keys()].map((r) => [r, inputName(r)]));
   const restated = new Map(); // (lane w9ec) a handle inside a literal (an element, a member held), by its path: the expression that reaches it
+  const objects = new Map(); Object.defineProperty(c, 'restatedObjects', { value: objects, configurable: true, writable: true }); // (lane hs-coerced-handles) the handles restated as object (or list) literals: the re-draw's type guard (writeRoute redraw)
   for (const [root, as] of [...roots].sort((x, y) => y[0].length - x[0].length)) { // an inner handle first: an outer one may hold it
     // a node: its members by name and its elements by index (`$node`), and (lane w9ec) the list's shape read (`$size`)
     const tree = { $node: {}, $path: root };
@@ -902,6 +905,7 @@ function inputsOf(c, D, before, targets, out, typed = false) {
       const segs = a.segs; let node = tree;
       for (const sgm of a.op === 'list' ? segs : segs.slice(0, -1)) { const next = node.$node[sgm] ??= { $node: {}, $path: pathOf(node.$path, sgm) }; if (!next.$node) throw new Error(`${a.path}: a member read both as a value and through`); node = next; }
       if (a.op === 'list') { node.$size = Math.max(node.$size ?? 0, a.size); continue; }
+      if (a.op === 'coerce') { for (const sgm of segs) { node = node.$node[sgm] ??= { $node: {}, $path: pathOf(node.$path, sgm) }; if (!node.$node) throw new Error(`${a.path}: a member read both as a value and coerced`); } (node.$coerce ??= []).push(a); out.stubs++; continue; } // (lane hs-coerced-handles)
       const last = segs.at(-1), have = node.$node[last];
       if (a.held) { if (have && !have.$node) throw new Error(`${a.path}: a member read both as a value and as a handle`); if (!have) { node.$node[last] = { $node: {}, $path: pathOf(node.$path, last) }; out.stubs++; } continue; } // (lane w9ec) a handle held unread
       if (a.op === 'get') { if (have && !Object.hasOwn(have, '$value')) throw new Error(`${a.path}: a member read both as a value and as a handle`); if (!have) { node.$node[last] = { $value: a.shown.returns }; out.stubs++; } }
@@ -920,12 +924,15 @@ function inputsOf(c, D, before, targets, out, typed = false) {
       targets.push({ plain: rec, answers: v.$calls });
       return `(...args) => { ${rec}.calls.push(args); const next = ${rec}.answers.shift(); if (!next) throw new Error(${JSON.stringify(`${expr}: called past the answers the test holds`)}); return next(...args); }`;
     };
-    const named = (entries, at) => `{ ${entries.map(([k, v]) => `${/^[A-Za-z_$][\w$]*$/.test(k) ? k : JSON.stringify(k)}: ${item(k, v, `${at}.${k}`)}`).join(', ')} }`.replace('{  }', '{}');
+    const named = (entries, at, extra = []) => `{ ${[...entries.map(([k, v]) => `${/^[A-Za-z_$][\w$]*$/.test(k) ? k : JSON.stringify(k)}: ${item(k, v, `${at}.${k}`)}`), ...extra].join(', ')} }`.replace('{  }', '{}');
     // (lane w9ec) a node read as a list (its shape, or an element by index) is an array of its elements, each restated by
     // its own reads (an element never read is an empty object), its members by name assigned onto the array
     const print = (node, at) => {
       const entries = Object.entries(node.$node), index = entries.filter(([k]) => /^\d+$/.test(k));
-      if (node.$size === undefined && !index.length) return named(entries, at);
+      const co = coercionsOf(node, typed);
+      if (co.primitive !== undefined && !entries.length && node.$size === undefined) { objects.set(node.$path, 'primitive'); return co.primitive; } // (lane hs-coerced-handles) nothing read of it but its coercion: the primitive lean answered
+      objects.set(node.$path, node.$size !== undefined || index.length ? 'list' : 'object'); // (lane hs-coerced-handles) a handle restated as an object literal, by its path (redraw's type guard)
+      if (node.$size === undefined && !index.length) return named(entries, at, co.members);
       const n = Math.max(node.$size ?? 0, ...index.map(([k]) => Number(k) + 1));
       // (lane w9g7, design/w9g7-replay-and-sparse-lists.md) a list read far into its indices (`rows[1000]`; `rows[4294967296]`, an
       // index no array length holds) is a sparse literal: the elements read, assigned by index onto an array of the shape read
@@ -936,7 +943,7 @@ function inputsOf(c, D, before, targets, out, typed = false) {
         ? `[${Array.from({ length: n }, (_, i) => (node.$node[i] ? item(String(i), node.$node[i], `${at}[${i}]`) : '{}')).join(', ')}]`
         : `Object.assign(${node.$size !== undefined && n <= MAX_LENGTH ? `Array(${n})` : '[]'}, { ${index.map(([k, v]) => `${JSON.stringify(k)}: ${item(k, v, `${at}[${k}]`)}`).join(', ')} })`;
       const rest = entries.filter(([k]) => !/^\d+$/.test(k));
-      return rest.length ? `Object.assign(${list}, ${named(rest, at)})` : list;
+      return rest.length || co.members.length ? `Object.assign(${list}, ${named(rest, at, co.members)})` : list;
     };
     restated.set(root, name);
     before.push(`const ${name} = ${print(tree, name)};`);
@@ -951,6 +958,27 @@ function inputsOf(c, D, before, targets, out, typed = false) {
 // iterator yields it, `.i` as an index read)
 const pathOf = (at, k) => (typeof k === 'number' ? `${at}[${k}]` : `${at}.${k}`);
 const pathsOf = (p) => { const m = /^(.*)\[(\d+)\]$/.exec(p); return m ? [p, `${m[1]}.${m[2]}`] : [p]; };
+// ----- (lane hs-coerced-handles, design/hs-coerced-handles.md) a coerced handle restates its coercion -----
+// lean's handle answers a coercion (`[Symbol.toPrimitive]` for every coercion the language makes, `valueOf`/`toString`
+// called by name) with a seeded primitive (fake.mjs `coerced`, the writer's record `{ op: 'coerce', via }`). A literal the
+// test builds of the handle's reads alone coerces as an object does ("[object Object]", NaN), so the unit met another value
+// in the test than in lean's run. A handle of which nothing else was read is that primitive (one answer, or several equal
+// ones); otherwise the object of its reads holds each coercion that asked (`[Symbol.toPrimitive]`, `valueOf`, `toString`),
+// answering lean's answers in call order, the last one again past them, as a called member's mock answers in order.
+// LEAN_BREAK=hs-coerced-handles: no coercion is read, the literal coerces as an object, as before
+const COERCE_KEYS = { toPrimitive: '[Symbol.toPrimitive]', valueOf: 'valueOf', toString: 'toString' };
+function coercionsOf(node, typed) {
+  const as = node.$coerce ?? [];
+  if (!as.length) return { primitive: undefined, members: [] };
+  const values = as.map((a) => a.shown.returns);
+  const primitive = values.every((v) => JSON.stringify(v) === JSON.stringify(values[0])) ? answerSource(values[0]) : undefined;
+  const vias = [...new Set(as.map((a) => a.via))];
+  const members = vias.map((via) => {
+    const xs = as.filter((a) => a.via === via).map((a) => answerSource(a.shown.returns));
+    return `${COERCE_KEYS[via]}: ${xs.length === 1 ? `() => ${xs[0]}` : `((xs${typed ? ': any[]' : ''}) => () => (xs.length > 1 ? xs.shift() : xs[0]))([${xs.join(', ')}])`}`;
+  });
+  return { primitive, members };
+}
 // the arguments with each input handle as its stub's name (`$input`), as the call and the test print them
 const inputName = (r) => `input_${r.replace(/[^\w$]+/g, '_')}`;
 const swapIn = (v, restated) => (Array.isArray(v) ? v.map((x) => swapIn(x, restated)) : v && typeof v === 'object' ? (typeof v.$fake === 'string' && restated.has(v.$fake) ? { $input: restated.get(v.$fake) } : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, swapIn(x, restated)]))) : v);
@@ -1572,6 +1600,53 @@ function setValueAt(c, route, v) {
 }
 // a value the run gave is its own members as render reads them (own enumerable keys, whatever the class): asserted by toEqual,
 // which reads the same; toStrictEqual compares the classes too, which no literal of the test states
+// ----- (lane hs-coerced-handles, design/hs-coerced-handles.md) a re-draw only where a literal is a value of the place -----
+// A re-drawn case asserts what the unit gives on the test's literals; that is a case of the unit only when each literal is
+// a value the unit may be handed there. A handle restated as an object (or list) literal (inputsOf: no primitive lean
+// answered for it) stands at the place lean drew it for: an argument of the unit's (or its caller's) declaration, a
+// constructor's argument, a member of one of them, read through the declared types (a record's field, a service's member,
+// a dictionary's value, an element; a member of `any`, `unknown` or a type lean cannot resolve is `any`). The re-draw runs
+// only when every such place admits it (an object literal: a record, an interface, a service, a dictionary, `any`,
+// `unknown`; a list literal: an array, a tuple, `any`); a place of a primitive type, a function type, a type parameter,
+// or a place whose type the writer has not read (a handle a stub made or ran a function on, a drive's argument) refuses
+// it, and the case is dropped as before. LEAN_BREAK=hs-coerced-handles-redraw-types: every literal re-drawn, as before
+const PLACE = /^(arg|ctor)(\d+)((?:\.[A-Za-z_$][\w$]*|\.\d+|\[\d+\])*)$/;
+const ANY = { kind: 'opaque' };
+function memberSpecOf(spec, seg, defs, d = 0) {
+  if (!spec || d > 12) return null;
+  if (spec.kind === 'ref') return memberSpecOf(defs?.[spec.key], seg, defs, d + 1);
+  if (spec.all || (spec.kind === 'opaque' && !spec.narrowed)) return ANY;
+  if (spec.kind === 'union') { const xs = spec.options.filter((o) => !['null', 'undefined'].includes(o.kind)).map((o) => memberSpecOf(o, seg, defs, d + 1)); return xs.length && xs.every(Boolean) ? (xs.length === 1 ? xs[0] : { kind: 'union', options: xs }) : null; }
+  if (typeof seg === 'number') return spec.kind === 'array' ? spec.of : spec.kind === 'tuple' ? spec.items[seg] ?? null : spec.kind === 'dict' ? spec.value : null;
+  if (spec.kind === 'record') return spec.fields?.[seg]?.spec ?? (spec.refined ? ANY : null);
+  if (spec.kind === 'service') { const m = spec.members?.[seg]; return m ? (m.kind === 'field' ? m.spec : { kind: 'function' }) : spec.open ? ANY : null; }
+  if (spec.kind === 'dict') return spec.value;
+  return null;
+}
+function admitsLiteral(spec, shape, defs, d = 0) {
+  if (!spec || d > 12) return false;
+  if (spec.kind === 'ref') return admitsLiteral(defs?.[spec.key], shape, defs, d + 1);
+  if (spec.all || (spec.kind === 'opaque' && !spec.narrowed)) return true;
+  if (spec.kind === 'union') return spec.options.some((o) => admitsLiteral(o, shape, defs, d + 1));
+  return shape === 'list' ? spec.kind === 'array' || spec.kind === 'tuple' : ['record', 'service', 'dict'].includes(spec.kind);
+}
+// the first restated object literal whose place does not admit it (its path and why), or null
+function literalPlaceRefused(c, declared) {
+  if (broken('hs-coerced-handles-redraw-types')) return null;
+  const decl = c.via && !broken('new-test-through-cases') ? c.via.spec?.declared : declared;
+  for (const [p, shape] of c.restatedObjects ?? []) {
+    if (shape === 'primitive') continue; // lean's own answer to its coercion
+    if (p === 'this' || p.startsWith('this.')) continue; // the receiver the test builds: an object of its fields
+    const m = PLACE.exec(p);
+    if (!m) return `${p}: a handle whose place's type the writer has not read`;
+    const d = m[1] === 'arg' ? decl : c.receiver?.declared;
+    let sp = d?.params?.[Number(m[2])]?.spec ?? null;
+    for (const sg of m[3] ? segmentsOf(m[3]) ?? [] : []) sp = sp && memberSpecOf(sp, sg, d?.defs);
+    if (!sp) return `${p}: a handle whose place's type the writer has not read`;
+    if (!admitsLiteral(sp, shape, d?.defs)) return `${p}: restated as ${shape === 'list' ? 'a list' : 'an object'} where its declared type (${sp.kind}) admits none`;
+  }
+  return null;
+}
 const redrawnAt = (c, route) => !!c.redrawn?.some((x) => x.route === JSON.stringify(route));
 const routeText = (route) => (route[0] === 'outcome' ? 'outcome' : `drive ${route[1]} ${route[2] === 'first' ? 'call' : `${route[2]} ${route[3]}`}`);
 // the run's value as the case states it: a function where the value it replaces held one of lean's handed-out functions
@@ -2154,8 +2229,8 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     const why = refusals.length ? ` (needs a stub of a surface no test stubs: ${[...new Set(refusals)].slice(0, 2).join('; ').slice(0, 240)})` : ' (needs a stub)'; const differ = reobserved.first ? `; ${reobserved.first}` : '';
     return cover(via + (asked ? `${cases.length} call(s), ${asked} of them asking lean's world, none a test can restate: ${counted}${why}${differ}` : `${closed} closed call(s), none a test can restate by value: ${counted}${why}${differ}`) + recvNote, { ...(own ? { receiver: { class: own.class, tried: receivers } } : {}), ...(refusals.length ? { surfaces: [...new Set(refusals)].slice(0, 4) } : {}), ...(through ? { through: { tried: through.tried } } : {}), ...searched, ...(reobserved.tried ? { reobserved: reobservedNote() } : {}) });
   };
-  const reobserved = { tried: 0, dropped: 0, unverified: 0, redrawn: 0, first: null };
-  const reobservedNote = () => ({ tried: reobserved.tried, dropped: reobserved.dropped, unverified: reobserved.unverified, ...(reobserved.redrawn ? { redrawn: reobserved.redrawn } : {}), ...(reobserved.first ? { first: reobserved.first } : {}) });
+  const reobserved = { tried: 0, dropped: 0, unverified: 0, redrawn: 0, untyped: 0, untypedFirst: null, first: null };
+  const reobservedNote = () => ({ tried: reobserved.tried, dropped: reobserved.dropped, unverified: reobserved.unverified, ...(reobserved.redrawn ? { redrawn: reobserved.redrawn } : {}), ...(reobserved.untyped ? { untyped: reobserved.untyped, untypedFirst: reobserved.untypedFirst } : {}), ...(reobserved.first ? { first: reobserved.first } : {}) });
   if (!usable.length) return noneLeft();
   if (!binding) return cover(`the unit ${unit} is a member (a class method or a property): the runner cannot call it by name (needs a stub)`);
   const place = placeOf(candidate, unit, runner, broken('new-test-source-name') ? null : sourceName); // LEAN_BREAK=new-test-source-name: named after the file lean read
@@ -2258,6 +2333,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   // LEAN_BREAK=hs-literal-redraw: the case is dropped, as before
   const redraw = async (c, built, r) => {
     if (broken('hs-literal-redraw') || needsExport || scripted || !built?.asserts) return false;
+    { const no = literalPlaceRefused(c, declared); if (no) { reobserved.untyped++; reobserved.untypedFirst ??= no.slice(0, 200); return false; } } // (lane hs-coerced-handles) a literal no value of its place
     const saved = { outcome: c.outcome, drives: c.drives, handed: c.handed }, notes = [];
     for (let round = 0; round < REDRAWS && !clock.over(); round++) {
       const o = r.outcomes.find((x) => x.test === built.names[0]);

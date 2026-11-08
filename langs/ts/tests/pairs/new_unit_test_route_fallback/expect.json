@@ -1,6 +1,37 @@
 {
- "why": "lane hs-writer-route-fallback (design/hs-writer-route-fallback.md): a route whose cases yield no test does not end the unit. weight.ts weight (unexported) is reached by its one exported caller, total, through the callback total hands an input's method: the caller's calls complete the three statements of weight, as the unit's own calls do, so the route rule (lane hs-writer-marks: the own calls only when they complete more) takes the caller; none of its 30 cases is restatable (the outcome rests on lean's handle of the input, which the test's literal does not give). Before, that ended the unit with no test; now the other route, the unit's own calls under the export the proposal adds (lane w9dq), is written and proposed, its record naming the route tried first. LEAN_BREAK=hs-writer-route-fallback: no test, as before.",
+ "why": "lane hs-writer-route-fallback (design/hs-writer-route-fallback.md): a route whose cases yield no test does not end the unit. weight.ts weight (unexported) is reached by its one exported caller, total, through the callback total hands an input's method: the caller's calls complete the three statements of weight, as the unit's own calls do, so the route rule (lane hs-writer-marks: the own calls only when they complete more) takes the caller; none of its 30 cases is restatable: total keeps its sum on the input itself (writes `tree.sum` and reads it back, which lean's handle never holds and no literal restates). (lane hs-coerced-handles) Before, the cases were not restatable because the callback's argument n, a number lean answered by its coercion, was restated `{}`; with the coercion restated (n's seeded number) the callers' route gave a valid test, so the pair keeps the caller's sum on the input. Before, that ended the unit with no test; now the other route, the unit's own calls under the export the proposal adds (lane w9dq), is written and proposed, its record naming the route tried first. LEAN_BREAK=hs-writer-route-fallback: no test, as before.",
  "candidateOnly": [
-  { "file": "weight.ts", "unit": "weight", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "needs": { "export": { "name": "weight" } }, "route": { "taken": "own", "first": { "route": "callers" } }, "statements": { "reached": 3, "missed": [], "unreached": [] }, "check": { "failed": 0, "world": 0 } }] }
+  {
+   "file": "weight.ts",
+   "unit": "weight",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "needs": {
+      "export": {
+       "name": "weight"
+      }
+     },
+     "route": {
+      "taken": "own",
+      "first": {
+       "route": "callers"
+      }
+     },
+     "statements": {
+      "reached": 3,
+      "missed": [],
+      "unreached": []
+     },
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  }
  ]
 }
