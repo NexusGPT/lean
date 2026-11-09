@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import v8 from 'node:v8';
 import { projectConfigOf } from './project-config.mjs'; // the tsconfig that covers a file (lane w9cr)
 import { flowStripped } from './exec/flow-syntax.mjs';
+import { runConditions } from './exec/environment.mjs'; // (lane hs-subpath-imports) the conditions the repository's run hands node
 
 const require = createRequire(import.meta.url);
 export const ts = require('./vendor/typescript/lib/typescript.js');
@@ -429,6 +430,14 @@ export function fileProjectOptions(fromAbs) {
   if (!fileOptionsCache.has(cfg)) { let o = null; try { o = loadProgramOptions(fromAbs, cfg).options; } catch { o = null; } fileOptionsCache.set(cfg, o); }
   return fileOptionsCache.get(cfg);
 }
+// the options with extra user conditions, one object per options and conditions (TypeScript's resolution cache is per options)
+const conditioned = new WeakMap();
+function withConditions(o, user) {
+  if (!conditioned.has(o)) conditioned.set(o, new Map());
+  const k = user.join('\0'), m = conditioned.get(o);
+  if (!m.has(k)) m.set(k, { ...o, customConditions: [...new Set([...(o.customConditions ?? []), ...user])] });
+  return m.get(k);
+}
 // one import of one file, resolved with the options of the file's own project when it holds one other than the
 // program's (programConfig): TypeScript's resolution, the result's shape (resolvedModule)
 const resolutionCaches = new WeakMap(); // options -> TypeScript's module resolution cache for them
@@ -439,6 +448,15 @@ export function resolveFrom(spec, fromAbs, options, programConfig = options.conf
   const own = cfg && cfg !== programConfig ? fileProjectOptions(fromAbs) : null;
   let r = own ? ts.resolveModuleName(spec, fromAbs, own, ts.sys, cacheFor(own), undefined, mode) : null;
   if (!r?.resolvedModule) r = ts.resolveModuleName(spec, fromAbs, options, ts.sys, cacheFor(options), undefined, mode);
+  // (lane hs-subpath-imports, design/hs-subpath-imports.md) a subpath import (`#x`) of a file whose repository's run hands
+  // node user conditions (`--conditions x` of its test command, environment.mjs runConditions) is resolved with them added
+  // to the project's customConditions, as node applies them to every `imports` lookup and tsc reads them under
+  // node16/bundler; a resolution that finds nothing keeps the one above. LEAN_BREAK=hs-subpath-imports-conditions: the
+  // project's options alone, as before
+  if (spec.startsWith('#')) {
+    const user = runConditions(fromAbs);
+    if (user.length) { const o = withConditions(own ?? options, user); const again = ts.resolveModuleName(spec, fromAbs, o, ts.sys, cacheFor(o), undefined, mode); if (again?.resolvedModule) r = again; }
+  }
   // a package of the repository's own workspace is its source (workspaceResolution), never a build output or an
   // install's copy: the entry its manifest names, read back to the source that builds it
   const found = r.resolvedModule?.resolvedFileName;

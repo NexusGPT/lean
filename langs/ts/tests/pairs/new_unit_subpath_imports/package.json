@@ -1,0 +1,16 @@
+{
+  "name": "subpath-conditions",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#kinds/*": {
+      "@subpath/source": "./src/kinds/*.ts",
+      "types": "./dist/kinds/*.d.ts",
+      "default": "./dist/kinds/*.js"
+    }
+  },
+  "scripts": {
+    "node": "node --experimental-strip-types --no-warnings --conditions @subpath/source",
+    "test": "npm run node -- --test './test/*.test.ts'"
+  }
+}

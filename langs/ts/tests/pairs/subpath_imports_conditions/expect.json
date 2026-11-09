@@ -1,0 +1,33 @@
+{
+  "why": "lane hs-subpath-imports (exec/repo-map.mjs importsTarget, design/hs-subpath-imports.md). The unit's callee `clamp` is reached only through the package's `imports` map `#lib/*`, whose source target `./src/*.ts` holds only under the user condition `@pair/source` the package's test run passes (`npm run node -- --test ...` with `\"node\": \"node ... --conditions @pair/source\"`); `default` names `dist/`, never built. Lane B's loader read the map under node's conditions alone, so `clamp` was a recording fake: level, which inlines clamp's body, was a false WITNESS. The run's conditions are now read beside node's: the mapped source is loaded, level PASS-bounded. levelOff inlines it with 9 for 10: WITNESS either way. LEAN_BREAK=hs-subpath-imports-conditions or LEAN_BREAK=hs-subpath-imports-forward: the condition is never read, level WITNESS again.",
+  "laneBOnly": true,
+  "project": "tsconfig.json",
+  "scope": [],
+  "equal": {},
+  "b": {
+    "level": "PASS-bounded",
+    "levelOff": "WITNESS"
+  },
+  "break": [
+    {
+      "mechanism": "hs-subpath-imports-conditions",
+      "b": {
+        "level": "WITNESS"
+      }
+    },
+    {
+      "mechanism": "hs-subpath-imports-forward",
+      "b": {
+        "level": "WITNESS"
+      }
+    }
+  ],
+  "bUnder": {
+    "LEAN_BREAK=hs-subpath-imports-conditions": {
+      "level": "WITNESS"
+    },
+    "LEAN_BREAK=hs-subpath-imports-forward": {
+      "level": "WITNESS"
+    }
+  }
+}

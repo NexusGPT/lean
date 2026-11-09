@@ -21,7 +21,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { ts, aliasTarget, parseProjectConfig } from '../common.mjs';
 import { broken } from '../break.mjs';
-import { aliasTarget as configAlias } from './environment.mjs'; // (lane w9cy) the test configuration's aliases
+import { aliasTarget as configAlias, runConditions } from './environment.mjs'; // (lane w9cy) the test configuration's aliases; (lane hs-subpath-imports) the run's conditions
 
 // ----- the map -----
 const manifestOfDir = new Map(); // folder -> the folder of the nearest package.json at or above it, or null
@@ -41,11 +41,15 @@ const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); }
 // exact key, else the key with one `*` whose prefix is longest) to a target, through the conditions Node matches for a
 // require from source (node, require, import, module-sync, default, in the object's order). A `./` target of the package
 // is read back to the source beside it (`.js` -> `.ts`, `.tsx`, `.mts`) when the built file is not in the checkout
+// (lane hs-subpath-imports, design/hs-subpath-imports.md) and the user conditions the repository's run of the file hands
+// node (environment.mjs runConditions: `--conditions x` of its test command, `npm run x -- ...` read through x) match
+// beside node's own, in the object's order, as `node --conditions x` matches them (nodejs.org/api/packages.html,
+// "Conditional exports", "Resolving user conditions")
 const CONDITIONS = new Set(['node', 'require', 'import', 'module-sync', 'default']);
-function conditionTarget(v) {
+function conditionTarget(v, user = []) {
   if (typeof v === 'string') return v;
-  if (Array.isArray(v)) { for (const x of v) { const t = conditionTarget(x); if (t) return t; } return null; }
-  if (v && typeof v === 'object') { for (const [k, x] of Object.entries(v)) if (CONDITIONS.has(k)) { const t = conditionTarget(x); if (t) return t; } }
+  if (Array.isArray(v)) { for (const x of v) { const t = conditionTarget(x, user); if (t) return t; } return null; }
+  if (v && typeof v === 'object') { for (const [k, x] of Object.entries(v)) if (CONDITIONS.has(k) || user.includes(k)) { const t = conditionTarget(x, user); if (t) return t; } }
   return null;
 }
 export function importsTarget(fromAbs, spec) {
@@ -53,8 +57,8 @@ export function importsTarget(fromAbs, spec) {
   if (!dir) return { reason: `no package.json above ${path.basename(fromAbs)} maps '${spec}'` };
   const imports = readJson(path.join(dir, 'package.json'))?.imports;
   if (!imports || typeof imports !== 'object') return { reason: `the package.json of ${path.basename(dir)} has no imports map for '${spec}'` };
-  let target = null;
-  if (Object.hasOwn(imports, spec) && !spec.includes('*')) target = conditionTarget(imports[spec]);
+  let target = null; const user = runConditions(fromAbs);
+  if (Object.hasOwn(imports, spec) && !spec.includes('*')) target = conditionTarget(imports[spec], user);
   else {
     let best = null;
     for (const k of Object.keys(imports)) {
@@ -62,7 +66,7 @@ export function importsTarget(fromAbs, spec) {
       const pre = k.slice(0, i), suf = k.slice(i + 1);
       if (spec.length >= pre.length + suf.length && spec.startsWith(pre) && spec.endsWith(suf) && (!best || pre.length > best.pre.length)) best = { k, pre, suf };
     }
-    if (best) { const t = conditionTarget(imports[best.k]); target = t && t.split('*').join(spec.slice(best.pre.length, spec.length - best.suf.length)); }
+    if (best) { const t = conditionTarget(imports[best.k], user); target = t && t.split('*').join(spec.slice(best.pre.length, spec.length - best.suf.length)); }
   }
   if (!target) return { reason: `the imports map of ${path.basename(dir)}/package.json has no entry for '${spec}'` };
   if (!target.startsWith('./')) return null; // a package the map names (`#dep` -> `dep`): a package, the environment's
@@ -70,7 +74,7 @@ export function importsTarget(fromAbs, spec) {
   if (!within(dir, abs)) return { reason: `the imports map sends '${spec}' outside its package` };
   if (/\.d\.[mc]?ts$/.test(abs)) return null; // a declaration file: types alone, nothing to load (svelte's `#client`)
   const stem = abs.replace(/\.([mc]?)js$/, '');
-  for (const c of [abs, ...(stem !== abs ? ['.ts', '.tsx', '.mts', '.cts'].map((e) => stem + e) : [])]) if (fs.existsSync(c) && fs.statSync(c).isFile()) return { file: c, via: 'imports', map: path.join(dir, 'package.json') };
+  for (const c of [abs, ...(stem !== abs ? ['.ts', '.tsx', '.mts', '.cts'].map((e) => stem + e) : [])]) if (fs.existsSync(c) && fs.statSync(c).isFile()) return { file: c, via: 'imports', map: path.join(dir, 'package.json'), ...(user.length ? { conditions: user } : {}) };
   return { reason: `the imports map sends '${spec}' to ${target}, which the checkout does not hold` };
 }
 

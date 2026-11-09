@@ -1,0 +1,24 @@
+{
+ "why": "lane hs-subpath-imports (design/hs-subpath-imports.md): `label` reads `Shape` and `SIDES` of `#kinds/shape`, a subpath import whose package.json `imports` maps `#kinds/*` to `./src/kinds/*.ts` only under the user condition `@subpath/source`, which the package's test run hands node (`\"test\": \"npm run node -- --test ...\"`, `\"node\": \"node ... --conditions @subpath/source\"`); its `types`/`default` targets name `dist/`, which the checkout does not build. Before, the checker's program and the loader resolved the map under node's own conditions alone: `dist/kinds/shape.js` is absent, the module was the world's fake, every call asked the world and no test was proposed (typescript-go#4642~h3's `#enums/*` shape). The run's conditions are now read off the test command (npm's argument forwarding read through the script it runs) and added to the customConditions TypeScript resolves `#` with: `src/kinds/shape.ts` is the module, a test is proposed that completes every statement. LEAN_BREAK=hs-subpath-imports-conditions (no run conditions) and LEAN_BREAK=hs-subpath-imports-forward (`npm run node -- ...` read as its own words, so the condition is never seen): no test, as before.",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "label",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "statements": {
+      "listed": 3,
+      "reached": 3,
+      "unreached": []
+     }
+    }
+   ],
+   "absent": [
+    "new:world"
+   ]
+  }
+ ]
+}

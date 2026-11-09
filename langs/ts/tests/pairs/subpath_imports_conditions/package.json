@@ -1,0 +1,15 @@
+{
+  "name": "subpath-conditions-pair",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#lib/*": {
+      "@pair/source": "./src/*.ts",
+      "default": "./dist/*.js"
+    }
+  },
+  "scripts": {
+    "node": "node --experimental-strip-types --no-warnings --conditions @pair/source",
+    "test": "npm run node -- --test './test/*.test.ts'"
+  }
+}

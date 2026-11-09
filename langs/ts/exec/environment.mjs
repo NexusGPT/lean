@@ -220,12 +220,24 @@ function manifestsUnder(root) {
 }
 // the scripts of a manifest that run its tests: `test`, `test:*`/`test-*`, each with the scripts it runs (scriptChain)
 const testScripts = (scripts) => { const out = [], seen = new Set(); for (const n of Object.keys(scripts).filter((k) => /^test(?:$|[:_-])/.test(k)).sort((a, b) => (a === 'test' ? -1 : b === 'test' ? 1 : a < b ? -1 : 1))) for (const [m, t] of scriptChain(scripts, n)) if (!seen.has(m)) { seen.add(m); out.push([m, t]); } return out; };
+// (lane hs-subpath-imports, design/hs-subpath-imports.md) `npm run x -- <args>` runs the script x with the args appended
+// to its text (npm run-script; pnpm, yarn and bun pass the args after the name alike, `--` or not): the command it runs is
+// x's text and the args, read as one, so `"node": "node --conditions c"` with `"test": "npm run node -- --test t"` is a
+// node:test run with `--conditions c`. A call with no args is x's own command, read where scriptChain reads x.
+// LEAN_BREAK=hs-subpath-imports-forward: the call's own words, as before (the script's name read as the runner's word)
+const FORWARD = /^\s*(?:npm|pnpm|yarn|bun)\s+(?:run(?:-script)?\s+)?([\w:.-]+)\s+(?:--\s+)?(\S.*)$/s;
+function forwarded(part, scripts, depth = 3) {
+  const m = !broken('hs-subpath-imports-forward') && depth > 0 ? FORWARD.exec(part) : null;
+  if (!m || typeof scripts[m[1]] !== 'string') return [part];
+  const parts = scripts[m[1]].split(/&&|\|\||;/), last = parts.length - 1;
+  return parts.flatMap((p, i) => (i === last ? forwarded(`${p.trimEnd()} ${m[2]}`, scripts, depth - 1) : [p]));
+}
 // each command of a manifest's test scripts, in order, with the folder it runs in
 function commandsAt(manifest) {
-  const dir = path.dirname(manifest), out = [];
-  for (const [name, t] of testScripts(scriptsOf(readJson(manifest)))) {
+  const dir = path.dirname(manifest), out = [], scripts = scriptsOf(readJson(manifest));
+  for (const [name, t] of testScripts(scripts)) {
     let cwd = dir;
-    for (const part of t.split(/&&|\|\||;/)) {
+    for (const part of t.split(/&&|\|\||;/).flatMap((p) => forwarded(p, scripts))) {
       const cd = /^\s*cd\s+(\S+)\s*$/.exec(part); if (cd) { cwd = path.resolve(cwd, cd[1]); continue; }
       const c = commandOf(part); if (c) out.push({ ...c, script: name, command: part.trim(), cwd, manifest });
     }
@@ -236,6 +248,27 @@ function commandsAt(manifest) {
 export function ownRun(dir, runner) {
   const c = commandsAt(path.join(dir, 'package.json')).find((x) => x.runner === runner);
   return c ? runOf(c, 'ancestor') : null;
+}
+// (lane hs-subpath-imports, design/hs-subpath-imports.md) the conditions the repository's run of a file hands node's
+// resolver (`--conditions x`, `--conditions=x`, `-C x`, NODE_OPTIONS' words too: nodejs.org/api/packages.html "Resolving
+// user conditions"), which `imports` and `exports` read beside node's own: the first command of the test scripts of the
+// nearest manifest at or above the file that holds one, inside the repository. [] when none passes any.
+// LEAN_BREAK=hs-subpath-imports-conditions: none, as before
+const conditionsAt = new Map();
+export function runConditions(file) {
+  if (broken('hs-subpath-imports-conditions')) return [];
+  for (const d of ancestors(file)) {
+    if (conditionsAt.has(d)) return conditionsAt.get(d);
+    const m = path.join(d, 'package.json');
+    const c = isFile(m) ? commandsAt(m)[0] : null;
+    if (c || WORKSPACE_ROOT(d)) {
+      const out = [];
+      if (c) for (let i = 0; i < c.flags.length; i++) { const f = c.flags[i]; if (f === '--conditions' || f === '-C') { if (c.flags[i + 1] !== undefined) out.push(c.flags[++i]); } else if (/^(?:--conditions|-C)=/.test(f)) out.push(f.slice(f.indexOf('=') + 1)); }
+      conditionsAt.set(d, out);
+      return out;
+    }
+  }
+  return [];
 }
 const runOf = (c, via) => ({ via, runner: c.runner, manifest: c.manifest, script: c.script, command: c.command, cwd: c.cwd, flags: c.flags });
 // the repository's run that names `file` (the test lean writes): a manifest of the repository whose test command names
