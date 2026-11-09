@@ -1,5 +1,5 @@
 {
- "why": "lane w9ed (design/w9ed-stand-in-shape.md): lean's handle for an interface it reads whole (Port: two declared members, no base it cannot resolve) is a plain object whose members are the ones the type declares; a read of another (`label`, reached through a cast) is recorded and answered absent, so every case of describePort takes the `label === undefined` branch and the test's literal holds `label: undefined`. WidePort extends port-kit's BasePort, which lean cannot resolve, so a member it does not see may be the base's: the read is answered as for a type lean cannot read, and describeWide's test holds the world's plain answer (`label: 0`). Before (and under LEAN_BREAK=w9ed-declared-members) describePort's test restated a member Port does not declare with a value (`label: 0`). (int9, w9ef-open-object) describeBag's parameter is typed Object: no member of its own, so the type is open and the test holds the world's plain answer (`label: 0`), never `label: undefined`.",
+ "why": "lane w9ed (design/w9ed-stand-in-shape.md): lean's handle for an interface it reads whole (Port: two declared members, no base it cannot resolve) is a plain object whose members are the ones the type declares; a read of another (`label`, reached through a cast) is recorded and answered absent, so every case of describePort takes the `label === undefined` branch and the test's literal holds `label: undefined`. WidePort extends port-kit's BasePort, which lean cannot resolve, so a member it does not see may be the base's: the read is answered as for a type lean cannot read, and describeWide's test holds the world's plain answer (`label: 0`). Before (and under LEAN_BREAK=w9ed-declared-members) describePort's test restated a member Port does not declare with a value (`label: 0`). (int9, w9ef-open-object) describeBag's parameter is typed Object: no member of its own, so the type is open and the test holds the world's plain answer (`label: 0`), never `label: undefined`. (lane hs-coerced-handles, design/hs-coerced-handles.md) describeWide's and describeBag's `label`, a handle the unit coerces by String(label), is restated as the string lean answered that coercion (`label: \"s168d\"`), so the case passes its re-observation un-redrawn; before (and under LEAN_BREAK=hs-coerced-handles, hs-coerced-handles-record) it was `label: {}`, its outcome re-drawn to \" ([object Object])\".",
  "candidateOnly": [
   {
    "file": "port.ts",
@@ -27,7 +27,7 @@
     {
      "kind": "new:proposed-test",
      "dialect": "vitest",
-     "text": "const input_arg0 = { label: 0, name: \"hello\" };",
+     "text": "const input_arg0 = { name: \"\", label: \"s168d\" };\n    expect(describeWide(input_arg0)).toEqual(\" (s168d)\");",
      "check": {
       "failed": 0,
       "world": 0
@@ -44,7 +44,7 @@
     {
      "kind": "new:proposed-test",
      "dialect": "vitest",
-     "text": "const input_arg0 = { label: 0 };",
+     "text": "const input_arg0 = { label: \"s168d\" };\n    expect(describeBag(input_arg0)).toEqual(\"bag (s168d)\");",
      "check": {
       "failed": 0,
       "world": 0

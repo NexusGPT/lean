@@ -381,9 +381,9 @@ export class Environment {
         if (prop === 'catch' || prop === 'finally') { return (h) => { env.record('call', `${path}.${prop}`, [typeof h === 'function' ? render(h) : String(h)]); return receiver; }; } // a promise-shaped chain on a fake: the handler is recorded by its handle (and driven like every escaped function), the fake flows on
         if (plain && (prop === Symbol.toPrimitive || prop === 'valueOf' || prop === 'toString') && !typedMember(prop)) return Reflect.get(t, prop, receiver); // (lane w9ed) an object's own coercion (Object.prototype's), no seeded answer
         if (plain && prop === Symbol.iterator) return undefined; // (lane w9ed) an object is no list: its `length` and `forEach` are members like any other (below)
-        if (!plain && prop === Symbol.toPrimitive) return fakeMember(`${path}[Symbol.toPrimitive]`, (h) => (h === 'number' ? env.primitive('number', path) : h === 'string' ? env.primitive('string', path) : env.primitive('number', path)));
-        if (!plain && prop === 'valueOf') return fakeMember(`${path}.valueOf`, () => env.primitive('number', path));
-        if (!plain && prop === 'toString') return fakeMember(`${path}.toString`, () => env.primitive('string', path));
+        if (!plain && prop === Symbol.toPrimitive) return fakeMember(`${path}[Symbol.toPrimitive]`, (h) => coerced(env, path, 'toPrimitive', h === 'string' ? env.primitive('string', path) : env.primitive('number', path)));
+        if (!plain && prop === 'valueOf') return fakeMember(`${path}.valueOf`, () => coerced(env, path, 'valueOf', env.primitive('number', path)));
+        if (!plain && prop === 'toString') return fakeMember(`${path}.toString`, () => coerced(env, path, 'toString', env.primitive('string', path)));
         if (!plain && prop === Symbol.iterator) return function* () { const n = env.listSize(path); listShape(env, path, n); for (let i = 0; i < n; i++) yield listElement(env, `${path}[${i}]`, env.answer(`${path}[${i}]`)); }; // a fake tree is finite: deep levels are empty; (lane w9ec) the shape and each element the writer's record
         if (prop === Symbol.asyncIterator) return undefined;
         if (typeof prop === 'string') { const m = env.modelOf(`${path}.${prop}`); if (m) { env[m.quiet ? 'compute' : 'record']('get', `${path}.${prop}`); const v = m.value ? m.value() : env.fake(`${path}.${prop}`); if (!m.quiet) readAnswer(env, `${path}.${prop}`, v); return v; } } // a member a behavioural fake holds: its field's value, or a fake whose call the model answers
@@ -498,6 +498,15 @@ export function answerOf(env, { op, path, args = [] }, run) {
 const listed = (env) => env.answers && !env.loading && !broken('new-test-world') && !broken('w9ec-list-reads');
 function listShape(env, path, size) { if (listed(env)) env.answers.push({ op: 'list', path, size, ...driveTag(env) }); return size; }
 function listElement(env, path, v) { if (listed(env)) env.answers.push({ op: 'get', path, shown: { returns: render(v) }, ...driveTag(env) }); return v; }
+// (lane hs-coerced-handles, design/hs-coerced-handles.md) a handle the unit coerced to a primitive (`n > 3`, `0 + n`,
+// String(label), a template, an explicit `valueOf()`/`toString()`): the seeded primitive lean answered, by the coercion
+// that asked (`toPrimitive`, `valueOf`, `toString`), in the writer's record alone, as a list's shape is: never on the trace
+// the two sides are compared by. The writer restates the handle as that primitive (new-test.mjs inputsOf `$coerce`).
+// LEAN_BREAK=hs-coerced-handles-record: no record, as before
+function coerced(env, path, via, v) {
+  if (env.answers && !env.loading && !broken('new-test-world') && !broken('hs-coerced-handles-record')) env.answers.push({ op: 'coerce', path, via, shown: { returns: v }, ...driveTag(env) });
+  return v;
+}
 function readAnswer(env, path, v) {
   if (env.answers && !env.loading && !broken('new-test-world')) env.answers.push({ op: 'get', path, shown: { returns: render(v) }, ...driveTag(env) });
   else if (env.loading && env.loadAnswers && (env.fakeModels?.byPath.get(path) || platformMember({ op: 'get', path }))) env.loadAnswers.push({ op: 'get', path, shown: { returns: render(v) } }); // (lane w9do) a read of a behavioural model the module's load made, with what lean answered it (new-unit.mjs loadAsk); (lane hs-world-globals) a platform object's member typed a primitive, lean's drawn value of its type

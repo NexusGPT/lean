@@ -1,29 +1,27 @@
 // a node built from a value whose type lean cannot read (shape-kit: declared, not installed): its draws are admitted only
-// through a stand-in, lean's handle for that type, whose every member is one more handle and callable. The unit tests a
-// member's kind and copies what it reads into the node it returns, numbered by a module counter: on the stand-in the
-// member is a function and its text the handle's, on the literal the test builds from lean's reads neither, so the unit
-// returns another node there
+// through a stand-in, lean's handle for that type, whose every member is one more handle and callable. The unit tells a
+// member that holds an object from one that holds a list, a flag or nothing, and copies its kind into the node it
+// returns (and whether it is callable), numbered by a module counter: lean's member handle is a function, the literal the test builds of the reads
+// lean recorded (`{ kind: {} }`) an object, so on the literal the unit takes the same branch and returns another node
 import type { Shape } from 'shape-kit';
 
 let made = 0;
 
 export function nodeOf(shape: Shape) {
   const id = ++made;
-  const label = String(shape.name);
-  if (typeof shape.size === 'function') {
-    return { id, label, kind: 'computed' };
+  const kind = shape.kind;
+  if (kind && !Array.isArray(kind) && typeof kind !== 'boolean') {
+    return { id, of: typeof kind, callable: typeof kind === 'function' };
   }
-  const node = { id, label, kind: 'plain', size: shape.size };
-  return node;
+  return { id, of: 'none' };
 }
 
 // the same node through a function the unit hands out: lean drives it, and its outcomes are the ones the test's literal
 // does not give
 export function nodeMaker(shape: Shape) {
   return (scale: number) => {
-    const id = ++made, label = String(shape.name);
-    if (typeof shape.size === 'function') return { id, scale, label, kind: 'computed' };
-    const node = { id, scale, label, kind: 'plain', size: shape.size };
-    return node;
+    const id = ++made, kind = shape.kind;
+    if (kind && !Array.isArray(kind) && typeof kind !== 'boolean') return { id, scale, of: typeof kind, callable: typeof kind === 'function' };
+    return { id, scale, of: 'none' };
   };
 }
