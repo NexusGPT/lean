@@ -1,0 +1,38 @@
+{
+ "why": "lane hs-builder-callbacks (design/hs-builder-callbacks.md). builder.js makeJoin returns a function that builds a Joined node from the inputs it was handed; its only exported caller `register` stores what it made and never calls it. The callers' route completes every line of makeJoin (the returns share their line with the returned arrows), so it is taken by reach, and its test kills none of the swapped-args mutants planted inside the arrows. Rule 3 (hs-builder-route-kills): the own route under the export the proposal adds is written too, and its test, which kills every mutant the callers' test kills and more at no less reach, is the unit's. Rule 1 (hs-builder-standins): the arrow's parameter is declared `GraphNode`, a name the program cannot resolve; the drive draws lean's stand-in for it (not the world's varied answer), restated as an input, and admits it through the stand-in. Rule 2 (hs-builder-instances): the arrow's value is a Joined instance with an undefined member, stated by toEqual (toStrictEqual compares the class, and no run of the plain literal passes it). Each break leaves the callers' test, whose cases never run the arrows.",
+ "candidateOnly": [
+  {
+   "file": "builder.js",
+   "unit": "makeJoin",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "text": "expect(out(input_drive_0_arg0)).toEqual({ head: input_arg0, label: undefined, tail: input_drive_0_arg0_scaled_1 });",
+     "check": {
+      "failed": 0,
+      "world": 0
+     },
+     "needs": {
+      "export": {
+       "name": "makeJoin"
+      }
+     },
+     "route": {
+      "taken": "own"
+     },
+     "statements": {
+      "missed": [],
+      "unreached": []
+     },
+     "mutants": {
+      "planted": 3,
+      "killed": 3
+     }
+    }
+   ]
+  }
+ ]
+}
