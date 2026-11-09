@@ -36,7 +36,9 @@ unblock moves alone.
 - reachSearch's runs return `further`, so searchInputs climbs an unblock move as it does on the pair path
   (`o.c.unblock ? r.further`). A start (a drawn case, `changes: []`) has no kept block yet: its changes run it once
   first (`changes(recipe, literals, { blocks: true })`, asked by reachSearch alone; the survivor search's calls are
-  unchanged).
+  unchanged). That run keeps no meets (`blockOnly`, 41ce24d14f): a start's meets stay the draw's (hs-member-search
+  startMeets), so LEAN_BREAK=hs-member-search-start-meets still removes them all. The first version kept them and
+  masked that row.
 - `ownSearch.run` admits a searched input that only a stand-in admits, marked `standIn` (a case of the test alone,
   never a fact), as runNew and memberSearch do.
 
