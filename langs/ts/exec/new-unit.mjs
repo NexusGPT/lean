@@ -1057,7 +1057,7 @@ const searchMeets = () => {
   return {
     arm(env) { env.siteState.meets = []; env.siteState.meetHeld = null; env.siteState.answered0 = env.answered.length; },
     keep(recipe, env, threw = false) {
-      const pairs = env.siteState.meets ?? []; env.siteState.meets = null; const world = worldMeetChanges(worldLeavesOf(env), pairs, env.untyped ?? new Set(), env.shapes?.parsed ?? null); if (pairs.length || world.length) by.set(key(recipe), { pairs, world });
+      const pairs = env.siteState.meets ?? []; env.siteState.meets = null; const world = worldMeetChanges(worldLeavesOf(env), pairs, env.untyped ?? new Set(), env.shapes?.parsed ?? null); if ((pairs.length || world.length) && !this.blockOnly) by.set(key(recipe), { pairs, world }); // blockOnly: a start's own run (its unblock moves) keeps no meets: a start's meets are the draw's (startMeets), as before
       if (!broken('hs-writer-reach')) blocks.set(key(recipe), { threw: !!threw, answered: env.answered.slice(env.siteState.answered0 ?? 0).map(({ path, kind, alts }) => ({ path, kind, ...(alts ? { alts } : {}) })) });
     },
     of(recipe) { return by.get(key(recipe)) ?? null; },
@@ -1094,7 +1094,7 @@ function ownSearch({ abs, spec, decl, declared, edgeSteps, seed, n, ms, options,
     },
     further: (recipe) => meets.further(recipe),
     async changes(recipe, literals, { blocks = false } = {}) {
-      if (blocks && !recipe.changes.length && !meets.known(recipe) && !broken('hs-writer-reach')) await this.run(recipe); // (lane hs-writer-reach) a start's own run: what it consumed of the world and whether it threw (its unblock moves)
+      if (blocks && !recipe.changes.length && !meets.known(recipe) && !broken('hs-writer-reach')) { meets.blockOnly = true; try { await this.run(recipe); } finally { meets.blockOnly = false; } } // (lane hs-writer-reach) a start's own run: what it consumed of the world and whether it threw (its unblock moves), no meets
       const env = Environment.writer(seed, recipe.from); env.shapes = spec;
       const { inputs } = inputsOf(recipe.from, env);
       if (!applyRecipe(inputs, recipe)) return [];
@@ -1158,7 +1158,7 @@ function memberSearch({ candidate, spec, decl, declared, reading, project, optio
     },
     further: (recipe) => meets.further(recipe),
     async changes(recipe, literals, { blocks = false } = {}) {
-      if (blocks && !recipe.changes.length && !meets.known(recipe) && !broken('hs-writer-reach')) await this.run(recipe); // (lane hs-writer-reach) a start's own run (its unblock moves)
+      if (blocks && !recipe.changes.length && !meets.known(recipe) && !broken('hs-writer-reach')) { meets.blockOnly = true; try { await this.run(recipe); } finally { meets.blockOnly = false; } } // (lane hs-writer-reach) a start's own run (its unblock moves), no meets
       const i = drawOf(recipe.from), env = Environment.writer(seed, i); env.shapes = spec;
       const drawn = inputsFor(spec, seed, i, env), inputs = freshInput(i < edges ? edgeInput(drawn, plan[i]) : drawn);
       if (!applyRecipe(inputs, recipe)) return [];

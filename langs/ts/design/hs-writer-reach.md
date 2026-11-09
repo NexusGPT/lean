@@ -51,6 +51,12 @@ they read what the world answered, never a name.
   58, the planted line, reached on both). See the lane's final.md for the per-id chain, the PR/mutant text and the dev
   facts.
 
+## Break rows another rule masks
+
+`LEAN_BREAK=hs-writer-marks` on `new_unit_test_writer_marks` now passes: with the writer marks off, rule 1's unblock
+move reaches the same statements by another route. The row is red again as `hs-writer-marks,hs-writer-reach-unblock`
+(the convention for a row two mechanisms keep).
+
 ## Rule 2: the reach search on a unit no export names
 
 A top-level function no export names, that no exported caller completes, is tested on its own draws under the export
