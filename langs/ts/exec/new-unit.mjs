@@ -736,6 +736,10 @@ function loadFailure(base, failure, inputs, bound) {
     reason: `${base.file}: ${refuse ? '' : `ASK(${environmentClass}): `}${message}`, error: String(error?.stack ?? error), bound };
 }
 
+// the bound of one new unit's child, in seconds: the n draws and the parameter trials at ms each, and the writer's reach
+// search's share of the unit's seconds on top (lane w3d). One formula for both paths: the unit's own child (runNew) and
+// the file's child that runs every unit of a file (runNewFile), which gets it once per unit
+export const newUnitSeconds = ({ n, ms, unitSeconds }) => Math.max(30, ((n + TRIAL_RUNS) * ms + 10000) / 1000) + (broken('new-test-search') ? 0 : unitSecondsValue(unitSeconds) * SEARCH_SHARE);
 export async function runNew(opts) {
   lastEnvironment = null; resetNoted();
   const r = await runNewInner(opts);
@@ -784,7 +788,7 @@ async function runNewInner(opts) {
     const box = workerSandbox(opts); // the project's list (sandbox-list.mjs) holds this child as it holds the worker
     // the draws and the parameter trials (lane w9k) bound the runner's CPU time, the paired lane B's rule (run.mjs
     // boundedChild, lane w9bb); a stop or an exit with no result is ASK with the budget it hit or the child's own last words
-    const seconds = Math.max(30, ((n + TRIAL_RUNS) * ms + 10000) / 1000) + (broken('new-test-search') ? 0 : unitSecondsValue(opts.unitSeconds) * SEARCH_SHARE); // (lane w3d) the writer's reach search takes its share on top
+    const seconds = newUnitSeconds({ n, ms, unitSeconds: opts.unitSeconds });
     const child = await boundedChild(process.execPath, [...workerFlagsFrom(box.flags), '--experimental-vm-modules', here, JSON.stringify({ ...opts, sandboxList: undefined, ...(box.spawn ? { sandboxSpawn: box.spawn } : {}) })], { seconds, env: workerEnv(), maxBuffer: 16 * 1024 * 1024 });
     if (child.stderr) process.stderr.write(child.stderr);
     try { const r = JSON.parse(child.stdout); if (box.entry) r.sandboxList = box.entry(r.sandboxSpawned); delete r.sandboxSpawned; return r; }
@@ -2359,10 +2363,15 @@ function platformGap(thrown) {
 const builtBy = (thrown) => { try { return thrown && typeof thrown === 'object' && programBuilt.has(thrown) ? 'program' : 'engine'; } catch { return 'engine'; } };
 const holdsElement = (v, d = 0) => { if (!v || typeof v !== 'object' || d > 3) return false; try { if (Object.hasOwn(v, '$el')) return true; return Array.isArray(v) ? v.some((x) => holdsElement(x, d + 1)) : false; } catch { return true; } };
 
-// every unit of one file in one child (the census's new-unit pass, exec/new-census.mjs): the file's program is read once,
-// and each unit's result is a line of its own as it ends, so a child stopped at its bound keeps the units it finished
+// every unit of one file in one child (the census's new-unit pass, exec/new-census.mjs; the bench's development facts):
+// the file's program is read once, and each unit's result is a line of its own as it ends, so a child stopped at its
+// bound keeps the units it finished. The child's bound is the unit's own bound (newUnitSeconds) once per unit it is
+// given, plus the file's load: a unit gets the allowance it has in a child of its own, however wide the file (a fixed
+// 300 s cut a unit of a 30-unit file). A caller may still name a shorter `seconds`
+export const newFileSeconds = (opts) => opts.seconds ?? Math.ceil(opts.units.length * newUnitSeconds(opts) + 60);
 export function runNewFile(opts) {
-  const { candidate, units, seconds = 300 } = opts;
+  const { candidate, units } = opts;
+  const seconds = newFileSeconds(opts);
   const box = workerSandbox(opts);
   const done = new Map();
   // a child that dies (out of memory on a drawn size, past its bound) is resumed past the unit it was running: that unit
