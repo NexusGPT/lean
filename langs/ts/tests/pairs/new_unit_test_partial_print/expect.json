@@ -1,0 +1,7 @@
+{
+ "why": "lane hs-writer-partial (design/hs-writer-partial.md): a case no source prints is dropped with its reason, not the test. Chunk declares `toString`, so a drawn Chunk handle's `toString` is read (typed member) and called: inputsOf refuses that case (`arg0.toString: a member both read and called`). label: the refused cases (raw true) complete only statements the printed ones complete, so the test keeps 2 printed cases, its record naming the 2 kept cases it lost (`dropped`, case index and reason). decoded: lines 14-15 only a refused case completes, so the answer is the coverage one, the missed lines with the dropped cases' reason beside them. Before (LEAN_BREAK=hs-writer-partial), the first refused case refused the whole text: no test for label, `no source for a case` for both.",
+ "candidateOnly": [
+  { "file": "candidate.ts", "unit": "label", "verdict": "NEW", "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "cases": 2, "statements": { "reached": 3, "missed": [] }, "dropped": [{ "case": 1, "reason": "arg0.toString: a member both read and called" }, { "case": 19, "reason": "arg0.toString: a member both read and called" }], "check": { "selected": 2, "passed": 2, "failed": 0, "world": 0 } }] },
+  { "file": "candidate.ts", "unit": "decoded", "verdict": "NEW", "records": [{ "kind": "new:coverage", "phase": "test", "reason": "missed: lines 14, 15): below the bar, no test proposed; 2 case(s) dropped as no source prints them (first: case 1: arg0.toString: a member both read and called)" }], "absent": ["new:proposed-test"] }
+ ]
+}

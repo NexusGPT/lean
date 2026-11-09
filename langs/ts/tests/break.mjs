@@ -625,6 +625,8 @@ export const MECHANISMS = {
   'hs-newcode-tests-empty-list': 'exec/new-unit.mjs listedPaths/emptyListChanges: a handle\'s member the run read as a list (its length, or iterated) is never answered empty by the writer\'s reach search, so on a recipe that holds it a handle (an unblock move) the branch taken on no element is never reached (pair new_unit_test_empty_list openCount line 11; n8n#41883~h1 updateRateLimitSettings: `envManagedFields` held a handle, lines 90-91 unreached, the PR\'s text and the mutant\'s the same)',
   // lane hs-witness-sides (design/hs-witness-sides.md; pairs hs_witness_sides_sequence, hs_witness_sides_outcome, hs_witness_sides_exports)
   'hs-witness-sides': 'exec/run.mjs observedSides/witnessSides: a witness whose `where` names no sides (a rendered component\'s sequence step, a module\'s or a function\'s outcome, an environment program\'s step) keeps none, and a module\'s differing export or binding keeps its two whole values, unbounded; the row states nothing of what differs',
+  // lane hs-writer-partial (design/hs-writer-partial.md; pair new_unit_test_partial_print)
+  'hs-writer-partial': 'exec/new-test.mjs writeRoute refusedAlone, `dropped`: one kept case no source prints (inputsOf: a member of a handle read both as a value and as a handle, both read and called) refuses the whole text, as before (`no source for a case`), every other case lost with it, even when the cases left meet the bar (gemini#27631 analyzeEvalSource, n8n#41990 decodeBody; pair new_unit_test_partial_print refused)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';
