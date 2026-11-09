@@ -1,0 +1,1 @@
+{ "name": "lean-new-unit-test-thrown-class", "private": true, "dependencies": { "conflict-errors": "1.0.0" }, "devDependencies": { "vitest": "^2.0.0" } }

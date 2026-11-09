@@ -1,0 +1,7 @@
+{
+ "why": "lane hs-thrown-class (design/hs-thrown-class.md): a unit that throws an instance of a package's class it constructs from its own inputs (`throw new ConflictError(`held by ${holder}, not by ${owner}`)`, conflict-errors declared and not installed) gets a test that asserts the throw by the class: the package's mock builds its own instance (`mockImplementationOnce(function () { return undefined; })`), the construction's message is asserted as the call's argument, the throw by `toThrow(stub_conflict_errors.ConflictError)` (`rejects.toThrow(...)` for the async unit). Before (db7962a864) every throwing case was refused as `world` (the thrown value is lean's answer to the construction) and the throw statement stayed unreached. LEAN_BREAK=hs-thrown-class: refused again, the throw line missed.",
+ "candidateOnly": [
+  { "file": "candidate.ts", "unit": "claim", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": ".toThrow(stub_conflict_errors.ConflictError);", "statements": { "missed": [] }, "check": { "failed": 0, "world": 0 } }] },
+  { "file": "candidate.ts", "unit": "release", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": ".rejects.toThrow(stub_conflict_errors.ConflictError);", "statements": { "missed": [] }, "check": { "failed": 0, "world": 0 } }] }
+ ]
+}

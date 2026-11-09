@@ -280,6 +280,40 @@ const isNavigation = (a, rest) => a.op === 'get' && a.shown?.returns && typeof a
 // ("a class of the package constructed"), as before
 const constructs = () => !broken('hs-package-class');
 const ctorOf = (a) => a.op === 'new' && !!a.ctor;
+// ----- (lane hs-thrown-class, design/hs-thrown-class.md) a throw of an instance of a package's class the unit constructs -----
+// `throw new ConflictError(...)` with the class imported from a package lean's world answers: the thrown value is lean's
+// answer to that construction (`new module:<spec>.<Name>`, an instance it drew from the class's declared type, or a bare
+// handle), a value of lean's world no test states. What the unit did is its own: it constructed the package's class on
+// arguments it built (the message a template of its inputs) and threw what came back. So the test mocks the class (the
+// package's mock, as every construction is stubbed: hs-package-class), lets the mock build its own instance (an
+// implementation that returns nothing: `new` gives the mock's instance, in every runner and in the runner model), asserts
+// the construction's arguments as a call's (toHaveBeenNthCalledWith), and the throw by that class: `toThrow(<stub>.Name)`,
+// `rejects.toThrow(<stub>.Name)`. The thrown value is that construction's when its rendered answer is the thrown value
+// and no other construction answered the same; it is refused (`thrownMade`, the reason naming what is missing) when the
+// unit read or wrote the instance (the mock's instance holds none of lean's answers), when the constructor is no package
+// binding the test can mock (a global, a value), or when the test's dialect has no expect-style class matcher on a mock
+// (node:test and mocha: their mock's construction is no instance of the mock). A throw lean's world raised (a seeded
+// fault, a stand-in's error) is no construction of the unit's and keeps its reading. LEAN_BREAK=hs-thrown-class: the thrown
+// value is a value of lean's world, refused as before
+export function thrownConstruction(c, dialect = 'vitest') {
+  if (broken('hs-thrown-class') || !Object.hasOwn(c.outcome ?? {}, 'threw')) return null;
+  const key = JSON.stringify(c.outcome.threw), news = (c.world?.answers ?? []).filter((a) => a.op === 'new' && a.shown && Object.hasOwn(a.shown, 'returns') && JSON.stringify(a.shown.returns) === key);
+  if (!news.length) return null;
+  const a = news[news.length - 1], refuse = (why) => ({ refused: `the unit threw what \`new ${a.path}\` answered: ${why}` });
+  if (news.length > 1) return refuse('another construction answered the same value');
+  if (!a.path.startsWith('module:')) return refuse('its constructor is no package binding a test mocks');
+  if ((DIALECT[dialect] ?? DIALECT.vitest).style !== 'expect') return refuse(`${dialect}'s mock builds no instance of itself, so no class matcher holds the throw`);
+  // the instance's members read once the unit's own requests are over (the trace's tail: lean's call reads a thrown value's
+  // `stack`, `code`, `message`, `name` after the call) are no request of the unit's; a read the unit made before another
+  // request, or any other request of the instance (a write, a call), is its own, and the mock's instance holds none of it
+  const inst = `new ${a.path}#`, on = (t) => typeof t.path === 'string' && t.path.startsWith(inst);
+  for (const list of [c.world?.trace ?? [], c.world?.answers ?? []]) {
+    const k = list.findIndex(on), touched = k < 0 ? null : list.slice(k).find((t) => !on(t) || t.op !== 'get') ?? null;
+    if (touched) return refuse(`the unit ${on(touched) ? `${touched.op === 'set' ? 'wrote' : 'asked'} the instance (${touched.op} ${touched.path})` : `read the instance (${list[k].op} ${list[k].path}) before it asked ${touched.op} ${touched.path}`}, which the mock's own instance does not hold`);
+  }
+  return { path: a.path, shown: JSON.stringify(a.shown) };
+}
+const thrownEntry = (c, a) => !!c.thrownMade && a.op === 'new' && a.path === c.thrownMade.path && JSON.stringify(a.shown) === c.thrownMade.shown;
 // the surface a request reaches: a package's member (by the specifier the unit imports it under), a global by name, the clock, Math.random
 function surfaceOf(a, specifiers, kinds = null) {
   const refuse = (why) => ({ refused: `${a.op} ${a.path}: ${why}` });
@@ -597,6 +631,7 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
   const takeLoadMade = (p) => { const m = madeAtLoad(p); if (m && !made.includes(m.path)) { made.push(m.path); c.loadMade.push(m); } };
   for (const t of w.trace) takeLoadMade(t.path);
   for (const [k, a] of w.answers.entries()) {
+    if (c.thrownMade && typeof a.path === 'string' && a.path.startsWith(`new ${c.thrownMade.path}#`)) continue; // (lane hs-thrown-class) lean's own reads of the thrown instance, after the call
     if (a.op === 'coerce') { const s = inputOf(a, [...handles, ...made]); if (s && !s.refused) answers.push({ ...s, op: 'coerce', path: a.path, via: a.via, args: [], shown: a.shown }); continue; } // (lane hs-coerced-handles) a coercion of a handle the test restates is its literal's (inputsOf); of another, no request, as before
     if (isNavigation(a, w.answers.slice(k + 1))) continue;
     if (isOutput(a) || heldOutput(a)) continue;
@@ -614,6 +649,7 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
     if (surface.kind === 'module' && (dialect === 'node:test' || dialect === 'mocha') && !mocks) return { refused: `${a.op} ${a.path}: a package stub needs the runner's module mock, which ${dialect} has not by default`, entry: a };
     let shown = a.clock !== undefined ? { returns: (surface.read === 'string' ? 0 : CLOCK_EPOCH) + a.clock } : a.shown;
     if (surface.kind === 'clock' && surface.read === 'string') return { refused: `call ${a.path}: the clock read as a string`, entry: a };
+    if (thrownEntry(c, a)) { if (surface.kind !== 'module' || !surface.ctor) return { refused: `new ${a.path}: the unit threw what the construction answered, and no package mock builds it`, entry: a }; c.thrownMade.expr = `${aliasOf(surface.spec)}.${surface.member === '' ? 'default' : surface.member}`; answers.push({ ...surface, op: a.op, path: a.path, args: a.args ?? [], shown: { returns: { $undefined: true } }, thrown: true }); continue; } // (lane hs-thrown-class) the mock's own instance, the class the throw is asserted by
     const madeNow = madeHandle(a, surface) ?? surface.holds;
     if (madeNow) { made.push(madeNow); shown = inputArgs(shown, [madeNow]); } // (lane w9cs3 rule 2; lane w9ed: a member held as a value)
     { const hs = heldHandles(a, surface, shown); if (hs.length) { for (const h of hs) if (!made.includes(h)) made.push(h); shown = inputArgs(shown, hs); } } // (lane hs-receiver-fields) the handles a value holds below its request
@@ -1297,15 +1333,15 @@ export function testText({ unit, binding, defaultExport, importFrom, dialect, ca
       const started = (asserted) => (!advance || (threw && !awaits) ? [asserted] : !awaits ? [asserted, advance] : [asserted.replace(/^(\s*)await (expect\()/, '$1const outcome = $2'), advance, '    await outcome;']);
       if (advance && (setter || made) && !threw) { body.push(made ? `    const self = ${call};` : `    ${call};`, advance); }
       else if (setter || made) { // (lane w9bj) a setter is an assignment: what it leaves on the receiver is its outcome; (lane w3e) so is a construction
-        if (threw) body.push(d.style === 'expect' ? `    expect(() => { ${call}; }).toThrow(${thrownMatcher(err).expect});` : `    assert.throws(() => { ${call}; }, ${thrownMatcher(err).assert});`);
+        if (threw) body.push(d.style === 'expect' ? `    expect(() => { ${call}; }).toThrow(${thrownMatcher(err, c).expect});` : `    assert.throws(() => { ${call}; }, ${thrownMatcher(err, c).assert});`);
         else body.push(made ? `    const self = ${call};` : `    ${call};`);
       } else if (d.style === 'expect') {
         stated.push(threw ? null : ['outcome']);
-        if (threw) body.push(...(awaits ? started(`    await expect(${call}).rejects.toThrow(${thrownMatcher(err).expect});`) : [`    expect(() => ${call}).toThrow(${thrownMatcher(err).expect});`]));
+        if (threw) body.push(...(awaits ? started(`    await expect(${call}).rejects.toThrow(${thrownMatcher(err, c).expect});`) : [`    expect(() => ${call}).toThrow(${thrownMatcher(err, c).expect});`]));
         else { const m = madeSymbol(c.outcome.returned) ? 'toBe' /* (lane w9em) a symbol, by identity */ : holdsUndefined(c.outcome.returned) && !redrawnAt(c, ['outcome']) ? 'toStrictEqual' : 'toEqual'; body.push(...started(awaits ? `    await expect(${call}).resolves.${m}(${toSource(c.outcome.returned, c.shared)});` : `    expect(${call}).${m}(${toSource(c.outcome.returned, c.shared)});`)); }
       } else {
         stated.push(threw ? null : ['outcome']);
-        if (threw) body.push(awaits ? `    await assert.rejects(${call}, ${thrownMatcher(err).assert});` : `    assert.throws(() => ${call}, ${thrownMatcher(err).assert});`);
+        if (threw) body.push(awaits ? `    await assert.rejects(${call}, ${thrownMatcher(err, c).assert});` : `    assert.throws(() => ${call}, ${thrownMatcher(err, c).assert});`);
         else body.push(`    assert.deepStrictEqual(${awaits ? `await ${call}` : call}, ${toSource(c.outcome.returned, c.shared)});`);
       }
       body.push(...wroteLines(c, d.style, (v) => toSource(v, c.shared)).map((l) => `    ${l}`)); // (lane w9bj) the receiver's fields after it
@@ -1356,6 +1392,7 @@ const WHY = {
   driveShape: 'a handed-out function lean could not drive to the end, a class, an iterator or a hook',
   unreached: 'a handed-out function the test reaches by no path from what the unit returned',
   thrownHandle: 'a thrown value that holds a function',
+  thrownMade: 'a throw of what the unit constructed of a package\'s class, which the test cannot assert by the class', // (lane hs-thrown-class)
   driveOff: 'a call that hands out a function (LEAN_BREAK=new-test-drives: the writer keeps none)',
   driveType: 'a handed-out function lean drove on arguments its declared parameter types do not admit',
   stub: 'a call that asks the world where no stub answers', // (lane w9al worldOf)
@@ -1419,7 +1456,8 @@ const errorText = (e) => (e && typeof e === 'object' ? String(e.message ?? '') :
 // an empty message and node:assert `{ message: '' }` as one, so an unstated message is never asserted as the empty text.
 // LEAN_BREAK=new-test-world-stubs: the text, as before
 const engineError = (e) => !broken('new-test-world-stubs') && !!e && typeof e === 'object' && Object.hasOwn(e, '$error') && !Object.hasOwn(e, 'message');
-function thrownMatcher(err) {
+function thrownMatcher(err, c = null) {
+  if (c?.thrownMade?.expr) return { expect: c.thrownMade.expr, assert: c.thrownMade.expr }; // (lane hs-thrown-class) the mocked class the unit constructed and threw
   if (engineError(err)) { const cls = ERRORS.has(err.$error) ? err.$error : null; return { expect: cls ?? '', assert: cls ?? 'Error' }; }
   const m = stringSource(errorText(err)); return { expect: m, assert: `{ message: ${m} }` };
 }
@@ -1469,7 +1507,7 @@ export function handedBody(c, { binding, dialect, isAsync, handedParams = null, 
     if (v && typeof v === 'object' && Object.hasOwn(v, '$undefined')) return [`expect(${expr}).toBeUndefined();`];
     return [`expect(${expr}).${holdsUndefined(v) && !redrawnAt(c, route) ? 'toStrictEqual' : 'toEqual'}(${src(v)});`]; // (lane hs-literal-redraw) a re-drawn value by toEqual
   };
-  const assertThrow = (ex, err, awaited) => { const t = thrownMatcher(err); if (awaited) async = true; asserts.push(null); return expectStyle ? (awaited ? `await expect((async () => ${ex})()).rejects.toThrow(${t.expect});` : `expect(() => ${ex}).toThrow(${t.expect});`) : (awaited ? `await assert.rejects(async () => ${ex}, ${t.assert});` : `assert.throws(() => ${ex}, ${t.assert});`); };
+  const assertThrow = (ex, err, awaited) => { const t = thrownMatcher(err, c); if (awaited) async = true; asserts.push(null); return expectStyle ? (awaited ? `await expect((async () => ${ex})()).rejects.toThrow(${t.expect});` : `expect(() => ${ex}).toThrow(${t.expect});`) : (awaited ? `await assert.rejects(async () => ${ex}, ${t.assert});` : `assert.throws(() => ${ex}, ${t.assert});`); };
   const call = `${member?.ctor ? 'new ' : ''}${binding}(${(c.argsShown ?? c.args).map((a) => src(a)).join(', ')})`; // (lane w9al) an input handle by its stub's name; (lane w3e) a constructor unit is constructed
   body.push(...pre);
   { const recv = receiverLine(c, classBinding, (a) => src(a)); if (recv) body.push(recv); } // (lane w9bj) after the spies its constructor may be handed
@@ -1524,7 +1562,7 @@ const drivesAsk = (c, spied) => (c.drives ?? []).some((d) => d.pending || [...(d
 // `stubbed` (lane w9as): the case's world, its drives' requests included, is answered by its stubs (worldOf accepted it),
 // so a drive that asked the world is called under them. LEAN_BREAK=new-test-drive-stubs: such a drive stays out (lane w9am)
 function usableCase(c, opts) {
-  const outcome = withoutHandles(c.outcome.returned ?? c.outcome.threw, takenOf(null, c.bound)); // (lane w9cq) a bound handle prints as its binding
+  const outcome = c.thrownMade ? null : withoutHandles(c.outcome.returned ?? c.outcome.threw, takenOf(null, c.bound)); // (lane w9cq) a bound handle prints as its binding; (lane hs-thrown-class) a thrown construction is asserted by its class
   const plain = !c.drives?.length && !c.callbacks?.length && !holdsWorld(c.argsShown ?? c.args) && !holdsWorld(outcome);
   if (plain) return { ok: true };
   if (!c.drives?.length && !c.callbacks?.length) return { why: holdsWorld(c.argsShown ?? c.args) ? 'input' : 'world' }; // (lane w9av) an argument the call never read stays lean's handle: no test builds it; (lane w9cb) one it read member by member is the object of its answers (lane w9al inputArgs)
@@ -1733,7 +1771,7 @@ export function selectCases(usable, statements, kills = null, { from = [], extra
   for (const c of [...usable.filter((x) => !x.literal), ...usable.filter((x) => x.literal)]) if ((c.reached ?? []).some((t) => !have.has(t))) add(c);
   for (const m of kills?.planted ?? []) if (m.killer !== null) add(byIndex.get(m.killer)); // each killed mutant by its first killer
   // one case per distinct error: its class and its message with the case's own strings and every number templated
-  const errorKey = (c) => { const e = c.outcome.threw; let m = e && typeof e === 'object' ? String(e.message ?? '') : String(e ?? ''); for (const a of c.args) if (typeof a === 'string' && a.length) m = m.split(a).join('<q>'); return `${e && typeof e === 'object' ? e.$error ?? '' : typeof e}:${m.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, '<q>').replace(/-?\d+(?:\.\d+)?/g, '<n>')}`; };
+  const errorKey = (c) => { if (c.thrownMade) return `new ${c.thrownMade.path}`; const e = c.outcome.threw; let m = e && typeof e === 'object' ? String(e.message ?? '') : String(e ?? ''); for (const a of c.args) if (typeof a === 'string' && a.length) m = m.split(a).join('<q>'); return `${e && typeof e === 'object' ? e.$error ?? '' : typeof e}:${m.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, '<q>').replace(/-?\d+(?:\.\d+)?/g, '<n>')}`; };
   const errors = new Set(kept.filter((c) => Object.hasOwn(c.outcome, 'threw')).map(errorKey));
   let extra = 0;
   for (const c of extras ? usable : []) { if (!Object.hasOwn(c.outcome, 'threw') || extra >= 3) continue; const e = errorKey(c); if (!errors.has(e)) { errors.add(e); add(c); extra++; } }
@@ -2188,7 +2226,10 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     // (lane w9cq) a reach every entry of which a stub at load answers: those packages are stubbed, and the handles they make
     // that the outcome holds are stated as the bindings that hold them (loadsOf, boundOf)
     const loads = loadsOf(c, dialect, mocks); c.loads = loads; c.bound = boundOf(c, loads, opts.binding);
-    const outcome = c.outcome.returned ?? c.outcome.threw; // a function the unit handed out is w9am's to call (LEAN_BREAK=new-test-drives: a value of the world, as before it)
+    // (lane hs-thrown-class) a throw of the unit's own construction of a package class: asserted by the class, no value stated
+    const made = thrownConstruction(c, dialect); c.thrownMade = made && !made.refused ? made : null;
+    if (made?.refused && holdsWorld(c.outcome.threw)) return no('thrownMade', made.refused);
+    const outcome = c.thrownMade ? null : c.outcome.returned ?? c.outcome.threw; // a function the unit handed out is w9am's to call (LEAN_BREAK=new-test-drives: a value of the world, as before it)
     const outcomeWorld = (bound) => holdsWorld(broken('new-test-drives') ? outcome : withoutHandles(outcome, takenOf(spied, bound)));
     const outcomeNo = () => no(broken('new-test-drives') && c.drives?.length ? 'driveOff' : c.drives?.length && drivesAsk(c, spied) ? 'driveWorld' : 'world'); // the drive's reason first (lane w9am)
     // (lane hs-http-server, design/hs-http-server.md) an outcome that holds handles of lean's world (a server the unit made
