@@ -1,0 +1,20 @@
+{
+ "why": "lane hs-stable-assertions (design/hs-stable-assertions.md), shape A: a leaf two runs of one case disagree on. tags.ts makeTag returns a record whose `serial` is a count its module keeps; lean draws every call on a fresh load (serial 1), while the jest test imports the module once, so a case run after another sees a later serial: the case alone passes, beside the others it fails on `serial` alone. With the rule the leaf where the two runs of the same case on the same inputs differ is asserted by its type (`serial: expect.any(Number)`), the label and the flag as before, and the test keeps the cases of both branches. LEAN_BREAK=hs-stable-unstable: the failing cases are dropped one by one (lane hs-writer-route-fallback), the big branch's statement (line 9) is missed, below the bar, no test, as before.",
+ "candidateOnly": [
+  {
+   "file": "tags.ts",
+   "unit": "makeTag",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "jest",
+     "text": "serial: expect.any(Number) });",
+     "check": { "failed": 0, "world": 0 },
+     "statements": { "missed": [], "unreached": [] }
+    }
+   ]
+  }
+ ]
+}

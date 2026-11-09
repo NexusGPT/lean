@@ -1,0 +1,20 @@
+{
+ "why": "lane hs-stable-assertions (design/hs-stable-assertions.md), shape B: a value that holds what no source prints. graph.ts nodeMaker hands out a function whose node keeps the input it was built from (as a node graph keeps its raw inputs); lean draws the input as its own handle (`any`), and the test restates it from lean's reads: a member lean drew as a function is the test's spy, one lean answered with its own handle is `{}`, on which the node names another kind, so the case is re-drawn on what the test's run gives (lane hs-literal-redraw). That value holds the test's spy, a function the run echoes back: with the rule the place is asserted by its type (`make: expect.any(Function)`) and the kind, the flag, the weight and the inputs' shape by value, the case kept; lean's runner model reads `expect.any(Function)` written in the test's realm against the host's spy by the constructor's name, as the runners do. LEAN_BREAK=hs-stable-unprintable: the re-draw ends at the function, the cases holding the spy are dropped (reobserved: 6 dropped), the test holds no case with a kind of `object`.",
+ "candidateOnly": [
+  {
+   "file": "graph.ts",
+   "unit": "nodeMaker",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "text": "toEqual({ inputs: [{ kind: {}, make: expect.any(Function) }], kind: \"object\", made: true, weight: Infinity });",
+     "check": { "failed": 0, "world": 0 },
+     "statements": { "missed": [], "unreached": [] }
+    }
+   ]
+  }
+ ]
+}

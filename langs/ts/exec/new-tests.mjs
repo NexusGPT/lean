@@ -185,6 +185,11 @@ class Failure extends Error { constructor(message, at = null) { super(message); 
 // ---- equality, as the runners define it (toEqual: recursive, undefined members ignored; toStrictEqual: they count) ----
 const tagOf = (v) => Object.prototype.toString.call(v);
 const ASYM = Symbol('lean.asymmetric');
+// (lane hs-stable-assertions) `expect.any(Function)` as the test writes it names the test realm's constructor, the value it
+// reads may be the host's (a spy the runner model made): a built-in constructor is read by its name, as the runners do
+// (vitest and jest compare `Function`, `Object`, ... by typeof whatever realm made them)
+const BUILTINS = new Map([['String', String], ['Number', Number], ['Boolean', Boolean], ['Function', Function], ['Object', Object]]);
+const builtinOf = (C) => (typeof C === 'function' && BUILTINS.has(C.name) && C !== BUILTINS.get(C.name) && /\{\s*\[native code\]\s*\}\s*$/.test(Function.prototype.toString.call(C)) && !broken('hs-stable-unprintable') ? BUILTINS.get(C.name) : C);
 function equals(a, b, strict, seen = []) {
   if (b && typeof b === 'object' && b[ASYM]) return b[ASYM](a);
   if (a && typeof a === 'object' && a[ASYM]) return a[ASYM](b);
@@ -309,7 +314,7 @@ function makeExpect(state) {
     } });
   }
   Object.assign(expect, {
-    any: (C) => asym((v) => (C === String ? typeof v === 'string' || v instanceof String : C === Number ? typeof v === 'number' || v instanceof Number : C === Boolean ? typeof v === 'boolean' : C === Function ? typeof v === 'function' : C === Object ? v !== null && typeof v === 'object' : v instanceof C)),
+    any: (C) => { C = builtinOf(C); return asym((v) => (C === String ? typeof v === 'string' || v instanceof String : C === Number ? typeof v === 'number' || v instanceof Number : C === Boolean ? typeof v === 'boolean' : C === Function ? typeof v === 'function' : C === Object ? v !== null && typeof v === 'object' : v instanceof C)); },
     anything: () => asym((v) => v !== null && v !== undefined),
     objectContaining: (o) => asym((v) => v !== null && typeof v === 'object' && Object.keys(o).every((k) => k in v && equals(v[k], o[k], false))),
     arrayContaining: (xs) => asym((v) => Array.isArray(v) && xs.every((x) => v.some((y) => equals(y, x, false)))),

@@ -31,6 +31,8 @@ export const KILL_MS = 60000; // the CPU time the mutant loop may take per unit 
 
 // a rendered value (fake.mjs render) holds a value of lean's world, or one no test can restate by value
 const WORLD_TAGS = ['$fake', '$fn', '$deep', '$cycle', '$symbol'];
+// (lane hs-stable-assertions) the types a place of a re-drawn value may be asserted by (`{ $any: <name> }`, expect dialects)
+const TYPED_ANY = ['Function', 'Object', 'Number', 'String', 'Boolean'];
 // (lane w9em, design/w9em-send-draws.md) a symbol a test makes: one lean drew (fake.mjs render `at`: the test declares it
 // once, `const sym_<at> = Symbol(description)`, and passes that const wherever the draw held it, so identity holds) or a
 // registered one (`Symbol.for` of its key). A symbol the world made stays a world value. LEAN_BREAK=w9em-drawn-symbols:
@@ -133,6 +135,7 @@ export function toSource(v, shared = null) {
   if (typeof v !== 'object') throw new Error(`no source for a ${typeof v}`);
   if (Object.hasOwn(v, '$undefined')) return 'undefined';
   if (Object.hasOwn(v, '$input')) return v.$input; // (lane w9al) an argument stubbed from lean's answers, by its name
+  if (Object.hasOwn(v, '$any') && TYPED_ANY.includes(v.$any)) return `expect.any(${v.$any})`; // (lane hs-stable-assertions) a place asserted by its type
   if (Object.hasOwn(v, '$nan')) return 'NaN';
   if (Object.hasOwn(v, '$negativeZero')) return '-0';
   if (Object.hasOwn(v, '$infinity')) return v.$infinity < 0 ? '-Infinity' : 'Infinity';
@@ -1704,13 +1707,36 @@ const routeText = (route) => (route[0] === 'outcome' ? 'outcome' : `drive ${rout
 // the run's value as the case states it: a function where the value it replaces held one of lean's handed-out functions
 // at the same place is that handle (asserted a function, its drives reached through it); any other function is the run's
 // own (`$fn: 'run'`), which prints no source
-function redrawnValue(was, now, depth = 0) {
+// (lane hs-stable-assertions, design/hs-stable-assertions.md, shape B) `typed`: a place of the run's value that prints no
+// source (a function the run made or the test's own spy echoed back, a value cut by render's depth bound, a cycle) is
+// asserted by its type (`expect.any(Function)`, `expect.any(Object)`), so the leaves the literals fixed around it (its
+// scalars, keys and lengths) are still asserted; before, one such place ended the re-draw and the case was dropped
+function redrawnValue(was, now, depth = 0, typed = false) {
   if (!now || typeof now !== 'object' || depth > 12) return now;
-  if (typeof now.$fn === 'string') return handled(was) ? was : { $fn: 'run' };
+  if (typeof now.$fn === 'string') return handled(was) ? was : typed ? { $any: 'Function' } : { $fn: 'run' };
+  if (typed && (Object.hasOwn(now, '$deep') || Object.hasOwn(now, '$cycle'))) return { $any: 'Object' };
   const plain = (x) => !!x && typeof x === 'object' && !Object.keys(x).some((k) => k.startsWith('$'));
-  if (Array.isArray(now)) return now.map((x, i) => redrawnValue(Array.isArray(was) ? was[i] : undefined, x, depth + 1));
+  if (Array.isArray(now)) return now.map((x, i) => redrawnValue(Array.isArray(was) ? was[i] : undefined, x, depth + 1, typed));
   if (!plain(now)) return now; // a tagged leaf ($date, $map, $error, ...) as rendered
-  return Object.fromEntries(Object.entries(now).map(([k, x]) => [k, redrawnValue(plain(was) && !Array.isArray(was) ? was[k] : undefined, x, depth + 1)]));
+  return Object.fromEntries(Object.entries(now).map(([k, x]) => [k, redrawnValue(plain(was) && !Array.isArray(was) ? was[k] : undefined, x, depth + 1, typed)]));
+}
+// (lane hs-stable-assertions, shape A) `was` with each leaf where `now` differs asserted by its type: null when they differ
+// in no leaf, or in shape (a key, a length, a tag, a type), which no type assertion makes equal
+function typedLeaves(was, now, depth = 0) {
+  let typed = 0;
+  const walk = (a, b, d) => {
+    if (JSON.stringify(a) === JSON.stringify(b)) return a;
+    if (d > 12) return undefined;
+    const kind = (x) => (x === null ? 'null' : Array.isArray(x) ? 'array' : typeof x);
+    if (kind(a) !== kind(b)) return undefined;
+    if (['number', 'string', 'boolean'].includes(typeof a)) { typed++; return { $any: typeof a === 'number' ? 'Number' : typeof a === 'string' ? 'String' : 'Boolean' }; }
+    if (kind(a) === 'array') { if (a.length !== b.length) return undefined; const out = a.map((x, i) => walk(x, b[i], d + 1)); return out.includes(undefined) ? undefined : out; }
+    if (kind(a) !== 'object' || Object.keys(a).some((k) => k.startsWith('$')) || Object.keys(b).some((k) => k.startsWith('$'))) return undefined;
+    const ka = Object.keys(a).sort(), kb = Object.keys(b).sort(); if (JSON.stringify(ka) !== JSON.stringify(kb)) return undefined;
+    const out = {}; for (const k of Object.keys(a)) { const x = walk(a[k], b[k], d + 1); if (x === undefined) return undefined; out[k] = x; } return out;
+  };
+  const out = walk(was, now, depth);
+  return out === undefined || !typed ? null : out;
 }
 // the first place two rendered values differ, for the record
 function firstDifference(a, b, at = '') {
@@ -2384,11 +2410,13 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   // (its outcome, a handed-out function's form outcome: textOf's `asserts`, in text order), that value is replaced by the
   // run's (rendered; a function where lean's handed-out function stood stays that handle, the test reaches its drives
   // through it), the text rebuilt and checked again, at most REDRAWS rounds; a round whose value holds one of lean's world
-  // (or a function, a cut, a cycle: nothing prints) ends the re-draw and the case is dropped as before. A case that passes
+  // ends the re-draw and the case is dropped as before (a function the run made, a cut, a cycle: nothing prints; lane
+  // hs-stable-assertions asserts them by type in the expect dialects, redrawnValue `typed`). A case that passes
   // is `literal`: its `redrawn` names each value replaced (its route, the first difference), its `reached` is the statements
   // its passing run completed (the probes), and its mutants are judged by its test's run (literalRun). The case's own
   // reading stays (`handleReached`). Against the candidate only: an exported sibling's run (needsExport) has no probes.
   // LEAN_BREAK=hs-literal-redraw: the case is dropped, as before
+  const unprintableTyped = (DIALECT[dialect] ?? DIALECT.vitest).style === 'expect' && !broken('hs-stable-unprintable'); // (lane hs-stable-assertions, shape B)
   const redraw = async (c, built, r) => {
     if (broken('hs-literal-redraw') || needsExport || scripted || !built?.asserts) return false;
     { const no = literalPlaceRefused(c, declared); if (no) { reobserved.untyped++; reobserved.untypedFirst ??= no.slice(0, 200); return false; } } // (lane hs-coerced-handles) a literal no value of its place
@@ -2397,7 +2425,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
       const o = r.outcomes.find((x) => x.test === built.names[0]);
       if (!o || o.outcome !== 'failed' || !Number.isInteger(o.index) || !Object.hasOwn(o, 'actual')) break;
       const route = built.asserts[0]?.[o.index]; if (!route) break; // a throw, a spy's call, a receiver field: no value to re-draw
-      const was = valueAt(c, route), now = redrawnValue(was, o.actual);
+      const was = valueAt(c, route), now = redrawnValue(was, o.actual, 0, unprintableTyped);
       if (was === undefined || holdsWorld(withoutHandles(now))) break;
       setValueAt(c, route, now); notes.push({ at: routeText(route), ...firstDifference(was, now) }); Object.defineProperty(notes.at(-1), 'route', { value: JSON.stringify(route), enumerable: false }); c.redrawn = notes;
       if (c.handed) { const u = usableCase(c, { ...optsOf(c), stubbed: !broken('new-test-drive-stubs') }); if (!u.ok) break; }
@@ -2500,6 +2528,34 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   // (`droppedCases`). No case is dropped when none or every one failed (a text that fails as a whole: one load, one
   // state), nor past CASES drops. LEAN_BREAK=hs-writer-case-drop: one failing case refuses the text, as before
   const droppedCases = [];
+  // ----- (lane hs-stable-assertions, design/hs-stable-assertions.md, shape A) a leaf two runs of one case disagree on -----
+  // A kept case's value assertion that fails in the test beside the other cases, while the same case's test alone passes
+  // (the same inputs, the same version of the unit: the value it asserts is the one that run gives), fails on a leaf the
+  // inputs do not fix: a module counter's id, a clock, a value the earlier cases' runs left. Each leaf where the two runs
+  // differ (the asserted value against the failing run's, both rendered, the same keys and lengths) is asserted by its
+  // type (`expect.any(Number)`), the rest as before, and the text is checked again; the case is then `literal` (its mutants
+  // judged by its test's run). A difference of shape (a key, a length, a type) is no leaf's: the case is dropped as before.
+  // A leaf that differs between versions (the mutant's run against the candidate's) is never typed: only two runs on the
+  // candidate decide. expect dialects only (node:assert has no type matcher). LEAN_BREAK=hs-stable-unstable: as before
+  let stabilized = 0;
+  const stabilize = async (b, bad, outcomes) => {
+    if (broken('hs-stable-unstable') || !unprintableTyped || needsExport || scripted || !b?.asserts || !Array.isArray(outcomes)) return false;
+    let changed = false;
+    for (const { c } of bad) {
+      const k = b.cases.indexOf(c), o = outcomes.find((x) => x.test === b.names[k] && x.outcome === 'failed');
+      if (k < 0 || !o || !Number.isInteger(o.index) || !Object.hasOwn(o, 'actual')) continue;
+      const route = b.asserts[k]?.[o.index]; if (!route) continue; // a throw, a spy's call: no value
+      const was = valueAt(c, route), now = was === undefined ? null : typedLeaves(was, o.actual);
+      if (!now) continue;
+      let alone = null; try { const one = textOf([c]); alone = { one, r: await checkOf(one) }; } catch { alone = null; }
+      const p = alone?.r.outcomes.find((x) => x.test === alone.one.names[0]);
+      if (!alone || alone.r.s.selected !== 1 || alone.r.s.passed !== 1) continue; // the case alone does not give the value it asserts: no two runs agree
+      setValueAt(c, route, now); changed = true;
+      c.unstable = [...(c.unstable ?? []), { at: routeText(route), ...firstDifference(was, o.actual) }];
+      if (!c.literal && literalRun && Array.isArray(p?.reached)) { c.literal = true; c.handleReached = c.reached; c.reached = p.reached; }
+    }
+    return changed;
+  };
   for (;;) {
     const reached = new Set(kept.flatMap((c) => c.reached ?? []));
     // (lane w9ct) the record's statement table with the kept cases and the planted mutants: the lines no input completes
@@ -2530,6 +2586,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
       ...(callers ? { through: { callers: callers.map((c) => c.name), tried: through.tried, reaches: [...reached].map(at) } } : {}),
       ...searched, // (lane w3d) the reach search's summary: its targets, what the draws reached, the inputs tried and kept, its stop
       ...(reobserved.tried || reobserved.unverified ? { reobserved: reobservedNote() } : {}), // (lane w9eb) the cases run alone on their literal inputs, those dropped, the first difference
+      ...(kept.some((c) => c.unstable) ? { unstable: kept.filter((c) => c.unstable).map((c) => ({ case: c.i, values: c.unstable })) } : {}), // (lane hs-stable-assertions) the leaves two runs of a case disagreed on, asserted by type
       ...(kept.some((c) => c.literal) ? { redrawn: kept.filter((c) => c.literal).map((c) => ({ case: c.i, ...(c.via ? { via: c.via.name } : {}), values: c.redrawn })) } : {}), // (lane hs-literal-redraw) the cases re-drawn on their literals: each value replaced, its first difference
       ...(own || kept.some((c) => c.receiver) ? { receiver: receiverRecord(kept, own, receivers, ownReach ? unreached.map((t) => ({ line: at(t), reads: readsAt(candidate, reading, unit, at(t)) })) : null) } : {}),
       ...(header ? { environment: { kind: header.kind, from: header.from, docblock: true } } : {}), // (lane hs-test-environment) the kind the test states for itself, and where lean read it
@@ -2543,6 +2600,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
       record.check = s;
       if (s.selected !== kept.length || s.passed !== kept.length) {
         const bad = failingCases(built, outcomes);
+        if (bad.length && stabilized < REDRAWS && await stabilize(built, bad, outcomes)) { stabilized++; continue; } // (lane hs-stable-assertions, shape A) its unstable leaves typed: checked again
         if (!broken('hs-writer-case-drop') && bad.length && bad.length < kept.length && droppedCases.length < CASES) {
           bad.splice(1); // the first in the run's order: a later failure may rest on the state the first one's run left
           for (const { c, test, outcome, why: w } of bad) droppedCases.push({ case: c.i, test: test.slice(test.indexOf(' > ') + 3), ...(c.via ? { via: c.via.name } : {}), outcome, why: String(w ?? '').slice(0, 200) });
