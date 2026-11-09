@@ -13,7 +13,7 @@ import { Environment, BudgetError, render, programBuilt, escapeEntry, BEHAVIOURA
 import { platformAnswered, platformMember } from './fakes/web/platform.mjs';
 import { memberStub, isWorldGlobal, trapAnswered, freeNameAnswered, globalKind, lackingKind, lackingAnswered, installedAt, moduleKind, quietModule, LOADER_NAMES, BUILTIN_MODELLED, wrapperPrelude, noteWorld, worldRows, mergeWorldRows, registerSandbox, pathKind, assetModule, generatedOutput, installedPath, realmMember } from './world.mjs'; // (lane w9cs) one model of a value from the outside world (design/w9cs-world-model.md)
 import { bootstrapGlobal, definingFile } from './repo-map.mjs'; // (lane w9cp) a global the repository declares and one pure file of it defines
-import { admitted, member, mismatch, declaration, declaredThrow, edgePlan, edgeInput, refusalAt, freshInput } from './declared.mjs';
+import { admitted, member, mismatch, declaration, declaredThrow, edgePlan, edgeInput, refusalAt, freshInput, standInShape } from './declared.mjs';
 export { freshInput };
 import { runTests, TEST_MODULES, ofRunner, runnerBlock, collectedBy } from './new-tests.mjs'; // (lane w9dj) ofRunner: the runner's own surface, shared with the writer
 import { specOf, argsFor, HANDED_CALL } from './spec.mjs';
@@ -328,8 +328,38 @@ const asyncFn = (fn) => { try { return /^Async/.test(Object.getPrototypeOf(fn)?.
 // (LEAN_BREAK=new-test-drives: the writer keeps no case whose call handed out a function, new-test.mjs usableCase)
 // (lane hs-fn-drive, design/hs-fn-drive.md) `declared`: the key of the function expression whose declaration its draws
 // were read from where its route is typed Function or any (spec.mjs handedParams), so the writer admits the drive by the same
+// (lane hs-builder-callbacks) `instances`: per call of the drive that returned (its first, then each `again`), whether the
+// value holds an instance of a class (handedDraws `driveResults`): the runners' toStrictEqual compares the class of every
+// object, so the writer states such a value by toEqual, whose literal is a plain object (new-test.mjs strictOf)
 function drivesOf(drives, env) {
-  return (drives ?? []).map((rec) => { const k = /^#(\d+)$/.exec(rec.$fn ?? '')?.[1]; const fn = k === undefined ? null : escapeEntry(env, Number(k))?.fn ?? null; const declared = fn && env.handedAt ? env.handedAt(fn)?.params?.declared : undefined; return { ...rec, formals: fn ? formalsOf(fn) : null, async: fn ? asyncFn(fn) : false, ...(typeof declared === 'string' ? { declared } : {}) }; });
+  const taken = new Map(); // per function: the results its earlier drives in this observation consumed
+  return (drives ?? []).map((rec) => { const k = /^#(\d+)$/.exec(rec.$fn ?? '')?.[1]; const fn = k === undefined ? null : escapeEntry(env, Number(k))?.fn ?? null; const declared = fn && env.handedAt ? env.handedAt(fn)?.params?.declared : undefined; return { ...rec, formals: fn ? formalsOf(fn) : null, async: fn ? asyncFn(fn) : false, ...(typeof declared === 'string' ? { declared } : {}), ...instancesOf(rec, fn, env, taken) }; });
+}
+function instancesOf(rec, fn, env, taken) {
+  const results = fn && env.driveResults?.get(fn); if (!results || broken('hs-builder-instances')) return {};
+  let at = taken.get(fn) ?? 0; const out = [];
+  for (const call of [rec, ...(rec.again ?? [])]) out.push(Object.hasOwn(call, 'returned') && at < results.length ? results[at++] : null);
+  taken.set(fn, at);
+  return out.some(Boolean) ? { instances: out } : {};
+}
+// whether a value holds an object of a class (its prototype neither Object's nor null), as far as render walks into it
+// (depth 6, own data members, elements): a Date, a Map, a Set, a RegExp, an error, a promise and lean's fakes render as
+// their own forms, never as a plain literal
+const RENDERED_FORMS = [Date, Map, Set, RegExp, Error, Promise];
+function holdsInstance(v, depth = 0, seen = new Set()) {
+  if (!v || typeof v !== 'object' || depth > 6 || seen.has(v)) return false;
+  let fake = false; try { fake = v.__isFake === true; } catch { return false; } if (fake) return false;
+  seen.add(v);
+  if (!Array.isArray(v)) {
+    const proto = Object.getPrototypeOf(v);
+    if (proto !== null && proto !== Object.prototype && !RENDERED_FORMS.some((C) => v instanceof C) && Object.prototype.toString.call(v) === '[object Object]' && typeof v.then !== 'function') {
+      let realmObject = false; try { realmObject = Object.getPrototypeOf(proto) === null && proto.constructor?.name === 'Object'; } catch { realmObject = false; } // a plain object of another realm (the sandbox's Object.prototype)
+      if (!realmObject) return true;
+    }
+  }
+  let keys; try { keys = Array.isArray(v) ? [...v.keys()] : Object.keys(v); } catch { return false; }
+  for (const k of keys) { let d; try { d = Object.getOwnPropertyDescriptor(v, k); } catch { continue; } if (d && Object.hasOwn(d, 'value') && holdsInstance(d.value, depth + 1, seen)) return true; }
+  return false;
 }
 // The drive's draws by type: on the candidate-only path a driven function is found in what the unit returned (by
 // identity, through own data members and elements), or in what a drive of a function found so returned, and its
@@ -337,8 +367,16 @@ function drivesOf(drives, env) {
 // test can call it as its type lets a caller; a method is called on the value that holds it (`out.m()` binds `out`), as
 // the test calls it. A function found nowhere (held by the module, handed to the world) keeps lean's drawn arguments and
 // its drawn `this`. The pair path sets the hook too (run.mjs mountSides, lane hs-pair-typed-drives). LEAN_BREAK=new-test-drive-types: none
-export function handedDraws(env, handedParams) {
+// (lane hs-builder-callbacks, design/hs-builder-callbacks.md) `standIns` (the writer's path): a parameter of the handed-out
+// function whose declared type lean reads only through a stand-in (declared.mjs: a type the program cannot resolve, one
+// lean reads no member of; `@param {Node<float>}` of a JavaScript unit) is drawn as the unit's own parameter of that type is
+// (gen.mjs standIn): lean's handle in the shape the type gives it (declared.mjs standInShape), never the world's varied
+// answer (null, 0, an empty list), which no value of the type is and the writer refuses (driveType). Its reads are the
+// drive's requests, answered member by member and restated as an input (lane hs-drive-args), and the drive is admitted
+// through the stand-in (new-test.mjs driveAdmitted), its case the test's alone. LEAN_BREAK=hs-builder-standins: the varied answer
+export function handedDraws(env, handedParams, { standIns = false } = {}) {
   if (!handedParams || broken('new-test-drive-types')) return;
+  if (standIns && !broken('hs-builder-standins')) driveStandIns(env);
   const results = []; // [{ value, route }]: what each call of a found function returned, the route a call of it starts
   const find = (root, base, fn) => {
     const seen = new Set(), queue = [[root, base, undefined]];
@@ -356,7 +394,21 @@ export function handedDraws(env, handedParams) {
   const routes = new Map();
   const locate = (fn) => { if (routes.has(fn)) return routes.get(fn); let r = find(env.handedRoot, [], fn); for (let j = 0; !r && j < results.length; j++) r = find(results[j].value, results[j].route, fn); routes.set(fn, r); return r; };
   env.handedAt = (fn) => { const r = locate(fn); return r ? { params: handedParams(r.route, fn), holder: r.holder } : null; }; // (lane hs-fn-drive) the function itself: a route typed Function or any reads its declaration by it
-  env.handedResult = (fn, value) => { const r = routes.get(fn); if (r && value && (typeof value === 'object' || typeof value === 'function')) results.push({ value, route: [...r.route, HANDED_CALL] }); };
+  env.driveResults = new Map(); // (lane hs-builder-callbacks) per driven function, whether each call's value holds a class instance (drivesOf `instances`)
+  env.handedResult = (fn, value) => { const list = env.driveResults.get(fn) ?? []; list.push(holdsInstance(value)); env.driveResults.set(fn, list); const r = routes.get(fn); if (r && value && (typeof value === 'object' || typeof value === 'function')) results.push({ value, route: [...r.route, HANDED_CALL] }); };
+}
+const STAND_IN_PROBE = Object.freeze({ __isFake: true });
+const standInOnly = (sp) => !!sp && member(sp, STAND_IN_PROBE, {}, { side: 'input', standIn: true }) === 'yes' && member(sp, STAND_IN_PROBE, {}, { side: 'input' }) !== 'yes';
+const DRIVE_ARG = /^drive#[^.]+(?:\.call\d+)?\.arg\d+$/; // a drive's own argument (run.mjs driveOne), never a member of one
+function driveStandIns(env) {
+  if (env.standInDraws) return; env.standInDraws = true;
+  const typed = env.typed.bind(env);
+  env.typed = (p, sp, optional = false) => {
+    if (!DRIVE_ARG.test(p) || !standInOnly(sp)) return typed(p, sp, optional);
+    if (env.cache.has(p)) return env.cache.get(p);
+    const shape = standInShape(sp);
+    return shape === 'function' ? env.fake(`${p}#fn`) : env.fake(p, null, shape);
+  };
 }
 // The callbacks a call was handed: every function argument lean drew is a fake (gen.mjs `function`: a path ending `#fn`),
 // and a call of it is a request of the world, so such a call is not closed. When every request the call made is a call
@@ -877,7 +929,7 @@ async function runNewInner(opts) {
     const shown = inputs.map((x) => render(x)); // the input as the record names it, before the call may write into it
     if (newProbes) env.siteState.hits = new Set(); // the statements the call completes, not the load
     env.callAnswers = new Map(); // what each call of a fake answered (lane w9am: a callback's spy answers the same)
-    handedDraws(env, spec.handedParams);
+    handedDraws(env, spec.handedParams, { standIns: true });
     if (!broken('new-test-world')) env.answers = []; // (lane w9al) the world's answers to this call, its drives' included, in request order (fake.mjs answerOf)
     const observation = await observe({ env, unit: picked }, spec, inputs, ms);
     const answers = env.answers ?? []; env.answers = null;
@@ -1117,7 +1169,7 @@ function ownSearch({ abs, spec, decl, declared, edgeSteps, seed, n, ms, options,
       env.argPool = inputs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake);
       const shown = inputs.map((x) => render(x));
       env.siteState.hits = new Set(); env.callAnswers = new Map();
-      handedDraws(env, spec.handedParams);
+      handedDraws(env, spec.handedParams, { standIns: true });
       if (!broken('new-test-world')) env.answers = [];
       meets.arm(env); applyWorldEdits(env, recipe); // (lane hs-member-search) the run's meet pairs recorded, the recipe's world changes applied
       const observation = await observe({ env, unit: picked }, spec, inputs, ms);
@@ -1229,7 +1281,7 @@ async function callerCases({ candidate, caller, reading, project, options, ms, s
     const shown = inputs.map((x) => render(x));
     if (newProbes) env.siteState.hits = new Set();
     env.callAnswers = new Map(); // (lane w9bh) the caller's call as runNew makes the unit's: its fakes' answers, its handed draws (lane w9am)
-    if (!broken('new-test-through-cases')) handedDraws(env, spec.handedParams);
+    if (!broken('new-test-through-cases')) handedDraws(env, spec.handedParams, { standIns: true });
     if (!broken('new-test-world')) env.answers = [];
     if (recipe) applyWorldEdits(env, recipe);
     const observation = await observe({ env, unit: picked }, spec, inputs, ms);
@@ -1391,7 +1443,7 @@ async function memberCall({ file, kind, spec, ctor, seed, i, step, options, ms, 
   const shown = inputs.map((x) => render(x));
   const own = () => { const o = {}; const at = base ?? self; if (!at || kind === 'static') return o; for (const k of Object.keys(at)) { try { o[k] = JSON.stringify(render(at[k])); } catch { o[k] = '?'; } } return o; };
   const before = kind === 'object' ? {} : own();
-  handedDraws(env, spec.handedParams);
+  handedDraws(env, spec.handedParams, { standIns: true });
   const methods = kind === 'static' || making ? null : ownCalls(env, Cls, base ?? self, name);
   let observation; try { observation = await observe({ env, unit: call }, spec, inputs, ms); } finally { methods?.done(); }
   const answers = env.answers ?? []; env.answers = null;

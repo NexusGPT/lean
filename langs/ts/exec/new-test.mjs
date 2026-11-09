@@ -1434,12 +1434,16 @@ function fromRendered(v, depth = 0, asHandle = null) {
 // drawn function as its spy, `held`) stands where that handle stood: the declared type admits it as declared.mjs admits
 // lean's handle drawn for an input (a function, a service, a class: `member` on a handle), never by the literal's own fields.
 // LEAN_BREAK=hs-drive-args: such an argument prints by no value, so the call is not admitted, as before
+// (lane hs-builder-callbacks) `standIn`: a type lean reads only through a stand-in (declared.mjs unresolvedHandle) admits
+// the handle restated there as the unit's own parameter of that type does (new-unit.mjs runNew `standIn`); the case that
+// leans on it is then the test's alone (c.standIn: its outcome is checked again on the literal, writeRoute reobserve).
+// LEAN_BREAK=hs-builder-standins: such a drive is refused (driveType), as before
 const AS_HANDLE = Object.freeze({ __isFake: true });
-function driveAdmitted(params, args, defs, nullable, held = () => false) {
+function driveAdmitted(params, args, defs, nullable, held = () => false, standIn = false) {
   if (!params) return false;
   const restAt = params.findIndex((p) => p.rest);
   if (restAt < 0 && args.length > params.length && !params.open) return false;
-  const opts = { nullable, side: 'input' };
+  const opts = { nullable, side: 'input', ...(standIn ? { standIn: true } : {}) };
   for (let k = 0; k < Math.max(args.length, restAt < 0 ? params.length : restAt); k++) {
     if (restAt < 0 && k >= params.length) continue; // (lane hs-fn-drive) past the declaration of a value typed Function or any (`open`): any argument type-checks
     const p = restAt >= 0 && k >= restAt ? params[restAt] : params[k];
@@ -1509,7 +1513,7 @@ export function handedBody(c, { binding, dialect, isAsync, handedParams = null, 
     if (!expectStyle) { const out = []; assertParts(expr, v, out); asserts.push(...(out.length === 1 && !anyHandle(v) ? [route] : out.map(() => null))); return out; } // a value that holds functions is asserted part by part: no value of its own
     asserts.push(route);
     if (v && typeof v === 'object' && Object.hasOwn(v, '$undefined')) return [`expect(${expr}).toBeUndefined();`];
-    return [`expect(${expr}).${holdsUndefined(v) && !redrawnAt(c, route) ? 'toStrictEqual' : 'toEqual'}(${src(v)});`]; // (lane hs-literal-redraw) a re-drawn value by toEqual
+    return [`expect(${expr}).${holdsUndefined(v) && !redrawnAt(c, route) && !instanceAt(c, route) ? 'toStrictEqual' : 'toEqual'}(${src(v)});`]; // (lane hs-literal-redraw) a re-drawn value by toEqual; (lane hs-builder-callbacks) one holding a class instance too
   };
   const assertThrow = (ex, err, awaited) => { const t = thrownMatcher(err, c); if (awaited) async = true; asserts.push(null); return expectStyle ? (awaited ? `await expect((async () => ${ex})()).rejects.toThrow(${t.expect});` : `expect(() => ${ex}).toThrow(${t.expect});`) : (awaited ? `await assert.rejects(async () => ${ex}, ${t.assert});` : `assert.throws(() => ${ex}, ${t.assert});`); };
   const call = `${member?.ctor ? 'new ' : ''}${binding}(${(c.argsShown ?? c.args).map((a) => src(a)).join(', ')})`; // (lane w9al) an input handle by its stub's name; (lane w3e) a constructor unit is constructed
@@ -1546,7 +1550,13 @@ export function handedBody(c, { binding, dialect, isAsync, handedParams = null, 
       for (const f of forms) {
         calls++;
         if (holdsWorld(withoutHandles(f.args, taken))) throw refuse('driveWorld', `drive ${dv.$fn}: an argument of lean's world`); // a drawn fake: the world's reason before the type's
-        if (params !== 'any' && !(f.args.length === 0 && dv.formals === 0 && !broken('hs-http-server')) && !driveAdmitted(params, f.args, defs, nullable, (x) => typeof x.$fake === 'string' && shared.spies.has(x.$fake))) throw refuse('driveType', `drive ${dv.$fn}: arguments the declared parameters do not admit`);
+        if (params !== 'any' && !(f.args.length === 0 && dv.formals === 0 && !broken('hs-http-server'))) {
+          const spiedArg = (x) => typeof x.$fake === 'string' && shared.spies.has(x.$fake);
+          if (!driveAdmitted(params, f.args, defs, nullable, spiedArg)) {
+            if (broken('hs-builder-standins') || !driveAdmitted(params, f.args, defs, nullable, spiedArg, true)) throw refuse('driveType', `drive ${dv.$fn}: arguments the declared parameters do not admit`);
+            c.standIn = true; // (lane hs-builder-callbacks) admitted through a stand-in: the test's case alone, checked again on its literal
+          }
+        }
         const ex = `${callee}(${f.args.map((a) => src(a, 'driveWorld')).join(', ')})`, awaited = !!(dv.async || f.out.promise);
         if (Object.hasOwn(f.out, 'threw')) { if (anyHandle(f.out.threw)) throw refuse('thrownHandle', 'a drive threw a function'); body.push(assertThrow(ex, f.out.threw, awaited)); continue; }
         if (awaited) async = true;
@@ -1615,7 +1625,7 @@ async function replayCase(virtual, c, { spec, seed, ms, load, handedParams = nul
     const drawn = inputsFor(callSpec, seed, draw, env); const inputs = c.recipe ? freshInput(c.step ? edgeInput(drawn, c.step) : drawn) : c.step ? edgeInput(drawn, c.step) : drawn;
     if (c.recipe && !applyRecipe(inputs, c.recipe)) return { load: 'the searched input could not be made again' }; // (lane w3d) a searched case: its draw with the search's changes, as the search ran it
     env.argPool = inputs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake);
-    env.callAnswers = new Map(); handedDraws(env, c.via ? c.via.spec?.handedParams ?? null : handedParams);
+    env.callAnswers = new Map(); handedDraws(env, c.via ? c.via.spec?.handedParams ?? null : handedParams, { standIns: true });
     const kinds = worldKinds(c.recipe); if (kinds.length) env.worldSet = new Map(kinds);
     try { o = await observe({ env, unit: picked }, callSpec, inputs, ms); } catch (e) { return { how: `the run failed: ${String(e?.message ?? e).slice(0, 80)}` }; }
   }
@@ -1703,6 +1713,11 @@ function literalPlaceRefused(c, declared) {
   return null;
 }
 const redrawnAt = (c, route) => !!c.redrawn?.some((x) => x.route === JSON.stringify(route));
+// (lane hs-builder-callbacks, design/hs-builder-callbacks.md) a drive's call whose value holds an instance of a class
+// (new-unit.mjs drivesOf `instances`): the runners' toStrictEqual compares each object's class, and the literal the test
+// states is a plain object, so such a value is stated by toEqual (undefined members ignored), never by toStrictEqual,
+// which no run of it passes. LEAN_BREAK=hs-builder-instances: toStrictEqual wherever the value holds undefined, as before
+const instanceAt = (c, route) => { if (route?.[0] !== 'drive') return false; const dv = c.drives?.[route[1]]; const at = route[2] === 'first' ? 0 : route[2] === 'again' ? route[3] + 1 : -1; return at >= 0 && !!dv?.instances?.[at]; };
 const routeText = (route) => (route[0] === 'outcome' ? 'outcome' : `drive ${route[1]} ${route[2] === 'first' ? 'call' : `${route[2]} ${route[3]}`}`);
 // the run's value as the case states it: a function where the value it replaces held one of lean's handed-out functions
 // at the same place is that handle (asserted a function, its drives reached through it); any other function is the run's
@@ -2126,9 +2141,33 @@ export function readsAt(candidate, reading, unit, line) {
 // gives a test the first route's refusal stands, as before, with the other's reason beside it (`otherRoute`) and the
 // unit's behaviour record as the first route left it. Read by the shape of the routes, never by a name.
 // LEAN_BREAK=hs-writer-route-fallback: the first route's outcome is the unit's, as before
+// (lane hs-builder-callbacks, design/hs-builder-callbacks.md) a route whose test leaves some of the unit's planted mutants
+// unkilled does not end the unit either: the routes are compared by what their tests do, not only by the statements their
+// drawn cases complete. A caller can complete a statement that makes a function (`return (x) => …`) and never call what it
+// made, where the unit's own calls drive it; the reach of lines counts both alike. So the other route is written too,
+// and its test is the unit's when it kills every planted mutant the first one kills and more, and completes no fewer of
+// the unit's statements (mutantsOf `sites`, statements.reached); else the first test stands, as before. Read by the
+// shape of the two tests, never by a name. LEAN_BREAK=hs-builder-route-kills: the first route's test stands
+const siteKey = (m) => JSON.stringify([m.kind, m.lines, m.was]);
+const killedSites = (r) => new Set((r?.mutants?.sites ?? []).filter((m) => m.killer !== undefined).map(siteKey));
+function killsMore(first, second) {
+  if (second?.kind !== 'new:proposed-test' || !first?.mutants?.sites || !second.mutants?.sites) return false;
+  if (first.mutants.planted !== second.mutants.planted || (second.statements?.reached ?? 0) < (first.statements?.reached ?? 0)) return false;
+  if ((second.check?.passed ?? 0) !== (second.check?.selected ?? -1) || second.check?.failed || second.check?.world) return false;
+  const a = killedSites(first), b = killedSites(second);
+  return b.size > a.size && [...a].every((k) => b.has(k));
+}
 export async function writeNewTest(args) {
   const pick = { route: null, through: null, other: null, attempt: 0, firstReason: null };
   const first = await writeRoute(args, pick);
+  if (first?.kind === 'new:proposed-test' && pick.other && !broken('hs-builder-route-kills') && first.mutants?.planted > first.mutants?.killed) {
+    const rec = args.record ?? null, left = rec ? { inputs: rec.inputs.length, summary: rec.summary } : null, was = pick.other === 'own' ? 'callers' : 'own';
+    let second = null;
+    try { second = await writeRoute(args, { route: pick.other, through: pick.through, other: null, attempt: 1, firstReason: null }); } catch { second = null; }
+    if (killsMore(first, second)) return { ...second, route: { taken: pick.other, first: { route: was, reason: `its test kills ${first.mutants.killed} of ${first.mutants.planted} planted mutants, this route's ${second.mutants.killed}` } } };
+    if (rec) { rec.inputs.length = left.inputs; rec.summary = left.summary; }
+    return first;
+  }
   if (!first || first.kind === 'new:proposed-test' || !pick.other || broken('hs-writer-route-fallback')) return first;
   const was = pick.other === 'own' ? 'callers' : 'own', rec = args.record ?? null;
   const left = rec ? { inputs: rec.inputs.length, summary: rec.summary } : null;
