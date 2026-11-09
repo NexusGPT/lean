@@ -20,15 +20,16 @@ import { Graph } from './graph.mjs';
 import { broken } from '../break.mjs';
 
 const DEPTH = 4;
-// (lane w9g23, design/w9g23-heap-budget.md) the enumeration's time budget: a wide spec (a constructor of 37 record-typed
-// parameters) walks assignments for minutes before the first draw, inside the unit's own bound, so no input ever runs;
-// the walk stops at HEAP_MS of wall time (the builders made so far are the heaps; the generated inputs follow), and the
-// result says so (`stopped: 'time'`). LEAN_HEAP_MS sets it; LEAN_BREAK=hs-heap-budget: no time stop, as before
-export const HEAP_MS = Number(process.env.LEAN_HEAP_MS) > 0 ? Number(process.env.LEAN_HEAP_MS) : 5000;
+// (lane w9g23, design/w9g23-heap-budget.md) the enumeration's work budget: a wide spec (a constructor of 37 record-typed
+// parameters) walks assignments for minutes before the first draw, inside the unit's own bound, so no input ever runs.
+// Each assignment builds the pool (one object per shape per pool slot) and applies every slot, so its cost is
+// `shapes * k + slots`; the odometer's assignment cap is scaled so that cost times the cap stays under HEAP_WORK (the
+// breadth-first prefix, which draws every slot once, always completes). Deterministic: the same spec gives the same heaps on
+// every machine (a wall-time budget would not). LEAN_HEAP_WORK sets it; LEAN_BREAK=hs-heap-budget: the counts alone, as before
+export const HEAP_WORK = Number(process.env.LEAN_HEAP_WORK) > 0 ? Number(process.env.LEAN_HEAP_WORK) : 400000;
 
-export function enumerateHeaps(spec, k = 2, seed = 1, cap = 48, maxAssignments = 20000, { ms = HEAP_MS } = {}) {
-  const t0 = performance.now(); let stopped = null; // (lane w9g23) the time budget
-  const overTime = () => !broken('hs-heap-budget') && performance.now() - t0 > ms && (stopped = 'time', true);
+export function enumerateHeaps(spec, k = 2, seed = 1, cap = 48, maxAssignments = 20000, { maxWork = HEAP_WORK } = {}) {
+  const t0 = performance.now(); let assignmentsCap = maxAssignments; // (lane w9g23) the work budget sets the cap below (after the prefix is known)
   const defs = spec.defs ?? {};
   const resolve = (s, d = 0) => (s && s.kind === 'ref' && defs[s.key] && d < DEPTH ? resolve(defs[s.key], d + 1) : s);
   const nullable = (s) => !!(s && s.kind === 'union' && s.options.some((o) => o.kind === 'null' || o.kind === 'undefined'));
@@ -145,7 +146,7 @@ export function enumerateHeaps(spec, k = 2, seed = 1, cap = 48, maxAssignments =
     const key = JSON.stringify({ roots: pic.roots, heap: pic.heap.map((h) => ({ kind: h.kind, edges: h.edges })) });
     if (!seen.has(key)) { seen.add(key); const c = choice.slice(); builders.push((env) => build(c, env)); for (const h of pic.heap) if (h.kind === 'record') perShape[Object.keys(h.edges).sort().join(',')] = (perShape[Object.keys(h.edges).sort().join(',')] ?? 0) + 1; }
   };
-  const full = () => assignments >= maxAssignments || builders.length >= cap || overTime();
+  const full = () => assignments >= assignmentsCap || builders.length >= cap;
   // the breadth-first prefix: after the all-default assignment, every slot (one per argument, one per field of a shape)
   // takes a value that holds a pool object, on the shallowest pool object of its shape the arguments reach, with the
   // assignment that reaches that object (found breadth-first: the arguments' slots, then the slots of the objects they
@@ -168,7 +169,11 @@ export function enumerateHeaps(spec, k = 2, seed = 1, cap = 48, maxAssignments =
     for (const i of list) for (let c = 1; c < dims[i].choices; c++) for (const t of dims[i].targets(c)) discover(t, new Map([...P, [i, c]]));
   };
   visitDims(byOwner.get('args') ?? [], new Map());
-  while (queue.length && !overTime()) { const id = queue.shift(); visitDims(byOwner.get(id) ?? [], reach.get(id)); }
+  while (queue.length) { const id = queue.shift(); visitDims(byOwner.get(id) ?? [], reach.get(id)); }
+  // (lane w9g23) the work budget: the cost of one assignment is the pool it builds plus the slots it applies; the cap on
+  // assignments keeps cost * cap under maxWork, never below the prefix (every slot drawn once) and never above the count
+  const cost = keys.length * k + dims.length;
+  if (!broken('hs-heap-budget')) assignmentsCap = Math.max(prefix.length + nulls.length, Math.min(maxAssignments, Math.floor(maxWork / Math.max(1, cost))));
   for (const v of [...prefix, ...nulls]) { if (full()) break; const s = v.join(','); if (tried.has(s)) continue; tried.add(s); visitOne(v); }
   const choice = dims.map(() => 0);
   outer: for (;;) {
@@ -177,5 +182,6 @@ export function enumerateHeaps(spec, k = 2, seed = 1, cap = 48, maxAssignments =
     for (let i = dims.length - 1; i >= 0; i--) { choice[i]++; if (choice[i] < dims[i].choices) continue outer; choice[i] = 0; }
     break;
   }
-  return { builders, assignments, space: total, shapes: Object.fromEntries(keys.map((key) => [key, { slots: shapes.get(key).slots.length, prims: shapes.get(key).prims.length }])), distinct: builders.length, pool: k, ms: Math.round(performance.now() - t0), ...(stopped ? { stopped } : {}) };
+  const stopped = assignmentsCap < maxAssignments && assignments >= assignmentsCap ? 'work' : null;
+  return { builders, assignments, space: total, shapes: Object.fromEntries(keys.map((key) => [key, { slots: shapes.get(key).slots.length, prims: shapes.get(key).prims.length }])), distinct: builders.length, pool: k, cost: keys.length * k + dims.length, assignmentsCap, ms: Math.round(performance.now() - t0), ...(stopped ? { stopped } : {}) };
 }
