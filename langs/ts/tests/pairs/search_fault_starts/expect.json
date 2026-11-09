@@ -1,0 +1,17 @@
+{
+ "why": "Lane hs-reach-state (design/hs-reach-state.md), a start the world search climbs too late (gemini#27570~h2: the witness was the 23rd climb's first move, try 166 of a 30-try search). pump puts `name.length + 1` against `+ 2`, on the draws whose name is 'go' and whose x is not finite (7 and 11 of seed 1); both throw at the seeded fault of `claimPort()#1` first. Every draw is infected (the value is computed before the branch), so the world search climbs them in their order; the first ones walked the feed, whose twelve answers no move takes further, and their climbs spend the 30 tries (8 climbs) before draw 7's, whose first move would take the fault back (PASS-bounded on 850bdea30a). With the fault starts (exec/search.mjs searchWorld) every start that threw at a seeded fault is run with it taken back before the climbs: draw 7 puts the two values, WITNESS in 7 tries. Under LEAN_BREAK=hs-reach-state-fault-starts PASS-bounded again.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "pump": "WITNESS"
+ },
+ "break": [
+  {
+   "mechanism": "hs-reach-state-fault-starts",
+   "b": {
+    "pump": "PASS-bounded"
+   }
+  }
+ ]
+}

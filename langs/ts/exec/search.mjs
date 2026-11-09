@@ -845,6 +845,7 @@ export function valueSites(sf, unit, changed) {
     const loads = ts.isCallExpression(n) && (n.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(n.expression) && n.expression.text === 'require')); // a module the loader resolves by its literal keeps it as written
     if ((ts.isCallExpression(n) || ts.isNewExpression(n)) && n.arguments && !loads) for (const a of n.arguments) add(a);
     if (ts.isVariableDeclaration(n) && n.initializer && !ts.isForInStatement(n.parent?.parent) && !ts.isForOfStatement(n.parent?.parent)) add(n.initializer);
+    if (ts.isParameter(n) && n.initializer && !broken('hs-reach-state-param-default')) add(n.initializer); // (lane hs-reach-state, design/hs-reach-state.md) a parameter's default: computed when the call leaves the parameter out, so a changed default infects every such call; before, no value site read it, no draw infected and the world search had nothing to climb
     if (ts.isBinaryExpression(n) && assigns.has(n.operatorToken.kind)) add(n.right);
     if ((ts.isReturnStatement(n) || ts.isThrowStatement(n)) && n.expression) add(n.expression);
     if (ts.isIfStatement(n) || ts.isWhileStatement(n) || ts.isDoStatement(n)) add(n.expression, true);
@@ -1454,7 +1455,7 @@ export async function searchWorld({ seed = 1, starts, run, changes, maxInputs, m
   const infected = starts.filter((s) => s.infected), falsyLast = !broken('w9ac-falsy-last');
   const queue = falsyLast ? infected.filter((s) => !s.falsy) : infected, deferred = falsyLast ? infected.filter((s) => s.falsy) : [];
   const byDraws = infected.length, climbs = [], kept = new Map(); // kept: path -> the answer a kept move set, across climbs
-  const summary = (stop, extra = {}) => ({ source: 'world', seed, starts: starts.length, infectedByDraws: byDraws, infectedByChange: byChange, tried, climbed, climbs, ...(pastExit ? { pastExit: { climbs: exitAt, reachedChange } } : {}), ...(onDiff ? { passed } : {}), ...(catchStarts.length ? { catchStarts: catchStarts.length, catchTried } : {}), stop, bound: { inputs: maxInputs, ms: maxMs, ...clock.read(stop === 'time bound' || stop === 'wall guard') }, ...extra });
+  const summary = (stop, extra = {}) => ({ source: 'world', seed, starts: starts.length, infectedByDraws: byDraws, infectedByChange: byChange, tried, climbed, climbs, ...(pastExit ? { pastExit: { climbs: exitAt, reachedChange } } : {}), ...(onDiff ? { passed } : {}), ...(catchStarts.length ? { catchStarts: catchStarts.length, catchTried } : {}), ...(faultTried ? { faultStarts: faultTried } : {}), stop, bound: { inputs: maxInputs, ms: maxMs, ...clock.read(stop === 'time bound' || stop === 'wall guard') }, ...extra });
   const over = () => { if (tried >= maxInputs) return 'input bound'; const o = clock.over(); return o === 'bound' ? 'time bound' : o; };
   // infect: one leaf change to a literal of a changed condition (the input search's tier 0), the m-th change of every
   // draw before the (m+1)-th of any; at most half the budget. The next infected input, or why there is none
@@ -1549,7 +1550,7 @@ export async function searchWorld({ seed = 1, starts, run, changes, maxInputs, m
   // sides made in the try made to fail, one at a time (only those moves): a difference is the search's as any is, a run
   // the fault infects climbs next as an infected input. LEAN_BREAK=hs-faults-catch-starts: none, as before
   const catchStarts = broken('hs-faults-catch-starts') ? [] : starts.filter((s) => !s.infected && s.catchAlts?.length).slice(0, CATCH_STARTS);
-  let catchTried = 0;
+  let catchTried = 0, faultTried = 0;
   for (const s of catchStarts) {
     for (const p of s.catchAlts) {
       const stop = over(); if (stop) return summary(stop);
@@ -1557,6 +1558,28 @@ export async function searchWorld({ seed = 1, starts, run, changes, maxInputs, m
       const r = await run(s.recipe, world); tried++; catchTried++;
       if (await taken(r, s.recipe, world)) return summary('divergence', { witness: r, recipe: s.recipe, world });
       if (r.status !== 'skip' && r.infected) { queue.unshift({ recipe: s.recipe, world, answered: r.answered, ran: r.ran, threw: r.threw, infected: true, at: r.at, guide: r.guide ?? null, ...(r.falsy ? { falsy: true } : {}) }); break; }
+    }
+  }
+  // (lane hs-reach-state, design/hs-reach-state.md) the fault starts: a start whose run left the unit at a seeded fault
+  // (fake.mjs faultDraw: one call in twelve, lean's own draw, the same on both sides) stopped at nothing the program
+  // does, and the move that takes it back is the first its climb would try (worldMoves: a throw's latest answer
+  // first). But the climbs go one start at a time, perStart tries each, and the starts before it spent the budget on
+  // moves of answers that stopped nothing (gemini#27570~h2: the 23rd climb's first move was the witness). Before the
+  // climbs, every start that threw at a seeded fault, the infected ones in the queue's order and then the exits in
+  // theirs, is run with that fault taken back, and again with the next while the run goes further and throws at another
+  // (at most UNBLOCK_PER_RUN a start): a difference is the search's, and a run that went further is the start its climb
+  // begins from. Within the search's budget. LEAN_BREAK=hs-reach-state-fault-starts: none
+  if (!broken('hs-reach-state-fault-starts')) for (const s of [...queue, ...exitOrder]) {
+    for (let k = 0; k < UNBLOCK_PER_RUN; k++) { // the start's faults one after another: a run that went further and threw at the next seeded fault has that one taken back too
+      const last = s.answered.at(-1);
+      if (!s.threw || last?.kind !== 'fault' || (s.world ?? []).some(([p]) => p === last.path)) break;
+      const stop = over(); if (stop) return summary(stop);
+      const world = [...(s.world ?? []), [last.path, 'ok']];
+      const r = await run(s.recipe, world); tried++; faultTried++;
+      if (await taken(r, s.recipe, world)) return summary('divergence', { witness: r, recipe: s.recipe, world });
+      if (r.status === 'skip' || !(r.ran > s.ran || (r.ran === s.ran && r.answered.length > s.answered.length))) break;
+      Object.assign(s, { world, answered: r.answered, ran: r.ran, threw: r.threw, at: r.at, guide: r.guide ?? null });
+      if (!s.infected && r.infected) { queue.push({ recipe: s.recipe, world, answered: r.answered, ran: r.ran, threw: r.threw, infected: true, at: r.at, guide: r.guide ?? null, ...(r.falsy ? { falsy: true } : {}) }); break; } // an exit the take-back ran into the change: an infected start too
     }
   }
   for (;;) { // propagate: climb the world from each infected input, the draws' first, then the ones a change infects

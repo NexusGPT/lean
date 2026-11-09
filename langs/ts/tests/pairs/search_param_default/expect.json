@@ -1,0 +1,17 @@
+{
+ "why": "Lane hs-reach-state (design/hs-reach-state.md), a changed parameter default whose effect the world masks (gemini#27570~h2: `wrapsAround = false` to `true`, observable on the dynamic path only). slice computes `wrap || at < 0` from its defaulted flag and shows it only when the settings service answers `mode() === 'dynamic'`, an answer of the world's (`any`): no draw gives it, and the changed line holds no branch, so the input search has no target. Before, no value site read a parameter's initializer: no draw that leaves `wrap` out was infected, the world search had no start and no exit to climb (PASS-bounded). With the default as a value site, those draws are infected, and the world search's guided move answers `mode()` with the literal it is compared against: WITNESS. Under LEAN_BREAK=hs-reach-state-param-default PASS-bounded again.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "slice": "WITNESS"
+ },
+ "break": [
+  {
+   "mechanism": "hs-reach-state-param-default",
+   "b": {
+    "slice": "PASS-bounded"
+   }
+  }
+ ]
+}
