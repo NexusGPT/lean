@@ -1,0 +1,16 @@
+{
+ "scope": [],
+ "equal": {},
+ "why": "lane hs-commute-rung (design/hs-commute-rung.md): the two sides swap `context.fn = fn;` and `current = fn;`, a property of the object literal the unit has just bound to `context` and a module binding, both after a plain condition; neither reads the other's target and neither runs code, so the rung rewritten (rungs.mjs commuteRun) proves the unit equal, naming its assumptions (Object.prototype holds no accessor for `fn`; the module bindings are initialised). The module's `component[TAG]` on an open value is keyed by a symbol by construction (rungs.mjs symbolKey), so it reads no member named `enter`. LEAN_BREAK=hs-commute-rung or hs-commute-symbol-key: the proof is lost (PASS-bounded).",
+ "laneBOnly": true,
+ "b": {
+  "enter": "PASS-bounded"
+ },
+ "check": {
+  "enter": {
+   "verdict": "PASS-proved",
+   "laneA": "PASS-proved"
+  }
+ },
+ "project": "tsconfig.json"
+}
