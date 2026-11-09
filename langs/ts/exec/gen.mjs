@@ -24,6 +24,13 @@ const POOL = 64, POOL_SHARE = 0.2;
 // Date`) takes one of the parser's strings after its declared draw: each of the parser's strings (spec.mjs DATE_STRINGS: a
 // past, a future, an unparsable one) as often as the declared draw (absent, null, any word) is kept, one leaf in four
 const PARSED_SHARE = 0.75;
+// (lane hs-path-literals, design/hs-path-literals.md) a string leaf whose reads make it a path (spec.mjs pathLeaves: handed
+// to Node's path module, compared with the root or the separator, tested for a leading or a trailing one) takes one of the
+// path model's distinguished values (spec.mjs PATH_STRINGS) after its declared draw, one leaf in PATH_SHARE, on a stream
+// of its own (every other leaf of the input is the one drawn before); the value joins the input's pool, so two path
+// leaves of one input meet the same path (a root and a path under it) as often as the pool makes them meet.
+// LEAN_BREAK=hs-path-literals: no such value
+const PATH_SHARE = 0.5;
 export const inputPool = () => ({ strings: [], symbols: [] });
 // (lane hs-fixture-inputs, design/hs-fixture-inputs.md) the harvest of the package's tests and fixtures (fixtures.mjs): a
 // record leaf whose fields a harvested record names takes that record's literal fields over its declared draw, one record
@@ -183,6 +190,9 @@ export function generator(seed, defs = {}, literals = [], startEdge = 0, strings
   const fieldOf = (path) => { const m = path.match(/\.([A-Za-z_$][\w$-]*)$/); return m ? m[1] : null; };
   // a harvested value of the leaf's field name the declared type admits, or undefined
   const fixField = (spec, path) => { if (!fx) return undefined; const k = fieldOf(path); const xs = k && Object.hasOwn(fx.fields, k) ? fx.fields[k].filter((x) => fits(spec, x, defs, 0, true)) : []; return xs.length && frng() < FIX_FIELD_SHARE ? xs[Math.floor(frng() * xs.length)] : undefined; };
+  const paths = input?.paths && !broken('hs-path-literals') ? input.paths : null, arng = paths ? makeRng((seed ^ 0x6a09e667) >>> 0) : null;
+  const pathAt = (path) => { if (!paths) return false; const m = path.match(/\.([A-Za-z_$][\w$]*)$/); if (m) return paths.keys.includes(m[1]); const a = path.match(/^arg(\d+)$/); return !!a && paths.params.includes(Number(a[1])); };
+  const pathString = (path) => (pathAt(path) && arng() < PATH_SHARE ? paths.strings[Math.floor(arng() * paths.strings.length)] : undefined);
   const parsedAt = (path) => { if (!parsed) return false; const m = path.match(/\.([A-Za-z_$][\w$]*)$/); if (m) return parsed.keys.includes(m[1]); const a = path.match(/^arg(\d+)$/); return !!a && parsed.params.includes(Number(a[1])); };
   // a listed value of a leaf in the known phase (`known` the phase index, inputsFor): a fresh copy, so neither side's call
   // writes into the other's input; undefined outside the phase or for a leaf with no list
@@ -258,6 +268,7 @@ export function generator(seed, defs = {}, literals = [], startEdge = 0, strings
     // (lane w9em) a parsed leaf of a union that admits a string (`expiredAt?: string | null`) holds the parser's string
     // in its share whatever option the draw took (a string option takes it in its own case, below)
     if (parsed && typeof v !== 'string' && spec?.kind === 'union' && admitsAnyString(spec) && parsedAt(path) && prng() < PARSED_SHARE) return parsed.strings[Math.floor(prng() * parsed.strings.length)];
+    if (paths && typeof v !== 'string' && spec?.kind === 'union' && admitsAnyString(spec)) { const x = pathString(path); if (x !== undefined) return pooled('strings', x); } // (lane hs-path-literals) a path leaf of a union that admits a string
     return v;
   }
   function genBoundary(spec, depth = 0, env = null, path = 'in', leaf = false) {
@@ -275,6 +286,7 @@ export function generator(seed, defs = {}, literals = [], startEdge = 0, strings
       case 'string': {
         const v = spool.length && rng() < 0.3 ? spool[Math.floor(rng() * spool.length)] : pick(STR_EDGE, () => `v${Math.floor(rng() * 1e6).toString(36)}`);
         if (parsedAt(path) && prng() < PARSED_SHARE) return parsed.strings[Math.floor(prng() * parsed.strings.length)]; // (lane w9em) a string the unit parses
+        if (paths) { const x = pathString(path); if (x !== undefined) return pooled('strings', x); } // (lane hs-path-literals) a path the unit reads as one
         return pooled('strings', v); // (lane w9em) the input's pool
       }
       case 'boolean': return rng() < 0.5;
@@ -352,7 +364,7 @@ export function inputsFor(spec, seed, i, env, prefix = 'arg') {
   // draws one input twice in one environment), joined after it to the environment's, whose world answers read it (fake.mjs
   // typed): a constructor's arguments and the member's. `next` (run.mjs nextInputs) is the next input's draw and joins nothing
   const pool = inputPool();
-  const g = generator(seed * 1000003 + i, spec.defs ?? {}, spec.literals ?? [], i, spec.strings ?? [], spec.regexes ?? [], walk, generated >= 0 && generated % SPECIAL === SPECIAL - 1 ? Math.floor(generated / SPECIAL) : null, walkLength(spec), known, shaper, { pool, grows: true, parsed: spec.parsed ?? null, fixtures: spec.fixtures ?? null });
+  const g = generator(seed * 1000003 + i, spec.defs ?? {}, spec.literals ?? [], i, spec.strings ?? [], spec.regexes ?? [], walk, generated >= 0 && generated % SPECIAL === SPECIAL - 1 ? Math.floor(generated / SPECIAL) : null, walkLength(spec), known, shaper, { pool, grows: true, parsed: spec.parsed ?? null, paths: spec.paths ?? null, fixtures: spec.fixtures ?? null });
   const args = spec.params.map((p, k) => { const v = p.optional && g.rng() < 0.3 ? undefined : g.gen(p.spec, 0, env, `${prefix}${k}`); return g.isListed(p) ? g.listed(p) : v; }); // a listed parameter takes its listed value in the known phase, its declared draw made first
   if (shaper && shaper.on.has('proto-name-key')) spec.params.forEach((p, k) => { if (p.inputKey && typeof args[k] === 'string' && admitsAnyString(p.spec)) args[k] = shaper.keyString(args[k]); }); // a key into an object the caller passes names an Object.prototype member, its declared draw made first; a key of a literal type keeps its member
   const t = changedTurn(spec, i); if (t !== null) reachChanged(args, spec.changed, t, spec.defs ?? {}); // a changed-path input: the changed comparisons' targets after the declared draw

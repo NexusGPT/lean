@@ -1,0 +1,1 @@
+{ "name": "lean-new-unit-test-path-literals", "private": true, "devDependencies": { "vitest": "5.0.3" } }

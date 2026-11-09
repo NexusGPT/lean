@@ -1052,7 +1052,7 @@ const searchMeets = () => {
     keep(recipe, env) { const pairs = env.siteState.meets ?? []; env.siteState.meets = null; const world = worldMeetChanges(worldLeavesOf(env), pairs, env.untyped ?? new Set(), env.shapes?.parsed ?? null); if (pairs.length || world.length) by.set(key(recipe), { pairs, world }); },
     of(recipe) { return by.get(key(recipe)) ?? null; },
     start(from, mt) { const k = key({ from, changes: [] }); if (mt && !by.has(k)) by.set(k, mt); },
-    changes(recipe, inputs, spec, literals) { const mt = this.of(recipe); return [...(mt?.world ?? []), ...changesOf(inputs, spec.params, spec.defs, literals, { lists: true, meets: mt?.pairs ?? null })]; },
+    changes(recipe, inputs, spec, literals) { const mt = this.of(recipe); return [...(mt?.world ?? []), ...changesOf(inputs, spec.params, spec.defs, literals, { lists: true, meets: mt?.pairs ?? null, paths: spec.paths ?? null })]; },
   };
 };
 // a recipe's world changes applied to the answers an environment makes (run.mjs mountSides does the same on the pair path):

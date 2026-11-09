@@ -991,7 +991,7 @@ function leafValues(s, v, defs, lits, aware = true) {
   return out;
 }
 const copyOf = (x, d = 0) => { if (d > 8) throw new Error('deep'); if (x === null || typeof x !== 'object') { if (typeof x === 'function') throw new Error('function'); return x; } if (x.__isFake) throw new Error('fake'); if (Array.isArray(x)) return x.map((y) => copyOf(y, d + 1)); if (!isPlain(x)) throw new Error('instance'); const o = Object.create(Object.getPrototypeOf(x)); for (const k of Object.keys(x)) o[k] = copyOf(x[k], d + 1); return o; };
-export function changesOf(inputs, params, defs, lits, { maxDepth = 5, aware = true, lists = false, meets = null, grows = null, handles = false } = {}) { // lists (design/w9i-reach.md): an absent list may be made one element long, an empty one gains a literal of a target condition
+export function changesOf(inputs, params, defs, lits, { maxDepth = 5, aware = true, lists = false, meets = null, grows = null, handles = false, paths = null } = {}) { // lists (design/w9i-reach.md): an absent list may be made one element long, an empty one gains a literal of a target condition
   const out = [];
   // the hunk proposals (design/w9dk-hunk-proposals.md, searchPlan): on a leaf a changed hunk's expression reads, the
   // values its two sides disagree on, before every other change (PROPOSAL_TIER), when the declared type admits them
@@ -1040,9 +1040,15 @@ export function changesOf(inputs, params, defs, lits, { maxDepth = 5, aware = tr
   // a declared field the input lacks: the paired changes below set two of them at once
   const pairs = aware && !broken('hs-paired-leaves') ? (lits.near?.pairs ?? []) : [], pairKeys = new Set(pairs.flatMap((r) => [...r.a, ...r.b]));
   const keyed = [], note = (at, v, s) => { if (pairKeys.size && at.length >= 2 && typeof at.at(-1) === 'string' && pairKeys.has(at.at(-1)) && (v === null || v === undefined || typeof v !== 'object') && keyed.length < 64) keyed.push({ at, v, s }); };
+  // (lane hs-path-literals, design/hs-path-literals.md) a leaf whose reads make it a path (spec.mjs pathLeaves: a parameter
+  // by its index, a member by its name) takes each of the path model's distinguished values its declared type admits,
+  // with the unit's own literals (tier 1). LEAN_BREAK=hs-path-literals: none
+  const pathy = paths && aware && !broken('hs-path-literals') ? (at) => (at.length === 1 ? (paths.params ?? []).includes(at[0]) : typeof at.at(-1) === 'string' && (paths.keys ?? []).includes(at.at(-1))) : null;
+  const pathMoves = (v, s, at) => { if (!pathy?.(at) || (v !== null && v !== undefined && typeof v !== 'string')) return; for (const x of paths.strings ?? []) if (x !== v && fits(s, x, defs)) out.push({ at, op: 'set', value: x, tier: 1, path: true }); };
   const walk = (v, s, at, d, optional = false) => {
     if (d > maxDepth) return;
     note(at, v, s);
+    pathMoves(v, s, at);
     propose(at, v, s, optional);
     const opts = optionsOf(s, defs);
     if (meets) for (const b of meetValues(meets, v)) if (fits(s, b, defs)) out.push({ at, op: 'set', value: b, tier: MEET_TIER, meet: true }); // a meet (design/w9bm-world-decided.md): the leaf holds one side of a gate's equality that did not meet, and takes the other's value
