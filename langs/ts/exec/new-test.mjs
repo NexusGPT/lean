@@ -2548,7 +2548,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     const named = (k) => outcomes.filter((o) => o.test === b.names[k]); // the runner's full name: the describe's title, then the test's (new-tests.mjs fullName)
     return b.cases.map((c, k) => { const os = named(k); const no = os.find((o) => o.outcome !== 'passed'); return !os.length ? { c, test: b.names[k], outcome: 'not selected', why: 'the run selected no test of this case' } : no ? { c, test: b.names[k], outcome: no.outcome, why: no.why ?? null } : null; }).filter(Boolean);
   };
-  const droppedNote = () => (droppedCases.length ? `; ${droppedCases.length} case(s) dropped as failing under lean's runner model (first: ${droppedCases[0].test}: ${droppedCases[0].why})`.slice(0, 300) : '');
+  const droppedNote = () => (droppedCases.length ? `; ${droppedCases.length} case(s) dropped as failing under lean's runner model (first: ${droppedCases[0].test}: ${droppedCases[0].why})`.slice(0, 300) : '') + (dropped.length ? `; ${dropped.length} case(s) dropped as no source prints them (first: case ${dropped[0].case}: ${dropped[0].reason})`.slice(0, 300) : '');
   // a mutant a dropped case killed: replayed on the cases the test still holds, in order, within the mutant loop's bound;
   // its kill taken back when none of them kills it (a case drawn in to kill it could fail as the dropped one did)
   const killsAgain = async (k, outIndex, left) => {
@@ -2567,6 +2567,17 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   // (`droppedCases`). No case is dropped when none or every one failed (a text that fails as a whole: one load, one
   // state), nor past CASES drops. LEAN_BREAK=hs-writer-case-drop: one failing case refuses the text, as before
   const droppedCases = [];
+  // (lane hs-writer-partial, design/hs-writer-partial.md) a case no source prints is dropped, not the test: the printer's
+  // refusals (inputsOf: a member of a handle read both as a value and as a handle, both read and called, ...) read one
+  // case's own world answers, so a case the text refuses is refused alone too. When the kept cases' text cannot be
+  // printed, every usable case is printed alone (print only, no run) and each one refused is out of `usable`, so the
+  // selection made again never takes another; the kept ones among them are the test's losses (`dropped`: case index,
+  // reason), the others counted (`unprintable`). A mutant one of them killed is replayed on the cases left, the cases
+  // are selected again and held to the same bar (`missed`: a statement only a dropped case completed refuses the test,
+  // the reason named beside it). When no kept case is refused alone (the set refuses as a whole) or every usable case
+  // is, the text's refusal is the answer, as before. LEAN_BREAK=hs-writer-partial: one refused case refuses the text
+  const dropped = []; let unprintable = 0;
+  const refusedAlone = (fresh) => usable.map((c) => { try { textOf([c], { fresh }); return null; } catch (e) { return { c, reason: String(e?.message ?? e).slice(0, 160) }; } }).filter(Boolean);
   // ----- (lane hs-stable-assertions, design/hs-stable-assertions.md, shape A) a leaf two runs of one case disagree on -----
   // A kept case's value assertion that fails in the test beside the other cases, while the same case's test alone passes
   // (the same inputs, the same version of the unit: the value it asserts is the one that run gives), fails on a leaf the
@@ -2618,7 +2629,17 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     const missed = listed.filter((t) => !reached.has(t) && (strict || reachedAny.has(t))), unreached = listed.filter((t) => !reachedAny.has(t) && !reached.has(t)); // (lane hs-survivor-search) a kept survivor case's statements are reached
     let built, fresh = !!joint?.fresh && joint.kept.length === kept.length && joint.kept.every((c, k) => c === kept[k]);
     try { built = textOf(kept, { fresh }); }
-    catch (e) { return cover(`no source for a case: ${String(e?.message ?? e).slice(0, 160)}`); }
+    catch (e) {
+      const refused = broken('hs-writer-partial') ? [] : refusedAlone(fresh), lost = refused.filter((x) => kept.includes(x.c));
+      if (!lost.length || refused.length === usable.length) return cover(`no source for a case: ${String(e?.message ?? e).slice(0, 160)}${droppedNote()}`, { ...(dropped.length ? { dropped } : {}), ...(unprintable + refused.length ? { unprintable: unprintable + refused.length } : {}), ...(droppedCases.length ? { droppedCases } : {}) });
+      for (const x of lost) dropped.push({ case: x.c.i, reason: x.reason });
+      unprintable += refused.length;
+      const out = new Set(refused.map((x) => x.c)), outIndex = new Set(refused.map((x) => x.c.i)), prior = kept.filter((c) => !out.has(c));
+      usable = usable.filter((c) => !out.has(c));
+      await killsAgain(kills, outIndex, prior);
+      kept = selectCases(usable, listed, kills, { from: prior, extras: false });
+      continue;
+    }
     const { text, stubs, callers, location } = built;
     const record = { kind: 'new:proposed-test', unit, ...(needsExport ? { needs: { export: { name: needsExport.name, edits: needsExport.edits } }, through: { callers: [], tried: needsExport.tried, refused: needsExport.refused, direct: true } } : {}), file: path.relative(dir, place.file), runner: runner ?? 'unknown (vitest dialect)', dialect, ...runRecord(run, dir, place.file, mocks), cases: kept.length, closed, usable: usable.length, drives: { cases: kept.filter((c) => c.drives?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.drives?.length ? c.handed?.calls ?? 0 : 0), 0) }, callbacks: { cases: kept.filter((c) => c.callbacks?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.handed?.callbackCalls ?? 0), 0), ...(kept.some((c) => c.callbackArgsRestated) ? { restated: kept.filter((c) => c.callbackArgsRestated).length } : {}) }, ...restatedNote(), statements: { listed: listed.length, reached: reached.size, lines: listed.map(at), missed: missed.map(at), unreached: unreached.map(at), ...named }, mutants: mutantsOf(kills, told?.summary), ...(scripted ? { script: { runs: cases.length, imported: place.importFrom } } : {}),
       world: { asked, stubs: stubs.stubs, calls: stubs.calls ?? 0, surfaces: [...stubs.surfaces].sort(), ...(refusals.length ? { refused: [...new Set(refusals)].slice(0, 4) } : {}), ...(kept.some((c) => c.world?.graph?.load?.readOn) ? { readOn: kept.find((c) => c.world?.graph?.load?.readOn).world.graph.load.readOn } : {}), /* (lane w9dy2) a reach the draws' bound stopped before its first entries, read on by the writer */ ...(kept.some((c) => c.loads) ? { loads: [...new Set(kept.flatMap((c) => [...(c.loads ?? [])]))].sort(), bound: [...new Set(kept.flatMap((c) => [...(c.bound?.values() ?? [])].map((b) => b.expr)))].sort() } : {}) }, // (lane w9cq) the packages stubbed at load, the handles stated as bindings
@@ -2630,7 +2651,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
       ...(own || kept.some((c) => c.receiver) ? { receiver: receiverRecord(kept, own, receivers, ownReach ? unreached.map((t) => ({ line: at(t), reads: readsAt(candidate, reading, unit, at(t)) })) : null) } : {}),
       ...(header ? { environment: { kind: header.kind, from: header.from, docblock: true } } : {}), // (lane hs-test-environment) the kind the test states for itself, and where lean read it
       ...(location ? { location } : {}), /* (lane hs-own-location) the values printed as a place under the runner, and those under lean's run folder no place of the repository holds */ text };
-    if (missed.length) return cover(`${via}a test from the ${scripted ? 'script\'s runs' : search?.cases.length ? 'closed calls and the searched inputs' : 'closed calls'} completes ${reached.size} of ${listed.length} statements of the unit (missed: lines ${missed.map(at).join(', ')}): below the bar, no test proposed${droppedNote()}`, { statements: record.statements, cases: kept.length, ...(droppedCases.length ? { droppedCases } : {}), ...searched, ...(reobserved.tried ? { reobserved: reobservedNote() } : {}), ...(own || kept.some((c) => c.receiver) ? { receiver: receiverRecord(kept, own, receivers, null) } : {}), ...(whys.size ? { refused: Object.fromEntries(whys), refusals: refusals.slice(0, 12) } : {}) }); // (lane w9fe) a member's record names the receivers tried, as a proposed test's does, and why the other cases were refused
+    if (missed.length) return cover(`${via}a test from the ${scripted ? 'script\'s runs' : search?.cases.length ? 'closed calls and the searched inputs' : 'closed calls'} completes ${reached.size} of ${listed.length} statements of the unit (missed: lines ${missed.map(at).join(', ')}): below the bar, no test proposed${droppedNote()}`, { statements: record.statements, cases: kept.length, ...(droppedCases.length ? { droppedCases } : {}), ...(dropped.length ? { dropped, unprintable } : {}), ...searched, ...(reobserved.tried ? { reobserved: reobservedNote() } : {}), ...(own || kept.some((c) => c.receiver) ? { receiver: receiverRecord(kept, own, receivers, null) } : {}), ...(whys.size ? { refused: Object.fromEntries(whys), refusals: refusals.slice(0, 12) } : {}) }); // (lane w9fe) a member's record names the receivers tried, as a proposed test's does, and why the other cases were refused
     // the self-check, the last guard: the whole text, every kept case, as the runner will run it
     if (checking) {
       let { s, why, outcomes } = joint && joint.kept.length === kept.length && joint.kept.every((c, k) => c === kept[k]) ? joint.r : await checkOf(built); // (lane hs-survivor-search) the same text, checked above
@@ -2649,10 +2670,11 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
           kept = selectCases(usable, listed, kills, { from: prior, extras: false });
           continue;
         }
-        return cover(`${via}the test does not pass under lean's runner model on the candidate (selected ${s.selected}, passed ${s.passed}, failed ${s.failed}, world ${s.world}, not modelled ${s.notModelled}, unsettled ${s.unsettled}; ${why.slice(0, 2).join('; ').slice(0, 200)})${droppedNote()}`, { statements: record.statements, cases: kept.length, ...(reobserved.tried || reobserved.unverified ? { reobserved: reobservedNote() } : {}), ...(droppedCases.length ? { droppedCases } : {}) });
+        return cover(`${via}the test does not pass under lean's runner model on the candidate (selected ${s.selected}, passed ${s.passed}, failed ${s.failed}, world ${s.world}, not modelled ${s.notModelled}, unsettled ${s.unsettled}; ${why.slice(0, 2).join('; ').slice(0, 200)})${droppedNote()}`, { statements: record.statements, cases: kept.length, ...(reobserved.tried || reobserved.unverified ? { reobserved: reobservedNote() } : {}), ...(droppedCases.length ? { droppedCases } : {}), ...(dropped.length ? { dropped, unprintable } : {}) });
       }
       if (droppedCases.length) record.droppedCases = droppedCases;
     }
+    if (dropped.length) Object.assign(record, { dropped, unprintable }); // (lane hs-writer-partial) the kept cases no source prints, each with its reason; the usable ones it refused
     return record;
   }
 }
