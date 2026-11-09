@@ -1,0 +1,23 @@
+{
+ "why": "lane hs-writer-reach (design/hs-writer-reach.md): quoteFor is a top-level function no export names, and the file's only export (describeOrder) never calls it, so no exported caller completes it: its own draws are the cases and the test imports it under the export the proposal adds (needs.export, lane w9dq). Its quote branch needs four leaves at once (region, tier, seats, trial), which no draw of the 30 meets together. Before, the writer's reach search ran only on an exported unit (ownSearch `exported`, reachSearch `!through`); it now runs on such a unit too, its runs picking it as the draws do (run.mjs pickUnit __lean_units), and climbs one leaf at a time to the branch: a test with every statement reached. LEAN_BREAK=hs-writer-reach-unexported: below the bar, no test, as before.",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "quoteFor",
+   "verdict": "NEW",
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "statements": {
+      "missed": [],
+      "unreached": []
+     },
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  }
+ ]
+}

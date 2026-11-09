@@ -1,0 +1,23 @@
+{
+ "why": "lane hs-writer-reach (design/hs-writer-reach.md): blendLayers takes `root` of a type lean cannot read (`Layer` from a module that is not there: a stand-in, lean's handle) and makes a chain of calls on what each call answered. Every draw stops in the chain: a call the seed faults (about one in twelve), or an answer of the untyped menu with no member to call; the statements past the stop stay unreached and the test is below the bar. The writer's reach search now makes the pair path's unblock moves on the call's own world answers (search.mjs unblockChanges: the answer that stopped it set to a handle, a seeded fault taken back), climbing a move that takes the run further, and a searched input only a stand-in admits is a case of the test alone, as runNew's draw of it is (lane w9av): the kept cases complete every statement. LEAN_BREAK=hs-writer-reach, hs-writer-reach-unblock or hs-writer-reach-stand-in: below the bar, no test, as before.",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "blendLayers",
+   "verdict": "NEW",
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "statements": {
+      "missed": [],
+      "unreached": []
+     },
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  }
+ ]
+}
