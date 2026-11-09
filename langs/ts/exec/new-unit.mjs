@@ -1064,7 +1064,7 @@ const searchMeets = () => {
     start(from, mt) { const k = key({ from, changes: [] }); if (mt && !by.has(k)) by.set(k, mt); },
     known(recipe) { return blocks.has(key(recipe)); },
     further(recipe) { if (!recipe.changes.length) return false; const now = blocks.get(key(recipe)), prev = blocks.get(key({ from: recipe.from, changes: recipe.changes.slice(0, -1) })); return !!now && !!prev && prev.threw && (!now.threw || now.answered.length > prev.answered.length); },
-    changes(recipe, inputs, spec, literals) { const mt = this.of(recipe), bl = blocks.get(key(recipe)); return [...(bl && !broken('hs-writer-reach-unblock') ? unblockChanges(bl.answered, bl.threw) : []), ...(mt?.world ?? []), ...changesOf(inputs, spec.params, spec.defs, literals, { lists: true, meets: mt?.pairs ?? null })]; },
+    changes(recipe, inputs, spec, literals) { const mt = this.of(recipe), bl = blocks.get(key(recipe)); return [...(bl && !broken('hs-writer-reach-unblock') ? unblockChanges(bl.answered, bl.threw) : []), ...(mt?.world ?? []), ...changesOf(inputs, spec.params, spec.defs, literals, { lists: true, meets: mt?.pairs ?? null, paths: spec.paths ?? null })]; },
   };
 };
 // a recipe's world changes applied to the answers an environment makes (run.mjs mountSides does the same on the pair path):

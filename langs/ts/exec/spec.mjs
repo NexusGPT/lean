@@ -426,6 +426,7 @@ export function specOf(file, unitName, opts = {}) {
   // function of a local file it calls: the leaves it reads it from take the parser's strings (gen.mjs parsedAt)
   const parsed = broken('w9em-parsed-leaves') ? null : parsedLeaves(u, params, checker);
   if (parsed?.loose) for (const v of [...DATE_STRINGS].reverse()) if (!strings.includes(v)) strings.unshift(v); // a value it reads through no member or parameter: every string may be one
+  const paths = broken('hs-path-literals') ? null : pathLeaves(u, params, checker); // (lane hs-path-literals) the path-like leaves (gen.mjs pathAt)
   // a unit that compares lengths meets strings at those lengths: the boundary of a cut-off is where a change shows
   if (usesLength) for (const v of [...literals]) if (Number.isInteger(v) && v >= 0 && v <= 2000) { const str = 'x'.repeat(v); if (!strings.includes(str)) strings.push(str); }
   // the receiver's fields and methods, and every fake module's imported members, typed the same way
@@ -722,7 +723,7 @@ export function specOf(file, unitName, opts = {}) {
   // with (compared.mjs writerMeets): the test writer's draws answer such a read with that value on some inputs (fake.mjs
   // answer). Not enumerable, as `declared` is. LEAN_BREAK=hs-writer-meets: none
   let meets = null; if (!broken('hs-writer-meets') && u.node) try { meets = writerMeets(u.node, checker); if (!meets.size) meets = null; } catch { meets = null; }
-  return Object.defineProperty(Object.defineProperty(Object.defineProperty(Object.defineProperty({ unit: unitName, shaped, ...(known ? { known } : {}), ...(changed && changed.length ? { changed } : {}), ...(timers ? { timers } : {}), isMethod: !!u.cls, thisParam: tsThis || !!jsThis, ...(freeThis ? { freeThis: true } : {}), className: u.className ?? null, isStatic: !!u.isStatic, accessor: u.accessor ?? null, member: u.method ?? null, isAsync: !!u.isAsync, params, returns, defs: usedDefs, literals: literals.slice(0, 40), strings: strings.slice(0, 40), regexes: regexes.slice(0, 12), ...(parsed && (parsed.keys.length || parsed.params.length) ? { parsed: { keys: parsed.keys, params: parsed.params, strings: DATE_STRINGS } } : {}), receiver, imports, ...(metadataReaders.length ? { metadataReaders } : {}), ...(branded ? { branded } : {}), ...(constructed ? { constructed } : {}) }, 'declared', { value: { params: declaredParams, returns, defs } }), 'handedParams', { value: handedParams }), 'proposed', { value: proposed }), 'meets', { value: meets }); // not enumerable: a spec's serialised form (records, caches) is unchanged
+  return Object.defineProperty(Object.defineProperty(Object.defineProperty(Object.defineProperty({ unit: unitName, shaped, ...(known ? { known } : {}), ...(changed && changed.length ? { changed } : {}), ...(timers ? { timers } : {}), isMethod: !!u.cls, thisParam: tsThis || !!jsThis, ...(freeThis ? { freeThis: true } : {}), className: u.className ?? null, isStatic: !!u.isStatic, accessor: u.accessor ?? null, member: u.method ?? null, isAsync: !!u.isAsync, params, returns, defs: usedDefs, literals: literals.slice(0, 40), strings: strings.slice(0, 40), regexes: regexes.slice(0, 12), ...(parsed && (parsed.keys.length || parsed.params.length) ? { parsed: { keys: parsed.keys, params: parsed.params, strings: DATE_STRINGS } } : {}), ...(paths ? { paths: { keys: paths.keys, params: jsThis ? paths.params.map((i) => i + 1) : paths.params, strings: PATH_STRINGS } } : {}), receiver, imports, ...(metadataReaders.length ? { metadataReaders } : {}), ...(branded ? { branded } : {}), ...(constructed ? { constructed } : {}) }, 'declared', { value: { params: declaredParams, returns, defs } }), 'handedParams', { value: handedParams }), 'proposed', { value: proposed }), 'meets', { value: meets }); // not enumerable: a spec's serialised form (records, caches) is unchanged
 }
 export const HANDED_CALL = Symbol('a call of the handed-out function'); // a step of a handedParams route
 
@@ -848,9 +849,18 @@ const PARSED_DEPTH = 3; // the calls through which a parsed value is followed: t
 // body is read, and the bodies of the functions of local files it calls (not a declaration file, not a package), to
 // PARSED_DEPTH calls (cline#13857 send hands record.expiredAt to Date.parse in isExpiredRecord, a function of its file)
 export function parsedLeaves(u, params, checker) {
+  const platformDate = (id) => { try { if (!ts.isIdentifier(id) || id.text !== 'Date') return false; const ds = checker.getSymbolAtLocation(id)?.declarations ?? []; return ds.every((d) => d.getSourceFile().isDeclarationFile); } catch { return false; } };
+  return sinkLeaves(u, checker, (n) => {
+    const parse = ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === 'parse' && platformDate(n.expression.expression);
+    const make = ts.isNewExpression(n) && platformDate(n.expression) && n.arguments?.length === 1;
+    return (parse || make) && n.arguments?.[0] ? [n.arguments[0]] : [];
+  });
+}
+// the leaves of a unit's input a sink reads (`argsOf(node)`: the expressions the node hands to the sink, read when the
+// checker types them a string), followed through the unit's body and its local callees as parsedLeaves follows them
+function sinkLeaves(u, checker, argsOf) {
   const keys = [], ps = [], seen = new Set(); let loose = false;
   if (!u.body) return null;
-  const platformDate = (id) => { try { if (!ts.isIdentifier(id) || id.text !== 'Date') return false; const ds = checker.getSymbolAtLocation(id)?.declarations ?? []; return ds.every((d) => d.getSourceFile().isDeclarationFile); } catch { return false; } };
   const stringy = (e) => { try { const t = checker.getTypeAtLocation(e); return [t, ...(t.isUnion() ? t.types : [])].some((x) => x.flags & (ts.TypeFlags.StringLike | ts.TypeFlags.Any | ts.TypeFlags.Unknown)); } catch { return false; } };
   // the leaf an expression reads, `bind` the parameters of the function it is in bound to the call's arguments (each with
   // its caller's bindings); the unit's own parameters end the walk at their index
@@ -869,9 +879,7 @@ export function parsedLeaves(u, params, checker) {
   };
   const walk = (body, bind, depth) => {
     const visit = (n) => {
-      const parse = ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === 'parse' && platformDate(n.expression.expression);
-      const make = ts.isNewExpression(n) && platformDate(n.expression) && n.arguments?.length === 1;
-      if ((parse || make) && n.arguments?.[0] && stringy(n.arguments[0])) leaf(n.arguments[0], bind);
+      for (const a of argsOf(n)) if (stringy(a)) leaf(a, bind);
       if ((ts.isCallExpression(n) || ts.isNewExpression(n)) && depth < PARSED_DEPTH && !seen.has(n)) {
         seen.add(n);
         try {
@@ -887,6 +895,45 @@ export function parsedLeaves(u, params, checker) {
   };
   walk(u.body, new Map(), 0);
   return keys.length || ps.length || loose ? { keys, params: ps, loose } : null;
+}
+// (lane hs-path-literals, design/hs-path-literals.md) the path model's distinguished values (fakes/path.mjs): the root,
+// the current and the parent folder, one segment with a trailing separator, and that segment in an absolute and a
+// relative form. A drawn word is a relative path of one segment, so a guard that compares a path with the root, tests
+// its absoluteness or walks it up to the root (`dirname(p) === p`) meets none of them without these
+export const PATH_STRINGS = ['/', '.', '..', 'lean/', '/lean', 'lean'];
+const PATH_FNS = new Set(['join', 'resolve', 'relative', 'dirname', 'basename', 'normalize', 'isAbsolute', 'extname', 'parse', 'toNamespacedPath']);
+const PATH_TEXTS = new Set(['/', '.', '..', './', '../']);
+// the leaves of a unit's input that are paths by their reads: handed to a member of Node's path module (`path.join(p)`,
+// `resolve(p)` imported from 'node:path', `path.posix.dirname(p)`, a `require('path')`), compared with the root, `.`,
+// `..` or the separator (`p === '/'`, `p === path.sep`), or tested for a start or an end there (`p.startsWith('/')`,
+// `p.endsWith(sep)`); followed through local callees as parsedLeaves follows a date string (`isPathWithin(root, p)`
+// hands both to `relative`). LEAN_BREAK=hs-path-literals: none
+export function pathLeaves(u, params, checker) {
+  const moduleOf = (id) => { // the module specifier an identifier is bound to by an import or a `require`, else null
+    try {
+      const sym = checker.getSymbolAtLocation(id); const d = sym?.declarations?.[0]; if (!d) return null;
+      let n = d; while (n && !ts.isImportDeclaration(n) && !ts.isSourceFile(n)) { if (ts.isVariableDeclaration(n)) break; n = n.parent; }
+      if (n && ts.isImportDeclaration(n)) return { spec: n.moduleSpecifier.text, member: ts.isImportSpecifier(d) ? (d.propertyName ?? d.name).text : null };
+      if (n && ts.isVariableDeclaration(n) && n.initializer && ts.isCallExpression(n.initializer) && ts.isIdentifier(n.initializer.expression) && n.initializer.expression.text === 'require' && n.initializer.arguments[0] && ts.isStringLiteralLike(n.initializer.arguments[0])) return { spec: n.initializer.arguments[0].text, member: ts.isObjectBindingPattern(n.name) && ts.isBindingElement(d) ? (d.propertyName ?? d.name).getText() : null };
+    } catch { /* an unresolvable name binds no module */ }
+    return null;
+  };
+  const isPathModule = (m) => !!m && /^(node:)?path(\/posix)?$/.test(m.spec);
+  const pathNs = (e) => (ts.isIdentifier(e) && (() => { const m = moduleOf(e); return isPathModule(m) && !m.member; })()) || (ts.isPropertyAccessExpression(e) && e.name.text === 'posix' && pathNs(e.expression));
+  const isSep = (e) => (ts.isPropertyAccessExpression(e) && e.name.text === 'sep' && pathNs(e.expression)) || (ts.isIdentifier(e) && (() => { const m = moduleOf(e); return isPathModule(m) && m.member === 'sep'; })());
+  const isText = (e) => (ts.isStringLiteralLike(e) && PATH_TEXTS.has(e.text)) || isSep(e);
+  const EQ = new Set([ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken]);
+  const r = sinkLeaves(u, checker, (n) => {
+    if (ts.isCallExpression(n)) {
+      const e = n.expression;
+      if (ts.isPropertyAccessExpression(e) && PATH_FNS.has(e.name.text) && pathNs(e.expression)) return [...n.arguments];
+      if (ts.isIdentifier(e) && (() => { const m = moduleOf(e); return isPathModule(m) && PATH_FNS.has(m.member); })()) return [...n.arguments];
+      if (ts.isPropertyAccessExpression(e) && (e.name.text === 'startsWith' || e.name.text === 'endsWith') && n.arguments[0] && isText(n.arguments[0])) return [e.expression];
+    }
+    if (ts.isBinaryExpression(n) && EQ.has(n.operatorToken.kind)) return isText(n.right) ? [n.left] : isText(n.left) ? [n.right] : [];
+    return [];
+  });
+  return r && (r.keys.length || r.params.length) ? r : null;
 }
 export const CONVERTED_TEXT = ['', ' ', '1.5', '12px', '0x1A', '1e3', 'Infinity', '0b11', '.5', '-0', '1_000'];
 // (lane w9cl3, design/w9cl3-forin-reach.md) one reading of a for-in over a parameter: the reach rule's record of the

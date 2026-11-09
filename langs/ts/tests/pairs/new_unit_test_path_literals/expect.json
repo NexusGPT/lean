@@ -1,0 +1,8 @@
+{
+ "why": "lane hs-path-literals (design/hs-path-literals.md): a string parameter whose reads make it a path (target handed to isAbsolute, dirname and, through within, a function of its file, relative; root handed to relative) takes the path model's distinguished values among its draws: the root /, ., .., lean/, /lean and lean. Before, a target was a drawn word, one of the unit's literals ('', '..') or the one absolute edge string (/path/to/file.txt), and a root never one it lies under, so climb returned 'relative' or 'outside' and lines 14 to 20 (the walk up to the root) were never reached (4 of 12, below the bar). Now a root /, /lean or . meets an absolute target under it and the test holds the walk to the root. LEAN_BREAK=hs-path-literals: no such value, below the bar again.",
+ "candidateOnly": [
+  { "file": "candidate.ts", "unit": "climb", "verdict": "NEW", "project": true, "records": [
+   { "kind": "new:proposed-test", "dialect": "vitest", "text": "root after", "statements": { "missed": [] }, "check": { "failed": 0, "world": 0 } },
+   { "kind": "new:proposed-test", "text": "outside" } ] }
+ ]
+}
