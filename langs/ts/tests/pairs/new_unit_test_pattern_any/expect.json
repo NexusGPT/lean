@@ -1,0 +1,6 @@
+{
+ "why": "lane hs-newcode-tests (design/hs-newcode-tests.md): a parameter of a JavaScript unit that declares no type but binds a pattern (`{ first, second, swap = false }`). The checker reads the pattern as a record whose undeclared members are `any`; an undeclared parameter bound to a name is `any` too, and every value is one of it (spec.mjs declaredParams `all`). The pattern's `any` members now admit every value as well (anyLeaves on the declared spec), so the draws are admitted inputs and the writer proposes a test. Before (850bdea30a) every draw was 'unknown' at `first`: `no closed call of the unit: every drawn input reached the world or was not admitted by the declared types`, no test (n8n#41990~h2/~h3 startSink). LEAN_BREAK=hs-newcode-tests-pattern-any: the members stay opaque, no test.",
+ "candidateOnly": [
+  { "file": "candidate.mjs", "unit": "pick", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "statements": { "missed": [] }, "check": { "failed": 0, "world": 0 } }] }
+ ]
+}

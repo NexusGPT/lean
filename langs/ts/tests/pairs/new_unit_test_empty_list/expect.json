@@ -1,0 +1,23 @@
+{
+ "why": "lane hs-newcode-tests (design/hs-newcode-tests.md): openCount takes `ledger` of a type lean cannot read (a stand-in) and reads the length of a list held by a call's answer. A draw answers that member from the world's untyped menu by its seed and path; on seed 1 none answers it empty, and a run the writer's search climbs holds it as a handle (an unblock move), whose length is lean's drawn shape on every run (fake.mjs listSize), never 0: `return 'closed'` stayed unreached and the test fell below the bar. The search now answers each list a run read with elements empty (world-kind 'list'; new-unit.mjs listedPaths, emptyListChanges), and the kept cases complete every statement (n8n#41883~h1: `envManagedFields` of the settings the store answered, pinned a handle by an unblock move). LEAN_BREAK=hs-newcode-tests-empty-list: line 11 unreached, no such change.",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "openCount",
+   "verdict": "NEW",
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "statements": {
+      "missed": [],
+      "unreached": []
+     },
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  }
+ ]
+}
