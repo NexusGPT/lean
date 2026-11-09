@@ -1910,14 +1910,14 @@ async function reachSearch({ searchOwn, listed, usable, cases, admit, seed }) {
   const run = async (recipe) => {
     const a = await searchOwn.run(recipe);
     if (!a?.case || callAsks(a.case)) return { status: 'skip' }; // a call left pending is no case of the search
-    if (![...a.hits].some((h) => T.has(h) && !got.has(h))) return { status: 'equal', hits: a.hits }; // nothing new: a step of the climb, no case
+    if (![...a.hits].some((h) => T.has(h) && !got.has(h))) return { status: 'equal', hits: a.hits, further: !!searchOwn.further?.(recipe) }; // nothing new: a step of the climb, no case (lane hs-writer-reach: an unblock move that took it further is climbed)
     const b = await searchOwn.run(recipe); replays++;
     if (!b?.case || caseKey(a.case) !== caseKey(b.case)) { unsettled++; return { status: 'skip' }; } // not the same case twice: never kept
     const fresh = (a.case.reached ?? []).filter((t) => missed.includes(t) && !done.has(t));
     let hits = a.hits;
     if (fresh.length) { if (admit(a.case, false)) { found.set(JSON.stringify(recipeText(recipe)), { c: a.case, recipe }); fresh.forEach((t) => done.add(t)); } else { refused++; hits = new Set([...a.hits].filter((h) => !miss.has(h) || done.has(h))); } } // a case the test cannot hold: its statements stay targets
     for (const h of hits) if (T.has(h)) got.add(h);
-    return { status: 'equal', hits };
+    return { status: 'equal', hits, further: !!searchOwn.further?.(recipe) }; // (lane hs-writer-reach) an unblock move that took the run further is climbed
   };
   // the starts: one closed call per path it took (its statements and branch outcomes), the rarest path first, then the
   // draw's order: the draws are seeded and most take the common path, so a draw that went where few went (a condition's
@@ -1931,7 +1931,7 @@ async function reachSearch({ searchOwn, listed, usable, cases, admit, seed }) {
   for (const c of cases) if (!callAsks(c) && !c.via && (!c.receiver || member) && !c.script) { const hits = hitsOf(c); const k = [...hits].sort().join(','); const p = paths.get(k) ?? { input: member ? c.i : c.draw ?? c.i, hits, n: 0 }; p.n++; if (member && met(c) && !p.meets) { p.input = c.i; p.meets = c.meets; } paths.set(k, p); }
   if (searchOwn.startMeets) for (const p of paths.values()) if (p.meets) searchOwn.startMeets(p.input, p.meets);
   const start = [...paths.values()].sort((a, b) => a.n - b.n || a.input - b.input).map(({ input, hits, meets }) => ({ input, hits, ...(meets ? { meets: true } : {}) }));
-  let r = await searchInputs({ seed, targets: plan.targets, start, run, changes: (recipe) => searchOwn.changes(recipe, plan.literals), maxInputs: searchOwn.maxInputs, maxMs: searchOwn.ms, turns: !broken('hs-member-search-turns') });
+  let r = await searchInputs({ seed, targets: plan.targets, start, run, changes: (recipe) => searchOwn.changes(recipe, plan.literals, { blocks: true }), maxInputs: searchOwn.maxInputs, maxMs: searchOwn.ms, turns: !broken('hs-member-search-turns') });
   // (lane hs-unreached-budget, design/hs-unreached-budget.md) a search that stopped at its stall bound with statements no
   // case completed goes on (search.mjs resume) with what is left of its own share, the unreached targets one turn each:
   // the writer's bound holds the share, and the test's text and runs after it keep theirs. LEAN_BREAK=hs-unreached-budget
