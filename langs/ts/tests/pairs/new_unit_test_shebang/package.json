@@ -1,0 +1,1 @@
+{ "name": "lean-new-unit-test-shebang", "private": true, "type": "module", "devDependencies": { "vitest": "^2.0.0" } }

@@ -487,6 +487,11 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
       if (facade) commonjs = true;
       const resolveFile = (spec) => { try { const r = resolveModule(spec, abs, options); return r.file ?? (r.external ? installedAt(spec, abs) : null); } catch (e) { return e instanceof LoadFailure && lackingAnswered(e.worldKind) ? installedAt(spec, abs) : null; } }; // (lane w9ep) a package the loader answers as the world's resolves where it is installed (world.mjs installedAt)
       let js = facade ? commonJsFacade(emit(ts.ModuleKind.CommonJS), abs, resolveFile) : emit(compile.module, broken('w9ea-commonjs') ? abs : abs.replace(/\.c([jt]sx?)$/, '.$1'));
+      // (lead, lane w9g17) a shebang line (`#!/usr/bin/env node`, a script's first line) is legal only as the very first
+      // bytes: the preludes prepended below (the wrapper's names, the marks' state binding) would leave it mid-file, a syntax
+      // error at module preparation (ASK: Invalid or unexpected token). Lane B's loader strips it (run.mjs); so does this one.
+      // LEAN_BREAK=w9g17-shebang: kept, as before
+      if (!broken('w9g17-shebang')) js = js.replace(/^#![^\n]*\n?/, '');
       const wrapper = wrapperPrelude(js, abs); if (wrapper) js = `${wrapper}\n${js}`; // (lane w9cs) __dirname and __filename, the loader's own, bound in a module loaded as ESM (world.mjs)
       // (lane hs-writer-marks) the marks' state is a binding of the module's own scope, read once from the sandbox's
       // global when the module evaluates, as lane B's wrapper hands it in as a parameter: a mark is a write of a local's

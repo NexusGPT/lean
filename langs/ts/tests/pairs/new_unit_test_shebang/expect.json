@@ -1,0 +1,6 @@
+{
+ "why": "(lead, lane w9g17) a script whose first line is a shebang: the writer's loader prepends the marks' state binding to the emitted text, which left `#!` mid-file, so the module failed to prepare (ASK: Invalid or unexpected token) and no test was written. The leading shebang is now stripped before any prelude, as lane B's loader strips it. LEAN_BREAK=w9g17-shebang: the ASK, as before.",
+ "candidateOnly": [
+  { "file": "candidate.mjs", "unit": "clamp", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "statements": { "missed": [] } }] }
+ ]
+}
