@@ -1,0 +1,17 @@
+{
+  "why": "(lane hs-search-depth, design/hs-search-depth.md) Backend.clear reaches the descriptor's textures loop only when the three flags hold, the descriptor is an object (search_null_handle: the search makes the null descriptor a handle) and the framebuffer is not bound first: `setFrameBuffer` defaults to true, and bind throws on every target the world answers (twelve member checks, then a throw). PASS-bounded on 72bee816d3 and under LEAN_BREAK=hs-search-depth-handle. With both moves the search makes the descriptor a handle, the run throws inside the call `if ( setFrameBuffer )` let it into, and the guard-off move (exec/search.mjs paramGuards/guardOffChanges) sets `setFrameBuffer` to false in the unblock tier: WITNESS in 5 tries. Under LEAN_BREAK=hs-search-depth-guard-off alone the pair is still WITNESS, in 34 tries (the resumed turn reaches the flip): the move orders the search, it adds no value a leaf could not take; the red under its own break is three.js#34502~h2's A pair by hand (PASS-bounded at the CPU bound, 0.5 s a try).",
+  "laneBOnly": true,
+  "scope": [],
+  "equal": {},
+  "b": {
+    "Backend.clear": "WITNESS"
+  },
+  "break": [
+    {
+      "mechanism": "hs-search-depth-handle",
+      "b": {
+        "Backend.clear": "PASS-bounded"
+      }
+    }
+  ]
+}

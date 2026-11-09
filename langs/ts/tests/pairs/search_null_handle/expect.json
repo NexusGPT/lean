@@ -1,0 +1,17 @@
+{
+  "why": "(lane hs-search-depth, design/hs-search-depth.md) A leaf held null or absent whose declared type admits an object lean draws as a handle (a `service`: here the JSDoc `?Object` descriptor) and no record a draw builds is made a handle as a search move (exec/search.mjs changesOf `drawnHandle`, op `handle`; run.mjs makes the handle on each side as gen.mjs draws a service). Backend.clear reaches the descriptor's textures loop only when all three flags hold and the descriptor is no null: the draws that hold the flags took the null option (the default replaces it with `{ textures: null }`), and no change of the search made it an object, so no input runs the loop the candidate bounds one past the end: PASS-bounded on 72bee816d3 and under LEAN_BREAK=hs-search-depth-handle (111 tries, `no change left`). With the rule the search sets the descriptor to a handle on a draw that holds the flags and the loop runs: WITNESS (source: search).",
+  "laneBOnly": true,
+  "scope": [],
+  "equal": {},
+  "b": {
+    "Backend.clear": "WITNESS"
+  },
+  "break": [
+    {
+      "mechanism": "hs-search-depth-handle",
+      "b": {
+        "Backend.clear": "PASS-bounded"
+      }
+    }
+  ]
+}
