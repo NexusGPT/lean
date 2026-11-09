@@ -2,8 +2,8 @@
 
 Lane hs-newcode-tests, from `lane/w9g25` (850bdea30a). Twelve hard-set misses of the new-code class: the writer proposes
 no test, or a test whose text repeats the PR's (the checker drops a repeat), or a test that does not reach the planted
-line. The stops, id by id, are in the lane's report (`/root/lanes/hs-newcode-tests/final.md`). One shape covers two ids
-and is built here.
+line. The stops, id by id, are in the lane's report (`/root/lanes/hs-newcode-tests/final.md`). Two shapes are built
+here: the undeclared pattern parameter (two ids) and the list a climbed recipe holds a handle (one id).
 
 ## The shape: an undeclared pattern parameter of a JavaScript unit
 
@@ -105,3 +105,12 @@ The two texts now differ (the PR's has the third case), and the PR's test fails 
 `saveSettings` called and a `TypeError`, and the mutant throws its `ConflictError` first. The searched recipe is
 `arg0./ delete` (the request's drawn `/` key, a path inputHandles does not restate) then `envManagedFields := list`.
 The base kept `envManagedFields := fake`, `arg0./ delete`: the unblock move had pinned the list a handle.
+
+## Dev corpus (new_unit_facts.py --set dev --only, 20 PRs, jobs 1, installs cached; before 850bdea30a, after bf81150ad3)
+
+The slice is the 20 dev PRs with the most new units in JavaScript files (three.js#34402 left out, 75 minutes a side):
+three.js 34585 34978 34610 34379 34992 34969, react 37322 36253 35764 35208 35945 36786 36921, svelte 18881 17674,
+n8n 41990, tsgo 4823, node 65680 66088 66085. Proposed tests 89 → 89, killed mutants 346 → 346, faults 13 → 13, and
+all 89 texts byte-equal. Neither rule moves a dev unit in this slice. n8n#41990's `startSink` already has a test there:
+the facts path reads the file's program once, and there the proposed type is not withdrawn. The withdrawal (TS1470)
+shows on `check.mjs --unit`, the candidate-only run the yardstick is measured with.
