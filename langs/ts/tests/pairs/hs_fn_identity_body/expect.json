@@ -1,0 +1,16 @@
+{
+ "why": "Lane hs-fn-identity (design/hs-fn-identity.md), the guard against over-fixing on a body: the head changes the body of the exported `save` (n * STEP to n * STEP + 1). What the function does is its own unit's observation: `save` is a WITNESS on both trees, with and without the rule. The module unit's export holds the same function at the same place on both sides and is no difference on either tree: a function's text is never an observation (fake.mjs render: a function by its handle, never its text; tests/run.mjs restsOnFunctionText), so the rule keys a function by its place, never by a hash of its source.",
+ "laneBOnly": true,
+ "b": {
+  "(module)": "PASS-bounded",
+  "save": "WITNESS"
+ },
+ "check": {
+  "(module)": {
+   "verdict": "PASS-bounded"
+  },
+  "save": {
+   "verdict": "WITNESS"
+  }
+ }
+}

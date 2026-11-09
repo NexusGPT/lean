@@ -30,7 +30,7 @@ import { noteWorld, worldRows, mergeWorldRows, pathKind, globalKind } from './wo
 import { asRunnerReads } from './entry-guard.mjs'; // (lane w9dl) the run-as-main guards of a module, read as the runner reads them (design/w9dl-entry-guard.md)
 import { flowStripped, holdsJsx } from './flow-syntax.mjs'; // (lane w9ea) a JavaScript file's Flow annotations, read as TypeScript reads a JavaScript file (design/w9ea-loader-failures.md)
 import { ts, loadProgram, onProgramReading, programReadings, topLevelFunctions, aliasTarget, literalMemberUnits, enclosingUnitName, MODULE_UNIT, moduleStatements, fileClassFieldsDefine } from '../common.mjs';
-import { makeRng, Environment, JSON_TEXTS, render, renderTree, renderDrawn, programConstructor, programBuilt, BudgetError, promiseName, withSite, rememberFunctionSource, setRoots, bindRealm, ownFunction, resetEscapes, openEscapes, closeEscapes, escapeEntry, escapeKey, undecidedDrives, undrivenOf, pauseEscapes, resumeEscapes, canonHandles , enterWorld, behaviouralGlobals, isTimeout } from './fake.mjs';
+import { makeRng, Environment, JSON_TEXTS, render, renderTree, renderDrawn, programConstructor, programBuilt, BudgetError, promiseName, withSite, rememberFunctionSource, setRoots, bindRealm, ownFunction, resetEscapes, openEscapes, closeEscapes, escapeEntry, escapeKey, undecidedDrives, undrivenOf, pauseEscapes, resumeEscapes, canonHandles, sharedFirst, enterWorld, behaviouralGlobals, isTimeout } from './fake.mjs';
 import { specOf, findValues, readValues, argsFor, fits } from './spec.mjs';
 import { inputsFor, aliasInputs, knownInput, knownLength, walkLength, applyCallTemplate, signatureMap, parentDraws, mappedArgs } from './gen.mjs';
 import { standInShape } from './declared.mjs'; // (lane hs-search-depth) a handle change's shape, as gen.mjs draws a service
@@ -2364,29 +2364,31 @@ function observedSides(w) {
   if (s.parent === null && s.candidate === null) return;
   w.where = { ...where, ...s };
 }
-function moduleDifference(sides, oP, oC) {
+// where the two compared observations differ: the values read from cP and cC (comparable: handles by place), the
+// statements from the raw observations' marks
+function moduleDifference(sides, oP, oC, cP, cC) {
   const lines = (p, c) => ({ kind: 'module statement', parent: p ? siteLines(p.site) : null, candidate: c ? siteLines(c.site) : null });
   const J = JSON.stringify;
   const bounded = (p, c) => (broken('hs-witness-sides') ? { parent: p, candidate: c } : witnessSides(p, c)); // a binding's or an export's two values, read as every witness's sides are
-  if (J(oP.outcome) !== J(oC.outcome)) return { field: 'outcome', lines: lines(lastEntered(sides.parent, oP), lastEntered(sides.candidate, oC)) };
+  if (J(cP.outcome) !== J(cC.outcome)) return { field: 'outcome', lines: lines(lastEntered(sides.parent, oP), lastEntered(sides.candidate, oC)) };
   for (const list of ['trace', 'pending']) {
-    const a = oP[list], b = oC[list];
+    const a = cP[list], b = cC[list];
     if (J(a) === J(b)) continue;
     let k = 0; while (k < Math.max(a.length, b.length) && J(a[k]) === J(b[k])) k++;
     return { field: list, index: k, parent: a[k] ?? null, candidate: b[k] ?? null, lines: lines(markedStatement(sides.parent, oP, list, k), markedStatement(sides.candidate, oC, list, k)) };
   }
   const order = (side, key) => { const s = lastWriter(side, key); return s ? s.index : Infinity; };
-  const shared = Object.keys(oP.bindings).filter((n) => Object.hasOwn(oC.bindings, n) && J(oP.bindings[n]) !== J(oC.bindings[n]));
+  const shared = Object.keys(cP.bindings).filter((n) => Object.hasOwn(cC.bindings, n) && J(cP.bindings[n]) !== J(cC.bindings[n]));
   if (shared.length) {
     const name = shared.sort((x, y) => order(sides.parent, (s) => s.writes.includes(x)) - order(sides.parent, (s) => s.writes.includes(y)))[0];
     const writer = (side) => lastWriter(side, (s) => s.writes.includes(name));
-    return { field: 'bindings', binding: name, ...bounded(oP.bindings[name], oC.bindings[name]), lines: lines(writer(sides.parent), writer(sides.candidate)) };
+    return { field: 'bindings', binding: name, ...bounded(cP.bindings[name], cC.bindings[name]), lines: lines(writer(sides.parent), writer(sides.candidate)) };
   }
-  if (J(oP.exports) !== J(oC.exports)) {
-    const keys = [...new Set([...Object.keys(oP.exports ?? {}), ...Object.keys(oC.exports ?? {})])].filter((k) => J(oP.exports?.[k]) !== J(oC.exports?.[k]));
+  if (J(cP.exports) !== J(cC.exports)) {
+    const keys = [...new Set([...Object.keys(cP.exports ?? {}), ...Object.keys(cC.exports ?? {})])].filter((k) => J(cP.exports?.[k]) !== J(cC.exports?.[k]));
     const writes = (k) => (s) => s.exportKeys.includes(k) || s.exportKeys.includes('*');
     const key = keys.sort((x, y) => order(sides.parent, writes(x)) - order(sides.parent, writes(y)))[0];
-    return { field: 'exports', key, ...bounded(oP.exports?.[key] ?? { $absent: true }, oC.exports?.[key] ?? { $absent: true }), lines: lines(lastWriter(sides.parent, writes(key)), lastWriter(sides.candidate, writes(key))) };
+    return { field: 'exports', key, ...bounded(cP.exports?.[key] ?? { $absent: true }, cC.exports?.[key] ?? { $absent: true }), lines: lines(lastWriter(sides.parent, writes(key)), lastWriter(sides.candidate, writes(key))) };
   }
   return null;
 }
@@ -2406,8 +2408,20 @@ function extraDraws(opts, ceiling = null) {
     summary(diffs, n, stopped = null) { if (process.env.LEAN_BREAK === 'w8n-all-sites') return undefined; return { held: diffs.length, differing: diffs.differing ?? diffs.length, cap: WITNESS_SITES, stop: this.full ? `${WITNESS_SITES} sites held` : this.error ? `an error ended the draws (${this.error})` : stopped ? `a harness stop (${stopped})` : timed === 'wall guard' ? 'wall guard' : timed === 'reach ceiling' ? `${REACH_CEILING} of the unit's seconds since it began` : timed ? `${WITNESS_SHARE} of the unit's seconds past the first witness` : `the budget of ${n} inputs`, key: 'where.field, the two sides\' operations, the candidate line', ...(first ? { bound: first.read(!!timed) } : {}) }; },
   };
 }
-// the observation both sides are compared on: a binding counts when both sides declare it
-const comparable = (o, other) => ({ ...o, bindings: Object.fromEntries(Object.entries(o.bindings).filter(([k]) => Object.hasOwn(other.bindings, k))) });
+// the observation both sides are compared on: a binding counts when both sides declare it. (lane hs-fn-identity,
+// design/hs-fn-identity.md) The bindings and the exports, rendered after the load (their handles numbered from the
+// load's end, fake.mjs resetEscapes), have their handles named by first sight in them, the exports both sides hold before
+// the ones a side holds alone (fake.mjs canonHandles, sharedFirst): a function compares by where it stands, never by its
+// side's count of the functions rendered before it (a binding only the head declares, a helper it extracted, took a
+// number the comparison then dropped, and every later export read one higher: `{"$fn":"#2"}` against `{"$fn":"#3"}`).
+// The trace and the armed work keep their numbers: numbered from the load's start, in the order they are listed.
+// LEAN_BREAK=hs-fn-identity: the side's own numbers, as before
+const comparable = (o, other) => {
+  const bindings = Object.fromEntries(Object.entries(o.bindings).filter(([k]) => Object.hasOwn(other.bindings, k)));
+  if (broken('hs-fn-identity')) return { ...o, bindings };
+  const placed = canonHandles({ bindings, exports: sharedFirst(o.exports, other.exports) });
+  return { ...o, bindings: placed.bindings, exports: placed.exports };
+};
 async function runModuleUnit(opts) {
   const { parent, candidate, n = 200, seed = 1, ms = 2000 } = opts, unit = MODULE_UNIT;
   if (!candidate || !fs.existsSync(candidate)) return { verdict: 'ASK', unit, reason: 'module unit: the candidate file is absent; a file the head deleted has its module unit as a removed row' };
@@ -2426,7 +2440,7 @@ async function runModuleUnit(opts) {
     if (oP.harness || oC.harness) { const reason = `input ${i}: ${oP.harness ? 'parent ' + oP.harness : 'candidate ' + oC.harness}`; if (extra.past) { stopped = reason; break; } return { verdict: 'ASK', unit, reason, bound }; } // past the first witness a harness stop ends the draws
     const cP = comparable(oP, oC), cC = comparable(oC, oP);
     if (JSON.stringify(cP) === JSON.stringify(cC)) continue;
-    if (keepDifference(diffs, { input: i, args: [], parent: cP, candidate: cC, where: moduleDifference(sides, oP, oC) })) { extra.full = true; break; }
+    if (keepDifference(diffs, { input: i, args: [], parent: cP, candidate: cC, where: moduleDifference(sides, oP, oC, cP, cC) })) { extra.full = true; break; }
   }
   if (diffs.length) return { verdict: 'WITNESS', unit, witnesses: diffs, bound: { ...bound, sites: extra.summary(diffs, n, stopped) } };
   if (skipped.length) bound.skipped = { inputs: skipped.length, reason: 'both sides timed out on that input' };

@@ -802,6 +802,15 @@ export function canonHandles(v) {
   const walk = (x) => (Array.isArray(x) ? x.map(walk) : x && typeof x === 'object' ? (typeof x.$fn === 'string' && x.$fn.startsWith('#') && Object.keys(x).length === 1 ? { $fn: `#${names.has(x.$fn) ? names.get(x.$fn) : (names.set(x.$fn, names.size), names.size - 1)}` } : Object.fromEntries(Object.entries(x).map(([k, y]) => [k, walk(y)]))) : x);
   return walk(JSON.parse(JSON.stringify(v)));
 }
+// (lane hs-fn-identity, design/hs-fn-identity.md) a record of renderings laid out for comparison with the other side's:
+// the members both hold first, in their order, then the members this side alone holds. Walked by canonHandles, a
+// function is named by where it stands among what both sides hold; a member only one side holds (an export the head
+// adds) is a difference of its own and no longer renumbers the shared members after it
+export function sharedFirst(v, other) {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return v;
+  const has = (k) => !!other && typeof other === 'object' && Object.hasOwn(other, k), keys = Object.keys(v);
+  return Object.fromEntries([...keys.filter(has), ...keys.filter((k) => !has(k))].map((k) => [k, v[k]]));
+}
 // the internal key of a handle for a reader (a witness names where the driven function is): its text hash, never compared
 export const escapeKey = (env, k) => { const e = escapeEntry(env, k); return e ? fnHash(e.fn) : null; };
 

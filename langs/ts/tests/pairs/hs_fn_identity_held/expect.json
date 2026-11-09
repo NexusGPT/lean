@@ -1,0 +1,12 @@
+{
+ "why": "Lane hs-fn-identity (design/hs-fn-identity.md), the guard against over-fixing on identity: the export `normalize` holds `strict` on the parent and `loose` on the head, both exported and unchanged. Which function an export holds is the module's own observation (`normalize === strict` changes): named by first sight in the compared exports, the parent's normalize shares strict's name and the head's shares loose's, so the module unit stays a WITNESS on both trees.",
+ "laneBOnly": true,
+ "b": {
+  "(module)": "WITNESS"
+ },
+ "check": {
+  "(module)": {
+   "verdict": "WITNESS"
+  }
+ }
+}

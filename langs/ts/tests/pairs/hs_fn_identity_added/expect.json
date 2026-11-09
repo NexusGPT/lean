@@ -1,0 +1,21 @@
+{
+ "why": "Lane hs-fn-identity (design/hs-fn-identity.md), the shape of the five bench witnesses (cline#13652, cline#13831, n8n#41805 twice, n8n#41890): the head adds an export, `check`, a module statement, whose key sorts before the unchanged exports. The module unit is a WITNESS on both trees (the export table differs). Before the rule the added function took #0 on the head's side and every later export read one higher, and moduleDifference named the first shifted export by the parent's write order: `load`, {\"$fn\":\"#0\"} against {\"$fn\":\"#1\"}, a change that is not one. With the rule the exports both sides hold are named first: they compare equal and the witness names the added export, {\"$absent\":true} against the head's function. LEAN_BREAK=hs-fn-identity: the sides read #0 / #1 again (by hand: tests/run.mjs --pair hs_fn_identity_added under the break, the sides check red).",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "pr": {
+  "rows": [
+   {
+    "file": "index.ts",
+    "unit": "(module)",
+    "verdict": "WITNESS",
+    "sides": {
+     "field": "exports",
+     "parent": "$absent",
+     "candidate": "$fn"
+    }
+   }
+  ]
+ },
+ "prOnly": true
+}

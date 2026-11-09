@@ -1,0 +1,20 @@
+{
+ "why": "Lane hs-fn-identity (design/hs-fn-identity.md). The head moves save's body into a module binding of its own, `double`, a function only the head declares; every export is unchanged. The bindings are rendered before the exports and each function is numbered by its side's first sight (fake.mjs escapeHandle): the head's `double` took #0, so its `load` read #1 and `save` #2 against the parent's #0 and #1, and the comparison, which drops `double` (a binding one side declares is no observation), read the shifted numbers as changed exports: WITNESS. With the rule the compared bindings and exports have their handles named by first sight in what is compared (canonHandles over the shared bindings, then the exports both sides hold before a side's own): PASS-bounded. LEAN_BREAK=hs-fn-identity: the side's own numbers, WITNESS, red.",
+ "laneBOnly": true,
+ "b": {
+  "(module)": "PASS-bounded"
+ },
+ "check": {
+  "(module)": {
+   "verdict": "PASS-bounded"
+  }
+ },
+ "break": [
+  {
+   "mechanism": "hs-fn-identity",
+   "b": {
+    "(module)": "WITNESS"
+   }
+  }
+ ]
+}
