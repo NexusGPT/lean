@@ -89,5 +89,24 @@ shape instead: few draws get far enough (one of 30 passes the width guard), and 
 
 ## The census (dev corpus' changed units, `measure/scripts/units.py` + `census.mjs`)
 
-See final.md: how many changed units' hunks hold a read site (a handed-out function's parameter, another unplaced
-read) and a default's use guard.
+The census covers the frozen dev records' changed (not NEW) rows whose file both blob stores hold: 4322 units of 220
+PRs (5057 rows had a file the stores lack). `hunkProposals` ran over each pair's changed lines.
+
+| proposals of | units | proposals |
+|---|---|---|
+| an input read (as before, w9dk) | 379 | 1736 |
+| a read site under a parameter of a function the unit holds (`drive`) | 184 | 657 |
+| another unplaced read (a local bound to a call's result, a module name) | 532 | 3597 |
+| a changed default's use guard | 0 | 0 |
+| any | 911 | 5990 |
+
+Of the units that gain read sites, 19 (drive) and 85 (other) are PASS-bounded in the frozen records. The use guard is
+rare on the dev corpus (no unit). Its measured case is three.js#34368~h2.
+
+The cost: a unit whose proposals are read sites alone no longer stops at `every target branch reached by the draws`.
+Its search lists each entry's changes (a mount per entry) until no proposal is left or its share ends. A read site
+whose value lean did not make yields no change, so most such searches end at `no change left` after one listing per
+entry.
+
+Five other hard-set search witnesses hold by hand, the same witness input before and after: Checkmate#3304~h3,
+typescript-go#4185~h3, gemini-cli#26594~h3, cline#15041~h3, n8n#42117~h3.
