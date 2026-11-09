@@ -336,7 +336,7 @@ function drivesOf(drives, env) {
 // arguments are drawn by the declared parameter types at that route (spec.mjs handedParams, run.mjs driveOne), so a
 // test can call it as its type lets a caller; a method is called on the value that holds it (`out.m()` binds `out`), as
 // the test calls it. A function found nowhere (held by the module, handed to the world) keeps lean's drawn arguments and
-// its drawn `this`. No pair sets the hook. LEAN_BREAK=new-test-drive-types: none
+// its drawn `this`. The pair path sets the hook too (run.mjs mountSides, lane hs-pair-typed-drives). LEAN_BREAK=new-test-drive-types: none
 export function handedDraws(env, handedParams) {
   if (!handedParams || broken('new-test-drive-types')) return;
   const results = []; // [{ value, route }]: what each call of a found function returned, the route a call of it starts

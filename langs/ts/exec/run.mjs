@@ -36,7 +36,7 @@ import { inputsFor, aliasInputs, knownInput, knownLength, walkLength, applyCallT
 import { standInShape } from './declared.mjs'; // (lane hs-search-depth) a handle change's shape, as gen.mjs draws a service
 import { attachFixtures, guardLiterals, templateInputs, MAX_CALLS as FIXTURE_CALLS } from './fixtures.mjs'; // (lane hs-fixture-inputs) the package's tests' and fixtures' literal values (design/hs-fixture-inputs.md)
 import { enumerateHeaps } from './korat.mjs';
-import { runNew } from './new-unit.mjs';
+import { runNew, handedDraws } from './new-unit.mjs';
 import { Graph, isNode } from './graph.mjs';
 import { startRecording, stopRecording, addRealm, summarizeRecords } from './transitions.mjs';
 import { witnessPatch, statementMarks } from '../patch.mjs';
@@ -2632,6 +2632,12 @@ async function runPairOnce(opts) {
     for (const [name, file] of files) {
       const env = new Environment(seed * 7919 + (j >= 0 ? j : n + i));
       env.shapes = spec;
+      // (lane hs-pair-typed-drives) a function the unit hands out in what it returns is driven on arguments drawn by its
+      // declared parameter types, as the candidate-only path drives it (new-unit.mjs handedDraws; run.mjs driveOne): the
+      // same types on both sides, so the same drawn values. Untyped, a drive drew a fake or a pool value per argument: a
+      // tool handler given a string for its context threw at its first guard on both sides, every call, and the call the
+      // edit dropped below the guards never ran (n8n#42438~h3: ASK, now WITNESS). LEAN_BREAK=hs-pair-typed-drives: untyped
+      if (!aside && !broken('hs-pair-typed-drives')) handedDraws(env, spec.handedParams);
       if (quietInput(handedChange, i)) env.quietFaults = true; // (lane w9bf) no seeded fault on this input (drives.mjs)
       if (runFree.size) env.freeGlobals = new Set(runFree);
       let exportsObj;

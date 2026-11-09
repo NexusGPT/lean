@@ -1,0 +1,17 @@
+{
+ "why": "Lane hs-pair-typed-drives. buildSaver returns an object whose handler the platform calls with a typed input and context; the edit drops the handler's store.save call behind two guards. On the pair path a drive drew its arguments untyped (a fake or a pool value per argument): Number.isFinite of a fake's member or of a pool string's is false, the first guard throws on both sides, and no search move models that test, so the pair stayed PASS-bounded. Now the pair path draws a handed-out function's arguments by its declared parameter types, as the candidate-only path draws them (new-unit.mjs handedDraws): the input's value is a number and the context's runId a string, the parent's drive saves and the candidate's does not: WITNESS.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "buildSaver": "WITNESS"
+ },
+ "break": [
+  {
+   "mechanism": "hs-pair-typed-drives",
+   "b": {
+    "buildSaver": "PASS-bounded"
+   }
+  }
+ ]
+}
