@@ -1,0 +1,13 @@
+{
+  "why": "lane hs-typed-world (exec/spec.mjs callMember, the reached files' imports; exec/fake.mjs siteReturns; design/hs-typed-world.md). The unit calls hooks of a project file it loads (hooks.ts), whose code calls a package's members (kit.d.ts): `useThing`, an interface of two call signatures (the second, generic, picked by the fetcher argument, answers Res<number>), and `defineBox`, called twice with two setup functions (each box's members a mapped type over its setup's return). Both changes show only when those answers are read at the checker's resolved types: WITNESS. On 93f902317f the package's members were typed at the unit file's imports only, so the loaded file's calls took the untyped menu (no positive count, no box member): PASS-bounded. LEAN_BREAK=hs-typed-world-reached: the same. LEAN_BREAK=hs-typed-world-resolved (the declared first signature: Res<undefined>, and Box<T> with T unread: no `open`, no `limit`): both PASS-bounded. LEAN_BREAK=hs-typed-world-sites (every defineBox call answers the first box, which has no `limit`): budget PASS-bounded.",
+  "laneBOnly": true,
+  "project": "tsconfig.json",
+  "scope": [],
+  "equal": {},
+  "b": { "budget": "WITNESS", "opened": "WITNESS" },
+  "break": [
+    { "mechanism": "hs-typed-world-reached", "b": { "budget": "PASS-bounded", "opened": "PASS-bounded" } },
+    { "mechanism": "hs-typed-world-resolved", "b": { "budget": "PASS-bounded", "opened": "PASS-bounded" } },
+    { "mechanism": "hs-typed-world-sites", "b": { "budget": "PASS-bounded" } }
+  ]
+}
