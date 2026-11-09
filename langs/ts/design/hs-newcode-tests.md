@@ -60,3 +60,48 @@ holds with or without that fix: a withdrawn or absent proposal no longer leaves 
 The test asserts the response's `setHeader` calls through lean's model of `node:http` (lane hs-http-server): on the PR
 side `[["Access-Control-Allow-Origin", "*"], ["Access-Control-Allow-Headers", "*"]]`, on ~h2 only the second, on ~h3
 the two in the swapped order.
+
+## The shape: a list held a handle on the search's climbed recipes
+
+A member of a handle the unit reads as a list (its `length`, or iterated: fake.mjs `listShape`) holds lean's drawn
+elements, two of them, on every run (`listSize`). A draw answers the member from the world's untyped menu by its seed and
+path, and the menu holds the empty list (`[]`) and the empty string, so a plain draw reaches a branch taken on no element
+on about one in eight draws. A recipe of the writer's reach search that holds the member a handle does not. That is
+what an unblock move does: the member answered `null`, the run threw on it, and the move set it to `fake`. Every recipe
+climbed from it then has two elements there, and a branch taken only on no element (`xs.filter(...).length > 0` false, a
+loop with no turn, a vacuous `every`) stays unreached there.
+
+**Rule** (`LEAN_BREAK=hs-newcode-tests-empty-list`). The writer's search object (new-unit.mjs `searchMeets`) reads each
+kept run's writer record (`env.answers`, now handed to `keep` by `ownSearch` and `memberCall`, which take it off the
+environment first). Each path read as a list with elements (`op: 'list'`, size above 0; not a drive's argument; not a
+depth-0 input, which the world does not answer) is listed, up to EMPTY_LISTS_PER_RUN (3) per run. The recipes climbed
+from that run take the change `world <path> := list`: fake.mjs answers the path with `[]` (the menu's own value), in the
+meets' tier, beside the unblock moves. A recipe that already sets the path to the empty list lists it no more.
+
+What it reads: the run's own list reads. It names no unit or file.
+
+### Pair
+
+`tests/pairs/new_unit_test_empty_list`: `openCount(ledger: Ledger, day)` (`Ledger` from a module that is not there: a
+stand-in) reads `ledger.page(day)`, calls `page.flush(day)` and branches on `page.pending.length === 0`. On seed 1 no
+draw's menu answers `pending` empty, so only a search recipe can reach `return 'closed'`.
+
+| tree | result |
+|---|---|
+| base 850bdea30a | FAIL: line 11 unreached |
+| this lane | PASS: statements missed [], unreached [], check failed 0, world 0 |
+| this lane, `LEAN_BREAK=hs-newcode-tests-empty-list` | FAIL, as the base |
+
+The pair rests on seed 1's draws, as every pair of the search does (a pair is run at seed 1).
+
+### Measured
+
+| id | base 850bdea30a | this lane |
+|---|---|---|
+| n8n#41883~h1, PR side | test, 2 cases, 4/6, 90 and 91 unreached; text equal to the mutant's | test, 3 cases, 5/6 (91 unreached); the new case: `envManagedFields: []`, `saveSettings` called once, the call rejects |
+| n8n#41883~h1, mutant side | test, 2 cases, 4/6, 84 reached | same, 2 cases (no case reaches 90 on the mutant: `>= 0` throws on every list) |
+
+The two texts now differ (the PR's has the third case), and the PR's test fails on the mutant: its third case expects
+`saveSettings` called and a `TypeError`, and the mutant throws its `ConflictError` first. The searched recipe is
+`arg0./ delete` (the request's drawn `/` key, a path inputHandles does not restate) then `envManagedFields := list`.
+The base kept `envManagedFields := fake`, `arg0./ delete`: the unblock move had pinned the list a handle.

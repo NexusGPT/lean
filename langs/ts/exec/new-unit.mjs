@@ -18,7 +18,7 @@ export { freshInput };
 import { runTests, TEST_MODULES, ofRunner, runnerBlock, collectedBy } from './new-tests.mjs'; // (lane w9dj) ofRunner: the runner's own surface, shared with the writer
 import { specOf, argsFor, HANDED_CALL } from './spec.mjs';
 import { inputsFor } from './gen.mjs';
-import { branchTable, reachTable, probeKeys, branchMarks, unitBranches, changesOf, unblockChanges, applyRecipe, SEARCH_SHARE, meetTable, meetMarks, worldMeetChanges, recipeText } from './search.mjs';
+import { branchTable, reachTable, probeKeys, branchMarks, unitBranches, changesOf, unblockChanges, applyRecipe, SEARCH_SHARE, meetTable, meetMarks, worldMeetChanges, recipeText, MEET_TIER } from './search.mjs';
 import { setProbes, unitSecondsValue } from './run.mjs';
 import { writeNewTest, stubbedByName } from './new-test.mjs'; // (lane hs-newcode-load) stubbedByName: the writer's table of globals a test stubs by name, read by the reach walk (STUB_NAMES)
 import { netMode, denyNetwork, networkDenied, sandboxEntry } from './net-deny.mjs';
@@ -1056,19 +1056,31 @@ function callCase(call) {
 // from the arm on: the load's and the construction's are no stop of the call), each set to a handle or taken back
 // (search.mjs unblockChanges), first; a change that took the run further (it no longer threw, or consumed more of the
 // world) is climbed (`further`, searchInputs). LEAN_BREAK=hs-writer-reach: no unblock move, as before
+// (lane hs-newcode-tests, design/hs-newcode-tests.md) a handle's member the run read as a list (its length, or iterated:
+// fake.mjs listShape, `{ op: 'list', path, size }` in env.answers) holds lean's drawn elements on every draw, so a branch
+// taken only on no element (`xs.filter(...).length > 0` false, a loop that runs no turn, `xs.every(...)` vacuous) is never
+// reached on a recipe that holds the member a handle (an unblock move set it so: the untyped menu's own empty list is
+// then never drawn there). Each such path the run read with elements (the run's writer record, handed to the keep) is a
+// change of the recipes climbed from it: the world answers it with the empty list (fake.mjs WORLD_KINDS 'list'), as an
+// unblock move is set, in the meets' tier.
+// LEAN_BREAK=hs-newcode-tests-empty-list: no such change
+const EMPTY_LISTS_PER_RUN = 3;
+const listedPaths = (answers) => { if (broken('hs-newcode-tests-empty-list')) return []; const out = []; for (const a of answers ?? []) if (a.op === 'list' && a.size > 0 && !a.drive && typeof a.path === 'string' && !a.path.startsWith('drive#') && /[.[]/.test(a.path) && !out.includes(a.path) && out.length < EMPTY_LISTS_PER_RUN) out.push(a.path); return out; };
+const emptyListChanges = (paths) => paths.map((p) => ({ at: ['world', p], op: 'world-kind', value: 'list', tier: MEET_TIER, emptyList: true }));
 const searchMeets = () => {
-  const by = new Map(), blocks = new Map(), key = (recipe) => JSON.stringify(recipeText(recipe));
+  const by = new Map(), blocks = new Map(), lists = new Map(), key = (recipe) => JSON.stringify(recipeText(recipe));
   return {
     arm(env) { env.siteState.meets = []; env.siteState.meetHeld = null; env.siteState.answered0 = env.answered.length; },
-    keep(recipe, env, threw = false) {
+    keep(recipe, env, threw = false, answers = null) { // answers: the run's writer record (env.answers, taken off the environment before the keep)
       const pairs = env.siteState.meets ?? []; env.siteState.meets = null; const world = worldMeetChanges(worldLeavesOf(env), pairs, env.untyped ?? new Set(), env.shapes?.parsed ?? null); if ((pairs.length || world.length) && !this.blockOnly) by.set(key(recipe), { pairs, world }); // blockOnly: a start's own run (its unblock moves) keeps no meets: a start's meets are the draw's (startMeets), as before
       if (!broken('hs-writer-reach')) blocks.set(key(recipe), { threw: !!threw, answered: env.answered.slice(env.siteState.answered0 ?? 0).map(({ path, kind, alts }) => ({ path, kind, ...(alts ? { alts } : {}) })) });
+      { const ls = listedPaths(answers).filter((p) => !(recipe.changes ?? []).some((c) => c.op === 'world-kind' && c.value === 'list' && c.at[1] === p)); if (ls.length) lists.set(key(recipe), ls); }
     },
     of(recipe) { return by.get(key(recipe)) ?? null; },
     start(from, mt) { const k = key({ from, changes: [] }); if (mt && !by.has(k)) by.set(k, mt); },
     known(recipe) { return blocks.has(key(recipe)); },
     further(recipe) { if (!recipe.changes.length) return false; const now = blocks.get(key(recipe)), prev = blocks.get(key({ from: recipe.from, changes: recipe.changes.slice(0, -1) })); return !!now && !!prev && prev.threw && (!now.threw || now.answered.length > prev.answered.length); },
-    changes(recipe, inputs, spec, literals) { const mt = this.of(recipe), bl = blocks.get(key(recipe)); return [...(bl && !broken('hs-writer-reach-unblock') ? unblockChanges(bl.answered, bl.threw) : []), ...(mt?.world ?? []), ...changesOf(inputs, spec.params, spec.defs, literals, { lists: true, meets: mt?.pairs ?? null, paths: spec.paths ?? null })]; },
+    changes(recipe, inputs, spec, literals) { const mt = this.of(recipe), bl = blocks.get(key(recipe)); return [...(bl && !broken('hs-writer-reach-unblock') ? unblockChanges(bl.answered, bl.threw) : []), ...emptyListChanges(lists.get(key(recipe)) ?? []), ...(mt?.world ?? []), ...changesOf(inputs, spec.params, spec.defs, literals, { lists: true, meets: mt?.pairs ?? null, paths: spec.paths ?? null })]; },
   };
 };
 // a recipe's world changes applied to the answers an environment makes (run.mjs mountSides does the same on the pair path):
@@ -1122,7 +1134,7 @@ function ownSearch({ abs, spec, decl, declared, edgeSteps, seed, n, ms, options,
       meets.arm(env); applyWorldEdits(env, recipe); // (lane hs-member-search) the run's meet pairs recorded, the recipe's world changes applied
       const observation = await observe({ env, unit: picked }, spec, inputs, ms);
       const answers = env.answers ?? []; env.answers = null;
-      meets.keep(recipe, env, Object.hasOwn(observation.outcome, 'threw'));
+      meets.keep(recipe, env, Object.hasOwn(observation.outcome, 'threw'), answers);
       if (observation.harness) return null;
       // (lane hs-writer-reach) an input admitted only through a stand-in (lean's handle for a type it cannot read) is a
       // case of the test alone, as runNew's draw of it is (lane w9av): marked so, never a fact
@@ -1395,7 +1407,7 @@ async function memberCall({ file, kind, spec, ctor, seed, i, step, options, ms, 
   const methods = kind === 'static' || making ? null : ownCalls(env, Cls, base ?? self, name);
   let observation; try { observation = await observe({ env, unit: call }, spec, inputs, ms); } finally { methods?.done(); }
   const answers = env.answers ?? []; env.answers = null;
-  if (meets && keepAs) meets.keep(keepAs, env, Object.hasOwn(observation.outcome ?? {}, 'threw')); // (lane hs-member-search) what the call compared and did not meet, and the world changes that meet it
+  if (meets && keepAs) meets.keep(keepAs, env, Object.hasOwn(observation.outcome ?? {}, 'threw'), answers); // (lane hs-member-search) what the call compared and did not meet, and the world changes that meet it
   // the receiver's own fields after the call (`left`), and whether the call changed any of them
   const after = own(), left = {};
   for (const [k, v] of Object.entries(after)) { try { left[k] = JSON.parse(v); } catch { left[k] = { $deep: true }; } }
