@@ -51,5 +51,17 @@ they read what the world answered, never a name.
   58, the planted line, reached on both). See the lane's final.md for the per-id chain, the PR/mutant text and the dev
   facts.
 
-LEAN_BREAK=hs-writer-reach: neither part. `hs-writer-reach-unblock`: no unblock move. `hs-writer-reach-stand-in`: a
+## Rule 2: the reach search on a unit no export names
+
+A top-level function no export names, that no exported caller completes, is tested on its own draws under the export
+the proposal adds (new-test.mjs needsExport, lane w9dq). Its draws were never searched: `ownSearch` was built only for
+an exported unit, and reachSearch ran only when the cases were not a caller's (`!through`). Now the search runs on such
+a unit too: `ownSearch` for `exported === false` (not a script), and reachSearch when the cases are the unit's own
+draws under needsExport. Its runs pick the unit as the draws do (run.mjs pickUnit `__lean_units`). Pair
+`new_unit_test_unexported_reach` (quoteFor: a branch behind four literal compares at once): on the base and under
+`LEAN_BREAK=hs-writer-reach-unexported`, below the bar; with the rule, every statement. cline#13652~h3
+resolveContainedProjectedPath: 9/15 → 13/15 statements (the catch branch 139-143); the holding line 144 stays
+unreached (final.md).
+
+LEAN_BREAK=hs-writer-reach: neither part of rule 1. `hs-writer-reach-unblock`: no unblock move. `hs-writer-reach-stand-in`: a
 stand-in-only searched input is no case.

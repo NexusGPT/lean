@@ -2220,8 +2220,9 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   };
   let usable = cases.filter((c) => admit(c));
   // (lane w3d, design/w3d-writer-reach.md) the statements the usable cases leave uncompleted: the reach search of the pair
-  // path runs on them (reachSearch), each input it keeps a case of the test
-  const search = searchOwn && !through && (!own || searchOwn.member) && !scripted && !broken('new-test-search') ? await reachSearch({ searchOwn, listed, usable, cases, admit, seed }) : null; // (lane hs-member-search) a member's search runs on its receiver cases
+  // path runs on them (reachSearch), each input it keeps a case of the test; (lane hs-writer-reach) a unit no export names
+  // whose own draws are the cases (needsExport) is searched as an exported one is. LEAN_BREAK=hs-writer-reach-unexported: not
+  const search = searchOwn && (!through || (needsExport && cases === drawn && !broken('hs-writer-reach-unexported'))) && (!own || searchOwn.member) && !scripted && !broken('new-test-search') ? await reachSearch({ searchOwn, listed, usable, cases, admit, seed }) : null; // (lane hs-member-search) a member's search runs on its receiver cases
   if (search) for (const c of search.cases) {
     usable.push(c);
     if (behaviourRecord) addInput(behaviourRecord, { i: c.i, family: 'search', step: c.step ?? null, args: c.args ?? null, receiver: c.receiver ?? null, admitted: 'yes', outcome: Object.hasOwn(c.outcome ?? {}, 'threw') ? { threw: c.outcome.threw } : { returned: c.outcome?.returned }, completed: c.reached ?? null, taken: c.taken ?? null, asked: false, search: c.search });
