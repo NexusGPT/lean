@@ -143,6 +143,7 @@ async function checkUnit(opts) {
   if (b.candidateOnly && b.records) cert.newUnit = { declaration: b.declaration ?? null, records: b.records, ...(b.tests ? { tests: b.tests } : {}), ...(b.behaviour ? { behaviour: b.behaviour } : {}) }; // behaviour (lane w9ct): the record's summary, its statements' status and gaps (design/w9ct-behaviour-records.md) // a unit no parent holds, checked against its declaration (exec/new-unit.mjs, design/w1h-new-units.md): the records DA's requester renders
   if (b.verdict === 'NEW' || b.verdict === 'REFUSE' || b.candidateOnly) { cert.lanes.B = b; return finish(b.verdict, cert, b); }
   if (adapter) cert.adapter = adapter;
+  if (b.bound?.signature) cert.signature = { note: b.bound.signature.total ? 'the declarations\' parameter lists differ: lane B ran the parent on arguments derived from the candidate\'s draw by name' : `the declarations' parameter lists differ and no map is total (${b.bound.signature.why}): lane B ran both sides on the candidate's draw by position`, ...b.bound.signature }; // (lane hs-signature-pair) the map lane B's comparison ran on
   // a WITNESS ends the question, except on a unit whose signature changed with no adapter: the two sides take different
   // inputs, so a raw same-input difference blames behaviour for an interface change. Lane A's translation and theorem
   // (no Dafny) say which; with an adapter lane B is not the adapted claim and lane A answers (lane B does not run the
@@ -233,6 +234,14 @@ async function checkUnit(opts) {
   // difference answers it (lane w9di, design/w9di-asks.md). A changed type, count, optionality, receiver, return type or
   // decorator stays ASK:interface. LEAN_BREAK=w9di-default-behaviour: every interface difference is ASK, as before
   if (withheldLine && !adapter && witnessed && defaultsOnly(withheldLine) && !broken('w9di-default-behaviour')) return witnessOut();
+  // (lane hs-signature-pair, design/hs-signature-pair.md) a changed parameter list lane B ran on the mapped pair: the
+  // parent's arguments derived from the candidate's by name (bound.signature, total), each value the parent takes from the
+  // candidate of the type the parent wrote for it, and every part of the interface difference a parameter's (its count,
+  // a parameter's name, type, default or optionality). Lane B's difference is then the body's on inputs both sides
+  // declare, not a missing argument's: WITNESS, the map in the certificate. A changed return type, receiver or
+  // decorator, a map not total, or a type the candidate's value does not carry stays ASK:interface.
+  // LEAN_BREAK=hs-signature-pair-verdict: ASK:interface whatever the map
+  if (withheldLine && !adapter && witnessed && mappedParameters(withheldLine, b.bound?.signature) && !broken('hs-signature-pair-verdict')) { cert.lanes.A = { verdict: 'ASK:interface', identity: withheldLine, dir: tmp, answeredBy: 'lane B on the by-name map (certificate.signature)' }; cert.lanes.B.consulted = 'mapped by name: bound.signature'; return witnessOut(); }
   if (withheldLine && !adapter) { // a changed signature without an adapter: ASK:interface naming the door, whatever lane B found
     cert.lanes.A = { verdict: 'ASK:interface', identity: withheldLine, dir: tmp };
     if (b.verdict === 'WITNESS') cert.lanes.B.consulted = false; // ran and recorded; not the answer to an ill-posed comparison
@@ -341,6 +350,13 @@ function defaultsOnly(line) {
   const m = /^interface differs: (.*?); (?:no adapter declared: |an adapter maps the parameters only)/.exec(line);
   if (!m || m[1].length >= 300) return false;
   return m[1].split('; ').every((part) => /^parameter \d+ default /.test(part));
+}
+// (lane hs-signature-pair) the interface difference is the parameters' alone and lane B's map covers it (check above)
+function mappedParameters(line, sig) {
+  if (!sig?.total || !sig.typesAgree) return false;
+  const m = /^interface differs: (.*?); (?:no adapter declared: |an adapter maps the parameters only)/.exec(line);
+  if (!m || m[1].length >= 300) return false;
+  return m[1].split('; ').every((part) => /^(Dafny )?parameter (count \d+ became \d+$|\d+ )/.test(part)); // a positional type part (`Dafny parameter 2 type int became bool`) is the reorder the map undoes: typesAgree read the written types by name
 }
 function finish(verdict, cert, extra) { return { verdict, ...extra, ...(laneBWitnesses.has(cert) ? { witnesses: laneBWitnesses.get(cert) } : {}), certificate: cert }; }
 // lane A's number decision for one unit, as check.mjs takes it (for a reader that runs lane A without lane B, such

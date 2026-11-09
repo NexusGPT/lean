@@ -1,0 +1,14 @@
+{
+ "why": "(lane hs-signature-pair, design/hs-signature-pair.md) bump swaps its two parameters (the interface change) and steps by two where the parent steps by one (the behaviour change, line 4). Lane A's theorem withholds the lemma (`interface differs: Dafny parameter 2 type int became bool; parameter 3 type bool became int`). Lane B ran the parent on the candidate's draw mapped by name (a := a, on := on, each of the type the parent wrote), so its difference at line 4 is the body's: check.mjs answers WITNESS, lane A's reading and the map in the certificate. On 93f902317f, and under LEAN_BREAK=hs-signature-pair or hs-signature-pair-verdict, ASK:interface whatever lane B found (tests/hs-signature-pair.mjs part 4 runs the breaks).",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "bump": "WITNESS"
+ },
+ "check": {
+  "bump": {
+   "verdict": "WITNESS"
+  }
+ }
+}

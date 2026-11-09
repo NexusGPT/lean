@@ -1,0 +1,9 @@
+{
+ "why": "(lane hs-signature-pair, design/hs-signature-pair.md) n8n#42024~h3's shape: the parent's constructor takes a `url` before the parameters both sides declare (the pull request's change), and the candidate's listener drops `this.cache.invalidate()` (the planted edit). Lane B witnesses on both readings; with the map every witness stands at the edit's hunk (the listener's request, parent line 16) and none at the parent's first use of a shifted argument (`probe.register`, parent line 14, where every witness stood on 93f902317f and under LEAN_BREAK=hs-signature-pair). The lines are checked by tests/hs-signature-pair.mjs (part 2).",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "Service.constructor": "WITNESS"
+ }
+}

@@ -1,0 +1,17 @@
+{
+ "why": "(lane hs-signature-pair, design/hs-signature-pair.md) pick drops its first parameter `tag`, which the parent only trims. Lane B draws the candidate's (xs, k); the parent takes xs and k by name and a `tag` drawn by its own declared type (string): both sides return the same (PASS-bounded). On 93f902317f and under LEAN_BREAK=hs-signature-pair the parent's tag was the candidate's list (`tag.trim` is no function) on every input: WITNESS at the parent's first use of the shifted argument.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "pick": "PASS-bounded"
+ },
+ "break": [
+  {
+   "mechanism": "hs-signature-pair",
+   "b": {
+    "pick": "WITNESS"
+   }
+  }
+ ]
+}

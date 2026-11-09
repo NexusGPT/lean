@@ -1,0 +1,17 @@
+{
+ "why": "(lane hs-signature-pair, design/hs-signature-pair.md) label's option object moves from the first parameter to the second, behind a new `prefix`, and the parent's pattern reads one key (`sep`) the candidate's does not. Lane B matches the parent's { name, sep } to the candidate's { name } by their common key, and lays `sep` from the parent's own draw on the candidate's object (not enumerable, so the argument graph both sides are observed on is the candidate's): both sides return the same (PASS-bounded). On 93f902317f and under LEAN_BREAK=hs-signature-pair the parent destructured the candidate's prefix string (`sep` undefined): WITNESS.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "label": "PASS-bounded"
+ },
+ "break": [
+  {
+   "mechanism": "hs-signature-pair",
+   "b": {
+    "label": "WITNESS"
+   }
+  }
+ ]
+}
