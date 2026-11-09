@@ -7,7 +7,7 @@
 // command runs on both sides and compares the two observations, and the first failing program is shrunk to a minimal
 // one. The certificate carries the program, the seed and the replay path, and the replay is run once more before the
 // WITNESS is reported. A clean run states the program and command counts (bound.environmentPrograms); never a proof.
-import { Environment, render, BudgetError, promiseName, openEscapes, closeEscapes, undecidedDrives } from './fake.mjs';
+import { Environment, render, BudgetError, promiseName, openEscapes, closeEscapes, undecidedDrives, isTimeout } from './fake.mjs';
 import { inputsFor } from './gen.mjs';
 import { ts, parseFile } from '../common.mjs';
 
@@ -28,7 +28,7 @@ export async function runEnvironmentPrograms({ files, roots, spec, seed, ms, rt,
     const mark = s.env.trace.length; let outcome, named = null;
     openEscapes(s.env); // a command is an observation window: every function it shows is driven at its end (design/callbacks.md)
     try { const thunk = fn(s); let v = rt.guardedCall(s.env, thunk, ms); named = promiseName(v); if (v && typeof v.then === 'function') v = await rt.awaitUnit(s.env, v, ms); outcome = { returned: render(v) }; if (named) outcome.promise = named; if (retainable(v)) { s.retained.push(v); outcome.retained = s.retained.length - 1; } }
-    catch (e) { if (e instanceof BudgetError || e?.message === '__timeout__') { closeEscapes(s.env); throw e; } outcome = { threw: render(e) }; if (named) outcome.promise = named; } // a returned world promise is named beside its settlement
+    catch (e) { if (e instanceof BudgetError || isTimeout(e)) { closeEscapes(s.env); throw e; } outcome = { threw: render(e) }; if (named) outcome.promise = named; } // a returned world promise is named beside its settlement
     await new Promise((r) => setImmediate(r));
     const obs = { outcome, trace: s.env.trace.slice(mark), pending: s.env.pending.length };
     if (rt.driveWindow) { const drives = await rt.driveWindow(s.env, ms); if (drives.length) obs.drives = drives; } else closeEscapes(s.env);
@@ -79,7 +79,7 @@ export async function runEnvironmentPrograms({ files, roots, spec, seed, ms, rt,
 export const RACE_BOUND = 'complete only within the stated bound and event model: two live calls of the unit, at most b releases taken out of arm order, the events being the first call\'s start, the second call\'s arrival and the release of each promise the world answers, microtasks run to quiescence between two events, timers never fire; never a claim about true parallelism or the outside\'s own ordering';
 const orderKey = (order) => order.join('|');
 const parentOf = (label) => (label.includes('/') ? label.slice(0, label.lastIndexOf('/')) : '');
-const harnessStop = (e) => e instanceof BudgetError || e?.message === '__timeout__';
+const harnessStop = (e) => e instanceof BudgetError || isTimeout(e);
 // module state the receiver proxy cannot see: a top-level `let`/`var`, a top-level constant holding a container, a
 // static field, an accessor or a value import of a sibling module; with any of them every pair of events is dependent
 export function hiddenStateOf(file, project) {

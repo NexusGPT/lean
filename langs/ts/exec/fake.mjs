@@ -226,6 +226,7 @@ export class Environment {
   faultDraw(path) {
     const set = this.worldSet?.get(`fault:${path}`); // a world recipe's choice for this call (search.mjs searchWorld): 'fault' or 'ok'
     const h = set === undefined ? createHash('sha256').update(`${this.drawSeed}:fault:${path}`).digest() : null;
+    if (isRendering()) return false; // (lane hs-render-requests) a render's reach into a fake never faults
     const fault = set === undefined ? !this.quietFaults && h.readUInt32BE(0) / 4294967296 < 1 / 12 : set === 'fault'; // quietFaults (lane w9bf, exec/drives.mjs): an input of a unit whose change sits in a function it hands out, run with no seeded fault
     if (fault) this.answered.push({ path: `fault:${path}`, kind: 'fault' }); // a fault is an answer of the world too: the world search may take it back
     else if (set === undefined && !this.loading && this.catchMove?.()) this.answered.push({ path: `fault:${path}`, kind: 'ok', alts: ['fault'] }); // (lane w9eo) a call in a try block whose catch holds a change (search.mjs catchTries): the world search may make it fail
@@ -257,16 +258,18 @@ export class Environment {
   // constant): no request to the world, so not on the trace the two sides are compared by; kept in `computed`, and in
   // the witness record's events (record.mjs sees every operation on a fake)
   compute(op, path, args) {
+    if (isRendering()) return; // (lane hs-render-requests)
     (this.computed ??= []).push(withSite({ op, path, args: args ?? [] }, this.siteState?.current?.site));
     if (this.computed.length > 20000) throw new BudgetError('more than 20000 computed operations');
   }
   record(op, path, args) {
+    if (isRendering()) return; // (lane hs-render-requests) a render's own reach into a fake is no request
     this.trace.push(withSite({ op, path, args: args ?? [], ...(this.linking ? { link: true } : {}) }, this.siteState?.current?.site)); // (lane w9dj) `link`: the linker's read (new-unit.mjs fake: a synthetic module's exports read at link), never the program's
     if (this.trace.length > 20000) throw new BudgetError('more than 20000 environment operations');
   }
   primitive(kind, path) {
     // deterministic per (seed, demand index): the same demand sequence gives the same value on both sides
-    const h = createHash('sha256').update(`${this.drawSeed}:${this.demand++}:${kind}:${path}`).digest();
+    const h = createHash('sha256').update(`${this.drawSeed}:${isRendering() ? 'render' : this.demand++}:${kind}:${path}`).digest(); // (lane hs-render-requests) a render's demand moves no draw of the unit's
     const u = h.readUInt32BE(0) / 4294967296;
     if (kind === 'number') return Math.floor(u * 200) - 50;
     if (kind === 'string') return `s${h.readUInt16BE(4).toString(36)}`;
@@ -656,7 +659,18 @@ export function withoutFrames(s) {
 // handle (escapeHandle below: never its text; what it does is the drive's observation, exec/run.mjs driveWindow).
 // With `share` (renderDrawn), an object reached more than once is named: its first sight is `{ $ref: k, value }`, every
 // later sight `{ $ref: k }`, so two positions holding one object show the same name; without it, nothing changes.
+// (lane hs-render-requests) lean's own rendering is no request of the unit's: a value's accessor that render evaluates (an
+// error's `message` getter that stringifies a field, a `toJSON` a stringify reaches) may call into a fake, and that call is
+// neither recorded, nor drawn from the world's demand, nor faulted. A fault thrown inside render ended the run (the worker's
+// loop drained at `fault: drive#k.arg1.path[1].toJSON`, or the runner exited 1 from a ZodError's message getter) and the
+// unit was lost as ASK. LEAN_BREAK=hs-render-requests: the traps answer a render's call as a unit's, as before
+let rendering = 0;
+export const isRendering = () => rendering > 0 && !broken('hs-render-requests');
 export function render(v, depth = 0, seen = new Set(), share = null) {
+  rendering++;
+  try { return renderValue(v, depth, seen, share); } finally { rendering--; }
+}
+function renderValue(v, depth, seen, share) {
   if (v === null) return null;
   if (v === undefined) return { $undefined: true };
   const t = typeof v;
@@ -682,13 +696,24 @@ export function render(v, depth = 0, seen = new Set(), share = null) {
 // shape where render alone cuts a deep element's children to one {$deep} object; a value inside a prop keeps the bound. The one
 // definition, read by lane B's outcome (exec/run.mjs) and the op-tree patch (patch.mjs): the two print the same tree.
 export const renderTree = (v) => (Array.isArray(v) ? v.map(renderTree) : v && typeof v === 'object' && !v.__isFake && Object.hasOwn(v, '$el') ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, k === 'children' && Array.isArray(v.children) ? v.children.map(renderTree) : k === 'rendered' ? renderTree(v.rendered) : render(v[k])])) : render(v));
+// a thrown value's message read safely: an accessor that throws answers undefined (lane hs-render-requests: the timeout
+// sentinel's check `e.message === '__timeout__'`, the first line of the observation's catch, ran the accessor and its throw
+// left the catch; the worker's loop drained and the unit was ASK)
+export const messageText = (e) => { try { const m = e && e.message; return typeof m === 'string' ? m : undefined; } catch { return undefined; } };
+export const isTimeout = (e) => messageText(e) === '__timeout__';
+// an error's message, as its own getter answers it: a getter that throws (a ZodError whose issues hold what JSON cannot
+// print) names the throw instead of ending the run (lane hs-render-requests; the break: the read as before, uncaught)
+function messageOf(v) {
+  if (broken('hs-render-requests')) return typeof v.message === 'string' ? withoutRoots(v.message) : v.message;
+  try { const m = v.message; return typeof m === 'string' ? withoutRoots(m) : m; } catch (e) { return { $unreadable: String(e && e.message || e).slice(0, 120) }; }
+}
 function renderBody(v, depth, seen, share) {
   if (Array.isArray(v)) return v.map((x) => render(x, depth + 1, seen, share));
   if (BEHAVIOURAL) for (const r of behavioural.RENDERERS) { const out = r(v, (x) => render(x, depth + 1, seen, share)); if (out !== undefined) return out; } // a platform object whose state is in internal slots (a URL, a Headers, a Response): rendered by that state, never as `{}`
   if (v instanceof Date) return { $date: Number.isNaN(v.getTime()) ? 'invalid' : v.toISOString() };
   if (v instanceof Map) return { $map: [...v.entries()].map(([k, x]) => [render(k, depth + 1, seen, share), render(x, depth + 1, seen, share)]) };
   if (v instanceof Set) return { $set: [...v].map((x) => render(x, depth + 1, seen, share)) };
-  if (isError(v)) return { $error: v.constructor?.name ?? 'Error', ...(engineRaised(v) ? {} : { message: typeof v.message === 'string' ? withoutRoots(v.message) : v.message }) }; // the class and its own fields; a program-built message is program data; an engine-made message is implementation-defined (ECMA-262) and no outcome (owner 29 Oct, row f0d879ac); the stack never (design/stack-text.md)
+  if (isError(v)) return { $error: v.constructor?.name ?? 'Error', ...(engineRaised(v) ? {} : { message: messageOf(v) }) }; // the class and its own fields; a program-built message is program data; an engine-made message is implementation-defined (ECMA-262) and no outcome (owner 29 Oct, row f0d879ac); the stack never (design/stack-text.md)
   if (v instanceof RegExp) return { $regex: String(v) };
   if (typeof v.then === 'function') { const n = promiseNames.get(v); return n ? { $promise: n.label, settled: Object.hasOwn(n, 'reason') ? { rejected: render(n.reason, depth + 1, seen, share) } : render(n.value, depth + 1, seen, share) } : { $promise: true }; } // a promise the world or the input made is named by its creation; one the unit made is anonymous
   const out = {};

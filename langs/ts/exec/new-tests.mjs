@@ -10,7 +10,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { isBuiltin } from 'node:module';
 import { ts } from '../common.mjs';
-import { Environment, BudgetError, render } from './fake.mjs';
+import { Environment, BudgetError, render, isTimeout } from './fake.mjs';
 import { guardedCall } from './run.mjs';
 import { setVirtual } from './new-unit.mjs';
 import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
@@ -712,7 +712,7 @@ export async function runTests({ candidate, aliases = [], unit, testFiles, texts
         for (const s of [...scopes].reverse()) for (const h of s.hooks.afterEach) await call(h);
         outcome = { passed: true };
       } catch (e) {
-        if (e instanceof BudgetError || e?.message === '__timeout__' || e?.unsettled) outcome = { unsettled: true };
+        if (e instanceof BudgetError || isTimeout(e) || e?.unsettled) outcome = { unsettled: true };
         else if (e instanceof Gap) outcome = { gap: e.gap };
         else if (platformGlobal(e)) outcome = { gap: `the global \`${platformGlobal(e)}\`, which Node holds and lean's sandbox does not` }; // lean's sandbox, not the code
         else outcome = { failed: e };

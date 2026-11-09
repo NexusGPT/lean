@@ -30,7 +30,7 @@ import { noteWorld, worldRows, mergeWorldRows, pathKind, globalKind } from './wo
 import { asRunnerReads } from './entry-guard.mjs'; // (lane w9dl) the run-as-main guards of a module, read as the runner reads them (design/w9dl-entry-guard.md)
 import { flowStripped, holdsJsx } from './flow-syntax.mjs'; // (lane w9ea) a JavaScript file's Flow annotations, read as TypeScript reads a JavaScript file (design/w9ea-loader-failures.md)
 import { ts, loadProgram, onProgramReading, programReadings, topLevelFunctions, aliasTarget, literalMemberUnits, enclosingUnitName, MODULE_UNIT, moduleStatements, fileClassFieldsDefine } from '../common.mjs';
-import { makeRng, Environment, JSON_TEXTS, render, renderTree, renderDrawn, programConstructor, programBuilt, BudgetError, promiseName, withSite, rememberFunctionSource, setRoots, bindRealm, ownFunction, resetEscapes, openEscapes, closeEscapes, escapeEntry, escapeKey, undecidedDrives, undrivenOf, pauseEscapes, resumeEscapes, canonHandles , enterWorld, behaviouralGlobals } from './fake.mjs';
+import { makeRng, Environment, JSON_TEXTS, render, renderTree, renderDrawn, programConstructor, programBuilt, BudgetError, promiseName, withSite, rememberFunctionSource, setRoots, bindRealm, ownFunction, resetEscapes, openEscapes, closeEscapes, escapeEntry, escapeKey, undecidedDrives, undrivenOf, pauseEscapes, resumeEscapes, canonHandles , enterWorld, behaviouralGlobals, isTimeout } from './fake.mjs';
 import { specOf, findValues, readValues, argsFor, fits } from './spec.mjs';
 import { inputsFor, aliasInputs, knownInput, knownLength, walkLength, applyCallTemplate, signatureMap, parentDraws, mappedArgs } from './gen.mjs';
 import { standInShape } from './declared.mjs'; // (lane hs-search-depth) a handle change's shape, as gen.mjs draws a service
@@ -539,7 +539,7 @@ const contextName = (ctx) => (typeof ctx.displayName === 'string' && ctx.display
 // context read (which frame read which context, from a provider element or from outside); the tree layer reads it
 const deepLog = { rendered: new Map(), handles: new Map(), contexts: new Map() };
 const logOnce = (m, k, v) => { if (!m.has(k)) m.set(k, v); };
-const harnessStop = (e) => e instanceof BudgetError || e?.message === '__timeout__' || e instanceof Suspended || e instanceof RenderLoop || e instanceof CallTimeout;
+const harnessStop = (e) => e instanceof BudgetError || isTimeout(e) || e instanceof Suspended || e instanceof RenderLoop || e instanceof CallTimeout;
 // a useContext read: the value of the nearest provider element of that context above the frame in the rendered tree;
 // with none, the outside value, one fake per context, the same at every frame and every render (hooks.json, useContext)
 function readContext(env, ctx, frame) {
@@ -623,7 +623,7 @@ async function rerenderHook(env, unit, next, ms) {
     let v = await commitEffects(env, call, ms, await commitRender(env, call, ms));
     if (env.timers.queue.some((e) => e.fired === 0)) { env.stateDirty = false; await runTimers(env, ms); if (env.stateDirty) v = await commitEffects(env, call, ms, await commitRender(env, call, ms)); }
     env.record('rerender', 'react', [render(next), render(await observeJsx(v, env))]);
-  } catch (e) { env.record('rerender-throw', 'react', [render(next), e instanceof BudgetError || e instanceof RenderLoop || e instanceof Suspended || e instanceof CallTimeout || e?.message === '__timeout__' ? { stop: String(e.message).slice(0, 120) } : render(e)]); }
+  } catch (e) { env.record('rerender-throw', 'react', [render(next), e instanceof BudgetError || e instanceof RenderLoop || e instanceof Suspended || e instanceof CallTimeout || isTimeout(e) ? { stop: String(e.message).slice(0, 120) } : render(e)]); }
 }
 // after a commit: effects run (settleEffects), and an effect that set the state re-renders and settles again, bounded
 async function commitEffects(env, call, ms, v) {
@@ -1280,7 +1280,7 @@ async function withTimeout(p, ms) {
 export const MAX_DRIVES = 64, DRIVE_DEPTH = 3, DRIVE_ARGS = 3, DRIVE_STEPS = 4, DRIVE_METHODS = 16, DRIVE_CALLS = 3;
 const isClassFn = (f) => { try { return /^class\b/.test(Function.prototype.toString.call(f)); } catch { return false; } };
 const isIterator = (v) => !!v && typeof v === 'object' && !v.__isFake && typeof v.next === 'function' && (typeof v[Symbol.iterator] === 'function' || typeof v[Symbol.asyncIterator] === 'function');
-const driveStop = (e) => (e instanceof CallTimeout || e?.message === '__timeout__' ? 'timeout' : e instanceof BudgetError ? `budget: ${e.message}` : e instanceof Suspended ? 'suspense' : e instanceof RenderLoop ? 'render-loop' : e && (e instanceof RangeError || e.name === 'RangeError') && /call stack/i.test(String(e.message)) ? 'stack overflow' : null);
+const driveStop = (e) => (e instanceof CallTimeout || isTimeout(e) ? 'timeout' : e instanceof BudgetError ? `budget: ${e.message}` : e instanceof Suspended ? 'suspense' : e instanceof RenderLoop ? 'render-loop' : e && (e instanceof RangeError || e.name === 'RangeError') && /call stack/i.test(String(e.message)) ? 'stack overflow' : null);
 async function driveCall(env, thunk, ms) { // one call of a drive: returned or threw, an awaited result awaited, an iterator stepped
   let v = guardedCall(env, thunk, ms); const named = promiseName(v);
   if (v && typeof v.then === 'function') v = await awaitUnit(env, v, ms);
@@ -1613,7 +1613,7 @@ async function observeWindow(side, spec, args, ms) {
     for (const effect of env.reactEffects ?? []) { // the mount's effects, once, in registration order (the pending records of their cleanups are part of the one-render observation)
       const es = (env.effectSlots ?? []).find((x) => x && x.fn === effect);
       try { const cleanup = await awaitUnit(env, Promise.resolve(callUnit(env, effect)), ms); if (typeof cleanup === 'function') env.pending.push({ op: 'react:cleanup', handler: render(cleanup) }); if (es) { es.ran = true; es.lastDeps = es.deps; es.cleanup = typeof cleanup === 'function' ? cleanup : null; } }
-      catch (e) { if (e instanceof BudgetError || e?.message === '__timeout__') throw e; env.record('effect-throw', 'react', [render(e)]); if (es) { es.ran = true; es.lastDeps = es.deps; } }
+      catch (e) { if (e instanceof BudgetError || isTimeout(e)) throw e; env.record('effect-throw', 'react', [render(e)]); if (es) { es.ran = true; es.lastDeps = es.deps; } }
     }
     if (env.reactEffects?.length) { await new Promise((r) => setImmediate(r)); await new Promise((r) => setImmediate(r)); } // the mount's effects settle as settleEffects settles a later round: a continuation they started (an answered call's then) runs before the state is read
     if ((isJsxValue(v) || env.reactEffects?.length) && env.react && env.stateDirty) v = await commitEffects(env, call, ms, await commitRender(env, call, ms)); // an effect set the state: React re-renders and settles again
@@ -1624,7 +1624,7 @@ async function observeWindow(side, spec, args, ms) {
     outcome = { returned: isJsxValue(outcomeValue) ? renderTree(outcomeValue) : render(outcomeValue) };
     if (returnedPromise) outcome.promise = returnedPromise;
   } catch (e) {
-    if (e && e.message === '__timeout__') { callTimedOut(); return { harness: 'timeout', at: `timed out at ${stoppedAt(env)}` }; }
+    if (e && isTimeout(e)) { callTimedOut(); return { harness: 'timeout', at: `timed out at ${stoppedAt(env)}` }; }
     if (e instanceof Unsettled) return { harness: 'timeout', at: e.message }; // a promise nothing will settle is an input that never ends: skipped as a timed-out one is (both sides alike, or one side named), only at once and with where it waits
     if (e instanceof BudgetError) return { harness: `budget: ${e.message}` };
     if (e instanceof Suspended || (e && typeof e.then === 'function')) return { harness: `suspense: ${e instanceof Suspended ? e.message.slice(10) : 'a thenable thrown during render'}` }; // ASK:suspense, never a crash and never a thrown-value outcome
@@ -1688,7 +1688,7 @@ async function runTimers(env, ms, limit = 50, { until = Infinity, perm = 0, lega
     if (broken('hs-other-timer-loop') ? fired > limit : own > limit) throw new BudgetError(`more than ${limit} timers fired`);
     env.record('fire', { timeout: 'setTimeout', interval: 'setInterval', immediate: 'setImmediate', frame: 'requestAnimationFrame', idle: 'requestIdleCallback' }[e.kind], [e.due]); // the instant, never the id: an id is an arm counter nobody outside sees
     const outer = t.firing; t.firing = e; // off the queue while its callback runs: a clear of its id in the callback (an interval that stops itself) reaches it here (fake.mjs clearTimer)
-    try { const r = guardedCall(env, () => e.fn(...e.args), ms); if (r && typeof r.then === 'function') await awaitUnit(env, r, ms); } catch (x) { if (x instanceof BudgetError || x?.message === '__timeout__') throw x; env.record('timer-throw', e.kind, [render(x)]); } finally { t.firing = outer; }
+    try { const r = guardedCall(env, () => e.fn(...e.args), ms); if (r && typeof r.then === 'function') await awaitUnit(env, r, ms); } catch (x) { if (x instanceof BudgetError || isTimeout(x)) throw x; env.record('timer-throw', e.kind, [render(x)]); } finally { t.firing = outer; }
     if (e.interval && !e.cleared) { e.fired = 1; e.due = t.now + e.interval; e.order = t.nextId++; t.queue.push(e); env.pending.push(withSite({ op: 'setInterval', ms: e.interval, id: e.id }, e.site)); } // once per run: the interval stays pending for the next tick
     await new Promise((r) => setImmediate(r));
   }
@@ -1706,9 +1706,9 @@ async function settleEffects(env, ms) {
   for (const es of env.effectSlots ?? []) {
     if (!es) continue;
     if (es.ran && es.deps !== undefined && sameDeps(es.deps, es.lastDeps)) continue;
-    if (es.cleanup) { env.record('call', `${es.key}.cleanup`, []); try { await awaitUnit(env, Promise.resolve(callUnit(env, es.cleanup)), ms); } catch (e) { if (e instanceof BudgetError || e?.message === '__timeout__') throw e; env.record('effect-throw', es.key, [render(e)]); } es.cleanup = null; }
+    if (es.cleanup) { env.record('call', `${es.key}.cleanup`, []); try { await awaitUnit(env, Promise.resolve(callUnit(env, es.cleanup)), ms); } catch (e) { if (e instanceof BudgetError || isTimeout(e)) throw e; env.record('effect-throw', es.key, [render(e)]); } es.cleanup = null; }
     env.record('call', es.key, []);
-    try { const c = await awaitUnit(env, Promise.resolve(callUnit(env, es.fn)), ms); es.cleanup = typeof c === 'function' ? c : null; } catch (e) { if (e instanceof BudgetError || e?.message === '__timeout__') throw e; env.record('effect-throw', es.key, [render(e)]); }
+    try { const c = await awaitUnit(env, Promise.resolve(callUnit(env, es.fn)), ms); es.cleanup = typeof c === 'function' ? c : null; } catch (e) { if (e instanceof BudgetError || isTimeout(e)) throw e; env.record('effect-throw', es.key, [render(e)]); }
     es.ran = true; es.lastDeps = es.deps;
   }
   await new Promise((r) => setImmediate(r)); await new Promise((r) => setImmediate(r));
@@ -1751,7 +1751,7 @@ async function runSequences({ files, roots, spec, unit, seed, inputIndex, ms, de
   };
   const runPathIn = async (s, labels, name) => {
     const obs = [];
-    const harness = (e) => e instanceof BudgetError || e?.message === '__timeout__' || e instanceof Suspended || e instanceof RenderLoop || e instanceof CallTimeout; // the harness's own stops end the sequence run as ASK; anything else a render throws is an observation
+    const harness = (e) => e instanceof BudgetError || isTimeout(e) || e instanceof Suspended || e instanceof RenderLoop || e instanceof CallTimeout; // the harness's own stops end the sequence run as ASK; anything else a render throws is an observation
     const settle = async () => { let t = await commit(s); if (!schedules && s.env.timers.queue.length) { await runTimers(s.env, ms); t = await commit(s); } return t; }; // a commit, its effects, the re-renders they cause, and (outside the schedule explorer) the timers they armed
     const tick = async (perm) => { const q = s.env.timers.queue.filter((e) => e.fired === 0); if (!q.length) return null; const next = Math.min(...q.map((e) => e.due)); await runTimers(s.env, ms, 50, { until: next, perm }); return commit(s); }; // the clock advances to the next due instant; the timers due there fire in the chosen order
     let tree;
@@ -1777,7 +1777,7 @@ async function runSequences({ files, roots, spec, unit, seed, inputIndex, ms, de
     const ticks = schedules && pendingTimers.length && pendingTimers.length <= 3 ? Array.from({ length: Math.min(PERMS[ties]?.length ?? 1, 6) }, (_, k) => `tick@${k}`) : [];
     // unmount: every cleanup, in slot order
     const from = s.env.trace.length;
-    for (const es of s.env.effectSlots ?? []) if (es && es.cleanup) { s.env.record('call', `${es.key}.cleanup`, []); try { await awaitUnit(s.env, Promise.resolve(callUnit(s.env, es.cleanup)), ms); } catch (e) { if (e instanceof BudgetError || e?.message === '__timeout__') throw e; s.env.record('effect-throw', es.key, [render(e)]); } es.cleanup = null; }
+    for (const es of s.env.effectSlots ?? []) if (es && es.cleanup) { s.env.record('call', `${es.key}.cleanup`, []); try { await awaitUnit(s.env, Promise.resolve(callUnit(s.env, es.cleanup)), ms); } catch (e) { if (e instanceof BudgetError || isTimeout(e)) throw e; s.env.record('effect-throw', es.key, [render(e)]); } es.cleanup = null; }
     obs.push({ command: 'unmount', trace: traceWithSites(s.env.trace.slice(from)) });
     const drives = await driveWindow(s.env, ms); if (drives.length) obs.push({ command: 'drive', drives });
     return { obs, s, handlers: treeHandlers(tree).map((x) => x.label), ticks, timers: pendingTimers.length };
@@ -1794,7 +1794,7 @@ async function runSequences({ files, roots, spec, unit, seed, inputIndex, ms, de
   // declares a name the others use) says nothing of its hunk there; one that cannot load says nothing at all
   if (reverted) {
     const live = reverted.slice(), hunkWitnesses = [], broke = /is not defined|has already been declared|before initialization/;
-    const stops = (e) => e instanceof BudgetError || e?.message === '__timeout__' || e instanceof Suspended || e instanceof RenderLoop;
+    const stops = (e) => e instanceof BudgetError || isTimeout(e) || e instanceof Suspended || e instanceof RenderLoop;
     let stop = null;
     for (let level = 0; level <= depth && live.length && !stop; level++) {
       const next = [];
@@ -1824,7 +1824,7 @@ async function runSequences({ files, roots, spec, unit, seed, inputIndex, ms, de
     for (const labels of frontier) {
       const key = labels.join('>'); if (done.has(key)) continue; done.add(key); paths++;
       let P, C;
-      try { P = await runPath('parent', labels); C = await runPath('candidate', labels); } catch (e) { if (e instanceof BudgetError || e?.message === '__timeout__' || e instanceof Suspended || e instanceof RenderLoop) return { ask: `sequence ${JSON.stringify(labels)}: ${e.message}` }; throw e; }
+      try { P = await runPath('parent', labels); C = await runPath('candidate', labels); } catch (e) { if (e instanceof BudgetError || isTimeout(e) || e instanceof Suspended || e instanceof RenderLoop) return { ask: `sequence ${JSON.stringify(labels)}: ${e.message}` }; throw e; }
       maxTimers = Math.max(maxTimers, P.timers ?? 0);
       for (let k = 0; k < Math.max(P.obs.length, C.obs.length); k++) {
         const a = JSON.stringify(P.obs[k] ?? null), b = JSON.stringify(C.obs[k] ?? null);
@@ -2275,7 +2275,7 @@ async function observeModule(side, i, seed, ms, root) {
   lateErrors.length = 0;
   try { exportsObj = guardedCall(env, () => box.load(side.file), ms); outcome = { returned: 'evaluated' }; }
   catch (e) {
-    if (e instanceof CallTimeout || e?.message === '__timeout__') { callTimedOut(); return { harness: 'timeout' }; }
+    if (e instanceof CallTimeout || isTimeout(e)) { callTimedOut(); return { harness: 'timeout' }; }
     if (e instanceof BudgetError) return { harness: `budget: ${e.message}` };
     if (harnessStop(e)) return { harness: String(e && e.message).slice(0, 200) };
     if (e && (e instanceof RangeError || e.name === 'RangeError') && /call stack/i.test(String(e.message))) return { harness: 'stack overflow' };
@@ -2988,7 +2988,7 @@ async function runPairOnce(opts) {
   // races (design/schedules.md): an async unit called twice, the second call arriving while the first is pending, every
   // promise the world answers held by the scheduler; the orders run are bounded by conflicts and by b preemptions
   // typePrograms (lane w9ee): the type programs the races built; their readings of a file's statements build none (common.mjs parseFile)
-  const racesOf = async (load) => { step('races'); const { RACE_BOUND } = await import('./program.mjs'); const typed0 = programReadings.programs; let rr = null; try { rr = await recording(records, load); } catch (e) { if (e instanceof BudgetError || e?.message === '__timeout__') rr = { verdict: 'ASK', reason: `races: ${e instanceof BudgetError ? 'budget: ' + e.message : 'timeout'}`, stats: null }; else rr = { verdict: 'ASK', reason: `races: ${String(e && e.message).slice(0, 160)}`, stats: null }; } if (!rr) return null; const st = rr.stats; bound.races = { liveCalls: 2, preemptions: 2, programs: st?.programs ?? 0, orders: st?.orders ?? null, drawn: st?.drawn ?? 0, dependentPairs: st?.dependentPairs ?? 0, cut: st?.cut ?? null, complete: st?.complete ?? false, events: 'the first call\'s start, the second call\'s arrival, each release of a promise the world answers', bound: RACE_BOUND, typePrograms: programReadings.programs - typed0, ...(rr.skipped ? { skipped: rr.skipped } : {}) }; if (rr.verdict === 'ASK') bound.races.ask = rr.reason; return rr; };
+  const racesOf = async (load) => { step('races'); const { RACE_BOUND } = await import('./program.mjs'); const typed0 = programReadings.programs; let rr = null; try { rr = await recording(records, load); } catch (e) { if (e instanceof BudgetError || isTimeout(e)) rr = { verdict: 'ASK', reason: `races: ${e instanceof BudgetError ? 'budget: ' + e.message : 'timeout'}`, stats: null }; else rr = { verdict: 'ASK', reason: `races: ${String(e && e.message).slice(0, 160)}`, stats: null }; } if (!rr) return null; const st = rr.stats; bound.races = { liveCalls: 2, preemptions: 2, programs: st?.programs ?? 0, orders: st?.orders ?? null, drawn: st?.drawn ?? 0, dependentPairs: st?.dependentPairs ?? 0, cut: st?.cut ?? null, complete: st?.complete ?? false, events: 'the first call\'s start, the second call\'s arrival, each release of a promise the world answers', bound: RACE_BOUND, typePrograms: programReadings.programs - typed0, ...(rr.skipped ? { skipped: rr.skipped } : {}) }; if (rr.verdict === 'ASK') bound.races.ask = rr.reason; return rr; };
   const raceWitness = (rr) => ({ verdict: 'WITNESS', unit, witnesses: [{ input: `race program ${rr.witness.program}`, race: true, program: [`call(${rr.witness.program})`, `call2(${rr.witness.program})`], side: rr.witness.side, orders: rr.witness.orders, dependentPair: rr.witness.dependentPair, otherSide: rr.witness.otherSide, replayed: rr.witness.replayed, where: { field: 'race', side: rr.witness.side, moved: rr.witness.dependentPair.moved, before: rr.witness.dependentPair.before, lines: raceLines(rr.witness) } }, ...diffs], bound, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } });
   if (!diffs.length && !diffs.unloadable && !sawJsx && !harnessAsk && spec.isAsync && spec.isMethod) {
     const { runClassRaces } = await import('./programs.mjs');

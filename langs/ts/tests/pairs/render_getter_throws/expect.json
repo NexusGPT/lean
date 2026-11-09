@@ -1,0 +1,17 @@
+{
+ "why": "Lane hs-render-requests. clamp throws an error whose `message` accessor throws; the edit moves the throw from a > 3 to a > 4, so on a = 4 one side throws and the other returns. Rendering the thrown error reads its message: the read must name the accessor's throw ($unreadable) and the pair decides WITNESS. Before, the accessor's throw escaped render inside the observation's own catch, the runner exited 1 (or the worker's loop drained when the accessor reached a fake and a seeded fault fired inside render), and the unit was ASK.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "clamp": "WITNESS"
+ },
+ "break": [
+  {
+   "mechanism": "hs-render-requests",
+   "b": {
+    "clamp": "ASK"
+   }
+  }
+ ]
+}
