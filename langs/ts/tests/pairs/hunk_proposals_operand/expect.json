@@ -1,0 +1,23 @@
+{
+ "why": "Lane hs-proposal-reach (design/hs-proposal-reach.md). textureOf's default `level = 0` becomes `= 1`. The default's value flows into one use, `store.find(level)` (a world call: either default is handed to it, so the two sides part wherever it runs), and that use runs only past the guard `target.cached && ...`. Few draws reach the guard at all (a wide target: `width > 3 * samples`, `samples > 1`; one draw of 30 at seed 1) and that one holds `cached: false`, so the use never runs with the default applied. Before this lane the default proposed only its parameter left out (`arg2 set undefined`, tried on the first two entries in the reach order, both stopped at the first guard): PASS-bounded. The use guard (hunk-proposals.mjs formsOf, usesOf, guardOf) proposes the guard's read `target.cached` with the values that run the use (truthy past `&&`), the parameter left out with it (`also`), and past every target the entries whose runs reached the most branch outcomes go first (search.mjs searchInputs): `arg0.cached set true` on the draw past the width guard hands `find` 0 on the parent and 1 on the candidate, a WITNESS in field trace. PASS-bounded under LEAN_BREAK=hs-proposal-reach-operand (no use guard) and under LEAN_BREAK=hs-proposal-reach-depth (the proposal is spent on the first entries, which stop at the width guard).",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "textureOf": "WITNESS"
+ },
+ "break": [
+  {
+   "mechanism": "hs-proposal-reach-operand",
+   "b": {
+    "textureOf": "PASS-bounded"
+   }
+  },
+  {
+   "mechanism": "hs-proposal-reach-depth",
+   "b": {
+    "textureOf": "PASS-bounded"
+   }
+  }
+ ]
+}

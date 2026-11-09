@@ -1,0 +1,8 @@
+{
+ "why": "Lane hs-proposal-reach (design/hs-proposal-reach.md). assetActions hands out an action whose handler converts its event's key: `Number(event.key)` becomes `parseFloat(event.key)` (they part on '', ' ', '12px', ...). The read `event.key` is a member of the HANDED-OUT function's parameter, which lean drives on arguments it draws (run.mjs driveOne; the second call hands an instance of the class the handler tests with instanceof, instances.mjs giveInstances), never one of the unit's inputs, so before this lane the read proposed nothing: the draws reach every target, the search stops at `every target branch reached by the draws` and the key, drawn by the stand-in KeyboardEvent, is never a text the two conversions part on (PASS-bounded). With the rule the read is a read site (hunk-proposals.mjs readSite, probed by readMarks): run.mjs readPlace places it on the drive's argument (`drive#0.call1.arg0.event.key`, the driven function's parameter path under the drive call the read ran in), and the conversion pair's values are set there (run.mjs driveEdits, search.mjs changesOf `reads`): '' gives null on the parent (Number('') is 0) and 'describe' on the candidate (parseFloat('') is NaN), a WITNESS in field drives. PASS-bounded under LEAN_BREAK=hs-proposal-reach-reads.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": { "assetActions": "WITNESS" },
+ "break": [{ "mechanism": "hs-proposal-reach-reads", "b": { "assetActions": "PASS-bounded" } }]
+}

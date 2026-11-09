@@ -958,7 +958,7 @@ export function searchPlan(parent, candidate, unit, readText, { reach = false, r
   // the hunk proposals (design/w9dk-hunk-proposals.md): per hunk of the unit, the values its changed expressions'
   // two sides disagree on, on the input paths they read; each with the targets of its hunk (the inputs that ran it)
   let proposals = [];
-  if (!broken('w9dk-hunk-proposals')) { try { const uP = topLevelFunctions(sfP).get(unit), uC = topLevelFunctions(sfC).get(unit); proposals = hunkProposals({ parent: { sf: sfP, unit: uP }, candidate: { sf: sfC, unit: uC } }, ch.hunks, (h, id) => hunks[id].unit).map((p) => ({ ...p, targets: targets.filter((t) => hunksOfTarget(t).includes(p.hunk)) })); } catch { proposals = []; } }
+  if (!broken('w9dk-hunk-proposals')) { try { const uP = topLevelFunctions(sfP).get(unit), uC = topLevelFunctions(sfC).get(unit), hp = hunkProposals({ parent: { sf: sfP, unit: uP }, candidate: { sf: sfC, unit: uC } }, ch.hunks, (h, id) => hunks[id].unit); proposals = hp.map((p) => ({ ...p, targets: targets.filter((t) => hunksOfTarget(t).includes(p.hunk)) })); planFiles[path.resolve(parent)].reads = hp.reads.parent; planFiles[path.resolve(candidate)].reads = hp.reads.candidate; } catch { proposals = []; } } // (lane hs-proposal-reach) the read sites each side's file probes (run.mjs compileWithSites, readMarks)
   const guardsOff = [...paramGuards(sfP, unit, tables.P).map((g) => ({ ...g, tag: `P:${g.k}` })), ...paramGuards(sfC, unit, tables.C).map((g) => ({ ...g, tag: `C:${g.k}` }))]; // (lane hs-search-depth) the guards on a parameter, either side
   return { files: planFiles, callees, targets, statements, guardsOff, literals: { strings, numbers, near, loops, proposals }, conversions, changed: { parent: ch.parent.size, candidate: ch.candidate.size }, changedLines: ch, splits: splits.map((x) => x.tag), withSplits, values: { parent: values.P.length, candidate: values.C.length }, describe, statementOf, hunks, hunkOf, hunksOfTarget };
 }
@@ -991,13 +991,16 @@ function leafValues(s, v, defs, lits, aware = true) {
   return out;
 }
 const copyOf = (x, d = 0) => { if (d > 8) throw new Error('deep'); if (x === null || typeof x !== 'object') { if (typeof x === 'function') throw new Error('function'); return x; } if (x.__isFake) throw new Error('fake'); if (Array.isArray(x)) return x.map((y) => copyOf(y, d + 1)); if (!isPlain(x)) throw new Error('instance'); const o = Object.create(Object.getPrototypeOf(x)); for (const k of Object.keys(x)) o[k] = copyOf(x[k], d + 1); return o; };
-export function changesOf(inputs, params, defs, lits, { maxDepth = 5, aware = true, lists = false, meets = null, grows = null, handles = false, paths = null } = {}) { // lists (design/w9i-reach.md): an absent list may be made one element long, an empty one gains a literal of a target condition
+export function changesOf(inputs, params, defs, lits, { maxDepth = 5, aware = true, lists = false, meets = null, grows = null, handles = false, paths = null, reads = null } = {}) { // reads (lane hs-proposal-reach): [{ text, at }], the places a run's read sites took (run.mjs readPlace) // lists (design/w9i-reach.md): an absent list may be made one element long, an empty one gains a literal of a target condition
   const out = [];
   // the hunk proposals (design/w9dk-hunk-proposals.md, searchPlan): on a leaf a changed hunk's expression reads, the
   // values its two sides disagree on, before every other change (PROPOSAL_TIER), when the declared type admits them
   const proposed = new Map();
   for (const p of lits.proposals ?? []) { const k = JSON.stringify(p.at); if (!proposed.has(k)) proposed.set(k, []); proposed.get(k).push(p); }
-  const propose = (at, v, s, optional) => { for (const p of proposed.get(JSON.stringify(at)) ?? []) { const c = proposalChange(p, at, v, s, optional, defs, lits); if (c) out.push({ ...c, tier: p.paired ? PROPOSAL_TIER - 1 : PROPOSAL_TIER, proposal: { hunk: p.hunk, form: p.form, targets: p.targets ?? [] } }); } };
+  // (lane hs-proposal-reach) a use guard's proposal (hunk-proposals.mjs formsOf) holds when its parameter is left out, so
+  // its default applies: a given parameter is set undefined with it (`also`)
+  const absentAlso = (p) => (p.absent !== undefined && p.absent < inputs.length && inputs[p.absent] !== undefined ? { also: [{ at: [p.absent], op: 'set', value: undefined }] } : {});
+  const propose = (at, v, s, optional) => { for (const p of proposed.get(JSON.stringify(at)) ?? []) { const c = proposalChange(p, at, v, s, optional, defs, lits); if (c) out.push({ ...c, ...absentAlso(p), tier: p.paired ? PROPOSAL_TIER - 1 : PROPOSAL_TIER, proposal: { hunk: p.hunk, form: p.form, targets: p.targets ?? [] } }); } };
   if (!aware) lits = { strings: [], numbers: [] };
   const valuesOf = (s, v, d, l) => leafValues(s, v, d, l, aware);
   // (lane hs-meet-callees) a list a gated loop ran over empty or absent (run.mjs growsOf): one element, with the meets
@@ -1119,8 +1122,17 @@ export function changesOf(inputs, params, defs, lits, { maxDepth = 5, aware = tr
   };
   params.forEach((p, i) => { if (i < inputs.length) walk(inputs[i], p.spec, [i], 0, p.optional); else { propose([i], undefined, p.spec, true); if (i === inputs.length) drawnHandle([i], p.spec); } }); // (lane hs-search-depth) an omitted parameter right after the given ones: a handle too
   for (const c of pairedChanges(pairs, keyed, defs)) out.push(c);
+  // (lane hs-proposal-reach, design/hs-proposal-reach.md) a read site's proposals (hunk-proposals.mjs readSite) at the
+  // places the run's reads of it took: a world change there (fake.mjs edited; a drive's argument place, run.mjs
+  // driveEdits), READ_PLACES places per read at most; a value that is a list's length needs the list, none
+  if (reads?.length && !broken('hs-proposal-reach-reads')) {
+    const by = new Map();
+    for (const r of reads) { const k = JSON.stringify(['@', r.text]); if (!proposed.has(k) || (by.get(k) ?? 0) >= READ_PLACES) continue; by.set(k, (by.get(k) ?? 0) + 1);
+      for (const p of proposed.get(k)) { const x = p.value; if (x !== null && typeof x === 'object') continue; out.push({ at: ['world', r.at], op: 'world', value: x === ABSENT ? undefined : x, ...absentAlso(p), tier: p.paired ? PROPOSAL_TIER - 1 : PROPOSAL_TIER, proposal: { hunk: p.hunk, form: p.form, targets: p.targets ?? [] } }); } }
+  }
   return out;
 }
+export const READ_PLACES = 2;
 // (lane hs-paired-leaves, design/hs-paired-leaves.md) the paired changes: for a relation a target condition expresses
 // between two reads (unitBranches `pairs`), a leaf under one of the receiver's keys (`a`) and one under the argument's
 // (`b`), two different leaves of the same parameter (the nearest holders first, PAIRED_LEAVES pairs at most), each set
@@ -1280,6 +1292,11 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
   const splitConds = [...T].map((t) => /^X:(\d+)\|(\d+)$/.exec(t)).filter(Boolean).map((m) => ({ t: m[0], conds: [`P:${m[1]}`, `C:${m[2]}`] }));
   const splitMoved = (base, hits) => !!base && splitConds.some((x) => !reached.has(x.t) && x.conds.some((c) => ['T', 'F'].some((o) => base.has(c + o) !== hits.has(c + o))));
   const stack = order.reverse(); // the best drawn input on top; a kept input goes on top of everything
+  // (lane hs-proposal-reach, design/hs-proposal-reach.md) past every target from the start (only the proposals run), the
+  // drawn inputs whose runs reached the most of the unit's branch outcomes (either side's probes) go first, ties in their
+  // order: a value a proposal sets shows only where the run goes on past its read, and a run that stopped early (a
+  // throw, a guard's early return) takes no proposal there. LEAN_BREAK=hs-proposal-reach-depth: the order as before
+  if (only && !broken('hs-proposal-reach-depth')) { const depth = (e) => e.hits?.size ?? 0; stack.sort((a, b) => depth(a) - depth(b)); } // the top is the stack's end; Array.prototype.sort is stable
   const seen = new Set(stack.map((e) => recipeKey(e.recipe)));
   // an entry's changes: by tier, and within a tier one change per leaf in turn (the leaves rotated by the seed), so no
   // leaf spends the budget before every other leaf had its first value

@@ -55,6 +55,7 @@ import { netMode, netFlags, denyNetwork, networkDenied, deniedAttempts, sandboxE
 import { currentSandboxList, applyList, guardSpawn, spawnRefusals } from './sandbox-list.mjs';
 import { factMarks, factHook } from './callee-trace.mjs'; // the per-callee fact's record: every call site of the pair's files (lane w8e, callee-facts.mjs)
 import { noteSource } from './called.mjs';
+import { readMarks } from './hunk-proposals.mjs';
 import { searchPlan, branchMarks, valueMarks, meetMarks, MEET_TIER, meetHeld, meetReceiver, meetPairOf, absorbPairOf, boundaryPairsOf, worldMeetChanges, worldListChanges, elementOf, fieldOf, unblockChanges, guardOffChanges, classChanges, seenValue, outcomeOf, searchInputs, searchWorld, worldText, applyRecipe, changesOf, recipeText, changedLines, SEARCH_SHARE, REACH_CEILING, TURNS_CEILING } from './search.mjs';
 import { keepDifference, WITNESS_SITES, WITNESS_SHARE } from './sites.mjs';
 import { clockBound, boundNow } from './cpu-clock.mjs'; // (lane w9cx) every bound inside a unit's run reads CPU time of the thread
@@ -370,7 +371,7 @@ function compileWithSites(src, tsName, abs) {
   let initErrorName = '__lean_init_error';
   while (src.includes(initErrorName)) initErrorName += '_';
   const shadowed = shadowedIntrinsics(sf);
-  const marked = intrinsicPrologue(emit([moduleMarks, callbackMarks, statementMarks(ts, abs, sites, stateName), leanMarks(abs), ...(probe?.table ? [branchMarks(probe.table, abs, stateName, probe.reach)] : []), ...(probe?.values?.length ? [valueMarks(probe.values, abs, stateName)] : []), ...(probe?.meets?.length ? [meetMarks(probe.meets, abs, stateName)] : []), ...(fact ? [factMarks(stateName)] : []), ...(broken('hs-other-load-init') ? [] : [initMarks(abs, stateName, initErrorName)])]), shadowed, globalName);
+  const marked = intrinsicPrologue(emit([moduleMarks, callbackMarks, statementMarks(ts, abs, sites, stateName), leanMarks(abs), ...(probe?.table ? [branchMarks(probe.table, abs, stateName, probe.reach)] : []), ...(probe?.values?.length ? [valueMarks(probe.values, abs, stateName)] : []), ...(probe?.reads?.length ? [readMarks(probe.reads, abs, stateName)] : []), ...(probe?.meets?.length ? [meetMarks(probe.meets, abs, stateName)] : []), ...(fact ? [factMarks(stateName)] : []), ...(broken('hs-other-load-init') ? [] : [initMarks(abs, stateName, initErrorName)])]), shadowed, globalName);
   const functions = (text) => {
     const sf = ts.createSourceFile(abs, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS), out = [];
     const walk = (n) => { if ((ts.isFunctionLike(n) && n.body) || ts.isClassDeclaration(n) || ts.isClassExpression(n)) out.push(n.getText(sf)); ts.forEachChild(n, walk); };
@@ -891,6 +892,12 @@ export function sandbox(env, root) {
   env.siteState.rl = (file, k, v) => { if (env.siteState.meets) { const key = `${file}:${k}`, st = (env.siteState.boundHeld ??= new Map()); if (!st.has(key)) st.set(key, []); st.get(key).push(v); } return v; };
   env.siteState.rr = (file, k, v) => { const S = env.siteState, key = `${file}:${k}`, held = S.boundHeld?.get(key), ops = S.boundOps?.get(key) ?? []; if (S.boundOps) S.boundOps.delete(key); if (held?.length && S.meets && S.meets.length < 64) { const l = held.pop(); for (const pair of boundaryPairsOf(l, v, ops)) if (!S.meets.some((x) => Object.is(x.a, pair.a) && x.bound && x.bs.every((b, i) => Object.is(b, pair.bs[i])))) S.meets.push(pair); } return v; };
   env.siteState.m = (file, k, v) => { const st = env.siteState.meetHeld?.get(`${file}:${k}`); const held = st?.pop(); if (held && env.siteState.meets && env.siteState.meets.length < 64) { const got = meetPairOf(held, v); for (const pair of !got ? [] : Array.isArray(got) ? got : [got]) if (!env.siteState.meets.some((x) => Object.is(x.a, pair.a) && x.at === pair.at && x.bs.length === pair.bs.length && x.bs.every((b, i) => Object.is(b, pair.bs[i])))) env.siteState.meets.push(pair); } return v; };
+  // (lane hs-proposal-reach, design/hs-proposal-reach.md) a read site of a hunk proposal (hunk-proposals.mjs readMarks): where
+  // lean made the value the read took, while the search lists its changes: a handle's own path (a world answer, a member
+  // of a handle an input holds), the drive argument's place when the read runs inside a drive under the driven function's
+  // parameter (`drive#<k>[.call<j>].arg<i>.<keys>`), else the world answer the read itself took (the trace's last read,
+  // holding this value); the value goes back unchanged
+  env.siteState.pr = (file, k, v) => { const S = env.siteState; if (S.reads && S.reads.length < 16) { const at = readPlace(env, probes?.get(file)?.reads?.[k], v); if (at && !S.reads.some((x) => x.file === file && x.k === k && x.at === at)) S.reads.push({ file, k, at }); } return v; };
   env.siteState.v = (file, k, v) => { if (env.siteState.values && probes?.has(file)) { const p = probes.get(file); env.siteState.values.push(seenValue(v)); env.siteState.valueAt.push(env.answered.length); env.siteState.valueKeys?.push(k); if (p.values?.[k]?.own !== false) { env.siteState.ranOwn = true; noteHunks(env, p.valueHunks?.[k], 'value'); } } return v; }; // a value probe of a changed line (search.mjs valueMarks): its value, by a reading that runs no code of the program, the value goes back unchanged; valueKeys: which site each value is (the hunks' reading, design/w9cw-hunk-witnesses.md)
   const react = reactRuntime(env);
   const epoch = CLOCK_EPOCH;
@@ -1301,6 +1308,34 @@ export function omittedForms(params, args) {
   if (k0 < m) out.push({ args: [...args.slice(0, k0), undefined], undefinedAt: k0, read: params[k0].read ?? null });
   return out;
 }
+// (lane hs-proposal-reach, design/hs-proposal-reach.md) a search's world change at a drive's argument place
+// (`drive#<k>[.call<j>].arg<i>.<keys>`, search.mjs changesOf `reads`): the drawn argument, or a member of it, holds the
+// value. A member of a value lean drew as a handle draws through it (fake.mjs drawn reads the cache: the value is put
+// there before the run, mountSides); a member of a plain value the drive was handed (an instance instances.mjs gave) is
+// set on it, as the drive's own data property. LEAN_BREAK=hs-proposal-reach-reads: none
+const DRIVE_PLACE = /^arg(\d+)((?:\.[^.[\]]+|\[\d+\])*)$/;
+const placeKeys = (rest) => [...rest.matchAll(/\.([^.[\]]+)|\[(\d+)\]/g)].map((m) => (m[2] !== undefined ? Number(m[2]) : m[1]));
+function driveEdits(env, prefix, args) {
+  if (!env.worldEdits || broken('hs-proposal-reach-reads')) return;
+  for (const [p, es] of env.worldEdits) {
+    if (!p.startsWith(prefix + '.')) continue;
+    const m = DRIVE_PLACE.exec(p.slice(prefix.length + 1)), e = es.find((x) => !x.keys.length); if (!m || !e) continue;
+    const keys = placeKeys(m[2]), i = Number(m[1]); if (i >= args.length) continue;
+    if (!keys.length) { args[i] = e.value; continue; }
+    let h = args[i]; for (const key of keys.slice(0, -1)) { if (!h || typeof h !== 'object' || h.__isFake) { h = null; break; } h = h[key]; }
+    if (h && typeof h === 'object' && !h.__isFake) try { Object.defineProperty(h, keys.at(-1), { value: e.value, writable: true, enumerable: true, configurable: true }); } catch { /* a frozen holder keeps its value */ }
+  }
+}
+// where lean made the value a read site took (env.siteState.pr): a path a world change sets, or null
+function readPlace(env, site, v) {
+  if (!site) return null;
+  if (v && (typeof v === 'object' || typeof v === 'function') && v.__isFake === true) return String(v.__fakePath);
+  const call = env.siteState.driveCall;
+  if (call && site.drive) return `${call}.arg${site.drive[0]}${site.drive.slice(1).map((x) => (typeof x === 'number' ? `[${x}]` : `.${x}`)).join('')}`;
+  const t = env.trace.at(-1);
+  if (t && t.op === 'get' && typeof t.path === 'string' && env.cache.has(t.path) && Object.is(env.cache.get(t.path), v) && (v === null || typeof v !== 'object')) return t.path;
+  return null;
+}
 async function driveOne(env, fn, k, ms) {
   const mark = env.trace.length, pend = env.pending.length, queued = env.timers.queue, slots = env.hookSlots ? env.hookSlots.slice() : null, dirty = env.stateDirty, clock = env.timers.now;
   env.timers.queue = []; // the drive's own timers only: they fire inside it (below), as the main observation fires the call's
@@ -1309,7 +1344,9 @@ async function driveOne(env, fn, k, ms) {
   const handed = env.handedAt ? env.handedAt(fn) : null, typedParams = handed?.params ?? null;
   const draw = (p, i) => { const q = typedParams && (typedParams[i] ?? (typedParams.at(-1)?.rest ? typedParams.at(-1) : null)); if (!q) return env.drawn(p); const s = q.rest ? (q.spec.kind === 'array' ? q.spec.of : null) : q.spec; return s ? env.typed(p, s, q.optional) : env.drawn(p); };
   const args = Array.from({ length: DRIVE_ARGS }, (_, i) => draw(`drive#${k}.arg${i}`, i)); // drawn as the world draws (fake.mjs drawn): the same on both sides, other values on other inputs
+  driveEdits(env, `drive#${k}`, args); // (lane hs-proposal-reach) a search change of this drive's arguments
   const rec = { $fn: `#${k}`, args: render(args) }; // the driven input, as drawn
+  const S0 = env.siteState, outerCall = S0?.driveCall; if (S0) S0.driveCall = `drive#${k}`; // (lane hs-proposal-reach) the drive call a read site runs in (readPlace)
   let omitStart = null;
   if (env.siteState) { env.siteState.completed = null; env.siteState.exited = null; }
   try {
@@ -1331,9 +1368,10 @@ async function driveOne(env, fn, k, ms) {
       for (let j = 1; j < DRIVE_CALLS; j++) {
         const more = Array.from({ length: DRIVE_ARGS }, (_, i) => draw(`drive#${k}.call${j}.arg${i}`, i));
         if (j === 1) giveInstances(env, more, instanceTestsOf(fn), (t, f) => `drive#${k}.call${j}.arg${t.param}.${[...t.path, f].join('.')}`); // (lane w9bf) the second call hands an argument the function tests with instanceof an instance of the class (instances.mjs)
+        driveEdits(env, `drive#${k}.call${j}`, more); if (S0) S0.driveCall = `drive#${k}.call${j}`;
         try { const o = await driveCall(env, () => Reflect.apply(fn, self, more), ms); env.handedResult?.(fn, o.raw); rec.again.push({ args: render(more), ...o }); } catch (e) { if (driveStop(e)) throw e; rec.again.push({ args: render(more), threw: render(e) }); break; }
       }
-      omitStart = env.trace.length;
+      omitStart = env.trace.length; if (S0) S0.driveCall = `drive#${k}`;
       for (const form of omittedForms(params, args)) { // the same leading arguments again, the trailing ones left out: a default, an `arguments.length` test or an undefined test applies, on the state the first call left
         const at = env.trace.length, entry = { args: form.args.length, ...(form.undefinedAt !== undefined ? { undefinedAt: form.undefinedAt } : {}) };
         if (env.siteState) env.siteState.completed = null;
@@ -1343,6 +1381,7 @@ async function driveOne(env, fn, k, ms) {
       }
     }
   } catch (e) { const stop = driveStop(e); if (stop) rec.undriven = stop; else rec.threw = render(e); }
+  if (S0) S0.driveCall = outerCall;
   if (!rec.undriven && env.timers.queue.length) { try { await runTimers(env, ms); } catch (e) { const stop = driveStop(e); if (stop) rec.undriven = stop; else throw e; } } // a timer the driven function armed fires, in due order: its callback's requests are the drive's
   await new Promise((r) => setImmediate(r)); // the drive's own continuations settle inside it
   withSite(rec, env.siteState?.completed ?? env.siteState?.current?.site ?? null); // the statement of the driven function the drive completed at: a witness's line
@@ -2530,6 +2569,9 @@ async function runPairOnce(opts) {
   const keepBlock = (recipe, sides, oP, oC) => { if (!sPlan || sPlan.error || broken('w9bm-unblock')) return null; const now = { threw: threwOf(oP, oC), answered: answeredOf(sides), ran: ranOf(sides), hits: hitsOf(sides) }; blockBy.set(meetKey(recipe), now); const prev = recipe.changes.length ? blockBy.get(meetKey({ from: recipe.from, changes: recipe.changes.slice(0, -1) })) : null; return !!prev && prev.threw && (!now.threw || now.answered.length > prev.answered.length); };
   // (lane hs-meet-callees) a recipe one change further ran more statements than the recipe it extends (either side)
   const deeperOf = (recipe) => { if (!recipe.changes.length || broken('hs-meet-callees')) return false; const now = blockBy.get(meetKey(recipe)), prev = blockBy.get(meetKey({ from: recipe.from, changes: recipe.changes.slice(0, -1) })); return !!now && !!prev && now.ran > prev.ran; };
+  // (lane hs-proposal-reach) the places the run's read sites took (siteState.pr), by the site's text: changesOf `reads`
+  const readsBy = new Map();
+  const keepReads = (recipe, sides) => { if (!sPlan || sPlan.error) return; const out = []; for (const s of [sides.parent, sides.candidate]) for (const r of s.env.siteState.reads ?? []) { const site = probes?.get(r.file)?.reads?.[r.k]; if (site && out.length < 16 && !out.some((x) => x.text === site.text && x.at === r.at)) out.push({ text: site.text, at: r.at }); } if (out.length) readsBy.set(meetKey(recipe), out); };
   const keepMeets = (recipe, sides) => {
     if (!sPlan || sPlan.error || broken('w9bm-meet')) return;
     const pairs = []; for (const s of [sides.parent, sides.candidate]) for (const m of s.env.siteState.meets ?? []) if (!pairs.some((x) => Object.is(x.a, m.a) && x.at === m.at && JSON.stringify(x.bs) === JSON.stringify(m.bs))) pairs.push(m);
@@ -2603,8 +2645,9 @@ async function runPairOnce(opts) {
       if (probes) env.siteState.hits = new Set(); // the branches the call reaches, not the load
       const kinds = recipe?.changes?.filter((c) => c.op === 'world-kind').map((c) => [c.at[1], c.value]) ?? []; // (lane w9bm) the reach search's unblock changes (search.mjs unblockChanges): the world search's menu, set the same way
       env.answered.length = 0; env.worldSet = world?.length || kinds.length ? new Map([...(world ?? []), ...kinds]) : null; if (probes) { env.siteState.values = []; env.siteState.valueAt = []; env.siteState.valueKeys = []; env.siteState.ranOwn = false; env.siteState.ranHunks = []; env.siteState.ranValue = []; env.siteState.ranStatement = []; } // the hunks the call runs (noteHunks), not the load
-      if (sPlan && !sPlan.error) { env.siteState.meets = []; env.siteState.meetHeld = null; env.siteState.boundOps = null; env.siteState.boundHeld = null; env.siteState.empties = []; env.siteState.held = []; env.siteState.absentLoops = 0; } // the meet pairs of the call (search.mjs meetMarks), not the load
+      if (sPlan && !sPlan.error) { env.siteState.meets = []; env.siteState.reads = []; env.siteState.meetHeld = null; env.siteState.boundOps = null; env.siteState.boundHeld = null; env.siteState.empties = []; env.siteState.held = []; env.siteState.absentLoops = 0; } // the meet pairs of the call (search.mjs meetMarks), not the load
       env.untyped = null; env.worldEdits = worldEditsOf(recipe); if (env.worldEdits) for (const [p, v] of env.cache) if (env.worldEdits.has(p)) env.cache.set(p, env.edited(p, v)); // (lane w9bm) the recipe's meet changes of the world's answers: one the load already made takes them too
+      if (env.worldEdits && !broken('hs-proposal-reach-reads')) for (const [p, es] of env.worldEdits) { const e = es.find((x) => !x.keys.length); if (e && p.startsWith('drive#') && !env.cache.has(p)) env.cache.set(p, e.value); } // (lane hs-proposal-reach) a drive place a search change sets: a member drawn through a handle of the drive answers it (fake.mjs drawn, driveEdits) // (lane w9bm) the recipe's meet changes of the world's answers: one the load already made takes them too
       if (wPlan) { let at = env.siteState.current, ran = 0; const frames = new Set(); Object.defineProperty(env.siteState, 'current', { get: () => at, set: (v) => { at = v; ran++; if (v && frames.size < 4096) frames.add(v); }, enumerable: true, configurable: true }); env.siteState.ran = () => ran; env.siteState.frames = () => frames; } // the statements the call runs, every loaded file (each statement mark sets current): how far a world search's run got // the world answers and the changed lines' values of the call, not the load; a world recipe's answers (search.mjs searchWorld)
       let inputs;
       captureActive(env, false);
@@ -2688,7 +2731,7 @@ async function runPairOnce(opts) {
     const stopped = atGuard(oP, sides.parent) && atGuard(oC, sides.candidate);
     if (stopped) { reached.guard++; firstGuard ??= oP.outcome.threw; } else reached.body++;
     if (knownRun && j >= 0 && knownInput(spec, j)) { knownRun.inputs++; if (!stopped) knownRun.body++; }
-    keepMeets({ from: i, changes: [] }, sides); keepBlock({ from: i, changes: [] }, sides, oP, oC);
+    keepMeets({ from: i, changes: [] }, sides); keepReads({ from: i, changes: [] }, sides); keepBlock({ from: i, changes: [] }, sides, oP, oC);
     if (probes) drawHits.push({ input: i, hits: hitsOf(sides), ...(meetsBy.has(meetKey({ from: i, changes: [] })) ? { meets: true } : {}) });
     if (wPlan) exits.push(exitOf(sides, oP));
     if (probes) noteRun(sides);
@@ -2726,13 +2769,13 @@ async function runPairOnce(opts) {
       const a = await pairOf(recipe); if (!a) return { status: 'skip' };
       ran0(a.sides); noteRun(a.sides);
       const status = statusOf(a), hits = hitsOf(a.sides);
-      keepMeets(recipe, a.sides); const further = keepBlock(recipe, a.sides, a.oP, a.oC), deeper = deeperOf(recipe);
+      keepMeets(recipe, a.sides); keepReads(recipe, a.sides); const further = keepBlock(recipe, a.sides, a.oP, a.oC), deeper = deeperOf(recipe);
       if (status !== 'diff') return { status, hits, further, deeper };
       const b = await pairOf(recipe); // the replay: the same recipe on fresh environments must give the same two observations
       if (!b || JSON.stringify(b.oP) !== JSON.stringify(a.oP) || JSON.stringify(b.oC) !== JSON.stringify(a.oC)) { unconfirmed++; return { status: 'skip', hits }; }
       return { status, hits, ...a };
     };
-    const changes = async (recipe) => { const sides = await mountSides(recipe.from, recipe); if (harnessAsk) { harnessAsk = null; return null; } const mt = meetsBy.get(meetKey(recipe)), bl = blockBy.get(meetKey(recipe)), ls = listsBy.get(meetKey(recipe)); const out = [...unblockChanges(bl?.answered ?? [], !!bl?.threw), ...guardOffChanges(sPlan.guardsOff, bl?.hits, !!bl?.threw, spec.params, spec.defs ?? {}), ...classChanges(bl?.answered ?? [], sPlan.literals.near?.classes), ...(mt?.absent ?? []), ...(mt?.world ?? []), ...(ls ? worldListChanges(ls, mt?.pairs ?? [], metPool, spec.defs ?? {}) : []), ...changesOf(sides.parent.inputs, spec.params, spec.defs, sPlan.literals, { aware: !/\bvalues\b/.test(process.env.LEAN_SEARCH_BREAK ?? ''), lists: reach, meets: mt?.pairs ?? null, grows: mt?.grows ?? null, handles: true })]; return out; }; // (lane w9bm) a recipe's meets first: the world changes, then each input leaf's // LEAN_SEARCH_BREAK: tests/search-inputs.mjs --break removes a mechanism (values: the literal and boundary values; keep: the kept inputs)
+    const changes = async (recipe) => { const sides = await mountSides(recipe.from, recipe); if (harnessAsk) { harnessAsk = null; return null; } const mt = meetsBy.get(meetKey(recipe)), bl = blockBy.get(meetKey(recipe)), ls = listsBy.get(meetKey(recipe)); const out = [...unblockChanges(bl?.answered ?? [], !!bl?.threw), ...guardOffChanges(sPlan.guardsOff, bl?.hits, !!bl?.threw, spec.params, spec.defs ?? {}), ...classChanges(bl?.answered ?? [], sPlan.literals.near?.classes), ...(mt?.absent ?? []), ...(mt?.world ?? []), ...(ls ? worldListChanges(ls, mt?.pairs ?? [], metPool, spec.defs ?? {}) : []), ...changesOf(sides.parent.inputs, spec.params, spec.defs, sPlan.literals, { aware: !/\bvalues\b/.test(process.env.LEAN_SEARCH_BREAK ?? ''), lists: reach, meets: mt?.pairs ?? null, grows: mt?.grows ?? null, handles: true, reads: readsBy.get(meetKey(recipe)) ?? null })]; return out; }; // (lane w9bm) a recipe's meets first: the world changes, then each input leaf's // LEAN_SEARCH_BREAK: tests/search-inputs.mjs --break removes a mechanism (values: the literal and boundary values; keep: the kept inputs)
     const onDiff = reach ? async (r, recipe) => { // a divergence the search found: a site per differing field, as a draw's (keepDifference)
       const base = { input: { source: 'search', ...recipeText(recipe) }, ...drawnOf(r.sides), parent: r.oP, candidate: r.oC, source: 'search', replayed: true, reached: reachedOf(r.hits) };
       if (base.record) base.record.search = recipeText(recipe); // the record's input is draw `from` with these changes, not the plain draw

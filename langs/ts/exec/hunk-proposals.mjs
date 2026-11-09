@@ -10,6 +10,7 @@
 // Syntax only: the forms are the language's operators, defaults, comparisons, loop bounds and conversions; nothing
 // reads a repository, a mutation kind, a unit's name or a bench file.
 import { ts } from '../common.mjs';
+import { broken } from '../break.mjs';
 import { conversionOf, flowsInto, FAMILY_VALUES } from './conversions.mjs';
 
 export const HUNK_PROPOSALS = 8; // at most this many proposed values per hunk, over every read the hunk's changed expressions take (design/constants.md)
@@ -90,9 +91,9 @@ const RELATION = { [ts.SyntaxKind.LessThanToken]: (a, b) => a < b, [ts.SyntaxKin
 // the separating values of one expression: [{ at, values, form, fn? }] for each read it takes that the unit binds; fn:
 // the expression as a function of the read where the language's own operator or function computes it (the pairing
 // below evaluates both sides' with it)
-function formsOf(n, roots, sf) {
+function formsOf(n, roots, sf, inner = null) {
   const out = [];
-  const add = (e, values, form, fn = null) => { const at = e && pathOf(roots, e); if (at) out.push({ at, values, form, ...(fn ? { fn } : {}) }); };
+  const add = (e, values, form, fn = null) => { const at = e && pathOf(roots, e); if (at) out.push({ at, values, form, ...(fn ? { fn } : {}) }); else { const r = e && readSite(e, roots, sf, inner); if (r) out.push({ at: ['@', r.text], values, form, read: r, ...(fn ? { fn } : {}) }); } };
   if (ts.isBinaryExpression(n)) {
     const k = n.operatorToken.kind;
     if (LOGICAL[k]) {
@@ -118,8 +119,67 @@ function formsOf(n, roots, sf) {
   if ((ts.isParameter(n) || ts.isBindingElement(n)) && n.initializer) { // a default: the binding absent, or holding either side's default
     const at = ts.isIdentifier(n.name) ? roots.get(n.name.text) : null, d = literalOf(n.initializer), r = operandOf(sf, n.initializer);
     if (at) out.push({ at, values: [ABSENT, ...(d && d.v !== ABSENT ? [d.v] : [])], form: 'default', fn: (x) => (x === undefined ? r : x) });
+    // (lane hs-proposal-reach) the use's guard: a default of a parameter of the unit whose use (the expression its value
+    // flows into, one step: an operation it is an operand of, an element read it keys, a call it is an argument of) the
+    // run reaches only past a short-circuit or a conditional (`t.depth || mips[level]`, `c ? size >> level : 0`) is run
+    // where the guard's read holds a value that runs the use (falsy past `||`, nullish past `??`, truthy past `&&` and in
+    // a conditional's first branch, falsy in its second): that read, with those values, the parameter left out
+    // (`absent`) so the default applies. The two defaults part at the use itself (another key, another argument, another
+    // operand). LEAN_BREAK=hs-proposal-reach-operand: none
+    if (at && at.length === 1 && d && d.v !== ABSENT && ts.isParameter(n) && !broken('hs-proposal-reach-operand')) for (const u of usesOf(n.parent, n.name.text)) {
+      const g = guardOf(u.node), before = out.length; if (g) add(g.read, g.values, `use guard ${g.by}`);
+      for (const f of out.slice(before)) { f.absent = at[0]; f.step = true; }
+    }
   }
   return out;
+}
+// (lane hs-proposal-reach, design/hs-proposal-reach.md) a read lean cannot place on the unit's inputs by its text (a local
+// bound to a call's result, a parameter of a function the unit hands out): a read site, probed while the unit runs
+// (readMarks): its value is placed where lean made it (run.mjs `pr`: a handle's own path, a drive's argument, the world
+// answer the read took), and the proposal's values go there (search.mjs changesOf `reads`). A member chain or a name;
+// `drive`: the read's path under a parameter of the innermost function holding it, [param, ...keys], when that function
+// is not the unit (a function the unit hands out, driven by lean on arguments it draws). LEAN_BREAK=hs-proposal-reach-reads: none
+function readSite(e, roots, sf, inner) {
+  if (broken('hs-proposal-reach-reads')) return null;
+  e = strip(e);
+  const c = e && chainOf(e); if (!c || literalOf(e)) return null;
+  if (roots.has(c.root)) return null; // placed on the inputs (pathOf)
+  const at = inner?.get(c.root);
+  return { node: e, text: textOf(sf, e), drive: at ? [...at, ...c.keys] : null };
+}
+// the uses of a parameter's name in its function (first USES at most, in source order; a nested function's own binding
+// of the name hides it): one operand of an operation, the key of an element read, an argument of a call (`node` the
+// operation, the read, the call)
+const USES = 3;
+const isName = (e, name) => { const s = strip(e); return !!s && ts.isIdentifier(s) && s.text === name; };
+function usesOf(fn, name) {
+  const out = [];
+  const visit = (x) => {
+    if (out.length >= USES) return;
+    if (x !== fn && ts.isFunctionLike(x) && (x.parameters ?? []).some((p) => ts.isIdentifier(p.name) && p.name.text === name)) return;
+    if (ts.isBinaryExpression(x) && OPERATION.has(x.operatorToken.kind) && (isName(x.left, name) || isName(x.right, name))) out.push({ kind: 'operand', node: x });
+    if (ts.isElementAccessExpression(x) && isName(x.argumentExpression, name) && !(ts.isBinaryExpression(x.parent) && x.parent.left === x && x.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken)) out.push({ kind: 'key', node: x }); // a read, not the target of a write
+    if (ts.isCallExpression(x) && x.arguments.some((a) => isName(a, name))) out.push({ kind: 'argument', node: x }); // a call's argument: the callee is handed either default
+    ts.forEachChild(x, visit);
+  };
+  if (fn.body) visit(fn.body);
+  return out.slice(0, USES);
+}
+// the guard a use runs behind, one step up: { read, values, by } (the guard's operand and the values that run the use), or null
+const RUN_FALSY = [ABSENT, null, false, 0, ''], RUN_NULLISH = [ABSENT, null], RUN_TRUTHY = [true, 1, 'x'];
+function guardOf(use) {
+  let x = use; while (x.parent && ts.isParenthesizedExpression(x.parent)) x = x.parent;
+  const p = x.parent; if (!p) return null;
+  if (ts.isBinaryExpression(p) && p.right === x) { const k = p.operatorToken.kind; const values = k === ts.SyntaxKind.BarBarToken ? RUN_FALSY : k === ts.SyntaxKind.QuestionQuestionToken ? RUN_NULLISH : k === ts.SyntaxKind.AmpersandAmpersandToken ? RUN_TRUTHY : null; return values ? { read: p.left, values, by: ts.tokenToString(k) } : null; }
+  if (ts.isConditionalExpression(p) && (p.whenTrue === x || p.whenFalse === x)) return { read: p.condition, values: p.whenTrue === x ? RUN_TRUTHY : RUN_FALSY, by: '?:' };
+  return null;
+}
+// the operations a use may be an operand of: arithmetic, shifts and bitwise operators, comparisons
+const OPERATION = new Set([...Object.keys(RELATION).map(Number), ts.SyntaxKind.GreaterThanGreaterThanToken, ts.SyntaxKind.LessThanLessThanToken, ts.SyntaxKind.GreaterThanGreaterThanGreaterThanToken, ts.SyntaxKind.AmpersandToken, ts.SyntaxKind.BarToken, ts.SyntaxKind.CaretToken, ts.SyntaxKind.AsteriskAsteriskToken]);
+// the innermost function holding n inside the unit's own (u.fn), and the input paths its parameters bind ([i, ...keys])
+function innerOf(n, u) {
+  for (let x = n.parent; x && x !== u.fn; x = x.parent) if (ts.isFunctionLike(x) && x.parameters) return rootsOf({ params: x.parameters, body: x.body, fn: x });
+  return null;
 }
 
 // a conversion or a test of the language as the function it applies, where the language defines it on a primitive
@@ -166,7 +226,7 @@ export function hunkProposals(sides, hunks, unitHunk = () => true) {
     const forms = { parent: [], candidate: [] };
     for (const side of ['candidate', 'parent']) {
       const other = side === 'parent' ? 'candidate' : 'parent';
-      for (const n of exprs[side]) if (!texts[other].has(textOf(per[side].sf, n))) forms[side].push(...formsOf(n, per[side].roots, per[side].sf)); // an expression the other side holds as is is not a changed one
+      for (const n of exprs[side]) if (!texts[other].has(textOf(per[side].sf, n))) { const inner = innerOf(n, per[side].u), roots = inner ? new Map([...per[side].roots].filter(([k]) => !inner.has(k))) : per[side].roots; forms[side].push(...formsOf(n, roots, per[side].sf, inner).map((f) => ({ ...f, side }))); } // an expression the other side holds as is is not a changed one; (lane hs-proposal-reach) in a function the unit holds, its own parameters hide the unit's names
     }
     // an expression pair over one read (each side computes the read through an operator or a function of the language):
     // only the values on which the two answer differently, evaluated with the operators and functions themselves; the
@@ -180,7 +240,7 @@ export function hunkProposals(sides, hunks, unitHunk = () => true) {
         for (const value of pool) {
           if (twins.length && !twins.some((g) => differs(f.fn, g.fn, value))) continue;
           if (mine.some((p) => JSON.stringify(p.at) === JSON.stringify(f.at) && same(p.value, value))) continue;
-          mine.push({ hunk: id, at: f.at, value, form: f.form, paired: twins.length > 0 });
+          mine.push({ hunk: id, at: f.at, value, form: f.form, paired: twins.length > 0 || !!f.step, ...(f.absent !== undefined ? { absent: f.absent } : {}), ...(f.read ? { reads: [f, ...twins].filter((g) => g.read).map((g) => ({ side: g.side, ...g.read })) } : {}) });
         }
       }
     }
@@ -193,5 +253,26 @@ export function hunkProposals(sides, hunks, unitHunk = () => true) {
     }
     out.push(...ranked.slice(0, HUNK_PROPOSALS));
   });
+  // (lane hs-proposal-reach) the read sites the kept proposals take, per side: { key, text, drive } (readMarks probes them)
+  const reads = { parent: [], candidate: [] };
+  for (const p of out) for (const r of p.reads ?? []) { const key = keyOfNode(r.node); if (!reads[r.side].some((x) => x.key === key)) reads[r.side].push({ key, text: r.text, drive: r.drive }); }
+  for (const p of out) delete p.reads;
+  Object.defineProperty(out, 'reads', { value: reads });
   return out;
+}
+const keyOfNode = (n) => `${n.pos}:${n.end}:${n.kind}`;
+// (lane hs-proposal-reach) the read probes: each read site `e` becomes `state.pr(file, k, e)`, its value back unchanged
+// (run.mjs records where lean made it)
+export function readMarks(sites, abs, stateName) {
+  const byKey = new Map(sites.map((e, k) => [e.key, k]));
+  return (context) => {
+    const f = context.factory;
+    const visit = (node) => {
+      const n = ts.visitEachChild(node, visit, context);
+      const k = byKey.get(keyOfNode(ts.getOriginalNode(node)));
+      if (k === undefined || !ts.isExpression(n)) return n;
+      return f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(stateName), 'pr'), undefined, [f.createStringLiteral(abs), f.createNumericLiteral(k), n]);
+    };
+    return (sf) => ts.visitNode(sf, visit);
+  };
 }
