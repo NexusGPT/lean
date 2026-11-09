@@ -30,8 +30,12 @@ Since lane hs-literal-redraw such a case was re-drawn on that junk (`"0[object O
    `unknown` or of a type lean cannot resolve is `any`). The case is re-drawn only when every such place admits the
    literal (`admitsLiteral`: an object at a record, a service, a dictionary, `any`/`unknown`/unresolved; a list at an
    array, a tuple, `any`); a primitive-typed place, a function type, a type parameter, or a place the writer has not read
-   (a handle a stub made or ran a callback on, a handle the load made, a drive's argument: the path is no `arg`/`ctor`
-   path) refuses it: the case is dropped as before, counted `reobserved.untyped` (first reason `untypedFirst`).
+   (a handle a stub made or ran a callback on, a handle the load made: the path is no `arg`/`ctor`/drive path) refuses it.
+   A drive's argument (`drive#k[.callj].argN`) stands at the handed-out function's declared parameter, as handedBody's
+   driveAdmitted read it (`c.drivePlaces`: `admits` before `spec`, a rest parameter's element, past an open declaration
+   `any`); a union's member is the options' that hold it (the literal is a value of those options). The first commit
+   (9499e6cbe7) read drive arguments as unread places and a union member only where every option held it: three.js#35267~m3
+   lost its test (untyped 12); f48fa231f3 reads them so and the id keeps its test: the case is dropped as before, counted `reobserved.untyped` (first reason `untypedFirst`).
    The receiver the test builds (`this`) is an object of its fields. LEAN_BREAK=hs-coerced-handles-redraw-types.
 
 ## Point 4 (the masked break row)
@@ -50,8 +54,9 @@ on it (the load_made case restates the store).
 - new_unit_test_stand_in_members: describeWide/describeBag's `label` (coerced by String) restated `"s168d"`, un-redrawn.
 - new_unit_test_route_fallback (redesigned): total keeps its sum on the input (`tree.sum` written and read back, which no
   literal restates), so the callers' route still gives no test once n is restated by its coercion; the fallback writes
-  the own route's test. (Before the redesign, with rule 2, total's callback n restated as `-28, 114` gave the callers'
+  the own route's test. (Before the redesign, with rule 2 of the mechanism (the coercion restated), total's callback n restated as `-28, 114` gave the callers'
   route a valid test.)
 - new_unit_test_literal_redraw (redesigned): a member `kind` lean answers as a function and the literal as `{}` takes the
-  same branch; the case is re-drawn to `of: "object"` and keeps line 14 (red under hs-literal-redraw: missed 14).
+  same branch; the case is re-drawn to `callable: false, of: "object"` and keeps line 14 (red under hs-literal-redraw:
+  missed 14); its mutants judged by the case's run, 10 of 11 (red under hs-literal-redraw-kills: 11 of 11).
 - new_unit_test_load_made: under hs-load-closers-2-load-numbering red again.

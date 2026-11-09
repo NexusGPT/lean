@@ -1,5 +1,5 @@
 {
- "why": "lane hs-literal-redraw (design/hs-literal-redraw.md), redesigned by lane hs-coerced-handles (design/hs-coerced-handles.md): a case re-drawn on its literals. nodes.ts reads a Shape of shape-kit (declared, not installed), a type lean cannot read, so every draw is admitted only through a stand-in, whose member `kind` lean answers with one more handle, a function. The unit's branch takes a member that holds an object or a function (not a list, a flag or nothing), and returns the member's kind: on lean's handle `function`, on the literal the test builds from lean's reads (`{ kind: {} }`) `object`. The literal takes the same branch, so the case reaches the branch's statement (line 14) on the literal as on the handle, and no case passes there un-redrawn (lean's other answers, null, a list, a flag, take the other branch). With the rule the case is re-drawn to what the test's run gives (`of: \"object\"`), kept, and the test reaches every statement. LEAN_BREAK=hs-literal-redraw: the cases are dropped, line 14 missed, below the bar, no test, as before. The literal's place is a member of a type lean cannot resolve, which admits an object (`any`): rule 2 of lane hs-coerced-handles (the re-draw's type guard) lets it re-draw.",
+ "why": "lane hs-literal-redraw (design/hs-literal-redraw.md), redesigned by lane hs-coerced-handles (design/hs-coerced-handles.md): a case re-drawn on its literals. nodes.ts reads a Shape of shape-kit (declared, not installed), a type lean cannot read, so every draw is admitted only through a stand-in, whose member `kind` lean answers with one more handle, a function. The unit's branch takes a member that holds an object or a function (not a list, a flag or nothing), and returns the member's kind and whether it is callable: on lean's handle `function`/true, on the literal the test builds from lean's reads (`{ kind: {} }`) `object`/false. The literal takes the same branch, so the case reaches the branch's statement (line 14) on the literal as on the handle, and no case passes there un-redrawn (lean's other answers, null, a list, a flag, take the other branch). With the rule the case is re-drawn to what the test's run gives (`of: \"object\"`), kept, and the test reaches every statement. LEAN_BREAK=hs-literal-redraw: the cases are dropped, line 14 missed, below the bar, no test, as before. The literal's place is a member of a type lean cannot resolve, which admits an object (`any`): the re-draw's type guard of lane hs-coerced-handles (literalPlaceRefused) lets it re-draw. LEAN_BREAK=hs-literal-redraw-kills: the literal cases' mutants are replayed on lean's handles, whose outcome the case no longer asserts, so every mutant counts as killed (11 of 11).",
  "candidateOnly": [
   {
    "file": "nodes.ts",
@@ -10,7 +10,7 @@
     {
      "kind": "new:proposed-test",
      "dialect": "vitest",
-     "text": "const input_arg0 = { kind: {} };\n    expect(nodeOf(input_arg0)).toEqual({ id: 1, of: \"object\" });",
+     "text": "const input_arg0 = { kind: {} };\n    expect(nodeOf(input_arg0)).toEqual({ callable: false, id: 1, of: \"object\" });",
      "check": {
       "failed": 0,
       "world": 0
@@ -18,6 +18,10 @@
      "statements": {
       "missed": [],
       "unreached": []
+     },
+     "mutants": {
+      "planted": 11,
+      "killed": 10
      }
     }
    ]
@@ -31,13 +35,17 @@
     {
      "kind": "new:proposed-test",
      "dialect": "vitest",
-     "text": "expect(out(0)).toEqual({ id: 1, of: \"object\", scale: 0 });",
+     "text": "expect(out(0)).toEqual({ callable: false, id: 1, of: \"object\", scale: 0 });",
      "check": {
       "failed": 0,
       "world": 0
      },
      "statements": {
       "missed": []
+     },
+     "mutants": {
+      "planted": 11,
+      "killed": 10
      }
     }
    ]
