@@ -1,0 +1,21 @@
+{
+ "why": "Lane hs-witness-sides (design/hs-witness-sides.md). The candidate refuses a negative port where the parent answers 0: on a negative draw the function's outcome differs (returned 0 against a thrown RangeError). firstDifference names the field alone (`{ field: 'outcome' }`) and the witness held the two observations whole, so the row stated nothing of the two outcomes. With the rule the row's `where` names both (the parent's `returned`, the candidate's `threw` with its message), bounded at SIDE_LIMIT. LEAN_BREAK=hs-witness-sides: no sides, red. The module unit's outcome takes the same rule, but no input reaches it on this tree: a module's own load throw is kept on env.loadThrew (exec/run.mjs keepThrow, lane w9ep), an undeclared name is answered as a free global; final.md of the lane shows it by hand under LEAN_BREAK=w9ep-load-throw.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "pr": {
+  "rows": [
+   {
+    "file": "index.ts",
+    "unit": "listenPort",
+    "verdict": "WITNESS",
+    "sides": {
+     "field": "outcome",
+     "parent": "\"returned\":0",
+     "candidate": "negative port"
+    }
+   }
+  ]
+ },
+ "prOnly": true
+}

@@ -1,0 +1,31 @@
+{
+ "why": "Lane hs-witness-sides (design/hs-witness-sides.md). Two components equal at the mount that differ only after a click (re-render sequences, exec/run.mjs runSequences): SaveButton sets another status, Stepper moves past its start one step later. Each witness held the two sides' step observations on the witness and named none in `where` (field `sequence`, the command alone), so the row stated nothing of what differs. With the rule the row's `where` names both sides of the step (its tree, trace and armed work, read down to their first difference when longer than SIDE_LIMIT). LEAN_BREAK=hs-witness-sides: no sides, red.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "pr": {
+  "rows": [
+   {
+    "file": "index.tsx",
+    "unit": "SaveButton",
+    "verdict": "WITNESS",
+    "sides": {
+     "field": "sequence",
+     "parent": "saved",
+     "candidate": "stored"
+    }
+   },
+   {
+    "file": "index.tsx",
+    "unit": "Stepper",
+    "verdict": "WITNESS",
+    "sides": {
+     "field": "sequence",
+     "parent": "moved on",
+     "candidate": "at the start"
+    }
+   }
+  ]
+ },
+ "prOnly": true
+}

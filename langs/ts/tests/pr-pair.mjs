@@ -6,7 +6,7 @@
 // other file but expect.json is on both. `pr.project` names the pair's tsconfig (copied with the rest; pr.mjs finds it),
 // else the run is --no-project.
 //
-//   pr: { project?, rows: [{ file, unit, verdict?, notVerdict?, coverage?, reason?, sites?, siteLines?, leadLine?, siteReach? }], absent: [{ file, unit }],
+//   pr: { project?, rows: [{ file, unit, verdict?, notVerdict?, coverage?, reason?, sites?, siteLines?, leadLine?, siteReach?, sides? }], absent: [{ file, unit }],
 //         directives: [{ file, directive, change, line?, suppresses?: [code], exposes?: [code] }] (exactly these),
 //         unassigned: false (no row of the ledger is unassigned:*, an inert comment row excepted),
 //         units: [{ units: 'index.ts::f,g', rows, absent }] (each a second run of pr.mjs with --units, its rows and absences) }
@@ -16,7 +16,9 @@
 // candidate line is the line of one of the row's `witnesses` (two fields may differ at one line, so lines may repeat).
 // `leadLine: l` (design/w9i-reach.md): the row's `witness`, the one lane B leads with, is at candidate line l;
 // `siteReach: ['candidate l']`: one of the row's `witnesses` has `where.reach` (the changed statements it completed
-// first) holding each.
+// first) holding each. `sides: { field, command?, parent, candidate }` (design/hs-witness-sides.md): one of the row's
+// witnesses at that field names both sides in its `where`, each side's JSON holding the text given and within exec/run.mjs
+// SIDE_LIMIT, and no side lane B read off the observations (`where.at`) is longer.
 //
 // prPair(dir, { tmp, env }) -> [{ check, ok, detail }]; tests/run.mjs adds them to the pair's rows, and
 // tests/w1f-module-units.mjs runs them under each --break.
@@ -25,6 +27,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { spawnCollect } from './pool.mjs';
+import { SIDE_LIMIT } from '../exec/run.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const prTool = path.join(here, '../pr.mjs');
@@ -95,6 +98,12 @@ export async function prPair(dir, { tmp, env = {} } = {}) {
       if (want.siteReach !== undefined) { // design/w9i-reach.md: a witness kept for the changed statements it first completed
         const ws = got?.witnesses ?? [], held = ws.flatMap((w) => w.where?.reach ?? []), missing = want.siteReach.filter((x) => !held.includes(x));
         results.push({ check: `pr${label} ${name(want)} a witness kept for first completing ${want.siteReach.join(', ')}`, ok: !missing.length, detail: `where.reach ${held.length ? held.join(', ') : 'absent'} over ${ws.length} witness(es)` });
+      }
+      if (want.sides !== undefined) { // design/hs-witness-sides.md: a witness of the row at `field` whose where names both sides, each holding its text, none past the bound
+        const ws = [got?.witness, ...(got?.witnesses ?? [])].filter(Boolean), J = (v) => JSON.stringify(v ?? null);
+        const hit = ws.find((w) => w.where?.field === want.sides.field && (want.sides.command === undefined || w.where.command === want.sides.command) && J(w.where.parent).includes(want.sides.parent) && J(w.where.candidate).includes(want.sides.candidate) && ['parent', 'candidate'].every((k) => J(w.where[k]).length <= SIDE_LIMIT));
+        const over = ws.filter((w) => w.where?.at !== undefined && ['parent', 'candidate'].some((k) => J(w.where[k]).length > SIDE_LIMIT));
+        results.push({ check: `pr${label} ${name(want)} a ${want.sides.field} witness names its sides (${want.sides.parent} / ${want.sides.candidate}), each within ${SIDE_LIMIT}`, ok: !!hit && !over.length, detail: ws.map((w) => `${w.where?.field}${w.where?.at ? ' at ' + w.where.at : ''}: ${J(w.where?.parent).slice(0, 120)} / ${J(w.where?.candidate).slice(0, 120)} (${J(w.where?.parent).length}/${J(w.where?.candidate).length})`).join(' | ').slice(0, 600) || 'no witness' });
       }
       if (want.siteLines !== undefined) {
         const ws = got?.witnesses ?? [], lines = new Set(ws.map(lineOf)), missing = want.siteLines.filter((l) => !lines.has(l));

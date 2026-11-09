@@ -623,6 +623,8 @@ export const MECHANISMS = {
   'hs-newcode-tests-pattern-any': 'exec/spec.mjs declaredParams: a parameter of a JavaScript unit that declares no type and binds a pattern (`{ port, out, raw = false }`) keeps the checker\'s reading of the pattern, a record whose undeclared members are opaque, though an undeclared parameter bound to a name admits every value: every draw is \'unknown\' there, no input is admitted, no test (pair new_unit_test_pattern_any pick; n8n#41990~h2/~h3 startSink, whose proposed type is withdrawn)',
   // lane hs-newcode-tests (design/hs-newcode-tests.md; pair new_unit_test_empty_list)
   'hs-newcode-tests-empty-list': 'exec/new-unit.mjs listedPaths/emptyListChanges: a handle\'s member the run read as a list (its length, or iterated) is never answered empty by the writer\'s reach search, so on a recipe that holds it a handle (an unblock move) the branch taken on no element is never reached (pair new_unit_test_empty_list openCount line 11; n8n#41883~h1 updateRateLimitSettings: `envManagedFields` held a handle, lines 90-91 unreached, the PR\'s text and the mutant\'s the same)',
+  // lane hs-witness-sides (design/hs-witness-sides.md; pairs hs_witness_sides_sequence, hs_witness_sides_outcome, hs_witness_sides_exports)
+  'hs-witness-sides': 'exec/run.mjs observedSides/witnessSides: a witness whose `where` names no sides (a rendered component\'s sequence step, a module\'s or a function\'s outcome, an environment program\'s step) keeps none, and a module\'s differing export or binding keeps its two whole values, unbounded; the row states nothing of what differs',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';

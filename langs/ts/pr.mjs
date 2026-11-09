@@ -223,10 +223,13 @@ export function unitFilter(list) {
 // are one site when they differ on the same field, between the same two operations, at the same candidate line. Each is
 // the row's witness form without its record. LEAN_BREAK=w7a-witnesses keeps the first only.
 const witnessForm = (w) => ({ input: w.input, args: w.args, where: w.where, ...(w.through ? { through: w.through } : {}), ...(Array.isArray(w.patch) ? { patch: w.patch, patchSummary: w.patchSummary } : {}) });
+// (lane hs-witness-sides) the sides lane B read off the observations (`where.at`, exec/run.mjs witnessSides) say what
+// differs, not which operation a site is: the site key reads the `where` without them, as before they were read
+const siteWhere = (where) => (where && where.at !== undefined ? { ...where, parent: undefined, candidate: undefined } : where);
 export function siteWitnesses(witnesses) {
   const seen = new Set(), out = [];
   for (const w of witnesses ?? []) {
-    const key = siteKey(w?.where);
+    const key = siteKey(siteWhere(w?.where));
     if (!seen.has(key)) { seen.add(key); out.push(witnessForm(w)); }
   }
   return process.env.LEAN_BREAK === 'w7a-witnesses' ? out.slice(0, 1) : out;

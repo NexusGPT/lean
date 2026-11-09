@@ -2166,6 +2166,7 @@ async function runPairInFlight(opts) {
       witness.where.lines = firstDifference({ trace: a.trace }, { trace: b.trace }).lines;
     }
   }
+  for (const witness of res.witnesses ?? []) observedSides(witness);
   const fe = res?.bound?.frontEnd; if (fe && fe.layers) fe.layers = { ...fe.layers, tree: { verdict: res.verdict, ...fe.layers.tree } }; // the tree layer's verdict is lane B's; the styles layer keeps its own
   return res;
 }
@@ -2296,9 +2297,77 @@ async function observeModule(side, i, seed, ms, root) {
 const markedStatement = (side, obs, list, k) => { let at = null; for (const m of obs.marks ?? []) if (m[list] <= k) at = m.index; else break; return side.statements.find((s) => s.index === at) ?? null; };
 const lastEntered = (side, obs) => { const m = (obs.marks ?? []).at(-1); return m ? side.statements.find((s) => s.index === m.index) ?? null : null; };
 const lastWriter = (side, test) => side.statements.filter(test).at(-1) ?? null;
+// (lane hs-witness-sides, design/hs-witness-sides.md) the two sides of a witness as a reader can state them: the values
+// of the field `where` names, each at most SIDE_LIMIT characters of JSON (the trace path's record is under it at its 90th
+// percentile: 342 of 780 such records of the hard set's 89 pull requests). When either side's rendering is longer, the
+// two values are read down to their first difference, as far as needed for both to fit: two lists at the first index
+// whose entries differ, two records at the one member they differ on when both hold it; `at` names where the reading
+// stopped (`trace[3]`, `tree.children[0].props`), '' at the field's value itself. Two records that differ on several
+// members, or on one only one side holds, keep those members alone and say how many agreeing ones they dropped
+// (`$equal`); their members share the bound, a short one whole. A side still too long is cut, with the marker `$cut` and
+// its full length, never silently. LEAN_BREAK=hs-witness-sides:
+// no sides read (a witness whose `where` named none keeps none, the module's exports and bindings their whole values)
+export const SIDE_LIMIT = 400;
+const ABSENT = { $absent: true };
+const sideText = (v) => JSON.stringify(v === undefined ? null : v) ?? 'null';
+const isRecordValue = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const fitsSide = (v, limit) => sideText(v).length <= limit;
+function cutSide(v, limit) {
+  if (fitsSide(v, limit)) return v;
+  const text = sideText(v); let n = limit;
+  for (;;) { const cut = { $cut: `${text.slice(0, Math.max(0, n))}…`, chars: text.length }; if (fitsSide(cut, limit) || n <= 0) return cut; n -= sideText(cut).length - limit; }
+}
+export function witnessSides(parent, candidate, limit = SIDE_LIMIT) {
+  let a = parent, b = candidate, at = '';
+  for (let depth = 0; depth < 64 && !(fitsSide(a, limit) && fitsSide(b, limit)); depth++) {
+    if (Array.isArray(a) && Array.isArray(b)) {
+      let k = 0; while (k < Math.max(a.length, b.length) && sideText(a[k]) === sideText(b[k])) k++;
+      if (k >= Math.max(a.length, b.length)) break;
+      at += `[${k}]`; a = k < a.length ? a[k] : ABSENT; b = k < b.length ? b[k] : ABSENT;
+      continue;
+    }
+    if (!isRecordValue(a) || !isRecordValue(b)) break;
+    const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => sideText(a[k]) !== sideText(b[k]));
+    if (!keys.length) break;
+    if (keys.length > 1 || !Object.hasOwn(a, keys[0]) || !Object.hasOwn(b, keys[0])) { // several members differ, or one side alone holds it: the agreeing members dropped (counted in `$equal`), each side's members share the bound
+      const equal = Object.keys(a).filter((k) => !keys.includes(k)).length, only = (o) => Object.fromEntries([...keys.filter((k) => Object.hasOwn(o, k)).map((k) => [k, o[k]]), ...(equal ? [['$equal', equal]] : [])]);
+      a = only(a); b = only(b);
+      break;
+    }
+    at += /^[A-Za-z_$][\w$]*$/.test(keys[0]) ? `${at ? '.' : ''}${keys[0]}` : `[${JSON.stringify(keys[0])}]`; a = a[keys[0]]; b = b[keys[0]];
+  }
+  return { at, parent: fitSide(a ?? null, limit), candidate: fitSide(b ?? null, limit) };
+}
+// one side within the bound: a record keeps every member, the short ones whole and the long ones cut to an equal share of
+// what is left (an operation keeps its `op` and `path` beside its cut arguments); anything else is cut as it stands
+function fitSide(v, limit) {
+  if (fitsSide(v, limit) || !isRecordValue(v)) return cutSide(v, limit);
+  const keys = Object.keys(v), out = {}; let left = limit - 2, long = keys.slice().sort((x, y) => sideText(v[x]).length - sideText(v[y]).length);
+  for (const [i, k] of long.entries()) {
+    const room = Math.floor(left / (keys.length - i)) - sideText(k).length - 2;
+    out[k] = cutSide(v[k], Math.max(room, 0)); left -= sideText(k).length + 2 + sideText(out[k]).length;
+  }
+  const fitted = Object.fromEntries(keys.map((k) => [k, out[k]]));
+  return fitsSide(fitted, limit) ? fitted : cutSide(v, limit);
+}
+// the sides of a witness whose `where` names none: the field's two values when both observations are records holding it
+// (a function's or a module's observation: `outcome`, `module`, `pending`), else the two observations themselves (a
+// sequence's step, an environment program's step, the finite exploration's trees or handler lists)
+function observedSides(w) {
+  if (!w || broken('hs-witness-sides') || (w.parent === undefined && w.candidate === undefined)) return;
+  const where = w.where ?? {};
+  if (where.parent != null || where.candidate != null) return;
+  const field = where.field ?? 'outcome', p = w.parent ?? null, c = w.candidate ?? null;
+  const keyed = isRecordValue(p) && isRecordValue(c) && (Object.hasOwn(p, field) || Object.hasOwn(c, field));
+  const pick = (o) => (keyed ? (Object.hasOwn(o, field) ? o[field] : ABSENT) : o);
+  const s = witnessSides(pick(p), pick(c));
+  if (s.parent === null && s.candidate === null) return;
+  w.where = { ...where, ...s };
+}
 function moduleDifference(sides, oP, oC) {
   const lines = (p, c) => ({ kind: 'module statement', parent: p ? siteLines(p.site) : null, candidate: c ? siteLines(c.site) : null });
   const J = JSON.stringify;
+  const bounded = (p, c) => (broken('hs-witness-sides') ? { parent: p, candidate: c } : witnessSides(p, c)); // a binding's or an export's two values, read as every witness's sides are
   if (J(oP.outcome) !== J(oC.outcome)) return { field: 'outcome', lines: lines(lastEntered(sides.parent, oP), lastEntered(sides.candidate, oC)) };
   for (const list of ['trace', 'pending']) {
     const a = oP[list], b = oC[list];
@@ -2311,13 +2380,13 @@ function moduleDifference(sides, oP, oC) {
   if (shared.length) {
     const name = shared.sort((x, y) => order(sides.parent, (s) => s.writes.includes(x)) - order(sides.parent, (s) => s.writes.includes(y)))[0];
     const writer = (side) => lastWriter(side, (s) => s.writes.includes(name));
-    return { field: 'bindings', binding: name, parent: oP.bindings[name], candidate: oC.bindings[name], lines: lines(writer(sides.parent), writer(sides.candidate)) };
+    return { field: 'bindings', binding: name, ...bounded(oP.bindings[name], oC.bindings[name]), lines: lines(writer(sides.parent), writer(sides.candidate)) };
   }
   if (J(oP.exports) !== J(oC.exports)) {
     const keys = [...new Set([...Object.keys(oP.exports ?? {}), ...Object.keys(oC.exports ?? {})])].filter((k) => J(oP.exports?.[k]) !== J(oC.exports?.[k]));
     const writes = (k) => (s) => s.exportKeys.includes(k) || s.exportKeys.includes('*');
     const key = keys.sort((x, y) => order(sides.parent, writes(x)) - order(sides.parent, writes(y)))[0];
-    return { field: 'exports', key, parent: oP.exports?.[key] ?? { $absent: true }, candidate: oC.exports?.[key] ?? { $absent: true }, lines: lines(lastWriter(sides.parent, writes(key)), lastWriter(sides.candidate, writes(key))) };
+    return { field: 'exports', key, ...bounded(oP.exports?.[key] ?? { $absent: true }, oC.exports?.[key] ?? { $absent: true }), lines: lines(lastWriter(sides.parent, writes(key)), lastWriter(sides.candidate, writes(key))) };
   }
   return null;
 }
@@ -3049,7 +3118,7 @@ async function runPairOnce(opts) {
       walkedInto(i, r);
       if (r.ask === undefined && !r.witness) { // the schedule explorer (moonshot 9): the same machine with the clock as a command, when the mount armed at most three timers
       const r2 = await recording(records, () => runSequences({ files: { parent, candidate }, roots, spec, unit, seed, inputIndex: i, ms, schedules: true, depth: Math.max(sequenceDepth, 2), breadth: sequenceBreadth, handlers: handlerRun })); schedulesRun.set(r, r2); walkedInto(i, r2);
-        if (r2.witness) return { verdict: 'WITNESS', unit, witnesses: [{ ...r2.witness, schedule: true }], bound: { ...bound, schedules: { timers: r2.timers, paths: r2.paths, orders: 'every order Node allows of the timers due at one instant (two timeouts or intervals keep their arm order), up to three' } }, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } };
+        if (r2.witness) return { verdict: 'WITNESS', unit, witnesses: [{ ...r2.witness, schedule: true, ...(broken('hs-witness-sides') ? {} : { where: { field: 'sequence', command: r2.witness.sequence[r2.witness.step] ?? 'unmount' } }) }], bound: { ...bound, schedules: { timers: r2.timers, paths: r2.paths, orders: 'every order Node allows of the timers due at one instant (two timeouts or intervals keep their arm order), up to three' } }, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } };
         if (r2.ask) bound.schedulesAsk = r2.ask; else bound.schedules = { timers: r2.timers ?? 0, paths: r2.paths, orders: 'every order Node allows of the timers due at one instant (two timeouts or intervals keep their arm order), up to three' };
       }
       if (r.ask) return { verdict: 'ASK', reason: `input ${i}: ${r.ask}`, unit, bound };

@@ -1,0 +1,12 @@
+{
+ "why": "Lane hs-witness-sides (design/hs-witness-sides.md). The module's default export, a record longer than SIDE_LIMIT, changes one member (retries 3 to 4): the module unit's exports differ, and moduleDifference named the export with its two whole values (each past the bound). With the rule the two values are read down to the one member they differ on (`at` retries): 3 and 4. LEAN_BREAK=hs-witness-sides: the whole records, past the bound, red.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "pr": {
+  "rows": [
+   { "file": "index.ts", "unit": "(module)", "verdict": "WITNESS", "sides": { "field": "exports", "parent": "3", "candidate": "4" } }
+  ]
+ },
+ "prOnly": true
+}
