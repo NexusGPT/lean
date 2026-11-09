@@ -1,0 +1,25 @@
+{
+ "why": "lane hs-writer-stops (design/hs-writer-stops.md): visitNamed hands its own input `node` (typed any, read member by member, so lean draws a handle and the test restates it as the literal of its reads, `input_arg0`) to the function it is handed, `onMatch`. The case that takes the `names[name]` branch calls the spy with that handle; before, the spy's call was asserted with lean's handle (`{ $fake: 'arg0' }`), a value of the world (usableCase/handedBody `world`), the case was refused and lines 7 and 8 were below the bar. The spy's call is now asserted with the literal the test passes, the same object: a test is proposed that completes every statement. LEAN_BREAK=hs-writer-stops-callback-args: no test, as before.",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "visitNamed",
+   "verdict": "NEW",
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "text": "expect(onMatch).toHaveBeenNthCalledWith(1, input_arg0, ",
+     "statements": {
+      "missed": [],
+      "unreached": []
+     },
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  }
+ ]
+}

@@ -1439,8 +1439,13 @@ export function handedBody(c, { binding, dialect, isAsync, handedParams = null, 
     let name = base; for (let j = 2; used.has(name) || used.has(`${name}Calls`); j++) name = `${base}${j}`;
     used.add(name); used.add(`${name}Calls`); shared.spies.set(cb.path, name);
   }
+  // (lane hs-writer-stops, design/hs-writer-stops.md) a handle the case restates (an input's, the receiver's, one the world
+  // made) that the unit hands a spied callback is the same object the test built: the spy's call is asserted with that
+  // literal's name, as a drive's argument is (hs-drive-args). LEAN_BREAK=hs-writer-stops-callback-args: lean's handle there,
+  // a value of the world, as before
+  const restated = broken('hs-writer-stops-callback-args') ? [] : [...new Set([...(c.handles ?? inputHandles([...c.args, ...(c.receiver?.args ?? [])], new Set(callbacks.map((x) => x.path))) ?? []), ...(c.made ?? [])])];
   for (const cb of callbacks) {
-    const name = shared.spies.get(cb.path), threw = (x) => Object.hasOwn(x, 'threw'), answers = cb.calls.map((x) => (threw(x) ? null : src(x.returned))), argsOf = (x) => x.args.map((a) => src(a));
+    const name = shared.spies.get(cb.path), threw = (x) => Object.hasOwn(x, 'threw'), answers = cb.calls.map((x) => (threw(x) ? null : src(x.returned))), argsOf = (x) => (restated.length ? inputArgs(x.args, restated) : x.args).map((a) => src(a));
     const thrown = cb.calls.some(threw), thunks = () => cb.calls.map((x, j) => (threw(x) ? `() => { throw ${answerSource(x.threw)}; }` : `() => ${answers[j]}`)); // (lane hs-drive-args) a call lean's fake faulted throws in the spy
     if (expectStyle) {
       pre.push(`const ${name} = ${dialect === 'jest' ? 'jest' : 'vi'}.fn()${cb.calls.map((x, j) => (threw(x) ? `.mockImplementationOnce(() => { throw ${answerSource(x.threw)}; })` : `.mockReturnValueOnce(${answers[j]})`)).join('')};`);
