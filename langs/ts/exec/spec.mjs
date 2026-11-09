@@ -43,6 +43,8 @@ export function argsFor(signature, drawn) {
   return rest < 0 || rest >= drawn.length ? drawn : [...drawn.slice(0, rest), ...drawn[rest]];
 }
 
+// (lane hs-typed-world) the project files whose package imports are typed, and the shape nodes they may take
+const REACHED_FILES = 200, REACHED_BUDGET = 8000, REACHED_DEPTH = 3, SITES = 24;
 export function specOf(file, unitName, opts = {}) {
   const { sf, checker, program } = opts.loaded ?? loadProgram(file, { project: opts.project ?? true });
   const fns = topLevelFunctions(sf);
@@ -428,13 +430,57 @@ export function specOf(file, unitName, opts = {}) {
   // the receiver's fields and methods, and every fake module's imported members, typed the same way
   const receiver = u.cls ? spec(checker.getTypeAtLocation(u.cls.name)) : null;
   const imports = {};
-  for (const st of sf.statements) {
-    if (!ts.isImportDeclaration(st) || !st.importClause || !ts.isStringLiteral(st.moduleSpecifier)) continue;
-    const members = {};
-    const add = (name, node) => { const row = hookTable().hooks.find((h) => h.package === st.moduleSpecifier.text && h.hook === name); if (row) { members[name] = { kind: 'method', returns: hookRecordSpec(row), hook: row.hook }; return; } try { const t = checker.getTypeAtLocation(node); const sg = checker.getSignaturesOfType(t, ts.SignatureKind.Call); members[name] = sg.length ? { kind: 'method', returns: spec(sg[0].getReturnType(), 1) } : { kind: 'field', spec: spec(t, 1), optional: false }; } catch {} };
+  // (lane hs-typed-world, design/hs-typed-world.md) what a call of an imported binding answers: the return type of the
+  // signature the checker resolved at the file's first call of it (the overload whose parameters admit the arguments,
+  // its generics instantiated by them), else the declared first signature's (a binding the file never calls, or a call
+  // the checker cannot resolve). LEAN_BREAK=hs-typed-world-resolved: the declared first signature's, as before.
+  // One member called at several places answers each by its own place (`defineStore('ui', setup)` in one store's file and
+  // `defineStore('root', setup2)` in another's make two different stores): every call is a `site` of the member,
+  // `{ file, args: [[index, value]...], returns }`, its file the calling source file's path (null for the unit's own
+  // file, which each side loads under its own name), `args` the arguments the checker types as a literal (a string,
+  // number or boolean constant, an enum member). fake.mjs siteReturns answers a call by the sites of the file whose code
+  // makes it, the first whose literal arguments the call's own equal, else that file's first; a call from no site's file
+  // answers `returns`. At most SITES sites a member, one per file and literal arguments
+  const callsIn = new Map(); // a source file -> (a binding's symbol -> its calls in the file, in source order)
+  const callsOf = (file, id) => {
+    if (!callsIn.has(file)) {
+      const m = new Map();
+      const w = (n) => { if (ts.isCallExpression(n) && ts.isIdentifier(n.expression)) { let s = null; try { s = checker.getSymbolAtLocation(n.expression); } catch { s = null; } if (s) { if (!m.has(s)) m.set(s, []); m.get(s).push(n); } } ts.forEachChild(n, w); };
+      w(file); callsIn.set(file, m);
+    }
+    let s = null; try { s = checker.getSymbolAtLocation(id); } catch { s = null; }
+    return s ? callsIn.get(file).get(s) ?? [] : [];
+  };
+  const resolvedReturn = (call) => { let r = null; try { r = checker.getResolvedSignature(call)?.getReturnType(); } catch { r = null; } return r && !(r.flags & TF.Any && r.intrinsicName === 'error') ? r : null; };
+  const literalArgs = (call) => { const out = []; call.arguments.forEach((a, i) => { let t = null; try { t = checker.getTypeAtLocation(a); } catch { t = null; } if (!t) return; if (t.flags & (TF.StringLiteral | TF.NumberLiteral)) out.push([i, t.value]); else if (t.flags & TF.BooleanLiteral) out.push([i, t.intrinsicName === 'true']); }); return out; };
+  const callMember = (file, id, sg, depth, member = null) => {
+    if (broken('hs-typed-world-resolved')) return member ?? { kind: 'method', returns: spec(sg[0].getReturnType(), depth) };
+    const calls = callsOf(file, id);
+    const out = member ?? { kind: 'method', returns: spec((calls.length && resolvedReturn(calls[0])) || sg[0].getReturnType(), depth) };
+    const at = file === sf ? null : file.fileName;
+    for (const call of calls) {
+      if ((out.sites?.length ?? 0) >= SITES) break;
+      const args = literalArgs(call);
+      const key = JSON.stringify(args); if (out.sites?.some((x) => x.file === at && JSON.stringify(x.args) === key)) continue;
+      const r = resolvedReturn(call); if (!r) continue;
+      (out.sites ??= []).push({ file: at, args, returns: spec(r, depth) });
+    }
+    return out;
+  };
+  // the members of a module one file's import declaration binds, typed at that file (its calls, its names)
+  const importedMembers = (file, st, members, depth = 1) => {
+    const add = (name, node) => { const had = Object.hasOwn(members, name) ? members[name] : null; if (had && (had.kind !== 'method' || had.hook)) return; const row = hookTable().hooks.find((h) => h.package === st.moduleSpecifier.text && h.hook === name); if (row) { if (!had) members[name] = { kind: 'method', returns: hookRecordSpec(row), hook: row.hook }; return; } try { const t = checker.getTypeAtLocation(node); const sg = checker.getSignaturesOfType(t, ts.SignatureKind.Call); if (sg.length) members[name] = callMember(file, node, sg, depth, had); else if (!had) members[name] = { kind: 'field', spec: spec(t, depth), optional: false }; } catch {} }; // a member typed already (a nearer file's, an earlier declaration's) keeps its answer and takes this file's sites
     if (st.importClause.name) add('default', st.importClause.name);
     const nb = st.importClause.namedBindings;
     if (nb && ts.isNamedImports(nb)) for (const el of nb.elements) add((el.propertyName ?? el.name).text, el.name);
+  };
+  for (const st of sf.statements) {
+    if (!ts.isImportDeclaration(st) || !st.importClause || !ts.isStringLiteral(st.moduleSpecifier)) continue;
+    // (lane hs-typed-world) two declarations importing one module (`import { a } from 'm'` and later `import { b } from
+    // 'm'`) bind members of the same module: both are typed (LEAN_BREAK=hs-typed-world-merge: the last declaration's only)
+    const prior = broken('hs-typed-world-merge') ? null : imports[st.moduleSpecifier.text]?.members;
+    const members = prior ?? {};
+    importedMembers(sf, st, members);
     if (Object.keys(members).length) imports[st.moduleSpecifier.text] = { kind: 'service', name: st.moduleSpecifier.text, members };
   }
   const returns = spec(rt);
@@ -516,6 +562,40 @@ export function specOf(file, unitName, opts = {}) {
     }
     if (has) branded = { required: ctor ? ctor.parameters.filter((p) => !p.questionToken && !p.initializer && !p.dotDotDotToken).length : 0 };
   }
+  // (lane hs-typed-world) a package the unit reaches through a project file it loads (the unit's file imports a hook
+  // file, which imports `swr`): the loaded file's code calls the package's fake (env.module, keyed by the specifier), so
+  // its members are typed at that file's import, as the unit file's own are at its: the files of the project the
+  // unit's file reaches by import and re-export declarations, in breadth-first order (at most REACHED_FILES), a member
+  // a nearer file typed kept. Only a package specifier (not a relative one, whose meaning is the importing file's) is
+  // typed, and only one the checker resolves to declarations outside the project's own sources (a package's, an
+  // ambient module's): a specifier that names a project file is loaded as code. Its members' names count as named.
+  // LEAN_BREAK=hs-typed-world-reached: the unit file's imports only, as before
+  if (!broken('hs-typed-world-reached')) {
+    const own = (f) => !!f && !f.isDeclarationFile && !/[\\/]node_modules[\\/]/.test(f.fileName);
+    const moduleFile = (spec) => { try { const s = checker.getSymbolAtLocation(spec); const d = s?.valueDeclaration ?? s?.declarations?.[0]; return d ? d.getSourceFile() : null; } catch { return null; } };
+    const queue = [sf], reached = new Set([sf]);
+    for (let i = 0; i < queue.length && reached.size < REACHED_FILES; i++) for (const st of queue[i].statements) {
+      if (!(ts.isImportDeclaration(st) || ts.isExportDeclaration(st)) || !st.moduleSpecifier || !ts.isStringLiteral(st.moduleSpecifier)) continue;
+      const f = moduleFile(st.moduleSpecifier);
+      if (own(f) && !reached.has(f) && reached.size < REACHED_FILES) { reached.add(f); queue.push(f); }
+    }
+    const saved = budget; budget = REACHED_BUDGET; // read after every shape of the unit's own (so none of them is a reference into a shape read here), in a budget of their own
+    for (const file of queue.slice(1)) {
+      let names = false;
+      for (const st of file.statements) {
+        if (!ts.isImportDeclaration(st) || !st.importClause || st.importClause.isTypeOnly || !ts.isStringLiteral(st.moduleSpecifier)) continue;
+        const name = st.moduleSpecifier.text;
+        if (/^[./]/.test(name) || own(moduleFile(st.moduleSpecifier))) continue;
+        if (!names) { names = true; const w = (n) => { if (ts.isIdentifier(n)) named.add(n.text); ts.forEachChild(n, w); }; w(file); }
+        const members = imports[name]?.members ?? {};
+        importedMembers(file, st, members, REACHED_DEPTH);
+        if (Object.keys(members).length) imports[name] = { kind: 'service', name, members };
+      }
+      if (budget <= 0) break;
+    }
+    budget = saved;
+  }
+  for (const m of Object.values(imports)) for (const x of Object.values(m.members ?? {})) if (x?.sites && x.sites.length < 2) delete x.sites; // one place: its answer is the member's returns
   // only the shapes a `ref` points at are emitted; a shape is written inline where it first occurs
   const used = new Set(); const mark = (x) => { if (!x || typeof x !== 'object') return; if (Array.isArray(x)) return x.forEach(mark); if (x.kind === 'ref' && !used.has(x.key)) { used.add(x.key); mark(defs[x.key]); } for (const v of Object.values(x)) mark(v); };
   mark(params); mark(returns); mark(receiver); mark(imports);

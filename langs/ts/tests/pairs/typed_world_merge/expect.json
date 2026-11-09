@@ -1,0 +1,9 @@
+{
+  "why": "lane hs-typed-world (exec/spec.mjs specOf, the unit file's imports; design/hs-typed-world.md). The unit's file imports `count` and `limit` from one package in two declarations; both answer numbers, and the change shows only when both are positive: WITNESS. On 93f902317f the second declaration's members replaced the first's, so `count()` took the untyped menu (never a positive number): PASS-bounded. LEAN_BREAK=hs-typed-world-merge: the same.",
+  "laneBOnly": true,
+  "project": "tsconfig.json",
+  "scope": [],
+  "equal": {},
+  "b": { "budget": "WITNESS" },
+  "break": [{ "mechanism": "hs-typed-world-merge", "b": { "budget": "PASS-bounded" } }]
+}

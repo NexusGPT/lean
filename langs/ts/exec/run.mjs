@@ -1929,8 +1929,12 @@ function workerReads(opts) {
   // the packages the trees' code resolves: module resolution (Node's and TypeScript's, @types included) looks in the
   // node_modules folder of every folder from the file up to the root, and such a folder may be a link out of the tree
   // (a checkout whose dependencies live in another checkout or a shared store); without it the child loads no
-  // declaration and no package that the command line's run loads, and reads the unit at other types
-  for (const p of [...read]) {
+  // declaration and no package that the command line's run loads, and reads the unit at other types. (lane hs-typed-world)
+  // The walk starts at each side's file, not at its tree only: a package folder of the tree that is not at its root
+  // (`client/node_modules` beside the client's package.json, a link to an install outside the checkout) is one of them.
+  // LEAN_BREAK=hs-typed-world-reads: from the trees only, as before (that link's target unreadable: no package's types)
+  const files = broken('hs-typed-world-reads') ? [] : [opts.parent, opts.candidate].filter(Boolean).map((f) => path.dirname(path.resolve(f)));
+  for (const p of [...read, ...files]) {
     if (p === leanSources) continue;
     for (let d = p; ; d = path.dirname(d)) { const nm = path.join(d, 'node_modules'); if (fs.existsSync(nm)) read.add(nm); if (path.dirname(d) === d) break; }
   }

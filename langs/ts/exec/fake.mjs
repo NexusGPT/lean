@@ -12,6 +12,8 @@
 // diverges on the trace.
 import { createHash } from 'node:crypto';
 import vm from 'node:vm';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { generator, worldTurn } from './gen.mjs';
 import { modelAt } from './fakes/index.mjs';
 import * as behavioural from './fakes/web/index.mjs';
@@ -443,7 +445,7 @@ export class Environment {
           for (const [a, tag] of cbs) if (env.knownCallables && !/^class\s/.test(Function.prototype.toString.call(a))) env.knownCallables.push({ path: path + tag, fn: a }); // a callback handed to the environment: a program may fire it again
           for (const [a, tag, at, key] of cbs) if (a.length <= 2 && !/^class\s/.test(Function.prototype.toString.call(a))) runHanded(env, path, a, tag, at, key, entry);
         }
-        const answer = tspec && tspec.kind === 'method' ? env.typed(`${path}()#${k}`, tspec.returns) : env.answer(`${path}()#${k}`); // the declared return type answers, else the varied answer
+        const answer = tspec && tspec.kind === 'method' ? env.typed(`${path}()#${k}`, siteReturns(tspec, args)) : env.answer(`${path}()#${k}`); // the declared return type answers, else the varied answer
         env.callAnswers?.set(`${path}()#${k}`, { value: answer, wrote });
         return answer;
       },
@@ -460,6 +462,28 @@ export class Environment {
   // the module fake: `require('x')` gives a fake whose members are fakes; default export is itself
   // a library with a fake (exec/fakes/lib, design/w2d-library-rows.md) answers with its behavioural module; LEAN_LIBRARY_FAKES=0 keeps the proxy
   module(name) { return libraryFake(this, name) ?? this.fake(`module:${name}`, this.shapes?.imports?.[name] ?? null); }
+}
+
+// (lane hs-typed-world, design/hs-typed-world.md) the answer type of a call of a typed member that the program calls at
+// several places (spec.mjs callMember `sites`): the sites of the file whose code makes the call (the nearest frame of
+// the call's stack outside lean's own code: a project file lean loaded, named by the absolute path it was compiled under; any
+// other file is the unit's own, which each side loads under its own name, so both sides take its sites alike), the
+// first whose literal arguments the call's own arguments equal, else that file's first; with no site of the file, the
+// member's returns. LEAN_BREAK=hs-typed-world-sites: the member's returns on every call
+const LEAN_CODE = path.dirname(path.dirname(fileURLToPath(import.meta.url))); // langs/ts
+const OWN_CODE = ['exec', 'vendor', 'translate'].map((d) => path.join(LEAN_CODE, d) + path.sep); // lean's own code loaded by path (its modules load as file: URLs, never absolute paths); a pair's files under tests/ are a program's
+function callerFile() {
+  const limit = Error.stackTraceLimit, prepare = Error.prepareStackTrace;
+  let frames = [];
+  try { Error.stackTraceLimit = 40; Error.prepareStackTrace = (_, fs) => fs; frames = new Error().stack; } catch { frames = []; } finally { Error.stackTraceLimit = limit; Error.prepareStackTrace = prepare; }
+  for (const f of Array.isArray(frames) ? frames : []) { let n = null; try { n = f.getFileName(); } catch { n = null; } if (!n || !path.isAbsolute(n) || OWN_CODE.some((d) => n.startsWith(d))) continue; return n; }
+  return null;
+}
+function siteReturns(tspec, args) {
+  if (!tspec.sites || broken('hs-typed-world-sites')) return tspec.returns;
+  const from = callerFile();
+  const here = tspec.sites.filter((x) => x.file === (from && tspec.sites.some((y) => y.file === from) ? from : null));
+  return (here.find((x) => x.args.every(([i, v]) => args[i] === v)) ?? here[0])?.returns ?? tspec.returns;
 }
 
 // (lane w9al) The answers of the world, as a test restates them (new-unit.mjs runNew, new-test.mjs stubsOf): while

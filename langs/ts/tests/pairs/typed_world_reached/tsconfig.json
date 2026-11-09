@@ -1,0 +1,1 @@
+{ "compilerOptions": { "strict": true, "target": "es2022", "module": "commonjs", "esModuleInterop": true }, "files": ["kit.d.ts", "hooks.ts", "parent.ts", "candidate.ts"] }
