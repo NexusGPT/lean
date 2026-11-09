@@ -941,7 +941,8 @@ function inputsOf(c, D, before, targets, out, typed = false) {
       const segs = a.segs; let node = tree;
       for (const sgm of a.op === 'list' ? segs : segs.slice(0, -1)) { const next = node.$node[sgm] ??= { $node: {}, $path: pathOf(node.$path, sgm) }; if (!next.$node) throw new Error(`${a.path}: a member read both as a value and through`); node = next; }
       if (a.op === 'list') { node.$size = Math.max(node.$size ?? 0, a.size); continue; }
-      if (a.op === 'coerce') { for (const sgm of segs) { node = node.$node[sgm] ??= { $node: {}, $path: pathOf(node.$path, sgm) }; if (!node.$node) throw new Error(`${a.path}: a member read both as a value and coerced`); } (node.$coerce ??= []).push(a); out.stubs++; continue; } // (lane hs-coerced-handles)
+      if (a.op === 'coerce') { for (const sgm of broken('hs-thrown-class-nested-coerce') ? segs : segs.slice(-1)) { // (lane hs-thrown-class) the walk above holds every segment but the last: the coerced node is the last one below it (LEAN_BREAK=hs-thrown-class-nested-coerce: every segment again, the node's path doubled, as before)
+        node = node.$node[sgm] ??= { $node: {}, $path: pathOf(node.$path, sgm) }; if (!node.$node) throw new Error(`${a.path}: a member read both as a value and coerced`); } (node.$coerce ??= []).push(a); out.stubs++; continue; } // (lane hs-coerced-handles)
       const last = segs.at(-1), have = node.$node[last];
       if (a.held) { if (have && !have.$node) throw new Error(`${a.path}: a member read both as a value and as a handle`); if (!have) { node.$node[last] = { $node: {}, $path: pathOf(node.$path, last) }; out.stubs++; } continue; } // (lane w9ec) a handle held unread
       if (a.op === 'get') { if (have && !Object.hasOwn(have, '$value')) throw new Error(`${a.path}: a member read both as a value and as a handle`); if (!have) { node.$node[last] = { $value: a.shown.returns }; out.stubs++; } }
