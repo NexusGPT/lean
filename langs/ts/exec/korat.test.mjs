@@ -55,3 +55,24 @@ test('a Map whose values are records: the values drawn from the pool, the argume
   assert.notEqual([...a[0].values()][0], [...b[0].values()][0], 'two builds share an object');
   assert.deepEqual([...a[0].keys()], [...b[0].keys()], 'two builds draw different keys');
 });
+
+// (lane w9g23) the time budget: a wide spec (24 parameters of a two-slot record, k 2) has more assignments than the
+// budget admits; with a budget of 30 ms the walk stops (`stopped: 'time'`) well inside a second and still hands out
+// builders; under LEAN_BREAK=hs-heap-budget (the test runs itself in a child with it) the walk runs to its counts
+test('the time budget: a wide spec stops at the budget with builders in hand; under its break it runs to the counts', async () => {
+  const wide = { params: Array.from({ length: 24 }, (_, i) => ({ name: 'p' + i, spec: tagRef })), defs };
+  const t0 = performance.now();
+  const h = enumerateHeaps(wide, 2, 1, 48, 20000, { ms: 30 });
+  const took = performance.now() - t0;
+  assert.equal(h.stopped, 'time');
+  assert.ok(h.builders.length >= 1, 'builders made before the stop: ' + h.builders.length);
+  assert.ok(took < 1000, 'stopped in ' + Math.round(took) + ' ms');
+  assert.ok(h.assignments < 20000 && h.builders.length < 48, 'stopped by time, not by a count: ' + h.assignments + ' assignments, ' + h.builders.length + ' builders');
+  if (!process.env.LEAN_BREAK) {
+    const { execFileSync } = await import('node:child_process');
+    const out = execFileSync(process.execPath, ['--input-type=module', '-e', `import { enumerateHeaps } from ${JSON.stringify(new URL('./korat.mjs', import.meta.url).href)}; const str = { kind: 'string' }, nul = { kind: 'null' }, tagRef = { kind: 'ref', key: 'Tag' }; const defs = { Tag: { kind: 'record', fields: { name: { spec: str, optional: false }, next: { spec: { kind: 'union', options: [tagRef, nul] }, optional: false } } } }; const h = enumerateHeaps({ params: Array.from({ length: 24 }, (_, i) => ({ name: 'p' + i, spec: tagRef })), defs }, 2, 1, 48, 20000, { ms: 30 }); console.log(JSON.stringify({ stopped: h.stopped ?? null, builders: h.builders.length, assignments: h.assignments }));`], { env: { ...process.env, LEAN_BREAK: 'hs-heap-budget' }, encoding: 'utf8', timeout: 120000 });
+    const r = JSON.parse(out.trim().split('\n').pop());
+    assert.equal(r.stopped, null, 'under the break the time stop is off');
+    assert.ok(r.assignments >= 20000 || r.builders >= 48, 'under the break the walk ends on a count: ' + JSON.stringify(r));
+  }
+});
