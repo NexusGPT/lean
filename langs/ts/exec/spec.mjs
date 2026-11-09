@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
-import { proposeParams, contractOf, withdrawnBy } from './proposed.mjs';
+import { proposeParams, contractOf, withdrawnBy, untypedParams } from './proposed.mjs';
 import { writerMeets } from './compared.mjs'; // (lane hs-writer-meets) the values the unit compares a member read with
 import { constructedState } from './instances.mjs'; // (lane hs-constructed-receiver)
 
@@ -290,6 +290,12 @@ export function specOf(file, unitName, opts = {}) {
   // a caller's type written by inference in a JavaScript file holds `any` where the file declares nothing: a leaf of
   // every value there, as the parameter itself was (an unresolved name and a cut type keep their own reading)
   const anyLeaves = (x, d = 0) => { if (!x || typeof x !== 'object' || d > 12) return x; if (x.kind === 'opaque' && !x.unresolved && !x.cut && !x.name) x.all = true; for (const v of Object.values(x)) if (v && typeof v === 'object') anyLeaves(v, d + 1); return x; };
+  // (lane hs-newcode-tests, design/hs-newcode-tests.md) a parameter of a JavaScript unit that declares no type but binds a
+  // pattern (`{ port, out, raw = false }`): the checker reads the pattern's names as a record of `any` members (a default's
+  // own type aside). The file declares nothing at those members, so each admits every value, as an undeclared parameter
+  // bound to a name does (declaredParams' `all` above). LEAN_BREAK=hs-newcode-tests-pattern-any: those members stay opaque,
+  // every draw 'unknown', and no input of the unit is admitted
+  if (!broken('hs-newcode-tests-pattern-any')) for (const i of untypedParams(sf, u)) { if (i < declaredParams.length && !declaredParams[i].rest && !ts.isIdentifier(u.params[i].name)) declaredParams[i] = { ...declaredParams[i], spec: anyLeaves(structuredClone(declaredParams[i].spec)) }; }
   // (lane w9cl2, design/w9cl2-proposal-constraints.md) a proposal never changes what the program declares or accepts: a
   // parameter whose position holds a contract (an overridden or implemented member, a typed slot, a declaration file)
   // takes the contract's type, or keeps its previous reading when the contract declares none (exec/proposed.mjs
