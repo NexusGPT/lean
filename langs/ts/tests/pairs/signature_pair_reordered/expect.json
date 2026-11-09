@@ -1,0 +1,17 @@
+{
+ "why": "(lane hs-signature-pair, design/hs-signature-pair.md) tag reorders its two parameters, of two types, and adds an optional third; its body is the same. No caller keeps its calls (each shared position has another written type), so lane B draws the candidate's (label, count, note) and hands the parent count and label by name: both sides compute the same (PASS-bounded). On 93f902317f and under LEAN_BREAK=hs-signature-pair the parent took the candidate's arguments by position (`label.repeat` of a number): WITNESS. A swap of two names of one type stays by position, an unchanged caller's view (design/rename-interface.md, pair rename_parameter's diff).",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "tag": "PASS-bounded"
+ },
+ "break": [
+  {
+   "mechanism": "hs-signature-pair",
+   "b": {
+    "tag": "WITNESS"
+   }
+  }
+ ]
+}

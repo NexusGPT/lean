@@ -32,7 +32,7 @@ import { flowStripped, holdsJsx } from './flow-syntax.mjs'; // (lane w9ea) a Jav
 import { ts, loadProgram, onProgramReading, programReadings, topLevelFunctions, aliasTarget, literalMemberUnits, enclosingUnitName, MODULE_UNIT, moduleStatements, fileClassFieldsDefine } from '../common.mjs';
 import { makeRng, Environment, JSON_TEXTS, render, renderTree, renderDrawn, programConstructor, programBuilt, BudgetError, promiseName, withSite, rememberFunctionSource, setRoots, bindRealm, ownFunction, resetEscapes, openEscapes, closeEscapes, escapeEntry, escapeKey, undecidedDrives, undrivenOf, pauseEscapes, resumeEscapes, canonHandles , enterWorld, behaviouralGlobals } from './fake.mjs';
 import { specOf, findValues, readValues, argsFor, fits } from './spec.mjs';
-import { inputsFor, aliasInputs, knownInput, knownLength, walkLength, applyCallTemplate } from './gen.mjs';
+import { inputsFor, aliasInputs, knownInput, knownLength, walkLength, applyCallTemplate, signatureMap, parentDraws, mappedArgs } from './gen.mjs';
 import { attachFixtures, guardLiterals, templateInputs, MAX_CALLS as FIXTURE_CALLS } from './fixtures.mjs'; // (lane hs-fixture-inputs) the package's tests' and fixtures' literal values (design/hs-fixture-inputs.md)
 import { enumerateHeaps } from './korat.mjs';
 import { runNew } from './new-unit.mjs';
@@ -2153,8 +2153,31 @@ export function inputPlan(parent, candidate, unit, { project = true, seed = 1, v
   if (!broken('hs-state-json-texts')) { const parsedBy = [parent, candidate].map((f) => parsedJsonKeys(f, unit)); if (parsedBy.some(Boolean)) { for (const v of JSON_TEXTS) if (!spec.strings.includes(v)) spec.strings.push(v); Object.defineProperty(spec, 'jsonKeys', { value: [...new Set(parsedBy.flat().filter((k) => k && k !== '*'))], enumerable: false }); } } // (lane hs-state) a unit that parses JSON meets JSON texts (parsedJsonKeys)
   const heaps = enumerateHeaps(spec, 2, seed); // the small heaps of the unit's record shapes, enumerated once; a builder makes a fresh copy per side
   spec.walkFrom = heaps.builders.length; // the generated inputs walk the compared boundaries from the first one after the enumerated heaps
-  return { spec, heaps, draw: (i, env) => { const inputs = i < heaps.builders.length ? heaps.builders[i](env) : aliasInputs(inputsFor(spec, seed, i, env), spec, seed, i); enterWorld(env, spec, i, inputs); return inputs; } }; // a full-world input after the draw (fake.mjs enterWorld)
+  const signature = broken('hs-signature-pair') ? null : sideSignature(parent, candidate, unit, { project }); // (lane hs-signature-pair) the parent's arguments by name when the declarations differ
+  return { spec, heaps, signature, draw: (i, env) => { const inputs = i < heaps.builders.length ? heaps.builders[i](env) : aliasInputs(inputsFor(spec, seed, i, env), spec, seed, i); enterWorld(env, spec, i, inputs); return inputs; } }; // a full-world input after the draw (fake.mjs enterWorld)
 }
+// (lane hs-signature-pair, design/hs-signature-pair.md) the two declarations' parameter lists, read as written, and the
+// parent's arguments derived from the candidate's by name (gen.mjs signatureMap); null when the lists agree. A parameter
+// the parent alone declares (or a key only its pattern reads) is drawn by the parent's own declared type: the parent's
+// spec as declared (not shaped by reads: spec.mjs merges the other version's reads by position, which a changed list
+// shifts, and a shaped spec no longer marks an unresolved name). A required one whose type is a name the
+// program cannot resolve, or a parent spec lean cannot read, leaves the map not total: the parent takes the candidate's
+// arguments by position as before, and the record says why
+const paramForms = (file, unit) => {
+  const sf = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, /x$/.test(file) ? ts.ScriptKind.TSX : /\.[cm]?jsx?$/.test(file) ? ts.ScriptKind.JS : ts.ScriptKind.TS);
+  const u = topLevelFunctions(sf).get(unit); if (!u) return null;
+  return [...u.params].map((p) => ({ name: ts.isIdentifier(p.name) ? p.name.text : null, keys: ts.isObjectBindingPattern(p.name) ? p.name.elements.map((e) => (e.propertyName ?? e.name).getText(sf)) : null, optional: !!p.questionToken || !!p.initializer, rest: !!p.dotDotDotToken, type: p.type ? p.type.getText(sf) : null, text: p.name.getText(sf) }));
+};
+function sideSignature(parent, candidate, unit, { project }) {
+  let sig; try { const P = paramForms(parent, unit), C = paramForms(candidate, unit); sig = P && C ? signatureMap(P, C) : null; } catch { return null; }
+  if (!sig || !sig.total || !sig.map.some((m) => m.drawn || m.keys)) return sig;
+  let ps = null; try { ps = specOf(parent, unit, { project }); } catch (e) { return { ...sig, total: false, why: `the parent's declaration could not be read: ${String(e && e.message).slice(0, 120)}` }; }
+  const undrawable = sig.map.filter((m, k) => m.drawn && !m.optional && (!ps.params[k] || ps.params[k].spec?.unresolved)).map((m) => m.param);
+  if (undrawable.length) return { ...sig, total: false, why: `the parent alone declares ${undrawable.map((x) => `\`${x}\``).join(', ')} with no type lean can draw` };
+  return Object.defineProperty(sig, 'spec', { value: ps, enumerable: false }); // the parent's spec stays out of the record
+}
+// the record of the map (bound.signature): per parent parameter where its value comes from
+const signatureRecord = (sig) => ({ total: sig.total, ...(sig.why ? { why: sig.why } : {}), typesAgree: sig.typesAgree, parameters: sig.map.map((m) => ({ parent: m.param, ...(m.from !== null ? { from: m.from, by: m.by } : { drawn: "the parent's declared type" }), ...(m.keys ? { keysDrawn: m.keys } : {}) })), ...(sig.dropped.length ? { candidateOnly: sig.dropped } : {}), comparison: sig.total ? 'the candidate\'s draw on the candidate; the parent\'s arguments derived from it by name' : 'the candidate\'s draw on both sides by position (no total map)' });
 // ----- the module unit (common.mjs MODULE_UNIT, design/module-unit.md) -----
 // Its call is the module's evaluation, as the loader runs it for every unit (the world answers with handles while a module
 // loads); input i is the environment's seed (the clock, random), the same on both sides. The observation: the outcome (the
@@ -2570,6 +2593,7 @@ async function runPairOnce(opts) {
       const typed = recipe?.changes.length && !broken('w9l-typed') ? spec.params.every((p, k) => k >= inputs.length || fits(p.spec, inputs[k], spec.defs, 0, true)) : false; // a search's change keeps a draw its declared types admit admitted: each leaf fits its own type, the whole value must still fit (a tag set to another member of a union whose fields it then lacks is no input of the type)
       if (recipe && !applyRecipe(inputs, recipe)) { harnessAsk = `search: a change of input ${i} did not apply`; break; }
       if (typed && !spec.params.every((p, k) => k >= inputs.length || fits(p.spec, inputs[k], spec.defs, 0, true))) { harnessAsk = `search: a change of input ${i} leaves its declared type`; break; } // the first inputs are the enumerated small heaps (stage 2: every sharing and cycle of the record shapes over a pool of two objects per shape, one input per non-isomorphic graph), then the i-th seeded input set, which may share objects between positions of one shape (stage 1)
+      if (name === 'parent' && plan.signature?.total) { const extra = parentDraws(plan.signature, seed, j >= 0 ? j : n + i, env), call0 = u.call; u.call = (args) => call0(mappedArgs(plan.signature, args, extra)); } // (lane hs-signature-pair) the parent's call takes its own arguments, derived by name from the input (gen.mjs signatureMap); the input both sides are observed on stays the candidate's
       env.factLog = aside ? {} : factSides[name]; // from here the side's call sites are recorded (callee-trace.mjs): the unit's run, never its load or its draw
       env.argPool = inputs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake); // handles the unit was handed: a generated key or member may be one of them
       sides[name] = { env, unit: u, state: exportsObj.__lean_state, inputs, args: snapshot(env, inputs), drawn: renderDrawn(inputs), ...(j < 0 ? { observed: observedTag(i) } : { nextInputs: () => inputsFor(spec, seed, j + 1, env, 'next') }) }; // the input as drawn, rendered before either side runs: the witness's args (a call may write its arguments); (lane w9cz) an observed input names its test; (lane w9du) nextInputs: the arguments of the draw after this one, a hook's next render (rerenderHook)
@@ -2828,6 +2852,7 @@ async function runPairOnce(opts) {
   }
   const bound = { n, seed, ms, reached, states, render: renderRow, ...(spec.known ? { values: { ...spec.known, phase: knownLength(spec), inputs: knownRun.inputs, reachedBody: knownRun.body } } : {}), ...(spec.fixtures ? { fixtures: { tests: spec.fixtures.files.tests, files: spec.fixtures.files.fixtures, records: spec.fixtures.records.length, fields: Object.keys(spec.fixtures.fields).length, calls: spec.fixtures.calls.length } } : {}), heaps: { enumerated: heaps.distinct, assignments: heaps.assignments, space: heaps.space, pool: heaps.pool, shapes: heaps.shapes }, fakes: 'demand-driven proxies, seeded primitives, seeded recorded clocks', inputs: `${k ? `the ${k} call(s) the repository's tests make first (bound.observed, inputs 0..${k - 1}), then ` : ''}${spec.known ? 'the values the project lists first (bound.values), then ' : ''}from parameter types with boundary values first; positions of one shape sometimes share one object`, observation: 'outcome, the reachable object graph (identity up to a renaming of fresh objects), receiver fields, trace, pending work', schedule: 'after the call: every armed timer once, in due order (ties by arm order), intervals re-armed and left pending, at most 50 fired' };
   // (lane w9cz) the observed calls: how many the tests made, how many were replayed as inputs, from which files
+  if (plan.signature) bound.signature = signatureRecord(plan.signature); // (lane hs-signature-pair) the declarations differ: where each parent argument came from
   bound.observed = { calls: observed.found.recorded, replayed: replayed.length, files: observed.files.map((f) => ({ file: observedFile(f.file), depth: f.depth, pr: f.pr, tests: f.tests, calls: f.calls, ...(f.note ? { note: f.note } : {}) })), found: observed.found, ...(observed.skipped ? { skipped: observed.skipped } : {}), ...(observed.stopped ? { stopped: observed.stopped } : {}), ...(observed.wrapFailures ? { wrapFailures: observed.wrapFailures } : {}), ...(observed.error ? { error: observed.error } : {}), ...(broken('w9cz-observed-replay') && observed.calls.length ? { notReplayed: 'LEAN_BREAK=w9cz-observed-replay' } : {}), inputs: replayed.map((c, i) => ({ input: i, ...observedTag(i), admitted: spec.params.every((p, q) => (q >= c.args.length ? !!p.optional : admittedForm(p.spec, c.args[q], spec.defs))) })) };
   if (bound.fixtures) bound.fixtures.inputs = templateCalls.map((c, t) => ({ input: replayed.length + t, file: c.from, draw: c.draw }));
   if (searchSummary) bound.search = searchSummary;
@@ -2901,15 +2926,24 @@ async function runPairOnce(opts) {
   if (diffs.length) return { verdict: 'WITNESS', unit, witnesses: diffs, ...(bound.hunks ? { hunks: bound.hunks } : {}), bound, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } }; // hunks: the record per hunk, beside the witnesses (design/w9cw-hunk-witnesses.md)
   if (loadDiffers && !harnessAsk) return { verdict: 'ASK', reason: loadDiffers, unit, bound, ran: 0 }; // (lane hs-other) the loads threw otherwise and the unit's runs showed no difference: the load failed, as before
   if (diffs.unloadable) { const u = diffs.unloadable[0]; return { verdict: 'ASK', kind: 'unloadable-module', reason: `unloadable module ${u.module}: ${u.failure}; the difference passes through it`, unit, unloadable: u, bound, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } }; } // a difference elsewhere (outcome, another request, the heap) was a WITNESS above; here every difference ran through a module lean replaced by the environment's, so lean cannot say the inlined or changed call differs
+  // (lane hs-signature-pair) the programs' own mounts (program.mjs): a unit the parent's file loads calls with the
+  // parent's arguments derived by name, as lane B's draws do (mountSides); each argument list the program hands it takes
+  // the parent's own draws once, seeded past the draws' indices in the order the program makes them
+  const sideRt = (rt) => {
+    if (!plan.signature?.total) return rt;
+    const parents = new WeakSet(); let made = 0;
+    return { ...rt, sandbox: (env, root) => { const b = rt.sandbox(env, root), load = b.load; b.load = function (f) { if (path.resolve(f) === path.resolve(parent)) parents.add(env); return load.call(this, f); }; return b; },
+      pickUnit: (x, s, env) => { const u = rt.pickUnit(x, s, env); if (u && parents.has(env)) { const extras = new WeakMap(), c0 = u.call; u.call = (args) => { if (!extras.has(args)) extras.set(args, parentDraws(plan.signature, seed, 2 * n + 1 + made++, env)); return c0(mappedArgs(plan.signature, args, extras.get(args))); }; } return u; } };
+  };
   if (!spec.isMethod && !sawJsx && !harnessAsk && !diffs.length) { // environment programs with retained handles (program.mjs): what the environment may do later with what the unit handed it
     const { runEnvironmentPrograms } = await import('./program.mjs'); step('environment programs');
     let r = null;
-    try { r = await recording(records, () => runEnvironmentPrograms({ files: { parent, candidate }, roots, spec, seed, ms, rt: { sandbox, pickUnit, guardedCall, awaitUnit, runTimers, driveWindow } })); } catch (e) { if (e instanceof BudgetError) r = { verdict: 'ASK', reason: `budget: ${e.message}` }; else throw e; }
+    try { r = await recording(records, () => runEnvironmentPrograms({ files: { parent, candidate }, roots, spec, seed, ms, rt: sideRt({ sandbox, pickUnit, guardedCall, awaitUnit, runTimers, driveWindow }) })); } catch (e) { if (e instanceof BudgetError) r = { verdict: 'ASK', reason: `budget: ${e.message}` }; else throw e; }
     if (r) {
       bound.environmentPrograms = { runs: r.runs ?? 0, maxCommands: r.maxCommands ?? 6, seed: r.seed ?? seed, commands: 'call, invoke, fire, tick, settle, next, throw, return', observation: 'the outcome, the requests since the previous command, the pending count; never the graph' };
       if (r.verdict === 'ASK') bound.environmentPrograms.ask = r.reason;
       if (r.verdict === 'WITNESS') return { verdict: 'WITNESS', unit, witnesses: [{ input: 'environment program', program: r.program, step: r.step, seed: r.seed, path: r.path, replayPath: r.replayPath, replayed: r.replayed, parent: r.parent, candidate: r.candidate, where: { field: 'program', step: r.step } }], bound, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } };
-      if (spec.isAsync) { const { runFreeRaces } = await import('./program.mjs'); const rr = await racesOf(() => runFreeRaces({ files: { parent, candidate }, roots, spec, seed, ms, project, rt: { sandbox, pickUnit, guardedCall, awaitUnit } })); if (rr?.verdict === 'WITNESS') return raceWitness(rr); if (rr?.undecided) return { verdict: 'ASK', reason: rr.reason, unit, bound }; }
+      if (spec.isAsync) { const { runFreeRaces } = await import('./program.mjs'); const rr = await racesOf(() => runFreeRaces({ files: { parent, candidate }, roots, spec, seed, ms, project, rt: sideRt({ sandbox, pickUnit, guardedCall, awaitUnit }) })); if (rr?.verdict === 'WITNESS') return raceWitness(rr); if (rr?.undecided) return { verdict: 'ASK', reason: rr.reason, unit, bound }; }
     }
   }
   if (harnessAsk) return { verdict: 'ASK', reason: harnessAsk, unit, bound, ran: diffs.length };

@@ -492,3 +492,71 @@ export function elementDraw(spec, defs = {}, seed = 1, special = null) {
   }
   return null;
 }
+
+// ----- (lane hs-signature-pair, design/hs-signature-pair.md) per-side inputs across a changed signature -----
+// Lane B draws one input from the candidate's declaration and runs it on both sides. When the two declarations' parameter
+// lists differ (count, order, names, a destructured object's keys), the parent's arguments are derived from the
+// candidate's by NAME: a parameter both sides declare takes the candidate's value; a destructured object takes the
+// candidate's destructured object with the most keys in common, the keys only the parent reads laid on it from the
+// parent's own draw (not enumerable, so the argument graph both sides are observed on is the candidate's); a parameter
+// neither side names, paired in order with one the candidate alone names of the same written type, is a rename and takes its value; any
+// other parameter the parent alone declares is drawn by its own declared type (`parentDraws`). The map is total unless a
+// rest parameter sits elsewhere on the two sides (the spread positions differ) or a parameter the parent alone needs has no
+// type lean can draw (an unresolved name; run.mjs sideSignature). A list an unchanged caller still calls by position (the
+// written types agree at every shared position, the required counts agree) has no map: by position is that caller's view. `forms`: per parameter { name (an identifier's) | null,
+// keys (an object pattern's) | null, optional, rest, type (the written type's text) | null, text }.
+// LEAN_BREAK=hs-signature-pair: no map, the parent takes the candidate's arguments by position as before
+const formKey = (p) => JSON.stringify([p.name, p.keys, !!p.rest]);
+export function signatureMap(P, C) {
+  if (P.length === C.length && P.every((p, k) => formKey(p) === formKey(C[k]))) return null; // the same list: positions are names
+  // a caller passes arguments by position (design/rename-interface.md): where every shared position keeps its written
+  // type and both sides require as many arguments, an unchanged caller's call is a call of either side, and the
+  // positional comparison is that caller's (a swap of two same-typed names over one body is a behaviour change): no map.
+  // Only a list a caller cannot keep (another type at a shared position, another required count) is read by name
+  const required = (xs) => xs.filter((x) => !x.optional && !x.rest).length;
+  if (P.slice(0, C.length).every((p, k) => p.type === C[k].type && !!p.rest === !!C[k].rest) && required(P) === required(C)) return null;
+  const taken = new Set(), cNames = new Set(C.map((c) => c.name).filter(Boolean)), pNames = new Set(P.map((p) => p.name).filter(Boolean));
+  const map = P.map((p) => ({ param: p.text, optional: !!p.optional }));
+  P.forEach((p, k) => { if (!p.name) return; const j = C.findIndex((c, jj) => !taken.has(jj) && c.name === p.name); if (j >= 0) { taken.add(j); map[k].from = j; map[k].by = 'name'; } });
+  P.forEach((p, k) => { // an object pattern: the candidate's pattern sharing most keys (the same position breaks a tie)
+    if (!p.keys || map[k].from !== undefined) return;
+    let best = -1, score = 0;
+    C.forEach((c, j) => { if (taken.has(j) || !c.keys) return; const s = c.keys.filter((x) => p.keys.includes(x)).length; if (s > 0 && (s > score || (s === score && j === k))) { best = j; score = s; } });
+    if (best < 0) return;
+    taken.add(best); map[k].from = best; map[k].by = 'keys'; const own = p.keys.filter((x) => !C[best].keys.includes(x)); if (own.length) map[k].keys = own;
+  });
+  let after = -1; // a rename: the parameters neither side names on the other, paired in their order where the written types agree
+  P.forEach((p, k) => {
+    if (map[k].from !== undefined || !p.name || cNames.has(p.name)) return;
+    const j = C.findIndex((c, jj) => jj > after && !taken.has(jj) && c.name && !pNames.has(c.name) && c.type === p.type && !!c.rest === !!p.rest);
+    if (j < 0) return; taken.add(j); after = j; map[k].from = j; map[k].by = 'position (renamed)';
+  });
+  for (const m of map) if (m.from === undefined) { m.from = null; m.drawn = true; }
+  const pr = P.findIndex((p) => p.rest), cr = C.findIndex((c) => c.rest);
+  const why = (pr >= 0 || cr >= 0) && !(pr === cr && map[pr].from === cr) ? 'a rest parameter at another position on the two sides' : null;
+  const typesAgree = map.every((m, k) => m.from === null || P[k].type === C[m.from].type); // every value the parent takes from the candidate is of the type the parent wrote for it
+  return { map, total: !why, ...(why ? { why } : {}), typesAgree, dropped: C.map((c, j) => (taken.has(j) ? null : c.text)).filter(Boolean) };
+}
+// the parent's own draws of input i: per parent position the map draws (a parameter only it declares, the keys only it
+// reads), by the parent's declared types (`sig.spec`, the parent's spec), on a generator seeded apart from the input's, so
+// the candidate's draw is the one it was; a handle is named `parg<k>`. An optional one is absent as the candidate's are
+export function parentDraws(sig, seed, i, env) {
+  const ps = sig.spec, out = []; if (!ps) return out;
+  const g = generator(((seed * 1000003 + i) ^ 0x5bd1e995) >>> 0, ps.defs ?? {}, ps.literals ?? [], i, ps.strings ?? [], ps.regexes ?? []);
+  sig.map.forEach((m, k) => { const p = ps.params[k]; if (!p || !(m.drawn || m.keys)) return; out[k] = m.drawn && p.optional && g.rng() < 0.3 ? undefined : g.gen(p.spec, 0, env, `parg${k}`); });
+  return out;
+}
+// the parent's arguments for the candidate's `args` (as the candidate's call takes them, after a search's changes): a
+// position past the arguments the candidate's call passed (an omitted trailing optional) is omitted on the parent too
+export function mappedArgs(sig, args, extra) {
+  const plain = (v) => v !== null && typeof v === 'object' && !v.__isFake && !Array.isArray(v) && [Object.prototype, null].includes(Object.getPrototypeOf(v));
+  const out = sig.map.map((m, k) => {
+    if (m.from === null) return extra[k];
+    const v = args[m.from];
+    if (m.keys && plain(v) && plain(extra[k])) for (const key of m.keys) if (!(key in v) && Object.hasOwn(extra[k], key)) Object.defineProperty(v, key, { value: extra[k][key], writable: true, configurable: true, enumerable: false });
+    return v;
+  });
+  let n = out.length; while (n > 0 && sig.map[n - 1].optional && out[n - 1] === undefined && (sig.map[n - 1].from === null || sig.map[n - 1].from >= args.length)) n--;
+  out.length = n;
+  return out;
+}

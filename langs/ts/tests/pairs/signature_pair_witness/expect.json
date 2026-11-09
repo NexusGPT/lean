@@ -1,0 +1,14 @@
+{
+ "why": "(lane hs-signature-pair, design/hs-signature-pair.md) total reorders its parameters, adds an optional one, and adds one to its sum (the behaviour change, candidate line 6). With the map lane B witnesses the sum's difference at line 6 and the check verdict is WITNESS; the theorem refuses the changed list before it withholds the lemma, so check.mjs answers lane B's witness as before. Under LEAN_BREAK=hs-signature-pair lane B witnesses on the swapped arguments (parent line 5, the loop over a number); tests/hs-signature-pair.mjs reads the lines.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "total": "WITNESS"
+ },
+ "check": {
+  "total": {
+   "verdict": "WITNESS"
+  }
+ }
+}
