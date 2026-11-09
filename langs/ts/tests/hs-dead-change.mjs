@@ -5,7 +5,12 @@
 // 2. refuses: `isNaN` on a string or a union with one, a local `isNaN`, an extra iteration that writes, a receiver of an
 //    open type, a site no rewrite takes beside one it takes;
 // 3. each break row (tests/break.mjs) flips its case: rewrites, callback, module-scope, import undecide the pairs;
-//    number and inert decide the refusals they guard (a false proof).
+//    number and inert decide the refusals they guard (a false proof);
+// 4. (lane hs-commute-rung, design/hs-commute-rung.md) commute: statements reordered in a block decide when every two
+//    whose order differs are plain writes that commute (pair commute_independent_writes, a rotation of three, two keys
+//    of one fresh object), and refuse a read of the other's write, one target twice, a call or a getter between or in
+//    them, an accessor or `__proto__` in the literal, a base of unknown origin, a const, a `declare`d or a script's
+//    global target, a let of the unit not yet set, a closure's run; the break rows flip their cases.
 // --break: every row of this lane on every case: part 1 fails.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -13,7 +18,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const MINE = ['hs-dead-change-rewrites', 'hs-dead-change-number', 'hs-dead-change-inert', 'hs-dead-change-callback', 'hs-dead-change-module-scope', 'hs-dead-change-import'];
+const MINE = ['hs-dead-change-rewrites', 'hs-dead-change-number', 'hs-dead-change-inert', 'hs-dead-change-callback', 'hs-dead-change-module-scope', 'hs-dead-change-import', 'hs-commute-rung', 'hs-commute-fresh', 'hs-commute-reads', 'hs-commute-symbol-key'];
 const BREAK = process.argv.includes('--break');
 const base = String(process.env.LEAN_BREAK ?? '');
 const setBreak = (xs) => { process.env.LEAN_BREAK = [base, ...(BREAK ? MINE : []), ...xs].filter(Boolean).join(','); };
@@ -77,6 +82,47 @@ ok(decide(nanP, nanC, 'wrap', ['hs-dead-change-module-scope']).status === 'undec
 ok(decide(nanP, nanC, 'wrap', ['hs-dead-change-import']).status === 'undecided', 'break import: the dynamic import refuses the nan pair');
 ok(decide(strP, strC, 'f', ['hs-dead-change-number']).status === 'decided-equal', 'break number: isNaN on a string is (falsely) decided');
 ok(decide(loop('<', COUNT), loop('<=', COUNT), 'g', ['hs-dead-change-inert']).status === 'decided-equal', 'break inert: the counting extra iteration is (falsely) decided');
+
+// 4. commute (lane hs-commute-rung)
+{
+  const [cP, cC] = pair('commute_independent_writes'), [uP, uC] = pair('commute_unknown_base');
+  const r = decide(cP, cC, 'enter');
+  ok(r.status === 'decided-equal' && r.rung === 'rewritten' && r.evidence.rewrites.length === 1 && r.evidence.rewrites[0].rule === 'commute' && r.evidence.rewrites[0].line === 12, `commute pair decided by one commute site at line 12 (${why(r)})`);
+  ok(r.evidence.assumptions.some((a) => /Object\.prototype holds no getter or setter for `fn`/.test(a)) && r.evidence.assumptions.some((a) => /initialised when the unit runs \(`context`, `current`\)/.test(a)), `commute pair names its assumptions (${JSON.stringify(r.evidence.assumptions)})`);
+  ok(decide(cC, cP, 'enter').status === 'decided-equal', 'commute pair decided with the sides swapped');
+  ok(decide(uP, uC, 'enter').status === 'undecided', 'a member write on a value of unknown origin (a setter may run) is not decided');
+  // a unit over a module's state: `pre` statements, then the run (each a statement), reordered on the candidate
+  const mod = (body, head = '') => `type H = () => void;\nexport let cur: H | null = null;\nexport let other = 0;\nexport let ctx: { a?: H; b?: H } | null = null;\n${head}export function f(x: H, y: H, holder: { a?: H }): void {\n${body}\n}\n`;
+  const run = (pre, stmts, perm, head = '', post = '') => [mod(`${pre}\n${stmts.join('\n')}\n${post}`, head), mod(`${pre}\n${perm.map((k) => stmts[k]).join('\n')}\n${post}`, head)];
+  const yes = (m, [p, c]) => { const x = decide(p, c, 'f'); ok(x.status === 'decided-equal' && x.evidence.rewrites.every((s) => s.rule === 'commute'), `${m} (${why(x)})`); };
+  const no = (m, [p, c], brk = []) => { const x = decide(p, c, 'f', brk); ok(x.status === 'undecided', `${m} (${why(x)})`); };
+  const FRESH = '  ctx = { a: x };';
+  yes('a rotation of three independent writes is decided', run(FRESH, ['  ctx.a = x;', '  cur = y;', '  other = 1;'], [2, 0, 1]));
+  yes('two keys of one fresh const object are decided', run('  const o = { a: x, b: y };', ['  o.a = y;', '  o.b = x;'], [1, 0], '', '  ctx = o;'));
+  yes('a run inside an if on a plain condition, the object built before it, is decided', run(FRESH, ['  if (!other) {', '  ctx.b = y;', '  cur = x;', '  }'].slice(0, 0).concat([`  if (!other) { ctx.b = y; cur = x; }`]), [0]).map((t, i) => i ? t.replace('ctx.b = y; cur = x;', 'cur = x; ctx.b = y;') : t));
+  const reads = run(FRESH, ['  cur = x;', '  ctx.a = cur;'], [1, 0]);
+  no('a statement reading the other\'s write is not decided', reads);
+  ok(decide(reads[0], reads[1], 'f', ['hs-commute-reads']).status === 'decided-equal', 'break reads: the read of the other\'s write is (falsely) decided');
+  no('one target written twice is not decided', run(FRESH, ['  cur = x;', '  cur = y;'], [1, 0]));
+  no('one key of one fresh object written twice is not decided', run(FRESH, ['  ctx.a = x;', '  ctx.a = y;'], [1, 0]));
+  no('a call between the reordered writes is not decided', run(FRESH, ['  ctx.a = x;', '  y();', '  cur = x;'], [2, 1, 0]));
+  no('a call in a reordered write is not decided', run(FRESH, ['  ctx.a = x;', '  other = Number(y);'], [1, 0]));
+  no('an if on a call holding the run is not decided', run(FRESH, ['  if (y()) { ctx.a = x; cur = x; }'], [0]).map((t, i) => i ? t.replace('ctx.a = x; cur = x;', 'cur = x; ctx.a = x;') : t));
+  no('an object rebuilt by a call after the literal is not decided', run(`${FRESH}\n  ctx = make();`, ['  ctx.a = x;', '  cur = x;'], [1, 0], 'declare function make(): { a?: H };\n'));
+  no('a literal with an accessor is not decided', run('  ctx = { get a() { return cur ?? undefined; }, set a(v) { other++; } };', ['  ctx.a = x;', '  cur = x;'], [1, 0]));
+  no('a literal with a __proto__ key is not decided', run('  ctx = { __proto__: holder } as { a?: H };', ['  ctx.a = x;', '  cur = x;'], [1, 0]));
+  const unknown = run('', ['  holder.a = x;', '  cur = x;'], [1, 0]);
+  no('a parameter\'s member written is not decided', unknown);
+  ok(decide(unknown[0], unknown[1], 'f', ['hs-commute-fresh']).status === 'decided-equal', 'break fresh: the write on a value of unknown origin is (falsely) decided');
+  no('a const target is not decided', run(FRESH, ['  ctx.a = x;', '  K = 1;'], [1, 0], 'export const K = 0;\n'));
+  no('a declared global target is not decided', run(FRESH, ['  ctx.a = x;', '  ext = 1;'], [1, 0], 'declare let ext: number;\n'));
+  no('a let of the unit declared after the run is not decided', run(FRESH, ['  ctx.a = x;', '  late = 1;'], [1, 0], '', '  let late = 0; other = late;'));
+  no('a run in a closure of the unit is not decided', run(FRESH, ['  const g = () => { ctx!.a = x; cur = x; }; g();'], [0]).map((t, i) => i ? t.replace('ctx!.a = x; cur = x;', 'cur = x; ctx!.a = x;') : t));
+  const script = (a, b) => `var cur = 0, ctx = { a: 0 };\nfunction f(x) {\n  ctx = { a: 0 };\n  ${a}\n  ${b}\n}\n`;
+  ok(decide(script('ctx.a = x;', 'cur = x;'), script('cur = x;', 'ctx.a = x;'), 'f').status === 'undecided', 'a script\'s top-level var (the global object\'s property) is not decided');
+  ok(decide(cP, cC, 'enter', ['hs-commute-rung']).status === 'undecided', 'break rung: the commute pair is not decided');
+  ok(decide(cP, cC, 'enter', ['hs-commute-symbol-key']).status === 'undecided', 'break symbol-key: the symbol-keyed read on an open value refuses the commute pair');
+}
 
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`hs-dead-change: ${checks} checks, 0 failed`);

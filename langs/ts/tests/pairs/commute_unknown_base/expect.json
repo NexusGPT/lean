@@ -1,0 +1,15 @@
+{
+ "scope": [],
+ "equal": {},
+ "why": "lane hs-commute-rung (design/hs-commute-rung.md): the same swap, but the object written is the caller's `holder`, a value of unknown origin that may hold a setter for `fn` (one reading `current` sees the order), so the rung refuses it and the unit is PASS-bounded at best. LEAN_BREAK=hs-commute-fresh: a member write's base is any binding, and the rung proves it (a false PASS-proved).",
+ "laneBOnly": true,
+ "b": {
+  "enter": "PASS-bounded"
+ },
+ "check": {
+  "enter": {
+   "verdict": "PASS-bounded"
+  }
+ },
+ "project": "tsconfig.json"
+}

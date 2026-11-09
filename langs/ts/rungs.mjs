@@ -106,6 +106,22 @@ const typeHolds = (S, t, name) => {
   // an open type (any, unknown, object, a type parameter) may hold anything; a closed one holds the name if it declares it
   return ts_.some(x => (x.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.NonPrimitive | ts.TypeFlags.TypeParameter)) || !!S.checker.getPropertyOfType(S.checker.getApparentType(x), name));
 };
+// (lane hs-commute-rung) a computed key that is a symbol by construction: a const (of this module or imported from
+// another of the program) bound to `Symbol(…)` or `Symbol.for(…)` of the default library. A symbol key never reads a
+// property named by a string, so `component[FILENAME]` on an open value reads no member by its name.
+// LEAN_BREAK=hs-commute-symbol-key: such a key may read any name, as before
+const symbolKey = (S, k) => {
+  k = unparenOnly(k);
+  if (broken('hs-commute-symbol-key') || !ts.isIdentifier(k)) return false;
+  let sym = S.checker.getSymbolAtLocation(k);
+  if (sym && sym.flags & ts.SymbolFlags.Alias) sym = S.checker.getAliasedSymbol(sym);
+  const d = sym?.declarations?.length === 1 ? sym.declarations[0] : null;
+  if (!d || !ts.isVariableDeclaration(d) || !d.initializer || !ts.isVariableDeclarationList(d.parent) || !(d.parent.flags & ts.NodeFlags.Const)) return false;
+  const init = unparenOnly(d.initializer);
+  if (!ts.isCallExpression(init) || init.questionDotToken) return false;
+  const f = unparenOnly(init.expression), root = ts.isPropertyAccessExpression(f) && !f.questionDotToken && f.name.text === 'for' ? f.expression : f;
+  return libGlobal(S, root, 'Symbol');
+};
 // the key of a changed method: no read of it as a value anywhere in the module
 function memberEscape(S, name, decl) {
   let why = null;
@@ -115,7 +131,7 @@ function memberEscape(S, name, decl) {
     else if (ts.isElementAccessExpression(n)) {
       const k = n.argumentExpression;
       if (ts.isStringLiteralLike(k) || ts.isNumericLiteral(k)) { if (k.text === name && !isCallee(n)) why = `member ${name} read as a value`; }
-      else if (typeHolds(S, S.checker.getTypeAtLocation(n.expression), name)) why = `computed read on a value that may hold ${name}`;
+      else if (!symbolKey(S, k) && typeHolds(S, S.checker.getTypeAtLocation(n.expression), name)) why = `computed read on a value that may hold ${name}`;
     } else if (ts.isStringLiteralLike(n) && n.text === name && !(ts.isElementAccessExpression(n.parent) && n.parent.argumentExpression === n) && !(ts.isPropertyAssignment(n.parent) && n.parent.name === n) && !ts.isModuleDeclaration(n.parent) && !(n.parent.moduleSpecifier === n) && !isTypePosition(n)) why = `key ${name} spelled as a string`; // a key handed to the world (a path, a method name) can come back as the member
     else if (ts.isBindingElement(n) && ts.isObjectBindingPattern(n.parent) && ((n.propertyName && memberName({ name: n.propertyName }) === name) || (!n.propertyName && ts.isIdentifier(n.name) && n.name.text === name))) why = `member ${name} destructured`;
   });
@@ -618,7 +634,136 @@ function nullBodyStatus(P, C, p, c) {
   return { rule: 'null-body-status', line: lineOf(C, c), parent: p.getText(), candidate: c.getText(),
     words: `\`${a.R}.status === ${a.status}\` and \`${a.R}.status === ${b.status}\` agree: both are statuses with no body (Fetch: 101, 103, 204, 205, 304), so \`${a.R}.json()\` rejects at either and the catch yields \`${a.V}\`, the status arm's own value; every other status runs the same code` };
 }
-const REWRITES = [nanNumber, endIteration, nullBodyStatus];
+// commute (lane hs-commute-rung, design/hs-commute-rung.md): a run of a block's statements ordered otherwise on the two
+// sides (the same statements, the block's others equal) is equal when every two statements whose order differs commute.
+// Any reordering is reached from the other by swapping adjacent statements whose order differs (a bubble sort swaps
+// only such pairs), so pairwise commutation of those pairs gives it. Two statements commute when each is a plain write
+// `T = E` that runs no code and cannot throw, and neither touches what the other writes:
+// - T a binding (a let, a var or a parameter of this file; never a const, an import, a global, a script's top-level var:
+//   a host accessor may stand for it) or `X.k` with X a fresh object; E a literal, a binding of this file or an
+//   import, or `X.k` with X fresh;
+// - X fresh: a binding the code itself last set to an object literal with no accessor and no `__proto__` key, found by
+//   walking back from the run through plain writes and the conditions of the `if`s holding it (each a plain read),
+//   never written in between: its properties are data on an extensible object, so a write or a read of one runs no
+//   code (Object.prototype holding no accessor for the key, the assumption named);
+// - locations: a binding by its symbol; `X.k` by X's symbol and the key (two fresh bindings hold two objects); the two
+//   writes differ and neither statement reads the other's write.
+// A binding declared outside the unit is initialised when the unit runs (no TDZ), named in the evidence.
+// LEAN_BREAK=hs-commute-rung: the rewrite is off; hs-commute-fresh: a member write's base is any binding (a setter may
+// run); hs-commute-reads: only the writes are compared (a statement may read the other's write)
+const unparen = (n) => { while (n && ts.isParenthesizedExpression(n)) n = n.expression; return n; };
+const plainKey = (m) => ts.isPropertyAccessExpression(m) ? (!m.questionDotToken && ts.isIdentifier(m.name) ? m.name.text : null)
+  : ts.isElementAccessExpression(m) && !m.questionDotToken && (ts.isStringLiteral(m.argumentExpression) || ts.isNumericLiteral(m.argumentExpression)) ? m.argumentExpression.text : null;
+const freshLiteral = (e) => { e = unparen(e); return !!e && ts.isObjectLiteralExpression(e) && e.properties.every(p => !ts.isGetAccessor(p) && !ts.isSetAccessor(p) && !(ts.isPropertyAssignment(p) && !ts.isComputedPropertyName(p.name) && memberName(p) === '__proto__')); };
+const plainAssign = (s) => { if (!ts.isExpressionStatement(s)) return null; const e = unparen(s.expression); return ts.isBinaryExpression(e) && e.operatorToken.kind === K.EqualsToken ? e : null; };
+// a binding of this file: a let, var or const (or a parameter, an import), with its symbol; null when it resolves elsewhere
+function fileBinding(S, id, write) {
+  const sym = S.checker.getSymbolAtLocation(id), d = sym?.declarations?.length === 1 ? sym.declarations[0] : null;
+  if (!d || d.getSourceFile() !== S.sf || d.flags & ts.NodeFlags.Ambient) return null; // a `declare`d name holds no binding at run time
+  if (ts.isParameter(d)) return ts.isIdentifier(d.name) ? { sym, d, outside: false } : null;
+  if (!write && (ts.isImportSpecifier(d) || ts.isImportClause(d))) return { sym, d, outside: true };
+  if (!ts.isVariableDeclaration(d) || !ts.isIdentifier(d.name) || !ts.isVariableDeclarationList(d.parent)) return null;
+  const flags = d.parent.flags, top = ts.isVariableStatement(d.parent.parent) && ts.isSourceFile(d.parent.parent.parent);
+  if (write && (flags & (ts.NodeFlags.Const | ts.NodeFlags.Using))) return null;
+  if (top && !ts.isExternalModule(S.sf) && !(flags & (ts.NodeFlags.Let | ts.NodeFlags.Const))) return null; // a script's var is the global object's
+  return { sym, d, outside: true };
+}
+function commuteRun(P, C, p, c) {
+  if (broken('hs-commute-rung') || p.kind !== K.SyntaxList || c.kind !== K.SyntaxList || !p.parent || !ts.isBlock(p.parent) || !c.parent || !ts.isBlock(c.parent)) return null;
+  const a = p.getChildren(), b = c.getChildren();
+  if (a.length !== b.length) return null;
+  let lo = 0, hi = a.length - 1;
+  while (lo <= hi && tree(a[lo]) === tree(b[lo])) lo++;
+  while (hi >= lo && tree(a[hi]) === tree(b[hi])) hi--;
+  if (lo > hi) return null;
+  // match the run's statements by their trees, in order: the candidate's j-th is the parent's order[j]
+  const used = new Set(), order = [];
+  for (let j = lo; j <= hi; j++) { const t = tree(b[j]); let k = lo; while (k <= hi && (used.has(k) || tree(a[k]) !== t)) k++; if (k > hi) return null; used.add(k); order.push(k); }
+  const reading = (S, stmts) => {
+    const unit = S.unit.node, outside = new Set(), keys = new Set(), freshOf = new Map();
+    if (ts.findAncestor(stmts[0].parent, ts.isFunctionLike) !== unit) return null; // a closure's run may run before its outer bindings are set
+    // X is fresh before the statement `at` of its block: walk back through plain writes and the `if`s holding it
+    const fresh = (sym) => {
+      if (freshOf.has(sym)) return freshOf.get(sym);
+      let at = stmts[0], found = false;
+      for (;;) {
+        const list = at.parent && (ts.isBlock(at.parent) ? at.parent.statements : null);
+        if (!list) break;
+        for (let i = list.indexOf(at) - 1; i >= 0 && !found; i--) {
+          const s = list[i], w = plainAssign(s);
+          if (w && ts.isIdentifier(unparen(w.left)) && S.checker.getSymbolAtLocation(unparen(w.left)) === sym) { if (!freshLiteral(w.right)) return freshOf.set(sym, false).get(sym); found = true; break; }
+          if (ts.isVariableStatement(s)) { const d = s.declarationList.declarations.find(x => ts.isIdentifier(x.name) && S.checker.getSymbolAtLocation(x.name) === sym); if (d) { if (!d.initializer || !freshLiteral(d.initializer)) return freshOf.set(sym, false).get(sym); found = true; break; } }
+          if (!w || !statement(s, true)) return freshOf.set(sym, false).get(sym);
+        }
+        if (found) break;
+        const blk = at.parent;
+        if (blk === unit.body) break;
+        const holder = blk.parent;
+        if (ts.isIfStatement(holder) && (holder.thenStatement === blk || holder.elseStatement === blk) && readOf(holder.expression, [])) at = holder;
+        else if (ts.isBlock(holder)) at = blk;
+        else break;
+      }
+      return freshOf.set(sym, found).get(sym);
+    };
+    // the locations an expression reads (pushed to out), or null when it may run code; `!e` of a plain read is one
+    const readOf = (e, out, cond = true) => {
+      e = unparen(e);
+      if (ts.isNumericLiteral(e) || ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e) || [K.TrueKeyword, K.FalseKeyword, K.NullKeyword].includes(e.kind)) return out;
+      if (cond && ts.isPrefixUnaryExpression(e) && e.operator === K.ExclamationToken) return readOf(e.operand, out); // ToBoolean runs no code
+      if (ts.isIdentifier(e)) { const r = binding(e, false); if (!r) return null; out.push(r); return out; }
+      const k = plainKey(e);
+      if (k !== null && ts.isIdentifier(unparen(e.expression))) { const base = unparen(e.expression), r = fileBinding(S, base, false); if (!r || !binding(base, false) || !fresh(r.sym)) return null; out.push(`b:${symId(r.sym)}`, `p:${symId(r.sym)}:${k}`); keys.add(k); return out; }
+      return null;
+    };
+    // a binding's location, read or written with no TDZ throw: one of the unit's own declared before the run (a let or
+    // const of the unit declared after it may be uninitialised), a parameter or var of the unit, or one declared outside
+    // the unit (assumed initialised, named)
+    const binding = (id, write) => {
+      const r = fileBinding(S, id, write);
+      if (!r) return null;
+      const own = r.d.pos >= unit.pos && r.d.end <= unit.end;
+      if (!own) outside.add(id.text);
+      else if (!ts.isParameter(r.d) && (r.d.parent.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) && r.d.end > stmts[0].pos) return null;
+      return `b:${symId(r.sym)}`;
+    };
+    // a plain write: { w: location written, r: locations read }, or null
+    const statement = (s, quiet = false) => {
+      const e = plainAssign(s);
+      if (!e) return null;
+      const t = unparen(e.left), r = [];
+      let w;
+      if (ts.isIdentifier(t)) { w = binding(t, true); if (!w) return null; }
+      else {
+        const k = plainKey(t), base = k !== null ? unparen(t.expression) : null;
+        if (!base || !ts.isIdentifier(base)) return null;
+        const x = fileBinding(S, base, false);
+        if (!x || !binding(base, false) || !broken('hs-commute-fresh') && !fresh(x.sym)) return null;
+        w = `p:${symId(x.sym)}:${k}`; r.push(`b:${symId(x.sym)}`); keys.add(k);
+      }
+      if (!readOf(e.right, r, false)) return null;
+      return quiet ? true : { w, r };
+    };
+    const forms = stmts.map(s => statement(s));
+    return forms.every(Boolean) ? { forms, outside, keys } : null;
+  };
+  const symIds = new Map(), symId = (sym) => { if (!symIds.has(sym)) symIds.set(sym, symIds.size); return symIds.get(sym); };
+  const run = a.slice(lo, hi + 1), R = reading(P, run);
+  if (!R || !reading(C, b.slice(lo, hi + 1))) return null;
+  // every fresh base keeps its object over the run: no statement of the run writes it
+  const bases = new Set(R.forms.flatMap(f => [f.w, ...f.r]).filter(x => x.startsWith('p:')).map(x => 'b:' + x.split(':')[1]));
+  if (R.forms.some(f => bases.has(f.w))) return null;
+  const pairs = [];
+  for (let x = 0; x < order.length; x++) for (let y = x + 1; y < order.length; y++) {
+    if (order[x] < order[y]) continue; // the same order on both sides
+    const u = R.forms[order[y] - lo], v = R.forms[order[x] - lo];
+    if (u.w === v.w || !broken('hs-commute-reads') && (v.r.includes(u.w) || u.r.includes(v.w))) return null;
+    pairs.push([a[order[y]].getText(), a[order[x]].getText()]);
+  }
+  return { rule: 'commute', line: lineOf(C, b[lo]), parent: run.map(s => s.getText()).join(' '), candidate: b.slice(lo, hi + 1).map(s => s.getText()).join(' '),
+    outside: [...R.outside].sort(), keys: [...R.keys].sort(),
+    words: `the statements reordered (${pairs.map(([u, v]) => `\`${u}\` and \`${v}\``).join('; ')}) each write a distinct binding or a data property of a fresh object literal, read none of the other's writes and run no code, so either order leaves the same state` };
+}
+const REWRITES = [nanNumber, endIteration, nullBodyStatus, commuteRun];
 // the sites where the unit's two trees differ, each matched by a rewrite: [site] or null (a difference no rewrite takes)
 function rewriteSites(P, C, p, c, out) {
   if (tree(p) === tree(c)) return out;
@@ -628,6 +773,13 @@ function rewriteSites(P, C, p, c, out) {
   for (let i = 0; i < a.length; i++) if (!rewriteSites(P, C, a[i], b[i], out)) return null;
   return out;
 }
+// what a commute proof assumes: the keys of fresh objects it writes or reads are no accessor of Object.prototype, and the
+// bindings declared outside the unit it touches are initialised (the unit does not run in their TDZ)
+const commuteAssumptions = (sites) => {
+  const cs = sites.filter(s => s.rule === 'commute'), keys = [...new Set(cs.flatMap(s => s.keys))].sort(), outside = [...new Set(cs.flatMap(s => s.outside))].sort();
+  return [...(keys.length ? [`a fresh object literal's properties are data: Object.prototype holds no getter or setter for ${keys.map(k => `\`${k}\``).join(', ')}`] : []),
+    ...(outside.length ? [`a binding declared outside the unit is initialised when the unit runs (${outside.map(k => `\`${k}\``).join(', ')})`] : [])];
+};
 export function rewritten(P, C, env) {
   if (broken('hs-dead-change-rewrites')) return no('rewrites off');
   const notes = new Set();
@@ -639,7 +791,7 @@ export function rewritten(P, C, env) {
   if (!sites) return no('the unit differs where no rewrite applies');
   if (!sites.length) return no('no rewrite site');
   return yes('rewritten', { rewrites: sites, environment: env.evidence ?? 'caller-established identical environment',
-    assumptions: ['values hold their declared types', ...(sites.some(s => s.rule === 'end-iteration') ? ['an array\'s element past its length is undefined (no indexed property on Array.prototype or Object.prototype)'] : []), ...(sites.some(s => s.rule === 'null-body-status') ? ['a response whose status is 101, 103, 204, 205 or 304 has a null body (Fetch standard), so its json() rejects'] : []), ...notes],
+    assumptions: ['values hold their declared types', ...(sites.some(s => s.rule === 'end-iteration') ? ['an array\'s element past its length is undefined (no indexed property on Array.prototype or Object.prototype)'] : []), ...(sites.some(s => s.rule === 'null-body-status') ? ['a response whose status is 101, 103, 204, 205 or 304 has a null body (Fetch standard), so its json() rejects'] : []), ...commuteAssumptions(sites), ...notes],
     contract: 'the module outside the unit corresponds; inside it the trees are equal but at the rewritten sites, each pair equal in every state' });
 }
 export function decideRungs(P,C,env) {
