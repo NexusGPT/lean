@@ -756,6 +756,45 @@ export const fieldOf = (s, k, defs) => { for (const o of optionsOf(s, defs)) { i
 // answer, faultDraw; the world search's menu). A run such a change takes further (it consumed more of the world, or no
 // longer threw) is climbed though it reached no target yet (searchInputs `further`). LEAN_BREAK=w9bm-unblock: none
 export const UNBLOCK_PER_RUN = 3;
+// (lane hs-search-depth, design/hs-search-depth.md) the guards on a parameter: a two-way condition of the unit (an if, a
+// conditional, a loop's) that is a truth test of a path of one of the unit's parameters (`if (flag)`, `if (!opts.skip)`,
+// `opts.a.b ? x : y`), the parameter never assigned in the unit, by the outcome that enters its first arm (T for `x`,
+// F for `!x`). Each as { k, at, into, start, defaulted }: `at` the leaf (the parameter's index, then the keys),
+// `defaulted` when the parameter has an initializer (an absent value takes it). Syntax only
+export function paramGuards(sf, unit, table) {
+  const u = topLevelFunctions(sf).get(unit), node = u && (u.node ?? u.fn);
+  if (!node || !node.parameters) return [];
+  const names = new Map(); node.parameters.forEach((p, i) => { if (ts.isIdentifier(p.name)) names.set(p.name.text, { i, defaulted: !!p.initializer }); });
+  if (!names.size) return [];
+  const assigned = new Set(), look = (n) => { if (ts.isBinaryExpression(n) && n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && n.operatorToken.kind <= ts.SyntaxKind.LastAssignment && ts.isIdentifier(unparen(n.left))) assigned.add(unparen(n.left).text); if ((ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n)) && [ts.SyntaxKind.PlusPlusToken, ts.SyntaxKind.MinusMinusToken].includes(n.operator) && ts.isIdentifier(unparen(n.operand))) assigned.add(unparen(n.operand).text); ts.forEachChild(n, look); };
+  if (node.body) look(node.body);
+  const pathOf = (e) => { e = stripRead(e); const keys = []; while (e && ts.isPropertyAccessExpression(e) && ts.isIdentifier(e.name)) { keys.unshift(e.name.text); e = stripRead(e.expression); } if (!e || !ts.isIdentifier(e) || !names.has(e.text) || assigned.has(e.text)) return null; const p = names.get(e.text); return { at: [p.i, ...keys], defaulted: p.defaulted && !keys.length }; };
+  const from = node.getStart(sf), to = node.end, out = [];
+  for (const e of table) {
+    if (e.start < from || e.end > to || e.mode !== 'truthy' || !e.arms.T?.length) continue;
+    const c = conditionAt(node, e.cs, e.ce); if (!c) continue;
+    let x = unparen(c), into = 'T';
+    if (ts.isPrefixUnaryExpression(x) && x.operator === ts.SyntaxKind.ExclamationToken) { x = x.operand; into = 'F'; if (!e.arms.F?.length) continue; }
+    const p = pathOf(x); if (p) out.push({ k: e.k, at: p.at, into, start: e.start, defaulted: p.defaulted });
+  }
+  return out;
+}
+// the guard-off changes of a run that threw (lane hs-search-depth): of the guards on a parameter whose entering outcome
+// the run took (`hits`), the one written last (the nearest the throw), its leaf set to each falsy value its declared
+// type admits (`false`, `null`, `0`, `''`; `undefined` only where no default stands in for it), or truthy for a `!x`
+// guard (`true`, `1`), in the meets' tier as an unblock change: the call the guard let the run into is the one it left
+// the unit in, and with the guard off the run goes on past it. LEAN_BREAK=hs-search-depth-guard-off: none
+const FALSY = [false, null, 0, '', undefined], TRUTHY = [true, 1, 'lean'];
+const specAt = (s, keys, defs) => { for (const k of keys) { const rec = optionsOf(s, defs).find((o) => o.kind === 'record' && o.fields && Object.hasOwn(o.fields, k)); if (!rec) return null; s = rec.fields[k].spec; } return s; };
+export function guardOffChanges(guards, hits, threw, params, defs) {
+  if (!threw || !guards?.length || !hits || broken('hs-search-depth-guard-off')) return [];
+  let best = null; for (const g of guards) if (hits.has(`${g.tag}${g.into}`) && (!best || g.start > best.start)) best = g;
+  if (!best) return [];
+  const p = params[best.at[0]], s = p && specAt(p.spec, best.at.slice(1), defs); if (!s) return [];
+  const out = [];
+  for (const v of best.into === 'T' ? FALSY : TRUTHY) { if (v === undefined && best.defaulted) continue; if (fits(s, v, defs) && out.length < UNBLOCK_PER_RUN) out.push({ at: best.at, op: 'set', value: v, tier: MEET_TIER, unblock: true, guardOff: true }); }
+  return out;
+}
 export function unblockChanges(answered, threw) {
   if (!threw || broken('w9bm-unblock')) return [];
   const out = [];
@@ -920,7 +959,8 @@ export function searchPlan(parent, candidate, unit, readText, { reach = false, r
   // two sides disagree on, on the input paths they read; each with the targets of its hunk (the inputs that ran it)
   let proposals = [];
   if (!broken('w9dk-hunk-proposals')) { try { const uP = topLevelFunctions(sfP).get(unit), uC = topLevelFunctions(sfC).get(unit); proposals = hunkProposals({ parent: { sf: sfP, unit: uP }, candidate: { sf: sfC, unit: uC } }, ch.hunks, (h, id) => hunks[id].unit).map((p) => ({ ...p, targets: targets.filter((t) => hunksOfTarget(t).includes(p.hunk)) })); } catch { proposals = []; } }
-  return { files: planFiles, callees, targets, statements, literals: { strings, numbers, near, loops, proposals }, conversions, changed: { parent: ch.parent.size, candidate: ch.candidate.size }, changedLines: ch, splits: splits.map((x) => x.tag), withSplits, values: { parent: values.P.length, candidate: values.C.length }, describe, statementOf, hunks, hunkOf, hunksOfTarget };
+  const guardsOff = [...paramGuards(sfP, unit, tables.P).map((g) => ({ ...g, tag: `P:${g.k}` })), ...paramGuards(sfC, unit, tables.C).map((g) => ({ ...g, tag: `C:${g.k}` }))]; // (lane hs-search-depth) the guards on a parameter, either side
+  return { files: planFiles, callees, targets, statements, guardsOff, literals: { strings, numbers, near, loops, proposals }, conversions, changed: { parent: ch.parent.size, candidate: ch.candidate.size }, changedLines: ch, splits: splits.map((x) => x.tag), withSplits, values: { parent: values.P.length, candidate: values.C.length }, describe, statementOf, hunks, hunkOf, hunksOfTarget };
 }
 
 // ----- the changes of one input: leaves walked with their declared types -----
@@ -951,7 +991,7 @@ function leafValues(s, v, defs, lits, aware = true) {
   return out;
 }
 const copyOf = (x, d = 0) => { if (d > 8) throw new Error('deep'); if (x === null || typeof x !== 'object') { if (typeof x === 'function') throw new Error('function'); return x; } if (x.__isFake) throw new Error('fake'); if (Array.isArray(x)) return x.map((y) => copyOf(y, d + 1)); if (!isPlain(x)) throw new Error('instance'); const o = Object.create(Object.getPrototypeOf(x)); for (const k of Object.keys(x)) o[k] = copyOf(x[k], d + 1); return o; };
-export function changesOf(inputs, params, defs, lits, { maxDepth = 5, aware = true, lists = false, meets = null, grows = null } = {}) { // lists (design/w9i-reach.md): an absent list may be made one element long, an empty one gains a literal of a target condition
+export function changesOf(inputs, params, defs, lits, { maxDepth = 5, aware = true, lists = false, meets = null, grows = null, handles = false } = {}) { // lists (design/w9i-reach.md): an absent list may be made one element long, an empty one gains a literal of a target condition
   const out = [];
   // the hunk proposals (design/w9dk-hunk-proposals.md, searchPlan): on a leaf a changed hunk's expression reads, the
   // values its two sides disagree on, before every other change (PROPOSAL_TIER), when the declared type admits them
@@ -974,6 +1014,13 @@ export function changesOf(inputs, params, defs, lits, { maxDepth = 5, aware = tr
   // the same draw for a leaf held null or absent whose declared type admits a record no leaf value builds (`source:
   // Source | null` compared with null): the record drawn, every required field given, in the meets' tier
   const drawnRecord = (at, s) => { if (!aware || broken('hs-paired-leaves-elements') || at.length < 2) return; const rec = optionsOf(s, defs).find((o) => o.kind === 'record' && o.fields && Object.keys(o.fields).length); const x = rec && elementDraw(rec, defs, placeSeed(at)); if (x && x.value && typeof x.value === 'object' && fits(s, x.value, defs)) out.push({ at, op: 'set', value: x.value, tier: MEET_TIER, meet: true, element: true }); };
+  // (lane hs-search-depth, design/hs-search-depth.md) a leaf held null or absent whose declared type admits an object
+  // lean draws as a handle (a `service`: an interface, a class it fakes, a JSDoc `Object`) and no record a draw builds:
+  // made a handle, as a draw makes one (gen.mjs `service`), in the meets' tier; at any depth, a parameter too. Without
+  // it a draw that took the null option is held there by every change, and the gate past `x === null` waits for a draw
+  // that took the handle with every other leaf the gate needs. Only for a caller that makes the handle on each side
+  // (`handles`: the pair path's input search, run.mjs; a written test states no handle). LEAN_BREAK=hs-search-depth-handle: none
+  const drawnHandle = (at, s) => { if (!handles || !aware || broken('hs-search-depth-handle')) return; const opts = optionsOf(s, defs); if (opts.some((o) => o.kind === 'record' && o.fields && Object.keys(o.fields).length)) return; const svc = opts.find((o) => o.kind === 'service'); if (svc) out.push({ at, op: 'handle', spec: svc, tier: MEET_TIER, meet: true, handle: true }); };
   const growOne = (at, s) => { const list = optionsOf(s, defs).find((o) => o.kind === 'array'), first = list && elementOf(list.of); if (first && fits(s, [first.value], defs)) out.push({ at, op: 'set', value: [first.value], tier: MEET_TIER, meet: true }); };
   // (lane hs-truth-keys) a leaf at a key a target condition tests for truth (unitBranches `truths`), holding a falsy
   // primitive or absent, whose type gives it no truthy value of its own (a member the declared type does not declare:
@@ -1003,7 +1050,7 @@ export function changesOf(inputs, params, defs, lits, { maxDepth = 5, aware = tr
     truthMove(v, s, at);
     for (const c of valuesOf(s, v, defs, lits)) out.push({ at, op: 'set', value: c.value, tier: c.tier, ...(!v && (v === null || typeof v !== 'object') ? { fromFalsy: true } : {}) }); // fromFalsy: the leaf held a falsy primitive (the world search's unmask)
     if ((v === null || v === undefined) && grown(at)) growOne(at, s);
-    if (v === null || v === undefined) drawnRecord(at, s); // (lane hs-paired-leaves) a record the draws left null or absent
+    if (v === null || v === undefined) { drawnRecord(at, s); drawnHandle(at, s); } // (lane hs-paired-leaves) a record the draws left null or absent; (lane hs-search-depth) a handle
     if (v === null || v === undefined) { // an absent dictionary the type admits present: one entry keyed by a literal of the unit, its value one the value type admits
       const dict = opts.find((o) => o.kind === 'dict'), val = dict && valuesOf(dict.value, undefined, defs, lits)[0];
       if (val) for (const k of lits.strings) { const o = {}; o[k] = val.value; if (fits(s, o, defs)) out.push({ at, op: 'set', value: o, tier: lits.near?.strings.includes(k) ? 1 : 2 }); }
@@ -1041,7 +1088,7 @@ export function changesOf(inputs, params, defs, lits, { maxDepth = 5, aware = tr
       for (const k of rec.undeclaredTruths ?? []) if (truths.has(k) && !v[k] && d + 1 <= maxDepth) out.push({ at: [...at, k], op: 'set', value: true, tier: MEET_TIER, truth: true, fromFalsy: true }); // (lane hs-truth-keys) a member the declared record does not declare, tested for truth by a target condition (spec.mjs refineSpec)
       for (const [k, fld] of Object.entries(rec.fields)) {
         if (Object.hasOwn(v, k)) { walk(v[k], fld.spec, [...at, k], d + 1, fld.optional); if (fld.optional) out.push({ at: [...at, k], op: 'delete', tier: 2 }); }
-        else if (note([...at, k], undefined, fld.spec), drawnRecord([...at, k], fld.spec), propose([...at, k], undefined, fld.spec, fld.optional), grown([...at, k]) && growOne([...at, k], fld.spec), truthMove(undefined, fld.spec, [...at, k]), true) for (const c of valuesOf(fld.spec, undefined, defs, lits)) out.push({ at: [...at, k], op: 'set', value: c.value, tier: rec.forIn?.includes(k) && !broken('reach-for-in') ? 4 : c.tier + 1 }); // (lane w9bf) an absent for-in key added last: the draws hold the keys, the search first keeps one alone
+        else if (note([...at, k], undefined, fld.spec), drawnRecord([...at, k], fld.spec), drawnHandle([...at, k], fld.spec), propose([...at, k], undefined, fld.spec, fld.optional), grown([...at, k]) && growOne([...at, k], fld.spec), truthMove(undefined, fld.spec, [...at, k]), true) for (const c of valuesOf(fld.spec, undefined, defs, lits)) out.push({ at: [...at, k], op: 'set', value: c.value, tier: rec.forIn?.includes(k) && !broken('reach-for-in') ? 4 : c.tier + 1 }); // (lane w9bf) an absent for-in key added last: the draws hold the keys, the search first keeps one alone
       }
       return;
     }
@@ -1064,7 +1111,7 @@ export function changesOf(inputs, params, defs, lits, { maxDepth = 5, aware = tr
       for (const k of keys.slice(0, 3)) out.push({ at: [...at, k], op: 'delete', tier: 2 });
     }
   };
-  params.forEach((p, i) => { if (i < inputs.length) walk(inputs[i], p.spec, [i], 0, p.optional); else propose([i], undefined, p.spec, true); });
+  params.forEach((p, i) => { if (i < inputs.length) walk(inputs[i], p.spec, [i], 0, p.optional); else { propose([i], undefined, p.spec, true); if (i === inputs.length) drawnHandle([i], p.spec); } }); // (lane hs-search-depth) an omitted parameter right after the given ones: a handle too
   for (const c of pairedChanges(pairs, keyed, defs)) out.push(c);
   return out;
 }
@@ -1117,16 +1164,17 @@ function proposalChange(p, at, v, s, optional, defs, lits) {
   return { at, op: 'set', value: x };
 }
 // one change applied to an input as drawn; false when its holder is no longer there (an earlier change removed it)
-export function applyChange(inputs, c) {
+export function applyChange(inputs, c, make = null) { // make(at, spec): a fresh handle of the side's world, for a `handle` change (lane hs-search-depth)
   if (c.op === 'world' || c.op === 'world-kind') return true; // a world change (meetValues, unblockChanges) is the world's answer, set by fake.mjs, not the input's
   let holder = inputs;
-  const keys = c.op === 'set' || c.op === 'delete' || c.op === 'only' ? c.at.slice(0, -1) : c.at;
+  const keys = c.op === 'set' || c.op === 'delete' || c.op === 'only' || c.op === 'handle' ? c.at.slice(0, -1) : c.at;
   for (const k of keys) { if (holder === null || typeof holder !== 'object' || holder.__isFake) return false; holder = holder[k]; }
   if (holder === null || typeof holder !== 'object' || holder.__isFake) return false;
   const last = c.at.at(-1);
   try {
     switch (c.op) {
       case 'set': holder[last] = c.value !== null && typeof c.value === 'object' ? copyOf(c.value) : c.value; return true;
+      case 'handle': { if (!make || (holder[last] !== null && holder[last] !== undefined)) return false; holder[last] = make(c.at, c.spec); return true; }
       case 'delete': return delete holder[last];
       case 'pop': if (!Array.isArray(holder) || !holder.length) return false; holder.pop(); return true;
       case 'shift': if (!Array.isArray(holder) || !holder.length) return false; holder.shift(); return true;
@@ -1138,7 +1186,7 @@ export function applyChange(inputs, c) {
   } catch { return false; }
   return false;
 }
-export function applyRecipe(inputs, recipe) { for (const c of recipe.changes) { if (!applyChange(inputs, c)) return false; for (const x of c.also ?? []) if (!applyChange(inputs, x)) return false; } return true; } // (lane hs-paired-leaves) a paired change sets its other leaf too
+export function applyRecipe(inputs, recipe, make = null) { for (const c of recipe.changes) { if (!applyChange(inputs, c, make)) return false; for (const x of c.also ?? []) if (!applyChange(inputs, x, make)) return false; } return true; } // (lane hs-paired-leaves) a paired change sets its other leaf too
 const valueText = (v) => (v === undefined ? 'undefined' : Object.is(v, -0) ? '-0' : typeof v === 'number' && !Number.isFinite(v) ? String(v) : JSON.stringify(v));
 const mapKey = (k) => !!k && typeof k === 'object' && Object.hasOwn(k, 'map'); // (lane hs-member-search) a Map's entry among a world leaf's keys (run.mjs worldLeavesOf)
 const changeText = (c) => c.op === 'world-kind' ? `world ${c.at[1]} := ${c.value}` : c.op === 'world' ? `world ${c.at[1]}${c.at.slice(2).map((k) => (typeof k === 'number' ? `[${k}]` : mapKey(k) ? `.get(${valueText(k.map)})` : `.${k}`)).join('')} = ${valueText(c.value)}` : `${c.at.map((k, i) => (i === 0 ? `arg${k}` : typeof k === 'number' ? `[${k}]` : `.${k}`)).join('')} ${c.op}${c.op === 'set' || c.op === 'push' ? ' ' + valueText(c.value) : c.op === 'grow' ? ' ' + c.to : ''}`;
