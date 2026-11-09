@@ -220,17 +220,36 @@ function manifestsUnder(root) {
 }
 // the scripts of a manifest that run its tests: `test`, `test:*`/`test-*`, each with the scripts it runs (scriptChain)
 const testScripts = (scripts) => { const out = [], seen = new Set(); for (const n of Object.keys(scripts).filter((k) => /^test(?:$|[:_-])/.test(k)).sort((a, b) => (a === 'test' ? -1 : b === 'test' ? 1 : a < b ? -1 : 1))) for (const [m, t] of scriptChain(scripts, n)) if (!seen.has(m)) { seen.add(m); out.push([m, t]); } return out; };
-// (lane hs-subpath-imports, design/hs-subpath-imports.md) `npm run x -- <args>` runs the script x with the args appended
-// to its text (npm run-script; pnpm, yarn and bun pass the args after the name alike, `--` or not): the command it runs is
-// x's text and the args, read as one, so `"node": "node --conditions c"` with `"test": "npm run node -- --test t"` is a
-// node:test run with `--conditions c`. A call with no args is x's own command, read where scriptChain reads x.
-// LEAN_BREAK=hs-subpath-imports-forward: the call's own words, as before (the script's name read as the runner's word)
-const FORWARD = /^\s*(?:npm|pnpm|yarn|bun)\s+(?:run(?:-script)?\s+)?([\w:.-]+)\s+(?:--\s+)?(\S.*)$/s;
-function forwarded(part, scripts, depth = 3) {
-  const m = !broken('hs-subpath-imports-forward') && depth > 0 ? FORWARD.exec(part) : null;
-  if (!m || typeof scripts[m[1]] !== 'string') return [part];
-  const parts = scripts[m[1]].split(/&&|\|\||;/), last = parts.length - 1;
-  return parts.flatMap((p, i) => (i === last ? forwarded(`${p.trimEnd()} ${m[2]}`, scripts, depth - 1) : [p]));
+// (lane hs-subpath-imports, design/hs-subpath-imports.md) a package manager's call of a script with args runs the script
+// with the args appended to its text, so the command it runs is the script's last command and the args, read as one
+// (`"node": "node --conditions c"`, `"test": "npm run node -- --test t"`: a node:test run with `--conditions c`). Each
+// manager's rule: npm (`npm run x`, `npm test|t|start|stop|restart`) hands the script its positional args and every word
+// after `--`, the dash words before `--` being npm's own options (docs.npmjs.com, npm run-script); pnpm and yarn (`run x`,
+// or `x` when it is a script) hand it every word after the name; bun hands `bun run x` its args (`bun test` is bun's own
+// runner, no script). A call with no args is x's own command, read where scriptChain reads x; each script is expanded once
+// on a path. LEAN_BREAK=hs-subpath-imports-forward: the call's own words, as before (the script's name read as the
+// runner's word)
+const NPM_ALIASES = new Set(['test', 't', 'start', 'stop', 'restart']);
+function forwardCall(part, scripts) {
+  const ws = words(part);
+  if (!ws.length) return null;
+  const [pm, a, b] = ws;
+  let name = null, rest = null;
+  if (pm === 'npm') { if ((a === 'run' || a === 'run-script') && b) { name = b; rest = ws.slice(3); } else if (NPM_ALIASES.has(a)) { name = a === 't' ? 'test' : a; rest = ws.slice(2); } }
+  else if (pm === 'pnpm' || pm === 'yarn') { if (a === 'run' && b) { name = b; rest = ws.slice(3); } else if (a && !a.startsWith('-')) { name = a; rest = ws.slice(2); } }
+  else if (pm === 'bun') { if (a === 'run' && b) { name = b; rest = ws.slice(3); } }
+  if (!name || typeof scripts[name] !== 'string' || !rest.length) return null;
+  let args = rest;
+  if (pm === 'npm') { const dd = rest.indexOf('--'); args = [...(dd < 0 ? rest : rest.slice(0, dd)).filter((w) => !w.startsWith('-')), ...(dd < 0 ? [] : rest.slice(dd + 1))]; }
+  else if (args[0] === '--') args = args.slice(1);
+  return args.length ? { name, args } : null;
+}
+const quoteWord = (w) => (/^[^\s"'&|;*?[\]{}$`\\]+$/.test(w) ? w : `'${w.replace(/'/g, `'\\''`)}'`);
+function forwarded(part, scripts, seen = new Set()) {
+  const call = broken('hs-subpath-imports-forward') || seen.size >= 3 ? null : forwardCall(part, scripts);
+  if (!call || seen.has(call.name)) return [part];
+  const parts = scripts[call.name].split(/&&|\|\||;/), last = parts.length - 1, on = new Set([...seen, call.name]);
+  return parts.flatMap((p, i) => (i === last ? forwarded(`${p.trimEnd()} ${call.args.map(quoteWord).join(' ')}`, scripts, on) : [p]));
 }
 // each command of a manifest's test scripts, in order, with the folder it runs in
 function commandsAt(manifest) {

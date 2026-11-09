@@ -38,9 +38,15 @@ runner's word and the flags of the script it names were never seen.
 
 ## The rule
 
-1. `forwarded` (environment.mjs commandsAt): `npm|pnpm|yarn|bun run x <args>` (with or without `--`) where `x` is a
-   script of the manifest is read as `x`'s text with the args appended to its last command, as npm run-script runs it
-   (recursively, depth 3). A call with no args is untouched: it is `x`'s own command, read where scriptChain reads `x`.
+1. `forwarded` (environment.mjs commandsAt): a package manager's call of a script `x` of the manifest with args is
+   read as `x`'s text with the args appended to its last command, each manager by its own rule: npm (`npm run x`,
+   `npm test|t|start|stop|restart`) hands the script its positional args and every word after `--`, its dash words
+   before `--` being npm's own options (`npm run test --workspaces --if-present` hands nothing; docs.npmjs.com
+   run-script); pnpm and yarn (`run x`, or `x` when it is a script) every word after the name; bun only `bun run x`
+   (`bun test` is bun's own runner). Each script is expanded once on a path (a script calling itself stops), at most
+   three deep. A call with no args is untouched: it is `x`'s own command, read where scriptChain reads `x`.
+   (A first form, e920b2f475, read any `<pm> [run] x <words>` alike: `bun test src` expanded the `test` script into
+   itself and npm's own flags were handed on; the dev census of test scripts found both shapes, cline and gemini-cli.)
    This reads every flag of the run that the script carries, so the repository's run of a file (namingRun, ownRun)
    now holds them too. `LEAN_BREAK=hs-subpath-imports-forward`: the call's own words, as before.
 2. `runConditions(file)` (environment.mjs): the user conditions of the repository's run of the file: the first command
