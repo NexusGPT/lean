@@ -1566,21 +1566,19 @@ export async function searchWorld({ seed = 1, starts, run, changes, maxInputs, m
   // first). But the climbs go one start at a time, perStart tries each, and the starts before it spent the budget on
   // moves of answers that stopped nothing (gemini#27570~h2: the 23rd climb's first move was the witness). Before the
   // climbs, every start that threw at a seeded fault, the infected ones in the queue's order and then the exits in
-  // theirs, is run with that fault taken back, and again with the next while the run goes further and throws at another
-  // (at most UNBLOCK_PER_RUN a start): a difference is the search's, and a run that went further is the start its climb
-  // begins from. Within the search's budget. LEAN_BREAK=hs-reach-state-fault-starts: none
+  // theirs, is run once with that fault taken back: a difference is the search's, and a run that went further is the
+  // start its climb begins from (a next fault it meets is its climb's first move). One try a start, within the search's
+  // budget. LEAN_BREAK=hs-reach-state-fault-starts: none
   if (!broken('hs-reach-state-fault-starts')) for (const s of [...queue, ...exitOrder]) {
-    for (let k = 0; k < UNBLOCK_PER_RUN; k++) { // the start's faults one after another: a run that went further and threw at the next seeded fault has that one taken back too
-      const last = s.answered.at(-1);
-      if (!s.threw || last?.kind !== 'fault' || (s.world ?? []).some(([p]) => p === last.path)) break;
-      const stop = over(); if (stop) return summary(stop);
-      const world = [...(s.world ?? []), [last.path, 'ok']];
-      const r = await run(s.recipe, world); tried++; faultTried++;
-      if (await taken(r, s.recipe, world)) return summary('divergence', { witness: r, recipe: s.recipe, world });
-      if (r.status === 'skip' || !(r.ran > s.ran || (r.ran === s.ran && r.answered.length > s.answered.length))) break;
-      Object.assign(s, { world, answered: r.answered, ran: r.ran, threw: r.threw, at: r.at, guide: r.guide ?? null });
-      if (!s.infected && r.infected) { queue.push({ recipe: s.recipe, world, answered: r.answered, ran: r.ran, threw: r.threw, infected: true, at: r.at, guide: r.guide ?? null, ...(r.falsy ? { falsy: true } : {}) }); break; } // an exit the take-back ran into the change: an infected start too
-    }
+    const last = s.answered.at(-1);
+    if (!s.threw || last?.kind !== 'fault' || (s.world ?? []).some(([p]) => p === last.path)) continue;
+    const stop = over(); if (stop) return summary(stop);
+    const world = [...(s.world ?? []), [last.path, 'ok']];
+    const r = await run(s.recipe, world); tried++; faultTried++;
+    if (await taken(r, s.recipe, world)) return summary('divergence', { witness: r, recipe: s.recipe, world });
+    if (r.status === 'skip' || !(r.ran > s.ran || (r.ran === s.ran && r.answered.length > s.answered.length))) continue;
+    Object.assign(s, { world, answered: r.answered, ran: r.ran, threw: r.threw, at: r.at, guide: r.guide ?? null });
+    if (!s.infected && r.infected) queue.push({ recipe: s.recipe, world, answered: r.answered, ran: r.ran, threw: r.threw, infected: true, at: r.at, guide: r.guide ?? null, ...(r.falsy ? { falsy: true } : {}) }); // an exit the take-back ran into the change: an infected start too
   }
   for (;;) { // propagate: climb the world from each infected input, the draws' first, then the ones a change infects
     let s = queue.shift() ?? exitNext();

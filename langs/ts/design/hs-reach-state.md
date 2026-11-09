@@ -37,11 +37,15 @@ shapes; two of them are general gaps of the world search (search.mjs searchWorld
 
 2. **The fault starts** (searchWorld, before the climbs, after the catch starts). Every start whose run threw at a
    seeded fault (its last answer `fault:<path>`, kind `fault`), the infected starts in the queue's order and then the
-   exits in theirs, is run with that fault taken back (`[path, 'ok']`, the world search's own move), and again with the
-   next one while the run went further and threw at another (at most UNBLOCK_PER_RUN, 3, a start). A difference is the
-   search's; a run that went further is the start its climb begins from (its world, answers, ran, threw); an exit that
-   the take-back ran into the change is queued as an infected start too. The tries count in the search's budget
-   (`faultStarts` in the summary). LEAN_BREAK=hs-reach-state-fault-starts: none, as before.
+   exits in theirs, is run once with that fault taken back (`[path, 'ok']`, the world search's own move). A difference
+   is the search's; a run that went further is the start its climb begins from (its world, answers, ran, threw), so a
+   next fault it meets is its climb's first move; an exit that the take-back ran into the change is queued as an
+   infected start too. One try a start; the tries count in the search's budget (`faultStarts` in the summary).
+   LEAN_BREAK=hs-reach-state-fault-starts: none, as before.
+
+   A first version took a start's faults back one after another (at most UNBLOCK_PER_RUN a start): on n8n#42117~h2 it
+   spent 26 of the 30 tries before any climb, and gemini#27570~h2's witness came at try 27 instead of 17. One try a
+   start is the breadth step; what follows a second fault is the climb's.
 
 Why before the climbs and not inside them: the take-back is the one move no other move stands in for (the fault ends
 the run whatever the other answers are), it costs one try, and a start's further moves are only worth trying once the
