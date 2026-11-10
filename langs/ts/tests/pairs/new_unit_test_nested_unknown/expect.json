@@ -1,0 +1,27 @@
+{
+ "why": "lane w9g31 (design/w9g31-nested-any.md): an `unknown` below a parameter's top admits every value, as a whole `unknown` parameter does. `input.server.command` on `input: { server: Record<string, unknown> }`: before (37f31ec50e) the search's move `arg0.server.command set \"lean\"` (hs-compared-members) runs to `return command.trim()` but the declaration reading answers 'unknown' for the shaped input (declared.mjs member, a bare opaque), the call is not closed, the return stays unreached; now the position is `all`, the call closes, every statement reached and the condition's own mutants killed. LEAN_BREAK=w9g31-nested-any: the nested one stays bare, the return unreached (red).",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "commandOf",
+   "verdict": "NEW",
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "statements": {
+      "missed": [],
+      "unreached": []
+     },
+     "check": {
+      "failed": 0,
+      "world": 0
+     },
+     "mutants": {
+      "planted": 5,
+      "killed": 5
+     }
+    }
+   ]
+  }
+ ]
+}

@@ -76,7 +76,7 @@ export function specOf(file, unitName, opts = {}) {
   let budget = 20000; // shape nodes; a type with a very large closure (a database client) ends in opaque leaves
   function spec(t, depth = 0) {
     const f = t.flags;
-    if (f & (TF.Any | TF.Unknown)) return t.intrinsicName === 'error' ? Object.defineProperty({ kind: 'opaque' }, 'unresolved', { value: true }) : { kind: 'opaque' }; // (lane w9av) the checker's error type: a name the program cannot resolve (a package with no declarations in the checkout); not enumerable, so the spec's serialised form is unchanged
+    if (f & (TF.Any | TF.Unknown)) return t.intrinsicName === 'error' ? Object.defineProperty({ kind: 'opaque' }, 'unresolved', { value: true }) : broken('w9g31-nested-any') ? { kind: 'opaque' } : Object.defineProperty({ kind: 'opaque' }, 'all', { value: true }); // (lane w9av) the checker's error type: a name the program cannot resolve (a package with no declarations in the checkout); not enumerable, so the spec's serialised form is unchanged. (lane w9g31, design/w9g31-nested-any.md) any other `any` or `unknown` admits every value wherever it sits (a dictionary's value, a field, a list's element), as declaredParams marks a whole parameter below: the declaration reading answers 'yes' there (declared.mjs member), so a call on an input the search shaped at such a position closes. LEAN_BREAK=w9g31-nested-any: a nested one stays bare, answered 'unknown', and the shaped input closes no call
     if (f & TF.Null) return { kind: 'null' };
     if (f & (TF.Undefined | TF.Void)) return { kind: 'undefined' };
     if (depth > 5 || budget-- <= 0) return cutSpec(t); // (lane w9av) the bound cuts structure: a leaf past it is still read
