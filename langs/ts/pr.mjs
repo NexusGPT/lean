@@ -28,7 +28,7 @@ import { createRun, registerTask, startTask, commitArtifact, atomicJSON, supervi
 import { budgetClock, groupOf } from './ci/group-clock.mjs';
 import { buildChangeManifest, routeChanges, ledgerRows, ledgerMarkdown, sensitivePath, binaryBytes } from './ci/ledger.mjs';
 import { broken } from './break.mjs';
-import { mapRow } from './components.mjs'; // (lane hs-components) a component's rows on its own lines
+import { mapRow, unreachedComponent } from './components.mjs'; // (lane hs-components) a component's rows on its own lines
 import path from 'node:path';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
@@ -562,7 +562,7 @@ export async function prReport(opts) {
     ledger, reconciliation: terminal.reconciliation, terminalFile: path.join(dir, 'terminal.json'), runDir: dir });
   // (lane hs-components) a component's unit rows were read on its emitted module: their lines and places are mapped back
   // to the component's own lines through the compiler's source map (components.mjs mapRow); the ledger's rows already are
-  for (const r of rows) { const f = !intakeRow(r) && ledger.files.find((x) => x.file === r.file), c = f && ledger.components?.get(f.id); if (c) mapRow(r, r.file, c, ledger.sources.get(f.id)); }
+  for (const r of rows) { const f = !intakeRow(r) && ledger.files.find((x) => x.file === r.file), c = f && ledger.components?.get(f.id); if (c) { mapRow(r, r.file, c, ledger.sources.get(f.id)); unreachedComponent(r); } }
   rows.refusalsFile = writeRefusals(rows, dir, { repo: path.resolve(opts.repo) });
   atomicJSON(path.join(dir, 'report.json'), reportJSON(rows));
   return rows;

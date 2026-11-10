@@ -73,11 +73,19 @@ name (typed.mjs; two missing emits are never an equal emit).
 | sfc_svelte_handler | `onclick={() => (n += 1)}` -> `+= 2` | `component code only the browser module runs` (ASK), no PASS | `hs-components-browser`: `Step` PASS-typed (the server form drops the handler: the false same) |
 | sfc_vue_style | `overflow-x: auto` -> `hidden` | `component style` (ASK), no PASS, no unit row | `hs-components` |
 | sfc_vue_type_comment | a comment in the props type | inert `no emitted code` (both emitted modules byte-equal) | `hs-components-erased`: ASK |
+| sfc_svelte_unreached | a script function only the `onclick` calls changes | `Tally` ASK `component code the run never reached` (0 of 2 changed statements reached) | `hs-components-unreached`: PASS-bounded |
+| sfc_own_compiler | a sample inside the svelte package itself | `artifact:test` (the checks instrument's) | `hs-components`: artifact:non-source |
 | sfc_no_compiler | the svelte edit, no install | `component compiler not installed: ...` (ASK) | `hs-components`: artifact:non-source |
 
 `node tests/hs-components.mjs` (LEAN_COMPONENT_MODULES names a folder holding the `vue` and `svelte` packages; the
 pairs link it at their `node_modules`, as the bench links a side's install; unset, every pair is red naming it): the
 seven green, each red under each break it names. tests/pr-pair.mjs gains `link`, `coverages` and `noPass`.
+
+A bounded PASS of a component's unit rests on reaching the changed code; the run is the server form (svelte) or the
+render (vue), which never calls code only the browser calls (a handler the template wires, a callback of a browser
+API). A component row PASS-bounded while lane B reached fewer changed statements than it targeted
+(`lanes.B.bound.search.statements`) is ASK `component code the run never reached` (components.mjs unreachedComponent,
+applied with the row mapping in pr.mjs prReport).
 
 ## Bounds
 
