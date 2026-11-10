@@ -1,0 +1,25 @@
+{
+ "why": "lane hs-pr-test-mocks (design/hs-pr-test-mocks.md): the PR's test installs fake timers and moves them with `vi.advanceTimersByTime`; the unit arms a timer per call and never clears the last one. The runner model's fake clock (lane hs-writer-timers) fires the due timers as the clock moves, and the test's failure (two calls where it asks one) is new:test. Before and under LEAN_BREAK=hs-pr-test-mocks: refused (vi.useFakeTimers); under LEAN_BREAK=hs-writer-timers only Date is faked and the test fails on `timers are not faked`, not this record.",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "debounce",
+   "verdict": "NEW",
+   "tests": [
+    "candidate.test.ts"
+   ],
+   "records": [
+    {
+     "kind": "new:test",
+     "test": "calls once after the quiet period",
+     "error": {
+      "assertion": "to have been called 1 time(s) (calls [[1],[2]])"
+     },
+     "replaces": [
+      "vi.useFakeTimers"
+     ]
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,30 @@
+{
+ "why": "lane hs-pr-test-mocks (design/hs-pr-test-mocks.md): the PR's test stubs `PAGE_SIZE` with `vi.stubEnv` and gives it back with `vi.unstubAllEnvs`. A read of a variable the run wrote itself asks the world nothing, so the test whose stub is 0 fails closed: new:test. The third test reads the variable after it is given back: that is the shell's, the world's, so it is coverage, named. Before: refused (vi.stubEnv); under LEAN_BREAK=hs-pr-test-mocks-env every process.env read is the world's: no new:test.",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "pageSize",
+   "verdict": "NEW",
+   "tests": [
+    "candidate.test.ts"
+   ],
+   "records": [
+    {
+     "kind": "new:test",
+     "test": "falls back on a zero size",
+     "error": {
+      "assertion": "expected 0 to be 20"
+     },
+     "replaces": [
+      "vi.stubEnv"
+     ]
+    },
+    {
+     "kind": "new:coverage",
+     "phase": "test",
+     "reason": "the test reached the world and failed (expected 0 to be 20): get module:process.env.PAGE_SIZE"
+    }
+   ]
+  }
+ ]
+}

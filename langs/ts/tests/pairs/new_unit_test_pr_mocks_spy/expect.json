@@ -1,0 +1,43 @@
+{
+ "why": "lane hs-pr-test-mocks (design/hs-pr-test-mocks.md): the PR's test replaces a member of an object the unit's module holds with the runner's spy (`vi.spyOn(store, 'load').mockResolvedValue('Draft')`). The runner model writes the spy on the object, the unit meets it, and the test's failure on the candidate (lower case where the test asks upper) is new:test, its `replaces` naming the API. A spy on a module namespace's export, which the model cannot write, keeps the file's tests out: not modelled, named. Before (c2be3f5677) and under LEAN_BREAK=hs-pr-test-mocks: `the file replaces a module, a global or the clock (vi.spyOn)`, no new:test.",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "title",
+   "verdict": "NEW",
+   "tests": [
+    "candidate.test.ts"
+   ],
+   "records": [
+    {
+     "kind": "new:test",
+     "test": "titles a stored name",
+     "error": {
+      "assertion": "expected \"draft\" to be \"DRAFT\""
+     },
+     "replaces": [
+      "vi.spyOn"
+     ]
+    }
+   ]
+  },
+  {
+   "file": "candidate.ts",
+   "unit": "title",
+   "verdict": "NEW",
+   "tests": [
+    "namespace.test.ts"
+   ],
+   "records": [
+    {
+     "kind": "new:coverage",
+     "phase": "test",
+     "reason": "not modelled: a spy on shout, a member the model cannot replace"
+    }
+   ],
+   "absent": [
+    "new:test"
+   ]
+  }
+ ]
+}

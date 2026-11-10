@@ -1,0 +1,25 @@
+{
+ "why": "lane hs-pr-test-mocks (design/hs-pr-test-mocks.md): the PR's test builds its repository with vitest-mock-extended's `mock<Repo>()` and answers one call with `repo.find.calledWith('a').mockResolvedValue(...)`. The runner model restates the library (its own source, 3.1.0): a member read the mock does not hold is a spy it keeps, `calledWith` answers the matching calls, so the unit meets the test's repository and the test's failure (the name saved untrimmed) is new:test. Before (c2be3f5677) and under LEAN_BREAK=hs-pr-test-mocks-extended the package is lean's fake: `repo.find` is a handle, `Cannot read properties of undefined (reading 'calledWith')`, and the test reached the world (the shape of n8n#41890's records).",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "Renamer.rename",
+   "verdict": "NEW",
+   "tests": [
+    "candidate.test.ts"
+   ],
+   "records": [
+    {
+     "kind": "new:test",
+     "test": "Renamer > saves the trimmed name",
+     "error": {
+      "assertion": "to have been called with [{\"id\":\"a\",\"name\":\"y\"}]"
+     },
+     "replaces": [
+      "vitest-mock-extended"
+     ]
+    }
+   ]
+  }
+ ]
+}
