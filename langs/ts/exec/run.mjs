@@ -2284,7 +2284,10 @@ async function observeModule(side, i, seed, ms, root) {
   env.siteState.enter = (f, index, b) => { if (f !== side.file) return; marks.push({ index, trace: env.trace.length, pending: env.pending.length }); if (b) bindings = b; };
   let outcome, exportsObj = null;
   lateErrors.length = 0;
-  try { exportsObj = guardedCall(env, () => box.load(side.file), ms); outcome = { returned: 'evaluated' }; }
+  // (lane hs-new-code, design/hs-new-code.md) the load keeps a top-level throw of the unit's own module on the environment
+  // (env.loadThrew, lane w9ep keepThrow) and returns the bindings it reached: the evaluation's outcome is that throw.
+  // LEAN_BREAK=hs-module-throw: the kept throw unread, every such evaluation 'evaluated'
+  try { exportsObj = guardedCall(env, () => box.load(side.file), ms); outcome = env.loadThrew && !broken('hs-module-throw') ? { threw: render(env.loadThrew.error) } : { returned: 'evaluated' }; }
   catch (e) {
     if (e instanceof CallTimeout || isTimeout(e)) { callTimedOut(); return { harness: 'timeout' }; }
     if (e instanceof BudgetError) return { harness: `budget: ${e.message}` };
@@ -2469,17 +2472,32 @@ async function newModuleUnit(opts) {
   const side = moduleSideOf(candidate);
   const bound = { n, seed, ms, observation: 'the module\'s evaluation alone: its outcome, the requests in init order, the work it armed (never fired)', inputs: 'input i seeds the environment (the clock, random); while a module loads the world answers with handles', statements: { candidate: side.statements.length } };
   const base = { candidateOnly: true, unit, file: candidate };
-  let faults = 0; const faultExamples = [], shapes = new Map();
+  let faults = 0, exportKeys = null; const faultExamples = [], shapes = new Map();
   for (let i = 0; i < n; i++) {
     step('module', i);
     const o = await observeModule(side, i, seed, ms, root);
     if (i === 0) bound.coldLoad = { candidate: coldLoadOf(side) };
+    if (!o.harness && o.exports && exportKeys === null) exportKeys = Object.keys(o.exports);
     if (o.harness) return { ...base, verdict: 'ASK', loaded: i > 0, inputs: i, faults, reason: `input ${i}: candidate ${o.harness}`, bound };
     if (Object.hasOwn(o.outcome, 'threw')) { faults++; if (faultExamples.length < 3) faultExamples.push({ input: i, error: o.outcome.threw, where: { kind: 'module statement', candidate: lastEntered(side, o) ? siteLines(lastEntered(side, o).site) : null } }); }
     const shape = { outcome: Object.hasOwn(o.outcome, 'threw') ? 'threw' : 'evaluated', trace: o.trace.map(({ op, path }) => ({ op, path })), pending: o.pending.map((x) => x.op) };
     const key = JSON.stringify(shape); const entry = shapes.get(key) ?? { ...shape, inputs: 0 }; entry.inputs++; shapes.set(key, entry);
   }
-  return { ...base, verdict: 'NEW', loaded: true, inputs: n, seed, fakes: [], faults, faultExamples, traceShape: [...shapes.values()], bound };
+  return { ...base, verdict: 'NEW', loaded: true, inputs: n, seed, fakes: [], faults, faultExamples, traceShape: [...shapes.values()], bound, ...(broken('hs-new-module') ? {} : { records: [moduleRecord(n, faults, faultExamples, shapes, exportKeys)] }) };
+}
+// (lane hs-new-code, design/hs-new-code.md) the record of an added file's evaluation, as the row carries it to DA: on how
+// many of the n seeded evaluations it threw (and the first throw, at its statement), the requests it made and the work
+// it armed, named (distinct op and path, most first), and the keys it exported. A claim of what lean saw, not a verdict:
+// DA reads it with the runs of the file in the repository's runner (harness/da/outcomes.py). LEAN_BREAK=hs-new-module: none
+const MODULE_NAMED = 24;
+function moduleRecord(n, faults, faultExamples, shapes, exportKeys) {
+  const count = (pick) => { const m = new Map(); for (const s of shapes.values()) for (const x of pick(s)) m.set(x, (m.get(x) ?? 0) + s.inputs); return [...m].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])); };
+  const requests = count((s) => [...new Set(s.trace.map((t) => `${t.op} ${typeof t.path === 'string' ? t.path : JSON.stringify(t.path ?? null)}`.slice(0, 160)))]);
+  const armed = count((s) => [...new Set(s.pending)].map(String));
+  return { kind: 'new:module', inputs: n, faults, evaluated: n - faults, ...(faultExamples.length ? { threw: faultExamples[0] } : {}),
+    requests: requests.slice(0, MODULE_NAMED).map(([what, inputs]) => ({ what, inputs })), ...(requests.length > MODULE_NAMED ? { requestsMore: requests.length - MODULE_NAMED } : {}),
+    armed: armed.slice(0, MODULE_NAMED).map(([what, inputs]) => ({ what, inputs })), exports: exportKeys ?? [],
+    claim: faults ? `the module's evaluation threw on ${faults} of ${n} seeded evaluations` : `the module evaluated without a throw on each of ${n} seeded evaluations; its requests and armed work at load are named` };
 }
 
 async function runPairOnce(opts) {

@@ -183,12 +183,12 @@ export function typedReading({ root, changes, project = true, wanted = null }) {
         return memo.get(abs);
       };
       for (const c of pending) {
-        if (c.parent === null || c.head === null) { got.set(c.rel, { equal: false, reason: c.parent === null ? 'added file: no parent emit' : 'deleted file: no head emit' }); continue; }
+        if ((c.parent === null || c.head === null) && !addedReverts(c)) { got.set(c.rel, { equal: false, reason: c.parent === null ? 'added file: no parent emit' : 'deleted file: no head emit' }); continue; }
         // the files whose emit this file's change can reach
         const sides = [parent.getSourceFile(c.abs), head.getSourceFile(c.abs)];
         let reach;
         if (broken('w1f-closure')) reach = new Set([c.abs]);
-        else if (sides.some((sf) => !sf || declaresGlobals(sf))) reach = new Set(all);
+        else if ((c.parent === null ? sides.slice(1) : sides).some((sf) => !sf || declaresGlobals(sf))) reach = new Set(all); // an added file: its head side alone
         else {
           reach = new Set([c.abs]);
           const queue = [c.abs];
@@ -198,10 +198,11 @@ export function typedReading({ root, changes, project = true, wanted = null }) {
         const files = [...reach].filter((f) => all.has(f) || f === c.abs);
         if (files.length > TYPED_FILE_CAP) { got.set(c.rel, { equal: false, reason: `the files its emit can reach (${files.length}) exceed the cap (${TYPED_FILE_CAP})` }); continue; }
         const own = emitOf(c.abs);
-        const differs = broken('w1f-emit') ? [c.abs] : files.filter((f) => !emitOf(f).equal);
+        // an added file's own emit has no parent's to equal: the file is never `equal`, its pseudo-units are read below
+        const differs = broken('w1f-emit') || c.parent === null ? [c.abs] : files.filter((f) => !emitOf(f).equal);
         const diag = (p, sf) => sf ? [...p.getSyntacticDiagnostics(sf), ...p.getSemanticDiagnostics(sf)].filter((d) => d.category === ts.DiagnosticCategory.Error).length : 0;
         got.set(c.rel, {
-          equal: !differs.length, emitted: { parent: own.parent, head: own.head }, files: files.length,
+          equal: !differs.length, emitted: { parent: own.parent, head: own.head }, files: files.length, ...(c.parent === null ? { added: true } : {}),
           differs: differs.map((f) => path.relative(root, f).split(path.sep).join('/')),
           // a file no change touched whose emit differs: its behaviour changed through this change's types (a const enum inlined, decorator metadata)
           unchangedDiffers: differs.filter((f) => !list.some((x) => x.abs === f) && !changes.some((x) => path.resolve(root, x.rel) === f)).map((f) => path.relative(root, f).split(path.sep).join('/')),
@@ -244,6 +245,11 @@ export function typedReading({ root, changes, project = true, wanted = null }) {
   return out;
 }
 
+// (lane hs-new-code, design/hs-new-code.md) an added file handed with its pseudo-units' own texts (pr.mjs: the types unit's
+// text taken out) is read as a changed file's pseudo-units are: the head with that text against the head, over every file
+// that imports it. LEAN_BREAK=hs-new-types: an added file is 'added file: no parent emit', as before
+const addedReverts = (c) => c.parent === null && c.head !== null && !!c.reverts && !broken('hs-new-types');
+
 // (lane w9k) the changes decided on their own file's emit, before the full reading's programs: each side one program over
 // the changed files and the project's own declaration files (their imports resolved as the project resolves them, so
 // an import's elision and a const enum's value read as in the full program), the changed file's own emit compared. A
@@ -259,6 +265,7 @@ function ownFirst({ options, roots, list, decide = list, texts, root, cfg, out }
   const ownEmit = (p, abs) => { const sf = p.getSourceFile(abs); return sf && !sf.isDeclarationFile ? emitted(p, sf).text : null; };
   const pending = [];
   for (const c of decide) {
+    if (addedReverts(c)) { pending.push(c); continue; } // (lane hs-new-code) an added file's own text is read by the full reading
     if (c.parent === null || c.head === null) { out.set(c.rel, { equal: false, reason: c.parent === null ? 'added file: no parent emit' : 'deleted file: no head emit' }); continue; }
     const pe = ownEmit(parent, c.abs), he = ownEmit(head, c.abs);
     if (pe === null || he === null || pe === he) { pending.push(c); continue; }
@@ -281,6 +288,9 @@ function ownFirst({ options, roots, list, decide = list, texts, root, cfg, out }
 
 // the sentence of a row the reading decided (a unit of a file whose emit differs: its own reading, `unit`)
 export function typedReason(t, unit = null) {
+  // (lane hs-new-code) an added file: no parent emit; its types unit is decided by the head emitted without its own text
+  if (t.added && unit && t.units?.[unit]?.equal) return `new file: its type declarations emit no JavaScript: the head emitted without them is byte-equal to the head's in every file that reads them (${t.files} file(s) read: this file and every file that imports it)`;
+  if (t.added) return `new file: no parent emit to compare with${unit && t.units?.[unit] ? `; without this unit's text the emit differs in ${t.units[unit].differs.slice(0, 3).join(', ')}` : ''}`;
   if (unit && t.units?.[unit]?.equal) return `this unit's own change is erased by the compiler: the head emitted with this unit's parent text is byte-equal to the head's (${t.files} file(s) read); the file's emit differs elsewhere (${t.differs.slice(0, 3).join(', ')})`;
   if (t.equal) return `the emitted JavaScript is byte-equal on both sides (${t.files} file(s) read: this file and every file whose emit its types can reach); the change is erased by the compiler${t.errors.head > t.errors.parent ? `; the head has ${t.errors.head - t.errors.parent} more type error(s) in this file` : ''}`;
   if (t.differs?.length) return `the emitted JavaScript differs in ${t.differs.slice(0, 3).join(', ')}${t.differs.length > 3 ? ` and ${t.differs.length - 3} more` : ''}${t.unchangedDiffers?.length ? `; ${t.unchangedDiffers.slice(0, 3).join(', ')} unchanged: its emit reads this change's types` : ''}`;

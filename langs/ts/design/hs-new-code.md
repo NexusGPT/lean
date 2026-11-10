@@ -1,0 +1,89 @@
+# New code gets a decision (lane hs-new-code)
+
+## What a decision on new code is
+
+A piece the parent does not hold has no old version: "the behaviour did not change" is not the question, and no
+equality proposition exists (design/new-units.md: an invented empty parent would assert one the request does not
+contain). What DA can stand behind is a statement about the new piece alone, each made from a run, never from a reading
+of intent:
+
+- **a new function or method**: a test lean wrote from the unit's own runs (exec/new-test.mjs, the record
+  `new:proposed-test`) passed in the repository's own runner (the checker's kind `proposed`), and the unit did not throw
+  on every input lean drew (a test of a unit that only throws asserts the throw and states no value it returns).
+- **a new module's evaluation** (the module unit `(module)` of an added file): lean evaluated the module on each of its
+  seeded environments with no throw, its requests at load and the work it armed are named (the record `new:module`),
+  and the module loaded in the repository's runner: a test lean wrote that imports the file passed there (its import
+  evaluated the module with no throw, under the runner's own resolution and setup).
+- **a new file's types** (the types unit `(types)`): its declarations emit no JavaScript. The head with the types unit's
+  own text taken out emits byte-equal JavaScript in the file and in every file that imports it (the typed reading of
+  lane hs-edits-outside, its `reverts`): what runs is the file's other pieces, each decided on its own.
+
+The obligation every rule keeps: a new unit whose test fails in the runner, that throws on every input lean draws, or
+whose module does not load (throws at load), is never "checked". DA's side of the decisions is
+harness/da/outcomes.py (`lean_pieces`): this note is lean's side, the records the decisions read.
+
+## Rule 1: an added file's types unit, read by its own text taken out
+
+The ledger routes an added file line by line (one edit per line, each routed by its own syntax: ci/ledger.mjs
+routeChanges), so the types unit's own text is the union of the edits routed to it. `ownEditsOut` (pr.mjs) makes the
+head with each such edit's characters made spaces (its line breaks kept, every other statement in its place); the
+change is handed to the typed reading as `{ parent: null, head, reverts: { '(types)': text } }`. ci/ledger.mjs
+ownHunksText (lane hs-edits-outside) does not serve: an added file is one hunk, shared with every unit, put back whole
+(the empty file). typed.mjs reads an added file with `reverts` as it reads a changed file's pseudo-units
+(`addedReverts`): the reach is the file and every file that imports it in the head's program (its head side alone: the
+parent program has no such file, and its absence there no longer sends the reach to every file), and the unit is erased
+exactly when the head with its text taken out emits the head's JavaScript in each. pr.mjs:793 makes it PASS-typed, the
+reason `new file: its type declarations emit no JavaScript ...` (typedReason, `t.added`); otherwise ASK `new file: no
+parent emit to compare with; without this unit's text the emit differs in <files>`.
+
+**Proof obligation.** PASS-typed holds when the head without the unit's text emits byte-equal JavaScript (comments
+removed) under the project's own options for every file of the reach. Then those declarations change no JavaScript that
+runs, given the rest of the head; the rest are the file's other units, each read by its own lanes.
+
+**Where they DO change what runs, lean says so** (pair `new_types_reach`): ids.ts is added with `type Id = number`;
+index.ts, changed in the same pull request, reads it in a decorated field under emitDecoratorMetadata (`design:type`
+Number; Object without the alias). The types unit stays ASK naming index.ts. `--break w1f-closure` (the file's own emit
+alone) makes it a false PASS-typed: the reach keeps it honest. `--break hs-new-types`: ASK `new file: no parent emit`
+as before (pair `new_types_erased`).
+
+## Rule 2: an added file's evaluation is recorded, and a top-level throw is its outcome
+
+`newModuleUnit` (exec/run.mjs) ran the evaluation n times and returned NEW with counts the row never carried (its
+compact row keeps `records` only). It now returns the record `new:module` (`moduleRecord`): `inputs`, `faults` (the
+evaluations that threw), `threw` (the first, at its statement), `requests` and `armed` (distinct op and path, most
+first, MODULE_NAMED of them and a count of the rest) and `exports` (the keys). A claim of what lean saw, no verdict.
+
+A module whose top level throws did not show it: the loader keeps a throw of the unit's own module on the environment
+(`env.loadThrew`, lane w9ep keepThrow, so a unit defined before the throw can still run) and returns, and
+`observeModule` read the outcome as `evaluated`. It now reads `env.loadThrew` as the outcome `{ threw }`. This is the
+paired module unit's reading too: an edit that makes a module throw at load, its exports unchanged, was PASS-bounded,
+a false "the same" (pair `new_module_record`, index.ts: `JSON.parse('{}')` to `JSON.parse('{')` at the top level); it is
+a WITNESS. `--break hs-module-throw`: broken.ts reads 0 faults and index.ts PASS-bounded; `--break hs-new-module`: no
+record.
+
+## Rule 3: what a new unit's draws did
+
+`new:draws` (exec/new-unit.mjs): `drawn` (n), `refused` (the inputs whose world the module's evaluation refused),
+`faults` (the inputs that threw), `returned` (the rest). (Its count field is not `inputs`: the record book keeps its own
+count of a record's repeats there.) DA reads it: a unit that threw on every input that ran is never decided by a test
+of it (outcomes.py `threw_on_every_draw`). Pair `new_draws`: `refuse` (always throws) 30 faults, `half` 30 returned;
+`--break hs-new-draws`: no record.
+
+## What no rule here decides, and why
+
+- A new module no test lean wrote imports (a barrel `index.ts` of re-exports, a constants file with no function): its
+  record is there, but nothing loaded it in the repository's runner. A test of the module itself (import it, assert
+  its exports) is the next rule; until then it stays `proof/new-code`, detail `no test that imports the module passed`.
+- The importers of a new file asking for an export it lacks: each importer's own unit reads it (its load fails,
+  `proof/import-missing`); the new module's pieces do not.
+- The author's own tests of a new unit (a test file the pull request adds that calls it): lean runs them under its
+  runner model (exec/new-tests.mjs, `tests` summary on the certificate), and the checks run the file; the compact row
+  carries neither which test files named the unit nor their outcome per unit, so DA has no reach to join them on.
+
+## Breaks (tests/break.mjs, driven by tests/hs-new-code.mjs)
+
+- `hs-new-types` on `new_types_erased`: the types unit ASK.
+- `w1f-closure` on `new_types_reach`: a false PASS-typed.
+- `hs-new-module` on `new_types_erased`, `new_module_record`: no `new:module` record.
+- `hs-module-throw` on `new_module_record`: 0 faults on broken.ts, index.ts PASS-bounded.
+- `hs-new-draws` on `new_types_erased`, `new_draws`: no `new:draws` record.

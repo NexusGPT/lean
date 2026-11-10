@@ -1,0 +1,43 @@
+{
+ "why": "A module's evaluation that throws at load is observed as a throw (design/hs-new-code.md, rule 2). The load keeps a top-level throw of the unit's own module on the environment (lane w9ep) and returns: the module unit read the evaluation as 'evaluated'. limits.ts (added) evaluates with no throw on each of its 30 seeded evaluations and exports clamp and limits; broken.ts (added) throws at load on every one (JSON.parse of a cut text), and its record (new:module) says so; index.ts (changed) now throws at its last statement, its exports unchanged: a WITNESS. DA decides a new module only with no throw here and a passed test that imports it (harness/da/outcomes.py): broken.ts is never decided. --break hs-module-throw: broken.ts 0 faults, index.ts PASS-bounded; --break hs-new-module: no record.",
+ "prOnly": true,
+ "pr": {
+  "project": "tsconfig.json",
+  "rows": [
+   {
+    "file": "limits.ts",
+    "unit": "(module)",
+    "verdict": "NEW",
+    "records": [
+     {
+      "kind": "new:module",
+      "inputs": 30,
+      "faults": 0,
+      "exports": [
+       "clamp",
+       "limits"
+      ]
+     }
+    ]
+   },
+   {
+    "file": "broken.ts",
+    "unit": "(module)",
+    "verdict": "NEW",
+    "records": [
+     {
+      "kind": "new:module",
+      "inputs": 30,
+      "faults": 30,
+      "evaluated": 0
+     }
+    ]
+   },
+   {
+    "file": "index.ts",
+    "unit": "(module)",
+    "verdict": "WITNESS"
+   }
+  ]
+ }
+}

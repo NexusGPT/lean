@@ -397,6 +397,19 @@ function changedFiles(opts, temps, ledger) {
   return entries;
 }
 
+// (lane hs-new-code) the head text of an added file with every edit the ledger routes to `unit` taken out: each edit's
+// characters (its head offsets) made spaces, its line breaks kept, so every other statement keeps its place. An added
+// file has no parent text to put back (ci/ledger.mjs ownHunksText puts its one hunk back whole: the empty file); its
+// ledger edits are line by line, each routed by its own syntax, so the unit's own text is the union of its edits.
+function ownEditsOut(ledger, rel, unit, head) {
+  const chars = head.split(''); // UTF-16 units, as the offsets count
+  for (const e of ledger.edits) {
+    if (e.file !== rel || e.primary?.kind !== 'unit' || e.primary.unit !== unit || e.side !== 'new' || !e.offsets) continue;
+    for (let i = e.offsets.start; i < Math.min(e.offsets.end, head.length); i++) if (head[i] !== '\n' && head[i] !== '\r') chars[i] = ' ';
+  }
+  return chars.join('');
+}
+
 // the classes of the edits of a file's deferred unit (ci/ledger.mjs DEFERRED_UNIT; each edit keeps its class as
 // `primary.deferred`): the class most of them hold first, and every class with its count of edits
 function deferredClass(ledger, rel) {
@@ -645,14 +658,17 @@ async function prWorker(opts) {
     // (lane hs-edits-outside) a unit the ledger alone makes (module, types, deferred) is read by its own hunks put back
     // (ci/ledger.mjs ownHunksText): its change is erased exactly when the head with them put back emits the head's JavaScript
     const pseudo = (name) => name === MODULE_UNIT || name === TYPES_UNIT || name === DEFERRED_UNIT;
-    const typedChanges = opts.preview || !compared.length ? [] : compared.map((e) => {
+    const typedChanges = (opts.preview ? [] : compared).map((e) => {
       const parent = fs.readFileSync(e.baseFile, 'utf8'), head = fs.readFileSync(e.headFile, 'utf8');
       // and a constructor unit an instance field's edit is routed to (ci/ledger.mjs fieldConstructor): its body's hunks and its fields'
       const fields = new Set(rows.ledger.edits.filter((x) => x.file === e.file && x.primary.kind === 'unit' && x.primary.field).map((x) => x.primary.unit));
       const reverts = Object.fromEntries((e.units ?? []).filter((u) => pseudo(u.name) || fields.has(u.name)).map((u) => [u.name, ownHunksText(rows.ledger, e.file, u.name, parent, head)]).filter(([, t]) => t !== null));
       return { rel: e.file, parent, head, units: (e.units ?? []).map((u) => u.name).filter((name) => !pseudo(name)), ...(Object.keys(reverts).length ? { reverts } : {}) };
-    });
-    const typed = !typedChanges.length ? new Map() : phase('typed', { parent: typedChanges.map((c) => [c.rel, hash(c.parent)]), head: typedChanges.map((c) => [c.rel, hash(c.head)]), units: typedChanges.map((c) => [c.rel, c.units]), wanted: [...wanted].sort() },
+    }).concat(opts.preview || broken('hs-new-types') ? [] : files.filter((e) => !e.baseFile && e.headFile && !e.deleted && !e.error && !e.binary && (e.units ?? []).some((u) => u.name === TYPES_UNIT))
+      // (lane hs-new-code, design/hs-new-code.md) an added file's types unit: the head with the unit's own edits taken
+      // out (ownEditsOut) against the head; its declarations emit no JavaScript exactly when every file that reads them emits the same
+      .map((e) => { const head = fs.readFileSync(e.headFile, 'utf8'); return { rel: e.file, parent: null, head, units: [], reverts: { [TYPES_UNIT]: ownEditsOut(rows.ledger, e.file, TYPES_UNIT, head) } }; }));
+    const typed = !typedChanges.length ? new Map() : phase('typed', { parent: typedChanges.map((c) => [c.rel, c.parent === null ? null : hash(c.parent)]), head: typedChanges.map((c) => [c.rel, hash(c.head)]), units: typedChanges.map((c) => [c.rel, c.units]), wanted: [...wanted].sort() },
       () => typedReading({ root: opts.filesRoot ?? repo, project, changes: typedChanges, wanted }));
     // the directive comments a change adds or removes (lint/directives.mjs): rule records, never a unit's verdict
     const directiveFiles = files.filter((e) => !e.error && !e.binary && (e.baseFile || e.headFile));
@@ -1015,6 +1031,7 @@ function newRecordText(x) {
   if (x.kind === 'new:test') return `${x.file} \`${x.test}\` fails: ${x.error?.assertion ?? shortValue(x.error)}`;
   if (x.kind === 'new:nan') return `input ${x.input}${args}: returned NaN${x.at ? ` at \`${x.at}\`` : ''} out of an input that holds none (${x.inputs} input(s))`;
   if (x.kind === 'new:unread' || x.kind === 'new:ignored') return `the parameter \`${x.param}\` ${x.kind === 'new:unread' ? 'is never named by the body' : 'changes nothing'}: on ${x.trials} drawn inputs, replacing it alone left the returned value and the other arguments unchanged`;
+  if (x.kind === 'new:module') return `${x.claim}${x.requests?.length ? `; requests at load: ${x.requests.slice(0, 4).map((r) => `\`${r.what}\``).join(', ')}${x.requests.length > 4 ? ' and more' : ''}` : '; no request at load'}${x.armed?.length ? `; armed: ${x.armed.slice(0, 4).map((r) => `\`${r.what}\``).join(', ')}` : ''}; exports ${x.exports?.length ?? 0} key(s)`;
   if (x.kind === 'new:proposed-test') return `a test from the unit's behaviour: ${x.cases} case(s) of ${x.closed} closed call(s), completing ${x.statements?.reached ?? '?'} of ${x.statements?.listed ?? '?'} statements${x.mutants && !x.mutants.error ? `, telling apart ${x.mutants.killed} of ${x.mutants.planted} planted mutants` : ''}, passing under lean's runner model${x.check ? ` (${x.check.passed} of ${x.check.selected})` : ''}; proposed at \`${x.file}\` (${x.runner})`;
   return x.reason ?? '';
 }
