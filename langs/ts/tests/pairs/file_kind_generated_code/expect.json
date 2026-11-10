@@ -1,0 +1,9 @@
+{
+ "why": "Lane da-file-kind: a TypeScript module marked generated (a 'Code generated ... DO NOT EDIT' header) in a generated folder is code that runs: its changed module-level constant is the module unit's (WITNESS). Before the lane the folder's name and the marker made it an artifact:generated row; --break da-file-kind-path restores that.",
+ "prOnly": true,
+ "pr": {
+  "rows": [{ "file": "src/generated/api.ts", "unit": "(module)", "verdict": "WITNESS" }],
+  "artifacts": [],
+  "unassigned": false
+ }
+}

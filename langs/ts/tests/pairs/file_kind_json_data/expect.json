@@ -1,0 +1,9 @@
+{
+ "why": "Lane da-file-kind: JSON files are handed over with the kind their own text gives, not their folder's. src/schemas/user.json holds a record and no $schema: data (before the lane the word schema in its path made it schema). settings/compile.json holds compilerOptions (JSON with comments and a trailing comma, read by the tolerant parser): configuration (before: data). index.ts is code and checked as code. Under --break da-file-kind-path the two artifact rows carry the path's kinds.",
+ "prOnly": true,
+ "pr": {
+  "rows": [{ "file": "index.ts", "unit": "age", "notVerdict": "WITNESS" }],
+  "artifacts": [{ "file": "src/schemas/user.json", "coverage": "artifact:data" }, { "file": "settings/compile.json", "coverage": "artifact:config" }],
+  "unassigned": false
+ }
+}

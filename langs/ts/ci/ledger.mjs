@@ -16,7 +16,85 @@ const git = (repo, args) => {
 };
 export const sensitivePath = file => file.split(/[\\/]/).some(p => /^(?:\.env(?:\..*)?|\.npmrc|\.netrc|id_rsa.*)$|\.(?:pem|key|p12|pfx|jks)$/i.test(p));
 
+// The kind of a changed file (design/da-file-kind.md): read from its extension, from the whole name a tool reads it by
+// (package.json, yarn.lock, Makefile; a dot-name such as .gitignore) and from its text, never from a folder's name or a
+// word inside a name. A JavaScript or TypeScript file is code wherever it lives and whatever marks it generated: its
+// edits outside every listed unit go to its module or types unit as any code file's do. It is a test only when its own
+// evaluation registers cases (a module-scope call of describe, it, test, ... that the file does not define itself), so
+// a helper in a tests folder is code. A text file that is not code takes its kind from its extension and its text: a
+// generated marker, a JSON lock (lockfileVersion), a JSON Schema document ($schema of json-schema.org), a JSON settings
+// file (compilerOptions, or a $schema naming another schema it obeys), else the extension's kind.
+// LEAN_BREAK=da-file-kind-path (tests/da-file-kind.mjs): the kind read from words in the path, as before this lane.
 export function artifactClass(file, text = '') {
+  if (broken('da-file-kind-path')) return pathClass(file, text);
+  const name = file.split(/[\\/]/).pop(), low = name.toLowerCase(), ext = path.extname(low), stem = low.split('.')[0];
+  if (/\.[cm]?[jt]sx?$/.test(low)) return registersCases(name, text) ? 'test' : 'source';
+  if (LOCK_NAMES.has(low) || ext === '.lock' || ext === '.lockb') return 'lockfile';
+  if (/(?:@generated|code generated .*do not edit)/i.test(text.slice(0, 2048))) return 'generated';
+  if (/^\.(?:json5?|jsonc)$/.test(ext)) return jsonKind(name, text);
+  if (/^\.(?:graphqls?|gql|proto|avsc|avdl|xsd|prisma|thrift)$/.test(ext)) return 'schema';
+  if (BUILD_NAMES.has(stem) || /^\.(?:sh|bash|zsh|bat|cmd|ps1|mk|dockerfile)$/.test(ext) || (!ext && text.startsWith('#!'))) return 'build';
+  if ((!ext && DOC_NAMES.has(low)) || /^\.(?:md|mdx|markdown|rst|txt|adoc)$/.test(ext)) return 'doc';
+  if (low.startsWith('.') || /^\.(?:ya?ml|toml|ini|cfg|conf|properties)$/.test(ext)) return 'config';
+  if (/^\.(?:csv|tsv|xml|sql|jsonl|ndjson)$/.test(ext)) return 'data';
+  return 'non-source';
+}
+// whole names a tool reads by that name, never a word inside a name
+const LOCK_NAMES = new Set(['package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lock', 'bun.lockb', 'cargo.lock', 'poetry.lock', 'gemfile.lock', 'composer.lock', 'go.sum', 'uv.lock', 'flake.lock']);
+const BUILD_NAMES = new Set(['makefile', 'gnumakefile', 'dockerfile', 'containerfile', 'cmakelists', 'justfile', 'procfile', 'rakefile', 'jenkinsfile', 'vagrantfile']);
+const DOC_NAMES = new Set(['readme', 'license', 'licence', 'copying', 'changelog', 'changes', 'contributing', 'notice', 'authors', 'security', 'code_of_conduct']);
+// the names a test runner's module scope registers cases with (vitest, jest, mocha, node:test, bun:test, playwright)
+const CASE_CALLS = new Set(['describe', 'it', 'test', 'suite', 'bench', 'specify', 'fdescribe', 'xdescribe', 'fit', 'xit', 'xtest']);
+
+// A code file is a test when its module scope (outside every function, class and object member) runs a test: it calls
+// one of CASE_CALLS, directly or through a member or a call of it (test.skip(...), describe.each(rows)(...)), that the
+// file does not declare itself (an import is the runner's or a fixture's: playwright's `test` comes from a fixtures
+// file), or it calls a binding it imports or requires from a test runner or an assertion module (node's own tests:
+// `assert.throws(...)` at module scope, `node:assert` required). A helper that imports `expect` only for its functions
+// runs nothing at load, so it is code.
+const TEST_MODULES = /^(?:node:)?(?:assert(?:\/strict)?|test)$|^(?:vitest|@jest\/globals|jest|mocha|chai|bun:test|@playwright\/test|ava|tap|uvu(?:\/.*)?|expect|power-assert)$/;
+function registersCases(name, text) {
+  if (!text || !/\b(?:describe|it|test|suite|bench|specify|fdescribe|xdescribe|fit|xit|xtest|assert|expect|chai)\b/.test(text)) return false;
+  let sf; try { sf = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, false); } catch { return false; }
+  const own = new Set(), fromTest = new Set();
+  const required = (e) => { while (e && (ts.isPropertyAccessExpression(e) || ts.isAwaitExpression(e) || ts.isParenthesizedExpression(e))) e = e.expression; return e && ts.isCallExpression(e) && ((ts.isIdentifier(e.expression) && e.expression.text === 'require') || e.expression.kind === ts.SyntaxKind.ImportKeyword) && e.arguments[0] && ts.isStringLiteralLike(e.arguments[0]) ? e.arguments[0].text : null; };
+  const bind = (n, into) => { if (ts.isIdentifier(n)) into.add(n.text); else if (ts.isObjectBindingPattern(n) || ts.isArrayBindingPattern(n)) for (const el of n.elements) if (!ts.isOmittedExpression(el)) bind(el.name, into); };
+  for (const s of sf.statements) {
+    if ((ts.isFunctionDeclaration(s) || ts.isClassDeclaration(s)) && s.name) own.add(s.name.text);
+    if (ts.isVariableStatement(s)) for (const d of s.declarationList.declarations) { const m = required(d.initializer); if (m === null) bind(d.name, own); else if (TEST_MODULES.test(m)) bind(d.name, fromTest); }
+    if (ts.isImportDeclaration(s) && ts.isStringLiteral(s.moduleSpecifier) && TEST_MODULES.test(s.moduleSpecifier.text) && s.importClause) {
+      const c = s.importClause; if (c.name) fromTest.add(c.name.text);
+      if (c.namedBindings) { if (ts.isNamespaceImport(c.namedBindings)) fromTest.add(c.namedBindings.name.text); else for (const el of c.namedBindings.elements) fromTest.add(el.name.text); }
+    }
+  }
+  const root = (e) => { while (ts.isCallExpression(e) || ts.isPropertyAccessExpression(e) || ts.isElementAccessExpression(e) || ts.isParenthesizedExpression(e) || ts.isNonNullExpression(e)) e = e.expression; return e; };
+  let found = false;
+  const visit = (n) => {
+    if (found || ts.isFunctionLike(n) || ts.isClassLike(n) || ts.isObjectLiteralExpression(n)) return;
+    if (ts.isCallExpression(n)) { const r = root(n.expression); if (ts.isIdentifier(r) && ((CASE_CALLS.has(r.text) && !own.has(r.text)) || fromTest.has(r.text))) { found = true; return; } }
+    ts.forEachChild(n, visit);
+  };
+  sf.statements.forEach(visit);
+  return found;
+}
+
+// A JSON file's kind from its own top-level keys (read by the tolerant JSON parser: comments and trailing commas allowed)
+function jsonKind(name, text) {
+  if (LOCK_NAMES.has(name.toLowerCase())) return 'lockfile';
+  let keys = new Map();
+  try {
+    const top = ts.parseJsonText(name, text).statements[0]?.expression;
+    if (top && ts.isObjectLiteralExpression(top)) for (const p of top.properties) if (p.name && (ts.isStringLiteral(p.name) || ts.isIdentifier(p.name))) keys.set(p.name.text, p.initializer);
+  } catch { return 'data'; }
+  if (keys.has('lockfileVersion')) return 'lockfile';
+  const schema = keys.get('$schema'), schemaText = schema && ts.isStringLiteral(schema) ? schema.text : null;
+  if (schemaText && /^https?:\/\/json-schema\.org\//.test(schemaText)) return 'schema';
+  if (schemaText || keys.has('compilerOptions') || name.toLowerCase() === 'package.json' || name.startsWith('.')) return 'config';
+  return 'data';
+}
+
+// The kind as it was read before lane da-file-kind: words in the path decide it (the break above).
+function pathClass(file, text = '') {
   const p = file.toLowerCase();
   if (/(^|\/)(?:package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|cargo\.lock|poetry\.lock|.*\.lock)$/.test(p)) return 'lockfile';
   if (/(^|\/)(?:generated|__generated__|dist|vendor)\//.test(p) || /(?:@generated|code generated .*do not edit)/i.test(text.slice(0, 2048))) return 'generated';

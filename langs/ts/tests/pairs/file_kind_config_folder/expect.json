@@ -1,0 +1,10 @@
+{
+ "why": "Lane da-file-kind: a TypeScript module in a config folder, named config.ts, is code. Its module-level constant changes (retries 3 to 4): the edit is outside every function, so it is the module unit's, and the two evaluations differ (WITNESS). Before the lane the word config in the path made the file configuration and the edit an artifact:config row handed to an instrument that never runs; --break da-file-kind-path restores that.",
+ "prOnly": true,
+ "pr": {
+  "rows": [{ "file": "src/config/config.ts", "unit": "(module)", "verdict": "WITNESS" }],
+  "absent": [{ "file": "src/config/config.ts", "unit": "retriesOf" }],
+  "artifacts": [],
+  "unassigned": false
+ }
+}

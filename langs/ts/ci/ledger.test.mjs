@@ -124,7 +124,7 @@ try {
   git('add', '-A'); git('commit', '-qm', 'classified source base'); const classifiedBase = git('rev-parse', 'HEAD');
   write('configuration.ts', 'export function configure(x: number) { return x + 2; }\n');
   const classified = routeChanges(buildChangeManifest({ repo: tmp, base: classifiedBase, head: 'WORKTREE' }));
-  assert.equal(classified.files.find(f => f.file === 'configuration.ts').class, 'config');
+  assert.equal(classified.files.find(f => f.file === 'configuration.ts').class, 'source', 'a module named configuration is code (lane da-file-kind: no word of a path decides a kind)');
   assert(classified.edits.some(e => e.primary.kind === 'unit' && e.primary.unit === 'configure'), 'an artifact class must not suppress an eligible listed unit');
   write('yarn.lock', Array.from({ length: 50 }, (_, i) => `entry-${i}@1`).join('\n') + '\n');
   git('add', '-A'); git('commit', '-qm', 'lock base'); const lockBase = git('rev-parse', 'HEAD');
@@ -161,5 +161,35 @@ try {
   const octal = routeChanges(buildChangeManifest({ repo: tmp, base: octalBase, head: 'WORKTREE' }));
   assert(octal.files[0].parseDiagnostics ?? octal.files[0].parseFailures, 'the fixture carries a diagnostic');
   assert(octal.edits.every(e => e.primary.kind === 'unit' && e.primary.unit === 'g'), 'a diagnostic outside the edit leaves the unit route');
+  // A changed file's kind from its extension, its whole tool-read name and its text, never a word in its path (lane
+  // da-file-kind, design/da-file-kind.md); LEAN_BREAK=da-file-kind-path reads it from the path as before.
+  const { artifactClass } = await import('./ledger.mjs');
+  for (const [file, text, kind] of [
+    ['packages/core/src/config/config.ts', 'export const a = 1;\n', 'source'],
+    ['src/lib/ReactFlightClientConfig.dom.js', 'export * from "./x";\n', 'source'],
+    ['tests/helpers/user.ts', 'export function makeUser() { return {}; }\n', 'source'],
+    ['scripts/build.mjs', 'console.log(1);\n', 'source'],
+    ['src/generated/api.ts', '// @generated\nexport const x = 1;\n', 'source'],
+    ['src/schema.ts', 'export const s = {};\n', 'source'],
+    ['src/user.test.ts', "import { describe, it } from 'vitest';\ndescribe('u', () => { it('a', () => {}); });\n", 'test'],
+    ['e2e/home.spec.ts', "import { test } from './fixtures';\ntest.describe('home', () => {});\n", 'test'],
+    ['src/table.test.ts', "describe.each([[1]])('n %i', (n) => {});\n", 'test'],
+    ['src/run.ts', 'function test(a: number) { return a; }\ntest(1);\n', 'source'],
+    ['src/suite.ts', "export function shared() { it('x', () => {}); }\n", 'source'],
+    ['test/parallel/test-x.js', "'use strict';\nconst assert = require('node:assert');\nassert.strictEqual(1, 1);\n", 'test'],
+    ['tests/helpers/expect-ok.ts', "import { expect } from 'vitest';\nexport function expectOk(x: unknown) { expect(x).toBeTruthy(); }\n", 'source'],
+    ['src/log.ts', "const debug = require('debug')('x');\ndebug('loaded');\n", 'source'],
+    ['src/schemas/user.json', '{ "name": "a" }\n', 'data'],
+    ['config/user.schema.json', '{ "$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object" }\n', 'schema'],
+    ['biome.json', '{ "$schema": "https://biomejs.dev/schemas/1.9.4/schema.json" }\n', 'config'],
+    ['tsconfig.build.json', '{\n  // c\n  "compilerOptions": {},\n}\n', 'config'],
+    ['package.json', '{ "name": "x" }\n', 'config'],
+    ['locales/en.json', '{ "hello": "Hello" }\n', 'data'],
+    ['vendor/lock.json', '{ "lockfileVersion": 3 }\n', 'lockfile'],
+    ['yarn.lock', '', 'lockfile'], ['docs/api.graphql', 'type Q { a: Int }\n', 'schema'], ['src/types.gen.graphql', '# @generated\n', 'generated'],
+    ['README.md', '', 'doc'], ['LICENSE', '', 'doc'], ['Dockerfile.dev', '', 'build'], ['bin/run', '#!/bin/sh\n', 'build'], ['ci/release.sh', '', 'build'],
+    ['.gitignore', '', 'config'], ['.github/workflows/ci.yml', '', 'config'], ['docs/notes.txt', '', 'doc'], ['db/views.sql', '', 'data'],
+    ['src/App.vue', '', 'non-source'], ['cmd/main.go', '', 'non-source'],
+  ]) assert.equal(artifactClass(file, text), kind, `${file}: ${kind}`);
   console.log('ledger.test: all assertions pass');
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }

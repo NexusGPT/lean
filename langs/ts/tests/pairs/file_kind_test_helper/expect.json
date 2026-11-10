@@ -1,0 +1,9 @@
+{
+ "why": "Lane da-file-kind: a helper in a tests folder registers no test case (no module-scope describe, it or test), so it is code: its changed constant is the module unit's (WITNESS). The test file beside it registers cases (a module-scope describe of vitest's), so it stays a test: its changed module-level constant is handed over as artifact:test, as before. Under --break da-file-kind-path the tests folder makes the helper a test as well: its edit becomes an artifact:test row.",
+ "prOnly": true,
+ "pr": {
+  "rows": [{ "file": "tests/helpers/make-user.ts", "unit": "(module)", "verdict": "WITNESS" }],
+  "artifacts": [{ "file": "tests/user.test.ts", "coverage": "artifact:test" }],
+  "unassigned": false
+ }
+}
