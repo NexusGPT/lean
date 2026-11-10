@@ -6,7 +6,7 @@
 // other file but expect.json is on both. `pr.project` names the pair's tsconfig (copied with the rest; pr.mjs finds it),
 // else the run is --no-project.
 //
-//   pr: { project?, rows: [{ file, unit, verdict?, notVerdict?, coverage?, reason?, sites?, siteLines?, leadLine?, siteReach?, sides? }], absent: [{ file, unit }],
+//   pr: { project?, rows: [{ file, unit, verdict?, notVerdict?, coverage?, reason?, sites?, siteLines?, siteHunks?, leadLine?, siteReach?, sides? }], absent: [{ file, unit }],
 //         directives: [{ file, directive, change, line?, suppresses?: [code], exposes?: [code] }] (exactly these),
 //         unassigned: false (no row of the ledger is unassigned:*, an inert comment row excepted),
 //         artifacts: [{ file, coverage }] (the run's artifact:<kind> rows are exactly these, by file and coverage),
@@ -109,6 +109,10 @@ export async function prPair(dir, { tmp, env = {} } = {}) {
         const hit = ws.find((w) => w.where?.field === want.sides.field && (want.sides.command === undefined || w.where.command === want.sides.command) && J(w.where.parent).includes(want.sides.parent) && J(w.where.candidate).includes(want.sides.candidate) && ['parent', 'candidate'].every((k) => J(w.where[k]).length <= SIDE_LIMIT));
         const over = ws.filter((w) => w.where?.at !== undefined && ['parent', 'candidate'].some((k) => J(w.where[k]).length > SIDE_LIMIT));
         results.push({ check: `pr${label} ${name(want)} a ${want.sides.field} witness names its sides (${want.sides.parent} / ${want.sides.candidate}), each within ${SIDE_LIMIT}`, ok: !!hit && !over.length, detail: ws.map((w) => `${w.where?.field}${w.where?.at ? ' at ' + w.where.at : ''}: ${J(w.where?.parent).slice(0, 120)} / ${J(w.where?.candidate).slice(0, 120)} (${J(w.where?.parent).length}/${J(w.where?.candidate).length})`).join(' | ').slice(0, 600) || 'no witness' });
+      }
+      if (want.siteHunks !== undefined) { // design/hs-edit-cause.md: for each [l, h], a witness of the row at candidate line l attributed (where.hunk) to the hunk whose candidate lines start at h
+        const ws = got?.witnesses ?? [], held = ws.map((w) => [lineOf(w), w.where?.hunk?.lines?.candidate?.[0] ?? w.where?.hunk?.before?.candidate ?? null]), missing = want.siteHunks.filter(([l, h]) => !held.some(([a, b]) => a === l && b === h));
+        results.push({ check: `pr${label} ${name(want)} witnesses at candidate line(s) attributed to hunk(s) ${want.siteHunks.map(([l, h]) => `${l} to ${h}`).join(', ')}`, ok: !missing.length, detail: held.map(([a, b]) => `${a} to ${b}`).join(', ') || 'no witnesses' });
       }
       if (want.siteLines !== undefined) {
         const ws = got?.witnesses ?? [], lines = new Set(ws.map(lineOf)), missing = want.siteLines.filter((l) => !lines.has(l));
