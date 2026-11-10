@@ -125,8 +125,7 @@ const COMPILE = { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020
 // the loader's marks: every JSX attribute value becomes `__lean_h(pos, value, file)` and every `useState(...)`
 // or `x.useState(...)` call `__lean_s(pos, call, file)`, where pos is the node's position in the source; both return
 // their value unchanged and record the function or the slot under that position (handlers-interp.mjs meets them with
-// the static descriptors there). The positions are the source file's unless the file uses import.meta before the node
-// (src2 replaces it before transpiling)
+// the static descriptors there). The positions are the source file's (metaMarks: the file's text is compiled as it is).
 const leanMarks = (file) => (context) => {
   const f = context.factory;
   const visit = (node) => {
@@ -319,13 +318,35 @@ const initMarks = (file, stateName, errName) => (context) => {
   };
   return (sf) => (ts.isSourceFile(sf) ? f.updateSourceFile(sf, sf.statements.flatMap((st) => (ts.isVariableStatement(st) ? wrap(st) ?? [st] : [st]))) : sf);
 };
-function compileWithSites(src, tsName, abs) {
+// (the lead, design/hs-meta-node.md) a script's `import.meta` under the loader's CommonJS emit, as a transform of the
+// tree and never an edit of the text: `import.meta.url` is the file's URL (`metaUrl`), any other `import.meta` an empty
+// object. The loader used to rewrite the text before it was parsed (src.replace), so the text it compiled was longer
+// than the file by the length of the file's path, and every position another reader took from the file itself (the
+// search's branch, value, read and meet probes, the compared table, the JSX marks) pointed that many characters early
+// in it. A probe whose shifted position met a node of its own kind marked the wrong node: at one path length a value
+// probe of a read of `i` met the `i` of `for (let i = 0; ...)`, the emit was `for (let __lean_site.v(...) = 0; ...)`
+// and the side's load failed (`Unexpected token '.'`: pair esm_extension_emit under a 62-character folder, and the
+// hard set's typescript-go#4030~h1 once in nine runs, its checkout's path one of many lengths); at the others the
+// probe met nothing and was dropped. Last of the transforms: a mark that wraps the node keeps it, and this replaces it
+// inside the mark. LEAN_BREAK=meta-as-node: the text is rewritten, as before
+const metaMarks = (metaUrl) => (context) => {
+  const f = context.factory;
+  const isMeta = (n) => ts.isMetaProperty(n) && n.keywordToken === ts.SyntaxKind.ImportKeyword && n.name.text === 'meta';
+  const visit = (n) => {
+    if (ts.isPropertyAccessExpression(n) && isMeta(n.expression) && n.name.text === 'url') return f.createStringLiteral(metaUrl);
+    if (isMeta(n)) return f.createParenthesizedExpression(f.createObjectLiteralExpression([]));
+    return ts.visitEachChild(n, visit, context);
+  };
+  return (sf) => ts.visitNode(sf, visit);
+};
+function compileWithSites(src, tsName, abs, metaUrl = null) {
   const define = fileClassFieldsDefine(abs, fieldsProject);
   const probe = probes?.get(abs) ?? (probes && calleeProbes?.get(abs)) ?? null;
   const fact = factFiles.has(abs); // a file of the pair under check: its call sites are recorded (callee-trace.mjs factMarks)
   noteSource(abs, src); // the members each statement calls (called.mjs): the fake answers a called member a function (fake.mjs answer)
   const old = siteCompiles.get(abs);
-  if (old?.src === src && old.define === define && old.probe === probe && old.fact === fact) return old;
+  if (old?.src === src && old.define === define && old.probe === probe && old.fact === fact && old.metaUrl === metaUrl) return old; // metaUrl: the name the file goes by is the paired run's (nameOf)
+  const meta = metaUrl === null ? [] : [metaMarks(metaUrl)];
   const sites = [];
   let stateName = '__lean_site';
   while (src.includes(stateName)) stateName += '_';
@@ -365,13 +386,13 @@ function compileWithSites(src, tsName, abs) {
   const bound = [...new Set(moduleSts.flatMap((m) => m.declares))];
   const bindingsShim = `\nfunction ${bindingsName}() { return { ${bound.map((n) => `${JSON.stringify(n)}: function () { return ${n}; }`).join(', ')} }; }\n`;
   const emit = (before) => ts.transpileModule(src, { compilerOptions: { ...COMPILE, useDefineForClassFields: define }, fileName: tsName, transformers: { before } }).outputText;
-  const original = emit([]); // a function's text key is its own text, never the loader's marks (whose positions move with the lines above)
+  const original = emit(meta); // a function's text key is its own text, never the loader's marks (whose positions move with the lines above)
   let globalName = '__lean_global';
   while (src.includes(globalName)) globalName += '_';
   let initErrorName = '__lean_init_error';
   while (src.includes(initErrorName)) initErrorName += '_';
   const shadowed = shadowedIntrinsics(sf);
-  const marked = intrinsicPrologue(emit([moduleMarks, callbackMarks, statementMarks(ts, abs, sites, stateName), leanMarks(abs), ...(probe?.table ? [branchMarks(probe.table, abs, stateName, probe.reach)] : []), ...(probe?.values?.length ? [valueMarks(probe.values, abs, stateName)] : []), ...(probe?.reads?.length ? [readMarks(probe.reads, abs, stateName)] : []), ...(probe?.meets?.length ? [meetMarks(probe.meets, abs, stateName)] : []), ...(fact ? [factMarks(stateName)] : []), ...(broken('hs-other-load-init') ? [] : [initMarks(abs, stateName, initErrorName)])]), shadowed, globalName);
+  const marked = intrinsicPrologue(emit([moduleMarks, callbackMarks, statementMarks(ts, abs, sites, stateName), leanMarks(abs), ...(probe?.table ? [branchMarks(probe.table, abs, stateName, probe.reach)] : []), ...(probe?.values?.length ? [valueMarks(probe.values, abs, stateName)] : []), ...(probe?.reads?.length ? [readMarks(probe.reads, abs, stateName)] : []), ...(probe?.meets?.length ? [meetMarks(probe.meets, abs, stateName)] : []), ...(fact ? [factMarks(stateName)] : []), ...(broken('hs-other-load-init') ? [] : [initMarks(abs, stateName, initErrorName)]), ...meta]), shadowed, globalName);
   const functions = (text) => {
     const sf = ts.createSourceFile(abs, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS), out = [];
     const walk = (n) => { if ((ts.isFunctionLike(n) && n.body) || ts.isClassDeclaration(n) || ts.isClassExpression(n)) out.push(n.getText(sf)); ts.forEachChild(n, walk); };
@@ -380,7 +401,7 @@ function compileWithSites(src, tsName, abs) {
   const a = functions(original), b = functions(marked);
   if (a.length !== b.length) throw new Error('statement markers changed the function count');
   b.forEach((text, i) => rememberFunctionSource(text, a[i]));
-  const compiled = { src, define, probe, fact, sites, stateName, callbackName, globalName, stateCells: stateCellsOf(sf), callbacks: callbacks.map(u => ({ name: u.name, inBody: !!u.enclosingUnit })), js: marked + unitShim(src, tsName, shadowed.has('Object') ? `${globalName}.Object` : 'Object') + classShim(original) + bindingsShim, early: () => earlyUnitShim(src, tsName, shadowed.has('Object') ? `${globalName}.Object` : 'Object') };
+  const compiled = { src, define, probe, fact, metaUrl, sites, stateName, callbackName, globalName, stateCells: stateCellsOf(sf), callbacks: callbacks.map(u => ({ name: u.name, inBody: !!u.enclosingUnit })), js: marked + unitShim(src, tsName, shadowed.has('Object') ? `${globalName}.Object` : 'Object') + classShim(original) + bindingsShim, early: () => earlyUnitShim(src, tsName, shadowed.has('Object') ? `${globalName}.Object` : 'Object') };
   siteCompiles.set(abs, compiled);
   return compiled;
 }
@@ -1045,8 +1066,10 @@ export function sandbox(env, root) {
     // `.tsx`: as `.ts` its elements do not parse and the marks moved (`statement markers changed the function count`).
     // LEAN_BREAK=w9ea-js-jsx: every script read as `.ts`, as before
     const tsName = scriptExt.test(abs) ? abs.replace(scriptExt, !broken('w9ea-js-jsx') && holdsJsx(src) ? '.tsx' : '.ts') : abs;
-    const src2 = src.replace(/\bimport\.meta\.url\b/g, JSON.stringify('file://' + nameOf(abs))).replace(/\bimport\.meta\b/g, '({})'); // a script's import.meta under CommonJS
-    const compiled = compileWithSites(src2, tsName, abs);
+    // a script's import.meta under CommonJS: a transform of the tree (metaMarks), the text compiled as the file has it
+    const metaText = broken('meta-as-node');
+    const src2 = metaText ? src.replace(/\bimport\.meta\.url\b/g, JSON.stringify('file://' + nameOf(abs))).replace(/\bimport\.meta\b/g, '({})') : src;
+    const compiled = compileWithSites(src2, tsName, abs, metaText ? null : 'file://' + nameOf(abs));
     if (env.classFieldsDefine === undefined) env.classFieldsDefine = compiled.define; // the unit's file loads first: its emit mode is the record's
     env.siteState.files[abs] = compiled.sites;
     let js = compiled.js;
