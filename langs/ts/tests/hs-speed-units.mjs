@@ -28,7 +28,7 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const lean = path.join(here, '..');
 const BREAKS = { 'hs-speed-unstarted': 'unstarted', 'hs-speed-nested-commit': 'nested', 'hs-speed-report-rows': 'report-rows', 'hs-speed-row-bound': 'row-bound',
-  'hs-speed-runner-slot': 'runner-slot', 'hs-speed-pool-deadline': 'pool-deadline', 'hs-speed-side-names': 'side-names', 'hs-speed-load-budget': 'load-budget' };
+  'hs-speed-runner-slot': 'runner-slot', 'hs-speed-pool-deadline': 'pool-deadline', 'hs-speed-side-names': 'side-names', 'hs-speed-load-budget': 'load-budget' }; // hs-speed-load-budget turns load-chunks red as well
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hs-speed-units-'));
 const git = (cwd, args) => { const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }); if (r.status !== 0) throw new Error(`git ${args[0]}: exit ${r.status}: ${r.stderr}`); return r.stdout.trim(); };
 function repo(name, files, edit) {
@@ -112,6 +112,18 @@ async function checks() {
   const units = zero.rows.filter((r) => ['inner', 'last', owner, '(module)'].includes(r.unit));
   out.push({ check: 'decisions', ok: units.length === 4 && units.every((r) => r.coverage === 'skipped:budget') && /^time-budget/.test(zero.report?.stop?.reason ?? ''), detail: `budget 0: ${units.map((r) => `${r.unit} ${r.coverage}`).join(', ')}; stop ${zero.report?.stop?.reason}` });
   out.push({ check: 'load-budget', ok: units.length === 4 && units.every((r) => /^not read: the run's time budget ran out in its load/.test(r.reason ?? '')) && zero.report?.stop?.inLoad === true, detail: `budget 0: reasons ${JSON.stringify([...new Set(units.map((r) => r.reason))])}, stop in the load ${zero.report?.stop?.inLoad}` });
+
+  // a changed file of 60 functions linted under a budget spent after its first part: the first LINT_CHUNK units are read,
+  // the rest are named unread and never linted
+  const { changedUnits, LINT_CHUNK } = await import('../pr.mjs');
+  const { loadProgram } = await import('../common.mjs');
+  const sixty = path.join(tmp, 'sixty.ts');
+  if (!fs.existsSync(sixty)) fs.writeFileSync(sixty, Array.from({ length: 60 }, (_, k) => `export function f${k}(n: number): number { let t = n; t += ${k}; return t; }\n`).join(''));
+  const loaded = loadProgram(sixty, { project: false });
+  let asked = 0;
+  const parts = changedUnits(loaded, [[1, Infinity]], sixty, null, null, () => asked++ > 0);
+  const read = parts.filter((u) => !u.unread).length, unreadN = parts.filter((u) => u.unread).length;
+  out.push({ check: 'load-chunks', ok: read === LINT_CHUNK && unreadN === 60 - LINT_CHUNK, detail: `60 units, the budget spent after the first part: ${read} read, ${unreadN} unread (want ${LINT_CHUNK} and ${60 - LINT_CHUNK})` });
 
   // a module unit of a pull request's two temporary copies, its export a state cell it never sets
   const names = path.join(tmp, 'names'); fs.mkdirSync(names, { recursive: true });

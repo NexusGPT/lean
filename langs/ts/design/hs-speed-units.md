@@ -22,7 +22,7 @@ commands that give them: /root/lanes/hs-speed-units/final.md and measure/.
 | a task never started reads skipped:budget ('not started'), the one in flight failed:timeout | ci/supervise.mjs reconcileTasks | hs-speed-unstarted |
 | a nested row is committed with its enclosing unit's row | pr.mjs commitNested | hs-speed-nested-commit |
 | the deadline under a time budget leaves room for the pool's units in flight | pr.mjs prReport | hs-speed-pool-deadline |
-| the time budget holds in the load: past it no further file is linted, its units are skipped:budget ('not read') and the stop says so (`inLoad`) | pr.mjs changedFiles, prWorker | hs-speed-load-budget |
+| the time budget holds in the load: past it no further file is linted, and a file's units are linted LINT_CHUNK (48) at a time with the budget read between the parts; units not read are skipped:budget ('not read') and the stop says so (`inLoad`) | pr.mjs changedFiles, changedUnits, prWorker | hs-speed-load-budget |
 | a report or ledger is written a member at a time (JSON.stringify's bytes); the worker's facts file holds no row | ci/supervise.mjs writeJSON, pr.mjs ledgerWorker | hs-speed-report-rows |
 | a certificate's lane B holds witnesses in check.mjs's form (no observations, no record) | pr.mjs certificateLaneB | hs-speed-row-bound |
 | a unit gives the pool's slot up while its runner child runs | exec/run.mjs boundedChild, exec/record.mjs sessions | hs-speed-runner-slot |
