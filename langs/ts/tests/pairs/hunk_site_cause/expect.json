@@ -1,0 +1,12 @@
+{
+ "why": "Lane hs-edit-cause (design/hs-edit-cause.md). report writes a count's total to a sink. The candidate changes two lines: the scale (line 7, `* 2` to `* 3`: every count other than zero writes another total) and the write's quoting (line 9, 'total' to \"total\": the same text, no behaviour). The traces first differ at the write's call (line 9), inside the quoting's hunk, so the witness went to the quoting by its site: the comment stood on a line that changes nothing, and the scale was `reached, no difference within the bound` on all 68 runs. Putting the quoting back leaves the candidate's trace as it was; putting the scale back removes the difference. With the rule the site's own hunk is put back first and, being no cause there, the witness goes to the scale (`where.hunk` lines 7, by `reversion at the site`) and the scale's hunk is the one the record marks witness. LEAN_BREAK=hs-edit-cause-site: the quoting takes the witness again (by `site`). The verdict and the witness's site (line 9) are the same both ways, so the suite's rows below hold under the break; `siteHunks` ([site line, hunk's first candidate line]) is read once tests/pr-pair.mjs carries the line final.md of the lane gives, and the lane's measure shows the red and the green by hand.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": { "report": "WITNESS" },
+ "pr": {
+  "rows": [
+   { "file": "index.ts", "unit": "report", "verdict": "WITNESS", "siteLines": [9], "siteHunks": [[9, 7]] }
+  ]
+ }
+}

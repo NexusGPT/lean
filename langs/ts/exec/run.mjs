@@ -2580,11 +2580,16 @@ async function runPairOnce(opts) {
   };
   const revertedRuns = new Map(); // per input (draw, recipe, world) and hunk: the sites at which the candidate with that hunk reverted differs from the candidate
   const siteOf = (where) => JSON.stringify([where?.field ?? null, where?.lines?.candidate?.start ?? where?.lines?.candidate?.line ?? parentLineOf(where)]); // a site as the reversions compare it: the field and the candidate's statement (the reverted side's own lines are not the parent's); a call the candidate drops, by its parent statement (lane w9ez)
+  // (lane hs-edit-cause) the reversions of an input are run as they are asked for, each hunk once, at most REVERTED_HUNKS
+  // per input in all: a site's own hunk may be asked for first (below), the hunks the input ran after it
   const causeByReversion = async (run, cands) => {
     const key = JSON.stringify([run.i, run.recipe ? recipeText(run.recipe) : null, run.world ?? null]);
-    if (revertedRuns.has(key)) return revertedRuns.get(key);
-    const out = new Map(), dir = path.dirname(path.resolve(candidate)), base = path.basename(candidate);
-    for (const id of cands.slice(0, REVERTED_HUNKS)) {
+    if (!revertedRuns.has(key)) revertedRuns.set(key, Object.assign(new Map(), { tried: new Set() }));
+    const out = revertedRuns.get(key), dir = path.dirname(path.resolve(candidate)), base = path.basename(candidate);
+    for (const id of cands) {
+      if (out.tried.has(id)) continue;
+      if (out.tried.size >= REVERTED_HUNKS) break;
+      out.tried.add(id);
       const file = path.join(dir, `.lean_hunk_${id}_${base}`); // a virtual sibling: the loader reads it from memory (virtualFiles)
       try {
         virtualFiles.set(path.resolve(file), revertedText(id));
@@ -2598,17 +2603,27 @@ async function runPairOnce(opts) {
       } catch (e) { if (process.env.LEAN_HUNK_DEBUG) console.error(`hunk reversion: hunk ${id} failed: ${String(e && e.stack || e).slice(0, 400)}`); /* a reverted side that cannot run says nothing of the hunk */ }
       finally { virtualFiles.delete(path.resolve(file)); }
     }
-    revertedRuns.set(key, out); return out;
+    return out;
   };
   const siteHunk = (where) => { if (!hunkPlan) return -1; const L = where?.lines; let id = hunkPlan.hunkOf('candidate', L?.candidate?.start ?? L?.candidate?.line); if (id < 0) id = hunkPlan.hunkOf('parent', L?.parent?.start ?? L?.parent?.line); return id; };
   // the attribution for one input: a function that marks a difference's witness with its hunk (where.hunk), after the
   // reversions the input's downstream sites need. run: { i, recipe?, world?, oC }. A downstream site goes to the first
   // hunk (in the order the input ran them) whose reversion changes the candidate at that site; else to the first whose
   // reversion changes it anywhere; else to the first hunk the input ran
+  // (lane hs-edit-cause, design/hs-edit-cause.md) a site inside a hunk is that hunk's only when the hunk is a cause there:
+  // on an input that ran more than one hunk of the unit, the site's hunk is put back first, and when the candidate with it
+  // put back is the candidate at that site (the hunk changes nothing there: a requoted or reformatted line the difference
+  // of an earlier hunk flows through), the site goes to the first hunk the input ran whose reversion changes the
+  // candidate there (`reversion at the site`). A reversion that breaks the code, one that does not run, or no other hunk
+  // that changes the site leaves the site its own hunk, as before. One more single-side run per such input, within
+  // REVERTED_HUNKS. LEAN_BREAK=hs-edit-cause-site: a site inside a hunk is that hunk's, whatever its reversion does
   const attributionFor = async (sides, run, wheres) => {
     if (!hunkPlan || broken('hunk-attribution')) return (w) => w;
     const unitRan = ranHunksOf(sides).filter((h) => allHunks[h].unit);
-    const reverted = unitRan.length > 1 && wheres.some((x) => siteHunk(x) < 0) ? await causeByReversion(run, unitRan) : null;
+    const ownSites = unitRan.length > 1 && !broken('hs-edit-cause-site') ? [...new Set(wheres.map(siteHunk).filter((h) => unitRan.includes(h)))] : [];
+    const own = ownSites.length ? await causeByReversion(run, ownSites) : null;
+    const notCause = (where) => { const h = siteHunk(where), r = own?.get(h); return !!r && !r.needed && !r.sites.has(siteOf(where)); }; // the site's hunk was put back, ran, and left the candidate as it was at the site
+    const reverted = unitRan.length > 1 && wheres.some((x) => siteHunk(x) < 0 || notCause(x)) ? await causeByReversion(run, unitRan) : null;
     const pick = (where) => {
       if (!reverted) return unitRan.length ? [unitRan[0], unitRan.length === 1 ? 'the one hunk the input ran' : 'the first hunk the input ran'] : [-1, null];
       const key = siteOf(where), ok = (h) => reverted.has(h) && !reverted.get(h).needed;
@@ -2617,8 +2632,10 @@ async function runPairOnce(opts) {
       const anywhere = unitRan.find((h) => ok(h) && reverted.get(h).sites.size) ?? unitRan.find((h) => reverted.has(h) && reverted.get(h).sites.size);
       return anywhere !== undefined ? [anywhere, 'reversion'] : [unitRan[0], 'the first hunk the input ran'];
     };
+    const causeAtSite = (where) => { const key = siteOf(where); return unitRan.find((h) => h !== siteHunk(where) && reverted?.has(h) && !reverted.get(h).needed && reverted.get(h).sites.has(key)); }; // (lane hs-edit-cause) the hunk that is a cause at a site its own hunk is not
     return (w) => {
       let id = siteHunk(w.where), how = 'site'; if (id < 0) [id, how] = pick(w.where);
+      else if (notCause(w.where)) { const c = causeAtSite(w.where); if (c !== undefined) [id, how] = [c, 'reversion at the site']; }
       if (id >= 0) w.where = { ...w.where, hunk: hunkMark(id, how) };
       return w;
     };
