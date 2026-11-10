@@ -68,6 +68,7 @@ export const MECHANISMS = {
   'edits-own-hunks': 'ci/ledger.mjs ownHunksText: the module, types and deferred units get no text of their own (their hunks put back), so the typed reading decides them by the whole file\'s emit alone, as before lane hs-edits-outside',
   'edits-deferred': 'ci/ledger.mjs routeChanges: an edit outside every listed unit that the module\'s evaluation leaves to a later call (a class field, an object-literal member, a module-level statement) is unassigned, not the deferred unit\'s, as before lane hs-edits-outside',
   'edits-field-ctor': 'ci/ledger.mjs routeChanges fieldConstructor: an edit of an instance field is the deferred unit\'s, not its class\'s constructor unit\'s, as before lane hs-edits-outside',
+  'edits-typed-first': 'pr.mjs: a changed unit the typed reading already decides keeps its place in the run order (after units that need a lane), so a budget stop or a killed worker takes its verdict, as before lane hs-edits-outside',
   'da-file-kind-path': 'ci/ledger.mjs artifactClass: a changed file\'s kind read from words in its path (a config, test, scripts or generated folder, config in a name), as before lane da-file-kind (tests/da-file-kind.mjs)',
   'w1f-js': 'ci/ledger.mjs: a JavaScript file takes the route before the JavaScript module unit (lane w1f)',
   'w1f-types': 'ci/ledger.mjs: a type-only or directive edit is not routed to the types unit (lane w1f)',

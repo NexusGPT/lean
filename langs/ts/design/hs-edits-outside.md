@@ -67,6 +67,15 @@ callback-undriven, never a PASS: design/callbacks.md); runner.ts's changed arrow
 constructed, a function-valued one driven, is compared. A verdict of no difference is lane B's (PASS-bounded, bounded by
 its inputs) or the typed one (Rule 1). Under `--break edits-field-ctor` the three fields go back to the deferred unit.
 
+## The order: a decided row first
+
+Measured on the 20 whole PRs: most PRs stop at their time budget (or their worker is killed at its CPU cap), and the
+pseudo-units come last in their file's units, so their rows were `skipped:budget` or lost with the worker though the
+typed reading had decided them before any lane ran. pr.mjs now puts a changed unit the typed reading already decides (its
+file's or its own change erased, or the types or deferred unit: no other reading) first in the run order, stably. Its
+row costs no lane time. Pair `edits_typed_first` (`pr.args: --unit-budget 1`): the types unit PASS-typed, scale the one
+the budget stops; `--break edits-typed-first` (the order as before) red.
+
 ## What no rule here decides, and why
 
 - A static field runs at the class's evaluation, the module's; it is NOT given to the module unit: the module unit's
@@ -84,4 +93,5 @@ its inputs) or the typed one (Rule 1). Under `--break edits-field-ctor` the thre
   module units ASK / run by lane B), `edits_deferred` (ASK), `edits_field_ctor` (Counts.constructor: lane B's theorem refused) and `js_unit` (counter.js's JSDoc-only types unit ASK) red.
 - `edits-deferred`: the deferred unit's route removed, the edits unassigned as before: `edits_deferred` red.
 - `edits-field-ctor`: an instance field's edit is the deferred unit's, as before Rule 3: `edits_field_ctor` red.
+- `edits-typed-first`: the order as before: `edits_typed_first` red.
 - `w1f-closure` on `edits_own_hunks`: the false PASS-typed above.

@@ -693,6 +693,11 @@ async function prWorker(opts) {
     // a nested row (covered-by) waits: it is committed after its enclosing unit's row holds the verdict it inherits
     for (const row of rows) if (!changed.some(t => rows[t.index] === row) && !(row['covered-by'] && row.decision !== 'removed')) commitArtifact(opts._runDir, taskId(row.file, row.unit), { ...row, coverage: row.coverage === 'pending' ? 'skipped:preview' : row.coverage });
     for (const t of callers) registerTask(opts._runDir, { id: taskId(t.entry.file, t.u.name, true), file: t.entry.file, unit: t.u.name, lines: [t.u.start, t.u.end], caller: true, lanes: ['B'], editIds: [] });
+    // (lane hs-edits-outside) a changed unit the typed reading already decides (its file's or its own change erased, or
+    // the types or deferred unit, which have no other reading) goes first: its row costs no lane, so a budget stop or a
+    // killed worker never takes a verdict already in hand. Stable: the others keep their order. LEAN_BREAK=edits-typed-first
+    const typedNow = ({ entry, u }) => u.name === TYPES_UNIT || u.name === DEFERRED_UNIT || !!(typed.get(entry.file)?.equal || typed.get(entry.file)?.units?.[u.name]?.equal);
+    if (!broken('edits-typed-first')) changed.sort((a, b) => Number(typedNow(b)) - Number(typedNow(a)));
     // The heap group stays empty until discovery supplies extra units.
     const groups = [{ group: 'changed', units: changed }, { group: 'callers', units: callers }, { group: 'heap', units: heap }];
     const order = groups.flatMap((g) => g.units);
