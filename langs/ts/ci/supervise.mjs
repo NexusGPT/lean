@@ -8,11 +8,49 @@ import { killTree } from '../exec/capped.mjs';
 import { broken } from '../break.mjs'; // the one --break convention (A6)
 const hash = text => createHash('sha256').update(text).digest('hex');
 export const taskId = (file, unit, caller = false) => hash(JSON.stringify([file, unit, caller]));
+// (lane hs-speed-units, design/hs-speed-units.md) the text JSON.stringify(value, null, 1) gives, a piece at a time: the
+// object or list at the top and each one it holds directly are written member by member, every deeper value as
+// JSON.stringify writes it, its lines indented where it sits. A report or a ledger is never one string: n8n#42388's
+// report (138 rows, 558 MB) passed V8's longest string after all its units ran (RangeError: Invalid string length) and
+// the run lost every row. LEAN_BREAK=hs-speed-report-rows: one string, as before
+const STREAMED_DEPTH = 2;
+export function* jsonPieces(value, key = '', pad = '', depth = 0) {
+  if (value !== null && typeof value === 'object' && typeof value.toJSON === 'function') value = value.toJSON(key);
+  const plain = value !== null && typeof value === 'object' && !(value instanceof Number || value instanceof String || value instanceof Boolean); // a boxed primitive is written as its value
+  if (!plain || depth >= STREAMED_DEPTH) { const t = JSON.stringify(value, null, 1); yield t === undefined ? t : pad ? t.replaceAll('\n', '\n' + pad) : t; return; }
+  const inner = pad + ' ';
+  if (Array.isArray(value)) {
+    if (!value.length) { yield '[]'; return; }
+    yield '[';
+    for (let i = 0; i < value.length; i++) {
+      yield (i ? ',\n' : '\n') + inner;
+      let any = false;
+      for (const p of jsonPieces(value[i], String(i), inner, depth + 1)) { if (p === undefined) break; any = true; yield p; }
+      if (!any) yield 'null';
+    }
+    yield '\n' + pad + ']'; return;
+  }
+  let first = true;
+  for (const k of Object.keys(value)) {
+    const pieces = jsonPieces(value[k], k, inner, depth + 1), head = pieces.next();
+    if (head.done || head.value === undefined) continue; // a member JSON.stringify leaves out (undefined, a function, a symbol)
+    yield (first ? '{\n' : ',\n') + inner + JSON.stringify(k) + ': ' + head.value; first = false;
+    for (const p of pieces) yield p;
+  }
+  yield first ? '{}' : '\n' + pad + '}';
+}
+export function writeJSON(fd, value) {
+  if (broken('hs-speed-report-rows')) { fs.writeFileSync(fd, JSON.stringify(value, null, 1)); return; }
+  let buffered = '';
+  for (const p of jsonPieces(value)) { if (p === undefined) continue; buffered += p; if (buffered.length >= 1 << 20) { fs.writeSync(fd, buffered); buffered = ''; } }
+  if (buffered) fs.writeSync(fd, buffered);
+}
 export function atomicJSON(file, value) {
   const temp = `${file}.${randomUUID()}.tmp`;
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const fd = fs.openSync(temp, 'wx');
-  try { fs.writeFileSync(fd, JSON.stringify(value, null, 1)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+  try { writeJSON(fd, value); fs.fsyncSync(fd); } catch (e) { fs.closeSync(fd); fs.rmSync(temp, { force: true }); throw e; } // a value that cannot be written leaves no partial file
+  fs.closeSync(fd);
   fs.renameSync(temp, file);
   const dir = fs.openSync(path.dirname(file), 'r');
   try { fs.fsyncSync(dir); } finally { fs.closeSync(dir); }
@@ -64,6 +102,7 @@ export function commitArtifact(dir, id, row) {
   atomicJSON(path.join(task.folder, 'completion.json'), { task: id, attemptId: task.attemptId, artifact });
   return artifact;
 }
+const attemptState = (task) => { try { return read(path.join(task.folder, 'attempt.json')).state; } catch { return null; } };
 export function reconcileTasks(dir, failure = { state: 'lost-worker' }) {
   if (fs.existsSync(path.join(dir, 'terminal.json'))) return read(path.join(dir, 'terminal.json'));
   // A worker that refused its own work (e.g. a snapshot over the cap) names the state; it outranks a bare exit status.
@@ -84,7 +123,12 @@ export function reconcileTasks(dir, failure = { state: 'lost-worker' }) {
       artifact = completion.artifact; state = 'done';
     } catch (e) {
       if (e.code !== 'ENOENT') state = 'incomplete-artifact';
-      row = { file: task.file, unit: task.unit, lines: task.lines, editIds: task.editIds ?? [], caller: task.caller ?? false, verdict: 'ASK', coverage: `failed:${state}`, reason: failure.reason && state === failure.state ? failure.reason : state, advice: [] };
+      // (lane hs-speed-units, design/hs-speed-units.md) a task the worker never started, when its deadline stopped it, was
+      // not reached in the run's time: skipped:budget, as a unit past the time budget is, naming the stop; only a task in
+      // flight at the stop (started, no receipt) was stopped (failed:timeout). Before, every unfinished task of a killed
+      // worker read failed:timeout, the units it never began among them. LEAN_BREAK=hs-speed-unstarted: failed:<state>
+      const unstarted = state === 'timeout' && failure.state === 'timeout' && !broken('hs-speed-unstarted') && attemptState(task) === 'planned';
+      row = { file: task.file, unit: task.unit, lines: task.lines, editIds: task.editIds ?? [], caller: task.caller ?? false, verdict: unstarted ? null : 'ASK', coverage: unstarted ? 'skipped:budget' : `failed:${state}`, reason: unstarted ? `not started: the worker was stopped${failure.reason ? ` (${failure.reason})` : ''}` : failure.reason && state === failure.state ? failure.reason : state, advice: [] };
       const output = path.join(task.folder, 'terminal-row.json'); atomicJSON(output, row);
       artifact = { path: output, sha256: hash(fs.readFileSync(output)) };
     }

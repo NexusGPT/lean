@@ -23,7 +23,7 @@ import crypto from 'node:crypto';
 import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
 import { createRequire } from 'node:module';
 import { fork, spawn, spawnSync, execFile } from 'node:child_process';
-import { captureEnvironment, captureActive, snapshot, witnessRecord, drawSummary, CLOCK_EPOCH, beginUnitRecord, finishUnitRecord, incompleteUnitRecord } from './record.mjs';
+import { captureEnvironment, captureActive, snapshot, witnessRecord, drawSummary, CLOCK_EPOCH, beginUnitRecord, finishUnitRecord, incompleteUnitRecord, unitSession } from './record.mjs';
 import { repositoryModule, bootstrapGlobal, repositoryRows } from './repo-map.mjs'; // (lane w9cp) the repository's own map and bootstrap globals (design/w9cp-repository-loader.md)
 import { environmentOf, environmentGlobals, setupFiles as environmentSetup, environmentRows } from './environment.mjs'; // (lane w9cy) the environment the repository's own tests run in, read off its test configuration (design/w9cy-environment-from-test-setup.md)
 import { noteWorld, worldRows, mergeWorldRows, pathKind, globalKind } from './world.mjs'; // (lane w9cs) one model of a value from the outside world: the pair row's provenance rows (design/w9cs-world-model.md rule 5)
@@ -503,6 +503,27 @@ export function realOfSide(abs) {
   const m = SIDE_COPY.exec(path.basename(abs)); if (!m) return null;
   const real = path.join(path.dirname(abs), m[1]);
   return real !== abs && fs.existsSync(real) ? real : null;
+}
+// (lane hs-speed-units, design/hs-speed-units.md) the name a file goes by in what a run observes and in the names lean
+// gives (a module state cell's world path `state:<file>.<name>`, an unloadable module, a compile failure) and in the
+// loader's own bindings the program reads (__filename, import.meta.url): the two sides' own files go by one name, the
+// candidate's repository name, and any other side copy (`.lean_head_<pid>_<name>`, a registered copy) by the file it
+// stands for. The copies' names are lean's, never the program's: named by them, a state cell the module never set was a
+// different world path on each side, so the world drew a different answer for each and the module unit was a WITNESS
+// made of names alone (svelte#18988 batch.js, `.lean_base_<pid>_` against `.lean_head_<pid>_`). Set per paired run
+// (runPairInFlight). LEAN_BREAK=hs-speed-side-names: each file by its own path, as before
+const pairNames = new Map(); // a side's own file (abs) -> { name: the one name both own files go by, runs: the runs naming it }
+export function nameOf(abs) {
+  if (broken('hs-speed-side-names')) return abs;
+  const named = pairNames.get(abs)?.name; if (named) return named;
+  const known = sideCopies.get(abs); if (known) return known;
+  const m = SIDE_COPY.exec(path.basename(abs));
+  return m ? path.join(path.dirname(abs), m[1]) : abs;
+}
+async function withPairNames(parent, candidate, candidateAs, f) {
+  const files = [...new Set([parent, candidate].filter(Boolean).map((x) => path.resolve(x)))], name = nameOf(path.resolve(candidateAs ?? candidate));
+  for (const x of files) { const e = pairNames.get(x); if (e) e.runs++; else pairNames.set(x, { name, runs: 1 }); } // a file two runs pair at once keeps the first run's name
+  try { return await f(); } finally { for (const x of files) { const e = pairNames.get(x); if (e && --e.runs <= 0) pairNames.delete(x); } }
 }
 function resolveRelative(fromFile, spec) {
   const base = path.resolve(path.dirname(fromFile), spec);
@@ -1024,7 +1045,7 @@ export function sandbox(env, root) {
     // `.tsx`: as `.ts` its elements do not parse and the marks moved (`statement markers changed the function count`).
     // LEAN_BREAK=w9ea-js-jsx: every script read as `.ts`, as before
     const tsName = scriptExt.test(abs) ? abs.replace(scriptExt, !broken('w9ea-js-jsx') && holdsJsx(src) ? '.tsx' : '.ts') : abs;
-    const src2 = src.replace(/\bimport\.meta\.url\b/g, JSON.stringify('file://' + abs)).replace(/\bimport\.meta\b/g, '({})'); // a script's import.meta under CommonJS
+    const src2 = src.replace(/\bimport\.meta\.url\b/g, JSON.stringify('file://' + nameOf(abs))).replace(/\bimport\.meta\b/g, '({})'); // a script's import.meta under CommonJS
     const compiled = compileWithSites(src2, tsName, abs);
     if (env.classFieldsDefine === undefined) env.classFieldsDefine = compiled.define; // the unit's file loads first: its emit mode is the record's
     env.siteState.files[abs] = compiled.sites;
@@ -1053,7 +1074,7 @@ export function sandbox(env, root) {
       catch (e) {
         if (harnessStop(e)) throw e;
         dropSince(mark);
-        (env.unloadable ??= new Map()).set(spec, { file: path.relative(root || path.dirname(file), file), failure: String(e && e.message).split('\n')[0].slice(0, 160) }); // the module lean could not load: a difference that passes only through it is no difference lean can show (unloadableOnly)
+        (env.unloadable ??= new Map()).set(spec, { file: path.relative(root || path.dirname(file), nameOf(file)), failure: String(e && e.message).split('\n')[0].slice(0, 160) }); // the module lean could not load: a difference that passes only through it is no difference lean can show (unloadableOnly)
         return false;
       }
     };
@@ -1089,11 +1110,11 @@ export function sandbox(env, root) {
       // rejection is the module's own, kept on it (module.lateError) and never thrown into the run (lane w9o;
       // LEAN_BREAK=module-await: the load fails as before)
       awaits = e?.name === 'SyntaxError' && /is only valid in async functions and the top level bodies of modules/.test(e.message) && !broken('module-await');
-      if (!awaits) throw new Error(`${path.relative(root || path.dirname(abs), abs)}: ${e.message}`); // the file that failed to compile is named
+      if (!awaits) throw new Error(`${path.relative(root || path.dirname(abs), nameOf(abs))}: ${e.message}`); // the file that failed to compile is named
       const body = js.replace(/^#!.*/, ''), prologue = /^\s*(?:(?:"use strict"|'use strict');?)?/.exec(body)[0]; // the early surface after the directive, which must stay the body's first statement
       const early = broken('await-units') ? '' : compiled.early();
       try { wrapper = vm.compileFunction(`return (async () => {${prologue}${early}${body.slice(prologue.length)}\n})();`, params, { parsingContext: ctx, filename: abs }); } // on the module's first line, so its lines keep their numbers; a hashbang is valid only at a file's start
-      catch (e2) { throw new Error(`${path.relative(root || path.dirname(abs), abs)}: ${e2.message}`); }
+      catch (e2) { throw new Error(`${path.relative(root || path.dirname(abs), nameOf(abs))}: ${e2.message}`); }
     }
     // (lane w9ep, design/w9ep-fake-fidelity.md) the unit's own module whose top level throws (a script that exits when a
     // file it reads is absent, `process.exit(1)`; a value of the world it parses): its units are the bindings its
@@ -1111,7 +1132,7 @@ export function sandbox(env, root) {
       capture(name, fn) { callbacks.units.get(name).instances.push(fn); return fn; },
     };
     let evaluated;
-    try { evaluated = wrapper.call(mod.exports, mod.exports, req, mod, abs, path.dirname(abs), env.siteState, callbacks, g); } // g: the global object, which the emit's prologue reads an intrinsic the file shadows from (intrinsicPrologue)
+    try { evaluated = wrapper.call(mod.exports, mod.exports, req, mod, nameOf(abs), path.dirname(nameOf(abs)), env.siteState, callbacks, g); } // g: the global object, which the emit's prologue reads an intrinsic the file shadows from (intrinsicPrologue)
     catch (e) {
       if (!keepThrow || harnessStop(e) || e instanceof BudgetError || (e && e.name === 'ReferenceError' && /^[A-Za-z_$][\w$]* is not defined$/.test(String(e.message)))) throw e;
       env.loadThrew = { error: e, shown: JSON.stringify(render(e)), at: env.loadAt ?? null }; // at: the top-level statement it threw in (hs-other)
@@ -1122,7 +1143,7 @@ export function sandbox(env, root) {
     // set it to a handle when a run stopped at it); a write of the program's is its value from then on. While modules
     // load, the cell is what its module made. LEAN_BREAK=w9bm-module-state: the load's value at every read
     if (compiled.stateCells.length && !factFiles.has(abs) && !probes?.has(abs) && !broken('w9bm-module-state') && mod.exports && typeof mod.exports === 'object') {
-      const rel = path.relative(root || path.dirname(abs), abs);
+      const rel = path.relative(root || path.dirname(abs), nameOf(abs));
       for (const name of compiled.stateCells) {
         const d = Object.getOwnPropertyDescriptor(mod.exports, name);
         if (!d || !('value' in d) || !d.configurable || (d.value !== null && d.value !== undefined)) continue;
@@ -1940,7 +1961,18 @@ export function cpuRateNsPerIter(iters = 4_000_000, samples = 5) { // the median
 // and the cores, so a reason names the budget it hit. new-unit.mjs runNew's runner was a spawnSync under a wall bound
 // alone (max(30 s, (n + trial runs) x ms + 10 s)): the hard set lost 25 units to `spawnSync /usr/bin/node ETIMEDOUT`
 // under a load of 60 to 117 on 32 cores. LEAN_BREAK=w9bb-runner-bound: the wall bound alone, as before
-export function boundedChild(cmd, args, { seconds, env, maxBuffer = 1 << 26 }) {
+// (lane hs-speed-units, design/hs-speed-units.md) the child runs in a process of its own, so under pr.mjs's unit pool
+// the unit gives the in-process slot up while it runs, as runPair's lane B worker does, and takes it again (with its
+// record session) before it reads the result: a pull request's units no parent holds (new-unit.mjs runNew's runner)
+// overlap each other and the other units' workers. Before, the unit held the slot to the child's end (Checkmate#3425:
+// 556 of 793 s there, one unit at a time). LEAN_BREAK=hs-speed-runner-slot: the slot held, as before
+export async function boundedChild(cmd, args, opts) {
+  const run = boundedChildRun(cmd, args, opts);
+  if (!unitSlot || broken('hs-speed-runner-slot')) return run;
+  const session = unitSession.get();
+  try { return await unitSlot.away(run); } finally { unitSession.set(session); }
+}
+function boundedChildRun(cmd, args, { seconds, env, maxBuffer = 1 << 26 }) {
   return new Promise((resolve) => {
     const started = Date.now(), wallOnly = broken('w9bb-runner-bound');
     const child = spawn(cmd, args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -2103,7 +2135,7 @@ export async function runPair(opts) {
     let last = null, done = false;
     const box = workerSandbox(opts);
     const child = fork(workerFile, [], { execArgv: [...workerFlagsFrom(box.flags), '--experimental-vm-modules', '--disable-warning=ExperimentalWarning'], env: workerEnv(), stdio: ['ignore', 'inherit', 'inherit', 'ipc'], serialization: 'json' }); // (lane w9cz) vm modules: the observation runs the repository's tests through the module loader (new-unit.mjs loadCandidate)
-    const end = (res) => { if (done) return; done = true; clearTimeout(timer); cpuWatch.stop(); if (last?.programs?.built > 0 || reading > 0) { const full = { programs: last?.programs?.built ?? null, files: last?.programs?.files ?? null, parsed: last?.programs?.parsed ?? null, cpuSeconds: Math.round(reading * 10) / 10, charged: broken('w9ee-reading-bound') ? 'the unit' : 'lean' }; const { cpuSeconds, ...fixed } = full; res.readings = broken('readings-seconds-record') ? full : fixed; if (timing) timing.readingsB = full; } if (!res.record) res.record = incompleteUnitRecord(opts, res.reason ?? 'worker returned no capture'); if (box.entry) res.sandboxList = box.entry(res.sandboxSpawned); delete res.sandboxSpawned; resolve(res); };
+    const end = (res) => { if (done) return; done = true; clearTimeout(timer); cpuWatch.stop(); if (process.env.LEAN_PHASE_CLOCK) console.error(`lean worker ${opts.unit} cpu ${Math.round(cpuSeen * 10) / 10} s reading ${Math.round(reading * 10) / 10} s programs ${last?.programs?.built ?? 0} parsed ${last?.programs?.parsed ?? 0} wall ${Math.round((Date.now() - started) / 100) / 10} s`); /* (lane hs-speed-units) a lane B worker's CPU and the part of it lean's reading of the types took */ if (last?.programs?.built > 0 || reading > 0) { const full = { programs: last?.programs?.built ?? null, files: last?.programs?.files ?? null, parsed: last?.programs?.parsed ?? null, cpuSeconds: Math.round(reading * 10) / 10, charged: broken('w9ee-reading-bound') ? 'the unit' : 'lean' }; const { cpuSeconds, ...fixed } = full; res.readings = broken('readings-seconds-record') ? full : fixed; if (timing) timing.readingsB = full; } if (!res.record) res.record = incompleteUnitRecord(opts, res.reason ?? 'worker returned no capture'); if (box.entry) res.sandboxList = box.entry(res.sandboxSpawned); delete res.sandboxSpawned; resolve(res); };
     const started = Date.now();
     let cpuSeen = 0, timedOut = 0, contention = 1, reading = 0;
     // (lane w9ee, design/w9ee-installed-spin.md) the CPU the worker spent building the project's type programs (lean's
@@ -2158,7 +2190,7 @@ async function runPairInFlight(opts) {
   const unitRecord = { schema: 'witness-record/v2', version: 2, invocation: { kind: 'unit' }, unit: opts.unit, seed: opts.seed ?? 1, leanHead: opts.recordHead ?? 'unknown', drawDomain: { parameters: [], status: 'not recorded', reason: 'input plan not reached' }, draws: [], reach: { status: 'not recorded', reason: 'sandbox statement markers retain only current/completed sites; no per-line visit accumulator or diff bitmap' } };
   beginUnitRecord(unitRecord);
   let res;
-  try { res = annotateWitness(await runPairOnce({ ...opts, unitRecord }), opts.parent, opts.candidate, opts.unit); }
+  try { res = annotateWitness(await withPairNames(opts.parent, opts.candidate, opts.candidateAs, () => runPairOnce({ ...opts, unitRecord })), opts.parent, opts.candidate, opts.unit); }
   finally { finishUnitRecord(unitRecord); }
   if (networkDenied()) unitRecord.sandbox = res.sandbox ?? sandboxEntry(deniedFrom); // the mode, what holds it, and every connection or lookup it refused, with the side that made it; a unit run in another process (new-unit.mjs) brings that process's entry
   if (opts.sandboxSpawn) res.sandboxSpawned = spawnRefusals().slice(spawnFrom); // the programs this unit's code tried and the list refused; the parent adds them to the list's rows
