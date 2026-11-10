@@ -261,12 +261,11 @@ export function selectUnits(changedFiles, opts = {}) {
     if (!CODE.test(file.file) && !JS.test(file.file)) return [];
     // a unit present at the parent and absent at the head is a row of its own, whatever else the file's reading does
     const removed = (file.removed ?? []).map((u) => ({ unit: { ...u, file: file.file }, decision: 'removed', reason: 'present at the parent, absent at the head' }));
-    if (file.unread) return [...(file.units ?? []).map((u) => ({ unit: { ...u, file: file.file }, decision: 'skipped', reason: 'budget' })), ...removed]; // (lane hs-speed-units) a file the load did not read inside the run's time budget
     if (file.error) return [...(file.units?.length ? file.units.map((u) => ({ ...u, file: file.file })) : file.removed?.length ? [] : [stub]).map((unit) => ({ unit, decision: 'failed', reason: 'loader' })), ...removed];
     return [...(file.units ?? []).map((u) => ({
       unit: { ...u, file: file.file },
-      decision: u.unread ? 'skipped' : u.error ? 'failed' : u.findings?.length ? 'refused' : 'check', // unread: a unit the load left past the time budget (hs-speed-units)
-      reason: u.unread ? 'budget' : u.error ? 'harness' : u.findings?.[0]?.rule ?? 'selected for checking',
+      decision: u.error ? 'failed' : u.findings?.length ? 'refused' : 'check',
+      reason: u.error ? 'harness' : u.findings?.[0]?.rule ?? 'selected for checking',
     })), ...removed];
   });
 }
@@ -295,12 +294,7 @@ function changedRanges(repo, base, head, rel, deleted) {
 // 156 per-unit translations of the test's callbacks, 322 s). LEAN_BREAK=w9u-units-lint lints every kept unit
 // LEAN_BREAK=lint-wanted lints every unit in range, routed or not, listed or not (lane w9k); `loaded.linted` counts the units
 // whose lint the run read, per file, summed on the report as `rows.linted` (tests/w9k-new-code.mjs)
-// (lane hs-speed-units) `over` (the run's time budget spent, or null): the kept units are linted LINT_CHUNK at a time and
-// the budget read before each part; the units of a part not read are named `unread` and linted not at all (pr.mjs
-// changedFiles makes them skipped:budget). Under one call a large file's lint ran on past the budget and the supervisor's
-// deadline (cline#14117). Without a budget, one call as before; LEAN_BREAK=hs-speed-load-budget: one call
-export const LINT_CHUNK = 48;
-export function changedUnits(loaded, ranges, file, keep = null, listed = null, over = null) {
+export function changedUnits(loaded, ranges, file, keep = null, listed = null) {
   const { sf } = loaded, units = topLevelFunctions(sf);
   const all = broken('lint-wanted');
   const kept = keep && !broken('w9f-lint-routed') && !all ? keep : null;
@@ -313,21 +307,12 @@ export function changedUnits(loaded, ranges, file, keep = null, listed = null, o
   });
   const lintSpans = spans.filter(({ u }) => linted(u.name));
   let once = null;
-  const unread = new Set(), budgeted = over && !broken('hs-speed-load-budget');
   if (loaded.checker && lintSpans.length > 1 && !broken('w9f-lint-once')) {
-    const parts = budgeted ? Array.from({ length: Math.ceil(lintSpans.length / LINT_CHUNK) }, (_, k) => lintSpans.slice(k * LINT_CHUNK, (k + 1) * LINT_CHUNK)) : [lintSpans];
-    try {
-      once = [];
-      for (const part of parts) {
-        if (budgeted && over()) { for (const { u } of part) unread.add(u.name); continue; }
-        once.push(...lintFile(file, part.map(({ start, end }) => [start, end]), { loaded }));
-      }
-    } catch { once = null; unread.clear(); }
+    try { once = lintFile(file, lintSpans.map(({ start, end }) => [start, end]), { loaded }); } catch { once = null; }
   }
   return spans.map(({ u, start, end }) => {
     const named = { name: u.name, start, end, ...(u.enclosingUnit ? { enclosingUnit: u.enclosingUnit.name } : {}) };
     if (!linted(u.name)) return { ...named, findings: [], unlisted: true };
-    if (unread.has(u.name) || (budgeted && !once && loaded.checker && over())) return { ...named, findings: [], unread: true };
     if (loaded.checker) loaded.linted = (loaded.linted ?? 0) + 1;
     try { return { ...named, findings: loaded.checker ? (once ?? lintFile(file, [[start, end]], { loaded })).filter(f => findingUnit(sf, units, f)?.name === u.name) : [] }; }
     catch (e) { return { name: u.name, start, end, error: String(e.message).slice(0, 300) }; }
@@ -344,7 +329,7 @@ function removedUnits(rel, parentText, headText) {
 }
 
 // Read the change set before selection. Files outside code and secret names need no contents.
-function changedFiles(opts, temps, ledger, over = () => false) {
+function changedFiles(opts, temps, ledger) {
   const { repo, base, head = 'WORKTREE', filesRoot, project = true } = opts;
   const listed = unitFilter(opts.units); // the units --units names (changedUnits lints no other)
   const refs = [base, ...(head === 'WORKTREE' ? [] : [head])];
@@ -399,19 +384,7 @@ function changedFiles(opts, temps, ledger, over = () => false) {
   // the head side is read once: one program per tsconfig with every changed file as a root; a file that cannot load in it is
   // a loader row by itself, and the others keep their reading (their lint, their cache key and their advice share it)
   const readings = pending.length ? phase('head-reading', pending.map(({ rel, text }) => [rel, hash(text)]), () => sharedReadings(pending.map(({ entry }) => entry.headFile), project)) : new Map();
-  // (lane hs-speed-units, design/hs-speed-units.md) the run's time budget holds in the load too: once it is spent, the
-  // files left are not read (the lint of a file is most of the load: cline#14117's 59 files spent the whole budget cold,
-  // and the supervisor killed the worker with no row committed); their units are the ledger's, each skipped:budget
-  // with the reason, and the run's stop says it came in the load. LEAN_BREAK=hs-speed-load-budget: every file is read
-  let read = 0;
   phase('lint', listed ? opts.units : null, () => { for (const { entry, rel, text, ranges } of pending) {
-    if (over()) {
-      entry.unread = `not read: the run's time budget ran out in its load, at changed file ${read + 1} of ${pending.length}`;
-      const seen = new Set();
-      entry.units = ledger.edits.filter(e => e.file === rel && e.primary.kind === 'unit').flatMap(e => e.links).filter(l => l.file === rel && !seen.has(l.unit) && seen.add(l.unit)).map(l => ({ name: l.unit, start: l.start, end: l.end, findings: [] }));
-      continue;
-    }
-    read++;
     const lap = process.env.LEAN_PHASE_CLOCK ? performance.now() : 0;
     try {
       const shared = readings.get(path.resolve(entry.headFile));
@@ -420,9 +393,7 @@ function changedFiles(opts, temps, ledger, over = () => false) {
       if (shared) entry.keyReading = shared;
       const routed = new Set(ledger.edits.filter(e => e.file === rel).flatMap(e => e.primary.kind === 'unit' ? e.links.map(u => u.unit) : []));
       const linted0 = reading.linted ?? 0;
-      entry.units = changedUnits(reading, [[1, Infinity]], entry.headFile, routed, listed && ((name) => listed(rel, name)), over).filter(u => routed.has(u.name));
-      const left = entry.units.filter((u) => u.unread).length;
-      if (left) for (const u of entry.units) if (u.unread) u.unread = `not read: the run's time budget ran out in its load, in changed file ${read} of ${pending.length} (${left} of its ${entry.units.length} units left)`;
+      entry.units = changedUnits(reading, [[1, Infinity]], entry.headFile, routed, listed && ((name) => listed(rel, name))).filter(u => routed.has(u.name));
       entry.linted = (reading.linted ?? 0) - linted0;
       // the module unit (common.mjs MODULE_UNIT): the file's top-level statements, the whole file's lines; the ledger routes to it
       // the types unit (common.mjs TYPES_UNIT) likewise: the file's text its emitted JavaScript does not carry, read by the typed reading alone
@@ -431,7 +402,7 @@ function changedFiles(opts, temps, ledger, over = () => false) {
       entry.error = String(e.message).slice(0, 300);
       try { entry.units = changedUnits({ sf: ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true) }, ranges, entry.headFile); } catch (f) { entry.error = String(f.message).slice(0, 300); }
     }
-    if (lap) console.error(`lean lint ${Math.round(performance.now() - lap)} ms ${rel} units ${entry.units?.length ?? 0} unread ${entry.units?.filter((u) => u.unread).length ?? 0}`); // (lane hs-speed-units) each changed file's lint: where a load's time goes
+    if (lap) console.error(`lean lint ${Math.round(performance.now() - lap)} ms ${rel} units ${entry.units?.length ?? 0}`); // (lane hs-speed-units) each changed file's lint: where a load's time goes
   } });
   return entries;
 }
@@ -687,9 +658,7 @@ async function prWorker(opts) {
   try {
     rows.ledger = phase('ledger', { base, head }, () => routeChanges(buildChangeManifest(opts)));
     if (rows.ledger.id !== opts.expectedLedgerId) throw new Error('change frame moved before dispatch');
-    const loadOver = clock && !broken('hs-speed-load-budget') ? () => clock.over(timeBudget) : () => false;
-    const files = phase('changed-files', null, () => changedFiles(opts, temps, rows.ledger, loadOver));
-    const unread = files.filter((e) => e.unread || e.units?.some((u) => u.unread)).length;
+    const files = phase('changed-files', null, () => changedFiles(opts, temps, rows.ledger));
     rows.linted = files.reduce((n, e) => n + (e.linted ?? 0), 0); // the units whose lint the run read (changedUnits `wanted`)
     // the test files the PR adds or changes (a unit no parent holds is checked against its declaration, and a test the PR
     // adds that names it is part of that declaration: exec/new-tests.mjs, design/w1h-new-units.md); each by its head text,
@@ -710,7 +679,7 @@ async function prWorker(opts) {
     // (lane w9ca) the files whose typed reading a row reads: a file holding a unit the run checks or refuses (its rows,
     // the search for its callers, its nested rows); the reading decides no other (typed.mjs `wanted`)
     const wanted = new Set(selected.filter((x) => x.decision === 'check' || x.decision === 'refused').map((x) => x.unit.file));
-    const compared = files.filter((e) => e.baseFile && e.headFile && !e.deleted && !e.error && !e.binary && !e.unread); // a file the load left unread has no row the typed reading decides
+    const compared = files.filter((e) => e.baseFile && e.headFile && !e.deleted && !e.error && !e.binary);
     const typedChanges = opts.preview || !compared.length ? [] : compared.map((e) => ({ rel: e.file, parent: fs.readFileSync(e.baseFile, 'utf8'), head: fs.readFileSync(e.headFile, 'utf8'),
       units: (e.units ?? []).map((u) => u.name).filter((name) => name !== MODULE_UNIT && name !== TYPES_UNIT) }));
     const typed = !typedChanges.length ? new Map() : phase('typed', { parent: typedChanges.map((c) => [c.rel, hash(c.parent)]), head: typedChanges.map((c) => [c.rel, hash(c.head)]), units: typedChanges.map((c) => [c.rel, c.units]), wanted: [...wanted].sort() },
@@ -747,7 +716,7 @@ async function prWorker(opts) {
       for (const item of intake) {
         const u = item.unit;
         const index = rows.length;
-        rows.push({ editIds: unitRoutes.filter(e => e.file === rel && e.links.some(link => link.unit === u.name)).map(e => e.id), file: rel, unit: u.name, lines: [u.start, u.end], coverage: item.decision === 'check' ? 'pending' : item.decision === 'removed' ? 'removed' : `${item.decision}:${item.reason}`, decision: item.decision, ...(u.enclosingUnit ? { 'covered-by': u.enclosingUnit } : {}), verdict: null, reason: item.decision === 'removed' ? item.reason : entry.unread ?? (typeof u.unread === 'string' ? u.unread : null) ?? entry.error ?? u.error ?? item.reason, advice: [] });
+        rows.push({ editIds: unitRoutes.filter(e => e.file === rel && e.links.some(link => link.unit === u.name)).map(e => e.id), file: rel, unit: u.name, lines: [u.start, u.end], coverage: item.decision === 'check' ? 'pending' : item.decision === 'removed' ? 'removed' : `${item.decision}:${item.reason}`, decision: item.decision, ...(u.enclosingUnit ? { 'covered-by': u.enclosingUnit } : {}), verdict: null, reason: item.decision === 'removed' ? item.reason : entry.error ?? u.error ?? item.reason, advice: [] });
         if (!opts.preview && !u.enclosingUnit && (item.decision === 'check' || item.decision === 'refused')) changed.push({ entry, u, index });      }
       if (opts.preview || !units.length || !entry.baseFile || entry.deleted) continue;
       // the module unit and the types unit have no caller; a file whose emit is byte-equal changes no caller's run
@@ -781,7 +750,7 @@ async function prWorker(opts) {
     if (toolVersions) rows.leanVersion = toolVersions.leanVersion; // the certificate names the lean it came from, 'unknown' included
     if (toolVersions) rows.identity = runIdentity({ base: git(repo, ['rev-parse', base]).trim(), head: head === 'WORKTREE' ? head : git(repo, ['rev-parse', head]).trim(),
       unitSet: [...new Map([...selected.map(({ unit }) => ({ file: unit.file, unit: unit.name })), ...order.map(({ entry, u }) => ({ file: entry.file, unit: u.name }))].map((u) => [JSON.stringify(u), u])).values()], ...toolVersions });
-    rows.stop = { reason: unread ? clock.stopReason('time-budget', timeBudget) : 'none', reached: 0, total: order.length, ...(unread ? { inLoad: true, filesUnread: unread } : {}) }; // a load that spent the budget runs no unit
+    rows.stop = { reason: 'none', reached: 0, total: order.length };
     // the parent side is read once as well: one program per tsconfig over the materialised base files the run reads
     const baseFiles = [...new Set(order.map(({ entry }) => entry.baseFile).filter(Boolean))];
     const baseReadings = order.length ? phase('base-reading', { parent: textsOf(baseFiles) }, () => sharedReadings(baseFiles, project)) : new Map();
