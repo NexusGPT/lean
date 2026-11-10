@@ -1,5 +1,5 @@
 {
- "why": "lane hs-compared-members (design/hs-compared-members.md): a member a target condition compares with a literal or a type, on an input whose declared type says nothing of it, so no draw holds it and the writer's search had no move. `LOUD.has(level)` (a module const `new Set([...])`) and `['debug', 'trace'].includes(level)` on a member of `record: unknown` read through a local: before (032bc9b9df) lines 10 and 13 unreached, 11/17 mutants; now `arg0.level set \"error\"` and `\"debug\"`, 8/8 statements, 16/17 mutants (the `'trace'` literal's string mutant survives: one element reaching the arm is the search's stop). LEAN_BREAK=hs-compared-members: the member is no move, the statements behind the condition unreached (red).",
+ "why": "lane hs-compared-members (design/hs-compared-members.md): a member a target condition compares with a literal or a type, on an input whose declared type says nothing of it, so no draw holds it and the writer's search had no move. `LOUD.has(level)` (a module const `new Set([...])`) and `['debug', 'trace'].includes(level)` on a member of `record: unknown` read through a local: before (032bc9b9df) lines 10 and 13 unreached, 11/17 mutants; now `arg0.level set \"error\"` and `\"debug\"`, 8/8 statements, 16/17 mutants (the `'trace'` literal's string mutant survives: one element reaching the arm is the search's stop). LEAN_BREAK=hs-compared-members: the member is no move, the statements behind the condition unreached (red). (lane w9g31) the survivor search takes the compared member as a move too: every planted mutant killed; LEAN_BREAK=w9g31-survivor-meets: one survives (red).",
  "candidateOnly": [
   {
    "file": "candidate.ts",
@@ -14,7 +14,7 @@
      },
      "mutants": {
       "planted": 17,
-      "killed": 16
+      "killed": 17
      },
      "check": {
       "failed": 0,

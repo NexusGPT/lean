@@ -23,7 +23,7 @@ import { ts } from '../common.mjs';
 import { CLOCK_EPOCH } from './record.mjs';
 import { clockBound } from './cpu-clock.mjs'; // (lane w9cx) the mutant loop's bound is CPU time of the thread
 import { addInput, statementTable, summaryOf } from './behaviour.mjs'; // (lane w9ct) the behaviour record the writer prints (design/w9ct-behaviour-records.md)
-import { searchInputs, applyRecipe, recipeText } from './search.mjs'; // (lane w3d) the reach search of the pair path, on the unit's own statements (design/w3d-writer-reach.md)
+import { searchInputs, applyRecipe, recipeText, MEET_TIER } from './search.mjs'; // (lane w3d) the reach search of the pair path, on the unit's own statements (design/w3d-writer-reach.md)
 
 export const CASES = 12; // the cases a proposed test holds at most (design/constants.md)
 export const MUTANTS = 24; // the mutants planted in the unit at most, every kind once first (design/constants.md)
@@ -2070,7 +2070,7 @@ async function survivorSearch({ kills, usable, rerun, admit, prepare, sameLoad, 
     search: for (const s of starts) {
       const from = s.draw ?? s.i, base = s.recipe?.changes ?? [];
       const moves = broken('hs-survivor-search-faults') ? [] : faultMoves(s);
-      if (literals && !s.via && !broken('hs-survivor-search-literals')) { try { moves.push(...((await searchOwn.changes({ from, changes: base }, literals)) ?? []).filter((c) => c.tier === 0)); } catch { /* no input change */ } }
+      if (literals && !s.via && !broken('hs-survivor-search-literals')) { try { moves.push(...((await searchOwn.changes({ from, changes: base }, literals)) ?? []).filter((c) => c.tier === 0 || (c.tier === MEET_TIER && (c.member || c.own || c.truth) && !broken('w9g31-survivor-meets')))); } catch { /* no input change */ } } // (lane w9g31) the meets-tier changes that decide a guard of the survivor's statement (a compared member, an owned key, a truth key: search.mjs changesOf) are moves too: before, only tier 0 was, so a member the condition compares never told a survivor apart. LEAN_BREAK=w9g31-survivor-meets: tier 0 alone
       for (const mv of moves) {
         if (n >= SURVIVOR_TRIES) break search;
         if (clock?.over()) { stop = 'the mutant loop\'s bound'; break search; }
