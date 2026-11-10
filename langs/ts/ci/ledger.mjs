@@ -361,11 +361,12 @@ export function routeChanges(manifest) {
       const seen = new Set();
       const add = (side, a, b) => {
         const sf = readings[side]; if (!sf) return;
-        const inside = file.units[side].filter((u) => u.offset < b && a < u.stop).sort((x, y) => (x.stop - x.offset) - (y.stop - y.offset))[0];
+        // every unit the changed lines lie in, the smallest first (a nested unit's row waits on its enclosing unit's)
+        const inside = file.units[side].filter((u) => u.offset < b && a < u.stop).sort((x, y) => (x.stop - x.offset) - (y.stop - y.offset));
         const whole = (manifest.sources.get(file.id)?.[side] ?? '').split('\n').length;
-        const unit = inside ? inside.name : evaluated(sf, a, b) && !broken('w1f-module') ? MODULE_UNIT : TYPES_UNIT;
-        if (seen.has(side + '\0' + unit)) return; seen.add(side + '\0' + unit);
-        emittedDiff.links.push(inside ? { id: inside.id, file: file.file, unit, side, start: inside.start, end: inside.end } : { id: id([file.id, unit]), file: file.file, unit, side, start: 1, end: whole });
+        const targets = inside.length ? inside.map((u) => ({ id: u.id, file: file.file, unit: u.name, side, start: u.start, end: u.end }))
+          : [{ id: id([file.id, evaluated(sf, a, b) && !broken('w1f-module') ? MODULE_UNIT : TYPES_UNIT]), file: file.file, unit: evaluated(sf, a, b) && !broken('w1f-module') ? MODULE_UNIT : TYPES_UNIT, side, start: 1, end: whole }];
+        for (const t of targets) { if (seen.has(side + '\0' + t.unit)) continue; seen.add(side + '\0' + t.unit); emittedDiff.links.push(t); }
       };
       for (const h of pairedPatch(manifest.root, comps.old.code, comps.new.code).matchAll(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gm)) {
         for (const [side, start, count] of [['old', +h[1], +(h[2] ?? 1)], ['new', +h[3], +(h[4] ?? 1)]]) {
