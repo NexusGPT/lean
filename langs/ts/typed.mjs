@@ -123,6 +123,7 @@ function unitTexts(c) {
     const ps = ts.createSourceFile(c.abs, c.parent, ts.ScriptTarget.Latest, true), hs = ts.createSourceFile(c.abs, c.head, ts.ScriptTarget.Latest, true);
     const pu = topLevelFunctions(ps), hu = topLevelFunctions(hs);
     for (const name of c.units) {
+      if (typeof c.reverts?.[name] === 'string') continue; // a text given for the unit is its own change (its node and the hunks routed to it)
       const a = pu.get(name), b = hu.get(name);
       if (!a || !b || a.enclosingUnit || b.enclosingUnit) continue; // a nested unit is its enclosing unit's; a unit one side lacks has no parent text
       out.push([name, c.head.slice(0, b.node.getStart(hs)) + c.parent.slice(a.node.getStart(ps), a.node.getEnd()) + c.head.slice(b.node.getEnd())]);

@@ -51,17 +51,33 @@ emit), a deleted file's a removed row, as the other pseudo-units.
 initialiser (`limit = 10` to `20`) and a decorated field's type (its `design:type` metadata): the emit with the hunks put
 back differs, so the deferred unit is ASK `unassigned:class field`, never PASS-typed.
 
+## Rule 3: an instance field is its class's constructor's
+
+An instance field's initialiser runs at construction (a base class's before its constructor's body, a derived class's
+after `super()`). `fieldConstructor` (ci/ledger.mjs): an edit inside an instance field (not static, no decorator) of a
+named class whose constructor is a listed unit on that side (`C.constructor`, common.mjs classMethodUnits: a constructor
+with a body) is that unit's (`primary.field`). pr.mjs reads the constructor unit's own change by its hunks (its body's
+and its fields', `ownHunksText`), so a field whose emit is unchanged is PASS-typed with it; otherwise lane B constructs
+both objects and compares them whole (a WITNESS on `limit = 10` to `20`, its constructor's body unchanged: pair
+`edits_field_ctor`). A function-valued field (a method written as a field) is the constructor's too: the object holds the
+function, and lane B drives every function a unit hands out (exec/run.mjs drives; one it cannot drive makes the row ASK
+callback-undriven, never a PASS: design/callbacks.md); runner.ts's changed arrow body is a WITNESS.
+
+**Proof obligation.** The constructor unit's run is the construction, fields included: every own property of the object
+constructed, a function-valued one driven, is compared. A verdict of no difference is lane B's (PASS-bounded, bounded by
+its inputs) or the typed one (Rule 1). Under `--break edits-field-ctor` the three fields go back to the deferred unit.
+
 ## What no rule here decides, and why
 
-- A class field whose initialiser changes what runs: a value field runs at construction (before the constructor body
-  of a base class, after `super()` of a derived one), a function-valued field (`buildCheck = (x) => {...}`) is a method
-  written as a field. Neither is a unit lean lists (common.mjs classMethodUnits lists methods and a constructor with a
-  body); deciding them needs a unit that runs them (see final.md of the lane for the counts).
+- A static field (it runs at the class's evaluation, the module's), a decorated field (its decorator runs there too),
+  and a field of a class with no constructor of its own (no unit lists its implicit constructor; common.mjs lists a
+  constructor with a body only): the deferred unit's, PASS-typed when erased, else ASK `unassigned:class field`.
 - A parse failure: no trustworthy tree on that side, so no unit and no emit of the edit to compare.
 
 ## Breaks (tests/break.mjs, driven by tests/hs-edits-outside.mjs)
 
 - `edits-own-hunks`: no own text, the pseudo-units read by the whole file's emit as before: `edits_own_hunks` (types and
-  module units ASK / run by lane B), `edits_deferred` (ASK) and `js_unit` (counter.js's JSDoc-only types unit ASK) red.
+  module units ASK / run by lane B), `edits_deferred` (ASK), `edits_field_ctor` (Counts.constructor: lane B's theorem refused) and `js_unit` (counter.js's JSDoc-only types unit ASK) red.
 - `edits-deferred`: the deferred unit's route removed, the edits unassigned as before: `edits_deferred` red.
+- `edits-field-ctor`: an instance field's edit is the deferred unit's, as before Rule 3: `edits_field_ctor` red.
 - `w1f-closure` on `edits_own_hunks`: the false PASS-typed above.

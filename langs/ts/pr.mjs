@@ -628,7 +628,9 @@ async function prWorker(opts) {
     const pseudo = (name) => name === MODULE_UNIT || name === TYPES_UNIT || name === DEFERRED_UNIT;
     const typedChanges = opts.preview || !compared.length ? [] : compared.map((e) => {
       const parent = fs.readFileSync(e.baseFile, 'utf8'), head = fs.readFileSync(e.headFile, 'utf8');
-      const reverts = Object.fromEntries((e.units ?? []).filter((u) => pseudo(u.name)).map((u) => [u.name, ownHunksText(rows.ledger, e.file, u.name, parent, head)]).filter(([, t]) => t !== null));
+      // and a constructor unit an instance field's edit is routed to (ci/ledger.mjs fieldConstructor): its body's hunks and its fields'
+      const fields = new Set(rows.ledger.edits.filter((x) => x.file === e.file && x.primary.kind === 'unit' && x.primary.field).map((x) => x.primary.unit));
+      const reverts = Object.fromEntries((e.units ?? []).filter((u) => pseudo(u.name) || fields.has(u.name)).map((u) => [u.name, ownHunksText(rows.ledger, e.file, u.name, parent, head)]).filter(([, t]) => t !== null));
       return { rel: e.file, parent, head, units: (e.units ?? []).map((u) => u.name).filter((name) => !pseudo(name)), ...(Object.keys(reverts).length ? { reverts } : {}) };
     });
     const typed = !typedChanges.length ? new Map() : phase('typed', { parent: typedChanges.map((c) => [c.rel, hash(c.parent)]), head: typedChanges.map((c) => [c.rel, hash(c.head)]), units: typedChanges.map((c) => [c.rel, c.units]), wanted: [...wanted].sort() },

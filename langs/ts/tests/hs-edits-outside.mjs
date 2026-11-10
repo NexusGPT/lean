@@ -14,8 +14,8 @@ import { fileURLToPath } from 'node:url';
 import { prPair } from './pr-pair.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const PAIRS = ['edits_own_hunks', 'edits_deferred'];
-const BREAKS = { 'edits-own-hunks': ['edits_own_hunks', 'edits_deferred', 'js_unit'], 'edits-deferred': ['edits_deferred'], 'w1f-closure': ['edits_own_hunks'] };
+const PAIRS = ['edits_own_hunks', 'edits_deferred', 'edits_field_ctor'];
+const BREAKS = { 'edits-own-hunks': ['edits_own_hunks', 'edits_deferred', 'edits_field_ctor', 'js_unit'], 'edits-deferred': ['edits_deferred'], 'edits-field-ctor': ['edits_field_ctor'], 'w1f-closure': ['edits_own_hunks'] };
 const argAt = (k) => { const i = process.argv.indexOf(k); return i >= 0 ? process.argv[i + 1] : null; };
 const only = argAt('--break');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-hs-edits-'));
