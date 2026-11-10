@@ -65,8 +65,10 @@ function session(cmd, args, env) {
 let runs = 0;
 async function prRun(r, { m = null, cpu = false, budget = '8', unitSeconds = '4' } = {}) {
   const out = path.join(tmp, `run-${runs++}`); fs.mkdirSync(out);
+  // --unit-jobs 1: these checks read which unit the budget stops at; under the pool (lane da-speed) the spinning units all
+  // start before the first reading of the budget, and the run reaches every unit (the lead, 2026-11-11)
   const res = await session(process.execPath, [pr, '--repo', r.dir, '--base', r.base, '--head', r.head, '--n', '8', '--dafny-seconds', '5', '--no-project', '--fresh',
-    '--time-budget', budget, '--unit-seconds', unitSeconds, '--runs-dir', path.join(out, 'runs'), '--cache-dir', path.join(out, 'cache'), '--json', path.join(out, 'report.json')], envOf(m, cpu));
+    '--time-budget', budget, '--unit-seconds', unitSeconds, '--unit-jobs', '1', '--runs-dir', path.join(out, 'runs'), '--cache-dir', path.join(out, 'cache'), '--json', path.join(out, 'report.json')], envOf(m, cpu));
   let report = null; try { report = JSON.parse(fs.readFileSync(path.join(out, 'report.json'), 'utf8')); } catch { /* none written */ }
   return { ...res, report };
 }
