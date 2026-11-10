@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { prPair } from './pr-pair.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const PAIRS = ['sfc_vue_template', 'sfc_vue_script', 'sfc_vue_style', 'sfc_vue_type_comment', 'sfc_svelte_template', 'sfc_svelte_handler', 'sfc_no_compiler'];
+const PAIRS = ['sfc_vue_template', 'sfc_vue_script', 'sfc_vue_style', 'sfc_vue_type_comment', 'sfc_svelte_template', 'sfc_svelte_handler', 'sfc_no_compiler', 'sfc_own_compiler'];
 // each break and the pairs it must turn red
 const BREAKS = [['hs-components', PAIRS], ['hs-components-browser', ['sfc_svelte_handler']], ['hs-components-erased', ['sfc_vue_type_comment']]];
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-hs-components-'));

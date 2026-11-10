@@ -41,9 +41,9 @@ repository declares (its lock) and the bench links (harness/lean_installed.py) i
 
 The result per side: the emitted code, its extension (`.ts` / `.js`), the decoded map (per emitted line, [column,
 component line, component column]), the blocks (script, template, style, custom) and, for svelte, `browserOnly` and a
-hash of the client form. A compiler resolved outside every `node_modules` folder is the repository's own source (the
-repository builds that compiler: sveltejs/svelte's samples): the file is `test`, test data, decided by the test that
-reads it (the checks instrument). No compiler: `component compiler not installed: <module> does not resolve from
+hash of the client form. A component inside the compiler's own package (its nearest package.json names the compiler's package), or one whose
+compiler resolves outside every `node_modules` folder, is the repository's own compiler's input (sveltejs/svelte's
+samples): the file is `test`, test data, decided by the test that reads it (the checks instrument; pair sfc_own_compiler). No compiler: `component compiler not installed: <module> does not resolve from
 <dir>`; a version the compiler rejects: `component compile failed (<name> <version>): <message>` (the side named);
 both are reasons on every edit of the file, never a silent skip.
 

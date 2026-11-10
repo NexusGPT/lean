@@ -211,7 +211,8 @@ export function buildChangeManifest({ repo, base, head = 'WORKTREE' }) {
       if (isComponent(newName) || isComponent(oldName)) {
         const sides = { old: oldText == null ? null : compileComponent(repo, oldName, oldText), new: newText == null ? null : compileComponent(repo, newName, newText) };
         const failed = ['old', 'new'].find((s) => sides[s]?.reason);
-        if (failed) file.componentReason = sides[failed].reason + (sides.old && sides.new && !sides[failed === 'old' ? 'new' : 'old'].reason ? ` (the ${failed === 'old' ? 'parent' : 'head'} side)` : '');
+        if ((sides.new ?? sides.old)?.own) file.class = 'test'; // the compiler's own test input (components.mjs compilerFor)
+        else if (failed) file.componentReason = sides[failed].reason + (sides.old && sides.new && !sides[failed === 'old' ? 'new' : 'old'].reason ? ` (the ${failed === 'old' ? 'parent' : 'head'} side)` : '');
         else {
           components.set(file.id, sides);
           const c = (sides.new ?? sides.old).compiler;

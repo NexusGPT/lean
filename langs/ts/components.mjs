@@ -35,6 +35,13 @@ const compilers = new Map();
 export function compilerFor(root, rel) {
   const entry = entryOf(rel);
   if (!entry) return { reason: 'no compiler entry' };
+  // a component inside the compiler's own package (its nearest package.json names the compiler's package) is that
+  // compiler's test input, whether or not a built compiler is there to resolve
+  for (let dir = path.dirname(path.join(path.resolve(root), rel)); dir.startsWith(path.resolve(root)); dir = path.dirname(dir)) {
+    let pkg = null; try { pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')); } catch { /* up */ }
+    if (pkg) { if (entry.packageNames.includes(pkg.name)) return { own: true, entry, version: pkg.version ?? null }; break; }
+    if (dir === path.resolve(root)) break;
+  }
   const from = path.join(path.resolve(root), path.dirname(rel), '__lean_component__.js');
   let file = null;
   for (const m of entry.modules) { try { file = createRequire(from).resolve(m); break; } catch { /* the next name */ } }
@@ -60,6 +67,7 @@ const compiled = new Map();
 export function compileComponent(root, rel, text) {
   const c = compilerFor(root, rel);
   if (c.reason) return { reason: c.reason };
+  if (c.own && !c.module) return { own: true, compiler: { name: c.entry.name, version: c.version, own: true } }; // test data: nothing to compile
   const key = hash(JSON.stringify([c.file, rel, text]));
   if (compiled.has(key)) return compiled.get(key);
   let out;
