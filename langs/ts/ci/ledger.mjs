@@ -315,6 +315,7 @@ export function routeChanges(manifest) {
       edit.context = syntax;
       // LEAN_BREAK=w1f-js (tests/w1f-module-units.mjs --break w1f-js): the route before the JavaScript module unit, an edit
       // outside every listed unit of a JavaScript file without JSDoc types left unassigned
+      let ctor = null; // the constructor unit of an instance field the edit lies in (fieldConstructor)
       const untyped = broken('w1f-js') && /\.[cm]?jsx?$/.test(file.file) && !/@(?:type|param|returns?|typedef)\s*\{/.test(sf?.text ?? '');
       // Order: a parser exception (no tree on that side), a diagnostic inside the edit (its own syntax is not trustworthy,
       // nor a unit listed over it), a listed unit (the checker reads it, whatever the path's class or language), an edit
@@ -356,11 +357,77 @@ export function routeChanges(manifest) {
         const link = { id: id([file.id, MODULE_UNIT]), file: file.file, unit: MODULE_UNIT, side, start: 1, end: lines };
         edit.links = [link];
         edit.primary = { kind: 'unit', id: link.id, file: file.file, unit: MODULE_UNIT, side, start: 1, end: lines };
+      } else if (syntax.reason === 'class field' && (ctor = fieldConstructor(sf, from, to, file.units[side])) && !broken('edits-field-ctor')) { // LEAN_BREAK=edits-field-ctor (tests/hs-edits-outside.mjs): the deferred unit's, as before
+        // A field's initialiser runs at construction (a base class's before its constructor's body, a derived class's
+        // after super()): an edit of an instance field holding no function is its class's constructor unit's, whose
+        // run constructs the object and compares it whole. pr.mjs reads the constructor unit's own change by its hunks
+        // (the body's and the fields'), so a field whose emit is unchanged is PASS-typed with it. (fieldConstructor)
+        edit.links = [{ id: ctor.id, file: file.file, unit: ctor.name, side, start: ctor.start, end: ctor.end }];
+        edit.primary = { kind: 'unit', id: ctor.id, file: file.file, unit: ctor.name, side, start: ctor.start, end: ctor.end, field: true };
+      } else if (DEFERRED_CLASSES.includes(syntax.reason) && !broken('edits-deferred')) { // LEAN_BREAK=edits-deferred (tests/hs-edits-outside.mjs): unassigned, as before
+        // The deferred unit (DEFERRED_UNIT): an edit outside every listed unit whose code the module's evaluation leaves
+        // to a later call (a class field, a member of an object literal inside a function no listed unit holds, a
+        // top-level statement with such a token) is the deferred unit's: its one reading is the typed reading of its own
+        // hunks (pr.mjs: PASS-typed when the head with them put back emits byte-equal JavaScript in every file its types
+        // reach, else ASK under its class). One per file; the edit keeps its class (`deferred`).
+        const lines = sf.getLineAndCharacterOfPosition(Math.max(0, sf.text.length - 1)).line + 1;
+        const link = { id: id([file.id, DEFERRED_UNIT]), file: file.file, unit: DEFERRED_UNIT, side, start: 1, end: lines };
+        edit.links = [link];
+        edit.primary = { kind: 'unit', id: link.id, file: file.file, unit: DEFERRED_UNIT, side, start: 1, end: lines, deferred: syntax.reason };
       } else edit.primary = { kind: 'unassigned', reason: syntax.reason, parent: syntax.parent, side };
     }
   }
   manifest.reconciliation = reconcileEdits(manifest);
   return manifest;
+}
+
+/**
+ * The deferred unit: the edits of a file outside every listed unit that are neither type-only nor run by the module's
+ * evaluation (their tokens run only when a function or a class member runs), read as one unit named DEFERRED_UNIT (a
+ * name no declaration can take). design/hs-edits-outside.md.
+ */
+export const DEFERRED_UNIT = '(deferred)';
+// The constructor unit (common.mjs classMethodUnits `C.constructor`, listed on this side) that runs the instance field
+// holding [start, end): a field of a named class, not static (a static field runs at the class's evaluation) and with no
+// decorator (a decorator runs there too). A function-valued field (a method written as a field) is the constructor's as
+// well: the object constructed holds the function, and lane B drives every function a unit hands out (exec/run.mjs
+// drives; one it cannot drive makes the row ASK callback-undriven, never a PASS: design/callbacks.md). Null otherwise.
+function fieldConstructor(sf, start, end, units) {
+  const text = sf.text.slice(start, end);
+  start += text.length - text.trimStart().length; end -= text.length - text.trimEnd().length; // the edit's own text, its line's blank space aside
+  let field = null;
+  const walk = (n) => { if (n.getStart(sf) <= start && end <= n.end) { if (ts.isPropertyDeclaration(n)) field = n; ts.forEachChild(n, walk); } };
+  ts.forEachChild(sf, walk);
+  const cls = field?.parent;
+  if (!field || !cls || !ts.isClassDeclaration(cls) || !cls.name) return null;
+  if (field.modifiers?.some((m) => m.kind === ts.SyntaxKind.StaticKeyword || m.kind === ts.SyntaxKind.Decorator)) return null;
+  return units.find((u) => u.name === `${cls.name.text}.constructor`) ?? null;
+}
+// the syntactic classes (syntaxContext) whose edits go to the deferred unit
+const DEFERRED_CLASSES = ['class field', 'object-literal member', 'module-level statement', 'exported property assignment'];
+
+// A unit's own text change, for the units the ledger alone makes (the module, types and deferred units): the head's text
+// with every hunk that holds an edit routed to the unit put back to the parent's lines. A hunk shared with another unit
+// is put back whole, so the text undoes at least the unit's own edits (a reading of it decides the hunks together).
+// Read off the ledger's own hunks of `rel` (git diff -U0); null when the hunks do not reproduce the parent (every hunk
+// put back must give the parent's text exactly) or the unit has no hunk. LEAN_BREAK=edits-own-hunks: null (no own text).
+export function ownHunksText(manifest, rel, unit, parentText, headText) {
+  if (broken('edits-own-hunks') || parentText == null || headText == null) return null;
+  const file = manifest.files.find((f) => f.file === rel);
+  if (!file?.hunks?.length) return null;
+  const mine = new Set(manifest.edits.filter((e) => e.fileId === file.id && e.primary?.kind === 'unit' && e.primary.unit === unit && e.hunkId).map((e) => e.hunkId));
+  if (!mine.size) return null;
+  const putBack = (hunks) => {
+    const o = parentText.split('\n'), n = headText.split('\n');
+    // bottom to top, so a hunk's lines are where git counted them; -U0: a side with no line names the line before it
+    for (const h of [...hunks].sort((a, b) => b.new.start - a.new.start)) {
+      const at = h.new.count === 0 ? h.new.start : h.new.start - 1, from = h.old.count === 0 ? h.old.start : h.old.start - 1;
+      n.splice(at, h.new.count, ...o.slice(from, from + h.old.count));
+    }
+    return n.join('\n');
+  };
+  if (putBack(file.hunks) !== parentText) return null;
+  return putBack(file.hunks.filter((h) => mine.has(h.id)));
 }
 
 // The parsed tree's own reading of a file: the span of every token it compiled, and the span of every comment the

@@ -26,7 +26,7 @@
 import fs from 'node:fs';
 import { createRun, registerTask, startTask, commitArtifact, atomicJSON, supervise, reconcileTasks, taskId, materializeSources } from './ci/supervise.mjs';
 import { budgetClock, groupOf } from './ci/group-clock.mjs';
-import { buildChangeManifest, routeChanges, ledgerRows, ledgerMarkdown, sensitivePath, binaryBytes } from './ci/ledger.mjs';
+import { buildChangeManifest, routeChanges, ledgerRows, ledgerMarkdown, sensitivePath, binaryBytes, DEFERRED_UNIT, ownHunksText } from './ci/ledger.mjs';
 import { broken } from './break.mjs';
 import path from 'node:path';
 import os from 'node:os';
@@ -361,8 +361,8 @@ function changedFiles(opts, temps, ledger) {
       const text = bytes.toString('utf8');
       if (original && !binaryBytes(rel, original)) entry.removed = removedUnits(rel, original.toString('utf8'), entry.deleted ? null : text);
       if (entry.deleted) { // a deleted file has no head side to read: its units are removed rows
-        // its module unit and its types unit too, when the ledger routes edits there (common.mjs MODULE_UNIT, TYPES_UNIT): the parent's lines
-        for (const name of [MODULE_UNIT, TYPES_UNIT]) {
+        // its module unit, its types unit and its deferred unit too, when the ledger routes edits there (common.mjs MODULE_UNIT, TYPES_UNIT; ci/ledger.mjs DEFERRED_UNIT): the parent's lines
+        for (const name of [MODULE_UNIT, TYPES_UNIT, DEFERRED_UNIT]) {
           const mod = ledger.edits.find(e => e.file === rel && e.primary.kind === 'unit' && e.primary.unit === name);
           if (mod) (entry.removed ??= []).push({ name, start: mod.primary.start, end: mod.primary.end });
         }
@@ -397,7 +397,8 @@ function changedFiles(opts, temps, ledger) {
       entry.linted = (reading.linted ?? 0) - linted0;
       // the module unit (common.mjs MODULE_UNIT): the file's top-level statements, the whole file's lines; the ledger routes to it
       // the types unit (common.mjs TYPES_UNIT) likewise: the file's text its emitted JavaScript does not carry, read by the typed reading alone
-      for (const name of [MODULE_UNIT, TYPES_UNIT]) if (routed.has(name)) entry.units.push({ name, start: 1, end: reading.sf.getLineAndCharacterOfPosition(Math.max(0, reading.sf.text.length - 1)).line + 1, findings: [] });
+      // the deferred unit (ci/ledger.mjs DEFERRED_UNIT) likewise: the code outside every listed unit the module's evaluation leaves to a later call
+      for (const name of [MODULE_UNIT, TYPES_UNIT, DEFERRED_UNIT]) if (routed.has(name)) entry.units.push({ name, start: 1, end: reading.sf.getLineAndCharacterOfPosition(Math.max(0, reading.sf.text.length - 1)).line + 1, findings: [] });
     } catch (e) {
       entry.error = String(e.message).slice(0, 300);
       try { entry.units = changedUnits({ sf: ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true) }, ranges, entry.headFile); } catch (f) { entry.error = String(f.message).slice(0, 300); }
@@ -405,6 +406,15 @@ function changedFiles(opts, temps, ledger) {
     if (lap) console.error(`lean lint ${Math.round(performance.now() - lap)} ms ${rel} units ${entry.units?.length ?? 0}`); // (lane hs-speed-units) each changed file's lint: where a load's time goes
   } });
   return entries;
+}
+
+// the classes of the edits of a file's deferred unit (ci/ledger.mjs DEFERRED_UNIT; each edit keeps its class as
+// `primary.deferred`): the class most of them hold first, and every class with its count of edits
+function deferredClass(ledger, rel) {
+  const by = new Map();
+  for (const e of ledger.edits) if (e.file === rel && e.primary.kind === 'unit' && e.primary.unit === DEFERRED_UNIT) by.set(e.primary.deferred, (by.get(e.primary.deferred) ?? 0) + 1);
+  const list = [...by].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0])));
+  return list.length ? { main: list[0][0], text: list.map(([k, n]) => `${k} ${n} edit${n === 1 ? '' : 's'}`).join(', ') } : null;
 }
 
 export function coverageOf(result) {
@@ -680,8 +690,16 @@ async function prWorker(opts) {
     // the search for its callers, its nested rows); the reading decides no other (typed.mjs `wanted`)
     const wanted = new Set(selected.filter((x) => x.decision === 'check' || x.decision === 'refused').map((x) => x.unit.file));
     const compared = files.filter((e) => e.baseFile && e.headFile && !e.deleted && !e.error && !e.binary);
-    const typedChanges = opts.preview || !compared.length ? [] : compared.map((e) => ({ rel: e.file, parent: fs.readFileSync(e.baseFile, 'utf8'), head: fs.readFileSync(e.headFile, 'utf8'),
-      units: (e.units ?? []).map((u) => u.name).filter((name) => name !== MODULE_UNIT && name !== TYPES_UNIT) }));
+    // (lane hs-edits-outside) a unit the ledger alone makes (module, types, deferred) is read by its own hunks put back
+    // (ci/ledger.mjs ownHunksText): its change is erased exactly when the head with them put back emits the head's JavaScript
+    const pseudo = (name) => name === MODULE_UNIT || name === TYPES_UNIT || name === DEFERRED_UNIT;
+    const typedChanges = opts.preview || !compared.length ? [] : compared.map((e) => {
+      const parent = fs.readFileSync(e.baseFile, 'utf8'), head = fs.readFileSync(e.headFile, 'utf8');
+      // and a constructor unit an instance field's edit is routed to (ci/ledger.mjs fieldConstructor): its body's hunks and its fields'
+      const fields = new Set(rows.ledger.edits.filter((x) => x.file === e.file && x.primary.kind === 'unit' && x.primary.field).map((x) => x.primary.unit));
+      const reverts = Object.fromEntries((e.units ?? []).filter((u) => pseudo(u.name) || fields.has(u.name)).map((u) => [u.name, ownHunksText(rows.ledger, e.file, u.name, parent, head)]).filter(([, t]) => t !== null));
+      return { rel: e.file, parent, head, units: (e.units ?? []).map((u) => u.name).filter((name) => !pseudo(name)), ...(Object.keys(reverts).length ? { reverts } : {}) };
+    });
     const typed = !typedChanges.length ? new Map() : phase('typed', { parent: typedChanges.map((c) => [c.rel, hash(c.parent)]), head: typedChanges.map((c) => [c.rel, hash(c.head)]), units: typedChanges.map((c) => [c.rel, c.units]), wanted: [...wanted].sort() },
       () => typedReading({ root: opts.filesRoot ?? repo, project, changes: typedChanges, wanted }));
     // the directive comments a change adds or removes (lint/directives.mjs): rule records, never a unit's verdict
@@ -721,7 +739,7 @@ async function prWorker(opts) {
       if (opts.preview || !units.length || !entry.baseFile || entry.deleted) continue;
       // the module unit and the types unit have no caller; a file whose emit is byte-equal changes no caller's run
       if (typed.get(rel)?.equal) continue;
-      const changedNames = new Set(units.map((u) => u.name).filter((n) => n !== MODULE_UNIT && n !== TYPES_UNIT));
+      const changedNames = new Set(units.map((u) => u.name).filter((n) => n !== MODULE_UNIT && n !== TYPES_UNIT && n !== DEFERRED_UNIT));
       if (!changedNames.size) continue;
       const changedAll = new Set(unitFilter(opts.units) ? (entry.units ?? []).map((u) => u.name) : []); // a changed unit --units left out is no unchanged caller
       let loaded;
@@ -743,6 +761,11 @@ async function prWorker(opts) {
     // a nested row (covered-by) waits: it is committed after its enclosing unit's row holds the verdict it inherits
     for (const row of rows) if (!changed.some(t => rows[t.index] === row) && !(row['covered-by'] && row.decision !== 'removed')) commitArtifact(opts._runDir, taskId(row.file, row.unit), { ...row, coverage: row.coverage === 'pending' ? 'skipped:preview' : row.coverage });
     for (const t of callers) registerTask(opts._runDir, { id: taskId(t.entry.file, t.u.name, true), file: t.entry.file, unit: t.u.name, lines: [t.u.start, t.u.end], caller: true, lanes: ['B'], editIds: [] });
+    // (lane hs-edits-outside) a changed unit the typed reading already decides (its file's or its own change erased, or
+    // the types or deferred unit, which have no other reading) goes first: its row costs no lane, so a budget stop or a
+    // killed worker never takes a verdict already in hand. Stable: the others keep their order. LEAN_BREAK=edits-typed-first
+    const typedNow = ({ entry, u }) => u.name === TYPES_UNIT || u.name === DEFERRED_UNIT || !!(typed.get(entry.file)?.equal || typed.get(entry.file)?.units?.[u.name]?.equal);
+    if (!broken('edits-typed-first')) changed.sort((a, b) => Number(typedNow(b)) - Number(typedNow(a)));
     // The heap group stays empty until discovery supplies extra units.
     const groups = [{ group: 'changed', units: changed }, { group: 'callers', units: callers }, { group: 'heap', units: heap }];
     const order = groups.flatMap((g) => g.units);
@@ -800,10 +823,12 @@ async function prWorker(opts) {
       // changed units (the module unit, the types unit, a function whatever the lint said of it) is PASS-typed; the types
       // unit has no other reading, so without that it is ASK naming the files whose emit differs
       const t = caller ? null : typed.get(rel), erased = !!(t?.equal || t?.units?.[u.name]?.equal);
-      if (!caller && (erased || u.name === TYPES_UNIT)) {
-        save({ file: rel, unit: u.name, lines: [u.start, u.end], verdict: erased ? 'PASS-typed' : 'ASK', coverage: 'checked', laneB: null, laneA: null, witness: null,
+      // the deferred unit has no reading but the typed one either: undecided, it stays its edits' class (`unassigned:<class>`)
+      if (!caller && (erased || u.name === TYPES_UNIT || u.name === DEFERRED_UNIT)) {
+        const deferred = !erased && u.name === DEFERRED_UNIT ? deferredClass(rows.ledger, rel) : null;
+        save({ file: rel, unit: u.name, lines: [u.start, u.end], verdict: erased ? 'PASS-typed' : 'ASK', coverage: deferred ? `unassigned:${deferred.main}` : 'checked', laneB: null, laneA: null, witness: null,
           certificate: { ...basicCertificate(), typed: t ?? { equal: false, reason: entry.deleted ? 'deleted file' : !baseFile ? 'added file: no parent emit' : 'no typed reading' } },
-          reason: t ? typedReason(t, u.name) : entry.deleted ? 'deleted file: no head emit' : !baseFile ? 'new file: no parent emit to compare with' : 'the typed reading made no decision', advice: [] });
+          reason: (t ? typedReason(t, u.name) : entry.deleted ? 'deleted file: no head emit' : !baseFile ? 'new file: no parent emit to compare with' : 'the typed reading made no decision') + (deferred ? `; code outside every listed unit that runs only through a later call (${deferred.text}): no unit lean runs holds it` : ''), advice: [] });
         return;
       }
       if (!u.findings?.length) {

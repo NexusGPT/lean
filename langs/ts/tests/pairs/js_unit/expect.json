@@ -1,5 +1,5 @@
 {
- "why": "JavaScript units through the checker's JavaScript mode (allowJs, checkJs). index.js has no JSDoc: its module-level constant is the module unit's (WITNESS: a binding the module holds differs; before, an edit outside every unit of an untyped JavaScript file was left unassigned, which --break w1f-js restores); scale, untyped, is refused by the lint by name (untyped-js) and lane B's WITNESS stays in its row. counter.js is typed by JSDoc: double is read by both lanes (n * 2 to n + n), and the JSDoc-only edit of inc, outside every unit, is the types unit's: the file's emit differs (double), so the types unit is ASK naming counter.js, while inc's text is unchanged and has no row.",
+ "why": "JavaScript units through the checker's JavaScript mode (allowJs, checkJs). index.js has no JSDoc: its module-level constant is the module unit's (WITNESS: a binding the module holds differs; before, an edit outside every unit of an untyped JavaScript file was left unassigned, which --break w1f-js restores); scale, untyped, is refused by the lint by name (untyped-js) and lane B's WITNESS stays in its row. counter.js is typed by JSDoc: double is read by both lanes (n * 2 to n + n), and the JSDoc-only edit of inc, outside every unit, is the types unit's: the file's emit differs (double), but the head with the types unit's own hunk put back emits the head's JavaScript, so the types unit is PASS-typed (lane hs-edits-outside: before, read by the whole file's emit alone, it was ASK naming counter.js, which --break edits-own-hunks restores), while inc's text is unchanged and has no row.",
  "prOnly": true,
  "pr": {
   "rows": [
@@ -22,8 +22,8 @@
    {
     "file": "counter.js",
     "unit": "(types)",
-    "verdict": "ASK",
-    "reason": "counter.js"
+    "verdict": "PASS-typed",
+    "reason": "this unit's own change is erased"
    }
   ],
   "unassigned": false,

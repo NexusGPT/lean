@@ -1,0 +1,14 @@
+{
+ "why": "An instance field's initialiser runs at construction, so its edit is its class's constructor unit's (design/hs-edits-outside.md, rule 3). index.ts changes `limit = 10` to `20`: the constructor unit, its body unchanged, constructs both objects and compares them: WITNESS (--break edits-field-ctor: the deferred unit's ASK, as before). counts.ts widens a field's type and changes size's result: the file's emit differs, but the constructor unit's own hunks (its field's) put back emit the head's JavaScript: PASS-typed (--break edits-own-hunks: run by lane B). runner.ts changes the body of a function-valued field (a method written as a field): the object constructed holds the function, lane B drives it on drawn arguments as it drives every function a unit hands out, and the two sides' drives differ: WITNESS (an undriven function would be ASK callback-undriven, never a PASS: design/callbacks.md).",
+ "prOnly": true,
+ "pr": {
+  "project": "tsconfig.json",
+  "rows": [
+   { "file": "index.ts", "unit": "Limits.constructor", "verdict": "WITNESS" },
+   { "file": "counts.ts", "unit": "Counts.constructor", "verdict": "PASS-typed", "reason": "this unit's own change is erased" },
+   { "file": "counts.ts", "unit": "Counts.size", "notVerdict": "PASS-typed" },
+   { "file": "runner.ts", "unit": "Runner.constructor", "verdict": "WITNESS" }
+  ],
+  "absent": [ { "file": "index.ts", "unit": "(deferred)" }, { "file": "counts.ts", "unit": "(deferred)" }, { "file": "runner.ts", "unit": "(deferred)" } ]
+ }
+}

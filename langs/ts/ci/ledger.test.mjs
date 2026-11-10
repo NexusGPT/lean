@@ -65,7 +65,8 @@ try {
   git('add', '-A'); git('commit', '-qm', 'head'); const head = git('rev-parse', 'HEAD');
   if (!process.argv.includes('--frame-only')) {
   const rows = await prReport({ repo: tmp, base, head, preview: true, project: false });
-  assert(rows.some(r => r.file === 'object.ts' && r.verdict === 'ASK' && /object-literal member/.test(r.reason)), 'an unlisted (nested) object member must have a named ASK');
+  // (lane hs-edits-outside) the nested member's code runs only when inner is called: it is the deferred unit's (read by its own hunks' emit; a preview reads none)
+  assert(rows.some(r => r.file === 'object.ts' && r.unit === '(deferred)' && r.editIds?.length), 'an unlisted (nested) object member is the deferred unit\'s row');
   assert(rows.some(r => r.file === 'object.ts' && /method/.test(r.unit ?? '') && !/object-literal member/.test(r.reason ?? '')), 'a direct member of an exported literal is a listed unit, not a ledger row');
   assert(rows.some(r => r.file === 'asset.bin' && r.coverage === 'artifact:binary'), 'binary artifact row');
   assert(rows.some(r => r.file === 'package-lock.json' && r.coverage === 'artifact:lockfile'), 'lockfile artifact row');
