@@ -305,15 +305,15 @@ export function testCommentOnly() {
       'every edit that changes no token outside comments and blank lines is inert');
     assert.ok(inert.every((r) => r.decision === 'unassigned' && r.verdict === null), 'an inert row is unassigned and carries no verdict');
     assert.deepEqual(rows.filter((r) => !r.inert).map((r) => [r.coverage, r.verdict]).sort(),
-      [['artifact:config', 'ASK'], ['skipped:preview', null], ['skipped:preview', null], ['skipped:preview', null]],
-      'the config file stays undecided (ASK) in the data; the function, the module unit and the types unit (the reference directive: typed.mjs reads it) are previewed');
+      [['artifact:data', 'ASK'], ['skipped:preview', null], ['skipped:preview', null], ['skipped:preview', null]],
+      'the JSON file stays undecided (ASK) in the data, data by its own keys (lane da-file-kind: the config in its name decides nothing); the function, the module unit and the types unit (the reference directive: typed.mjs reads it) are previewed');
     const md = markdown(rows, 'base', 'head');
     const table = md.split('## Change ledger')[0];
     assert.deepEqual(table.split('\n').filter((l) => /^\| (notes\.ts|app\.config\.json) \|/.test(l)).map((l) => l.split('|')[2].trim()).sort(), ['`(module)` (1-29)', '`(types)` (1-29)', '`bump` (12-14)'], 'the verdict table holds the changed function, the module unit and the types unit');
     assert.match(md, /3 changed function\(s\): \*\*0 in scope · 0 WITNESS · 0 PASS-proved · 0 PASS-decided · 0 PASS-bounded · 0 ASK · 0 REFUSE · 0 NEW\*\*/);
     const intake = intakeMarkdown(rows).split('\n');
     assert.equal(intake.filter((l) => /\| unassigned:(comment|whitespace) \| unassigned \|/.test(l)).length, 5, 'the intake table lists the five inert groups as unassigned');
-    assert.equal(intake.filter((l) => /\| (artifact:config \| artifact|unassigned:directive comment \| unassigned|unassigned:module-level statement \| unassigned) \|/.test(l)).length, 1, 'and the one undecided intake row');
+    assert.equal(intake.filter((l) => /\| (artifact:data \| artifact|unassigned:directive comment \| unassigned|unassigned:module-level statement \| unassigned) \|/.test(l)).length, 1, 'and the one undecided intake row');
     // the plain run prints the intake table before the verdicts, as the comment does; no lane runs at a zero unit budget
     const plain = spawnSync(process.execPath, [pr, ...args, '--unit-budget', '0'], { encoding: 'utf8' });
     assert.equal(plain.status, 0, plain.stderr);

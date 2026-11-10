@@ -9,6 +9,7 @@
 //   pr: { project?, rows: [{ file, unit, verdict?, notVerdict?, coverage?, reason?, sites?, siteLines?, leadLine?, siteReach?, sides? }], absent: [{ file, unit }],
 //         directives: [{ file, directive, change, line?, suppresses?: [code], exposes?: [code] }] (exactly these),
 //         unassigned: false (no row of the ledger is unassigned:*, an inert comment row excepted),
+//         artifacts: [{ file, coverage }] (the run's artifact:<kind> rows are exactly these, by file and coverage),
 //         units: [{ units: 'index.ts::f,g', rows, absent }] (each a second run of pr.mjs with --units, its rows and absences) }
 //
 // `sites: n` (design/w7a-lean-witnesses.md): the row's `witnesses` holds n entries at n different candidate lines, and
@@ -34,15 +35,19 @@ const prTool = path.join(here, '../pr.mjs');
 const GIT_ENV = { ...process.env, LC_ALL: 'C', GIT_AUTHOR_NAME: 'lean', GIT_AUTHOR_EMAIL: 'lean@localhost', GIT_COMMITTER_NAME: 'lean', GIT_COMMITTER_EMAIL: 'lean@localhost', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
 const git = (repo, args) => { const r = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8', env: GIT_ENV }); if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr.trim()}`); return r.stdout.trim(); };
 
-// the pair's files on one side: target name -> source path
-export function sideFiles(dir, side) {
+// the pair's files on one side: target name -> source path. A folder of the pair is a folder of both sides, its files
+// named as the pair's own are (lane da-file-kind: `src/config/config.parent.ts` is `src/config/config.ts` on the parent);
+// `<name>.parent.<ext>` names a side's file of any extension (a JSON file's two sides too).
+export function sideFiles(dir, side, rel = '') {
   const out = new Map();
   for (const f of fs.readdirSync(dir).sort()) {
-    if (f === 'expect.json' || !fs.statSync(path.join(dir, f)).isFile()) continue;
-    const main = f.match(/^(parent|candidate)(\.[cm]?[jt]sx?)$/), named = f.match(/^(.+)\.(parent|candidate)(\.[cm]?[jt]sx?)$/);
-    if (main) { if (main[1] === side) out.set('index' + main[2], path.join(dir, f)); }
-    else if (named) { if (named[2] === side) out.set(named[1] + named[3], path.join(dir, f)); }
-    else out.set(f, path.join(dir, f));
+    if (!rel && f === 'expect.json') continue;
+    if (fs.statSync(path.join(dir, f)).isDirectory()) { for (const [to, from] of sideFiles(path.join(dir, f), side, path.join(rel, f))) out.set(to, from); continue; }
+    if (!fs.statSync(path.join(dir, f)).isFile()) continue;
+    const main = f.match(/^(parent|candidate)(\.[cm]?[jt]sx?)$/), named = f.match(/^(.+)\.(parent|candidate)(\.[^.]+)$/);
+    if (main) { if (main[1] === side) out.set(path.join(rel, 'index' + main[2]), path.join(dir, f)); }
+    else if (named) { if (named[2] === side) out.set(path.join(rel, named[1] + named[3]), path.join(dir, f)); }
+    else out.set(path.join(rel, f), path.join(dir, f));
   }
   return out;
 }
@@ -53,7 +58,7 @@ export function pairRepo(dir, repo) {
   git(repo, ['init', '-q', '-b', 'main']);
   const commit = (side) => {
     for (const f of fs.readdirSync(repo)) if (f !== '.git') fs.rmSync(path.join(repo, f), { recursive: true, force: true });
-    for (const [to, from] of sideFiles(dir, side)) fs.copyFileSync(from, path.join(repo, to));
+    for (const [to, from] of sideFiles(dir, side)) { fs.mkdirSync(path.dirname(path.join(repo, to)), { recursive: true }); fs.copyFileSync(from, path.join(repo, to)); }
     git(repo, ['add', '-A']); git(repo, ['commit', '-q', '--allow-empty', '-m', side]);
     return git(repo, ['rev-parse', 'HEAD']);
   };
@@ -126,6 +131,10 @@ export async function prPair(dir, { tmp, env = {} } = {}) {
   if (exp.unassigned === false) {
     const bad = rows.filter((x) => /^unassigned:/.test(x.coverage ?? '') && !x.inert);
     results.push({ check: 'pr no undecided unassigned row', ok: !bad.length, detail: bad.length ? bad.map((x) => `${x.file}:${x.coverage}`).join(', ') : 'none' });
+  }
+  if (exp.artifacts) { // lane da-file-kind: the files the run hands to another instrument, each with its kind, exactly these
+    const key = (x) => `${x.file} ${x.coverage}`, got = [...new Set(rows.filter((x) => /^artifact:/.test(x.coverage ?? '')).map(key))].sort(), want = exp.artifacts.map(key).sort();
+    results.push({ check: `pr artifact rows exactly ${want.join(', ') || 'none'}`, ok: JSON.stringify(got) === JSON.stringify(want), detail: got.join(', ') || 'none' });
   }
   if (exp.directives) {
     const got = report.directives ?? [];
