@@ -64,6 +64,9 @@ export const MECHANISMS = {
   'lint-wanted': 'pr.mjs changedUnits: every unit of a changed file is linted, also those the ledger does not route or --units leaves out (lane w9k)',
   'typed-own-first': 'typed.mjs ownFirst: a change whose own file emits differently is read by the full typed reading, both whole-project programs made (lane w9k)',
   'w1f-module': 'ci/ledger.mjs: the module unit\'s route is removed (lane w1f)',
+  // lane hs-edits-outside (tests/hs-edits-outside.mjs drives them)
+  'edits-own-hunks': 'ci/ledger.mjs ownHunksText: the module, types and deferred units get no text of their own (their hunks put back), so the typed reading decides them by the whole file\'s emit alone, as before lane hs-edits-outside',
+  'edits-deferred': 'ci/ledger.mjs routeChanges: an edit outside every listed unit that the module\'s evaluation leaves to a later call (a class field, an object-literal member, a module-level statement) is unassigned, not the deferred unit\'s, as before lane hs-edits-outside',
   'da-file-kind-path': 'ci/ledger.mjs artifactClass: a changed file\'s kind read from words in its path (a config, test, scripts or generated folder, config in a name), as before lane da-file-kind (tests/da-file-kind.mjs)',
   'w1f-js': 'ci/ledger.mjs: a JavaScript file takes the route before the JavaScript module unit (lane w1f)',
   'w1f-types': 'ci/ledger.mjs: a type-only or directive edit is not routed to the types unit (lane w1f)',

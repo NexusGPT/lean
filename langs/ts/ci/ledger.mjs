@@ -356,11 +356,54 @@ export function routeChanges(manifest) {
         const link = { id: id([file.id, MODULE_UNIT]), file: file.file, unit: MODULE_UNIT, side, start: 1, end: lines };
         edit.links = [link];
         edit.primary = { kind: 'unit', id: link.id, file: file.file, unit: MODULE_UNIT, side, start: 1, end: lines };
+      } else if (DEFERRED_CLASSES.includes(syntax.reason) && !broken('edits-deferred')) { // LEAN_BREAK=edits-deferred (tests/hs-edits-outside.mjs): unassigned, as before
+        // The deferred unit (DEFERRED_UNIT): an edit outside every listed unit whose code the module's evaluation leaves
+        // to a later call (a class field, a member of an object literal inside a function no listed unit holds, a
+        // top-level statement with such a token) is the deferred unit's: its one reading is the typed reading of its own
+        // hunks (pr.mjs: PASS-typed when the head with them put back emits byte-equal JavaScript in every file its types
+        // reach, else ASK under its class). One per file; the edit keeps its class (`deferred`).
+        const lines = sf.getLineAndCharacterOfPosition(Math.max(0, sf.text.length - 1)).line + 1;
+        const link = { id: id([file.id, DEFERRED_UNIT]), file: file.file, unit: DEFERRED_UNIT, side, start: 1, end: lines };
+        edit.links = [link];
+        edit.primary = { kind: 'unit', id: link.id, file: file.file, unit: DEFERRED_UNIT, side, start: 1, end: lines, deferred: syntax.reason };
       } else edit.primary = { kind: 'unassigned', reason: syntax.reason, parent: syntax.parent, side };
     }
   }
   manifest.reconciliation = reconcileEdits(manifest);
   return manifest;
+}
+
+/**
+ * The deferred unit: the edits of a file outside every listed unit that are neither type-only nor run by the module's
+ * evaluation (their tokens run only when a function or a class member runs), read as one unit named DEFERRED_UNIT (a
+ * name no declaration can take). design/hs-edits-outside.md.
+ */
+export const DEFERRED_UNIT = '(deferred)';
+// the syntactic classes (syntaxContext) whose edits go to the deferred unit
+const DEFERRED_CLASSES = ['class field', 'object-literal member', 'module-level statement', 'exported property assignment'];
+
+// A unit's own text change, for the units the ledger alone makes (the module, types and deferred units): the head's text
+// with every hunk that holds an edit routed to the unit put back to the parent's lines. A hunk shared with another unit
+// is put back whole, so the text undoes at least the unit's own edits (a reading of it decides the hunks together).
+// Read off the ledger's own hunks of `rel` (git diff -U0); null when the hunks do not reproduce the parent (every hunk
+// put back must give the parent's text exactly) or the unit has no hunk. LEAN_BREAK=edits-own-hunks: null (no own text).
+export function ownHunksText(manifest, rel, unit, parentText, headText) {
+  if (broken('edits-own-hunks') || parentText == null || headText == null) return null;
+  const file = manifest.files.find((f) => f.file === rel);
+  if (!file?.hunks?.length) return null;
+  const mine = new Set(manifest.edits.filter((e) => e.fileId === file.id && e.primary?.kind === 'unit' && e.primary.unit === unit && e.hunkId).map((e) => e.hunkId));
+  if (!mine.size) return null;
+  const putBack = (hunks) => {
+    const o = parentText.split('\n'), n = headText.split('\n');
+    // bottom to top, so a hunk's lines are where git counted them; -U0: a side with no line names the line before it
+    for (const h of [...hunks].sort((a, b) => b.new.start - a.new.start)) {
+      const at = h.new.count === 0 ? h.new.start : h.new.start - 1, from = h.old.count === 0 ? h.old.start : h.old.start - 1;
+      n.splice(at, h.new.count, ...o.slice(from, from + h.old.count));
+    }
+    return n.join('\n');
+  };
+  if (putBack(file.hunks) !== parentText) return null;
+  return putBack(file.hunks.filter((h) => mine.has(h.id)));
 }
 
 // The parsed tree's own reading of a file: the span of every token it compiled, and the span of every comment the

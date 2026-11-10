@@ -1,0 +1,13 @@
+{
+ "why": "The deferred unit (design/hs-edits-outside.md): an edit outside every listed unit whose code runs only through a later call. index.ts widens a field's type, writes `protected` for `private`, and writes `as const` in an object literal inside an arrow-function field: no listed unit holds them and the module's evaluation does not run them, so they are the deferred unit's; the file's emit differs (next's bound changes), but the head with the deferred unit's own hunks put back emits the head's JavaScript: PASS-typed (--break edits-deferred: three unassigned rows, as before; --break edits-own-hunks: ASK). limits.ts changes a field's initialiser and a decorated field's type, whose emitted `design:type` metadata names Number for String: both change what runs, so its deferred unit is ASK under its class (coverage unassigned:class field), never PASS-typed.",
+ "prOnly": true,
+ "pr": {
+  "project": "tsconfig.json",
+  "rows": [
+   { "file": "index.ts", "unit": "(deferred)", "verdict": "PASS-typed", "coverage": "checked", "reason": "this unit's own change is erased" },
+   { "file": "index.ts", "unit": "Counter.next", "notVerdict": "PASS-typed" },
+   { "file": "limits.ts", "unit": "(deferred)", "verdict": "ASK", "coverage": "unassigned:class field", "reason": "the emitted JavaScript differs in limits.ts" }
+  ],
+  "absent": [ { "file": "index.ts", "unit": "make" }, { "file": "index.ts", "unit": "Counter.constructor" } ]
+ }
+}
