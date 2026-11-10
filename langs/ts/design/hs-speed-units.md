@@ -37,3 +37,19 @@ what a run observes wherever lean named a file by its path: the world path of a 
 `__filename` and `import.meta.url`; an unloadable module's file; a compile failure's message. svelte#18988's batch.js
 module unit was a WITNESS made of these names alone. nameOf gives every such name: the two sides' own files the
 candidate's repository name, any other copy the file it stands for (registerSide, or the dotted pattern).
+
+## Measured (the commands and files: /root/lanes/hs-speed-units/final.md)
+
+- n8n#42388: exit 1 with no report (RangeError in the ledger's write) -> exit 0, 180 rows; its largest rows 64.7 MB ->
+  6.2 MB.
+- cline#14501, the same tree with hs-speed-pool-deadline off against on: a supervisor kill (1 unit failed:timeout, 74
+  'not started') -> the worker's own budget stop, CPU 1,409 -> 1,388 s.
+- Checkmate#3425 (units no parent holds): wall 836 -> 312 s against the base, 611 -> 299 s with hs-speed-runner-slot off
+  against on; the same CPU and rows.
+- The helper's 12 pull requests, lean only, base 68c8eea66d against 1f9b04c160: rows the same on 10, n8n#42388 allowed,
+  typescript-go#4185 two rows of budget reach (run-to-run variance by a same-tree A/B); CPU 8,754 -> 8,769 s, wall
+  6,290 -> 5,209 s.
+- Lane B workers' readings of the types: 10.5 % of the workers' CPU on the 12 (not built: sharing them needs a process
+  that serves several units, across the per-unit sandbox).
+- Not reached: a load that spends the budget inside one lint call (cline#14117's use-chat-session.ts, more than 750 s
+  cold); the budget read between files or parts of a file did not stop it and was taken back (d18b1064a6).
