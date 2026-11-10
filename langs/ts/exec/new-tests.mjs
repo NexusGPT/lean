@@ -631,7 +631,9 @@ export function prMocks(file, text, candidates, options) {
     if (!f && (s.startsWith('.') || path.isAbsolute(s))) throw new Gap(`a module mock of ${s}, a file lean does not resolve`);
     if (!f && !declaredPackage(s, abs)) throw new Gap(`a module mock of ${s}, a specifier lean resolves to no module`);
     if (f && candidates.some((c) => path.resolve(c) === f)) throw new OwnModule(s);
-    targets.set(s, { file: f, keys: new Set([s]) });
+    // a builtin is one module by either name (`node:fs`, `fs`): the runner mocks both
+    const bare = s.replace(/^node:/, ''), alias = !f && isBuiltin(s) && !broken('hs-pr-test-mocks-keys') ? [bare, `node:${bare}`].filter((x) => isBuiltin(x)) : [];
+    targets.set(s, { file: f, keys: new Set([s, ...alias]) });
   }
   // the specifiers by which the test's graph imports each mocked file: every repository file the test file reaches by its
   // imports (static and literal dynamic ones), a mocked file not entered (its own imports never load)

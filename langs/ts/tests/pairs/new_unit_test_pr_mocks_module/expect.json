@@ -1,5 +1,5 @@
 {
- "why": "lane hs-pr-test-mocks (design/hs-pr-test-mocks.md): the PR's test (in __tests__) mocks `../rates` with a factory; the unit imports the same module as `./rates`. The runner keys a mock by the resolved module, so the model links the factory's object under every specifier by which the test's graph imports rates.ts, and the test's failure (10 / 2 where it asks 10 * 2) is new:test. A mock with no factory (the runner's automock) is not modelled, named. Before and under LEAN_BREAK=hs-pr-test-mocks: refused before load; under LEAN_BREAK=hs-pr-test-mocks-keys the factory is linked under `../rates` alone, the unit's `./rates` loads the real module and the post-load check names it: no new:test.",
+ "why": "lane hs-pr-test-mocks (design/hs-pr-test-mocks.md): the PR's test (in __tests__) mocks `../rates` with a factory; the unit imports the same module as `./rates`. The runner keys a mock by the resolved module, so the model links the factory's object under every specifier by which the test's graph imports rates.ts, and the test's failure (10 / 2 where it asks 10 * 2) is new:test. A mock with no factory (the runner's automock) is not modelled, named. Before and under LEAN_BREAK=hs-pr-test-mocks: refused before load; under LEAN_BREAK=hs-pr-test-mocks-keys the factory is linked under `../rates` alone, the unit's `./rates` loads the real module and the post-load check names it: no new:test. A builtin is one module by either name: the test mocks `node:fs`, the unit imports `fs`, and the factory's object stands for both (disk.ts readPort); under LEAN_BREAK=hs-pr-test-mocks-keys the unit's `fs` is lean's fake and the test is no new:test.",
  "candidateOnly": [
   {
    "file": "candidate.ts",
@@ -37,6 +37,26 @@
    ],
    "absent": [
     "new:test"
+   ]
+  },
+  {
+   "file": "disk.ts",
+   "unit": "readPort",
+   "verdict": "NEW",
+   "tests": [
+    "__tests__/disk.test.ts"
+   ],
+   "records": [
+    {
+     "kind": "new:test",
+     "test": "falls back on a negative port",
+     "error": {
+      "assertion": "expected -1 to be 8080"
+     },
+     "replaces": [
+      "vi.mock"
+     ]
+    }
    ]
   }
  ]
