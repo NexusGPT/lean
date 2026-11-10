@@ -69,7 +69,11 @@ its inputs) or the typed one (Rule 1). Under `--break edits-field-ctor` the thre
 
 ## What no rule here decides, and why
 
-- A static field (it runs at the class's evaluation, the module's), a decorated field (its decorator runs there too),
+- A static field runs at the class's evaluation, the module's; it is NOT given to the module unit: the module unit's
+  run does not see a write to a class's own property (a scratch pair, `export class Limits {...}; Limits.max = 5` to
+  `6` at module level, is PASS-bounded on c71a3d6ff6: no difference found, a false one; exec's module unit, not this
+  lane's files, named for the lead). Routing a static field there would turn a change into "the same".
+- A decorated field (its decorator runs at the class's evaluation too),
   and a field of a class with no constructor of its own (no unit lists its implicit constructor; common.mjs lists a
   constructor with a body only): the deferred unit's, PASS-typed when erased, else ASK `unassigned:class field`.
 - A parse failure: no trustworthy tree on that side, so no unit and no emit of the edit to compare.
