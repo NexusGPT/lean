@@ -412,6 +412,7 @@ function changedFiles(opts, temps, ledger, over = () => false) {
       continue;
     }
     read++;
+    const lap = process.env.LEAN_PHASE_CLOCK ? performance.now() : 0;
     try {
       const shared = readings.get(path.resolve(entry.headFile));
       if (shared?.error) throw new Error(shared.error);
@@ -430,6 +431,7 @@ function changedFiles(opts, temps, ledger, over = () => false) {
       entry.error = String(e.message).slice(0, 300);
       try { entry.units = changedUnits({ sf: ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true) }, ranges, entry.headFile); } catch (f) { entry.error = String(f.message).slice(0, 300); }
     }
+    if (lap) console.error(`lean lint ${Math.round(performance.now() - lap)} ms ${rel} units ${entry.units?.length ?? 0} unread ${entry.units?.filter((u) => u.unread).length ?? 0}`); // (lane hs-speed-units) each changed file's lint: where a load's time goes
   } });
   return entries;
 }
