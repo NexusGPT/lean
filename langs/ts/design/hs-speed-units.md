@@ -38,6 +38,12 @@ what a run observes wherever lean named a file by its path: the world path of a 
 module unit was a WITNESS made of these names alone. nameOf gives every such name: the two sides' own files the
 candidate's repository name, any other copy the file it stands for (registerSide, or the dotted pattern).
 
+A limit this leaves (the lead, on reading the lane): a program that reads its own source by `__filename` (or
+`import.meta.url`) now reads, on the parent side, the file of that one name, which in a pull-request checkout is the
+head's text; before, it read the parent's copy. A unit whose behaviour is its own file's text read as data would compare
+equal there. No such unit is known in the 447; the name's equality is what every other reader needs (a snapshot's key, a
+state cell's path).
+
 ## Measured (the commands and files: /root/lanes/hs-speed-units/final.md)
 
 - n8n#42388: exit 1 with no report (RangeError in the ledger's write) -> exit 0, 180 rows; its largest rows 64.7 MB ->
