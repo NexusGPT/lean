@@ -93,5 +93,15 @@ The pair new_unit_pr_tests (lane w1h) keeps its row: a mock of the unit's own mo
 
 ## What was measured
 
-See /root/lanes/hs-pr-test-mocks/final.md (section 3): the 75 units of the 89 PRs carrying the 77 refusal records and
-the 25 `reached the world` records, before (c2be3f5677) and after, same seed, by check.mjs as pr.mjs calls it.
+The 75 units of the 89 PRs that carry the 77 refusal records and the 25 `reached the world` records, run before
+(c2be3f5677) and after (dec0d3a491), seed 1, by check.mjs as pr.mjs calls it (the writer off on both sides):
+
+- the 77 refusals (50 units): units with a closed test went 0 → 27, closed tests 0 → 432 (all passed, no `new:test` on
+  a PR head). Of the records, 4 have no coverage left, 59 keep a `reached the world` record for some tests (the units'
+  own modules read packages lean fakes or unset shell variables at load), 12 are not modelled (7 factories closing over
+  the file's own `mock*` binding, 3 `importOriginal`, 1 `.vue` file), and 2 mock the unit's own module;
+- n8n#41890, failed inside a mock (13 records): units with a closed test went 0 → 8, closed tests 0 → 37;
+- google-gemini__gemini-cli#26338~h1/~h2: unchanged, `reached the world` (`GEMINI_DEBUG_LOG_FILE`, which nothing sets,
+  and `ajv` at load).
+
+Method and per-class detail: /root/lanes/hs-pr-test-mocks/final.md.
