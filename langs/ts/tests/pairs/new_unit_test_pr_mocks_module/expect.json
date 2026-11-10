@@ -1,0 +1,43 @@
+{
+ "why": "lane hs-pr-test-mocks (design/hs-pr-test-mocks.md): the PR's test (in __tests__) mocks `../rates` with a factory; the unit imports the same module as `./rates`. The runner keys a mock by the resolved module, so the model links the factory's object under every specifier by which the test's graph imports rates.ts, and the test's failure (10 / 2 where it asks 10 * 2) is new:test. A mock with no factory (the runner's automock) is not modelled, named. Before and under LEAN_BREAK=hs-pr-test-mocks: refused before load; under LEAN_BREAK=hs-pr-test-mocks-keys the factory is linked under `../rates` alone, the unit's `./rates` loads the real module and the post-load check names it: no new:test.",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "convert",
+   "verdict": "NEW",
+   "tests": [
+    "__tests__/candidate.test.ts"
+   ],
+   "records": [
+    {
+     "kind": "new:test",
+     "test": "converts at the service's rate",
+     "error": {
+      "assertion": "expected 5 to be 20"
+     },
+     "replaces": [
+      "vi.mock"
+     ]
+    }
+   ]
+  },
+  {
+   "file": "candidate.ts",
+   "unit": "convert",
+   "verdict": "NEW",
+   "tests": [
+    "__tests__/automock.test.ts"
+   ],
+   "records": [
+    {
+     "kind": "new:coverage",
+     "phase": "test",
+     "reason": "not modelled: a module mock without a factory (../rates: the runner's automock)"
+    }
+   ],
+   "absent": [
+    "new:test"
+   ]
+  }
+ ]
+}

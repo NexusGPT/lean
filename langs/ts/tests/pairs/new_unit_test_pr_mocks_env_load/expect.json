@@ -1,0 +1,25 @@
+{
+ "why": "lane hs-pr-test-mocks (design/hs-pr-test-mocks.md): the unit's module reads `process.env.RATE_LIMIT` while it loads; the PR's test sets it in `vi.hoisted`, which the runner runs before the file's imports load the module. The model runs the hoisted callback before the load, the variable is the run's own when the module reads it, and the test's failure (3 not allowed under a limit of 3) is new:test. A test that sets nothing reads the shell's variable at load: that test's outcome rests on the world, so it is no new:test. Before: refused (vi.hoisted); under LEAN_BREAK=hs-pr-test-mocks-env the load's read is the world's; under LEAN_BREAK=hs-pr-test-mocks-hoisted the callback is not modelled.",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "allowed",
+   "verdict": "NEW",
+   "tests": [
+    "candidate.test.ts"
+   ],
+   "records": [
+    {
+     "kind": "new:test",
+     "test": "allows up to the limit",
+     "error": {
+      "assertion": "expected false to be true"
+     },
+     "replaces": [
+      "vi.hoisted"
+     ]
+    }
+   ]
+  }
+ ]
+}

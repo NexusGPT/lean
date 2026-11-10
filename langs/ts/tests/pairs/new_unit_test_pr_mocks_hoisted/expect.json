@@ -1,0 +1,44 @@
+{
+ "why": "lane hs-pr-test-mocks (design/hs-pr-test-mocks.md): the PR's test makes its spy in `vi.hoisted` and hands it to a module mock's factory. The model runs the hoisted callback and the factory once, in the unit's realm, before the file loads, and answers the file's own `vi.hoisted` call with the same value, so the spy the test asserts is the one the unit called: the failure (two sends where the test asks one) is new:test. A factory that closes over the file's own binding (`log`, which the runner's hoisting leaves uninitialised) is not modelled, named. Before: refused (vi.hoisted); under LEAN_BREAK=hs-pr-test-mocks-hoisted: not modelled: vi.hoisted.",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "notify",
+   "verdict": "NEW",
+   "tests": [
+    "candidate.test.ts"
+   ],
+   "records": [
+    {
+     "kind": "new:test",
+     "test": "mails the addresses only",
+     "error": {
+      "assertion": "to have been called 1 time(s)"
+     },
+     "replaces": [
+      "vi.hoisted",
+      "vi.mock"
+     ]
+    }
+   ]
+  },
+  {
+   "file": "candidate.ts",
+   "unit": "notify",
+   "verdict": "NEW",
+   "tests": [
+    "closure.test.ts"
+   ],
+   "records": [
+    {
+     "kind": "new:coverage",
+     "phase": "test",
+     "reason": "not modelled: a module mock factory naming the file's own `log` (./mailer)"
+    }
+   ],
+   "absent": [
+    "new:test"
+   ]
+  }
+ ]
+}
