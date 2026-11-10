@@ -35,9 +35,11 @@ repository declares (its lock) and the bench links (harness/lean_installed.py) i
   (common.mjs literalMemberUnits) and the run reaches it on the literal, not on the package's handle. A template-only
   component is `compileTemplate`'s `render`.
 - `.svelte`: `svelte/compiler` `compile(text, { generate: 'server' })` (`'ssr'` before 5): the component as a function of
-  its props that renders text, so no browser is needed in the run; the client form is compiled too and only read: a
-  component source position the client form maps and the server form does not is code only the browser runs, and its
-  line is `browserOnly`.
+  its props that renders text, so no browser is needed in the run. The code only the browser runs is read from the
+  compiler's own syntax tree (`parse(text, { modern: true })`): an event attribute (`onclick={...}`), an event, action,
+  transition, animation or attachment directive, `bind:this`, an `$effect` rune (`browserRanges`); the client form is
+  compiled too and only its hash kept. (A first reading took any source position the client form maps and the server
+  form does not; the server form maps no child component's tag, so every tag line was browser-only.)
 
 The result per side: the emitted code, its extension (`.ts` / `.js`), the decoded map (per emitted line, [column,
 component line, component column]), the blocks (script, template, style, custom) and, for svelte, `browserOnly` and a
@@ -50,8 +52,9 @@ both are reasons on every edit of the file, never a silent skip.
 ## Routing (ci/ledger.mjs) and placing (pr.mjs, components.mjs mapRow)
 
 The ledger compiles both sides, lists the units of each side's emitted module, and routes each changed component line:
-a style or custom block line keeps its reason; a line holding a browser-only position is `component code only the
-browser module runs`; a line with emitted code goes where that code is (the spans its map segments cover, read as any
+a style or custom block line keeps its reason; a line whose changed columns (against the paired line of the other side) meet a browser range, or any line of a
+component whose server forms are byte-equal while its browser forms differ, is `component code only the browser module
+runs`; a line with emitted code goes where that code is (the spans its map segments cover, read as any
 TypeScript edit: a unit, the module unit, the types unit); a line no form carries code for (a type, a closing tag, a
 static attribute the compiler folds) is read through the emitted diff (git's diff of the two emitted modules): the units
 each side's changed emitted lines lie in, or inert `no emitted code` when every emitted form is byte-equal (the compiler
@@ -89,9 +92,9 @@ applied with the row mapping in pr.mjs prReport).
 
 ## Bounds
 
-- Svelte is read in its server form. A line that holds any browser-only position is ASK even when its edit changed
-  only server-rendered text beside it (conservative); a component tag's own line is such a line (the client form maps
-  the tag, the server form does not), so a template edit on a tag line of a child component is ASK.
+- Svelte is read in its server form. A script function only a handler calls is declared there and never run: its
+  changed statements are unreached, and the row is ASK by the unreached rule, not by the browser ranges. A callback a
+  runtime function takes (`onMount(() => ...)`) is the world's to call.
 - The props are drawn from the emitted module: Vue's TypeScript form types `__props` as `any` (the runtime props
   declaration holds the shape), svelte's server form is JavaScript (`refused:untyped-js` coverage beside the verdict);
   lane B still drives the unit and compares what it renders and hands the world.

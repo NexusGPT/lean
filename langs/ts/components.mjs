@@ -59,10 +59,10 @@ export function compilerFor(root, rel) {
   return out;
 }
 
-// One side of a component compiled: { code, ext, segments, parts, browserOnly?, otherForm?, compiler } or { reason }. `segments[i]`
+// One side of a component compiled: { code, ext, segments, parts, browserRanges?, otherForm?, compiler } or { reason }. `segments[i]`
 // lists the emitted line i+1's mapped columns as [column, component line, component column]; `parts` the component's blocks
 // [{ kind: 'script'|'template'|'style'|'custom', start, end }] (lines); when the unit source is not the module the browser
-// runs (svelte's server form), `browserOnly`: the lines holding code only the browser's module carries, and `otherForm` its hash.
+// runs (svelte's server form), `browserRanges`: the [start, end) offsets of the component's code only the browser runs, and `otherForm` the browser form's hash.
 const compiled = new Map();
 export function compileComponent(root, rel, text) {
   const c = compilerFor(root, rel);
@@ -139,17 +139,26 @@ function compileSvelte(c, root, rel, text) {
   // the client form carries is no line of the unit source, and keeps a reason of its own
   const server = svelte.compile(text, { filename: rel, generate: major >= 5 ? 'server' : 'ssr', dev: false });
   const client = svelte.compile(text, { filename: rel, generate: major >= 5 ? 'client' : 'dom', dev: false });
-  // a source position the client form maps and the server form does not is code only the browser runs (an event
-  // handler, an effect, an action); its line is `browserOnly`, whatever else the line holds (an edit there may change
-  // that code, which the server render never runs)
-  const at = (segs) => new Set(segs.flat().filter((x) => x[1]).map((x) => `${x[1]}:${x[2]}`));
-  const serverAt = at(decodeMappings(server.js.map?.mappings)), clientSegs = decodeMappings(client.js.map?.mappings);
-  const browserOnly = [...new Set(clientSegs.flat().filter((x) => x[1] && !serverAt.has(`${x[1]}:${x[2]}`)).map((x) => x[1]))];
+  // the component's code only the browser runs, read from the compiler's own syntax tree: an event attribute (`onclick`),
+  // an event, action, transition, animation or attachment directive, `bind:this`, an `$effect` rune; the server form
+  // drops them. An edit whose changed columns meet one of these ranges is code only the browser runs
+  const browserRanges = [];
+  const BROWSER = new Set(['OnDirective', 'UseDirective', 'TransitionDirective', 'AnimateDirective', 'AttachTag', 'EventHandler', 'Action', 'Transition', 'Animation']);
+  const seen = new Set();
+  const visit = (n) => {
+    if (!n || typeof n !== 'object' || seen.has(n)) return;
+    seen.add(n);
+    if (Array.isArray(n)) { n.forEach(visit); return; }
+    const t = n.type, named = (x) => x && ((x.type === 'Identifier' && x.name.startsWith('$effect')) || (x.type === 'MemberExpression' && named(x.object)));
+    if (Number.isFinite(n.start) && Number.isFinite(n.end) && (BROWSER.has(t) || (t === 'Attribute' && /^on/i.test(n.name ?? '') && n.value !== true) || ((t === 'BindDirective' || t === 'Binding') && n.name === 'this') || (t === 'CallExpression' && named(n.callee)))) browserRanges.push([n.start, n.end]);
+    for (const k of Object.keys(n)) if (k !== 'parent' && k !== 'metadata') visit(n[k]);
+  };
+  try { visit(major >= 5 ? svelte.parse(text, { modern: true }) : svelte.parse(text)); } catch { /* the compile above parsed it */ }
   const ast = svelte.parse(text);
   const parts = [];
   const add = (kind, n) => n && Number.isFinite(n.start) && parts.push({ kind, start: lineOf(text, n.start), end: lineOf(text, n.end) });
   add('style', ast.css); add('script', ast.instance); add('script', ast.module);
-  return { code: server.js.code, ext: '.js', segments: decodeMappings(server.js.map?.mappings), parts, browserOnly, otherForm: hash(client.js.code) };
+  return { code: server.js.code, ext: '.js', segments: decodeMappings(server.js.map?.mappings), parts, browserRanges, otherForm: hash(client.js.code) };
 }
 
 // the part of a component line: 'style' (a style block), 'custom' (a custom block), else 'code' (script or template)

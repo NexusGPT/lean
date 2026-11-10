@@ -272,6 +272,24 @@ export function reconcileEdits(manifest) {
   return { expected, ...buckets, classes, missing, unexpected, complete: !missing.length && !unexpected.length };
 }
 
+// (lane hs-components) whether a component line's edit meets the component's code only the browser runs: the line's
+// changed columns (against the paired line of the other side when its hunk changes as many lines as it keeps, else the
+// whole line) meet one of `comp.browserRanges` (components.mjs: event attributes, directives, `$effect`)
+function meetsBrowser(comp, texts, file, edit) {
+  const side = edit.side, other = side === 'old' ? 'new' : 'old', line = edit[side].start;
+  const lines = (texts?.[side] ?? '').split('\n'), own = lines[line - 1] ?? '';
+  const h = file.hunks.find((x) => x.id === edit.hunkId);
+  let a = 0, b = own.length;
+  if (h && h.old.count === h.new.count) {
+    const pair = (texts?.[other] ?? '').split('\n')[h[other].start + (line - h[side].start) - 1] ?? '';
+    let p = 0; while (p < own.length && p < pair.length && own[p] === pair[p]) p++;
+    let q = 0; while (q < own.length - p && q < pair.length - p && own[own.length - 1 - q] === pair[pair.length - 1 - q]) q++;
+    a = p; b = Math.max(p + 1, own.length - q);
+  }
+  let at = 0; for (let i = 0; i < line - 1; i++) at += lines[i].length + 1;
+  return comp.browserRanges.some(([s, e]) => s < at + b && at + a < e);
+}
+
 // Syntax is evidence attached to an existing edit, never the condition for registering it.
 export function routeChanges(manifest) {
   for (const file of manifest.files) {
@@ -313,7 +331,7 @@ export function routeChanges(manifest) {
         const comp = comps[edit.side], line = edit[edit.side].start;
         const part = partOf(comp, line), spans = part === 'code' ? spansOfLine(comp, line) : [];
         if (part !== 'code') expanded.push({ ...edit, component: part });
-        else if (comp.browserOnly?.includes(line) && !broken('hs-components-browser')) expanded.push({ ...edit, component: 'browser-only' });
+        else if (comp.browserRanges?.length && !broken('hs-components-browser') && meetsBrowser(comp, manifest.sources.get(file.id), file, edit)) expanded.push({ ...edit, component: 'browser-only' });
         else if (!spans.length) expanded.push({ ...edit, component: 'not-emitted' });
         else for (const [start, stop] of spans) expanded.push({ ...edit, id: spans.length === 1 ? edit.id : id([edit.id, start, stop]), offsets: { start, end: stop } });
         continue;
@@ -394,6 +412,9 @@ export function routeChanges(manifest) {
         edit.context = { reason: `component ${edit.component}`, parent: null };
         continue;
       }
+      // (lane hs-components) a component whose server forms are byte-equal while its browser forms differ: its change is
+      // code only the browser runs, whatever line the map places it on (the server form's equality is no claim about it)
+      if (comps?.old && comps?.new && comps.new.otherForm && !broken('hs-components-browser')) { const t = emittedTargets(); if (t.equal && !t.otherEqual) { edit.primary = { kind: 'unassigned', reason: 'component code only the browser module runs', side }; edit.context = { reason: 'component browser-only', parent: null }; continue; } }
       const touched = file.units[side].filter(u => edit.offsets ? u.offset < edit.offsets.end && edit.offsets.start < u.stop : u.start <= span.start && span.start <= u.end);
       edit.links = touched.map(u => ({ id: u.id, file: file.file, unit: u.name, side, start: u.start, end: u.end }));
       let syntax;
