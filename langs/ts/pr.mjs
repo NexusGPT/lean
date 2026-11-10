@@ -646,7 +646,7 @@ async function prWorker(opts) {
     // the file's repository name and imports it by that name, the file the repository's runner sees.
     // (exec/new-test.mjs placeOf; LEAN_BREAK=new-test-source-name there: the test is named after the temporary copy, as before)
     const sourceName = (entry) => (entry.headFile && path.basename(entry.headFile) !== path.basename(entry.file) ? { sourceName: path.basename(entry.file) } : {});
-    const newUnitOpts = (entry) => ({ ...(prTests.length ? { tests: prTests, candidateAlias: atCheckout(entry) } : {}), ...sourceName(entry) });
+    const newUnitOpts = (entry) => ({ ...(prTests.length ? { tests: prTests, testsRoot: opts.filesRoot ?? repo, candidateAlias: atCheckout(entry) } : {}), ...sourceName(entry) });
     // the typed reading (typed.mjs): per changed file read on both sides, whether every file its types can reach emits
     // byte-equal JavaScript; such a file's rows are PASS-typed before any lane runs. A preview runs no reading.
     const unitRoutes = rows.ledger.edits.filter(e => e.primary.kind === 'unit');

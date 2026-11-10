@@ -83,6 +83,20 @@ count of a record's repeats there.) DA reads it: a unit that threw on every inpu
 of it (outcomes.py `threw_on_every_draw`). Pair `new_draws`: `refuse` (always throws) 30 faults, `half` 30 returned;
 `--break hs-new-draws`: no record.
 
+## Rule 4: the PR's own tests that reach a new unit
+
+lean runs the PR's test files that name a new unit under its runner model (exec/new-tests.mjs runTests, lane w9cz). It
+now asks each test's `reach`: the unit's own statement keys (newUnitProbes), so each test's outcome names the unit's
+statements its run completed. The PR's test imports the checkout's file, not lean's copy of it (`candidateAlias`, the
+same bytes): the copy is compiled again with the unit's probes, which report under the unit's own file name, so a
+test's run through the checkout's file counts. The record `new:pr-tests` lists, per test file (relative to the
+checkout, pr.mjs `testsRoot`), the tests that named the unit (`named`), those whose run completed one of its
+statements (`reached`) and those that passed under lean's model (`passed`). DA decides the unit by such a file when
+`reached` > 0 and the repository's runner ran the file on the new side with no failing case (outcomes.py
+`pr_test_passed`, decision `new-unit-pr-test-passed`); a test that only names the unit, or a file the runner failed,
+decides nothing. Pair `new_pr_tests`: half.test.ts calls `half` (reached 1) and names `twice` without calling it
+(reached 0). `--break hs-new-pr-tests`: no reach asked, no record.
+
 ## What no rule here decides, and why
 
 - A new module that exports nothing (a script), or whose runner is neither vitest nor jest: no test of its evaluation is
@@ -90,9 +104,8 @@ of it (outcomes.py `threw_on_every_draw`). Pair `new_draws`: `refuse` (always th
   module passed in the runner`).
 - The importers of a new file asking for an export it lacks: each importer's own unit reads it (its load fails,
   `proof/import-missing`); the new module's pieces do not.
-- The author's own tests of a new unit (a test file the pull request adds that calls it): lean runs them under its
-  runner model (exec/new-tests.mjs, `tests` summary on the certificate), and the checks run the file; the compact row
-  carries neither which test files named the unit nor their outcome per unit, so DA has no reach to join them on.
+- A PR test file lean could not run under its model (a mock it does not model, a file that did not load): no test of
+  it reached the unit in lean's run, so it decides nothing for the unit, whatever the runner did.
 
 ## Breaks (tests/break.mjs, driven by tests/hs-new-code.mjs)
 
@@ -102,3 +115,4 @@ of it (outcomes.py `threw_on_every_draw`). Pair `new_draws`: `refuse` (always th
 - `hs-module-throw` on `new_module_record`: 0 faults on broken.ts, index.ts PASS-bounded.
 - `hs-new-draws` on `new_types_erased`, `new_draws`: no `new:draws` record.
 - `hs-new-module-test` on `new_module_record`: no test of limits.ts's evaluation, no coverage record on broken.ts.
+- `hs-new-pr-tests` on `new_pr_tests`: no `new:pr-tests` record.

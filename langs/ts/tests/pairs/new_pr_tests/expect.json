@@ -1,0 +1,11 @@
+{
+ "why": "The PR's own test of a new unit, as the row carries it to DA (design/hs-new-code.md, rule 4). half.test.ts (added with half.ts) calls half, and names twice without calling it. Lean runs the file for each unit with the unit's statement keys as `reach`: half's record new:pr-tests says one test named it, completed a statement of it and passed under lean's model; twice's says one test named it and none reached it. DA decides a unit by a PR test file only when that file's run reached the unit and the repository's runner passed the file (harness/da/outcomes.py): half is decided, twice is not. --break hs-new-pr-tests: no record.",
+ "prOnly": true,
+ "pr": {
+  "project": "tsconfig.json",
+  "rows": [
+   { "file": "half.ts", "unit": "half", "verdict": "NEW", "records": [{ "kind": "new:pr-tests", "files": [{ "file": "half.test.ts", "named": 1, "reached": 1, "passed": 1 }] }] },
+   { "file": "half.ts", "unit": "twice", "verdict": "NEW", "records": [{ "kind": "new:pr-tests", "files": [{ "file": "half.test.ts", "named": 1, "reached": 0, "passed": 1 }] }] }
+  ]
+ }
+}

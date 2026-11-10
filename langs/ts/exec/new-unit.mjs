@@ -279,6 +279,21 @@ let newProbes = null;
 // a file given by its text, under a path that holds no file: a proposed test (new-test.mjs), compiled as a module beside the unit
 const virtualFiles = new Map();
 export const setVirtual = (abs, text) => { virtualFiles.set(path.resolve(abs), text); };
+// (lane hs-new-code, design/hs-new-code.md) the PR's own test files lean ran for the unit, each with its tests that named the
+// unit, those that completed a statement of the unit (reached it, under lean's model) and those that passed there: DA
+// decides the unit by such a file when the repository's runner passed it (harness/da/outcomes.py). Paths relative to the
+// checkout (`root`, pr.mjs testsRoot). LEAN_BREAK=hs-new-pr-tests: no reach asked, no record
+function prTestsRecord(outcomes, root) {
+  const by = new Map();
+  for (const o of outcomes ?? []) {
+    if (!o.file) continue;
+    const e = by.get(o.file) ?? { file: root ? path.relative(root, o.file).split(path.sep).join('/') : path.basename(o.file), named: 0, reached: 0, passed: 0 };
+    e.named++; if (o.reached?.length) e.reached++; if (o.outcome === 'passed') e.passed++;
+    by.set(o.file, e);
+  }
+  const files = [...by.values()].filter((e) => !e.file.startsWith('../'));
+  return files.length ? { kind: 'new:pr-tests', files, claim: 'the PR\'s test files lean ran for the unit: per file, its tests that name the unit, those whose run completed a statement of the unit, those that passed under lean\'s runner model' } : null;
+}
 function newUnitProbes(abs, unit) {
   if (broken('new-reach')) return null;
   const src = fs.readFileSync(abs, 'utf8');
@@ -524,9 +539,12 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
       // member the statement calls is callable; the site of a request, of a thrown value).
       // LEAN_BREAK=hs-writer-marks: the branch probes alone, as before
       const marked = !broken('hs-writer-marks') && !testModule(abs);
-      let stateName = newProbes && newProbes.abs === abs ? newProbes.stateName : '__lean_site'; while (newProbes?.abs !== abs && src.includes(stateName)) stateName += '_';
+      // (lane hs-new-code) a file of the unit's bytes the PR's tests import in its place (the checkout's own file, aliases)
+      // carries the unit's probes too, so a test's run names the unit's statements it completed
+      const probed = !!newProbes && (newProbes.abs === abs || !!newProbes.aliases?.has(abs));
+      let stateName = probed ? newProbes.stateName : '__lean_site'; while (!probed && src.includes(stateName)) stateName += '_';
       const sites = [];
-      const before = [...(marked ? [statementMarks(ts, abs, sites, stateName)] : []), ...(newProbes && newProbes.abs === abs ? [branchMarks(newProbes.entry.table, abs, newProbes.stateName, newProbes.entry.reach), ...(newProbes.entry.meets?.length && !broken('hs-member-search-meet-marks') ? [meetMarks(newProbes.entry.meets, abs, newProbes.stateName)] : [])] : [])]; // the unit's marks in lane B's order (run.mjs compileWithSites): the statements, its branches, then (lane hs-member-search) its meet sites, so its draws and the search record the pairs its gates did not meet (searchMeets); LEAN_BREAK=hs-member-search-meet-marks: no meet ever recorded on the writer's path, as before
+      const before = [...(marked ? [statementMarks(ts, abs, sites, stateName)] : []), ...(probed ? [branchMarks(newProbes.entry.table, newProbes.abs, newProbes.stateName, newProbes.entry.reach), ...(newProbes.entry.meets?.length && !broken('hs-member-search-meet-marks') ? [meetMarks(newProbes.entry.meets, newProbes.abs, newProbes.stateName)] : [])] : [])]; // the unit's marks in lane B's order (run.mjs compileWithSites): the statements, its branches, then (lane hs-member-search) its meet sites, so its draws and the search record the pairs its gates did not meet (searchMeets); LEAN_BREAK=hs-member-search-meet-marks: no meet ever recorded on the writer's path, as before
       const emit = (module, fileName = abs) => { sites.length = 0; return ts.transpileModule(src, { compilerOptions: { ...compile, module }, fileName, ...(before.length ? { transformers: { before } } : {}) }).outputText; };
       // (lane w9ea, design/w9ea-loader-failures.md) a file whose module format is CommonJS (moduleFormat: its extension,
       // else the nearest package.json `type`) and whose code uses the wrapper's names (`require`, `module.exports`,
@@ -1019,8 +1037,13 @@ async function runNewInner(opts) {
   if (opts.tests?.length && !broken('pr-tests')) {
     // a test read at its checkout path imports the unit's file there: that file is the candidate when its bytes are the candidate's
     const aliases = opts.candidateAlias && path.resolve(opts.candidateAlias) !== abs && (() => { try { return fs.readFileSync(opts.candidateAlias).equals(fs.readFileSync(abs)); } catch { return false; } })() ? [path.resolve(opts.candidateAlias)] : [];
-    tests = await runTests({ candidate: abs, aliases, unit, testFiles: opts.tests.map((t) => path.resolve(t)), ms, seed, load: (file, env, extra) => loadCandidate(file, env, options, ms, sources, extra), graphWorld: (loaded) => graphWorld(loaded, sources, TEST_MODULES), options });
+    // (lane hs-new-code) each test's run names the unit's own statements it completed (`reach`, new-tests.mjs)
+    const reachKeys = broken('hs-new-pr-tests') ? null : newProbes?.statements ?? null; // LEAN_BREAK=hs-new-pr-tests
+    if (reachKeys) { newProbes.aliases = new Set(aliases.map((a) => path.resolve(a))); for (const a of newProbes.aliases) sources.delete(a); } // compiled again, with the probes
+    tests = await runTests({ candidate: abs, aliases, unit, testFiles: opts.tests.map((t) => path.resolve(t)), ms, seed, load: (file, env, extra) => loadCandidate(file, env, options, ms, sources, extra), graphWorld: (loaded) => graphWorld(loaded, sources, TEST_MODULES), options, reach: reachKeys });
     for (const r of tests.records) book.add(r, `${r.kind} ${r.file}:${r.test}`);
+    const prTests = reachKeys ? prTestsRecord(tests.outcomes, opts.testsRoot) : null;
+    if (prTests) book.add(prTests, 'pr-tests');
   }
   // (new-unit tests) a test for the unit from its closed calls: the record new:proposed-test, or a coverage record naming why none
   if (!broken('new-test')) {
