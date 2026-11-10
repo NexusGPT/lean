@@ -1,0 +1,18 @@
+{
+ "why": "Lane hs-components: the same Svelte edit with no install: svelte/compiler does not resolve from the component's folder. Every edit is the named reason (ASK), never a silent skip and never artifact:non-source.",
+ "prOnly": true,
+ "pr": {
+  "rows": [],
+  "coverages": [
+   {
+    "file": "src/Count.svelte",
+    "coverage": "unassigned:component compiler not installed: svelte/compiler does not resolve from src",
+    "verdict": "ASK"
+   }
+  ],
+  "noPass": [
+   "src/Count.svelte"
+  ],
+  "artifacts": []
+ }
+}

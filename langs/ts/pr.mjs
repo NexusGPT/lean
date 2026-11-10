@@ -28,6 +28,7 @@ import { createRun, registerTask, startTask, commitArtifact, atomicJSON, supervi
 import { budgetClock, groupOf } from './ci/group-clock.mjs';
 import { buildChangeManifest, routeChanges, ledgerRows, ledgerMarkdown, sensitivePath, binaryBytes } from './ci/ledger.mjs';
 import { broken } from './break.mjs';
+import { mapRow } from './components.mjs'; // (lane hs-components) a component's rows on its own lines
 import path from 'node:path';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
@@ -249,7 +250,7 @@ export function selectUnits(changedFiles, opts = {}) {
     if (file.binary) return skipped('binary');
     // a JavaScript file is read unit by unit as a TypeScript file is (allowJs, checkJs): every unit is listed, and one whose
     // inputs carry no declared type is refused by the lint by name (untyped-js), its lane B verdict kept in the row
-    if (!CODE.test(file.file) && !JS.test(file.file)) return [];
+    if (!CODE.test(file.file) && !JS.test(file.file) && !file.component) return []; // (lane hs-components) a compiled component is read as its emitted module
     // a unit present at the parent and absent at the head is a row of its own, whatever else the file's reading does
     const removed = (file.removed ?? []).map((u) => ({ unit: { ...u, file: file.file }, decision: 'removed', reason: 'present at the parent, absent at the head' }));
     if (file.error) return [...(file.units?.length ? file.units.map((u) => ({ ...u, file: file.file })) : file.removed?.length ? [] : [stub]).map((unit) => ({ unit, decision: 'failed', reason: 'loader' })), ...removed];
@@ -332,7 +333,12 @@ function changedFiles(opts, temps, ledger) {
     const frame = ledger.files.find(f => f.file === rel);
     const entry = { file: rel, binary: frame.kind === 'binary' || (binary.has(rel) && !frame.nulText) }; // nulText: a source file git only guessed binary (ci/ledger.mjs)
     if (['submodule', 'symlink'].includes(frame.kind)) return entry;
-    if (secretPath(rel) || entry.binary || (!CODE.test(rel) && !JS.test(rel))) return entry;
+    // (lane hs-components) a component the ledger compiled: its sides are the modules the repository's compiler emitted
+    // (components.mjs), written beside the component as `<name><ext>`; a component the ledger could not compile, or one
+    // that is test data, has no unit source
+    const comp = frame.component && frame.class === 'source' ? ledger.components?.get(frame.id) : null;
+    if (comp) entry.component = { ...frame.component };
+    if (secretPath(rel) || entry.binary || (!CODE.test(rel) && !JS.test(rel) && !comp)) return entry;
     const abs = path.join(filesRoot ?? repo, rel);
     const readRef = (ref) => {
       // existence is the exit code of cat-file (the refs already passed git diff), never a parsed message
@@ -342,15 +348,16 @@ function changedFiles(opts, temps, ledger) {
       return r.stdout;
     };
     try {
-      const originalText = ledger.sources.get(frame.id)?.old;
+      const originalText = comp ? comp.old?.code : ledger.sources.get(frame.id)?.old;
       const original = originalText == null ? null : Buffer.from(originalText);
-      const current = head === 'WORKTREE' ? (fs.existsSync(abs) ? fs.readFileSync(abs) : null) : readRef(head);
+      const current = comp ? (comp.new ? Buffer.from(comp.new.code) : null) : head === 'WORKTREE' ? (fs.existsSync(abs) ? fs.readFileSync(abs) : null) : readRef(head);
       entry.deleted = current === null;
       const bytes = current ?? original;
       if (!bytes) throw new Error('No readable side');
       if (binaryBytes(rel, bytes)) return { ...entry, binary: true }; // ci/ledger.mjs binaryBytes: a NUL in UTF-8 source is text
       const text = bytes.toString('utf8');
-      if (original && !binaryBytes(rel, original)) entry.removed = removedUnits(rel, original.toString('utf8'), entry.deleted ? null : text);
+      const readAs = comp ? rel + entry.component.ext : rel; // the emitted module's name: its language is its extension's
+      if (original && !binaryBytes(rel, original)) entry.removed = removedUnits(readAs, original.toString('utf8'), entry.deleted ? null : text);
       if (entry.deleted) { // a deleted file has no head side to read: its units are removed rows
         // its module unit and its types unit too, when the ledger routes edits there (common.mjs MODULE_UNIT, TYPES_UNIT): the parent's lines
         for (const name of [MODULE_UNIT, TYPES_UNIT]) {
@@ -362,11 +369,11 @@ function changedFiles(opts, temps, ledger) {
       fs.mkdirSync(path.dirname(abs), { recursive: true });
       // A unique folder would change relative import resolution. Keep temporary siblings.
       const temporary = (side, content) => {
-        const p = path.join(path.dirname(abs), `.lean_${side}_${process.pid}_${path.basename(abs)}`);
+        const p = path.join(path.dirname(abs), `.lean_${side}_${process.pid}_${path.basename(abs)}${comp ? entry.component.ext : ''}`);
         if (fs.existsSync(p)) throw new Error('Temporary source already exists');
         fs.writeFileSync(p, content); temps.push(p); return p;
       };
-      entry.headFile = head === 'WORKTREE' && !entry.deleted ? abs : temporary('head', bytes);
+      entry.headFile = head === 'WORKTREE' && !entry.deleted && !comp ? abs : temporary('head', bytes);
       entry.baseFile = original ? temporary('base', original) : null;
       pending.push({ entry, rel, text, ranges: changedRanges(repo, base, head, rel, entry.deleted) });
     } catch (e) { entry.error = String(e.message).slice(0, 300); }
@@ -390,7 +397,7 @@ function changedFiles(opts, temps, ledger) {
       for (const name of [MODULE_UNIT, TYPES_UNIT]) if (routed.has(name)) entry.units.push({ name, start: 1, end: reading.sf.getLineAndCharacterOfPosition(Math.max(0, reading.sf.text.length - 1)).line + 1, findings: [] });
     } catch (e) {
       entry.error = String(e.message).slice(0, 300);
-      try { entry.units = changedUnits({ sf: ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true) }, ranges, entry.headFile); } catch (f) { entry.error = String(f.message).slice(0, 300); }
+      try { entry.units = changedUnits({ sf: ts.createSourceFile(entry.component ? rel + entry.component.ext : rel, text, ts.ScriptTarget.Latest, true) }, ranges, entry.headFile); } catch (f) { entry.error = String(f.message).slice(0, 300); }
     }
   } });
   return entries;
@@ -553,6 +560,9 @@ export async function prReport(opts) {
   const rows = Object.assign(terminal.rows, { identity: metadata.identity ?? ledger.id, leanVersion: metadata.leanVersion ?? leanVersion(),
     values: metadata.values, valuesNearest: metadata.valuesNearest, directives: metadata.directives ?? [], order: metadata.order, stop: metadata.stop ?? workerStop(dir, opts), callersChecked: metadata.callersChecked, linted: metadata.linted,
     ledger, reconciliation: terminal.reconciliation, terminalFile: path.join(dir, 'terminal.json'), runDir: dir });
+  // (lane hs-components) a component's unit rows were read on its emitted module: their lines and places are mapped back
+  // to the component's own lines through the compiler's source map (components.mjs mapRow); the ledger's rows already are
+  for (const r of rows) { const f = !intakeRow(r) && ledger.files.find((x) => x.file === r.file), c = f && ledger.components?.get(f.id); if (c) mapRow(r, r.file, c, ledger.sources.get(f.id)); }
   rows.refusalsFile = writeRefusals(rows, dir, { repo: path.resolve(opts.repo) });
   atomicJSON(path.join(dir, 'report.json'), reportJSON(rows));
   return rows;
@@ -632,7 +642,7 @@ async function prWorker(opts) {
     // the search for its callers, its nested rows); the reading decides no other (typed.mjs `wanted`)
     const wanted = new Set(selected.filter((x) => x.decision === 'check' || x.decision === 'refused').map((x) => x.unit.file));
     const compared = files.filter((e) => e.baseFile && e.headFile && !e.deleted && !e.error && !e.binary);
-    const typedChanges = opts.preview || !compared.length ? [] : compared.map((e) => ({ rel: e.file, parent: fs.readFileSync(e.baseFile, 'utf8'), head: fs.readFileSync(e.headFile, 'utf8'),
+    const typedChanges = opts.preview || !compared.length ? [] : compared.map((e) => ({ rel: e.file, ...(e.component ? { emittedExt: e.component.ext } : {}), parent: fs.readFileSync(e.baseFile, 'utf8'), head: fs.readFileSync(e.headFile, 'utf8'),
       units: (e.units ?? []).map((u) => u.name).filter((name) => name !== MODULE_UNIT && name !== TYPES_UNIT) }));
     const typed = !typedChanges.length ? new Map() : phase('typed', { parent: typedChanges.map((c) => [c.rel, hash(c.parent)]), head: typedChanges.map((c) => [c.rel, hash(c.head)]), units: typedChanges.map((c) => [c.rel, c.units]), wanted: [...wanted].sort() },
       () => typedReading({ root: opts.filesRoot ?? repo, project, changes: typedChanges, wanted }));

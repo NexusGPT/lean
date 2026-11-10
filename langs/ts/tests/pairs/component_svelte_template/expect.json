@@ -1,0 +1,23 @@
+{
+ "why": "Lane hs-components: a Svelte 5 component read as its compiler's server form (a function of the props that renders text: no browser in the run). {#if n > 0} widens to n >= 0: the component function Count is a WITNESS on n 0, its witness on the {n} line (6) attributed to the {#if} hunk (5).",
+ "prOnly": true,
+ "pr": {
+  "link": {
+   "node_modules": "LEAN_COMPONENT_MODULES"
+  },
+  "rows": [
+   {
+    "file": "src/Count.svelte",
+    "unit": "Count",
+    "verdict": "WITNESS",
+    "siteHunks": [
+     [
+      6,
+      5
+     ]
+    ]
+   }
+  ],
+  "artifacts": []
+ }
+}

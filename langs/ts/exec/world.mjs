@@ -28,6 +28,7 @@
 //                change is read from lean's own records by kind (new:world on a NEW row)
 // LEAN_BREAK=w9cs-world-loader: the new-unit loader fails as before on every kind; LEAN_BREAK=w9cs-world-trap: every naming
 // of a host global is a stop; LEAN_BREAK=w9cs-world-member: no member stub; LEAN_BREAK=w9cs-world-record: no rows.
+import { isComponent } from '../components.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
@@ -98,7 +99,9 @@ export function freeNameAnswered(name, opts = {}) {
 }
 
 // ----- the modules -----
-export const assetModule = (file) => /\.(css|scss|sass|less|svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|md|txt|html|wasm)(\?.*)?$/i.test(file);
+// (lane hs-components) a component (components.mjs) is its importer's world as an asset is: its own behaviour is its own
+// unit; the importer's observation is what it hands the component (the props, the slots)
+export const assetModule = (file) => /\.(css|scss|sass|less|svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|md|txt|html|wasm)(\?.*)?$/i.test(file) || isComponent(String(file).replace(/\?.*$/, ''));
 export const generatedOutput = (file) => /(?:^|[/\\])(?:__generated__|generated|dist|build)(?:[/\\]|$)|\.(?:generated|bundle)(?:\.[^/\\]+)?$/i.test(file);
 export const installedPath = (file) => /(?:^|[/\\])node_modules(?:[/\\]|$)/.test(file);
 // the kind of a module specifier the loader could not resolve to a file of the checkout: `generated`, `asset`,

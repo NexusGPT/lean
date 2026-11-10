@@ -119,7 +119,7 @@ export function typedReading({ root, changes, project = true, wanted = null }) {
   const started = performance.now();
   const groups = new Map(); // tsconfig ('' for none) -> changes
   for (const c of changes) {
-    const abs = path.resolve(root, c.rel);
+    const abs = path.resolve(root, c.rel) + (c.emittedExt ?? ''); // (lane hs-components) a component is read as the module its compiler emitted
     const cfg = project === false ? '' : typeof project === 'string' ? projectConfigOf(abs, project) : (projectConfigOf(abs) ?? '');
     if (!groups.has(cfg)) groups.set(cfg, []);
     groups.get(cfg).push({ ...c, abs });
@@ -180,6 +180,7 @@ export function typedReading({ root, changes, project = true, wanted = null }) {
         const files = [...reach].filter((f) => all.has(f) || f === c.abs);
         if (files.length > TYPED_FILE_CAP) { got.set(c.rel, { equal: false, reason: `the files its emit can reach (${files.length}) exceed the cap (${TYPED_FILE_CAP})` }); continue; }
         const own = emitOf(c.abs);
+        if (own.parent === null && own.head === null) { got.set(c.rel, { equal: false, reason: 'no emit of the file on either side (not in the program)' }); continue; } // two missing emits are no equal emit
         const differs = broken('w1f-emit') ? [c.abs] : files.filter((f) => !emitOf(f).equal);
         const diag = (p, sf) => sf ? [...p.getSyntacticDiagnostics(sf), ...p.getSemanticDiagnostics(sf)].filter((d) => d.category === ts.DiagnosticCategory.Error).length : 0;
         got.set(c.rel, {
