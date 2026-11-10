@@ -110,10 +110,28 @@ function importers(program) {
   return by;
 }
 
-// changes: [{ rel, parent: text|null, head: text|null, units?: [name] }] under `root` (the head's tree: the checkout or its
-// snapshot). A file whose emit differs is read unit by unit for the units named: the head with that one unit's text put
-// back to the parent's (every other file as the head has it) emits byte-equal in every file of the reach exactly when
-// the unit's own change is erased by the compiler: out.get(rel).units[name] = { equal, differs }.
+// changes: [{ rel, parent: text|null, head: text|null, units?: [name], reverts?: { name: text } }] under `root` (the head's
+// tree: the checkout or its snapshot). A file whose emit differs is read unit by unit for the units named: the head with
+// that one unit's text put back to the parent's (every other file as the head has it) emits byte-equal in every file of
+// the reach exactly when the unit's own change is erased by the compiler: out.get(rel).units[name] = { equal, differs }.
+// `reverts` (lane hs-edits-outside): a unit no declaration names (the module, types and deferred units) has no node to put
+// back; its head text with its own hunks put back is given whole (ci/ledger.mjs ownHunksText) and read the same way.
+// The unit's head texts, each with that unit's own change put back: a named unit's node by its parent node, a `reverts` text as given
+function unitTexts(c) {
+  const out = [];
+  if (c.units?.length) {
+    const ps = ts.createSourceFile(c.abs, c.parent, ts.ScriptTarget.Latest, true), hs = ts.createSourceFile(c.abs, c.head, ts.ScriptTarget.Latest, true);
+    const pu = topLevelFunctions(ps), hu = topLevelFunctions(hs);
+    for (const name of c.units) {
+      if (typeof c.reverts?.[name] === 'string') continue; // a text given for the unit is its own change (its node and the hunks routed to it)
+      const a = pu.get(name), b = hu.get(name);
+      if (!a || !b || a.enclosingUnit || b.enclosingUnit) continue; // a nested unit is its enclosing unit's; a unit one side lacks has no parent text
+      out.push([name, c.head.slice(0, b.node.getStart(hs)) + c.parent.slice(a.node.getStart(ps), a.node.getEnd()) + c.head.slice(b.node.getEnd())]);
+    }
+  }
+  for (const [name, text] of Object.entries(c.reverts ?? {})) if (typeof text === 'string') out.push([name, text]);
+  return out.filter(([, text]) => text !== c.head);
+}
 export function typedReading({ root, changes, project = true, wanted = null }) {
   const out = new Map();
   const started = performance.now();
@@ -192,14 +210,9 @@ export function typedReading({ root, changes, project = true, wanted = null }) {
           options: { module: options.module ?? null, target: options.target ?? null, emitDecoratorMetadata: !!options.emitDecoratorMetadata, isolatedModules: !!options.isolatedModules, verbatimModuleSyntax: !!options.verbatimModuleSyntax },
           ...(breakList().some((b) => b.startsWith('w1f-')) ? { broken: breakList().filter((b) => b.startsWith('w1f-')).join(',') } : {}),
         });
-        if (differs.length && c.units?.length && !broken('w1f-emit')) {
-          const ps = ts.createSourceFile(c.abs, c.parent, ts.ScriptTarget.Latest, true), hs = ts.createSourceFile(c.abs, c.head, ts.ScriptTarget.Latest, true);
-          const pu = topLevelFunctions(ps), hu = topLevelFunctions(hs), units = {};
-          for (const name of c.units) {
-            const a = pu.get(name), b = hu.get(name);
-            if (!a || !b || a.enclosingUnit || b.enclosingUnit) continue; // a nested unit is its enclosing unit's; a unit one side lacks has no parent text
-            const text = c.head.slice(0, b.node.getStart(hs)) + c.parent.slice(a.node.getStart(ps), a.node.getEnd()) + c.head.slice(b.node.getEnd());
-            if (text === c.head) continue;
+        if (differs.length && (c.units?.length || c.reverts) && !broken('w1f-emit')) {
+          const units = {};
+          for (const [name, text] of unitTexts(c)) {
             const reverted = sideProgram(options, roots, new Map([...texts.head, [c.abs, text]]), head);
             // one differing file answers the unit (its change is not erased): the unit's own file is read first, where a
             // change to what runs shows, and the reading stops there; an erased unit still reads every file of the reach.
@@ -218,7 +231,8 @@ export function typedReading({ root, changes, project = true, wanted = null }) {
     // by the project's options and files, every change's texts and units and the files decided; the files the programs
     // read beyond these are its trace
     const key = { cfg, options, roots: [...roots].map((r) => path.resolve(r)).sort(), decide: decide.map((c) => c.rel),
-      changes: list.map((c) => ({ rel: c.rel, parent: c.parent === null ? null : hash(c.parent), head: c.head === null ? null : hash(c.head), units: c.units ?? null })) };
+      changes: list.map((c) => ({ rel: c.rel, parent: c.parent === null ? null : hash(c.parent), head: c.head === null ? null : hash(c.head), units: c.units ?? null,
+        ...(c.reverts ? { reverts: Object.fromEntries(Object.entries(c.reverts).map(([k, t]) => [k, typeof t === 'string' ? hash(t) : null])) } : {}) })) };
     const read = storedReading('typed', key, { root }, () => {
       const got = new Map();
       try { readGroup(got); } catch (e) { fail(`emit failed: ${String(e.message).slice(0, 200)}`, got); }
@@ -250,25 +264,17 @@ function ownFirst({ options, roots, list, decide = list, texts, root, cfg, out }
     if (pe === null || he === null || pe === he) { pending.push(c); continue; }
     const units = {};
     let open = false;
-    if (c.units?.length) {
-      const ps = ts.createSourceFile(c.abs, c.parent, ts.ScriptTarget.Latest, true), hs = ts.createSourceFile(c.abs, c.head, ts.ScriptTarget.Latest, true);
-      const pu = topLevelFunctions(ps), hu = topLevelFunctions(hs);
-      for (const name of c.units) {
-        const a = pu.get(name), b = hu.get(name);
-        if (!a || !b || a.enclosingUnit || b.enclosingUnit) continue; // as the full reading: a nested unit is its enclosing unit's
-        const text = c.head.slice(0, b.node.getStart(hs)) + c.parent.slice(a.node.getStart(ps), a.node.getEnd()) + c.head.slice(b.node.getEnd());
-        if (text === c.head) continue;
-        const reverted = sideProgram(options, small, new Map([...texts.head, [c.abs, text]]), head);
-        if (ownEmit(reverted, c.abs) === he) { open = true; break; } // this unit's change may be the erased one: the full reading decides
-        units[name] = { equal: false, differs: [rel(c.abs)] };
-      }
+    for (const [name, text] of unitTexts(c)) { // as the full reading: a nested unit is its enclosing unit's
+      const reverted = sideProgram(options, small, new Map([...texts.head, [c.abs, text]]), head);
+      if (ownEmit(reverted, c.abs) === he) { open = true; break; } // this unit's change may be the erased one: the full reading decides
+      units[name] = { equal: false, differs: [rel(c.abs)] };
     }
     if (open) { pending.push(c); continue; }
     const diag = (p) => { const sf = p.getSourceFile(c.abs); return sf ? [...p.getSyntacticDiagnostics(sf), ...p.getSemanticDiagnostics(sf)].filter((d) => d.category === ts.DiagnosticCategory.Error).length : 0; };
     out.set(c.rel, { equal: false, emitted: { parent: hash(pe), head: hash(he) }, files: 1, own: true, differs: [rel(c.abs)], unchangedDiffers: [],
       errors: { parent: diag(parent), head: diag(head) }, project: cfg ? path.relative(root, cfg).split(path.sep).join('/') : null,
       options: { module: options.module ?? null, target: options.target ?? null, emitDecoratorMetadata: !!options.emitDecoratorMetadata, isolatedModules: !!options.isolatedModules, verbatimModuleSyntax: !!options.verbatimModuleSyntax },
-      ...(c.units?.length ? { units } : {}) });
+      ...(c.units?.length || c.reverts ? { units } : {}) });
   }
   return pending;
 }

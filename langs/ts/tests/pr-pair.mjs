@@ -10,7 +10,8 @@
 //         directives: [{ file, directive, change, line?, suppresses?: [code], exposes?: [code] }] (exactly these),
 //         unassigned: false (no row of the ledger is unassigned:*, an inert comment row excepted),
 //         artifacts: [{ file, coverage }] (the run's artifact:<kind> rows are exactly these, by file and coverage),
-//         units: [{ units: 'index.ts::f,g', rows, absent }] (each a second run of pr.mjs with --units, its rows and absences) }
+//         units: [{ units: 'index.ts::f,g', rows, absent }] (each a second run of pr.mjs with --units, its rows and absences),
+//         args: ['--unit-budget', '1'] (pr.mjs options of the pair's first run) }
 //
 // `sites: n` (design/w7a-lean-witnesses.md): the row's `witnesses` holds n entries at n different candidate lines, and
 // its `witness` is the first of them (the record aside). `siteLines: [l]` (design/w8n-all-sites.md): each listed
@@ -80,7 +81,7 @@ export async function prPair(dir, { tmp, env = {} } = {}) {
     let report = null; try { report = JSON.parse(fs.readFileSync(out, 'utf8')); } catch { /* the rows below fail */ }
     return { r, report };
   };
-  const { r, report } = await runPr('');
+  const { r, report } = await runPr('', exp.args ?? []); // `args`: pr.mjs options the pair's run states (a --unit-budget)
   const name = (x) => `${x.file} ${x.unit}`;
   const results = [];
   if (!report) return [{ check: 'pr report', ok: false, detail: `pr.mjs exit ${r.status}: ${(r.stderr ?? '').trim().split('\n').slice(-3).join(' | ').slice(0, 300)}` }];

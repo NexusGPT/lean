@@ -1,0 +1,16 @@
+{
+ "why": "A pseudo-unit's own change read by its own hunks (design/hs-edits-outside.md). index.ts adds an interface member (the types unit), writes `type` on an imported type (the module unit: an import is evaluated code) and changes scale's result (a WITNESS), so the file's emit differs: read whole, neither pseudo-unit is erased. Read by its own hunks put back to the parent's lines, each emits the head's JavaScript in every file its types reach: PASS-typed (--break edits-own-hunks: the types unit ASK and the module unit run by lane B, as before). ids.ts changes a type alias and tag's result: its types unit's own hunk is not erased, since model.ts (unchanged) imports the alias under emitDecoratorMetadata and its emit names Number instead of String, so the types unit stays ASK naming model.ts (--break w1f-closure, the changed file's own emit alone, turns it into a false PASS-typed: the proof obligation is every file the types reach).",
+ "prOnly": true,
+ "pr": {
+  "project": "tsconfig.json",
+  "rows": [
+   { "file": "index.ts", "unit": "(types)", "verdict": "PASS-typed", "reason": "this unit's own change is erased" },
+   { "file": "index.ts", "unit": "(module)", "verdict": "PASS-typed", "reason": "this unit's own change is erased" },
+   { "file": "index.ts", "unit": "scale", "verdict": "WITNESS" },
+   { "file": "ids.ts", "unit": "(types)", "verdict": "ASK", "reason": "model.ts" },
+   { "file": "ids.ts", "unit": "tag", "verdict": "WITNESS" }
+  ],
+  "unassigned": false,
+  "absent": [ { "file": "index.ts", "unit": "area" }, { "file": "model.ts", "unit": "field" } ]
+ }
+}
