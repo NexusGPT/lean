@@ -2,9 +2,15 @@
 import { types } from 'node:util';
 const captures = new WeakMap();
 let currentUnit = null;
-export function beginUnitRecord(record) { currentUnit = { record, environments: [] }; }
+// (lane hs-speed-units) each unit's session by its record: a unit that gives pr.mjs's in-process slot up while its
+// runner child runs (run.mjs boundedChild) is finished as its own, whichever unit began since; the session in this
+// process is the slot holder's (unitSession, below, hands it back when the unit takes the slot again)
+const sessions = new WeakMap();
+export function beginUnitRecord(record) { currentUnit = { record, environments: [] }; sessions.set(record, currentUnit); }
+export const unitSession = { get: () => currentUnit, set: (s) => { currentUnit = s && sessions.has(s.record) ? s : null; } };
 export function finishUnitRecord(record) {
-  const session = currentUnit; currentUnit = null;
+  const session = sessions.get(record) ?? null; sessions.delete(record);
+  if (currentUnit === session || !session) currentUnit = null;
   if (!session || session.record !== record) return;
   record.auxiliaryEnvironments = session.environments.filter(env => !captures.get(env).claimed).map(env => {
     const c = captures.get(env);

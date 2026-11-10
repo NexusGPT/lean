@@ -227,6 +227,15 @@ const witnessForm = (w) => ({ input: w.input, args: w.args, where: w.where, ...(
 // (lane hs-witness-sides) the sides lane B read off the observations (`where.at`, exec/run.mjs witnessSides) say what
 // differs, not which operation a site is: the site key reads the `where` without them, as before they were read
 const siteWhere = (where) => (where && where.at !== undefined ? { ...where, parent: undefined, candidate: undefined } : where);
+// (lane hs-speed-units, design/hs-speed-units.md) a certificate's lane B holds each witness in the form check.mjs gives
+// every certificate (its input, its arguments, where it differs, what it came through), never the witness's two
+// observations and its record: those are the row's (`witness`, the record of its first) and the unit's (`record`). A
+// caller's row put lane B's whole result there: n8n#42388's caller rows held 8 witnesses with a 3-4 MB record each, 64 MB
+// a row and 558 MB over the run, and its report passed the length of a string. LEAN_BREAK=hs-speed-row-bound: whole
+export function certificateLaneB(b) {
+  if (!b || !Array.isArray(b.witnesses) || broken('hs-speed-row-bound')) return b;
+  return { ...b, witnesses: b.witnesses.map((w) => ({ input: w.input, args: w.args, where: w.where, ...(w.through ? { through: w.through } : {}) })) };
+}
 export function siteWitnesses(witnesses) {
   const seen = new Set(), out = [];
   for (const w of witnesses ?? []) {
@@ -376,6 +385,7 @@ function changedFiles(opts, temps, ledger) {
   // a loader row by itself, and the others keep their reading (their lint, their cache key and their advice share it)
   const readings = pending.length ? phase('head-reading', pending.map(({ rel, text }) => [rel, hash(text)]), () => sharedReadings(pending.map(({ entry }) => entry.headFile), project)) : new Map();
   phase('lint', listed ? opts.units : null, () => { for (const { entry, rel, text, ranges } of pending) {
+    const lap = process.env.LEAN_PHASE_CLOCK ? performance.now() : 0;
     try {
       const shared = readings.get(path.resolve(entry.headFile));
       if (shared?.error) throw new Error(shared.error);
@@ -392,6 +402,7 @@ function changedFiles(opts, temps, ledger) {
       entry.error = String(e.message).slice(0, 300);
       try { entry.units = changedUnits({ sf: ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true) }, ranges, entry.headFile); } catch (f) { entry.error = String(f.message).slice(0, 300); }
     }
+    if (lap) console.error(`lean lint ${Math.round(performance.now() - lap)} ms ${rel} units ${entry.units?.length ?? 0}`); // (lane hs-speed-units) each changed file's lint: where a load's time goes
   } });
   return entries;
 }
@@ -532,8 +543,18 @@ export async function prReport(opts) {
     _budget: { group: groupOf(), startedMs: Math.round(performance.timeOrigin) } };
   atomicJSON(path.join(dir, 'options.json'), workerOpts);
   const unitSeconds = Number(opts.unitSeconds ?? UNIT_SECONDS), dafnySeconds = Number(opts.dafnySeconds ?? 30);
-  // the worker's deadline: wall time, or CPU time of the group under LEAN_BUDGET_CLOCK=cpu (ci/supervise.mjs, lane w9bk)
-  const timeoutMs = Math.max(1000, 1000 * (opts.timeBudget == null ? taskMap.size * (unitSeconds + dafnySeconds + 30) + 60 : Number(opts.timeBudget) + unitSeconds + dafnySeconds + 60));
+  // the worker's deadline: wall time, or CPU time of the group under LEAN_BUDGET_CLOCK=cpu (ci/supervise.mjs, lane w9bk).
+  // Under a time budget the worker starts no unit past it, and the units already started end within their own bounds:
+  // the pool's (prWorker, --unit-jobs) up to `inFlight` at once, each its lane B bound and lane A. (lane hs-speed-units,
+  // design/hs-speed-units.md) Before, the deadline left room for one unit: with lean 541791447c n8n#42024's worker was
+  // killed at 1,411 s of CPU (1,200 + 120 + 30 + 60) while its pool ran, and every unit it had not finished read failed:timeout.
+  // LEAN_BREAK=hs-speed-pool-deadline: room for one unit, as before
+  const inFlight = broken('da-speed-unit-pool') || broken('hs-speed-pool-deadline') ? 1 : unitJobs(opts.unitJobs);
+  let timeoutMs = Math.max(1000, 1000 * (opts.timeBudget == null ? taskMap.size * (unitSeconds + dafnySeconds + 30) + 60 : Number(opts.timeBudget) + inFlight * (unitSeconds + dafnySeconds) + 60));
+  // the injected stop of tests/hs-speed-units.mjs: LEAN_LEDGER_TEST_FAULT=hang-at:<unit>:<ms>, the worker hangs as that unit
+  // starts and its deadline is <ms> of wall, so the supervisor stops it with units finished, in flight and not begun
+  const hang = /^hang-at:(.+):(\d+)$/.exec(process.env.LEAN_LEDGER_TEST_FAULT ?? '');
+  if (hang) timeoutMs = Number(hang[2]);
   let terminal;
   if ([...taskMap.values()].every(t => !t.lanes.length)) terminal = reconcileTasks(dir);
   else if (opts.preview) {
@@ -587,7 +608,10 @@ async function ledgerWorker(optionsFile) {
     return;
   }
   const rows = await prWorker(opts);
-  atomicJSON(path.join(opts._runDir, 'worker-report.json'), reportJSON(rows));
+  // the run's facts beside its rows (identity, values, stop, order): the rows are the ledger's, committed one by one, and
+  // the parent reads them there; this file holds no row, so the parent reads it as one string whatever the rows weigh
+  // (lane hs-speed-units; LEAN_BREAK=hs-speed-report-rows: the rows too, as before)
+  atomicJSON(path.join(opts._runDir, 'worker-report.json'), { ...reportJSON(rows), ...(broken('hs-speed-report-rows') ? {} : { rows: undefined }) });
 }
 
 async function prWorker(opts) {
@@ -602,6 +626,30 @@ async function prWorker(opts) {
   const clock = timeBudget === null ? null : budgetClock('budget-clock-cpu', { group: opts._budget?.group ?? groupOf(), startedMs: opts._budget?.startedMs ?? Math.round(performance.timeOrigin), wallStarted: started });
   const rows = [], temps = [];
   const changed = [], callers = [], heap = [];
+  // (lane hs-speed-units, design/hs-speed-units.md) a nested row is committed as soon as its enclosing unit's row holds
+  // its verdict, not after the last unit: a worker its supervisor stops keeps the nested rows of every unit it finished
+  // (before, a test file's `it(...)` rows all waited for the run's end and a killed worker lost them with the units in
+  // flight). `atEnd`: every nested row left, its owner's row as it is. LEAN_BREAK=hs-speed-nested-commit: at the end only
+  const nestedDone = new Set(), unrun = new Set(); // unrun: the intake rows of the units still to run (their row is not yet saved)
+  const commitNested = (atEnd) => {
+    if (!atEnd && broken('hs-speed-nested-commit')) return;
+    const left = rows.filter((r) => r['covered-by'] && r.decision !== 'removed' && !nestedDone.has(r));
+    if (!left.length) return;
+    const byUnit = new Map(); for (const x of rows) { const k = `${x.file}\0${x.unit}`; if (!byUnit.has(k)) byUnit.set(k, x); } // the first row of a name, as rows.find read it
+    for (const r of left) {
+      const owner = byUnit.get(`${r.file}\0${r['covered-by']}`);
+      if (!atEnd && !(owner && !unrun.has(owner) && owner.coverage !== 'pending' && (!owner['covered-by'] || nestedDone.has(owner)))) continue;
+      if (owner) {
+        r.verdict = owner.verdict;
+        r.laneA = owner.laneA; r.laneB = owner.laneB;
+        r.certificate = { ...owner.certificate, unit: r.unit, verdict: r.verdict, 'covered-by': r['covered-by'] };
+        r.reason = `covered-by: ${r['covered-by']}`;
+      }
+      if (r.coverage === 'pending') r.coverage = owner && owner.coverage !== 'pending' ? owner.coverage : 'skipped:preview';
+      nestedDone.add(r);
+      commitArtifact(opts._runDir, taskId(r.file, r.unit), r);
+    }
+  };
   let callersChecked = 0;
   const cacheDir = path.resolve(opts.cacheDir ?? path.join(repo, '.lean/cache'));
   const loadedKeys = new Map();
@@ -691,6 +739,7 @@ async function prWorker(opts) {
         callers.push({ entry, u: { name, start, end }, caller: true });
       }
     } });
+    for (const t of changed) unrun.add(rows[t.index]);
     // a nested row (covered-by) waits: it is committed after its enclosing unit's row holds the verdict it inherits
     for (const row of rows) if (!changed.some(t => rows[t.index] === row) && !(row['covered-by'] && row.decision !== 'removed')) commitArtifact(opts._runDir, taskId(row.file, row.unit), { ...row, coverage: row.coverage === 'pending' ? 'skipped:preview' : row.coverage });
     for (const t of callers) registerTask(opts._runDir, { id: taskId(t.entry.file, t.u.name, true), file: t.entry.file, unit: t.u.name, lines: [t.u.start, t.u.end], caller: true, lanes: ['B'], editIds: [] });
@@ -731,7 +780,7 @@ async function prWorker(opts) {
         row.reason = named(row.reason);
         if (Array.isArray(row.records)) row.records = row.records.map((r) => (r && typeof r.reason === 'string' ? { ...r, reason: named(r.reason) } : r));
         commitArtifact(opts._runDir, attempt, row);
-        if (caller) callerRows.set(task, row); else rows[index] = row;
+        if (caller) callerRows.set(task, row); else { rows[index] = row; commitNested(false); }
         if (key && row.coverage === 'checked' && row.certificate) writeCache(cacheFile, { key, context, row });
       };
       if (rows.stop.reason === 'none') {
@@ -743,6 +792,7 @@ async function prWorker(opts) {
         return;
       }
       rows.stop.reached++;
+      if (process.env.LEAN_LEDGER_TEST_FAULT === `hang-at:${u.name}:${/:(\d+)$/.exec(process.env.LEAN_LEDGER_TEST_FAULT)?.[1]}`) await new Promise(() => setInterval(() => {}, 1000)); // the injected stop (prReport)
       const basicCertificate = (lanes = {}) => ({ tool: 'lean-ts v3', identity: rows.identity, unit: u.name,
         parent: { file: baseFile, sha256: baseFile ? fileHash(baseFile).slice(0, 16) : null },
         candidate: { file: entry.deleted ? null : headFile, sha256: entry.deleted ? null : fileHash(headFile).slice(0, 16) }, lanes });
@@ -781,7 +831,7 @@ async function prWorker(opts) {
         try { b = await runPair({ parent: baseFile, candidate: headFile, unit: u.name, n, seed, deep, project, values: valuesFile, ...newUnitOpts(entry) }); } catch { /* No witness row. */ } // (lane w9cz) the PR's tests: their calls are the unit's first inputs
         const w = b?.verdict === 'WITNESS' ? b.witnesses?.[0] : null;
         if (!w || w.where?.cause !== 'callee') { commitArtifact(opts._runDir, attempt, { file: rel, unit: u.name, lines: [u.start, u.end], caller: true, verdict: b?.verdict ?? 'ASK', coverage: b ? 'checked' : 'failed:harness', reason: b?.reason ?? 'no caller witness', omitFromReport: true, laneB: b?.verdict }); return; }
-        save({ file: rel, unit: u.name, lines: [u.start, u.end], verdict: 'WITNESS', coverage: 'checked', laneB: 'WITNESS', laneA: null, caller: true, certificate: basicCertificate({ B: b }), witness: { ...(w.record ? { record: w.record } : {}), input: w.input, args: w.args, where: w.where, through: w.through, ...(Array.isArray(w.patch) ? { patch: w.patch, patchSummary: w.patchSummary } : {}) }, witnesses: siteWitnesses(b.witnesses), reason: null, advice: [] });
+        save({ file: rel, unit: u.name, lines: [u.start, u.end], verdict: 'WITNESS', coverage: 'checked', laneB: 'WITNESS', laneA: null, caller: true, certificate: basicCertificate({ B: certificateLaneB(b) }), witness: { ...(w.record ? { record: w.record } : {}), input: w.input, args: w.args, where: w.where, through: w.through, ...(Array.isArray(w.patch) ? { patch: w.patch, patchSummary: w.patchSummary } : {}) }, witnesses: siteWitnesses(b.witnesses), reason: null, advice: [] });
         return;
       }
       // an added file's module unit is its evaluation alone: lane B runs it candidate-only (NEW, no equality claim), as a
@@ -807,7 +857,7 @@ async function prWorker(opts) {
         try { b = await runPair({ parent: baseFile, candidate: headFile, unit: u.name, n, seed, deep, project, ...newUnitOpts(entry) }); } // (lane w9cz) a unit the lint refused still runs the calls the PR's tests make
         catch (e) { b = { verdict: 'ASK', reason: `harness: ${String(e.message).slice(0, 300)}` }; }
         const proof = correspondence?.status === 'decided-equal' && !['WITNESS', 'NEW', 'REFUSE'].includes(b.verdict) && !b.bound?.library?.defects?.length && !b.bound?.frontEnd?.handlers?.defects?.length;
-        save({ file: rel, unit: u.name, lines: [u.start, u.end], coverage: proof ? 'checked' : `refused:${u.findings[0].rule}`, verdict: scope.has(u.name) || scope.has(`${rel}:${u.name}`) ? 'IN-SCOPE' : proof ? 'PASS-proved' : b.verdict, ...(proof ? { certificate: { ...correspondence.certificate, identity: rows.identity, lanes: { ...correspondence.certificate.lanes, B: b } } } : {}), ...(proof ? {} : { certificate: basicCertificate({ B: { verdict: b.verdict, reason: b.reason ?? null, bound: b.bound ?? null, ...(b.record ? { record: b.record } : {}) } }) }), laneB: b.verdict, laneA: proof ? 'PASS-proved' : null, witness: b.witnesses?.[0] ?? null, ...(b.verdict === 'WITNESS' ? { witnesses: siteWitnesses(b.witnesses) } : {}), reason: proof ? null : b.reason ? (b.verdict === 'PASS-bounded' ? `${b.reason}; ${u.findings[0].msg}` : b.reason) : u.findings[0].msg, advice: proof ? [] : u.findings.slice(0, 8).map((x) => ({ line: x.line, rule: x.rule, msg: x.msg, do: x.advice })), ...(b.candidateOnly && b.records && !broken('findings-records') ? { records: b.records } : {}) }); // a unit the parent does not hold keeps its records under a lint finding too (lane w9k): the finding is an equality question, the records are not
+        save({ file: rel, unit: u.name, lines: [u.start, u.end], coverage: proof ? 'checked' : `refused:${u.findings[0].rule}`, verdict: scope.has(u.name) || scope.has(`${rel}:${u.name}`) ? 'IN-SCOPE' : proof ? 'PASS-proved' : b.verdict, ...(proof ? { certificate: { ...correspondence.certificate, identity: rows.identity, lanes: { ...correspondence.certificate.lanes, B: certificateLaneB(b) } } } : {}), ...(proof ? {} : { certificate: basicCertificate({ B: { verdict: b.verdict, reason: b.reason ?? null, bound: b.bound ?? null, ...(b.record ? { record: b.record } : {}) } }) }), laneB: b.verdict, laneA: proof ? 'PASS-proved' : null, witness: b.witnesses?.[0] ?? null, ...(b.verdict === 'WITNESS' ? { witnesses: siteWitnesses(b.witnesses) } : {}), reason: proof ? null : b.reason ? (b.verdict === 'PASS-bounded' ? `${b.reason}; ${u.findings[0].msg}` : b.reason) : u.findings[0].msg, advice: proof ? [] : u.findings.slice(0, 8).map((x) => ({ line: x.line, rule: x.rule, msg: x.msg, do: x.advice })), ...(b.candidateOnly && b.records && !broken('findings-records') ? { records: b.records } : {}) }); // a unit the parent does not hold keeps its records under a lint finding too (lane w9k): the finding is an equality question, the records are not
         return;
       }
       if (scope.has(u.name) || scope.has(`${rel}:${u.name}`)) {
@@ -843,19 +893,10 @@ async function prWorker(opts) {
   } finally { for (const t of temps) { try { fs.rmSync(t, { force: true }); } catch { /* Gone. */ } } }
   // Nested rows retain their own intake/refusal record, but never run a lane or produce an independent verdict.
   // Inventory order puts enclosing units first, including a callback enclosed by another callback. The row is committed
-  // here, once its enclosing unit's row holds the verdict (the lanes read the callback inside that unit); its coverage
-  // is its own refusal, else the enclosing unit's, else the preview's skip. The parent process reads committed rows only.
-  for (const r of rows) if (r['covered-by'] && r.decision !== 'removed') {
-    const owner = rows.find(x => x.file === r.file && x.unit === r['covered-by']);
-    if (owner) {
-      r.verdict = owner.verdict;
-      r.laneA = owner.laneA; r.laneB = owner.laneB;
-      r.certificate = { ...owner.certificate, unit: r.unit, verdict: r.verdict, 'covered-by': r['covered-by'] };
-      r.reason = `covered-by: ${r['covered-by']}`;
-    }
-    if (r.coverage === 'pending') r.coverage = owner && owner.coverage !== 'pending' ? owner.coverage : 'skipped:preview';
-    commitArtifact(opts._runDir, taskId(r.file, r.unit), r);
-  }
+  // once its enclosing unit's row holds the verdict (the lanes read the callback inside that unit): as that row is saved
+  // (commitNested), else here at the end; its coverage is its own refusal, else the enclosing unit's, else the preview's
+  // skip. The parent process reads committed rows only.
+  commitNested(true);
   rows.callersChecked = callersChecked;
   // the run's record of its budget (lane w9bk): the clock, the CPU and wall seconds spent, the load and the cores, so a
   // reader tells a CPU stop from a wall stop (LEAN_BREAK=budget-clock-report: none of them, as before)
