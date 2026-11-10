@@ -82,9 +82,10 @@ handed over ASK; the two lines that named `artifact:config` name `artifact:data`
 Scripts and outputs under `/root/lanes/da-file-kind/measure/` (final.md there names each).
 
 - Census, the 447 calib pull requests (6,932 changed files, the lists from git; the records only name the ids): 549
-  code files change kind before the assertion-module line, 533 after it (in 187 pull requests). Code files under the
-  path rule: source 3,016, test 2,089 (of which 177 run no test at load: helpers, factories, mocks, compiler input
-  fixtures), config 141, generated 101, build 55, schema 54; under this rule source 3,544, test 1,597.
+  code files change kind before the assertion-module line, 533 after it (in 187 pull requests). The 5,133 code files
+  under the path rule: source 3,016, test 1,764 (of which 177 run no test at load: helpers, factories, mocks, compiler
+  input fixtures), config 141, generated 101, build 55, schema 54, binary 2; under this rule source 3,534, test 1,597,
+  binary 2.
 - The ledger before (`LEAN_BREAK=da-file-kind-path`) and after, the 89 hard-set pull requests: files handed over 637 to
   560; 79 code files no longer handed over (config 40, test 15, build 13, schema 6, generated 5); units listed 6,781
   to 6,866 (89 added: 69 module, 20 types, in 26 pull requests; 4 no longer listed: two gemini `evals/*.eval.ts`
