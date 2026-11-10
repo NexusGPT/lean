@@ -2483,7 +2483,12 @@ async function newModuleUnit(opts) {
     const shape = { outcome: Object.hasOwn(o.outcome, 'threw') ? 'threw' : 'evaluated', trace: o.trace.map(({ op, path }) => ({ op, path })), pending: o.pending.map((x) => x.op) };
     const key = JSON.stringify(shape); const entry = shapes.get(key) ?? { ...shape, inputs: 0 }; entry.inputs++; shapes.set(key, entry);
   }
-  return { ...base, verdict: 'NEW', loaded: true, inputs: n, seed, fakes: [], faults, faultExamples, traceShape: [...shapes.values()], bound, ...(broken('hs-new-module') ? {} : { records: [moduleRecord(n, faults, faultExamples, shapes, exportKeys)] }) };
+  if (broken('hs-new-module')) return { ...base, verdict: 'NEW', loaded: true, inputs: n, seed, fakes: [], faults, faultExamples, traceShape: [...shapes.values()], bound };
+  // (lane hs-new-code) the module's own test for the repository's runner (new-test.mjs writeModuleTest), or why none
+  let test = null;
+  try { test = (await import('./new-test.mjs')).writeModuleTest({ candidate, sourceName: opts.sourceName ?? null, exports: exportKeys ?? [], faults, inputs: n }); }
+  catch (e) { test = { kind: 'new:coverage', phase: 'test', reason: `the module test writer failed: ${String(e?.message ?? e).slice(0, 200)}` }; }
+  return { ...base, verdict: 'NEW', loaded: true, inputs: n, seed, fakes: [], faults, faultExamples, traceShape: [...shapes.values()], bound, records: [moduleRecord(n, faults, faultExamples, shapes, exportKeys), ...(test ? [test] : [])] };
 }
 // (lane hs-new-code, design/hs-new-code.md) the record of an added file's evaluation, as the row carries it to DA: on how
 // many of the n seeded evaluations it threw (and the first throw, at its statement), the requests it made and the work

@@ -12,8 +12,9 @@ of intent:
   on every input lean drew (a test of a unit that only throws asserts the throw and states no value it returns).
 - **a new module's evaluation** (the module unit `(module)` of an added file): lean evaluated the module on each of its
   seeded environments with no throw, its requests at load and the work it armed are named (the record `new:module`),
-  and the module loaded in the repository's runner: a test lean wrote that imports the file passed there (its import
-  evaluated the module with no throw, under the runner's own resolution and setup).
+  and the module loaded in the repository's runner: a test lean wrote that imports the file passed there (the module's
+  own test, rule 2b, or a test of one of its units: the import evaluated the module with no throw, under the runner's
+  own resolution and setup).
 - **a new file's types** (the types unit `(types)`): its declarations emit no JavaScript. The head with the types unit's
   own text taken out emits byte-equal JavaScript in the file and in every file that imports it (the typed reading of
   lane hs-edits-outside, its `reverts`): what runs is the file's other pieces, each decided on its own.
@@ -61,6 +62,19 @@ a false "the same" (pair `new_module_record`, index.ts: `JSON.parse('{}')` to `J
 a WITNESS. `--break hs-module-throw`: broken.ts reads 0 faults and index.ts PASS-bounded; `--break hs-new-module`: no
 record.
 
+## Rule 2b: a test of an added module's evaluation, for the repository's runner
+
+A new module DA can decide needs a run of it in the repository's runner. A test of one of its units imports it, but a
+module whose units got no passing test, or that has none (a constants file, a schema file, a barrel of re-exports), had
+no such run. `writeModuleTest` (exec/new-test.mjs), called by newModuleUnit: one case that resets the runner's module
+registry, imports the module afresh at the place a unit's test would take (placeOf, beside the file or in its
+`__tests__`), and asserts every key lean saw it export (`expect.arrayContaining`: the runner's namespace may hold more,
+`default` or `__esModule`). The record is a `new:proposed-test` of the unit `(module)`, so the checker runs it as any
+proposal (oracles.proposals_of, kind proposed). Written only when lean's evaluations never threw and the module exports
+a key: a module that exports nothing is a script, its import runs its work. vitest and jest dialects; another runner
+gets a `new:coverage` naming it. Under a real vitest (the checker's install cache), limits.ts's test passes and the same
+test of broken.ts fails on its JSON.parse (measure/scratch/vt1, this lane). `--break hs-new-module-test`: none written.
+
 ## Rule 3: what a new unit's draws did
 
 `new:draws` (exec/new-unit.mjs): `drawn` (n), `refused` (the inputs whose world the module's evaluation refused),
@@ -71,9 +85,9 @@ of it (outcomes.py `threw_on_every_draw`). Pair `new_draws`: `refuse` (always th
 
 ## What no rule here decides, and why
 
-- A new module no test lean wrote imports (a barrel `index.ts` of re-exports, a constants file with no function): its
-  record is there, but nothing loaded it in the repository's runner. A test of the module itself (import it, assert
-  its exports) is the next rule; until then it stays `proof/new-code`, detail `no test that imports the module passed`.
+- A new module that exports nothing (a script), or whose runner is neither vitest nor jest: no test of its evaluation is
+  written, and it stays `proof/new-code` unless a test of one of its units passed (detail `no test that imports the
+  module passed in the runner`).
 - The importers of a new file asking for an export it lacks: each importer's own unit reads it (its load fails,
   `proof/import-missing`); the new module's pieces do not.
 - The author's own tests of a new unit (a test file the pull request adds that calls it): lean runs them under its
@@ -87,3 +101,4 @@ of it (outcomes.py `threw_on_every_draw`). Pair `new_draws`: `refuse` (always th
 - `hs-new-module` on `new_types_erased`, `new_module_record`: no `new:module` record.
 - `hs-module-throw` on `new_module_record`: 0 faults on broken.ts, index.ts PASS-bounded.
 - `hs-new-draws` on `new_types_erased`, `new_draws`: no `new:draws` record.
+- `hs-new-module-test` on `new_module_record`: no test of limits.ts's evaluation, no coverage record on broken.ts.
