@@ -285,7 +285,7 @@ export class Environment {
     if (this.cache.has(path)) return this.cache.get(path);
     // while a module loads (schemas, decorators, constants), and for a module's own members, the answer is always
     // a handle: varied answers are for what the unit itself asks at run time
-    { const v = this.meetOf(path); if (v !== undefined) { this.cache.set(path, v); this.answered.push({ path, kind: worldKind(v) }); (this.untyped ??= new Set()).add(path); return v; } } // (lane hs-writer-meets) a read the unit compares with a value, on the writer's draws: that value (meetOf), a callback handle's member too
+    { const v = this.meetOf(path); if (v !== undefined) { this.cache.set(path, v); if (!isReading()) this.answered.push({ path, kind: worldKind(v) }); (this.untyped ??= new Set()).add(path); return v; } } // (lane hs-writer-meets) a read the unit compares with a value, on the writer's draws: that value (meetOf), a callback handle's member too
     if (this.loading || (path.startsWith('module:') && !path.includes('('))) return this.fake(path);
     if (path.startsWith('drive#')) return this.drawn(path); // a read through a drive's argument draws like the argument
     const leaf = (depthOf(path) > FAKE_DEPTH || path.length > FAKE_PATH) && !broken('fake-finite-depth'); // (lane w9bs) a fake tree is finite, as its lists are (listSize): past FAKE_DEPTH reads a member is a leaf (null), on every input, so a walk along the world's links (`n = n.parentNode || n.host`) ends there, not at the path budget
@@ -307,7 +307,7 @@ export class Environment {
     else v = true;
     v = this.edited(path, v);
     this.cache.set(path, v);
-    if (d > 0) { this.answered.push({ path, kind: worldKind(v) }); (this.untyped ??= new Set()).add(path); } // (lane w9bm) untyped: the paths answered from the untyped menu, where a meet may set any primitive
+    if (d > 0) { if (!isReading()) this.answered.push({ path, kind: worldKind(v) }); (this.untyped ??= new Set()).add(path); } // (lane w9bm) untyped: the paths answered from the untyped menu, where a meet may set any primitive
     return v;
   }
   // (lane hs-writer-meets, design/hs-writer-meets.md) on the test writer's draws, an untyped answer of a member the unit
@@ -670,6 +670,15 @@ export function render(v, depth = 0, seen = new Set(), share = null) {
   rendering++;
   try { return renderValue(v, depth, seen, share); } finally { rendering--; }
 }
+// (lane w9g34, design/w9g34-search-reads.md) the same rule for every reading lean itself does of a live value outside a
+// render. The search reads a draw to propose its changes (search.mjs changesOf compares a held value with a proposed one
+// by its JSON text, and a stringify reaches a handle's `toJSON`): that call is no request of the unit's either, so it is
+// neither recorded, nor drawn, nor faulted. A fault thrown there left the harness and the unit was lost as ASK
+// (`harness: pending: world (input 19): fault: arg0.k1.k1.toJSON`). reading(f) runs f as a render runs.
+// LEAN_BREAK=w9g34-search-reads: f runs as the unit's own code does, as before
+let harnessReads = 0;
+export const reading = (f) => { if (broken('w9g34-search-reads')) return f(); rendering++; harnessReads++; try { return f(); } finally { rendering--; harnessReads--; } };
+export const isReading = () => harnessReads > 0; // a member such a reading reaches is answered as the unit's read would be (the same seed and path), and is no answer the world search may take back
 function renderValue(v, depth, seen, share) {
   if (v === null) return null;
   if (v === undefined) return { $undefined: true };

@@ -11,7 +11,7 @@
 // gives the same two observations.
 import path from 'node:path';
 import { ts, topLevelFunctions } from '../common.mjs';
-import { makeRng } from './fake.mjs';
+import { makeRng, reading } from './fake.mjs';
 import { elementDraw } from './gen.mjs';
 import { fits } from './spec.mjs';
 import { pathKey, comparedTable, changedConversions, lookupOf } from './compared.mjs';
@@ -897,7 +897,9 @@ export function handleMeets(meets, h) {
 // receiver's Map among them, run.mjs worldLeavesOf) takes the parser's strings, as the input's parsed leaves do in the
 // draws (lane w9em), with no pair: a gate comparing a parse with the clock compares numbers no string meets.
 // LEAN_BREAK=hs-member-search-parsed-world: none, as before
-export function worldMeetChanges(leaves, meets, varied = new Set(), parsed = null) {
+// (lane w9g34, design/w9g34-search-reads.md) the search's reading of live values (a draw's inputs, the world's answers) is lean's own: run as a render is (fake.mjs reading)
+export function worldMeetChanges(...a) { return reading(() => worldMeetRead(...a)); }
+function worldMeetRead(leaves, meets, varied = new Set(), parsed = null) {
   const out = [], add = (at, b) => { if (!out.some((c) => JSON.stringify(c.at) === JSON.stringify(at) && Object.is(c.value, b))) out.push({ at, op: 'world', value: b, tier: MEET_TIER + 1, meet: true }); };
   for (const m of meets) if (m.at !== undefined && varied.has(m.at)) for (const b of m.bs) add(['world', m.at], b);
   const parsedAt = parsed?.keys?.length && parsed.strings?.length && !broken('hs-member-search-parsed-world') ? new Set(parsed.keys) : null;
@@ -918,7 +920,9 @@ export function worldMeetChanges(leaves, meets, varied = new Set(), parsed = nul
 // A change sets the whole list `{ at: ['world', path, ...keys], op: 'world', value: [v] | [v, v] }` (fake.mjs edited
 // copies it per run), in the meets' tier. LEAN_BREAK=hs-typed-lists: none
 const LIST_VALUES = 2;
-export function worldListChanges(lists, meets, pool, defs) {
+// (lane w9g34, design/w9g34-search-reads.md) the search's reading of live values (a draw's inputs, the world's answers) is lean's own: run as a render is (fake.mjs reading)
+export function worldListChanges(...a) { return reading(() => worldListRead(...a)); }
+function worldListRead(lists, meets, pool, defs) {
   if (broken('hs-typed-lists')) return [];
   const out = [];
   for (const { path: p, keys, value: xs, of, any } of lists) {
@@ -1194,7 +1198,9 @@ function leafValues(s, v, defs, lits, aware = true) {
   return out;
 }
 const copyOf = (x, d = 0) => { if (d > 8) throw new Error('deep'); if (x === null || typeof x !== 'object') { if (typeof x === 'function') throw new Error('function'); return x; } if (x.__isFake) throw new Error('fake'); if (Array.isArray(x)) return x.map((y) => copyOf(y, d + 1)); if (!isPlain(x)) throw new Error('instance'); const o = Object.create(Object.getPrototypeOf(x)); for (const k of Object.keys(x)) o[k] = copyOf(x[k], d + 1); return o; };
-export function changesOf(inputs, params, defs, lits, { maxDepth = 5, aware = true, lists = false, meets = null, grows = null, handles = false, paths = null, reads = null } = {}) { // reads (lane hs-proposal-reach): [{ text, at }], the places a run's read sites took (run.mjs readPlace) // lists (design/w9i-reach.md): an absent list may be made one element long, an empty one gains a literal of a target condition
+// (lane w9g34, design/w9g34-search-reads.md) the search's reading of live values (a draw's inputs, the world's answers) is lean's own: run as a render is (fake.mjs reading)
+export function changesOf(...a) { return reading(() => changesRead(...a)); }
+function changesRead(inputs, params, defs, lits, { maxDepth = 5, aware = true, lists = false, meets = null, grows = null, handles = false, paths = null, reads = null } = {}) { // reads (lane hs-proposal-reach): [{ text, at }], the places a run's read sites took (run.mjs readPlace) // lists (design/w9i-reach.md): an absent list may be made one element long, an empty one gains a literal of a target condition
   const out = [];
   // the hunk proposals (design/w9dk-hunk-proposals.md, searchPlan): on a leaf a changed hunk's expression reads, the
   // values its two sides disagree on, before every other change (PROPOSAL_TIER), when the declared type admits them

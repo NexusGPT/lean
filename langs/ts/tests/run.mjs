@@ -858,6 +858,9 @@ async function adviceLabels(add) {
     ['opaque-unit', scriptRow('runtime', 'opaque-unit', 'the opaque step helper', [path.join(here, 'opaque-unit.mjs')], lastLine)],
     ['opaque-unit-break', async (R, add) => { const r = await R.run('node', [path.join(here, 'opaque-unit.mjs'), '--break']); add('runtime', 'opaque-unit --break', 'red without the mechanism', r.status !== 0, (r.stdout + r.stderr).trim().split('\n')[0]); }],
     ['render-handed', scriptRow('runtime', 'render-handed', 'world writes to handed objects in the purity check', [path.join(here, 'render-handed.mjs')], lastLine)],
+    // lean's own reading of a live value is no request of the unit's (design/w9g34-search-reads.md); red with the mechanism off
+    ['w9g34-search-reads', scriptRow('runtime', 'w9g34-search-reads', "the search's reading of a draw leaves no request, no answer and no fault", [path.join(here, 'w9g34-search-reads.mjs')], lastLine)],
+    ['w9g34-search-reads-break', async (R, add) => { const r = await R.run('node', [path.join(here, 'w9g34-search-reads.mjs'), '--break']); add('runtime', 'w9g34-search-reads --break', 'red without the mechanism', r.status !== 0, (r.stdout + r.stderr).split('\n').find((l) => /fault: /.test(l))?.trim() ?? 'no fault named'); }],
     ['rest_param-paths', async (R, add) => { const r = await R.run('node', ['--test', path.join(here, 'pairs/rest_param/paths.test.mjs')]); const t = r.stdout + r.stderr; const pass = t.match(/ℹ pass (\d+)/), fail = t.match(/ℹ fail (\d+)/); add('runtime', 'rest_param/paths.test.mjs', 'drawn rest slot spread at every call boundary', r.status === 0, pass ? `${pass[1]} pass, ${fail ? fail[1] : '?'} fail` : t.trim().slice(-160)); }],
     // a run never ends without a verdict: a drained loop and a budget stop are ASK, exit 2; a wide record, a deep nesting and an `@/` alias get verdicts
     // an element's children read one way (kidsOf) by every reader: a single object or a string child is diffed, printed and
