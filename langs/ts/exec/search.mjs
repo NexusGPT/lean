@@ -415,7 +415,6 @@ export const MEMBER_KEYS = 16, MEMBER_VALUES = 4;
 const TEXT_KEEPS = new Set(['trim', 'trimStart', 'trimEnd', 'trimLeft', 'trimRight', 'toString', 'valueOf', 'normalize']);
 const CASE_FOLDS = { toLowerCase: 'lower', toLocaleLowerCase: 'lower', toUpperCase: 'upper', toLocaleUpperCase: 'upper' };
 const TYPEOF_TAGS = new Set(['string', 'number', 'boolean', 'object', 'function', 'undefined', 'symbol', 'bigint']);
-const OTHER_TEXTS = ['lean', 'zq', 'x9']; // the first one no literal of the entry holds or is held by
 const SKIP_MEMBERS = new Set(['length', 'constructor', '__proto__', 'prototype']); // a list's or a text's own length, the class reads (classTests): no member a move sets
 const literalOf = (e) => { e = stripRead(e); if (!e) return undefined; if (ts.isStringLiteralLike(e)) return e.text; if (ts.isNumericLiteral(e)) return Number(e.text); if (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(e.operand)) return -Number(e.operand.text); if (e.kind === ts.SyntaxKind.TrueKeyword) return true; if (e.kind === ts.SyntaxKind.FalseKeyword) return false; return undefined; };
 // the literal elements of a list or a Set written inline, or held by a const of the unit or of its file
@@ -507,12 +506,8 @@ export function comparedMembers(conds, unitNode, sf, near = { strings: [], numbe
       const x = v.type === 'string' ? strings[0] ?? 'lean' : numbers[0] ?? 1;
       if (!vs.some((y) => Object.is(y, x))) vs.push(x);
     }
-    // the other side of a text comparison: a string that equals, starts, ends and holds none of the entry's literals, so
-    // a member that must be a string (`typeof`, a truth test) takes the arm the literal does not (the literal's own arm
-    // may run into a call no test holds)
-    const texts = vs.filter((x) => typeof x === 'string' && x), other = texts.length ? OTHER_TEXTS.find((o) => !texts.some((t) => o.includes(t) || t.includes(o))) : undefined;
     const { values, ...at } = en;
-    return { ...at, values: other !== undefined ? [...vs.slice(0, MEMBER_VALUES - 1), other] : vs.slice(0, MEMBER_VALUES) };
+    return { ...at, values: vs.slice(0, MEMBER_VALUES) };
   }).filter((en) => en.values.length);
 }
 // (lane w9bf, design/w9bf-reach-limits.md) The loops of a unit that hold a changed line, each with the collection that
