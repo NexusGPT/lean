@@ -673,6 +673,56 @@ function installPrMocks(pm, g, vi, state, modules, env, ms) {
   });
 }
 
+// (lane hs-pr-test-mocks) the runners' mock objects, `vitest-mock-extended` and `jest-mock-extended` (one API; restated from
+// vitest-mock-extended 3.1.0 lib/index.cjs): `mock(impl = {}, opts)` is a proxy over `impl` whose member read the object
+// does not hold makes, holds and answers a spy (`calledWithFn`), `then` and the library's own marks excepted (so a mock
+// is no thenable); `mockDeep` makes each such member a mock of its own too; `fn.calledWith(...args)` answers the calls
+// whose arguments meet `args` (a matcher's `asymmetricMatch`, else identity) with a spy of their own, the latest given
+// first, the rest with the fallback; the matchers (`any()`, `anyString()`, …, `captor()`) are asymmetric matchers the
+// runner model's equality reads too; `mockClear` / `mockReset` walk the mock's spies. A test that names this API had
+// lean's package fake for it (a handle whose `.mockResolvedValue` is no spy's, n8n#41890). LEAN_BREAK=hs-pr-test-mocks-extended:
+// the package is lean's fake, as before
+function mockExtended(vi) {
+  const MATCH = Symbol('lean.matcher');
+  const matcher = (test, d) => ({ [MATCH]: true, [ASYM]: test, asymmetricMatch: test, toString: () => d, toAsymmetricMatcher: () => d });
+  const matches = (m, v) => (m && (m[MATCH] || typeof m.asymmetricMatch === 'function') ? !!m.asymmetricMatch(v) : v === m);
+  const calledWithFn = ({ fallbackMockImplementation: fallback } = {}) => {
+    const fn = vi.fn(fallback); let stack = [];
+    const check = (args) => { const hit = stack.find((s) => s.args.every((m, i) => matches(m, args[i]))); return hit ? hit.fn(...args) : fallback ? fallback(...args) : undefined; };
+    fn.calledWith = (...args) => { const f2 = vi.fn(fallback), impl = fn.getMockImplementation(); if (!impl || impl === fallback) { fn.mockImplementation((...a) => check(a)); stack = []; } stack.unshift({ args, fn: f2 }); return f2; };
+    return fn;
+  };
+  const handler = (opts) => ({
+    ownKeys: (o) => Reflect.ownKeys(o),
+    set: (o, p, v) => { o[p] = v; return true; },
+    get: (o, p) => {
+      if (!(p in o)) {
+        if (p === '_isMockObject' || p === '_isMockFunction' || p === 'then' || typeof p === 'symbol') return undefined; // a symbol is the model's own read (a spy's mark, an asymmetric matcher's)
+        if (opts?.useActualToJSON && p === 'toJSON') return JSON.stringify(o);
+        const fn = calledWithFn({ fallbackMockImplementation: opts?.fallbackMockImplementation });
+        if (opts?.deep && p !== 'calls') { o[p] = new Proxy(fn, handler(opts)); o[p]._isMockObject = true; } else o[p] = fn;
+      }
+      if (o instanceof Date && typeof o[p] === 'function') return o[p].bind(o);
+      return o[p];
+    },
+  });
+  const override = (obj, opts) => { const proxy = new Proxy(obj, handler(opts)); for (const name of Object.keys(obj)) proxy[name] = typeof obj[name] === 'object' && obj[name] !== null ? override(obj[name], opts) : obj[name]; return proxy; };
+  const mock = (impl = {}, opts) => { impl._isMockObject = true; return override(impl, opts); };
+  const walk = (m, how) => { for (const k of Object.keys(m)) { const v = m[k]; if (v === null || v === undefined) continue; if (v._isMockObject) walk(v, how); if (v._isMockFunction && how in v) v[how](); } if (!m._isMockObject) return m[how](); };
+  const captor = () => { const c = { values: [], value: undefined, [MATCH]: true, toString: () => 'captor' }; c.asymmetricMatch = (v) => { c.value = v; c.values.push(v); return true; }; c[ASYM] = c.asymmetricMatch; return c; };
+  const api = {
+    mock, mockDeep: (a, b) => { const [opts, impl] = a && typeof a === 'object' && (typeof a.fallbackMockImplementation === 'function' || a.funcPropSupport === true) ? [a, b] : [{}, a]; return mock(impl, { deep: true, fallbackMockImplementation: opts.fallbackMockImplementation }); },
+    mockFn: () => calledWithFn(), calledWithFn, mockClear: (m) => walk(m, 'mockClear'), mockReset: (m) => walk(m, 'mockReset'), mocked: (x) => x, mockedFn: (x) => x, captor,
+    any: () => matcher(() => true, 'any()'), anyBoolean: () => matcher((v) => typeof v === 'boolean', 'anyBoolean()'), anyNumber: () => matcher((v) => typeof v === 'number' && !Number.isNaN(v), 'anyNumber()'),
+    anyString: () => matcher((v) => typeof v === 'string', 'anyString()'), anyFunction: () => matcher((v) => typeof v === 'function', 'anyFunction()'), anySymbol: () => matcher((v) => typeof v === 'symbol', 'anySymbol()'),
+    anyObject: () => matcher((v) => typeof v === 'object' && v !== null, 'anyObject()'), anyArray: () => matcher((v) => Array.isArray(v), 'anyArray()'), anyMap: () => matcher((v) => v instanceof Map, 'anyMap()'), anySet: () => matcher((v) => v instanceof Set, 'anySet()'),
+    isA: (C) => matcher((v) => v instanceof C, 'isA()'), arrayIncludes: (x) => matcher((v) => Array.isArray(v) && v.includes(x), 'arrayIncludes()'), setHas: (x) => matcher((v) => v instanceof Set && v.has(x), 'setHas()'), mapHas: (x) => matcher((v) => v instanceof Map && v.has(x), 'mapHas()'),
+    objectContainsKey: (k) => matcher((v) => typeof v === 'object' && v !== null && v[k] !== undefined, 'objectContainsKey()'), objectContainsValue: (x) => matcher((v) => typeof v === 'object' && v !== null && Object.values(v).includes(x), 'objectContainsValue()'),
+    notNull: () => matcher((v) => v !== null, 'notNull()'), notUndefined: () => matcher((v) => v !== undefined, 'notUndefined()'), notEmpty: () => matcher((v) => v !== null && v !== undefined && v !== '', 'notEmpty()'), matches: (f) => matcher(f, 'matches()'),
+  };
+  return new Proxy(api, { get: (t, k) => (typeof k === 'symbol' ? undefined : Object.hasOwn(t, k) ? t[k] : k === 'default' ? t : () => { throw new Gap(`${String(k)} of the runner's mock objects`); }) });
+}
+
 // (lane hs-runner-manifest, design/hs-runner-manifest.md) node:test's `mock`, the part lean's own proposed test writes
 // (new-test.mjs stubsOf under node:test's module mocks): `mock.fn(original?, implementation?)`, whose context counts its calls
 // (`callCount()`, `calls[k].arguments`, `.result`, `.error`, `.this`) and takes an implementation for the call at an index
@@ -773,6 +823,7 @@ function makeRunner(state, mocks = false, pr = false) {
   modules['node:test'] = { ...api, default: test, ...(mocks && !broken('hs-runner-manifest-mocks') ? { mock: nodeMock(vi, modules) } : {}) };
   for (const m of ['node:assert', 'assert', 'node:assert/strict', 'assert/strict']) modules[m] = { ...assert, default: assert };
   modules.qunit = { ...QUnit, default: QUnit };
+  if (pr && !broken('hs-pr-test-mocks-extended')) { const x = mockExtended(vi); for (const m of ['vitest-mock-extended', 'jest-mock-extended']) modules[m] = x; } // (lane hs-pr-test-mocks) the runners' mock objects
   return { api, modules, root };
 }
 
@@ -892,7 +943,7 @@ export async function runTests({ candidate, aliases = [], unit, testFiles, texts
       loaded = await load(file, env, { allow: new Set([file]), globals: observe ? { ...runner.api, [observe.slot]: observe.api } : runner.api, modules: runner.modules, onContext: (g) => { state.global = g; if (mocks || pr) settableStatics(g, 'AbortSignal'); if (pm && (pm.specs.length || pm.hoisted)) installPrMocks(pm, g, runner.api.vi, state, runner.modules, env, Math.max(ms * 5, 5000)); }, onReset: (reset) => { state.resetModules = reset; } });
     }
     catch (e) { if (e instanceof Gap) { cover(file, `not modelled: ${e.gap}`); summary.notModelled++; continue; } cover(file, `the test file did not load: ${String(e?.message ?? e).slice(0, 200)}`); continue; }
-    const replaced = pr && sel.mock ? [...new Set([...text.matchAll(new RegExp(MOCKS.source, 'g'))].map((m) => m[0].replace(/\s+/g, '')))] : null;
+    const replaced = !pr ? [] : [...new Set([...text.matchAll(new RegExp(MOCKS.source, 'g'))].map((m) => m[0].replace(/\s+/g, '')).concat(/['"]((?:vitest|jest)-mock-extended)['"]/.exec(text)?.[1] ?? []))]; // (lane hs-pr-test-mocks) the runner API the file replaced through, the mock objects' package too
     if (pm) { const missed = [...pm.targets].find(([, t]) => t.file && loaded.graph?.includes(t.file)); if (missed) { cover(file, `not modelled: a module mock of ${missed[0]} that an importer of the graph does not meet (the module loaded as itself)`); summary.notModelled++; continue; } }
     // (lane hs-pr-test-mocks) the trace read as the runner's process holds it: a variable of `process.env` the run wrote
     // itself (the test's `vi.stubEnv` or assignment, the unit's own write, a hoisted callback's), or the test configuration
@@ -974,7 +1025,7 @@ export async function runTests({ candidate, aliases = [], unit, testFiles, texts
       summary.failed++;
       if (observe) continue; // an observation judges no test: the calls it made are its record
       const e = outcome.failed;
-      records.push({ kind: 'new:test', file: path.basename(file), test: t.name, error: e instanceof Failure ? { assertion: e.message } : e && typeof e === 'object' && typeof e.message === 'string' ? { name: String(e.name ?? 'Error'), message: render(e.message.slice(0, 300)) } : render(e), claim: own ? 'this test, which the unit registers (a callback a test-runner call is handed), fails when its file runs under lean\'s runner model, the run asking nothing of the world' : 'this test, which the PR adds and which names the unit, fails when run against the candidate (under lean\'s runner model, the run asking nothing of the world)', ...(replaced ? { replaces: replaced } : {}) }); // (lane hs-pr-test-mocks) what the file replaced through the runner's API, each restated
+      records.push({ kind: 'new:test', file: path.basename(file), test: t.name, error: e instanceof Failure ? { assertion: e.message } : e && typeof e === 'object' && typeof e.message === 'string' ? { name: String(e.name ?? 'Error'), message: render(e.message.slice(0, 300)) } : render(e), claim: own ? 'this test, which the unit registers (a callback a test-runner call is handed), fails when its file runs under lean\'s runner model, the run asking nothing of the world' : 'this test, which the PR adds and which names the unit, fails when run against the candidate (under lean\'s runner model, the run asking nothing of the world)', ...(replaced.length ? { replaces: replaced } : {}) }); // (lane hs-pr-test-mocks) what the file replaced through the runner's API, each restated
     }
     const gaps = selected.filter((x) => x.gap), worlds = selected.filter((x) => x.world), unsettled = selected.filter((x) => x.unsettled);
     if (gaps.length) cover(file, `not modelled: ${[...new Set(gaps.map((x) => x.gap))].slice(0, 3).join(', ')}`, gaps.length);
