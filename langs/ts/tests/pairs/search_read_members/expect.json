@@ -1,0 +1,28 @@
+{
+  "why": "(lane hs-pass-bounded, design/hs-pass-bounded.md) A hunk proposal at a read site of a local's member (`link.at`: the read's holder is a local, no parameter path hunkProposals could name) reached an input only where the run's read took a world answer or a drive argument (run.mjs readPlace); a member of a plain object the input holds has no such place, so the values the two sides disagree on (`''`, `false`, `NaN` for `x || 0` against `x ?? 0`) never reached it. Now its primitive values join the compared members at the member's name (exec/search.mjs searchPlan, changesOf `members`), so a plain object of no declared shape the read took them from holds them. sourcesOf reads `link.at || 0` (candidate `?? 0`) on the entry's link, an `unknown` the draws make an object of no `at`: PASS-bounded on c2be3f5677 (270 tries, the records agree on the input that completes line 14) and under LEAN_BREAK=hs-pass-bounded-read-members or hs-pass-bounded-members. With the rule the search sets the link's `at` to a value the two sides disagree on and the source read differs: WITNESS (source: search).",
+  "laneBOnly": true,
+  "scope": [],
+  "equal": {},
+  "b": {
+    "sourcesOf": "WITNESS"
+  },
+  "bUnder": {
+    "LEAN_BREAK=hs-pass-bounded-read-members": {
+      "sourcesOf": "PASS-bounded"
+    }
+  },
+  "break": [
+    {
+      "mechanism": "hs-pass-bounded-read-members",
+      "b": {
+        "sourcesOf": "PASS-bounded"
+      }
+    },
+    {
+      "mechanism": "hs-pass-bounded-members",
+      "b": {
+        "sourcesOf": "PASS-bounded"
+      }
+    }
+  ]
+}

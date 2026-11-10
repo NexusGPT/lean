@@ -1,0 +1,28 @@
+{
+  "why": "(lane hs-pass-bounded, design/hs-pass-bounded.md) A target condition reads a local (`ref === undefined`) whose declaration is a `?:` on a test no target names (`item.json.ref && typeof item.json.ref === 'object'`): the target's outcome is decided there, and the member that test compares is the one that moves the target. The tests that decide a target condition's locals (exec/search.mjs decidingTests, READ_HOPS locals deep) are read for compared members as a target condition is, and those members reach the pair path's search (searchPlan near.members; changesOf `members`). failedLinks pushes a failed entry's link only when the run has origins and the entry's data (a `Record<string, unknown>`, its keys drawn) holds a reference object; no draw keys the data `ref` and no change of the search sets it: PASS-bounded on c2be3f5677 (750 tries, line 13 never false) and under LEAN_BREAK=hs-pass-bounded-deciding or hs-pass-bounded-members. With the rule the search sets `json.ref` to an object on a failed entry and the changed push runs: WITNESS (source: search).",
+  "laneBOnly": true,
+  "scope": [],
+  "equal": {},
+  "b": {
+    "failedLinks": "WITNESS"
+  },
+  "bUnder": {
+    "LEAN_BREAK=hs-pass-bounded-deciding": {
+      "failedLinks": "PASS-bounded"
+    }
+  },
+  "break": [
+    {
+      "mechanism": "hs-pass-bounded-deciding",
+      "b": {
+        "failedLinks": "PASS-bounded"
+      }
+    },
+    {
+      "mechanism": "hs-pass-bounded-members",
+      "b": {
+        "failedLinks": "PASS-bounded"
+      }
+    }
+  ]
+}

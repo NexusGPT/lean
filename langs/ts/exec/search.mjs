@@ -510,6 +510,58 @@ export function comparedMembers(conds, unitNode, sf, near = { strings: [], numbe
     return { ...at, values: vs.slice(0, MEMBER_VALUES) };
   }).filter((en) => en.values.length);
 }
+// (lane hs-pass-bounded, design/hs-pass-bounded.md) the tests that decide a value a target condition reads: a target
+// condition reads a local (`pairedItemData === undefined`) whose declaration or assignment in the unit is a `?:` (its
+// test decides which arm the local holds) or an `&&`/`||` (its left operand decides) — `const p = item.pairedItem &&
+// typeof item.pairedItem === 'object' ? … : undefined` — so the target's outcome is decided by a test no target names,
+// and its compared members (comparedMembers) are those that move the target. The locals the tests' arms read are
+// followed in turn, READ_HOPS deep; DECIDING_TESTS at most, in source order. Syntax only. The pair path's plan only
+// (searchPlan). LEAN_BREAK=hs-pass-bounded-deciding: none
+export const DECIDING_TESTS = 16;
+const DECIDING_OPS = new Set([ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken]);
+export function decidingTests(conds, unitNode) {
+  if (broken('hs-pass-bounded-deciding') || !conds.length || !unitNode) return [];
+  const out = [], seen = new Set();
+  const namesIn = (n, acc = new Set()) => { if (ts.isIdentifier(n) && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n)) acc.add(n.text); if (!ts.isFunctionLike(n)) ts.forEachChild(n, (m) => { namesIn(m, acc); }); return acc; }; // (forEachChild stops at a callback's truthy result)
+  const testsOf = (e, d) => {
+    e = stripRead(e);
+    if (!e) return;
+    if (ts.isConditionalExpression(e)) { if (!out.includes(e.condition)) out.push(e.condition); testsOf(e.whenTrue, d); testsOf(e.whenFalse, d); for (const x of namesIn(e.whenTrue, namesIn(e.whenFalse))) follow(x, d + 1); }
+    else if (ts.isBinaryExpression(e) && DECIDING_OPS.has(e.operatorToken.kind)) { if (!out.includes(e.left)) out.push(e.left); testsOf(e.right, d); for (const x of namesIn(e.right)) follow(x, d + 1); }
+    else if (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken) { testsOf(e.left, d); testsOf(e.right, d); }
+    else if (ts.isIdentifier(e)) follow(e.text, d + 1);
+  };
+  const follow = (name, d) => {
+    if (d > READ_HOPS || seen.has(name)) return;
+    seen.add(name);
+    const holds = (n) => {
+      if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === name && n.initializer) testsOf(n.initializer, d);
+      if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(n.left) && n.left.text === name) testsOf(n.right, d);
+      if (n === unitNode || !ts.isFunctionLike(n)) ts.forEachChild(n, holds);
+    };
+    holds(unitNode);
+  };
+  for (const c of conds) for (const x of namesIn(c)) follow(x, 1);
+  return out.slice(0, DECIDING_TESTS);
+}
+// the compared members of the tests that decide the target conditions' locals (decidingTests), for the side of `sf`
+// whose targets are `targets` (`<k>T` / `<k>F`, unitBranches), joined to the side's own entries: a key the side holds
+// gains the new values, MEMBER_VALUES at most; MEMBER_KEYS entries at most
+function decidedMembers(sf, unit, table, targets, own, near) {
+  const u = topLevelFunctions(sf).get(unit), node = u && (u.node ?? u.fn);
+  if (!node || broken('hs-pass-bounded-deciding')) return own;
+  const ks = new Set(targets.map((t) => Number(t.slice(0, -1))));
+  const conds = table.filter((e) => ks.has(e.k)).map((e) => conditionAt(node, e.cs, e.ce)).filter(Boolean);
+  const extra = comparedMembers(decidingTests(conds, node), node, sf, near);
+  if (!extra.length) return own;
+  const out = own.map((m) => ({ ...m, values: [...m.values] }));
+  for (const m of extra) {
+    const en = out.find((x) => x.key === m.key && x.param === m.param);
+    if (!en) { if (out.length < MEMBER_KEYS) out.push(m); continue; }
+    for (const v of m.values) if (en.values.length < MEMBER_VALUES && !en.values.some((y) => JSON.stringify(y) === JSON.stringify(v))) en.values.push(v);
+  }
+  return out;
+}
 // (lane w9bf, design/w9bf-reach-limits.md) The loops of a unit that hold a changed line, each with the collection that
 // drives it read as a chain from a parameter (`for (const x of p.items)`, `for (i = 0; i < p.items.length; i++)`, a
 // while on `i < xs.length`) and the counts it should reach: each number a condition inside the loop compares on the way
@@ -1050,6 +1102,10 @@ export function searchPlan(parent, candidate, unit, readText, { reach = false, r
   const strings = [...new Set([...bC.literals.strings, ...bP.literals.strings])], numbers = [...new Set([...bC.literals.numbers, ...bP.literals.numbers])];
   const loops = [...bC.loops, ...bP.loops.filter((l) => !bC.loops.some((x) => JSON.stringify(x.at) === JSON.stringify(l.at)))]; // (lane w9bf) the loops a changed line sits in, either version
   const near = { strings: [...new Set([...bC.literals.near.strings, ...bP.literals.near.strings])], numbers: [...new Set([...bC.literals.near.numbers, ...bP.literals.near.numbers])], inner: [...new Set([...(bC.literals.near.inner ?? []), ...(bP.literals.near.inner ?? [])])], truths: [...new Set([...(bC.literals.near.truths ?? []), ...(bP.literals.near.truths ?? [])])], owns: [...new Set([...(bC.literals.near.owns ?? []), ...(bP.literals.near.owns ?? [])])], classes: [...(bC.literals.near.classes ?? []), ...(bP.literals.near.classes ?? []).filter((t) => !(bC.literals.near.classes ?? []).some((x) => x.key === t.key && x.cls === t.cls))], pairs: [...(bC.literals.near.pairs ?? []), ...(bP.literals.near.pairs ?? []).filter((t) => !(bC.literals.near.pairs ?? []).some((x) => JSON.stringify(x) === JSON.stringify(t)))] };
+  // (lane hs-pass-bounded, design/hs-pass-bounded.md) the compared members (lane hs-compared-members) on the pair path too:
+  // each side's, with those of the tests that decide its target conditions' locals (decidedMembers), the candidate's
+  // first. LEAN_BREAK=hs-pass-bounded-members: none (the pair path's plan dropped them before)
+  if (!broken('hs-pass-bounded-members')) { const mC = decidedMembers(sfC, unit, tables.C, bC.targets, bC.literals.near.members ?? [], { strings: bC.literals.near.strings, numbers: bC.literals.near.numbers }), mP = decidedMembers(sfP, unit, tables.P, bP.targets, bP.literals.near.members ?? [], { strings: bP.literals.near.strings, numbers: bP.literals.near.numbers }); near.members = [...mC, ...mP.filter((t) => !mC.some((x) => JSON.stringify(x) === JSON.stringify(t)))].map((m) => ({ ...m, values: [...m.values] })); }
   const statementOf = (tag) => { const [side, rest] = tag.split(':'); const r = reachOf[side][Number(rest.slice(1))]; return { side: side === 'P' ? 'parent' : 'candidate', line: r.line, endLine: r.endLine, statement: r.text }; };
   const describe = (tag) => { const [side, rest] = tag.split(':'); if (side === 'X') { const x = splits.find((y) => y.tag === tag); return { side: 'both', line: tables.P[x.p].cond[0], condition: `${tables.P[x.p].text} / ${tables.C[x.c].text}`, outcome: 'split' }; } if (rest.startsWith('s')) return statementOf(tag); const k = Number(rest.slice(0, -1)); const e = tables[side][k]; return { side: side === 'P' ? 'parent' : 'candidate', line: e.cond[0], condition: e.text, outcome: rest.slice(-1) }; };
   // the value sites are the unit's (the world search, w9l); the pair's probes are cached across its units (w9i), so each unit's plan holds its own copy of the file entries
@@ -1073,6 +1129,19 @@ export function searchPlan(parent, candidate, unit, readText, { reach = false, r
   // two sides disagree on, on the input paths they read; each with the targets of its hunk (the inputs that ran it)
   let proposals = [];
   if (!broken('w9dk-hunk-proposals')) { try { const uP = topLevelFunctions(sfP).get(unit), uC = topLevelFunctions(sfC).get(unit), hp = hunkProposals({ parent: { sf: sfP, unit: uP }, candidate: { sf: sfC, unit: uC } }, ch.hunks, (h, id) => hunks[id].unit); proposals = hp.map((p) => ({ ...p, targets: targets.filter((t) => hunksOfTarget(t).includes(p.hunk)) })); planFiles[path.resolve(parent)].reads = hp.reads.parent; planFiles[path.resolve(candidate)].reads = hp.reads.candidate; } catch { proposals = []; } } // (lane hs-proposal-reach) the read sites each side's file probes (run.mjs compileWithSites, readMarks)
+  // (lane hs-pass-bounded, design/hs-pass-bounded.md) a hunk proposal at a read site of a local's member (`['@',
+  // 'pairedItemData.input']`: the read's holder is no parameter path hunkProposals could name) reaches an input only
+  // where the run's read took a world answer or a drive argument (changesOf `reads`, run.mjs readPlace); a member of a
+  // plain object the input holds has no such place. Its primitive values join the compared members at the member's name
+  // (changesOf `members`: set where the declared type says nothing of the member), so the object the read took them
+  // from can hold them. LEAN_BREAK=hs-pass-bounded-read-members: none
+  if (!broken('hs-pass-bounded-read-members') && !broken('hs-pass-bounded-members')) for (const p of proposals) {
+    const m = p.at?.[0] === '@' && typeof p.at[1] === 'string' ? /\.([A-Za-z_$][\w$]*)$/.exec(p.at[1]) : null, x = p.value;
+    if (!m || x === ABSENT || (x !== null && typeof x === 'object') || typeof x === 'function' || SKIP_MEMBERS.has(m[1]) || Object.hasOwn(Object.prototype, m[1])) continue;
+    let en = near.members.find((e) => e.key === m[1]);
+    if (!en) { if (near.members.length >= MEMBER_KEYS) continue; en = { key: m[1], values: [] }; near.members.push(en); }
+    if (en.values.length < MEMBER_VALUES && !en.values.some((y) => Object.is(y, x))) en.values.push(x);
+  }
   const guardsOff = [...paramGuards(sfP, unit, tables.P).map((g) => ({ ...g, tag: `P:${g.k}` })), ...paramGuards(sfC, unit, tables.C).map((g) => ({ ...g, tag: `C:${g.k}` }))]; // (lane hs-search-depth) the guards on a parameter, either side
   return { files: planFiles, callees, targets, statements, guardsOff, literals: { strings, numbers, near, loops, proposals }, conversions, changed: { parent: ch.parent.size, candidate: ch.candidate.size }, changedLines: ch, splits: splits.map((x) => x.tag), withSplits, values: { parent: values.P.length, candidate: values.C.length }, describe, statementOf, hunks, hunkOf, hunksOfTarget };
 }
