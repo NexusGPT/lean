@@ -261,6 +261,7 @@ export function selectUnits(changedFiles, opts = {}) {
     if (!CODE.test(file.file) && !JS.test(file.file)) return [];
     // a unit present at the parent and absent at the head is a row of its own, whatever else the file's reading does
     const removed = (file.removed ?? []).map((u) => ({ unit: { ...u, file: file.file }, decision: 'removed', reason: 'present at the parent, absent at the head' }));
+    if (file.unread) return [...(file.units ?? []).map((u) => ({ unit: { ...u, file: file.file }, decision: 'skipped', reason: 'budget' })), ...removed]; // (lane hs-speed-units) a file the load did not read inside the run's time budget
     if (file.error) return [...(file.units?.length ? file.units.map((u) => ({ ...u, file: file.file })) : file.removed?.length ? [] : [stub]).map((unit) => ({ unit, decision: 'failed', reason: 'loader' })), ...removed];
     return [...(file.units ?? []).map((u) => ({
       unit: { ...u, file: file.file },
@@ -329,7 +330,7 @@ function removedUnits(rel, parentText, headText) {
 }
 
 // Read the change set before selection. Files outside code and secret names need no contents.
-function changedFiles(opts, temps, ledger) {
+function changedFiles(opts, temps, ledger, over = () => false) {
   const { repo, base, head = 'WORKTREE', filesRoot, project = true } = opts;
   const listed = unitFilter(opts.units); // the units --units names (changedUnits lints no other)
   const refs = [base, ...(head === 'WORKTREE' ? [] : [head])];
@@ -384,7 +385,19 @@ function changedFiles(opts, temps, ledger) {
   // the head side is read once: one program per tsconfig with every changed file as a root; a file that cannot load in it is
   // a loader row by itself, and the others keep their reading (their lint, their cache key and their advice share it)
   const readings = pending.length ? phase('head-reading', pending.map(({ rel, text }) => [rel, hash(text)]), () => sharedReadings(pending.map(({ entry }) => entry.headFile), project)) : new Map();
+  // (lane hs-speed-units, design/hs-speed-units.md) the run's time budget holds in the load too: once it is spent, the
+  // files left are not read (the lint of a file is most of the load: cline#14117's 59 files spent the whole budget cold,
+  // and the supervisor killed the worker with no row committed); their units are the ledger's, each skipped:budget
+  // with the reason, and the run's stop says it came in the load. LEAN_BREAK=hs-speed-load-budget: every file is read
+  let read = 0;
   phase('lint', listed ? opts.units : null, () => { for (const { entry, rel, text, ranges } of pending) {
+    if (over()) {
+      entry.unread = `not read: the run's time budget ran out in its load, at changed file ${read + 1} of ${pending.length}`;
+      const seen = new Set();
+      entry.units = ledger.edits.filter(e => e.file === rel && e.primary.kind === 'unit').flatMap(e => e.links).filter(l => l.file === rel && !seen.has(l.unit) && seen.add(l.unit)).map(l => ({ name: l.unit, start: l.start, end: l.end, findings: [] }));
+      continue;
+    }
+    read++;
     try {
       const shared = readings.get(path.resolve(entry.headFile));
       if (shared?.error) throw new Error(shared.error);
@@ -656,7 +669,9 @@ async function prWorker(opts) {
   try {
     rows.ledger = phase('ledger', { base, head }, () => routeChanges(buildChangeManifest(opts)));
     if (rows.ledger.id !== opts.expectedLedgerId) throw new Error('change frame moved before dispatch');
-    const files = phase('changed-files', null, () => changedFiles(opts, temps, rows.ledger));
+    const loadOver = clock && !broken('hs-speed-load-budget') ? () => clock.over(timeBudget) : () => false;
+    const files = phase('changed-files', null, () => changedFiles(opts, temps, rows.ledger, loadOver));
+    const unread = files.filter((e) => e.unread).length;
     rows.linted = files.reduce((n, e) => n + (e.linted ?? 0), 0); // the units whose lint the run read (changedUnits `wanted`)
     // the test files the PR adds or changes (a unit no parent holds is checked against its declaration, and a test the PR
     // adds that names it is part of that declaration: exec/new-tests.mjs, design/w1h-new-units.md); each by its head text,
@@ -677,7 +692,7 @@ async function prWorker(opts) {
     // (lane w9ca) the files whose typed reading a row reads: a file holding a unit the run checks or refuses (its rows,
     // the search for its callers, its nested rows); the reading decides no other (typed.mjs `wanted`)
     const wanted = new Set(selected.filter((x) => x.decision === 'check' || x.decision === 'refused').map((x) => x.unit.file));
-    const compared = files.filter((e) => e.baseFile && e.headFile && !e.deleted && !e.error && !e.binary);
+    const compared = files.filter((e) => e.baseFile && e.headFile && !e.deleted && !e.error && !e.binary && !e.unread); // a file the load left unread has no row the typed reading decides
     const typedChanges = opts.preview || !compared.length ? [] : compared.map((e) => ({ rel: e.file, parent: fs.readFileSync(e.baseFile, 'utf8'), head: fs.readFileSync(e.headFile, 'utf8'),
       units: (e.units ?? []).map((u) => u.name).filter((name) => name !== MODULE_UNIT && name !== TYPES_UNIT) }));
     const typed = !typedChanges.length ? new Map() : phase('typed', { parent: typedChanges.map((c) => [c.rel, hash(c.parent)]), head: typedChanges.map((c) => [c.rel, hash(c.head)]), units: typedChanges.map((c) => [c.rel, c.units]), wanted: [...wanted].sort() },
@@ -714,7 +729,7 @@ async function prWorker(opts) {
       for (const item of intake) {
         const u = item.unit;
         const index = rows.length;
-        rows.push({ editIds: unitRoutes.filter(e => e.file === rel && e.links.some(link => link.unit === u.name)).map(e => e.id), file: rel, unit: u.name, lines: [u.start, u.end], coverage: item.decision === 'check' ? 'pending' : item.decision === 'removed' ? 'removed' : `${item.decision}:${item.reason}`, decision: item.decision, ...(u.enclosingUnit ? { 'covered-by': u.enclosingUnit } : {}), verdict: null, reason: item.decision === 'removed' ? item.reason : entry.error ?? u.error ?? item.reason, advice: [] });
+        rows.push({ editIds: unitRoutes.filter(e => e.file === rel && e.links.some(link => link.unit === u.name)).map(e => e.id), file: rel, unit: u.name, lines: [u.start, u.end], coverage: item.decision === 'check' ? 'pending' : item.decision === 'removed' ? 'removed' : `${item.decision}:${item.reason}`, decision: item.decision, ...(u.enclosingUnit ? { 'covered-by': u.enclosingUnit } : {}), verdict: null, reason: item.decision === 'removed' ? item.reason : entry.unread ?? entry.error ?? u.error ?? item.reason, advice: [] });
         if (!opts.preview && !u.enclosingUnit && (item.decision === 'check' || item.decision === 'refused')) changed.push({ entry, u, index });      }
       if (opts.preview || !units.length || !entry.baseFile || entry.deleted) continue;
       // the module unit and the types unit have no caller; a file whose emit is byte-equal changes no caller's run
@@ -748,7 +763,7 @@ async function prWorker(opts) {
     if (toolVersions) rows.leanVersion = toolVersions.leanVersion; // the certificate names the lean it came from, 'unknown' included
     if (toolVersions) rows.identity = runIdentity({ base: git(repo, ['rev-parse', base]).trim(), head: head === 'WORKTREE' ? head : git(repo, ['rev-parse', head]).trim(),
       unitSet: [...new Map([...selected.map(({ unit }) => ({ file: unit.file, unit: unit.name })), ...order.map(({ entry, u }) => ({ file: entry.file, unit: u.name }))].map((u) => [JSON.stringify(u), u])).values()], ...toolVersions });
-    rows.stop = { reason: 'none', reached: 0, total: order.length };
+    rows.stop = { reason: unread ? clock.stopReason('time-budget', timeBudget) : 'none', reached: 0, total: order.length, ...(unread ? { inLoad: true, filesUnread: unread } : {}) }; // a load that spent the budget runs no unit
     // the parent side is read once as well: one program per tsconfig over the materialised base files the run reads
     const baseFiles = [...new Set(order.map(({ entry }) => entry.baseFile).filter(Boolean))];
     const baseReadings = order.length ? phase('base-reading', { parent: textsOf(baseFiles) }, () => sharedReadings(baseFiles, project)) : new Map();

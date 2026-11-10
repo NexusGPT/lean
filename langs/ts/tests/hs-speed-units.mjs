@@ -11,6 +11,8 @@
 //   hs-speed-runner-slot    exec/run.mjs boundedChild: a unit no parent holds gives the pool's slot up while its runner
 //                           child runs (three such units, --unit-jobs 3: two or more children out at once)
 //   hs-speed-pool-deadline  pr.mjs prReport: under a time budget the worker's deadline leaves room for the pool's units
+//   hs-speed-load-budget    pr.mjs changedFiles: a load past the run's time budget reads no further file; their units
+//                           are skipped:budget ('not read: ...') and the stop says it came in the load
 //   hs-speed-side-names     exec/run.mjs nameOf: a module unit whose two sides are a pull request's temporary copies
 //                           (.lean_base_<pid>_m.js, .lean_head_<pid>_m.js) and whose export is a state cell it never sets
 //                           is not a WITNESS made of the copies' names
@@ -26,7 +28,7 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const lean = path.join(here, '..');
 const BREAKS = { 'hs-speed-unstarted': 'unstarted', 'hs-speed-nested-commit': 'nested', 'hs-speed-report-rows': 'report-rows', 'hs-speed-row-bound': 'row-bound',
-  'hs-speed-runner-slot': 'runner-slot', 'hs-speed-pool-deadline': 'pool-deadline', 'hs-speed-side-names': 'side-names' };
+  'hs-speed-runner-slot': 'runner-slot', 'hs-speed-pool-deadline': 'pool-deadline', 'hs-speed-side-names': 'side-names', 'hs-speed-load-budget': 'load-budget' };
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hs-speed-units-'));
 const git = (cwd, args) => { const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }); if (r.status !== 0) throw new Error(`git ${args[0]}: exit ${r.status}: ${r.stderr}`); return r.stdout.trim(); };
 function repo(name, files, edit) {
@@ -104,6 +106,12 @@ async function checks() {
   // the worker's deadline under a time budget of 10 s, units of 5 s and lane A of 5 s, three at once: 10 + 3 x 10 + 60 s
   const dl = prRun(added, now, { args: ['--unit-jobs', '3', '--time-budget', '10', '--unit-seconds', '5'] });
   out.push({ check: 'pool-deadline', ok: dl.worker?.timeoutMs === 100000, detail: `the worker's deadline ${dl.worker?.timeoutMs} ms (want 100000 = 10 + 3 x (5 + 5) + 60 s)` });
+
+  // a time budget of 0 s: the load reads no changed file, every unit is skipped:budget for it, and the run stops in its load
+  const zero = prRun(mixed, now, { args: ['--unit-jobs', '1', '--time-budget', '0'] });
+  const units = zero.rows.filter((r) => ['inner', 'last', owner, '(module)'].includes(r.unit));
+  out.push({ check: 'decisions', ok: units.length === 4 && units.every((r) => r.coverage === 'skipped:budget') && /^time-budget/.test(zero.report?.stop?.reason ?? ''), detail: `budget 0: ${units.map((r) => `${r.unit} ${r.coverage}`).join(', ')}; stop ${zero.report?.stop?.reason}` });
+  out.push({ check: 'load-budget', ok: units.length === 4 && units.every((r) => /^not read: the run's time budget ran out in its load/.test(r.reason ?? '')) && zero.report?.stop?.inLoad === true, detail: `budget 0: reasons ${JSON.stringify([...new Set(units.map((r) => r.reason))])}, stop in the load ${zero.report?.stop?.inLoad}` });
 
   // a module unit of a pull request's two temporary copies, its export a state cell it never sets
   const names = path.join(tmp, 'names'); fs.mkdirSync(names, { recursive: true });
