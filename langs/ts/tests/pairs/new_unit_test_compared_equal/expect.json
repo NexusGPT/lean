@@ -1,0 +1,27 @@
+{
+ "why": "lane hs-compared-members (design/hs-compared-members.md): a member a target condition compares with a literal or a type, on an input whose declared type says nothing of it, so no draw holds it and the writer's search had no move. `m.channel === 'billing'` on `message: unknown`: before (032bc9b9df) 3 cases, line 10 unreached, 11/14 mutants (the literal's own `string` mutant survives), search `recipes []`; now `arg0.channel set \"billing\"`, 6/6 statements, 14/14 mutants. LEAN_BREAK=hs-compared-members: the member is no move, the statements behind the condition unreached (red).",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "routeOf",
+   "verdict": "NEW",
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "statements": {
+      "missed": [],
+      "unreached": []
+     },
+     "mutants": {
+      "planted": 14,
+      "killed": 14
+     },
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  }
+ ]
+}

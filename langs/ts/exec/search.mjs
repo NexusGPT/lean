@@ -244,7 +244,7 @@ export function unitBranches(sf, unit, table, changed, reach = [], guards = fals
     if (ranges.length) lit(node);
   }
   const condNodes = conds.map(([a, b]) => conditionAt(node, a, b)).filter(Boolean);
-  return { targets, owned, statements, loops: loopsOf(sf, node, changed), literals: { strings: [...strings], numbers: [...numbers], near: { strings: [...near.strings], numbers: [...near.numbers], inner: [...inner], truths: truthKeys(condNodes), owns: ownKeys(condNodes), classes: classTests(condNodes, node), pairs: readRelations(condNodes, node, sf) } } };
+  return { targets, owned, statements, loops: loopsOf(sf, node, changed), literals: { strings: [...strings], numbers: [...numbers], near: { strings: [...near.strings], numbers: [...near.numbers], inner: [...inner], truths: truthKeys(condNodes), owns: ownKeys(condNodes), members: comparedMembers(condNodes, node, sf, { strings: [...near.strings], numbers: [...near.numbers] }), classes: classTests(condNodes, node), pairs: readRelations(condNodes, node, sf) } } };
 }
 // (lane hs-guard-shapes, design/hs-guard-shapes-class-answers.md) the class tests of the target conditions: `x
 // instanceof C`, `x.constructor === C` (`!==`, `==`, `!=`), C a name or a chain of names. Each as { key, cls }: `key`
@@ -396,6 +396,119 @@ export function truthKeys(conds) {
   };
   for (const c of conds) visit(c);
   return [...out];
+}
+// (lane hs-compared-members, design/hs-compared-members.md) the members a target condition compares with a literal or a
+// type, and the values that decide each comparison: `x.k === L` (`!==`, `==`, `!=`; a `switch` on it with each case's
+// literal) L; `typeof x.k === 'T'` a value of T (one the condition compares x.k with, else a string or number literal of
+// the target conditions, else `'lean'`/1, `true`, `{}`); `[L1, L2].includes(x.k)`, `new Set([...]).has(x.k)` (the list
+// or Set inline or a const of the file) its elements; `x.k.startsWith(L)`, `endsWith(L)`, `includes(L)` L; `x.k < N`
+// (`<=`, `>`, `>=`, either side) N, N - 1, N + 1; `Array.isArray(x.k)` `[]`; a predicate `is…(x.k)` by its name (`isArray`
+// `[]`, `isString` a string, `isNumber`/`isFinite`/`isInteger` a number, `isBoolean` true, any other `is…` `{}`). The
+// compared read is followed to what it reads (subjectsOf): a member by its name (`x.k`, `x['k']`, a pattern's or a
+// destructuring's `{ k }`), a parameter by its index, through the unit's locals, `?:`, `??`, `||`, `&&`, and text
+// transforms that keep a literal (`String(…)`, `trim…`, `toString`, `valueOf`, `normalize`; `toLowerCase`/`toUpperCase`
+// only for a literal they leave as it is). Each as `{ key, values }` or `{ param, values }`, in source order, MEMBER_KEYS
+// at most, MEMBER_VALUES values each. The input's declared type need not name the member: changesOf `members` sets it
+// where the type says nothing (an opaque leaf, a dictionary's value, a reads-shaped record). Syntax only.
+// LEAN_BREAK=hs-compared-members: none
+export const MEMBER_KEYS = 16, MEMBER_VALUES = 4;
+const TEXT_KEEPS = new Set(['trim', 'trimStart', 'trimEnd', 'trimLeft', 'trimRight', 'toString', 'valueOf', 'normalize']);
+const CASE_FOLDS = { toLowerCase: 'lower', toLocaleLowerCase: 'lower', toUpperCase: 'upper', toLocaleUpperCase: 'upper' };
+const TYPEOF_TAGS = new Set(['string', 'number', 'boolean', 'object', 'function', 'undefined', 'symbol', 'bigint']);
+const SKIP_MEMBERS = new Set(['length', 'constructor', '__proto__', 'prototype']); // a list's or a text's own length, the class reads (classTests): no member a move sets
+const literalOf = (e) => { e = stripRead(e); if (!e) return undefined; if (ts.isStringLiteralLike(e)) return e.text; if (ts.isNumericLiteral(e)) return Number(e.text); if (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(e.operand)) return -Number(e.operand.text); if (e.kind === ts.SyntaxKind.TrueKeyword) return true; if (e.kind === ts.SyntaxKind.FalseKeyword) return false; return undefined; };
+// the literal elements of a list or a Set written inline, or held by a const of the unit or of its file
+const listedOf = (e, unitNode, sf, d = 0) => {
+  e = stripRead(e);
+  if (!e || d > 2) return null;
+  const all = (xs) => { const vs = xs.map(literalOf); return vs.length && vs.every((v) => v !== undefined) ? vs : null; };
+  if (ts.isArrayLiteralExpression(e)) return all([...e.elements]);
+  if (ts.isNewExpression(e) && ts.isIdentifier(e.expression) && e.expression.text === 'Set' && e.arguments?.length === 1) return listedOf(e.arguments[0], unitNode, sf, d + 1);
+  if (ts.isIdentifier(e)) {
+    let hit = null;
+    const find = (n) => { if (hit) return; if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === e.text && n.initializer && ts.isVariableDeclarationList(n.parent) && (n.parent.flags & ts.NodeFlags.Const)) { hit = n.initializer; return; } if (n === sf || n === unitNode || !ts.isFunctionLike(n)) ts.forEachChild(n, find); };
+    if (unitNode) find(unitNode); if (!hit && sf) for (const s of sf.statements) if (ts.isVariableStatement(s)) find(s);
+    return hit ? listedOf(hit, unitNode, sf, d + 1) : null;
+  }
+  return null;
+};
+// what a compared read reads: [{ key } | { param }], each with the case fold a transform on the way applies (or null)
+function subjectsOf(e, scope, params, d = 0, seen = new Set(), fold = null) {
+  e = stripRead(e);
+  const out = [], add = (s) => { if (!out.some((x) => x.key === s.key && x.param === s.param && x.fold === s.fold)) out.push(s); }, more = (x, f = fold) => { for (const s of subjectsOf(x, scope, params, d + 1, seen, f)) add(s); };
+  if (!e || d > READ_HOPS) return out;
+  if (ts.isPropertyAccessExpression(e) && ts.isIdentifier(e.name)) add({ key: e.name.text, fold });
+  else if (ts.isElementAccessExpression(e)) { const a = stripRead(e.argumentExpression); if (a && ts.isStringLiteralLike(a)) add({ key: a.text, fold }); }
+  else if (ts.isCallExpression(e)) {
+    const c = unparen(e.expression);
+    if (ts.isPropertyAccessExpression(c) && ts.isIdentifier(c.name) && (TEXT_KEEPS.has(c.name.text) || CASE_FOLDS[c.name.text])) more(c.expression, CASE_FOLDS[c.name.text] ?? fold);
+    else if (ts.isIdentifier(c) && c.text === 'String' && e.arguments.length === 1) more(e.arguments[0]);
+  } else if (ts.isConditionalExpression(e)) { more(e.whenTrue); more(e.whenFalse); }
+  else if (ts.isBinaryExpression(e) && [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.AmpersandAmpersandToken].includes(e.operatorToken.kind)) { more(e.left); more(e.right); }
+  else if (ts.isIdentifier(e) && scope && !seen.has(e.text)) {
+    seen.add(e.text);
+    if (params.has(e.text)) add({ param: params.get(e.text), fold });
+    const holds = (n) => {
+      if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === e.text && n.initializer) more(n.initializer);
+      if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(n.left) && n.left.text === e.text) more(n.right);
+      if (ts.isBindingElement(n) && ts.isIdentifier(n.name) && n.name.text === e.text && !n.dotDotDotToken && ts.isObjectBindingPattern(n.parent)) { const k = n.propertyName ? (ts.isIdentifier(n.propertyName) || ts.isStringLiteralLike(n.propertyName) ? n.propertyName.text : null) : n.name.text; if (k) add({ key: k, fold }); } // a pattern's member, a parameter's or a declaration's
+      if (n === scope || !ts.isFunctionLike(n)) ts.forEachChild(n, holds);
+    };
+    holds(scope);
+  }
+  return out;
+}
+export function comparedMembers(conds, unitNode, sf, near = { strings: [], numbers: [] }) {
+  if (broken('hs-compared-members') || !conds.length || !unitNode) return [];
+  const params = new Map(); (unitNode.parameters ?? []).forEach((p, i) => { if (ts.isIdentifier(p.name)) params.set(p.name.text, i); });
+  const entries = []; // { key | param, fold, values: [{ value } | { type }] }, in source order
+  const put = (x, vals) => {
+    for (const s of subjectsOf(x, unitNode, params)) {
+      if (s.key !== undefined && (SKIP_MEMBERS.has(s.key) || Object.hasOwn(Object.prototype, s.key))) continue;
+      let en = entries.find((y) => y.key === s.key && y.param === s.param);
+      if (!en) { if (entries.length >= MEMBER_KEYS) continue; en = { ...(s.key !== undefined ? { key: s.key } : { param: s.param }), values: [] }; entries.push(en); }
+      for (const v of vals) {
+        if (typeof v.value === 'string' && s.fold && v.value !== (s.fold === 'lower' ? v.value.toLowerCase() : v.value.toUpperCase())) continue; // a fold that changes the literal: no value of the input meets it
+        if (!en.values.some((y) => JSON.stringify(y) === JSON.stringify(v))) en.values.push(v);
+      }
+    }
+  };
+  const byName = (name) => { if (/^is(Array|List)$/.test(name)) return { value: [] }; if (/^is(String|Text)$/.test(name)) return { type: 'string' }; if (/^is(Number|Finite|Integer|SafeInteger)$/.test(name)) return { type: 'number' }; if (name === 'isBoolean') return { value: true }; if (/^is(Function|Callable|NaN|Nil|Null|Undefined|Defined|Empty|Nullish)/.test(name)) return null; return /^is[A-Z]/.test(name) ? { value: {} } : null; };
+  const visit = (n) => {
+    if (ts.isBinaryExpression(n) && MEET_OPS.has(n.operatorToken.kind)) for (const [a, b] of [[n.left, n.right], [n.right, n.left]]) {
+      const L = literalOf(b), x = stripRead(a);
+      if (L === undefined || !x) continue;
+      if (ts.isTypeOfExpression(x)) { if (typeof L === 'string' && ['string', 'number', 'boolean', 'object'].includes(L)) put(x.expression, [L === 'boolean' ? { value: true } : L === 'object' ? { value: {} } : { type: L }]); }
+      else put(x, [{ value: L }]);
+    }
+    if (ts.isBinaryExpression(n) && BOUND_OPS.has(n.operatorToken.kind)) for (const [a, b] of [[n.left, n.right], [n.right, n.left]]) { const N = literalOf(b); if (typeof N === 'number' && Number.isFinite(N)) put(a, [N, N - 1, N + 1].map((value) => ({ value }))); }
+    if (ts.isCallExpression(n)) {
+      const c = unparen(n.expression), name = calleeName(n.expression), arg = n.arguments[0];
+      if (arg && ts.isPropertyAccessExpression(c) && ['includes', 'has', 'indexOf'].includes(name)) { const xs = listedOf(c.expression, unitNode, sf); if (xs) put(arg, xs.map((value) => ({ value }))); }
+      if (arg && ts.isPropertyAccessExpression(c) && ['startsWith', 'endsWith', 'includes'].includes(name) && !listedOf(c.expression, unitNode, sf)) { const L = literalOf(arg); if (typeof L === 'string') put(c.expression, [{ value: L }]); }
+      if (arg && name === 'isArray' && ts.isPropertyAccessExpression(c) && calleeName(c.expression) === 'Array') put(arg, [{ value: [] }]);
+      else if (arg && name && n.arguments.length <= 2 && !(ts.isPropertyAccessExpression(c) && ['Array', 'Object', 'Reflect'].includes(calleeName(c.expression)))) { const v = byName(name); if (v) put(arg, [v]); }
+    }
+    if (!ts.isFunctionLike(n)) ts.forEachChild(n, visit);
+  };
+  for (const c of conds) {
+    visit(c);
+    const sw = c.parent; // a switch on the read: each case's literal (the condition is the switch's expression)
+    if (sw && ts.isSwitchStatement(sw) && sw.expression === c) put(c, sw.caseBlock.clauses.filter(ts.isCaseClause).map((cl) => literalOf(cl.expression)).filter((v) => v !== undefined).map((value) => ({ value })));
+  }
+  // a `typeof` value: none where the condition compares the read with a value of that type, else the target conditions'
+  const strings = near.strings.filter((s) => s && !TYPEOF_TAGS.has(s)), numbers = near.numbers.filter((x) => Number.isFinite(x));
+  return entries.map((en) => {
+    const vs = [];
+    for (const v of en.values) {
+      if (v.type === undefined) { if (!vs.some((y) => JSON.stringify(y) === JSON.stringify(v.value))) vs.push(v.value); continue; }
+      if (en.values.some((y) => y.type === undefined && typeof y.value === v.type)) continue;
+      const x = v.type === 'string' ? strings[0] ?? 'lean' : numbers[0] ?? 1;
+      if (!vs.some((y) => Object.is(y, x))) vs.push(x);
+    }
+    const { values, ...at } = en;
+    return { ...at, values: vs.slice(0, MEMBER_VALUES) };
+  }).filter((en) => en.values.length);
 }
 // (lane w9bf, design/w9bf-reach-limits.md) The loops of a unit that hold a changed line, each with the collection that
 // drives it read as a chain from a parameter (`for (const x of p.items)`, `for (i = 0; i < p.items.length; i++)`, a
@@ -1032,6 +1145,33 @@ export function changesOf(inputs, params, defs, lits, { maxDepth = 5, aware = tr
   const truths = aware && !broken('hs-truth-keys') ? new Set(lits.near?.truths ?? []) : new Set();
   const TRUTHLESS = new Set(['opaque', 'undefined', 'null']);
   const owns = aware ? new Set(lits.near?.owns ?? []) : new Set(); // (lane hs-guard-shapes) the keys a target condition tests for owning
+  // (lane hs-compared-members, design/hs-compared-members.md) the members a target condition compares (unitBranches
+  // `members`): where the input's declared type says nothing of the member (an opaque leaf: `unknown`, `any`, an untyped
+  // parameter; a dictionary's value; a record the reads shaped, or a declared field of an opaque type), a plain object
+  // takes each deciding value at the member's key, absent or holding another primitive; a leaf held `undefined` or `null`
+  // whose type admits an object of no declared shape becomes `{ [key]: value }` (the first value of each key), so one step
+  // reaches the member; a parameter compared itself takes the values its type admits. The objects the walk would not enter
+  // (no record option) are walked into, their held members as opaque leaves. All in the meets' tier. LEAN_BREAK=hs-compared-members: none
+  const members = aware && !broken('hs-compared-members') ? (lits.near?.members ?? []) : [];
+  const memberKeys = members.filter((m) => m.key !== undefined), memberParams = members.filter((m) => m.param !== undefined);
+  const OPAQUE = { kind: 'opaque' };
+  const shapeless = (s) => optionsOf(s, defs).some((o) => o.kind === 'opaque' && !o.unresolved);
+  const memberValue = (x) => (x !== null && typeof x === 'object' ? structuredClone(x) : x);
+  const memberMoves = (v, s, at, d) => {
+    if (!members.length) return;
+    const opts = optionsOf(s, defs), rec = isPlain(v) ? opts.find((o) => o.kind === 'record' && fits(o, v, defs)) ?? opts.find((o) => o.kind === 'record') : null, dict = opts.find((o) => o.kind === 'dict');
+    if (at.length === 1) for (const m of memberParams) if (m.param === at[0] && shapeless(s)) for (const x of m.values) if (!Object.is(v, x) && JSON.stringify(v) !== JSON.stringify(x) && fits(s, x, defs)) out.push({ at, op: 'set', value: memberValue(x), tier: MEET_TIER, member: true });
+    if (d + 1 > maxDepth || !memberKeys.length) return;
+    if (v === null || v === undefined) { if (shapeless(s)) for (const m of memberKeys) { const o = { [m.key]: memberValue(m.values[0]) }; if (fits(s, o, defs)) out.push({ at, op: 'set', value: o, tier: MEET_TIER, member: true }); } return; }
+    if (!isPlain(v)) return;
+    for (const m of memberKeys) {
+      const fld = rec?.fields && Object.hasOwn(rec.fields, m.key) ? rec.fields[m.key] : null;
+      if (fld ? !shapeless(fld.spec) : rec && !rec.refined && !dict) continue; // a declared field of a type of its own (its values are the walk's), or a member a declared record does not name
+      const fs = fld ? fld.spec : dict ? dict.value : null, held = Object.hasOwn(v, m.key), cur = held ? v[m.key] : undefined;
+      if (held && cur !== null && typeof cur === 'object') continue; // an object held there: the walk goes into it
+      for (const x of m.values) if (!(held && Object.is(cur, x)) && (!fs || fits(fs, x, defs))) out.push({ at: [...at, m.key], op: 'set', value: memberValue(x), tier: MEET_TIER, member: true });
+    }
+  };
   const truthMove = (v, s, at) => {
     if (!truths.size || at.length < 2 || typeof at.at(-1) !== 'string' || !truths.has(at.at(-1)) || v || (v !== null && typeof v === 'object')) return;
     const opts = optionsOf(s, defs);
@@ -1058,6 +1198,7 @@ export function changesOf(inputs, params, defs, lits, { maxDepth = 5, aware = tr
     if (meets) for (const b of meetValues(meets, v)) if (fits(s, b, defs)) out.push({ at, op: 'set', value: b, tier: MEET_TIER, meet: true }); // a meet (design/w9bm-world-decided.md): the leaf holds one side of a gate's equality that did not meet, and takes the other's value
     if (meets && isHandle(v) && !broken('hs-meet-callees')) for (const b of handleMeets(meets, v)) if (fits(s, b, defs)) out.push({ at, op: 'set', value: b, tier: MEET_TIER, meet: true }); // (lane hs-meet-callees) a leaf the draw made a handle (an untyped field), compared with a primitive at the handle's own path: it takes that primitive
     truthMove(v, s, at);
+    memberMoves(v, s, at, d);
     for (const c of valuesOf(s, v, defs, lits)) out.push({ at, op: 'set', value: c.value, tier: c.tier, ...(!v && (v === null || typeof v !== 'object') ? { fromFalsy: true } : {}) }); // fromFalsy: the leaf held a falsy primitive (the world search's unmask)
     if ((v === null || v === undefined) && grown(at)) growOne(at, s);
     if (v === null || v === undefined) { drawnRecord(at, s); drawnHandle(at, s); } // (lane hs-paired-leaves) a record the draws left null or absent; (lane hs-search-depth) a handle
@@ -1119,7 +1260,7 @@ export function changesOf(inputs, params, defs, lits, { maxDepth = 5, aware = tr
       if (!keys.length && !fill && aware && !broken('hs-paired-leaves-elements')) { const x = elementDraw(dict.value, defs, placeSeed(at)); if (x) out.push({ at: [...at, lits.near?.strings?.[0] ?? 'k0'], op: 'set', value: x.value, tier: MEET_TIER, meet: true, element: true }); } // (lane hs-paired-leaves) an empty index-signature dictionary whose value type gives no leaf value: one key (a literal of a target condition, else k0) holding a drawn value
       if (fill) for (const k of lits.strings) if (!Object.hasOwn(v, k)) out.push({ at: [...at, k], op: 'set', value: fill.value, tier: lits.near?.strings.includes(k) ? 0 : 1 });
       for (const k of keys.slice(0, 3)) out.push({ at: [...at, k], op: 'delete', tier: 2 });
-    }
+    } else if (members.length && shapeless(s)) for (const k of Object.keys(v).slice(0, MEMBER_KEYS)) walk(v[k], OPAQUE, [...at, k], d + 1); // (lane hs-compared-members) an object of no declared shape: its held members, as opaque leaves
   };
   params.forEach((p, i) => { if (i < inputs.length) walk(inputs[i], p.spec, [i], 0, p.optional); else { propose([i], undefined, p.spec, true); if (i === inputs.length) drawnHandle([i], p.spec); } }); // (lane hs-search-depth) an omitted parameter right after the given ones: a handle too
   for (const c of pairedChanges(pairs, keyed, defs)) out.push(c);

@@ -1,0 +1,27 @@
+{
+ "why": "lane hs-compared-members (design/hs-compared-members.md): a member a target condition compares with a literal or a type, on an input whose declared type says nothing of it, so no draw holds it and the writer's search had no move. `typeof e.size === 'number'` on `entry: unknown`: before (032bc9b9df) line 9 unreached, 12/16 mutants; now `arg0.size set 1` (no number literal in the target conditions: 1), 6/6 statements, 16/16 mutants. LEAN_BREAK=hs-compared-members: the member is no move, the statements behind the condition unreached (red).",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "sizeOf",
+   "verdict": "NEW",
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "statements": {
+      "missed": [],
+      "unreached": []
+     },
+     "mutants": {
+      "planted": 16,
+      "killed": 16
+     },
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  }
+ ]
+}

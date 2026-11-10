@@ -1,0 +1,27 @@
+{
+ "why": "lane hs-compared-members (design/hs-compared-members.md): a member a target condition compares with a literal or a type, on an input whose declared type says nothing of it, so no draw holds it and the writer's search had no move. `score >= 90` on a member of `report: unknown`: before (032bc9b9df) line 9 unreached, 10/16 mutants (the boundary's `90` and `>=` mutants survive); now `arg0.score set 90`, 6/6 statements, 15/16 mutants (the `&&` operator mutant survives: no case holds a score under 90). LEAN_BREAK=hs-compared-members: the member is no move, the statements behind the condition unreached (red).",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "gradeOf",
+   "verdict": "NEW",
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "statements": {
+      "missed": [],
+      "unreached": []
+     },
+     "mutants": {
+      "planted": 16,
+      "killed": 15
+     },
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,27 @@
+{
+ "why": "lane hs-compared-members (design/hs-compared-members.md): a member a target condition compares with a literal or a type, on an input whose declared type says nothing of it, so no draw holds it and the writer's search had no move. `String(request.body).trim().startsWith('{')` on an untyped JavaScript parameter (lean proposes `{ body: unknown }`): before (032bc9b9df) line 7 unreached, 3/6 mutants; now `arg0.body set \"{\"` (the read followed through String(...) and trim), 4/4 statements, 6/6 mutants. LEAN_BREAK=hs-compared-members: the member is no move, the statements behind the condition unreached (red).",
+ "candidateOnly": [
+  {
+   "file": "candidate.js",
+   "unit": "bodyKind",
+   "verdict": "NEW",
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "statements": {
+      "missed": [],
+      "unreached": []
+     },
+     "mutants": {
+      "planted": 6,
+      "killed": 6
+     },
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,27 @@
+{
+ "why": "lane hs-compared-members (design/hs-compared-members.md): a member a target condition compares with a literal or a type, on an input whose declared type says nothing of it, so no draw holds it and the writer's search had no move. `Array.isArray(payload.items)` and the file's predicate `isRecord(payload.meta)` on `payload: unknown`: before (032bc9b9df) lines 12 and 15 unreached, 10/13 mutants; now `arg0.items set []` and `arg0.meta set {}`, 7/7 statements, 13/13 mutants. LEAN_BREAK=hs-compared-members: the member is no move, the statements behind the condition unreached (red).",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "countOf",
+   "verdict": "NEW",
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "statements": {
+      "missed": [],
+      "unreached": []
+     },
+     "mutants": {
+      "planted": 13,
+      "killed": 13
+     },
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  }
+ ]
+}
