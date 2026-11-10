@@ -651,6 +651,9 @@ export const MECHANISMS = {
   'w9g34-search-reads': 'exec/fake.mjs reading + exec/search.mjs changesOf/worldMeetChanges/worldListChanges: the search\'s own reading of a draw is the unit\'s request, so a stringify of a held value reaches a handle\'s `toJSON`, the call is recorded, answered and may take its seeded fault, and the fault leaves the harness: the unit ends ASK `harness: pending: world (input k): fault: arg0.k1.k1.toJSON` on both sides (three.js#34309, USDAParser._extractPrimData)',
   // lane hs-edit-cause (design/hs-edit-cause.md; pair hunk_site_cause, its attribution read by tests/pr-pair.mjs through `siteHunks`)
   'hs-edit-cause-site': 'exec/run.mjs attributionFor notCause/causeAtSite: a difference whose site lies inside a changed hunk is that hunk\'s whatever the hunk does, so an edit that changes nothing at the site (a requoted or reformatted line the value of an earlier edit flows through) takes the witness and the comment, and the edit that makes the difference is `reached, no difference within the bound` on every input. Now the site\'s hunk is put back first, and when the candidate is the same there, the site goes to the hunk the input ran whose reversion changes it (`reversion at the site`).',
+  // lane da-speed (design/da-speed.md; tests/da-speed.mjs, fixture tests/fixtures/da-speed-lets)
+  'da-speed-let-refs': 'common.mjs letRefs: a bare let\'s references are walked at every read of it, not once per checker (react#37050\'s store-test.js lint: more than 600 s)',
+  'da-speed-unit-pool': 'pr.mjs prWorker: the units of a run run one after another, not in a pool of --unit-jobs whose lane B workers run at once; exec/run.mjs runPair settles at the worker\'s exit, not at its channel\'s close',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';

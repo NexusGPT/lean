@@ -2077,6 +2077,12 @@ function propertyRead(parent, candidate, unit) {
   const getter = `${unit.slice(0, at)}.get_${unit.slice(at + 1)}`;
   return units.some((u) => u.has(getter)) ? getter : null;
 }
+// (lane da-speed, design/da-speed.md) pr.mjs's unit pool: the one in-process slot the units of a pull request take in
+// turn. A unit gives the slot up only while its lane B worker (a process of its own, below) runs, so another unit's
+// in-process work (its key, lane A, a run in this process) goes on meanwhile and never two at once. Without a pool
+// (check.mjs, the tests) a run waits for its worker as before
+let unitSlot = null;
+export function useUnitSlot(slot) { unitSlot = slot; }
 export async function runPair(opts) {
   const read = opts.unit ? propertyRead(opts.parent, opts.candidate, opts.unit) : null;
   if (read) return { ...await runPair({ ...opts, unit: read }), unit: opts.unit, 'read-as': read };
@@ -2093,7 +2099,7 @@ export async function runPair(opts) {
   // sink (check.mjs: certificate.timing.readingsB), never into the record; the record keeps the counts the inputs fix.
   // LEAN_BREAK=readings-seconds-record: the seconds in the record, as before (two runs differ at 0.2 against 0.3)
   const { unitSeconds, inProcess, timing = null, ...rest } = opts;
-  return new Promise((resolve) => {
+  const run = new Promise((resolve) => {
     let last = null, done = false;
     const box = workerSandbox(opts);
     const child = fork(workerFile, [], { execArgv: [...workerFlagsFrom(box.flags), '--experimental-vm-modules', '--disable-warning=ExperimentalWarning'], env: workerEnv(), stdio: ['ignore', 'inherit', 'inherit', 'ipc'], serialization: 'json' }); // (lane w9cz) vm modules: the observation runs the repository's tests through the module loader (new-unit.mjs loadCandidate)
@@ -2116,15 +2122,19 @@ export async function runPair(opts) {
     const cpuWatch = watchCpu(child.pid, seconds, { onSample: (cpu) => { cpuSeen = cpu; }, onBound: (cpu) => { cpuSeen = cpu; killAt('CPU-time'); },
       onUnavailable: () => { clearTimeout(timer); timer = setTimeout(() => killAt('wall-clock'), Math.max(0, allowance() * 1000 - (Date.now() - started))); } });
     child.on('message', (m) => {
+      if (done) return; // (lane da-speed) a message read after the end re-armed the wall guard and held the process open
       if (m && m.crumb) { last = m.crumb; const c = Number(m.crumb.contention) || 1, r = Number(m.crumb.reading) || 0; if (m.crumb.timedOut > timedOut || c !== contention || r > reading) { timedOut = Math.max(timedOut, m.crumb.timedOut || 0); contention = c; reading = Math.max(reading, r); const w = cpuWatched.get(child.pid); if (w) w.bound = allowance(); clearTimeout(timer); timer = wallGuard(); } return; }
       if (!m || !Object.hasOwn(m, 'result')) return;
       if (m.drained && guarded) { done = true; clearTimeout(timer); cpuWatch.stop(); Object.assign(crumb, { phase: last?.phase ?? crumb.phase, input: last?.input ?? null, loading: last?.loading ?? null }); return; } // the child's event loop drained before a verdict: the caller's loop drains as the in-process run's did, and its guard names what was pending
       end(m.result);
     });
     child.on('error', (e) => end({ verdict: 'ASK', unit: opts.unit, reason: `harness: the lane B worker failed to start: ${String(e && e.message).slice(0, 200)}` }));
-    child.on('exit', (code, signal) => end({ verdict: 'ASK', unit: opts.unit, reason: `harness: the lane B worker exited (${signal ?? `code ${code}`}) before a verdict; pending: ${crumbOf(last)}` }));
+    // (lane da-speed) settled at 'close', after the IPC channel has given up every message: a parent busy with another
+    // unit's work in-process (pr.mjs's pool) read the child's exit before its verdict, and the unit was ASK 'exited before a verdict'
+    child.on(broken('da-speed-unit-pool') ? 'exit' : 'close', (code, signal) => end({ verdict: 'ASK', unit: opts.unit, reason: `harness: the lane B worker exited (${signal ?? `code ${code}`}) before a verdict; pending: ${crumbOf(last)}` }));
     child.send({ opts: { ...rest, unitSeconds: broken('worker-unit-seconds') ? undefined : seconds, boundSeconds: seconds, sandboxList: undefined, ...(box.spawn ? { sandboxSpawn: box.spawn } : {}) } }); // unitSeconds: the unit's seconds the shares inside the worker are taken of (the lead, 2026-11-04: before, the worker read the 120 s default whatever --unit-seconds said; LEAN_BREAK=worker-unit-seconds); boundSeconds: the unit's CPU bound this parent enforces, for the stages that take a share of it (programs.mjs maxCpuMs)
   });
+  return unitSlot ? unitSlot.away(run) : run; // the worker is forked already: the slot is free while it runs
 }
 // a WITNESS names the same-file callees it may have come through (callees.mjs): `through` on each witness, and
 // `where.cause = 'callee'` when the unit's own text is equal on both sides

@@ -5,7 +5,7 @@
 // An unchanged caller of a changed function gets a row too when lane B finds a WITNESS through that callee.
 //
 //   node pr.mjs --repo <checkout> --base <ref> [--head <ref|WORKTREE>] [--preview] [--out report.md] [--json report.json]
-//               [--time-budget seconds] [--unit-budget n] [--unit-seconds s] [--reuse] [--fresh] [--cache-dir <dir>] [--runs-dir <dir>]
+//               [--time-budget seconds] [--unit-budget n] [--unit-jobs n] [--unit-seconds s] [--reuse] [--fresh] [--cache-dir <dir>] [--runs-dir <dir>]
 //               [--n 100] [--dafny-seconds 30] [--project <tsconfig>|--no-project] [--adapters scope.json] [--units path::unit,unit]
 //
 // `--units` checks only the listed changed units (and their callers), each `path::unit` or a bare name; the others get no row.
@@ -29,6 +29,7 @@ import { budgetClock, groupOf } from './ci/group-clock.mjs';
 import { buildChangeManifest, routeChanges, ledgerRows, ledgerMarkdown, sensitivePath, binaryBytes } from './ci/ledger.mjs';
 import { broken } from './break.mjs';
 import path from 'node:path';
+import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -39,7 +40,7 @@ import { check } from './check.mjs';
 import { certifyCorrespondence } from './rungs.mjs';
 import { lintFile } from './lint/lint.mjs';
 import { formatOp } from './patch.mjs';
-import { runPair, setUnitSeconds, UNIT_SECONDS } from './exec/run.mjs';
+import { runPair, setUnitSeconds, UNIT_SECONDS, useUnitSlot } from './exec/run.mjs';
 import { loadSandboxList, useSandboxList } from './exec/sandbox-list.mjs';
 import { callersOf, calleesOf } from './exec/callees.mjs';
 import { siteKey } from './exec/sites.mjs';
@@ -408,6 +409,24 @@ export function coverageOf(result) {
   return 'checked';
 }
 
+// (lane da-speed, design/da-speed.md) the units of a run that run at once (prWorker's pool): --unit-jobs, else the cores
+// this process may use (its CPU affinity, os.availableParallelism) up to UNIT_JOBS, never under 1. The run's budgets
+// do not change with it: the time budget counts the CPU of the whole process group, and each unit keeps its own bound
+export const UNIT_JOBS = 4;
+export function unitJobs(value) {
+  if (value !== undefined && value !== null) return Math.max(1, budgetValue(value, '--unit-jobs', true));
+  return Math.max(1, Math.min(UNIT_JOBS, os.availableParallelism()));
+}
+// the one in-process slot of the pool, handed on in the order it was asked for; `away(p)` gives it up while p (a lane B
+// worker of its own process) runs and takes it again after; `most` the most workers that were out at once
+export function unitSlotOf() {
+  let held = false, out = 0;
+  const queue = [];
+  const take = () => (held ? new Promise((resolve) => queue.push(resolve)) : ((held = true), Promise.resolve()));
+  const give = () => { const next = queue.shift(); if (next) next(); else held = false; };
+  const slot = { take, give, most: 0, away: async (p) => { slot.most = Math.max(slot.most, ++out); give(); try { return await p; } finally { out--; await take(); } } };
+  return slot;
+}
 export function budgetValue(value, flag, integer = false) {
   if (value === null) return null;
   const n = Number(value);
@@ -686,11 +705,17 @@ async function prWorker(opts) {
     // the parent side is read once as well: one program per tsconfig over the materialised base files the run reads
     const baseFiles = [...new Set(order.map(({ entry }) => entry.baseFile).filter(Boolean))];
     const baseReadings = order.length ? phase('base-reading', { parent: textsOf(baseFiles) }, () => sharedReadings(baseFiles, project)) : new Map();
-    // LEAN_PHASE_CLOCK: each unit's whole task (key, lanes, save) is one lap, ended where the next begins
-    let lap = null;
-    const endLap = () => { if (lap) console.error(`lean phase unit ${Math.round(performance.now() - lap.t)} ms ${lap.name}`); lap = null; };
-    for (const task of order) {
-      if (process.env.LEAN_PHASE_CLOCK) { endLap(); lap = { name: `${task.entry.file}::${task.u.name}${task.caller ? ' (caller)' : ''}`, t: performance.now() }; }
+    // LEAN_PHASE_CLOCK: each unit's whole task (key, lanes, save) is one lap, from its start to its end
+    const endLap = (lap) => { if (lap) console.error(`lean phase unit ${Math.round(performance.now() - lap.t)} ms ${lap.name}`); };
+    // (lane da-speed, design/da-speed.md) the units run in a pool of unitJobs: one unit at a time holds the process (the
+    // slot, exec/run.mjs useUnitSlot) and gives it up while its lane B worker runs, so up to unitJobs workers run at once
+    // and no in-process work ever overlaps another's; each row keeps its place (a caller's row joins the rows in the
+    // order's place, below), so the rows do not depend on which worker ended first. LEAN_BREAK=da-speed-unit-pool: one
+    // unit after another, as before
+    const callerRows = new Map();
+    const jobs = broken('da-speed-unit-pool') ? 1 : unitJobs(opts.unitJobs);
+    const slot = jobs > 1 ? unitSlotOf() : null;
+    const runTask = async (task) => {
       const { entry, u, caller, index } = task;
       const attempt = taskId(entry.file, u.name, !!caller);
       startTask(opts._runDir, attempt);
@@ -706,7 +731,7 @@ async function prWorker(opts) {
         row.reason = named(row.reason);
         if (Array.isArray(row.records)) row.records = row.records.map((r) => (r && typeof r.reason === 'string' ? { ...r, reason: named(r.reason) } : r));
         commitArtifact(opts._runDir, attempt, row);
-        if (caller) rows.push(row); else rows[index] = row;
+        if (caller) callerRows.set(task, row); else rows[index] = row;
         if (key && row.coverage === 'checked' && row.certificate) writeCache(cacheFile, { key, context, row });
       };
       if (rows.stop.reason === 'none') {
@@ -715,7 +740,7 @@ async function prWorker(opts) {
       }
       if (rows.stop.reason !== 'none') {
         save({ file: rel, unit: u.name, lines: [u.start, u.end], coverage: 'skipped:budget', verdict: null, reason: `stop at unit ${rows.stop.reached + 1} of ${rows.stop.total}`, advice: [], ...(caller ? { caller: true } : {}) });
-        continue;
+        return;
       }
       rows.stop.reached++;
       const basicCertificate = (lanes = {}) => ({ tool: 'lean-ts v3', identity: rows.identity, unit: u.name,
@@ -729,7 +754,7 @@ async function prWorker(opts) {
         save({ file: rel, unit: u.name, lines: [u.start, u.end], verdict: erased ? 'PASS-typed' : 'ASK', coverage: 'checked', laneB: null, laneA: null, witness: null,
           certificate: { ...basicCertificate(), typed: t ?? { equal: false, reason: entry.deleted ? 'deleted file' : !baseFile ? 'added file: no parent emit' : 'no typed reading' } },
           reason: t ? typedReason(t, u.name) : entry.deleted ? 'deleted file: no head emit' : !baseFile ? 'new file: no parent emit to compare with' : 'the typed reading made no decision', advice: [] });
-        continue;
+        return;
       }
       if (!u.findings?.length) {
         try { phase('unit-key', null, () => {
@@ -748,22 +773,22 @@ async function prWorker(opts) {
       if (cached) {
         if (caller) callersChecked++;
         save({ ...cached, lines: [u.start, u.end], coverage: 'reused', verdict: cached.certificate.verdict, note: `reused from ${key.slice(0, 12)}` });
-        continue;
+        return;
       }
       if (caller) {
         callersChecked++;
         let b = null;
         try { b = await runPair({ parent: baseFile, candidate: headFile, unit: u.name, n, seed, deep, project, values: valuesFile, ...newUnitOpts(entry) }); } catch { /* No witness row. */ } // (lane w9cz) the PR's tests: their calls are the unit's first inputs
         const w = b?.verdict === 'WITNESS' ? b.witnesses?.[0] : null;
-        if (!w || w.where?.cause !== 'callee') { commitArtifact(opts._runDir, attempt, { file: rel, unit: u.name, lines: [u.start, u.end], caller: true, verdict: b?.verdict ?? 'ASK', coverage: b ? 'checked' : 'failed:harness', reason: b?.reason ?? 'no caller witness', omitFromReport: true, laneB: b?.verdict }); continue; }
+        if (!w || w.where?.cause !== 'callee') { commitArtifact(opts._runDir, attempt, { file: rel, unit: u.name, lines: [u.start, u.end], caller: true, verdict: b?.verdict ?? 'ASK', coverage: b ? 'checked' : 'failed:harness', reason: b?.reason ?? 'no caller witness', omitFromReport: true, laneB: b?.verdict }); return; }
         save({ file: rel, unit: u.name, lines: [u.start, u.end], verdict: 'WITNESS', coverage: 'checked', laneB: 'WITNESS', laneA: null, caller: true, certificate: basicCertificate({ B: b }), witness: { ...(w.record ? { record: w.record } : {}), input: w.input, args: w.args, where: w.where, through: w.through, ...(Array.isArray(w.patch) ? { patch: w.patch, patchSummary: w.patchSummary } : {}) }, witnesses: siteWitnesses(b.witnesses), reason: null, advice: [] });
-        continue;
+        return;
       }
       // an added file's module unit is its evaluation alone: lane B runs it candidate-only (NEW, no equality claim), as a
       // function the parent does not hold is run (exec/run.mjs runModuleUnit)
       if (entry.deleted) {
         save({ file: rel, unit: u.name, verdict: 'ASK', coverage: u.findings?.length ? `refused:${u.findings[0].rule}` : 'checked', certificate: basicCertificate(), reason: 'deleted unit: no candidate to compare with', lines: [u.start, u.end] });
-        continue;
+        return;
       }
       // a unit of an added file has no parent: its parent is its declaration (its signature, its JSDoc, the PR's tests
       // that name it), read by lane B candidate-only (exec/new-unit.mjs: NEW with its records); the lint's findings, an
@@ -774,7 +799,7 @@ async function prWorker(opts) {
         catch (e) { res = { verdict: 'ASK', certificate: basicCertificate({ B: { verdict: 'ASK:harness', reason: `harness: ${String(e.message).slice(0, 300)}` } }) }; }
         const lanes = res.certificate?.lanes ?? {};
         save({ file: rel, unit: u.name, lines: [u.start, u.end], verdict: res.verdict, coverage: coverageOf(res), certificate: res.certificate, laneB: lanes.B?.verdict ?? null, laneA: null, witness: null, reason: lanes.B?.reason ?? 'new file: no parent to compare with', advice: [], ...(res.certificate?.newUnit ? { records: res.certificate.newUnit.records } : {}) });
-        continue;
+        return;
       }
       const correspondence = u.findings?.length ? certifyCorrespondence({ parent: baseFile, candidate: headFile, unit: u.name, project, adapters }) : null;
       if (u.findings?.length) {
@@ -783,14 +808,14 @@ async function prWorker(opts) {
         catch (e) { b = { verdict: 'ASK', reason: `harness: ${String(e.message).slice(0, 300)}` }; }
         const proof = correspondence?.status === 'decided-equal' && !['WITNESS', 'NEW', 'REFUSE'].includes(b.verdict) && !b.bound?.library?.defects?.length && !b.bound?.frontEnd?.handlers?.defects?.length;
         save({ file: rel, unit: u.name, lines: [u.start, u.end], coverage: proof ? 'checked' : `refused:${u.findings[0].rule}`, verdict: scope.has(u.name) || scope.has(`${rel}:${u.name}`) ? 'IN-SCOPE' : proof ? 'PASS-proved' : b.verdict, ...(proof ? { certificate: { ...correspondence.certificate, identity: rows.identity, lanes: { ...correspondence.certificate.lanes, B: b } } } : {}), ...(proof ? {} : { certificate: basicCertificate({ B: { verdict: b.verdict, reason: b.reason ?? null, bound: b.bound ?? null, ...(b.record ? { record: b.record } : {}) } }) }), laneB: b.verdict, laneA: proof ? 'PASS-proved' : null, witness: b.witnesses?.[0] ?? null, ...(b.verdict === 'WITNESS' ? { witnesses: siteWitnesses(b.witnesses) } : {}), reason: proof ? null : b.reason ? (b.verdict === 'PASS-bounded' ? `${b.reason}; ${u.findings[0].msg}` : b.reason) : u.findings[0].msg, advice: proof ? [] : u.findings.slice(0, 8).map((x) => ({ line: x.line, rule: x.rule, msg: x.msg, do: x.advice })), ...(b.candidateOnly && b.records && !broken('findings-records') ? { records: b.records } : {}) }); // a unit the parent does not hold keeps its records under a lint finding too (lane w9k): the finding is an equality question, the records are not
-        continue;
+        return;
       }
       if (scope.has(u.name) || scope.has(`${rel}:${u.name}`)) {
         // declared in scope: this function was meant to change; its difference is information, not a refusal
         let result = null; try { result = await check({ parent: baseFile, candidate: headFile, unit: u.name, n, seed, deep, project, dafnySeconds: 1, identity: rows.identity, values: valuesFile, witnesses: true }); } catch { /* keep */ }
         const b = result?.certificate?.lanes?.B ?? null;
         save({ file: rel, unit: u.name, lines: [u.start, u.end], verdict: 'IN-SCOPE', coverage: 'checked', certificate: result?.certificate ?? basicCertificate(), laneB: b?.verdict ?? null, laneA: null, witness: b?.witnesses?.[0] ?? null, ...(b?.verdict === 'WITNESS' ? { witnesses: siteWitnesses(result.witnesses ?? b.witnesses) } : {}), reason: b?.verdict === 'WITNESS' ? 'changed as asked: the two versions differ' : b?.verdict === 'PASS-bounded' ? 'declared in scope but no difference found within the bound' : (b?.reason ?? null), advice: [] });
-        continue;
+        return;
       }
       let res;
       try { res = await check({ parent: baseFile, candidate: headFile, unit: u.name, n, seed, deep, project, dafnySeconds, adapters, identity: rows.identity, values: valuesFile, witnesses: true, ...newUnitOpts(entry) }); }
@@ -801,8 +826,20 @@ async function prWorker(opts) {
         try { const f = lintFile(headFile, [[u.start, u.end]], entry.keyReading?.checker ? { loaded: entry.keyReading } : { project }); row.advice = f.slice(0, 8).map((x) => ({ line: x.line, rule: x.rule, msg: x.msg, do: x.advice })); } catch { /* none */ }
       }
       save(row);
+    };
+    const timedTask = async (task) => {
+      const lap = process.env.LEAN_PHASE_CLOCK ? { name: `${task.entry.file}::${task.u.name}${task.caller ? ' (caller)' : ''}`, t: performance.now() } : null;
+      try { await runTask(task); } finally { endLap(lap); }
+    };
+    if (!slot) for (const task of order) await timedTask(task);
+    else {
+      useUnitSlot(slot);
+      let next = 0;
+      const runner = async () => { while (next < order.length) { const task = order[next++]; await slot.take(); try { await timedTask(task); } finally { slot.give(); } } };
+      try { await phase('units', { jobs }, () => Promise.all(Array.from({ length: Math.min(jobs, order.length) }, runner))); } finally { useUnitSlot(null); }
+      if (process.env.LEAN_PHASE_CLOCK) console.error(`lean pool jobs ${jobs} most ${slot.most}`); // the most lane B workers out at once (tests/da-speed.mjs)
     }
-    endLap();
+    for (const task of order) if (callerRows.has(task)) rows.push(callerRows.get(task));
   } finally { for (const t of temps) { try { fs.rmSync(t, { force: true }); } catch { /* Gone. */ } } }
   // Nested rows retain their own intake/refusal record, but never run a lane or produce an independent verdict.
   // Inventory order puts enclosing units first, including a callback enclosed by another callback. The row is committed
@@ -968,7 +1005,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
   if (!base) { console.error('usage: pr.mjs --repo <checkout> --base <ref> [--head <ref|WORKTREE>] [--scope f,Class.m,file.ts:f] [--units path::unit,unit] [--preview] [--out report.md] [--json report.json]'); process.exit(2); }
   const scope = new Set(parseUnitList(opt('--scope', '') || ''));
   const units = a.includes('--units') ? parseUnitList(opt('--units', '') || '') : null;
-  const rows = await prReport({ repo, base, head, units, n: Number(opt('--n', 100)), dafnySeconds: Number(opt('--dafny-seconds', 30)), project: a.includes('--no-project') ? false : opt('--project', true), scope, timeBudget: budgetValue(opt('--time-budget', null), '--time-budget'), unitBudget: budgetValue(opt('--unit-budget', null), '--unit-budget', true), unitSeconds: opt('--unit-seconds', null) ?? undefined, reuse: !a.includes('--fresh'), fresh: a.includes('--fresh'), cacheDir: opt('--cache-dir', null) ?? undefined, runsDir: opt('--runs-dir', null) ?? undefined, filesRoot: opt('--files-root', null), preview: a.includes('--preview'), adapters: opt('--adapters') ? JSON.parse(fs.readFileSync(opt('--adapters'), 'utf8')).adapters ?? null : null });
+  const rows = await prReport({ repo, base, head, units, n: Number(opt('--n', 100)), dafnySeconds: Number(opt('--dafny-seconds', 30)), project: a.includes('--no-project') ? false : opt('--project', true), scope, timeBudget: budgetValue(opt('--time-budget', null), '--time-budget'), unitBudget: budgetValue(opt('--unit-budget', null), '--unit-budget', true), unitJobs: opt('--unit-jobs', null) ?? undefined, unitSeconds: opt('--unit-seconds', null) ?? undefined, reuse: !a.includes('--fresh'), fresh: a.includes('--fresh'), cacheDir: opt('--cache-dir', null) ?? undefined, runsDir: opt('--runs-dir', null) ?? undefined, filesRoot: opt('--files-root', null), preview: a.includes('--preview'), adapters: opt('--adapters') ? JSON.parse(fs.readFileSync(opt('--adapters'), 'utf8')).adapters ?? null : null });
   if (opt('--json')) atomicJSON(opt('--json'), a.includes('--preview') ? rows : reportJSON(rows));
   const md = a.includes('--preview') ? intakeMarkdown(rows) : reportMarkdown(rows, base, head);
   if (opt('--out')) { fs.writeFileSync(opt('--out'), md); console.log(`${rows.length} function(s) -> ${opt('--out')}`); } else console.log(md);

@@ -3810,9 +3810,23 @@ function bareLetDecl(checker, id) {
 }
 const writeTarget = (id) => { let x = id; while (ts.isParenthesizedExpression(x.parent)) x = x.parent; const p = x.parent; return !!p && ts.isBinaryExpression(p) && p.left === x && p.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && p.operatorToken.kind <= ts.SyntaxKind.LastAssignment; };
 // every reference to the let's symbol in its function, as { node, write, unchecked }
+// (lane da-speed) read once per checker: every read of the let asks for the same list (payloadRead, absenceCarried,
+// strandedLetReads), and each walk resolves every identifier of the function, so a let read r times in a function of f
+// nodes cost r x f symbol lookups (react#37050's store-test.js: `let store;` in a 4,000-line describe callback, a lint
+// of more than 600 s). LEAN_BREAK=da-speed-let-refs: walked at every ask, as before
+export const letRefStats = { walks: 0 }; // the walks made (tests/da-speed.mjs)
+const letRefsRead = new WeakMap(); // checker -> declaration -> its references
 function letRefs(checker, d) {
+  if (broken('da-speed-let-refs')) return letRefsWalk(checker, d);
+  let byDecl = letRefsRead.get(checker);
+  if (!byDecl) letRefsRead.set(checker, (byDecl = new WeakMap()));
+  if (!byDecl.has(d)) byDecl.set(d, letRefsWalk(checker, d));
+  return byDecl.get(d);
+}
+function letRefsWalk(checker, d) {
   const sym = checker.getSymbolAtLocation(d.name), home = fnOf(d), out = [];
   if (!sym || !home) return out;
+  letRefStats.walks++;
   const w = (x) => {
     if (ts.isIdentifier(x) && x !== d.name) {
       let s = null; try { s = checker.getSymbolAtLocation(x); } catch { /* none */ }
