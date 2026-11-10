@@ -28,6 +28,15 @@ What reads `all`: exec/declared.mjs (`member` :63 and :68, `refusalAt` :129, `st
 exec/new-test.mjs :1677/:1688/:1706 already treat a bare opaque as `any` for the test's types; exec/new-unit.mjs :979
 (`wide`) reads a parameter's top only, unchanged.
 
+## What it subsumes
+
+`anyLeaves` (spec.mjs, lane hs-newcode-tests) marks the members of an untyped JavaScript pattern parameter `all` on a
+clone of the declared spec, and the specs a proposal or a contract gives (`typeSpec`), with an enumerable property. It
+stays: a `structuredClone` of a spec drops a non-enumerable mark, and a proposed type's spec is cloned into
+`declaredParams` (:320), so the enumerable mark is what survives there. The pair `new_unit_test_pattern_any` is now held
+by both marks: it goes red only when both are off (`LEAN_BREAK=w9g31-nested-any,hs-newcode-tests-pattern-any`), which is
+how the checks body runs it from this lane on.
+
 ## Bounds
 
 None new: the change is the mark on a leaf the reading already had. A `cut` leaf (a type past the structure budget) and
