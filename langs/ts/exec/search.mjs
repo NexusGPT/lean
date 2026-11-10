@@ -244,7 +244,26 @@ export function unitBranches(sf, unit, table, changed, reach = [], guards = fals
     if (ranges.length) lit(node);
   }
   const condNodes = conds.map(([a, b]) => conditionAt(node, a, b)).filter(Boolean);
-  return { targets, owned, statements, loops: loopsOf(sf, node, changed), literals: { strings: [...strings], numbers: [...numbers], near: { strings: [...near.strings], numbers: [...near.numbers], inner: [...inner], truths: truthKeys(condNodes), owns: ownKeys(condNodes), members: comparedMembers(condNodes, node, sf, { strings: [...near.strings], numbers: [...near.numbers] }), classes: classTests(condNodes, node), pairs: readRelations(condNodes, node, sf) } } };
+  // (lane w9g32, design/w9g32-value-tests.md) a statement on a target line that returns, declares or assigns a value built
+  // from tests (`return typeof p.owner === 'string' && typeof p.n === 'number'`, `const ok = x.kind === 'a'`) decides its
+  // value by those tests as a condition decides its arm: no branch of the table names them, so the members they compare got
+  // no move and a mutant of such a line survived every case. Their expressions join the target conditions for the members,
+  // the truth keys and the owned keys (never for the branch targets: there is no arm to reach). VALUE_TESTS at most, in
+  // source order. Syntax only. LEAN_BREAK=w9g32-value-tests: none
+  const valueNodes = [];
+  if (!broken('w9g32-value-tests')) {
+    const lineOf = (pos) => sf.getLineAndCharacterOfPosition(pos).line + 1;
+    const take = (e) => { if (e && valueNodes.length < VALUE_TESTS && touches([lineOf(e.getStart(sf)), lineOf(e.end)], changed) && !condNodes.includes(e)) valueNodes.push(e); };
+    const seek = (n) => {
+      if (ts.isReturnStatement(n)) take(n.expression);
+      else if (ts.isVariableDeclaration(n)) take(n.initializer);
+      else if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isExpressionStatement(n.parent)) take(n.right);
+      if (n === node || !ts.isFunctionLike(n)) ts.forEachChild(n, seek);
+    };
+    seek(node);
+  }
+  const testNodes = [...condNodes, ...valueNodes];
+  return { targets, owned, statements, loops: loopsOf(sf, node, changed), literals: { strings: [...strings], numbers: [...numbers], near: { strings: [...near.strings], numbers: [...near.numbers], inner: [...inner], truths: truthKeys(testNodes), owns: ownKeys(testNodes), members: comparedMembers(testNodes, node, sf, { strings: [...near.strings], numbers: [...near.numbers] }), classes: classTests(condNodes, node), pairs: readRelations(condNodes, node, sf) } } };
 }
 // (lane hs-guard-shapes, design/hs-guard-shapes-class-answers.md) the class tests of the target conditions: `x
 // instanceof C`, `x.constructor === C` (`!==`, `==`, `!=`), C a name or a chain of names. Each as { key, cls }: `key`
@@ -412,6 +431,7 @@ export function truthKeys(conds) {
 // where the type says nothing (an opaque leaf, a dictionary's value, a reads-shaped record). Syntax only.
 // LEAN_BREAK=hs-compared-members: none
 export const MEMBER_KEYS = 16, MEMBER_VALUES = 4;
+export const VALUE_TESTS = 16; // the value expressions of target lines read for their tests at most (design/w9g32-value-tests.md)
 const TEXT_KEEPS = new Set(['trim', 'trimStart', 'trimEnd', 'trimLeft', 'trimRight', 'toString', 'valueOf', 'normalize']);
 const CASE_FOLDS = { toLowerCase: 'lower', toLocaleLowerCase: 'lower', toUpperCase: 'upper', toLocaleUpperCase: 'upper' };
 const TYPEOF_TAGS = new Set(['string', 'number', 'boolean', 'object', 'function', 'undefined', 'symbol', 'bigint']);
@@ -1231,7 +1251,9 @@ export function changesOf(inputs, params, defs, lits, { maxDepth = 5, aware = tr
     const opts = optionsOf(s, defs), rec = isPlain(v) ? opts.find((o) => o.kind === 'record' && fits(o, v, defs)) ?? opts.find((o) => o.kind === 'record') : null, dict = opts.find((o) => o.kind === 'dict');
     if (at.length === 1) for (const m of memberParams) if (m.param === at[0] && shapeless(s)) for (const x of m.values) if (!Object.is(v, x) && JSON.stringify(v) !== JSON.stringify(x) && fits(s, x, defs)) out.push({ at, op: 'set', value: memberValue(x), tier: MEET_TIER, member: true });
     if (d + 1 > maxDepth || !memberKeys.length) return;
-    if (v === null || v === undefined) { if (shapeless(s)) for (const m of memberKeys) { const o = { [m.key]: memberValue(m.values[0]) }; if (fits(s, o, defs)) out.push({ at, op: 'set', value: o, tier: MEET_TIER, member: true }); } return; }
+    if (v === null || v === undefined) { if (shapeless(s)) for (const m of memberKeys) { const o = { [m.key]: memberValue(m.values[0]) }; if (fits(s, o, defs)) out.push({ at, op: 'set', value: o, tier: MEET_TIER, member: true }); } // (lane w9g32) and every compared key at once: a chain of tests (`a && b && c`) holds only when each member does
+      if (shapeless(s) && memberKeys.length > 1 && !broken('w9g32-members-together')) { const o = Object.fromEntries(memberKeys.map((m) => [m.key, memberValue(m.values[0])])); if (fits(s, o, defs)) out.push({ at, op: 'set', value: o, tier: MEET_TIER, member: true, together: true }); }
+      return; }
     if (!isPlain(v)) return;
     for (const m of memberKeys) {
       const fld = rec?.fields && Object.hasOwn(rec.fields, m.key) ? rec.fields[m.key] : null;
@@ -1239,6 +1261,21 @@ export function changesOf(inputs, params, defs, lits, { maxDepth = 5, aware = tr
       const fs = fld ? fld.spec : dict ? dict.value : null, held = Object.hasOwn(v, m.key), cur = held ? v[m.key] : undefined;
       if (held && cur !== null && typeof cur === 'object') continue; // an object held there: the walk goes into it
       for (const x of m.values) if (!(held && Object.is(cur, x)) && (!fs || fits(fs, x, defs))) out.push({ at: [...at, m.key], op: 'set', value: memberValue(x), tier: MEET_TIER, member: true });
+    }
+    // (lane w9g32, design/w9g32-value-tests.md) every compared key the object may take, set at once to its first deciding
+    // value: a chain of tests holds only when each member does, and one change per run never met them all
+    // (`typeof v.owner === 'string' && typeof v.count === 'number' && v.state === 'open'`). LEAN_BREAK=w9g32-members-together: none
+    if (!broken('w9g32-members-together')) {
+      const add = {};
+      for (const m of memberKeys) {
+        const fld = rec?.fields && Object.hasOwn(rec.fields, m.key) ? rec.fields[m.key] : null;
+        if (fld ? !shapeless(fld.spec) : rec && !rec.refined && !dict) continue;
+        const fs = fld ? fld.spec : dict ? dict.value : null, held = Object.hasOwn(v, m.key), cur = held ? v[m.key] : undefined;
+        if (held && cur !== null && typeof cur === 'object') continue;
+        const x = m.values[0];
+        if (!(held && Object.is(cur, x)) && (!fs || fits(fs, x, defs))) add[m.key] = memberValue(x);
+      }
+      if (Object.keys(add).length > 1) { let whole; try { whole = { ...structuredClone(v), ...add }; } catch { whole = null; } if (whole && fits(s, whole, defs)) out.push({ at, op: 'set', value: whole, tier: MEET_TIER, member: true, together: true }); }
     }
   };
   const truthMove = (v, s, at) => {

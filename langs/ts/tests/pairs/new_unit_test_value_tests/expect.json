@@ -1,0 +1,18 @@
+{
+ "why": "lane w9g32 (design/w9g32-value-tests.md): the tests inside a returned value decide it as a condition decides its arm, and a chain of them holds only when every member does. isTicket returns typeof v.owner === string && typeof v.count === number && v.state === open on value: unknown. Before: no input made the chain true, 8 of 16 mutants killed. Now the returned expression is read for its compared members (w9g32-value-tests) and the members are set together in one change (w9g32-members-together): 16 of 16. Each break alone leaves mutants alive (red).",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "isTicket",
+   "verdict": "NEW",
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "statements": { "missed": [], "unreached": [] },
+     "mutants": { "planted": 16, "killed": 16 },
+     "check": { "failed": 0, "world": 0 }
+    }
+   ]
+  }
+ ]
+}
