@@ -1,0 +1,27 @@
+{
+ "why": "lane hs-hard-new-tests (design/hs-hard-new-tests.md, kinds, moves, lead): writeAligned converts the start's word with Math.floor on a product and hands it to the device only when the aligned end lies past it. lean plants every operator it has (the conversion Math.floor -> Math.trunc among them); no drawn case tells the end's conversion (line 7) apart, the survivor search finds one through a numeric change of the input search's tiers (a type boundary, a neighbour) and the case leads the test. LEAN_BREAK=hs-hard-new-tests-kinds: no conversion planted, no search; hs-hard-new-tests-tiers: the guard literals alone, the conversion survives; hs-hard-new-tests-lead: the searched case last.",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "writeAligned",
+   "verdict": "NEW",
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "check": {
+      "failed": 0,
+      "world": 0
+     },
+     "mutants": {
+      "searched": {
+       "told": 1,
+       "kept": 1
+      }
+     },
+     "text": "describe(\"writeAligned\", () => {\n  it(\"writeAligned(input_arg0, 1, 0, -231) -> undefined\""
+    }
+   ]
+  }
+ ]
+}

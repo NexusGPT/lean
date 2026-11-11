@@ -1,0 +1,21 @@
+{
+ "why": "lane hs-hard-new-tests (design/hs-hard-new-tests.md, args): writeRange hands the device the target it was given (lean's handle, the test's input_arg1), an offset it computed and a Uint8Array view the render gives as a plain object. Before, one argument no value prints left the call counted only, so a change of the offset read the same; the call's arguments are stated one by one, the target by its name, the view (whose object form fails lean's runner model at level 0) as expect.anything() at level 1. LEAN_BREAK=hs-hard-new-tests-args: the count alone, as before.",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "writeRange",
+   "verdict": "NEW",
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "text": "toHaveBeenNthCalledWith(1, input_arg1, ",
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  }
+ ]
+}
