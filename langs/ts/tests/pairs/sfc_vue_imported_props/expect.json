@@ -1,0 +1,17 @@
+{
+ "why": "The lead, design/hs-side-read.md: a Vue component whose props type is imported from another file of the repository (src/types.ts). The compiler reads that file to emit the props; it is read as the side holds it (the commit's blob), so the component compiles on a repository given as two commits with no file in its folder (the bench's). default.setup is a WITNESS (9 -> 99 before the '+' label). --break hs-side-read on commits only: the compiler finds no ./types and the component is not compiled.",
+ "prOnly": true,
+ "pr": {
+  "link": {
+   "node_modules": "LEAN_COMPONENT_MODULES"
+  },
+  "rows": [
+   {
+    "file": "src/Counter.vue",
+    "unit": "default.setup",
+    "verdict": "WITNESS"
+   }
+  ],
+  "artifacts": []
+ }
+}

@@ -66,10 +66,10 @@ export function pairRepo(dir, repo) {
   return { base: commit('parent'), head: commit('candidate') };
 }
 
-export async function prPair(dir, { tmp, env = {} } = {}) {
+export async function prPair(dir, { tmp, env = {}, worktree = true } = {}) {
   const exp = JSON.parse(fs.readFileSync(path.join(dir, 'expect.json'), 'utf8')).pr;
   if (!exp) return [];
-  const work = path.join(tmp, `pr_${path.basename(dir)}${env.LEAN_BREAK ? '_break_' + env.LEAN_BREAK : ''}`);
+  const work = path.join(tmp, `pr_${path.basename(dir)}${worktree ? '' : '_commits'}${env.LEAN_BREAK ? '_break_' + env.LEAN_BREAK : ''}`);
   fs.rmSync(work, { recursive: true, force: true });
   const repo = path.join(work, 'repo');
   const { base, head } = pairRepo(dir, repo);
@@ -81,6 +81,15 @@ export async function prPair(dir, { tmp, env = {} } = {}) {
     fs.mkdirSync(path.dirname(path.join(repo, to)), { recursive: true });
     fs.symlinkSync(process.env[name], path.join(repo, to));
     fs.appendFileSync(path.join(repo, '.git/info/exclude'), `/${to}\n`);
+  }
+  // (the lead, design/hs-side-read.md) `worktree: false`: the repository as the bench gives it, its two commits and the
+  // linked installs, no file of either side in the folder: pr.mjs reads each side from its commit
+  if (!worktree) {
+    const linked = new Set(Object.keys(exp.link ?? {}).map((to) => to.split('/')[0]));
+    for (const f of fs.readdirSync(repo)) { if (f === '.git') continue; if (!linked.has(f)) { fs.rmSync(path.join(repo, f), { recursive: true, force: true }); continue; } }
+    const keep = new Set(Object.keys(exp.link ?? {}));
+    const prune = (rel) => { for (const f of fs.readdirSync(path.join(repo, rel))) { const p = path.join(rel, f); if (keep.has(p)) continue; if ([...keep].some((k) => k.startsWith(p + '/'))) prune(p); else fs.rmSync(path.join(repo, p), { recursive: true, force: true }); } };
+    for (const top of linked) if (!keep.has(top)) prune(top);
   }
   const runPr = async (tag, extra = []) => {
     const out = path.join(work, `report${tag}.json`);

@@ -175,6 +175,18 @@ export function buildChangeManifest({ repo, base, head = 'WORKTREE' }) {
     records.push({ oldMode, newMode, oldOid, newOid, status, similarity, oldName, newName });
   }
   // the head's bytes of an added file: its blob, or the working tree's file when the head is the working tree
+  // (the lead, design/hs-side-read.md) a file of one side as that side holds it: the commit's blob, or the worktree's file
+  const sideReads = new Map();
+  const sideRead = (ref) => {
+    if (!sideReads.has(ref)) {
+      const texts = new Map();
+      sideReads.set(ref, Object.assign((rel) => {
+        if (!texts.has(rel)) { let t = null; try { t = (ref === 'WORKTREE' ? fs.readFileSync(path.join(repo, rel)) : git(repo, ['cat-file', 'blob', `${ref}:${rel}`])).toString('utf8'); } catch { /* not on this side */ } texts.set(rel, t); }
+        return texts.get(rel);
+      }, { side: ref }));
+    }
+    return sideReads.get(ref);
+  };
   const blobText = (oid, name) => (after === 'WORKTREE' && zero(oid) ? fs.readFileSync(path.join(repo, name)) : git(repo, ['cat-file', 'blob', oid])).toString('utf8');
   records = pairMoves(records, (oid, name) => { try { const sf = ts.createSourceFile(name, blobText(oid, name), ts.ScriptTarget.Latest, true); return new Set([...topLevelFunctions(sf).values()].filter((u) => !u.enclosingUnit).map((u) => u.name)); } catch { return null; } });
   for (const { oldMode, newMode, oldOid, newOid, status, similarity, oldName, newName, pairedBy } of records) {
@@ -209,7 +221,7 @@ export function buildChangeManifest({ repo, base, head = 'WORKTREE' }) {
       // module its unit source. Code when every side compiles; test data when the compiler is the repository's own source
       // (it builds that compiler, the components are its tests' input); else the named reason on every edit of the file
       if (isComponent(newName) || isComponent(oldName)) {
-        const sides = { old: oldText == null ? null : compileComponent(repo, oldName, oldText), new: newText == null ? null : compileComponent(repo, newName, newText) };
+        const sides = { old: oldText == null ? null : compileComponent(repo, oldName, oldText, sideRead(before)), new: newText == null ? null : compileComponent(repo, newName, newText, sideRead(after)) };
         const failed = ['old', 'new'].find((s) => sides[s]?.reason);
         if ((sides.new ?? sides.old)?.own) file.class = 'test'; // the compiler's own test input (components.mjs compilerFor)
         else if (failed) file.componentReason = sides[failed].reason + (sides.old && sides.new && !sides[failed === 'old' ? 'new' : 'old'].reason ? ` (the ${failed === 'old' ? 'parent' : 'head'} side)` : '');

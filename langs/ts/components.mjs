@@ -32,15 +32,22 @@ const entryOf = (file) => COMPILERS.find((c) => String(file).toLowerCase().endsW
 // the compiler a component at `rel` reads, resolved from the component's folder under `root`: { entry, file, version,
 // own, module } or { reason }
 const compilers = new Map();
-export function compilerFor(root, rel) {
+// (the lead, design/hs-side-read.md) A side's own files are read as the side holds them: `read(path)` gives the text of
+// a repository-relative path on that side, or null. The side is a commit (ci/ledger.mjs reads it from git; the folder at
+// --repo need hold no file of it, and the bench's holds none) or the worktree. Unset: the files under `root`.
+// LEAN_BREAK=hs-side-read: every side read from the folder.
+export const diskRead = (root) => Object.assign((rel) => { try { return fs.readFileSync(path.join(path.resolve(root), rel), 'utf8'); } catch { return null; } }, { side: 'WORKTREE' });
+const readOf = (root, read) => (read && !broken('hs-side-read') ? read : diskRead(root));
+export function compilerFor(root, rel, read) {
   const entry = entryOf(rel);
   if (!entry) return { reason: 'no compiler entry' };
+  read = readOf(root, read);
   // a component inside the compiler's own package (its nearest package.json names the compiler's package) is that
   // compiler's test input, whether or not a built compiler is there to resolve
-  for (let dir = path.dirname(path.join(path.resolve(root), rel)); dir.startsWith(path.resolve(root)); dir = path.dirname(dir)) {
-    let pkg = null; try { pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')); } catch { /* up */ }
+  for (let dir = path.posix.dirname(String(rel).split(path.sep).join('/')); ; dir = path.posix.dirname(dir)) {
+    let pkg = null; try { pkg = JSON.parse(read(dir === '.' ? 'package.json' : `${dir}/package.json`)); } catch { /* up */ }
     if (pkg) { if (entry.packageNames.includes(pkg.name)) return { own: true, entry, version: pkg.version ?? null }; break; }
-    if (dir === path.resolve(root)) break;
+    if (dir === '.' || dir === '/') break;
   }
   const from = path.join(path.resolve(root), path.dirname(rel), '__lean_component__.js');
   let file = null;
@@ -64,14 +71,15 @@ export function compilerFor(root, rel) {
 // [{ kind: 'script'|'template'|'style'|'custom', start, end }] (lines); when the unit source is not the module the browser
 // runs (svelte's server form), `browserRanges`: the [start, end) offsets of the component's code only the browser runs, and `otherForm` the browser form's hash.
 const compiled = new Map();
-export function compileComponent(root, rel, text) {
-  const c = compilerFor(root, rel);
+export function compileComponent(root, rel, text, read) {
+  read = readOf(root, read);
+  const c = compilerFor(root, rel, read);
   if (c.reason) return { reason: c.reason };
   if (c.own && !c.module) return { own: true, compiler: { name: c.entry.name, version: c.version, own: true } }; // test data: nothing to compile
-  const key = hash(JSON.stringify([c.file, rel, text]));
+  const key = hash(JSON.stringify([c.file, rel, text, read.side ?? null])); // a component may read other files of its side (a Vue script's imported types)
   if (compiled.has(key)) return compiled.get(key);
   let out;
-  try { out = { ...c.entry.compile(c, root, rel, text), compiler: { name: c.entry.name, version: c.version, own: c.own } }; }
+  try { out = { ...c.entry.compile(c, root, rel, text, read), compiler: { name: c.entry.name, version: c.version, own: c.own } }; }
   catch (e) { out = { reason: `component compile failed (${c.entry.name}${c.version ? ' ' + c.version : ''}): ${String(e.message).split('\n')[0].slice(0, 200)}` }; }
   compiled.set(key, out);
   return out;
@@ -99,8 +107,17 @@ export function decodeMappings(mappings) {
 }
 const lineOf = (text, offset) => { let n = 1; for (let i = 0; i < offset && i < text.length; i++) if (text.charCodeAt(i) === 10) n++; return n; };
 
-function compileVue(c, root, rel, text) {
+function compileVue(c, root, rel, text, read) {
   const sfc = c.module;
+  // the files the compiler reads beside the component (a type imported from another file of the repository): the side's
+  // own (`read`); a path outside the repository or under an install (node_modules) is the install's, on the disk
+  const base = path.resolve(root);
+  const own = (f) => { const r = path.relative(base, path.resolve(String(f))); return !r || r.startsWith('..') || path.isAbsolute(r) || r.split(path.sep).includes('node_modules') ? null : r.split(path.sep).join('/'); };
+  const sideFs = {
+    fileExists: (f) => { const r = own(f); return r === null ? fs.existsSync(f) : read(r) !== null; },
+    readFile: (f) => { const r = own(f); if (r !== null) return read(r) ?? undefined; try { return fs.readFileSync(f, 'utf8'); } catch { return undefined; } },
+    realpath: (f) => { if (own(f) !== null) return f; try { return fs.realpathSync(f); } catch { return f; } },
+  };
   if (typeof sfc.registerTS === 'function') sfc.registerTS(() => require('./vendor/typescript/lib/typescript.js')); // type-only props imported from another file
   const filename = path.join(root, rel);
   const { descriptor, errors } = sfc.parse(text, { filename, sourceMap: true });
@@ -115,7 +132,7 @@ function compileVue(c, root, rel, text) {
   let code, map;
   if (descriptor.script || descriptor.scriptSetup) {
     // the production build's form (@vitejs/plugin-vue, isProd): the template inlined as the render function `setup` returns
-    const r = sfc.compileScript(descriptor, { id, inlineTemplate: true, isProd: true, sourceMap: true, fs: { fileExists: (f) => fs.existsSync(f), readFile: (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return undefined; } }, realpath: (f) => { try { return fs.realpathSync(f); } catch { return f; } } } });
+    const r = sfc.compileScript(descriptor, { id, inlineTemplate: true, isProd: true, sourceMap: true, fs: sideFs });
     code = r.content; map = r.map;
     // the TypeScript form wraps the component's options in the type helper `defineComponent` (compileScript, isTS), which
     // returns an options object as it is (runtime-core: `isFunction(options) ? ... : options`): the helper's name is
