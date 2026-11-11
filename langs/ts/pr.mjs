@@ -578,7 +578,7 @@ export async function prReport(opts) {
   else if (opts.preview) {
     // A preview runs no lane, so it needs no worker process (and promises none: only git is spawned). The same worker
     // code runs in this process from the same options file; an exception is a crash for every task left without a receipt.
-    let failure = { state: 'incomplete-artifact' };
+    let failure = { state: broken('hs-unanswered') ? 'incomplete-artifact' : 'unanswered' }; // a task the worker left with no row (ci/supervise.mjs)
     try { await ledgerWorker(path.join(dir, 'options.json')); }
     catch (e) { failure = { state: 'crash', error: e.name }; console.error('lean preview worker: ' + String(e.message).slice(0, 300)); }
     terminal = reconcileTasks(dir, failure);

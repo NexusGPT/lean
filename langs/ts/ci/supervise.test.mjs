@@ -38,7 +38,7 @@ try {
   const manifest = { id: 'test', files: [], edits: [] };
   for (const [label, code, state] of [
     ['timeout', 'setTimeout(() => {}, 60000)', 'timeout'],
-    ['missing', '', 'incomplete-artifact'],
+    ['missing', '', 'unanswered'], // (lane hs-reach-honest) a worker that exits 0 with the task left wrote no row: never incomplete-artifact
     ['crash', 'process.exit(7)', 'crash'],
   ]) {
     const run = createRun(path.join(tmp, label), manifest, [{ id: 't', file: 'a.ts', unit: 'f', lanes: ['B', 'A'], lines: [1, 1] }]);

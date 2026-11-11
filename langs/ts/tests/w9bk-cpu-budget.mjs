@@ -138,7 +138,7 @@ process.stdout.write(r.stdout); process.stderr.write(r.stderr);`;
   }],
   ['budget-clock-worker', 'a supervised child that sleeps 4 s burning no CPU outlives a deadline of 2 s', async (m) => {
     const r = await supervised('setTimeout(() => {}, 4000)', 2000, m);
-    return { ok: r.exit?.state === 'incomplete-artifact' && r.exit.exit === 0, detail: `worker exit ${JSON.stringify(r.exit)}` };
+    return { ok: r.exit?.state === 'unanswered' && r.exit.exit === 0, detail: `worker exit ${JSON.stringify(r.exit)}` };
   }],
   ['budget-clock-worker', 'a supervised child that spins (with a spinning child of its own) is killed at 2 s of the group\'s CPU, its child with it', async (m) => {
     const pidFile = path.join(tmp, `grand-${Date.now()}.pid`);
