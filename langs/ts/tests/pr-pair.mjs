@@ -6,7 +6,7 @@
 // other file but expect.json is on both. `pr.project` names the pair's tsconfig (copied with the rest; pr.mjs finds it),
 // else the run is --no-project.
 //
-//   pr: { project?, rows: [{ file, unit, verdict?, notVerdict?, coverage?, reason?, sites?, siteLines?, siteHunks?, leadLine?, siteReach?, sides? }], absent: [{ file, unit }],
+//   pr: { project?, rows: [{ file, unit, verdict?, notVerdict?, coverage?, reason?, sites?, siteLines?, siteHunks?, leadLine?, siteReach?, sides?, records? }], absent: [{ file, unit }],
 //         directives: [{ file, directive, change, line?, suppresses?: [code], exposes?: [code] }] (exactly these),
 //         unassigned: false (no row of the ledger is unassigned:*, an inert comment row excepted),
 //         artifacts: [{ file, coverage }] (the run's artifact:<kind> rows are exactly these, by file and coverage),
@@ -123,6 +123,10 @@ export async function prPair(dir, { tmp, env = {} } = {}) {
       if (want.siteHunks !== undefined) { // design/hs-edit-cause.md: for each [l, h], a witness of the row at candidate line l attributed (where.hunk) to the hunk whose candidate lines start at h
         const ws = got?.witnesses ?? [], held = ws.map((w) => [lineOf(w), w.where?.hunk?.lines?.candidate?.[0] ?? w.where?.hunk?.before?.candidate ?? null]), missing = want.siteHunks.filter(([l, h]) => !held.some(([a, b]) => a === l && b === h));
         results.push({ check: `pr${label} ${name(want)} witnesses at candidate line(s) attributed to hunk(s) ${want.siteHunks.map(([l, h]) => `${l} to ${h}`).join(', ')}`, ok: !missing.length, detail: held.map(([a, b]) => `${a} to ${b}`).join(', ') || 'no witnesses' });
+      }
+      if (want.records !== undefined) { // design/hs-new-code.md: for each record wanted, a record of the row holding each of its fields with that value
+        const J = (v) => JSON.stringify(v), held = got?.records ?? [], missing = want.records.filter((w) => !held.some((x) => Object.entries(w).every(([k, v]) => J(x[k]) === J(v))));
+        results.push({ check: `pr${label} ${name(want)} records ${want.records.map(J).join(', ')}`, ok: !missing.length, detail: held.map((x) => J(Object.fromEntries(Object.entries(x).filter(([k]) => k !== 'claim' && k !== 'text')))).join(' ').slice(0, 400) || 'no records' });
       }
       if (want.siteLines !== undefined) {
         const ws = got?.witnesses ?? [], lines = new Set(ws.map(lineOf)), missing = want.siteLines.filter((l) => !lines.has(l));

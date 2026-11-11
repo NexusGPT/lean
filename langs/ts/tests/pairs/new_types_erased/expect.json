@@ -1,0 +1,12 @@
+{
+ "why": "A new file's types unit (design/hs-new-code.md, rule 1). shapes.ts is added: an interface, a type alias and a type-only import (the types unit), a function and a constant. The head with the types unit's own edits taken out (pr.mjs ownEditsOut) emits the same JavaScript in shapes.ts and in index.ts, which imports it: PASS-typed, the declarations emit no JavaScript. Its module unit is NEW with its record of the evaluation (new:module: no throw on any of the 30 evaluations, no request, its two exports), its function NEW with what its draws did (new:draws). --break hs-new-types: the types unit is ASK 'new file: no parent emit', as before.",
+ "prOnly": true,
+ "pr": {
+  "project": "tsconfig.json",
+  "rows": [
+   { "file": "shapes.ts", "unit": "(types)", "verdict": "PASS-typed", "reason": "new file: its type declarations emit no JavaScript" },
+   { "file": "shapes.ts", "unit": "(module)", "verdict": "NEW", "records": [{ "kind": "new:module", "inputs": 30, "faults": 0, "requests": [], "armed": [], "exports": ["UNIT", "area"] }] },
+   { "file": "shapes.ts", "unit": "area", "verdict": "NEW", "records": [{ "kind": "new:draws", "faults": 0 }] }
+  ]
+ }
+}

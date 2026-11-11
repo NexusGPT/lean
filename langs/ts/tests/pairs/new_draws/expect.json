@@ -1,0 +1,11 @@
+{
+ "why": "What a new unit's draws did, as the row carries it (design/hs-new-code.md, rule 3): refuse throws on every input lean draws, half returns on every one. DA never decides a unit that threw on every drawn input by a test of it (the test can only assert the throw; harness/da/outcomes.py threw_on_every_draw). --break hs-new-draws: no new:draws record.",
+ "prOnly": true,
+ "pr": {
+  "project": "tsconfig.json",
+  "rows": [
+   { "file": "guard.ts", "unit": "refuse", "verdict": "NEW", "records": [{ "kind": "new:draws", "drawn": 30, "returned": 0, "faults": 30 }] },
+   { "file": "guard.ts", "unit": "half", "verdict": "NEW", "records": [{ "kind": "new:draws", "drawn": 30, "faults": 0, "returned": 30 }] }
+  ]
+ }
+}

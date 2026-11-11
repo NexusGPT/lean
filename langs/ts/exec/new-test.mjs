@@ -236,6 +236,37 @@ function placeOf(file, unit, runner, sourceName = null) {
   return { file: useFolder ? path.join(tests, name) : path.join(dir, name), importFrom: `${useFolder ? '../' : './'}${base}` };
 }
 
+// (lane hs-new-code, design/hs-new-code.md) a test of an added module's evaluation, for the repository's runner: one case
+// that imports the module afresh and asserts every key lean saw it export. Written only when lean's n seeded evaluations
+// never threw and the module exports a key (a module that exports nothing is a script: its import runs its work, never
+// a test's to start); the import is the module's evaluation under the runner's own resolution and setup, so a pass says
+// it loads there with no throw and exports what lean read. vitest and jest dialects (their `import()` and expect); any
+// other runner: a coverage record. LEAN_BREAK=hs-new-module-test: none written
+export function writeModuleTest({ candidate, sourceName = null, exports = [], faults = 0, inputs = 0 }) {
+  if (broken('hs-new-module-test')) return null;
+  const cover = (reason) => ({ kind: 'new:coverage', phase: 'test', reason });
+  if (!inputs || faults) return cover(`no test of the module: its evaluation threw on ${faults} of ${inputs} seeded evaluations`);
+  const keys = exports.filter((k) => typeof k === 'string' && !k.startsWith('__')).sort();
+  if (!keys.length) return cover('no test of the module: it exports nothing (a script: its import runs its work)');
+  const place = placeOf(candidate, 'module', null, sourceName);
+  const { runner, dir } = runnerOf(candidate, { testFile: place.file, sourceName });
+  const dialect = runner ?? 'vitest';
+  if (dialect !== 'vitest' && dialect !== 'jest') return cover(`no test of the module: its runner ${dialect} is not one the module test is written for (vitest, jest)`);
+  const from = dialect === 'jest' ? '@jest/globals' : 'vitest', reset = dialect === 'jest' ? 'jest.resetModules();' : 'vi.resetModules();';
+  const base = path.basename(sourceName ?? candidate, path.extname(candidate));
+  const header = environmentHeader(candidate, place.file, dialect);
+  const text = [...(header ? [header.line] : []), `import { describe, it, expect, ${dialect === 'jest' ? 'jest' : 'vi'} } from '${from}';`, '',
+    `describe(${JSON.stringify(`${base} (module)`)}, () => {`,
+    `  it(${JSON.stringify(`evaluates and exports ${keys.length > 6 ? `${keys.slice(0, 6).join(', ')} and ${keys.length - 6} more` : keys.join(', ')}`)}, async () => {`,
+    `    ${reset}`,
+    `    const m = await import('${place.importFrom}');`,
+    `    expect(Object.keys(m)).toEqual(expect.arrayContaining(${JSON.stringify(keys)}));`,
+    '  });', '});', ''].join('\n');
+  return { kind: 'new:proposed-test', unit: '(module)', file: path.relative(dir, place.file).split(path.sep).join('/'), runner: runner ?? 'unknown (vitest dialect)', dialect, cases: 1, module: { exports: keys.length },
+    ...(header ? { environment: { kind: header.kind, from: header.from } } : {}), text,
+    claim: 'a test of the module\'s evaluation: imported afresh, it loads with no throw and exports every key lean saw' };
+}
+
 // ----- (lane w9al) the world of a case: what lean answered the unit's requests, restated as stubs -----
 // A call that asked lean's world is a case when every request it made is one a test can answer by itself and every answer
 // prints as a value (design/w9al-world-stubs.md). The requests and answers are lean's own (fake.mjs answerOf): fetch

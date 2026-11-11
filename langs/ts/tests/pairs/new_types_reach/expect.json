@@ -1,0 +1,10 @@
+{
+ "why": "A new file's types that change what another file emits (design/hs-new-code.md, rule 1, where it must not decide). ids.ts is added with `type Id = number`; index.ts, changed in the same pull request, reads it in a decorated field under emitDecoratorMetadata, so its emit holds `design:type` Number. Without the alias the emit says Object: the types unit is not erased and stays ASK (new file), naming index.ts. --break w1f-closure (only the file's own emit read) makes it a false PASS-typed: the reach over the file's importers keeps it honest.",
+ "prOnly": true,
+ "pr": {
+  "project": "tsconfig.json",
+  "rows": [
+   { "file": "ids.ts", "unit": "(types)", "verdict": "ASK", "reason": "without this unit's text the emit differs in index.ts" }
+  ]
+ }
+}

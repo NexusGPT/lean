@@ -64,6 +64,13 @@ export const MECHANISMS = {
   'lint-wanted': 'pr.mjs changedUnits: every unit of a changed file is linted, also those the ledger does not route or --units leaves out (lane w9k)',
   'typed-own-first': 'typed.mjs ownFirst: a change whose own file emits differently is read by the full typed reading, both whole-project programs made (lane w9k)',
   'w1f-module': 'ci/ledger.mjs: the module unit\'s route is removed (lane w1f)',
+  // lane hs-new-code (tests/hs-new-code.mjs drives them; design/hs-new-code.md)
+  'hs-new-types': 'typed.mjs addedReverts and pr.mjs ownEditsOut: an added file\'s types unit gets no text of its own (its edits taken out), so it is ASK \'new file: no parent emit\', as before lane hs-new-code',
+  'hs-new-module': 'exec/run.mjs moduleRecord: an added file\'s module unit carries no new:module record (its evaluation\'s throws, requests, armed work and exports unsaid), as before lane hs-new-code',
+  'hs-module-throw': 'exec/run.mjs observeModule: a top-level throw of the module (kept on env.loadThrew, lane w9ep) is unread, the evaluation \'evaluated\', as before lane hs-new-code',
+  'hs-new-module-test': 'exec/new-test.mjs writeModuleTest: an added module that never threw gets no test of its evaluation for the repository\'s runner, as before lane hs-new-code',
+  'hs-new-pr-tests': 'exec/new-unit.mjs prTestsRecord: the PR\'s tests of a new unit are run without the unit\'s statement keys (no reach asked, the checkout\'s copy unprobed) and no new:pr-tests record is made, as before lane hs-new-code',
+  'hs-new-draws': 'exec/new-unit.mjs: a new unit carries no new:draws record (how many of its drawn inputs threw), as before lane hs-new-code',
   // lane hs-edits-outside (tests/hs-edits-outside.mjs drives them)
   'edits-own-hunks': 'ci/ledger.mjs ownHunksText: the module, types and deferred units get no text of their own (their hunks put back), so the typed reading decides them by the whole file\'s emit alone, as before lane hs-edits-outside',
   'edits-deferred': 'ci/ledger.mjs routeChanges: an edit outside every listed unit that the module\'s evaluation leaves to a later call (a class field, an object-literal member, a module-level statement) is unassigned, not the deferred unit\'s, as before lane hs-edits-outside',
