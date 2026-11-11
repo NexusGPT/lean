@@ -3,7 +3,7 @@
 //   {kind:'number'|'string'|'boolean'|'bigint'|'null'|'undefined'|'literal'(values)|'array'(of)|'tuple'(items)
 //    |'record'(fields:{name:{spec,optional}})|'union'(options)|'opaque'|'function'(arity)|'set'(of)|'map'(key,value)|'date'}
 // Usage: node spec.mjs <file.ts> --unit <name> [--project <tsconfig>|--no-project]   -> JSON on stdout
-import { ts, loadProgram, topLevelFunctions, primitiveBrand } from '../common.mjs';
+import { ts, loadProgram, topLevelFunctions, primitiveBrand, installedDeclaration } from '../common.mjs';
 import { hookTable, hookRecordSpec } from '../hooks.mjs';
 import { usage, mergeUsage, newNode } from './usage.mjs';
 import { valuesOf, searchValuesOf } from './conversions.mjs';
@@ -74,8 +74,22 @@ export function specOf(file, unitName, opts = {}) {
   // enumerable, so the spec's serialised form is unchanged
   const narrowed = (x) => Object.defineProperty(x, 'narrowed', { value: true });
   let budget = 20000; // shape nodes; a type with a very large closure (a database client) ends in opaque leaves
+  // (lane hs-installed, design/hs-installed.md) `packageValues: 'stand-in'` (a unit with no parent, new-unit.mjs): an
+  // object type that only the side's install declares (common.mjs installedDeclaration) and that carries behaviour (a
+  // method, or a member a call reads) is a value its package makes, and the loader answers the package with lean's handle
+  // and never runs its code: it reads as the error type it reads as without the install, so lean's handle stands for it
+  // (declared.mjs unresolvedHandle, a stand-in no fact rests on). A plain-data type the package declares (an options
+  // record) is drawn from its declaration. LEAN_BREAK=hs-installed-package-values: every installed type drawn from its
+  // declaration, as before
+  const packageValue = opts.packageValues === 'stand-in' && program && !broken('hs-installed-package-values') ? (t) => {
+    if (checker.isArrayType(t) || checker.isTupleType(t) || checker.getSignaturesOfType(t, ts.SignatureKind.Call).length || checker.getSignaturesOfType(t, ts.SignatureKind.Construct).length) return false;
+    const ds = t.symbol?.declarations ?? [];
+    if (!ds.length || !ds.every((d) => installedDeclaration(program, d.getSourceFile()))) return false;
+    return checker.getPropertiesOfType(t).some((p) => (p.flags & ts.SymbolFlags.Method) || checker.getSignaturesOfType(checker.getNonNullableType(checker.getTypeOfSymbol(p)), ts.SignatureKind.Call).length > 0);
+  } : null;
   function spec(t, depth = 0) {
     const f = t.flags;
+    if (packageValue && (f & TF.Object) && packageValue(t)) return Object.defineProperty({ kind: 'opaque' }, 'unresolved', { value: true });
     if (f & (TF.Any | TF.Unknown)) return t.intrinsicName === 'error' ? Object.defineProperty({ kind: 'opaque' }, 'unresolved', { value: true }) : broken('w9g31-nested-any') ? { kind: 'opaque' } : Object.defineProperty({ kind: 'opaque' }, 'all', { value: true }); // (lane w9av) the checker's error type: a name the program cannot resolve (a package with no declarations in the checkout); not enumerable, so the spec's serialised form is unchanged. (lane w9g31, design/w9g31-nested-any.md) any other `any` or `unknown` admits every value wherever it sits (a dictionary's value, a field, a list's element), as declaredParams marks a whole parameter below: the declaration reading answers 'yes' there (declared.mjs member), so a call on an input the search shaped at such a position closes. LEAN_BREAK=w9g31-nested-any: a nested one stays bare, answered 'unknown', and the shaped input closes no call
     if (f & TF.Null) return { kind: 'null' };
     if (f & (TF.Undefined | TF.Void)) return { kind: 'undefined' };
