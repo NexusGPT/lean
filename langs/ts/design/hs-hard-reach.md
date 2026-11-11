@@ -55,3 +55,16 @@ measure lists every row whose verdict changes with its cause.
 - Lane hs-reach-honest (`reach`): unchanged; the rows that now reach more say so through it.
 - Lane hs-unit-cost (search turns): unchanged; a `state:` answer is one more world leaf its turns may climb toward.
 - The observed calls (lane w9cz) and the new-unit path are not touched.
+
+## Measured (lane hs-hard-reach final.md, step 4)
+
+- Hard set, bench/hour.py --set hard-all on 22 mutants (the 10 pass-bounded and edit-not-a-cause rows + 12 hits drawn
+  by seed), base 205ddd662f against 040e0a8757, 2,193 lean rows: 5 differ. cline#13974~h1 PASS-bounded → WITNESS (its
+  PR record and its mutant record, and the caller row `fetchRemoteConfig` the witness brings in); ledger
+  no-witness/pass-bounded → witness/edit-not-a-cause (hunk 235, the PR's `await clearRemoteConfig()`). n8n#41943's
+  parent row WITNESS → PASS-bounded is the search's time bound at its witness's edge: base, head and head under the break
+  all give WITNESS at ~400 tries on a quiet machine, with no `state:` answer. Hits: equal on the groups scored.
+- The 40-PR run: of 238 changed code files, 2 (cline#15024) reach a class state cell 3 imports deep; there
+  `buildSessionConfig` goes PASS-bounded (0/2 changed statements reached) → WITNESS (2/2).
+- Hard-set rows outside the 22 whose planted file reaches such a field (cline#13816~h1/h2, cline#15243~h1,
+  gemini#26565~h1, gemini#27570~h2): all hits kept by hand.
