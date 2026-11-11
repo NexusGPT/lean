@@ -1,0 +1,9 @@
+{
+  "why": "(lane hs-unit-cost, design/hs-unit-cost.md) The candidate names the parent's fallback text by a constant: the condition is the same, its split target (the sides answering it differently) unreachable, and every draw completes the changed statement (2 of 2). The search stalls on the split and the outcomes no draw takes (30 tries, 10 of 12 targets): PASS-bounded. On 3fbd7a044c and under LEAN_BREAK=hs-unit-cost-turns the unreached targets' turns then take every unreached target, 4 rounds of 60 tries with no target gained (240 tries); with the rule a turn's target is a changed statement no input completed, none is left, and the search ends at its stall bound with no turn. tests/hs-unit-cost.mjs checks the record (bound.search.resumed).",
+  "laneBOnly": true,
+  "scope": [],
+  "equal": {},
+  "b": {
+    "label": "PASS-bounded"
+  }
+}

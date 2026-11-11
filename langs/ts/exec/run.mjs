@@ -756,10 +756,11 @@ const sampleContention = () => { const base = Number(process.env.LEAN_CPU_BASELI
 // step's name, from one step to the next) and per compared run its CPU, the changed statements and targets it completed
 // first, whether its observations were new and whether the sides differed; one stderr line `lean unit-trace {...}` at
 // the run's end, never in a record (a CPU reading in a record breaks two runs' byte-equality)
-const unitTrace = process.env.LEAN_UNIT_TRACE === '1' ? { phase: 'start', at: 0, phases: {}, runs: [], seen: new Set(), shapes: new Set(), statements: null, targets: null } : null;
+const unitTrace = process.env.LEAN_UNIT_TRACE === '1' ? { t0: 0, phase: 'start', at: 0, phases: {}, runs: [], seen: new Set(), shapes: new Set(), statements: null, targets: null } : null;
+const traceStart = () => { if (!unitTrace) return; const now = boundNow(); Object.assign(unitTrace, { t0: now, phase: 'start', at: now, phases: {}, runs: [], seen: new Set(), shapes: new Set(), statements: null, targets: null }); }; // each unit's own: a process that runs several units in turn (pr.mjs's in-process runs) starts each at its own CPU
 const tracePhase = (phase) => { if (!unitTrace) return; const now = boundNow(); unitTrace.phases[unitTrace.phase] = (unitTrace.phases[unitTrace.phase] ?? 0) + now - unitTrace.at; unitTrace.phase = phase; unitTrace.at = now; };
-const traceRun = (kind, hits, oP, oC, status) => { if (!unitTrace || unitTrace.runs.length >= 20000) return; const st = unitTrace.statements, tg = unitTrace.targets; let s = 0, g = 0; for (const h of hits ?? []) { if (unitTrace.seen.has(h)) continue; if (st?.has(h)) { s++; unitTrace.seen.add(h); } else if (tg?.has(h)) { g++; unitTrace.seen.add(h); } } const k = JSON.stringify([oP ?? null, oC ?? null]); const o = unitTrace.shapes.has(k) ? 0 : (unitTrace.shapes.add(k), 1); unitTrace.runs.push([kind, Math.round(boundNow()), s, g, o, status === 'diff' ? 1 : 0]); };
-const traceEnd = (unit, verdict) => { if (!unitTrace) return; tracePhase('end'); console.error(`lean unit-trace ${JSON.stringify({ unit, verdict, cpuMs: Math.round(boundNow()), statements: unitTrace.statements?.size ?? null, targets: unitTrace.targets ? unitTrace.targets.size + (unitTrace.statements?.size ?? 0) : null, phases: Object.fromEntries(Object.entries(unitTrace.phases).map(([k, v]) => [k, Math.round(v)])), runs: unitTrace.runs })}`); };
+const traceRun = (kind, hits, oP, oC, status) => { if (!unitTrace || unitTrace.runs.length >= 20000) return; const st = unitTrace.statements, tg = unitTrace.targets; let s = 0, g = 0; for (const h of hits ?? []) { if (unitTrace.seen.has(h)) continue; if (st?.has(h)) { s++; unitTrace.seen.add(h); } else if (tg?.has(h)) { g++; unitTrace.seen.add(h); } } const k = JSON.stringify([oP ?? null, oC ?? null]); const o = unitTrace.shapes.has(k) ? 0 : (unitTrace.shapes.add(k), 1); unitTrace.runs.push([kind, Math.round(boundNow() - unitTrace.t0), s, g, o, status === 'diff' ? 1 : 0]); };
+const traceEnd = (unit, verdict) => { if (!unitTrace) return; tracePhase('end'); console.error(`lean unit-trace ${JSON.stringify({ unit, verdict, cpuMs: Math.round(boundNow() - unitTrace.t0), before: Math.round(unitTrace.t0), statements: unitTrace.statements?.size ?? null, targets: unitTrace.targets ? unitTrace.targets.size + (unitTrace.statements?.size ?? 0) : null, phases: Object.fromEntries(Object.entries(unitTrace.phases).map(([k, v]) => [k, Math.round(v)])), runs: unitTrace.runs })}`); };
 const step = (phase, input = null) => { tracePhase(phase); crumb.phase = phase; crumb.input = input; crumb.side = null; if (input !== null) sampleContention(); tellCrumb(); };
 export const crumbText = () => `pending: ${crumb.phase}${crumb.input !== null ? ` (input ${crumb.input})` : ''}${crumb.loading ? `, loading ${crumb.loading}` : ''}${crumb.escaped ? `; an error escaped the harness: ${crumb.escaped}` : ''}`;
 // a run never ends without a verdict: when the event loop drains while the verdict is still owed (a promise nobody
@@ -2206,7 +2207,7 @@ export async function runPair(opts) {
 // before, the child's late hooks took it for lean's own and exited 1 (`candidate runner exited 1: `, n8n#41805's
 // recover, whose swapped await left the recovery promise unawaited). LEAN_BREAK=w9bb-runner-late-errors: not counted
 export async function inUnitRun(f) { const on = !broken('w9bb-runner-late-errors'); if (on) runsInFlight++; try { return await f(); } finally { if (on) runsInFlight--; } }
-export async function runPairInProcess(opts) { runsInFlight++; let r = null; try { return r = await runPairInFlight(opts); } finally { runsInFlight--; traceEnd(opts.unit, r?.verdict ?? null); } } // a unit run in flight: the late hooks record what escapes it
+export async function runPairInProcess(opts) { runsInFlight++; let r = null; traceStart(); try { return r = await runPairInFlight(opts); } finally { runsInFlight--; traceEnd(opts.unit, r?.verdict ?? null); } } // a unit run in flight: the late hooks record what escapes it
 async function runPairInFlight(opts) {
   readLoadFactor();
   if (opts.parentAs) registerSide(opts.parent, opts.parentAs); if (opts.candidateAs) registerSide(opts.candidate, opts.candidateAs); // (lane w9g11) the real file each side's copy stands for, in this process (the worker's too: the options travel) // the machine's share of a core for this unit: the wall allowance of every in-process watchdog
@@ -2751,6 +2752,13 @@ async function runPairOnce(opts) {
   const hunksLeft = () => !!hunkPlan && !broken('w9ey-hunk-sites') && !broken('hunk-objective') && unwitnessedHunks().length > 0;
   const holdSite = (w) => { const id = w.where?.hunk?.id; return id !== undefined && id !== null && !witnessedHunks().has(id); };
   const keepSite = (w, sameInput = false) => { const atCap = keepDifference(diffs, w, sameInput, hunksLeft() ? holdSite : null); return atCap && !hunksLeft(); };
+  // (lane hs-unit-cost, design/hs-unit-cost.md) what a search past a witness may still buy: a witness for a hunk of the
+  // unit that has none. Once every hunk of the unit holds one, the input search and the unreached targets' turns end (the
+  // world search and the hunk sequences already ran only for such hunks); the draws past the witness keep their own bound
+  // (their sites). On the census of 60 units no search, world search or turn past a first witness witnessed a hunk the
+  // draws had not (9 WITNESS units; the searches past it took 47 % of their CPU). A file pair with no hunk plan keeps the
+  // searches past a witness, as before. LEAN_BREAK=hs-unit-cost-witnessed: the searches go on past every hunk's witness
+  const searchLeft = () => !diffs.length || !hunkPlan || broken('hs-unit-cost-witnessed') || unwitnessedHunks().length > 0;
   let hunkRuns = 0; const hunkRan = new Map(); // the runs that ran on both sides, and per hunk how many ran it (the record's `inputs`)
   const noteRun = (sides) => { hunkRuns++; for (const h of ranHunksOf(sides)) hunkRan.set(h, (hunkRan.get(h) ?? 0) + 1); };
   const drawHits = []; // per input that ran on both sides: the target branches it reached (the search's start)
@@ -2965,7 +2973,7 @@ async function runPairOnce(opts) {
   // run and its replay), measured on the draws: a search started on a sliver overran the unit's bound by its first input
   // (n8n#42024~h3, killed at search input 0). LEAN_BREAK=w9fd-search-fit: any share above zero starts it, as before
   const meanDraw = drawCount ? drawCpu / drawCount : 0, fits = (left) => Math.min(left, broken('w9fd-search-fit') ? Infinity : unitMsAll * REACH_CEILING - boundNow()) > (diffs.length && !broken('w9fd-search-fit') ? 2 * meanDraw : 0); // (lane w9fd2) what is left under the absolute ceiling too
-  if (sPlan && !sPlan.error && (!diffs.length || reach) && !extra.full && fits(searchMs) && !harnessAsk && !sawJsx) {
+  if (sPlan && !sPlan.error && (!diffs.length || reach) && searchLeft() && !extra.full && fits(searchMs) && !harnessAsk && !sawJsx) {
     const pairOf = async (recipe) => { step('search', recipe.from); const sides = await mountSides(recipe.from, recipe); if (harnessAsk) { harnessAsk = null; return null; } const [oP, oC] = await observeBoth(sides, false); return { sides, oP, oC }; };
     const statusOf = ({ sides, oP, oC }) => { if (oP.harness || oC.harness || oP.impure || oC.impure) return 'skip'; if (JSON.stringify(oP) === JSON.stringify(oC)) return 'equal'; return undecidedDrives(oP, oC) || unloadableOnly(oP, oC, sides) ? 'equal' : 'diff'; };
     let unconfirmed = 0;
@@ -2985,12 +2993,14 @@ async function runPairOnce(opts) {
       if (base.record) base.record.search = recipeText(recipe); // the record's input is draw `from` with these changes, not the plain draw
       const wheres = fieldDifferences(r.oP, r.oC), at = await attributionFor(r.sides, { i: recipe.from, recipe, oC: r.oC }, wheres);
       if (wheres.some((where, j) => keepSite(at({ ...base, where: { ...where, source: 'search' } }), j > 0))) { extra.full = true; return true; }
+      if (!searchLeft()) return 'every hunk witnessed'; // (lane hs-unit-cost) nothing left to buy past the witnesses
+      if (goals && !broken('hs-unit-cost-witnessed')) { const un = new Set(unwitnessedHunks()); for (const t of [...goals]) if (!sPlan.hunksOfTarget(t).some((h) => un.has(h))) goals.delete(t); } // the goals stay the targets of the hunks with no witness yet (a live set, searchInputs)
       return false;
     } : null;
     // the goals (design/w9cw-hunk-witnesses.md, rule 2): past a witness, the targets of the hunks with no witness yet go first
     const un = new Set(unwitnessedHunks()), goals = diffs.length && hunkPlan === sPlan && !broken('hunk-objective') ? new Set(sPlan.targets.filter((t) => sPlan.hunksOfTarget(t).some((h) => un.has(h)))) : null;
     let r;
-    try { r = await searchInputs({ seed, targets: sPlan.targets, start: drawHits, run, changes, maxInputs: n, maxMs: searchMs, keep: !/\bkeep\b/.test(process.env.LEAN_SEARCH_BREAK ?? ''), onDiff, goals, proposed: sPlan.literals.proposals }); } // proposed: the hunk proposals (design/w9dk-hunk-proposals.md)
+    try { r = await searchInputs({ seed, targets: sPlan.targets, start: drawHits, run, changes, maxInputs: n, maxMs: searchMs, keep: !/\bkeep\b/.test(process.env.LEAN_SEARCH_BREAK ?? ''), onDiff, goals, proposed: sPlan.literals.proposals, statements: reach && sPlan.statements?.length ? sPlan.statements : null }); } // statements (lane hs-unit-cost): the turns' targets // proposed: the hunk proposals (design/w9dk-hunk-proposals.md)
     catch (e) { if (!diffs.length) throw e; r = null; extra.error ??= `search: ${String(e && e.message).slice(0, 160)}`; } // past a witness an error ends the search, never the WITNESS
     const take = async (r) => {
       const { witness, recipe, ...rest } = r;
@@ -3003,7 +3013,7 @@ async function runPairOnce(opts) {
       }
     };
     if (r) { await take(r); if (r.resume) searchResume = { resume: r.resume, take }; }
-  } else if (sPlan) { const T = new Set(sPlan.targets ?? []), got = new Set(drawHits.flatMap((x) => [...x.hits].filter((h) => T.has(h)))); searchSummary = { source: 'search', stop: sPlan.error ? `plan: ${sPlan.error}` : diffs.length && !reach ? 'the draws differ' : harnessAsk ? 'harness stop' : sawJsx ? 'rendered unit' : extra.full ? `${WITNESS_SITES} sites held` : 'no time left past the witness', targets: T.size, reachedByDraws: got.size, reached: got.size, tried: 0, ...(reach && sPlan.statements ? { statements: { targets: sPlan.statements.length, reachedByDraws: sPlan.statements.filter((t) => got.has(t)).length, reached: sPlan.statements.filter((t) => got.has(t)).length } } : {}) }; } // not searched: the branches the draws reached, for the before/after count
+  } else if (sPlan) { const T = new Set(sPlan.targets ?? []), got = new Set(drawHits.flatMap((x) => [...x.hits].filter((h) => T.has(h)))); searchSummary = { source: 'search', stop: sPlan.error ? `plan: ${sPlan.error}` : diffs.length && !reach ? 'the draws differ' : harnessAsk ? 'harness stop' : sawJsx ? 'rendered unit' : extra.full ? `${WITNESS_SITES} sites held` : !searchLeft() ? 'every hunk witnessed' : 'no time left past the witness', targets: T.size, reachedByDraws: got.size, reached: got.size, tried: 0, ...(reach && sPlan.statements ? { statements: { targets: sPlan.statements.length, reachedByDraws: sPlan.statements.filter((t) => got.has(t)).length, reached: sPlan.statements.filter((t) => got.has(t)).length } } : {}) }; } // not searched: the branches the draws reached, for the before/after count
   // the world search (search.mjs searchWorld, design/w9l-bounded-and-moves.md): the draws and the input search agree; an
   // input on which the changed lines' values differ had its difference masked by the world's answers after it: the same
   // input with other answers of the same menu, on both sides alike; a difference is a WITNESS only when a second run
@@ -3057,7 +3067,8 @@ async function runPairOnce(opts) {
   // TURNS_CEILING of the unit's allowance in the worker's process CPU, only with two draws' worth left (lane w9fd's fit),
   // each try with two of the search's own tries' worth left: the last tenth of the bound is the margin for the replay of
   // a witness and the records. LEAN_BREAK=hs-unreached-budget: the search ends at its bound
-  if (searchResume && (!diffs.length || reach) && !harnessAsk && !sawJsx && !extra.full && !broken('hs-unreached-budget')) {
+  if (searchResume && !searchLeft() && searchSummary) searchSummary.resumed = { stop: 'every hunk witnessed' }; // (lane hs-unit-cost)
+  if (searchResume && (!diffs.length || reach) && searchLeft() && !harnessAsk && !sawJsx && !extra.full && !broken('hs-unreached-budget')) {
     // TURNS_CEILING of the allowance the parent's bound enforces (boundedChild: the unit's seconds, plus lean's own reading
     // of the project's types and each call at its own bound, crumb.reading and crumb.timedOut), in the worker's process
     // CPU as that bound counts it (its helper threads inside: at the ceiling in the thread's CPU the process read a

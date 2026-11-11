@@ -1,0 +1,9 @@
+{
+  "why": "(lane hs-unit-cost, design/hs-unit-cost.md) The pull request's one hunk changes a rate (the draws differ at once) and the bound of a guard no drawn code reaches. On 3fbd7a044c and under LEAN_BREAK=hs-unit-cost-witnessed the input search and the turns run past the draws' witness for the guard's unreached outcomes: 612 tries, no hunk and no site gained (1 site, the hunk witnessed by a draw). With the rule the hunk's witness leaves nothing a search past it may buy: no search past the witness (bound.search.stop `every hunk witnessed`, 0 tries). WITNESS either way. tests/hs-unit-cost.mjs checks the record.",
+  "laneBOnly": true,
+  "scope": [],
+  "equal": {},
+  "b": {
+    "fee": "WITNESS"
+  }
+}

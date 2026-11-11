@@ -908,6 +908,8 @@ async function adviceLabels(add) {
     // its mechanisms switched off (LEAN_BREAK), and pr.mjs reads an added file's units and its added test
     ['w1h-breaks', scriptRow('runtime', 'w1h-breaks', 'every w1h pair goes red with each of its mechanisms switched off', [path.join(here, 'w1h-new-units.mjs'), '--break'], lastLine)],
     // (lane w9ct, design/w9ct-behaviour-records.md) one behaviour record per unit per version: its gaps named in both paths; each pair red under its breaks
+    // (lane hs-unit-cost, design/hs-unit-cost.md) the search's stops stated in evidence: no turn on completed changed code, no search past every hunk's witness; each red under its break
+    ['hs-unit-cost', scriptRow('runtime', 'hs-unit-cost', 'no turn once every changed statement is completed, no search past a witness once every hunk holds one, a turn still finds an unreached statement\'s witness; each check red under its break', [path.join(here, 'hs-unit-cost.mjs')], lastLine)],
     ['w9ct-behaviour-records', scriptRow('runtime', 'w9ct-behaviour-records', 'the behaviour record names the statements no input completes, the unseparated lines and the agreeing inputs; every pair green', [path.join(here, 'w9ct-behaviour-records.mjs')], lastLine)],
     ['w9ct-breaks', scriptRow('runtime', 'w9ct-breaks', 'every w9ct pair goes red with each of its mechanisms switched off', [path.join(here, 'w9ct-behaviour-records.mjs'), '--break'], lastLine)],
     ['w1h-pr-new-file', scriptRow('runtime', 'w1h-pr-new-file', 'an added file\'s units are NEW with their records; its added test is run; the report shows them', [path.join(here, 'w1h-new-units.mjs'), '--pr'], lastLine)],
