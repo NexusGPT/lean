@@ -18,7 +18,7 @@ const PAIRS = ['sfc_vue_template', 'sfc_vue_script', 'sfc_vue_style', 'sfc_vue_t
 // the bench gives one): the same expectations; hs-side-read (each side read from the folder) turns the compiler's own
 // package red there
 const COMMITS_BREAKS = [['hs-side-read', ['sfc_own_compiler', 'sfc_vue_imported_props']]];
-const BREAKS = [['hs-components', PAIRS], ['hs-components-browser', ['sfc_svelte_handler']], ['hs-components-erased', ['sfc_vue_type_comment']], ['hs-components-unreached', ['sfc_svelte_unreached']]];
+const BREAKS = [['hs-components', PAIRS], ['hs-components-browser', ['sfc_svelte_handler']], ['hs-components-erased', ['sfc_vue_type_comment']], ['hs-components-unreached', ['sfc_svelte_unreached']], ['hs-reach-honest', ['sfc_svelte_unreached']]];
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-hs-components-'));
 const run = async (pair, env = {}, worktree = true) => prPair(path.join(here, 'pairs', pair), { tmp, env, worktree });
 const lines = [];

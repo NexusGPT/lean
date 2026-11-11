@@ -1,0 +1,31 @@
+{
+ "why": "Lane hs-reach-honest (design/hs-reach-honest.md): two changed statements, on both sides. The return on the common path is rewritten to the same behaviour (reached by every draw); the return behind a sha256 test of `code` changes its text, and no drawn or searched input has that digest. Lane B's bounded PASS says nothing of the statement no input completed: the row is ASK `changed code the runs never reached`, its reach record 2 of 4 with the two lines not reached (parent 6, candidate 6). --break hs-reach-honest: PASS-bounded.",
+ "prOnly": true,
+ "pr": {
+  "rows": [
+   {
+    "file": "index.ts",
+    "unit": "label",
+    "verdict": "ASK",
+    "reason": "changed code the runs never reached: 2 of 4",
+    "reach": {
+     "targets": 4,
+     "reached": 2,
+     "notReached": [
+      {
+       "side": "parent",
+       "line": 6
+      },
+      {
+       "side": "candidate",
+       "line": 6
+      }
+     ]
+    }
+   }
+  ],
+  "noPass": [
+   "index.ts"
+  ]
+ }
+}

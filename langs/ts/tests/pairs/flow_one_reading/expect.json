@@ -1,0 +1,5 @@
+{
+ "why": "Lane hs-reach-honest (class B): a Flow file (a type cast `(x: any)` inside an object literal) read whole by TypeScript's parser only once lane w9ea's Flow stripping blanks the annotations. The raw text's parse recovers by closing `createThing` early and lists its nested `show` as a top-level unit: the ledger, reading the raw text, routed the edit in `show` to a task the worker (reading the program's stripped text) never lists, so the row ended failed:incomplete-artifact with no worker failure (react#35945: 40 such rows). Every syntactic reading of a side reads the text a program's host reads (common.mjs sourceText): the edit is routed to `createThing`, a row of its own with no failed state, and no `show` row exists. LEAN_BREAK=hs-one-reading: the raw text, the failed row back.",
+ "prOnly": true,
+ "pr": { "rows": [{ "file": "index.js", "unit": "createThing", "notVerdict": "NONE" }], "absent": [{ "file": "index.js", "unit": "show" }] }
+}

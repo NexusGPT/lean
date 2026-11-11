@@ -28,13 +28,14 @@ import { createRun, registerTask, startTask, commitArtifact, atomicJSON, supervi
 import { budgetClock, groupOf } from './ci/group-clock.mjs';
 import { buildChangeManifest, routeChanges, ledgerRows, ledgerMarkdown, sensitivePath, binaryBytes, DEFERRED_UNIT, ownHunksText } from './ci/ledger.mjs';
 import { broken } from './break.mjs';
-import { mapRow, unreachedComponent } from './components.mjs'; // (lane hs-components) a component's rows on its own lines
+import { mapRow, componentLines } from './components.mjs'; // (lane hs-components) a component's rows on its own lines
+import { reachOf, reachRule } from './reach-row.mjs'; // (lane hs-reach-honest) the changed statements a bounded PASS reached
 import path from 'node:path';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { ts, loadProgram, loadProgramOptions, sharedParses, fileDiagnostics, topLevelFunctions, findingUnit, parseUnitList, formatUnitList, MODULE_UNIT, TYPES_UNIT } from './common.mjs';
+import { ts, sourceText, loadProgram, loadProgramOptions, sharedParses, fileDiagnostics, topLevelFunctions, findingUnit, parseUnitList, formatUnitList, MODULE_UNIT, TYPES_UNIT } from './common.mjs';
 import { typedReading, typedReason } from './typed.mjs';
 import { directiveRecords } from './lint/directives.mjs';
 import { check } from './check.mjs';
@@ -323,7 +324,7 @@ export function changedUnits(loaded, ranges, file, keep = null, listed = null) {
 // the units of the parent text that the head text no longer has, by name, with the parent's own lines; the two texts are
 // read for their syntax only, so a head that fails to load in the program still shows which units it kept
 function removedUnits(rel, parentText, headText) {
-  const read = (text) => ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true);
+  const read = (text) => ts.createSourceFile(rel, sourceText(text, rel), ts.ScriptTarget.Latest, true); // the text a program's host reads (common.mjs sourceText)
   const parent = read(parentText), kept = headText === null ? new Map() : topLevelFunctions(read(headText));
   return [...topLevelFunctions(parent).values()].filter((u) => !kept.has(u.name)).map((u) => ({
     name: u.name, ...(u.enclosingUnit ? { enclosingUnit: u.enclosingUnit.name } : {}), start: parent.getLineAndCharacterOfPosition(u.node.getStart(parent)).line + 1, end: parent.getLineAndCharacterOfPosition(u.node.getEnd()).line + 1 }));
@@ -408,7 +409,7 @@ function changedFiles(opts, temps, ledger) {
       for (const name of [MODULE_UNIT, TYPES_UNIT, DEFERRED_UNIT]) if (routed.has(name)) entry.units.push({ name, start: 1, end: reading.sf.getLineAndCharacterOfPosition(Math.max(0, reading.sf.text.length - 1)).line + 1, findings: [] });
     } catch (e) {
       entry.error = String(e.message).slice(0, 300);
-      try { entry.units = changedUnits({ sf: ts.createSourceFile(entry.component ? rel + entry.component.ext : rel, text, ts.ScriptTarget.Latest, true) }, ranges, entry.headFile); } catch (f) { entry.error = String(f.message).slice(0, 300); }
+      try { entry.units = changedUnits({ sf: ts.createSourceFile(entry.component ? rel + entry.component.ext : rel, entry.component ? text : sourceText(text, rel), ts.ScriptTarget.Latest, true) }, ranges, entry.headFile); } catch (f) { entry.error = String(f.message).slice(0, 300); }
     }
     if (lap) console.error(`lean lint ${Math.round(performance.now() - lap)} ms ${rel} units ${entry.units?.length ?? 0}`); // (lane hs-speed-units) each changed file's lint: where a load's time goes
   } });
@@ -590,7 +591,7 @@ export async function prReport(opts) {
   else if (opts.preview) {
     // A preview runs no lane, so it needs no worker process (and promises none: only git is spawned). The same worker
     // code runs in this process from the same options file; an exception is a crash for every task left without a receipt.
-    let failure = { state: 'incomplete-artifact' };
+    let failure = { state: broken('hs-unanswered') ? 'incomplete-artifact' : 'unanswered' }; // a task the worker left with no row (ci/supervise.mjs)
     try { await ledgerWorker(path.join(dir, 'options.json')); }
     catch (e) { failure = { state: 'crash', error: e.name }; console.error('lean preview worker: ' + String(e.message).slice(0, 300)); }
     terminal = reconcileTasks(dir, failure);
@@ -606,7 +607,12 @@ export async function prReport(opts) {
     ledger, reconciliation: terminal.reconciliation, terminalFile: path.join(dir, 'terminal.json'), runDir: dir });
   // (lane hs-components) a component's unit rows were read on its emitted module: their lines and places are mapped back
   // to the component's own lines through the compiler's source map (components.mjs mapRow); the ledger's rows already are
-  for (const r of rows) { const f = !intakeRow(r) && ledger.files.find((x) => x.file === r.file), c = f && ledger.components?.get(f.id); if (c) { mapRow(r, r.file, c, ledger.sources.get(f.id)); unreachedComponent(r); } }
+  for (const r of rows) {
+    const f = !intakeRow(r) && ledger.files.find((x) => x.file === r.file), c = f && ledger.components?.get(f.id);
+    if (c) mapRow(r, r.file, c, ledger.sources.get(f.id));
+    const reach = !intakeRow(r) && reachOf(r, c ? (side, line) => (c[side === 'parent' ? 'old' : 'new'] ? componentLines(c[side === 'parent' ? 'old' : 'new'], line, line)[0] : line) : null); // (lane hs-reach-honest) the changed statements lane B's inputs reached, on the row (design/hs-reach-honest.md)
+    if (reach) { r.reach = reach; reachRule(r, { component: !!c }); } // a bounded PASS that did not reach the whole change is ASK, components' rows as any
+  }
   rows.refusalsFile = writeRefusals(rows, dir, { repo: path.resolve(opts.repo) });
   atomicJSON(path.join(dir, 'report.json'), reportJSON(rows));
   return rows;

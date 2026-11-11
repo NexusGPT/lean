@@ -6,7 +6,7 @@
 // other file but expect.json is on both. `pr.project` names the pair's tsconfig (copied with the rest; pr.mjs finds it),
 // else the run is --no-project.
 //
-//   pr: { project?, rows: [{ file, unit, verdict?, notVerdict?, coverage?, reason?, sites?, siteLines?, siteHunks?, leadLine?, siteReach?, sides?, records? }], absent: [{ file, unit }],
+//   pr: { project?, rows: [{ file, unit, verdict?, notVerdict?, coverage?, reason?, sites?, siteLines?, siteHunks?, leadLine?, siteReach?, sides?, records?, reach? }], absent: [{ file, unit }],
 //         directives: [{ file, directive, change, line?, suppresses?: [code], exposes?: [code] }] (exactly these),
 //         unassigned: false (no row of the ledger is unassigned:*, an inert comment row excepted),
 //         artifacts: [{ file, coverage }] (the run's artifact:<kind> rows are exactly these, by file and coverage),
@@ -110,6 +110,10 @@ export async function prPair(dir, { tmp, env = {}, worktree = true } = {}) {
       const got = rows.find((x) => x.file === want.file && x.unit === want.unit);
       const ok = !!got && (!want.verdict || got.verdict === want.verdict) && (!want.notVerdict || got.verdict !== want.notVerdict) && (!want.coverage || got.coverage === want.coverage) && (!want.reason || String(got.reason ?? '').includes(want.reason));
       results.push({ check: `pr${label} ${name(want)} ${want.verdict ?? 'not ' + want.notVerdict}${want.coverage ? ' ' + want.coverage : ''}`, ok, detail: got ? `${got.verdict} | ${got.coverage} | ${String(got.reason ?? '').slice(0, 160)}` : `no row (rows: ${rows.map((x) => `${x.file}:${x.unit}`).join(', ').slice(0, 300)})` });
+      if (want.reach !== undefined) { // (lane hs-reach-honest, design/hs-reach-honest.md) the row's reach record: each listed key by value
+        const r = got?.reach ?? null, off = r ? Object.keys(want.reach).filter((k) => JSON.stringify(r[k] ?? null) !== JSON.stringify(want.reach[k])) : ['reach'];
+        results.push({ check: `pr${label} ${name(want)} reach ${JSON.stringify(want.reach)}`, ok: !off.length, detail: JSON.stringify(r).slice(0, 300) });
+      }
       if (want.sites !== undefined) {
         const ws = got?.witnesses ?? [], lines = new Set(ws.map(lineOf));
         const first = !!ws.length && JSON.stringify(ws[0]) === JSON.stringify(unrecorded(got.witness));

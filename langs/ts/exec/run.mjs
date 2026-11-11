@@ -2490,6 +2490,29 @@ const comparable = (o, other) => {
   const placed = canonHandles({ bindings, exports: sharedFirst(o.exports, other.exports) });
   return { ...o, bindings: placed.bindings, exports: placed.exports };
 };
+// (lane hs-reach-honest, design/hs-reach-honest.md) the module unit's changed statements: per side, the top-level
+// statements a changed line of the diff falls in, through their own text (a function inside one runs only when called,
+// an instance field only when constructed: each is a unit or a constructor's, so its lines are not the module's; a
+// function declaration is hoisted, its evaluation runs none of its text). A statement is reached when a compared load went
+// past it: a later statement was entered, or the load completed with it entered. A changed line inside a nested statement
+// of a top-level if, loop, try, switch or block runs only on that path, which no mark records: never reached here.
+const NESTING = (st) => ts.isIfStatement(st) || ts.isIterationStatement(st, false) || ts.isTryStatement(st) || ts.isSwitchStatement(st) || ts.isBlock(st) || ts.isLabeledStatement(st);
+function moduleChanged(side, changed) {
+  if (!changed?.size) return [];
+  const sf = ts.createSourceFile(side.file, fs.readFileSync(side.file, 'utf8'), ts.ScriptTarget.Latest, true), lineOf = (pos) => sf.getLineAndCharacterOfPosition(pos).line + 1;
+  const out = [];
+  for (const s of side.statements) {
+    const st = s.node; if (ts.isFunctionDeclaration(st)) continue;
+    const cut = []; const walk = (n) => { if (ts.isFunctionLike(n) || (ts.isPropertyDeclaration(n) && !n.modifiers?.some((m) => m.kind === ts.SyntaxKind.StaticKeyword))) { cut.push([n.getStart(sf), n.end]); return; } ts.forEachChild(n, walk); };
+    ts.forEachChild(st, walk);
+    const nested = []; if (NESTING(st)) { const kid = (n) => { if (ts.isStatement(n)) { nested.push([n.getStart(sf), n.end]); return; } ts.forEachChild(n, kid); }; ts.forEachChild(st, kid); }
+    const own = new Set(), inner = new Set();
+    for (let p = st.getStart(sf); p < st.end; p++) { if (/\s/.test(sf.text[p]) || cut.some(([a, b]) => p >= a && p < b)) continue; const L = lineOf(p); if (!changed.has(L)) continue; if (nested.some(([a, b]) => p >= a && p < b)) inner.add(L); else own.add(L); }
+    if (own.size || inner.size) out.push({ index: s.index, line: [...own, ...inner].sort((x, y) => x - y)[0], nested: !own.size });
+  }
+  return out;
+}
+const passedOf = (obs) => { const ms = obs.marks ?? [], out = new Set(); ms.forEach((m, k) => { if (k < ms.length - 1 || Object.hasOwn(obs.outcome ?? {}, 'returned')) out.add(m.index); }); return out; };
 async function runModuleUnit(opts) {
   const { parent, candidate, n = 200, seed = 1, ms = 2000 } = opts, unit = MODULE_UNIT;
   if (!candidate || !fs.existsSync(candidate)) return { verdict: 'ASK', unit, reason: 'module unit: the candidate file is absent; a file the head deleted has its module unit as a removed row' };
@@ -2499,10 +2522,14 @@ async function runModuleUnit(opts) {
   const sides = { parent: moduleSideOf(parent), candidate: moduleSideOf(candidate) };
   const bound = { n, seed, ms, observation: 'the module\'s evaluation: its outcome, the requests in init order, the work it armed (never fired), its exports by key, the bindings both sides declare', inputs: 'input i seeds the environment (the clock, random); while a module loads the world answers with handles', statements: { parent: sides.parent.statements.length, candidate: sides.candidate.statements.length } };
   const diffs = [], skipped = [], extra = extraDraws(opts); let stopped = null;
+  let changedOf = null; if (!broken('hs-reach-honest')) try { const ch = changedLines(fs.readFileSync(parent, 'utf8'), fs.readFileSync(candidate, 'utf8')); changedOf = { parent: moduleChanged(sides.parent, ch.parent), candidate: moduleChanged(sides.candidate, ch.candidate) }; } catch { changedOf = null; }
+  const passed = { parent: new Set(), candidate: new Set() };
+  const reachRecord = () => { if (!changedOf) return; const all = [...changedOf.parent.map((x) => ['parent', x]), ...changedOf.candidate.map((x) => ['candidate', x])], hit = ([side, x]) => !x.nested && passed[side].has(x.index); bound.reach = { source: 'module marks', targets: all.length, reached: all.filter(hit).length, notReached: all.filter((t) => !hit(t)).map(([side, x]) => ({ side, line: x.line, ...(x.nested ? { nested: true } : {}) })) }; };
   for (let i = 0; i < n; i++) {
     if (extra.over(diffs)) break;
     step('module', i);
     const oP = await observeModule(sides.parent, i, seed, ms, roots.parent), oC = await observeModule(sides.candidate, i, seed, ms, roots.candidate);
+    if (!oP.harness && !oC.harness) { for (const x of passedOf(oP)) passed.parent.add(x); for (const x of passedOf(oC)) passed.candidate.add(x); }
     if (i === 0) bound.coldLoad = { parent: coldLoadOf(sides.parent), candidate: coldLoadOf(sides.candidate) }; // what the warm loads paid (ms, files), outside the bound
     if (oP.harness === 'timeout' && oC.harness === 'timeout') { skipped.push(i); continue; }
     if (oP.harness || oC.harness) { const reason = `input ${i}: ${oP.harness ? 'parent ' + oP.harness : 'candidate ' + oC.harness}`; if (extra.past) { stopped = reason; break; } return { verdict: 'ASK', unit, reason, bound }; } // past the first witness a harness stop ends the draws
@@ -2510,6 +2537,7 @@ async function runModuleUnit(opts) {
     if (JSON.stringify(cP) === JSON.stringify(cC)) continue;
     if (keepDifference(diffs, { input: i, args: [], parent: cP, candidate: cC, where: moduleDifference(sides, oP, oC, cP, cC) })) { extra.full = true; break; }
   }
+  reachRecord();
   if (diffs.length) return { verdict: 'WITNESS', unit, witnesses: diffs, bound: { ...bound, sites: extra.summary(diffs, n, stopped) } };
   if (skipped.length) bound.skipped = { inputs: skipped.length, reason: 'both sides timed out on that input' };
   if (skipped.length >= n) return { verdict: 'ASK', unit, reason: `every input timed out (${skipped.length} of ${n})`, bound };
@@ -2946,6 +2974,9 @@ async function runPairOnce(opts) {
   // the branch-guided input search (search.mjs, design/w3c-search-inputs.md): the draws agreed and reached the body; a
   // changed input runs both sides as a draw does, and a difference is a WITNESS only when a second run on fresh
   // environments gives the same two observations
+  // (lane hs-reach-honest, design/hs-reach-honest.md) the changed statements no compared input completed, each its side and
+  // line: what a bounded PASS says nothing of (pr.mjs reachRow reads them)
+  const notReachedOf = (plan, hit) => plan.statements.filter((t) => !hit(t)).map((t) => { const x = plan.statementOf(t); return { side: x.side, line: x.line }; });
   let searchSummary = null, searchResume = null; // searchResume: the stalled search's state (search.mjs resume), for the unreached targets' turns below
   // with reach (design/w9i-reach.md) the search runs past the draws' witnesses too, for the changed statements and
   // branches no draw reached, each divergence one more candidate site; past a witness within what is left of three
@@ -2985,7 +3016,7 @@ async function runPairOnce(opts) {
     const take = async (r) => {
       const { witness, recipe, ...rest } = r;
       searchSummary = { ...rest, unconfirmed, changedLines: sPlan.changed, unreached: rest.unreached.map(sPlan.describe), ...(goals ? { goals: goals.size } : {}) };
-      if (reach) { const byDraws = new Set(drawHits.flatMap((x) => [...x.hits])), un = new Set(rest.unreached); searchSummary.statements = { targets: sPlan.statements.length, reachedByDraws: sPlan.statements.filter((t) => byDraws.has(t)).length, reached: sPlan.statements.filter((t) => !un.has(t)).length }; }
+      if (reach) { const byDraws = new Set(drawHits.flatMap((x) => [...x.hits])), un = new Set(rest.unreached); searchSummary.statements = { targets: sPlan.statements.length, reachedByDraws: sPlan.statements.filter((t) => byDraws.has(t)).length, reached: sPlan.statements.filter((t) => !un.has(t)).length, notReached: notReachedOf(sPlan, (t) => !un.has(t)) }; }
       if (witness) {
         const w = { input: { source: 'search', ...recipeText(recipe) }, ...drawnOf(witness.sides), parent: witness.oP, candidate: witness.oC, where: { ...firstDifference(witness.oP, witness.oC), source: 'search' }, source: 'search', replayed: true };
         if (w.record) w.record.search = recipeText(recipe); // the record's input is draw `from` with these changes, not the plain draw
@@ -2993,7 +3024,7 @@ async function runPairOnce(opts) {
       }
     };
     if (r) { await take(r); if (r.resume) searchResume = { resume: r.resume, take }; }
-  } else if (sPlan) { const T = new Set(sPlan.targets ?? []), got = new Set(drawHits.flatMap((x) => [...x.hits].filter((h) => T.has(h)))); searchSummary = { source: 'search', stop: sPlan.error ? `plan: ${sPlan.error}` : diffs.length && !reach ? 'the draws differ' : harnessAsk ? 'harness stop' : sawJsx ? 'rendered unit' : extra.full ? `${WITNESS_SITES} sites held` : 'no time left past the witness', targets: T.size, reachedByDraws: got.size, reached: got.size, tried: 0, ...(reach && sPlan.statements ? { statements: { targets: sPlan.statements.length, reachedByDraws: sPlan.statements.filter((t) => got.has(t)).length, reached: sPlan.statements.filter((t) => got.has(t)).length } } : {}) }; } // not searched: the branches the draws reached, for the before/after count
+  } else if (sPlan) { const T = new Set(sPlan.targets ?? []), got = new Set(drawHits.flatMap((x) => [...x.hits].filter((h) => T.has(h)))); searchSummary = { source: 'search', stop: sPlan.error ? `plan: ${sPlan.error}` : diffs.length && !reach ? 'the draws differ' : harnessAsk ? 'harness stop' : sawJsx ? 'rendered unit' : extra.full ? `${WITNESS_SITES} sites held` : 'no time left past the witness', targets: T.size, reachedByDraws: got.size, reached: got.size, tried: 0, ...(reach && sPlan.statements ? { statements: { targets: sPlan.statements.length, reachedByDraws: sPlan.statements.filter((t) => got.has(t)).length, reached: sPlan.statements.filter((t) => got.has(t)).length, notReached: notReachedOf(sPlan, (t) => got.has(t)) } } : {}) }; } // not searched: the branches the draws reached, for the before/after count
   // the world search (search.mjs searchWorld, design/w9l-bounded-and-moves.md): the draws and the input search agree; an
   // input on which the changed lines' values differ had its difference masked by the world's answers after it: the same
   // input with other answers of the same menu, on both sides alike; a difference is a WITNESS only when a second run

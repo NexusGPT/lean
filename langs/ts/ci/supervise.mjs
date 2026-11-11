@@ -187,7 +187,11 @@ export async function supervise(dir, { command, args, timeoutMs, env = process.e
     }
     child.once('spawn', () => atomicJSON(path.join(dir, 'worker.json'), { pid: child.pid, started: new Date().toISOString(), ...(cpu ? { clock: 'cpu', cpuSeconds: deadlineS, farWallDeadline: new Date(Date.now() + timeoutMs * FAR_GUARD).toISOString(), stallSeconds: stallS } : { deadline: new Date(Date.now() + timeoutMs).toISOString() }), timeoutMs }));
     child.once('error', e => { clear(); resolve({ state: 'lost-worker', error: e.code }); });
-    child.once('exit', (code, signal) => { clear(); resolve({ state: timedOut ? 'timeout' : code === 0 ? 'incomplete-artifact' : 'crash', exit: code, signal, ...(stopped ?? {}) }); });
+    // (lane hs-reach-honest) a worker that exited 0 with tasks left wrote no row for them: `unanswered`, never a defect of
+    // an artifact it did not write (incomplete-artifact stays the state of a receipt whose row fails its check, above).
+    // react#35945's 40 rows of a ledger task the worker's own reading never listed read incomplete-artifact.
+    // LEAN_BREAK=hs-unanswered: incomplete-artifact, as before
+    child.once('exit', (code, signal) => { clear(); resolve({ state: timedOut ? 'timeout' : code === 0 ? (broken('hs-unanswered') ? 'incomplete-artifact' : 'unanswered') : 'crash', exit: code, signal, ...(stopped ?? {}) }); });
   });
   fs.closeSync(stdout); fs.closeSync(stderr);
   atomicJSON(path.join(dir, 'worker-exit.json'), outcome);

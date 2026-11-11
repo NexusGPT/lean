@@ -1,0 +1,5 @@
+{
+ "why": "Lane hs-reach-honest (design/hs-reach-honest.md), the control: the one changed statement (the return on the common path, rewritten to the same behaviour) is completed by the draws on both sides, so the bounded PASS covers every changed statement and stays PASS-bounded, its reach record 2 of 2 with no line left.",
+ "prOnly": true,
+ "pr": { "rows": [{ "file": "index.ts", "unit": "label", "verdict": "PASS-bounded", "reach": { "targets": 2, "reached": 2, "notReached": [] } }] }
+}

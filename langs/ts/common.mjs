@@ -30,6 +30,12 @@ export function hostFile(program, name) {
 // (exec/run.mjs loadInner, exec/new-unit.mjs moduleFor): the annotations TypeScript's parser rejects blanked, every
 // position kept, so the units, the reach probes and the loaded module read one text
 if (!ts.sys.leanFlow) { const read = ts.sys.readFile; ts.sys.readFile = (file, encoding) => { const text = read.call(ts.sys, file, encoding); return text === undefined ? text : flowStripped(text, file); }; ts.sys.leanFlow = true; }
+// (lane hs-reach-honest) the text a program's host reads for `file`, for a reading that parses a side's text itself (the
+// change ledger's units, the removed units, a test file's cases): one text, so the units the ledger routes an edit to are
+// the units the worker lists. The raw text of a Flow file parses with errors whose recovery closes a function early and
+// lists its nested functions as units of their own (react#35945: 40 tasks no row ever answered, failed:incomplete-artifact).
+// LEAN_BREAK=hs-one-reading: the raw text
+export const sourceText = (text, file) => (text == null || broken('hs-one-reading') ? text : flowStripped(text, file));
 export const here = path.dirname(fileURLToPath(import.meta.url));
 
 export const COMPILER_OPTIONS = {

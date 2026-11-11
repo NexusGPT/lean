@@ -250,16 +250,5 @@ export function mapRow(row, rel, sides, texts = {}) {
 }
 const escapeRx = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-// A bounded PASS of a component's unit rests on the run reaching the changed code. The run is the server form (svelte)
-// or the render (vue): code only the browser calls (a handler the template wires, a callback a browser API takes) is
-// declared there and never run, so "no difference on the inputs drawn" says nothing of it. A PASS-bounded row whose
-// lane B reached fewer of the changed statements than it targeted (certificate lanes.B.bound.search.statements) is ASK
-// `component code the run never reached`, never the same. LEAN_BREAK=hs-components-unreached: the PASS-bounded kept.
-export function unreachedComponent(row) {
-  if (row.verdict !== 'PASS-bounded' || broken('hs-components-unreached')) return row;
-  const st = row.certificate?.lanes?.B?.bound?.search?.statements;
-  if (!st || !(Number(st.targets) > Number(st.reached ?? 0))) return row;
-  row.verdict = 'ASK';
-  row.reason = `component code the run never reached: ${st.reached ?? 0} of ${st.targets} changed statement(s) completed on no input (the server render and the render run no browser path)` + (row.reason ? `; ${row.reason}` : '');
-  return row;
-}
+// A bounded PASS of a component's unit rests on the run reaching the changed code: reach-row.mjs reachRule, the one rule
+// for every row (lane hs-reach-honest folded this file's unreachedComponent into it).

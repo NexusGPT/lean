@@ -1,6 +1,6 @@
 // The version-control frame exists before parsing or unit admission. No source text is persisted.
 import fs from 'node:fs';
-import { ts, topLevelFunctions, MODULE_UNIT, TYPES_UNIT } from '../common.mjs';
+import { ts, topLevelFunctions, MODULE_UNIT, TYPES_UNIT, sourceText } from '../common.mjs';
 import path from 'node:path';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
@@ -56,7 +56,7 @@ const CASE_CALLS = new Set(['describe', 'it', 'test', 'suite', 'bench', 'specify
 const TEST_MODULES = /^(?:node:)?(?:assert(?:\/strict)?|test)$|^(?:vitest|@jest\/globals|jest|mocha|chai|bun:test|@playwright\/test|ava|tap|uvu(?:\/.*)?|expect|power-assert)$/;
 function registersCases(name, text) {
   if (!text || !/\b(?:describe|it|test|suite|bench|specify|fdescribe|xdescribe|fit|xit|xtest|assert|expect|chai)\b/.test(text)) return false;
-  let sf; try { sf = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, false); } catch { return false; }
+  let sf; try { sf = ts.createSourceFile(name, sourceText(text, name), ts.ScriptTarget.Latest, false); } catch { return false; }
   const own = new Set(), fromTest = new Set();
   const required = (e) => { while (e && (ts.isPropertyAccessExpression(e) || ts.isAwaitExpression(e) || ts.isParenthesizedExpression(e))) e = e.expression; return e && ts.isCallExpression(e) && ((ts.isIdentifier(e.expression) && e.expression.text === 'require') || e.expression.kind === ts.SyntaxKind.ImportKeyword) && e.arguments[0] && ts.isStringLiteralLike(e.arguments[0]) ? e.arguments[0].text : null; };
   const bind = (n, into) => { if (ts.isIdentifier(n)) into.add(n.text); else if (ts.isObjectBindingPattern(n) || ts.isArrayBindingPattern(n)) for (const el of n.elements) if (!ts.isOmittedExpression(el)) bind(el.name, into); };
@@ -188,7 +188,7 @@ export function buildChangeManifest({ repo, base, head = 'WORKTREE' }) {
     return sideReads.get(ref);
   };
   const blobText = (oid, name) => (after === 'WORKTREE' && zero(oid) ? fs.readFileSync(path.join(repo, name)) : git(repo, ['cat-file', 'blob', oid])).toString('utf8');
-  records = pairMoves(records, (oid, name) => { try { const sf = ts.createSourceFile(name, blobText(oid, name), ts.ScriptTarget.Latest, true); return new Set([...topLevelFunctions(sf).values()].filter((u) => !u.enclosingUnit).map((u) => u.name)); } catch { return null; } });
+  records = pairMoves(records, (oid, name) => { try { const sf = ts.createSourceFile(name, sourceText(blobText(oid, name), name), ts.ScriptTarget.Latest, true); return new Set([...topLevelFunctions(sf).values()].filter((u) => !u.enclosingUnit).map((u) => u.name)); } catch { return null; } });
   for (const { oldMode, newMode, oldOid, newOid, status, similarity, oldName, newName, pairedBy } of records) {
     const file = { id: id([before, after, oldName, newName, oldMode, newMode, oldOid, newOid]), file: newName,
       oldPath: status === 'A' ? null : oldName, newPath: status === 'D' ? null : newName,
@@ -314,7 +314,7 @@ export function routeChanges(manifest) {
       // A parser or lister exception (e.g. stack exhaustion on deep nesting) is a record on this side, never a lost change.
       let sf;
       try {
-        sf = ts.createSourceFile(((side === 'old' ? file.oldPath : file.newPath) ?? file.file) + (comp ? comp.ext : ''), text, ts.ScriptTarget.Latest, true);
+        { const name = ((side === 'old' ? file.oldPath : file.newPath) ?? file.file) + (comp ? comp.ext : ''); sf = ts.createSourceFile(name, comp ? text : sourceText(text, name), ts.ScriptTarget.Latest, true); } // the text a program's host reads (common.mjs sourceText)
         // a component's unit lines are the component's own (componentLines: the lines its emitted code maps back to)
         const place = (a, b) => (comp ? componentLines(comp, a, b) : [a, b]);
         file.units[side] = [...topLevelFunctions(sf).values()].map(u => { const [start, end] = place(sf.getLineAndCharacterOfPosition(u.node.getStart(sf)).line + 1, sf.getLineAndCharacterOfPosition(u.node.getEnd()).line + 1); return { name: u.name, side, file: file.file,
