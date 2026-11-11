@@ -1,0 +1,33 @@
+{
+ "why": "Lane hs-reach-honest (design/hs-reach-honest.md), the module unit: its run is the module's load, whose statement marks say which top-level statements a load went past (exec/run.mjs runModuleUnit). The import and the export of `a` change to the same values and every load runs them; the changed line inside the top-level `if` (line 5) runs only when the sha256 of the clock's reading is one fixed digest, which no drawn clock gives, and no mark records a nested statement: the bounded PASS says nothing of it. The row is ASK `changed code the runs never reached`, its reach record 4 of 6, line 5 of both sides not reached. --break hs-reach-honest: PASS-bounded, no reach record.",
+ "prOnly": true,
+ "pr": {
+  "rows": [
+   {
+    "file": "index.ts",
+    "unit": "(module)",
+    "verdict": "ASK",
+    "reason": "changed code the runs never reached: 4 of 6",
+    "reach": {
+     "targets": 6,
+     "reached": 4,
+     "notReached": [
+      {
+       "side": "parent",
+       "line": 5,
+       "nested": true
+      },
+      {
+       "side": "candidate",
+       "line": 5,
+       "nested": true
+      }
+     ]
+    }
+   }
+  ],
+  "noPass": [
+   "index.ts"
+  ]
+ }
+}
