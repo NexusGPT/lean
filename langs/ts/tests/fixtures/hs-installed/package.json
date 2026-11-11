@@ -1,0 +1,1 @@
+{ "name": "hs-installed-app", "private": true, "type": "module", "dependencies": { "tree-kit": "1.0.0" } }

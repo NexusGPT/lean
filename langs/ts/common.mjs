@@ -305,6 +305,11 @@ export function projectDeclarations(parsed, abs) {
   return parsed.fileNames.filter((f) => /\.d\.[mc]?ts$/.test(f) && !/[\\/]node_modules[\\/]/.test(f) && path.resolve(f) !== abs).map((f) => path.resolve(f));
 }
 
+// (lane hs-installed, design/hs-installed.md) a declaration the side's install provides: a file under a node_modules
+// folder that is not one of the compiler's own libraries (lib.es5.d.ts sits under lean's own node_modules). Without an
+// install linked no such file is in the program, and the names it declares read as the error type
+export const installedDeclaration = (program, sf) => /[\\/]node_modules[\\/]/.test(sf.fileName) && !program.isSourceFileDefaultLibrary(sf);
+
 // The `node_modules/@types` folders TypeScript's default type roots name for a directory: every ancestor's, nearest first.
 export function typeRootsFrom(dir) {
   const out = [];

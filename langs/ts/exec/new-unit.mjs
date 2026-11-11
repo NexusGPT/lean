@@ -889,7 +889,7 @@ async function runNewInner(opts) {
   let spec, reading, decl, nullable = false, exactOptional = false;
   try {
     reading = typeof opts.loaded === 'function' ? opts.loaded() : opts.loaded ?? loadProgram(candidate, { project });
-    spec = attachFixtures(specOf(candidate, unit, { project, loaded: reading }), fixtureModules, unit, { project });
+    spec = attachFixtures(specOf(candidate, unit, { project, loaded: reading, packageValues: 'stand-in' }), fixtureModules, unit, { project });
   } catch (e) { return { ...base, verdict: 'ASK', reason: `spec: ${e.message}`, loaded: true, inputs: 0, bound, records: [coverage('spec', `the declaration could not be read: ${e.message}`)] }; }
   try {
     decl = declaration(reading.sf, unit, reading.checker);
@@ -1290,7 +1290,7 @@ function memberSearch({ candidate, spec, decl, declared, reading, project, optio
 const callerGraphs = new WeakMap(); // reading -> caller -> the caller's reach (the world a draw's case holds)
 async function callerCases({ candidate, caller, reading, project, options, ms, sources, seed, n, nullable, exactOptional, fakes, budget = null, recipe = null }) {
   let spec, decl = null;
-  try { spec = attachFixtures(specOf(candidate, caller, { project, loaded: reading }), fixtureModules, caller, { project }); } catch (e) { return { cases: [], reason: `its declaration could not be read: ${String(e?.message ?? e).slice(0, 80)}` }; }
+  try { spec = attachFixtures(specOf(candidate, caller, { project, loaded: reading, packageValues: 'stand-in' }), fixtureModules, caller, { project }); } catch (e) { return { cases: [], reason: `its declaration could not be read: ${String(e?.message ?? e).slice(0, 80)}` }; }
   try { decl = declaration(reading.sf, caller, reading.checker); } catch { decl = null; }
   const declared = decl?.overloaded ? null : spec.declared;
   if (!declared) return { spec, cases: [], reason: decl?.overloaded ? 'overloaded' : 'its declaration was not read' };
@@ -1392,7 +1392,7 @@ function constructorOf({ candidate, reading, project, cls }) {
       if (own.modifiers?.some((m) => m.kind === ts.SyntaxKind.PrivateKeyword || m.kind === ts.SyntaxKind.ProtectedKeyword)) return { refused: `the constructor of ${name} is not public` };
       if (!units.get(`${name}.constructor`)) return { refused: `the constructor of ${name} is not a unit lean reads` };
       let spec, decl = null;
-      try { spec = attachFixtures(specOf(candidate, `${name}.constructor`, { project, loaded: reading }), fixtureModules, `${name}.constructor`, { project }); } catch (e) { return { refused: `the constructor of ${name} could not be read: ${String(e?.message ?? e).slice(0, 80)}` }; }
+      try { spec = attachFixtures(specOf(candidate, `${name}.constructor`, { project, loaded: reading, packageValues: 'stand-in' }), fixtureModules, `${name}.constructor`, { project }); } catch (e) { return { refused: `the constructor of ${name} could not be read: ${String(e?.message ?? e).slice(0, 80)}` }; }
       try { decl = declaration(reading.sf, `${name}.constructor`, reading.checker); } catch { decl = null; }
       if (decl?.overloaded || !spec.declared) return { refused: `the constructor of ${name} is ${decl?.overloaded ? 'overloaded' : 'not declared'}` };
       return { spec, name };
