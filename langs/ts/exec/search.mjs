@@ -1511,13 +1511,15 @@ export const TURN_MIN = 3;
 // byte-equal from run to run.
 // LEAN_BREAK=hs-unreached-budget: no resume, the search ends at its bound as before
 export const RESUME_TRIES = 2;
-// (lane hs-unit-cost, design/hs-unit-cost.md) the turns climb toward changed code no run completed: with `statements` (the
-// unit's changed statements, searchPlan's), a turn's target is a changed statement no input completed (past a witness:
-// of a hunk with no witness, `goals`), never a branch outcome or a split of code every changed statement of which was
-// completed. The first search spent its whole stall bound (maxInputs tries with no new target) before the turns; on the
-// census of 60 units the turns ran 2,522 tries (111 CPU s) and completed no target on any unit. A search with no such
-// statement left keeps no resume. Without `statements` (the writer's searches) every unreached target takes turns, as
-// before. LEAN_BREAK=hs-unit-cost-turns: every unreached target takes turns
+// (lane hs-unit-cost, design/hs-unit-cost.md) the turns climb toward a difference the runs have not shown: with
+// `statements` (the unit's changed statements, searchPlan's), a turn's target is a changed statement no input completed
+// or a split no input reached (the two sides answering a changed condition differently: pair observed_stubbed's
+// witness under LEAN_BREAK=w9cz-observed comes from a split's turn), past a witness one of a hunk with no witness
+// (`goals`); never a plain branch outcome of code whose changed statements were all completed, which runs the same arm on
+// both sides (the first search spent its whole stall bound on it already; on the census's 7 units with turns, 2,522
+// tries and 111 CPU s, no turn completed any target). A search with no such target left keeps no resume. Without
+// `statements` (the writer's searches, a unit with no statement target) every unreached target takes turns, as before.
+// LEAN_BREAK=hs-unit-cost-turns: every unreached target takes turns
 export const TURNS_CEILING = 0.9; // the pair path's turns end by this share of the unit's allowance in the worker's process CPU (run.mjs runPair): the last tenth is the margin for a witness's replay, the records after the turns (1.8 s measured on cline#14359~h3) and the parent's CPU poll (CPU_POLL_MS)
 export async function searchInputs({ seed = 1, targets, start, run, changes, maxInputs, maxMs, keep = true, onDiff = null, goals = null, proposed = false, turns = false, statements = null }) { // keep false: the --break of tests/search-inputs.mjs, an input that reaches a new branch is not kept
   const clock = clockBound(maxMs); let resumed = null; // resumed: the turn's clock, target, share and last gain, while resume() runs
@@ -1628,9 +1630,9 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
   Object.defineProperty(first, 'spentMs', { value: firstMs.spent, enumerable: false }); // the search's CPU time, for a caller whose resume takes what is left of the search's own share
   if ((first.stop === 'input bound' || first.stop === 'time bound') && stack.length && reached.size < T.size && aims().length && !broken('hs-unreached-budget')) Object.defineProperty(first, 'resume', { value: resume, enumerable: false });
   return first;
-  // the targets a turn may take (TURNS_CEILING above): the unreached changed statements (of the goals' hunks while goals
-  // are given), or every unreached target without `statements` or under the break
-  function aims() { const un = [...T].filter((t) => !reached.has(t)); if (!statements || broken('hs-unit-cost-turns')) return un; const S = new Set(statements); return un.filter((t) => S.has(t) && (!goals || goals.has(t))); }
+  // the targets a turn may take (TURNS_CEILING above): the unreached changed statements and splits (of the goals' hunks
+  // while goals are given), or every unreached target without `statements` or under the break
+  function aims() { const un = [...T].filter((t) => !reached.has(t)); if (!statements || broken('hs-unit-cost-turns')) return un; const S = new Set(statements); return un.filter((t) => (S.has(t) || /^X:/.test(t)) && (!goals || goals.has(t))); }
   // the unreached targets' turns (RESUME_TRIES above): within ms of CPU time, the targets left in the order of the
   // entries at their frontier (most first, then the targets' order); the summary is the whole search's, with `resumed`
   async function resume(ms) {
@@ -1653,7 +1655,7 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
       idle = reached.size > gained0 ? 0 : idle + 1;
     }
     resumed = null;
-    const stop = last?.stop === 'turn target reached' || last?.stop === 'input bound' || !last ? (reached.size === T.size ? 'every target branch reached' : !aims().length ? 'every changed statement completed' : 'every unreached target had its turn') : last.stop; // (lane hs-unit-cost) the turns' targets were spent: no changed statement left unreached (of a hunk with no witness)
+    const stop = last?.stop === 'turn target reached' || last?.stop === 'input bound' || !last ? (reached.size === T.size ? 'every target branch reached' : !aims().length ? 'every changed statement and split reached' : 'every unreached target had its turn') : last.stop; // (lane hs-unit-cost) the turns' targets were spent: no changed statement or split left unreached (of a hunk with no witness)
     return { ...(last ?? summary(stop)), ...summary(stop), ...(last?.witness ? { witness: last.witness, recipe: last.recipe } : {}), resumed: { tried: tried - tried0, reached: reached.size - reached0, rounds, turns: turnsRun, ...(stop === 'time bound' || stop === 'wall guard' ? { ms: Math.round(ms), cpuMs: Math.round(c0.spent()) } : {}) } }; // the CPU only when the time stopped the turns: a run it never stopped stays byte-equal
   }
   function proposalsOf(c = null) { return proposing ? { proposals: { tried: proposalsTried, runs: proposalRuns, ...(c?.proposal ? { witness: { hunk: c.proposal.hunk, form: c.proposal.form, change: changeText(c) } } : {}) } } : {}; }

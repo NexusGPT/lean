@@ -1,10 +1,10 @@
-// A label of a host. The candidate names the fallback text by a constant: the same condition, so the two sides never
-// answer it differently (its split target is unreachable), while every draw completes the changed statement
-const FALLBACK = "Host not defined";
-
-export function label(host: string | undefined, port: number): string {
-  if (!host || host === FALLBACK) {
-    return "none";
+// A sign of a number. The candidate folds the negative case into the guard: the same answer on every input, the split
+// of the changed guard reached (a negative n), every changed statement completed; the guard's symbol outcome and the
+// inner test's false outcome are plain outcomes no typed input takes (a string is never a symbol)
+export function sign(n: number, tag: string): string {
+  if (typeof tag === "symbol" || n < 0) {
+    if (n < 0) return "neg";
+    return "sym";
   }
-  return host.trim() + ":" + port;
+  return "pos";
 }

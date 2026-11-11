@@ -44,13 +44,18 @@ Where it went past that point:
 
 ## The rules
 
-1. **The turns climb toward changed code no run completed** (exec/search.mjs `aims`): searchInputs takes `statements`
-   (searchPlan's changed statements); a turn's target is a changed statement no input completed, past a witness one of a
-   hunk with no witness yet (`goals`, now kept live by the pair path's onDiff), never a branch outcome or split of code whose
-   every changed statement some input completed. Those had the first search's whole stall bound (maxInputs tries with no
-   new target) already. A search with no such statement left keeps no resume; the summary's stop names it (`every changed
-   statement completed`). Without `statements` (the writer's searches, a unit with no statement target) every unreached
-   target takes turns, as before. LEAN_BREAK=hs-unit-cost-turns.
+1. **The turns climb toward a difference the runs have not shown** (exec/search.mjs `aims`): searchInputs takes
+   `statements` (searchPlan's changed statements); a turn's target is a changed statement no input completed or a split
+   no input reached (the input on which the two sides answer a changed condition differently), past a witness one of a
+   hunk with no witness yet (`goals`, now kept live by the pair path's onDiff); never a plain branch outcome of code whose
+   every changed statement some input completed. Such an outcome runs the same arm on both sides (its condition's
+   disagreement is the split, its arm's changed statements are targets of their own), and it had the first search's
+   whole stall bound (maxInputs tries with no new target) already. A search with no such target left keeps no resume; the
+   summary's stop names it (`every changed statement and split reached`). Without `statements` (the writer's searches, a
+   unit with no statement target) every unreached target takes turns, as before. LEAN_BREAK=hs-unit-cost-turns.
+   The first form of this rule dropped splits too: the lead's checks body caught it (pair observed_stubbed under
+   LEAN_BREAK=w9cz-observed: the base's turn on the `>=` / `>` split gives a WITNESS, that form PASS-bounded). Splits stay
+   turn targets; on the census every split left unreached was on a WITNESS unit, where rule 2 ends the turns anyway.
 2. **Past a witness, a search runs only while a hunk of the unit has none** (exec/run.mjs `searchLeft`): the input
    search starts past the draws' witness only with such a hunk; its onDiff ends it (`every hunk witnessed`) when the
    last one is witnessed; the turns run only with one left. The world search and the hunk sequences already ran past a
@@ -59,11 +64,13 @@ Where it went past that point:
    LEAN_BREAK=hs-unit-cost-witnessed.
 
 What no stop may do: a unit with a changed statement no input completed keeps its turns (rule 1 aims at exactly those),
-so a "same" never ends early with the change unreached; a hunk with no witness keeps every search (rule 2).
+so a "same" never ends early with the change unreached; a split no input reached keeps its turns; a hunk with no witness
+keeps every search (rule 2).
 
 ## Checks
 
-tests/hs-unit-cost.mjs: pair cost_turns_completed (`label`: 240 turn tries on 3fbd7a044c, none with rule 1, PASS-bounded
-either way), pair cost_witnessed_hunks (`fee`: 612 tries past a draw's witness on 3fbd7a044c, none with rule 2, WITNESS
-either way), and search_unreached_budget (a turn still finds the witness of a changed statement no draw completes). Each
+tests/hs-unit-cost.mjs: pair cost_turns_completed (`sign`, modelled on Fragment: the split reached, plain outcomes no
+typed input takes left; 360 turn tries on 3fbd7a044c, none with rule 1, PASS-bounded either way), pair cost_witnessed_hunks (`fee`: 612 tries past a draw's witness on 3fbd7a044c, none with rule 2, WITNESS
+either way), search_unreached_budget (a turn still finds the witness of a changed statement no draw completes) and observed_stubbed
+under LEAN_BREAK=w9cz-observed (a turn still finds the witness of a split no draw reaches). Each
 mechanism's break turns its own check red; on 3fbd7a044c both checks are red (measure/red-on-base.txt).

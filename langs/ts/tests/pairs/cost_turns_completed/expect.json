@@ -1,9 +1,9 @@
 {
-  "why": "(lane hs-unit-cost, design/hs-unit-cost.md) The candidate names the parent's fallback text by a constant: the condition is the same, its split target (the sides answering it differently) unreachable, and every draw completes the changed statement (2 of 2). The search stalls on the split and the outcomes no draw takes (30 tries, 10 of 12 targets): PASS-bounded. On 3fbd7a044c and under LEAN_BREAK=hs-unit-cost-turns the unreached targets' turns then take every unreached target, 4 rounds of 60 tries with no target gained (240 tries); with the rule a turn's target is a changed statement no input completed, none is left, and the search ends at its stall bound with no turn. tests/hs-unit-cost.mjs checks the record (bound.search.resumed).",
+  "why": "(lane hs-unit-cost, design/hs-unit-cost.md) The candidate folds the negative case into a guard (`typeof tag === \"symbol\" || n < 0`): the same answer on every input. The draws complete every changed statement (6 of 6) and reach the split of the changed guard (a negative n: the sides take different arms to the same answer); the targets left are plain outcomes no typed input takes (`typeof tag === \"symbol\"` true on either side, the inner `n < 0` false). The search stalls on them (30 tries): PASS-bounded. On 3fbd7a044c and under LEAN_BREAK=hs-unit-cost-turns the unreached targets' turns then take each of them, 4 rounds with no target gained (360 tries); with the rule a turn's target is a changed statement or a split no input reached, none is left, and the search ends at its stall bound with no turn. tests/hs-unit-cost.mjs checks the record (bound.search.resumed).",
   "laneBOnly": true,
   "scope": [],
   "equal": {},
   "b": {
-    "label": "PASS-bounded"
+    "sign": "PASS-bounded"
   }
 }
