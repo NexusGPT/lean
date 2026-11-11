@@ -1,4 +1,5 @@
-// What a bounded PASS may claim (design/hs-reach-honest.md, lane hs-reach-honest). Each pair read as a pull request
+// What a bounded PASS may claim (design/hs-reach-honest.md, lane hs-reach-honest), and one reading of a side's text
+// (flow_one_reading: no task the worker never answers). Each pair read as a pull request
 // (tests/pr-pair.mjs): every expectation holds, and each pair goes red under each break it names (BREAKS below). The
 // component pair sfc_svelte_unreached reads the same rule (tests/hs-components.mjs, with LEAN_COMPONENT_MODULES).
 //
@@ -11,10 +12,10 @@ import { fileURLToPath } from 'node:url';
 import { prPair } from './pr-pair.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const PAIRS = ['reach_honest_unreached', 'reach_honest_reached', 'reach_honest_module'];
+const PAIRS = ['reach_honest_unreached', 'reach_honest_reached', 'reach_honest_module', 'flow_one_reading'];
 // each break and the pairs it must turn red (reach_honest_reached is the control: every changed statement reached, its
 // PASS-bounded stands with or without the rule)
-const BREAKS = [['hs-reach-honest', ['reach_honest_unreached', 'reach_honest_module']]];
+const BREAKS = [['hs-reach-honest', ['reach_honest_unreached', 'reach_honest_module']], ['hs-one-reading', ['flow_one_reading']]];
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-hs-reach-honest-'));
 const run = async (pair, env = {}) => prPair(path.join(here, 'pairs', pair), { tmp, env });
 const lines = [];

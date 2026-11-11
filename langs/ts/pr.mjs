@@ -35,7 +35,7 @@ import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { ts, loadProgram, loadProgramOptions, sharedParses, fileDiagnostics, topLevelFunctions, findingUnit, parseUnitList, formatUnitList, MODULE_UNIT, TYPES_UNIT } from './common.mjs';
+import { ts, sourceText, loadProgram, loadProgramOptions, sharedParses, fileDiagnostics, topLevelFunctions, findingUnit, parseUnitList, formatUnitList, MODULE_UNIT, TYPES_UNIT } from './common.mjs';
 import { typedReading, typedReason } from './typed.mjs';
 import { directiveRecords } from './lint/directives.mjs';
 import { check } from './check.mjs';
@@ -324,7 +324,7 @@ export function changedUnits(loaded, ranges, file, keep = null, listed = null) {
 // the units of the parent text that the head text no longer has, by name, with the parent's own lines; the two texts are
 // read for their syntax only, so a head that fails to load in the program still shows which units it kept
 function removedUnits(rel, parentText, headText) {
-  const read = (text) => ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true);
+  const read = (text) => ts.createSourceFile(rel, sourceText(text, rel), ts.ScriptTarget.Latest, true); // the text a program's host reads (common.mjs sourceText)
   const parent = read(parentText), kept = headText === null ? new Map() : topLevelFunctions(read(headText));
   return [...topLevelFunctions(parent).values()].filter((u) => !kept.has(u.name)).map((u) => ({
     name: u.name, ...(u.enclosingUnit ? { enclosingUnit: u.enclosingUnit.name } : {}), start: parent.getLineAndCharacterOfPosition(u.node.getStart(parent)).line + 1, end: parent.getLineAndCharacterOfPosition(u.node.getEnd()).line + 1 }));
@@ -409,7 +409,7 @@ function changedFiles(opts, temps, ledger) {
       for (const name of [MODULE_UNIT, TYPES_UNIT, DEFERRED_UNIT]) if (routed.has(name)) entry.units.push({ name, start: 1, end: reading.sf.getLineAndCharacterOfPosition(Math.max(0, reading.sf.text.length - 1)).line + 1, findings: [] });
     } catch (e) {
       entry.error = String(e.message).slice(0, 300);
-      try { entry.units = changedUnits({ sf: ts.createSourceFile(entry.component ? rel + entry.component.ext : rel, text, ts.ScriptTarget.Latest, true) }, ranges, entry.headFile); } catch (f) { entry.error = String(f.message).slice(0, 300); }
+      try { entry.units = changedUnits({ sf: ts.createSourceFile(entry.component ? rel + entry.component.ext : rel, entry.component ? text : sourceText(text, rel), ts.ScriptTarget.Latest, true) }, ranges, entry.headFile); } catch (f) { entry.error = String(f.message).slice(0, 300); }
     }
     if (lap) console.error(`lean lint ${Math.round(performance.now() - lap)} ms ${rel} units ${entry.units?.length ?? 0}`); // (lane hs-speed-units) each changed file's lint: where a load's time goes
   } });
