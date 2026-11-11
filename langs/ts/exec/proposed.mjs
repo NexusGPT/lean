@@ -27,7 +27,7 @@
 // them (the collection's `keys` and `value` nodes, lane w9bf), and keys the dictionary with the reach rule's own keys of
 // that key node (exec/forin.mjs keysOfKeyNode), each with the branch of the test it passes; spec.mjs folds the reach
 // rule's record of the same parameter into the dictionary. LEAN_BREAK=w9cl3-forin-reach: the two read the loop apart
-import { ts } from '../common.mjs';
+import { ts, hostFile } from '../common.mjs';
 import { usage, mergeNodes } from './usage.mjs';
 import { keysOfKeyNode } from './forin.mjs';
 import { sampleRegex } from './regex-sample.mjs';
@@ -545,7 +545,7 @@ const path_norm = (f) => f.replace(/\\/g, '/');
 function reuseHost(program, options, edited) {
   const host = ts.createCompilerHost(options, true);
   const getSF = host.getSourceFile;
-  host.getSourceFile = (f, lv, onErr, fresh) => (edited && path_norm(f) === path_norm(edited.fileName) ? edited : program.getSourceFile(f) ?? getSF.call(host, f, lv, onErr, fresh));
+  host.getSourceFile = (f, lv, onErr, fresh) => (edited && path_norm(f) === path_norm(edited.fileName) ? edited : hostFile(program, f) ?? getSF.call(host, f, lv, onErr, fresh));
   return host;
 }
 // the file's diagnostics under the relaxed options (withdrawnBy), one program per program and file

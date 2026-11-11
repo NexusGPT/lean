@@ -31,7 +31,7 @@
 //   Never exact: a parameter, a field, an element, a call result, NaN, Infinity, a non-integer literal.
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ts, topLevelFunctions, fileDiagnostics, assertionHeld, argumentsIndexParam } from '../common.mjs';
+import { ts, hostFile, topLevelFunctions, fileDiagnostics, assertionHeld, argumentsIndexParam } from '../common.mjs';
 import { calleesOf } from '../exec/callees.mjs';
 import { broken } from '../break.mjs';
 
@@ -452,7 +452,7 @@ export function faithfulNumbers(loaded, { steps = [] } = {}) {
   const get = host.getSourceFile;
   host.getSourceFile = (name, lang, onError, create) => {
     if (path.resolve(name) === path.resolve(sf.fileName)) return ts.createSourceFile(name, out, lang, true, sf.scriptKind);
-    return program.getSourceFile(name) ?? get.call(host, name, lang, onError, create);
+    return hostFile(program, name) ?? get.call(host, name, lang, onError, create);
   };
   const roots = [...new Set([sf.fileName, ...program.getRootFileNames().filter((f) => f.endsWith('.d.ts')), LEAN_NUMBER_DTS])];
   const next = ts.createProgram({ rootNames: roots, options, host, oldProgram: program });

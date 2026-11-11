@@ -14,6 +14,18 @@ import { runConditions } from './exec/environment.mjs'; // (lane hs-subpath-impo
 
 const require = createRequire(import.meta.url);
 export const ts = require('./vendor/typescript/lib/typescript.js');
+
+// (the lead, design/hs-host-redirect.md) The source file a compiler host gives for `name` out of a program lean already
+// holds. A package installed twice (the same name and version under two node_modules folders) makes the second copy's
+// file a redirect to the first: program.getSourceFile returns the redirect, and TypeScript refuses one from a host
+// ("Host should not return a redirect source file from getSourceFile"), which failed every unit of such a repository
+// (failed:harness). The file's own source is given; the new program makes the redirect again itself.
+// LEAN_BREAK=hs-host-redirect: the program's file as it is.
+export function hostFile(program, name) {
+  const sf = program.getSourceFile(name);
+  return sf?.redirectInfo && !broken('hs-host-redirect') ? sf.redirectInfo.unredirected : sf;
+}
+
 // (lane w9ea, design/w9ea-loader-failures.md) a program reads a JavaScript file with Flow annotations as the loaders do
 // (exec/run.mjs loadInner, exec/new-unit.mjs moduleFor): the annotations TypeScript's parser rejects blanked, every
 // position kept, so the units, the reach probes and the loaded module read one text
@@ -247,7 +259,7 @@ export function repositoryRaises(program, sf, d) {
     let raised = null;
     try {
       const host = projectHost(o), read = host.getSourceFile;
-      host.getSourceFile = (name, ...rest) => program.getSourceFile(name) ?? read.call(host, name, ...rest); // the texts lean read (a normalised one included)
+      host.getSourceFile = (name, ...rest) => hostFile(program, name) ?? read.call(host, name, ...rest); // the texts lean read (a normalised one included)
       const own = ts.createProgram(program.getRootFileNames(), o, host, program);
       const osf = own.getSourceFile(sf.fileName);
       if (osf && osf.text === sf.text) raised = new Set([...own.getSyntacticDiagnostics(osf), ...own.getSemanticDiagnostics(osf)].map((x) => `${x.code}@${x.start}`));
@@ -3741,7 +3753,7 @@ const reloadWith = (cur, text) => {
   const getSourceFile = host.getSourceFile;
   host.getSourceFile = (name, lang, onError, create) => {
     if (path.resolve(name) === path.resolve(sf.fileName)) return ts.createSourceFile(name, text, lang, true, sf.scriptKind);
-    return program.getSourceFile(name) ?? getSourceFile.call(host, name, lang, onError, create);
+    return hostFile(program, name) ?? getSourceFile.call(host, name, lang, onError, create);
   };
   const roots = [...new Set([sf.fileName, ...program.getRootFileNames().filter((f) => f.endsWith('.d.ts'))])];
   const next = ts.createProgram({ rootNames: roots, options, host, oldProgram: program });
