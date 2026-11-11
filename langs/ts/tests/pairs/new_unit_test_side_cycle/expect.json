@@ -1,6 +1,25 @@
 {
- "why": "(lane w9g11, design/w9g11-side-copies.md) depth is re-entered through helper.ts, which imports `./candidate` back and opens a path of its own (its private token): the inner frames double. A mutant of depth is written as a copy beside the file (new-test.mjs killsOf, `.lean_mutant_<pid>_...`); before, the helper's `./candidate` resolved to the real, unmutated file, so the inner frames ran the original code and a mutant on the inner path survived every case: 15 of 22 killed. Now the copy is registered as standing for the candidate (run.mjs registerSide) and the loader resolves the real path to it within the mutant's graph (new-unit.mjs link): 19 of 22 killed. LEAN_BREAK=w9g11-side-copies: 15 of 22, as before.",
+ "why": "(lane w9g11, design/w9g11-side-copies.md) depth is re-entered through helper.ts, which imports `./candidate` back and opens a path of its own (its private token): the inner frames double. A mutant of depth is written as a copy beside the file (new-test.mjs killsOf, `.lean_mutant_<pid>_...`); before, the helper's `./candidate` resolved to the real, unmutated file, so the inner frames ran the original code and a mutant on the inner path survived every case: 15 of 22 killed. Now the copy is registered as standing for the candidate (run.mjs registerSide) and the loader resolves the real path to it within the mutant's graph (new-unit.mjs link): 19 of 22 killed. LEAN_BREAK=w9g11-side-copies: 15 of 22, as before. (lane hs-hard-new-tests, design/hs-hard-new-tests.md: the three line-8 survivors, + and the literals 1 and 2, are told apart by the survivor search's numeric moves from the case that completes the most statements: 22 of 22; under LEAN_BREAK=w9g11-side-copies 15 of 22 still.)",
  "candidateOnly": [
-  { "file": "candidate.ts", "unit": "depth", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "check": { "failed": 0, "world": 0 }, "mutants": { "planted": 22, "killed": 19 } }] }
+  {
+   "file": "candidate.ts",
+   "unit": "depth",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "check": {
+      "failed": 0,
+      "world": 0
+     },
+     "mutants": {
+      "planted": 22,
+      "killed": 22
+     }
+    }
+   ]
+  }
  ]
 }

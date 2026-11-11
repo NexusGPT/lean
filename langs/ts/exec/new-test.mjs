@@ -1195,6 +1195,7 @@ export function stubsOf(kept, dialect, imported = new Map(), { typed = false, li
     // (lane hs-writer-timers) the runner's fake timers before anything the case builds, AbortSignal.timeout on them as on lean's clock
     if (c.timers && !plain) { before.unshift(...fakeTimerLines(D, typed)); used.add('timers'); used.add('restore'); out.surfaces.add('timers'); }
     out.cases.set(c, { before, targets, restore, receiver, ...(c.timers && !plain ? { timers: c.timers } : {}) });
+    Object.defineProperty(out.cases.get(c), 'case', { value: c, enumerable: false }); // (lane hs-hard-new-tests) callsOf restates the case's own handles
   }
   if (M) {
     if (used.has('inTurn')) out.hoisted.unshift(inTurnOf(typed));
@@ -1211,12 +1212,19 @@ export function stubsOf(kept, dialect, imported = new Map(), { typed = false, li
 
 // the requests the case made, asserted after its outcome: how many times each stub was called and, where the arguments
 // print as values, with what. LEAN_BREAK=new-test-calls: no request is asserted
+// (lane hs-hard-new-tests) a value the render restates whatever its class: a primitive, a special number, the case's own handle by its name
+const STATED_TAGS = ['$input', '$undefined', '$nan', '$negativeZero', '$infinity', '$bigint'];
+const statedPrimitive = (x) => x === null || typeof x !== 'object' || STATED_TAGS.some((t) => Object.hasOwn(x, t));
 export function callsOf(stub, dialect) {
   if (broken('new-test-calls') || !stub) return { lines: [], calls: 0 };
   const lines = []; let calls = 0;
+  const c = stub.case, level = c?.callsLevel ?? 0, stating = !!c && !broken('hs-hard-new-tests-args');
+  if (stating) c.callsStated = false;
+  const handles = stating ? [...new Set([...(c.handles ?? inputHandles([...(c.args ?? []), ...(c.receiver?.args ?? [])], new Set((c.callbacks ?? []).map((x) => x.path))) ?? []), ...(c.made ?? [])])] : [];
   for (const t of stub.targets) {
-    const args = t.answers.map((a) => a.args);
-    const printable = args.every((xs) => xs.every((x) => stubPrintable(x)));
+    const args = t.answers.map((a) => (handles.length ? inputArgs(a.args, handles) : a.args));
+    const printable = args.every((xs) => xs.every((x) => stubPrintable(x))) && !(stating && level > 0); // (lane hs-hard-new-tests) node:assert has no matcher: a level past 0 counts
+    if (stating && printable && (t.mock || t.plain) && args.some((xs) => xs.length)) c.callsStated = true;
     if (t.mock) { // (lane hs-runner-manifest) node:test's mock function
       lines.push(`    assert.strictEqual(${t.expr}.mock.callCount(), ${args.length});`); calls++;
       if (printable) args.forEach((xs, k) => { lines.push(`    assert.deepStrictEqual(${t.expr}.mock.calls[${k}].arguments, [${xs.map((x) => toSource(x)).join(', ')}]);`); calls++; });
@@ -1228,7 +1236,13 @@ export function callsOf(stub, dialect) {
       continue;
     }
     lines.push(`    expect(${t.expr}).toHaveBeenCalledTimes(${args.length});`); calls++;
-    if (printable && t.answers[0].kind !== 'random') args.forEach((xs, k) => { lines.push(`    expect(${t.expr}).toHaveBeenNthCalledWith(${k + 1}${xs.map((x) => `, ${toSource(x)}`).join('')});`); calls++; });
+    if (!stating) { if (printable && t.answers[0].kind !== 'random') args.forEach((xs, k) => { lines.push(`    expect(${t.expr}).toHaveBeenNthCalledWith(${k + 1}${xs.map((x) => `, ${toSource(x)}`).join('')});`); calls++; }); continue; }
+    // (lane hs-hard-new-tests, design/hs-hard-new-tests.md) each call's arguments one by one, at the case's level: 0 every
+    // argument a value prints (the case's handles by their names), 1 a primitive or a handle of the case (an object the
+    // render may not restate, a typed array's view, as expect.anything()), 2 none (the count alone); a call none of whose
+    // arguments is stated is left to the count
+    const said = (x) => (level === 0 ? stubPrintable(x) : statedPrimitive(x));
+    if (level < 2 && t.answers[0].kind !== 'random') args.forEach((xs, k) => { if (xs.length && !xs.some(said)) return; lines.push(`    expect(${t.expr}).toHaveBeenNthCalledWith(${k + 1}${xs.map((x) => `, ${said(x) ? toSource(x) : 'expect.anything()'}`).join('')});`); calls++; c.callsStated = true; });
   }
   return { lines, calls };
 }
@@ -1805,7 +1819,8 @@ function firstDifference(a, b, at = '') {
 // literalRun), never by a replay on lean's handles, whose outcome the case no longer asserts
 async function killsOf({ candidate, unit, spec, cases, seed, ms, load, project, handedParams = null, scripted = false, literal = null }) {
   if (broken('new-test-mutants') || !load) return null;
-  let sites; try { sites = sitesOf(candidate, unit, { project: project ?? false, hard: false }).sites; } catch (e) { return { error: `the mutation sites could not be read: ${String(e?.message ?? e).slice(0, 160)}` }; }
+  const hard = !broken('hs-hard-new-tests-kinds'); // (lane hs-hard-new-tests) every operator lean has: a bound, a conversion, an order of effects, a dropped cleanup
+  let sites; try { sites = sitesOf(candidate, unit, { project: project ?? false, hard }).sites; } catch (e) { return { error: `the mutation sites could not be read: ${String(e?.message ?? e).slice(0, 160)}` }; }
   const order = [], seenKind = new Set();
   sites.forEach((s, k) => { if (!seenKind.has(s.kind)) { seenKind.add(s.kind); order.push(k); } });
   sites.forEach((s, k) => { if (!order.includes(k) && order.length < MUTANTS) order.push(k); });
@@ -1814,7 +1829,7 @@ async function killsOf({ candidate, unit, spec, cases, seed, ms, load, project, 
   let budget = null;
   for (const k of order.slice(0, MUTANTS)) {
     const over = clock.over(); if (over) { budget = `stopped after ${planted.length} of ${Math.min(order.length, MUTANTS)} mutants at ${over === 'bound' ? `${KILL_MS / 1000} s` : 'the wall guard'}`; break; }
-    const m = mutate(candidate, unit, k, { project: project ?? false, typecheck: false });
+    const m = mutate(candidate, unit, k, { project: project ?? false, typecheck: false, hard });
     if (!m) continue;
     const virtual = path.join(dir, `.lean_mutant_${process.pid}_${unit.replace(/[^\w$]+/g, '_')}_${k}${ext}`);
     setVirtual(virtual, m.source); registerSide(virtual, candidate); // (lane w9g11) the mutant's copy stands for the candidate within its own graph
@@ -1849,7 +1864,11 @@ export function selectCases(usable, statements, kills = null, { from = [], extra
   let extra = 0;
   for (const c of extras ? usable : []) { if (!Object.hasOwn(c.outcome, 'threw') || extra >= 3) continue; const e = errorKey(c); if (!errors.has(e)) { errors.add(e); add(c); extra++; } }
   if (!kept.length && usable.length) add(usable[0]);
-  return kept.sort((a, b) => a.i - b.i);
+  // (lane hs-hard-new-tests, design/hs-hard-new-tests.md) a case the survivor search found (it tells apart a mutant no drawn
+  // case told apart: a bound, a conversion, an order the draws did not hold) leads the test, where a reader, and a comment's
+  // excerpt of the text, sees it first. LEAN_BREAK=hs-hard-new-tests-lead: the draws' order alone, as before
+  const lead = (c) => (c.i >= SURVIVOR_INDEX && !broken('hs-hard-new-tests-lead') ? 0 : 1);
+  return kept.sort((a, b) => lead(a) - lead(b) || a.i - b.i);
 }
 
 // the mutants as the record carries them: planted, killed, per kind, and the loads or bounds that stopped a mutant
@@ -2095,13 +2114,16 @@ async function survivorSearch({ kills, usable, rerun, admit, prepare, sameLoad, 
     if (m.killer !== null) continue; // told apart by a case an earlier survivor's search kept
     if (clock?.over()) { stop = 'the mutant loop\'s bound'; break; }
     const t = statementOf(listed, at, m.lines[0]);
-    const starts = [...usable.filter((c) => t && c.reached?.includes(t)), ...usable.filter((c) => !(t && c.reached?.includes(t)))].filter((c) => !c.script && !c.replay && !c.receiver).slice(0, SURVIVOR_STARTS);
+    // (lane hs-hard-new-tests) the cases completing the survivor's statement that complete the most statements first: a
+    // changed value shows where the unit goes on to use it. LEAN_BREAK=hs-hard-new-tests-starts: the usable cases' order
+    const further = (c) => (broken('hs-hard-new-tests-starts') ? 0 : -(c.reached?.length ?? 0));
+    const starts = [...usable.filter((c) => t && c.reached?.includes(t)).map((c, k) => [c, k]).sort((x, y) => further(x[0]) - further(y[0]) || x[1] - y[1]).map(([c]) => c), ...usable.filter((c) => !(t && c.reached?.includes(t)))].filter((c) => !c.script && !c.replay && !c.receiver).slice(0, SURVIVOR_STARTS);
     let literals = null; if (searchOwn && !searchOwn.member && t) { try { literals = searchOwn.plan([t]).literals; } catch { literals = null; } }
     let n = 0;
     search: for (const s of starts) {
       const from = s.draw ?? s.i, base = s.recipe?.changes ?? [];
       const moves = broken('hs-survivor-search-faults') ? [] : faultMoves(s);
-      if (literals && !s.via && !broken('hs-survivor-search-literals')) { try { moves.push(...((await searchOwn.changes({ from, changes: base }, literals)) ?? []).filter((c) => c.tier === 0 || (c.tier === MEET_TIER && (c.member || c.own || c.truth) && !broken('w9g31-survivor-meets')))); } catch { /* no input change */ } } // (lane w9g31) the meets-tier changes that decide a guard of the survivor's statement (a compared member, an owned key, a truth key: search.mjs changesOf) are moves too: before, only tier 0 was, so a member the condition compares never told a survivor apart. LEAN_BREAK=w9g31-survivor-meets: tier 0 alone
+      if (literals && !s.via && !broken('hs-survivor-search-literals')) { try { const all = (await searchOwn.changes({ from, changes: base }, literals)) ?? []; const first = all.filter((c) => c.tier === 0 || (c.tier === MEET_TIER && (c.member || c.own || c.truth) && !broken('w9g31-survivor-meets'))); moves.push(...first); if (!broken('hs-hard-new-tests-tiers')) moves.push(...all.filter((c) => !first.includes(c) && c.tier !== MEET_TIER && c.op === 'set' && typeof c.value === 'number').sort((a, b) => a.tier - b.tier)); } catch { /* no input change */ } } // (lane w9g31) the meets-tier changes that decide a guard of the survivor's statement (a compared member, an owned key, a truth key: search.mjs changesOf) are moves too: before, only tier 0 was, so a member the condition compares never told a survivor apart. LEAN_BREAK=w9g31-survivor-meets: tier 0 alone
       for (const mv of moves) {
         if (n >= SURVIVOR_TRIES) break search;
         if (clock?.over()) { stop = 'the mutant loop\'s bound'; break search; }
@@ -2505,6 +2527,10 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     }
     Object.assign(c, saved); delete c.redrawn; return false;
   };
+  // (lane hs-hard-new-tests, design/hs-hard-new-tests.md) a case whose text states its fakes' call arguments one by one
+  // (callsOf `stating`: the case's own handles by their names, an argument no value prints as expect.anything()) and fails
+  // lean's runner model has its calls counted only, as before, and is checked again: what a text states never loses a case
+  const countCalls = (cs) => { let n = 0; for (const c of cs) if (c.callsStated && (c.callsLevel ?? 0) < 2) { c.callsLevel = (c.callsLevel ?? 0) + 1; n++; } return n; };
   const reobserve = async (cs) => {
     const held = cs.filter((c) => { if (verdicts.has(c)) return false; try { return c.standIn || LITERAL_SURFACES.some((x) => textOf([c]).stubs.surfaces.has(x)); } catch { return false; } }); // a case no text holds is the text's own refusal, below
     if (!held.length) return false;
@@ -2514,8 +2540,10 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     for (const c of held) {
       if (clock.over()) { verdicts.set(c, true); reobserved.unverified++; continue; }
       reobserved.tried++;
-      const built = textOf([c]), r = await checkOf(built);
-      const holds = r.s.selected === 1 && r.s.passed === 1; verdicts.set(c, holds);
+      let built = textOf([c]), r = await checkOf(built);
+      let holds = r.s.selected === 1 && r.s.passed === 1;
+      while (!holds && countCalls([c])) { built = textOf([c]); r = await checkOf(built); holds = r.s.selected === 1 && r.s.passed === 1; } // (lane hs-hard-new-tests) its calls stated less, down to the count
+      verdicts.set(c, holds);
       if (holds) continue;
       if (await redraw(c, built, r)) { verdicts.set(c, true); reobserved.redrawn++; dropped = true; continue; } // (lane hs-literal-redraw) kept on its literals: the mutants run again on it
       dropped = true; reobserved.dropped++; const w = c.standIn ? 'standInOutcome' : 'handleOutcome'; whys.set(w, (whys.get(w) ?? 0) + 1);
@@ -2558,9 +2586,15 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   // case's), so a case lean drew on a fresh load may fail beside the others. When the test with them fails, the search's
   // cases are dropped (`searched.dropped`, the first failure named), their kills taken back, and the test is the one the
   // usable cases make without them. LEAN_BREAK=hs-survivor-search-check: they stay, the test fails the self-check
+  const failingCases = (b, outcomes) => {
+    if (!b?.names || !Array.isArray(outcomes)) return [];
+    const named = (k) => outcomes.filter((o) => o.test === b.names[k]); // the runner's full name: the describe's title, then the test's (new-tests.mjs fullName)
+    return b.cases.map((c, k) => { const os = named(k); const no = os.find((o) => o.outcome !== 'passed'); return !os.length ? { c, test: b.names[k], outcome: 'not selected', why: 'the run selected no test of this case' } : no ? { c, test: b.names[k], outcome: no.outcome, why: no.why ?? null } : null; }).filter(Boolean);
+  };
   let joint = null;
   if (told?.cases.length && checking && kept.some((c) => told.cases.includes(c)) && !broken('hs-survivor-search-check')) {
     let r = null; try { r = await checkOf(textOf(kept)); } catch { r = null; }
+    while (r && !(r.s.selected === kept.length && r.s.passed === kept.length) && countCalls(failingCases(textOf(kept), r.outcomes).map((x) => x.c))) { try { r = await checkOf(textOf(kept)); } catch { r = null; } } // (lane hs-hard-new-tests) the failing cases' calls stated less
     if (r && r.s.selected === kept.length && r.s.passed === kept.length) joint = { kept: [...kept], r };
     else if ((r = await ownLoads(kept, r)).fresh) joint = { kept: [...kept], r: r.r, fresh: true }; // (lane hs-call-time-load) each case its own load
     else {
@@ -2574,11 +2608,6 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   }
   // (lane hs-writer-route-fallback) the kept cases whose tests did not pass in a check's run, each with its outcome; a case
   // whose test the run never selected did not pass either
-  const failingCases = (b, outcomes) => {
-    if (!b?.names || !Array.isArray(outcomes)) return [];
-    const named = (k) => outcomes.filter((o) => o.test === b.names[k]); // the runner's full name: the describe's title, then the test's (new-tests.mjs fullName)
-    return b.cases.map((c, k) => { const os = named(k); const no = os.find((o) => o.outcome !== 'passed'); return !os.length ? { c, test: b.names[k], outcome: 'not selected', why: 'the run selected no test of this case' } : no ? { c, test: b.names[k], outcome: no.outcome, why: no.why ?? null } : null; }).filter(Boolean);
-  };
   const droppedNote = () => (droppedCases.length ? `; ${droppedCases.length} case(s) dropped as failing under lean's runner model (first: ${droppedCases[0].test}: ${droppedCases[0].why})`.slice(0, 300) : '') + (dropped.length ? `; ${dropped.length} case(s) dropped as no source prints them (first: case ${dropped[0].case}: ${dropped[0].reason})`.slice(0, 300) : '');
   // a mutant a dropped case killed: replayed on the cases the test still holds, in order, within the mutant loop's bound;
   // its kill taken back when none of them kills it (a case drawn in to kill it could fail as the dropped one did)
@@ -2691,6 +2720,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
       record.check = s;
       if (s.selected !== kept.length || s.passed !== kept.length) {
         const bad = failingCases(built, outcomes);
+        if (bad.length && countCalls(bad.map((x) => x.c))) { joint = null; continue; } // (lane hs-hard-new-tests) their calls counted only, checked again
         if (bad.length && stabilized < REDRAWS && await stabilize(built, bad, outcomes)) { stabilized++; continue; } // (lane hs-stable-assertions, shape A) its unstable leaves typed: checked again
         if (!broken('hs-writer-case-drop') && bad.length && bad.length < kept.length && droppedCases.length < CASES) {
           bad.splice(1); // the first in the run's order: a later failure may rest on the state the first one's run left

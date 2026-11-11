@@ -1,0 +1,27 @@
+{
+ "why": "lane hs-hard-new-tests (design/hs-hard-new-tests.md, moves: the starts): writeWords converts the start's word on every run and writes only in the 'write' mode. Every case completes the conversion (line 6); the first usable cases are in the 'copy' mode, where no numeric change shows it. The survivor search starts from the cases that complete the most statements (the 'write' case) and finds start -1, whose word Math.floor and Math.trunc give differently; the case leads the test. LEAN_BREAK=hs-hard-new-tests-starts: the usable cases' order, the conversion survives; hs-hard-new-tests-kinds: no conversion planted.",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "writeWords",
+   "verdict": "NEW",
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "check": {
+      "failed": 0,
+      "world": 0
+     },
+     "mutants": {
+      "searched": {
+       "told": 1,
+       "kept": 1
+      }
+     },
+     "text": "describe(\"writeWords\", () => {\n  it(\"writeWords(input_arg0, \\\"write\\\", -1, 908) -> undefined\""
+    }
+   ]
+  }
+ ]
+}
