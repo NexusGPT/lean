@@ -73,6 +73,15 @@ export async function prPair(dir, { tmp, env = {} } = {}) {
   fs.rmSync(work, { recursive: true, force: true });
   const repo = path.join(work, 'repo');
   const { base, head } = pairRepo(dir, repo);
+  // (lane hs-components) `link: { <path>: <VAR> }`: the folder the environment variable names, linked at <path> of the
+  // pair's checkout (untracked), as the bench links a side's install (a component's compiler is found there); an unset
+  // variable is a red check naming it, never a silent skip
+  for (const [to, name] of Object.entries(exp.link ?? {})) {
+    if (!process.env[name] || !fs.existsSync(process.env[name])) return [{ check: `pr link ${to}`, ok: false, detail: `${name} is unset or names no folder: the pair needs it linked at ${to}` }];
+    fs.mkdirSync(path.dirname(path.join(repo, to)), { recursive: true });
+    fs.symlinkSync(process.env[name], path.join(repo, to));
+    fs.appendFileSync(path.join(repo, '.git/info/exclude'), `/${to}\n`);
+  }
   const runPr = async (tag, extra = []) => {
     const out = path.join(work, `report${tag}.json`);
     const r = await spawnCollect(process.execPath, [prTool, '--repo', repo, '--base', base, '--head', head, '--json', out, '--out', path.join(work, `report${tag}.md`),
@@ -132,6 +141,16 @@ export async function prPair(dir, { tmp, env = {} } = {}) {
     const got = await runPr(`_units${i}`, ['--units', run.units]);
     if (!got.report) { results.push({ check: `pr${label} report`, ok: false, detail: `pr.mjs exit ${got.r.status}: ${(got.r.stderr ?? '').trim().split('\n').slice(-3).join(' | ').slice(0, 300)}` }); continue; }
     rowChecks(got.report.rows ?? [], run, label);
+  }
+  // (lane hs-components) `coverages: [{ file, coverage, verdict? }]`: a row of the file with that coverage (and verdict;
+  // `null` for an inert row) exists; `noPass: [file]`: no row of the file says PASS of any kind
+  for (const want of exp.coverages ?? []) {
+    const got = rows.filter((x) => x.file === want.file && x.coverage === want.coverage);
+    results.push({ check: `pr ${want.file} a row ${want.coverage}${want.verdict !== undefined ? ' ' + want.verdict : ''}`, ok: got.some((x) => want.verdict === undefined || (x.verdict ?? null) === want.verdict), detail: rows.filter((x) => x.file === want.file).map((x) => `${x.unit}: ${x.verdict} ${x.coverage}`).join(' | ').slice(0, 400) || 'no row' });
+  }
+  for (const file of exp.noPass ?? []) {
+    const bad = rows.filter((x) => x.file === file && /^PASS/.test(x.verdict ?? ''));
+    results.push({ check: `pr ${file} no PASS row`, ok: !bad.length, detail: bad.map((x) => `${x.unit}: ${x.verdict}`).join(', ') || 'none' });
   }
   if (exp.unassigned === false) {
     const bad = rows.filter((x) => /^unassigned:/.test(x.coverage ?? '') && !x.inert);

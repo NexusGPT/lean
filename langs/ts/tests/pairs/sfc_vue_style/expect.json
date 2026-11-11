@@ -1,0 +1,27 @@
+{
+ "why": "Lane hs-components: a style-only edit (overflow-x auto -> hidden) emits no JavaScript, yet the page looks different: the edit keeps a reason of its own (unassigned:component style, ASK), never a PASS, and no unit row (the emitted module is the same).",
+ "prOnly": true,
+ "pr": {
+  "link": {
+   "node_modules": "LEAN_COMPONENT_MODULES"
+  },
+  "rows": [],
+  "absent": [
+   {
+    "file": "src/Panel.vue",
+    "unit": "default.setup"
+   }
+  ],
+  "coverages": [
+   {
+    "file": "src/Panel.vue",
+    "coverage": "unassigned:component style",
+    "verdict": "ASK"
+   }
+  ],
+  "noPass": [
+   "src/Panel.vue"
+  ],
+  "artifacts": []
+ }
+}

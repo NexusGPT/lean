@@ -1,0 +1,5 @@
+{
+ "why": "Lane hs-components: a script function only the template's event handler calls changes (n += 1 -> n += 2). The server form keeps the function's declaration (so the line is no browser-only position) but never calls it: lane B reaches none of the changed statements, so the component's PASS-bounded would say nothing of them. The row is ASK (component code the run never reached), never the same. --break hs-components-unreached: PASS-bounded.",
+ "prOnly": true,
+ "pr": { "link": { "node_modules": "LEAN_COMPONENT_MODULES" }, "rows": [{ "file": "src/Tally.svelte", "unit": "Tally", "verdict": "ASK", "reason": "component code the run never reached" }], "noPass": ["src/Tally.svelte"], "artifacts": [] }
+}

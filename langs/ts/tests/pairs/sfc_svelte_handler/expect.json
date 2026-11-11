@@ -1,0 +1,27 @@
+{
+ "why": "Lane hs-components: an event handler changes (n += 1 -> n += 2). The server form drops handlers, so its emitted module is byte-equal and would be PASS-typed; the line holds source positions only the client form maps, so it is code only the browser runs (unassigned ASK), never the same. --break hs-components-browser: the line routes to Count, PASS-typed (the false same this rule exists to stop).",
+ "prOnly": true,
+ "pr": {
+  "link": {
+   "node_modules": "LEAN_COMPONENT_MODULES"
+  },
+  "rows": [],
+  "absent": [
+   {
+    "file": "src/Step.svelte",
+    "unit": "Step"
+   }
+  ],
+  "coverages": [
+   {
+    "file": "src/Step.svelte",
+    "coverage": "unassigned:component code only the browser module runs",
+    "verdict": "ASK"
+   }
+  ],
+  "noPass": [
+   "src/Step.svelte"
+  ],
+  "artifacts": []
+ }
+}

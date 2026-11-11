@@ -6,6 +6,7 @@ import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
 import { spawnSync } from 'node:child_process';
+import { isComponent, compileComponent, partOf, spansOfLine, componentLines } from '../components.mjs'; // (lane hs-components) a file a compiler of the repository turns into a module
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 const id = value => hash(JSON.stringify(value));
@@ -164,7 +165,7 @@ export function buildChangeManifest({ repo, base, head = 'WORKTREE' }) {
   }
   // a path an attribute declares binary or not diffable, at the head (the working tree's attributes for the working tree)
   const declaredBinary = (name) => /: diff: unset$/m.test(git(repo, ['check-attr', ...(after === 'WORKTREE' ? [] : ['--source', after]), 'diff', '--', name]).toString());
-  const files = [], edits = [], sources = new Map();
+  const files = [], edits = [], sources = new Map(), components = new Map();
   let records = [];
   for (let i = 0; i < raw.length && raw[i];) {
     const match = raw[i++].match(/^:(\d+) (\d+) ([a-f0-9]+) ([a-f0-9]+) ([A-Z])(\d*)$/);
@@ -204,6 +205,21 @@ export function buildChangeManifest({ repo, base, head = 'WORKTREE' }) {
       const oldText = oldBytes?.toString('utf8') ?? null, newText = newBytes?.toString('utf8') ?? null;
       sources.set(file.id, { old: oldText, new: newText });
       file.class = artifactClass(newName, newText ?? oldText ?? '');
+      // (lane hs-components, components.mjs) a component: each side compiled by the repository's own compiler, the emitted
+      // module its unit source. Code when every side compiles; test data when the compiler is the repository's own source
+      // (it builds that compiler, the components are its tests' input); else the named reason on every edit of the file
+      if (isComponent(newName) || isComponent(oldName)) {
+        const sides = { old: oldText == null ? null : compileComponent(repo, oldName, oldText), new: newText == null ? null : compileComponent(repo, newName, newText) };
+        const failed = ['old', 'new'].find((s) => sides[s]?.reason);
+        if ((sides.new ?? sides.old)?.own) file.class = 'test'; // the compiler's own test input (components.mjs compilerFor)
+        else if (failed) file.componentReason = sides[failed].reason + (sides.old && sides.new && !sides[failed === 'old' ? 'new' : 'old'].reason ? ` (the ${failed === 'old' ? 'parent' : 'head'} side)` : '');
+        else {
+          components.set(file.id, sides);
+          const c = (sides.new ?? sides.old).compiler;
+          file.component = { compiler: c.name, version: c.version, ext: (sides.new ?? sides.old).ext };
+          file.class = c.own ? 'test' : 'source';
+        }
+      }
       file.kind = status === 'A' ? 'added' : status === 'D' ? 'deleted' : status === 'R' ? 'rename/move' : file.oldHash === file.newHash && oldMode !== newMode ? 'mode-only' : 'text';
       // Diff by paths against the same trees; no textconv, external diff, or repository diff driver is executed.
       const patch = pairedBy ? pairedPatch(repo, oldText, newText) : git(repo, ['diff', '--no-ext-diff', '--no-textconv', '--unified=0', '--no-color', '-M', ...(file.nulText ? ['--text'] : []), ...refs, '--', oldName, ...(oldName === newName ? [] : [newName])]).toString(); // a pair git did not make: the two texts diffed as they are
@@ -225,6 +241,8 @@ export function buildChangeManifest({ repo, base, head = 'WORKTREE' }) {
   const manifest = { schema: 'lean/change-ledger/v1', base: before, head: after, files, edits };
   manifest.id = id([before, after, files.map(f => [f.id, f.oldHash, f.newHash])]);
   Object.defineProperty(manifest, 'sources', { value: sources });
+  Object.defineProperty(manifest, 'components', { value: components }); // file id -> { old, new } compiled sides (components.mjs)
+  Object.defineProperty(manifest, 'root', { value: repo }); // where a component's compiler resolves from (routeChanges' reversal test)
   return manifest;
 }
 
@@ -254,22 +272,42 @@ export function reconcileEdits(manifest) {
   return { expected, ...buckets, classes, missing, unexpected, complete: !missing.length && !unexpected.length };
 }
 
+// (lane hs-components) whether a component line's edit meets the component's code only the browser runs: the line's
+// changed columns (against the paired line of the other side when its hunk changes as many lines as it keeps, else the
+// whole line) meet one of `comp.browserRanges` (components.mjs: event attributes, directives, `$effect`)
+function meetsBrowser(comp, texts, file, edit) {
+  const side = edit.side, other = side === 'old' ? 'new' : 'old', line = edit[side].start;
+  const lines = (texts?.[side] ?? '').split('\n'), own = lines[line - 1] ?? '';
+  const h = file.hunks.find((x) => x.id === edit.hunkId);
+  let a = 0, b = own.length;
+  if (h && h.old.count === h.new.count) {
+    const pair = (texts?.[other] ?? '').split('\n')[h[other].start + (line - h[side].start) - 1] ?? '';
+    let p = 0; while (p < own.length && p < pair.length && own[p] === pair[p]) p++;
+    let q = 0; while (q < own.length - p && q < pair.length - p && own[own.length - 1 - q] === pair[pair.length - 1 - q]) q++;
+    a = p; b = Math.max(p + 1, own.length - q);
+  }
+  let at = 0; for (let i = 0; i < line - 1; i++) at += lines[i].length + 1;
+  return comp.browserRanges.some(([s, e]) => s < at + b && at + a < e);
+}
+
 // Syntax is evidence attached to an existing edit, never the condition for registering it.
 export function routeChanges(manifest) {
   for (const file of manifest.files) {
     file.units = { old: [], new: [] };
     const readings = {};
     for (const side of ['old', 'new']) {
-      const text = manifest.sources.get(file.id)?.[side];
-      if (text == null || !/\.[cm]?[jt]sx?$/.test(file.file)) continue;
+      const comp = manifest.components?.get(file.id)?.[side]; // (lane hs-components) a component's side: its emitted module is read
+      const text = comp ? comp.code : manifest.sources.get(file.id)?.[side];
+      if (text == null || (!comp && !/\.[cm]?[jt]sx?$/.test(file.file))) continue;
       // A parser or lister exception (e.g. stack exhaustion on deep nesting) is a record on this side, never a lost change.
       let sf;
       try {
-        sf = ts.createSourceFile((side === 'old' ? file.oldPath : file.newPath) ?? file.file, text, ts.ScriptTarget.Latest, true);
-        file.units[side] = [...topLevelFunctions(sf).values()].map(u => ({ name: u.name, side, file: file.file,
-          start: sf.getLineAndCharacterOfPosition(u.node.getStart(sf)).line + 1,
-          end: sf.getLineAndCharacterOfPosition(u.node.getEnd()).line + 1,
-          offset: u.node.getStart(sf), stop: u.node.getEnd(), id: id([file.id, side, u.name, u.node.pos, u.node.end]) }));
+        sf = ts.createSourceFile(((side === 'old' ? file.oldPath : file.newPath) ?? file.file) + (comp ? comp.ext : ''), text, ts.ScriptTarget.Latest, true);
+        // a component's unit lines are the component's own (componentLines: the lines its emitted code maps back to)
+        const place = (a, b) => (comp ? componentLines(comp, a, b) : [a, b]);
+        file.units[side] = [...topLevelFunctions(sf).values()].map(u => { const [start, end] = place(sf.getLineAndCharacterOfPosition(u.node.getStart(sf)).line + 1, sf.getLineAndCharacterOfPosition(u.node.getEnd()).line + 1); return { name: u.name, side, file: file.file,
+          start, end,
+          offset: u.node.getStart(sf), stop: u.node.getEnd(), id: id([file.id, side, u.name, u.node.pos, u.node.end]) }; });
       } catch (e) {
         file.units[side] = [];
         (file.parseFailures ??= {})[side] = [{ exception: e.name, message: String(e.message).slice(0, 120) }];
@@ -284,9 +322,20 @@ export function routeChanges(manifest) {
     // Split an edited line at unit and top-level statement boundaries. A line containing both
     // a function and a module-level mutation must retain both obligations.
     const expanded = [];
+    const comps = manifest.components?.get(file.id);
     for (const edit of manifest.edits.filter(e => e.fileId === file.id)) {
       const sf = readings[edit.side];
+      if (edit.kind === 'text' && file.componentReason) { expanded.push({ ...edit, component: 'unread' }); continue; }
       if (edit.kind !== 'text' || !sf || file.parseFailures?.[edit.side]) { expanded.push(edit); continue; }
+      if (comps) { // (lane hs-components) a component line: the spans of the emitted module it maps to, or the part it is
+        const comp = comps[edit.side], line = edit[edit.side].start;
+        const part = partOf(comp, line), spans = part === 'code' ? spansOfLine(comp, line) : [];
+        if (part !== 'code') expanded.push({ ...edit, component: part });
+        else if (comp.browserRanges?.length && !broken('hs-components-browser') && meetsBrowser(comp, manifest.sources.get(file.id), file, edit)) expanded.push({ ...edit, component: 'browser-only' });
+        else if (!spans.length) expanded.push({ ...edit, component: 'not-emitted' });
+        else for (const [start, stop] of spans) expanded.push({ ...edit, id: spans.length === 1 ? edit.id : id([edit.id, start, stop]), offsets: { start, end: stop } });
+        continue;
+      }
       const starts = sf.getLineStarts(), begin = starts[edit[edit.side].start - 1], end = starts[edit[edit.side].start] ?? sf.text.length;
       const boundaries = [...new Set([begin, end, ...file.units[edit.side].flatMap(u => [u.offset, u.stop]), ...sf.statements.flatMap(n => [n.getStart(sf), n.end])].filter(p => p >= begin && p <= end))].sort((a, b) => a - b);
       const spans = [];
@@ -298,6 +347,36 @@ export function routeChanges(manifest) {
       }
       for (const [start, stop] of spans) expanded.push({ ...edit, id: spans.length === 1 ? edit.id : id([edit.id, start, stop]), offsets: { start, end: stop } });
     }
+    // (lane hs-components) the emitted diff of a component (git's diff of the two emitted modules): the units each side's
+    // changed emitted lines lie in (the smallest that holds them; outside every unit, the module unit for code the
+    // module's evaluation runs, else the types unit). A component line no form of the module carries code for (a type,
+    // a closing tag, a static attribute the compiler folds) is read through it: the compiler erased it when the emitted
+    // modules are byte-equal on every form (inert, no JavaScript changed); else it is the change of every unit the
+    // emitted diff touches; when only the browser's form differs, it is code only the browser runs
+    let emittedDiff = null;
+    const emittedTargets = () => {
+      if (emittedDiff) return emittedDiff;
+      emittedDiff = { equal: comps.old.code === comps.new.code, otherEqual: comps.old.otherForm === comps.new.otherForm, links: [] };
+      if (emittedDiff.equal) return emittedDiff;
+      const seen = new Set();
+      const add = (side, a, b) => {
+        const sf = readings[side]; if (!sf) return;
+        // every unit the changed lines lie in, the smallest first (a nested unit's row waits on its enclosing unit's)
+        const inside = file.units[side].filter((u) => u.offset < b && a < u.stop).sort((x, y) => (x.stop - x.offset) - (y.stop - y.offset));
+        const whole = (manifest.sources.get(file.id)?.[side] ?? '').split('\n').length;
+        const targets = inside.length ? inside.map((u) => ({ id: u.id, file: file.file, unit: u.name, side, start: u.start, end: u.end }))
+          : [{ id: id([file.id, evaluated(sf, a, b) && !broken('w1f-module') ? MODULE_UNIT : TYPES_UNIT]), file: file.file, unit: evaluated(sf, a, b) && !broken('w1f-module') ? MODULE_UNIT : TYPES_UNIT, side, start: 1, end: whole }];
+        for (const t of targets) { if (seen.has(side + '\0' + t.unit)) continue; seen.add(side + '\0' + t.unit); emittedDiff.links.push(t); }
+      };
+      for (const h of pairedPatch(manifest.root, comps.old.code, comps.new.code).matchAll(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gm)) {
+        for (const [side, start, count] of [['old', +h[1], +(h[2] ?? 1)], ['new', +h[3], +(h[4] ?? 1)]]) {
+          const sf = readings[side]; if (!sf || !count) continue;
+          const st = sf.getLineStarts();
+          add(side, st[start - 1] ?? sf.text.length, st[start - 1 + count] ?? sf.text.length);
+        }
+      }
+      return emittedDiff;
+    };
     manifest.edits = manifest.edits.filter(e => e.fileId !== file.id).concat(expanded);
     file.edits = expanded.map(e => e.id);
     for (const edit of expanded) {
@@ -307,6 +386,36 @@ export function routeChanges(manifest) {
         continue;
       }
       const side = edit.side, span = edit[side], sf = readings[side];
+      // (lane hs-components) a component line the emitted module holds no code for: a style block (how the page looks:
+      // no JavaScript changes, and no instrument reads it, so never "the same"); code only the browser's module carries
+      // (an event handler or an effect the server render drops); a compiler that is missing or failed (its reason); else
+      // text no form of the module carries (a type, a blank line): blank is inert, the rest the types unit's (its
+      // reading is the emitted modules' equality, PASS-typed only when they are byte-equal)
+      if (edit.component) {
+        const compText = (manifest.sources.get(file.id)?.[side] ?? '').split('\n')[span.start - 1] ?? '';
+        if (edit.component === 'unread') edit.primary = { kind: 'unassigned', reason: file.componentReason, side };
+        else if (edit.component === 'style' || edit.component === 'custom') edit.primary = { kind: 'unassigned', reason: edit.component === 'style' ? 'component style' : 'component custom block', side };
+        else if (edit.component === 'browser-only') edit.primary = { kind: 'unassigned', reason: 'component code only the browser module runs', side };
+        else if (!compText.trim()) edit.primary = { kind: 'unassigned', reason: 'whitespace', inert: true, side };
+        else if (!comps?.old || !comps?.new) { // a component one side lacks: the line is its side's whole module's
+          const link = { id: id([file.id, MODULE_UNIT]), file: file.file, unit: MODULE_UNIT, side, start: 1, end: (manifest.sources.get(file.id)?.[side] ?? '').split('\n').length };
+          edit.links = [link]; edit.primary = { kind: 'unit', ...link };
+        } else {
+          const t = emittedTargets();
+          if (t.equal && t.otherEqual && !broken('hs-components-erased')) edit.primary = { kind: 'unassigned', reason: 'no emitted code', inert: true, side };
+          else if (!t.links.length) edit.primary = { kind: 'unassigned', reason: 'component code only the browser module runs', side };
+          else {
+            edit.links = t.links.slice();
+            const own = t.links.filter((l) => l.side === side), first = (own.length ? own : t.links)[0];
+            edit.primary = { kind: 'unit', id: first.id, file: file.file, unit: first.unit, side: first.side, start: first.start, end: first.end };
+          }
+        }
+        edit.context = { reason: `component ${edit.component}`, parent: null };
+        continue;
+      }
+      // (lane hs-components) a component whose server forms are byte-equal while its browser forms differ: its change is
+      // code only the browser runs, whatever line the map places it on (the server form's equality is no claim about it)
+      if (comps?.old && comps?.new && comps.new.otherForm && !broken('hs-components-browser')) { const t = emittedTargets(); if (t.equal && !t.otherEqual) { edit.primary = { kind: 'unassigned', reason: 'component code only the browser module runs', side }; edit.context = { reason: 'component browser-only', parent: null }; continue; } }
       const touched = file.units[side].filter(u => edit.offsets ? u.offset < edit.offsets.end && edit.offsets.start < u.stop : u.start <= span.start && span.start <= u.end);
       edit.links = touched.map(u => ({ id: u.id, file: file.file, unit: u.name, side, start: u.start, end: u.end }));
       let syntax;
@@ -342,7 +451,7 @@ export function routeChanges(manifest) {
         // The types unit (common.mjs TYPES_UNIT): an edit outside every listed unit of text the compiler reads and the
         // emitted JavaScript does not carry (a type declaration, a type-only import or export, a directive comment) is
         // the types unit's: its reading is the emit of both sides (typed.mjs), PASS-typed when byte-equal. One per file.
-        const lines = sf.getLineAndCharacterOfPosition(Math.max(0, sf.text.length - 1)).line + 1;
+        const lines = comps ? (manifest.sources.get(file.id)?.[side] ?? '').split('\n').length : sf.getLineAndCharacterOfPosition(Math.max(0, sf.text.length - 1)).line + 1; // (lane hs-components) a component's whole lines
         const link = { id: id([file.id, TYPES_UNIT]), file: file.file, unit: TYPES_UNIT, side, start: 1, end: lines };
         edit.links = [link];
         edit.primary = { kind: 'unit', id: link.id, file: file.file, unit: TYPES_UNIT, side, start: 1, end: lines };
@@ -353,7 +462,7 @@ export function routeChanges(manifest) {
         // the two evaluations are compared in init order. One unit per file, the same on both sides; a file present on
         // one side only gives it that side alone, as a function present on one side is (the head's: NEW, a candidate-only
         // evaluation; the parent's: removed). An edit inside a function no listed unit holds keeps its context.
-        const lines = sf.getLineAndCharacterOfPosition(Math.max(0, sf.text.length - 1)).line + 1; // the line of the last character
+        const lines = comps ? (manifest.sources.get(file.id)?.[side] ?? '').split('\n').length : sf.getLineAndCharacterOfPosition(Math.max(0, sf.text.length - 1)).line + 1; // (lane hs-components) a component's whole lines // the line of the last character
         const link = { id: id([file.id, MODULE_UNIT]), file: file.file, unit: MODULE_UNIT, side, start: 1, end: lines };
         edit.links = [link];
         edit.primary = { kind: 'unit', id: link.id, file: file.file, unit: MODULE_UNIT, side, start: 1, end: lines };
@@ -370,7 +479,7 @@ export function routeChanges(manifest) {
         // top-level statement with such a token) is the deferred unit's: its one reading is the typed reading of its own
         // hunks (pr.mjs: PASS-typed when the head with them put back emits byte-equal JavaScript in every file its types
         // reach, else ASK under its class). One per file; the edit keeps its class (`deferred`).
-        const lines = sf.getLineAndCharacterOfPosition(Math.max(0, sf.text.length - 1)).line + 1;
+        const lines = comps ? (manifest.sources.get(file.id)?.[side] ?? '').split('\n').length : sf.getLineAndCharacterOfPosition(Math.max(0, sf.text.length - 1)).line + 1; // a component's whole lines (lane hs-components)
         const link = { id: id([file.id, DEFERRED_UNIT]), file: file.file, unit: DEFERRED_UNIT, side, start: 1, end: lines };
         edit.links = [link];
         edit.primary = { kind: 'unit', id: link.id, file: file.file, unit: DEFERRED_UNIT, side, start: 1, end: lines, deferred: syntax.reason };

@@ -1,0 +1,5 @@
+{
+ "why": "Lane hs-components: a component inside the compiler's own package (its nearest package.json names svelte) is that compiler's test input: test data, an artifact:test row the checks instrument owns (the repository's test that compiles the sample), never a lean unit and never a missing compiler. --break hs-components: artifact:non-source.",
+ "prOnly": true,
+ "pr": { "rows": [], "artifacts": [{ "file": "packages/svelte/tests/runtime/samples/each/main.svelte", "coverage": "artifact:test" }] }
+}

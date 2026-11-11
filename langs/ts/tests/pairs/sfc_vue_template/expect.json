@@ -1,0 +1,23 @@
+{
+ "why": "Lane hs-components: a Vue single-file component read as the module its compiler (vue/compiler-sfc, the checkout's install) emits. The template's v-if widens from count > 0 to count >= 0: the render function setup returns is the unit default.setup, and on count 0 the two versions render differently (WITNESS), placed through the source map on the template line the author changed (line 6). --break hs-components: no component is compiled, the file is artifact:non-source and the row is gone.",
+ "prOnly": true,
+ "pr": {
+  "link": {
+   "node_modules": "LEAN_COMPONENT_MODULES"
+  },
+  "rows": [
+   {
+    "file": "src/Badge.vue",
+    "unit": "default.setup",
+    "verdict": "WITNESS",
+    "siteHunks": [
+     [
+      6,
+      6
+     ]
+    ]
+   }
+  ],
+  "artifacts": []
+ }
+}

@@ -1,0 +1,24 @@
+{
+ "why": "Lane hs-components: a comment inside the props type changes. The compiler emits no code for that line, and the two emitted modules are byte-equal: the edit is inert (unassigned:no emitted code, no verdict owed). --break hs-components-erased: the equality is not read, the line is an ASK.",
+ "prOnly": true,
+ "pr": {
+  "link": {
+   "node_modules": "LEAN_COMPONENT_MODULES"
+  },
+  "rows": [],
+  "absent": [
+   {
+    "file": "src/Chip.vue",
+    "unit": "default.setup"
+   }
+  ],
+  "coverages": [
+   {
+    "file": "src/Chip.vue",
+    "coverage": "unassigned:no emitted code",
+    "verdict": null
+   }
+  ],
+  "artifacts": []
+ }
+}
