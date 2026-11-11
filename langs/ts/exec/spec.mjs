@@ -78,13 +78,15 @@ export function specOf(file, unitName, opts = {}) {
   // object type that only the side's install declares (common.mjs installedDeclaration) and that carries behaviour (a
   // method, or a member a call reads) is a value its package makes, and the loader answers the package with lean's handle
   // and never runs its code: it reads as the error type it reads as without the install, so lean's handle stands for it
-  // (declared.mjs unresolvedHandle, a stand-in no fact rests on). A plain-data type the package declares (an options
-  // record) is drawn from its declaration. LEAN_BREAK=hs-installed-package-values: every installed type drawn from its
-  // declaration, as before
+  // (declared.mjs unresolvedHandle, a stand-in no fact rests on). A class the package declares, handed as a value (its
+  // constructor type, `typeof C`), is the package's code itself and reads so too. A plain-data type the package declares
+  // (an options record) and a function type (a callback a caller writes) are drawn from their declaration.
+  // LEAN_BREAK=hs-installed-package-values: every installed type drawn from its declaration, as before
   const packageValue = opts.packageValues === 'stand-in' && program && !broken('hs-installed-package-values') ? (t) => {
-    if (checker.isArrayType(t) || checker.isTupleType(t) || checker.getSignaturesOfType(t, ts.SignatureKind.Call).length || checker.getSignaturesOfType(t, ts.SignatureKind.Construct).length) return false;
+    if (checker.isArrayType(t) || checker.isTupleType(t) || checker.getSignaturesOfType(t, ts.SignatureKind.Call).length) return false;
     const ds = t.symbol?.declarations ?? [];
     if (!ds.length || !ds.every((d) => installedDeclaration(program, d.getSourceFile()))) return false;
+    if (checker.getSignaturesOfType(t, ts.SignatureKind.Construct).length) return true;
     return checker.getPropertiesOfType(t).some((p) => (p.flags & ts.SymbolFlags.Method) || checker.getSignaturesOfType(checker.getNonNullableType(checker.getTypeOfSymbol(p)), ts.SignatureKind.Call).length > 0);
   } : null;
   function spec(t, depth = 0) {

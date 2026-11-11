@@ -32,8 +32,10 @@ On the path of a unit with no parent (new-unit.mjs: the unit, a caller route, a 
 that only the side's install declares (common.mjs `installedDeclaration`: every declaration of the type's symbol is in a
 file under a `node_modules` folder that is not one of the compiler's own libraries) and that carries behaviour (a
 method, or a member whose type a call reads) reads as the error type (spec.mjs `packageValue`): lean's handle stands for
-it, exactly as without the install. A plain-data type the package declares (an options record, a DTO, a union of
-literals) is still drawn from its declaration.
+it, exactly as without the install. A class the package declares handed as a value (its constructor type, `typeof C`)
+is the package's code itself and reads so too (added after the first measure: n8n#41805~h2 came back only with it,
+`measure/scripts/exp.sh`). A plain-data type the package declares (an options record, a DTO, a union of literals) and
+a function type (a callback a caller writes) are still drawn from their declaration.
 
 Why the new-unit path only: on a pair (lane B), both versions get the same drawn input, and a difference stands on
 that input whatever made it; a structural draw serves the differential (it reaches deeper than a handle). A unit with

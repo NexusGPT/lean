@@ -7,9 +7,11 @@
 // stands for it. Each row names the mechanism it rests on, and under --break every such row runs with that mechanism
 // switched off and must turn red.
 //   fixture tests/fixtures/hs-installed: a project whose installed package tree-kit declares `TreeNode` (a method:
-//   behaviour) and `Options` (plain data); unit.ts takes one of each; `bare` is the same project without node_modules
+//   behaviour), `TreeWalker` (a class) and `Options` (plain data); unit.ts takes each; `bare` is the same project without node_modules
 //   package-values   collectLeaves(root: TreeNode, …): with the install, the draw record is the one the bare project
 //                    gives (16 inputs admitted only through a stand-in), not "every admitted input reached the world"
+//   package-classes  walkSome(Walker: typeof TreeWalker, …): the package's class handed as a value reads as without the
+//                    install too (a stand-in), not a class lean draws
 //   data-drawn       labelOf(options: Options) (a guard, no mechanism): the plain-data type is still drawn from its
 //                    declaration: a proposed test whose cases complete every statement, no stand-in
 //   node tests/hs-installed.mjs           each check green
@@ -47,6 +49,15 @@ const checks = [
     name: 'package-values', mechanism: 'hs-installed-package-values',
     run: (m) => {
       const a = newUnit(installed, 'collectLeaves', m), b = newUnit(bare, 'collectLeaves', m);
+      const ra = drawReason(a), rb = drawReason(b);
+      const ok = !!ra && ra === rb && /admitted only through a stand-in/.test(ra);
+      return { ok, detail: `installed: ${a.error ?? ra}; bare: ${b.error ?? rb}` };
+    },
+  },
+  {
+    name: 'package-classes', mechanism: 'hs-installed-package-values',
+    run: (m) => {
+      const a = newUnit(installed, 'walkSome', m), b = newUnit(bare, 'walkSome', m);
       const ra = drawReason(a), rb = drawReason(b);
       const ok = !!ra && ra === rb && /admitted only through a stand-in/.test(ra);
       return { ok, detail: `installed: ${a.error ?? ra}; bare: ${b.error ?? rb}` };
