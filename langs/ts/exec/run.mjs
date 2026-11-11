@@ -752,7 +752,15 @@ const callTimedOut = () => { crumb.timedOut++; tellCrumb(); }; // a call that hi
 // cores of different speed and shares them, so one sample at the start is not the unit's rate; the running mean is
 const rateSamples = [];
 const sampleContention = () => { const base = Number(process.env.LEAN_CPU_BASELINE); if (!(base > 0)) return; rateSamples.push(cpuRateNsPerIter(2_000_000, 3)); const mean = rateSamples.reduce((a, b) => a + b, 0) / rateSamples.length; crumb.contention = Math.min(CONTENTION_CAP, Math.max(1, mean / base)); loadFactor = crumb.contention; }; // the measured slowdown is also the wall allowance of every in-process watchdog: one model of this core's speed, not a run-queue estimate beside it
-const step = (phase, input = null) => { crumb.phase = phase; crumb.input = input; crumb.side = null; if (input !== null) sampleContention(); tellCrumb(); };
+// (lane hs-unit-cost) LEAN_UNIT_TRACE=1, a measuring aid off by default: the worker's thread CPU per phase of the unit (each
+// step's name, from one step to the next) and per compared run its CPU, the changed statements and targets it completed
+// first, whether its observations were new and whether the sides differed; one stderr line `lean unit-trace {...}` at
+// the run's end, never in a record (a CPU reading in a record breaks two runs' byte-equality)
+const unitTrace = process.env.LEAN_UNIT_TRACE === '1' ? { phase: 'start', at: 0, phases: {}, runs: [], seen: new Set(), shapes: new Set(), statements: null, targets: null } : null;
+const tracePhase = (phase) => { if (!unitTrace) return; const now = boundNow(); unitTrace.phases[unitTrace.phase] = (unitTrace.phases[unitTrace.phase] ?? 0) + now - unitTrace.at; unitTrace.phase = phase; unitTrace.at = now; };
+const traceRun = (kind, hits, oP, oC, status) => { if (!unitTrace || unitTrace.runs.length >= 20000) return; const st = unitTrace.statements, tg = unitTrace.targets; let s = 0, g = 0; for (const h of hits ?? []) { if (unitTrace.seen.has(h)) continue; if (st?.has(h)) { s++; unitTrace.seen.add(h); } else if (tg?.has(h)) { g++; unitTrace.seen.add(h); } } const k = JSON.stringify([oP ?? null, oC ?? null]); const o = unitTrace.shapes.has(k) ? 0 : (unitTrace.shapes.add(k), 1); unitTrace.runs.push([kind, Math.round(boundNow()), s, g, o, status === 'diff' ? 1 : 0]); };
+const traceEnd = (unit, verdict) => { if (!unitTrace) return; tracePhase('end'); console.error(`lean unit-trace ${JSON.stringify({ unit, verdict, cpuMs: Math.round(boundNow()), statements: unitTrace.statements?.size ?? null, targets: unitTrace.targets ? unitTrace.targets.size + (unitTrace.statements?.size ?? 0) : null, phases: Object.fromEntries(Object.entries(unitTrace.phases).map(([k, v]) => [k, Math.round(v)])), runs: unitTrace.runs })}`); };
+const step = (phase, input = null) => { tracePhase(phase); crumb.phase = phase; crumb.input = input; crumb.side = null; if (input !== null) sampleContention(); tellCrumb(); };
 export const crumbText = () => `pending: ${crumb.phase}${crumb.input !== null ? ` (input ${crumb.input})` : ''}${crumb.loading ? `, loading ${crumb.loading}` : ''}${crumb.escaped ? `; an error escaped the harness: ${crumb.escaped}` : ''}`;
 // a run never ends without a verdict: when the event loop drains while the verdict is still owed (a promise nobody
 // will settle, no timer or handle left), the run reports ASK naming what was pending, writes it to --out, and exits 2
@@ -2198,7 +2206,7 @@ export async function runPair(opts) {
 // before, the child's late hooks took it for lean's own and exited 1 (`candidate runner exited 1: `, n8n#41805's
 // recover, whose swapped await left the recovery promise unawaited). LEAN_BREAK=w9bb-runner-late-errors: not counted
 export async function inUnitRun(f) { const on = !broken('w9bb-runner-late-errors'); if (on) runsInFlight++; try { return await f(); } finally { if (on) runsInFlight--; } }
-export async function runPairInProcess(opts) { runsInFlight++; try { return await runPairInFlight(opts); } finally { runsInFlight--; } } // a unit run in flight: the late hooks record what escapes it
+export async function runPairInProcess(opts) { runsInFlight++; let r = null; try { return r = await runPairInFlight(opts); } finally { runsInFlight--; traceEnd(opts.unit, r?.verdict ?? null); } } // a unit run in flight: the late hooks record what escapes it
 async function runPairInFlight(opts) {
   readLoadFactor();
   if (opts.parentAs) registerSide(opts.parent, opts.parentAs); if (opts.candidateAs) registerSide(opts.candidate, opts.candidateAs); // (lane w9g11) the real file each side's copy stands for, in this process (the worker's too: the options travel) // the machine's share of a core for this unit: the wall allowance of every in-process watchdog
@@ -2607,6 +2615,7 @@ async function runPairOnce(opts) {
     try { const p = searchPlan(parent, candidate, unit, (f) => fs.readFileSync(f, 'utf8'), { reach, resolve: codeFileOf }); if (searchOn) sPlan = p; if (worldOn) wPlan = p; probes = new Map(Object.entries(p.files).map(([f, e]) => [f, { ...e, table: searchOn ? e.table : null, reach: searchOn ? e.reach : [], values: worldOn ? e.values : [], meets: searchOn ? e.meets ?? [] : [] }])); calleeProbes = searchOn ? new Map(Object.entries(p.callees ?? {})) : null;  }
     catch (e) { if (searchOn) sPlan = { error: String(e && e.message).slice(0, 160) }; }
   }
+  if (unitTrace) { const pl = sPlan ?? wPlan; unitTrace.statements = new Set(pl?.statements ?? []); unitTrace.targets = new Set((pl?.targets ?? []).filter((t) => !unitTrace.statements.has(t))); unitTrace.seen = new Set(); unitTrace.shapes = new Set(); tracePhase('plan done'); }
   // (lane w9bf, exec/drives.mjs) a changed line inside a function the unit hands out: the odd inputs run with no seeded fault
   const handedChange = (() => { try { const tP = fs.readFileSync(parent, 'utf8'), tC = fs.readFileSync(candidate, 'utf8'); const ch = sPlan?.changedLines ?? changedLines(tP, tC); const sf = (f, t) => ts.createSourceFile(f, t, ts.ScriptTarget.Latest, true, /x$/.test(f) ? ts.ScriptKind.TSX : ts.ScriptKind.TS); return changeInHanded(sf(parent, tP), unit, ch.parent) || changeInHanded(sf(candidate, tC), unit, ch.candidate); } catch { return false; } })();
   const worldStarts = []; // per input that ran on both sides: its draw, the world answers it consumed, whether the change infected it (the world search's start)
@@ -2926,6 +2935,7 @@ async function runPairOnce(opts) {
     if (stopped) { reached.guard++; firstGuard ??= oP.outcome.threw; } else reached.body++;
     if (knownRun && j >= 0 && knownInput(spec, j)) { knownRun.inputs++; if (!stopped) knownRun.body++; }
     keepMeets({ from: i, changes: [] }, sides); keepReads({ from: i, changes: [] }, sides); keepBlock({ from: i, changes: [] }, sides, oP, oC);
+    if (unitTrace) traceRun('d', probes ? hitsOf(sides) : null, oP, oC, JSON.stringify(oP) === JSON.stringify(oC) ? 'equal' : 'diff');
     if (probes) drawHits.push({ input: i, hits: hitsOf(sides), ...(meetsBy.has(meetKey({ from: i, changes: [] })) ? { meets: true } : {}) });
     if (wPlan) exits.push(exitOf(sides, oP));
     if (probes) noteRun(sides);
@@ -2962,7 +2972,7 @@ async function runPairOnce(opts) {
     const run = async (recipe) => {
       const a = await pairOf(recipe); if (!a) return { status: 'skip' };
       ran0(a.sides); noteRun(a.sides);
-      const status = statusOf(a), hits = hitsOf(a.sides);
+      const status = statusOf(a), hits = hitsOf(a.sides); if (unitTrace) traceRun(searchResume ? 't' : 's', hits, a.oP, a.oC, status);
       keepMeets(recipe, a.sides); keepReads(recipe, a.sides); const further = keepBlock(recipe, a.sides, a.oP, a.oC), deeper = deeperOf(recipe);
       if (status !== 'diff') return { status, hits, further, deeper };
       const b = await pairOf(recipe); // the replay: the same recipe on fresh environments must give the same two observations
@@ -3013,7 +3023,7 @@ async function runPairOnce(opts) {
     const run = async (recipe, world) => {
       const a = await pairOf(recipe, world); if (!a) return { status: 'skip', answered: [], ran: 0, threw: false, infected: false, at: null };
       const ex = ran0(a.sides); noteRun(a.sides); const view = goalHunks ? viewOf(a.sides) : null;
-      const status = statusOf(a), seen = { answered: answeredOf(a.sides), ran: ranOf(a.sides), threw: threwOf(a.oP, a.oC), executed: goalHunks ? executedIn(view, goalHunks) : ex, ...(goalHunks ? infectionIn(view, goalHunks) : infectionOf(a.sides)), guide: guideRunOf(a.sides) };
+      const status = statusOf(a); if (unitTrace) traceRun('w', probes ? hitsOf(a.sides) : null, a.oP, a.oC, status); const seen = { answered: answeredOf(a.sides), ran: ranOf(a.sides), threw: threwOf(a.oP, a.oC), executed: goalHunks ? executedIn(view, goalHunks) : ex, ...(goalHunks ? infectionIn(view, goalHunks) : infectionOf(a.sides)), guide: guideRunOf(a.sides) };
       if (status !== 'diff') return { status, ...seen };
       const b = await pairOf(recipe, world); // the replay
       if (!b || JSON.stringify(b.oP) !== JSON.stringify(a.oP) || JSON.stringify(b.oC) !== JSON.stringify(a.oC)) { unconfirmed++; return { status: 'skip', ...seen }; }
