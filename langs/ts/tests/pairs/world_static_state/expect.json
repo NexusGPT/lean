@@ -1,0 +1,22 @@
+{
+ "why": "A class's state cell (exec/run.mjs staticCellsOf and the sandbox load; design/hs-hard-reach.md). sync reads the session the program's start-up installed: Session keeps its one instance in `private static instance = null` and a start-up flag in `private static started = false`, both set by Session.start; the parent tells the session's owner, the candidate drops the notify. Lane B read the fields at their load values, so `Session.current()` threw on every input on both sides: ASK (no input reached the body) on 205ddd662f and under LEAN_BREAK=hs-hard-reach-static-state. With the mechanism each field, read at run time while the program has written none, is a world answer (`state:session.ts.Session.instance`, `\u2026Session.started`, the untyped menu): WITNESS.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "sync": "WITNESS"
+ },
+ "bUnder": {
+  "LEAN_BREAK=hs-hard-reach-static-state": {
+   "sync": "ASK"
+  }
+ },
+ "break": [
+  {
+   "mechanism": "hs-hard-reach-static-state",
+   "b": {
+    "sync": "ASK"
+   }
+  }
+ ]
+}

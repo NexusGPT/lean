@@ -288,6 +288,33 @@ export function stateCellsOf(sf) {
   walk(sf, false);
   return [...assigned];
 }
+// (lane hs-hard-reach, design/hs-hard-reach.md) a class's state cells: a static field of a top-level class that starts
+// absent (no initialiser, null, undefined, void 0) or `false`, not readonly, that a function of the module assigns
+// (`C.f = …`, `C.f ??= …`, `this.f = …` in the class's own code): the instance a singleton's getter builds once, the flag
+// a start-up raises. Syntax only. At a call it holds what the program's start-up set, which lane B does not know: the
+// world answers it (sandbox load, beside the module's state cells). [{ cls, field }]
+export function staticCellsOf(sf) {
+  const unset = (e) => !e || e.kind === ts.SyntaxKind.NullKeyword || e.kind === ts.SyntaxKind.FalseKeyword || (ts.isIdentifier(e) && e.text === 'undefined') || ts.isVoidExpression(e);
+  const has = (m, k) => !!m.modifiers?.some((x) => x.kind === k);
+  const cells = new Map();
+  for (const st of sf.statements) {
+    if (!ts.isClassDeclaration(st) || !st.name) continue;
+    for (const m of st.members) if (ts.isPropertyDeclaration(m) && ts.isIdentifier(m.name) && has(m, ts.SyntaxKind.StaticKeyword) && !has(m, ts.SyntaxKind.ReadonlyKeyword) && !has(m, ts.SyntaxKind.DeclareKeyword) && unset(m.initializer)) cells.set(`${st.name.text}.${m.name.text}`, { cls: st.name.text, field: m.name.text });
+  }
+  if (!cells.size) return [];
+  const assigned = new Set();
+  const keyOf = (e, self) => { while (ts.isParenthesizedExpression(e) || ts.isNonNullExpression(e)) e = e.expression; if (!ts.isPropertyAccessExpression(e) || !ts.isIdentifier(e.name)) return null; const h = e.expression; return h.kind === ts.SyntaxKind.ThisKeyword ? (self ? `${self}.${e.name.text}` : null) : ts.isIdentifier(h) ? `${h.text}.${e.name.text}` : null; };
+  // `self`: the class whose constructor `this` is where the walk stands (its static methods, accessors and blocks; an
+  // arrow keeps it, any other function or an instance member binds its own `this`)
+  const walk = (n, inFn, cls, self) => {
+    if (inFn && ts.isBinaryExpression(n) && n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && n.operatorToken.kind <= ts.SyntaxKind.LastAssignment) { const k = keyOf(n.left, self); if (k && cells.has(k)) assigned.add(k); }
+    const own = ts.isClassLike(n) ? (n.name ? n.name.text : null) : cls;
+    const next = (c) => (ts.isClassLike(n) ? (c.modifiers?.some((x) => x.kind === ts.SyntaxKind.StaticKeyword) || ts.isClassStaticBlockDeclaration(c) ? own : null) : ts.isFunctionLike(c) && !ts.isArrowFunction(c) ? null : self);
+    ts.forEachChild(n, (c) => walk(c, inFn || ts.isFunctionLike(n) || ts.isClassStaticBlockDeclaration(n), own, next(c)));
+  };
+  walk(sf, false, null, null);
+  return [...assigned].map((k) => cells.get(k));
+}
 // (lane hs-other, design/hs-other-load-init.md) a module binding whose initialiser may throw while the module loads (it
 // makes a call, outside a function of its own): `const x = init;` becomes `let x; try { x = init; } catch (e) { if
 // (!state.loadInit) throw e; x = state.loadInit(file, "x", e); }`, the throw handed to the loader (sandbox loadInit),
@@ -401,7 +428,7 @@ function compileWithSites(src, tsName, abs, metaUrl = null) {
   const a = functions(original), b = functions(marked);
   if (a.length !== b.length) throw new Error('statement markers changed the function count');
   b.forEach((text, i) => rememberFunctionSource(text, a[i]));
-  const compiled = { src, define, probe, fact, metaUrl, sites, stateName, callbackName, globalName, stateCells: stateCellsOf(sf), callbacks: callbacks.map(u => ({ name: u.name, inBody: !!u.enclosingUnit })), js: marked + unitShim(src, tsName, shadowed.has('Object') ? `${globalName}.Object` : 'Object') + classShim(original) + bindingsShim, early: () => earlyUnitShim(src, tsName, shadowed.has('Object') ? `${globalName}.Object` : 'Object') };
+  const compiled = { src, define, probe, fact, metaUrl, sites, stateName, callbackName, globalName, stateCells: stateCellsOf(sf), staticCells: staticCellsOf(sf), callbacks: callbacks.map(u => ({ name: u.name, inBody: !!u.enclosingUnit })), js: marked + unitShim(src, tsName, shadowed.has('Object') ? `${globalName}.Object` : 'Object') + classShim(original) + bindingsShim, early: () => earlyUnitShim(src, tsName, shadowed.has('Object') ? `${globalName}.Object` : 'Object') };
   siteCompiles.set(abs, compiled);
   return compiled;
 }
@@ -1181,6 +1208,21 @@ export function sandbox(env, root) {
         if (!d || !('value' in d) || !d.configurable || (d.value !== null && d.value !== undefined)) continue;
         let value = d.value, written = false;
         Object.defineProperty(mod.exports, name, { enumerable: d.enumerable, configurable: true, get() { if (!written && !env.loading && (value === null || value === undefined)) return env.answer(`state:${rel}.${name}`); return value; }, set(v) { written = true; value = v; } });
+      }
+    }
+    // (lane hs-hard-reach, design/hs-hard-reach.md) an imported module's class state cells (staticCellsOf), on the classes
+    // it exports, under the conditions of the module cells above: read at run time while the program has written none and
+    // the field holds its load value, the read is the world's answer (`state:<file>.<Class>.<field>`, the untyped menu);
+    // a write of the program's is its value from then on. LEAN_BREAK=hs-hard-reach-static-state: the load's value
+    if (compiled.staticCells.length && !factFiles.has(abs) && !probes?.has(abs) && !broken('w9bm-module-state') && !broken('hs-hard-reach-static-state') && mod.exports && (typeof mod.exports === 'object' || typeof mod.exports === 'function')) {
+      const rel = path.relative(root || path.dirname(abs), nameOf(abs));
+      for (const { cls, field } of compiled.staticCells) {
+        let C; try { C = mod.exports[cls]; } catch { C = undefined; }
+        if (typeof C !== 'function') continue;
+        const d = Object.getOwnPropertyDescriptor(C, field);
+        if (!d || !('value' in d) || !d.configurable || (d.value !== null && d.value !== undefined && d.value !== false)) continue;
+        const loaded = d.value; let value = loaded, written = false;
+        Object.defineProperty(C, field, { enumerable: d.enumerable, configurable: true, get() { if (!written && !env.loading && value === loaded) return env.answer(`state:${rel}.${cls}.${field}`); return value; }, set(v) { written = true; value = v; } });
       }
     }
     if (awaits && evaluated && typeof evaluated.then === 'function') { const paused = (env.pausedBodies ??= new Set()); paused.add(mod); evaluated.then(() => paused.delete(mod), (e) => { mod.lateError = e; paused.delete(mod); }); } // a body still waiting at an await is paused (dropLoadTimers)
