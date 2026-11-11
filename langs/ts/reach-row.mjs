@@ -11,8 +11,8 @@ const LISTED = 24; // the lines not reached a row names; the rest counted
 export function reachOf(row, mapLine = null) {
   const B = row?.certificate?.lanes?.B, bound = B?.bound;
   if (!bound || typeof bound !== 'object') return null;
-  const st = bound.search?.statements;
+  const st = bound.search?.statements ?? bound.reach; // the search's count, or the module unit's (exec/run.mjs runModuleUnit)
   if (!st) return { measured: false, why: bound.search ? `the search ran with no statement targets (${bound.search.stop ?? 'no stop named'})` : 'lane B made no search record' };
-  const all = (st.notReached ?? []).map((x) => ({ side: x.side, line: mapLine ? mapLine(x.side, x.line) : x.line }));
+  const all = (st.notReached ?? []).map((x) => ({ ...x, line: mapLine ? mapLine(x.side, x.line) : x.line }));
   return { targets: Number(st.targets) || 0, reached: Number(st.reached) || 0, ...(st.notReached ? { notReached: all.slice(0, LISTED) } : {}), ...(all.length > LISTED ? { moreNotReached: all.length - LISTED } : {}), ...(bound.unreached ? { noRun: true } : {}) };
 }
