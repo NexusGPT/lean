@@ -2676,11 +2676,11 @@ async function runPairOnce(opts) {
   // observation could not run (a module it cannot load, a dialect the runner model lacks) still gives its calls' literals;
   // a file the observation ran and recorded calls from gives none (its calls are replayed by value, the observed calls)
   let replayed = broken('w9cz-observed-replay') ? [] : observed.calls; // (lane hs-inputs-additive) filled by the late phase
-  const templatesOf = () => { if (!spec.fixtures?.calls?.length) return []; let guard = new Set(); try { guard = guardLiterals(candidate, unit, changedLines(fs.readFileSync(parent, 'utf8'), fs.readFileSync(candidate, 'utf8')).candidate); } catch { /* no changed line read: harvest order */ } const ran = new Set((additive && ownFiles ? ownFiles : observed.files).filter((f) => f.calls > 0).map((f) => path.resolve(f.file))); return templateInputs({ ...spec.fixtures, calls: spec.fixtures.calls.filter((c) => !ran.has(path.resolve(c.file))) }, guard, Math.min(FIXTURE_CALLS, Math.max(0, n - (additive ? 0 : replayed.length)))).map((c, t) => ({ template: c.args, from: c.from, draw: heaps.builders.length + t })); }; // the calls of the branch the change sits in first (fixtures.mjs guardLiterals)
+  const templatesOf = (more = false) => { if (!spec.fixtures?.calls?.length) return []; let guard = new Set(); try { guard = guardLiterals(candidate, unit, changedLines(fs.readFileSync(parent, 'utf8'), fs.readFileSync(candidate, 'utf8')).candidate); } catch { /* no changed line read: harvest order */ } const ran = new Set((additive && ownFiles ? ownFiles : observed.files).filter((f) => f.calls > 0).map((f) => path.resolve(f.file))); return templateInputs({ ...spec.fixtures, calls: spec.fixtures.calls.filter((c) => ran.has(path.resolve(c.file)) === more) }, guard, Math.min(FIXTURE_CALLS, Math.max(0, n - (additive ? 0 : replayed.length)))).map((c, t) => ({ template: c.args, from: c.from, draw: heaps.builders.length + (more ? FIXTURE_CALLS : 0) + t })); }; // (lane hs-inputs-additive) more: the templates of the files the observation recorded calls from, a source of their own on top (the observation never cuts the templates) // the calls of the branch the change sits in first (fixtures.mjs guardLiterals)
   // (lane hs-inputs-additive) the templates follow the observed calls in the late phase, as they followed them before the
   // draws: the files the observation recorded calls from give none, so they are read after it; their count is never cut
   // by the calls (n calls replayed first left no template at all)
-  let templateCalls = additive ? [] : templatesOf();
+  let templateCalls = additive ? [] : templatesOf(), moreTemplates = [];
   // (lane hs-inputs-additive) input j is drawn input j, and input n + q the q-th call the repository's tests give (the
   // observed calls, then the call templates), replayed in the late phase past the draws and the searches and seeded as
   // when it was input q (seedOf). Under LEAN_BREAK=hs-inputs-additive inputs 0..k-1 are those calls and input k + j is
@@ -3188,17 +3188,17 @@ async function runPairOnce(opts) {
   const procMs = () => ((u) => (u.user + u.system) / 1000)(process.cpuUsage());
   const lateLeft = () => { const proc = procMs(), thread = boundNow(), allowance = unitMsAll + (broken('w9ee-reading-bound') ? 0 : crumb.reading * 1000) + crumb.timedOut * ms; return (allowance * TURNS_CEILING - proc) * Math.min(1, thread / Math.max(1, proc)); };
   const latePhase = async () => {
-    if (!additive || broken('w9cz-observed') || process.env.LEAN_ADDED_SOURCES === '0' || extra.full || !searchLeft()) return null; // LEAN_ADDED_SOURCES=0: a measuring arm, the run with no added source (the draws as they are, the fixture harvest in them)
+    if (!additive || broken('w9cz-observed') || process.env.LEAN_ADDED_SOURCES === '0' || extra.full) return null; // LEAN_ADDED_SOURCES=0: a measuring arm, the run with no added source (the draws as they are, the fixture harvest in them)
     const t0 = boundNow(), share = Math.min(unitMsAll * OBSERVED_SHARE, lateLeft()), spent = () => boundNow() - t0;
     lateInputs.share = Math.round(share);
     if (!(share > 2 * meanDraw)) { lateInputs.stop = 'no time left for the observation'; return null; }
     await observePhase(share);
-    replayed = broken('w9cz-observed-replay') ? [] : observed.calls; templateCalls = templatesOf();
+    replayed = broken('w9cz-observed-replay') ? [] : observed.calls; templateCalls = templatesOf(); moreTemplates = templatesOf(true);
     // the late phase is additive too: its sources in the order they came to lean, each replayed and then searched from
     // its own runs over the targets every source before it left, so a later source's runs never take an earlier one's
     // search: the repository's tests' own calls, the call templates, and the runner's recorded calls (bound.observed.
     // recorded: the calls of an own observation that recorded none)
-    const groups = observed.recorded ? [['template', templateCalls], ['recorded', replayed]] : [['observed', replayed], ['template', templateCalls]];
+    const groups = observed.recorded ? [['template', templateCalls], ['template of an observed file', moreTemplates], ['recorded', replayed]] : [['observed', replayed], ['template', templateCalls], ['template of an observed file', moreTemplates]];
     lateCalls = groups.flatMap(([, g]) => g);
     lateInputs.observedMs = Math.round(spent());
     const ask0 = harnessAsk; harnessAsk = null;
@@ -3210,18 +3210,19 @@ async function runPairOnce(opts) {
         for (; q < q1; q++) {
           if (spent() + 2 * meanDraw > share) { lateInputs.stop = 'its share'; break; }
           const r = await runInput(lateBase + q); lateInputs.ran++;
-          if (r === STOP) break;
-          if (r) return r;
+          if (r && r !== STOP) return r;
+          if (harnessAsk) { lateInputs.stopped = (lateInputs.stopped ?? 0) + 1; lateInputs.firstStop ??= harnessAsk; harnessAsk = null; } // a harness stop ends that input alone: each late input runs on fresh environments
+          if (extra.full) break;
         }
         for (const x of drawHits.slice(hits0)) for (const h of x.hits) lateReached.add(h);
-        if (q < q1 || harnessAsk || extra.full || !searchLeft()) break;
-        if (sPlan && !sPlan.error && (!diffs.length || reach) && !sawJsx && drawHits.length > hits0) {
+        if (q < q1 || extra.full) break;
+        if (sPlan && !sPlan.error && (!diffs.length || reach) && searchLeft() && !sawJsx && drawHits.length > hits0) {
           left ??= (() => { const before = new Set(baseHits().flatMap((x) => [...x.hits])); return (baseUnreached ?? sPlan.targets).filter((t) => !before.has(t)); })();
           const ms = share - spent();
           if (left.length && fits(ms)) { lateUnreached = null; await inputSearch(drawHits.slice(hits0), left, ms, true); if (lateUnreached) { for (const t of left) if (!lateUnreached.includes(t)) lateReached.add(t); left = left.filter((t) => lateUnreached.includes(t)); } }
           else (lateInputs.searches ??= []).push({ source, stop: left.length ? 'no time left in its share' : 'no target left' });
           if (lateInputs.searches?.length) lateInputs.searches.at(-1).source = source;
-          if (extra.full || !searchLeft()) break;
+          if (extra.full) break;
         }
       }
     } catch (e) { if (!diffs.length) throw e; extra.error ??= `late phase: ${String(e && e.message).slice(0, 160)}`; } // past a witness an error ends the phase, never the WITNESS
@@ -3314,7 +3315,7 @@ async function runPairOnce(opts) {
   // (lane w9cz) the observed calls: how many the tests made, how many were replayed as inputs, from which files
   if (plan.signature) bound.signature = signatureRecord(plan.signature); // (lane hs-signature-pair) the declarations differ: where each parent argument came from
   bound.observed = { calls: observed.found.recorded, replayed: additive ? lateRan(replayed) : replayed.length, files: observed.files.map((f) => ({ file: observedFile(f.file), depth: f.depth, pr: f.pr, tests: f.tests, calls: f.calls, ...(f.note ? { note: f.note } : {}) })), found: observed.found, ...(observed.skipped ? { skipped: observed.skipped } : {}), ...(observed.stopped ? { stopped: observed.stopped } : {}), ...(observed.wrapFailures ? { wrapFailures: observed.wrapFailures } : {}), ...(observed.error ? { error: observed.error } : {}), ...(broken('w9cz-observed-replay') && observed.calls.length ? { notReplayed: 'LEAN_BREAK=w9cz-observed-replay' } : {}), ...(additive && !broken('w9cz-observed') ? { late: { ...lateInputs, ...(process.env.LEAN_RECORD_CPU === '1' ? {} : { share: undefined, observedMs: undefined, cpuMs: undefined }), ...(lateInputs.searches ? { searches: lateInputs.searches.map((x) => ({ source: x.source, stop: x.stop, tried: x.tried, targets: x.targets, reached: x.reached })) } : {}) } } : {}), inputs: replayed.slice(0, additive ? lateRan(replayed) : replayed.length).map((c, i) => ({ input: lateBase + lateAt(replayed) + i, ...observedTag(lateBase + lateAt(replayed) + i), admitted: spec.params.every((p, q) => (q >= c.args.length ? !!p.optional : admittedForm(p.spec, c.args[q], spec.defs))) })) };
-  if (bound.fixtures) bound.fixtures.inputs = templateCalls.map((c, t) => ({ input: additive ? lateBase + lateAt(templateCalls) + t : replayed.length + t, file: c.from, draw: c.draw })).filter((x) => !additive || x.input < lateBase + lateInputs.ran);
+  if (bound.fixtures) bound.fixtures.inputs = [...templateCalls.map((c, t) => ({ input: additive ? lateBase + lateAt(templateCalls) + t : replayed.length + t, file: c.from, draw: c.draw })), ...moreTemplates.map((c, t) => ({ input: lateBase + lateAt(moreTemplates) + t, file: c.from, draw: c.draw, observedFile: true }))].filter((x) => !additive || x.input < lateBase + lateInputs.ran);
   if (searchSummary) bound.search = searchSummary;
   if (process.env.LEAN_RECORD_CPU === '1') bound.seconds = { unit: unitMsAll / 1000, ceiling: unitMsAll * REACH_CEILING / 1000, used: Math.round(boundNow() / 100) / 10, process: (() => { const u = process.cpuUsage(); return Math.round((u.user + u.system) / 1e5) / 10; })() }; // (lane hs-unreached-budget) a measuring aid: the worker's CPU at the records against the unit's seconds, the thread's (the ceiling's clock) and the process's (what the parent's bound counts); off by default, a record carries no CPU reading its time did not stop
   if (hunkSequences.ran) bound.hunkSequences = hunkSequences; // (lane hs-host2) the sequences past the draws' witnesses: per input the paths walked and the hunks witnessed

@@ -1,5 +1,5 @@
 {
-  "why": "lane w9cz (exec/observed.mjs). firstPast is a JavaScript unit with no declared parameter types (the lint refuses it untyped-js); lane B shapes its draws by the unit's reads and no draw or search meets an entry's size with the limit: PASS-bounded on the shared head. The repository's own test (candidate.test.js, the node:test dialect) calls it with a real list at the limit; the observed call replays on both sides as input 0 and the candidate's `>` for `>=` shows: WITNESS, with no refusal of the run. LEAN_BREAK=w9cz-observed and LEAN_BREAK=w9cz-observed-replay: PASS-bounded as before.",
+  "why": "lane w9cz (exec/observed.mjs). firstPast is a JavaScript unit with no declared parameter types (the lint refuses it untyped-js); lane B shapes its draws by the unit's reads and no draw or search meets an entry's size with the limit: PASS-bounded on the shared head. The repository's own test (candidate.test.js, the node:test dialect) calls it with a real list at the limit; the observed call replays on both sides as input 0 and the candidate's `>` for `>=` shows: WITNESS, with no refusal of the run. LEAN_BREAK=w9cz-observed and LEAN_BREAK=w9cz-observed-replay: PASS-bounded as before. (lane hs-inputs-additive) The observed calls are replayed in the late phase past the draws and the searches (input 30), and the templates of the test file the observation recorded calls from are a source of their own on top of them, so the replay's break runs with the templates off too (LEAN_BREAK=w9cz-observed-replay,hs-fixture-inputs): the literals of the same test would show the boundary.",
   "laneBOnly": true,
   "scope": [],
   "equal": {},
@@ -14,7 +14,7 @@
       }
     },
     {
-      "mechanism": "w9cz-observed-replay",
+      "mechanism": "w9cz-observed-replay,hs-fixture-inputs",
       "b": {
         "firstPast": "PASS-bounded"
       }
@@ -22,9 +22,6 @@
   ],
   "bUnder": {
     "LEAN_BREAK=w9cz-observed": {
-      "firstPast": "PASS-bounded"
-    },
-    "LEAN_BREAK=w9cz-observed-replay": {
       "firstPast": "PASS-bounded"
     }
   }
