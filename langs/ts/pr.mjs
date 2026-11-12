@@ -330,6 +330,154 @@ function removedUnits(rel, parentText, headText) {
     name: u.name, ...(u.enclosingUnit ? { enclosingUnit: u.enclosingUnit.name } : {}), start: parent.getLineAndCharacterOfPosition(u.node.getStart(parent)).line + 1, end: parent.getLineAndCharacterOfPosition(u.node.getEnd()).line + 1 }));
 }
 
+// (lane hs-load-rest, design/hs-load-rest.md rule R) a removed unit compared through the units that called it: a removed
+// function or class member (named, not a constructor, not nested: a nested one is its enclosing unit's) whose every
+// reference in the parent's file, outside its own text, lies in a unit that has a row of this run (a changed unit, or a
+// removed one so compared), none of them at module level, while no file of the head names it and no other file of the
+// parent does (`git grep -w`, any file; a script's top-level function is the program's global). The parent side of each
+// of those rows runs the removed code where the parent reached it, the head side what replaced it: the row is
+// `covered-by` them (the checker reads the piece through them, as a nested unit's through its enclosing unit's). Any
+// other reference keeps the row `removed` (no comparison holds it). LEAN_BREAK=hs-removed-through-callers
+const NAMED_UNIT = /^([A-Za-z_$][\w$]*)(?:\.(#?[A-Za-z_$][\w$]*))?$/;
+function removedThroughCallers(rows, files, repo, base, head) {
+  if (broken('hs-removed-through-callers')) return;
+  const read = (rel, text) => ts.createSourceFile(rel, sourceText(text, rel), ts.ScriptTarget.Latest, true);
+  // the positions of every reference to `name`: an identifier for a function (not a property name), a property name or a
+  // string-keyed element access for a member; declarations of the name are no reference
+  const refs = (sf, name, member) => {
+    const out = [];
+    const walk = (n) => {
+      if ((ts.isIdentifier(n) || ts.isPrivateIdentifier(n)) && n.text === name) {
+        const p = n.parent, declared = p?.name === n && (ts.isFunctionDeclaration(p) || ts.isMethodDeclaration(p) || ts.isPropertyDeclaration(p) || ts.isGetAccessorDeclaration(p) || ts.isSetAccessorDeclaration(p) || ts.isVariableDeclaration(p) || ts.isClassDeclaration(p));
+        const property = (ts.isPropertyAccessExpression(p) || ts.isPropertyAssignment(p) || ts.isPropertySignature(p) || ts.isMethodSignature(p)) && p.name === n;
+        if (!declared && (member || !property || ts.isShorthandPropertyAssignment(p))) out.push(n.getStart(sf));
+      } else if (member && ts.isStringLiteralLike(n) && n.text === name) out.push(n.getStart(sf)); // obj['m'], a key named by text
+      n.forEachChild(walk);
+    };
+    walk(sf);
+    return out;
+  };
+  const byFile = new Map();
+  for (const r of rows) if (r.decision === 'removed' && !r['covered-by'] && !r.caller) { const m = NAMED_UNIT.exec(r.unit); if (m && m[2] !== 'constructor') (byFile.get(r.file) ?? byFile.set(r.file, []).get(r.file)).push({ row: r, name: m[2] ?? m[1], member: !!m[2] }); }
+  if (!byFile.size) return;
+  const wanted = []; // per removed unit: the units its parent references lie in
+  for (const [rel, list] of byFile) {
+    const entry = files.find((e) => e.file === rel);
+    if (!entry?.baseFile || !entry.headFile || entry.deleted || entry.error || entry.component) continue;
+    let ps, hs;
+    try { ps = read(rel, fs.readFileSync(entry.baseFile, 'utf8')); hs = read(rel, fs.readFileSync(entry.headFile, 'utf8')); } catch { continue; }
+    const script = !ps.statements.some((s) => ts.isImportDeclaration(s) || ts.isExportDeclaration(s) || ts.isExportAssignment(s) || (ts.getCombinedModifierFlags(s) & ts.ModifierFlags.Export));
+    const parentUnits = topLevelFunctions(ps);
+    const units = [...parentUnits.values()].filter((u) => !u.enclosingUnit).map((u) => ({ name: u.name, s: u.node.getStart(ps), e: u.node.end })); // a nested unit is its enclosing unit's
+    const exports = ps.statements.some((s) => ts.isExportDeclaration(s) || ts.isExportAssignment(s)); // `export { f }`: any function may be named by it
+    for (const x of list) {
+      const own = parentUnits.get(x.row.unit) && { s: parentUnits.get(x.row.unit).node.getStart(ps), e: parentUnits.get(x.row.unit).node.end };
+      if (!own || refs(hs, x.name, x.member).length) continue; // the head names it: a caller left (no comparison holds it)
+      const at = refs(ps, x.name, x.member).filter((p) => p < own.s || p >= own.e);
+      const holders = at.map((p) => units.filter((u) => u.s <= p && p < u.e).sort((a, b) => (a.e - a.s) - (b.e - b.s))[0]?.name ?? null);
+      if (!holders.length || holders.includes(null)) continue; // no reference (nothing runs it) or one at module level
+      let top = parentUnits.get(x.row.unit).node; while (top.parent && top.parent !== ps) top = top.parent; // its top-level statement (`export const f = () => ...`)
+      const exported = x.member || script || exports || (ts.getCombinedModifierFlags(top) & ts.ModifierFlags.Export) !== 0;
+      wanted.push({ ...x, rel, holders: [...new Set(holders)], exported });
+    }
+  }
+  // names other files may hold (members, exported or global functions): any file of either side naming them keeps the row removed
+  const grepNames = [...new Set(wanted.filter((w) => w.exported).map((w) => w.name.replace(/^#/, '')))];
+  const elsewhere = new Map(); // name -> set of files naming it
+  const grep = (rev) => {
+    if (!grepNames.length) return;
+    const r = spawnSync('git', ['-C', repo, 'grep', '-I', '-o', '-w', '-F', ...grepNames.flatMap((n) => ['-e', n]), ...(rev === 'WORKTREE' ? [] : [rev]), '--', '.'], { encoding: 'utf8', maxBuffer: 1 << 28, env: GIT_ENV });
+    if (r.status !== 0 && r.status !== 1) { for (const n of grepNames) elsewhere.set(n, new Set(['(git grep failed)'])); return; }
+    for (const line of r.stdout.split('\n')) {
+      const parts = rev === 'WORKTREE' ? line.split(':') : line.slice(rev.length + 1).split(':');
+      if (parts.length < 2) continue;
+      const word = parts.pop(), file = parts.join(':');
+      (elsewhere.get(word) ?? elsewhere.set(word, new Set()).get(word)).add(file);
+    }
+  };
+  grep(base); grep(head);
+  const byUnit = new Map(rows.filter((r) => !r.caller).map((r) => [`${r.file}\0${r.unit}`, r]));
+  const through = new Map(); // a removed row -> the units it is compared through
+  for (let grew = true; grew;) { // a removed caller counts once its own row is so compared
+    grew = false;
+    for (const w of wanted) {
+      if (through.has(w.row)) continue;
+      if (w.exported && [...(elsewhere.get(w.name.replace(/^#/, '')) ?? [])].some((f) => f !== w.rel)) continue;
+      const ok = w.holders.every((h) => { const r = byUnit.get(`${w.rel}\0${h}`); return r && (r.decision !== 'removed' || r['covered-by'] || through.has(r)); });
+      if (ok) { through.set(w.row, w.holders); grew = true; }
+    }
+  }
+  for (const [row, holders] of through) {
+    row['covered-by'] = holders.join(', ');
+    row.reason = `present at the parent, absent at the head: compared through the rows of the units that called it in the parent (${holders.join(', ')}); no file of the head names it`;
+  }
+}
+
+// (lane hs-load-rest, design/hs-load-rest.md rule M) a moved unit: a removed function (named, top level) whose name the
+// head of its own file imports from another file of this change (`import { f } from './b'`, resolved as a relative
+// import resolves: the extension, a `.js` written for a `.ts`, an index file) whose head declares that unit as a changed
+// unit with its own task. That task compares, as its parent, the removed unit in the parent of the file it left (lane B
+// takes two files: check.mjs --parent a --candidate b): a moved function is its old self in a new place, not new code.
+// Its row stays the new file's (its head lines, where a witness is placed); the removed row is `covered-by` it.
+// LEAN_BREAK=hs-moved-units
+const RESOLVE_EXT = ['', '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts', '/index.ts', '/index.tsx', '/index.js', '/index.jsx'];
+// every name the unit reads that either file imports is imported by both, from one module: one package specifier, or
+// relative specifiers naming one file of the repository (its extension aside). A name bound otherwise in each place
+// would be loaded differently by lane B (a relative import is the repository's source, a package name may be the
+// world's), a difference of lean's loading, not of the program's (react#35986: `ReactSymbols` relative in renderer.js,
+// by the workspace package's name in the file it moved to)
+function sameImports(fromRel, fromFile, toRel, toFile, unit, read) {
+  const imports = (rel, sf) => {
+    const out = new Map();
+    for (const st of sf.statements) {
+      if (!ts.isImportDeclaration(st) || !ts.isStringLiteral(st.moduleSpecifier) || !st.importClause) continue;
+      const spec = st.moduleSpecifier.text;
+      const target = spec.startsWith('.') ? path.posix.normalize(path.posix.join(path.posix.dirname(rel), spec)).replace(/(\/index)?\.[cm]?[jt]sx?$/, '') : spec;
+      const c = st.importClause;
+      if (c.name) out.set(c.name.text, `${target}#default`);
+      if (c.namedBindings && ts.isNamespaceImport(c.namedBindings)) out.set(c.namedBindings.name.text, `${target}#*`);
+      if (c.namedBindings && ts.isNamedImports(c.namedBindings)) for (const el of c.namedBindings.elements) out.set(el.name.text, `${target}#${(el.propertyName ?? el.name).text}`);
+    }
+    return out;
+  };
+  let a, b;
+  try { a = read(fromRel, fs.readFileSync(fromFile, 'utf8')); b = read(toRel, fs.readFileSync(toFile, 'utf8')); } catch { return false; }
+  const ia = imports(fromRel, a), ib = imports(toRel, b);
+  const ua = topLevelFunctions(a).get(unit), ub = topLevelFunctions(b).get(unit);
+  if (!ua || !ub) return false;
+  const names = new Set();
+  const walk = (n) => { if (ts.isIdentifier(n)) names.add(n.text); n.forEachChild(walk); };
+  walk(ua.node); walk(ub.node);
+  for (const n of names) if ((ia.has(n) || ib.has(n)) && ia.get(n) !== ib.get(n)) return false;
+  return true;
+}
+function movedUnits(rows, files, changed) {
+  if (broken('hs-moved-units')) return;
+  const read = (rel, text) => ts.createSourceFile(rel, sourceText(text, rel), ts.ScriptTarget.Latest, true);
+  const byFile = new Map(files.filter((e) => e.headFile && !e.deleted && !e.error && !e.binary && !e.component).map((e) => [e.file, e]));
+  for (const r of rows) {
+    if (r.decision !== 'removed' || r['covered-by'] || r.caller || !/^[A-Za-z_$][\w$]*$/.test(r.unit)) continue;
+    const entry = byFile.get(r.file);
+    if (!entry?.baseFile) continue;
+    let sf;
+    try { sf = read(r.file, fs.readFileSync(entry.headFile, 'utf8')); } catch { continue; }
+    for (const st of sf.statements) {
+      if (!ts.isImportDeclaration(st) || !ts.isStringLiteral(st.moduleSpecifier) || !st.moduleSpecifier.text.startsWith('.') || st.importClause?.isTypeOnly) continue;
+      const named = st.importClause?.namedBindings;
+      if (!named || !ts.isNamedImports(named) || !named.elements.some((el) => !el.isTypeOnly && (el.propertyName ?? el.name).text === r.unit)) continue;
+      const spec = path.posix.normalize(path.posix.join(path.posix.dirname(r.file), st.moduleSpecifier.text));
+      const tries = [...RESOLVE_EXT.map((x) => spec + x), ...(/\.[cm]?js$/.test(spec) ? ['.ts', '.tsx', '.mts', '.cts'].map((x) => spec.replace(/\.[cm]?js$/, x)) : [])];
+      const to = tries.map((t) => byFile.get(t)).find(Boolean);
+      const task = to && to.file !== r.file && changed.find((t) => t.entry.file === to.file && t.u.name === r.unit && !t.u.enclosingUnit && !t.entry.movedFrom);
+      if (!task || !sameImports(r.file, entry.baseFile, to.file, to.headFile, r.unit, read)) continue;
+      task.entry = { ...task.entry, baseFile: entry.baseFile, movedFrom: r.file };
+      r['covered-by'] = `${to.file}::${r.unit}`;
+      r.reason = `present at the parent, absent at the head: moved to ${to.file}, whose ${r.unit} is compared with it`;
+      break;
+    }
+  }
+}
+
 // Read the change set before selection. Files outside code and secret names need no contents.
 function changedFiles(opts, temps, ledger) {
   const { repo, base, head = 'WORKTREE', filesRoot, project = true } = opts;
@@ -414,6 +562,85 @@ function changedFiles(opts, temps, ledger) {
     if (lap) console.error(`lean lint ${Math.round(performance.now() - lap)} ms ${rel} units ${entry.units?.length ?? 0}`); // (lane hs-speed-units) each changed file's lint: where a load's time goes
   } });
   return entries;
+}
+
+// (lane hs-load-rest, design/hs-load-rest.md rule T) the types unit's own text where a -U0 hunk it holds also holds an
+// edit another unit owns (git aligns lines, not declarations: a new function below a new interface member is one hunk
+// with the interface's `}`), so ownHunksText's hunk put back whole would take that unit's change out too. Built from the
+// two trees: an edit of the unit wholly in trivia (a JSDoc block, a comment) is blanked on the head side (an old-side
+// one has nothing to put back: the typed reading emits with comments removed), unless it is a triple-slash line or a
+// `@jsx` pragma, which the compiler reads into the emit; any other edit names the declaration holding it on its side
+// (the top-level statement, or a class's member), and the head's declaration takes the parent's of the same key (from
+// its first token to its end, as typed.mjs unitTexts puts a function back), is taken out when the parent has none, or
+// the parent's is put after the last statement (a member: before its class's `}`) when the head has none. Undefined
+// when no hunk of the unit is shared (ownHunksText's text stands); null when a declaration has no key (an expression
+// statement) or a side does not parse: the unit is read by its hunks, as before. LEAN_BREAK=hs-types-by-declaration
+function ownTypesText(ledger, rel, parent, head) {
+  if (broken('hs-types-by-declaration') || parent == null || head == null) return undefined;
+  const file = ledger.files.find((f) => f.file === rel);
+  const all = ledger.edits.filter((e) => e.fileId === file?.id);
+  const mine = all.filter((e) => e.primary?.kind === 'unit' && e.primary.unit === TYPES_UNIT && e.offsets);
+  const hunks = new Set(mine.map((e) => e.hunkId));
+  if (!all.some((e) => hunks.has(e.hunkId) && !mine.includes(e) && !e.primary?.inert)) return undefined;
+  const parse = (text) => { const t = sourceText(text, rel); return t.length === text.length ? ts.createSourceFile(rel, t, ts.ScriptTarget.Latest, true) : null; };
+  const sf = { old: parse(parent), new: parse(head) }, text = { old: parent, new: head };
+  if (!sf.old || !sf.new || sf.old.parseDiagnostics?.length || sf.new.parseDiagnostics?.length) return null;
+  // every token's [start, end) of a side (a JSDoc node is trivia)
+  const tokens = (s) => { const out = []; const walk = (n) => { if (n.kind >= ts.SyntaxKind.FirstJSDocNode && n.kind <= ts.SyntaxKind.LastJSDocNode) return; const kids = n.getChildren(s); if (!kids.length) { if (n.end > n.getStart(s)) out.push([n.getStart(s), n.end]); } else kids.forEach(walk); }; walk(s); return out; };
+  const spans = { old: tokens(sf.old), new: tokens(sf.new) };
+  const met = (side, e) => spans[side].find(([s, f]) => s < e.offsets.end && e.offsets.start < f);
+  const pragma = (side, e) => /\/\/\/\s*<|@jsx/i.test(text[side].slice(e.offsets.start, e.offsets.end)); // read into the emit
+  const trivia = (side, e) => !met(side, e) && !pragma(side, e);
+  // a declaration's key: its kind and name (an import's or export's module and names, a member's static-ness), with
+  // its rank among the same keys; null for a statement no name tells (an expression statement)
+  const nameOf = (n) => {
+    if (n.name) return n.name.getText();
+    // by its module and whether it is type-only: a changed clause is put back in its place, a type-only one added beside a value one is taken out
+    if (ts.isImportDeclaration(n) || ts.isExportDeclaration(n)) return `${n.importClause?.isTypeOnly || n.isTypeOnly ? 'type ' : ''}${n.moduleSpecifier?.getText() ?? '{}'}`;
+    if (ts.isVariableStatement(n)) return n.declarationList.declarations.map((d) => d.name.getText()).join(',');
+    if (ts.isExportAssignment(n)) return '=';
+    if (ts.isConstructorDeclaration(n)) return 'constructor';
+    return null;
+  };
+  const keyed = (list) => { const seen = new Map(); return list.map((n) => {
+    const base = nameOf(n);
+    if (base === null) return { n, key: null };
+    const k = `${n.kind}:${ts.getCombinedModifierFlags(n) & ts.ModifierFlags.Static ? 'static ' : ''}${base}`;
+    seen.set(k, (seen.get(k) ?? 0) + 1);
+    return { n, key: `${k}#${seen.get(k)}` };
+  }); };
+  const levels = (s) => { const top = keyed([...s.statements]); return { top, members: new Map(top.filter(({ n, key }) => key && ts.isClassDeclaration(n)).map(({ n, key }) => [key, keyed([...n.members])])) }; };
+  const tree = { old: levels(sf.old), new: levels(sf.new) };
+  const holding = (list, s, pos) => list?.find(({ n }) => n.getStart(s) <= pos && pos < n.end);
+  const find = (side, top, member) => { const t = tree[side].top.find((x) => x.key === top)?.n; return member === null || !t ? t : tree[side].members.get(top)?.find((x) => x.key === member)?.n; };
+  const named = new Map(); // the declarations the unit's code edits lie in: `${top}\n${member}` -> [top, member]
+  for (const e of mine) {
+    const side = e.side === 'old' ? 'old' : 'new';
+    if (trivia(side, e)) continue;
+    const pos = Math.max(met(side, e)?.[0] ?? e.offsets.start, e.offsets.start);
+    const top = holding(tree[side].top, sf[side], pos);
+    if (!top || top.key === null) return null;
+    // a member of a class: the member when it has a key and both sides hold the class, else the class whole
+    const member = holding(tree[side].members.get(top.key), sf[side], pos);
+    const d = member?.key && find('old', top.key, null) && find('new', top.key, null) ? [top.key, member.key] : [top.key, null];
+    named.set(d.join('\n'), d);
+  }
+  const put = []; // [start, end, text] on the head
+  const parentText = (n) => parent.slice(n.getStart(sf.old), n.end);
+  for (const [top, member] of named.values()) {
+    const h = find('new', top, member), p = find('old', top, member);
+    if (h) put.push([h.getStart(sf.new), h.end, p ? parentText(p) : '']);
+    else if (member === null) put.push([head.length, head.length, `\n${parentText(p)}\n`]);
+    else { const end = find('new', top, null).members.end; put.push([end, end, `\n${parentText(p)}\n`]); }
+  }
+  // a span inside another put back (a member of a class put back whole) is the outer one's
+  put.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+  const kept = put.filter((x, i) => !put.some((k, j) => j < i && k[0] < k[1] && k[0] <= x[0] && x[1] <= k[1]));
+  const out = head.split(''); // UTF-16 units, as the offsets count
+  for (const e of mine) if (e.side !== 'old' && trivia('new', e)) for (let i = e.offsets.start; i < Math.min(e.offsets.end, head.length); i++) if (head[i] !== '\n' && head[i] !== '\r') out[i] = ' ';
+  let result = out.join('');
+  for (const [s, f, t] of kept.sort((a, b) => b[0] - a[0] || b[1] - a[1])) result = result.slice(0, s) + t + result.slice(f);
+  return result;
 }
 
 // (lane hs-new-code) the head text of an added file with every edit the ledger routes to `unit` taken out: each edit's
@@ -727,7 +954,9 @@ async function prWorker(opts) {
       // and a constructor unit an instance field's edit is routed to (ci/ledger.mjs fieldConstructor): its body's hunks and its fields'
       const fields = new Set(rows.ledger.edits.filter((x) => x.file === e.file && x.primary.kind === 'unit' && x.primary.field).map((x) => x.primary.unit));
       // (the lead, merging lane hs-components) a component's sides here are its emitted modules, while the ledger's hunks are the component's own lines: no own-hunk text for it
-      const reverts = e.component ? {} : Object.fromEntries((e.units ?? []).filter((u) => pseudo(u.name) || fields.has(u.name)).map((u) => [u.name, ownHunksText(rows.ledger, e.file, u.name, parent, head)]).filter(([, t]) => t !== null));
+      // (lane hs-load-rest) the types unit's, where a hunk it holds is shared with another unit's edits: by declaration (ownTypesText)
+      const ownText = (name) => { const t = name === TYPES_UNIT ? ownTypesText(rows.ledger, e.file, parent, head) : undefined; return t === undefined || t === null ? ownHunksText(rows.ledger, e.file, name, parent, head) : t; };
+      const reverts = e.component ? {} : Object.fromEntries((e.units ?? []).filter((u) => pseudo(u.name) || fields.has(u.name)).map((u) => [u.name, ownText(u.name)]).filter(([, t]) => t !== null));
       return { rel: e.file, ...(e.component ? { emittedExt: e.component.ext } : {}), parent, head, units: (e.units ?? []).map((u) => u.name).filter((name) => !pseudo(name)), ...(Object.keys(reverts).length ? { reverts } : {}) };
     }).concat(opts.preview || broken('hs-new-types') ? [] : files.filter((e) => !e.baseFile && e.headFile && !e.deleted && !e.error && !e.binary && !e.component && (e.units ?? []).some((u) => u.name === TYPES_UNIT)) // (the lead) an added component's types stay its emitted module's reading
       // (lane hs-new-code, design/hs-new-code.md) an added file's types unit: the head with the unit's own edits taken
@@ -790,6 +1019,8 @@ async function prWorker(opts) {
         callers.push({ entry, u: { name, start, end }, caller: true });
       }
     } });
+    phase('removed', null, () => removedThroughCallers(rows, files, repo, base, head));
+    if (!opts.preview) phase('moved', null, () => movedUnits(rows, files, changed)); // (rule M) a moved unit's new task compares the parent's unit where it was
     for (const t of changed) unrun.add(rows[t.index]);
     // a nested row (covered-by) waits: it is committed after its enclosing unit's row holds the verdict it inherits
     for (const row of rows) if (!changed.some(t => rows[t.index] === row) && !(row['covered-by'] && row.decision !== 'removed')) commitArtifact(opts._runDir, taskId(row.file, row.unit), { ...row, coverage: row.coverage === 'pending' ? 'skipped:preview' : row.coverage });
@@ -832,6 +1063,7 @@ async function prWorker(opts) {
         if (row.certificate && !caller && typed.get(rel) && !row.certificate.typed) row.certificate.typed = typed.get(rel);
         if (row.certificate?.values) { const read = valuesRead(row.certificate.values); row.certificate.values = { ...row.certificate.values, file: read.file, from: read.from }; } // the project's file by its name in the checkout, never the temporary copy of a head ref
         if (!caller) row.editIds = rows[index].editIds;
+        if (!caller && entry.movedFrom) row.movedFrom = entry.movedFrom; // (rule M) its parent is the unit it moved from
         const named = (text) => checkoutNamed(text, rel);
         row.reason = named(row.reason);
         if (Array.isArray(row.records)) row.records = row.records.map((r) => (r && typeof r.reason === 'string' ? { ...r, reason: named(r.reason) } : r));

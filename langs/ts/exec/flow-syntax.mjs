@@ -240,6 +240,27 @@ function typeArgumentsAt(text, from, p) {
   return found;
 }
 
+// (lane hs-load-rest, design/hs-load-rest.md rule J) a cast `expr as T` whose T is a type of Flow's grammar TypeScript's
+// type parser does not read (`as component(...props: P)`, `as {| a: T |}`): the word `as` after a value, its Flow type
+// reaching past `p`. The cast is erased as any `as` is: `as T` is blanked. LEAN_BREAK=hs-flow-as-cast
+function asCastAt(text, from, p) {
+  if (broken('hs-flow-as-cast')) return null;
+  const r = tokens(text, from);
+  let prev = null, found = null;
+  for (let guard = 0; guard < 200000; guard++) {
+    const t = r.tok;
+    if (t.kind === K.EndOfFileToken || t.start > p) break;
+    const afterValue = prev && (prev.kind === K.CloseParenToken || prev.kind === K.CloseBracketToken || prev.kind === K.CloseBraceToken || prev.kind === K.Identifier || prev.kind === K.StringLiteral || prev.kind === K.NumericLiteral || prev.kind === K.NoSubstitutionTemplateLiteral || prev.kind === K.TemplateTail);
+    if (afterValue && word(t, 'as') && !t.nl) {
+      const r2 = tokens(text, t.end);
+      const end = word(r2.tok, 'const') ? -1 : readType(r2);
+      if (end >= p) found = { from: t.start, to: end };
+    }
+    prev = t; r.next();
+  }
+  return found;
+}
+
 // one place the parse fails, at `p`: the region of Flow syntax that made it fail, or null
 function regionAt(sf, text, p) {
   // a Flow statement whose text reaches past p
@@ -257,7 +278,7 @@ function regionAt(sf, text, p) {
   const cand = slots(sf, text).filter((s) => s.at <= p).sort((a, b) => b.at - a.at);
   for (const s of cand.slice(0, 12)) { const end = slotEnd(text, s); if (end >= p && end > s.at) return { from: s.at, to: end }; }
   // a cast
-  for (const s of [...new Set([...holding, ...starts.slice(0, 4), 0])]) { const c = castAt(text, s, p) ?? typeArgumentsAt(text, s, p); if (c) return c; }
+  for (const s of [...new Set([...holding, ...starts.slice(0, 4), 0])]) { const c = castAt(text, s, p) ?? typeArgumentsAt(text, s, p) ?? asCastAt(text, s, p); if (c) return c; }
   // a class member's variance `+key` / `-key`
   const r = tokens(text, p);
   if ((r.tok.kind === K.PlusToken || r.tok.kind === K.MinusToken) && r.tok.start === p) return { from: p, to: r.tok.end };

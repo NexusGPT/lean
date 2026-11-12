@@ -1,0 +1,13 @@
+{
+ "why": "A body that declares one function name twice (design/hs-load-rest.md rule J): legal at function level, the last declaration is the binding on both calls (b, then c). Lane B's statement marks wrap the body in `try { }`, where two declarations of one name are a strict-mode SyntaxError and the module never loaded; with the declarations before the try (patch.mjs twiceDeclared) the change is a WITNESS. LEAN_BREAK=hs-duplicate-declarations: the load fails, as before.",
+ "prOnly": true,
+ "pr": {
+  "rows": [
+   {
+    "file": "index.js",
+    "unit": "label",
+    "verdict": "WITNESS"
+   }
+  ]
+ }
+}

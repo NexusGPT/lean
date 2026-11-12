@@ -1,0 +1,5 @@
+{
+ "why": "A Flow cast `expr as T` whose T is Flow's own type grammar (design/hs-load-rest.md rule J): `as component(...props: Props)`, react-devtools' Profiler views. TypeScript reads `as component` and fails at the `(`; exec/flow-syntax.mjs asCastAt blanks `as T`, as any cast is erased, and the module loads: badge's edit is a WITNESS. LEAN_BREAK=hs-flow-as-cast: the text is not made whole and the load fails (`Unexpected token`), ASK, as before.",
+ "prOnly": true,
+ "pr": { "rows": [ { "file": "index.js", "unit": "badge", "verdict": "WITNESS" } ] }
+}

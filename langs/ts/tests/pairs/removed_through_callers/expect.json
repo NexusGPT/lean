@@ -1,0 +1,13 @@
+{
+ "why": "A removed unit compared through the units that called it (design/hs-load-rest.md rule R). index.ts removes clamp, whose one parent reference lies in total (a changed unit with its own row), and no file of the head names clamp: its row is covered by total (the checker reads the piece through total's row). unused had no reference in the parent: nothing runs it on either side through a row, so it stays a removed row of its own. store.ts removes the private member label, called only from add (changed): covered by Store.add; and legacy, called by report.ts (unchanged, another file still names it): a caller left, so it stays removed. LEAN_BREAK=hs-removed-through-callers: every removed row is its own, as before.",
+ "prOnly": true,
+ "pr": {
+  "project": "tsconfig.json",
+  "rows": [
+   { "file": "index.ts", "unit": "clamp", "notVerdict": "WITNESS", "coverage": "removed", "coveredBy": "total", "reason": "compared through the rows of the units that called it in the parent (total)" },
+   { "file": "index.ts", "unit": "unused", "notVerdict": "WITNESS", "coverage": "removed", "coveredBy": null },
+   { "file": "store.ts", "unit": "Store.label", "notVerdict": "WITNESS", "coverage": "removed", "coveredBy": "Store.add" },
+   { "file": "store.ts", "unit": "Store.legacy", "notVerdict": "WITNESS", "coverage": "removed", "coveredBy": null }
+  ]
+ }
+}
