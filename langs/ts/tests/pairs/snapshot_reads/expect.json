@@ -1,0 +1,5 @@
+{
+ "why": "A new function of one package that imports a file of another package of the repository by a relative path (design/hs-cov-load.md rule S; cline's vitest stub imports `../../../../sdk/packages/core/src/...`). On lean's source snapshot (no `.git`) the lane B worker could read the side's package only, so the import was refused by the permission model and read as a missing module: REFUSE failed:loader. The worker now reads the whole snapshot, as a run on a checkout reads the checkout: preview is NEW. LEAN_BREAK=hs-snapshot-reads: `Cannot find module '../shared/limits'`, REFUSE, as before.",
+ "prOnly": true,
+ "pr": { "rows": [ { "file": "app/main.ts", "unit": "preview", "verdict": "NEW" } ] }
+}

@@ -85,3 +85,22 @@ answers as the world's, as any generated module. LEAN_BREAK=hs-ignored-output.
 compares `ignoredOutput` with `git check-ignore --no-index` on every tracked file and ten build-written names in every
 tracked folder: cline 10730 probes (3426 ignored), React 13300 (2624): 0 disagreements. Pair `ignored_output_module`
 (NEW; under the break `Cannot find module './src/rpc/codes'`, REFUSE failed:loader).
+
+## Rule S: a run on lean's source snapshot reads the whole snapshot
+
+pr.mjs runs lane B on a snapshot of the head's sources (ci/supervise.mjs materializeSources), which has no `.git`; the
+worker's permission model (run.mjs workerReads) allowed the side's tree, `treeOf`, which without `.git` is the side's
+package. A module of another package of the repository (a relative import out of the package, cline's vitest stub
+`../../../../sdk/packages/core/src/...`) was refused by the permission model (`ERR_ACCESS_DENIED` on the stat), the
+new-unit resolver read the refusal as a missing file, and the unit was REFUSE failed:loader for a file the checkout
+holds. A run on a checkout (check.mjs, the unit check) reads the whole checkout. The worker now reads the snapshot's
+root (the `.lean-snapshot` marker, rule G) too. LEAN_BREAK=hs-snapshot-reads. Pair `snapshot_reads` (NEW; under the
+break `Cannot find module '../shared/limits'`, REFUSE).
+
+## Rule J: a JSON module's top-level keys are named exports
+
+`import { version } from '../package.json'`: vite's JSON plugin, jest's and TypeScript's CommonJS interop give each
+top-level key of a JSON object as a named export; the new-unit loader (new-unit.mjs moduleFor, hs-newunit-world's
+file: the one hook) gave the default only and the link failed (`does not provide an export named 'version'`: 4 cline
+files on the 447, and cline#15024 by hand once rule S let its graph read). LEAN_BREAK=hs-json-named. Pair
+`json_named_import` (NEW; under the break the link failure).
