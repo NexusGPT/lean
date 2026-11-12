@@ -478,11 +478,14 @@ export function routeChanges(manifest) {
         const link = { id: id([file.id, MODULE_UNIT]), file: file.file, unit: MODULE_UNIT, side, start: 1, end: lines };
         edit.links = [link];
         edit.primary = { kind: 'unit', id: link.id, file: file.file, unit: MODULE_UNIT, side, start: 1, end: lines };
-      } else if (syntax.reason === 'class field' && (ctor = fieldConstructor(sf, from, to, file.units[side])) && !broken('edits-field-ctor')) { // LEAN_BREAK=edits-field-ctor (tests/hs-edits-outside.mjs): the deferred unit's, as before
+      } else if (DEFERRED_CLASSES.includes(syntax.reason) && (syntax.reason === 'class field' || !broken('edits-field-inner')) && (ctor = fieldConstructor(sf, from, to, file.units[side])) && !broken('edits-field-ctor')) { // LEAN_BREAK=edits-field-ctor (tests/hs-edits-outside.mjs): the deferred unit's, as before
         // A field's initialiser runs at construction (a base class's before its constructor's body, a derived class's
         // after super()): an edit of an instance field holding no function is its class's constructor unit's, whose
         // run constructs the object and compares it whole. pr.mjs reads the constructor unit's own change by its hunks
         // (the body's and the fields'), so a field whose emit is unchanged is PASS-typed with it. (fieldConstructor)
+        // (lane hs-edits-outside2) Asked for every deferred class, not only `class field`: an edit in an object literal, a
+        // call or a statement inside an arrow-function field (a method written as a field) lies inside the field all the
+        // same, and runs only through the object its constructor builds. LEAN_BREAK=edits-field-inner: `class field` only.
         edit.links = [{ id: ctor.id, file: file.file, unit: ctor.name, side, start: ctor.start, end: ctor.end }];
         edit.primary = { kind: 'unit', id: ctor.id, file: file.file, unit: ctor.name, side, start: ctor.start, end: ctor.end, field: true };
       } else if (DEFERRED_CLASSES.includes(syntax.reason) && !broken('edits-deferred')) { // LEAN_BREAK=edits-deferred (tests/hs-edits-outside.mjs): unassigned, as before

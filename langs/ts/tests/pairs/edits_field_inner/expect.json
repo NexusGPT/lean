@@ -1,0 +1,13 @@
+{
+ "why": "An edit anywhere inside an instance field (a member of an object literal, a call or a statement inside an arrow-function field: a method written as a field) is its class's constructor unit's, as an edit of the field's own line is (design/hs-edits-outside2.md, rule 1). index.ts changes a key's value in an object literal inside the arrow field `store`: the constructor unit constructs both objects, lane B drives `store` and the repository's `save` is handed different records: WITNESS (--break edits-field-inner: the deferred unit's ASK, as before). shape.ts adds a cast inside a literal of an arrow field: the constructor unit's own hunks put back emit the head's JavaScript: PASS-typed, with no deferred unit. bare.ts: the same edit in a class with no written constructor stays the deferred unit's (no constructor unit is listed for an implicit constructor): ASK under its class.",
+ "prOnly": true,
+ "pr": {
+  "project": "tsconfig.json",
+  "rows": [
+   { "file": "index.ts", "unit": "Service.constructor", "verdict": "WITNESS" },
+   { "file": "shape.ts", "unit": "Shape.constructor", "verdict": "PASS-typed" },
+   { "file": "bare.ts", "unit": "(deferred)", "verdict": "ASK" }
+  ],
+  "absent": [ { "file": "index.ts", "unit": "(deferred)" }, { "file": "shape.ts", "unit": "(deferred)" } ]
+ }
+}
