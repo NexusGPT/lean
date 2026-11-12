@@ -2690,6 +2690,7 @@ async function runPairOnce(opts) {
   const drawnIndex = (i) => (callOf(i) ? -1 : i - k);
   const observedTag = (i) => { const c = callOf(i); return c.template ? { file: c.from, test: 'call template' } : { file: observedFile(c.file), test: c.test, ...(c.handles ? { handles: true } : {}) }; };
   const lateBase = additive ? n + k : 0; // the input number of the first observed call
+  const seedOf = (i) => (additive && i >= lateBase ? i - lateBase : i); // (lane hs-inputs-additive) the q-th observed call is seeded n + q, as when it was input q: its world answers are the ones it had
   const observedFile = (f) => (f ? path.relative(findRoot(candidate), f) : null);
   const classesOf = (env) => { const m = new Map(env.loadedClasses ?? []); for (const [name, C] of Object.entries(env.instanceClasses ?? {})) if (typeof C === 'function') m.set(name, C); return m; }; // the side's classes by name: the loader's (loadInner), the module's own instanceof operands first
   // the input search (search.mjs): on unless LEAN_SEARCH=0 or --no-search; with it lane B reaches for the unit's changed
@@ -2922,7 +2923,7 @@ async function runPairOnce(opts) {
     const sides = {};
     const j = drawnIndex(i); // (lane w9cz) the drawn index; an observed input (j < 0) is seeded past the drawn ones
     for (const [name, file] of files) {
-      const env = new Environment(seed * 7919 + (j >= 0 ? j : n + i));
+      const env = new Environment(seed * 7919 + (j >= 0 ? j : n + seedOf(i)));
       env.shapes = spec;
       // (lane hs-pair-typed-drives) a function the unit hands out in what it returns is driven on arguments drawn by its
       // declared parameter types, as the candidate-only path drives it (new-unit.mjs handedDraws; run.mjs driveOne): the
@@ -2957,7 +2958,7 @@ async function runPairOnce(opts) {
           else {
           inputs = reviveCall(call, env, spec, i, classes);
           if (spec.isMethod && call.this && u.receiver) fillReceiver(u.receiver, call.this, env, `obs#${i}`, classes);
-          enterWorld(env, spec, n + i, inputs);
+          enterWorld(env, spec, n + seedOf(i), inputs);
           }
         }
       } catch (e) { if (e instanceof BudgetError) { harnessAsk = `input ${i}: budget: ${e.message}`; break; } throw e; }
@@ -2965,7 +2966,7 @@ async function runPairOnce(opts) {
       const typed = recipe?.changes.length && !broken('w9l-typed') ? spec.params.every((p, k) => k >= inputs.length || fits(p.spec, inputs[k], spec.defs, 0, true)) : false; // a search's change keeps a draw its declared types admit admitted: each leaf fits its own type, the whole value must still fit (a tag set to another member of a union whose fields it then lacks is no input of the type)
       if (recipe && !applyRecipe(inputs, recipe, (at, sp) => { const p = at.map((k, q) => (q === 0 ? `arg${k}` : typeof k === 'number' ? `[${k}]` : `.${k}`)).join(''); return env.fake(p, sp, standInShape(sp)); })) { harnessAsk = `search: a change of input ${i} did not apply`; break; } // (lane hs-search-depth) a `handle` change: a fresh handle at the leaf's path, as gen.mjs draws a service
       if (typed && !spec.params.every((p, k) => k >= inputs.length || fits(p.spec, inputs[k], spec.defs, 0, true))) { harnessAsk = `search: a change of input ${i} leaves its declared type`; break; } // the first inputs are the enumerated small heaps (stage 2: every sharing and cycle of the record shapes over a pool of two objects per shape, one input per non-isomorphic graph), then the i-th seeded input set, which may share objects between positions of one shape (stage 1)
-      if (name === 'parent' && plan.signature?.total) { const extra = parentDraws(plan.signature, seed, j >= 0 ? j : n + i, env), call0 = u.call; u.call = (args) => call0(mappedArgs(plan.signature, args, extra)); } // (lane hs-signature-pair) the parent's call takes its own arguments, derived by name from the input (gen.mjs signatureMap); the input both sides are observed on stays the candidate's
+      if (name === 'parent' && plan.signature?.total) { const extra = parentDraws(plan.signature, seed, j >= 0 ? j : n + seedOf(i), env), call0 = u.call; u.call = (args) => call0(mappedArgs(plan.signature, args, extra)); } // (lane hs-signature-pair) the parent's call takes its own arguments, derived by name from the input (gen.mjs signatureMap); the input both sides are observed on stays the candidate's
       env.factLog = aside ? {} : factSides[name]; // from here the side's call sites are recorded (callee-trace.mjs): the unit's run, never its load or its draw
       env.argPool = inputs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake); // handles the unit was handed: a generated key or member may be one of them
       sides[name] = { env, unit: u, state: exportsObj.__lean_state, inputs, args: snapshot(env, inputs), drawn: renderDrawn(inputs), ...(j < 0 ? { observed: observedTag(i) } : { nextInputs: () => inputsFor(spec, seed, j + 1, env, 'next') }) }; // the input as drawn, rendered before either side runs: the witness's args (a call may write its arguments); (lane w9cz) an observed input names its test; (lane w9du) nextInputs: the arguments of the draw after this one, a hook's next render (rerenderHook)
