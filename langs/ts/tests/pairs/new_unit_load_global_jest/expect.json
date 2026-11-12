@@ -1,0 +1,47 @@
+{
+ "why": "lane hs-newunit-world (design/hs-newunit-world.md). The jest form of new_unit_load_global: jest's CommonJS transform puts every import above any statement, and a `jest.mock` factory runs first only where the transform hoists it (babel-jest's preset-jest does; react's own jest preprocessor, @babel/plugin-transform-modules-commonjs alone, does not: lean 5d26fe4eb3's own-module factory form still failed there, 'ReferenceError: $$$config is not defined'). So the global is set by a statement at the file's top and the unit is required after it, the order both keep. On the base 3b7407cc5f neither text sets the global. LEAN_BREAK=hs-newunit-world-load-globals: none, and the unit imported as before.",
+ "prOnly": true,
+ "pr": {
+  "project": "tsconfig.json",
+  "rows": [
+   {
+    "file": "forks.ts",
+    "unit": "clampPct",
+    "verdict": "NEW",
+    "records": [
+     {
+      "kind": "new:proposed-test",
+      "dialect": "jest",
+      "textHas": [
+       "(() => { const handle = (): any => ",
+       "if (!(\"$$$host\" in globalThis)) (globalThis as any)[\"$$$host\"] = handle(); })();",
+       "const { clampPct } = require('./forks');"
+      ],
+      "textLacks": [
+       "import { clampPct } from './forks';"
+      ]
+     }
+    ]
+   },
+   {
+    "file": "forks.ts",
+    "unit": "(module)",
+    "verdict": "NEW",
+    "records": [
+     {
+      "kind": "new:proposed-test",
+      "dialect": "jest",
+      "textHas": [
+       "(() => { const handle = (): any => ",
+       "if (!(\"$$$host\" in globalThis)) (globalThis as any)[\"$$$host\"] = handle(); })();",
+       "const m = require('./forks');"
+      ],
+      "textLacks": [
+       "import * as m from './forks';"
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

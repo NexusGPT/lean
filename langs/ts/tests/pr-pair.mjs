@@ -138,7 +138,8 @@ export async function prPair(dir, { tmp, env = {}, worktree = true } = {}) {
         results.push({ check: `pr${label} ${name(want)} witnesses at candidate line(s) attributed to hunk(s) ${want.siteHunks.map(([l, h]) => `${l} to ${h}`).join(', ')}`, ok: !missing.length, detail: held.map(([a, b]) => `${a} to ${b}`).join(', ') || 'no witnesses' });
       }
       if (want.records !== undefined) { // design/hs-new-code.md: for each record wanted, a record of the row holding each of its fields with that value
-        const J = (v) => JSON.stringify(v), held = got?.records ?? [], missing = want.records.filter((w) => !held.some((x) => Object.entries(w).every(([k, v]) => J(x[k]) === J(v))));
+        // (lane hs-newunit-world) `textHas` / `textLacks`: strings the record's text holds / does not hold, the rest by value
+        const J = (v) => JSON.stringify(v), held = got?.records ?? [], fits = (x, k, v) => (k === 'textHas' ? v.every((t) => String(x.text ?? '').includes(t)) : k === 'textLacks' ? !v.some((t) => String(x.text ?? '').includes(t)) : J(x[k]) === J(v)), missing = want.records.filter((w) => !held.some((x) => Object.entries(w).every(([k, v]) => fits(x, k, v))));
         results.push({ check: `pr${label} ${name(want)} records ${want.records.map(J).join(', ')}`, ok: !missing.length, detail: held.map((x) => J(Object.fromEntries(Object.entries(x).filter(([k]) => k !== 'claim' && k !== 'text')))).join(' ').slice(0, 400) || 'no records' });
       }
       if (want.siteLines !== undefined) {

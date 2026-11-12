@@ -6,11 +6,12 @@
 // apart. Before it is proposed, the test runs under lean's own runner model (new-tests.mjs) against the candidate: every
 // case must pass and the run must ask nothing of the world.
 import fs from 'node:fs';
+import { isBuiltin } from 'node:module';
 import path from 'node:path';
 import { broken } from '../break.mjs';
-import { memberStub, HOST_ROWS } from './world.mjs'; // (lane w9cs) a member of a host global read or called: the member stub (design/w9cs-world-model.md); (lane w9es) the rows' stub kinds
+import { memberStub, HOST_ROWS, freeNameAnswered } from './world.mjs'; // (lane w9cs) a member of a host global read or called: the member stub (design/w9cs-world-model.md); (lane w9es) the rows' stub kinds
 import { platformMember } from './fakes/web/platform.mjs'; // (lane hs-world-globals) a platform object's member typed a primitive
-import { runTests, ofRunner } from './new-tests.mjs'; // (lane w9dj) ofRunner: the runner's own surface, shared with the loader's readers
+import { runTests, ofRunner, TEST_MODULES } from './new-tests.mjs'; // (lane w9dj) ofRunner: the runner's own surface, shared with the loader's readers
 import { environmentOf, ownRun, namingRun, siblingRun, readsAs } from './environment.mjs'; // (lane w9cs3) the runner's globals, read off the test configuration; (lane hs-runner-manifest) the repository's run of a file
 import { inputsFor } from './gen.mjs';
 import { edgeInput, member } from './declared.mjs';
@@ -18,9 +19,10 @@ import { HANDED_CALL } from './spec.mjs';
 import { pickUnit, observe, treeOf, registerSide } from './run.mjs'; // (lane w9g11) registerSide: a mutant's or a sibling's copy stands for the candidate
 import { Environment, render } from './fake.mjs';
 import { sitesOf, mutate } from './mutate.mjs';
-import { setVirtual, callbackCalls, withDriveFns, handedDraws, requestsOf, exportKind, classExport, freshInput, resumeReach, pastLoad } from './new-unit.mjs';
+import { setVirtual, callbackCalls, withDriveFns, handedDraws, requestsOf, exportKind, classExport, freshInput, resumeReach, pastLoad, loaderModel } from './new-unit.mjs';
 import { ts } from '../common.mjs';
 import { CLOCK_EPOCH } from './record.mjs';
+import { flowStripped } from './flow-syntax.mjs'; // (lane w9ea) a Flow file read as the loader reads it
 import { clockBound } from './cpu-clock.mjs'; // (lane w9cx) the mutant loop's bound is CPU time of the thread
 import { addInput, statementTable, summaryOf } from './behaviour.mjs'; // (lane w9ct) the behaviour record the writer prints (design/w9ct-behaviour-records.md)
 import { searchInputs, applyRecipe, recipeText, MEET_TIER } from './search.mjs'; // (lane w3d) the reach search of the pair path, on the unit's own statements (design/w3d-writer-reach.md)
@@ -242,6 +244,68 @@ function placeOf(file, unit, runner, sourceName = null) {
 // a test's to start); the import is the module's evaluation under the runner's own resolution and setup, so a pass says
 // it loads there with no throw and exports what lean read. vitest and jest dialects (their `import()` and expect); any
 // other runner: a coverage record. LEAN_BREAK=hs-new-module-test: none written
+// (lane hs-newunit-world, design/hs-newunit-world.md) the load's world of a module whose writer is handed no load (run.mjs
+// observes the module; the writer gets its exports): read off the text. `globals`: the names the module reads in a value
+// position at its top level (outside every function body, never as `typeof`'s operand, which reads no value), that no
+// scope of the file declares and lean's loader answers when the load throws on them (world.mjs freeNameAnswered: a
+// bridge or platform name). `lacking`: each bare specifier the module or a repository file it imports names (a static
+// walk, relative imports, WALK_FILES at most), whose package a manifest on the way up declares and no install holds
+// (lacksInstall): the names imported from it, for its mock
+const MODULE_WALK = 200;
+const EXTS = ['', '.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '/index.ts', '/index.tsx', '/index.js', '/index.mjs'];
+function declaredUp(name, from) {
+  for (let d = path.dirname(path.resolve(from)); ; d = path.dirname(d)) {
+    let pj = null; try { pj = JSON.parse(fs.readFileSync(path.join(d, 'package.json'), 'utf8')); } catch { pj = null; }
+    if (pj && ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'].some((k) => pj[k] && typeof pj[k] === 'object' && Object.hasOwn(pj[k], name))) return true;
+    if (path.dirname(d) === d) return false;
+  }
+}
+export function moduleLoadWorld(candidate) {
+  const out = { globals: [], lacking: new Map() };
+  if (broken('hs-newunit-world-load-globals') && broken('hs-newunit-world-absent-packages')) return out;
+  const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
+  const src0 = read(candidate); if (src0 === null) return out;
+  const globals = new Set();
+  const topReads = (file, text) => { // a file's top-level reads of names no scope of it declares
+    const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, /x$/.test(file) ? ts.ScriptKind.TSX : /\.[cm]?js$/.test(file) ? ts.ScriptKind.JS : ts.ScriptKind.TS);
+    const declared = new Set(), reads = new Set();
+    const declares = (p) => ts.isVariableDeclaration(p) || ts.isParameter(p) || ts.isFunctionDeclaration(p) || ts.isFunctionExpression(p) || ts.isClassDeclaration(p) || ts.isClassExpression(p) || ts.isBindingElement(p) || ts.isImportClause(p) || ts.isImportSpecifier(p) || ts.isNamespaceImport(p) || ts.isImportEqualsDeclaration(p) || ts.isEnumDeclaration(p) || ts.isModuleDeclaration(p);
+    const ambient = (d) => { for (let x = d; x && !ts.isSourceFile(x); x = x.parent) if (ts.canHaveModifiers(x) && ts.getModifiers(x)?.some((m) => m.kind === ts.SyntaxKind.DeclareKeyword)) return true; return false; };
+    const notValue = (n, p) => (ts.isPropertyAccessExpression(p) && p.name === n) || ((ts.isPropertyAssignment(p) || ts.isMethodDeclaration(p) || ts.isPropertyDeclaration(p) || ts.isGetAccessor(p) || ts.isSetAccessor(p) || ts.isEnumMember(p) || ts.isPropertySignature(p)) && p.name === n) || ts.isQualifiedName(p) || ts.isJsxAttribute(p) || ts.isLabeledStatement(p) || ts.isBreakOrContinueStatement(p) || ts.isExportSpecifier(p) || (ts.isBindingElement(p) && p.propertyName === n) || (ts.isImportSpecifier(p) && p.propertyName === n) || ts.isMetaProperty(p) || ts.isTypeOfExpression(p);
+    const walk = (n, top) => {
+      if (ts.isTypeNode(n) || ts.isInterfaceDeclaration(n) || ts.isTypeAliasDeclaration(n)) return;
+      if (ts.isIdentifier(n) && n.parent) { if (declares(n.parent) && n.parent.name === n) { if (!ambient(n.parent)) declared.add(n.text); } else if (top && !notValue(n, n.parent)) reads.add(n.text); }
+      ts.forEachChild(n, (k) => walk(k, top && !(ts.isFunctionLike(n) && n.body && k === n.body)));
+    };
+    walk(sf, true);
+    if (!broken('hs-newunit-world-load-globals')) for (const x of reads) if (!declared.has(x) && freeNameAnswered(x)) globals.add(x);
+  };
+  // every repository file the module's evaluation evaluates (its relative imports, re-exports among them: react's forks
+  // read `$$$config` in a module they `export *` from)
+  const seen = new Set([path.resolve(candidate)]), queue = [path.resolve(candidate)];
+  while (queue.length) {
+    const at = queue.shift(), raw = at === path.resolve(candidate) ? src0 : read(at); if (raw === null) continue;
+    const src = /\.[cm]?jsx?$/.test(at) ? flowStripped(raw, at) : raw; // (lane w9ea) a Flow file's annotations blanked, as the loader reads it
+    topReads(at, src);
+    const sf = ts.createSourceFile(at, src, ts.ScriptTarget.Latest, true);
+    for (const st of sf.statements) {
+      const spec = (ts.isImportDeclaration(st) || ts.isExportDeclaration(st)) && st.moduleSpecifier && ts.isStringLiteral(st.moduleSpecifier) ? st.moduleSpecifier.text : null;
+      if (!spec || (ts.isImportDeclaration(st) && st.importClause?.isTypeOnly) || (ts.isExportDeclaration(st) && st.isTypeOnly)) continue;
+      if (spec.startsWith('.')) {
+        const base = path.resolve(path.dirname(at), spec), tries = [...EXTS.map((e) => base + e), ...(/\.[cm]?js$/.test(base) ? ['.ts', '.tsx', '.mts', '.cts'].map((e) => base.replace(/\.[cm]?js$/, e)) : [])];
+        const f = tries.find((x) => { try { return fs.statSync(x).isFile(); } catch { return false; } });
+        if (f && !seen.has(f) && seen.size < MODULE_WALK && !/node_modules/.test(f)) { seen.add(f); queue.push(f); }
+        continue;
+      }
+      if (TEST_MODULES.has(spec) || TEST_MODULES.has(packageOf(spec)) || loaderModel(spec) || !lacksInstall(spec, at) || !declaredUp(packageOf(spec), at)) continue; // a runner's own module is the runner's
+      const names = out.lacking.get(spec) ?? new Set(); out.lacking.set(spec, names);
+      const nb = ts.isImportDeclaration(st) ? st.importClause?.namedBindings : null;
+      if (nb && ts.isNamedImports(nb)) for (const e of nb.elements) if (!e.isTypeOnly) names.add((e.propertyName ?? e.name).text);
+    }
+  }
+  out.globals = [...globals].sort();
+  return out;
+}
 export function writeModuleTest({ candidate, sourceName = null, exports = [], faults = 0, inputs = 0 }) {
   if (broken('hs-new-module-test')) return null;
   const cover = (reason) => ({ kind: 'new:coverage', phase: 'test', reason });
@@ -262,16 +326,20 @@ export function writeModuleTest({ candidate, sourceName = null, exports = [], fa
   // import callback was invoked without --experimental-vm-modules"). The test file is the module's first import in its
   // own registry, so the static load is the fresh one. vitest runs `import()` itself: its form is kept.
   // LEAN_BREAK=hs-new-code-decide-jest-module-import: the dynamic form in jest too, as before
+  // (lane hs-newunit-world, design/hs-newunit-world.md) what the load holds of the world, stated before the module evaluates:
+  // its held globals (loadPreamble), a mock of each package the install lacks (handleStub; jest's virtual module)
+  const typed = /\.[cm]?tsx?$/.test(place.file), world = moduleLoadWorld(candidate), D = dialect === 'jest' ? 'jest' : 'vi';
+  const held = [...loadPreamble(world.globals, dialect, place.importFrom, typed), ...[...world.lacking].sort(([a], [b]) => (a < b ? -1 : 1)).map(([spec, names]) => handleStub(spec, names, new Set(), D, typed, false, [], true))];
   const text = dialect === 'jest' && !broken('hs-new-code-decide-jest-module-import')
-    ? [...(header ? [header.line] : []), `import { describe, it, expect } from '@jest/globals';`, `import * as m from '${place.importFrom}';`, '',
+    ? [...(header ? [header.line] : []), `import { describe, it, expect${held.length ? ', jest' : ''} } from '@jest/globals';`, ...(held.length ? ['', ...held, `const m = require('${place.importFrom}');`] : [`import * as m from '${place.importFrom}';`]), '',
       `describe(${JSON.stringify(`${base} (module)`)}, () => {`, `  it(${JSON.stringify(title)}, () => {`, assert, '  });', '});', ''].join('\n')
-    : [...(header ? [header.line] : []), `import { describe, it, expect, ${dialect === 'jest' ? 'jest' : 'vi'} } from '${dialect === 'jest' ? '@jest/globals' : 'vitest'}';`, '',
+    : [...(header ? [header.line] : []), `import { describe, it, expect, ${dialect === 'jest' ? 'jest' : 'vi'} } from '${dialect === 'jest' ? '@jest/globals' : 'vitest'}';`, ...(held.length ? ['', ...held] : []), '',
       `describe(${JSON.stringify(`${base} (module)`)}, () => {`, `  it(${JSON.stringify(title)}, async () => {`,
       `    ${dialect === 'jest' ? 'jest' : 'vi'}.resetModules();`, `    const m = await import('${place.importFrom}');`, assert,
       '  });', '});', ''].join('\n');
   return { kind: 'new:proposed-test', unit: '(module)', file: path.relative(dir, place.file).split(path.sep).join('/'), runner: runner ?? 'unknown (vitest dialect)', dialect, cases: 1, module: { exports: keys.length },
-    ...(header ? { environment: { kind: header.kind, from: header.from } } : {}), text,
-    claim: 'a test of the module\'s evaluation: imported afresh, it loads with no throw and exports every key lean saw' };
+    ...(header ? { environment: { kind: header.kind, from: header.from } } : {}), ...(held.length ? { world: { globals: world.globals, packages: [...world.lacking.keys()].sort() } } : {}), text,
+    claim: `a test of the module's evaluation: imported afresh${held.length ? ', with the world its load reads stated (the globals no runner value holds set to lean\'s handle, the packages the install lacks mocked)' : ''}, it loads with no throw and exports every key lean saw` };
 }
 
 // ----- (lane w9al) the world of a case: what lean answered the unit's requests, restated as stubs -----
@@ -869,12 +937,48 @@ export function boundOf(c, loads, binding) {
 const takenOf = (spies, bound) => (bound?.size ? { has: (p) => !!spies?.has(p) || bound.has(p) } : spies);
 // the module stub of a package the test stubs at load: a handle of lean's kind for each name its importers bind, a mock
 // for each member a case calls; the package's default is the handle itself, so `default.a` is `a`
-export function handleStub(spec, names, called, D, typed, node = false, made = []) { // `node` (lane hs-runner-manifest): node:test's mock.module, the stub a const the test holds; `made` (lane hs-load-closers-2): the handles its members answered at load that a case restates
+// lean's handle as a test restates it: members are handles, a call or a construction answers one; the runners' own protocol
+// reads (`then`, `__esModule`, `asymmetricMatch`) find nothing, so a handle is no promise, no module wrapper and no matcher
+// to them; a decorator applied answers nothing (handleStub)
+const handleSource = (t) => `const handle = ()${t.any} => { const kids = new Map${t.map}(); return new Proxy(function () {}, { get: (_t, k) => (k === 'then' || k === '__esModule' || k === 'asymmetricMatch' || typeof k === 'symbol' ? undefined : kids.has(k) ? kids.get(k) : kids.set(k, handle()).get(k)), apply: (_t, _s, args${t.args}) => ((typeof args[0] === 'function' && /^class[\\s{]/.test(Function.prototype.toString.call(args[0]))) || (args[0] && typeof args[0] === 'object' && ['string', 'symbol'].includes(typeof args[1])) ? undefined : handle()), construct: () => handle() }); };`;
+// ----- (lane hs-newunit-world, design/hs-newunit-world.md) what the unit's load held of the world, stated by its test -----
+// A package the side's install lacks: a bare specifier (not builtin, not a subpath import, not a URL) that a manifest on the way up declares, whose package no
+// `node_modules` holds on the way from the importing file to the root, the walk the runner's resolver makes. lean's loader
+// linked it as a handle; the runner fails the import ("Cannot find package"), so every test of the unit mocks it, a case
+// calling it or not. A side with no install on the way up (lean's checkout read bare, the runner's install elsewhere) tells
+// nothing of what the runner holds: no package of it is lacking. LEAN_BREAK=hs-newunit-world-absent-packages: none is, as before
+const packageOf = (spec) => { const p = spec.split('/'); return spec.startsWith('@') ? p.slice(0, 2).join('/') : p[0]; };
+export function lacksInstall(spec, fromFile) {
+  if (broken('hs-newunit-world-absent-packages') || typeof spec !== 'string' || !/^(?:@[\w.-]+\/)?[\w.-]+(?:\/.*)?$/.test(spec) || spec.startsWith('.') || isBuiltin(spec)) return false;
+  const name = packageOf(spec); let installed = false;
+  for (let d = path.dirname(path.resolve(fromFile)); ; d = path.dirname(d)) { const nm = path.join(d, 'node_modules'); if (fs.existsSync(path.join(nm, name))) return false; if (fs.existsSync(nm)) installed = true; if (path.dirname(d) === d) return installed; }
+}
+// A global the load held a handle for (a name no scope declares that the runner's host sets: new-unit.mjs hostGlobal): set
+// before the unit's module evaluates, to lean's handle, only where the runner holds no value of that name (a jest
+// `globals` entry or a setup file's value stands). vitest: `vi.hoisted`, which vitest itself runs before the file's
+// imports. jest: a statement at the file's top, and the unit required after it (jestRequire): jest's CommonJS transform
+// puts every import above any statement, and a `jest.mock` factory runs first only where the transform hoists it
+// (babel-jest's preset-jest does; react's own preprocessor, plugin-transform-modules-commonjs alone, does not), so
+// `require` in order is the one form both keep. No other dialect is written one. LEAN_BREAK=hs-newunit-world-load-globals
+export function loadPreamble(globals, dialect, importFrom, typed) {
+  const names = (globals ?? []).filter((n) => typeof n === 'string' && /^[A-Za-z_$][\w$]*$/.test(n));
+  if (!names.length || broken('hs-newunit-world-load-globals') || (dialect !== 'vitest' && dialect !== 'jest')) return [];
+  const t = typed ? { any: ': any', map: '<PropertyKey, any>', args: ': any[]' } : { any: '', map: '', args: '' };
+  const sets = names.map((n) => `if (!(${JSON.stringify(n)} in globalThis)) ${typed ? '(globalThis as any)' : 'globalThis'}[${JSON.stringify(n)}] = handle();`).join(' ');
+  return [dialect === 'jest' ? `(() => { ${handleSource(t)} ${sets} })();` : `vi.hoisted(() => { ${handleSource(t)} ${sets} });`];
+}
+// (lane hs-newunit-world) jest: the unit's bindings required after the lines that must run first (the load's globals set,
+// the module mocks registered), in source order, as jest runs a CommonJS test file
+function jestRequire(vias, importFrom) {
+  const def = vias.find((v) => v.defaultExport), named = [...new Set(vias.filter((v) => !v.defaultExport).map((v) => v.binding))];
+  return `const { ${[...(def ? [`default: ${def.binding}`] : []), ...named].join(', ')} } = require('${importFrom}');`;
+}
+export function handleStub(spec, names, called, D, typed, node = false, made = [], virtual = false) { // `node` (lane hs-runner-manifest): node:test's mock.module, the stub a const the test holds; `made` (lane hs-load-closers-2): the handles its members answered at load that a case restates; `virtual` (lane hs-newunit-world): a package the install lacks, which jest mocks only as a virtual module
   // the runners' own protocol reads (`then`, `__esModule`, `asymmetricMatch`) find nothing, so a handle is no promise, no
 // module wrapper and no matcher to them; a decorator applied (a class handed first, or a target with a member's key: TypeScript's own helper calls it so) answers
   // nothing, so the decorated class stays the class, as lean's loader keeps it (new-unit.mjs loadCandidate __decorate)
   const t = typed ? { any: ': any', map: '<PropertyKey, any>', args: ': any[]' } : { any: '', map: '', args: '' };
-  const handle = `const handle = ()${t.any} => { const kids = new Map${t.map}(); return new Proxy(function () {}, { get: (_t, k) => (k === 'then' || k === '__esModule' || k === 'asymmetricMatch' || typeof k === 'symbol' ? undefined : kids.has(k) ? kids.get(k) : kids.set(k, handle()).get(k)), apply: (_t, _s, args${t.args}) => ((typeof args[0] === 'function' && /^class[\\s{]/.test(Function.prototype.toString.call(args[0]))) || (args[0] && typeof args[0] === 'object' && ['string', 'symbol'].includes(typeof args[1])) ? undefined : handle()), construct: () => handle() }); };`;
+  const handle = handleSource(t);
   // (lane hs-load-closers-2, design/hs-load-closers-2-load-made.md) a member whose call or construction at load made a handle a
   // case restates: a mock whose every such call, in the load's order, answers a forward (callable, as lean's handle is) to the
   // literal the running case sets in its `leanMade` (inputsOf), then a handle of lean's kind; the case's own calls take their
@@ -892,7 +996,7 @@ export function handleStub(spec, names, called, D, typed, node = false, made = [
   // (lane hs-runner-manifest) node:test defines a CommonJS module's named exports (a builtin's) onto its default, which must then
   // be an object: the default is an object whose members are the mocks, every other name the handle's
   if (node) return `const ${aliasOf(spec)}${t.any} = (() => { ${handle}${forward ? ` ${forward}` : ''} const h = handle(); const m = ${m}; return { ...m, default: new Proxy({}, { get: (_t, k) => (typeof k === 'string' && Object.hasOwn(m, k) ? (${typed ? 'm as any' : 'm'})[k] : (h as any)[k]) }) }; })();\n${nodeModule(spec)}`.replace('(h as any)', typed ? '(h as any)' : 'h');
-  if (D === 'jest' || broken('hs-proposed-runs')) return `${D}.mock(${JSON.stringify(spec)}, () => { ${handle}${forward ? ` ${forward}` : ''} const h = handle(); const m = ${m}; return { ...m, default: ${dflt} }; });`;
+  if (D === 'jest' || broken('hs-proposed-runs')) return `${D}.mock(${JSON.stringify(spec)}, () => { ${handle}${forward ? ` ${forward}` : ''} const h = handle(); const m = ${m}; return { ...m, default: ${dflt} }; }${virtual && D === 'jest' ? ', { virtual: true }' : ''});`;
   // (lane hs-proposed-runs) every other name of the package is the original's, and lean's handle where the original holds none
   // (the package not installed, not built): `in` answers every name, as vitest's own check of a mock's names reads it
   const rest = `new Proxy({ ...real, ...m, default: ${dflt} }, { has: (t, k) => typeof k === 'string' || k in t, get: (t${t.any}, k) => (k in t ? t[k] : typeof k === 'string' ? ${typed ? '(h as any)' : 'h'}[k] : undefined) })`;
@@ -1075,7 +1179,7 @@ export function inputArgs(args, handles) {
 const TIMER_APIS = ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate'];
 const fakeTimerLines = (D, typed) => [D === 'jest' ? "jest.useFakeTimers({ doNotFake: ['Date', 'hrtime', 'nextTick', 'performance', 'queueMicrotask', 'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback', 'cancelIdleCallback'] });" : `vi.useFakeTimers({ toFake: [${TIMER_APIS.map((x) => `'${x}'`).join(', ')}] });`,
   `${D}.spyOn(AbortSignal, 'timeout').mockImplementation((ms${typed ? ': number' : ''}) => { const c = new AbortController(); setTimeout(() => c.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError')), ms); return c.signal; });`];
-export function stubsOf(kept, dialect, imported = new Map(), { typed = false, links = new Map(), mocks = false } = {}) {
+export function stubsOf(kept, dialect, imported = new Map(), { typed = false, links = new Map(), mocks = false, loadWorld = null } = {}) { // `loadWorld` (lane hs-newunit-world): the load's held globals and the packages the install lacks
   const out = { imports: [], hoisted: [], hooks: [], cases: new Map(), stubs: 0, surfaces: new Set(), typed };
   if (broken('new-test-stubs')) { for (const c of kept) out.cases.set(c, { before: [], targets: [], restore: [] }); return out; }
   const D = dialect === 'jest' ? 'jest' : 'vi', plain = dialect === 'node:test' || dialect === 'mocha';
@@ -1091,13 +1195,14 @@ export function stubsOf(kept, dialect, imported = new Map(), { typed = false, li
   // (lane w9cq) a package stubbed at load (loadsOf): handles of lean's kind for every name its importers bind, a mock for
   // each member a case calls; its alias is imported when a case calls a member or a bound handle is a member of it
   const loaded = new Set(kept.flatMap((c) => [...(c.loads ?? [])]));
+  const lackingSet = new Set(loadWorld?.lacking ?? []); // (lane hs-newunit-world) jest mocks such a package as a virtual module
   for (const spec of [...loaded].sort()) {
     const called = new Set(kept.flatMap((c) => (c.worldAnswers ?? []).filter((a) => a.kind === 'module' && a.spec === spec).map((a) => a.member)));
     const named = new Set([...(links.get(spec) ?? []), ...(imported.get(spec) ?? [])]);
     const atLoad = kept.flatMap((c) => c.loadMade ?? []).filter((x) => x.spec === spec); // (lane hs-load-closers-2) the handles its members made at load that a case restates
     const usesAlias = modules.has(spec) || atLoad.length > 0 || kept.some((c) => [...(c.bound?.values() ?? [])].some((b) => b.spec === spec));
     if (usesAlias && !M) out.imports.push(`import * as ${aliasOf(spec)} from ${JSON.stringify(spec)};`);
-    out.hoisted.push(handleStub(spec, named, called, D, typed, M, atLoad));
+    out.hoisted.push(handleStub(spec, named, called, D, typed, M, atLoad, lackingSet.has(spec)));
     if (!M && !broken('hs-load-closers-2-load-made') && kept.some((c) => (c.load?.made ?? []).some((x) => x.spec === spec && (called.has(x.member) || atLoad.some((y) => y.member === x.member))))) out.loadCalls = true; // (lane hs-load-closers-2) a member the load called is one a case asserts: the load's calls are no request of the case
     if (M) mocked.push(...[...called].filter((x) => x !== '' && x !== 'default' && ident(x)).sort().map((x) => `${aliasOf(spec)}.${x}`));
     out.surfaces.add(`load:${spec}`); out.stubs++;
@@ -1133,8 +1238,14 @@ export function stubsOf(kept, dialect, imported = new Map(), { typed = false, li
     out.imports.push(`import * as ${alias} from ${JSON.stringify(spec)};`);
     const m = `{ ${named.map((x) => `${x}: ${D}.fn()`).join(', ')} }`;
     const dflt = members.has('') ? `Object.assign(${D}.fn(), m)` : 'm';
-    out.hoisted.push(D === 'jest' || broken('hs-proposed-runs') ? `${D}.mock(${JSON.stringify(spec)}, () => { const m = ${m}; return { ...m, default: ${dflt} }; });` : overOriginal(spec, typed, `const m = ${m};`, `{ ...real, ...m, default: ${dflt} }`)); // (lane hs-proposed-runs) the original's other names
+    out.hoisted.push(D === 'jest' || broken('hs-proposed-runs') ? `${D}.mock(${JSON.stringify(spec)}, () => { const m = ${m}; return { ...m, default: ${dflt} }; }${D === 'jest' && lackingSet.has(spec) ? ', { virtual: true }' : ''});` : overOriginal(spec, typed, `const m = ${m};`, `{ ...real, ...m, default: ${dflt} }`)); // (lane hs-proposed-runs) the original's other names
   }
+  // (lane hs-newunit-world, design/hs-newunit-world.md) a package the install lacks that no stub above mocks (no case calls
+  // it, the load made nothing of it a case restates) is mocked all the same: lean's handle for every name its importers
+  // bind, as lean's loader linked it; the runner would fail the import of the unit otherwise. The load's held globals are
+  // the preamble testText writes (loadPreamble), where it knows the unit's place
+  { const done = new Set([...loaded, ...modules.keys()]); for (const spec of [...lackingSet].sort()) { if (done.has(spec) || (plain && !M)) continue; out.hoisted.push(handleStub(spec, new Set([...(imported.get(spec) ?? []), ...boundBy(spec)]), new Set(), D, typed, M, [], true)); out.surfaces.add(`load:${spec}`); out.stubs++; out.lackingMocked = true; } }
+  out.preamble = [...(loadWorld?.globals ?? [])];
   for (const c of kept) {
     const before = [], targets = [], restore = [], groups = new Map(), receiver = []; // (lane w9eq) `receiver`: lines once the receiver is built
     if (out.loadCalls && !plain) before.push(`${D}.clearAllMocks();`); // (lane hs-load-closers-2, design/hs-load-closers-2-load-made.md) the records of the load's calls cleared, the answers kept
@@ -1338,6 +1449,10 @@ export function wroteLines(c, style, src) {
 // and are not listed. The k-th assertion the test's run counts (the runner model's `index`) is the k-th of the list
 export function testText({ unit, binding, defaultExport, importFrom, dialect, cases, isAsync, stubs = null, script = false, title = unit, own = null, fresh = false, names = null, asserts = null }) { // `names` (lane hs-writer-route-fallback): each case's test name, in case order
   const d = DIALECT[dialect] ?? DIALECT.vitest;
+  // (lane hs-newunit-world) the load's held globals set before the unit's module evaluates, first of the hoisted lines
+  if (!script && stubs?.preamble?.length && !stubs.preambled) { stubs.hoisted.unshift(...loadPreamble(stubs.preamble, dialect, importFrom, !!stubs.typed)); stubs.preambled = true; }
+  // jest: a test that sets the load's globals or mocks a package the install lacks requires the unit after those lines
+  const required = !script && dialect === 'jest' && !stubs?.load && !fresh && !!(stubs?.preambled && !broken('hs-newunit-world-load-globals') || stubs?.lackingMocked);
   // (lane hs-call-time-load, design/hs-call-time-load.md) `fresh`: each case loads the unit afresh, as lean drew it: the
   // registry emptied and the unit imported again before each case (vitest keeps its module mocks across the reset)
   if (fresh && !script) stubs.load ??= { set: [], undo: [], typed: !!stubs.typed, held: [] };
@@ -1347,7 +1462,8 @@ export function testText({ unit, binding, defaultExport, importFrom, dialect, ca
   const head = stubs?.mocks ? d.head.replace('{ describe, it }', `{ describe, it, mock${stubs.hooks.length ? ', afterEach' : ''} }`) /* (lane hs-runner-manifest) node:test's mock API */ : (world || script || cases.some((c) => c.handed?.spies)) && SPY[dialect] ? d.head.replace(SPY[dialect].from, `${SPY[dialect].to.slice(0, -2)}${stubs?.hooks.length ? ', afterEach' : ''} }`) : d.head;
   const vias = cases.some(viaOf) ? cases.map((c) => viaOf(c) ?? { binding, defaultExport }) : [{ binding, defaultExport }];
   const lazy = !script && stubs?.load ? stubs.load : null; // (lane w9do) the unit imported once its load's values are set
-  const imports = script || lazy ? [] : [importLine(vias, importFrom)]; // (lane w9bg) a script is imported by each case, under its stubs
+  const imports = script || lazy || required ? [] : [importLine(vias, importFrom)]; // (lane w9bg) a script is imported by each case, under its stubs
+  if (required && !stubs.requiredLine) { stubs.hoisted.push(jestRequire(vias, importFrom)); stubs.requiredLine = true; } // (lane hs-newunit-world)
   const perCase = fresh && !script; // (lane hs-call-time-load) each case its own load
   const first = lazy ? (perCase ? 'beforeEach' : dialect === 'node:test' || dialect === 'mocha' ? 'before' : 'beforeAll') : null;
   const reset = perCase ? [`${dialect === 'jest' ? 'jest' : 'vi'}.resetModules();`] : [];
@@ -2239,7 +2355,7 @@ export async function writeNewTest(args) {
   return { ...first, otherRoute: { route: pick.other, reason: String(second?.reason ?? '').slice(0, 400) } };
 }
 
-async function writeRoute({ candidate, sourceName = null, unit, spec, declared = null, handedParams = null, nullable = false, cases: drawn = [], script = null, statements = null, lines = null, seed = 1, ms = 2000, options, load, project, specifiers = [], specifierKinds = null, reading = null, drawCaller = null, drawMember = null, searchOwn = null, record: behaviourRecord = null }, pick = { route: null, through: null, other: null, attempt: 0 }) {
+async function writeRoute({ candidate, sourceName = null, unit, spec, declared = null, handedParams = null, nullable = false, cases: drawn = [], script = null, statements = null, lines = null, seed = 1, ms = 2000, options, load, project, specifiers = [], specifierKinds = null, heldGlobals = [], reading = null, drawCaller = null, drawMember = null, searchOwn = null, record: behaviourRecord = null }, pick = { route: null, through: null, other: null, attempt: 0 }) {
   // the unit as the repository's runner imports it: a top-level binding the module exports under its own name, or its default
   let exported = spec?.exported ?? null, binding = unit.includes('.') ? null : unit;
   // (lane hs-runner-manifest) the runner is read for the test lean writes (its place), so a manifest whose test command names
@@ -2427,6 +2543,9 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   const header = environmentHeader(candidate, place.file, dialect); // (lane hs-test-environment) the kind lean read the unit under, when the runner would not apply it at the test's place
   // the test's text for a set of cases: its stubs, (lane w9cq) the module bindings a bound handle names, imported from the
   // test's folder (and, for lean's runner model, whose copy of the test sits beside the unit, from the unit's folder)
+  // (lane hs-newunit-world, design/hs-newunit-world.md) what the unit's load held of the world: the globals lean answered
+  // with a handle (new-unit.mjs hostGlobal), and the packages lean linked as handles that the install lacks (lacksInstall)
+  const loadWorld = { globals: heldGlobals ?? [], lacking: specifiers.filter((x) => specifierKinds?.get?.(x) === 'package' && declaredUp(packageOf(x), candidate) && /* a module the loader linked (fake), never a handle's path; a package a manifest declares: an undeclared specifier is one the runner can only meet through its own config (a mapper, a setup's mock), which no lean mock overrides */ !TEST_MODULES.has(x) && !TEST_MODULES.has(packageOf(x)) && !loaderModel(x) && lacksInstall(x, candidate)).sort() }; // a runner's own module is the runner's, never a stub
   const textOf = (cs, { fresh = false } = {}) => { // `fresh` (lane hs-call-time-load): each case its own load of the unit
     const callers = through && !needsExport ? [...new Map(cs.map((c) => [c.via.name, c.via])).values()] : null; // (lane w9dq) no caller when the test is the unit's own
     const links = new Map(); for (const c of cs) for (const [k, v] of c.world?.graph?.load?.links ?? []) links.set(k, new Set([...(links.get(k) ?? []), ...v]));
@@ -2440,7 +2559,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     // (lane hs-own-location) a value under lean's copy of the repository is printed as its place under the runner (locatedScope)
     const scope = locatedScope({ candidate, importFrom: place.importFrom, esm: dialect === 'vitest' || esModuleAt(place.file) });
     return withLocated(scope, () => {
-      const stubs = stubsOf(cs, dialect, imported, { typed: opts.typed, links, mocks }); if (fresh && !scripted) stubs.load ??= { set: [], undo: [], typed: opts.typed, held: [] }; for (const [spec, names] of heldImports) { if (stubs.load) stubs.load.held.push({ spec, names: [...names] }); else stubs.imports.push(`import { ${[...names].map(([local, name]) => (local === name ? name : `${name} as ${local}`)).join(', ')} } from '${spec}';`); }
+      const stubs = stubsOf(cs, dialect, imported, { typed: opts.typed, links, mocks, loadWorld }); if (fresh && !scripted) stubs.load ??= { set: [], undo: [], typed: opts.typed, held: [] }; for (const [spec, names] of heldImports) { if (stubs.load) stubs.load.held.push({ spec, names: [...names] }); else stubs.imports.push(`import { ${[...names].map(([local, name]) => (local === name ? name : `${name} as ${local}`)).join(', ')} } from '${spec}';`); }
       const isAsync = cs.some((c) => c.thenable) || !!spec?.isAsync;
       const names = [], asserts = [], title = callers ? `${unit} (through ${callers.map((c) => c.name).join(', ')})` : unit; // (lane hs-writer-route-fallback) each case's test name, the self-check's outcomes read by it
       const text = (header ? `${header.line}\n` : '') + testText({ unit, binding, defaultExport: exported === 'default', importFrom: place.importFrom, dialect, cases: cs, isAsync, stubs, script: scripted, title, own, fresh, names, asserts }); // (lane hs-test-environment) the environment's docblock first

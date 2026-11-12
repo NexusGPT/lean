@@ -1,0 +1,38 @@
+{
+ "why": "lane hs-newunit-world (design/hs-newunit-world.md). An added module imports a package its manifest declares and no install holds (`rate-kit`: no node_modules on the way to the root, as gemini#28015's tools folder with its own manifest that the side never installed: 'Cannot find package express-rate-limit', 4 proposed tests). lean's loader links it as a handle; the unit `slug` never calls it, so no stub of a called member names it, and the runner fails the import. Every test of the unit now mocks it (lean's handle module), the module test too. On the base 3b7407cc5f neither text holds `vi.mock(\"rate-kit\"`. LEAN_BREAK=hs-newunit-world-absent-packages: none mocked.",
+ "prOnly": true,
+ "pr": {
+  "project": "tsconfig.json",
+  "rows": [
+   {
+    "file": "limits.ts",
+    "unit": "slug",
+    "verdict": "NEW",
+    "records": [
+     {
+      "kind": "new:proposed-test",
+      "dialect": "vitest",
+      "textHas": [
+       "vi.mock(\"rate-kit\", () => {",
+       "import { slug } from './limits';"
+      ]
+     }
+    ]
+   },
+   {
+    "file": "limits.ts",
+    "unit": "(module)",
+    "verdict": "NEW",
+    "records": [
+     {
+      "kind": "new:proposed-test",
+      "dialect": "vitest",
+      "textHas": [
+       "vi.mock(\"rate-kit\", () => {"
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

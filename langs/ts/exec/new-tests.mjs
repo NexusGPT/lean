@@ -463,6 +463,8 @@ function makeMocks(state, pr = false) {
   // interval when timers are faked, as vitest does) until it holds, within the runner's own count of tries (timeout /
   // interval); a callback that never holds there is not modelled (the model's turns are not the runner's milliseconds),
   // never a failure
+  // (lane hs-newunit-world) lean's own `vi.hoisted` preamble ran before the load (runTests): the file's own call is done
+  if (!pr) Object.assign(vi, { hoisted: () => { if (!state.preambleRan) throw new Gap('a vi.hoisted call the file does not hoist'); return undefined; } });
   if (pr) Object.assign(vi, {
     hoisted: (cb) => { const h = state.hoisted; if (h?.collect) { const v = cb(); h.values.push(v); return v; } if (!h || h.at >= h.values.length) throw new Gap('a vi.hoisted call the file does not hoist'); return h.values[h.at++]; },
     stubEnv: (name, value) => {
@@ -494,11 +496,24 @@ function makeMocks(state, pr = false) {
 // world answered, so the original is none here (`importActual` rejects, the factory keeps lean's names alone), as where the
 // package does not load; the factory's promise is awaited. A PR's test file keeps its refusals (`vi.importActual` not
 // modelled, an async factory). LEAN_BREAK=hs-proposed-runs: as before
+// (lane hs-newunit-world, design/hs-newunit-world.md) lean's own preamble (new-test.mjs loadPreamble): a top-level
+// `vi.hoisted(cb)` is statements vitest runs before the file's imports: kept (`out.preamble`, the statements' text) for
+// runTests to run in the unit's realm before the load. (jest's form is a statement before the unit's `require`, which the
+// file's own evaluation runs.) LEAN_BREAK=hs-newunit-world-preamble-model: not read, as before (a hoisted call is a Gap)
+function preambleOf(e, sf) {
+  if (broken('hs-newunit-world-preamble-model') || !ts.isCallExpression(e) || !ts.isPropertyAccessExpression(e.expression) || !ts.isIdentifier(e.expression.expression)) return null;
+  const who = e.expression.expression.text, what = e.expression.name.text, [a0] = e.arguments;
+  const bodyOf = (f) => (f && (ts.isArrowFunction(f) || ts.isFunctionExpression(f)) && !f.parameters.length && ts.isBlock(f.body) ? f.body.statements : null);
+  if (who === 'vi' && what === 'hoisted' && e.arguments.length === 1) { const b = bodyOf(a0); return b ? { statements: b.map((x) => x.getText(sf)) } : null; }
+  return null;
+}
 async function mockModules(file, text, vi, own = false) {
   const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true), out = new Map();
   const ownForm = own && !broken('hs-proposed-runs');
+  out.preamble = [];
   for (const st of sf.statements) {
     const e = ts.isExpressionStatement(st) ? st.expression : null;
+    { const p = own && e ? preambleOf(e, sf) : null; if (p) { out.preamble.push(...p.statements); continue; } }
     if (!e || !ts.isCallExpression(e) || !ts.isPropertyAccessExpression(e.expression) || !ts.isIdentifier(e.expression.expression) || !['vi', 'jest'].includes(e.expression.expression.text) || e.expression.name.text !== 'mock') continue;
     const [spec, factory] = e.arguments;
     if (!spec || !ts.isStringLiteral(spec) || !factory || !(ts.isArrowFunction(factory) || ts.isFunctionExpression(factory))) throw new Gap('a module mock without a factory');
@@ -656,6 +671,14 @@ export function prMocks(file, text, candidates, options) {
   const body = `(function (vi, jest) {\n${hoisted.map(({ st }) => st.getText(sf)).join('\n')}\nreturn [${mocks.map((e) => e.arguments[1].getText(sf)).join(',\n')}];\n})`;
   const js = ts.transpileModule(body, { fileName: 'lean-hoisted.ts', compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText.trim().replace(/;$/, '');
   return { js, specs, targets, hoisted: hoisted.length };
+}
+// (lane hs-newunit-world) lean's preamble run in the unit's realm before its module loads, bounded as a test's call is
+function runPreamble(statements, env, state, ms) {
+  if (!env.ctx) throw new Gap('a preamble where the sandbox holds no context');
+  const js = ts.transpileModule(`(function () {\n${statements.join('\n')}\n})`, { fileName: 'lean-preamble.ts', compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText.trim().replace(/;$/, '');
+  try { const run = vm.runInContext(`(${js})`, env.ctx, { timeout: ms }); guardedCall(env, () => run(), ms); }
+  catch (e) { if (e instanceof Gap) throw e; throw new Gap(`the file's preamble threw before its load (${String(e?.message ?? e).slice(0, 120)})`); }
+  state.preambleRan = true;
 }
 // run the hoisted statements and the factories in the context's realm, bounded as a test's call is (guardedCall), and
 // link each factory's object under its keys
@@ -835,7 +858,7 @@ function makeRunner(state, mocks = false, pr = false) {
 // (lane w9bg) a side-effect import of the candidate's file selects the unit too: a script exports nothing, and its body,
 // which runs the unit, runs when the file is imported; a static `import './x'` runs it for every test of the file, a
 // dynamic `import('./x')` for the tests whose body (or hook) holds it. LEAN_BREAK=new-test-script: neither selects
-function selection(testFile, text, candidates, unit, options) {
+function selection(testFile, text, candidates, unit, options, proposed = false) { // `proposed` (lane hs-newunit-world): lean's own test text
   const sf = ts.createSourceFile(testFile, text, ts.ScriptTarget.Latest, true);
   const exportName = unit.includes('.') ? unit.split('.')[0] : unit;
   const names = new Set(), dynamic = new Set(); let all = false;
@@ -864,8 +887,10 @@ function selection(testFile, text, candidates, unit, options) {
   if (!broken('hs-runner-manifest-mocks')) for (const st of sf.statements) {
     if (!ts.isVariableStatement(st)) continue;
     for (const d of st.declarationList.declarations) {
-      const init = d.initializer && ts.isAwaitExpression(d.initializer) ? d.initializer.expression : null;
-      if (!init || !ts.isCallExpression(init) || init.expression.kind !== ts.SyntaxKind.ImportKeyword || !init.arguments.length || !ts.isStringLiteralLike(init.arguments[0]) || !isCandidate(init.arguments[0].text)) continue;
+      // (lane hs-newunit-world) lean's jest test requires the unit after its load's world is set (new-test.mjs jestRequire)
+      const required = proposed && !broken('hs-newunit-world-load-globals') && d.initializer && ts.isCallExpression(d.initializer) && ts.isIdentifier(d.initializer.expression) && d.initializer.expression.text === 'require' ? d.initializer : null;
+      const init = required ?? (d.initializer && ts.isAwaitExpression(d.initializer) ? d.initializer.expression : null);
+      if (!init || !ts.isCallExpression(init) || (init !== required && init.expression.kind !== ts.SyntaxKind.ImportKeyword) || !init.arguments.length || !ts.isStringLiteralLike(init.arguments[0]) || !isCandidate(init.arguments[0].text)) continue;
       if (ts.isIdentifier(d.name)) names.add(d.name.text);
       else if (ts.isObjectBindingPattern(d.name)) for (const el of d.name.elements) { const key = el.propertyName ?? el.name; if (ts.isIdentifier(el.name) && (ts.isIdentifier(key) || ts.isStringLiteralLike(key)) && (key.text === exportName || key.text === 'default')) names.add(el.name.text); }
     }
@@ -914,7 +939,7 @@ export async function runTests({ candidate, aliases = [], unit, testFiles, texts
     if (texts?.has(file)) setVirtual(file, text); // a proposed test (new-test.mjs): its module compiles from its text
     // (lane hs-eval-units) the unit is a block of the file's own tests: the tests it registers are the ones read
     const own = block && path.resolve(file) === path.resolve(candidate);
-    const sel = own ? { names: new Set(), all: false, dynamic: [], mock: MOCKS.exec(text)?.[0] ?? null } : selection(file, text, [candidate, ...aliases], unit, options) ?? (observe ? { names: new Set(), all: true, dynamic: [], mock: MOCKS.exec(text)?.[0] ?? null } : null);
+    const sel = own ? { names: new Set(), all: false, dynamic: [], mock: MOCKS.exec(text)?.[0] ?? null } : selection(file, text, [candidate, ...aliases], unit, options, !!texts?.has(file)) ?? (observe ? { names: new Set(), all: true, dynamic: [], mock: MOCKS.exec(text)?.[0] ?? null } : null);
     if (!sel) continue; // the file does not import the unit
     if (observe) sel.all = true; // an observation: every test of the file
     summary.files++;
@@ -942,7 +967,7 @@ export async function runTests({ candidate, aliases = [], unit, testFiles, texts
     let loaded;
     try {
       if (mocks) { state.mocked = await mockModules(file, text, runner.api.vi, !!texts?.has(file)); for (const [spec, value] of state.mocked) runner.modules[spec] = value; }
-      loaded = await load(file, env, { allow: new Set([file]), globals: observe ? { ...runner.api, [observe.slot]: observe.api } : runner.api, modules: runner.modules, onContext: (g) => { state.global = g; if (mocks || pr) settableStatics(g, 'AbortSignal'); if (pm && (pm.specs.length || pm.hoisted)) installPrMocks(pm, g, runner.api.vi, state, runner.modules, env, Math.max(ms * 5, 5000)); }, onReset: (reset) => { state.resetModules = reset; } });
+      loaded = await load(file, env, { allow: new Set([file]), globals: observe ? { ...runner.api, [observe.slot]: observe.api } : runner.api, modules: runner.modules, onContext: (g) => { state.global = g; if (mocks || pr) settableStatics(g, 'AbortSignal'); if (state.mocked?.preamble?.length) runPreamble(state.mocked.preamble, env, state, Math.max(ms * 5, 5000)); if (pm && (pm.specs.length || pm.hoisted)) installPrMocks(pm, g, runner.api.vi, state, runner.modules, env, Math.max(ms * 5, 5000)); }, onReset: (reset) => { state.resetModules = reset; } });
     }
     catch (e) { if (e instanceof Gap) { cover(file, `not modelled: ${e.gap}`); summary.notModelled++; continue; } cover(file, `the test file did not load: ${String(e?.message ?? e).slice(0, 200)}`); continue; }
     const replaced = !pr ? [] : [...new Set([...text.matchAll(new RegExp(MOCKS.source, 'g'))].map((m) => m[0].replace(/\s+/g, '')).concat(/['"]((?:vitest|jest)-mock-extended)['"]/.exec(text)?.[1] ?? []))]; // (lane hs-pr-test-mocks) the runner API the file replaced through, the mock objects' package too
