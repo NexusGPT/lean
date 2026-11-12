@@ -2169,6 +2169,12 @@ export function treeOf(file) {
 function workerReads(opts) {
   const read = new Set([leanSources]);
   for (const f of [opts.parent, opts.candidate]) if (f) read.add(treeOf(f));
+  // (lane hs-cov-load, design/hs-cov-load.md rule S) a run on lean's source snapshot (no `.git`: treeOf stops at the
+  // side's package) reads the whole snapshot, as a run on a checkout reads the checkout: a module another package of the
+  // repository holds (a relative import out of the package, an alias to a workspace's source) is a file the runner
+  // loads, and the permission model's refusal there read as a missing module (REFUSE, a local linkage).
+  // LEAN_BREAK=hs-snapshot-reads: the package only, as before
+  if (!broken('hs-snapshot-reads')) for (const f of [opts.parent, opts.candidate]) if (f) { for (let d = path.dirname(path.resolve(f)); ; ) { if (fs.existsSync(path.join(d, '.git'))) break; if (fs.existsSync(path.join(d, '.lean-snapshot'))) { read.add(d); break; } const up = path.dirname(d); if (up === d) break; d = up; } }
   if (typeof opts.values === 'string') read.add(path.resolve(opts.values));
   if (typeof opts.project === 'string') read.add(path.dirname(path.resolve(opts.project)));
   if (process.env.LEAN_LIBRARY_TABLE) read.add(path.resolve(process.env.LEAN_LIBRARY_TABLE));

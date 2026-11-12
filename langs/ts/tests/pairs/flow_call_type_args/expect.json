@@ -1,0 +1,13 @@
+{
+ "why": "Type arguments of a call in a Flow file (design/hs-cov-load.md rule F4): `makeBox<number>(40)`. Lane B emits a script as TypeScript and reads the call; the new-unit loader emits it under its own name, and TypeScript's parser reads no type arguments in a JavaScript file: `(makeBox < number) > (40)`, two comparisons, no diagnostic, `box` is `false`, and `box.label = ...` throws at load (React's devtools contexts: `Cannot create property 'displayName' on boolean 'false'`). exec/flow-syntax.mjs blanks the `<number>` for both loaders: the new unit second is NEW. LEAN_BREAK=hs-flow-call-type-args: ASK failed:loader, `Cannot create property 'label' on boolean 'false'`.",
+ "prOnly": true,
+ "pr": {
+  "rows": [
+   {
+    "file": "index.js",
+    "unit": "second",
+    "verdict": "NEW"
+   }
+  ]
+ }
+}

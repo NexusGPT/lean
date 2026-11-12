@@ -1,0 +1,5 @@
+{
+ "why": "A new function of a module that imports a JSON file's key by name (design/hs-cov-load.md rule J): `import { version } from './package.json'`, as the test runners (vite's JSON plugin, jest's and TypeScript's CommonJS interop) give it. The new-unit loader gave a JSON module a default export only and the link failed (`does not provide an export named 'version'`); its top-level keys are named exports now: major is NEW. LEAN_BREAK=hs-json-named: the link failure, as before.",
+ "prOnly": true,
+ "pr": { "rows": [ { "file": "index.ts", "unit": "major", "verdict": "NEW" } ] }
+}

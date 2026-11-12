@@ -104,6 +104,58 @@ export function freeNameAnswered(name, opts = {}) {
 export const assetModule = (file) => /\.(css|scss|sass|less|svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|md|txt|html|wasm)(\?.*)?$/i.test(file) || isComponent(String(file).replace(/\?.*$/, ''));
 export const generatedOutput = (file) => /(?:^|[/\\])(?:__generated__|generated|dist|build)(?:[/\\]|$)|\.(?:generated|bundle)(?:\.[^/\\]+)?$/i.test(file);
 export const installedPath = (file) => /(?:^|[/\\])node_modules(?:[/\\]|$)/.test(file);
+// (lane hs-cov-load, design/hs-cov-load.md rule G) a path the repository's own `.gitignore` files exclude: what a build
+// step writes (a generated client, a compiled schema) and the checkout never holds, by the repository's own statement,
+// not by a folder's name. Git's rules: the files from the repository's root (a folder holding `.git`, or a lean source
+// snapshot's root, marked `.lean-snapshot` by ci/supervise.mjs materializeSources) down to the path's folder, each pattern against the path from
+// its own folder (one with a `/` before its end anchored there, one without against any name), the last match deciding,
+// `!` re-including, a trailing `/` matching folders only, and nothing re-included below an excluded folder. No root found:
+// nothing is said to be ignored. LEAN_BREAK=hs-ignored-output: never
+const ignoreFiles = new Map(); // folder -> its patterns
+function ignorePatterns(dir) {
+  if (ignoreFiles.has(dir)) return ignoreFiles.get(dir);
+  let text = ''; try { text = fs.readFileSync(path.join(dir, '.gitignore'), 'utf8'); } catch { /* none */ }
+  const out = [];
+  for (let line of text.split(/\r?\n/)) {
+    if (!line || line.startsWith('#')) continue;
+    line = line.replace(/(?<!\\)\s+$/, '');
+    const neg = line.startsWith('!'); if (neg) line = line.slice(1);
+    if (line.startsWith('\\')) line = line.slice(1);
+    const dirOnly = line.endsWith('/'); if (dirOnly) line = line.replace(/\/+$/, '');
+    if (!line) continue;
+    const anchored = line.includes('/'); if (line.startsWith('/')) line = line.slice(1);
+    let re = '';
+    for (let i = 0; i < line.length; i++) {
+      const c = line[i];
+      if (c === '*' && line[i + 1] === '*') { if (line[i + 2] === '/') { re += '(?:.*/)?'; i += 2; } else { re += '.*'; i += 1; } }
+      else if (c === '*') re += '[^/]*';
+      else if (c === '?') re += '[^/]';
+      else if (c === '[') { const j = line.indexOf(']', i + 1); if (j > i) { re += '[' + line.slice(i + 1, j).replace(/^!/, '^').replace(/\\/g, '\\\\') + ']'; i = j; } else re += '\\['; }
+      else re += c.replace(/[.+^${}()|\\]/g, '\\$&');
+    }
+    out.push({ neg, dirOnly, anchored, re: new RegExp(anchored ? `^${re}$` : `(?:^|/)${re}$`) });
+  }
+  ignoreFiles.set(dir, out);
+  return out;
+}
+const repositoryRootOf = (file) => { for (let d = path.dirname(path.resolve(file)); ; ) { if (fs.existsSync(path.join(d, '.git')) || fs.existsSync(path.join(d, '.lean-snapshot'))) return d; const up = path.dirname(d); if (up === d) return null; d = up; } };
+export function ignoredOutput(file) {
+  if (broken('hs-ignored-output') || !file) return false;
+  const abs = path.resolve(file), root = repositoryRootOf(abs);
+  if (!root) return false;
+  const parts = path.relative(root, abs).split(path.sep);
+  if (!parts.length || parts[0] === '..') return false;
+  // each prefix of the path, folders first: an excluded folder excludes everything below it
+  for (let k = 1; k <= parts.length; k++) {
+    const isDir = k < parts.length; let ignored = false;
+    for (let j = 0; j < k; j++) { // the .gitignore of root/parts[0..j)
+      const dir = path.join(root, ...parts.slice(0, j)), rel = parts.slice(j, k).join('/');
+      for (const p of ignorePatterns(dir)) if ((!p.dirOnly || isDir) && p.re.test(rel)) ignored = !p.neg;
+    }
+    if (ignored) return true;
+  }
+  return false;
+}
 // the kind of a module specifier the loader could not resolve to a file of the checkout: `generated`, `asset`,
 // `builtin`, `undeclared`, or `missing` (a relative file no build writes: the one kind the loader refuses).
 // `declared`: the caller found a manifest declaring the package (resolveModule's external) -> `package`

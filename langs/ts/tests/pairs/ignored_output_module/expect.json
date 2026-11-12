@@ -1,0 +1,5 @@
+{
+ "why": "A new function in a module that imports the output of a build step (design/hs-cov-load.md rule G): `./src/rpc/codes` is what the repository's proto build writes, and the repository's .gitignore excludes `src/rpc/`, so the checkout never holds it (cline's `@shared/proto/*`). The new-unit loader refused it as a missing file of the program (REFUSE, a local linkage); by the repository's own statement it is generated output, answered as the world's: retryDelay is NEW. LEAN_BREAK=hs-ignored-output: `Cannot find module './src/rpc/codes'`, REFUSE failed:loader, as before.",
+ "prOnly": true,
+ "pr": { "rows": [ { "file": "index.ts", "unit": "retryDelay", "verdict": "NEW" } ] }
+}

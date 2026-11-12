@@ -48,3 +48,59 @@ object `import.meta` carries `url`, `filename`, `dirname`). LEAN_BREAK=hs-meta-p
 in, the verdict was lean's: pair `meta_paths` (lane B) is PASS-bounded, and under the break a false WITNESS (the parent
 throws on undefined where the candidate does not); pair `meta_paths_new_unit` is NEW, and under the break `ASK(fake
 answering at module evaluation): The "path" argument ...`, immich's stop.
+
+## Rule F4: type arguments of a call in a Flow file
+
+`createContext<T>(v)`, `new Promise<T>(f)`, `useRef<T | null>(null)`: TypeScript's parser reads no type arguments in a
+JavaScript file and takes `(createContext < T) > (v)`, two comparisons, with no diagnostic, so the reading (which acts
+only where the parse fails) never met them. Lane B emits a script under a `.ts` name and read the call; the new-unit
+loader emits under the file's own name and evaluated `false` where the program has a call: every React devtools context
+(`X.displayName = 'X'` on that `false`: `Cannot create property 'displayName' on boolean 'false'`) stopped the load of
+every new unit importing one (react#36944 ProfilerSearchInput.js, after F1-F3 let its graph parse). The two loaders
+now read one text. A file is Flow's when its leading comment says `@flow`/`@noflow`, or the reading found Flow syntax in
+it; a `<` written against the callee (a name, a member, `new C`) whose group reads as Flow types up to a `>` before `(`
+is blanked with its group, and the text must still parse whole. LEAN_BREAK=hs-flow-call-type-args.
+
+**Measured.** React's 1810 `.js` files: Flow's parser (hermes) finds 283 type argument lists of calls; lean's text kept
+129 of them in 70 files before, 0 after (`measure/scripts/typeargs.mjs`); the oracle: 335 files changed, 0 with a code
+character blanked. Pair `flow_call_type_args` (new unit NEW; under the break `ASK(module evaluation): Cannot create
+property 'label' on boolean 'false'`).
+
+## Rule G: a module in a path the repository's .gitignore excludes is a build step's output
+
+A tsconfig alias or a relative import to a file the checkout does not hold was, for the new-unit loader, a missing file
+of the program (world.mjs lackingKind `missing`: REFUSE, a local linkage) unless its name said `generated`, `dist` or
+`build`. cline's `@shared/proto/*` (`apps/vscode/src/shared/proto/`, line 42 of its .gitignore, written by the proto
+build) stopped every new unit of 17 files on the 447 and cline#15024's cline-session-factory.ts on the 38. The
+repository's own .gitignore says which paths a build writes: `world.mjs ignoredOutput` reads them as git does (from the
+root, a folder holding `.git` or the source snapshot's `.lean-snapshot`, down to the path's folder; anchored and
+floating patterns, `**`, `!`, folder-only patterns, nothing re-included below an excluded folder). The snapshot
+(ci/supervise.mjs materializeSources) now holds the `.gitignore` files and the marker; the new-unit resolver
+(new-unit.mjs resolveModule, hs-newunit-world's file: the one hook) reads a source specifier whose looked-for files
+(TypeScript's failedLookupLocations, outside node_modules) lie in an excluded path as `generated`, which the loader
+answers as the world's, as any generated module. LEAN_BREAK=hs-ignored-output.
+
+**Proof obligation.** None of a verdict's: the module is the world's as a generated module already was (lackingKind
+`generated`); the rule only stops calling a build output a missing file. Checked against git: `measure/scripts/igcheck.mjs`
+compares `ignoredOutput` with `git check-ignore --no-index` on every tracked file and ten build-written names in every
+tracked folder: cline 10730 probes (3426 ignored), React 13300 (2624): 0 disagreements. Pair `ignored_output_module`
+(NEW; under the break `Cannot find module './src/rpc/codes'`, REFUSE failed:loader).
+
+## Rule S: a run on lean's source snapshot reads the whole snapshot
+
+pr.mjs runs lane B on a snapshot of the head's sources (ci/supervise.mjs materializeSources), which has no `.git`; the
+worker's permission model (run.mjs workerReads) allowed the side's tree, `treeOf`, which without `.git` is the side's
+package. A module of another package of the repository (a relative import out of the package, cline's vitest stub
+`../../../../sdk/packages/core/src/...`) was refused by the permission model (`ERR_ACCESS_DENIED` on the stat), the
+new-unit resolver read the refusal as a missing file, and the unit was REFUSE failed:loader for a file the checkout
+holds. A run on a checkout (check.mjs, the unit check) reads the whole checkout. The worker now reads the snapshot's
+root (the `.lean-snapshot` marker, rule G) too. LEAN_BREAK=hs-snapshot-reads. Pair `snapshot_reads` (NEW; under the
+break `Cannot find module '../shared/limits'`, REFUSE).
+
+## Rule J: a JSON module's top-level keys are named exports
+
+`import { version } from '../package.json'`: vite's JSON plugin, jest's and TypeScript's CommonJS interop give each
+top-level key of a JSON object as a named export; the new-unit loader (new-unit.mjs moduleFor, hs-newunit-world's
+file: the one hook) gave the default only and the link failed (`does not provide an export named 'version'`: 4 cline
+files on the 447, and cline#15024 by hand once rule S let its graph read). LEAN_BREAK=hs-json-named. Pair
+`json_named_import` (NEW; under the break the link failure).
