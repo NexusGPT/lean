@@ -11,7 +11,7 @@
 // gives the same two observations.
 import path from 'node:path';
 import { ts, topLevelFunctions } from '../common.mjs';
-import { makeRng, reading, objectMeetOf } from './fake.mjs';
+import { makeRng, reading, objectMeetOf, OWN_INSTANCES } from './fake.mjs';
 import { elementDraw } from './gen.mjs';
 import { fits } from './spec.mjs';
 import { pathKey, comparedTable, changedConversions, lookupOf } from './compared.mjs';
@@ -1009,6 +1009,20 @@ export function guardOffChanges(guards, hits, threw, params, defs) {
   for (const v of best.into === 'T' ? FALSY : TRUTHY) { if (v === undefined && best.defaulted) continue; if (fits(s, v, defs) && out.length < UNBLOCK_PER_RUN) out.push({ at: best.at, op: 'set', value: v, tier: MEET_TIER, unblock: true, guardOff: true }); }
   return out;
 }
+// (lane hs-reach-joint, design/hs-reach-joint.md) the conversions of an entry's own run: an answer of the world the run
+// consumed under the key of a changed numeric conversion or ordered compare (compared.mjs changedConversions:
+// `isNaN(v.getTime())` against `Number.isNaN(...)`, key `getTime()`) set to each answer the family disagrees on, as the
+// world search's infection sets one on a draw (searchWorld worldInfect). The world search starts from the draws alone, so
+// an answer only a search change brings (a method of an instance the search made, fake.mjs classAnswer `~own`) never
+// took one: here the entry's change list holds them, in the meets' tier, CONVERSIONS_PER_RUN at most, the run's first
+// reads first. LEAN_BREAK=hs-reach-joint-conversions: none
+export const CONVERSIONS_PER_RUN = 6;
+export function conversionChanges(answered, conversions) {
+  if (!conversions?.size || broken('hs-reach-joint-conversions')) return [];
+  const out = [];
+  for (const { path: p, kind } of answered ?? []) for (const k of conversions.get(pathKey(p)) ?? []) if (k !== kind && out.length < CONVERSIONS_PER_RUN && !out.some((c) => c.at[1] === p && c.value === k)) out.push({ at: ['world', p], op: 'world-kind', value: k, tier: MEET_TIER, meet: true });
+  return out;
+}
 export function unblockChanges(answered, threw) {
   if (!threw || broken('w9bm-unblock')) return [];
   const out = [];
@@ -1338,7 +1352,7 @@ function changesRead(inputs, params, defs, lits, { maxDepth = 5, aware = true, l
   // recipe is applied (applyChange `instance`, the caller's maker: fake.mjs classAnswer), in the meets' tier. Only for a
   // caller that makes it on each side (`handles`). LEAN_BREAK=hs-planted-reach-instances: none
   const instanceTests = handles && aware && !broken('hs-planted-reach-instances') ? (lits.near?.classes ?? []).filter((t) => t.at) : [];
-  const instanceMoves = (v, s, at) => { if (!instanceTests.length) return; const opts = optionsOf(s, defs); if (!opts.some((o) => o.kind === 'opaque')) return; for (const t of instanceTests) if (JSON.stringify(t.at) === JSON.stringify(at) && !(v && typeof v === 'object' && !isHandle(v) && v.constructor?.name === t.cls)) out.push({ at, op: 'instance', cls: t.cls, tier: MEET_TIER, meet: true }); };
+  const instanceMoves = (v, s, at) => { if (!instanceTests.length) return; const opts = optionsOf(s, defs); if (!opts.some((o) => o.kind === 'opaque')) return; for (const t of instanceTests) if (JSON.stringify(t.at) === JSON.stringify(at)) { const is = !!v && typeof v === 'object' && !isHandle(v) && v.constructor?.name === t.cls; if (!is) out.push({ at, op: 'instance', cls: t.cls, tier: MEET_TIER, meet: true }); else if (!OWN_INSTANCES.has(v) && !broken('hs-reach-joint-own')) out.push({ at, op: 'instance', cls: `${t.cls}~own`, tier: MEET_TIER, meet: true, climb: true }); } }; // (lane hs-reach-joint) an instance the test passes: next, one whose methods the world answers (fake.mjs classAnswer `~own`)
   const walk = (v, s, at, d, optional = false) => {
     if (d > maxDepth) return;
     note(at, v, s);
@@ -1657,7 +1671,7 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
     if (shared) for (const h of r.hits ?? []) shared.seen.add(h);
     if (!moved) { const n = (e.still.get(o.leaf) ?? 0) + 1; e.still.set(o.leaf, n); if (n >= 2) e.inert.add(o.leaf); }
     const fresh = [...r.hits].filter((h) => T.has(h) && !reached.has(h));
-    if (!fresh.length && (o.c.unblock ? r.further : o.c.meet && r.deeper) && keep) { stack.push({ recipe, base: hitKey(r.hits), hits: new Set(r.hits), ops: null, root: e.root }); continue; } // (lane w9bm) an unblock change that took the run further is climbed: the gates past the answer that stopped it come next; (lane hs-meet-callees) so is a meet change that ran more statements than its entry (a gate past which the run had thrown, met: what is past it comes next; never a meet that returns early)
+    if (!fresh.length && (o.c.unblock ? r.further : o.c.climb || (o.c.meet && r.deeper)) && keep) { stack.push({ recipe, base: hitKey(r.hits), hits: new Set(r.hits), ops: null, root: e.root }); continue; } // (lane hs-reach-joint) a change marked `climb` (an own-methods instance: its methods' answers are leaves its own run first consumed) is climbed once, whatever it reached; (lane w9bm) an unblock change that took the run further is climbed: the gates past the answer that stopped it come next; (lane hs-meet-callees) so is a meet change that ran more statements than its entry (a gate past which the run had thrown, met: what is past it comes next; never a meet that returns early)
     if (fresh.length) {
       fresh.forEach((h) => reached.add(h)); gainedAt = tried; if (resumed) resumed.gainedAt = tried; if (turn) { turn.tries = 0; turn.t0 = clock.spent(); } // a start that completes new targets keeps its turn
       kept.push({ recipe: recipeText(recipe), reached: fresh });

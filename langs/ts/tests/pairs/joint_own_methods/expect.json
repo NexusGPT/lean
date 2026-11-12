@@ -1,0 +1,9 @@
+{
+ "why": "An instance whose methods the world answers (exec/fake.mjs classAnswer `~own`; exec/search.mjs changesRead instanceMoves, conversionChanges; design/hs-reach-joint.md). textOf tests an `unknown` value against Set, Map and Date; the planted `isNaN` for `Number.isNaN` differs only on a date whose own `getTime` answers a text no number reads (an object of a subclass overriding it). The draws give a Set or a Map, the instance move a real Date, whose `getTime` is a number on both sides: PASS-bounded on 6eda7b0171 and under LEAN_BREAK=hs-reach-joint-own. With the mechanism the search makes the Date with world-answered methods and sets `getTime()`'s answer to a text: WITNESS.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": { "textOf": "WITNESS" },
+ "bUnder": { "LEAN_BREAK=hs-reach-joint-own": { "textOf": "PASS-bounded" } },
+ "break": [ { "mechanism": "hs-reach-joint-own", "b": { "textOf": "PASS-bounded" } } ]
+}
