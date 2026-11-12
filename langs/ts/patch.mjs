@@ -21,6 +21,7 @@
 // `children` is read one way by every reader (kidsOf): nothing is no child, an array is the children, anything else (one
 // element, one text, a rendered value cut by a depth bound) is one child.
 import { render, renderTree } from './exec/fake.mjs';
+import { broken } from './break.mjs';
 
 // an op's node rendered to its last element: render's depth bound restarts at every element, as in the observed trees
 // (exec/fake.mjs renderTree, the one definition lane B's outcome uses too); a value inside a prop keeps the bound
@@ -240,6 +241,22 @@ export function parameterReads(ts, fn, sf, siteValue) {
 
 // Each function keeps its own statement frame. The sandbox reads the active frame.
 // Sites are metadata. They never enter an observation or a function identity.
+// (lane hs-load-rest, design/hs-load-rest.md rule J) a function body that declares two functions of one name: legal at
+// function level (the last one is the binding, both hoisted), a SyntaxError once statementMarks wraps the body in
+// `try { }` under strict mode (block-level declarations of one name). Such a body's function declarations stand before
+// the `try`, where the language hoists them anyway; `declarationsFirst` reorders the unmarked emit the same way, so
+// the two emits list their functions in one order (exec/run.mjs pairs them by place). LEAN_BREAK=hs-duplicate-declarations
+export const twiceDeclared = (ts, statements) => { if (broken('hs-duplicate-declarations')) return false; const seen = new Set(); for (const st of statements) if (ts.isFunctionDeclaration(st) && st.body && st.name) { if (seen.has(st.name.text)) return true; seen.add(st.name.text); } return false; };
+const declaredFirst = (ts, statements) => { const lead = []; let i = 0; while (i < statements.length && ts.isExpressionStatement(statements[i]) && ts.isStringLiteral(statements[i].expression)) lead.push(statements[i++]); const rest = statements.slice(i); return [...lead, ...rest.filter((st) => ts.isFunctionDeclaration(st)), ...rest.filter((st) => !ts.isFunctionDeclaration(st))]; };
+export const declarationsFirst = (ts) => (context) => {
+  const f = context.factory;
+  const visit = (node) => {
+    const n = ts.visitEachChild(node, visit, context);
+    if (ts.isFunctionLike(n) && n.body && ts.isBlock(n.body) && twiceDeclared(ts, n.body.statements)) return ts.visitEachChild(n, (c) => (c === n.body ? f.updateBlock(n.body, declaredFirst(ts, n.body.statements)) : c), context);
+    return n;
+  };
+  return (sf) => ts.visitNode(sf, visit);
+};
 export function statementMarks(ts, file, sites, stateName = '__lean_site') {
   return (context) => {
     const f = context.factory;
@@ -300,7 +317,8 @@ export function statementMarks(ts, file, sites, stateName = '__lean_site') {
           stmt(assign(prop(state(), 'current'), saved)),
           stmt(assign(prop(state(), 'exited'), own)),
         ], true);
-        const wrapped = f.createBlock([...start, f.createTryStatement(f.createBlock([...statements, ...mark(end), stmt(assign(prop(own, 'returned'), nil()))], true), caught, finish)], true);
+        const hoisted = ts.isBlock(body) && twiceDeclared(ts, body.statements) ? statements.filter((st) => ts.isFunctionDeclaration(st)) : []; // (rule J) declared before the try, as the language hoists them
+        const wrapped = f.createBlock([...start, ...hoisted, f.createTryStatement(f.createBlock([...statements.filter((st) => !hoisted.includes(st)), ...mark(end), stmt(assign(prop(own, 'returned'), nil()))], true), caught, finish)], true);
         // Visit parameters and names too. Their nested functions have their own frames.
         const updated = ts.visitEachChild(node, (child) => child === body ? wrapped : ts.visitNode(child, visit), context);
         frame = outer;

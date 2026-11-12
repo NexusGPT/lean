@@ -15,8 +15,8 @@ import { fileURLToPath } from 'node:url';
 import { prPair } from './pr-pair.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const PAIRS = ['types_shared_hunk', 'removed_through_callers'];
-const BREAKS = { 'hs-types-by-declaration': ['types_shared_hunk'], 'hs-removed-through-callers': ['removed_through_callers'], 'w1f-closure': ['types_shared_hunk'] };
+const PAIRS = ['types_shared_hunk', 'removed_through_callers', 'duplicate_declarations'];
+const BREAKS = { 'hs-types-by-declaration': ['types_shared_hunk'], 'hs-removed-through-callers': ['removed_through_callers'], 'hs-duplicate-declarations': ['duplicate_declarations'], 'w1f-closure': ['types_shared_hunk'] };
 const argAt = (k) => { const i = process.argv.indexOf(k); return i >= 0 ? process.argv[i + 1] : null; };
 const only = argAt('--break');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-hs-load-rest-'));

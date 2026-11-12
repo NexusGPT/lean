@@ -39,7 +39,7 @@ import { enumerateHeaps } from './korat.mjs';
 import { runNew, handedDraws } from './new-unit.mjs';
 import { Graph, isNode } from './graph.mjs';
 import { startRecording, stopRecording, addRealm, summarizeRecords } from './transitions.mjs';
-import { witnessPatch, statementMarks } from '../patch.mjs';
+import { witnessPatch, statementMarks, declarationsFirst } from '../patch.mjs';
 import { comparedTable, guideOf } from './compared.mjs';
 import { descriptorsOf, interpretFire, newHandlerStats } from './handlers-interp.mjs';
 import { annotateWitness } from './callees.mjs';
@@ -126,6 +126,25 @@ const COMPILE = { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020
 // or `x.useState(...)` call `__lean_s(pos, call, file)`, where pos is the node's position in the source; both return
 // their value unchanged and record the function or the slot under that position (handlers-interp.mjs meets them with
 // the static descriptors there). The positions are the source file's (metaMarks: the file's text is compiled as it is).
+// (lane hs-load-rest, design/hs-load-rest.md rule J) a JSX place holds an expression only inside `{ }`: an attribute's
+// value is a string, a `{ }` or an element, a child is text, a `{ }` or an element. A mark that puts a call in place of
+// an expression standing there (a value site on `fallback="…"`, a probe on an element child) leaves a node the JSX
+// emit rejects ("Debug Failure. Unexpected node.": the module never loaded). The last transformer of the emit puts
+// such a node back inside `{ }`, the value it stands for unchanged. LEAN_BREAK=hs-jsx-places
+const JSX_VALUE = new Set([ts.SyntaxKind.StringLiteral, ts.SyntaxKind.JsxExpression, ts.SyntaxKind.JsxElement, ts.SyntaxKind.JsxSelfClosingElement, ts.SyntaxKind.JsxFragment]);
+const JSX_CHILD = new Set([ts.SyntaxKind.JsxText, ts.SyntaxKind.JsxExpression, ts.SyntaxKind.JsxElement, ts.SyntaxKind.JsxSelfClosingElement, ts.SyntaxKind.JsxFragment]);
+const jsxPlaces = (context) => {
+  const f = context.factory;
+  const braced = (e) => f.createJsxExpression(undefined, e);
+  const visit = (node) => {
+    const n = ts.visitEachChild(node, visit, context);
+    if (ts.isJsxAttribute(n) && n.initializer && !JSX_VALUE.has(n.initializer.kind)) return f.updateJsxAttribute(n, n.name, braced(n.initializer));
+    if (ts.isJsxElement(n) && n.children.some((c) => !JSX_CHILD.has(c.kind))) return f.updateJsxElement(n, n.openingElement, n.children.map((c) => (JSX_CHILD.has(c.kind) ? c : braced(c))), n.closingElement);
+    if (ts.isJsxFragment(n) && n.children.some((c) => !JSX_CHILD.has(c.kind))) return f.updateJsxFragment(n, n.openingFragment, n.children.map((c) => (JSX_CHILD.has(c.kind) ? c : braced(c))), n.closingFragment);
+    return n;
+  };
+  return (sf) => ts.visitNode(sf, visit);
+};
 const leanMarks = (file) => (context) => {
   const f = context.factory;
   const visit = (node) => {
@@ -413,13 +432,13 @@ function compileWithSites(src, tsName, abs, metaUrl = null) {
   const bound = [...new Set(moduleSts.flatMap((m) => m.declares))];
   const bindingsShim = `\nfunction ${bindingsName}() { return { ${bound.map((n) => `${JSON.stringify(n)}: function () { return ${n}; }`).join(', ')} }; }\n`;
   const emit = (before) => ts.transpileModule(src, { compilerOptions: { ...COMPILE, useDefineForClassFields: define }, fileName: tsName, transformers: { before } }).outputText;
-  const original = emit(meta); // a function's text key is its own text, never the loader's marks (whose positions move with the lines above)
+  const original = emit([...(broken('hs-duplicate-declarations') ? [] : [declarationsFirst(ts)]), ...meta]); // a function's text key is its own text, never the loader's marks (whose positions move with the lines above); (rule J) in the marked emit's order of functions
   let globalName = '__lean_global';
   while (src.includes(globalName)) globalName += '_';
   let initErrorName = '__lean_init_error';
   while (src.includes(initErrorName)) initErrorName += '_';
   const shadowed = shadowedIntrinsics(sf);
-  const marked = intrinsicPrologue(emit([moduleMarks, callbackMarks, statementMarks(ts, abs, sites, stateName), leanMarks(abs), ...(probe?.table ? [branchMarks(probe.table, abs, stateName, probe.reach)] : []), ...(probe?.values?.length ? [valueMarks(probe.values, abs, stateName)] : []), ...(probe?.reads?.length ? [readMarks(probe.reads, abs, stateName)] : []), ...(probe?.meets?.length ? [meetMarks(probe.meets, abs, stateName)] : []), ...(fact ? [factMarks(stateName)] : []), ...(broken('hs-other-load-init') ? [] : [initMarks(abs, stateName, initErrorName)]), ...meta]), shadowed, globalName);
+  const marked = intrinsicPrologue(emit([moduleMarks, callbackMarks, statementMarks(ts, abs, sites, stateName), leanMarks(abs), ...(probe?.table ? [branchMarks(probe.table, abs, stateName, probe.reach)] : []), ...(probe?.values?.length ? [valueMarks(probe.values, abs, stateName)] : []), ...(probe?.reads?.length ? [readMarks(probe.reads, abs, stateName)] : []), ...(probe?.meets?.length ? [meetMarks(probe.meets, abs, stateName)] : []), ...(fact ? [factMarks(stateName)] : []), ...(broken('hs-other-load-init') ? [] : [initMarks(abs, stateName, initErrorName)]), ...meta, ...(broken('hs-jsx-places') ? [] : [jsxPlaces])]), shadowed, globalName);
   const functions = (text) => {
     const sf = ts.createSourceFile(abs, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS), out = [];
     const walk = (n) => { if ((ts.isFunctionLike(n) && n.body) || ts.isClassDeclaration(n) || ts.isClassExpression(n)) out.push(n.getText(sf)); ts.forEachChild(n, walk); };

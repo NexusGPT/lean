@@ -96,3 +96,36 @@ member, every word equal to it anywhere in the repository on either side), so it
 (another file, unchanged, still calls it) stay removed rows; `clamp` (called from the changed `total`) and the private
 `Store.label` (called from the changed `Store.add`) are covered. `LEAN_BREAK=hs-removed-through-callers`: every removed
 row is its own, as before.
+
+## Rule J: the module preparation keeps JSX places and duplicate declarations valid
+
+### The gap
+
+Lane B loads a file through its marks (exec/run.mjs compileWithSites: statement marks, probe marks, meet marks, then
+TypeScript's emit). Two of the marks' rewrites leave a program the emit or V8 rejects, so the module never loads and
+the unit is `load failed` (447: "Debug Failure. Unexpected node. Node CallExpression was unexpected." 26 pieces of react
+test files; "Identifier 'X' has already been declared" 4 files):
+
+1. A probe that wraps an expression in a call (exec/search.mjs meetMarks `ro`, valueMarks `v`) can wrap the value of a
+   JSX attribute or a JSX child: TypeScript's JSX emit takes only a string, a `{ }` or an element there.
+2. patch.mjs statementMarks wraps each function body in `try { }`. A body that declares one function name twice (legal
+   at function level: both hoisted, the last is the binding) then holds two block-level declarations of one name, a
+   SyntaxError under the strict mode the emit adds.
+
+### The rule
+
+1. `jsxPlaces` (exec/run.mjs), the emit's last before-transformer: a JSX attribute value or child that is not one of
+   the forms JSX allows is put inside `{ }`. The braces evaluate the expression as the attribute or child would: the
+   value is unchanged. LEAN_BREAK=hs-jsx-places.
+2. `twiceDeclared` / `declarationsFirst` (patch.mjs): in a body that declares one name twice, the marked emit puts the
+   body's function declarations before the `try` (where the language hoists them: each is initialized at the body's
+   entry either way, the last of a name the binding), and the unmarked emit is reordered the same way, so the two list
+   their functions in one order (compileWithSites pairs them by place). LEAN_BREAK=hs-duplicate-declarations.
+
+**Proof obligation.** None of a verdict's: both are rewrites of lean's own instrumentation that keep the program's
+meaning (a braced JSX value is the value; a hoisted declaration's binding is the same at every point of the body).
+Pair `duplicate_declarations` (WITNESS; under its break `load failed: Identifier 'fmt' has already been declared`).
+Rule J.1's red is the real file (no small pair puts a meet probe on an attribute): react#35598
+`packages/react-server-dom-webpack/src/__tests__/ReactFlightDOMNode-test.js`, check.mjs replay of
+`describe('ReactFlightDOMNode')#1` in a depth-1 fetch of the PR's commits (lane measure/co/react): base `Debug Failure`
+in 5 s; with J.1 the load reaches `ClientRoot already declared` (J.2); with both the module loads and lane B runs.
