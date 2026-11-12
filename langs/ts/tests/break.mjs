@@ -524,6 +524,8 @@ export const MECHANISMS = {
   'hs-pair-typed-drives': 'exec/run.mjs mountSides handedDraws: a function the unit hands out in what it returns is driven on arguments drawn by its declared parameter types on the pair path too (the break: a fake or a pool value per argument, as before; a handler with a typed context throws at its first guard on both sides and the call below it never runs)',
   // lane hs-drive-handed (pair drive_long_key): a fake path's budget counts a step's name at most 32 characters
   'hs-drive-handed-key-steps': 'exec/fake.mjs pathSize: the 400-character path budget (fake) and the 300-character leaf (answer) count each step\'s name as at most 32 characters, so a member read by a long computed key (one of the unit\'s own length-compared strings) is one step (the break: every character, as before; the drive stops as an unbounded recursion, callback-undriven)',
+  // lane hs-reach-rest (pair search_rendered_props): the input search runs on a rendered unit
+  'hs-reach-rest-rendered': 'exec/run.mjs searchJsx: the input search and its turns run on a rendered unit too (its props are its inputs); under the break a rendered unit gets no input search, as before (lane hs-reach-rest; pair search_rendered_props)',
   // lane hs-drive-budget (pair drive_unknown_input): a parameter the route types unknown or any is drawn by the handed function's own declaration
   'hs-drive-budget-own': 'exec/spec.mjs handedRead ownWhereOpen: a drive argument whose route parameter is typed unknown or any is drawn by the handed function\'s own declared parameter (the break: drawn as any value, as before)',
   // lane hs-drive-handed (pair drive_typed_same_sides): a handed-out function's declared parameters are read once per route
