@@ -470,6 +470,9 @@ export function callbackCalls(shown, trace, env, { others = false } = {}) {
 
 // `extra`: a test file read as the unit's PR-added test (new-tests.mjs): `allow` the test modules it may load, `globals`
 // the runner's globals (describe, it, expect) set on the context, `modules` the runner's own modules ('vitest' and its kin)
+// a package the loader answers with its own model (React and its JSX runtimes), never a handle (lane hs-newunit-world:
+// no test mocks one in its place)
+export const loaderModel = (specifier) => specifier === 'react' || /^react\/jsx(-dev)?-runtime$/.test(specifier);
 export async function loadCandidate(file, env, options, ms, sources = new Map(), extra = {}) {
   const host = sandbox(env, path.dirname(file));
   activeSide = sideOf(path.resolve(file)); // (lane w9g11) the entry's side, for every link of this load
@@ -498,7 +501,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
     fakeNames.add(specifier);
     kind ??= moduleKind(specifier, { declared: true }); kinds.set(specifier, kind);
     noteWorld(env, kind, specifier, 'load', kind === 'builtin' && BUILTIN_MODELLED.has(specifier.startsWith('node:') ? specifier : `node:${specifier}`) ? 'model' : 'handle'); // (lane w9cs) the record's row
-    const value = specifier === 'react' ? host.react : /^react\/jsx(-dev)?-runtime$/.test(specifier) ? host.jsxRuntime : env.module(specifier);
+    const value = loaderModel(specifier) ? (specifier === 'react' ? host.react : host.jsxRuntime) : env.module(specifier);
     const keys = [...new Set(['default', ...names])];
     // (lane w9dj, design/w9dj-link-reads.md) the exports read here are the linker's reads, one set per importer: marked `link` on the trace
     // (fake.mjs record), so no reader tells them from the program's by their position. LEAN_BREAK=w9dj-link-reads: unmarked, as before
