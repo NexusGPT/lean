@@ -136,3 +136,22 @@ in 5 s; with J.1 the load reaches `ClientRoot already declared` (J.2); with both
    Unexpected token ';'`). react#36944's CommitFlamegraphListItem.js, CommitRankedListItem.js and Profiler.js (both
    sides; `measure/scripts/flowcheck.mjs <tree> <file>`: the host text emitted and parsed by V8): base `Unexpected token
    ';'`, head parses.
+
+## Rule M: a moved unit is compared with itself where it was
+
+A removed function whose name the head of its own file imports from another file of the change, where the head
+declares it as a changed unit (react#35986: `getInternalReactConstants` from renderer.js to
+shared/DevToolsFiberInternalReactConstants.js; 447: 32 moved pieces, `measure/moved447.txt`), was two undecided pieces: a
+removed row and a NEW unit with no parent. `movedUnits` (pr.mjs, phase `moved`) gives the new unit's task the parent of
+the file it left as its parent: check.mjs already takes two files (`--parent a --candidate b`), so lane B (and lane A)
+compare the old function in its old place with the new one in its new place; the row stays the new file's (a witness
+is placed on its head lines) and says `movedFrom`; the removed row is `covered-by: <file>::<unit>`.
+A guard keeps lean's loading out of the claim (`sameImports`): every name the unit reads that either file imports is
+imported by both from one module (one package specifier, or relative specifiers naming one file). react#35986's
+`ReactSymbols` is relative in renderer.js and named by the workspace package in the new file; lane B loads the first as
+source and the second as the world, and gave a WITNESS that is lean's, not the program's (a probe run before the
+guard, `measure/repro/mv-runs`): with the guard the unit is NEW and removed, as before.
+**Proof obligation.** The comparison's own (PASS-proved, PASS-bounded, WITNESS), between the two versions of the one
+function the program calls by that name: the head file imports it from where it went, and the names it reads are bound
+to the same modules in both places. Pair `moved_unit` (wrap
+PASS-proved, clamp WITNESS: `n + 0` turns -0 into 0, label kept NEW: its `pad` is ./util in one place, a package in the other); LEAN_BREAK=hs-moved-units: NEW and removed, as before.

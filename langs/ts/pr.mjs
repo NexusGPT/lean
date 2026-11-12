@@ -413,6 +413,71 @@ function removedThroughCallers(rows, files, repo, base, head) {
   }
 }
 
+// (lane hs-load-rest, design/hs-load-rest.md rule M) a moved unit: a removed function (named, top level) whose name the
+// head of its own file imports from another file of this change (`import { f } from './b'`, resolved as a relative
+// import resolves: the extension, a `.js` written for a `.ts`, an index file) whose head declares that unit as a changed
+// unit with its own task. That task compares, as its parent, the removed unit in the parent of the file it left (lane B
+// takes two files: check.mjs --parent a --candidate b): a moved function is its old self in a new place, not new code.
+// Its row stays the new file's (its head lines, where a witness is placed); the removed row is `covered-by` it.
+// LEAN_BREAK=hs-moved-units
+const RESOLVE_EXT = ['', '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts', '/index.ts', '/index.tsx', '/index.js', '/index.jsx'];
+// every name the unit reads that either file imports is imported by both, from one module: one package specifier, or
+// relative specifiers naming one file of the repository (its extension aside). A name bound otherwise in each place
+// would be loaded differently by lane B (a relative import is the repository's source, a package name may be the
+// world's), a difference of lean's loading, not of the program's (react#35986: `ReactSymbols` relative in renderer.js,
+// by the workspace package's name in the file it moved to)
+function sameImports(fromRel, fromFile, toRel, toFile, unit, read) {
+  const imports = (rel, sf) => {
+    const out = new Map();
+    for (const st of sf.statements) {
+      if (!ts.isImportDeclaration(st) || !ts.isStringLiteral(st.moduleSpecifier) || !st.importClause) continue;
+      const spec = st.moduleSpecifier.text;
+      const target = spec.startsWith('.') ? path.posix.normalize(path.posix.join(path.posix.dirname(rel), spec)).replace(/(\/index)?\.[cm]?[jt]sx?$/, '') : spec;
+      const c = st.importClause;
+      if (c.name) out.set(c.name.text, `${target}#default`);
+      if (c.namedBindings && ts.isNamespaceImport(c.namedBindings)) out.set(c.namedBindings.name.text, `${target}#*`);
+      if (c.namedBindings && ts.isNamedImports(c.namedBindings)) for (const el of c.namedBindings.elements) out.set(el.name.text, `${target}#${(el.propertyName ?? el.name).text}`);
+    }
+    return out;
+  };
+  let a, b;
+  try { a = read(fromRel, fs.readFileSync(fromFile, 'utf8')); b = read(toRel, fs.readFileSync(toFile, 'utf8')); } catch { return false; }
+  const ia = imports(fromRel, a), ib = imports(toRel, b);
+  const ua = topLevelFunctions(a).get(unit), ub = topLevelFunctions(b).get(unit);
+  if (!ua || !ub) return false;
+  const names = new Set();
+  const walk = (n) => { if (ts.isIdentifier(n)) names.add(n.text); n.forEachChild(walk); };
+  walk(ua.node); walk(ub.node);
+  for (const n of names) if ((ia.has(n) || ib.has(n)) && ia.get(n) !== ib.get(n)) return false;
+  return true;
+}
+function movedUnits(rows, files, changed) {
+  if (broken('hs-moved-units')) return;
+  const read = (rel, text) => ts.createSourceFile(rel, sourceText(text, rel), ts.ScriptTarget.Latest, true);
+  const byFile = new Map(files.filter((e) => e.headFile && !e.deleted && !e.error && !e.binary && !e.component).map((e) => [e.file, e]));
+  for (const r of rows) {
+    if (r.decision !== 'removed' || r['covered-by'] || r.caller || !/^[A-Za-z_$][\w$]*$/.test(r.unit)) continue;
+    const entry = byFile.get(r.file);
+    if (!entry?.baseFile) continue;
+    let sf;
+    try { sf = read(r.file, fs.readFileSync(entry.headFile, 'utf8')); } catch { continue; }
+    for (const st of sf.statements) {
+      if (!ts.isImportDeclaration(st) || !ts.isStringLiteral(st.moduleSpecifier) || !st.moduleSpecifier.text.startsWith('.') || st.importClause?.isTypeOnly) continue;
+      const named = st.importClause?.namedBindings;
+      if (!named || !ts.isNamedImports(named) || !named.elements.some((el) => !el.isTypeOnly && (el.propertyName ?? el.name).text === r.unit)) continue;
+      const spec = path.posix.normalize(path.posix.join(path.posix.dirname(r.file), st.moduleSpecifier.text));
+      const tries = [...RESOLVE_EXT.map((x) => spec + x), ...(/\.[cm]?js$/.test(spec) ? ['.ts', '.tsx', '.mts', '.cts'].map((x) => spec.replace(/\.[cm]?js$/, x)) : [])];
+      const to = tries.map((t) => byFile.get(t)).find(Boolean);
+      const task = to && to.file !== r.file && changed.find((t) => t.entry.file === to.file && t.u.name === r.unit && !t.u.enclosingUnit && !t.entry.movedFrom);
+      if (!task || !sameImports(r.file, entry.baseFile, to.file, to.headFile, r.unit, read)) continue;
+      task.entry = { ...task.entry, baseFile: entry.baseFile, movedFrom: r.file };
+      r['covered-by'] = `${to.file}::${r.unit}`;
+      r.reason = `present at the parent, absent at the head: moved to ${to.file}, whose ${r.unit} is compared with it`;
+      break;
+    }
+  }
+}
+
 // Read the change set before selection. Files outside code and secret names need no contents.
 function changedFiles(opts, temps, ledger) {
   const { repo, base, head = 'WORKTREE', filesRoot, project = true } = opts;
@@ -955,6 +1020,7 @@ async function prWorker(opts) {
       }
     } });
     phase('removed', null, () => removedThroughCallers(rows, files, repo, base, head));
+    if (!opts.preview) phase('moved', null, () => movedUnits(rows, files, changed)); // (rule M) a moved unit's new task compares the parent's unit where it was
     for (const t of changed) unrun.add(rows[t.index]);
     // a nested row (covered-by) waits: it is committed after its enclosing unit's row holds the verdict it inherits
     for (const row of rows) if (!changed.some(t => rows[t.index] === row) && !(row['covered-by'] && row.decision !== 'removed')) commitArtifact(opts._runDir, taskId(row.file, row.unit), { ...row, coverage: row.coverage === 'pending' ? 'skipped:preview' : row.coverage });
@@ -997,6 +1063,7 @@ async function prWorker(opts) {
         if (row.certificate && !caller && typed.get(rel) && !row.certificate.typed) row.certificate.typed = typed.get(rel);
         if (row.certificate?.values) { const read = valuesRead(row.certificate.values); row.certificate.values = { ...row.certificate.values, file: read.file, from: read.from }; } // the project's file by its name in the checkout, never the temporary copy of a head ref
         if (!caller) row.editIds = rows[index].editIds;
+        if (!caller && entry.movedFrom) row.movedFrom = entry.movedFrom; // (rule M) its parent is the unit it moved from
         const named = (text) => checkoutNamed(text, rel);
         row.reason = named(row.reason);
         if (Array.isArray(row.records)) row.records = row.records.map((r) => (r && typeof r.reason === 'string' ? { ...r, reason: named(r.reason) } : r));

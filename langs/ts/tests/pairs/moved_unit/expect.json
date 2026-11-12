@@ -1,0 +1,45 @@
+{
+ "why": "A moved unit (design/hs-load-rest.md rule M): index.ts's clamp and wrap move to a new file math.ts, which index.ts now imports. A unit of an added file had no parent (NEW, a proposed test at best) and the removed rows were 'lean compares no removed unit'. Now math.ts's clamp and wrap are compared with the parent's clamp and wrap in index.ts (lane B and lane A over two files): wrap is unchanged (PASS-proved); clamp's bound moved from `> 10` to `>= 10` (the same at 10) but its `n + 0` turns -0 into 0: a WITNESS. The two removed rows of index.ts are covered by them. LEAN_BREAK=hs-moved-units: math.ts's units are NEW and index.ts's rows removed, as before. label moves too, but its `pad` is the repository's ./util in index.ts and a package's in math.ts: lane B would load the two differently (source, world), so it is not read as moved: math.ts's label stays NEW and index.ts's label removed.",
+ "prOnly": true,
+ "pr": {
+  "project": "tsconfig.json",
+  "rows": [
+   {
+    "file": "math.ts",
+    "unit": "wrap",
+    "verdict": "PASS-proved"
+   },
+   {
+    "file": "math.ts",
+    "unit": "clamp",
+    "verdict": "WITNESS"
+   },
+   {
+    "file": "index.ts",
+    "unit": "clamp",
+    "notVerdict": "WITNESS",
+    "coverage": "removed",
+    "coveredBy": "math.ts::clamp"
+   },
+   {
+    "file": "index.ts",
+    "unit": "wrap",
+    "notVerdict": "WITNESS",
+    "coverage": "removed",
+    "coveredBy": "math.ts::wrap"
+   },
+   {
+    "file": "math.ts",
+    "unit": "label",
+    "verdict": "NEW"
+   },
+   {
+    "file": "index.ts",
+    "unit": "label",
+    "notVerdict": "WITNESS",
+    "coverage": "removed",
+    "coveredBy": null
+   }
+  ]
+ }
+}
