@@ -34,9 +34,12 @@ Every proposed test of a new unit (a function unit's test, and the module test) 
      factory names only globals (`globalThis`, `Proxy`, `Map`), which babel-plugin-jest-hoist 29 allows
      (ALLOWED_IDENTIFIERS takes every own name of `globalThis`). The module is itself: the factory returns the original.
 2. **A package the install lacks** is mocked with a factory in every test of the unit, the module test included,
-   whether or not a case calls it. "Lacks" means a bare specifier lean linked as a package (kind `package` or
-   `undeclared`, not builtin, not mapped) with no `node_modules/<name>` on the way from the unit's file to the root:
-   the same walk the runner's resolver makes. vitest: the existing `vi.mock(spec, factory)` (handleStub, over the
+   whether or not a case calls it. "Lacks" means a bare specifier the loader linked as a module (never a handle's
+   path, never a runner's module, never one the loader answers with its own model: React's JSX runtime), whose package
+   a manifest on the way up declares, with no `node_modules/<name>` on the way from the unit's file to the root: the
+   same walk the runner's resolver makes. An undeclared specifier stays unmocked: the runner can only meet it through
+   its own config (a moduleNameMapper, a setup file's mock: react's `react-native/Libraries/...`), which a lean mock
+   would override. vitest: the existing `vi.mock(spec, factory)` (handleStub, over the
    original, which does not load). jest: `jest.mock(spec, factory, { virtual: true })`, jest's form for a module it
    cannot resolve. For the module test, the specifiers come from the module's own imports and those of the repository
    files it imports (a static walk). A mock replaces the module graph-wide, so a lacking package two files down fails
