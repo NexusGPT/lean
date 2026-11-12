@@ -3187,6 +3187,10 @@ async function runPairOnce(opts) {
   // observed call ends the phase, never the unit (lateInputs.stop); a stop before it does not keep it from running
   const procMs = () => ((u) => (u.user + u.system) / 1000)(process.cpuUsage());
   const lateLeft = () => { const proc = procMs(), thread = boundNow(), allowance = unitMsAll + (broken('w9ee-reading-bound') ? 0 : crumb.reading * 1000) + crumb.timedOut * ms; return (allowance * TURNS_CEILING - proc) * Math.min(1, thread / Math.max(1, proc)); };
+  // the turns run before the late phase, as with no added source; where the late phase has a source to read (a test
+  // file the harvest found, or a recording), they leave its share free: lateReserve, in the turns' own clock. A unit with
+  // no test file keeps the turns as before
+  const lateReserve = additive && !broken('w9cz-observed') && process.env.LEAN_ADDED_SOURCES !== '0' && ((spec.fixtures?.files?.tests ?? 0) > 0 || opts.recorded) ? unitMsAll * OBSERVED_SHARE : 0;
   const latePhase = async () => {
     if (!additive || broken('w9cz-observed') || process.env.LEAN_ADDED_SOURCES === '0' || extra.full) return null; // LEAN_ADDED_SOURCES=0: a measuring arm, the run with no added source (the draws as they are, the fixture harvest in them)
     const t0 = boundNow(), share = Math.min(unitMsAll * OBSERVED_SHARE, lateLeft()), spent = () => boundNow() - t0;
@@ -3230,7 +3234,6 @@ async function runPairOnce(opts) {
     harnessAsk = ask0; lateInputs.cpuMs = Math.round(spent());
     return null;
   };
-  if (!sawJsx) { const r = await latePhase(); if (r) return r; }
   if (searchResume && !searchLeft() && searchSummary) searchSummary.resumed = { stop: 'every hunk witnessed' }; // (lane hs-unit-cost)
   if (searchResume && (!diffs.length || reach) && searchLeft() && !harnessAsk && !sawJsx && !extra.full && !broken('hs-unreached-budget')) {
     // TURNS_CEILING of the allowance the parent's bound enforces (boundedChild: the unit's seconds, plus lean's own reading
@@ -3238,7 +3241,7 @@ async function runPairOnce(opts) {
     // CPU as that bound counts it (its helper threads inside: at the ceiling in the thread's CPU the process read a
     // quarter more), turned into the thread's clock the search reads by their measured ratio
     const proc = ((u) => (u.user + u.system) / 1000)(process.cpuUsage()), thread = boundNow(), allowance = unitMsAll + (broken('w9ee-reading-bound') ? 0 : crumb.reading * 1000) + crumb.timedOut * ms;
-    const left = broken('cpu-bounds') ? unitMsAll * REACH_CEILING - thread : (allowance * TURNS_CEILING - proc) * Math.min(1, thread / Math.max(1, proc));
+    const left = (broken('cpu-bounds') ? unitMsAll * REACH_CEILING - thread : (allowance * TURNS_CEILING - proc) * Math.min(1, thread / Math.max(1, proc))) - lateReserve;
     if (left > 2 * meanDraw && left > 0) {
       step('unreached turns');
       let r = null;
@@ -3246,6 +3249,7 @@ async function runPairOnce(opts) {
       if (r) await searchResume.take(r);
     } else if (searchSummary) searchSummary.resumed = { stop: 'no time left for a turn' };
   }
+  if (!sawJsx) { const r = await latePhase(); if (r) return r; } // (lane hs-inputs-additive) past the turns, in the share they left it
   // the witness lane B leads with (design/w9i-reach.md): the first found, unless the search found one whose difference
   // shows at a changed statement no draw completed (a part of the change only the search ran); then the first such
   if (reach && diffs.length > 1) {

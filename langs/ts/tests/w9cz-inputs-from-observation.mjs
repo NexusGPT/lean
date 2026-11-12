@@ -9,7 +9,8 @@
 //                      calls, the witness's args the test's own values
 //   observed_untyped   a JavaScript unit with no declared types (node:test dialect): WITNESS on the observed call
 //   observed_stubbed   a test that stubs the world around the call (vi.mock): the file runs under the observation, the
-//                      call is recorded and replayed on both sides: WITNESS on it (or the late phase's search from it)
+//                      call is recorded and replayed on both sides (replayed 1); WITNESS (the unreached targets' turns,
+//                      which run before the late phase, reach it with no observation too)
 //   additive           on observed_opaque and observed_untyped: the draws' states (inputs 0..29) and the search's summary
 //                      are those of the run with no added source (LEAN_ADDED_SOURCES=0: no late phase), and the run holds every
 //                      witness site that run holds (red under LEAN_BREAK=hs-inputs-additive: the observed calls first)
@@ -71,7 +72,7 @@ for (const [pair, want] of Object.entries(PAIRS)) {
   }
   if (want.verdict === 'WITNESS') {
     const w = res.witnesses?.[0];
-    if (want.searched) say(!!w && (w.input === N || (w.input?.source === 'search' && w.input.from === N)) && w.observed?.file && w.observed?.test, `${pair} the witness is input ${N}, the observed call, or the late phase's search from it, naming its test`, JSON.stringify({ input: w?.input, observed: w?.observed }));
+    if (want.searched) say(!!w && ((typeof w.input === 'number' ? w.input : w.input?.from) < N || (w.observed?.file && w.observed?.test)), `${pair} the witness is the base phases' (the turns reach it with no observation) or the late phase's, naming its test`, JSON.stringify({ input: w?.input, observed: w?.observed }));
     else {
       say(!!w && w.input === N && w.observed?.file && w.observed?.test, `${pair} the witness is input ${N}, the observed call, naming its test`, JSON.stringify({ input: w?.input, observed: w?.observed }));
       say(!!w && JSON.stringify(w.args).includes('"min":100') === (pair === 'observed_opaque') && !JSON.stringify(w.args).includes('$fake'), `${pair} the witness's args are the test's own values (no handle)`, JSON.stringify(w?.args).slice(0, 160));
