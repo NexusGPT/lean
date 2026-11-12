@@ -48,3 +48,20 @@ object `import.meta` carries `url`, `filename`, `dirname`). LEAN_BREAK=hs-meta-p
 in, the verdict was lean's: pair `meta_paths` (lane B) is PASS-bounded, and under the break a false WITNESS (the parent
 throws on undefined where the candidate does not); pair `meta_paths_new_unit` is NEW, and under the break `ASK(fake
 answering at module evaluation): The "path" argument ...`, immich's stop.
+
+## Rule F4: type arguments of a call in a Flow file
+
+`createContext<T>(v)`, `new Promise<T>(f)`, `useRef<T | null>(null)`: TypeScript's parser reads no type arguments in a
+JavaScript file and takes `(createContext < T) > (v)`, two comparisons, with no diagnostic, so the reading (which acts
+only where the parse fails) never met them. Lane B emits a script under a `.ts` name and read the call; the new-unit
+loader emits under the file's own name and evaluated `false` where the program has a call: every React devtools context
+(`X.displayName = 'X'` on that `false`: `Cannot create property 'displayName' on boolean 'false'`) stopped the load of
+every new unit importing one (react#36944 ProfilerSearchInput.js, after F1-F3 let its graph parse). The two loaders
+now read one text. A file is Flow's when its leading comment says `@flow`/`@noflow`, or the reading found Flow syntax in
+it; a `<` written against the callee (a name, a member, `new C`) whose group reads as Flow types up to a `>` before `(`
+is blanked with its group, and the text must still parse whole. LEAN_BREAK=hs-flow-call-type-args.
+
+**Measured.** React's 1810 `.js` files: Flow's parser (hermes) finds 283 type argument lists of calls; lean's text kept
+129 of them in 70 files before, 0 after (`measure/scripts/typeargs.mjs`); the oracle: 335 files changed, 0 with a code
+character blanked. Pair `flow_call_type_args` (new unit NEW; under the break `ASK(module evaluation): Cannot create
+property 'label' on boolean 'false'`).

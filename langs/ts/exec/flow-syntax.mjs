@@ -331,6 +331,34 @@ export function flowReading(text) {
     for (const [from, to] of kept.reverse()) { out = blank(out, from, to); blanked++; }
     if (kept.length) sf = parse(out);
   }
+  // (lane hs-cov-load, design/hs-cov-load.md rule F4) type arguments of a call or a construction (`createContext<T>(v)`,
+  // `new Promise<T>(f)`, `useRef<T | null>(null)`) in a Flow file. TypeScript's parser reads no type arguments in a
+  // JavaScript file: it reads `(createContext < T) > (v)`, two comparisons, with no diagnostic, so the reading above never
+  // met them, and the module evaluated `false` where the program has a call (React's devtools contexts: `Cannot create
+  // property 'displayName' on boolean 'false'`). Flow's parser and Babel's Flow syntax read a call. A file is Flow's when
+  // its leading comment says `@flow` / `@noflow`, or when the reading above found Flow syntax in it. A `<` written against
+  // the callee (a name, a member, `new C`) whose group reads whole as Flow types and ends at a `>` before `(` is blanked
+  // with its group; the text must still parse whole. LEAN_BREAK=hs-flow-call-type-args: kept, as before
+  if (!broken('hs-flow-call-type-args') && (blanked > 0 || /@(?:no)?flow\b/.test(text.slice(0, sf.statements[0]?.getStart(sf) ?? 0)))) {
+    const sites = [];
+    const callee = (n) => ts.isIdentifier(n) || ts.isPropertyAccessExpression(n) || (ts.isNewExpression(n) && !n.arguments);
+    const visit = (n) => {
+      if (ts.isBinaryExpression(n) && n.operatorToken.kind === K.LessThanToken && callee(n.left) && n.left.end === n.operatorToken.getStart(sf)) {
+        const lt = n.operatorToken.getStart(sf), r = tokens(out, lt); r.next();
+        let end = -1;
+        for (let k = 0; k < 64; k++) { if (readType(r) < 0) break; if (r.tok.kind === K.CommaToken) r.next(); if (r.tok.kind === K.GreaterThanToken) { end = r.tok.end; r.next(); break; } }
+        if (end > 0 && r.tok.kind === K.OpenParenToken) sites.push([lt, end]);
+      }
+      ts.forEachChild(n, visit);
+    };
+    visit(sf);
+    if (sites.length) {
+      let next = out;
+      for (const [from, to] of sites.sort((a, b) => b[0] - a[0])) next = blank(next, from, to);
+      const sf2 = parse(next);
+      if (!failures(sf2).length) { out = next; sf = sf2; blanked += sites.length; }
+    }
+  }
   // (lane hs-edits-outside2) a statement with a `declare` modifier: JavaScript has none, TypeScript reads it in a
   // JavaScript file only to report it, and Flow reads it as a declaration of types (`declare export default (c: Config)
   // => API;`, `declare function f(x: T): U;`), which its stripper removes. TypeScript's parser takes some such statements
@@ -339,7 +367,7 @@ export function flowReading(text) {
   if (!broken('hs-flow-declare')) {
     const declared = sf.statements.filter((st) => st.modifiers?.some((m) => m.kind === K.DeclareKeyword));
     for (const st of declared.reverse()) { out = blank(out, st.getStart(sf), st.end); blanked++; }
-    if (declared.length && parse(out).parseDiagnostics.length) return { text, whole: false, blanked, stuck: { at: declared[0].getStart(sf), message: 'a declare statement blanked leaves a text that does not parse' } };
+    if (declared.length && failures(parse(out)).length) return { text, whole: false, blanked, stuck: { at: declared[0].getStart(sf), message: 'a declare statement blanked leaves a text that does not parse' } };
   }
   return { text: out, whole: true, blanked };
 }
