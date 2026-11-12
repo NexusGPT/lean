@@ -1,0 +1,17 @@
+{
+ "why": "Lane hs-drive-handed. makeScore hands out a function of a named parameter type; the edit reorders a sum. spec.mjs handedParams read the route again on every call, and its second reading named the type by its ref where the first inlined the record: the parent's side, mounted first, drove the function on a drawn record and the candidate's on a handle, so the two outcomes differed by lean's draws alone (a false WITNESS). Now a route is read once and both sides draw the same arguments.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "makeScore": "PASS-bounded"
+ },
+ "break": [
+  {
+   "mechanism": "hs-drive-handed-once",
+   "b": {
+    "makeScore": "WITNESS"
+   }
+  }
+ ]
+}

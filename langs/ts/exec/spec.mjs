@@ -719,7 +719,19 @@ export function specOf(file, unitName, opts = {}) {
       return Object.defineProperty({ name: here[0].name, optional: ps.some((p) => !p || p.optional), spec: specs.length === 1 ? specs[0] : { kind: 'union', options: specs, prefer: 0 } }, 'admits', { value: admits.length === 1 ? admits[0] : { kind: 'union', options: admits } });
     });
   };
+  // (lane hs-drive-handed, design/hs-drive-handed.md) one answer per route: `spec` names a type it has read already by
+  // its ref, so a second reading of the same route answered `{ kind: 'ref' }` where the first inlined the record, and the
+  // side mounted first (the parent) drew a typed value where the other drew a handle: the two sides drove one function
+  // on different arguments, a difference of lean's draws and not of the code. LEAN_BREAK=hs-drive-handed-once: each call
+  // reads the route again, as before
+  const handedAnswers = new Map();
   const handedParams = (route, hint = null) => {
+    if (broken('hs-drive-handed-once')) return handedRead(route, hint);
+    const key = JSON.stringify(route.map((x) => (x === HANDED_CALL ? { call: true } : x))) + '|' + (typeof hint === 'function' ? functionKey(hint) : typeof hint === 'string' ? hint : '');
+    if (!handedAnswers.has(key)) handedAnswers.set(key, handedRead(route, hint));
+    return handedAnswers.get(key);
+  };
+  const handedRead = (route, hint = null) => {
     try {
       let t = awaitedOf(checker.getSignatureFromDeclaration(u.fn).getReturnType());
       for (const step of route) {
