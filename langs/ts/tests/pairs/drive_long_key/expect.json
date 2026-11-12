@@ -1,0 +1,17 @@
+{
+ "why": "Lane hs-drive-handed. makeReader hands out a reader that reads its request by the unit's key and rounds a number only for a key longer than 500 characters. lean draws that key from the unit's own length-compared strings ('x' repeated 499..501 times), so the read `req[field]` is a fake path of one step but over 400 characters: the path budget, a character count standing for a walk's steps, stopped every such drive as an unbounded recursion (an undriven callback, undecided: PASS-bounded). Now a step's name counts at most 32 characters of the budget: the drive runs and the rounding differs.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "makeReader": "WITNESS"
+ },
+ "break": [
+  {
+   "mechanism": "hs-drive-handed-key-steps",
+   "b": {
+    "makeReader": "PASS-bounded"
+   }
+  }
+ ]
+}

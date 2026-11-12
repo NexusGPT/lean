@@ -51,6 +51,12 @@ export function declaredArgs(kinds, args) {
 }
 const EMPTY_LIST = Symbol('an empty list');
 const depthOf = (path) => (path.match(/[.\[(]/g) || []).length;
+// (lane hs-drive-handed, design/hs-drive-handed.md) the size of a path for its budgets: its characters, a step's name
+// counted as at most KEY_CHARS of them. The budgets stand for a walk's steps (a recursion, a chain that never ends); a
+// member read by a computed key (`req[counter.name]`, the key one of the unit's own long strings, `'x'.repeat(1000)`) is
+// one step whatever its name's length. LEAN_BREAK=hs-drive-handed-key-steps: every character, as before
+const KEY_CHARS = 32;
+const pathSize = (path) => (broken('hs-drive-handed-key-steps') ? path.length : path.replace(/[^.\[(]{33,}/g, (m) => m.slice(0, KEY_CHARS)).length);
 // (lane w9bs) the depth, and the path length, past which a member the world answers is null (answer): above any chain of
 // reads a unit writes out, below the path budget (fake: 400 characters), so a walk ends at a leaf before the budget stops
 // the input. LEAN_BREAK=fake-finite-depth
@@ -308,7 +314,7 @@ export class Environment {
     { const v = this.meetOf(path); if (v !== undefined) { this.cache.set(path, v); if (!isReading()) this.answered.push({ path, kind: worldKind(v) }); (this.untyped ??= new Set()).add(path); return v; } } // (lane hs-writer-meets) a read the unit compares with a value, on the writer's draws: that value (meetOf), a callback handle's member too
     if (this.loading || (path.startsWith('module:') && !path.includes('('))) return this.fake(path);
     if (path.startsWith('drive#')) return this.drawn(path); // a read through a drive's argument draws like the argument
-    const leaf = (depthOf(path) > FAKE_DEPTH || path.length > FAKE_PATH) && !broken('fake-finite-depth'); // (lane w9bs) a fake tree is finite, as its lists are (listSize): past FAKE_DEPTH reads a member is a leaf (null), on every input, so a walk along the world's links (`n = n.parentNode || n.host`) ends there, not at the path budget
+    const leaf = (depthOf(path) > FAKE_DEPTH || pathSize(path) > FAKE_PATH) && !broken('fake-finite-depth'); // (lane w9bs) a fake tree is finite, as its lists are (listSize): past FAKE_DEPTH reads a member is a leaf (null), on every input, so a walk along the world's links (`n = n.parentNode || n.host`) ends there, not at the path budget
     if (this.world) { const m = path.match(/\.([A-Za-z_$][\w$]*)$/); const v = this.edited(path, m && this.world.keys.has(m[1]) ? this.world.keys.get(m[1]) : leaf ? null : this.fake(path)); this.cache.set(path, v); (this.untyped ??= new Set()).add(path); return v; } // a full-world input: every read a handle, a field named like a key the caller passed holds that key
     const h = createHash('sha256').update(`${this.drawSeed}:answer:${path}`).digest();
     const u = h.readUInt32BE(0) / 4294967296;
@@ -416,7 +422,7 @@ export class Environment {
   // `shape` (lane w9ed, design/w9ed-stand-in-shape.md): 'object' for a handle drawn for a declared object type
   // (declared.mjs standInShape), else the handle as before: a callable proxy
   fake(path, tspec = null, shape = null) {
-    if (path.length > 400) throw new BudgetError('a fake path longer than 400 characters (unbounded recursion through the environment)');
+    if (pathSize(path) > 400) throw new BudgetError('a fake path longer than 400 characters (unbounded recursion through the environment)');
     if (tspec?.module) { const lib = libraryTypeFake(this, path, tspec); if (lib) return lib; } // a value of a library type a model knows (exec/fakes/lib, design/w2d-library-rows.md): the model over this proxy
     const key = path;
     if (this.cache.has(key)) return this.cache.get(key);
