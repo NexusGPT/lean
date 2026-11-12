@@ -11,7 +11,7 @@
 // gives the same two observations.
 import path from 'node:path';
 import { ts, topLevelFunctions } from '../common.mjs';
-import { makeRng, reading } from './fake.mjs';
+import { makeRng, reading, objectMeetOf } from './fake.mjs';
 import { elementDraw } from './gen.mjs';
 import { fits } from './spec.mjs';
 import { pathKey, comparedTable, changedConversions, lookupOf } from './compared.mjs';
@@ -848,6 +848,12 @@ const MEET_KEYS = 3; // a collection's first primitive keys or elements a lookup
 const isHandle = (x) => !!x && (typeof x === 'object' || typeof x === 'function') && x.__isFake === true;
 export function meetPairOf(held, v) {
   if (held && typeof held === 'object' && held.collection) { // a lookup: the argument may take a primitive key; a key the world answered as a handle may be the argument
+    // (lane hs-reach-chains, design/hs-reach-chains.md) an object met in a lookup: the argument a handle the world
+    // answered (`path.indexOf(handled_at)`, `seen.has(node)`) that the collection does not hold, the collection holding
+    // objects the run holds (the receiver, an input's handle, an element the world answered): the world's answer at the
+    // argument's path may be one of those very objects (`refs`, by their paths; worldMeetChanges `ref:`), so a lookup by
+    // identity finds it, at the place the object has there. LEAN_BREAK=hs-reach-chains-object-meets: none
+    if (isHandle(v)) return objectMeetOf(v, held.keys);
     if (!meetPrimitive(v) || held.has(v)) return null;
     const ks = [], at = []; for (const k of held.keys) { if (meetPrimitive(k) && !Object.is(k, v) && ks.length < MEET_KEYS) ks.push(k); else if (isHandle(k) && at.length < MEET_KEYS) at.push(String(k.__fakePath)); }
     const out = [...(ks.length ? [{ a: v, bs: ks, lookup: true }] : []), ...at.map((p) => ({ a: undefined, at: p, bs: [v], lookup: true })), ...(!held.keys.length && v !== null && v !== undefined && !broken('hs-meet-callees') ? [{ a: v, bs: [], lookup: true, empty: true }] : [])]; // (lane hs-meet-callees) an empty collection: its argument is what an empty list of the world may hold (worldListChanges)
@@ -917,6 +923,10 @@ export function worldMeetChanges(...a) { return reading(() => worldMeetRead(...a
 function worldMeetRead(leaves, meets, varied = new Set(), parsed = null) {
   const out = [], add = (at, b) => { if (!out.some((c) => JSON.stringify(c.at) === JSON.stringify(at) && Object.is(c.value, b))) out.push({ at, op: 'world', value: b, tier: MEET_TIER + 1, meet: true }); };
   for (const m of meets) if (m.at !== undefined && varied.has(m.at)) for (const b of m.bs) add(['world', m.at], b);
+  // (lane hs-reach-chains) an object met in a lookup (fake.mjs objectMeetOf): an answer of the world on either side the
+  // very object on the other (fake.mjs answer `ref:<path>`): an element the argument, the argument an element
+  const refTo = (p, r) => { if (varied.has(p) && p !== r && !out.some((c) => c.at[1] === p && c.value === `ref:${r}`)) out.push({ at: ['world', p], op: 'world-kind', value: `ref:${r}`, tier: MEET_TIER + 1, meet: true }); };
+  for (const m of meets) if (m.refs) { for (const e of m.into) refTo(e, m.ref); for (const r of m.refs) refTo(m.at, r); }
   const parsedAt = parsed?.keys?.length && parsed.strings?.length && !broken('hs-member-search-parsed-world') ? new Set(parsed.keys) : null;
   for (const { path: p, keys, value } of leaves) {
     const untyped = !keys.length && varied.has(p);
@@ -1275,6 +1285,11 @@ function changesRead(inputs, params, defs, lits, { maxDepth = 5, aware = true, l
     if (v === null || v === undefined) { if (shapeless(s)) for (const m of memberKeys) { const o = { [m.key]: memberValue(m.values[0]) }; if (fits(s, o, defs)) out.push({ at, op: 'set', value: o, tier: MEET_TIER, member: true }); } // (lane w9g32) and every compared key at once: a chain of tests (`a && b && c`) holds only when each member does
       if (shapeless(s) && memberKeys.length > 1 && !broken('w9g32-members-together')) { const o = Object.fromEntries(memberKeys.map((m) => [m.key, memberValue(m.values[0])])); if (fits(s, o, defs)) out.push({ at, op: 'set', value: o, tier: MEET_TIER, member: true, together: true }); }
       return; }
+    // (lane hs-planted-reach, design/hs-planted-reach.md) a handle the input holds (an interface, a class lean fakes): its
+    // compared member is the world's answer at the member's path (`texture.isCompressedTexture === true`: a flag a
+    // subclass sets, which the declared type does not name), set to each deciding value, in the meets' tier; fake.mjs
+    // reads a member the type does not declare through the search's edits. LEAN_BREAK=hs-planted-reach-handle-members: none
+    if (isHandle(v) && handles && !broken('hs-planted-reach-handle-members')) { for (const m of memberKeys) for (const x of m.values.slice(0, 2)) if (x === null || ['string', 'number', 'boolean'].includes(typeof x)) out.push({ at: ['world', `${String(v.__fakePath)}.${m.key}`], op: 'world', value: x, tier: MEET_TIER, member: true }); return; }
     if (!isPlain(v)) return;
     for (const m of memberKeys) {
       const fld = rec?.fields && Object.hasOwn(rec.fields, m.key) ? rec.fields[m.key] : null;
