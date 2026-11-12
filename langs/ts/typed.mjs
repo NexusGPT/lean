@@ -90,39 +90,6 @@ function emitted(program, sf) {
 }
 
 // the hash of a file's emit in a program, computed once per program
-// (lane hs-cov-units, design/hs-cov-units.md rule N) a change no other file's emit can read. TypeScript's emit of a file
-// reads another file only for whether a name it imports or re-exports is a value (import elision), a const enum's
-// values, and, under emitDecoratorMetadata, the kind of the types a decorated declaration names (`design:type`: String,
-// Number, Boolean, Array, Function, a class, else Object). A change of a TypeScript file that leaves every other
-// statement as it was and touches only type-only imports and the bodies of interfaces and type aliases (the same names
-// with the same modifiers on both sides, an interface's heritage unchanged, an alias's type an object type literal on
-// both sides, no call or construct signature in either) adds, removes and makes a value of no name, holds no enum, and
-// leaves every type it declares an object type with no signature, whose metadata kind is Object on both sides: it
-// reaches its own file's emit alone. LEAN_BREAK=hs-types-channels: the whole reach is read, as before
-const errorsIn = (p, abs) => { const sf = p.getSourceFile(abs); return sf ? [...p.getSyntacticDiagnostics(sf), ...p.getSemanticDiagnostics(sf)].filter((d) => d.category === ts.DiagnosticCategory.Error).length : 0; };
-function ownChannelOnly(rel, before, after) {
-  if (broken('hs-types-channels') || !/\.[cm]?tsx?$/.test(rel) || /\.d\.[cm]?ts$/.test(rel) || before == null || after == null) return false;
-  const a = ts.createSourceFile(rel, before, ts.ScriptTarget.Latest, true), b = ts.createSourceFile(rel, after, ts.ScriptTarget.Latest, true);
-  if (a.parseDiagnostics?.length || b.parseDiagnostics?.length) return false;
-  const typeImport = (n) => ts.isImportDeclaration(n) && !!n.importClause?.isTypeOnly;
-  const typeDecl = (n) => ts.isInterfaceDeclaration(n) || ts.isTypeAliasDeclaration(n);
-  const rest = (sf) => sf.statements.filter((n) => !typeImport(n) && !typeDecl(n)).map((n) => n.getText(sf));
-  const ra = rest(a), rb = rest(b);
-  if (ra.length !== rb.length || ra.some((t, i) => t !== rb[i])) return false;
-  const signed = (members) => members.some((m) => ts.isCallSignatureDeclaration(m) || ts.isConstructSignatureDeclaration(m));
-  const decls = (sf) => {
-    const out = new Map();
-    for (const n of sf.statements.filter(typeDecl)) {
-      if (ts.isTypeAliasDeclaration(n) ? !ts.isTypeLiteralNode(n.type) || signed(n.type.members) : signed(n.members)) return null; // a kind other than Object
-      const k = `${n.kind}:${n.name.text}:${(n.modifiers ?? []).map((m) => m.getText(sf)).join(' ')}:${ts.isInterfaceDeclaration(n) ? (n.heritageClauses ?? []).map((h) => h.getText(sf)).join(' ') : ''}`;
-      out.set(k, [...(out.get(k) ?? []), n.getText(sf)]);
-    }
-    return out;
-  };
-  const da = decls(a), db = decls(b);
-  if (!da || !db || da.size !== db.size || [...da.keys()].some((k) => !db.has(k) || da.get(k).length !== db.get(k).length)) return false;
-  return before !== after;
-}
 const emitHashes = new WeakMap();
 function emitHash(program, abs) {
   if (!emitHashes.has(program)) emitHashes.set(program, new Map());
@@ -333,13 +300,6 @@ function ownFirst({ options, roots, list, decide = list, texts, root, cfg, out, 
     if (addedReverts(c)) { pending.push(c); continue; } // (lane hs-new-code) an added file's own text is read by the full reading
     if (c.parent === null || c.head === null) { out.set(c.rel, { equal: false, reason: c.parent === null ? 'added file: no parent emit' : 'deleted file: no head emit' }); continue; }
     const pe = ownEmit(parent, c.abs), he = ownEmit(head, c.abs);
-    // (rule N) a change no other file's emit reads, its own emit byte-equal: erased, on this file's emit alone
-    if (pe !== null && pe === he && ownChannelOnly(c.rel, c.parent, c.head)) {
-      out.set(c.rel, { equal: true, emitted: { parent: hash(pe), head: hash(he) }, files: 1, own: true, channels: true, differs: [], unchangedDiffers: [], errors: { parent: errorsIn(parent, c.abs), head: errorsIn(head, c.abs) },
-        project: cfg ? path.relative(root, cfg).split(path.sep).join('/') : null,
-        options: { module: options.module ?? null, target: options.target ?? null, emitDecoratorMetadata: !!options.emitDecoratorMetadata, isolatedModules: !!options.isolatedModules, verbatimModuleSyntax: !!options.verbatimModuleSyntax } });
-      continue;
-    }
     if (pe === null || he === null || pe === he) { pending.push(c); continue; }
     const units = {};
     let open = false;
@@ -365,7 +325,6 @@ export function typedReason(t, unit = null) {
   if (t.added && unit && t.units?.[unit]?.equal) return `new file: its type declarations emit no JavaScript: the head emitted without them is byte-equal to the head's in every file that reads them (${t.files} file(s) read: this file and every file that imports it)`;
   if (t.added) return `new file: no parent emit to compare with${unit && t.units?.[unit] ? `; without this unit's text the emit differs in ${t.units[unit].differs.slice(0, 3).join(', ')}` : ''}`;
   if (unit && t.units?.[unit]?.equal) return `this unit's own change is erased by the compiler: the head emitted with this unit's parent text is byte-equal to the head's (${t.files} file(s) read); the file's emit differs elsewhere (${t.differs.slice(0, 3).join(', ')})`;
-  if (t.equal && t.channels) return `the emitted JavaScript of this file is byte-equal on both sides, and its change reaches no other file's emit (it touches only type-only imports and the bodies of interfaces and object type aliases: no name added, removed or made a value, no enum, every type's decorator metadata Object on both sides)${t.errors.head > t.errors.parent ? `; the head has ${t.errors.head - t.errors.parent} more type error(s) in this file` : ''}`;
   if (t.equal) return `the emitted JavaScript is byte-equal on both sides (${t.files} file(s) read: this file and every file whose emit its types can reach); the change is erased by the compiler${t.errors.head > t.errors.parent ? `; the head has ${t.errors.head - t.errors.parent} more type error(s) in this file` : ''}`;
   if (t.differs?.length) return `the emitted JavaScript differs in ${t.differs.slice(0, 3).join(', ')}${t.differs.length > 3 ? ` and ${t.differs.length - 3} more` : ''}${t.unchangedDiffers?.length ? `; ${t.unchangedDiffers.slice(0, 3).join(', ')} unchanged: its emit reads this change's types` : ''}`;
   return t.reason ?? 'the typed reading made no decision';
