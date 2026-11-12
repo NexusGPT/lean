@@ -100,8 +100,11 @@ function sideProgram(options, roots, texts, oldProgram) {
 // of what the next files read. `release` lets the program go once its last reader has its answer (the parent after the
 // files' readings; the head's checker before the units, which read its hashes and its trees alone).
 // LEAN_BREAK=hs-typed-checker: one program per side for the whole reading, the parent kept to the end of the group, each
-// head emit read again by the units, as before (tests/hs-typed-memory.mjs)
-export const TYPED_CHECK_CHARS = Number(process.env.LEAN_TYPED_CHECK_CHARS) || 4_000_000;
+// head emit read again by the units, as before (tests/hs-typed-memory.mjs). The bound weighs memory against the re-checks
+// a renewal costs, which the typed reading's share of the budget pays: on n8n#42224's whole run at 3,000 CPU s, 4 M
+// characters held the worker to 11.4 GB but read the cli file in 339 s wall (102 s unbounded); 8 M held it to 12.9 GB in
+// 115 s (design/hs-typed-memory.md)
+export const TYPED_CHECK_CHARS = Number(process.env.LEAN_TYPED_CHECK_CHARS) || 8_000_000;
 export const typedRenewals = { renewed: 0 }; // the suite's check of the bound (tests/hs-typed-memory.mjs)
 function sideReader(options, roots, texts, program) {
   const bounded = !broken('hs-typed-checker');
