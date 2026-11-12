@@ -2955,7 +2955,7 @@ async function runPairOnce(opts) {
         if (j >= 0) inputs = plan.draw(j, env);
         else { // (lane w9cz) an observed call: its values revived on this side, its receiver's fields set on the side's receiver, the world entered as for a draw
           const call = callOf(i), classes = classesOf(env);
-          if (call.template) inputs = applyCallTemplate(plan.draw(call.draw, env), spec, call.template, makeRng(seed * 7919 + n + i)); // (lane hs-fixture-inputs) a test's call written in its file: a draw with its literal arguments
+          if (call.template) inputs = applyCallTemplate(plan.draw(call.draw, env), spec, call.template, makeRng(seed * 7919 + n + seedOf(i))); // (lane hs-fixture-inputs) a test's call written in its file: a draw with its literal arguments
           else {
           inputs = reviveCall(call, env, spec, i, classes);
           if (spec.isMethod && call.this && u.receiver) fillReceiver(u.receiver, call.this, env, `obs#${i}`, classes);
