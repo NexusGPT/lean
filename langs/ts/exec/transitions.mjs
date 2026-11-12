@@ -4,6 +4,7 @@
 // table is the claim. The recorder patches the HOST prototypes, which the sandbox shares (run.mjs passes the host's
 // Array, Map, Set and Object into the vm context), and restores them in `finally`; it never calls a patched method
 // itself, so the harness's own arrays are unaffected while the window is open.
+import { broken } from '../break.mjs';
 const ORIGINALS = [];
 let inside = false; // the recorder's own bookkeeping (the keep filter, the snapshots) may call a patched method: such a call passes through, never recorded, never recursed into
 const ids = new WeakMap(); let nextId = 1;
@@ -40,19 +41,42 @@ const isSetLike = (x) => tag(x) === '[object Set]';
 // arrays (the fakes, the renderer, the graph) never enter the record set while the window is open.
 const TRACE_FILE = new URL('./callee-trace.mjs', import.meta.url).pathname; // the call-site recorder of the callee facts (callee-trace.mjs): a built-in called through it is still the unit's call
 const FRAME = /\((.*?):\d+:\d+\)\s*$|at (\S+?):\d+:\d+\s*$/; // `at fn (file:line:col)` or `at file:line:col`; a native builtin prints `(<anonymous>)` and has no file
+// (lane hs-unit-load, design/hs-unit-load.md) the trace is read as call sites and each line is formatted only when the
+// search reaches it: node's default formatting writes every frame `    at ${callsite}` after the error's own line, and
+// the search reads the lines in order and stops at the first with a file, almost always the first (the recorder's own
+// caller, a harness file or a loaded one). The same ten frames, each line the same text, the same file found. Taken only
+// while Error.prepareStackTrace is node's own (another would format the trace its own way) and source maps are off (they
+// rewrite the lines): otherwise the text as before.
+// Formatting every frame of every trace was a sixth of a lane B worker's CPU (every built-in call of the harness's while
+// a window is open). LEAN_BREAK=hs-unit-short-trace: the whole trace formatted at every call, as before
+export const traceCounts = { sites: 0, text: 0 }; // the traces read, by form (tests/hs-unit-load.mjs)
+const fileOfLine = (line) => { const m = FRAME.exec(line); if (!m) return null; const f = m[1] ?? m[2]; const file = f && f.startsWith('file://') ? f.slice(7) : f; return file && file !== '<anonymous>' && !file.startsWith('node:') && file !== TRACE_FILE ? file : null; };
+const asSites = (_, sites) => sites;
+const NODE_PREPARE = Error.prepareStackTrace; // node's own formatter, set before any code of lean's runs
+let sitesOn = true; // read off the break list once per window (startRecording), never per call
 const callerFile = (skip) => {
   const lim = Error.stackTraceLimit; Error.stackTraceLimit = 10;
+  if (sitesOn && Error.prepareStackTrace === NODE_PREPARE && !process.sourceMapsEnabled) {
+    traceCounts.sites++;
+    const o = {}; Error.prepareStackTrace = asSites;
+    let sites; try { Error.captureStackTrace(o, skip); sites = o.stack; } finally { Error.prepareStackTrace = NODE_PREPARE; Error.stackTraceLimit = lim; }
+    if (!Array.isArray(sites)) return null;
+    for (let k = 0; k < sites.length; k++) { const file = fileOfLine(`    at ${sites[k]}`); if (file) return file; }
+    return null;
+  }
+  traceCounts.text++;
   const o = {}; Error.captureStackTrace(o, skip); const text = o.stack; // the string form: a prepareStackTrace override would also format every other error raised in the window
   Error.stackTraceLimit = lim;
   if (typeof text !== 'string') return null;
   let i = text.indexOf('\n');
-  while (i >= 0) { const j = text.indexOf('\n', i + 1); const line = j >= 0 ? text.slice(i + 1, j) : text.slice(i + 1); const m = FRAME.exec(line); if (m) { const f = m[1] ?? m[2]; const file = f && f.startsWith('file://') ? f.slice(7) : f; if (file && file !== '<anonymous>' && !file.startsWith('node:') && file !== TRACE_FILE) return file; } i = j; }
+  while (i >= 0) { const j = text.indexOf('\n', i + 1); const line = j >= 0 ? text.slice(i + 1, j) : text.slice(i + 1); const file = fileOfLine(line); if (file) return file; i = j; }
   return null;
 };
 let active = null; // the open window: { records, keep }, so a realm created inside it (a vm context for a fresh mount) can join
 export function startRecording(records, realm = { Array, Map, Set, Object }, { keep = null, site = null } = {}) {
   inside = false; // a vm timeout terminates execution without running finally blocks: a window opens with the guard down, whatever the last one left
   active = { records, keep, site };
+  sitesOn = !broken('hs-unit-short-trace');
   patchRealm(realm, records, keep);
 }
 // A vm context has its own intrinsic Array and Object: an array literal or a slice made inside it uses the context's
