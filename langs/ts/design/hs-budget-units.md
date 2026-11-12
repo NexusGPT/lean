@@ -1,7 +1,7 @@
 # A pull request of many units inside its time budget (lane hs-budget-units)
 
 pr.mjs stops at `--time-budget` (1,200 CPU seconds of its process group under the checker's 1,800) and every unit not
-begun reads `skipped:budget` ("not reached"). Two mechanisms, each with its break row.
+begun reads `skipped:budget` ("not reached"). One mechanism landed, with its break row; one built, measured wrong and taken back.
 
 ## What the census said (machine 3, `/root/lanes/hs-budget-units/runs/census1`)
 
@@ -31,22 +31,24 @@ as before. `LEAN_BREAK=hs-budget-witness-interface`.
 What proves it wrong: a row whose lane B is WITNESS and whose verdict before was ASK:interface (or a mapped WITNESS
 with a different certificate) that now reads a plain WITNESS. The bench arms list every changed row.
 
-## Mechanism 2: two passes (pr.mjs firstPassSeconds, exec/run.mjs firstPass)
+## Mechanism 2, built and taken back: two passes (6fa7c2ff09, 59b9743e47; reverted)
 
-When the budget left at the first unit, shared over the units, gives each less than its bound, every unit runs first
-under a cap: the larger of that share and a quarter of the bound, on the CPU of the unit's own processes (its lane B
-worker, the runner children boundedChild starts for it; stretched by the core's slowdown and lean's reading of the
-types, not by calls at their own bound). A unit past the cap writes no row (check.mjs runs no other lane) and joins
-the queue again for a second pass, whole, after its group's first pass (changed, then callers, then heap). The shares
-inside a unit stay shares of its whole seconds, so a unit that ends under the cap ends as one pass ends it: the rows
-that change are only the units reached or not. `rows.stop.passes` = { first, capped, second }. `--first-pass-seconds`
-fixes the cap (`off`: one pass). `LEAN_BREAK=hs-budget-two-pass`.
+Built: when the budget left, shared over the units, gave each less than its bound, every unit ran first under a cap on
+its own processes' CPU (the larger of the share and a quarter of the bound); a unit past it wrote no row and ran again
+whole in a second pass. The rows of a unit under the cap were one pass's by construction.
 
-What proves it wrong: the cost of a capped unit is spent twice (its cap, then its whole run). With the census's
-distribution (36 of 94 units under 30 s, using 378 s between them; 58 above) a 30 s first pass over every unit costs
-more than the budget on the largest parents, and the second pass then reaches fewer of the costly units than one
-pass would have: a hit in a costly unit (a WITNESS found at 80-100 s) is lost. The bench arms count rows decided and
-hits per arm; if the two passes decide fewer rows or lose a hit, the mechanism is wrong at this cap.
+Refuted by the census before the bench (measure/analyze.py: the run's pool of 4 slots, the group-CPU budget checked
+before each unit, each unit's measured CPU at one core; a capped unit costs its cap and then its whole CPU), rows
+decided on the two parents the census ran whole:
+
+| parent | one pass | two passes, cap 15 / 30 / 60 s | shortest first, no waste (the bound of any order) |
+|---|---|---|---|
+| n8n#41825 (31 units) | 13 | 9 / 11 / 13 | 16 |
+| n8n#42038 (24 units) | 14 | 12 / 11 / 7 | 14 |
+
+A capped unit's CPU is spent twice; the units are not heavy-tailed enough (median 27 s, 58 of 94 above 30 s) for the
+cheap ones to pay for it, and even the best order there is decides 0 to 3 more rows. The order is not the lever: the
+CPU each unit spends is.
 
 ## Order (Q2)
 

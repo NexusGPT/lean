@@ -53,7 +53,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { runPair, crumb, crumbText, verdictGuard, deepDepth, valuesOpt, unitSecondsValue, treeOf, firstPass } from './exec/run.mjs';
+import { runPair, crumb, crumbText, verdictGuard, deepDepth, valuesOpt, unitSecondsValue, treeOf } from './exec/run.mjs';
 import { loadSandboxList, useSandboxList } from './exec/sandbox-list.mjs';
 import { formatOp } from './patch.mjs';
 import { unitTextEqual } from './exec/callees.mjs';
@@ -122,7 +122,6 @@ async function checkUnit(opts) {
   // ---- lane B ----
   const bTiming = {}; // (lane hs-writer-marks-determinism) runPair's timing sink: the seconds that stay out of its record
   const b = await timed('B', () => runPair({ parent, candidate, unit, parentAs: opts.parentAs ?? null, candidateAs: opts.candidateAs ?? null, n, seed, project, deep, timing: bTiming, values: opts.values, unitSeconds: opts.unitSeconds, ...(opts.tests?.length ? { tests: opts.tests, ...(opts.candidateAlias ? { candidateAlias: opts.candidateAlias } : {}), ...(opts.testsRoot ? { testsRoot: opts.testsRoot } : {}) } : {}), ...(opts.sourceName ? { sourceName: opts.sourceName } : {}) })); // (lane w9bg) sourceName: the candidate's repository file name, when it is read from a temporary copy (pr.mjs)
-  if (firstPass.getStore()?.capped) return { verdict: 'ASK', capped: true, certificate: { ...cert, lanes: { B: { verdict: 'ASK', reason: b.reason ?? null } } } }; // (lane hs-budget-units) lane B passed the first pass's cap: no other lane runs, pr.mjs runs the unit again whole
   if (bTiming.readingsB) cert.timing.readingsB = bTiming.readingsB; // (lane w9ee) the lane B worker's reading of the types, outside the unit's bound, with its CPU seconds
   if (b.bound?.values) cert.values = { file: b.bound.values.file, sha256: b.bound.values.sha256, phase: b.bound.values.phase, inputs: b.bound.values.inputs, reachedBody: b.bound.values.reachedBody }; // the values file lane B drew from, by hash
   if (b.witnesses?.some((w) => w.where?.lines?.candidate)) {

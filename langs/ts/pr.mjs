@@ -5,7 +5,7 @@
 // An unchanged caller of a changed function gets a row too when lane B finds a WITNESS through that callee.
 //
 //   node pr.mjs --repo <checkout> --base <ref> [--head <ref|WORKTREE>] [--preview] [--out report.md] [--json report.json]
-//               [--time-budget seconds] [--unit-budget n] [--unit-jobs n] [--unit-seconds s] [--first-pass-seconds s|off] [--reuse] [--fresh] [--cache-dir <dir>] [--runs-dir <dir>]
+//               [--time-budget seconds] [--unit-budget n] [--unit-jobs n] [--unit-seconds s] [--reuse] [--fresh] [--cache-dir <dir>] [--runs-dir <dir>]
 //               [--n 100] [--dafny-seconds 30] [--project <tsconfig>|--no-project] [--adapters scope.json] [--units path::unit,unit]
 //
 // `--units` checks only the listed changed units (and their callers), each `path::unit` or a bare name; the others get no row.
@@ -42,7 +42,7 @@ import { check } from './check.mjs';
 import { certifyCorrespondence } from './rungs.mjs';
 import { lintFile } from './lint/lint.mjs';
 import { formatOp } from './patch.mjs';
-import { runPair, setUnitSeconds, UNIT_SECONDS, useUnitSlot, firstPass } from './exec/run.mjs';
+import { runPair, setUnitSeconds, UNIT_SECONDS, useUnitSlot } from './exec/run.mjs';
 import { loadSandboxList, useSandboxList } from './exec/sandbox-list.mjs';
 import { callersOf, calleesOf } from './exec/callees.mjs';
 import { siteKey } from './exec/sites.mjs';
@@ -469,21 +469,6 @@ export function unitSlotOf() {
   const slot = { take, give, most: 0, away: async (p) => { slot.most = Math.max(slot.most, ++out); give(); try { return await p; } finally { out--; await take(); } } };
   return slot;
 }
-// (lane hs-budget-units, design/hs-budget-units.md) the first pass's cap in seconds of a unit's own CPU, or null for one
-// pass: under a time budget whose seconds left, shared over the units, give each less than its bound, every unit runs
-// first under the larger of its share and FIRST_PASS_FLOOR of its bound; a unit that passes it runs again whole in a
-// second pass while the budget lasts (exec/run.mjs firstPass). The cap is CPU, so the two passes run on the budget's CPU
-// clock only (LEAN_BUDGET_CLOCK=cpu, the bench's); the wall clock keeps one pass. `flag` (--first-pass-seconds): a
-// number fixes the cap, `off` is one pass.
-// LEAN_BREAK=hs-budget-two-pass: one pass, as before
-export const FIRST_PASS_FLOOR = 0.25;
-export function firstPassSeconds({ timeBudget, clock, units, unitSeconds, flag = null }) {
-  if (flag === 'off' || broken('hs-budget-two-pass') || timeBudget === null || clock?.kind !== 'cpu' || !units) return null;
-  if (flag !== null && flag !== undefined) return budgetValue(flag, '--first-pass-seconds');
-  const left = timeBudget - (clock.spent().cpuSeconds ?? 0);
-  const share = left / units;
-  return share >= unitSeconds ? null : Math.max(share, unitSeconds * FIRST_PASS_FLOOR);
-}
 export function budgetValue(value, flag, integer = false) {
   if (value === null) return null;
   const n = Number(value);
@@ -673,7 +658,6 @@ async function prWorker(opts) {
   const timeBudget = budgetValue(opts.timeBudget === undefined ? null : opts.timeBudget, '--time-budget');
   const unitBudget = budgetValue(opts.unitBudget === undefined ? null : opts.unitBudget, '--unit-budget', true);
   useSandboxList(loadSandboxList(repo, base)); // lane B's sandbox is the list of the parent commit, never the working tree's (exec/sandbox-list.mjs)
-  const unitSecondsRun = Number(opts.unitSeconds ?? (timeBudget ? Math.min(timeBudget, UNIT_SECONDS) : UNIT_SECONDS));
   setUnitSeconds(opts.unitSeconds ?? (timeBudget ? Math.min(timeBudget, UNIT_SECONDS) : UNIT_SECONDS)); // the per-unit bound (exec/run.mjs runPair): lane B of one unit ends there as ASK spin-bound; the run budget is checked before each unit, so a run ends within its budget plus one unit's bound and lane A
   const started = performance.now();
   // the budget's clock (ci/group-clock.mjs, lane w9bk): the wall since this worker began, or under LEAN_BUDGET_CLOCK=cpu
@@ -818,7 +802,6 @@ async function prWorker(opts) {
     // The heap group stays empty until discovery supplies extra units.
     const groups = [{ group: 'changed', units: changed }, { group: 'callers', units: callers }, { group: 'heap', units: heap }];
     const order = groups.flatMap((g) => g.units);
-    groups.forEach((g, k) => { for (const t of g.units) t.group = k; }); // (lane hs-budget-units) the pass-2 queue keeps the groups' order
     rows.order = groups.map(({ group, units }) => ({ group, units: units.map(({ entry, u }) => ({ file: entry.file, unit: u.name, lines: [u.start, u.end] })) }));
     if (toolVersions) rows.leanVersion = toolVersions.leanVersion; // the certificate names the lean it came from, 'unknown' included
     if (toolVersions) rows.identity = runIdentity({ base: git(repo, ['rev-parse', base]).trim(), head: head === 'WORKTREE' ? head : git(repo, ['rev-parse', head]).trim(),
@@ -827,9 +810,6 @@ async function prWorker(opts) {
     // the parent side is read once as well: one program per tsconfig over the materialised base files the run reads
     const baseFiles = [...new Set(order.map(({ entry }) => entry.baseFile).filter(Boolean))];
     const baseReadings = order.length ? phase('base-reading', { parent: textsOf(baseFiles) }, () => sharedReadings(baseFiles, project)) : new Map();
-    // (lane hs-budget-units, design/hs-budget-units.md) two passes when the budget left cannot give every unit its bound
-    const cap = firstPassSeconds({ timeBudget, clock, units: order.length, unitSeconds: unitSecondsRun, flag: opts.firstPassSeconds });
-    if (cap !== null) rows.stop.passes = { first: Math.round(cap * 10) / 10, capped: 0, second: 0 };
     // LEAN_PHASE_CLOCK: each unit's whole task (key, lanes, save) is one lap, from its start to its end
     const endLap = (lap) => { if (lap) console.error(`lean phase unit ${Math.round(performance.now() - lap.t)} ms ${lap.name}`); };
     // (lane da-speed, design/da-speed.md) the units run in a pool of unitJobs: one unit at a time holds the process (the
@@ -840,14 +820,13 @@ async function prWorker(opts) {
     const callerRows = new Map();
     const jobs = broken('da-speed-unit-pool') ? 1 : unitJobs(opts.unitJobs);
     const slot = jobs > 1 ? unitSlotOf() : null;
-    const runTask = async (task, store = null) => {
+    const runTask = async (task) => {
       const { entry, u, caller, index } = task;
       const attempt = taskId(entry.file, u.name, !!caller);
       startTask(opts._runDir, attempt);
       const rel = entry.file, headFile = entry.headFile, baseFile = entry.baseFile;
       let key = null, cacheFile = null;
       const save = (row) => {
-        if (store?.capped) return; // (lane hs-budget-units) a first-pass run stopped at its cap: no row, the second pass runs the unit whole
         if (row.certificate) row.certificate = { ...row.certificate, verdict: row.verdict };
         // the typed reading of the unit's file rides on every row of it: an importer whose emit the change altered is named even where the lanes decide
         if (row.certificate && !caller && typed.get(rel) && !row.certificate.typed) row.certificate.typed = typed.get(rel);
@@ -865,10 +844,10 @@ async function prWorker(opts) {
         else if (timeBudget !== null && clock.over(timeBudget)) rows.stop.reason = clock.stopReason('time-budget', timeBudget);
       }
       if (rows.stop.reason !== 'none') {
-        save({ file: rel, unit: u.name, lines: [u.start, u.end], coverage: 'skipped:budget', verdict: null, reason: task.pass === 2 ? `the first pass stopped this unit at its cap of ${rows.stop.passes.first} s; the second pass stopped at the budget before it` : `stop at unit ${rows.stop.reached + 1} of ${rows.stop.total}`, advice: [], ...(caller ? { caller: true } : {}) });
+        save({ file: rel, unit: u.name, lines: [u.start, u.end], coverage: 'skipped:budget', verdict: null, reason: `stop at unit ${rows.stop.reached + 1} of ${rows.stop.total}`, advice: [], ...(caller ? { caller: true } : {}) });
         return;
       }
-      if (task.pass !== 2) rows.stop.reached++; else rows.stop.passes.second++;
+      rows.stop.reached++;
       if (process.env.LEAN_LEDGER_TEST_FAULT === `hang-at:${u.name}:${/:(\d+)$/.exec(process.env.LEAN_LEDGER_TEST_FAULT)?.[1]}`) await new Promise(() => setInterval(() => {}, 1000)); // the injected stop (prReport)
       const basicCertificate = (lanes = {}) => ({ tool: 'lean-ts v3', identity: rows.identity, unit: u.name,
         parent: { file: baseFile, sha256: baseFile ? fileHash(baseFile).slice(0, 16) : null },
@@ -909,7 +888,6 @@ async function prWorker(opts) {
         let b = null;
         try { b = await runPair({ parent: baseFile, candidate: headFile, unit: u.name, n, seed, deep, project, values: valuesFile, ...newUnitOpts(entry) }); } catch { /* No witness row. */ } // (lane w9cz) the PR's tests: their calls are the unit's first inputs
         const w = b?.verdict === 'WITNESS' ? b.witnesses?.[0] : null;
-        if (store?.capped) return;
         if (!w || w.where?.cause !== 'callee') { commitArtifact(opts._runDir, attempt, { file: rel, unit: u.name, lines: [u.start, u.end], caller: true, verdict: b?.verdict ?? 'ASK', coverage: b ? 'checked' : 'failed:harness', reason: b?.reason ?? 'no caller witness', omitFromReport: true, laneB: b?.verdict }); return; }
         save({ file: rel, unit: u.name, lines: [u.start, u.end], verdict: 'WITNESS', coverage: 'checked', laneB: 'WITNESS', laneA: null, caller: true, certificate: basicCertificate({ B: certificateLaneB(b) }), witness: { ...(w.record ? { record: w.record } : {}), input: w.input, args: w.args, where: w.where, through: w.through, ...(Array.isArray(w.patch) ? { patch: w.patch, patchSummary: w.patchSummary } : {}) }, witnesses: siteWitnesses(b.witnesses), reason: null, advice: [] });
         return;
@@ -957,34 +935,15 @@ async function prWorker(opts) {
       }
       save(row);
     };
-    const oneTask = async (task) => {
-      const lap = process.env.LEAN_PHASE_CLOCK ? { name: `${task.entry.file}::${task.u.name}${task.caller ? ' (caller)' : ''}`, t: performance.now(), cpu: clock?.spent().cpuSeconds ?? null } : null;
-      try { await runTask(task, task.store); } finally { endLap(lap); if (lap && clock) console.error(`lean unit-cpu ${lap.cpu} ${clock.spent().cpuSeconds} ${lap.name}`); } // (lane hs-budget-units) a measuring aid: the run's group CPU seconds at the unit's start and end (one unit at a time: its own CPU)
-    };
-    // (lane hs-budget-units) the queue of the two passes: a first-pass unit runs inside its cap's store (exec/run.mjs
-    // firstPass); one its cap stopped wrote no row and joins the queue again for its second pass, whole. The queue takes
-    // the group first (the changed units, then the callers, then the heap), then the pass, then the order, so a changed
-    // unit's second pass goes before any caller. Without a cap the queue is the order, one pass, as before.
-    const queue = order.map((task, i) => Object.assign(task, { pass: 1, at: i }));
-    const before = (a, b) => a.group - b.group || a.pass - b.pass || a.at - b.at;
-    const nextTask = () => { let k = 0; for (let j = 1; j < queue.length; j++) if (before(queue[j], queue[k]) < 0) k = j; return queue.splice(k, 1)[0]; };
-    let inFlight = 0, wake = null;
     const timedTask = async (task) => {
-      task.store = cap !== null && task.pass === 1 ? { seconds: cap, used: 0, capped: false } : null;
-      inFlight++;
-      try { await (task.store ? firstPass.run(task.store, () => oneTask(task)) : oneTask(task)); }
-      finally {
-        inFlight--;
-        if (task.store?.capped) { rows.stop.passes.capped++; queue.push(Object.assign(task, { pass: 2, store: null })); }
-        if (wake) { const w = wake; wake = null; w(); }
-      }
+      const lap = process.env.LEAN_PHASE_CLOCK ? { name: `${task.entry.file}::${task.u.name}${task.caller ? ' (caller)' : ''}`, t: performance.now(), cpu: clock?.spent().cpuSeconds ?? null } : null;
+      try { await runTask(task); } finally { endLap(lap); if (lap && clock) console.error(`lean unit-cpu ${lap.cpu} ${clock.spent().cpuSeconds} ${lap.name}`); } // (lane hs-budget-units) a measuring aid: the run's group CPU seconds at the unit's start and end (one unit at a time: its own CPU)
     };
-    // a runner waits while the queue is empty and a unit still runs: that unit's cap may send it back to the queue
-    const idle = () => new Promise((resolve) => { const prev = wake; wake = () => { if (prev) prev(); resolve(); }; });
-    if (!slot) while (queue.length) await timedTask(nextTask());
+    if (!slot) for (const task of order) await timedTask(task);
     else {
       useUnitSlot(slot);
-      const runner = async () => { for (;;) { if (!queue.length) { if (!inFlight) return; await idle(); continue; } const task = nextTask(); await slot.take(); try { await timedTask(task); } finally { slot.give(); } } };
+      let next = 0;
+      const runner = async () => { while (next < order.length) { const task = order[next++]; await slot.take(); try { await timedTask(task); } finally { slot.give(); } } };
       try { await phase('units', { jobs }, () => Promise.all(Array.from({ length: Math.min(jobs, order.length) }, runner))); } finally { useUnitSlot(null); }
       if (process.env.LEAN_PHASE_CLOCK) console.error(`lean pool jobs ${jobs} most ${slot.most}`); // the most lane B workers out at once (tests/da-speed.mjs)
     }
@@ -1146,7 +1105,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
   if (!base) { console.error('usage: pr.mjs --repo <checkout> --base <ref> [--head <ref|WORKTREE>] [--scope f,Class.m,file.ts:f] [--units path::unit,unit] [--preview] [--out report.md] [--json report.json]'); process.exit(2); }
   const scope = new Set(parseUnitList(opt('--scope', '') || ''));
   const units = a.includes('--units') ? parseUnitList(opt('--units', '') || '') : null;
-  const rows = await prReport({ repo, base, head, units, n: Number(opt('--n', 100)), dafnySeconds: Number(opt('--dafny-seconds', 30)), project: a.includes('--no-project') ? false : opt('--project', true), scope, timeBudget: budgetValue(opt('--time-budget', null), '--time-budget'), unitBudget: budgetValue(opt('--unit-budget', null), '--unit-budget', true), unitJobs: opt('--unit-jobs', null) ?? undefined, unitSeconds: opt('--unit-seconds', null) ?? undefined, firstPassSeconds: opt('--first-pass-seconds', null) ?? undefined, reuse: !a.includes('--fresh'), fresh: a.includes('--fresh'), cacheDir: opt('--cache-dir', null) ?? undefined, runsDir: opt('--runs-dir', null) ?? undefined, filesRoot: opt('--files-root', null), preview: a.includes('--preview'), adapters: opt('--adapters') ? JSON.parse(fs.readFileSync(opt('--adapters'), 'utf8')).adapters ?? null : null });
+  const rows = await prReport({ repo, base, head, units, n: Number(opt('--n', 100)), dafnySeconds: Number(opt('--dafny-seconds', 30)), project: a.includes('--no-project') ? false : opt('--project', true), scope, timeBudget: budgetValue(opt('--time-budget', null), '--time-budget'), unitBudget: budgetValue(opt('--unit-budget', null), '--unit-budget', true), unitJobs: opt('--unit-jobs', null) ?? undefined, unitSeconds: opt('--unit-seconds', null) ?? undefined, reuse: !a.includes('--fresh'), fresh: a.includes('--fresh'), cacheDir: opt('--cache-dir', null) ?? undefined, runsDir: opt('--runs-dir', null) ?? undefined, filesRoot: opt('--files-root', null), preview: a.includes('--preview'), adapters: opt('--adapters') ? JSON.parse(fs.readFileSync(opt('--adapters'), 'utf8')).adapters ?? null : null });
   if (opt('--json')) atomicJSON(opt('--json'), a.includes('--preview') ? rows : reportJSON(rows));
   const md = a.includes('--preview') ? intakeMarkdown(rows) : reportMarkdown(rows, base, head);
   if (opt('--out')) { fs.writeFileSync(opt('--out'), md); console.log(`${rows.length} function(s) -> ${opt('--out')}`); } else console.log(md);
