@@ -13,6 +13,7 @@ import { Environment, BudgetError, render, programBuilt, escapeEntry, BEHAVIOURA
 import { platformAnswered, platformMember } from './fakes/web/platform.mjs';
 import { memberStub, isWorldGlobal, trapAnswered, freeNameAnswered, globalKind, lackingKind, lackingAnswered, installedAt, moduleKind, quietModule, LOADER_NAMES, BUILTIN_MODELLED, wrapperPrelude, noteWorld, worldRows, mergeWorldRows, registerSandbox, pathKind, assetModule, ignoredOutput, generatedOutput, installedPath, realmMember } from './world.mjs'; // (lane w9cs) one model of a value from the outside world (design/w9cs-world-model.md)
 import { linkPure, linkedItself, pureMember, ownNames } from './fakes/pure.mjs'; // (lane hs-builtin-class) the builtins of Node that touch no world, member by member
+import { projectRootOf } from './fakes/fs.mjs'; // (lane hs-load-files) the repository a load reads its own files from
 import { bootstrapGlobal, definingFile } from './repo-map.mjs'; // (lane w9cp) a global the repository declares and one pure file of it defines
 import { admitted, member, mismatch, declaration, declaredThrow, edgePlan, edgeInput, refusalAt, freshInput, standInShape } from './declared.mjs';
 export { freshInput };
@@ -482,6 +483,7 @@ const builtinItself = linkedItself; // (lane hs-builtin-class) a builtin specifi
 export async function loadCandidate(file, env, options, ms, sources = new Map(), extra = {}) {
   const host = sandbox(env, path.dirname(file));
   activeSide = sideOf(path.resolve(file)); // (lane w9g11) the entry's side, for every link of this load
+  env.projectRoot ??= projectRootOf(file); // (lane hs-load-files, design/hs-load-files.md) the repository whose files a load reads as they are (fakes/fs.mjs)
   // (lane w9cy) the environment of the unit's package, set up before its module links: the kind's host objects, the
   // runner's globals, the declared values, the setup files loaded (run.mjs sandbox installEnvironment); its aliases
   // resolve the imports below (resolveModule); the row of the run names it (runNew: new:environment)
@@ -611,7 +613,13 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
       async importModuleDynamically(specifier) {
         const dep = await link(specifier, mod);
         if (dep.status === 'unlinked') await dep.link(link);
-        if (dep.status === 'linked') await dep.evaluate({ timeout: ms });
+        // (lane hs-load-files, design/hs-load-files.md) under the runner's model (`extra.modules`: a test file's run) a module
+        // the test imports in a hook or a case, evaluated now for the first time, loads: the unit imported in the test's first
+        // hook (new-test.mjs loadLines) loads as lean's own run loaded it, its reads of the project's files and of the
+        // install's answered as they were then. LEAN_BREAK=hs-load-files-hook-load: evaluated as a call's, as before
+        const asLoad = !!extra.modules && !env.loading && dep.status === 'linked' && !broken('hs-load-files-hook-load');
+        if (asLoad) env.loading = true;
+        try { if (dep.status === 'linked') await dep.evaluate({ timeout: ms }); } finally { if (asLoad) env.loading = false; }
         return dep;
       },
     });

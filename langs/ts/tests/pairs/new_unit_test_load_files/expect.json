@@ -1,0 +1,81 @@
+{
+ "why": "lane hs-load-files (design/hs-load-files.md): a file a module reads at load is answered by the tree when the tree states it. limits.ts reads limits.json beside it (a file of the project: inside the repository, a regular file, its real path inside the root): the path holds the file's own bytes and the read is no request (fakes/fs.mjs projectFile), so limitOf's constant is the file's and its test needs no stub (limitOf(0) -> \"limits:0\"). kit-meta.ts reads the installed manifest of @acme/kit through require.resolve (below node_modules: a file the install provides, which the checker installs before the runner runs): a drawn text, no request, no stub; kitFailure's test stubs @acme/kit at load alone. mode.ts reads the environment at load too, so the test imports the unit in its first hook: under the runner's model that import loads (new-unit.mjs importModuleDynamically), and the file is read as at lean's own load. Counter-cases: stampOf returns the file's modification time, the checkout's clock (a draw), so the self-check's world draws it anew and the case is dropped; cwdLimit reads 'limits.json' relative to the working directory (lean's /app, no file of the project), which stays a request and closes the load stubs. Before (278b051da2) limitOf, kitFailure and modeLimit were refused: the load stubs are closed by call module:node:fs.readFileSync. LEAN_BREAK=hs-load-files-project and hs-load-files-request: all three refused again; hs-load-files-hook-load: modeLimit's test reaches the world in the hook (the file drawn at run).",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "limitOf",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  },
+  {
+   "file": "candidate.ts",
+   "unit": "kitFailure",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "world": {
+      "loads": [
+       "@acme/kit"
+      ]
+     },
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  },
+  {
+   "file": "mode.ts",
+   "unit": "modeLimit",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "text": "await import('./mode')",
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  },
+  {
+   "file": "stamp.ts",
+   "unit": "stampOf",
+   "verdict": "NEW",
+   "project": true,
+   "absent": [
+    "new:proposed-test"
+   ]
+  },
+  {
+   "file": "cwd.ts",
+   "unit": "cwdLimit",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:coverage",
+     "phase": "test",
+     "reason": "call module:node:fs.readFileSync"
+    }
+   ]
+  }
+ ]
+}
