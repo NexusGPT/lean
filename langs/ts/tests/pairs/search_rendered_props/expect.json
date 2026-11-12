@@ -1,0 +1,9 @@
+{
+ "why": "The input search runs on a rendered unit (exec/run.mjs searchJsx; design/hs-reach-rest.md). Icon renders one of 42 kinds; the planted change is the view box of the last one ('view-source'), past the 30 draws' cycle of the union. Lane B's draws never render it and the input search skipped every rendered unit (`!sawJsx`): PASS-bounded on d576911e35 and under LEAN_BREAK=hs-reach-rest-rendered. With the rule the search sets the prop to the union's literal and the trees part on the view box: WITNESS.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": { "Icon": "WITNESS" },
+ "bUnder": { "LEAN_BREAK=hs-reach-rest-rendered": { "Icon": "PASS-bounded" } },
+ "break": [ { "mechanism": "hs-reach-rest-rendered", "b": { "Icon": "PASS-bounded" } } ]
+}

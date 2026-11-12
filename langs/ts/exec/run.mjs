@@ -3202,7 +3202,9 @@ async function runPairOnce(opts) {
     };
     if (r) { await take(r); if (r.resume && !late) searchResume = { resume: r.resume, take }; }
   };
-  if (sPlan && !sPlan.error && (!diffs.length || reach) && searchLeft() && !extra.full && fits(searchMs) && !harnessAsk && !sawJsx) await inputSearch(drawHits, sPlan.targets, searchMs);
+  // (lane hs-reach-rest, design/hs-reach-rest.md) a rendered unit is searched too: its props are the inputs a parent component hands it, and a prop value no draw gave (one literal of a union of many) is a change of the search like any input's; each run renders twice (the purity check), a harness or impure stop is a skip. LEAN_BREAK=hs-reach-rest-rendered: a rendered unit gets no input search, as before
+  const searchJsx = !sawJsx || !broken('hs-reach-rest-rendered');
+  if (sPlan && !sPlan.error && (!diffs.length || reach) && searchLeft() && !extra.full && fits(searchMs) && !harnessAsk && searchJsx) await inputSearch(drawHits, sPlan.targets, searchMs);
   else if (sPlan) { const T = new Set(sPlan.targets ?? []), got = new Set(drawHits.flatMap((x) => [...x.hits].filter((h) => T.has(h)))); searchSummary = { source: 'search', stop: sPlan.error ? `plan: ${sPlan.error}` : diffs.length && !reach ? 'the draws differ' : harnessAsk ? 'harness stop' : sawJsx ? 'rendered unit' : extra.full ? `${WITNESS_SITES} sites held` : !searchLeft() ? 'every hunk witnessed' : 'no time left past the witness', targets: T.size, reachedByDraws: got.size, reached: got.size, tried: 0, ...(reach && sPlan.statements ? { statements: { targets: sPlan.statements.length, reachedByDraws: sPlan.statements.filter((t) => got.has(t)).length, reached: sPlan.statements.filter((t) => got.has(t)).length, notReached: notReachedOf(sPlan, (t) => got.has(t)) } } : {}) }; } // not searched: the branches the draws reached, for the before/after count
   // the world search (search.mjs searchWorld, design/w9l-bounded-and-moves.md): the draws and the input search agree; an
   // input on which the changed lines' values differ had its difference masked by the world's answers after it: the same
@@ -3319,7 +3321,7 @@ async function runPairOnce(opts) {
     return null;
   };
   if (searchResume && !searchLeft() && searchSummary) searchSummary.resumed = { stop: 'every hunk witnessed' }; // (lane hs-unit-cost)
-  if (searchResume && (!diffs.length || reach) && searchLeft() && !harnessAsk && !sawJsx && !extra.full && !broken('hs-unreached-budget')) {
+  if (searchResume && (!diffs.length || reach) && searchLeft() && !harnessAsk && searchJsx && !extra.full && !broken('hs-unreached-budget')) {
     // TURNS_CEILING of the allowance the parent's bound enforces (boundedChild: the unit's seconds, plus lean's own reading
     // of the project's types and each call at its own bound, crumb.reading and crumb.timedOut), in the worker's process
     // CPU as that bound counts it (its helper threads inside: at the ceiling in the thread's CPU the process read a
@@ -3337,7 +3339,7 @@ async function runPairOnce(opts) {
   if (!sawJsx) { const r = await latePhase(); if (r) return r; } // (lane hs-inputs-additive) past the turns, in the share they left it
   // (lane hs-inputs-additive) what the late phase left of the share the turns kept free goes back to them: turns the
   // reserve cut go on from where they stopped, up to TURNS_CEILING, aimed at the targets still unreached
-  if (turnsCut && searchResume && (!diffs.length || reach) && searchLeft() && !harnessAsk && !sawJsx && !extra.full) {
+  if (turnsCut && searchResume && (!diffs.length || reach) && searchLeft() && !harnessAsk && searchJsx && !extra.full) {
     const proc = ((u) => (u.user + u.system) / 1000)(process.cpuUsage()), thread = boundNow(), allowance = unitMsAll + (broken('w9ee-reading-bound') ? 0 : crumb.reading * 1000) + crumb.timedOut * ms;
     const left = (allowance * TURNS_CEILING - proc) * Math.min(1, thread / Math.max(1, proc));
     if (left > 2 * meanDraw && left > 0) {
