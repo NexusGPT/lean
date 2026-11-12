@@ -945,12 +945,13 @@ const handleSource = (t) => `const handle = ()${t.any} => { const kids = new Map
 // A package the side's install lacks: a bare specifier (not builtin, not a subpath import, not a URL) that a manifest on the way up declares, whose package no
 // `node_modules` holds on the way from the importing file to the root, the walk the runner's resolver makes. lean's loader
 // linked it as a handle; the runner fails the import ("Cannot find package"), so every test of the unit mocks it, a case
-// calling it or not. LEAN_BREAK=hs-newunit-world-absent-packages: none is, as before
+// calling it or not. A side with no install on the way up (lean's checkout read bare, the runner's install elsewhere) tells
+// nothing of what the runner holds: no package of it is lacking. LEAN_BREAK=hs-newunit-world-absent-packages: none is, as before
 const packageOf = (spec) => { const p = spec.split('/'); return spec.startsWith('@') ? p.slice(0, 2).join('/') : p[0]; };
 export function lacksInstall(spec, fromFile) {
   if (broken('hs-newunit-world-absent-packages') || typeof spec !== 'string' || !/^(?:@[\w.-]+\/)?[\w.-]+(?:\/.*)?$/.test(spec) || spec.startsWith('.') || isBuiltin(spec)) return false;
-  const name = packageOf(spec);
-  for (let d = path.dirname(path.resolve(fromFile)); ; d = path.dirname(d)) { if (fs.existsSync(path.join(d, 'node_modules', name))) return false; if (path.dirname(d) === d) return true; }
+  const name = packageOf(spec); let installed = false;
+  for (let d = path.dirname(path.resolve(fromFile)); ; d = path.dirname(d)) { const nm = path.join(d, 'node_modules'); if (fs.existsSync(path.join(nm, name))) return false; if (fs.existsSync(nm)) installed = true; if (path.dirname(d) === d) return installed; }
 }
 // A global the load held a handle for (a name no scope declares that the runner's host sets: new-unit.mjs hostGlobal): set
 // before the unit's module evaluates, to lean's handle, only where the runner holds no value of that name (a jest
