@@ -1184,7 +1184,7 @@ function ownSearch({ abs, spec, decl, declared, edgeSteps, seed, n, ms, options,
   const P = newProbes;
   if (!P || !declared || !spec.params?.length) return null;
   const inputsOf = (from, env) => { const step = from < edgeSteps.length ? edgeSteps[from] : null; const drawn = inputsFor(spec, seed, from, env); return { step, inputs: freshInput(step ? edgeInput(drawn, step) : drawn) }; };
-  const meets = searchMeets();
+  const meets = searchMeets(), startMet = new Set(); // startMet: the starts whose run was made again to keep its meets
   return {
     maxInputs: n, ms: unitSecondsValue(unitSeconds) * 1000 * SEARCH_SHARE,
     plan(missed) {
@@ -1195,10 +1195,18 @@ function ownSearch({ abs, spec, decl, declared, edgeSteps, seed, n, ms, options,
     },
     further: (recipe) => meets.further(recipe),
     async changes(recipe, literals, { blocks = false } = {}) {
-      if (blocks && !recipe.changes.length && !meets.known(recipe) && !broken('hs-writer-reach')) { meets.blockOnly = broken('hs-newcode-reach-start-meets'); try { await this.run(recipe); } finally { meets.blockOnly = false; } } // (lane hs-writer-reach) a start's own run: what it consumed of the world and whether it threw (its unblock moves); (lane hs-newcode-reach, design/hs-newcode-reach.md) and its meets: a unit's own draws keep none (no startMeets here, as a member's receiver cases have), so the start's run is where its gates' pairs are first recorded. LEAN_BREAK=hs-newcode-reach-start-meets: no meets, as before
+      if (blocks && !recipe.changes.length && !meets.known(recipe) && !broken('hs-writer-reach')) { meets.blockOnly = true; try { await this.run(recipe); } finally { meets.blockOnly = false; } } // (lane hs-writer-reach) a start's own run: what it consumed of the world and whether it threw (its unblock moves), no meets
       const env = Environment.writer(seed, recipe.from); env.shapes = spec;
       const { inputs } = inputsOf(recipe.from, env);
       if (!applyRecipe(inputs, recipe)) return [];
+      const out = meets.changes(recipe, inputs, spec, literals);
+      // (lane hs-newcode-reach, design/hs-newcode-reach.md) a start with no change of its own (no unblock move, no leaf its
+      // declared type gives a literal: an `unknown` parameter) takes its gates' meets: its run again, keeping them (a
+      // unit's own draws keep none, there is no startMeets here as a member's receiver cases have). Only then: a start that
+      // has changes keeps the order it had (a search whose starts all keep their meets ran three.js#34402~h1's
+      // sampleDirectional out of heap). LEAN_BREAK=hs-newcode-reach-start-meets: no change left, as before
+      if (out.length || !blocks || recipe.changes.length || startMet.has(recipe.from) || broken('hs-writer-reach') || broken('hs-newcode-reach-start-meets')) return out;
+      startMet.add(recipe.from); await this.run(recipe);
       return meets.changes(recipe, inputs, spec, literals);
     },
     async run(recipe) {
