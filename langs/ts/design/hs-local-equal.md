@@ -5,7 +5,7 @@ proof and without an interface difference: the translation refused a construct (
 theorem.py failed, the lemma is unproved, unproved through a callee, withheld by the identity guard (`ASK:identity`), or
 a number-bearing unit's doubles reading is unknown. Not after a WITNESS, not under an adapter (another claim), not when
 lane B's record contradicts a library row, not after a solver counterexample lane B could not confirm.
-Tests: `tests/hs-local-equal.mjs` (7 pairs proved, 12 refused, 2 break rows), pairs `local_equal_untranslated`
+Tests: `tests/hs-local-equal.mjs` (9 pairs proved, 14 refused, 2 break rows), pairs `local_equal_untranslated`
 (PASS-proved; PASS-bounded under `LEAN_BREAK=hs-local-equal`) and `local_equal_refused` (PASS-bounded; PASS-proved
 under `LEAN_BREAK=hs-local-equal-trust`).
 
@@ -80,9 +80,19 @@ The kinds of an operand are those of its checker type only when the type is true
   Date` on `unknown` narrows to Date, but an object with an own `getTime` returning a string passes the guard
   (n8n#42766~h1; `isnan_narrowed_unknown` and the pair `local_equal_refused` refused). A binding whose type the checker
   inferred from its initializer is trusted only when the initializer is (a literal, or a trusted read).
-- A property read or a call: its receiver's type is trusted (recursively), the member is no private name and is not
-  read by an index (an element read takes every kind: with `noUncheckedIndexedAccess` off `xs[0]` is typed as present
-  and may be undefined; `unchecked_index` refused); a call of a declared function is trusted.
+- A property read: its receiver's type is trusted (recursively) and the member is no private name and is not read by
+  an index (an element read takes every kind: with `noUncheckedIndexedAccess` off `xs[0]` is typed as present and may be
+  undefined; `unchecked_index` refused). The declared shape of a trusted value is the inputs-hold-their-types
+  assumption lane B draws under.
+- A call: only when TypeScript checked every return against its type — the callee resolves to a function with a body
+  in a TypeScript source file and a written return type, and a method's receiver is trusted. A declaration with no
+  body (the default library, a package's .d.ts, `declare function`) is a claim nobody checked: `JSON.stringify` is typed
+  `string` and returns `undefined` for `undefined` (the census's one false proof, n8n#42766 `hostValueToJson`:
+  `safeStringify(v) ?? 'undefined'`, `const safeStringify = JSON.stringify`; rows `nullish_after_json_stringify`,
+  `nullish_after_declared_only`), and a Date's `getTime` may be an own property (`isnan_library_return`).
+- check.mjs asks only where the unit's declaration is unchanged as a caller sees it (`sameInterface`): a changed
+  parameter type is answered as an interface change (n8n#42251 `agentBodyIssues`, a `Pick<>` narrowed, stays
+  PASS-bounded).
 - Never through an assertion (`as`, `!`, `<T>`): an assertion states a type the checker does not check
   (`isnan_string`, `loose_string_number` refused).
 - The same operation on the same values in the same state gives the same result (the events are compared, not run).
