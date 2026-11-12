@@ -52,8 +52,10 @@ function checks() {
     detail: JSON.stringify({ equal: both.t.equal, files: both.t.files, units: both.t.units }) });
   // reuse: three programs have an old program (the parent side, f's and g's reverted heads); each parses a.ts alone
   out.push({ check: 'reuse', ok: both.parsed === 3 && both.reused > 0, detail: `parsed ${both.parsed} reused ${both.reused} (want parsed 3)` });
-  // first difference: f's reading past the file's own costs its own file in the reverted head and in the head: 2 emits
-  out.push({ check: 'first', ok: f.emits - file.emits === 2 && f.t.units.f.differs.length === 1 && f.t.units.f.first === true, detail: `unit f emitted ${f.emits - file.emits} file(s) (want 2), differs ${JSON.stringify(f.t.units.f.differs)}` });
+  // first difference: f's reading past the file's own costs its own file in the reverted head: 1 emit (lane hs-typed-memory:
+  // the head's emit of it is the file reading's hash; under LEAN_BREAK=hs-typed-checker the head emits it again: 2)
+  const want = (process.env.LEAN_BREAK ?? '').split(',').includes('hs-typed-checker') ? 2 : 1;
+  out.push({ check: 'first', ok: f.emits - file.emits === want && f.t.units.f.differs.length === 1 && f.t.units.f.first === true, detail: `unit f emitted ${f.emits - file.emits} file(s) (want ${want}), differs ${JSON.stringify(f.t.units.f.differs)}` });
   // lint-routed: the ledger routes f1 alone, so one span is linted; f1's findings are the ones every unit's lint gives it
   Object.assign(lintStats, { calls: 0, spans: 0 });
   const kept = changedUnits(lintLoaded, [[1, Infinity]], lintFixture, new Set(['f1'])).filter((u) => u.name === 'f1');

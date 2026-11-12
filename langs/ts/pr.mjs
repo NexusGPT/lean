@@ -32,10 +32,11 @@ import { mapRow, componentLines } from './components.mjs'; // (lane hs-component
 import { reachOf, reachRule } from './reach-row.mjs'; // (lane hs-reach-honest) the changed statements a bounded PASS reached
 import path from 'node:path';
 import os from 'node:os';
+import v8 from 'node:v8';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { ts, sourceText, loadProgram, loadProgramOptions, sharedParses, fileDiagnostics, topLevelFunctions, findingUnit, parseUnitList, formatUnitList, MODULE_UNIT, TYPES_UNIT } from './common.mjs';
+import { ts, sourceText, loadProgram, loadProgramOptions, sharedParses, parseStore, dropParses, fileDiagnostics, topLevelFunctions, findingUnit, parseUnitList, formatUnitList, MODULE_UNIT, TYPES_UNIT } from './common.mjs';
 import { typedReading, typedReason, TYPED_SHARE } from './typed.mjs';
 import { directiveRecords } from './lint/directives.mjs';
 import { check } from './check.mjs';
@@ -1104,6 +1105,32 @@ async function prWorker(opts) {
     // order's place, below), so the rows do not depend on which worker ended first. LEAN_BREAK=da-speed-unit-pool: one
     // unit after another, as before
     const callerRows = new Map();
+    // (lane hs-worker-memory) a measuring aid: LEAN_MEM_TRACE=<file>, one JSON line every 20 saved rows (LEAN_MEM_TRACE_EVERY): the worker's memory and
+    // the sizes of what it keeps between units (the parse registry, the readings, the rows)
+    let saved = 0;
+    const memTrace = () => {
+      if (!process.env.LEAN_MEM_TRACE) return;
+      saved++;
+      if (saved % Number(process.env.LEAN_MEM_TRACE_EVERY || 20) && saved !== Number(process.env.LEAN_MEM_PROBE)) return;
+      const m = process.memoryUsage(), programs = new Set();
+      for (const r of [...loadedKeys.values(), ...baseReadings.values(), ...files.map((e) => e.keyReading).filter(Boolean)]) if (r?.program) programs.add(r.program);
+      let sourceFiles = 0; for (const p of programs) sourceFiles += p.getSourceFiles().length;
+      fs.appendFileSync(process.env.LEAN_MEM_TRACE, JSON.stringify({ saved, s: Math.round(performance.now() / 1000), rss: m.rss, heapUsed: m.heapUsed, external: m.external, arrayBuffers: m.arrayBuffers, limit: v8.getHeapStatistics().heap_size_limit,
+        parses: parseStore(), loadedKeys: loadedKeys.size, programs: programs.size, sourceFiles, rowsBytes: JSON.stringify(rows).length, callerRows: callerRows.size }) + '\n');
+      // LEAN_MEM_PROBE (with --expose-gc): the heap each holder alone keeps, dropped one after another; the worker then exits
+      if (process.env.LEAN_MEM_PROBE && global.gc && saved === Number(process.env.LEAN_MEM_PROBE)) setImmediate(() => { // in a job of its own: no frame of a unit on the stack
+        const used = () => { global.gc(); global.gc(); return process.memoryUsage().heapUsed; };
+        const steps = [['start', () => {}], ['parse registry', dropParses], ['base readings and keys', () => { loadedKeys.clear(); baseReadings.clear(); }],
+          ['head readings', () => { for (const e of files) delete e.keyReading; }], ['typed', () => typed.clear()], ['rows', () => { rows.length = 0; }],
+          ['file entries', () => { for (const e of files) { for (const k of Object.keys(e)) if (k !== 'file') delete e[k]; } }], ['selected and tasks', () => { selected.length = 0; changed.length = 0; callers.length = 0; order.length = 0; }],
+          ['ledger', () => { delete rows.ledger; }]];
+        const out = []; let last = null;
+        for (const [name, drop] of steps) { drop(); const h = used(); out.push({ name, heap: h, freed: last === null ? 0 : last - h }); last = h; }
+        fs.appendFileSync(process.env.LEAN_MEM_TRACE, JSON.stringify({ probe: out }) + '\n');
+        if (process.env.LEAN_MEM_SNAPSHOT) v8.writeHeapSnapshot(process.env.LEAN_MEM_SNAPSHOT);
+        process.exit(0);
+      });
+    };
     const jobs = broken('da-speed-unit-pool') ? 1 : unitJobs(opts.unitJobs);
     const slot = jobs > 1 ? unitSlotOf() : null;
     const runTask = async (task) => {
@@ -1123,6 +1150,7 @@ async function prWorker(opts) {
         row.reason = named(row.reason);
         if (Array.isArray(row.records)) row.records = row.records.map((r) => (r && typeof r.reason === 'string' ? { ...r, reason: named(r.reason) } : r));
         commitArtifact(opts._runDir, attempt, row);
+        memTrace();
         if (caller) callerRows.set(task, row); else { rows[index] = row; commitNested(false); }
         if (key && row.coverage === 'checked' && row.certificate) writeCache(cacheFile, { key, context, row });
       };
