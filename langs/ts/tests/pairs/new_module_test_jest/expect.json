@@ -1,0 +1,33 @@
+{
+ "why": "lane hs-new-code-decide (design/hs-new-code-decide.md). A jest package with an added module (limits.ts) that evaluates with no throw: its module test for the repository's runner imports it by a static import, as every other jest test lean writes does, so the runner's own transform (babel-jest, ts-jest: CommonJS) loads it; `await import()` in a jest test needs ESM support jest gives only under --experimental-vm-modules (react's jest: 'A dynamic import callback was invoked without --experimental-vm-modules', 15 of the 30 proposed tests the 38-PR run's runner failed). The test file is the module's first import in its own registry, so the static load is the fresh one. vitest keeps `await import()`. On the base 10249078ed the text holds `jest.resetModules(); const m = await import('./limits');`. LEAN_BREAK=hs-new-code-decide-jest-module-import: that text again.",
+ "prOnly": true,
+ "pr": {
+  "project": "tsconfig.json",
+  "rows": [
+   {
+    "file": "limits.ts",
+    "unit": "(module)",
+    "verdict": "NEW",
+    "records": [
+     {
+      "kind": "new:module",
+      "inputs": 30,
+      "faults": 0,
+      "exports": [
+       "clamp",
+       "limits"
+      ]
+     },
+     {
+      "kind": "new:proposed-test",
+      "unit": "(module)",
+      "dialect": "jest",
+      "file": "limits.module.lean.test.ts",
+      "cases": 1,
+      "text": "import { describe, it, expect } from '@jest/globals';\nimport * as m from './limits';\n\ndescribe(\"limits (module)\", () => {\n  it(\"evaluates and exports clamp, limits\", () => {\n    expect(Object.keys(m)).toEqual(expect.arrayContaining([\"clamp\",\"limits\"]));\n  });\n});\n"
+     }
+    ]
+   }
+  ]
+ }
+}

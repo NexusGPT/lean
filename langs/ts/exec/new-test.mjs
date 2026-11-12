@@ -252,16 +252,23 @@ export function writeModuleTest({ candidate, sourceName = null, exports = [], fa
   const { runner, dir } = runnerOf(candidate, { testFile: place.file, sourceName });
   const dialect = runner ?? 'vitest';
   if (dialect !== 'vitest' && dialect !== 'jest') return cover(`no test of the module: its runner ${dialect} is not one the module test is written for (vitest, jest)`);
-  const from = dialect === 'jest' ? '@jest/globals' : 'vitest', reset = dialect === 'jest' ? 'jest.resetModules();' : 'vi.resetModules();';
   const base = path.basename(sourceName ?? candidate, path.extname(candidate));
   const header = environmentHeader(candidate, place.file, dialect);
-  const text = [...(header ? [header.line] : []), `import { describe, it, expect, ${dialect === 'jest' ? 'jest' : 'vi'} } from '${from}';`, '',
-    `describe(${JSON.stringify(`${base} (module)`)}, () => {`,
-    `  it(${JSON.stringify(`evaluates and exports ${keys.length > 6 ? `${keys.slice(0, 6).join(', ')} and ${keys.length - 6} more` : keys.join(', ')}`)}, async () => {`,
-    `    ${reset}`,
-    `    const m = await import('${place.importFrom}');`,
-    `    expect(Object.keys(m)).toEqual(expect.arrayContaining(${JSON.stringify(keys)}));`,
-    '  });', '});', ''].join('\n');
+  const title = `evaluates and exports ${keys.length > 6 ? `${keys.slice(0, 6).join(', ')} and ${keys.length - 6} more` : keys.join(', ')}`;
+  const assert = `    expect(Object.keys(m)).toEqual(expect.arrayContaining(${JSON.stringify(keys)}));`;
+  // (lane hs-new-code-decide, design/hs-new-code-decide.md) jest: the module imported as lean's every other jest test
+  // imports its unit, by a static import the runner's own transform loads (babel-jest, ts-jest: CommonJS); `import()` in a
+  // jest test needs ESM support jest gives only under --experimental-vm-modules (react's jest fails the case: "A dynamic
+  // import callback was invoked without --experimental-vm-modules"). The test file is the module's first import in its
+  // own registry, so the static load is the fresh one. vitest runs `import()` itself: its form is kept.
+  // LEAN_BREAK=hs-new-code-decide-jest-module-import: the dynamic form in jest too, as before
+  const text = dialect === 'jest' && !broken('hs-new-code-decide-jest-module-import')
+    ? [...(header ? [header.line] : []), `import { describe, it, expect } from '@jest/globals';`, `import * as m from '${place.importFrom}';`, '',
+      `describe(${JSON.stringify(`${base} (module)`)}, () => {`, `  it(${JSON.stringify(title)}, () => {`, assert, '  });', '});', ''].join('\n')
+    : [...(header ? [header.line] : []), `import { describe, it, expect, ${dialect === 'jest' ? 'jest' : 'vi'} } from '${dialect === 'jest' ? '@jest/globals' : 'vitest'}';`, '',
+      `describe(${JSON.stringify(`${base} (module)`)}, () => {`, `  it(${JSON.stringify(title)}, async () => {`,
+      `    ${dialect === 'jest' ? 'jest' : 'vi'}.resetModules();`, `    const m = await import('${place.importFrom}');`, assert,
+      '  });', '});', ''].join('\n');
   return { kind: 'new:proposed-test', unit: '(module)', file: path.relative(dir, place.file).split(path.sep).join('/'), runner: runner ?? 'unknown (vitest dialect)', dialect, cases: 1, module: { exports: keys.length },
     ...(header ? { environment: { kind: header.kind, from: header.from } } : {}), text,
     claim: 'a test of the module\'s evaluation: imported afresh, it loads with no throw and exports every key lean saw' };
