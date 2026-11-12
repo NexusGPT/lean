@@ -169,6 +169,13 @@ async function checkUnit(opts) {
     if (witnessed) return witnessOut();
     return finish(rung(), cert, rung() === 'ASK' ? { reason: b.reason ?? 'module unit: lane B gave no verdict' } : {});
   }
+  // (lane hs-budget-units, design/hs-budget-units.md) after lane B's WITNESS lane A reads one question only: whether the
+  // two declarations take the same inputs (theorem.py's interface: the signature a caller sees, and the Dafny one). Where
+  // the unit's declaration is the same on both sides, as the type checker reads it and as written (sameInterface), no
+  // translation can withhold the lemma for an interface change, and the WITNESS is the answer: lane A's translation and
+  // theorem (40-95 s of the unit's CPU on n8n's parents, one program per side per child) are not run.
+  // LEAN_BREAK=hs-budget-witness-interface: lane A runs after every WITNESS, as before
+  if (witnessed && !broken('hs-budget-witness-interface') && sameInterface(parent, candidate, unit, project)) return witnessOut();
   // Certified decisions precede translation; bounded evidence remains separate. A witness,
   // an adapter or a contradicted runtime model cannot be hidden by this shortcut.
   const correspondence = !adapter && !witnessed && !b.bound?.library?.defects?.length && !b.bound?.frontEnd?.handlers?.defects?.length
@@ -340,6 +347,25 @@ async function checkUnit(opts) {
   const cx = await counterexampleStep();
   if (cx?.verdict) return cx.verdict;
   return finish(rung(), cert, unreached({ ...(v.capLine && !m ? { reason: `not proved: ${v.capLine}` } : resourceOut ? { reason: `not proved: ${resourceOut}` } : {}), ...(cx?.unconfirmed ? { unconfirmed: cx.unconfirmed } : {}) }));
+}
+// (lane hs-budget-units) the unit's declaration as a caller sees it, the same on both sides: its kind, modifiers and
+// decorators, per parameter its text-level type, decorators, optionality, rest-ness and default (translate.mjs sigOf's
+// fields), the written return type, and the checker's whole signature (every parameter's and the return's type, inferred
+// ones included, names included, never truncated). A unit not found on a side, or any error, is not the same: lane A runs
+export function sameInterface(parent, candidate, unit, project) {
+  try {
+    const side = (file) => {
+      const L = loadProgram(file, { project }), u = topLevelFunctions(L.sf).get(unit);
+      if (!u?.fn || !ts.isFunctionLike(u.fn)) return null;
+      const fn = u.fn, text = (n) => (n ? n.getText(L.sf).replace(/\s+/g, ' ') : null);
+      const decs = (n) => (ts.canHaveDecorators?.(n) ? ts.getDecorators(n) ?? [] : []).map(text);
+      const sig = L.checker.getSignatureFromDeclaration(fn);
+      return JSON.stringify({ kind: fn.kind, modifiers: (ts.canHaveModifiers?.(fn) ? ts.getModifiers(fn) ?? [] : []).map((m) => m.kind), decorators: decs(fn),
+        params: [...fn.parameters].map((x) => ({ decorators: decs(x), type: text(x.type), optional: !!x.questionToken, rest: !!x.dotDotDotToken, init: text(x.initializer) })),
+        ret: text(fn.type), checked: sig ? L.checker.signatureToString(sig, fn, ts.TypeFormatFlags.NoTruncation | ts.TypeFormatFlags.WriteArrowStyleSignature) : null });
+    };
+    const a = side(parent); return a !== null && a === side(candidate);
+  } catch { return false; }
 }
 // lane B's witnesses of a WITNESS run, by the certificate they belong to, when the caller asks (opts.witnesses: pr.mjs
 // keeps one per site, design/w7a-lean-witnesses.md): every result of that check carries them whole beside its

@@ -7,6 +7,10 @@
 //                        decided, slow reads skipped:budget naming the first pass; one pass (the break): slow takes the
 //                        budget and a, b, c are skipped:budget
 //
+//   hs-budget-witness-interface  check.mjs: after lane B's WITNESS on a unit whose declaration is the same on both sides
+//                        lane A does not translate (no `translate` in the certificate's timing); a unit whose parameter
+//                        list changed is still translated (the theorem's interface question)
+//
 //   node tests/hs-budget-units.mjs              the check, then the break (it must turn the check red)
 //   node tests/hs-budget-units.mjs --break <m>  the mechanism removed: its check is red, exit 1 (as it must be)
 import fs from 'node:fs';
@@ -17,11 +21,11 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const lean = path.join(here, '..');
-const BREAKS = { 'hs-budget-two-pass': 'two-pass' };
+const BREAKS = { 'hs-budget-two-pass': 'two-pass', 'hs-budget-witness-interface': 'witness-interface' };
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hs-budget-units-'));
 const git = (cwd, args) => { const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }); if (r.status !== 0) throw new Error(`git ${args[0]}: exit ${r.status}: ${r.stderr}`); return r.stdout.trim(); };
 const S = (k) => [
-  `export function slow(n: number): number { let s = 0; for (let i = 0; i < 40000000; i++) s = (s + i) | 0; return s + n * ${k}; }`,
+  `export function slow(n: number): number { let s = 0; for (let i = 0; i < 4000000; i++) s = (s + i) | 0; return s + n * ${k}; }`,
   `export function a(n: number): number { return n + ${k}; }`,
   `export function b(n: number): number { return n * ${k}; }`,
   `export function c(n: number): number { return n - ${k}; }`, ''].join('\n');
@@ -44,12 +48,26 @@ function prRun(breaks) {
 }
 const row = (rows, unit) => rows.find((x) => x.unit === unit) ?? {};
 
+function checkUnit(dir, unit) {
+  const out = path.join(dir, `${unit}.json`);
+  spawnSync(process.execPath, [path.join(lean, 'check.mjs'), '--parent', path.join(dir, 'p.ts'), '--candidate', path.join(dir, 'c.ts'), '--unit', unit, '--no-project', '--n', '8', '--dafny-seconds', '5', '--out', out], { encoding: 'utf8', timeout: 300000, env: process.env });
+  try { return JSON.parse(fs.readFileSync(out, 'utf8')); } catch { return null; }
+}
 function checks() {
   const now = (process.env.LEAN_BREAK ?? '').split(',').filter(Boolean);
+  const res = [];
+  const w = fs.mkdtempSync(path.join(tmp, 'w-'));
+  fs.writeFileSync(path.join(w, 'p.ts'), 'export function same(n: number): number { return n + 1; }\nexport function wider(n: number): number { return n + 1; }\n');
+  fs.writeFileSync(path.join(w, 'c.ts'), 'export function same(n: number): number { return n + 2; }\nexport function wider(n: number, k = 2): number { return n + k; }\n');
+  const same = checkUnit(w, 'same'), wider = checkUnit(w, 'wider');
+  const tr = (r) => Object.keys(r?.certificate?.timing ?? {}).filter((k) => ['translate', 'theorem', 'correspondence'].includes(k));
+  res.push({ check: 'witness-interface', ok: same?.verdict === 'WITNESS' && !tr(same).length && tr(wider).includes('translate'),
+    detail: `same ${same?.verdict} lane A ${JSON.stringify(tr(same))} (want WITNESS, none); wider ${wider?.verdict} lane A ${JSON.stringify(tr(wider))} (want translate)` });
+  if (now.includes('hs-budget-witness-interface')) return res;
   const rep = prRun(now), rows = rep?.rows ?? [];
   const decided = ['a', 'b'].filter((u) => row(rows, u).verdict === 'WITNESS');
   const slow = row(rows, 'slow');
-  return [{ check: 'two-pass', ok: decided.length === 2 && rep?.stop?.passes?.capped === 1 && (slow.verdict === 'WITNESS' || /first pass stopped this unit at its cap/.test(slow.reason ?? '')),
+  return [...res, { check: 'two-pass', ok: decided.length === 2 && rep?.stop?.passes?.capped === 1 && (slow.verdict === 'WITNESS' || /first pass stopped this unit at its cap/.test(slow.reason ?? '')),
     detail: `decided after slow: ${decided.join(' ') || 'none'} (want a b); passes ${JSON.stringify(rep?.stop?.passes ?? null)}; slow ${slow.verdict ?? null} ${slow.coverage}: ${(slow.reason ?? '').slice(0, 120)}` }];
 }
 
