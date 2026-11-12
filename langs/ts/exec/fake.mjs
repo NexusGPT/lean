@@ -97,10 +97,13 @@ const nativeClass = (f) => { try { return /\{\s*\[native code\]\s*\}\s*$/.test(F
 // `Number.isNaN(...)` after `value instanceof Date` parts only where both hold). The methods are the prototype's own
 // functions, the class's and its bases' up to Object.prototype; lean's own reading of the value (a render, the search's
 // reading) calls the class's own function, so only the program's calls are the world's. LEAN_BREAK=hs-reach-joint-own: none (search.mjs makes no such change)
+// The iteration of its contents (CONTENT_METHODS) stays the class's own: lean observes and records a collection through
+// it (graph.mjs edges reads a Map's `entries()`), so a world answer there is no collection the record could show
 export const OWN_INSTANCES = new WeakSet();
+const CONTENT_METHODS = new Set(['entries', 'values', 'keys', 'forEach']);
 const ownInstance = (env, x, name) => {
   const keys = new Map(); // method -> the class's own function (what lean's own reading of the value calls: a render, the search's reading)
-  for (let p = Object.getPrototypeOf(x); p && p !== Object.prototype && keys.size < 64; p = Object.getPrototypeOf(p)) for (const k of Object.getOwnPropertyNames(p)) { if (k === 'constructor' || keys.has(k)) continue; const d = Object.getOwnPropertyDescriptor(p, k); if (d && typeof d.value === 'function') keys.set(k, d.value); }
+  for (let p = Object.getPrototypeOf(x); p && p !== Object.prototype && keys.size < 64; p = Object.getPrototypeOf(p)) for (const k of Object.getOwnPropertyNames(p)) { if (k === 'constructor' || CONTENT_METHODS.has(k) || keys.has(k)) continue; const d = Object.getOwnPropertyDescriptor(p, k); if (d && typeof d.value === 'function') keys.set(k, d.value); }
   for (const [k, own] of keys) Object.defineProperty(x, k, { value: function (...args) { return isRendering() || isReading() ? Reflect.apply(own, this, args) : Reflect.apply(env.fake(`own:${name}.${k}`), this, args); }, writable: true, configurable: true, enumerable: false });
   OWN_INSTANCES.add(x);
   return x;
