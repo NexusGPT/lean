@@ -1292,7 +1292,8 @@ async function prWorker(opts) {
             } catch (e) { b = { verdict: 'ASK', reason: `harness: ${String(e && e.message).slice(0, 200)}` }; }
             finally { try { fs.rmSync(file, { force: true }); } catch { /* gone */ } }
             const w = b?.verdict === 'WITNESS' ? pickWitness(b.witnesses ?? [], h) : null;
-            pairs.push({ lines: h.lines, verdict: b?.verdict ?? 'ASK', ...(w ? { input: w.input } : { reason: String(b?.reason ?? '').slice(0, 200) }) });
+            const needed = b?.verdict === 'WITNESS' && !w; // every difference was the reverted head failing to resolve a name (hunk-pairs.mjs brokenRevert)
+            pairs.push({ lines: h.lines, verdict: needed ? 'needed' : b?.verdict ?? 'ASK', ...(w ? { input: w.input } : { reason: needed ? 'the head with this hunk put back alone does not resolve a name the other hunks use' : String(b?.reason ?? '').slice(0, 200) }) });
             if (w) {
               (row.witnesses ??= []).push(witnessForm(hunkWitness(w, h)));
               const rec = row.certificate?.lanes?.B?.bound?.hunks?.find((x) => JSON.stringify(x.lines) === JSON.stringify(h.lines));

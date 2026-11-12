@@ -61,9 +61,18 @@ export function hunkWitness(w, h) {
   return { ...w, where };
 }
 
-// the witness of a hunk pair's WITNESS run the row keeps: one whose candidate line lies in the hunk, else the run's first
+// a hunk pair's difference that is the reverted head failing to resolve a name (a ReferenceError, a SyntaxError the head
+// does not throw): the hunk declares a name the other hunks use, so putting it back alone breaks the code and says
+// nothing of what the hunk itself changes (exec/run.mjs causeByReversion's `needed`, the same reading)
+const BROKEN = ['ReferenceError', 'SyntaxError'];
+const errorsIn = (v, name) => (JSON.stringify(v ?? null).match(new RegExp(`"\\$error":"${name}"`, 'g')) ?? []).length;
+export const brokenRevert = (w) => BROKEN.some((name) => errorsIn(w?.where?.parent, name) > errorsIn(w?.where?.candidate, name));
+
+// the witness of a hunk pair's WITNESS run the row keeps: of those whose reverted side did not break (brokenRevert), one
+// whose candidate line lies in the hunk, else the first; none when every one broke (the pair's verdict is `needed`)
 export function pickWitness(witnesses, h) {
+  const ok = witnesses.filter((w) => !brokenRevert(w));
   const [a, b] = h.lines?.candidate ?? [null, null];
-  const inHunk = a !== null ? witnesses.find((w) => { const l = w.where?.lines?.candidate?.start ?? w.where?.lines?.candidate?.line; return Number.isInteger(l) && l >= a && l <= b; }) : null;
-  return inHunk ?? witnesses[0] ?? null;
+  const inHunk = a !== null ? ok.find((w) => { const l = w.where?.lines?.candidate?.start ?? w.where?.lines?.candidate?.line; return Number.isInteger(l) && l >= a && l <= b; }) : null;
+  return inHunk ?? ok[0] ?? null;
 }

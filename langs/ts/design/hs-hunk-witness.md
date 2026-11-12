@@ -37,7 +37,7 @@ design/w9cw-hunk-witnesses.md) leaves a hunk without a witness waits until every
 such hunk H whose two texts differ past comments and blanks (`openHunks`), at most `HUNK_PAIRS` (4) per unit: lane B runs
 the head with H put back to its parent text (`revertedHead`, the other hunks as in the head) against the head, within
 `HUNK_PAIR_SHARE` (0.5) of the unit's seconds. A difference there needs H: the witness the row keeps from that run
-(`pickWitness`: one whose candidate line lies in H, else the first) is added to the row's `witnesses` with
+(`pickWitness`: of those whose reverted side did not fail to resolve a name, `brokenRevert`, one whose candidate line lies in H, else the first; none: the pair is `needed`) is added to the row's `witnesses` with
 `where.hunk = { lines, before?, by: 'reversion', pair: 'hunk' }`; its `where.parent` is the head without H, its
 `where.candidate` the head, its input its own. `where.lines.parent` is kept only inside H (mapped to the parent's lines);
 elsewhere the reverted head's lines are the head's and are dropped. The run's hunk record marks H `witness` by
@@ -57,6 +57,11 @@ LEAN_BREAK=hs-hunk-witness: no hunk pass, as before.
 - `hunk_pair_refused`: the masked pair in a unit the lint refuses (`this: unknown`, rule this-param): lane B runs in
   pr.mjs's refused branch (runPair), the branch svelte#17728~h1's unit takes. The first commit (cb8e71419f) held only the
   checked branch's rows: red there (no hunk-pair witness, measured), green with both branches held (`saveOrHold`).
+- `hunk_pair_needed`: the pull request declares `const rate = 3` (line 8) and uses it (line 14). The declaration's pair
+  differs only by a ReferenceError the head does not throw (the hunk is needed by the other, not a behaviour change of
+  its own: `brokenRevert`, the reading exec/run.mjs causeByReversion gives such a reversion): no finding, pair verdict
+  `needed`. Red on b439852132 (the pass kept the ReferenceError as a finding on line 8, as it did on the bench for
+  react#37076~h1 hunk 135-144 and three.js#34532~h1 hunk 153), green with the guard.
 - `hunk_pair_inert`: the fee's test written the other way round (`10 < o.qty`): its pair is PASS-bounded ("the records
   agree on the 25 input(s) that complete line 13") and the row keeps no second finding.
 
