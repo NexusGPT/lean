@@ -685,6 +685,11 @@ export function meetTable(sf, spans) {
         out.push({ k: out.length, key: keyOf(n), kind: 'bound', operands: ops.map((o) => ({ key: keyOf(o.node), sign: o.sign })) });
       }
       if ((ts.isCallExpression(n) || ts.isNewExpression(n)) && !broken('hs-meet-callees')) for (const a0 of n.arguments ?? []) { const a = unparen(a0); if (ts.isPropertyAccessExpression(a) && !a.questionDotToken && ts.isIdentifier(a.name) && (ts.isIdentifier(a.expression) || ts.isPropertyAccessExpression(a.expression)) && !out.some((x) => x.key === keyOf(a.expression))) out.push({ k: out.length, key: keyOf(a.expression), kind: 'held', name: a.name.text }); } // (lane hs-meet-callees) an argument `o.k`: its receiver held (`state.mk`), so a list it lacks or holds empty is found among the inputs (run.mjs inputPathsOf)
+      // (lane hs-planted-reach, design/hs-planted-reach.md) a switch: each case is a strict compare of the discriminant with
+      // the case's value, and a case's value is often a name (`case RGBAFormat:`, `case Kind.Text:`) whose value only the
+      // run knows: the discriminant is held (`state.ms`) and each case's value recorded against it (`state.mc`), as an
+      // equality's two sides are. SWITCH_CASES cases at most. LEAN_BREAK=hs-planted-reach-switch: none
+      if (ts.isSwitchStatement(n) && !broken('hs-planted-reach-switch')) out.push({ k: out.length, key: keyOf(n), kind: 'switch' });
       // a lookup (compared.mjs lookupOf): the method form, and (lane hs-paired-leaves) the primordial form `StringPrototypeIndexOf(s, x)`
       const lk = ts.isCallExpression(n) ? lookupOf(n) : null;
       if (lk && MEET_LOOKUPS.has(lk.name) && (lk.rest.length === 0 || (lk.rest.length === 1 && FROM_LOOKUPS.has(lk.name) && !broken('w9di-text-meet')))) out.push({ k: out.length, key: keyOf(n), kind: 'lookup', ...(lk.primordial ? { primordial: lk.primordial } : {}) });
@@ -819,6 +824,7 @@ export function meetMarks(sites, abs, stateName) {
       if (e.kind === 'bound' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('rl', e.k, n.left), n.operatorToken, call('rr', e.k, n.right));
       if (e.kind === 'compare' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('ml', e.k, n.left), n.operatorToken, call('m', e.k, n.right));
       if (e.kind === 'absorb' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('mz', e.k, n.left), n.operatorToken, call('mz', e.k, n.right));
+      if (e.kind === 'switch' && ts.isSwitchStatement(n)) { let c = 0; const clauses = n.caseBlock.clauses.map((cl) => (ts.isCaseClause(cl) && c++ < SWITCH_CASES ? f.updateCaseClause(cl, call('mc', e.k, cl.expression), cl.statements) : cl)); return f.updateSwitchStatement(n, call('ms', e.k, n.expression), f.updateCaseBlock(n.caseBlock, clauses)); } // (lane hs-planted-reach) a switch's discriminant held, each case's value recorded against it
       if (e.kind === 'loop') return call('mo', e.k, n); // (lane hs-meet-callees) a for-of's collection
       if (e.kind === 'held') return f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(stateName), 'mk'), undefined, [f.createStringLiteral(abs), f.createNumericLiteral(e.k), n, f.createStringLiteral(e.name)]); // (lane hs-meet-callees) an argument's receiver
       if (e.kind === 'lookup' && e.primordial && ts.isCallExpression(n) && n.arguments.length >= 2) return f.updateCallExpression(n, n.expression, n.typeArguments, [call('mt', e.k, n.arguments[0]), call('m', e.k, n.arguments[1]), ...n.arguments.slice(2)]); // (lane hs-paired-leaves) the primordial form: its receiver is its first argument
@@ -871,6 +877,7 @@ export function boundaryPairsOf(l, r, ops) {
   return out;
 }
 export const MEET_TIER = -1;
+export const SWITCH_CASES = 16; // (lane hs-planted-reach) a switch's cases recorded as meets at most
 const MEET_PER_LEAF = 4;
 export function meetValues(meets, v, world = false) { // world: a leaf of the world's answers, where a key of a lookup may also take the argument
   if (!meetPrimitive(v)) return [];

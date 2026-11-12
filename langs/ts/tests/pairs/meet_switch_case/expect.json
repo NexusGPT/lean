@@ -1,0 +1,22 @@
+{
+ "why": "A switch's cases as meets (exec/search.mjs meetTable 'switch', exec/run.mjs siteState.ms/mc; design/hs-planted-reach.md). texelBytes switches on its format over three imported constants; the two sides differ on DepthFormat's bytes. The case values are names, so no literal of the unit gives 1026 and the switch was no meet site: every input took the default, PASS-bounded (`the condition at line 8 (DepthFormat) never took its true branch`) on 10249078ed and under LEAN_BREAK=hs-planted-reach-switch. With the mechanism the discriminant is held and each case's value recorded against it, and the input leaf takes 1026: WITNESS.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "texelBytes": "WITNESS"
+ },
+ "bUnder": {
+  "LEAN_BREAK=hs-planted-reach-switch": {
+   "texelBytes": "PASS-bounded"
+  }
+ },
+ "break": [
+  {
+   "mechanism": "hs-planted-reach-switch",
+   "b": {
+    "texelBytes": "PASS-bounded"
+   }
+  }
+ ]
+}

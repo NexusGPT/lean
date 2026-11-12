@@ -7,7 +7,8 @@
 //    exported `let` (`exports.x` under the CommonJS emit) too.
 // 3. The pair through exec/run.mjs (lane B, --n 30, seed 1): world_module_cell's `check` reads its module's nesting
 //    counter: WITNESS; PASS-bounded under hs-planted-reach-cells (`depth > 10` never took its true branch, as on 10249078ed).
-// --break: the mechanism broken (parts 1-3 fail).
+// 4. The pair meet_switch_case: a switch over imported constants: WITNESS; PASS-bounded under hs-planted-reach-switch.
+// --break: the mechanisms broken (parts 1-4 fail).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -15,7 +16,7 @@ import vm from 'node:vm';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const NAMES = ['hs-planted-reach-cells'];
+const NAMES = ['hs-planted-reach-cells', 'hs-planted-reach-switch'];
 const arg = process.argv.find((a) => a.startsWith('--break'));
 const BREAK = arg ? (arg === '--break' ? NAMES : arg.slice('--break='.length).split(',')) : [];
 if (BREAK.length) process.env.LEAN_BREAK = [process.env.LEAN_BREAK, ...BREAK].filter(Boolean).join(',');
@@ -64,7 +65,7 @@ const sfOf = (src, name = 'a.ts') => ts.createSourceFile(name, src, ts.ScriptTar
   const got = exports.check ? exports.check() : null;
   ok(JSON.stringify(got) === JSON.stringify([11, 11, 5]), `cellMarks: the first read takes the answer (also in a shorthand property), a written cell is the program's (${JSON.stringify(got)}, ${JSON.stringify(taken)})`);
   ok(exports.atLoad === 0, `cellMarks: a read at the top level is the load's own (${exports.atLoad})`);
-  ok(!BREAK.length || cells.length === 0, 'cellsOf under the break: none');
+  ok(!BREAK.includes('hs-planted-reach-cells') || cells.length === 0, 'cellsOf under the break: none');
   // an exported `let`: the CommonJS emit reads it as `exports.x`, and the answer goes there too (never a free name)
   const src2 = 'export let node: any;\nexport function install(n: any) { node = n; }\nexport function first() { return node; }\n';
   const js2 = ts.transpileModule(src2, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 }, fileName: 'b.ts', transformers: { before: [cellMarks(cellsOf(sfOf(src2)), '/b.ts', 'S')] } }).outputText;
@@ -80,6 +81,14 @@ const sfOf = (src, name = 'a.ts') => ts.createSourceFile(name, src, ts.ScriptTar
   const r = spawnSync('node', [path.join(lean, 'exec/run.mjs'), '--parent', path.join(d, 'parent.ts'), '--candidate', path.join(d, 'candidate.ts'), '--unit', 'check', '--n', '30', '--seed', '1', '--no-project', '--out', out], { encoding: 'utf8', env: process.env, maxBuffer: 1 << 26 });
   let got = null; try { got = JSON.parse(fs.readFileSync(out, 'utf8')); } catch { /* none */ }
   ok(got?.verdict === 'WITNESS', `pair world_module_cell check: WITNESS (${got?.verdict ?? `exit ${r.status}: ${(r.stderr || '').slice(-200)}`}; PASS-bounded under hs-planted-reach-cells)`);
+}
+
+// 4. the switch pair through lane B: texelBytes's cases are imported constants: WITNESS; PASS-bounded under hs-planted-reach-switch
+{
+  const d = path.join(here, 'pairs', 'meet_switch_case'), out = path.join(tmp, 'meet_switch_case.json');
+  const r = spawnSync('node', [path.join(lean, 'exec/run.mjs'), '--parent', path.join(d, 'parent.ts'), '--candidate', path.join(d, 'candidate.ts'), '--unit', 'texelBytes', '--n', '30', '--seed', '1', '--no-project', '--out', out], { encoding: 'utf8', env: process.env, maxBuffer: 1 << 26 });
+  let got = null; try { got = JSON.parse(fs.readFileSync(out, 'utf8')); } catch { /* none */ }
+  ok(got?.verdict === 'WITNESS', `pair meet_switch_case texelBytes: WITNESS (${got?.verdict ?? `exit ${r.status}: ${(r.stderr || '').slice(-200)}`}; PASS-bounded under hs-planted-reach-switch)`);
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });

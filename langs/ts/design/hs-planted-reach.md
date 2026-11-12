@@ -42,6 +42,15 @@ value of the cell's type at the call.
 Red first: pair world_module_cell (PASS-bounded on 10249078ed, WITNESS with the rule). LEAN_BREAK=hs-planted-reach-cells:
 no cell. tests/hs-planted-reach.mjs.
 
+## Mechanism 2 (built): a switch's cases as meets
+
+A `switch` whose `case` is a name (`case RGBAFormat:`, `case Kind.Text:`) was neither a meet site (meetTable had no case
+clause) nor a syntax value (comparedMembers reads literal cases only). meetTable 'switch': the discriminant is held
+(`state.ms`), each case's value (SWITCH_CASES at most) recorded against it (`state.mc`) through meetPairOf, as an
+equality's right side is; the meets then move the discriminant's leaf (an input's, or a world answer's) to the case.
+Claim: a case of a switch the run evaluates is met in one change. Wrong if a case met this way is still not entered.
+Red first: pair meet_switch_case (PASS-bounded on 10249078ed). LEAN_BREAK=hs-planted-reach-switch: none.
+
 ## Next kinds (census above, not built here)
 
 - an instance of a class for an input leaf an `instanceof`/`.constructor ===` test reads (classTests already names
@@ -50,5 +59,4 @@ no cell. tests/hs-planted-reach.mjs.
   answered holding that object;
 - a world list of records meeting computed values (14501): an element drawn from the list's type with the compared
   fields set to the values the run compared them with;
-- a `switch` whose `case` is a named constant (`case RGBAFormat:`): neither a meet site (meetTable has no case clause)
-  nor a syntax value (comparedMembers reads literal cases only).
+
