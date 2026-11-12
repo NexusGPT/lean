@@ -909,12 +909,19 @@ async function prWorker(opts) {
         save({ file: rel, unit: u.name, lines: [u.start, u.end], verdict: res.verdict, coverage: coverageOf(res), certificate: res.certificate, laneB: lanes.B?.verdict ?? null, laneA: null, witness: null, reason: lanes.B?.reason ?? 'new file: no parent to compare with', advice: [], ...(res.certificate?.newUnit ? { records: res.certificate.newUnit.records } : {}) });
         return;
       }
-      const correspondence = u.findings?.length ? certifyCorrespondence({ parent: baseFile, candidate: headFile, unit: u.name, project, adapters }) : null;
+      // (lane hs-budget-units, design/hs-budget-units.md) a unit the lint refused: lane B first, then the correspondence
+      // proof only where it can decide the row (lane B neither WITNESS, NEW nor REFUSE, no library or handler defect).
+      // Before, the proof was read first for every such unit and dropped whenever lane B answered.
+      // LEAN_BREAK=hs-budget-correspondence-after: the proof first, as before
+      const corresponding = () => phase('correspondence', null, () => certifyCorrespondence({ parent: baseFile, candidate: headFile, unit: u.name, project, adapters })); // LEAN_PHASE_CLOCK: `lean phase correspondence <ms>`
+      const early = !broken('hs-budget-correspondence-after') ? null : u.findings?.length ? corresponding() : null;
       if (u.findings?.length) {
         let b;
         try { b = await runPair({ parent: baseFile, candidate: headFile, unit: u.name, n, seed, deep, project, ...newUnitOpts(entry) }); } // (lane w9cz) a unit the lint refused still runs the calls the PR's tests make
         catch (e) { b = { verdict: 'ASK', reason: `harness: ${String(e.message).slice(0, 300)}` }; }
-        const proof = correspondence?.status === 'decided-equal' && !['WITNESS', 'NEW', 'REFUSE'].includes(b.verdict) && !b.bound?.library?.defects?.length && !b.bound?.frontEnd?.handlers?.defects?.length;
+        const open = !['WITNESS', 'NEW', 'REFUSE'].includes(b.verdict) && !b.bound?.library?.defects?.length && !b.bound?.frontEnd?.handlers?.defects?.length;
+        const correspondence = broken('hs-budget-correspondence-after') ? early : open ? corresponding() : null;
+        const proof = correspondence?.status === 'decided-equal' && open;
         save({ file: rel, unit: u.name, lines: [u.start, u.end], coverage: proof ? 'checked' : `refused:${u.findings[0].rule}`, verdict: scope.has(u.name) || scope.has(`${rel}:${u.name}`) ? 'IN-SCOPE' : proof ? 'PASS-proved' : b.verdict, ...(proof ? { certificate: { ...correspondence.certificate, identity: rows.identity, lanes: { ...correspondence.certificate.lanes, B: certificateLaneB(b) } } } : {}), ...(proof ? {} : { certificate: basicCertificate({ B: { verdict: b.verdict, reason: b.reason ?? null, bound: b.bound ?? null, ...(b.record ? { record: b.record } : {}) } }) }), laneB: b.verdict, laneA: proof ? 'PASS-proved' : null, witness: b.witnesses?.[0] ?? null, ...(b.verdict === 'WITNESS' ? { witnesses: siteWitnesses(b.witnesses) } : {}), reason: proof ? null : b.reason ? (b.verdict === 'PASS-bounded' ? `${b.reason}; ${u.findings[0].msg}` : b.reason) : u.findings[0].msg, advice: proof ? [] : u.findings.slice(0, 8).map((x) => ({ line: x.line, rule: x.rule, msg: x.msg, do: x.advice })), ...(b.candidateOnly && b.records && !broken('findings-records') ? { records: b.records } : {}) }); // a unit the parent does not hold keeps its records under a lint finding too (lane w9k): the finding is an equality question, the records are not
         return;
       }
@@ -936,8 +943,8 @@ async function prWorker(opts) {
       save(row);
     };
     const timedTask = async (task) => {
-      const lap = process.env.LEAN_PHASE_CLOCK ? { name: `${task.entry.file}::${task.u.name}${task.caller ? ' (caller)' : ''}`, t: performance.now() } : null;
-      try { await runTask(task); } finally { endLap(lap); }
+      const lap = process.env.LEAN_PHASE_CLOCK ? { name: `${task.entry.file}::${task.u.name}${task.caller ? ' (caller)' : ''}`, t: performance.now(), cpu: clock?.spent().cpuSeconds ?? null } : null;
+      try { await runTask(task); } finally { endLap(lap); if (lap && clock) console.error(`lean unit-cpu ${lap.cpu} ${clock.spent().cpuSeconds} ${lap.name}`); } // (lane hs-budget-units) a measuring aid: the run's group CPU seconds at the unit's start and end (one unit at a time: its own CPU)
     };
     if (!slot) for (const task of order) await timedTask(task);
     else {
