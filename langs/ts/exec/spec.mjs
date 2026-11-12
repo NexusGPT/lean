@@ -442,6 +442,17 @@ export function specOf(file, unitName, opts = {}) {
     const platform = (id) => { try { const ds = checker.getSymbolAtLocation(id)?.declarations ?? []; return ds.every((d) => d.getSourceFile().isDeclarationFile); } catch { return false; } }; // the standard library's (or no declaration: a script without lib)
     const walkUrl = (n) => { if (parses) return; if (((ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === 'fetch') || (ts.isNewExpression(n) && ts.isIdentifier(n.expression) && ['URL', 'Request'].includes(n.expression.text))) && platform(n.expression)) parses = true; else ts.forEachChild(n, walkUrl); };
     walkUrl(u.body);
+    // (lane hs-cov-newcode, design/hs-cov-newcode.md) or in a function of a local file it calls (a class's own request
+    // helper: `this.request(path)` -> `fetch(`${this.baseUrl}${path}`)`), followed as a date string is (sinkLeaves, to
+    // PARSED_DEPTH calls, the arguments bound): the string the parser reads is built from the unit's input there just as
+    // well. A constructor meets them when a member of its class does: what it is handed is the instance's state those
+    // members read (`constructor(readonly baseUrl: string)`, `this.base = base`), and a test builds the receiver by it.
+    // LEAN_BREAK=hs-cov-newcode-url-callees: the unit's own body alone, as before
+    if (!parses && !broken('hs-cov-newcode-url-callees')) {
+      const urlArgs = (n) => ((ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === 'fetch') || (ts.isNewExpression(n) && ts.isIdentifier(n.expression) && ['URL', 'Request'].includes(n.expression.text))) && platform(n.expression) && n.arguments?.[0] ? [n.arguments[0]] : [];
+      const members = u.method === 'constructor' && u.cls ? u.cls.members.filter((m) => m !== u.node && m.body && (ts.isMethodDeclaration(m) || ts.isGetAccessorDeclaration(m) || ts.isSetAccessorDeclaration(m))) : [];
+      parses = [u, ...members.map((m) => ({ body: m.body, params: m.parameters, fn: m }))].some((x) => !!sinkLeaves(x, checker, urlArgs));
+    }
     if (parses) for (const v of URL_STRINGS) if (!strings.includes(v)) strings.push(v);
   }
   // (lane w9em, design/w9em-send-draws.md) a string the unit hands to the platform's date parser, in its body or in a
