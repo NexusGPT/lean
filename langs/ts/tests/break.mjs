@@ -70,6 +70,7 @@ export const MECHANISMS = {
   'hs-new-module': 'exec/run.mjs moduleRecord: an added file\'s module unit carries no new:module record (its evaluation\'s throws, requests, armed work and exports unsaid), as before lane hs-new-code',
   'hs-module-throw': 'exec/run.mjs observeModule: a top-level throw of the module (kept on env.loadThrew, lane w9ep) is unread, the evaluation \'evaluated\', as before lane hs-new-code',
   'hs-new-module-test': 'exec/new-test.mjs writeModuleTest: an added module that never threw gets no test of its evaluation for the repository\'s runner, as before lane hs-new-code',
+  'hs-new-code-decide-jest-module-import': 'exec/new-test.mjs writeModuleTest: a jest module test imports its module with `await import()` again, which jest without --experimental-vm-modules cannot run (lane hs-new-code-decide, tests/pairs/new_module_test_jest)',
   'hs-new-pr-tests': 'exec/new-unit.mjs prTestsRecord: the PR\'s tests of a new unit are run without the unit\'s statement keys (no reach asked, the checkout\'s copy unprobed) and no new:pr-tests record is made, as before lane hs-new-code',
   'hs-new-draws': 'exec/new-unit.mjs: a new unit carries no new:draws record (how many of its drawn inputs threw), as before lane hs-new-code',
   // lane hs-edits-outside (tests/hs-edits-outside.mjs drives them)

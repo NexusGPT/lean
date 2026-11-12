@@ -15,8 +15,8 @@ import { fileURLToPath } from 'node:url';
 import { prPair } from './pr-pair.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const PAIRS = ['new_types_erased', 'new_types_reach', 'new_module_record', 'new_draws', 'new_pr_tests'];
-const BREAKS = { 'hs-new-types': ['new_types_erased'], 'w1f-closure': ['new_types_reach'], 'hs-new-module': ['new_types_erased', 'new_module_record'], 'hs-module-throw': ['new_module_record'], 'hs-new-draws': ['new_types_erased', 'new_draws'], 'hs-new-module-test': ['new_module_record'], 'hs-new-pr-tests': ['new_pr_tests'] };
+const PAIRS = ['new_types_erased', 'new_types_reach', 'new_module_record', 'new_draws', 'new_pr_tests', 'new_module_test_jest'];
+const BREAKS = { 'hs-new-types': ['new_types_erased'], 'w1f-closure': ['new_types_reach'], 'hs-new-module': ['new_types_erased', 'new_module_record'], 'hs-module-throw': ['new_module_record'], 'hs-new-draws': ['new_types_erased', 'new_draws'], 'hs-new-module-test': ['new_module_record'], 'hs-new-pr-tests': ['new_pr_tests'], 'hs-new-code-decide-jest-module-import': ['new_module_test_jest'] };
 const argAt = (k) => { const i = process.argv.indexOf(k); return i >= 0 ? process.argv[i + 1] : null; };
 const only = argAt('--break');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-hs-new-code-'));
