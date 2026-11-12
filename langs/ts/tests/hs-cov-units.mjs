@@ -1,6 +1,5 @@
 // The rules that give each changed text of a code file to a unit lean decides (design/hs-cov-units.md, lane
-// hs-cov-units): rule C, a callback of a module-level call present on one side only is the module unit's; rule R', a
-// removed unit compared through its callers in other files of the change. Each pair
+// hs-cov-units): rule C, a callback of a module-level call present on one side only is the module unit's. Each pair
 // read as a pull request (tests/pr-pair.mjs): every expectation holds, and with each mechanism removed
 // (LEAN_BREAK=<mechanism>, the suite's one break convention) the pair that tests it goes red.
 //
@@ -14,8 +13,8 @@ import { fileURLToPath } from 'node:url';
 import { prPair } from './pr-pair.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const PAIRS = ['module_call_units', 'removed_other_files'];
-const BREAKS = { 'hs-module-call-units': ['module_call_units'], 'hs-removed-other-files': ['removed_other_files'] };
+const PAIRS = ['module_call_units'];
+const BREAKS = { 'hs-module-call-units': ['module_call_units'] };
 const argAt = (k) => { const i = process.argv.indexOf(k); return i >= 0 ? process.argv[i + 1] : null; };
 const only = argAt('--break');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-hs-cov-units-'));

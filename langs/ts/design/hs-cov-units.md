@@ -37,30 +37,3 @@ edits), so no file decided before is undecided now.
 make (`on('b', triple)` -> `on('b', (x) => x * 4)`): the counts are equal, the module's comparison sees a function
 handed on both sides, so the added callback keeps its own row. LEAN_BREAK=hs-module-call-units: every such row is its
 own, as before. Driver `node tests/hs-cov-units.mjs`.
-
-## Rule R': a removed unit compared through its callers in other files of the change
-
-### The gap
-
-Rule R (design/hs-load-rest.md) covers a removed unit by the units of its own file that called it, and keeps it
-removed as soon as another file names it. A member called through an instance from another file, or an exported
-function imported and called elsewhere, is removed together with every call of it when the change rewrites its callers
-in their own files: n8n#42224 removes `findAgentIdsInProjects` from `AgentSkillUsage`, `AgentSkillRepository` and
-`FakeSkillUsage` (three files, `proof/removed-unit`), and no file of the head names it.
-
-### The rule
-
-`otherHolders` (pr.mjs removedThroughCallers): for a removed unit other files may name (a member, an exported or a
-script's function), when no file of the head names it (`git grep -w` at the head, every file but its own), each file of
-the parent that names it must be a changed file of this run (both sides held, a JavaScript or TypeScript file), and each
-of its references must lie in one of its top-level units; those units join the holders, and the fixpoint of rule R
-applies (each holder has a row of this run, or is a removed row so compared). An import specifier binds the name and
-is no reference; a re-export (`export { f } from`) hands it to files no row reads, so it keeps the row removed. The row
-is `covered-by: <file>::<unit>, ...` (a holder of its own file keeps the bare unit name).
-
-**Proof obligation.** Rule R's: the claim is the holders' rows, whose parent sides run the removed code where the parent
-reached it. The search over-approximates (every word equal to it in any file), so it can only keep a row removed.
-
-**Where it does not hold, lean says so** (pair `removed_other_files`): `Store.legacy` (called from the changed
-report.ts `count`) and `helper` (imported and called from the changed index.ts `run`) are covered; `old`, re-exported
-by barrel.ts, stays removed. LEAN_BREAK=hs-removed-other-files: as before.
