@@ -688,8 +688,9 @@ export function specOf(file, unitName, opts = {}) {
     const key = typeof hint === 'function' ? functionKey(hint) : typeof hint === 'string' ? hint : null;
     const hit = key === null ? [] : xs.filter((x) => x.key === key && (!route.length || x.wrapped)); // deeper than the returned value: an expression a call wrapped (a returned one is that value)
     if (hit.length) return new Set(hit.map((x) => x.node)).size === 1 ? open(declarationOf(hit[0])) : null; // two expressions with one parameter list: neither
-    if (route.length || key !== null && xs.some((x) => !x.wrapped)) return null; // deeper (or a function no expression is): unknown, as before
-    return open(xs.length === 1 ? declarationOf(xs[0]) : unionDeclaration(xs.map(declarationOf)));
+    const ys = xs.filter((x) => !x.chain); if (!ys.length) return null; // a chain's function is picked by its parameter list only
+    if (route.length || key !== null && ys.some((x) => !x.wrapped)) return null; // deeper (or a function no expression is): unknown, as before
+    return open(ys.length === 1 ? declarationOf(ys[0]) : unionDeclaration(ys.map(declarationOf)));
   };
   let handed = null;
   const handedExpressions = () => (handed ??= (() => { try { return handedFunctionExpressions(u.fn, sf, checker).map((x) => ({ ...x, key: paramsKey(x.node.parameters.map((p) => ({ name: p.name.getText(sf), rest: !!p.dotDotDotToken }))) })); } catch { return []; } })());
@@ -743,14 +744,28 @@ export function specOf(file, unitName, opts = {}) {
         t = checker.getTypeOfSymbolAtLocation(p, u.fn);
       }
       const sg = checker.getSignaturesOfType(checker.getNonNullableType(t), ts.SignatureKind.Call); if (!sg.length && openFn(checker.getNonNullableType(t))) return declaredHanded(route, hint); if (sg.length !== 1) return null;
-      return sg[0].getParameters().map((ps) => {
+      return ownWhereOpen(route, hint, sg[0].getParameters().map((ps) => {
         const d = ps.valueDeclaration, pt = checker.getTypeOfSymbolAtLocation(ps, u.fn);
         const rest = !!(d && ts.isParameter(d) && d.dotDotDotToken), optional = !!(d && ts.isParameter(d) && (d.questionToken || d.initializer)) || !!(ps.flags & ts.SymbolFlags.Optional);
         const all = !!(pt.flags & TF.Unknown) || (!!(pt.flags & TF.Any) && pt.intrinsicName !== 'error');
         const sp = spec(pt, 1);
         return { name: ps.name, optional, ...(rest ? { rest: true } : {}), spec: all && !rest ? Object.defineProperty({ ...sp }, 'all', { value: true }) : sp };
-      });
+      }));
     } catch { return null; }
+  };
+  // (lane hs-drive-budget, design/hs-drive-handed.md rule 4) a parameter the route types `unknown` or `any` (a registry that
+  // keeps its handlers as `(input: unknown, ctx: Ctx) => …`, the cast a builder's build() makes) is drawn by the handed
+  // function's own declared parameter at that position, where the unit's source holds that function's expression (the
+  // same reading declaredHanded makes for a route typed Function or any): the platform hands the function what it was
+  // registered for (a tool's handler its validated input), not any value at all. A parameter its own declaration types
+  // any or unknown, or that the route types, stays as the route says. LEAN_BREAK=hs-drive-budget-own: the route's type
+  const ownWhereOpen = (route, hint, ps) => {
+    if (broken('hs-drive-budget-own') || !ps.some((p) => p.spec?.all && !p.rest)) return ps;
+    const key = typeof hint === 'function' ? functionKey(hint) : typeof hint === 'string' ? hint : null; if (key === null) return ps;
+    const hit = handedExpressions().filter((x) => x.key === key && (!route.length || x.wrapped));
+    if (new Set(hit.map((x) => x.node)).size !== 1) return ps; // none, or two expressions with one parameter list: the route's type
+    const own = declarationOf(hit[0]);
+    return ps.map((p, i) => (p.spec?.all && !p.rest && own[i] && !own[i].rest && !own[i].spec?.all ? { ...p, spec: own[i].spec } : p));
   };
   // (lane w9bs) a free function whose receiver its JSDoc declares (`@this {T}`, JavaScript's form of a TypeScript `this: T`
   // parameter) draws its receiver from T, as the first slot a `this` parameter takes (run.mjs calls it with that slot as
@@ -785,13 +800,20 @@ const unwrapExpr = (e) => { while (e && (ts.isParenthesizedExpression(e) || ts.i
 const fnExpr = (e) => !!e && (ts.isArrowFunction(e) || ts.isFunctionExpression(e));
 export function handedFunctionExpressions(fn, sf, checker) {
   const out = [], seen = new Set();
-  const add = (node, wrapped) => { if (node.parameters && !seen.has(node)) { seen.add(node); out.push({ node, wrapped }); } };
-  const read = (e, depth) => {
+  const add = (node, wrapped, chain = false) => { if (node.parameters && !seen.has(node)) { seen.add(node); out.push({ node, wrapped, ...(chain ? { chain } : {}) }); } };
+  const read = (e, depth, chain = false) => {
     e = unwrapExpr(e); if (!e || depth > 4) return;
-    if (fnExpr(e)) return add(e, false);
+    if (fnExpr(e)) return add(e, false, chain);
     if (ts.isConditionalExpression(e)) { read(e.whenTrue, depth); read(e.whenFalse, depth); return; }
     if (ts.isBinaryExpression(e) && [ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.AmpersandAmpersandToken].includes(e.operatorToken.kind)) { read(e.left, depth); read(e.right, depth); return; }
-    if (ts.isCallExpression(e)) { const a = e.arguments.map(unwrapExpr).find(fnExpr); if (a) add(a, true); return; }
+    if (ts.isCallExpression(e)) {
+      const a = e.arguments.map(unwrapExpr).find(fnExpr); if (a) add(a, true, chain);
+      // (lane hs-drive-budget) a method chain (`new Tool(n).handler(fn).build()`, a builder): each call of the chain hands its
+      // function arguments on to what the chain builds; found as `chain`, so only a driven function's own parameter list
+      // picks one (spec.mjs declaredHanded's hit, ownWhereOpen), never the union of an unnamed route. LEAN_BREAK=hs-drive-budget-own: not read
+      if (!a && !broken('hs-drive-budget-own')) { let r = unwrapExpr(e.expression); if (ts.isPropertyAccessExpression(r)) { r = unwrapExpr(r.expression); for (let n = 0; r && n < 16 && (ts.isCallExpression(r) || ts.isNewExpression(r)); n++) { const b = (r.arguments ?? []).map(unwrapExpr).find(fnExpr); if (b) add(b, true, true); const c = ts.isCallExpression(r) ? unwrapExpr(r.expression) : null; r = c && ts.isPropertyAccessExpression(c) ? unwrapExpr(c.expression) : null; } } }
+      return;
+    }
     if (ts.isIdentifier(e)) {
       let sym = checker.getSymbolAtLocation(e); if (sym && (sym.flags & ts.SymbolFlags.Alias)) return; // an import: another file's
       const d = sym?.valueDeclaration; if (!d || d.getSourceFile() !== sf) return;

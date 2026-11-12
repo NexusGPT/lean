@@ -2,6 +2,8 @@
 
 Three rules: a fake path's budget counts steps, not the characters of a computed key (rule 1); the handlers of one
 list are driven on one event (rule 2); a handed-out function's declared parameters are read once per route (rule 3).
+Lane hs-drive-budget adds rule 4 (a parameter the route types `unknown` or `any` is drawn by the handed function's own
+declaration).
 
 Lane hs-drive-handed, on 7bc9ec739a (`lane/w9g51-all`). Pairs `drive_long_key`, `drive_handler_chain`,
 `drive_typed_same_sides`; break rows `hs-drive-handed-key-steps`, `hs-drive-handed-chain`, `hs-drive-handed-once`
@@ -74,6 +76,30 @@ call `req: record { id, weight, set }`, every later call `req: { kind: 'ref', ke
 
 Pair `drive_typed_same_sides`: `(req: Req) => req.weight + base`, the edit `base + req.weight` (equal). Rule:
 PASS-bounded; break (the lead's behaviour): WITNESS, false.
+
+## Rule 4 (lane hs-drive-budget): a parameter the route types unknown or any is drawn by the function's own declaration (`hs-drive-budget-own`)
+
+The census (lane hs-drive-budget final.md): on the 183 bugs the one ASK callback-undriven is n8n#42438~h3, "drive budget
+spent (64 drives in one observation)". A drive log showed where the 64 go: drive #0 is the unit's own handler (the
+function holding the planted change), #1..#63 are the functions of a package's schema objects in the returned tool's
+graph (58 bound natives). The budget is spent after the changed function was driven, so it hides nothing there; the
+stop is the handler's own drive: its first argument was drawn `true`, `"noted"`, `0`, `null` or a bare handle, never the
+record its destructuring `{ content, evidence }` reads. The route types it `unknown`: the built tool keeps its handler as
+`(input: unknown, ctx: ToolContext) => Promise<unknown>` (a builder's cast at build()), while the function's own
+declaration (`handler(fn: (input: OutputType<TInput>, ctx) => …)`, the chain's generic) types it as the schema's output.
+A platform hands such a function what it was registered for (a tool runner its validated input), never any value.
+
+- exec/spec.mjs handedRead `ownWhereOpen`: a parameter whose route type is `unknown`/`any` (spec `all`) takes the spec
+  of the handed function's own declared parameter at that position, where the unit's source holds that function's
+  expression with the same parameter list (one node; the reading hs-fn-drive's declaredHanded makes for a route typed
+  Function or any). A parameter its own declaration also types any/unknown, or a rest one, stays as the route says.
+- exec/spec.mjs handedFunctionExpressions: the calls of a method chain (`new Tool(n).handler(fn).build()`) hand their
+  function arguments on to what the chain builds. Found as `chain`: picked only by a driven function's own parameter
+  list (declaredHanded's hit, ownWhereOpen), never in declaredHanded's union for a route that names no function.
+- The break: the route's type, and no chain read.
+
+Pair `drive_unknown_input`: makeNoteTool builds a tool by a chain, the built tool types the handler's input `unknown`;
+the edit drops a save reached only on a record of two non-empty texts. Rule: WITNESS; break: PASS-bounded.
 
 ## Measured
 
