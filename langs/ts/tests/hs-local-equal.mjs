@@ -46,6 +46,8 @@ const REFUSED = {
   // n8n#42766 hostValueToJson (a false proof the census found): JSON.stringify is typed string, returns undefined for undefined
   nullish_after_json_stringify: { decl: 'const safeStringify = JSON.stringify;', params: 'v: unknown', parent: "  return safeStringify(v) ?? 'undefined';", candidate: '  return safeStringify(v);' },
   nullish_after_declared_only: { decl: 'declare function ext(n: number): string;', params: 'n: number', parent: "  return ext(n) ?? 'undefined';", candidate: '  return ext(n);' },
+  // a property is read twice: TypeScript narrows the second read by the first test, but a getter may answer otherwise
+  reread_property_narrowed: { decl: 'type O = { a?: { b: number } };', params: 'o: O', parent: '  return o.a !== undefined && o.a.b;', candidate: '  return o.a !== undefined && o.a?.b;' },
   any_operand: { params: 'v: any', parent: '  return v || 1;', candidate: '  return v ?? 1;' },
   negative_zero: { params: 'n: number', parent: '  return n || 0;', candidate: '  return n ?? 0;' },
 };

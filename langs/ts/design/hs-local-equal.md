@@ -5,7 +5,7 @@ proof and without an interface difference: the translation refused a construct (
 theorem.py failed, the lemma is unproved, unproved through a callee, withheld by the identity guard (`ASK:identity`), or
 a number-bearing unit's doubles reading is unknown. Not after a WITNESS, not under an adapter (another claim), not when
 lane B's record contradicts a library row, not after a solver counterexample lane B could not confirm.
-Tests: `tests/hs-local-equal.mjs` (9 pairs proved, 14 refused, 2 break rows), pairs `local_equal_untranslated`
+Tests: `tests/hs-local-equal.mjs` (9 pairs proved, 15 refused, 2 break rows), pairs `local_equal_untranslated`
 (PASS-proved; PASS-bounded under `LEAN_BREAK=hs-local-equal`) and `local_equal_refused` (PASS-bounded; PASS-proved
 under `LEAN_BREAK=hs-local-equal-trust`).
 
@@ -84,6 +84,10 @@ The kinds of an operand are those of its checker type only when the type is true
   an index (an element read takes every kind: with `noUncheckedIndexedAccess` off `xs[0]` is typed as present and may be
   undefined; `unchecked_index` refused). The declared shape of a trusted value is the inputs-hold-their-types
   assumption lane B draws under.
+- An event (a property read, a call, a binding something may write) takes its declared type (the property's, the
+  signature's return), never the type at the read: TypeScript narrows a second read of `o.a` by a test of the first
+  (`o.a !== undefined && o.a.b`), and a getter may answer the second read otherwise (`reread_property_narrowed`
+  refused). A binding no code of the unit writes holds one value a run, so its narrowed type is used.
 - A call: only when TypeScript checked every return against its type — the callee resolves to a function with a body
   in a TypeScript source file and a written return type, and a method's receiver is trusted. A declaration with no
   body (the default library, a package's .d.ts, `declare function`) is a claim nobody checked: `JSON.stringify` is typed
