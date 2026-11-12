@@ -1827,7 +1827,7 @@ function firstDifference(a, b, at = '') {
 async function killsOf({ candidate, unit, spec, cases, seed, ms, load, project, handedParams = null, scripted = false, literal = null }) {
   if (broken('new-test-mutants') || !load) return null;
   const hard = !broken('hs-hard-new-tests-kinds'); // (lane hs-hard-new-tests) every operator lean has: a bound, a conversion, an order of effects, a dropped cleanup
-  let sites; try { sites = sitesOf(candidate, unit, { project: project ?? false, hard }).sites; } catch (e) { return { error: `the mutation sites could not be read: ${String(e?.message ?? e).slice(0, 160)}` }; }
+  let sites, read; try { read = sitesOf(candidate, unit, { project: project ?? false, hard }); sites = read.sites; } catch (e) { return { error: `the mutation sites could not be read: ${String(e?.message ?? e).slice(0, 160)}` }; }
   const order = [], seenKind = new Set();
   sites.forEach((s, k) => { if (!seenKind.has(s.kind)) { seenKind.add(s.kind); order.push(k); } });
   sites.forEach((s, k) => { if (!order.includes(k) && order.length < MUTANTS) order.push(k); });
@@ -1836,7 +1836,7 @@ async function killsOf({ candidate, unit, spec, cases, seed, ms, load, project, 
   let budget = null;
   for (const k of order.slice(0, MUTANTS)) {
     const over = clock.over(); if (over) { budget = `stopped after ${planted.length} of ${Math.min(order.length, MUTANTS)} mutants at ${over === 'bound' ? `${KILL_MS / 1000} s` : 'the wall guard'}`; break; }
-    const m = mutate(candidate, unit, k, { project: project ?? false, typecheck: false, hard });
+    const m = mutate(candidate, unit, k, { project: project ?? false, typecheck: false, hard, read }); // (lane hs-pre-unit) the sites read above, not read again per mutant (exec/mutate.mjs)
     if (!m) continue;
     const virtual = path.join(dir, `.lean_mutant_${process.pid}_${unit.replace(/[^\w$]+/g, '_')}_${k}${ext}`);
     setVirtual(virtual, m.source); registerSide(virtual, candidate); // (lane w9g11) the mutant's copy stands for the candidate within its own graph

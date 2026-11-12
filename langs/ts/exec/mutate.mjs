@@ -33,6 +33,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ts, loadProgram, topLevelFunctions } from '../common.mjs';
 import { hardSites } from './mutate-hard.mjs';
+import { broken } from '../break.mjs';
 
 const K = ts.SyntaxKind;
 const FLIP = { [K.LessThanToken]: '<=', [K.LessThanEqualsToken]: '<', [K.GreaterThanToken]: '>=', [K.GreaterThanEqualsToken]: '>', [K.EqualsEqualsEqualsToken]: '!==', [K.ExclamationEqualsEqualsToken]: '===', [K.PlusToken]: '-', [K.MinusToken]: '+', [K.AmpersandAmpersandToken]: '||', [K.BarBarToken]: '&&', [K.AsteriskToken]: '+' };
@@ -177,7 +178,7 @@ function typeErrors(file, source, opts) {
   finally { try { fs.rmSync(tmp, { force: true }); } catch { /* already gone */ } }
 }
 export function mutate(file, unitName, index, opts = {}) {
-  const { sites, text } = sitesOf(file, unitName, opts);
+  const { sites, text } = opts.read && !broken('hs-pre-mutant-sites') ? opts.read : sitesOf(file, unitName, opts); // (lane hs-pre-unit) `read`: the caller's sitesOf of the same file, unit and options (new-test.mjs killsOf reads them once for its loop: each mutant read them again, a program loaded per mutant). LEAN_BREAK=hs-pre-mutant-sites: read here each time
   if (!sites.length) return null;
   const baseErrors = opts.typecheck === false ? 0 : typeErrors(file, text, opts);
   // the k-th site whose edit still parses; a site that breaks the syntax is skipped (it would be an ASK, not a change)
