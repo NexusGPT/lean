@@ -437,6 +437,7 @@ export function routeChanges(manifest) {
       // LEAN_BREAK=w1f-js (tests/w1f-module-units.mjs --break w1f-js): the route before the JavaScript module unit, an edit
       // outside every listed unit of a JavaScript file without JSDoc types left unassigned
       let ctor = null; // the constructor unit of an instance field the edit lies in (fieldConstructor)
+      let readers = []; // the listed units reaching the private member the edit lies in (privateReaders)
       const untyped = broken('w1f-js') && /\.[cm]?jsx?$/.test(file.file) && !/@(?:type|param|returns?|typedef)\s*\{/.test(sf?.text ?? '');
       // Order: a parser exception (no tree on that side), a diagnostic inside the edit (its own syntax is not trustworthy,
       // nor a unit listed over it), a listed unit (the checker reads it, whatever the path's class or language), an edit
@@ -488,6 +489,14 @@ export function routeChanges(manifest) {
         // same, and runs only through the object its constructor builds. LEAN_BREAK=edits-field-inner: `class field` only.
         edit.links = [{ id: ctor.id, file: file.file, unit: ctor.name, side, start: ctor.start, end: ctor.end }];
         edit.primary = { kind: 'unit', id: ctor.id, file: file.file, unit: ctor.name, side, start: ctor.start, end: ctor.end, field: true };
+      } else if (DEFERRED_CLASSES.includes(syntax.reason) && (readers = privateReaders(sf, from, to, file.units[side])).length) {
+        // (lane hs-edits-outside2) A private method or accessor (`#m`) is no unit (no code outside its class can call
+        // it); it runs only through the listed units of its class that reach it (`this.#m()`, directly or through other
+        // private members). Its edit is theirs: the first one's to read, every one linked. pr.mjs reads such a unit by
+        // its own hunks (`field`: the edits routed to it from outside its text), and lane B runs it on both sides'
+        // modules, so a run through the private member compares it. (privateReaders) LEAN_BREAK=edits-private-readers
+        edit.links = readers.map((u) => ({ id: u.id, file: file.file, unit: u.name, side, start: u.start, end: u.end }));
+        edit.primary = { kind: 'unit', id: readers[0].id, file: file.file, unit: readers[0].name, side, start: readers[0].start, end: readers[0].end, field: true, privateMember: true };
       } else if (DEFERRED_CLASSES.includes(syntax.reason) && !broken('edits-deferred')) { // LEAN_BREAK=edits-deferred (tests/hs-edits-outside.mjs): unassigned, as before
         // The deferred unit (DEFERRED_UNIT): an edit outside every listed unit whose code the module's evaluation leaves
         // to a later call (a class field, a member of an object literal inside a function no listed unit holds, a
@@ -526,6 +535,28 @@ function fieldConstructor(sf, start, end, units) {
   if (!field || !cls || !ts.isClassDeclaration(cls) || !cls.name) return null;
   if (field.modifiers?.some((m) => m.kind === ts.SyntaxKind.StaticKeyword || m.kind === ts.SyntaxKind.Decorator)) return null;
   return units.find((u) => u.name === `${cls.name.text}.constructor`) ?? null;
+}
+// The listed units of this side reaching the private method or accessor (a `#name` member of a named class) that holds
+// [start, end): a member of the class whose text names `#name`, or names another private member that does, transitively.
+// In source order. Empty when the edit is in no such member, or no listed unit reaches it.
+function privateReaders(sf, start, end, units) {
+  if (broken('edits-private-readers')) return [];
+
+  const text = sf.text.slice(start, end);
+  start += text.length - text.trimStart().length; end -= text.length - text.trimEnd().length;
+  let member = null;
+  const walk = (n) => { if (n.getStart(sf) <= start && end <= n.end) { if ((ts.isMethodDeclaration(n) || ts.isGetAccessorDeclaration(n) || ts.isSetAccessorDeclaration(n)) && n.name && ts.isPrivateIdentifier(n.name) && n.body) member = n; ts.forEachChild(n, walk); } };
+  ts.forEachChild(sf, walk);
+  const cls = member?.parent;
+  if (!member || !cls || !ts.isClassDeclaration(cls) || !cls.name) return [];
+  const names = (n, out = new Set()) => { if (ts.isPrivateIdentifier(n) && !(n.parent && n.parent.name === n && ts.isClassElement(n.parent))) out.add(n.text); ts.forEachChild(n, (c) => { names(c, out); }); return out; }; // a callback returning a value would stop forEachChild
+  // the private members reaching `member`: those whose own text names one already reaching it
+  const privates = cls.members.filter((m) => m.name && ts.isPrivateIdentifier(m.name) && m !== member && (ts.isMethodDeclaration(m) || ts.isGetAccessorDeclaration(m) || ts.isSetAccessorDeclaration(m)) && m.body);
+  const reach = new Set([member.name.text]);
+  for (let grew = true; grew;) { grew = false; for (const m of privates) if (!reach.has(m.name.text) && [...names(m)].some((x) => reach.has(x))) { reach.add(m.name.text); grew = true; } }
+  const inClass = (u) => u.offset >= cls.getStart(sf) && u.stop <= cls.end;
+  const nodeAt = (u) => { let found = null; const w = (n) => { if (found) return; if (n.getStart(sf) === u.offset && n.end === u.stop) found = n; else if (n.getStart(sf) <= u.offset && u.stop <= n.end) ts.forEachChild(n, w); }; w(cls); return found; };
+  return units.filter(inClass).map((u) => [u, nodeAt(u)]).filter(([, n]) => n && [...names(n)].some((x) => reach.has(x))).map(([u]) => u).sort((a, b) => a.offset - b.offset);
 }
 // the syntactic classes (syntaxContext) whose edits go to the deferred unit
 const DEFERRED_CLASSES = ['class field', 'object-literal member', 'module-level statement', 'exported property assignment'];

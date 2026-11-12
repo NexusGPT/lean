@@ -14,7 +14,7 @@ takes the edits the deferred unit still holds: on the lead's run of 38 whole pul
 | B. Flow type statements of a `@flow` file (`import typeof`, `declare export default`) | 4 | 6 | rule 2 |
 | C2. text the emit never carries: overload signatures, abstract members, `declare`, a `.d.ts` (447 census) | 0 | 0 | rule 3 |
 | I. the body of a function called where it is written (an enum's or namespace's emit, an IIFE) (447 census) | 0 | 0 | rule 4 |
-| C. a private method (`#m`) | 1 | 25 | named |
+| C. a private method (`#m`) | 1 | 25 | rule 5 |
 | D. a function behind parentheses or `as` (`const f = (async () => {...}) as T`) | 1 | 17 | named |
 | E. function values of an object literal handed to a module-level call | 2 | 8 | named |
 
@@ -73,6 +73,18 @@ on the evaluation's own jobs; whether a run completed the changed statement is t
 (design/hs-reach-honest.md: an unreached PASS is ASK). A generator's body runs only when iterated: left as before.
 Pair `edits_iife_load` (an enum's member value: WITNESS; a cast in an arrow called at load: PASS-typed).
 `LEAN_BREAK=edits-iife-load`: 4 checks red.
+
+## Rule 5: a private member is read through the listed units of its class that reach it
+
+`ci/ledger.mjs routeChanges privateReaders`. A private method or accessor (`#m`) is no unit: classMethodUnits lists
+members named by an identifier, and no code outside the class can call `#m` (lane B calls a unit from outside). It
+runs only through the class's own members: the listed units whose text names `#m`, or names another private member
+that does (transitively). Its edit is theirs: the first in source order reads it (`field`: pr.mjs reads the unit by
+its own hunks, the edits routed to it from outside its text, pr.mjs:728), every one is linked. Lane B runs the
+reader on both sides' modules, so a run through the private member compares it; whether a run completed its changed
+statements is the reach marks' (an unreached PASS is ASK). A private member no listed unit reaches stays the
+deferred unit's. Pair `edits_private_readers` (direct: WITNESS; through another private member: WITNESS; a cast:
+PASS-typed). `LEAN_BREAK=edits-private-readers`: 6 checks red.
 
 ## Not decided here, with the reason
 

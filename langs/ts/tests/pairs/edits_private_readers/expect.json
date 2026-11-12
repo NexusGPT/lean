@@ -1,0 +1,13 @@
+{
+ "why": "(lane hs-edits-outside2, design/hs-edits-outside2.md rule 5) A private method (`#m`) is no unit: no code outside its class can call it, and it runs only through the listed units of its class that reach it. Its edit is theirs. index.ts: `#step` changes `n + 1` to `n + 2`; `next` calls it: WITNESS. chain.ts: `#round` is reached from `total` through `#sum`: WITNESS on `total`. same.ts: a cast in `#format`: `text`'s own hunks (the private member's) put back emit the head's JavaScript: PASS-typed. LEAN_BREAK=edits-private-readers: the deferred unit's, as before (ASK on index.ts and chain.ts).",
+ "prOnly": true,
+ "pr": {
+  "project": "tsconfig.json",
+  "rows": [
+   { "file": "index.ts", "unit": "Counter.next", "verdict": "WITNESS" },
+   { "file": "chain.ts", "unit": "Pricer.total", "verdict": "WITNESS" },
+   { "file": "same.ts", "unit": "Label.text", "verdict": "PASS-typed" }
+  ],
+  "absent": [ { "file": "index.ts", "unit": "(deferred)" }, { "file": "chain.ts", "unit": "(deferred)" }, { "file": "same.ts", "unit": "(deferred)" } ]
+ }
+}
