@@ -413,6 +413,60 @@ function removedThroughCallers(rows, files, repo, base, head) {
   }
 }
 
+// (lane hs-cov-units, design/hs-cov-units.md rule C) a callback unit of a call the module's evaluation makes, present on
+// one side only: a function written as an argument of a call at module level (`jest.mock('x', () => ...)`,
+// `app.use((req, res) => ...)`, `export const S = z.number().refine((v) => ...)`), no function, class member or field
+// around it, that the parent holds and the head does not (removed) or the head holds and the parent does not (added),
+// in a file both sides hold. The module's evaluations make that call only on the side that holds the callback when the
+// module-level calls of that callee (its expression's text) are more on that side: the module unit's two evaluations
+// (its own row, which holds the call's own edits) then differ by a call the callback is handed to, and the callback
+// runs only through that call (a later call of the function it was handed to). Its row is `covered-by: (module)`: the
+// checker reads the piece through the module unit's row, as a nested unit's through its enclosing unit's; an added one
+// runs no task of its own (it inherits the module unit's verdict when that row is done, commitNested). Equal counts (a
+// callback swapped in a call both sides make: `.refine(isValid)` -> `.refine((v) => ...)`) or no module row keep the row
+// as it was: the module's comparison would see a function handed on both sides. LEAN_BREAK=hs-module-call-units
+function moduleCallUnits(rows, files, changed) {
+  if (broken('hs-module-call-units')) return;
+  const read = (rel, text) => ts.createSourceFile(rel, sourceText(text, rel), ts.ScriptTarget.Latest, true);
+  // the module-level calls of a side by callee text: a call no function, class member, field or static block holds
+  const calls = (sf) => {
+    const out = new Map();
+    const walk = (n) => {
+      if (ts.isFunctionLike(n) || ts.isClassStaticBlockDeclaration(n) || ts.isPropertyDeclaration(n)) return;
+      if (ts.isCallExpression(n) || ts.isNewExpression(n)) { const k = n.expression.getText(sf); out.set(k, (out.get(k) ?? 0) + 1); }
+      n.forEachChild(walk);
+    };
+    walk(sf);
+    return out;
+  };
+  const moduleRow = new Set(rows.filter((r) => r.unit === MODULE_UNIT && !r.caller && !r['covered-by'] && r.decision !== 'removed').map((r) => r.file));
+  const byFile = new Map();
+  for (const r of rows) if (moduleRow.has(r.file) && !r.caller && !r['covered-by'] && r.unit !== MODULE_UNIT && ['removed', 'check', 'refused'].includes(r.decision)) (byFile.get(r.file) ?? byFile.set(r.file, []).get(r.file)).push(r);
+  const taken = new Set();
+  for (const [rel, list] of byFile) {
+    const entry = files.find((e) => e.file === rel);
+    if (!entry?.baseFile || !entry.headFile || entry.deleted || entry.error || entry.binary || entry.component) continue;
+    let ps, hs, pu, hu;
+    try { ps = read(rel, fs.readFileSync(entry.baseFile, 'utf8')); hs = read(rel, fs.readFileSync(entry.headFile, 'utf8')); pu = topLevelFunctions(ps); hu = topLevelFunctions(hs); } catch { continue; }
+    let count = null;
+    for (const r of list) {
+      const removed = r.decision === 'removed';
+      const [mine, other, sf] = removed ? [pu, hu, ps] : [hu, pu, hs];
+      const u = mine.get(r.unit);
+      if (!u || u.form !== 'callback' || u.scope || u.enclosingUnit || other.has(r.unit)) continue;
+      count ??= { parent: calls(ps), head: calls(hs) };
+      const callee = u.call.expression.getText(sf);
+      const [here, there] = removed ? [count.parent, count.head] : [count.head, count.parent];
+      if (!((here.get(callee) ?? 0) > (there.get(callee) ?? 0))) continue;
+      r['covered-by'] = MODULE_UNIT;
+      r.reason = `${removed ? 'present at the parent, absent at the head' : 'present at the head, absent at the parent'}: a callback handed to a module-level call (${callee}) the ${removed ? 'parent' : 'head'} makes more often; compared through the row of the module unit, whose evaluations differ by that call`;
+      if (!removed) taken.add(r);
+    }
+  }
+  // an added one runs no task: it inherits the module unit's verdict (commitNested)
+  for (let i = changed.length - 1; i >= 0; i--) if (taken.has(rows[changed[i].index])) changed.splice(i, 1);
+}
+
 // (lane hs-load-rest, design/hs-load-rest.md rule M) a moved unit: a removed function (named, top level) whose name the
 // head of its own file imports from another file of this change (`import { f } from './b'`, resolved as a relative
 // import resolves: the extension, a `.js` written for a `.ts`, an index file) whose head declares that unit as a changed
@@ -1020,6 +1074,7 @@ async function prWorker(opts) {
       }
     } });
     phase('removed', null, () => removedThroughCallers(rows, files, repo, base, head));
+    phase('module-calls', null, () => moduleCallUnits(rows, files, changed)); // (rule C) a one-sided callback of a module-level call is the module unit's
     if (!opts.preview) phase('moved', null, () => movedUnits(rows, files, changed)); // (rule M) a moved unit's new task compares the parent's unit where it was
     for (const t of changed) unrun.add(rows[t.index]);
     // a nested row (covered-by) waits: it is committed after its enclosing unit's row holds the verdict it inherits

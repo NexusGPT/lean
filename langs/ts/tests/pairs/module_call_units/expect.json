@@ -1,0 +1,14 @@
+{
+ "why": "A callback of a module-level call present on one side only is the module unit's (design/hs-cov-units.md rule C). index.ts removes the call on('a', ...): the parent makes two module-level calls of `on`, the head one, so the module unit's evaluations differ by the call its callback is handed to, and the removed callback's row is covered by (module). add.ts adds on('c', ...): one call more on the head, the added callback runs no task of its own and is covered by (module). swap.ts hands a new arrow to a call both sides make (on('b', triple) -> on('b', (x) => x * 4)): the counts are equal, a function is handed on both sides, so the added callback keeps its own row (no covered-by). LEAN_BREAK=hs-module-call-units: every such row is its own, as before.",
+ "prOnly": true,
+ "pr": {
+  "project": "tsconfig.json",
+  "rows": [
+   { "file": "index.ts", "unit": "(module)", "verdict": "WITNESS" },
+   { "file": "index.ts", "unit": "on('a')#1", "notVerdict": "PASS-proved", "coverage": "removed", "coveredBy": "(module)", "reason": "a callback handed to a module-level call (on)" },
+   { "file": "add.ts", "unit": "(module)", "verdict": "WITNESS" },
+   { "file": "add.ts", "unit": "on('c')#1", "verdict": "WITNESS", "coveredBy": "(module)" },
+   { "file": "swap.ts", "unit": "on('b')#1", "notVerdict": "WITNESS", "coveredBy": null }
+  ]
+ }
+}
