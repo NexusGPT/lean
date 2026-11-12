@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 // The w9cz pairs and their breaks (design/w9cz-inputs-from-observation.md): a unit's inputs come from the calls the
 // repository's own tests make; (lane hs-inputs-additive, design/hs-inputs-additive.md) they are an added source,
-// replayed in a late phase past the draws and the searches, input n (30 here) the first of them.
+// replayed in a late phase past the draws and the searches, input n (30 here) the first of them. Every run here is under
+// LEAN_BREAK=hs-fixture-inputs: the call templates and the harvest read the same test files and come before the draws,
+// so the observation is the one source of the tests these pairs measure.
 //   observed_opaque    a unit whose parameter type lean cannot read, its test calling it at the boundary the change
 //                      moves: WITNESS on the observed call (input 30), the record naming the test and the two replayed
 //                      calls, the witness's args the test's own values
 //   observed_untyped   a JavaScript unit with no declared types (node:test dialect): WITNESS on the observed call
-//   observed_stubbed   a test that stubs the world around the call (vi.mock): WITNESS, on a draw (input 0): every hunk
-//                      holds a witness before the late phase, so no test file is run (its LEAN_BREAK rows,
-//                      w9cz-observed and w9cz-observed-stubs, were not red on 51fa017bb4 either: the draws witness)
+//   observed_stubbed   a test that stubs the world around the call (vi.mock): the file runs under the observation, the
+//                      call is recorded and replayed on both sides, and the late phase's search from it witnesses
 //   additive           on observed_opaque and observed_untyped: the draws' states (inputs 0..29) and the search's summary
 //                      are those of the run with no added source (LEAN_ADDED_SOURCES=0: no late phase), and the run holds every
 //                      witness site that run holds (red under LEAN_BREAK=hs-inputs-additive: the observed calls first)
@@ -30,7 +31,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const PAIRS = {
   observed_opaque: { unit: 'rateFor', ext: 'ts', verdict: 'WITNESS', replayed: 2, breaks: ['w9cz-observed', 'w9cz-observed-replay'] },
   observed_untyped: { unit: 'firstPast', ext: 'js', verdict: 'WITNESS', replayed: 2, breaks: ['w9cz-observed', 'w9cz-observed-replay'] },
-  observed_stubbed: { unit: 'total', ext: 'ts', verdict: 'WITNESS', replayed: 0, drawn: true, breaks: [] },
+  observed_stubbed: { unit: 'total', ext: 'ts', verdict: 'WITNESS', replayed: 1, searched: true, breaks: [] }, // its break rows are not red: with no observation the unreached targets' turns witness it (not red on 51fa017bb4 either)
   observed_none: { unit: 'rateFor', ext: 'ts', verdict: 'PASS-bounded', replayed: 0, breaks: [] },
 };
 const brk = process.argv.includes('--break');
@@ -44,7 +45,7 @@ let bad = 0;
 const say = (ok, what, got) => { if (!ok) bad++; console.log(`${ok ? 'PASS' : 'FAIL'} ${what}${got !== undefined ? `: ${got}` : ''}`); };
 function run(pair, mechanism = null, tag = '', extraEnv = {}) {
   const { unit, ext } = PAIRS[pair], d = path.join(here, 'pairs', pair), out = path.join(tmp, `${pair}${mechanism ? '-' + mechanism : ''}${tag}.json`);
-  const env = { ...process.env, LC_ALL: 'en_US.UTF-8', ...(mechanism ? { LEAN_BREAK: mechanism } : {}), ...extraEnv }; delete env.LEAN_PAIRS;
+  const env = { ...process.env, LC_ALL: 'en_US.UTF-8', LEAN_BREAK: ['hs-fixture-inputs', ...(mechanism ? [mechanism] : [])].join(','), ...extraEnv }; delete env.LEAN_PAIRS;
   const r = spawnSync('node', [path.join(here, '../exec/run.mjs'), '--parent', path.join(d, `parent.${ext}`), '--candidate', path.join(d, `candidate.${ext}`), '--unit', unit, '--n', '30', '--no-project', '--out', out], { encoding: 'utf8', env, maxBuffer: 1 << 26 });
   let res = null; try { res = JSON.parse(fs.readFileSync(out, 'utf8')); } catch { /* no result */ }
   return { res, out, text: res ? fs.readFileSync(out, 'utf8') : null, stderr: (r.stderr ?? '').trim().split('\n').slice(-3).join(' | ') };
@@ -67,7 +68,7 @@ for (const [pair, want] of Object.entries(PAIRS)) {
   }
   if (want.verdict === 'WITNESS') {
     const w = res.witnesses?.[0];
-    if (want.drawn) say(!!w && w.input === 0 && !w.observed, `${pair} the witness is input 0, a draw`, JSON.stringify({ input: w?.input, observed: w?.observed }));
+    if (want.searched) say(!!w && w.input?.source === 'search' && w.input.from === N && w.observed?.file && w.observed?.test, `${pair} the witness is the late phase's search from input ${N}, the observed call, naming its test`, JSON.stringify({ input: w?.input, observed: w?.observed }));
     else {
       say(!!w && w.input === N && w.observed?.file && w.observed?.test, `${pair} the witness is input ${N}, the observed call, naming its test`, JSON.stringify({ input: w?.input, observed: w?.observed }));
       say(!!w && JSON.stringify(w.args).includes('"min":100') === (pair === 'observed_opaque') && !JSON.stringify(w.args).includes('$fake'), `${pair} the witness's args are the test's own values (no handle)`, JSON.stringify(w?.args).slice(0, 160));
