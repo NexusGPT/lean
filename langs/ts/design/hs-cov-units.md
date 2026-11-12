@@ -37,3 +37,37 @@ edits), so no file decided before is undecided now.
 make (`on('b', triple)` -> `on('b', (x) => x * 4)`): the counts are equal, the module's comparison sees a function
 handed on both sides, so the added callback keeps its own row. LEAN_BREAK=hs-module-call-units: every such row is its
 own, as before. Driver `node tests/hs-cov-units.mjs`.
+
+## Rule N: a change no other file's emit can read is decided on its own file's emit
+
+### The gap
+
+The types unit, and a whole file whose change is only types, is decided by the typed reading (typed.mjs): both sides'
+programs, then every file the change's types can reach emitted on both sides. On the big n8n pull requests the reading
+stops at its share of the run's budget and the `(types)` rows say "the typed reading stopped at its share" (8 files on
+the candidate's big-6 run). Profile (n8n#41864, machine 3, bench arguments, final.md): the cli project's ownFirst takes
+99-122 s; with no bound the whole reading takes 451 s, of which relay.event-map.ts alone 205 s (1775 files emitted on
+both sides for the file, then all 1775 again for its types unit), and the bounded run is past its share before the
+full programs exist.
+
+### The rule
+
+TypeScript's emit of a file reads another file only for (1) whether a name it imports or re-exports is a value (import
+elision), (2) a const enum's values, (3) under emitDecoratorMetadata, the kind of a type a decorated declaration names
+(`design:type`: String, Number, Boolean, Array, Function, a class, else Object). `ownChannelOnly` (typed.mjs): a change
+of a TypeScript file (not a declaration file) that leaves every other statement byte-equal and touches only type-only
+imports and interfaces and type aliases, each with the same name, modifiers and (an interface's) heritage on both
+sides, every alias an object type literal and none with a call or construct signature on either side, adds, removes and
+makes a value of no name (1), holds no enum (2), and declares only object types with no signature, metadata Object on
+both sides (3). No other file's emit can read it. `ownFirst` (its small program over the changed files and the
+project's declaration files, imports resolved as the project resolves them) then decides such a file equal when its own
+emit is byte-equal on both sides: PASS-typed, `files: 1`, `channels: true`, without the full reading.
+
+**Proof obligation.** The emit's own: the file's emit is compared, and the three channels are closed by the change's
+syntax. The pair checks the rule against the full reading on the cases it refuses: an alias changed from `string` to
+`number`, and an interface given a call signature, each named by a decorated field in another file, change that file's
+`design:type` (String -> Number, Object -> Function): the full reading reads it and the file stays ASK.
+
+**Where it does not hold, lean says so** (pair `types_channels`): types.ts (a type-only import, members added to an
+interface and to an object type alias, both decorated in user.ts): PASS-typed on its own emit; alias.ts and fn.ts:
+not the rule's, ASK from the full reading. LEAN_BREAK=hs-types-channels: every such file waits for the full reading.

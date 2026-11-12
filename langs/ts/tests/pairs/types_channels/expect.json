@@ -1,0 +1,12 @@
+{
+ "why": "A change no other file's emit can read is decided on its own file's emit (design/hs-cov-units.md rule N). types.ts adds a type-only import and members to the interface Shape and to the object type alias EventMap, both decorated in user.ts: an interface or an object type literal with no call or construct signature is metadata Object on both sides, no name is added, removed or made a value, so the file's own emit (byte-equal) decides it: PASS-typed on this file alone. alias.ts changes Kind from string to number (not an object type literal): kuser.ts's decorated field serializes it (String -> Number), so the full reading reads kuser.ts and the file is not PASS-typed. fn.ts gives the interface Handler a call signature (metadata Object -> Function in fuser.ts): not the rule's, the full reading reads fuser.ts and the file is not PASS-typed. LEAN_BREAK=hs-types-channels: types.ts is read over every file its types reach (PASS-typed with the whole-reach words), as before.",
+ "prOnly": true,
+ "pr": {
+  "project": "tsconfig.json",
+  "rows": [
+   { "file": "types.ts", "unit": "(types)", "verdict": "PASS-typed", "reason": "its change reaches no other file's emit" },
+   { "file": "alias.ts", "unit": "(types)", "notVerdict": "PASS-typed" },
+   { "file": "fn.ts", "unit": "(types)", "notVerdict": "PASS-typed" }
+  ]
+ }
+}
