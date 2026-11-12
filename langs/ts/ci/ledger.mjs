@@ -437,6 +437,7 @@ export function routeChanges(manifest) {
       // LEAN_BREAK=w1f-js (tests/w1f-module-units.mjs --break w1f-js): the route before the JavaScript module unit, an edit
       // outside every listed unit of a JavaScript file without JSDoc types left unassigned
       let ctor = null; // the constructor unit of an instance field the edit lies in (fieldConstructor)
+      let readers = []; // the listed units reaching the private member the edit lies in (privateReaders)
       const untyped = broken('w1f-js') && /\.[cm]?jsx?$/.test(file.file) && !/@(?:type|param|returns?|typedef)\s*\{/.test(sf?.text ?? '');
       // Order: a parser exception (no tree on that side), a diagnostic inside the edit (its own syntax is not trustworthy,
       // nor a unit listed over it), a listed unit (the checker reads it, whatever the path's class or language), an edit
@@ -478,13 +479,24 @@ export function routeChanges(manifest) {
         const link = { id: id([file.id, MODULE_UNIT]), file: file.file, unit: MODULE_UNIT, side, start: 1, end: lines };
         edit.links = [link];
         edit.primary = { kind: 'unit', id: link.id, file: file.file, unit: MODULE_UNIT, side, start: 1, end: lines };
-      } else if (syntax.reason === 'class field' && (ctor = fieldConstructor(sf, from, to, file.units[side])) && !broken('edits-field-ctor')) { // LEAN_BREAK=edits-field-ctor (tests/hs-edits-outside.mjs): the deferred unit's, as before
+      } else if (DEFERRED_CLASSES.includes(syntax.reason) && (syntax.reason === 'class field' || !broken('edits-field-inner')) && (ctor = fieldConstructor(sf, from, to, file.units[side])) && !broken('edits-field-ctor')) { // LEAN_BREAK=edits-field-ctor (tests/hs-edits-outside.mjs): the deferred unit's, as before
         // A field's initialiser runs at construction (a base class's before its constructor's body, a derived class's
         // after super()): an edit of an instance field holding no function is its class's constructor unit's, whose
         // run constructs the object and compares it whole. pr.mjs reads the constructor unit's own change by its hunks
         // (the body's and the fields'), so a field whose emit is unchanged is PASS-typed with it. (fieldConstructor)
+        // (lane hs-edits-outside2) Asked for every deferred class, not only `class field`: an edit in an object literal, a
+        // call or a statement inside an arrow-function field (a method written as a field) lies inside the field all the
+        // same, and runs only through the object its constructor builds. LEAN_BREAK=edits-field-inner: `class field` only.
         edit.links = [{ id: ctor.id, file: file.file, unit: ctor.name, side, start: ctor.start, end: ctor.end }];
         edit.primary = { kind: 'unit', id: ctor.id, file: file.file, unit: ctor.name, side, start: ctor.start, end: ctor.end, field: true };
+      } else if (DEFERRED_CLASSES.includes(syntax.reason) && (readers = privateReaders(sf, from, to, file.units[side])).length) {
+        // (lane hs-edits-outside2) A private method or accessor (`#m`) is no unit (no code outside its class can call
+        // it); it runs only through the listed units of its class that reach it (`this.#m()`, directly or through other
+        // private members). Its edit is theirs: the first one's to read, every one linked. pr.mjs reads such a unit by
+        // its own hunks (`field`: the edits routed to it from outside its text), and lane B runs it on both sides'
+        // modules, so a run through the private member compares it. (privateReaders) LEAN_BREAK=edits-private-readers
+        edit.links = readers.map((u) => ({ id: u.id, file: file.file, unit: u.name, side, start: u.start, end: u.end }));
+        edit.primary = { kind: 'unit', id: readers[0].id, file: file.file, unit: readers[0].name, side, start: readers[0].start, end: readers[0].end, field: true, privateMember: true };
       } else if (DEFERRED_CLASSES.includes(syntax.reason) && !broken('edits-deferred')) { // LEAN_BREAK=edits-deferred (tests/hs-edits-outside.mjs): unassigned, as before
         // The deferred unit (DEFERRED_UNIT): an edit outside every listed unit whose code the module's evaluation leaves
         // to a later call (a class field, a member of an object literal inside a function no listed unit holds, a
@@ -523,6 +535,28 @@ function fieldConstructor(sf, start, end, units) {
   if (!field || !cls || !ts.isClassDeclaration(cls) || !cls.name) return null;
   if (field.modifiers?.some((m) => m.kind === ts.SyntaxKind.StaticKeyword || m.kind === ts.SyntaxKind.Decorator)) return null;
   return units.find((u) => u.name === `${cls.name.text}.constructor`) ?? null;
+}
+// The listed units of this side reaching the private method or accessor (a `#name` member of a named class) that holds
+// [start, end): a member of the class whose text names `#name`, or names another private member that does, transitively.
+// In source order. Empty when the edit is in no such member, or no listed unit reaches it.
+function privateReaders(sf, start, end, units) {
+  if (broken('edits-private-readers')) return [];
+
+  const text = sf.text.slice(start, end);
+  start += text.length - text.trimStart().length; end -= text.length - text.trimEnd().length;
+  let member = null;
+  const walk = (n) => { if (n.getStart(sf) <= start && end <= n.end) { if ((ts.isMethodDeclaration(n) || ts.isGetAccessorDeclaration(n) || ts.isSetAccessorDeclaration(n)) && n.name && ts.isPrivateIdentifier(n.name) && n.body) member = n; ts.forEachChild(n, walk); } };
+  ts.forEachChild(sf, walk);
+  const cls = member?.parent;
+  if (!member || !cls || !ts.isClassDeclaration(cls) || !cls.name) return [];
+  const names = (n, out = new Set()) => { if (ts.isPrivateIdentifier(n) && !(n.parent && n.parent.name === n && ts.isClassElement(n.parent))) out.add(n.text); ts.forEachChild(n, (c) => { names(c, out); }); return out; }; // a callback returning a value would stop forEachChild
+  // the private members reaching `member`: those whose own text names one already reaching it
+  const privates = cls.members.filter((m) => m.name && ts.isPrivateIdentifier(m.name) && m !== member && (ts.isMethodDeclaration(m) || ts.isGetAccessorDeclaration(m) || ts.isSetAccessorDeclaration(m)) && m.body);
+  const reach = new Set([member.name.text]);
+  for (let grew = true; grew;) { grew = false; for (const m of privates) if (!reach.has(m.name.text) && [...names(m)].some((x) => reach.has(x))) { reach.add(m.name.text); grew = true; } }
+  const inClass = (u) => u.offset >= cls.getStart(sf) && u.stop <= cls.end;
+  const nodeAt = (u) => { let found = null; const w = (n) => { if (found) return; if (n.getStart(sf) === u.offset && n.end === u.stop) found = n; else if (n.getStart(sf) <= u.offset && u.stop <= n.end) ts.forEachChild(n, w); }; w(cls); return found; };
+  return units.filter(inClass).map((u) => [u, nodeAt(u)]).filter(([, n]) => n && [...names(n)].some((x) => reach.has(x))).map(([u]) => u).sort((a, b) => a.offset - b.offset);
 }
 // the syntactic classes (syntaxContext) whose edits go to the deferred unit
 const DEFERRED_CLASSES = ['class field', 'object-literal member', 'module-level statement', 'exported property assignment'];
@@ -566,13 +600,29 @@ function treeReading(sf) {
   // body, or of a class's members, runs only when the function is called or the class constructed
   const stack = [[sf, false]]; // an explicit stack: a 10,000-term expression must not exhaust the call stack
   const within = (c, list) => !!list && c.pos >= list.pos && c.end <= list.end;
+  // (lane hs-edits-outside2) a class's own flag, for its members' decorators: a decorator, and the name and type of the
+  // member it decorates, are evaluated when the class is defined (`__decorate([Column({...}), __metadata('design:type',
+  // String)], C.prototype, 'name')`, a parameter's `__param(0, Inject(X))`), so they are the evaluation's when the class
+  // is; the member's initializer (construction), body and parameters (a call) are left to later as before.
+  // LEAN_BREAK=edits-decorated-load: every token of a class member is left to a later call, as before
+  const classFlag = new Map(), decorated = (n) => !!n.modifiers?.some((m) => m.kind === ts.SyntaxKind.Decorator);
+  const decorationOf = (n) => { // the class whose definition evaluates n (a decorated member, or a parameter's decorator), else null
+    if (broken('edits-decorated-load') || !n.parent) return null;
+    if (ts.isClassElement(n) && decorated(n) && classFlag.has(n.parent)) return n.parent;
+    if (ts.isDecorator(n) && ts.isParameter(n.parent) && n.parent.parent && ts.isClassElement(n.parent.parent) && classFlag.has(n.parent.parent.parent)) return n.parent.parent.parent;
+    return null;
+  };
   while (stack.length) {
-    const [n, deferred] = stack.pop();
+    let [n, deferred] = stack.pop();
     if (n.kind >= ts.SyntaxKind.FirstJSDocNode && n.kind <= ts.SyntaxKind.LastJSDocNode) { if (js) directives.push([n.pos, n.end]); continue; }
+    const owner = decorationOf(n);
+    if (owner) deferred = classFlag.get(owner);
     const children = n.getChildren(sf);
     if (!children.length) { const start = n.kind === ts.SyntaxKind.JsxText ? n.pos : n.getStart(sf); if (n.end > start) tokens.push([start, n.end, deferred]); continue; } // JSX text is text the page shows, its blank space included
-    const fn = ts.isFunctionLike(n) && n.body ? n : null, cls = ts.isClassLike(n) ? n : null;
-    for (const c of children) stack.push([c, deferred || (fn && (c === fn.body || within(c, fn.parameters))) || (cls && within(c, cls.members))]);
+    const fn = ts.isFunctionLike(n) && n.body && !invokedWhereWritten(n) ? n : null, cls = ts.isClassLike(n) ? n : null;
+    if (cls) classFlag.set(n, deferred);
+    const init = owner && ts.isClassElement(n) ? n.initializer : null;
+    for (const c of children) stack.push([c, deferred || (fn && (c === fn.body || within(c, fn.parameters))) || (cls && within(c, cls.members)) || (!!init && c === init)]);
   }
   for (const v of sf.pragmas?.values() ?? []) for (const p of [v].flat()) if (p?.range) directives.push([p.range.pos, p.range.end]);
   for (const d of sf.commentDirectives ?? []) directives.push([d.range.pos, d.range.end]);
@@ -582,6 +632,20 @@ function treeReading(sf) {
   r = { tokens, directives };
   readings.set(sf, r);
   return r;
+}
+// (lane hs-edits-outside2) a function expression called where it is written (`(function (E) {...})(E || (E = {}))`, the
+// emit of an enum or a namespace; `(async () => {...})()`; `(function () {...}).call(this)`): its body runs when the
+// code around it runs, at the module's evaluation for one at module level, so its tokens are not left to a later call
+// (an async body past its first await runs on the evaluation's own jobs; the module unit's reach marks say whether
+// a run completed the changed statement: design/hs-reach-honest.md). A generator's body runs only when iterated.
+// LEAN_BREAK=edits-iife-load: every function body is left to a later call, as before
+function invokedWhereWritten(fn) {
+  if (broken('edits-iife-load') || !(ts.isFunctionExpression(fn) || ts.isArrowFunction(fn)) || fn.asteriskToken) return false;
+  let e = fn;
+  while (ts.isParenthesizedExpression(e.parent)) e = e.parent;
+  const p = e.parent;
+  if (ts.isCallExpression(p) && p.expression === e) return true;
+  return ts.isPropertyAccessExpression(p) && p.expression === e && (p.name.text === 'call' || p.name.text === 'apply') && ts.isCallExpression(p.parent) && p.parent.expression === p;
 }
 // whether every compiled token in [start, end) is code the module's evaluation runs (and there is one)
 function evaluated(sf, start, end) {
@@ -619,6 +683,12 @@ function syntaxContext(sf, line, offsets) {
     if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && /^(?:module\.exports|exports)(?:\.|\[|$)/.test(n.left.getText(sf))) candidates.push({ reason: 'exported property assignment', node: n, priority: 1 });
     if (ts.isPropertyDeclaration(n)) candidates.push({ reason: 'class field', node: n, priority: 0 });
     if (ts.isTypeAliasDeclaration(n) || ts.isInterfaceDeclaration(n) || (ts.isImportDeclaration(n) && n.importClause?.isTypeOnly) || (ts.isExportDeclaration(n) && n.isTypeOnly)) candidates.push({ reason: 'type-only', node: n, priority: 0 });
+    // (lane hs-edits-outside2) text the emit carries nothing of: a declaration with `declare` (a statement, a class
+    // field; TypeScript emits `declare export default` as code), an abstract member, a function-like declaration with no body (an overload's signature, an abstract method, an ambient
+    // function), an index signature, every statement of a declaration file. It wins over every other class (its node
+    // holds no code); the types unit's typed reading still proves the erasure. LEAN_BREAK=edits-erased-forms: not type-only
+    else if (!broken('edits-erased-forms') && (sf.isDeclarationFile || (!ts.isExportAssignment(n) && n.modifiers?.some((m) => m.kind === ts.SyntaxKind.DeclareKeyword)) || (!ts.isClassLike(n) && n.modifiers?.some((m) => m.kind === ts.SyntaxKind.AbstractKeyword)) || ts.isIndexSignatureDeclaration(n)
+      || ((ts.isFunctionDeclaration(n) || ts.isMethodDeclaration(n) || ts.isConstructorDeclaration(n) || ts.isGetAccessorDeclaration(n) || ts.isSetAccessorDeclaration(n)) && !n.body && !ts.isObjectLiteralExpression(n.parent)))) candidates.push({ reason: 'type-only', node: n, priority: -1 });
     if (n.parent === sf) candidates.push({ reason: 'module-level statement', node: n, priority: 2 });
     ts.forEachChild(n, c => { stack.push(c); });
   };

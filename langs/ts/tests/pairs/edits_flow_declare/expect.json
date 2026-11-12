@@ -1,0 +1,8 @@
+{
+ "why": "(lane hs-edits-outside2, design/hs-edits-outside2.md rule 2) A `declare` statement of a JavaScript file is a declaration of types (Flow's `declare export default (c: Config) => API;`): exec/flow-syntax.mjs blanks it as every other Flow annotation, its line breaks kept, so the ledger reads no compiled token in the edit (no executable change) and no unit holds it. LEAN_BREAK=hs-flow-declare: TypeScript's parser takes the statement whole and its emit carries it as a default export; the arrow's parameter is code no evaluation runs, so the edit is the deferred unit's ASK, as before (react#35945's four entry files).",
+ "prOnly": true,
+ "pr": {
+  "rows": [],
+  "absent": [ { "file": "index.js", "unit": "(deferred)" }, { "file": "index.js", "unit": "(module)" } ]
+ }
+}

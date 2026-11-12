@@ -747,7 +747,11 @@ export function unitOf(st) {
   }
   if (ts.isVariableStatement(st) && st.declarationList.declarations.length === 1) {
     const d = st.declarationList.declarations[0];
-    const init = d.initializer;
+    // (lane hs-edits-outside2) the function behind parentheses, `as`, `satisfies` or `<T>` (`export const load = (async
+    // () => {...}) satisfies PageLoad`): those are types or grouping, the binding holds the function itself, as
+    // moduleLiterals looks through them for a literal. LEAN_BREAK=edits-wrapped-fn: the initializer itself only
+    let init = d.initializer;
+    if (!broken('edits-wrapped-fn')) while (init && (ts.isParenthesizedExpression(init) || ts.isAsExpression(init) || ts.isTypeAssertionExpression(init) || (ts.isSatisfiesExpression && ts.isSatisfiesExpression(init)))) init = init.expression;
     if (ts.isIdentifier(d.name) && init && (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) && (st.declarationList.flags & ts.NodeFlags.Const)) {
       return { name: d.name.text, node: st, fn: init, params: init.parameters, body: init.body, typeNode: init.type,
         isAsync: !!init.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword), isArrow: ts.isArrowFunction(init), generics: init.typeParameters };
