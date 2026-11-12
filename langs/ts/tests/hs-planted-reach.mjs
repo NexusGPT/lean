@@ -5,6 +5,7 @@
 // 2. cellMarks: a read inside a function is the call's first read (`cf`/`ca`), a write marks the cell the program's
 //    (`cw`), a read at the top level and a member's name are left as they are; the emitted module still runs, an
 //    exported `let` (`exports.x` under the CommonJS emit) too.
+// 2b. fake.mjs cell: a cell starting at a value keeps its type (a counter is never `undefined`); one starting absent takes any.
 // 3. The pair through exec/run.mjs (lane B, --n 30, seed 1): world_module_cell's `check` reads its module's nesting
 //    counter: WITNESS; PASS-bounded under hs-planted-reach-cells (`depth > 10` never took its true branch, as on 10249078ed).
 // 4. The pair meet_switch_case: a switch over imported constants: WITNESS; PASS-bounded under hs-planted-reach-switch.
@@ -75,6 +76,15 @@ const sfOf = (src, name = 'a.ts') => ts.createSourceFile(name, src, ts.ScriptTar
   const exports2 = {}; let got2 = null;
   try { vm.runInNewContext(js2, { exports: exports2, S: S2 }); got2 = exports2.first(); } catch (e) { got2 = `threw ${e.message}`; }
   ok(got2 === 'answered', `cellMarks: an exported let's first read takes the answer through its export (${got2})`);
+}
+
+// 2b. fake.mjs cell: a cell that starts holding a value keeps its type; one that starts absent takes what the search set
+{
+  const { Environment } = await import('../exec/fake.mjs');
+  const env = new Environment(1); env.worldSet = new Map([['cell:a.ts.count', 'undefined'], ['cell:a.ts.node', 'fake']]); env.worldEdits = new Map([['cell:a.ts.depth', [{ keys: [], value: 11 }]], ['cell:a.ts.label', [{ keys: [], value: 3 }]]]);
+  const got = [env.cell('cell:a.ts.count', 0), env.cell('cell:a.ts.depth', 0), env.cell('cell:a.ts.label', 'x'), typeof env.cell('cell:a.ts.node', undefined)];
+  ok(JSON.stringify(got) === JSON.stringify([0, 11, 'x', 'function']) || JSON.stringify(got) === JSON.stringify([0, 11, 'x', 'object']), `cell: a number start refuses undefined and takes 11, a string start refuses 3, an absent start takes a handle (${JSON.stringify(got)})`);
+  ok(!env.untyped?.has('cell:a.ts.count') && env.untyped?.has('cell:a.ts.node'), 'cell: only an absent start is an untyped leaf');
 }
 
 // 3. the pair through lane B
