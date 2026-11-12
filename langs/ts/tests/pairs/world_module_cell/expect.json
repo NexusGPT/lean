@@ -1,0 +1,22 @@
+{
+ "why": "The program-set state of the unit's own module (exec/cells.mjs; design/hs-planted-reach.md). check reads `depth`, a top-level `let` of its own file that enter/leave keep; the parent names the scope when the nesting is too deep, the candidate drops the name. Lane B read the cell at its load value 0 on every input, so `depth > 10` never took its true branch: PASS-bounded on 10249078ed and under LEAN_BREAK=hs-planted-reach-cells. With the mechanism the call's first read of the cell is the world's answer (`cell:candidate.ts.depth`, the load value unless the search sets another), and the order compare's boundary meet sets it to 11: WITNESS.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "check": "WITNESS"
+ },
+ "bUnder": {
+  "LEAN_BREAK=hs-planted-reach-cells": {
+   "check": "PASS-bounded"
+  }
+ },
+ "break": [
+  {
+   "mechanism": "hs-planted-reach-cells",
+   "b": {
+    "check": "PASS-bounded"
+   }
+  }
+ ]
+}

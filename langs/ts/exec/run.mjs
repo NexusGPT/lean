@@ -21,6 +21,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import crypto from 'node:crypto';
 import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
+import { cellsOf, cellMarks } from './cells.mjs'; // (lane hs-planted-reach) the program-set state of the unit's own module
 import { createRequire } from 'node:module';
 import { fork, spawn, spawnSync, execFile } from 'node:child_process';
 import { captureEnvironment, captureActive, snapshot, witnessRecord, drawSummary, CLOCK_EPOCH, beginUnitRecord, finishUnitRecord, incompleteUnitRecord, unitSession } from './record.mjs';
@@ -30,7 +31,7 @@ import { noteWorld, worldRows, mergeWorldRows, pathKind, globalKind, assetModule
 import { asRunnerReads } from './entry-guard.mjs'; // (lane w9dl) the run-as-main guards of a module, read as the runner reads them (design/w9dl-entry-guard.md)
 import { flowStripped, holdsJsx } from './flow-syntax.mjs'; // (lane w9ea) a JavaScript file's Flow annotations, read as TypeScript reads a JavaScript file (design/w9ea-loader-failures.md)
 import { ts, loadProgram, onProgramReading, programReadings, topLevelFunctions, aliasTarget, literalMemberUnits, enclosingUnitName, MODULE_UNIT, moduleStatements, fileClassFieldsDefine } from '../common.mjs';
-import { makeRng, Environment, JSON_TEXTS, render, renderTree, renderDrawn, programConstructor, programBuilt, BudgetError, promiseName, withSite, rememberFunctionSource, setRoots, bindRealm, ownFunction, resetEscapes, openEscapes, closeEscapes, escapeEntry, escapeKey, undecidedDrives, undrivenOf, pauseEscapes, resumeEscapes, canonHandles, sharedFirst, enterWorld, behaviouralGlobals, isTimeout } from './fake.mjs';
+import { classAnswer, makeRng, Environment, JSON_TEXTS, render, renderTree, renderDrawn, programConstructor, programBuilt, BudgetError, promiseName, withSite, rememberFunctionSource, setRoots, bindRealm, ownFunction, resetEscapes, openEscapes, closeEscapes, escapeEntry, escapeKey, undecidedDrives, undrivenOf, pauseEscapes, resumeEscapes, canonHandles, sharedFirst, enterWorld, behaviouralGlobals, isTimeout } from './fake.mjs';
 import { specOf, findValues, readValues, argsFor, fits } from './spec.mjs';
 import { inputsFor, aliasInputs, knownInput, knownLength, walkLength, applyCallTemplate, signatureMap, parentDraws, mappedArgs } from './gen.mjs';
 import { standInShape } from './declared.mjs'; // (lane hs-search-depth) a handle change's shape, as gen.mjs draws a service
@@ -419,7 +420,7 @@ function compileWithSites(src, tsName, abs, metaUrl = null) {
   let initErrorName = '__lean_init_error';
   while (src.includes(initErrorName)) initErrorName += '_';
   const shadowed = shadowedIntrinsics(sf);
-  const marked = intrinsicPrologue(emit([moduleMarks, callbackMarks, statementMarks(ts, abs, sites, stateName), leanMarks(abs), ...(probe?.table ? [branchMarks(probe.table, abs, stateName, probe.reach)] : []), ...(probe?.values?.length ? [valueMarks(probe.values, abs, stateName)] : []), ...(probe?.reads?.length ? [readMarks(probe.reads, abs, stateName)] : []), ...(probe?.meets?.length ? [meetMarks(probe.meets, abs, stateName)] : []), ...(fact ? [factMarks(stateName)] : []), ...(broken('hs-other-load-init') ? [] : [initMarks(abs, stateName, initErrorName)]), ...meta]), shadowed, globalName);
+  const marked = intrinsicPrologue(emit([moduleMarks, callbackMarks, statementMarks(ts, abs, sites, stateName), leanMarks(abs), ...(probe?.table ? [branchMarks(probe.table, abs, stateName, probe.reach)] : []), ...(probe?.values?.length ? [valueMarks(probe.values, abs, stateName)] : []), ...(probe?.reads?.length ? [readMarks(probe.reads, abs, stateName)] : []), ...(probe?.meets?.length ? [meetMarks(probe.meets, abs, stateName)] : []), ...(fact ? [factMarks(stateName)] : []), ...(broken('hs-other-load-init') ? [] : [initMarks(abs, stateName, initErrorName)]), ...(probes?.has(abs) ? [cellMarks(cellsOf(sf), abs, stateName)] : []), ...meta]), shadowed, globalName);
   const functions = (text) => {
     const sf = ts.createSourceFile(abs, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS), out = [];
     const walk = (n) => { if ((ts.isFunctionLike(n) && n.body) || ts.isClassDeclaration(n) || ts.isClassExpression(n)) out.push(n.getText(sf)); ts.forEachChild(n, walk); };
@@ -958,7 +959,18 @@ export function sandbox(env, root) {
   // a meet probe (search.mjs meetMarks, lane w9bm): the left value (a lookup's receiver) held, then the right (the
   // argument) recorded against it while the search lists its meets; both go back unchanged. A stack per site, so a
   // comparison whose right side runs the same site again pairs its own values
+  // (lane hs-planted-reach, design/hs-planted-reach.md) a cell of the unit's own module (cells.mjs cellMarks): its first
+  // read in the run, outside the load and while the program has written none, takes the world's answer (fake.mjs cell,
+  // `cell:<name the file goes by>.<name>`, so both sides read one path); a write of the program's makes it the program's
+  const cellSeen = new Set();
+  env.siteState.cf = (file, name) => !env.loading && !cellSeen.has(`${file}\0${name}`);
+  env.siteState.ca = (file, name, v) => { cellSeen.add(`${file}\0${name}`); return env.cell(`cell:${path.relative(root || path.dirname(file), nameOf(file))}.${name}`, v); };
+  env.siteState.cw = (file, name) => { if (!env.loading) cellSeen.add(`${file}\0${name}`); };
   env.siteState.ml = (file, k, v) => { if (env.siteState.meets) { const key = `${file}:${k}`; const st = (env.siteState.meetHeld ??= new Map()); if (!st.has(key)) st.set(key, []); st.get(key).push(meetHeld(v)); } return v; };
+  // (lane hs-planted-reach, design/hs-planted-reach.md) a switch (search.mjs meetTable 'switch'): the discriminant held
+  // (`ms`), each case's value it is compared with recorded against it (`mc`) as an equality's right side is; both back unchanged
+  env.siteState.ms = (file, k, v) => { if (env.siteState.meets) (env.siteState.switchHeld ??= new Map()).set(`${file}:${k}`, meetHeld(v)); return v; };
+  env.siteState.mc = (file, k, v) => { const held = env.siteState.switchHeld?.get(`${file}:${k}`), ms = env.siteState.meets; if (held && ms && ms.length < 64) { const got = meetPairOf(held, v); for (const pair of !got ? [] : Array.isArray(got) ? got : [got]) if (!ms.some((x) => Object.is(x.a, pair.a) && x.at === pair.at && x.bs.length === pair.bs.length && x.bs.every((b, i) => Object.is(b, pair.bs[i])))) ms.push(pair); } return v; };
   env.siteState.mt = (file, k, v) => { if (env.siteState.meets) { const key = `${file}:${k}`; const st = (env.siteState.meetHeld ??= new Map()); if (!st.has(key)) st.set(key, []); st.get(key).push(meetReceiver(v)); } return v; }; // a lookup's receiver (search.mjs meetReceiver, lane w9di): a string is held as text
   env.siteState.mz = (file, k, v) => { const ms = env.siteState.meets; if (ms && ms.length < 64) { const pair = absorbPairOf(v); if (pair && !ms.some((x) => Object.is(x.a, pair.a) && x.at === pair.at && x.bs.length === 1 && x.bs[0] === 0)) ms.push(pair); } return v; }; // an operand of a flag or product compared with 0 (search.mjs meetTable 'absorb')
   env.siteState.mo = (file, k, v) => { const es = env.siteState.meets && (env.siteState.empties ??= []); if (es) { if (v === null || v === undefined) env.siteState.absentLoops = (env.siteState.absentLoops ?? 0) + 1; else if (es.length < 8 && Array.isArray(v) && v.length === 0 && !es.includes(v)) es.push(v); } return v; }; // (lane hs-meet-callees) a for-of's collection (search.mjs meetTable 'loop'): an empty list kept by identity (inputPathsOf), an absent one counted
@@ -2946,7 +2958,7 @@ async function runPairOnce(opts) {
       } catch (e) { if (e instanceof BudgetError) { harnessAsk = `input ${i}: budget: ${e.message}`; break; } throw e; }
       if (j >= 0 && instanceInput(j)) giveInstances(env, inputs, instanceTestsOf(unitFunctionOf(exportsObj, spec)), (t, f) => `instance#arg${t.param}.${[...t.path, f].join('.')}`); // a parameter the unit tests with instanceof: an instance of the class on every other input (instances.mjs)
       const typed = recipe?.changes.length && !broken('w9l-typed') ? spec.params.every((p, k) => k >= inputs.length || fits(p.spec, inputs[k], spec.defs, 0, true)) : false; // a search's change keeps a draw its declared types admit admitted: each leaf fits its own type, the whole value must still fit (a tag set to another member of a union whose fields it then lacks is no input of the type)
-      if (recipe && !applyRecipe(inputs, recipe, (at, sp) => { const p = at.map((k, q) => (q === 0 ? `arg${k}` : typeof k === 'number' ? `[${k}]` : `.${k}`)).join(''); return env.fake(p, sp, standInShape(sp)); })) { harnessAsk = `search: a change of input ${i} did not apply`; break; } // (lane hs-search-depth) a `handle` change: a fresh handle at the leaf's path, as gen.mjs draws a service
+      if (recipe && !applyRecipe(inputs, recipe, Object.assign((at, sp) => { const p = at.map((k, q) => (q === 0 ? `arg${k}` : typeof k === 'number' ? `[${k}]` : `.${k}`)).join(''); return env.fake(p, sp, standInShape(sp)); }, { instance: (cls) => classAnswer(env, cls) }))) { harnessAsk = `search: a change of input ${i} did not apply`; break; } // (lane hs-search-depth) a `handle` change: a fresh handle at the leaf's path, as gen.mjs draws a service; (lane hs-planted-reach) an `instance` change: an instance of the class in this side's realm (fake.mjs classAnswer)
       if (typed && !spec.params.every((p, k) => k >= inputs.length || fits(p.spec, inputs[k], spec.defs, 0, true))) { harnessAsk = `search: a change of input ${i} leaves its declared type`; break; } // the first inputs are the enumerated small heaps (stage 2: every sharing and cycle of the record shapes over a pool of two objects per shape, one input per non-isomorphic graph), then the i-th seeded input set, which may share objects between positions of one shape (stage 1)
       if (name === 'parent' && plan.signature?.total) { const extra = parentDraws(plan.signature, seed, j >= 0 ? j : n + i, env), call0 = u.call; u.call = (args) => call0(mappedArgs(plan.signature, args, extra)); } // (lane hs-signature-pair) the parent's call takes its own arguments, derived by name from the input (gen.mjs signatureMap); the input both sides are observed on stays the candidate's
       env.factLog = aside ? {} : factSides[name]; // from here the side's call sites are recorded (callee-trace.mjs): the unit's run, never its load or its draw

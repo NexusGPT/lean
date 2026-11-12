@@ -1,0 +1,22 @@
+{
+ "why": "An instance move on an input leaf (exec/search.mjs classTests `at` + changesOf `instance` + applyChange, exec/run.mjs's maker through fake.mjs classAnswer; design/hs-planted-reach.md). wrapForGuest tests an `unknown` parameter against Date, then Map, then Set; the two sides tag a Date apart. The draws of `unknown` give a Set or a Map, never a Date, and the class tests steered only world answers (`world-kind cls:`), never an input: PASS-bounded (`25 input(s) took its guard (line 3) and none completed it`) on 10249078ed and under LEAN_BREAK=hs-planted-reach-instances. With the mechanism the leaf takes an instance of the class the condition tests, made in each side's realm: WITNESS (`arg0 instance Date`).",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "wrapForGuest": "WITNESS"
+ },
+ "bUnder": {
+  "LEAN_BREAK=hs-planted-reach-instances": {
+   "wrapForGuest": "PASS-bounded"
+  }
+ },
+ "break": [
+  {
+   "mechanism": "hs-planted-reach-instances",
+   "b": {
+    "wrapForGuest": "PASS-bounded"
+   }
+  }
+ ]
+}

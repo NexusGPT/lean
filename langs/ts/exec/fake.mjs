@@ -310,6 +310,26 @@ export class Environment {
     if (d > 0) { if (!isReading()) this.answered.push({ path, kind: worldKind(v) }); (this.untyped ??= new Set()).add(path); } // (lane w9bm) untyped: the paths answered from the untyped menu, where a meet may set any primitive
     return v;
   }
+  // (lane hs-planted-reach, design/hs-planted-reach.md) a cell of the unit's own module (cells.mjs) at the call's first
+  // read: the value it holds (its load value, or what the load's own code set), unless the search set another there (a
+  // world change at `cell:<file>.<name>`: a meet's value, worldEdits; a kind of the menu, worldSet). The read is an
+  // answer of the untyped menu's kind (answered, untyped), so the meets may set any primitive there; no request of the
+  // trace: by itself it changes no observation. A cell that starts holding a value keeps its type (`let count = 0`
+  // holds numbers only: a counter the program increments is never `undefined`, and the two sides may spell the
+  // increment apart there), so an answer of another type the search set is refused and the read is the value held;
+  // a cell that starts absent (`let node`, `= null`) may hold anything, and is an untyped leaf. Once per path and run
+  cell(path, v) {
+    if (this.cache.has(path)) return this.cache.get(path);
+    const kind = v === null || v === undefined ? null : typeof v, keeps = (x) => !kind || (x !== null && x !== undefined && typeof x === kind);
+    const set = this.worldSet?.get(path);
+    let x = v;
+    if (set !== undefined) { const y = set === 'fake' ? this.fake(path) : set.startsWith('lit:') ? JSON.parse(set.slice(4)) : set.startsWith('num:') ? Number(set.slice(4)) : set.startsWith('cls:') ? classAnswer(this, set.slice(4)) : WORLD_VALUES[set](); if (keeps(y)) x = y; }
+    const e = this.edited(path, x); if (keeps(e)) x = e;
+    this.cache.set(path, x);
+    if (!isReading()) this.answered.push({ path, kind: worldKind(x) });
+    if (!kind) (this.untyped ??= new Set()).add(path); // a typed start: the meets set it only to a value of its own type (worldMeetChanges)
+    return x;
+  }
   // (lane hs-writer-meets, design/hs-writer-meets.md) on the test writer's draws, an untyped answer of a member the unit
   // compares with a value (spec.mjs meets, compared.mjs writerMeets) is that value on MEET_SHARE of the draws, by the seed
   // and the path on a hash of its own (every other answer draws as before): a literal it is compared against, or, read as
