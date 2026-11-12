@@ -376,12 +376,19 @@ const initMarks = (file, stateName, errName) => (context) => {
 // hard set's typescript-go#4030~h1 once in nine runs, its checkout's path one of many lengths); at the others the
 // probe met nothing and was dropped. Last of the transforms: a mark that wraps the node keeps it, and this replaces it
 // inside the mark. LEAN_BREAK=meta-as-node: the text is rewritten, as before
+// (lane hs-cov-load, design/hs-cov-load.md rule M) `import.meta.filename` and `import.meta.dirname` are the file's path and
+// its folder, as Node (20.11 on) and the test runners give a file module: a module that builds a path from them at load
+// (`dirname(import.meta.filename)`) read undefined, and its load threw (`The "path" argument must be of type string`).
+// LEAN_BREAK=hs-meta-paths: an empty object's members, as before
+const metaPaths = (metaUrl) => { const file = metaUrl.replace(/^file:\/\//, ''); return { filename: file, dirname: path.dirname(file) }; };
 const metaMarks = (metaUrl) => (context) => {
   const f = context.factory;
   const isMeta = (n) => ts.isMetaProperty(n) && n.keywordToken === ts.SyntaxKind.ImportKeyword && n.name.text === 'meta';
+  const paths = broken('hs-meta-paths') ? {} : metaPaths(metaUrl);
   const visit = (n) => {
     if (ts.isPropertyAccessExpression(n) && isMeta(n.expression) && n.name.text === 'url') return f.createStringLiteral(metaUrl);
-    if (isMeta(n)) return f.createParenthesizedExpression(f.createObjectLiteralExpression([]));
+    if (ts.isPropertyAccessExpression(n) && isMeta(n.expression) && Object.hasOwn(paths, n.name.text)) return f.createStringLiteral(paths[n.name.text]);
+    if (isMeta(n)) return f.createParenthesizedExpression(f.createObjectLiteralExpression(broken('hs-meta-paths') ? [] : [['url', metaUrl], ...Object.entries(paths)].map(([k, v]) => f.createPropertyAssignment(k, f.createStringLiteral(v))))); // the object itself (`const { dirname } = import.meta`): its members as above
     return ts.visitEachChild(n, visit, context);
   };
   return (sf) => ts.visitNode(sf, visit);

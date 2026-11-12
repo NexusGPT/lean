@@ -32,3 +32,19 @@ every position). Checked against Flow's own parser (hermes-parser, measurement o
 head of react#36944) lean's reading changes 316, and none has a character outside a type of Flow's tree blanked
 (`measure/scripts/oracle.mjs`). The emit V8 rejects: 5 files (ESM, new-unit's emit) and 4 (CommonJS, lane B's) before,
 0 and 0 after (`measure/scripts/sweep.mjs`). Pair `flow_reading_gaps` (WITNESS; each break: `load failed`, ASK).
+
+## Rule M: `import.meta` holds the file's path and folder, as Node gives a file module
+
+Node (20.11 on), vitest and jest's ESM mode give a file module `import.meta.filename` and `import.meta.dirname`. Lane B's
+loader (run.mjs `metaMarks`, the lead's design/hs-meta-node.md) turned `import.meta.url` into the file's URL and every
+other member into an empty object's (undefined); the new-unit loader (new-unit.mjs `initializeImportMeta`) set `url`
+only. A module that builds a path from them at load (`dirname(import.meta.filename)`, immich's server/src/constants.ts,
+imported by most of the server) threw `The "path" argument must be of type string. Received undefined`, and every unit
+of a file that imports it stopped at the load (immich#32620 database.ts, immich#32523 person.repository.ts on the 447).
+Both loaders now give the two members (lane B: string literals of the side's own name, `nameOf`, as `url` is; the bare
+object `import.meta` carries `url`, `filename`, `dirname`). LEAN_BREAK=hs-meta-paths.
+
+**Proof obligation.** None of a verdict's: the values are the ones the runtime gives the module. Where lean's world stood
+in, the verdict was lean's: pair `meta_paths` (lane B) is PASS-bounded, and under the break a false WITNESS (the parent
+throws on undefined where the candidate does not); pair `meta_paths_new_unit` is NEW, and under the break `ASK(fake
+answering at module evaluation): The "path" argument ...`, immich's stop.

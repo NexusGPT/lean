@@ -1,0 +1,13 @@
+{
+ "why": "A module that builds a path from `import.meta.dirname` at load (design/hs-cov-load.md rule M): Node (20.11 on) and the test runners give a file module `import.meta.filename` and `import.meta.dirname`; lane B's loader (run.mjs metaMarks) gave only `url`, the rest an empty object's members. depth's edit drops a branch the real folder never takes (no path.join result ends with a separator): PASS-bounded. LEAN_BREAK=hs-meta-paths: `dir` is lean's own failure, the parent throws on undefined where the candidate does not, a false WITNESS.",
+ "prOnly": true,
+ "pr": {
+  "rows": [
+   {
+    "file": "index.ts",
+    "unit": "depth",
+    "verdict": "PASS-bounded"
+   }
+  ]
+ }
+}
