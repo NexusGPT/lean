@@ -1275,6 +1275,11 @@ function changesRead(inputs, params, defs, lits, { maxDepth = 5, aware = true, l
     if (v === null || v === undefined) { if (shapeless(s)) for (const m of memberKeys) { const o = { [m.key]: memberValue(m.values[0]) }; if (fits(s, o, defs)) out.push({ at, op: 'set', value: o, tier: MEET_TIER, member: true }); } // (lane w9g32) and every compared key at once: a chain of tests (`a && b && c`) holds only when each member does
       if (shapeless(s) && memberKeys.length > 1 && !broken('w9g32-members-together')) { const o = Object.fromEntries(memberKeys.map((m) => [m.key, memberValue(m.values[0])])); if (fits(s, o, defs)) out.push({ at, op: 'set', value: o, tier: MEET_TIER, member: true, together: true }); }
       return; }
+    // (lane hs-planted-reach, design/hs-planted-reach.md) a handle the input holds (an interface, a class lean fakes): its
+    // compared member is the world's answer at the member's path (`texture.isCompressedTexture === true`: a flag a
+    // subclass sets, which the declared type does not name), set to each deciding value, in the meets' tier; fake.mjs
+    // reads a member the type does not declare through the search's edits. LEAN_BREAK=hs-planted-reach-handle-members: none
+    if (isHandle(v) && handles && !broken('hs-planted-reach-handle-members')) { for (const m of memberKeys) for (const x of m.values.slice(0, 2)) if (x === null || ['string', 'number', 'boolean'].includes(typeof x)) out.push({ at: ['world', `${String(v.__fakePath)}.${m.key}`], op: 'world', value: x, tier: MEET_TIER, member: true }); return; }
     if (!isPlain(v)) return;
     for (const m of memberKeys) {
       const fld = rec?.fields && Object.hasOwn(rec.fields, m.key) ? rec.fields[m.key] : null;

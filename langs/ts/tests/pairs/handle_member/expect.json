@@ -1,0 +1,22 @@
+{
+ "why": "A compared member of a handle input (exec/search.mjs changesOf memberMoves on a handle, exec/fake.mjs a member the type does not declare read through the search's edits; design/hs-planted-reach.md). rowBytes is handed a Texture (an interface with a method: lean draws it as a handle) and tests `isCompressed`, a flag a compressed texture's own class sets and the interface does not declare. A member the type does not declare always read `undefined`, and the compared-member moves skipped handles: PASS-bounded (`30 returned before it`) on 10249078ed and under LEAN_BREAK=hs-planted-reach-handle-members. With the mechanism the search sets the world's answer at `arg0.isCompressed` to true: WITNESS.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "rowBytes": "WITNESS"
+ },
+ "bUnder": {
+  "LEAN_BREAK=hs-planted-reach-handle-members": {
+   "rowBytes": "PASS-bounded"
+  }
+ },
+ "break": [
+  {
+   "mechanism": "hs-planted-reach-handle-members",
+   "b": {
+    "rowBytes": "PASS-bounded"
+   }
+  }
+ ]
+}
