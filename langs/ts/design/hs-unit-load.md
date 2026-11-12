@@ -82,3 +82,19 @@ Promise.race (the microtask order of the race is unchanged). A live resource of 
 file read) keeps the wait as before.
 Measured (lane B alone, same bug back to back): gemini#26594~h3 wall 312 -> 36.7 s (CPU 21 -> 20.4), cline#15402~h2
 96.8 -> 31.8 s (CPU 26.7 -> 27.0); records and witnesses sha-equal with the base runs.
+
+## Measured and not built
+- A larger young generation for the worker (`--max-semi-space-size=64`): no gain beside the mechanisms (n8n#41959~h1
+  14.9/17.9 against 13.9/16.8 s, n8n#42216~h3 39.3/34.8 against 34.7/33.9 s).
+- Call sites two frames first, ten only when the two name no file: 0 differ on 1.58 M calls, but the ten were still
+  needed on 69 % of n8n#41959~h1's calls (callee-trace.mjs's own frames come first and are skipped) and the CPU moved by
+  noise only.
+- node's compile cache for lean's own modules in each worker: 0.13 s a worker (importing run.mjs is 0.3 s).
+- Reusing a lane B worker across the units of a pull request (the first type program, 3-11 s, cold in every worker):
+  the sandbox hands the host's Array, Map, Set and Object to the unit's code, and exec/ holds some 150 module-level cells
+  (the numbering of handles, the recorder's ids, the probes): a later unit would start from an earlier one's state, so
+  no byte-equal guarantee without a reset of each. Not built.
+- Where a budget-stopped n8n pull request's CPU goes (n8n#42216 by hand, the install linked): 1,040 of the 1,200 CPU s
+  are spent before the first unit (the lint about 170, the typed reading about 760 in its 151 wall s); the mechanisms
+  here moved the units reached 72 -> 75 (wall clock). The units of such a pull request wait on the pre-unit phases,
+  not on lane B.
