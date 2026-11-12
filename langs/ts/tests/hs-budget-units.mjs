@@ -3,6 +3,8 @@
 //   hs-budget-witness-interface  check.mjs: after lane B's WITNESS on a unit whose declaration is the same on both sides
 //                        lane A does not translate (no `translate` in the certificate's timing); a unit whose parameter
 //                        list changed is still translated (the theorem's interface question)
+//   hs-budget-correspondence-after  pr.mjs: a unit the lint refused (untyped JavaScript) whose lane B is a WITNESS
+//                        reads no correspondence proof (no `lean phase correspondence` line); its row is the WITNESS
 //
 //   node tests/hs-budget-units.mjs              the check, then the break (it must turn the check red)
 //   node tests/hs-budget-units.mjs --break <m>  the mechanism removed: its check is red, exit 1 (as it must be)
@@ -14,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const lean = path.join(here, '..');
-const BREAKS = { 'hs-budget-witness-interface': 'witness-interface' };
+const BREAKS = { 'hs-budget-witness-interface': 'witness-interface', 'hs-budget-correspondence-after': 'correspondence-after' };
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hs-budget-units-'));
 function checkUnit(dir, unit) {
   const out = path.join(dir, `${unit}.json`);
@@ -31,6 +33,21 @@ function checks() {
   const tr = (r) => Object.keys(r?.certificate?.timing ?? {}).filter((k) => ['translate', 'theorem', 'correspondence'].includes(k));
   res.push({ check: 'witness-interface', ok: same?.verdict === 'WITNESS' && !tr(same).length && tr(wider).includes('translate'),
     detail: `same ${same?.verdict} lane A ${JSON.stringify(tr(same))} (want WITNESS, none); wider ${wider?.verdict} lane A ${JSON.stringify(tr(wider))} (want translate)` });
+  // a unit the lint refuses, through pr.mjs
+  const dir = fs.mkdtempSync(path.join(tmp, 'repo-'));
+  const git = (args) => { const r = spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8' }); if (r.status !== 0) throw new Error(`git ${args[0]}: ${r.stderr}`); return r.stdout.trim(); };
+  git(['init', '-q']); git(['config', 'user.email', 'hs-budget@lean']); git(['config', 'user.name', 'hs-budget']);
+  fs.writeFileSync(path.join(dir, 'r.js'), 'export function f(x) { return x + 1; }\n'); git(['add', '.']); git(['commit', '-q', '-m', 'base']);
+  const base = git(['rev-parse', 'HEAD']);
+  fs.writeFileSync(path.join(dir, 'r.js'), 'export function f(x) { return x + 2; }\n'); git(['commit', '-q', '-am', 'head']);
+  const out = fs.mkdtempSync(path.join(tmp, 'run-'));
+  const p = spawnSync(process.execPath, [path.join(lean, 'pr.mjs'), '--repo', dir, '--base', base, '--head', git(['rev-parse', 'HEAD']), '--n', '8', '--dafny-seconds', '5', '--no-project', '--fresh',
+    '--runs-dir', path.join(out, 'runs'), '--cache-dir', path.join(out, 'cache'), '--json', path.join(out, 'report.json')], { env: { ...process.env, LEAN_PHASE_CLOCK: '1' }, encoding: 'utf8', timeout: 600000 });
+  let rep = null; try { rep = JSON.parse(fs.readFileSync(path.join(out, 'report.json'), 'utf8')); } catch { /* none */ }
+  const logs = [p.stderr ?? '', ...fs.readdirSync(path.join(out, 'runs')).map((d) => { try { return fs.readFileSync(path.join(out, 'runs', d, 'worker.stderr.log'), 'utf8'); } catch { return ''; } })].join('\n');
+  const f = (rep?.rows ?? []).find((x) => x.unit === 'f') ?? {};
+  const read = /^lean phase correspondence /m.test(logs);
+  res.push({ check: 'correspondence-after', ok: f.verdict === 'WITNESS' && /^refused:/.test(f.coverage ?? '') && !read, detail: `f ${f.verdict} ${f.coverage}; the correspondence proof read: ${read} (want WITNESS refused:*, false)` });
   return res;
 }
 
