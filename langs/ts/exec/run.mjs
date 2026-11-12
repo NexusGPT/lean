@@ -455,9 +455,24 @@ function compileWithSites(src, tsName, abs, metaUrl = null) {
   const a = functions(original), b = functions(marked);
   if (a.length !== b.length) throw new Error('statement markers changed the function count');
   b.forEach((text, i) => rememberFunctionSource(text, a[i]));
-  const compiled = { src, define, probe, fact, metaUrl, sites, stateName, callbackName, globalName, stateCells: stateCellsOf(sf), staticCells: staticCellsOf(sf), callbacks: callbacks.map(u => ({ name: u.name, inBody: !!u.enclosingUnit })), js: marked + unitShim(src, tsName, shadowed.has('Object') ? `${globalName}.Object` : 'Object') + classShim(original) + bindingsShim, early: () => earlyUnitShim(src, tsName, shadowed.has('Object') ? `${globalName}.Object` : 'Object') };
+  const compiled = { src, define, probe, fact, metaUrl, sites, stateName, callbackName, globalName, stateCells: stateCellsOf(sf), staticCells: staticCellsOf(sf), callbacks: callbacks.map(u => ({ name: u.name, inBody: !!u.enclosingUnit })), js: marked + unitShim(src, tsName, shadowed.has('Object') ? `${globalName}.Object` : 'Object') + classShim(original) + bindingsShim, early: () => (!broken('hs-unit-loader-text') && compiled.earlyText !== undefined ? compiled.earlyText : (loaderCounts.early++, compiled.earlyText = earlyUnitShim(src, tsName, shadowed.has('Object') ? `${globalName}.Object` : 'Object'))) };
   siteCompiles.set(abs, compiled);
   return compiled;
+}
+
+// (lane hs-unit-load, design/hs-unit-load.md) the loader's text of a compiled file, per emit mode (env.declaredCode
+// decides the decorator helper): the decorator helper replaced and whether the file declares its own __filename or
+// __dirname, read once per compile and mode, not at every load (each input mounts each side's module graph afresh), as
+// is the early unit surface (compiled.early: a parse of the whole source). The text is the same string each time.
+// LEAN_BREAK=hs-unit-loader-text: read again at every load, as before
+export const loaderCounts = { texts: 0, early: 0 }; // the loader texts computed (tests/hs-unit-load.mjs)
+function loaderText(compiled, declaredCode, replaced) {
+  const memo = (compiled.loaderTexts ??= new Map());
+  if (memo.has(declaredCode) && !broken('hs-unit-loader-text')) return memo.get(declaredCode);
+  loaderCounts.texts++;
+  const js = replaced(), out = { js, declares: /\b(const|let|var)\s+(__filename|__dirname)\b/.test(js) };
+  memo.set(declaredCode, out);
+  return out;
 }
 
 // The emit's own code before the file's first statement (the "use strict" directive, TypeScript's helpers `var __x =
@@ -600,7 +615,28 @@ async function withPairNames(parent, candidate, candidateAs, f) {
   for (const x of files) { const e = pairNames.get(x); if (e) e.runs++; else pairNames.set(x, { name, runs: 1 }); } // a file two runs pair at once keeps the first run's name
   try { return await f(); } finally { for (const x of files) { const e = pairNames.get(x); if (e && --e.runs <= 0) pairNames.delete(x); } }
 }
+// (lane hs-unit-load, design/hs-unit-load.md) the loader's questions of the disk, once per path in a process: a file's real
+// path (insideRoot) and which candidate file a relative import names (resolveRelative). Every input mounts each side's
+// module graph afresh and asked them again at every require; the checkout does not change while a unit runs (a side's
+// copy is written before its run), and each unit's run starts them afresh (runPairInFlight). LEAN_BREAK=hs-unit-loader-paths: asked at every require, as before
+const realPaths = new Map(), relatives = new Map();
+export const pathCounts = { asked: 0 }; // the disk questions asked (tests/hs-unit-load.mjs)
+function realPathOf(file) {
+  const on = !broken('hs-unit-loader-paths');
+  if (on && realPaths.has(file)) return realPaths.get(file);
+  pathCounts.asked++;
+  let real; try { real = fs.realpathSync(file); } catch { real = null; }
+  if (on) realPaths.set(file, real);
+  return real;
+}
 function resolveRelative(fromFile, spec) {
+  if (broken('hs-unit-loader-paths')) return resolveRelativeOnDisk(fromFile, spec);
+  const key = `${path.dirname(fromFile)}\0${spec}`;
+  if (!relatives.has(key)) relatives.set(key, resolveRelativeOnDisk(fromFile, spec));
+  return relatives.get(key);
+}
+function resolveRelativeOnDisk(fromFile, spec) {
+  pathCounts.asked++;
   const base = path.resolve(path.dirname(fromFile), spec);
   for (const c of [base, base + '.ts', base + '.tsx', base + '.mts', base + '.js', base + '.mjs', path.join(base, 'index.ts'), path.join(base, 'index.tsx'), path.join(base, 'index.js')]) {
     if (fs.existsSync(c) && fs.statSync(c).isFile()) return c;
@@ -1062,10 +1098,10 @@ export function sandbox(env, root) {
   // a module is inside the package root only when its real path is the root's real path or starts with it and a separator:
   // a sibling folder that shares the root's name prefix, a link inside the root to a file outside it and a .json outside
   // are outside; no root given, nothing is outside
-  const realRoot = root ? (() => { try { return fs.realpathSync(root); } catch { return path.resolve(root); } })() : null;
+  const realRoot = root ? (realPathOf(root) ?? path.resolve(root)) : null;
   const insideRoot = (file) => {
     if (!realRoot) return true;
-    let real; try { real = fs.realpathSync(file); } catch { return false; }
+    const real = realPathOf(file); if (real === null) return false;
     return real === realRoot || real.startsWith(realRoot + path.sep);
   };
   // the files a failed load cached are dropped with it, so a later load of one runs it again
@@ -1155,8 +1191,8 @@ export function sandbox(env, root) {
     // model conformance step, design/model-conformance.md: a model is translated from the declared text, and a member a
     // decorator of the package returns is read as its declared text, design/heap-stage5.md 20b) no result replaces either,
     // so Node runs the code the model was translated from
-    js = js.replace(/var __decorate = \(this && this\.__decorate\) \|\| function \(decorators, target, key, desc\) \{[\s\S]*?\n\};/,
-      'var __decorate = function (decorators, target, key, desc) { var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc; for (var i = decorators.length - 1; i >= 0; i--) { var d = decorators[i]; if (d) { var own = ' + (env.declaredCode ? 'false' : '!d.__isFake') + ', v; try { v = c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key); } catch (e) { if (!(e && e.__isFake)) throw e; v = undefined; } if (own && v && !v.__isFake) r = v; } } return c > 3 && r && Object.defineProperty(target, key, r), r; };');
+    const loaderOut = loaderText(compiled, !!env.declaredCode, () => js.replace(/var __decorate = \(this && this\.__decorate\) \|\| function \(decorators, target, key, desc\) \{[\s\S]*?\n\};/,
+      'var __decorate = function (decorators, target, key, desc) { var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc; for (var i = decorators.length - 1; i >= 0; i--) { var d = decorators[i]; if (d) { var own = ' + (env.declaredCode ? 'false' : '!d.__isFake') + ', v; try { v = c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key); } catch (e) { if (!(e && e.__isFake)) throw e; v = undefined; } if (own && v && !v.__isFake) r = v; } } return c > 3 && r && Object.defineProperty(target, key, r), r; };')); js = loaderOut.js; // (lane hs-unit-load) once per compile and emit mode
     const mod = { exports: {} };
     cache.set(abs, mod);
     loadedFiles.add(abs);
@@ -1196,7 +1232,7 @@ export function sandbox(env, root) {
       return decoratedModule(env, spec) ?? env.module(spec); // packages, builtins, aliases that leave the package or resolve to nothing the tree holds: the environment (a package of the decorator table answers its listed exports by their rows)
     };
     // CommonJS gives __filename and __dirname; a script that declares its own gets them under other names
-    const declares = /\b(const|let|var)\s+(__filename|__dirname)\b/.test(js);
+    const declares = loaderOut.declares;
     let wrapper, awaits = false;
     const params = ['exports', 'require', 'module', declares ? '__lean_filename' : '__filename', declares ? '__lean_dirname' : '__dirname', compiled.stateName, compiled.callbackName, compiled.globalName];
     try { wrapper = vm.compileFunction(js, params, { parsingContext: ctx, filename: abs }); }
@@ -2290,6 +2326,7 @@ export async function inUnitRun(f) { const on = !broken('w9bb-runner-late-errors
 export async function runPairInProcess(opts) { runsInFlight++; let r = null; traceStart(); try { return r = await runPairInFlight(opts); } finally { runsInFlight--; traceEnd(opts.unit, r?.verdict ?? null); } } // a unit run in flight: the late hooks record what escapes it
 async function runPairInFlight(opts) {
   readLoadFactor();
+  realPaths.clear(); relatives.clear(); // (lane hs-unit-load) the loader's disk answers are one unit run's
   if (opts.parentAs) registerSide(opts.parent, opts.parentAs); if (opts.candidateAs) registerSide(opts.candidate, opts.candidateAs); // (lane w9g11) the real file each side's copy stands for, in this process (the worker's too: the options travel) // the machine's share of a core for this unit: the wall allowance of every in-process watchdog
   fieldsProject = opts.project ?? true; // the emit mode every file of this run compiles with (compileWithSites)
   rateSamples.length = 0; sampleContention(); tellCrumb(); // this unit's CPU slowdown against the suite's idle-core baseline, re-sampled at every input: the process that holds the bound stretches it
