@@ -129,3 +129,10 @@ Rule J.1's red is the real file (no small pair puts a meet probe on an attribute
 `packages/react-server-dom-webpack/src/__tests__/ReactFlightDOMNode-test.js`, check.mjs replay of
 `describe('ReactFlightDOMNode')#1` in a depth-1 fetch of the PR's commits (lane measure/co/react): base `Debug Failure`
 in 5 s; with J.1 the load reaches `ClientRoot already declared` (J.2); with both the module loads and lane B runs.
+3. `asCastAt` (exec/flow-syntax.mjs): a Flow cast `expr as T` whose T is Flow's own type grammar (`as component(...props:
+   P)`: react-devtools' Profiler views; TypeScript reads `as component` and fails at the `(`; the stripper had readings
+   for `(x: T)` casts only): the word `as` after a value, whose Flow type (readType) reaches past the failing place, is
+   blanked with its type, as any cast is erased. Pair `flow_as_cast` (WITNESS; LEAN_BREAK=hs-flow-as-cast: `load failed:
+   Unexpected token ';'`). react#36944's CommitFlamegraphListItem.js, CommitRankedListItem.js and Profiler.js (both
+   sides; `measure/scripts/flowcheck.mjs <tree> <file>`: the host text emitted and parsed by V8): base `Unexpected token
+   ';'`, head parses.
