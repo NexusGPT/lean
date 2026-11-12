@@ -288,10 +288,18 @@ export function classTests(conds, unitNode) {
   const walk = (n) => { if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer) note(n.name.text, n.initializer); if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(n.left)) note(n.left.text, n.right); ts.forEachChild(n, walk); };
   if (unitNode) walk(unitNode);
   const out = [];
+  // (lane hs-planted-reach, design/hs-planted-reach.md) a test of a parameter, or of a path of one (`value instanceof
+  // Date`, `opts.data.constructor === Uint8Array`), the parameter never assigned in the unit: `{ at: [index, ...keys], cls }`,
+  // the input leaf an instance move sets (changesOf `instance`). LEAN_BREAK=hs-planted-reach-instances: none
+  const params = new Map(); if (unitNode?.parameters && !broken('hs-planted-reach-instances')) unitNode.parameters.forEach((p, i) => { if (ts.isIdentifier(p.name)) params.set(p.name.text, i); });
+  const assigned = new Set(); if (params.size) { const look = (n) => { if (ts.isBinaryExpression(n) && n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && n.operatorToken.kind <= ts.SyntaxKind.LastAssignment && ts.isIdentifier(unparen(n.left))) assigned.add(unparen(n.left).text); ts.forEachChild(n, look); }; if (unitNode.body) look(unitNode.body); }
+  const paramPath = (e) => { const keys = []; e = stripRead(e); while (e && ts.isPropertyAccessExpression(e) && ts.isIdentifier(e.name)) { keys.unshift(e.name.text); e = stripRead(e.expression); } return e && ts.isIdentifier(e) && params.has(e.text) && !assigned.has(e.text) ? [params.get(e.text), ...keys] : null; };
   for (const [x, cls] of tests) {
     const e = stripRead(x);
     const keys = e && ts.isIdentifier(e) ? [...(locals.get(e.text) ?? [])] : [readKeyOf(e)].filter(Boolean);
     for (const key of keys) if (!out.some((t) => t.key === key && t.cls === cls)) out.push({ key, cls });
+    const at = params.size ? paramPath(x) : null;
+    if (at && !out.some((t) => t.at && JSON.stringify(t.at) === JSON.stringify(at) && t.cls === cls)) out.push({ at, cls });
   }
   return out.slice(0, 16);
 }
@@ -306,7 +314,7 @@ export function classChanges(answered, classes) {
     const { path: p } = answered[i];
     if (typeof p !== 'string' || p.startsWith('fault:')) continue;
     const k = pathKey(p);
-    for (const t of classes) if (t.key === k && out.length < CLASS_PER_RUN && !out.some((c) => c.at[1] === p && c.value === `cls:${t.cls}`)) out.push({ at: ['world', p], op: 'world-kind', value: `cls:${t.cls}`, tier: MEET_TIER, guard: true });
+    for (const t of classes) if (t.key !== undefined && t.key === k && out.length < CLASS_PER_RUN && !out.some((c) => c.at[1] === p && c.value === `cls:${t.cls}`)) out.push({ at: ['world', p], op: 'world-kind', value: `cls:${t.cls}`, tier: MEET_TIER, guard: true });
   }
   return out;
 }
@@ -1308,6 +1316,13 @@ function changesRead(inputs, params, defs, lits, { maxDepth = 5, aware = true, l
   // with the unit's own literals (tier 1). LEAN_BREAK=hs-path-literals: none
   const pathy = paths && aware && !broken('hs-path-literals') ? (at) => (at.length === 1 ? (paths.params ?? []).includes(at[0]) : typeof at.at(-1) === 'string' && (paths.keys ?? []).includes(at.at(-1))) : null;
   const pathMoves = (v, s, at) => { if (!pathy?.(at) || (v !== null && v !== undefined && typeof v !== 'string')) return; for (const x of paths.strings ?? []) if (x !== v && fits(s, x, defs)) out.push({ at, op: 'set', value: x, tier: 1, path: true }); };
+  // (lane hs-planted-reach, design/hs-planted-reach.md) a leaf a target condition tests for a class (`value instanceof
+  // Date`; search.mjs classTests `at`) whose declared type says nothing of the value (`unknown`, `any`, an untyped
+  // parameter) or admits an object lean draws as a handle: an instance of that class, made in the side's realm when the
+  // recipe is applied (applyChange `instance`, the caller's maker: fake.mjs classAnswer), in the meets' tier. Only for a
+  // caller that makes it on each side (`handles`). LEAN_BREAK=hs-planted-reach-instances: none
+  const instanceTests = handles && aware && !broken('hs-planted-reach-instances') ? (lits.near?.classes ?? []).filter((t) => t.at) : [];
+  const instanceMoves = (v, s, at) => { if (!instanceTests.length) return; const opts = optionsOf(s, defs); if (!opts.some((o) => o.kind === 'opaque' || o.kind === 'service')) return; for (const t of instanceTests) if (JSON.stringify(t.at) === JSON.stringify(at) && !(v && typeof v === 'object' && !isHandle(v) && v.constructor?.name === t.cls)) out.push({ at, op: 'instance', cls: t.cls, tier: MEET_TIER, meet: true }); };
   const walk = (v, s, at, d, optional = false) => {
     if (d > maxDepth) return;
     note(at, v, s);
@@ -1318,6 +1333,7 @@ function changesRead(inputs, params, defs, lits, { maxDepth = 5, aware = true, l
     if (meets && isHandle(v) && !broken('hs-meet-callees')) for (const b of handleMeets(meets, v)) if (fits(s, b, defs)) out.push({ at, op: 'set', value: b, tier: MEET_TIER, meet: true }); // (lane hs-meet-callees) a leaf the draw made a handle (an untyped field), compared with a primitive at the handle's own path: it takes that primitive
     truthMove(v, s, at);
     memberMoves(v, s, at, d);
+    instanceMoves(v, s, at);
     for (const c of valuesOf(s, v, defs, lits)) out.push({ at, op: 'set', value: c.value, tier: c.tier, ...(!v && (v === null || typeof v !== 'object') ? { fromFalsy: true } : {}) }); // fromFalsy: the leaf held a falsy primitive (the world search's unmask)
     if ((v === null || v === undefined) && grown(at)) growOne(at, s);
     if (v === null || v === undefined) { drawnRecord(at, s); drawnHandle(at, s); } // (lane hs-paired-leaves) a record the draws left null or absent; (lane hs-search-depth) a handle
@@ -1446,7 +1462,7 @@ function proposalChange(p, at, v, s, optional, defs, lits) {
 export function applyChange(inputs, c, make = null) { // make(at, spec): a fresh handle of the side's world, for a `handle` change (lane hs-search-depth)
   if (c.op === 'world' || c.op === 'world-kind') return true; // a world change (meetValues, unblockChanges) is the world's answer, set by fake.mjs, not the input's
   let holder = inputs;
-  const keys = c.op === 'set' || c.op === 'delete' || c.op === 'only' || c.op === 'handle' ? c.at.slice(0, -1) : c.at;
+  const keys = c.op === 'set' || c.op === 'delete' || c.op === 'only' || c.op === 'handle' || c.op === 'instance' ? c.at.slice(0, -1) : c.at;
   for (const k of keys) { if (holder === null || typeof holder !== 'object' || holder.__isFake) return false; holder = holder[k]; }
   if (holder === null || typeof holder !== 'object' || holder.__isFake) return false;
   const last = c.at.at(-1);
@@ -1454,6 +1470,7 @@ export function applyChange(inputs, c, make = null) { // make(at, spec): a fresh
     switch (c.op) {
       case 'set': holder[last] = c.value !== null && typeof c.value === 'object' ? copyOf(c.value) : c.value; return true;
       case 'handle': { if (!make || (holder[last] !== null && holder[last] !== undefined)) return false; holder[last] = make(c.at, c.spec); return true; }
+      case 'instance': { const x = make?.instance?.(c.cls); if (!x) return false; holder[last] = x; return true; } // (lane hs-planted-reach) an instance of the class a condition tests, made in the side's realm (the maker's `instance`)
       case 'delete': return delete holder[last];
       case 'pop': if (!Array.isArray(holder) || !holder.length) return false; holder.pop(); return true;
       case 'shift': if (!Array.isArray(holder) || !holder.length) return false; holder.shift(); return true;
@@ -1468,7 +1485,7 @@ export function applyChange(inputs, c, make = null) { // make(at, spec): a fresh
 export function applyRecipe(inputs, recipe, make = null) { for (const c of recipe.changes) { if (!applyChange(inputs, c, make)) return false; for (const x of c.also ?? []) if (!applyChange(inputs, x, make)) return false; } return true; } // (lane hs-paired-leaves) a paired change sets its other leaf too
 const valueText = (v) => (v === undefined ? 'undefined' : Object.is(v, -0) ? '-0' : typeof v === 'number' && !Number.isFinite(v) ? String(v) : JSON.stringify(v));
 const mapKey = (k) => !!k && typeof k === 'object' && Object.hasOwn(k, 'map'); // (lane hs-member-search) a Map's entry among a world leaf's keys (run.mjs worldLeavesOf)
-const changeText = (c) => c.op === 'world-kind' ? `world ${c.at[1]} := ${c.value}` : c.op === 'world' ? `world ${c.at[1]}${c.at.slice(2).map((k) => (typeof k === 'number' ? `[${k}]` : mapKey(k) ? `.get(${valueText(k.map)})` : `.${k}`)).join('')} = ${valueText(c.value)}` : `${c.at.map((k, i) => (i === 0 ? `arg${k}` : typeof k === 'number' ? `[${k}]` : `.${k}`)).join('')} ${c.op}${c.op === 'set' || c.op === 'push' ? ' ' + valueText(c.value) : c.op === 'grow' ? ' ' + c.to : ''}`;
+const changeText = (c) => c.op === 'world-kind' ? `world ${c.at[1]} := ${c.value}` : c.op === 'world' ? `world ${c.at[1]}${c.at.slice(2).map((k) => (typeof k === 'number' ? `[${k}]` : mapKey(k) ? `.get(${valueText(k.map)})` : `.${k}`)).join('')} = ${valueText(c.value)}` : `${c.at.map((k, i) => (i === 0 ? `arg${k}` : typeof k === 'number' ? `[${k}]` : `.${k}`)).join('')} ${c.op}${c.op === 'set' || c.op === 'push' ? ' ' + valueText(c.value) : c.op === 'grow' ? ' ' + c.to : c.op === 'instance' ? ' ' + c.cls : ''}`;
 const changeTexts = (c) => [changeText(c), ...(c.also ?? []).map(changeText)].join(' & '); // (lane hs-paired-leaves) a paired change: both leaves, in one change
 export const recipeText = (r) => ({ from: r.from, changes: r.changes.map(changeTexts) });
 const recipeKey = (r) => `${r.from}|${r.changes.map(changeTexts).join(';')}`;

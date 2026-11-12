@@ -51,10 +51,21 @@ equality's right side is; the meets then move the discriminant's leaf (an input'
 Claim: a case of a switch the run evaluates is met in one change. Wrong if a case met this way is still not entered.
 Red first: pair meet_switch_case (PASS-bounded on 10249078ed). LEAN_BREAK=hs-planted-reach-switch: none.
 
+## Mechanism 3 (built): an instance of the tested class at an input leaf
+
+classTests named the read keys of `x instanceof C` / `x.constructor === C` for world answers only (classChanges,
+`world-kind cls:`); an input parameter (`value: unknown`) kept whatever class the draws gave it, and the draws of
+`unknown` give one class of the unit's tests, not each (n8n#42766 `wrapSpecialValuesForGuest`: Sets, never a Date).
+classTests now also names a test of a parameter's path (`{ at: [index, ...keys], cls }`, the parameter never assigned);
+changesOf proposes `{ at, op: 'instance', cls }` on a leaf whose declared type is opaque or a handle's (`service`), in
+the meets' tier; applyChange makes it through the caller's maker (`make.instance`, run.mjs: fake.mjs classAnswer in the
+side's realm: a builtin constructed with no argument, a class of the program an object of its prototype).
+Claim: one change enters each class test's branch. Wrong if a recipe's instance differs between the sides or between
+the run and its confirmation (a builtin whose no-argument construction reads a clock lean does not seed).
+Red first: pair instance_input (PASS-bounded on 10249078ed). LEAN_BREAK=hs-planted-reach-instances: none.
+
 ## Next kinds (census above, not built here)
 
-- an instance of a class for an input leaf an `instanceof`/`.constructor ===` test reads (classTests already names
-  them; the move is an input `instance` op made in the side's realm, as `handle` is);
 - an object looked up in a world list (`path.indexOf(this)`): meetPairOf's lookup with an object argument, the list
   answered holding that object;
 - a world list of records meeting computed values (14501): an element drawn from the list's type with the compared

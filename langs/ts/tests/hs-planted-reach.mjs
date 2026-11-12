@@ -8,7 +8,9 @@
 // 3. The pair through exec/run.mjs (lane B, --n 30, seed 1): world_module_cell's `check` reads its module's nesting
 //    counter: WITNESS; PASS-bounded under hs-planted-reach-cells (`depth > 10` never took its true branch, as on 10249078ed).
 // 4. The pair meet_switch_case: a switch over imported constants: WITNESS; PASS-bounded under hs-planted-reach-switch.
-// --break: the mechanisms broken (parts 1-4 fail).
+// 5. The pair instance_input: an `unknown` parameter tested against Date, Map, Set: WITNESS; PASS-bounded under
+//    hs-planted-reach-instances.
+// --break: the mechanisms broken (parts 1-5 fail).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,7 +18,7 @@ import vm from 'node:vm';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const NAMES = ['hs-planted-reach-cells', 'hs-planted-reach-switch'];
+const NAMES = ['hs-planted-reach-cells', 'hs-planted-reach-switch', 'hs-planted-reach-instances'];
 const arg = process.argv.find((a) => a.startsWith('--break'));
 const BREAK = arg ? (arg === '--break' ? NAMES : arg.slice('--break='.length).split(',')) : [];
 if (BREAK.length) process.env.LEAN_BREAK = [process.env.LEAN_BREAK, ...BREAK].filter(Boolean).join(',');
@@ -89,6 +91,14 @@ const sfOf = (src, name = 'a.ts') => ts.createSourceFile(name, src, ts.ScriptTar
   const r = spawnSync('node', [path.join(lean, 'exec/run.mjs'), '--parent', path.join(d, 'parent.ts'), '--candidate', path.join(d, 'candidate.ts'), '--unit', 'texelBytes', '--n', '30', '--seed', '1', '--no-project', '--out', out], { encoding: 'utf8', env: process.env, maxBuffer: 1 << 26 });
   let got = null; try { got = JSON.parse(fs.readFileSync(out, 'utf8')); } catch { /* none */ }
   ok(got?.verdict === 'WITNESS', `pair meet_switch_case texelBytes: WITNESS (${got?.verdict ?? `exit ${r.status}: ${(r.stderr || '').slice(-200)}`}; PASS-bounded under hs-planted-reach-switch)`);
+}
+
+// 5. the instance pair through lane B: wrapForGuest's Date branch: WITNESS; PASS-bounded under hs-planted-reach-instances
+{
+  const d = path.join(here, 'pairs', 'instance_input'), out = path.join(tmp, 'instance_input.json');
+  const r = spawnSync('node', [path.join(lean, 'exec/run.mjs'), '--parent', path.join(d, 'parent.ts'), '--candidate', path.join(d, 'candidate.ts'), '--unit', 'wrapForGuest', '--n', '30', '--seed', '1', '--no-project', '--out', out], { encoding: 'utf8', env: process.env, maxBuffer: 1 << 26 });
+  let got = null; try { got = JSON.parse(fs.readFileSync(out, 'utf8')); } catch { /* none */ }
+  ok(got?.verdict === 'WITNESS', `pair instance_input wrapForGuest: WITNESS (${got?.verdict ?? `exit ${r.status}: ${(r.stderr || '').slice(-200)}`}; PASS-bounded under hs-planted-reach-instances)`);
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });
