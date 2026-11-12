@@ -1,0 +1,13 @@
+{
+ "why": "A new function in a module that finds its folder at load, `path.dirname(import.meta.filename)` (design/hs-cov-load.md rule M; immich's server/src/constants.ts does so, and every new unit of a file that imports it stopped there): the new-unit loader (new-unit.mjs initializeImportMeta) gave `import.meta.url` only. With filename and dirname the module loads and dataFile is NEW (read on the candidate). LEAN_BREAK=hs-meta-paths: `ASK(fake answering at module evaluation): The \"path\" argument must be of type string. Received undefined`, as before.",
+ "prOnly": true,
+ "pr": {
+  "rows": [
+   {
+    "file": "index.ts",
+    "unit": "dataFile",
+    "verdict": "NEW"
+   }
+  ]
+ }
+}

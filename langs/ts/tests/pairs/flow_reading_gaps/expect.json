@@ -1,0 +1,5 @@
+{
+ "why": "Three places of a Flow file the Flow reading (exec/flow-syntax.mjs, design/hs-cov-load.md rules F1-F3) did not make into a module an engine parses: a setter's return type `set count(value: number): void` (TypeScript's emit keeps it: `Unexpected token ':'`), a `->` in JSX text before a Flow cast (TypeScript's complaint at the `>` stopped the reading, so `as component()` was never blanked) and a cast of a cast after `undefined` (`undefined as any as (Error, Array<string>) => string`). With the three rules the module loads and badge's edit is a WITNESS. Each of LEAN_BREAK=hs-flow-accessor-type, hs-flow-jsx-text, hs-flow-cast-chain leaves the load failing, ASK, as before.",
+ "prOnly": true,
+ "pr": { "rows": [ { "file": "index.js", "unit": "badge", "verdict": "WITNESS" } ] }
+}

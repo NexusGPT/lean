@@ -12,6 +12,7 @@ import { broken } from '../break.mjs';
 const ts = createRequire(import.meta.url)('../vendor/typescript/lib/typescript.js'); // common.mjs's own instance (common.mjs reads its programs' files through flowStripped)
 
 const K = ts.SyntaxKind;
+const VALUE_WORDS = new Set(['undefined', 'null', 'this', 'super', 'true', 'false']); // the values the scanner reads as keywords
 const SCRIPT = /\.[cm]?jsx?$/i;
 const MAX_PASSES = 400;
 const cache = new Map(); // text -> stripped text (or the text itself)
@@ -247,13 +248,19 @@ function asCastAt(text, from, p) {
   if (broken('hs-flow-as-cast')) return null;
   const r = tokens(text, from);
   let prev = null, found = null;
+  // (lane hs-cov-load, design/hs-cov-load.md rule F3) a value written as a word the scanner reads as a keyword
+  // (`undefined`, `null`, `this`) ends a value too, and a cast of a cast (`undefined as any as (Error, Array<CallSite>) =>
+  // string`) follows a type, whose last token may be a keyword (`any`): the end of each cast's type read so far.
+  // LEAN_BREAK=hs-flow-cast-chain: only an identifier, a literal or a closing bracket before `as`, as before
+  const typeEnds = new Set();
   for (let guard = 0; guard < 200000; guard++) {
     const t = r.tok;
     if (t.kind === K.EndOfFileToken || t.start > p) break;
-    const afterValue = prev && (prev.kind === K.CloseParenToken || prev.kind === K.CloseBracketToken || prev.kind === K.CloseBraceToken || prev.kind === K.Identifier || prev.kind === K.StringLiteral || prev.kind === K.NumericLiteral || prev.kind === K.NoSubstitutionTemplateLiteral || prev.kind === K.TemplateTail);
+    const afterValue = prev && (prev.kind === K.CloseParenToken || prev.kind === K.CloseBracketToken || prev.kind === K.CloseBraceToken || prev.kind === K.Identifier || prev.kind === K.StringLiteral || prev.kind === K.NumericLiteral || prev.kind === K.NoSubstitutionTemplateLiteral || prev.kind === K.TemplateTail || (!broken('hs-flow-cast-chain') && (typeEnds.has(prev.end) || (identLike(prev.kind) && VALUE_WORDS.has(prev.text)))));
     if (afterValue && word(t, 'as') && !t.nl) {
       const r2 = tokens(text, t.end);
       const end = word(r2.tok, 'const') ? -1 : readType(r2);
+      if (end >= 0) typeEnds.add(end);
       if (end >= p) found = { from: t.start, to: end };
     }
     prev = t; r.next();
@@ -285,6 +292,13 @@ function regionAt(sf, text, p) {
   return null;
 }
 
+// (lane hs-cov-load, design/hs-cov-load.md rule F1) TypeScript's complaint at a `>` or a `}` in JSX text ("Did you mean
+// `{'>'}`"): Babel 7's JSX and Flow's parser read the character as text, and TypeScript's own parse goes on and emits
+// it as the child's text. No failure of the reading: it never stops the Flow reading of the places after it.
+// LEAN_BREAK=hs-flow-jsx-text: a failure as any other, as before
+const JSX_TEXT_CHAR = new Set([1381, 1382]);
+const jsxTextChar = (d) => JSX_TEXT_CHAR.has(d.code) && !broken('hs-flow-jsx-text');
+
 // the text TypeScript's parser reads whole, Flow's annotations blanked; the text itself when it parses whole already or
 // cannot be made whole. LEAN_BREAK=w9ea-flow: never blanked, as before
 export function flowStripped(text, file = '') {
@@ -297,14 +311,26 @@ export function flowStripped(text, file = '') {
 // the first place no Flow form explains
 export function flowReading(text) {
   let out = text, sf = parse(out), blanked = 0;
-  for (let pass = 0; pass < MAX_PASSES && sf.parseDiagnostics.length; pass++) {
-    const p = sf.parseDiagnostics[0].start;
+  const failures = (sf) => sf.parseDiagnostics.filter((d) => !jsxTextChar(d));
+  for (let pass = 0; pass < MAX_PASSES && failures(sf).length; pass++) {
+    const first = failures(sf)[0], p = first.start;
     const region = regionAt(sf, out, p);
-    if (!region || region.to <= region.from || !/\S/.test(out.slice(region.from, region.to))) return { text, whole: false, blanked, stuck: { at: p, message: ts.flattenDiagnosticMessageText(sf.parseDiagnostics[0].messageText, ' ') } };
+    if (!region || region.to <= region.from || !/\S/.test(out.slice(region.from, region.to))) return { text, whole: false, blanked, stuck: { at: p, message: ts.flattenDiagnosticMessageText(first.messageText, ' ') } };
     out = blank(out, region.from, region.to); blanked++;
     sf = parse(out);
   }
-  if (sf.parseDiagnostics.length) return { text, whole: false, blanked, stuck: { at: sf.parseDiagnostics[0].start, message: 'too many passes' } };
+  if (failures(sf).length) return { text, whole: false, blanked, stuck: { at: failures(sf)[0].start, message: 'too many passes' } };
+  // (lane hs-cov-load, design/hs-cov-load.md rule F2) a return type where the language has none: a set accessor's
+  // (`set x(v: T): void`, Flow's own form) or a constructor's. TypeScript's parser takes it to report it, and its emit
+  // keeps it as written (`set x(v): void {`), a module no engine parses (`Unexpected token ':'`). Blanked, as every
+  // other annotation the emit would drop. LEAN_BREAK=hs-flow-accessor-type: kept
+  if (!broken('hs-flow-accessor-type')) {
+    const kept = [];
+    const visit = (n) => { if ((ts.isSetAccessorDeclaration(n) || ts.isConstructorDeclaration(n)) && n.type) { const at = n.parameters.end, close = out.indexOf(')', at); if (close >= 0 && close < n.type.getStart(sf)) kept.push([close + 1, n.type.end]); } ts.forEachChild(n, visit); };
+    visit(sf);
+    for (const [from, to] of kept.reverse()) { out = blank(out, from, to); blanked++; }
+    if (kept.length) sf = parse(out);
+  }
   // (lane hs-edits-outside2) a statement with a `declare` modifier: JavaScript has none, TypeScript reads it in a
   // JavaScript file only to report it, and Flow reads it as a declaration of types (`declare export default (c: Config)
   // => API;`, `declare function f(x: T): U;`), which its stripper removes. TypeScript's parser takes some such statements

@@ -595,6 +595,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
       context: host.ctx, identifier: abs, ...codeCacheOf(compiled), // (lane hs-pre-unit) V8's code cache of the module's text from its first load
       initializeImportMeta(meta) {
         meta.url = pathToFileURL(abs).href;
+        if (!broken('hs-meta-paths')) { meta.filename = abs; meta.dirname = path.dirname(abs); } // (lane hs-cov-load, design/hs-cov-load.md rule M) the file's path and folder, as Node (20.11 on) and the test runners give a file module
         Object.defineProperty(meta, 'env', { get() { throw new LoadFailure(new Error(`import.meta.env is build-injected in ${abs}`), { environmentClass: 'build-injected env' }); } });
       },
       async importModuleDynamically(specifier) {
