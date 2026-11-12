@@ -13,7 +13,10 @@ import { flowStripped } from './exec/flow-syntax.mjs';
 import { runConditions } from './exec/environment.mjs'; // (lane hs-subpath-imports) the conditions the repository's run hands node
 
 const require = createRequire(import.meta.url);
-export const ts = require('./vendor/typescript/lib/typescript.js');
+const tsModule = require('./vendor/typescript/lib/typescript.js');
+export const ts = process.env.LEAN_MEM_PROBE ? new Proxy(tsModule, { get: (t, k) => (k === 'createProgram' ? (...a) => noteProgram(t.createProgram(...a)) : t[k]) }) : tsModule; // (lane hs-worker-memory) LEAN_MEM_PROBE: every program noted
+if (process.env.LEAN_MEM_PROBE) globalThis.__leanPrograms = []; // (lane hs-worker-memory) LEAN_MEM_PROBE only: who built each live program
+export const noteProgram = (p) => { if (globalThis.__leanPrograms) globalThis.__leanPrograms.push({ ref: new WeakRef(p), at: new Error().stack.split('\n').slice(2, 5).map((l) => l.trim().replace(/^at /, '').replace(/\(file:\/\/[^)]*\/langs\/ts\//, '(')).join(' < ') }); return p; };
 
 // (the lead, design/hs-host-redirect.md) The source file a compiler host gives for `name` out of a program lean already
 // holds. A package installed twice (the same name and version under two node_modules folders) makes the second copy's
@@ -541,6 +544,8 @@ const PARSES = new Map(); // key -> { text, sf, build }
 let parsedChars = 0, builds = 0;
 const STALE_BUILDS = 8; // one unit's builds in one process: lane A's three readings of each side, the spec's two, the lint's (the map is in recency order, so its builds never decrease: the first fresh entry ends the search)
 export const parseCounts = { parsed: 0, shared: 0 };
+export const dropParses = () => { PARSES.clear(); parsedChars = 0; }; // (lane hs-worker-memory) LEAN_MEM_PROBE only
+export const parseStore = () => ({ entries: PARSES.size, chars: parsedChars, cap: parseCap(), builds, ...parseCounts }); // (lane hs-worker-memory) what the registry holds, for LEAN_MEM_TRACE
 const parseCap = () => { try { return Math.floor(v8.getHeapStatistics().heap_size_limit / 64); } catch { return 64 * 1048576; } }; // characters of text; a parsed tree weighs some 30 to 40 times its text
 const settingsKey = (options) => ts.sourceFileAffectingCompilerOptions.map((o) => JSON.stringify(ts.getCompilerOptionValue(options, o) ?? null)).join(','); // the values as the compiler computes them (`strict` implies `alwaysStrict`)
 export function sharedParses(host, options, setParentNodes = false) {
