@@ -1,0 +1,40 @@
+{
+ "why": "lane hs-newunit-world (design/hs-newunit-world.md). An added module reads a global no scope declares at its top level (`$$$host.rendererVersion`, as react's renderer forks read `$$$config`): lean's loader answers it with the handle `global:$$$host` (a bridge name), and the runner holds no such name, so a test that does not state it fails the suite before any case ('ReferenceError: $$$config is not defined', react#35945's 8 proposed tests). Both the unit's test and the module test now set the name before the module evaluates, in vitest's hoisted form, only where the runner holds no value of it; lean's runner model runs that preamble in the unit's realm (the unit test's self-check passes). On the base 3b7407cc5f neither text holds `vi.hoisted`. LEAN_BREAK=hs-newunit-world-load-globals: no preamble; LEAN_BREAK=hs-newunit-world-preamble-model: the model refuses the hoisted call, the unit test is not proposed.",
+ "prOnly": true,
+ "pr": {
+  "project": "tsconfig.json",
+  "rows": [
+   {
+    "file": "forks.ts",
+    "unit": "clampPct",
+    "verdict": "NEW",
+    "records": [
+     {
+      "kind": "new:proposed-test",
+      "dialect": "vitest",
+      "textHas": [
+       "vi.hoisted(() => { const handle = (): any => ",
+       "if (!(\"$$$host\" in globalThis)) (globalThis as any)[\"$$$host\"] = handle(); });",
+       "import { clampPct } from './forks';"
+      ]
+     }
+    ]
+   },
+   {
+    "file": "forks.ts",
+    "unit": "(module)",
+    "verdict": "NEW",
+    "records": [
+     {
+      "kind": "new:proposed-test",
+      "dialect": "vitest",
+      "textHas": [
+       "vi.hoisted(() => { const handle = (): any => ",
+       "if (!(\"$$$host\" in globalThis)) (globalThis as any)[\"$$$host\"] = handle(); });"
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

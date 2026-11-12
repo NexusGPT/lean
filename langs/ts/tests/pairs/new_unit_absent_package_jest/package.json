@@ -1,0 +1,1 @@
+{ "name": "lean-new-unit-absent-package-jest", "scripts": { "test": "jest" }, "dependencies": { "rate-kit": "^1.0.0" }, "devDependencies": { "jest": "^29.0.0" } }

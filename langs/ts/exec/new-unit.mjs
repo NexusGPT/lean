@@ -659,7 +659,10 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
   registerSandbox(host.ctx);
   const defines = (name) => !!definingFile(name, path.dirname(file));
   const freeNameOf = (error) => { const e = error instanceof LoadFailure ? error.original : error; let m; try { m = e && e.name === 'ReferenceError' && /^([A-Za-z_$][\w$]*) is not defined$/.exec(String(e.message)); } catch { m = null; } return m && !Object.prototype.hasOwnProperty.call(g, m[1]) && freeNameAnswered(m[1], { defines }) ? m[1] : null; }; // (`g` is read through the bridge proxy, whose `in` draws a bridge name present: the own property tells)
-  const hostGlobal = (name) => { const b = bootstrapGlobal(env, host.ctx, name, path.dirname(file)); if (b && b.value !== undefined) { noteWorld(env, 'bootstrap', name, 'load', 'repository'); return b.value; } noteWorld(env, globalKind(name, { defines }), name, 'load', 'handle'); return env.fake(`global:${name}`); };
+  // (lane hs-newunit-world, design/hs-newunit-world.md) the names answered by a handle: the load's world a test states
+  // before the unit's module evaluates (new-test.mjs loadPreamble). LEAN_BREAK=hs-newunit-world-load-globals: none kept
+  const heldGlobals = new Set();
+  const hostGlobal = (name) => { const b = bootstrapGlobal(env, host.ctx, name, path.dirname(file)); if (b && b.value !== undefined) { noteWorld(env, 'bootstrap', name, 'load', 'repository'); return b.value; } noteWorld(env, globalKind(name, { defines }), name, 'load', 'handle'); if (!broken('hs-newunit-world-load-globals')) heldGlobals.add(name); return env.fake(`global:${name}`); };
   const traceMark = env.trace.length, pendingMark = env.pending.length;
   // (lane w9do, design/w9do-load-answers.md) what lean answered the reads the module's own load made (fake.mjs readAnswer):
   // a value a test restates at load (new-unit.mjs loadAsk). LEAN_BREAK=w9do-load-answers: none kept, as before
@@ -697,7 +700,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
     }
     const slot = mod.namespace[mod.leanUnitSlot];
     const loadTrace = env.trace.slice(environmentMark); // (lane w9dj) the module's own load, past the environment's install
-    const out = { exports: { ...mod.namespace, __lean_units: typeof slot === 'function' ? slot() : slot }, fakes: [...fakeNames], loadTrace, graph: [...cache.keys()], links, kinds, environmentEntries: environmentMark, runner, held: () => heldBindings(cache), modelled: loadTrace.filter((t) => env.fakeModels?.byPath.get(t.path)).map((t) => t.path), /* (lane w9cq) read off the models' memo of the load's own lookups: env.modelOf would make a model the load never made */ loadAnswers: env.loadAnswers ?? [], ...(body ? { body } : {}) };
+    const out = { exports: { ...mod.namespace, __lean_units: typeof slot === 'function' ? slot() : slot }, fakes: [...fakeNames], loadTrace, graph: [...cache.keys()], links, kinds, environmentEntries: environmentMark, runner, held: () => heldBindings(cache), modelled: loadTrace.filter((t) => env.fakeModels?.byPath.get(t.path)).map((t) => t.path), /* (lane w9cq) read off the models' memo of the load's own lookups: env.modelOf would make a model the load never made */ loadAnswers: env.loadAnswers ?? [], heldGlobals: [...heldGlobals], ...(body ? { body } : {}) };
     // (lane hs-load-closers-2, design/hs-load-closers-2-call-links.md) every package the loader has linked by name so far,
     // read after a call: a module the call imports dynamically links its packages then (importModuleDynamically, link)
     Object.defineProperty(out, 'linked', { value: () => [...fakeNames], enumerable: false });
@@ -904,7 +907,7 @@ async function runNewInner(opts) {
   let faults = 0;
   const shapes = new Map(), fakes = new Set(), faultExamples = [];
   const book = recordBook();
-  const worldAll = []; let lastKinds = null; // (lane w9cs) the world rows of every input's environment (new:world); the faked modules' kinds
+  const worldAll = [], heldGlobals = new Set(); let lastKinds = null; // (lane w9cs) the world rows of every input's environment (new:world); the faked modules' kinds
   // (lane w9cl, design/w9cl-untyped-js-parameter.md) a JavaScript parameter declared with no type is checked against the
   // type its uses propose (exec/proposed.mjs): the record states it, so a comment can name the type its facts rest on
   for (const p of spec.proposed ?? []) if (p.type || p.withdrawn) book.add(p.withdrawn ? { kind: 'new:proposed-type', param: p.name, type: null, proposed: p.proposedType, from: p.from, uses: p.uses, withdrawn: p.withdrawn, claim: 'a type proposed from how the code uses the value, withdrawn (lane w9cl2): it would narrow a contract the program declares, or add a type error the program does not have; the parameter keeps its previous reading' } : { kind: 'new:proposed-type', param: p.name, type: p.type, from: p.from, uses: p.uses, ...(p.contract ? { contract: p.contract } : {}), claim: 'the parameter declares no type; this type, proposed from how the code uses the value, is the declaration its inputs are drawn from and admitted by: a claim about intent, never proved' }, `proposed-type ${p.param}`);
@@ -929,6 +932,7 @@ async function runNewInner(opts) {
     }
     for (const f of loaded.fakes) fakes.add(f);
     if (loaded.kinds) lastKinds = loaded.kinds; // (lane w9cs) the kind of each faked module, for the writer's stubs
+    for (const g of loaded.heldGlobals ?? []) heldGlobals.add(g); // (lane hs-newunit-world) the globals the load held a handle for
     if (loaded.body && !bound.moduleBody) bound.moduleBody = loaded.body; // the module's top level waits at an await, or rejected after it: its units ran all the same (lane w9ab)
     // the module graph holds world values when it links a package lean fakes, its evaluation asked the world, or its code
     // names a global the sandbox answers with a handle (a test of a handle's truth or type runs no trap, so no trace sees it)
@@ -1062,7 +1066,7 @@ async function runNewInner(opts) {
       // (lane hs-writer-reach) a top-level unit no export names is searched too: its own draws are a test's cases under the
       // export the proposal adds (new-test.mjs needsExport), and its run picks it as they do (run.mjs pickUnit __lean_units)
       const searchOwn = broken('new-test-search') ? null : (exported || (exported === false && !script && !broken('hs-writer-reach-unexported'))) && !spec.isMethod ? ownSearch({ abs, spec, decl, declared, edgeSteps: plan.slice(0, edges), seed, n, ms, options, sources, nullable, exactOptional, graph: reach.graphWorld ?? [], unitSeconds: opts.unitSeconds }) : spec.isMethod && declared && drawMember ? memberSearch({ candidate, spec, decl, declared, reading, project, options, ms, sources, seed, n, nullable, exactOptional, unitSeconds: opts.unitSeconds }) : null;
-      proposed = await writeNewTest({ candidate: abs, sourceName: opts.sourceName ?? null, unit, spec: Object.defineProperty({ ...spec, exported }, 'fixtures', { value: spec.fixtures, enumerable: false }), script, decl, declared, handedParams: spec.handedParams ?? null, nullable, cases, record, specifiers: [...fakes].filter((f) => !/^(?:module|global):/.test(f)), specifierKinds: lastKinds, statements: newProbes?.statements ?? null, lines: newProbes?.lines ?? null, seed, n, ms, options, sources, load: (file, env, extra) => loadCandidate(file, env, options, ms, sources, extra), reading, project, drawCaller, drawMember, searchOwn }); }
+      proposed = await writeNewTest({ candidate: abs, sourceName: opts.sourceName ?? null, unit, spec: Object.defineProperty({ ...spec, exported }, 'fixtures', { value: spec.fixtures, enumerable: false }), script, decl, declared, handedParams: spec.handedParams ?? null, nullable, cases, record, specifiers: [...fakes].filter((f) => !/^(?:module|global):/.test(f)), specifierKinds: lastKinds, heldGlobals: [...heldGlobals].sort(), statements: newProbes?.statements ?? null, lines: newProbes?.lines ?? null, seed, n, ms, options, sources, load: (file, env, extra) => loadCandidate(file, env, options, ms, sources, extra), reading, project, drawCaller, drawMember, searchOwn }); }
     catch (e) { proposed = { kind: 'new:coverage', phase: 'test', reason: `the test writer failed: ${String(e?.message ?? e).slice(0, 200)}` }; }
     if (proposed) book.add(proposed, `${proposed.kind} proposed`);
   }

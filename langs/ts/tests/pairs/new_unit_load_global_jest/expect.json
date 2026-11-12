@@ -1,0 +1,41 @@
+{
+ "why": "lane hs-newunit-world (design/hs-newunit-world.md). The jest form of new_unit_load_global: jest hoists no `vi.hoisted`, and its babel transform puts every import above any statement, so the preamble is a factory of the unit's own module that sets the global and returns the original (`jest.requireActual`): babel-plugin-jest-hoist hoists it above the imports and allows a factory naming globals only (29.6.3 ALLOWED_IDENTIFIERS holds every own name of globalThis); the factory runs when the unit is first required, before its evaluation. lean's runner model reads that factory as a preamble (the unit is itself), so the self-check passes. On the base 3b7407cc5f neither text holds the factory. LEAN_BREAK=hs-newunit-world-load-globals: none; LEAN_BREAK=hs-newunit-world-preamble-model: the model reads it as a mock of the unit, the unit test is not proposed.",
+ "prOnly": true,
+ "pr": {
+  "project": "tsconfig.json",
+  "rows": [
+   {
+    "file": "forks.ts",
+    "unit": "clampPct",
+    "verdict": "NEW",
+    "records": [
+     {
+      "kind": "new:proposed-test",
+      "dialect": "jest",
+      "textHas": [
+       "jest.mock('./forks', () => { const handle = (): any => ",
+       "if (!(\"$$$host\" in globalThis)) (globalThis as any)[\"$$$host\"] = handle(); return jest.requireActual('./forks'); });",
+       "import { clampPct } from './forks';"
+      ]
+     }
+    ]
+   },
+   {
+    "file": "forks.ts",
+    "unit": "(module)",
+    "verdict": "NEW",
+    "records": [
+     {
+      "kind": "new:proposed-test",
+      "dialect": "jest",
+      "textHas": [
+       "jest.mock('./forks', () => { const handle = (): any => ",
+       "if (!(\"$$$host\" in globalThis)) (globalThis as any)[\"$$$host\"] = handle(); return jest.requireActual('./forks'); });",
+       "import * as m from './forks';"
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}
