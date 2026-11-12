@@ -1,5 +1,5 @@
 {
- "why": "lane hs-newunit-world (design/hs-newunit-world.md). The jest form of new_unit_load_global: jest hoists no `vi.hoisted`, and its babel transform puts every import above any statement, so the preamble is a factory of the unit's own module that sets the global and returns the original (`jest.requireActual`): babel-plugin-jest-hoist hoists it above the imports and allows a factory naming globals only (29.6.3 ALLOWED_IDENTIFIERS holds every own name of globalThis); the factory runs when the unit is first required, before its evaluation. lean's runner model reads that factory as a preamble (the unit is itself), so the self-check passes. On the base 3b7407cc5f neither text holds the factory. LEAN_BREAK=hs-newunit-world-load-globals: none; LEAN_BREAK=hs-newunit-world-preamble-model: the model reads it as a mock of the unit, the unit test is not proposed.",
+ "why": "lane hs-newunit-world (design/hs-newunit-world.md). The jest form of new_unit_load_global: jest's CommonJS transform puts every import above any statement, and a `jest.mock` factory runs first only where the transform hoists it (babel-jest's preset-jest does; react's own jest preprocessor, @babel/plugin-transform-modules-commonjs alone, does not: lean 5d26fe4eb3's own-module factory form still failed there, 'ReferenceError: $$$config is not defined'). So the global is set by a statement at the file's top and the unit is required after it, the order both keep. On the base 3b7407cc5f neither text sets the global. LEAN_BREAK=hs-newunit-world-load-globals: none, and the unit imported as before.",
  "prOnly": true,
  "pr": {
   "project": "tsconfig.json",
@@ -13,8 +13,11 @@
       "kind": "new:proposed-test",
       "dialect": "jest",
       "textHas": [
-       "jest.mock('./forks', () => { const handle = (): any => ",
-       "if (!(\"$$$host\" in globalThis)) (globalThis as any)[\"$$$host\"] = handle(); return jest.requireActual('./forks'); });",
+       "(() => { const handle = (): any => ",
+       "if (!(\"$$$host\" in globalThis)) (globalThis as any)[\"$$$host\"] = handle(); })();",
+       "const { clampPct } = require('./forks');"
+      ],
+      "textLacks": [
        "import { clampPct } from './forks';"
       ]
      }
@@ -29,8 +32,11 @@
       "kind": "new:proposed-test",
       "dialect": "jest",
       "textHas": [
-       "jest.mock('./forks', () => { const handle = (): any => ",
-       "if (!(\"$$$host\" in globalThis)) (globalThis as any)[\"$$$host\"] = handle(); return jest.requireActual('./forks'); });",
+       "(() => { const handle = (): any => ",
+       "if (!(\"$$$host\" in globalThis)) (globalThis as any)[\"$$$host\"] = handle(); })();",
+       "const m = require('./forks');"
+      ],
+      "textLacks": [
        "import * as m from './forks';"
       ]
      }

@@ -12,7 +12,7 @@ import { prPair } from './pr-pair.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PAIRS = ['new_unit_load_global', 'new_unit_load_global_jest', 'new_unit_absent_package', 'new_unit_absent_package_jest'];
-const BREAKS = { 'hs-newunit-world-load-globals': ['new_unit_load_global', 'new_unit_load_global_jest'], 'hs-newunit-world-preamble-model': ['new_unit_load_global', 'new_unit_load_global_jest'], 'hs-newunit-world-absent-packages': ['new_unit_absent_package', 'new_unit_absent_package_jest'] };
+const BREAKS = { 'hs-newunit-world-load-globals': ['new_unit_load_global', 'new_unit_load_global_jest'], 'hs-newunit-world-preamble-model': ['new_unit_load_global'], 'hs-newunit-world-absent-packages': ['new_unit_absent_package', 'new_unit_absent_package_jest'] };
 const argAt = (k) => { const i = process.argv.indexOf(k); return i >= 0 ? process.argv[i + 1] : null; };
 const only = argAt('--break');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-hs-newunit-world-'));

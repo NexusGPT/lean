@@ -1,5 +1,5 @@
 {
- "why": "lane hs-newunit-world (design/hs-newunit-world.md). The jest form of new_unit_absent_package: jest resolves a mocked specifier before it mocks it, and a package no install holds is mocked only as a virtual module (`jest.mock(spec, factory, { virtual: true })`). On the base 3b7407cc5f neither text mocks `rate-kit`. LEAN_BREAK=hs-newunit-world-absent-packages: none mocked.",
+ "why": "lane hs-newunit-world (design/hs-newunit-world.md). The jest form of new_unit_absent_package: jest resolves a mocked specifier before it mocks it, and a package no install holds is mocked only as a virtual module (`jest.mock(spec, factory, { virtual: true })`). On the base 3b7407cc5f neither text mocks `rate-kit`. The unit is required after the mock, so a transform that hoists no `jest.mock` (react's preprocessor) registers it first too. LEAN_BREAK=hs-newunit-world-absent-packages: none mocked.",
  "prOnly": true,
  "pr": {
   "project": "tsconfig.json",
@@ -14,7 +14,8 @@
       "dialect": "jest",
       "textHas": [
        "jest.mock(\"rate-kit\", () => {",
-       "}, { virtual: true });"
+       "}, { virtual: true });",
+       "const { slug } = require('./limits');"
       ]
      }
     ]
@@ -30,7 +31,7 @@
       "textHas": [
        "jest.mock(\"rate-kit\", () => {",
        "}, { virtual: true });",
-       "import * as m from './limits';"
+       "const m = require('./limits');"
       ]
      }
     ]
