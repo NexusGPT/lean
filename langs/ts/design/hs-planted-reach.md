@@ -64,6 +64,21 @@ Claim: one change enters each class test's branch. Wrong if a recipe's instance 
 the run and its confirmation (a builtin whose no-argument construction reads a clock lean does not seed).
 Red first: pair instance_input (PASS-bounded on 10249078ed). LEAN_BREAK=hs-planted-reach-instances: none.
 
+## Measured (report: /root/lanes/hs-planted-reach/final.md, step 4)
+
+- The 38-PR run's unreached rows, pr form by hand (base 10249078ed): 2 of 19 rows PASS-bounded → WITNESS by the
+  cells (react#36357 throwIfInfiniteUpdateLoopDetected 0/10 → 6/10; svelte#17662 skip_nodes 0/4 → 4/4), none lost.
+  Unit CPU on the 6 rows re-run on bc3551be3d: 130.8 → 164.9 s (react#36357 +53 s: its search now has moves that reach
+  targets until its time bound; skip_nodes 12.0 → 6.6 s).
+- The switch rule on its one real row (three.js#35082 getFormat): the case is met (`world arg0.format = 1023`), the row
+  stays PASS-bounded behind `texture.isCompressedTexture === true` (a compared member of a handle input), +24.6 s.
+- The instance move on n8n#42766~h1's A run: the planted line reached on both sides, the records agree (equivalent).
+- Lean's pairs (226 of the families the rules can touch): base 220, head the same 220 plus the 3 new; two false
+  differences found and fixed on the way (a typed cell set to `undefined`; a break row two mechanisms answer).
+- Hard set: no hit gained by hand (the 4 asks: 2 equivalent, 2 multi-step chains; the 5 edit-not-a-cause: chains);
+  the 12 controls by hand: no verdict, reach or witness line changed. The bench of 24 on machine 3 was still running
+  at the end of the lane's session.
+
 ## Next kinds (census above, not built here), each with the line of lean that stops it today
 
 - An object looked up in a world list (svelte#17728: `path.indexOf(handler_element)` with `handler_element` the
