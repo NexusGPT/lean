@@ -936,8 +936,8 @@ async function prWorker(opts) {
       save(row);
     };
     const timedTask = async (task) => {
-      const lap = process.env.LEAN_PHASE_CLOCK ? { name: `${task.entry.file}::${task.u.name}${task.caller ? ' (caller)' : ''}`, t: performance.now() } : null;
-      try { await runTask(task); } finally { endLap(lap); }
+      const lap = process.env.LEAN_PHASE_CLOCK ? { name: `${task.entry.file}::${task.u.name}${task.caller ? ' (caller)' : ''}`, t: performance.now(), cpu: clock?.spent().cpuSeconds ?? null } : null;
+      try { await runTask(task); } finally { endLap(lap); if (lap && clock) console.error(`lean unit-cpu ${lap.cpu} ${clock.spent().cpuSeconds} ${lap.name}`); } // (lane hs-budget-units) a measuring aid: the run's group CPU seconds at the unit's start and end (one unit at a time: its own CPU)
     };
     if (!slot) for (const task of order) await timedTask(task);
     else {
