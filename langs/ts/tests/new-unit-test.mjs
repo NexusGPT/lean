@@ -356,9 +356,12 @@ const checks = [
     const ok = !!t && t.check?.passed === t.cases;
     return { ok, detail: t ? `cases ${t.cases}, check ${JSON.stringify(t.check)}` : reachReason(r) || 'no record' };
   }],
-  [null, 'node:net called by the unit is mocked with lean\'s answers', () => {
-    const r = inApp('isAddress', null, address); const t = proposed(r); const text = t?.text ?? '';
-    const ok = /vi\.mock\("node:net", /.test(text) && /vi\.mocked\(stub_node_net\.isIP\)/.test(text) && t.check?.passed === t.cases && t.check.world === 0;
+  // (lane hs-newunit-world2, design/hs-newunit-world2.md) was 'node:net called by the unit is mocked with lean's answers':
+  // node:net's isIP touches no world (fakes/pure.mjs, a row of a modelled module), so it is Node's own in lean's run and in
+  // the test, which mocks nothing; under the break the model's handle and the mock with lean's answers, as before
+  ['hs-newunit-world2-modelled', 'node:net\'s isIP called by the unit is Node\'s own: the test mocks no node:net and asserts its answers', (m) => {
+    const r = inApp('isAddress', m, address); const t = proposed(r); const text = t?.text ?? '';
+    const ok = !/vi\.mock\("node:net", /.test(text) && /expect\(isAddress\(/.test(text) && t.check?.passed === t.cases && t.check.world === 0;
     return { ok, detail: t ? text.split('\n').filter((l) => /vi\.(?:mock|mocked)\(/.test(l)).map((l) => l.trim()).join(' | ').slice(0, 150) : reachReason(r) || 'no record' };
   }],
   [null, 'the clock read once is fake timers at lean\'s instant', () => {

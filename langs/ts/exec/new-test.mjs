@@ -13,7 +13,7 @@ import { memberStub, HOST_ROWS, freeNameAnswered } from './world.mjs'; // (lane 
 import { platformMember } from './fakes/web/platform.mjs'; // (lane hs-world-globals) a platform object's member typed a primitive
 import { runTests, ofRunner, TEST_MODULES } from './new-tests.mjs'; // (lane w9dj) ofRunner: the runner's own surface, shared with the loader's readers
 import { environmentOf, ownRun, namingRun, siblingRun, readsAs } from './environment.mjs'; // (lane w9cs3) the runner's globals, read off the test configuration; (lane hs-runner-manifest) the repository's run of a file
-import { ownMember } from './fakes/pure.mjs'; // (lane hs-builtin-class) a builtin's member lean linked as Node's own
+import { ownMember, ownNames } from './fakes/pure.mjs'; // (lane hs-builtin-class) a builtin's member lean linked as Node's own
 import { inputsFor } from './gen.mjs';
 import { edgeInput, member } from './declared.mjs';
 import { HANDED_CALL } from './spec.mjs';
@@ -999,14 +999,22 @@ export function handleStub(spec, names, called, D, typed, node = false, made = [
   // (lane hs-http-server) the default a unit imports (`import http from 'node:http'`, then `http.createServer(...)`) is the
   // module itself, as an interop default is (fakes/index.mjs memberOf): a member a case calls is the same mock through it,
   // every other name the handle's. LEAN_BREAK=hs-http-server: the handle alone, so a call through the default met no mock
-  const dflt = broken('hs-http-server') ? 'h' : `new Proxy(h, { get: (t${t.any}, k) => (typeof k === 'string' && Object.hasOwn(m, k) ? (${typed ? 'm as any' : 'm'})[k] : Reflect.get(t, k)) })`;
+  // (lane hs-newunit-world2, design/hs-newunit-world2.md) a module lean linked as Node's own member by member: a pure member no
+  // case calls, read through the default (`net.isIP`), is Node's own there too, as in lean's run (pure.mjs linkPure namespace).
+  // LEAN_BREAK=hs-newunit-world2-default: the handle's, as before
+  const pures = ownNames(spec).filter((x) => !called.has(x) && !madeBy.has(x));
+  // The original is read where the runner gives it: vitest's factory's `real`, jest's requireActual, node:test's
+  // getBuiltinModule; lean's runner model links the same members as Node's own through the mock's default (new-unit.mjs link)
+  const viaDefault = (other, actual) => (pures.length ? `(${JSON.stringify(pures)}.includes(k${typed ? ' as string' : ''}) ? (${actual}${typed ? ' as any' : ''})[k] : ${other})` : other);
+  const dfltOf = (actual) => (broken('hs-http-server') ? 'h' : `new Proxy(h, { get: (t${t.any}, k) => (typeof k === 'string' && Object.hasOwn(m, k) ? (${typed ? 'm as any' : 'm'})[k] : ${viaDefault('Reflect.get(t, k)', actual)}) })`);
+  const dflt = dfltOf(`jest.requireActual(${JSON.stringify(spec)})`);
   // (lane hs-runner-manifest) node:test defines a CommonJS module's named exports (a builtin's) onto its default, which must then
   // be an object: the default is an object whose members are the mocks, every other name the handle's
-  if (node) return `const ${aliasOf(spec)}${t.any} = (() => { ${handle}${forward ? ` ${forward}` : ''} const h = handle(); const m = ${m}; return { ...m, default: new Proxy({}, { get: (_t, k) => (typeof k === 'string' && Object.hasOwn(m, k) ? (${typed ? 'm as any' : 'm'})[k] : (h as any)[k]) }) }; })();\n${nodeModule(spec)}`.replace('(h as any)', typed ? '(h as any)' : 'h');
+  if (node) return `const ${aliasOf(spec)}${t.any} = (() => { ${handle}${forward ? ` ${forward}` : ''} const h = handle(); const m = ${m}; return { ...m, default: new Proxy({}, { get: (_t, k) => (typeof k === 'string' && Object.hasOwn(m, k) ? (${typed ? 'm as any' : 'm'})[k] : ${viaDefault('(h as any)[k]', `process.getBuiltinModule(${JSON.stringify(spec)})`)}) }) }; })();\n${nodeModule(spec)}`.replace('(h as any)', typed ? '(h as any)' : 'h');
   if (D === 'jest' || broken('hs-proposed-runs')) return `${D}.mock(${JSON.stringify(spec)}, () => { ${handle}${forward ? ` ${forward}` : ''} const h = handle(); const m = ${m}; return { ...m, default: ${dflt} }; }${virtual && D === 'jest' ? ', { virtual: true }' : ''});`;
   // (lane hs-proposed-runs) every other name of the package is the original's, and lean's handle where the original holds none
   // (the package not installed, not built): `in` answers every name, as vitest's own check of a mock's names reads it
-  const rest = `new Proxy({ ...real, ...m, default: ${dflt} }, { has: (t, k) => typeof k === 'string' || k in t, get: (t${t.any}, k) => (k in t ? t[k] : typeof k === 'string' ? ${typed ? '(h as any)' : 'h'}[k] : undefined) })`;
+  const rest = `new Proxy({ ...real, ...m, default: ${dfltOf('real')} }, { has: (t, k) => typeof k === 'string' || k in t, get: (t${t.any}, k) => (k in t ? t[k] : typeof k === 'string' ? ${typed ? '(h as any)' : 'h'}[k] : undefined) })`;
   return overOriginal(spec, typed, `${handle}${forward ? ` ${forward}` : ''} const h = handle(); const m = ${m};`, rest);
 }
 // (lane hs-proposed-runs, design/hs-proposed-runs.md) a module mock replaces the package for every module of the run's graph,

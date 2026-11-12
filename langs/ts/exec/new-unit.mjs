@@ -12,7 +12,7 @@ import { guardSpawn, spawnRefusals } from './sandbox-list.mjs';
 import { Environment, BudgetError, render, programBuilt, escapeEntry, BEHAVIOURAL } from './fake.mjs';
 import { platformAnswered, platformMember } from './fakes/web/platform.mjs';
 import { memberStub, isWorldGlobal, trapAnswered, freeNameAnswered, globalKind, lackingKind, lackingAnswered, installedAt, moduleKind, quietModule, LOADER_NAMES, BUILTIN_MODELLED, wrapperPrelude, noteWorld, worldRows, mergeWorldRows, registerSandbox, pathKind, assetModule, ignoredOutput, generatedOutput, installedPath, realmMember } from './world.mjs'; // (lane w9cs) one model of a value from the outside world (design/w9cs-world-model.md)
-import { linkPure, linkedItself, pureMember } from './fakes/pure.mjs'; // (lane hs-builtin-class) the builtins of Node that touch no world, member by member
+import { linkPure, linkedItself, pureMember, ownNames } from './fakes/pure.mjs'; // (lane hs-builtin-class) the builtins of Node that touch no world, member by member
 import { bootstrapGlobal, definingFile } from './repo-map.mjs'; // (lane w9cp) a global the repository declares and one pure file of it defines
 import { admitted, member, mismatch, declaration, declaredThrow, edgePlan, edgeInput, refusalAt, freshInput, standInShape } from './declared.mjs';
 export { freshInput };
@@ -628,7 +628,12 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
       const own = builtinItself(specifier) ? linkPure(specifier, () => value) : null, stated = new Set(Object.keys(value));
       const bound = own ? importedNames(referencing.leanSource, specifier).filter((n) => !stated.has(n) && pureMember(specifier, n)) : [];
       const keys = [...new Set(['default', ...stated, ...bound])];
-      return new vm.SyntheticModule(keys, function () { for (const key of keys) this.setExport(key, key === 'default' ? value.default ?? value : own && !stated.has(key) ? own.get(key) : value[key]); }, { context: host.ctx, identifier: `runner:${specifier}` });
+      // (lane hs-newunit-world2, design/hs-newunit-world2.md) and through the mock's default (`net.isIP` of `import net from
+      // 'node:net'`): a member pure on every call the mock does not state is Node's own there too, as the test's text reads the
+      // runner's original (new-test.mjs viaDefault). LEAN_BREAK=hs-newunit-world2-default: the mock's default alone, as before
+      const pures = own ? new Set(ownNames(specifier).filter((n) => !stated.has(n))) : new Set(), byDefault = value.default ?? value;
+      const dflt = pures.size && byDefault && (typeof byDefault === 'object' || typeof byDefault === 'function') ? new Proxy(byDefault, { get: (t, k, r) => (typeof k === 'string' && pures.has(k) ? own.get(k) : Reflect.get(t, k, r)) }) : byDefault;
+      return new vm.SyntheticModule(keys, function () { for (const key of keys) this.setExport(key, key === 'default' ? dflt : own && !stated.has(key) ? own.get(key) : value[key]); }, { context: host.ctx, identifier: `runner:${specifier}` });
     }
     let resolved;
     try { resolved = resolveModule(specifier, referencing.identifier, options); }
@@ -687,7 +692,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
     let linked = itselfLinks.get(specifier);
     if (!linked) {
       let handle = null;
-      const world = () => { if (!handle) { fakeNames.add(specifier); kinds.set(specifier, 'builtin'); noteWorld(env, 'builtin', specifier, 'load', 'handle'); handle = env.module(specifier); } return handle; };
+      const world = () => { if (!handle) { fakeNames.add(specifier); kinds.set(specifier, 'builtin'); noteWorld(env, 'builtin', specifier, 'load', BUILTIN_MODELLED.has(specifier.startsWith('node:') ? specifier : `node:${specifier}`) ? 'model' : 'handle'); handle = env.module(specifier); } return handle; }; // (lane hs-newunit-world2) a modelled module's world members: its model (fakes/index.mjs), as fake() links it
       linked = linkPure(specifier, world); itselfLinks.set(specifier, linked);
     }
     noteWorld(env, 'builtin', specifier.startsWith('node:') ? specifier : `node:${specifier}`, 'load', 'itself');

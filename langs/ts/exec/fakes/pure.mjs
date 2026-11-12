@@ -35,6 +35,14 @@ const PURE = {
   punycode: { why: 'encodes and decodes the text handed in', members: '*' },
   // assert's message for a call without one reads the caller's source file (lib/internal/assert/utils.js getErrMessage)
   assert: { why: 'compares the values handed in; throws an AssertionError', members: { default: (a) => a.length >= 2 && a[1] !== undefined, ok: (a) => a.length >= 2 && a[1] !== undefined, AssertionError: true, fail: true, equal: true, notEqual: true, deepEqual: true, notDeepEqual: true, deepStrictEqual: true, notDeepStrictEqual: true, strictEqual: true, notStrictEqual: true, partialDeepStrictEqual: true, match: true, doesNotMatch: true, throws: true, rejects: true, doesNotThrow: true, doesNotReject: true, ifError: true } },
+  // (lane hs-newunit-world2, design/hs-newunit-world2.md) modules lean models (fakes/index.mjs: a server, a socket), whose
+  // in-memory members the model does not answer: those members are Node's own, every other member stays the model's
+  // (`model: true`). node:net: an address list and an address checked against it, the address-family tests of a text;
+  // world: servers, sockets, connections, the process-wide family defaults (getDefaultAutoSelectFamily*, set*).
+  // node:http and node:https: the method and status tables and the header validators; world: servers, agents, requests.
+  // LEAN_BREAK=hs-newunit-world2-modelled: a modelled module keeps its model for every member, as before
+  net: { why: 'an in-memory address list and the address tests of the text handed in', model: true, members: { BlockList: true, SocketAddress: true, isIP: true, isIPv4: true, isIPv6: true } },
+  http: { why: 'the method and status tables, the header validators of the text handed in', model: true, members: { METHODS: true, STATUS_CODES: true, validateHeaderName: true, validateHeaderValue: true } },
 };
 PURE['assert/strict'] = { ...PURE.assert, members: { ...PURE.assert.members } };
 PURE.assert.members.strict = PURE['assert/strict'].members.strict = (a) => PURE.assert.members.ok(a);
@@ -61,10 +69,16 @@ const entryOf = (spec, name) => {
 export const pureMember = (spec, name) => entryOf(spec, name) !== null;
 
 // a specifier lean links as Node's own module (new-unit.mjs loadCandidate): one the table names that no model answers (a
-// modelled module keeps its model, fakes/index.mjs). LEAN_FAKES=recording: none, every builtin a handle
-export const linkedItself = (spec) => !broken('hs-builtin-class') && !fakesOff() && typeof spec === 'string' && isBuiltin(spec) && !!pureModule(spec) && !MODELLED.includes(bare(spec));
+// modelled module keeps its model, fakes/index.mjs, unless its row says otherwise). LEAN_FAKES=recording: none, every builtin a handle
+// (lane hs-newunit-world2) a modelled module whose row says the model answers the rest (`model: true`) is linked so too:
+// its listed members Node's own, every other member the model's, as the handle answers an unmodelled module's world members
+const modelledRest = (spec) => !broken('hs-newunit-world2-modelled') && pureModule(spec)?.model === true;
+export const linkedItself = (spec) => !broken('hs-builtin-class') && !fakesOff() && typeof spec === 'string' && isBuiltin(spec) && !!pureModule(spec) && (!MODELLED.includes(bare(spec)) || modelledRest(spec));
 // a binding of such a module that is Node's own value: no world binding (the reach walk), no stub's handle (new-test.mjs)
 export const ownMember = (spec, name) => linkedItself(spec) && pureMember(spec, name);
+// (lane hs-newunit-world2) the members of such a module pure on every call (an entry `true`, not a predicate of the call's
+// arguments), read through its object (`net.isIP` of `import net from 'node:net'`): a mock's default states them as Node's own
+export const ownNames = (spec) => { if (!linkedItself(spec) || broken('hs-newunit-world2-default')) return []; const m = pureModule(spec); const real = process.getBuiltinModule(bare(spec)); return (m.members === '*' ? Object.keys(real) : Object.keys(m.members).filter((k) => m.members[k] === true)).filter((k) => k !== 'default' && Object.hasOwn(real, k)).sort(); };
 
 // a value of lean's world among a call's arguments: a handle, or one held by an array or a plain object (two levels)
 const holdsWorld = (v, d = 0) => {
