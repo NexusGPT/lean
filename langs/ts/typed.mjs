@@ -22,6 +22,8 @@ import { projectConfigOf } from './project-config.mjs'; // the tsconfig that cov
 import { storedReading } from './reading-store.mjs';
 
 const hash = (v) => createHash('sha256').update(v).digest('hex');
+// (lane hs-typed-memory) a measuring aid: LEAN_MEM_TRACE=<file>, one JSON line at each stage of the reading (the process's memory then)
+const memAt = (at, extra = {}) => { if (!process.env.LEAN_MEM_TRACE) return; const m = process.memoryUsage(); fs.appendFileSync(process.env.LEAN_MEM_TRACE, JSON.stringify({ typed: at, s: Math.round(performance.now() / 1000), rss: m.rss, heapUsed: m.heapUsed, ...extra }) + '\n'); };
 // the files of a program read beyond the changed ones are capped: past it the reading is not made (no PASS-typed)
 export const TYPED_FILE_CAP = 3000;
 // (the lead, design/typed-share.md) the share of the run's time budget the typed reading may take (pr.mjs hands `over`,
@@ -66,18 +68,67 @@ function sideProgram(options, roots, texts, oldProgram) {
   const host = ts.createCompilerHost(options, true);
   const { getSourceFile, fileExists, readFile } = host;
   const reuse = oldProgram && !broken('w9f-typed-reuse');
+  // (lane hs-typed-memory) the old program is read while this one is made, never after: a program keeps its host, and a
+  // host that kept the old program would keep every program before it (each with its checker) for as long as the newest
+  // lives. LEAN_BREAK=hs-typed-checker keeps it, as before
+  let old = oldProgram;
   host.fileExists = (f) => (texts.has(path.resolve(f)) ? texts.get(path.resolve(f)) !== null : fileExists.call(host, f));
   host.readFile = (f) => (texts.has(path.resolve(f)) ? texts.get(path.resolve(f)) ?? undefined : readFile.call(host, f));
   host.getSourceFile = (f, lang, onError, fresh) => {
     const abs = path.resolve(f);
     const text = texts.has(abs) ? texts.get(abs) : (reuse ? readFile.call(host, f) : undefined);
     if (text === null) return undefined;
-    const old = reuse && text !== undefined ? oldProgram.getSourceFile(f) : undefined;
-    if (old && !old.redirectInfo && old.text === text && sameParse(old, lang)) { typedReuse.reused++; return old; } // a redirect is the program's, never a host's
+    const was = reuse && old && text !== undefined ? old.getSourceFile(f) : undefined;
+    if (was && !was.redirectInfo && was.text === text && sameParse(was, lang)) { typedReuse.reused++; return was; } // a redirect is the program's, never a host's
     if (oldProgram) typedReuse.parsed++;
     return texts.has(abs) ? ts.createSourceFile(f, text, lang, true) : getSourceFile.call(host, f, lang, onError, fresh);
   };
-  return ts.createProgram({ rootNames: roots.filter((r) => texts.get(path.resolve(r)) !== null), options, host, oldProgram });
+  const program = ts.createProgram({ rootNames: roots.filter((r) => texts.get(path.resolve(r)) !== null), options, host, oldProgram });
+  if (!broken('hs-typed-checker')) { old = undefined; oldProgram = undefined; }
+  return program;
+}
+
+// (lane hs-typed-memory, design/hs-typed-memory.md) a side read through one program, whose checker holds at most a bound.
+// TypeScript type-checks every file it emits (the emit resolver's own rule: an import is kept or elided by what checking
+// it marked), and the checker keeps every type it computed for as long as its program lives: on n8n's cli project the
+// head's and the parent's checkers, each having emitted the 1,906 files of a changed file's reach, held 6.4 GB between
+// them on top of the head readings, and each unit's reverted head as much again, until the kernel killed the worker. A
+// side's reader counts the text of the files its program has checked; past TYPED_CHECK_CHARS it goes on with a fresh
+// program over the same trees (sideProgram with the program as its old one: every file the same text, every SourceFile
+// taken over, the language service's own reuse), so the checker's memory is the bound's, not the reach's. The emit is
+// the trees' and the options' alone, so every hash and every row is the same; a renewal costs the new checker's re-check
+// of what the next files read. `release` lets the program go once its last reader has its answer (the parent after the
+// files' readings; the head's checker before the units, which read its hashes and its trees alone).
+// LEAN_BREAK=hs-typed-checker: one program per side for the whole reading, the parent kept to the end of the group, each
+// head emit read again by the units, as before (tests/hs-typed-memory.mjs)
+export const TYPED_CHECK_CHARS = Number(process.env.LEAN_TYPED_CHECK_CHARS) || 4_000_000;
+export const typedRenewals = { renewed: 0 }; // the suite's check of the bound (tests/hs-typed-memory.mjs)
+function sideReader(options, roots, texts, program) {
+  const bounded = !broken('hs-typed-checker');
+  let p = program, held = 0;
+  const checked = new Set(); // the files this checker has checked (an emit or a file's diagnostics)
+  const hashes = new Map(); // abs -> the hash of the file's emit (null: no emit), kept across renewals
+  const r = {
+    get program() { return p; },
+    // before a file is checked: past the bound the next files go to a fresh checker over the same trees
+    check(sf) {
+      if (!bounded || !sf || checked.has(sf)) return;
+      if (held > 0 && held + sf.text.length > TYPED_CHECK_CHARS) { p = sideProgram(options, roots, texts, p); checked.clear(); held = 0; typedRenewals.renewed++; }
+      checked.add(sf); held += sf.text.length;
+    },
+    sourceFile: (abs) => p.getSourceFile(abs),
+    emit(sf) { r.check(sf); return emitted(p, sf); },
+    hash(abs) {
+      if (!bounded) return emitHash(p, abs);
+      if (!hashes.has(abs)) { const sf = p.getSourceFile(abs); hashes.set(abs, sf && !sf.isDeclarationFile ? hash(r.emit(sf).text) : null); }
+      return hashes.get(abs);
+    },
+    know(abs, h) { if (bounded && !hashes.has(abs)) hashes.set(abs, h); }, // a hash the file's reading already has
+    diagnostics(sf) { r.check(sf); return sf ? [...p.getSyntacticDiagnostics(sf), ...p.getSemanticDiagnostics(sf)].filter((d) => d.category === ts.DiagnosticCategory.Error).length : 0; },
+    renew() { if (bounded && held) { p = sideProgram(options, roots, texts, p); checked.clear(); held = 0; } }, // the trees kept, the checker let go
+    release() { if (bounded) p = null; },
+  };
+  return r;
 }
 
 // the JavaScript a program emits for one source file: every output it writes, named relative to the emit folder
@@ -180,18 +231,22 @@ export function typedReading({ root, changes, project = true, wanted = null, ove
       const pending = broken('typed-own-first') ? decide : ownFirst({ options, roots, list, decide, texts, root, cfg, out: got, spent });
       if (!pending.length) return;
       if (spent()) { for (const c of pending) got.set(c.rel, cutRow()); cut = true; return; }
-      const head = sideProgram(options, roots, texts.head, undefined);
-      const parent = sideProgram(options, roots, texts.parent, head);
-      head.getTypeChecker(); parent.getTypeChecker(); // binds every file: a CommonJS file is known as a module only once bound
+      memAt('group', { cfg, roots: roots.length, pending: pending.length });
+      const head = sideReader(options, roots, texts.head, sideProgram(options, roots, texts.head, undefined));
+      const parent = sideReader(options, roots, texts.parent, sideProgram(options, roots, texts.parent, head.program));
+      memAt('programs', { files: head.program.getSourceFiles().length });
+      head.program.getTypeChecker(); parent.program.getTypeChecker(); // binds every file: a CommonJS file is known as a module only once bound
+      memAt('bound');
       const sources = (p) => p.getSourceFiles().filter((sf) => !sf.isDeclarationFile && !p.isSourceFileFromExternalLibrary(sf) && !TEMPORARY.test(sf.fileName));
-      const all = new Set([...sources(head), ...sources(parent)].map((sf) => path.resolve(sf.fileName)));
-      const by = [importers(head), importers(parent)];
+      const all = new Set([...sources(head.program), ...sources(parent.program)].map((sf) => path.resolve(sf.fileName)));
+      const by = [importers(head.program), importers(parent.program)];
       const memo = new Map();
       const emitOf = (abs) => {
         if (!memo.has(abs)) {
-          const a = parent.getSourceFile(abs), b = head.getSourceFile(abs);
-          const pa = a && !a.isDeclarationFile ? emitted(parent, a) : null, pb = b && !b.isDeclarationFile ? emitted(head, b) : null;
+          const a = parent.sourceFile(abs), b = head.sourceFile(abs);
+          const pa = a && !a.isDeclarationFile ? parent.emit(a) : null, pb = b && !b.isDeclarationFile ? head.emit(b) : null;
           memo.set(abs, { equal: (pa?.text ?? null) === (pb?.text ?? null), parent: pa ? hash(pa.text) : null, head: pb ? hash(pb.text) : null });
+          head.know(abs, memo.get(abs).head);
         }
         return memo.get(abs);
       };
@@ -200,7 +255,7 @@ export function typedReading({ root, changes, project = true, wanted = null, ove
         if (spent()) { got.set(c.rel, cutRow()); cut = true; continue; }
         if ((c.parent === null || c.head === null) && !addedReverts(c)) { got.set(c.rel, { equal: false, reason: c.parent === null ? 'added file: no parent emit' : 'deleted file: no head emit' }); continue; }
         // the files whose emit this file's change can reach
-        const sides = [parent.getSourceFile(c.abs), head.getSourceFile(c.abs)];
+        const sides = [parent.sourceFile(c.abs), head.sourceFile(c.abs)];
         let reach;
         if (broken('w1f-closure')) reach = new Set([c.abs]);
         else if ((c.parent === null ? sides.slice(1) : sides).some((sf) => !sf || declaresGlobals(sf))) reach = new Set(all); // an added file: its head side alone
@@ -216,17 +271,17 @@ export function typedReading({ root, changes, project = true, wanted = null, ove
         if (own.parent === null && own.head === null) { got.set(c.rel, { equal: false, reason: 'no emit of the file on either side (not in the program)' }); continue; } // two missing emits are no equal emit
         // an added file's own emit has no parent's to equal: the file is never `equal`, its pseudo-units are read below
         const differs = broken('w1f-emit') || c.parent === null ? [c.abs] : files.filter((f) => !emitOf(f).equal);
-        const diag = (p, sf) => sf ? [...p.getSyntacticDiagnostics(sf), ...p.getSemanticDiagnostics(sf)].filter((d) => d.category === ts.DiagnosticCategory.Error).length : 0;
         got.set(c.rel, {
           equal: !differs.length, emitted: { parent: own.parent, head: own.head }, files: files.length, ...(c.parent === null ? { added: true } : {}),
           differs: differs.map((f) => path.relative(root, f).split(path.sep).join('/')),
           // a file no change touched whose emit differs: its behaviour changed through this change's types (a const enum inlined, decorator metadata)
           unchangedDiffers: differs.filter((f) => !list.some((x) => x.abs === f) && !changes.some((x) => path.resolve(root, x.rel) === f)).map((f) => path.relative(root, f).split(path.sep).join('/')),
-          errors: { parent: diag(parent, sides[0]), head: diag(head, sides[1]) },
+          errors: { parent: parent.diagnostics(sides[0]), head: head.diagnostics(sides[1]) },
           project: cfg ? path.relative(root, cfg).split(path.sep).join('/') : null,
           options: { module: options.module ?? null, target: options.target ?? null, emitDecoratorMetadata: !!options.emitDecoratorMetadata, isolatedModules: !!options.isolatedModules, verbatimModuleSyntax: !!options.verbatimModuleSyntax },
           ...(breakList().some((b) => b.startsWith('w1f-')) ? { broken: breakList().filter((b) => b.startsWith('w1f-')).join(',') } : {}),
         });
+        memAt('file', { rel: c.rel, files: files.length, emitted: memo.size });
         if (differs.length && (c.units?.length || c.reverts) && !broken('w1f-emit')) {
           const units = {};
           // (the lead, design/typed-share.md) the reading goes first to what only it can decide: a unit given by its own text
@@ -236,14 +291,16 @@ export function typedReading({ root, changes, project = true, wanted = null, ove
           // (lead-loop38-6c48b2ac8a-w9g46). LEAN_BREAK=typed-own-units-first: a file's units in one go, named first, as before
           const readUnits = (list) => { for (const [name, text] of list) {
             if (spent()) { cut = true; got.get(c.rel).unitsCut = true; break; } // the units left are not read: none of them is called erased
-            const reverted = sideProgram(options, roots, new Map([...texts.head, [c.abs, text]]), head);
+            const unitTexts = new Map([...texts.head, [c.abs, text]]);
+            const reverted = sideReader(options, roots, unitTexts, sideProgram(options, roots, unitTexts, head.program));
             // one differing file answers the unit (its change is not erased): the unit's own file is read first, where a
             // change to what runs shows, and the reading stops there; an erased unit still reads every file of the reach.
             // LEAN_BREAK=w9f-typed-first reads the whole reach of every unit (tests/w9f-n8n-gate.mjs)
             const whole = broken('w9f-typed-first');
             const order = whole ? files : [c.abs, ...files.filter((f) => f !== c.abs)];
             const unitDiffers = [];
-            for (const f of order) if (emitHash(reverted, f) !== emitHash(head, f)) { unitDiffers.push(f); if (!whole) break; }
+            for (const f of order) if (reverted.hash(f) !== head.hash(f)) { unitDiffers.push(f); if (!whole) break; }
+            memAt('unit', { rel: c.rel, name, read: order.indexOf(unitDiffers[0] ?? order.at(-1)) + 1 });
             units[name] = { equal: !unitDiffers.length, differs: unitDiffers.map((f) => path.relative(root, f).split(path.sep).join('/')), ...(!whole && unitDiffers.length ? { first: true } : {}) };
           } };
           got.get(c.rel).units = units;
@@ -252,7 +309,10 @@ export function typedReading({ root, changes, project = true, wanted = null, ove
           else { readUnits(all.filter(([name]) => own(name))); named.push(() => readUnits(all.filter(([name]) => !own(name)))); }
         }
       }
+      // the files are read: the parent has no reader left, the head's checker none (the units read its hashes and trees)
+      parent.release(); head.renew();
       for (const read of named) read();
+      memAt('group-end');
     };
     // the group's reading, read back from the reading store when one holds (reading-store.mjs, LEAN_READING_STORE): keyed
     // by the project's options and files, every change's texts and units and the files decided; the files the programs

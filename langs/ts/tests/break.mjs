@@ -129,6 +129,7 @@ export const MECHANISMS = {
   'w1f-emit': 'typed.mjs: the typed reading compares no emit (it never decides; lane w1f)',
   'w1f-closure': 'typed.mjs: the typed reading\'s reach is the changed file alone (lane w1f)',
   'w1f-directive': 'lint/directives.mjs: directives matched by their line number, not their anchor (lane w1f)',
+  'hs-typed-checker': 'typed.mjs sideReader: each side of the typed reading is one program whose checker keeps every file it checked to the end of its group, the parent kept through the units and the head emitting again what the file readings emitted, as before (lane hs-typed-memory; tests/hs-typed-memory.mjs)',
   'w9f-typed-reuse': 'typed.mjs sideProgram: a program with an old program parses every file anew instead of taking the old one\'s SourceFile of the same text (lane w9f; tests/w9f-n8n-gate.mjs)',
   'w9f-lint-routed': 'pr.mjs changedUnits: every unit of a changed file is linted, not only the units the ledger routes to (lane w9f; tests/w9f-n8n-gate.mjs)',
   'w9f-lint-once': 'pr.mjs changedUnits: the routed units are linted one call per unit, not once over all their spans (lane w9f; tests/w9f-n8n-gate.mjs)',
