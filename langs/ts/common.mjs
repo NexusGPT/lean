@@ -247,6 +247,7 @@ function loadChunk(cfg, absList, opts, budget) {
 // LEAN_BREAK=repository-strictness: every diagnostic of lean's program is the repository's.
 export const LEAN_CHECKS = ['strict', 'noImplicitReturns', 'checkJs', 'noFallthroughCasesInSwitch'];
 const repositoryReadings = new WeakMap(); // lean's program -> Map(abs -> Set of `code@start`)
+const repositoryPrograms = new WeakMap(); // (lane hs-pre-unit) lean's program -> the repository's program of its first file read
 export function repositoryOptions(options) {
   const cfg = options.configFilePath ?? null;
   if (!cfg || !fs.existsSync(cfg)) return options;
@@ -266,7 +267,13 @@ export function repositoryRaises(program, sf, d) {
     try {
       const host = projectHost(o), read = host.getSourceFile;
       host.getSourceFile = (name, ...rest) => hostFile(program, name) ?? read.call(host, name, ...rest); // the texts lean read (a normalised one included)
-      const own = ts.createProgram(program.getRootFileNames(), o, host, program);
+      // (lane hs-pre-unit) a later file of the same program starts from the first file's repository program: the same
+      // roots, options and texts, so TypeScript reuses its whole structure (module resolution included) and the file is
+      // checked by a checker of its own, as before. From lean's program (other options) each file resolved the program's
+      // modules again: n8n#42224's lint, 15 of 47 s. LEAN_BREAK=hs-pre-repository-reuse: from lean's program each time
+      const prior = broken('hs-pre-repository-reuse') ? null : repositoryPrograms.get(program);
+      const own = ts.createProgram(program.getRootFileNames(), o, host, prior ?? program);
+      if (!prior) repositoryPrograms.set(program, own);
       const osf = own.getSourceFile(sf.fileName);
       if (osf && osf.text === sf.text) raised = new Set([...own.getSyntacticDiagnostics(osf), ...own.getSemanticDiagnostics(osf)].map((x) => `${x.code}@${x.start}`));
     } catch { raised = null; }

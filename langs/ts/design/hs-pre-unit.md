@@ -56,3 +56,25 @@ from the gate of the ranges' own admission. Checked by a verification aid (scrat
 gates per translation, compared as JSON, and the narrow admission's promise readings looked up in the whole's) on the
 1,503 pair fixture files (6,332 gates, 0 differ, 0 readings missing) and the ten census parents; then the records
 byte-equal as above. `LEAN_BREAK=hs-pre-whole`: the ranges admitted (once per ranges, mechanism 1).
+
+## Mechanism 3: the repository's reading of a program's files is made once (common.mjs repositoryRaises)
+
+The lint asks, for each diagnostic of lean's strict program, whether the repository's own compiler options raise it too
+(lane w9cr): a second program with the repository's options, made per file from lean's program as the old program.
+Lean's program has other options, so TypeScript resolved the modules of the whole program again for each file (n8n#42224:
+15 of 47 s of the lint in a CPU profile). A later file of the same program now starts from the first file's repository
+program: the same roots, options and texts, so the structure is reused whole, and each file is still checked by a
+checker of its own (no order between files). What would prove it wrong: a file's diagnostics under the repository's
+options that differ from the reading made from lean's program; checked by tests/hs-pre-unit.mjs repository-reuse
+(five files of the strict-false pair repo_null_checks in one program: records byte-equal, library resolutions 250 -> 50),
+tests/w9cr-strictness.mjs (and its --break), and the changed-files output of the ten parents.
+
+## Measured and not landed
+
+- The git processes changedFiles starts (cat-file -e and show of each head file, git diff --unified=0 of each file's
+  hunks): 207 of n8n#42224's 834 git processes could be taken from the ledger's text (its newHash) and read lazily; the
+  outputs were byte-equal, but the processes cost 0.41 s CPU (timed by replaying them) and about 2 s of the worker's
+  spawnSync: under the runs' noise. The ledger's own 627 (cat-file blob per side, a diff per file, ci/ledger.mjs) are the
+  larger part; not this lane's file.
+- `breakList` (break.mjs) splits LEAN_BREAK per call (1.7 s self of cline#13652's lint): two thirds of that is the
+  read of process.env itself, which must stay per call; the split alone is 0.5 s.
