@@ -12,6 +12,8 @@ takes the edits the deferred unit still holds: on the lead's run of 38 whole pul
 | A. inside an arrow-function class field, in an object literal, a call or a statement of its body | 10 | 136 | rule 1 |
 | A'. the same in a class with no written constructor | 1 | 5 | named (below) |
 | B. Flow type statements of a `@flow` file (`import typeof`, `declare export default`) | 4 | 6 | rule 2 |
+| C2. text the emit never carries: overload signatures, abstract members, `declare`, a `.d.ts` (447 census) | 0 | 0 | rule 3 |
+| I. the body of a function called where it is written (an enum's or namespace's emit, an IIFE) (447 census) | 0 | 0 | rule 4 |
 | C. a private method (`#m`) | 1 | 25 | named |
 | D. a function behind parentheses or `as` (`const f = (async () => {...}) as T`) | 1 | 17 | named |
 | E. function values of an object literal handed to a module-level call | 2 | 8 | named |
@@ -34,6 +36,43 @@ Behaviour-changing pair `tests/pairs/edits_field_inner`: a key's value inside a 
 the constructor (the repository's `save` is handed different records); a cast inside a literal is PASS-typed with the
 constructor; a class with no written constructor keeps the deferred unit's ASK. `LEAN_BREAK=edits-field-inner`: the
 first two go back to the deferred unit (4 checks red).
+
+## Rule 2: a `declare` statement of a JavaScript file is a Flow declaration, blanked
+
+`exec/flow-syntax.mjs flowReading`. JavaScript has no `declare`; TypeScript reads one in a JavaScript file only to
+report it; Flow reads `declare export default (c: Config) => API;` (react's reconciler and Flight entry files) as a
+declaration of types its stripper removes. TypeScript's parser takes some such statements whole, so lane w9ea's
+stripper (which blanks only where TypeScript's parse fails) kept it, and TypeScript emits it as a default export: the
+edit was code no evaluation runs (the arrow's parameter), the deferred unit's ASK. Every `declare` statement of a
+JavaScript text is blanked as the other Flow annotations are, its lines kept; a text that would not parse after is
+returned as it was. Every reading through `flowStripped` (the ledger, the programs, the loader) reads one text: the
+edit holds no compiled token (no executable change). Pair `edits_flow_declare`; `LEAN_BREAK=hs-flow-declare`: the
+deferred unit's ASK again.
+
+## Rule 3: text the emit carries nothing of is type-only
+
+`ci/ledger.mjs syntaxContext`. The types unit took type aliases, interfaces and type-only imports and exports; it did
+not take a `declare` statement or field, an abstract member, a function-like declaration with no body (an overload's
+signature, an ambient function), an index signature, or a declaration file's statements. Those are class members (a
+token no evaluation runs: the deferred unit's) or module statements (the module unit's). In the deferred unit they
+shared one reading with every other deferred edit of the file, so one emitted edit beside them made them all ASK. As
+type-only (priority over every other class: the node holds no code) they are the types unit's, PASS-typed when their
+own hunks put back emit the head's JavaScript. `export default` with `declare` is left out (TypeScript emits it).
+Pair `edits_erased_forms` (an overload, an abstract member, a `declare const`: PASS-typed; a `.d.ts` class: the types
+unit's ASK, since a declaration file has no emit of its own and typed.mjs reads only a file's own emit: its importers'
+emit is the reading it needs, typed.mjs, not this lane's). `LEAN_BREAK=edits-erased-forms`: 8 checks red.
+
+## Rule 4: a function called where it is written runs with the code around it
+
+`ci/ledger.mjs treeReading`. A token of a function's body was always left to a later call. A function expression that
+is the callee of a call where it is written (`(function (E) {...})(E || (E = {}))`, TypeScript's emit of an enum or
+a namespace; `(async () => {...})()`; `(function () {...}).call(this)`) runs when the code around it runs: at module
+level, at the module's evaluation. Its body's tokens are the evaluation's, so an edit there is the module unit's (both
+evaluations compared in init order), PASS-typed by its own hunks when erased. An async body past its first await runs
+on the evaluation's own jobs; whether a run completed the changed statement is the module unit's reach marks'
+(design/hs-reach-honest.md: an unreached PASS is ASK). A generator's body runs only when iterated: left as before.
+Pair `edits_iife_load` (an enum's member value: WITNESS; a cast in an arrow called at load: PASS-typed).
+`LEAN_BREAK=edits-iife-load`: 4 checks red.
 
 ## Not decided here, with the reason
 

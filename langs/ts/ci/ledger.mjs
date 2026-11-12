@@ -574,7 +574,7 @@ function treeReading(sf) {
     if (n.kind >= ts.SyntaxKind.FirstJSDocNode && n.kind <= ts.SyntaxKind.LastJSDocNode) { if (js) directives.push([n.pos, n.end]); continue; }
     const children = n.getChildren(sf);
     if (!children.length) { const start = n.kind === ts.SyntaxKind.JsxText ? n.pos : n.getStart(sf); if (n.end > start) tokens.push([start, n.end, deferred]); continue; } // JSX text is text the page shows, its blank space included
-    const fn = ts.isFunctionLike(n) && n.body ? n : null, cls = ts.isClassLike(n) ? n : null;
+    const fn = ts.isFunctionLike(n) && n.body && !invokedWhereWritten(n) ? n : null, cls = ts.isClassLike(n) ? n : null;
     for (const c of children) stack.push([c, deferred || (fn && (c === fn.body || within(c, fn.parameters))) || (cls && within(c, cls.members))]);
   }
   for (const v of sf.pragmas?.values() ?? []) for (const p of [v].flat()) if (p?.range) directives.push([p.range.pos, p.range.end]);
@@ -585,6 +585,20 @@ function treeReading(sf) {
   r = { tokens, directives };
   readings.set(sf, r);
   return r;
+}
+// (lane hs-edits-outside2) a function expression called where it is written (`(function (E) {...})(E || (E = {}))`, the
+// emit of an enum or a namespace; `(async () => {...})()`; `(function () {...}).call(this)`): its body runs when the
+// code around it runs, at the module's evaluation for one at module level, so its tokens are not left to a later call
+// (an async body past its first await runs on the evaluation's own jobs; the module unit's reach marks say whether
+// a run completed the changed statement: design/hs-reach-honest.md). A generator's body runs only when iterated.
+// LEAN_BREAK=edits-iife-load: every function body is left to a later call, as before
+function invokedWhereWritten(fn) {
+  if (broken('edits-iife-load') || !(ts.isFunctionExpression(fn) || ts.isArrowFunction(fn)) || fn.asteriskToken) return false;
+  let e = fn;
+  while (ts.isParenthesizedExpression(e.parent)) e = e.parent;
+  const p = e.parent;
+  if (ts.isCallExpression(p) && p.expression === e) return true;
+  return ts.isPropertyAccessExpression(p) && p.expression === e && (p.name.text === 'call' || p.name.text === 'apply') && ts.isCallExpression(p.parent) && p.parent.expression === p;
 }
 // whether every compiled token in [start, end) is code the module's evaluation runs (and there is one)
 function evaluated(sf, start, end) {
@@ -622,6 +636,12 @@ function syntaxContext(sf, line, offsets) {
     if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && /^(?:module\.exports|exports)(?:\.|\[|$)/.test(n.left.getText(sf))) candidates.push({ reason: 'exported property assignment', node: n, priority: 1 });
     if (ts.isPropertyDeclaration(n)) candidates.push({ reason: 'class field', node: n, priority: 0 });
     if (ts.isTypeAliasDeclaration(n) || ts.isInterfaceDeclaration(n) || (ts.isImportDeclaration(n) && n.importClause?.isTypeOnly) || (ts.isExportDeclaration(n) && n.isTypeOnly)) candidates.push({ reason: 'type-only', node: n, priority: 0 });
+    // (lane hs-edits-outside2) text the emit carries nothing of: a declaration with `declare` (a statement, a class
+    // field; TypeScript emits `declare export default` as code), an abstract member, a function-like declaration with no body (an overload's signature, an abstract method, an ambient
+    // function), an index signature, every statement of a declaration file. It wins over every other class (its node
+    // holds no code); the types unit's typed reading still proves the erasure. LEAN_BREAK=edits-erased-forms: not type-only
+    else if (!broken('edits-erased-forms') && (sf.isDeclarationFile || (!ts.isExportAssignment(n) && n.modifiers?.some((m) => m.kind === ts.SyntaxKind.DeclareKeyword)) || (!ts.isClassLike(n) && n.modifiers?.some((m) => m.kind === ts.SyntaxKind.AbstractKeyword)) || ts.isIndexSignatureDeclaration(n)
+      || ((ts.isFunctionDeclaration(n) || ts.isMethodDeclaration(n) || ts.isConstructorDeclaration(n) || ts.isGetAccessorDeclaration(n) || ts.isSetAccessorDeclaration(n)) && !n.body && !ts.isObjectLiteralExpression(n.parent)))) candidates.push({ reason: 'type-only', node: n, priority: -1 });
     if (n.parent === sf) candidates.push({ reason: 'module-level statement', node: n, priority: 2 });
     ts.forEachChild(n, c => { stack.push(c); });
   };

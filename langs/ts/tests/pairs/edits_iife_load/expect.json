@@ -1,0 +1,12 @@
+{
+ "why": "(lane hs-edits-outside2, design/hs-edits-outside2.md rule 4) A function expression called where it is written runs when the code around it runs: at module level, at the module's evaluation, so an edit in its body is the module unit's. index.ts is an enum's emit: `Read = 1` to `2` changes the exported object the evaluation builds: WITNESS. same.ts adds a cast inside an arrow called at load: the module unit's own hunks put back emit the head's JavaScript: PASS-typed. LEAN_BREAK=edits-iife-load: both bodies are left to a later call, the deferred unit's (ASK on index.ts).",
+ "prOnly": true,
+ "pr": {
+  "project": "tsconfig.json",
+  "rows": [
+   { "file": "index.ts", "unit": "(module)", "verdict": "WITNESS" },
+   { "file": "same.ts", "unit": "(module)", "verdict": "PASS-typed" }
+  ],
+  "absent": [ { "file": "index.ts", "unit": "(deferred)" }, { "file": "same.ts", "unit": "(deferred)" } ]
+ }
+}

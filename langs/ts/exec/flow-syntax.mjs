@@ -283,7 +283,18 @@ export function flowReading(text) {
     out = blank(out, region.from, region.to); blanked++;
     sf = parse(out);
   }
-  return sf.parseDiagnostics.length ? { text, whole: false, blanked, stuck: { at: sf.parseDiagnostics[0].start, message: 'too many passes' } } : { text: out, whole: true, blanked };
+  if (sf.parseDiagnostics.length) return { text, whole: false, blanked, stuck: { at: sf.parseDiagnostics[0].start, message: 'too many passes' } };
+  // (lane hs-edits-outside2) a statement with a `declare` modifier: JavaScript has none, TypeScript reads it in a
+  // JavaScript file only to report it, and Flow reads it as a declaration of types (`declare export default (c: Config)
+  // => API;`, `declare function f(x: T): U;`), which its stripper removes. TypeScript's parser takes some such statements
+  // whole and its emit carries them as code (`declare export default (c) => X` emits a default export), so they are
+  // blanked here as every other Flow annotation is, their line breaks kept. LEAN_BREAK=hs-flow-declare: kept
+  if (!broken('hs-flow-declare')) {
+    const declared = sf.statements.filter((st) => st.modifiers?.some((m) => m.kind === K.DeclareKeyword));
+    for (const st of declared.reverse()) { out = blank(out, st.getStart(sf), st.end); blanked++; }
+    if (declared.length && parse(out).parseDiagnostics.length) return { text, whole: false, blanked, stuck: { at: declared[0].getStart(sf), message: 'a declare statement blanked leaves a text that does not parse' } };
+  }
+  return { text: out, whole: true, blanked };
 }
 
 // (lane w9ea) whether a JavaScript text holds JSX (an element, a fragment), read as TypeScript reads a JavaScript file

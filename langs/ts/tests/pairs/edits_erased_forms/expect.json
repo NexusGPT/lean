@@ -1,0 +1,47 @@
+{
+ "why": "(lane hs-edits-outside2, design/hs-edits-outside2.md rule 3) Text the emit carries nothing of is the types unit's: an overload's signature in a class (index.ts), an abstract member (shape.ts), a `declare` statement (env.ts), a declaration file's class (socket.d.ts). The first three's own hunks put back emit the head's JavaScript: PASS-typed. A declaration file emits nothing of its own: the typed reading answers ASK (`no emit of the file on either side`), under the types unit's reason, not the deferred unit's (its importers' emit is the reading it needs: typed.mjs). LEAN_BREAK=edits-erased-forms: the overload and the abstract member and the declaration file's members are class members no unit lists, the deferred unit's ASK as before; the `declare` statement is the module unit's.",
+ "prOnly": true,
+ "pr": {
+  "project": "tsconfig.json",
+  "rows": [
+   {
+    "file": "index.ts",
+    "unit": "(types)",
+    "verdict": "PASS-typed"
+   },
+   {
+    "file": "shape.ts",
+    "unit": "(types)",
+    "verdict": "PASS-typed"
+   },
+   {
+    "file": "env.ts",
+    "unit": "(types)",
+    "verdict": "PASS-typed"
+   },
+   {
+    "file": "socket.d.ts",
+    "unit": "(types)",
+    "verdict": "ASK"
+   }
+  ],
+  "absent": [
+   {
+    "file": "index.ts",
+    "unit": "(deferred)"
+   },
+   {
+    "file": "shape.ts",
+    "unit": "(deferred)"
+   },
+   {
+    "file": "env.ts",
+    "unit": "(module)"
+   },
+   {
+    "file": "socket.d.ts",
+    "unit": "(deferred)"
+   }
+  ]
+ }
+}
