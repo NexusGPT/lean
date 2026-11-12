@@ -37,6 +37,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ts, workspaceEntry } from '../common.mjs';
 import { broken } from '../break.mjs';
+import { findTests, optionsFor, walk } from './import-graph.mjs'; // (lane hs-env-kind) the import graph the observation reads: the test files that load a module
 
 // ----- the runners (harness/test_detect.py RUNNERS, RUNNER_SCRIPT, RUNNER_CONFIG) -----
 export const RUNNERS = ['vitest', 'jest', 'mocha', 'node:test'];
@@ -681,8 +682,9 @@ const readings = new Map(); // package dir + runner + named config -> reading
 // repository file's, found by that name, and the config's per-file rule is the one for that name's path
 const repositoryNames = new Map();
 export function readsAs(file, name) { if (file && name) repositoryNames.set(path.resolve(file), path.resolve(name)); }
-export function environmentOf(file, { named = null, text: ownText = null } = {}) {
+export function environmentOf(file, { named = null, text: ownText = null, as: sideName = null } = {}) {
   const abs = path.resolve(file);
+  if (sideName && !broken('hs-env-kind-side-name') && path.resolve(sideName) !== abs && !repositoryNames.has(abs)) readsAs(abs, sideName); // (lane hs-env-kind) a pair side's copy goes by the pair's one name (run.mjs nameOf): its tests are the repository file's, so both sides run under one kind
   const pkg = packageOf(abs);
   const key = pkg ? `${pkg.dir}\0${pkg.runner}\0${named ?? ''}` : `\0${path.dirname(abs)}`;
   let base = readings.get(key);
@@ -694,6 +696,8 @@ export function environmentOf(file, { named = null, text: ownText = null } = {})
   if (own) return as(own, `docblock of ${path.basename(abs)}`);
   const moduleKind = perFile ? testsKind(abs, base) : null;
   if (moduleKind) return as(moduleKind.kind, moduleKind.from);
+  const loadedKind = perFile ? importersKind(abs, base, pkg.dir, ownText) : null;
+  if (loadedKind) return as(loadedKind.kind, loadedKind.from);
   const glob = fileGlob(base, broken('hs-test-environment-sibling') ? abs : repositoryNames.get(abs) ?? abs); // (lane hs-test-environment) a copy is under its repository name's rule
   return glob ? as(glob.kind, `environmentMatchGlobs ${glob.glob}`) : base;
 }
@@ -712,6 +716,66 @@ function testsKind(abs, base) {
   const kinds = siblingTests(abs, name).map((f) => { const d = docblockKind(f); if (d) return { kind: d, from: `docblock of ${path.basename(f)}, the module's test` }; const g = fileGlob(base, f); return g ? { kind: g.kind, from: `environmentMatchGlobs ${g.glob}, which holds ${path.basename(f)}, the module's test` } : null; });
   if (!kinds.length || kinds.some((k) => !k) || new Set(kinds.map((k) => k.kind)).size !== 1) return null;
   return kinds[0];
+}
+// (lane hs-env-kind, design/hs-env-kind.md) a module runs under the environment of the tests that load it, whatever folder
+// they are in: the test files whose imports reach the module (observed.mjs findTests: the repository's resolution, through
+// the files in between, helper files under a tests folder included, at most 6 imports deep), each under its own rule (its
+// docblock, else the config's per-file glob that holds it, else the config's kind). One kind among them is the module's.
+// The kind reaches a module through the globals only a browser kind holds (a free name of lib.dom.d.ts that Node lacks:
+// `document`, `window`, `HTMLElement`): a module that reads none runs alike under every kind and keeps the config's kind,
+// with no search. Where its tests disagree, the module reads such a name, so it runs under the browser kind most of them
+// use (ties by the kind's name): those tests are the ones that run its reads. A kind lean does not know (a custom
+// environment) is not one to choose between. The file walk is once per package folder and the search once per module
+// name in a process. LEAN_BREAK=hs-env-kind-importers: no importer is read
+const TEST_STEM = /(?:^|[._-])(?:test|tests|spec|specs)(?:[._-]|$)/i;
+const stemTest = (rel) => TEST_STEM.test(path.basename(rel).replace(/\.(?:[cm]?[jt]sx?)$/, ''));
+const walks = new Map(), loadedKinds = new Map();
+export const importerCounts = { walks: 0, searches: 0 }; // the walks and searches made in this process
+function importersKind(abs, base, root, ownText) {
+  if (broken('hs-env-kind-importers')) return null;
+  const name = repositoryNames.get(abs) ?? abs;
+  if (/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(name) || /(?:^|[\/])__tests__[\/]/.test(name) || stemTest(name)) return null; // a test file is read by its own rules
+  const key = `${base.dir ?? ''}\0${base.kind}\0${name}`;
+  if (loadedKinds.has(key)) return loadedKinds.get(key);
+  let out = null;
+  try {
+    const reads = browserReads(ownText ?? text(abs) ?? '', abs);
+    if (!reads.length) { loadedKinds.set(key, null); return null; } // its own reads exist under every kind: the config's kind, no search
+    if (!walks.has(root)) { importerCounts.walks++; walks.set(root, walk(root)); }
+    importerCounts.searches++;
+    const found = findTests({ targets: [name], options: optionsFor(name), root, isTest: stemTest, files: walks.get(root) }).tests;
+    const kinds = found.map((t) => { const d = docblockKind(t.file); if (d) return { kind: d, test: t.file, from: 'docblock' }; const g = fileGlob(base, t.file); return g ? { kind: g.kind, test: t.file, from: `environmentMatchGlobs ${g.glob}` } : { kind: base.kind, test: t.file, from: 'config' }; });
+    const by = new Map(); for (const k of kinds) { if (!by.has(k.kind)) by.set(k.kind, []); by.get(k.kind).push(k); }
+    const say = (kind, why) => { const ts_ = by.get(kind); return { kind, from: `${why}: ${ts_.length} of the ${kinds.length} test file(s) that load ${path.basename(name)} (first ${rel(root, ts_[0].test)}, ${ts_[0].from})` }; };
+    if (by.size === 1) out = say(kinds[0].kind, 'the kind of every test that loads the module');
+    else if (by.size > 1) {
+      const dom = [...by.keys()].filter((k) => DOM_KINDS.has(k)).sort((a, b) => by.get(b).length - by.get(a).length || (a < b ? -1 : 1));
+      if (dom.length) out = say(dom[0], `the module reads ${reads.slice(0, 3).join(', ')}, a global only a browser kind holds, and its tests disagree; the browser kind most of them use`);
+    }
+  } catch { out = null; }
+  loadedKinds.set(key, out);
+  return out;
+}
+// the free names a module reads that only a browser kind holds: lib.dom.d.ts's globals (domNames) and `window`, `self`,
+// less every name Node's own global holds; a name the module declares itself is its own
+let nodeGlobals = null;
+export function browserReads(src, file) {
+  nodeGlobals ??= new Set(Object.getOwnPropertyNames(globalThis));
+  const want = (n) => (n === 'window' || n === 'self' || domNames().has(n)) && !nodeGlobals.has(n);
+  let sf; try { sf = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true, /x$/.test(file) ? ts.ScriptKind.TSX : /\.[cm]?js$/.test(file) ? ts.ScriptKind.JS : ts.ScriptKind.TS); } catch { return []; }
+  const declared = new Set(), used = new Set();
+  const visit = (n) => {
+    if (ts.isIdentifier(n)) {
+      const p = n.parent;
+      const isName = p && ((ts.isPropertyAccessExpression(p) && p.name === n) || (ts.isPropertyAssignment(p) && p.name === n) || (ts.isMethodDeclaration(p) && p.name === n) || (ts.isPropertyDeclaration(p) && p.name === n) || (ts.isPropertySignature(p) && p.name === n) || (ts.isMethodSignature(p) && p.name === n) || ts.isQualifiedName(p) || ts.isTypeReferenceNode(p) || (ts.isImportSpecifier(p) && p.propertyName === n) || (ts.isExportSpecifier(p)) || ts.isLabeledStatement(p) || ts.isBreakOrContinueStatement(p) || (ts.isGetAccessor(p) && p.name === n) || (ts.isSetAccessor(p) && p.name === n) || ts.isJsxAttribute(p));
+      const isDecl = p && (((ts.isVariableDeclaration(p) || ts.isParameter(p) || ts.isFunctionDeclaration(p) || ts.isFunctionExpression(p) || ts.isClassDeclaration(p) || ts.isClassExpression(p) || ts.isBindingElement(p) || ts.isImportSpecifier(p) || ts.isImportClause(p) || ts.isNamespaceImport(p) || ts.isImportEqualsDeclaration(p) || ts.isEnumDeclaration(p) || ts.isInterfaceDeclaration(p) || ts.isTypeAliasDeclaration(p) || ts.isTypeParameterDeclaration(p)) && p.name === n) || (ts.isShorthandPropertyAssignment(p) && ts.isObjectBindingPattern(p.parent)));
+      if (isDecl) declared.add(n.text); else if (!isName && want(n.text)) used.add(n.text);
+    }
+    if (ts.isTypeNode(n) && !ts.isTypeQueryNode(n)) return; // a type names no value the module reads
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return [...used].filter((n) => !declared.has(n)).sort();
 }
 // a glob as a regular expression over a path relative to its root: `**` any folders, `*` within a segment, `{a,b}`
 const globRegex = (g) => {

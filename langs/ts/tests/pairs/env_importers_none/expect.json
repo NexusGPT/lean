@@ -1,0 +1,13 @@
+{
+  "why": "lane hs-env-kind (exec/environment.mjs importersKind; design/hs-env-kind.md). env_importers_dom's module with no test that loads it: it keeps the config's kind (vitest's default, node), so past the guard both sides throw the same ReferenceError at `document`: label PASS-bounded, as before the lane and under LEAN_BREAK=hs-env-kind-importers.",
+  "laneBOnly": true,
+  "scope": [],
+  "equal": {},
+  "b": {
+    "label": "PASS-bounded",
+    "hasDocument": "PASS-bounded"
+  },
+  "bUnder": {
+    "LEAN_BREAK=hs-env-kind-importers": { "label": "PASS-bounded" }
+  }
+}

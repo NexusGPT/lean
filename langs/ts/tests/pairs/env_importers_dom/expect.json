@@ -1,0 +1,14 @@
+{
+  "why": "lane hs-env-kind (exec/environment.mjs importersKind, exec/run.mjs installEnvironment; design/hs-env-kind.md). The package's vitest config states no environment (node); the module is loaded by two tests in other folders, browser/label.test.ts (its docblock: jsdom) and server/plain.test.ts (none: node). The tests disagree and the module reads `document`, a global only a browser kind holds, so it runs under jsdom, the browser kind of its tests. label: the planted return past the read of `document.title` is reached and differs: WITNESS. hasDocument: the same text on both sides, `typeof document`: both sides run under one kind (the parent's copy goes by the pair's one name, run.mjs nameOf): PASS-bounded. LEAN_BREAK=hs-env-kind-importers: the module keeps the config's kind, both sides throw the same ReferenceError at `document`: label PASS-bounded (as before the lane). LEAN_BREAK=hs-env-kind-side-name: the parent's copy is read by its own name, no test loads it, so the parent runs under node and the candidate under jsdom: hasDocument a false WITNESS.",
+  "laneBOnly": true,
+  "scope": [],
+  "equal": {},
+  "b": {
+    "label": "WITNESS",
+    "hasDocument": "PASS-bounded"
+  },
+  "bUnder": {
+    "LEAN_BREAK=hs-env-kind-importers": { "label": "PASS-bounded", "hasDocument": "PASS-bounded" },
+    "LEAN_BREAK=hs-env-kind-side-name": { "hasDocument": "WITNESS" }
+  }
+}
