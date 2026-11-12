@@ -20,6 +20,9 @@ const standIn = (spec, env, path) => { const shape = standInShape(spec); return 
 // pool its input's arguments made and adds nothing to it (it is drawn when the unit asks, in the unit's order; the pool
 // is fixed before the call, so both sides and every order meet the same answers). LEAN_BREAK=w9em-input-pool: no pool
 const POOL = 64, POOL_SHARE = 0.2;
+// (lane hs-cov-newcode, design/hs-cov-newcode.md) a RegExp leaf (spec.mjs 'regexp'): the file's own patterns (spec.regexes)
+// beside these, each with one of these flags: a match is found on some texts and missed on others
+const REGEXP_PATTERNS = ['(?:)', 'a', '.', '^$', 'lean'], REGEXP_FLAGS = ['', 'i', 'g'];
 // a string leaf the unit hands to a parser (spec.mjs parsedLeaves: a member or a parameter read into `Date.parse`, `new
 // Date`) takes one of the parser's strings after its declared draw: each of the parser's strings (spec.mjs DATE_STRINGS: a
 // past, a future, an unparsable one) as often as the declared draw (absent, null, any word) is kept, one leaf in four
@@ -318,6 +321,7 @@ export function generator(seed, defs = {}, literals = [], startEdge = 0, strings
       case 'union': { const j = Math.floor(rng() * spec.options.length); let o = spec.options[spec.prefer != null && walking && brng() >= 1 / 3 ? spec.prefer : j]; const k = tie ? siblingOf(path) : -1; if (k >= 0 && spec.options.some(isAbsent) && spec.options.some((x) => x && x.kind === 'number')) o = (k % 2 === 0) === (special % 4 === 0) ? spec.options.find(isAbsent) : spec.options.find((x) => x && x.kind === 'number'); const read = spec.options.some((x) => x && ['array', 'record', 'dict', 'function', 'service', 'ref'].includes(x.kind)); const was = membersRead; if (read) membersRead = true; try { return gen(o, depth + 1, env, path); } finally { membersRead = was; } } // while walking, the option leading to a compared leaf two times in three; the declared draw stays reachable // an even special-number input: a sibling's absent option beside another's special number (special slots, header), the option drawn first
       case 'ref': return defs[spec.key] ? gen(defs[spec.key], depth + 1, env, path, leaf || depth >= 3) : (env ? env.fake(path) : null); // a recursive shape unfolds to depth 3, then ends in leaves (empty lists, no deeper refs)
       case 'date': return new Date(1700000000000 + Math.floor(rng() * 1e9));
+      case 'regexp': { const ps = [...regexes, ...REGEXP_PATTERNS]; return new RegExp(ps[Math.floor(rng() * ps.length)], REGEXP_FLAGS[Math.floor(rng() * REGEXP_FLAGS.length)]); } // (lane hs-cov-newcode) one of the file's own patterns or one that matches every text, none, one letter or any character
       // an Error whose `cause` is another Error, `chain` links at most: the links a unit walks through `.cause`; the last
       // link has no cause (the option bag is omitted, so `'cause' in e` is false there)
       case 'error': { const n = pick([0, 1, 2, 3, spec.chain ?? 6], () => Math.floor(rng() * ((spec.chain ?? 6) + 1))); let e; for (let i = n; i >= 0; i--) { const m = gen({ kind: 'string' }, depth + 1, env, `${path}.cause${i}.message`); e = e === undefined ? new Error(m) : new Error(m, { cause: e }); } return e; }

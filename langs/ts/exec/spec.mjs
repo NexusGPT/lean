@@ -1,7 +1,7 @@
 // Lane B input specs: for one unit (a top-level function or Class.method), the shape of each parameter as the
 // TypeScript checker sees it, so inputs can be generated without reading the body.
 //   {kind:'number'|'string'|'boolean'|'bigint'|'null'|'undefined'|'literal'(values)|'array'(of)|'tuple'(items)
-//    |'record'(fields:{name:{spec,optional}})|'union'(options)|'opaque'|'function'(arity)|'set'(of)|'map'(key,value)|'date'}
+//    |'record'(fields:{name:{spec,optional}})|'union'(options)|'opaque'|'function'(arity)|'set'(of)|'map'(key,value)|'date'|'regexp'}
 // Usage: node spec.mjs <file.ts> --unit <name> [--project <tsconfig>|--no-project]   -> JSON on stdout
 import { ts, loadProgram, topLevelFunctions, primitiveBrand, installedDeclaration } from '../common.mjs';
 import { hookTable, hookRecordSpec } from '../hooks.mjs';
@@ -135,6 +135,9 @@ export function specOf(file, unitName, opts = {}) {
       if (name === 'Map' || name === 'ReadonlyMap') { const [k, v] = checker.getTypeArguments(t); return { kind: 'map', key: spec(k, depth + 1), value: spec(v, depth + 1) }; }
       if (['AsyncIterable', 'AsyncIterableIterator', 'AsyncGenerator'].includes(name)) return { kind: 'async-iterable', of: spec(checker.getTypeArguments(t)[0], depth + 1) };
       if (name === 'Date') return { kind: 'date' };
+      // (lane hs-cov-newcode, design/hs-cov-newcode.md) the platform's RegExp is a pattern, drawn as one (gen.mjs): read as
+      // a record its `exec`/`test` are handles, so no match is ever found or missed. LEAN_BREAK=hs-cov-newcode-regexp: a record
+      if (name === 'RegExp' && !broken('hs-cov-newcode-regexp') && (t.symbol?.declarations ?? []).length && t.symbol.declarations.every((d) => d.getSourceFile().isDeclarationFile)) return { kind: 'regexp' };
       if (name === 'Promise') return { kind: 'promise', of: spec(checker.getTypeArguments(t)[0], depth + 1) };
       const sigs = checker.getSignaturesOfType(t, ts.SignatureKind.Call);
       if (sigs.length) return { kind: 'function', arity: sigs[0].getParameters().length, returns: spec(sigs[0].getReturnType(), depth + 1) }; // what a call of it answers

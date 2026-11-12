@@ -29,3 +29,21 @@ pool shift on a unit that parses no URL): the rule only adds the strings when a 
 
 Pair: tests/new-unit-test.mjs `hs-cov-newcode-url-callees` (fixture url-callees.ts StatusClient.settingsStatus: base
 0 of 2 statements, 1 case; with the rule 2 of 2, 3 cases). LEAN_BREAK=hs-cov-newcode-url-callees.
+
+## Rule 2: the platform's RegExp is drawn as patterns
+
+What was wrong. A parameter typed by the platform's RegExp was read as a record (spec.mjs recordSpec): its `exec` and
+`test` are methods, so the draw was an object of handles, the test stubbed `exec` and asserted lean's answers to it, and a
+unit whose path turns on a match (`const match = re.exec(label); if (match === null) ...`) met the world, not a match
+(react#36944 highlightLabel: `fault arg1.exec`, 4 of 6 statements, below the bar).
+
+The rule. The platform's RegExp (its declarations all in declaration files) is the kind `regexp`, as Date is `date`:
+gen.mjs draws one of the file's own patterns (spec.regexes) or one of REGEXP_PATTERNS (every text, one letter, any
+character, the empty text, a word) with one of the flags '', 'i', 'g'; declared.mjs admits a RegExp and its edge values
+are the pattern every text matches and one none does. The writer prints a RegExp as its literal (toSource `$regex`).
+
+What would prove it wrong. A unit that reads a RegExp member lean's patterns lack (a named group, `sticky`), now never
+taking that branch where a handle took both: the census of the 38 and the unit runs are read for it.
+
+Pair: tests/new-unit-test.mjs `hs-cov-newcode-regexp` (fixture pattern.ts highlight: base stubs `input_arg1.exec`;
+with the rule `highlight("a", /(?:)/)` and the like, 6 of 6). LEAN_BREAK=hs-cov-newcode-regexp.
