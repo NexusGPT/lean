@@ -1155,6 +1155,15 @@ async function prWorker(opts) {
         if (caller) callerRows.set(task, row); else { rows[index] = row; commitNested(false); }
         if (key && row.coverage === 'checked' && row.certificate) writeCache(cacheFile, { key, context, row });
       };
+      // (lane hs-hunk-witness) a WITNESS row of lane B (the lint's refused units and the checked ones alike) whose run left
+      // a hunk with no witness waits for the hunk pass (hunkPass, below); any other row is saved now
+      const saveOrHold = (row) => {
+        if (row.verdict === 'WITNESS' && !caller && baseFile && headFile && !entry.component && !broken('hs-hunk-witness')) {
+          let open = []; try { open = openHunks(row, fs.readFileSync(baseFile, 'utf8'), fs.readFileSync(headFile, 'utf8')); } catch { /* no texts: no pair */ }
+          if (open.length) { heldRows.push({ row, save, open, entry, u, baseFile, headFile }); return; }
+        }
+        save(row);
+      };
       if (rows.stop.reason === 'none') {
         if (unitBudget !== null && rows.stop.reached >= unitBudget) rows.stop.reason = 'unit-budget';
         else if (timeBudget !== null && clock.over(timeBudget)) rows.stop.reason = clock.stopReason('time-budget', timeBudget);
@@ -1238,7 +1247,7 @@ async function prWorker(opts) {
         const open = !['WITNESS', 'NEW', 'REFUSE'].includes(b.verdict) && !b.bound?.library?.defects?.length && !b.bound?.frontEnd?.handlers?.defects?.length;
         const correspondence = broken('hs-budget-correspondence-after') ? early : open ? corresponding() : null;
         const proof = correspondence?.status === 'decided-equal' && open;
-        save({ file: rel, unit: u.name, lines: [u.start, u.end], coverage: proof ? 'checked' : `refused:${u.findings[0].rule}`, verdict: scope.has(u.name) || scope.has(`${rel}:${u.name}`) ? 'IN-SCOPE' : proof ? 'PASS-proved' : b.verdict, ...(proof ? { certificate: { ...correspondence.certificate, identity: rows.identity, lanes: { ...correspondence.certificate.lanes, B: certificateLaneB(b) } } } : {}), ...(proof ? {} : { certificate: basicCertificate({ B: { verdict: b.verdict, reason: b.reason ?? null, bound: b.bound ?? null, ...(b.record ? { record: b.record } : {}) } }) }), laneB: b.verdict, laneA: proof ? 'PASS-proved' : null, witness: b.witnesses?.[0] ?? null, ...(b.verdict === 'WITNESS' ? { witnesses: siteWitnesses(b.witnesses) } : {}), reason: proof ? null : b.reason ? (b.verdict === 'PASS-bounded' ? `${b.reason}; ${u.findings[0].msg}` : b.reason) : u.findings[0].msg, advice: proof ? [] : u.findings.slice(0, 8).map((x) => ({ line: x.line, rule: x.rule, msg: x.msg, do: x.advice })), ...(b.candidateOnly && b.records && !broken('findings-records') ? { records: b.records } : {}) }); // a unit the parent does not hold keeps its records under a lint finding too (lane w9k): the finding is an equality question, the records are not
+        saveOrHold({ file: rel, unit: u.name, lines: [u.start, u.end], coverage: proof ? 'checked' : `refused:${u.findings[0].rule}`, verdict: scope.has(u.name) || scope.has(`${rel}:${u.name}`) ? 'IN-SCOPE' : proof ? 'PASS-proved' : b.verdict, ...(proof ? { certificate: { ...correspondence.certificate, identity: rows.identity, lanes: { ...correspondence.certificate.lanes, B: certificateLaneB(b) } } } : {}), ...(proof ? {} : { certificate: basicCertificate({ B: { verdict: b.verdict, reason: b.reason ?? null, bound: b.bound ?? null, ...(b.record ? { record: b.record } : {}) } }) }), laneB: b.verdict, laneA: proof ? 'PASS-proved' : null, witness: b.witnesses?.[0] ?? null, ...(b.verdict === 'WITNESS' ? { witnesses: siteWitnesses(b.witnesses) } : {}), reason: proof ? null : b.reason ? (b.verdict === 'PASS-bounded' ? `${b.reason}; ${u.findings[0].msg}` : b.reason) : u.findings[0].msg, advice: proof ? [] : u.findings.slice(0, 8).map((x) => ({ line: x.line, rule: x.rule, msg: x.msg, do: x.advice })), ...(b.candidateOnly && b.records && !broken('findings-records') ? { records: b.records } : {}) }); // a unit the parent does not hold keeps its records under a lint finding too (lane w9k): the finding is an equality question, the records are not
         return;
       }
       if (scope.has(u.name) || scope.has(`${rel}:${u.name}`)) {
@@ -1256,12 +1265,7 @@ async function prWorker(opts) {
       if (res.verdict !== 'PASS-proved' && res.verdict !== 'WITNESS') {
         try { const f = lintFile(headFile, [[u.start, u.end]], entry.keyReading?.checker ? { loaded: entry.keyReading } : { project }); row.advice = f.slice(0, 8).map((x) => ({ line: x.line, rule: x.rule, msg: x.msg, do: x.advice })); } catch { /* none */ }
       }
-      // (lane hs-hunk-witness) a witnessed unit whose run left a hunk with no witness waits for the hunk pass (below)
-      if (res.verdict === 'WITNESS' && baseFile && headFile && !entry.component && !broken('hs-hunk-witness')) {
-        let open = []; try { open = openHunks(row, fs.readFileSync(baseFile, 'utf8'), fs.readFileSync(headFile, 'utf8')); } catch { /* no texts: no pair */ }
-        if (open.length) { heldRows.push({ row, save, open, entry, u, baseFile, headFile }); return; }
-      }
-      save(row);
+      saveOrHold(row);
     };
     // (lane hs-hunk-witness, design/hs-hunk-witness.md) the hunk pass: after every unit of the run, for each witnessed unit
     // whose run left hunks with no witness (exec/hunk-pairs.mjs openHunks), lane B on the head with one such hunk put back

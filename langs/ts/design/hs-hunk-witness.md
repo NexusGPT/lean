@@ -32,7 +32,7 @@ WITNESS; those hold 510 hunks, 377 with no witness, in 87 units (uncovered hunks
 
 ## The rule
 
-pr.mjs, `hunkPass`, exec/hunk-pairs.mjs. A WITNESS row whose run's record of its hunks (`certificate.lanes.B.bound.hunks`,
+pr.mjs, `hunkPass`, `saveOrHold`, exec/hunk-pairs.mjs. A WITNESS row of lane B (a checked unit's or a lint-refused unit's) whose run's record of its hunks (`certificate.lanes.B.bound.hunks`,
 design/w9cw-hunk-witnesses.md) leaves a hunk without a witness waits until every unit of the run is done. Then, for each
 such hunk H whose two texts differ past comments and blanks (`openHunks`), at most `HUNK_PAIRS` (4) per unit: lane B runs
 the head with H put back to its parent text (`revertedHead`, the other hunks as in the head) against the head, within
@@ -54,6 +54,9 @@ LEAN_BREAK=hs-hunk-witness: no hunk pass, as before.
   `>= 10`, an order of ten). Lane B's input 0 is an order of ten (21 against 35), attributed to the price by reversion
   at the site; the fee's hunk had none. With the rule: the fee's pair witnesses the order of ten (head without the hunk
   31, head 35) at hunk 13. Under the break: no hunk-pair witness (red, measured).
+- `hunk_pair_refused`: the masked pair in a unit the lint refuses (`this: unknown`, rule this-param): lane B runs in
+  pr.mjs's refused branch (runPair), the branch svelte#17728~h1's unit takes. The first commit (cb8e71419f) held only the
+  checked branch's rows: red there (no hunk-pair witness, measured), green with both branches held (`saveOrHold`).
 - `hunk_pair_inert`: the fee's test written the other way round (`10 < o.qty`): its pair is PASS-bounded ("the records
   agree on the 25 input(s) that complete line 13") and the row keeps no second finding.
 
