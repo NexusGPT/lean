@@ -2669,22 +2669,42 @@ async function runPairOnce(opts) {
   // make is replayed on both sides as an input before any drawn one, admitted whatever the declared types say. The
   // observation takes a share of the unit's CPU bound. LEAN_BREAK=w9cz-observed: no test is found or run;
   // LEAN_BREAK=w9cz-observed-replay: the calls are recorded (bound.observed) but none is replayed
-  let observed = { calls: [], files: [], found: { direct: 0, transitive: 0, pr: 0, recorded: 0 }, cpuMs: 0 };
-  if (!broken('w9cz-observed')) {
+  // (lane hs-inputs-additive, design/hs-inputs-additive.md) the observed calls are an added source: they run after the
+  // draws, the input search, the world search and the hunk sequences, which run as they do with no observation (the same
+  // inputs, numbers, seeds and clock), in a phase of their own (lateInputs below), so they add inputs and sites and never
+  // take a draw's, the search's start or its CPU. LEAN_BREAK=hs-inputs-additive: the observation first, as before
+  const additive = !broken('hs-inputs-additive'), lateInputs = { ran: 0 };
+  let observed = { calls: [], files: [], found: { direct: 0, transitive: 0, pr: 0, recorded: 0 }, cpuMs: 0 }, ownFiles = null;
+  const observePhase = async (budgetMs) => {
     step('observed');
-    try { observed = await observeCalls({ parent, candidate, unit, aliases: opts.candidateAlias ? [opts.candidateAlias] : [], prTests: opts.tests ?? [], seed, ms, project, maxCalls: n, budgetMs: unitSecondsValue(opts.unitSeconds) * 1000 * OBSERVED_SHARE }); }
+    try { observed = await observeCalls({ parent, candidate, unit, aliases: opts.candidateAlias ? [opts.candidateAlias] : [], prTests: opts.tests ?? [], seed, ms, project, maxCalls: n, budgetMs }); }
     catch (e) { observed = { ...observed, error: String(e && e.message).slice(0, 200) }; }
-  }
+    ownFiles = observed.files; // (lane hs-inputs-additive) the files lean's own observation recorded calls from: the templates' filter, whatever source later takes the observation's place
+  };
+  if (!broken('w9cz-observed') && !additive) await observePhase(unitSecondsValue(opts.unitSeconds) * 1000 * OBSERVED_SHARE);
   // (lane hs-fixture-inputs, design/hs-fixture-inputs.md) the calls of the unit the package's test files write (fixtures.mjs
   // call templates), each an input after the observed calls and before the draws: draw t (the t-th generated draw, past the
   // enumerated heaps) with the template's literal arguments laid over it (gen.mjs applyCallTemplate): a test file the
   // observation could not run (a module it cannot load, a dialect the runner model lacks) still gives its calls' literals;
   // a file the observation ran and recorded calls from gives none (its calls are replayed by value, the observed calls)
-  const replayed = broken('w9cz-observed-replay') ? [] : observed.calls;
-  const templateCalls = (() => { if (!spec.fixtures?.calls?.length) return []; let guard = new Set(); try { guard = guardLiterals(candidate, unit, changedLines(fs.readFileSync(parent, 'utf8'), fs.readFileSync(candidate, 'utf8')).candidate); } catch { /* no changed line read: harvest order */ } const ran = new Set(observed.files.filter((f) => f.calls > 0).map((f) => path.resolve(f.file))); return templateInputs({ ...spec.fixtures, calls: spec.fixtures.calls.filter((c) => !ran.has(path.resolve(c.file))) }, guard, Math.min(FIXTURE_CALLS, Math.max(0, n - replayed.length))).map((c, t) => ({ template: c.args, from: c.from, draw: heaps.builders.length + t })); })(); // the calls of the branch the change sits in first (fixtures.mjs guardLiterals)
-  const observedCalls = [...replayed, ...templateCalls], k = observedCalls.length; // inputs 0..k-1 are the observed calls (then the templates); input i >= k is drawn input i - k, seeded as before
-  const drawnIndex = (i) => i - k;
-  const observedTag = (i) => (observedCalls[i].template ? { file: observedCalls[i].from, test: 'call template' } : { file: observedFile(observed.calls[i].file), test: observed.calls[i].test, ...(observed.calls[i].handles ? { handles: true } : {}) });
+  let replayed = broken('w9cz-observed-replay') ? [] : observed.calls; // (lane hs-inputs-additive) filled by the late phase
+  const templatesOf = (more = false) => { if (!spec.fixtures?.calls?.length) return []; let guard = new Set(); try { guard = guardLiterals(candidate, unit, changedLines(fs.readFileSync(parent, 'utf8'), fs.readFileSync(candidate, 'utf8')).candidate); } catch { /* no changed line read: harvest order */ } const ran = new Set((additive && ownFiles ? ownFiles : observed.files).filter((f) => f.calls > 0).map((f) => path.resolve(f.file))); return templateInputs({ ...spec.fixtures, calls: spec.fixtures.calls.filter((c) => ran.has(path.resolve(c.file)) === more) }, guard, Math.min(FIXTURE_CALLS, Math.max(0, n - (additive ? 0 : replayed.length)))).map((c, t) => ({ template: c.args, from: c.from, draw: heaps.builders.length + (more ? FIXTURE_CALLS : 0) + t })); }; // (lane hs-inputs-additive) more: the templates of the files the observation recorded calls from, a source of their own on top (the observation never cuts the templates) // the calls of the branch the change sits in first (fixtures.mjs guardLiterals)
+  // (lane hs-inputs-additive) the templates follow the observed calls in the late phase, as they followed them before the
+  // draws: the files the observation recorded calls from give none, so they are read after it; their count is never cut
+  // by the calls (n calls replayed first left no template at all)
+  let templateCalls = additive ? [] : templatesOf(), moreTemplates = [];
+  // (lane hs-inputs-additive) input j is drawn input j, and input n + q the q-th call the repository's tests give (the
+  // observed calls, then the call templates), replayed in the late phase past the draws and the searches and seeded as
+  // when it was input q (seedOf). Under LEAN_BREAK=hs-inputs-additive inputs 0..k-1 are those calls and input k + j is
+  // drawn input j, as before
+  const frontCalls = additive ? [] : [...replayed, ...templateCalls], k = frontCalls.length;
+  let lateCalls = [];
+  const callOf = (i) => (i < k ? frontCalls[i] : i >= n + k ? lateCalls[i - n - k] ?? null : null);
+  const drawnIndex = (i) => (callOf(i) ? -1 : i - k);
+  const observedTag = (i) => { const c = callOf(i); return c.template ? { file: c.from, test: 'call template' } : { file: observedFile(c.file), test: c.test, ...(c.handles ? { handles: true } : {}) }; };
+  const lateBase = additive ? n + k : 0; // the input number of the first observed call
+  const lateAt = (calls) => (calls.length && lateCalls.includes(calls[0]) ? lateCalls.indexOf(calls[0]) : 0), lateRan = (calls) => Math.max(0, Math.min(calls.length, lateInputs.ran - lateAt(calls))); // where a late source's calls begin among the late inputs, and how many of them ran
+  const seedOf = (i) => (additive && i >= lateBase ? i - lateBase : i); // (lane hs-inputs-additive) the q-th observed call is seeded n + q, as when it was input q: its world answers are the ones it had
   const observedFile = (f) => (f ? path.relative(findRoot(candidate), f) : null);
   const classesOf = (env) => { const m = new Map(env.loadedClasses ?? []); for (const [name, C] of Object.entries(env.instanceClasses ?? {})) if (typeof C === 'function') m.set(name, C); return m; }; // the side's classes by name: the loader's (loadInner), the module's own instanceof operands first
   // the input search (search.mjs): on unless LEAN_SEARCH=0 or --no-search; with it lane B reaches for the unit's changed
@@ -2917,7 +2937,7 @@ async function runPairOnce(opts) {
     const sides = {};
     const j = drawnIndex(i); // (lane w9cz) the drawn index; an observed input (j < 0) is seeded past the drawn ones
     for (const [name, file] of files) {
-      const env = new Environment(seed * 7919 + (j >= 0 ? j : n + i));
+      const env = new Environment(seed * 7919 + (j >= 0 ? j : n + seedOf(i)));
       env.shapes = spec;
       // (lane hs-pair-typed-drives) a function the unit hands out in what it returns is driven on arguments drawn by its
       // declared parameter types, as the candidate-only path drives it (new-unit.mjs handedDraws; run.mjs driveOne): the
@@ -2947,12 +2967,12 @@ async function runPairOnce(opts) {
       try {
         if (j >= 0) inputs = plan.draw(j, env);
         else { // (lane w9cz) an observed call: its values revived on this side, its receiver's fields set on the side's receiver, the world entered as for a draw
-          const call = observedCalls[i], classes = classesOf(env);
-          if (call.template) inputs = applyCallTemplate(plan.draw(call.draw, env), spec, call.template, makeRng(seed * 7919 + n + i)); // (lane hs-fixture-inputs) a test's call written in its file: a draw with its literal arguments
+          const call = callOf(i), classes = classesOf(env);
+          if (call.template) inputs = applyCallTemplate(plan.draw(call.draw, env), spec, call.template, makeRng(seed * 7919 + n + seedOf(i))); // (lane hs-fixture-inputs) a test's call written in its file: a draw with its literal arguments
           else {
           inputs = reviveCall(call, env, spec, i, classes);
           if (spec.isMethod && call.this && u.receiver) fillReceiver(u.receiver, call.this, env, `obs#${i}`, classes);
-          enterWorld(env, spec, n + i, inputs);
+          enterWorld(env, spec, n + seedOf(i), inputs);
           }
         }
       } catch (e) { if (e instanceof BudgetError) { harnessAsk = `input ${i}: budget: ${e.message}`; break; } throw e; }
@@ -2960,7 +2980,7 @@ async function runPairOnce(opts) {
       const typed = recipe?.changes.length && !broken('w9l-typed') ? spec.params.every((p, k) => k >= inputs.length || fits(p.spec, inputs[k], spec.defs, 0, true)) : false; // a search's change keeps a draw its declared types admit admitted: each leaf fits its own type, the whole value must still fit (a tag set to another member of a union whose fields it then lacks is no input of the type)
       if (recipe && !applyRecipe(inputs, recipe, Object.assign((at, sp) => { const p = at.map((k, q) => (q === 0 ? `arg${k}` : typeof k === 'number' ? `[${k}]` : `.${k}`)).join(''); return env.fake(p, sp, standInShape(sp)); }, { instance: (cls) => classAnswer(env, cls) }))) { harnessAsk = `search: a change of input ${i} did not apply`; break; } // (lane hs-search-depth) a `handle` change: a fresh handle at the leaf's path, as gen.mjs draws a service; (lane hs-planted-reach) an `instance` change: an instance of the class in this side's realm (fake.mjs classAnswer)
       if (typed && !spec.params.every((p, k) => k >= inputs.length || fits(p.spec, inputs[k], spec.defs, 0, true))) { harnessAsk = `search: a change of input ${i} leaves its declared type`; break; } // the first inputs are the enumerated small heaps (stage 2: every sharing and cycle of the record shapes over a pool of two objects per shape, one input per non-isomorphic graph), then the i-th seeded input set, which may share objects between positions of one shape (stage 1)
-      if (name === 'parent' && plan.signature?.total) { const extra = parentDraws(plan.signature, seed, j >= 0 ? j : n + i, env), call0 = u.call; u.call = (args) => call0(mappedArgs(plan.signature, args, extra)); } // (lane hs-signature-pair) the parent's call takes its own arguments, derived by name from the input (gen.mjs signatureMap); the input both sides are observed on stays the candidate's
+      if (name === 'parent' && plan.signature?.total) { const extra = parentDraws(plan.signature, seed, j >= 0 ? j : n + seedOf(i), env), call0 = u.call; u.call = (args) => call0(mappedArgs(plan.signature, args, extra)); } // (lane hs-signature-pair) the parent's call takes its own arguments, derived by name from the input (gen.mjs signatureMap); the input both sides are observed on stays the candidate's
       env.factLog = aside ? {} : factSides[name]; // from here the side's call sites are recorded (callee-trace.mjs): the unit's run, never its load or its draw
       env.argPool = inputs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake); // handles the unit was handed: a generated key or member may be one of them
       sides[name] = { env, unit: u, state: exportsObj.__lean_state, inputs, args: snapshot(env, inputs), drawn: renderDrawn(inputs), ...(j < 0 ? { observed: observedTag(i) } : { nextInputs: () => inputsFor(spec, seed, j + 1, env, 'next') }) }; // the input as drawn, rendered before either side runs: the witness's args (a call may write its arguments); (lane w9cz) an observed input names its test; (lane w9du) nextInputs: the arguments of the draw after this one, a hook's next render (rerenderHook)
@@ -2989,36 +3009,38 @@ async function runPairOnce(opts) {
   }
   const unitMsAll = unitSecondsValue(opts.unitSeconds) * 1000; let drawCpu = 0, drawCount = 0; // (lane w9fd) a draw's measured CPU: the searches past a witness start only with two draws' worth left
   const extra = extraDraws(opts, () => boundNow() > unitMsAll * REACH_CEILING); // (lane w9fd2) the ceiling in the worker's own CPU, as the harness's bound counts it: lean's reading of the project before the unit began is inside it
-  try { for (let i = 0; i < n + k; i++) { // past the first witness, an error escaping an input ends the draws, never the WITNESS; (lane w9cz) the k observed calls come first
-    if (!treeDone && extra.over(diffs)) { if (!sawJsx) break; treeDone = true; } // past the first witness the draws look for further sites, within their share of the unit's time
+  // one input on both sides (a draw, a call template, an observed call): null to go on, STOP to end the draws, or the
+  // verdict (a render-impure REFUSE) (lane hs-inputs-additive: the draws' body, shared with the late phase)
+  const STOP = Symbol('stop');
+  const runInput = async (i) => {
     const d0 = boundNow();
     step('lane B', i); let sides = await mountSides(i);
-    if (harnessAsk) break;
+    if (harnessAsk) return STOP;
     let [oP, oC] = await observeBoth(sides, !treeDone);
     for (let x; !harnessAsk && (x = freeThrown(oP) ?? freeThrown(oC));) { runFree.add(x); sides = await mountSides(i); if (!harnessAsk) [oP, oC] = await observeBoth(sides, !treeDone); } // a name the host sets (sharedFreeReads): the input once more with it set
     drawCpu += boundNow() - d0; drawCount++;
-    if (harnessAsk) break;
+    if (harnessAsk) return STOP;
     if (!treeDone && (oP.harness === 'stack overflow' || oC.harness === 'stack overflow' || oP.harness === 'timeout' || oC.harness === 'timeout')) { // the stop may be the recorder's: once more without it, on fresh environments; a second stop stands
-      recorderRetries++; sides = await mountSides(i); if (harnessAsk) break; [oP, oC] = await observeBoth(sides, false);
+      recorderRetries++; sides = await mountSides(i); if (harnessAsk) return STOP; [oP, oC] = await observeBoth(sides, false);
     }
-    const j = drawnIndex(i), family = j < 0 ? (observedCalls[i]?.template ? 'call template' : 'observed call') : j < heaps.builders.length ? 'enumerated heaps' : knownInput(spec, j) ? 'listed values' : spec.shaped && j - heaps.builders.length - knownLength(spec) < walkLength(spec) ? 'boundary walk' : 'seeded type-directed draw';
+    const j = drawnIndex(i), family = j < 0 ? (callOf(i)?.template ? 'call template' : 'observed call') : j < heaps.builders.length ? 'enumerated heaps' : knownInput(spec, j) ? 'listed values' : spec.shaped && j - heaps.builders.length - knownLength(spec) < walkLength(spec) ? 'boundary walk' : 'seeded type-directed draw';
     const drawnRecord = witnessRecord({ seed, leanHead: opts.recordHead ?? 'unknown', input: i, sides, invocation: { kind: 'call', isMethod: spec.isMethod, isStatic: spec.isStatic, accessor: spec.accessor ?? null } });
     unitRecord.draws.push({ ...drawSummary(drawnRecord), family, completion: { parent: oP.harness ?? (oP.impure ? 'impure' : 'observed'), candidate: oC.harness ?? (oC.impure ? 'impure' : 'observed') } });
     for (const p of unitRecord.drawDomain.parameters) { p.count++; p.families[family] = (p.families[family] ?? 0) + 1; }
-    if (treeDone && (oP.harness || oC.harness || oP.impure || oC.impure)) break; // past the tree layer's witnesses the run only feeds the styles layer: a stop there ends it
+    if (treeDone && (oP.harness || oC.harness || oP.impure || oC.impure)) return STOP; // past the tree layer's witnesses the run only feeds the styles layer: a stop there ends it
     if ((sides.parent.sawJsx || sides.candidate.sawJsx) && oP.outcome && oC.outcome && Object.hasOwn(oP.outcome, 'returned') && Object.hasOwn(oC.outcome, 'returned')) styles.add(i, oP.outcome.returned, oC.outcome.returned);
-    if (treeDone) continue;
+    if (treeDone) return null;
     if (sides.parent.sawJsx || sides.candidate.sawJsx) sawJsx = true;
     if (oP.impure || oC.impure) return { verdict: 'REFUSE', kind: 'render-impure', unit, side: oP.impure ? 'parent' : 'candidate', input: i, ...drawnOf(sides), renders: (oP.impure ?? oC.impure), reason: `render-impure: the ${oP.impure ? 'parent' : 'candidate'} renders two different trees or request traces from the same state (Rules of React: a render is pure)`, bound: { n, seed, ms } };
-    if (oP.harness === 'timeout' || oC.harness === 'timeout') { skipped.push(i); timeoutAt ??= (oP.harness === 'timeout' ? oP.at : oC.at) ?? null; if (oP.harness !== oC.harness) oneSided.push({ input: i, side: oP.harness ? 'parent' : 'candidate' }); continue; } // a side did not return within the limit (an unbounded loop, often on an aliased input): a timeout proves nothing, so the input is skipped; the other inputs still run, a witness among them counts, and no witness is ASK when only one side timed out
-    if (oP.harness === 'stack overflow' && oC.harness === 'stack overflow') { skipped.push(i); continue; } // both sides exhausted the call stack on this input, with and without the recorder: the input proves nothing
+    if (oP.harness === 'timeout' || oC.harness === 'timeout') { skipped.push(i); timeoutAt ??= (oP.harness === 'timeout' ? oP.at : oC.at) ?? null; if (oP.harness !== oC.harness) oneSided.push({ input: i, side: oP.harness ? 'parent' : 'candidate' }); return null; } // a side did not return within the limit (an unbounded loop, often on an aliased input): a timeout proves nothing, so the input is skipped; the other inputs still run, a witness among them counts, and no witness is ASK when only one side timed out
+    if (oP.harness === 'stack overflow' && oC.harness === 'stack overflow') { skipped.push(i); return null; } // both sides exhausted the call stack on this input, with and without the recorder: the input proves nothing
     if ((oP.harness === 'stack overflow' && !oC.harness) || (oC.harness === 'stack overflow' && !oP.harness)) { // one side recursed past the stack where the other returned: the thrown RangeError is that side's outcome (SEMANTICS item 1), observed on the same stack without the recorder
       const side = oP.harness ? 'parent' : 'candidate';
       const w0 = { input: i, ...drawnOf(sides), parent: oP, candidate: oC, where: { field: 'outcome', note: `the ${side} exceeded the call stack (RangeError); the other side returned` } }, at0 = await attributionFor(sides, { i, oC }, [w0.where]);
-      if (keepSite(at0(w0))) { extra.full = true; if (!sawJsx) break; treeDone = true; }
-      continue;
+      if (keepSite(at0(w0))) { extra.full = true; if (!sawJsx) return STOP; treeDone = true; }
+      return null;
     }
-    if (oP.harness || oC.harness) { harnessAsk = `input ${i}: ${oP.harness ? 'parent ' + oP.harness : 'candidate ' + oC.harness}`; break; }
+    if (oP.harness || oC.harness) { harnessAsk = `input ${i}: ${oP.harness ? 'parent ' + oP.harness : 'candidate ' + oC.harness}`; return STOP; }
     states.push({ input: i, args: sides.parent.drawn, ...(sides.parent.observed ? { observed: sides.parent.observed } : {}), ...(sides.parent.sawJsx && oP.outcome && Object.hasOwn(oP.outcome, 'returned') ? { tree: oP.outcome.returned } : {}) }); // the state reached on input i, as both sides started it
     { const b = bridgeCounts(sides.parent.env); b.calls.forEach((x) => bridgeSeen.calls.add(x)); b.callbacks.forEach((x) => bridgeSeen.callbacks.add(x)); }
     const stopped = atGuard(oP, sides.parent) && atGuard(oC, sides.candidate);
@@ -3039,9 +3061,14 @@ async function runPairOnce(opts) {
       else if (via) (diffs.unloadable ??= []).push({ input: i, ...via });
       else { // one witness per site (exec/sites.mjs), a site for each field this input differs on at its own statement; a rendered unit keeps running for the styles layer
         const drawn = drawnOf(sides), reached = probes ? reachedOf(drawHits.at(-1)?.hits) : null, wheres = fieldDifferences(oP, oC), at = await attributionFor(sides, { i, oC }, wheres);
-        if (wheres.some((where, j) => keepSite(at({ input: i, ...drawn, parent: oP, candidate: oC, where, ...(reached ? { reached } : {}) }), j > 0))) { extra.full = true; if (!sawJsx) break; treeDone = true; }
+        if (wheres.some((where, j) => keepSite(at({ input: i, ...drawn, parent: oP, candidate: oC, where, ...(reached ? { reached } : {}) }), j > 0))) { extra.full = true; if (!sawJsx) return STOP; treeDone = true; }
       }
     } else { const u = undrivenOf(oP) ?? undrivenOf(oC); if (u) (diffs.undriven ??= []).push({ input: i, reasons: [u] }); } // equal, with a callback lean could not drive: the gap is carried
+    return null;
+  };
+  try { for (let i = 0; i < n + k; i++) { // past the first witness, an error escaping an input ends the draws, never the WITNESS; the k calls before the draws come first
+    if (!treeDone && extra.over(diffs)) { if (!sawJsx) break; treeDone = true; } // past the first witness the draws look for further sites, within their share of the unit's time
+    const r = await runInput(i); if (r === STOP) break; if (r) return r;
   } } catch (e) { if (!extra.past) throw e; extra.error = `${crumb.phase} input ${crumb.input}: ${String(e && e.message).slice(0, 160)}`; }
   // the branch-guided input search (search.mjs, design/w3c-search-inputs.md): the draws agreed and reached the body; a
   // changed input runs both sides as a draw does, and a difference is a WITNESS only when a second run on fresh
@@ -3050,6 +3077,7 @@ async function runPairOnce(opts) {
   // line: what a bounded PASS says nothing of (pr.mjs reachRow reads them)
   const notReachedOf = (plan, hit) => plan.statements.filter((t) => !hit(t)).map((t) => { const x = plan.statementOf(t); return { side: x.side, line: x.line }; });
   let searchSummary = null, searchResume = null; // searchResume: the stalled search's state (search.mjs resume), for the unreached targets' turns below
+  let baseUnreached = null, lateUnreached = null; const lateReached = new Set(); const baseHits = () => (additive ? drawHits.filter((x) => x.input < lateBase) : drawHits); // (lane hs-inputs-additive) the targets the search left, the runs of the inputs before the late phase; lateReached: the targets the late phase's inputs and searches reached
   // with reach (design/w9i-reach.md) the search runs past the draws' witnesses too, for the changed statements and
   // branches no draw reached, each divergence one more candidate site; past a witness within what is left of three
   // quarters of the unit's seconds, so the unit's bound never turns the WITNESS into an ASK
@@ -3058,7 +3086,9 @@ async function runPairOnce(opts) {
   // run and its replay), measured on the draws: a search started on a sliver overran the unit's bound by its first input
   // (n8n#42024~h3, killed at search input 0). LEAN_BREAK=w9fd-search-fit: any share above zero starts it, as before
   const meanDraw = drawCount ? drawCpu / drawCount : 0, fits = (left) => Math.min(left, broken('w9fd-search-fit') ? Infinity : unitMsAll * REACH_CEILING - boundNow()) > (diffs.length && !broken('w9fd-search-fit') ? 2 * meanDraw : 0); // (lane w9fd2) what is left under the absolute ceiling too
-  if (sPlan && !sPlan.error && (!diffs.length || reach) && searchLeft() && !extra.full && fits(searchMs) && !harnessAsk && !sawJsx) {
+  // the search's body (lane hs-inputs-additive): from the draws' runs over the plan's targets in the search's share, and
+  // in the late phase from the observed calls' runs over the targets the draws and the searches left, in that phase's share
+  const inputSearch = async (start, targets, maxMs, late = false) => {
     const pairOf = async (recipe) => { step('search', recipe.from); const sides = await mountSides(recipe.from, recipe); if (harnessAsk) { harnessAsk = null; return null; } const [oP, oC] = await observeBoth(sides, false); return { sides, oP, oC }; };
     const statusOf = ({ sides, oP, oC }) => { if (oP.harness || oC.harness || oP.impure || oC.impure) return 'skip'; if (JSON.stringify(oP) === JSON.stringify(oC)) return 'equal'; return undecidedDrives(oP, oC) || unloadableOnly(oP, oC, sides) ? 'equal' : 'diff'; };
     let unconfirmed = 0;
@@ -3083,22 +3113,26 @@ async function runPairOnce(opts) {
       return false;
     } : null;
     // the goals (design/w9cw-hunk-witnesses.md, rule 2): past a witness, the targets of the hunks with no witness yet go first
-    const un = new Set(unwitnessedHunks()), goals = diffs.length && hunkPlan === sPlan && !broken('hunk-objective') ? new Set(sPlan.targets.filter((t) => sPlan.hunksOfTarget(t).some((h) => un.has(h)))) : null;
+    const un = new Set(unwitnessedHunks()), goals = diffs.length && hunkPlan === sPlan && !broken('hunk-objective') ? new Set(targets.filter((t) => sPlan.hunksOfTarget(t).some((h) => un.has(h)))) : null;
     let r;
-    try { r = await searchInputs({ seed, targets: sPlan.targets, start: drawHits, run, changes, maxInputs: n, maxMs: searchMs, keep: !/\bkeep\b/.test(process.env.LEAN_SEARCH_BREAK ?? ''), onDiff, goals, proposed: sPlan.literals.proposals, statements: reach && sPlan.statements?.length ? sPlan.statements : null }); } // statements (lane hs-unit-cost): the turns' targets // proposed: the hunk proposals (design/w9dk-hunk-proposals.md)
+    try { r = await searchInputs({ seed, targets, start, run, changes, maxInputs: n, maxMs, keep: !/\bkeep\b/.test(process.env.LEAN_SEARCH_BREAK ?? ''), onDiff, goals, proposed: sPlan.literals.proposals, statements: reach && sPlan.statements?.length ? sPlan.statements : null }); } // statements (lane hs-unit-cost): the turns' targets // proposed: the hunk proposals (design/w9dk-hunk-proposals.md)
     catch (e) { if (!diffs.length) throw e; r = null; extra.error ??= `search: ${String(e && e.message).slice(0, 160)}`; } // past a witness an error ends the search, never the WITNESS
     const take = async (r) => {
       const { witness, recipe, ...rest } = r;
-      searchSummary = { ...rest, unconfirmed, changedLines: sPlan.changed, unreached: rest.unreached.map(sPlan.describe), ...(goals ? { goals: goals.size } : {}) };
-      if (reach) { const byDraws = new Set(drawHits.flatMap((x) => [...x.hits])), un = new Set(rest.unreached); searchSummary.statements = { targets: sPlan.statements.length, reachedByDraws: sPlan.statements.filter((t) => byDraws.has(t)).length, reached: sPlan.statements.filter((t) => !un.has(t)).length, notReached: notReachedOf(sPlan, (t) => !un.has(t)) }; }
+      const summary = { ...rest, unconfirmed, changedLines: sPlan.changed, unreached: rest.unreached.map(sPlan.describe), ...(goals ? { goals: goals.size } : {}) };
+      if (!late) baseUnreached = rest.unreached;
+      if (reach) { const byDraws = new Set((late ? start : baseHits()).flatMap((x) => [...x.hits])), un = new Set(rest.unreached); summary.statements = { targets: sPlan.statements.length, reachedByDraws: sPlan.statements.filter((t) => byDraws.has(t)).length, reached: sPlan.statements.filter((t) => !un.has(t)).length, notReached: notReachedOf(sPlan, (t) => !un.has(t)) }; }
+      if (late) { (lateInputs.searches ??= []).push(summary); lateUnreached = rest.unreached; } else searchSummary = summary; // (lane hs-inputs-additive) each late search has its own summary (bound.observed.late.searches)
       if (witness) {
         const w = { input: { source: 'search', ...recipeText(recipe) }, ...drawnOf(witness.sides), parent: witness.oP, candidate: witness.oC, where: { ...firstDifference(witness.oP, witness.oC), source: 'search' }, source: 'search', replayed: true };
         if (w.record) w.record.search = recipeText(recipe); // the record's input is draw `from` with these changes, not the plain draw
         diffs.push((await attributionFor(witness.sides, { i: recipe.from, recipe, oC: witness.oC }, [w.where]))(w));
       }
     };
-    if (r) { await take(r); if (r.resume) searchResume = { resume: r.resume, take }; }
-  } else if (sPlan) { const T = new Set(sPlan.targets ?? []), got = new Set(drawHits.flatMap((x) => [...x.hits].filter((h) => T.has(h)))); searchSummary = { source: 'search', stop: sPlan.error ? `plan: ${sPlan.error}` : diffs.length && !reach ? 'the draws differ' : harnessAsk ? 'harness stop' : sawJsx ? 'rendered unit' : extra.full ? `${WITNESS_SITES} sites held` : !searchLeft() ? 'every hunk witnessed' : 'no time left past the witness', targets: T.size, reachedByDraws: got.size, reached: got.size, tried: 0, ...(reach && sPlan.statements ? { statements: { targets: sPlan.statements.length, reachedByDraws: sPlan.statements.filter((t) => got.has(t)).length, reached: sPlan.statements.filter((t) => got.has(t)).length, notReached: notReachedOf(sPlan, (t) => got.has(t)) } } : {}) }; } // not searched: the branches the draws reached, for the before/after count
+    if (r) { await take(r); if (r.resume && !late) searchResume = { resume: r.resume, take }; }
+  };
+  if (sPlan && !sPlan.error && (!diffs.length || reach) && searchLeft() && !extra.full && fits(searchMs) && !harnessAsk && !sawJsx) await inputSearch(drawHits, sPlan.targets, searchMs);
+  else if (sPlan) { const T = new Set(sPlan.targets ?? []), got = new Set(drawHits.flatMap((x) => [...x.hits].filter((h) => T.has(h)))); searchSummary = { source: 'search', stop: sPlan.error ? `plan: ${sPlan.error}` : diffs.length && !reach ? 'the draws differ' : harnessAsk ? 'harness stop' : sawJsx ? 'rendered unit' : extra.full ? `${WITNESS_SITES} sites held` : !searchLeft() ? 'every hunk witnessed' : 'no time left past the witness', targets: T.size, reachedByDraws: got.size, reached: got.size, tried: 0, ...(reach && sPlan.statements ? { statements: { targets: sPlan.statements.length, reachedByDraws: sPlan.statements.filter((t) => got.has(t)).length, reached: sPlan.statements.filter((t) => got.has(t)).length, notReached: notReachedOf(sPlan, (t) => got.has(t)) } } : {}) }; } // not searched: the branches the draws reached, for the before/after count
   // the world search (search.mjs searchWorld, design/w9l-bounded-and-moves.md): the draws and the input search agree; an
   // input on which the changed lines' values differ had its difference masked by the world's answers after it: the same
   // input with other answers of the same menu, on both sides alike; a difference is a WITNESS only when a second run
@@ -3152,6 +3186,63 @@ async function runPairOnce(opts) {
   // TURNS_CEILING of the unit's allowance in the worker's process CPU, only with two draws' worth left (lane w9fd's fit),
   // each try with two of the search's own tries' worth left: the last tenth of the bound is the margin for the replay of
   // a witness and the records. LEAN_BREAK=hs-unreached-budget: the search ends at its bound
+  // (lane hs-inputs-additive, design/hs-inputs-additive.md) the late phase: the calls the repository's tests make (the
+  // observation, observed.mjs; the runner's recorded calls where pr.mjs gives them), an added source. It runs past the draws, the input search and the world search (for a
+  // rendered unit past the hunk sequences too), so they run as with no observation: the same inputs, numbers, seeds,
+  // starts and clock. Its share is its own, OBSERVED_SHARE of the unit's seconds, never past TURNS_CEILING of the
+  // allowance (the turns' own ceiling); the turns of the unreached targets take what it leaves, as they take what every
+  // phase before them leaves. In it: the observation, bounded by the share; each call replayed as an input past the draws
+  // (runInput, input n + k + q), while two draws' worth of the share is left; then the input search from those runs over
+  // the targets the draws and the search left, in what is left of the share. It runs while lane B may still buy something
+  // (no witness, or a hunk of the unit with none: searchLeft) and the sites are not full; past the cap a site of its is
+  // held only for a hunk with no witness (keepSite), so every site held before it stays held. A harness stop on an
+  // observed call ends the phase, never the unit (lateInputs.stop); a stop before it does not keep it from running
+  const procMs = () => ((u) => (u.user + u.system) / 1000)(process.cpuUsage());
+  const lateLeft = () => { const proc = procMs(), thread = boundNow(), allowance = unitMsAll + (broken('w9ee-reading-bound') ? 0 : crumb.reading * 1000) + crumb.timedOut * ms; return (allowance * TURNS_CEILING - proc) * Math.min(1, thread / Math.max(1, proc)); };
+  const latePhase = async () => {
+    if (!additive || broken('w9cz-observed') || process.env.LEAN_ADDED_SOURCES === '0' || extra.full) return null; // LEAN_ADDED_SOURCES=0: a measuring arm, the run with no added source (the draws as they are, the fixture harvest in them)
+    const t0 = boundNow(), share = Math.min(unitMsAll * OBSERVED_SHARE, lateLeft()), spent = () => boundNow() - t0;
+    lateInputs.share = Math.round(share);
+    if (!(share > 2 * meanDraw)) { lateInputs.stop = 'no time left for the observation'; return null; }
+    await observePhase(share);
+    replayed = broken('w9cz-observed-replay') ? [] : observed.calls; templateCalls = templatesOf(); moreTemplates = templatesOf(true);
+    // the late phase is additive too: its sources in the order they came to lean, each replayed and then searched from
+    // its own runs over the targets every source before it left, so a later source's runs never take an earlier one's
+    // search: the repository's tests' own calls, the call templates, and the runner's recorded calls (bound.observed.
+    // recorded: the calls of an own observation that recorded none)
+    const groups = observed.recorded ? [['template', templateCalls], ['template of an observed file', moreTemplates], ['recorded', replayed]] : [['observed', replayed], ['template', templateCalls], ['template of an observed file', moreTemplates]];
+    lateCalls = groups.flatMap(([, g]) => g);
+    lateInputs.observedMs = Math.round(spent());
+    const ask0 = harnessAsk; harnessAsk = null;
+    let left = null, q = 0;
+    try {
+      for (const [source, calls] of groups) {
+        if (!calls.length) continue;
+        const hits0 = drawHits.length, q1 = q + calls.length;
+        for (; q < q1; q++) {
+          if (spent() + 2 * meanDraw > share) { lateInputs.stop = 'its share'; break; }
+          const r = await runInput(lateBase + q); lateInputs.ran++;
+          if (r && r !== STOP) return r;
+          if (harnessAsk) { lateInputs.stopped = (lateInputs.stopped ?? 0) + 1; lateInputs.firstStop ??= harnessAsk; harnessAsk = null; } // a harness stop ends that input alone: each late input runs on fresh environments
+          if (extra.full) break;
+        }
+        for (const x of drawHits.slice(hits0)) for (const h of x.hits) lateReached.add(h);
+        if (q < q1 || extra.full) break;
+        if (sPlan && !sPlan.error && (!diffs.length || reach) && searchLeft() && !sawJsx && drawHits.length > hits0) {
+          left ??= (() => { const before = new Set(baseHits().flatMap((x) => [...x.hits])); return (baseUnreached ?? sPlan.targets).filter((t) => !before.has(t)); })();
+          const ms = share - spent();
+          if (left.length && fits(ms)) { lateUnreached = null; await inputSearch(drawHits.slice(hits0), left, ms, true); if (lateUnreached) { for (const t of left) if (!lateUnreached.includes(t)) lateReached.add(t); left = left.filter((t) => lateUnreached.includes(t)); } }
+          else (lateInputs.searches ??= []).push({ source, stop: left.length ? 'no time left in its share' : 'no target left' });
+          if (lateInputs.searches?.length) lateInputs.searches.at(-1).source = source;
+          if (extra.full) break;
+        }
+      }
+    } catch (e) { if (!diffs.length) throw e; extra.error ??= `late phase: ${String(e && e.message).slice(0, 160)}`; } // past a witness an error ends the phase, never the WITNESS
+    if (harnessAsk) lateInputs.stop = `a harness stop (${harnessAsk})`;
+    harnessAsk = ask0; lateInputs.cpuMs = Math.round(spent());
+    return null;
+  };
+  if (!sawJsx) { const r = await latePhase(); if (r) return r; }
   if (searchResume && !searchLeft() && searchSummary) searchSummary.resumed = { stop: 'every hunk witnessed' }; // (lane hs-unit-cost)
   if (searchResume && (!diffs.length || reach) && searchLeft() && !harnessAsk && !sawJsx && !extra.full && !broken('hs-unreached-budget')) {
     // TURNS_CEILING of the allowance the parent's bound enforces (boundedChild: the unit's seconds, plus lean's own reading
@@ -3170,7 +3261,7 @@ async function runPairOnce(opts) {
   // the witness lane B leads with (design/w9i-reach.md): the first found, unless the search found one whose difference
   // shows at a changed statement no draw completed (a part of the change only the search ran); then the first such
   if (reach && diffs.length > 1) {
-    const byDraws = new Set(reachedOf(new Set(drawHits.flatMap((x) => [...x.hits]))) ?? []);
+    const byDraws = new Set(reachedOf(new Set(baseHits().flatMap((x) => [...x.hits]))) ?? []);
     const at = (w) => { const l = w.where?.lines; return [l?.candidate?.start !== undefined ? `candidate ${l.candidate.start}` : null, l?.parent?.start !== undefined ? `parent ${l.parent.start}` : null].filter(Boolean); };
     const k = diffs.findIndex((w, j) => j > 0 && w.source === 'search' && at(w).some((x) => (w.reached ?? []).includes(x) && !byDraws.has(x)));
     if (k > 0) diffs.unshift(...diffs.splice(k, 1));
@@ -3224,11 +3315,19 @@ async function runPairOnce(opts) {
     } catch (e) { hunkSequences.error = `${crumb.phase} input ${crumb.input}: ${String(e && e.message).slice(0, 160)}`; } // past a witness an error ends the hunk sequences, never the WITNESS
     finally { for (const v of variants) virtualFiles.delete(path.resolve(v.file)); }
   }
-  const bound = { n, seed, ms, reached, states, render: renderRow, ...(spec.known ? { values: { ...spec.known, phase: knownLength(spec), inputs: knownRun.inputs, reachedBody: knownRun.body } } : {}), ...(spec.fixtures ? { fixtures: { tests: spec.fixtures.files.tests, files: spec.fixtures.files.fixtures, records: spec.fixtures.records.length, fields: Object.keys(spec.fixtures.fields).length, calls: spec.fixtures.calls.length } } : {}), heaps: { enumerated: heaps.distinct, assignments: heaps.assignments, space: heaps.space, pool: heaps.pool, shapes: heaps.shapes }, fakes: 'demand-driven proxies, seeded primitives, seeded recorded clocks', inputs: `${k ? `the ${k} call(s) the repository's tests make first (bound.observed, inputs 0..${k - 1}), then ` : ''}${spec.known ? 'the values the project lists first (bound.values), then ' : ''}from parameter types with boundary values first; positions of one shape sometimes share one object`, observation: 'outcome, the reachable object graph (identity up to a renaming of fresh objects), receiver fields, trace, pending work', schedule: 'after the call: every armed timer once, in due order (ties by arm order), intervals re-armed and left pending, at most 50 fired' };
+  if (sawJsx) { const r = await latePhase(); if (r) return r; } // (lane hs-inputs-additive) a rendered unit: past the hunk sequences
+  // (lane hs-inputs-additive) the changed statements a late input or a late search completed are completed: the record of
+  // the search (bound.search.statements, the reach row's) counts them beside what the draws and the search completed
+  if (lateReached.size && sPlan?.statements && searchSummary?.statements) {
+    const S = searchSummary.statements, was = (t) => { const x = sPlan.statementOf(t); return !S.notReached.some((y) => y.side === x.side && y.line === x.line); };
+    const hit = (t) => was(t) || lateReached.has(t), more = sPlan.statements.filter((t) => !was(t) && lateReached.has(t)).length;
+    if (more) searchSummary.statements = { ...S, reached: sPlan.statements.filter(hit).length, notReached: notReachedOf(sPlan, hit), byLatePhase: more };
+  }
+  const bound = { n, seed, ms, reached, states, render: renderRow, ...(spec.known ? { values: { ...spec.known, phase: knownLength(spec), inputs: knownRun.inputs, reachedBody: knownRun.body } } : {}), ...(spec.fixtures ? { fixtures: { tests: spec.fixtures.files.tests, files: spec.fixtures.files.fixtures, records: spec.fixtures.records.length, fields: Object.keys(spec.fixtures.fields).length, calls: spec.fixtures.calls.length } } : {}), heaps: { enumerated: heaps.distinct, assignments: heaps.assignments, space: heaps.space, pool: heaps.pool, shapes: heaps.shapes }, fakes: 'demand-driven proxies, seeded primitives, seeded recorded clocks', inputs: additive ? `${spec.known ? 'the values the project lists first (bound.values), then ' : ''}from parameter types with boundary values first; positions of one shape sometimes share one object${lateInputs.ran ? `; past the searches, the ${lateInputs.ran} call(s) the repository's tests give (bound.observed, then bound.fixtures: inputs ${lateBase}..${lateBase + lateInputs.ran - 1})` : ''}` : `${k ? `the ${k} call(s) the repository's tests make first (bound.observed, inputs 0..${k - 1}), then ` : ''}${spec.known ? 'the values the project lists first (bound.values), then ' : ''}from parameter types with boundary values first; positions of one shape sometimes share one object`, observation: 'outcome, the reachable object graph (identity up to a renaming of fresh objects), receiver fields, trace, pending work', schedule: 'after the call: every armed timer once, in due order (ties by arm order), intervals re-armed and left pending, at most 50 fired' };
   // (lane w9cz) the observed calls: how many the tests made, how many were replayed as inputs, from which files
   if (plan.signature) bound.signature = signatureRecord(plan.signature); // (lane hs-signature-pair) the declarations differ: where each parent argument came from
-  bound.observed = { calls: observed.found.recorded, replayed: replayed.length, files: observed.files.map((f) => ({ file: observedFile(f.file), depth: f.depth, pr: f.pr, tests: f.tests, calls: f.calls, ...(f.note ? { note: f.note } : {}) })), found: observed.found, ...(observed.skipped ? { skipped: observed.skipped } : {}), ...(observed.stopped ? { stopped: observed.stopped } : {}), ...(observed.wrapFailures ? { wrapFailures: observed.wrapFailures } : {}), ...(observed.error ? { error: observed.error } : {}), ...(broken('w9cz-observed-replay') && observed.calls.length ? { notReplayed: 'LEAN_BREAK=w9cz-observed-replay' } : {}), inputs: replayed.map((c, i) => ({ input: i, ...observedTag(i), admitted: spec.params.every((p, q) => (q >= c.args.length ? !!p.optional : admittedForm(p.spec, c.args[q], spec.defs))) })) };
-  if (bound.fixtures) bound.fixtures.inputs = templateCalls.map((c, t) => ({ input: replayed.length + t, file: c.from, draw: c.draw }));
+  bound.observed = { calls: observed.found.recorded, replayed: additive ? lateRan(replayed) : replayed.length, files: observed.files.map((f) => ({ file: observedFile(f.file), depth: f.depth, pr: f.pr, tests: f.tests, calls: f.calls, ...(f.note ? { note: f.note } : {}) })), found: observed.found, ...(observed.skipped ? { skipped: observed.skipped } : {}), ...(observed.stopped ? { stopped: observed.stopped } : {}), ...(observed.wrapFailures ? { wrapFailures: observed.wrapFailures } : {}), ...(observed.error ? { error: observed.error } : {}), ...(broken('w9cz-observed-replay') && observed.calls.length ? { notReplayed: 'LEAN_BREAK=w9cz-observed-replay' } : {}), ...(additive && !broken('w9cz-observed') ? { late: { ...lateInputs, ...(process.env.LEAN_RECORD_CPU === '1' ? {} : { share: undefined, observedMs: undefined, cpuMs: undefined }), ...(lateInputs.searches ? { searches: lateInputs.searches.map((x) => ({ source: x.source, stop: x.stop, tried: x.tried, targets: x.targets, reached: x.reached })) } : {}) } } : {}), inputs: replayed.slice(0, additive ? lateRan(replayed) : replayed.length).map((c, i) => ({ input: lateBase + lateAt(replayed) + i, ...observedTag(lateBase + lateAt(replayed) + i), admitted: spec.params.every((p, q) => (q >= c.args.length ? !!p.optional : admittedForm(p.spec, c.args[q], spec.defs))) })) };
+  if (bound.fixtures) bound.fixtures.inputs = [...templateCalls.map((c, t) => ({ input: additive ? lateBase + lateAt(templateCalls) + t : replayed.length + t, file: c.from, draw: c.draw })), ...moreTemplates.map((c, t) => ({ input: lateBase + lateAt(moreTemplates) + t, file: c.from, draw: c.draw, observedFile: true }))].filter((x) => !additive || x.input < lateBase + lateInputs.ran);
   if (searchSummary) bound.search = searchSummary;
   if (process.env.LEAN_RECORD_CPU === '1') bound.seconds = { unit: unitMsAll / 1000, ceiling: unitMsAll * REACH_CEILING / 1000, used: Math.round(boundNow() / 100) / 10, process: (() => { const u = process.cpuUsage(); return Math.round((u.user + u.system) / 1e5) / 10; })() }; // (lane hs-unreached-budget) a measuring aid: the worker's CPU at the records against the unit's seconds, the thread's (the ceiling's clock) and the process's (what the parent's bound counts); off by default, a record carries no CPU reading its time did not stop
   if (hunkSequences.ran) bound.hunkSequences = hunkSequences; // (lane hs-host2) the sequences past the draws' witnesses: per input the paths walked and the hunks witnessed
@@ -3236,7 +3335,7 @@ async function runPairOnce(opts) {
   if (worldSummary) bound.world = worldSummary;
   { const rows = repositoryRows(Object.values(mountedEnvs)); if (rows) bound.repository = rows; } // (lane w9cp) each global and mapped module the loader took from the repository, or the reason it faked one
   { const rows = environmentRows(Object.values(mountedEnvs)); if (rows) bound.environment = rows; } // (lane w9cy) the environment the sides ran under: the runner, its config, the kind, the setup files loaded, the globals and aliases taken from it
-  if (diffs.length) bound.sites = extra.summary(diffs, n + k, harnessAsk);
+  if (diffs.length) bound.sites = extra.summary(diffs, n + k + (additive ? lateInputs.ran : 0), harnessAsk);
   // the hunks' record (design/w9cw-hunk-witnesses.md, rule 3): per hunk its lines, what lean found (`witness`: a kept
   // witness is attributed to it; `reached, no difference within the bound`: a run ran it and none differed there;
   // `unreached`), its site (the witness's lines, or the first changed statement of the hunk) and its inputs (the witnesses'
@@ -3270,7 +3369,7 @@ async function runPairOnce(opts) {
   if (skipped.length) bound.skipped = { inputs: skipped.length, oneSided: oneSided.length, reason: 'a side timed out on that input (an unbounded loop), or both sides exhausted the call stack; the input proves nothing', ...(timeoutAt ? { at: timeoutAt } : {}) };
   const where = timeoutAt ? `; first: ${timeoutAt}` : ''; // the statement it ran or awaited at and the world call before it (lane w9ab)
   if (!diffs.length && oneSided.length) return { verdict: 'ASK', reason: `one side timed out on ${oneSided.length} input(s) (first: input ${oneSided[0].input}, ${oneSided[0].side})${where}; the other inputs showed no difference`, unit, bound, ran: n - skipped.length };
-  if (skipped.length && skipped.length >= n + k - (harnessAsk ? 1 : 0) && !diffs.length) return { verdict: 'ASK', reason: `every input timed out (${skipped.length} of ${n + k})${where}`, unit, bound };
+  if (skipped.length && skipped.length >= n + k + (additive ? lateInputs.ran : 0) - (harnessAsk ? 1 : 0) && !diffs.length) return { verdict: 'ASK', reason: `every input timed out (${skipped.length} of ${n + k + (additive ? lateInputs.ran : 0)})${where}`, unit, bound };
   const handlerRun = sawJsx ? { models: { parent: descriptorsOf(parent, unit, { project }), candidate: descriptorsOf(candidate, unit, { project }) }, stats: newHandlerStats() } : null; // the descriptors of the unit's handlers, read once per side, applied at every fire of the sequences and the finite lane
   if (sawJsx) bound.frontEnd = { ...FRONT_END_OBSERVATION, components: componentsText(deepMode.depth), notObserved: 'committed DOM, computed styles, layout, pixels, accessibility tree, re-renders after a state change' }; // a rendered unit: the layer this verdict holds at, and the layers it says nothing about
   if (sawJsx) bound.frontEnd.layers = layersOf(styles); // the tree layer (depth, rendered children, handles, context reads) and the styles layer, each with its assumptions

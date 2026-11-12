@@ -1,5 +1,5 @@
 {
-  "why": "lane w9cz (exec/observed.mjs, design/w9cz-inputs-from-observation.md). rateFor's first parameter is of a type lean cannot read (`@acme/tiers` has no declarations here), so no drawn input is one of it; lane B shapes a draw by the unit's reads (a record with a tiers list) and no draw or search meets the amount with a tier's minimum, so the sides agree: PASS-bounded on the shared head. The repository's own test (candidate.test.ts) calls the unit with a real table at the tier boundary; the observation runs the test with the unit wrapped, records the call by value, and replays it on both sides as input 0: the candidate's `>` for `>=` shows (WITNESS, bound.observed.replayed 2, the witness naming the test). LEAN_BREAK=w9cz-observed: no test is run, PASS-bounded as before; LEAN_BREAK=w9cz-observed-replay: the calls are recorded but not replayed, PASS-bounded.",
+  "why": "lane w9cz (exec/observed.mjs, design/w9cz-inputs-from-observation.md). rateFor's first parameter is of a type lean cannot read (`@acme/tiers` has no declarations here), so no drawn input is one of it; lane B shapes a draw by the unit's reads (a record with a tiers list) and no draw or search meets the amount with a tier's minimum, so the sides agree: PASS-bounded on the shared head. The repository's own test (candidate.test.ts) calls the unit with a real table at the tier boundary; the observation runs the test with the unit wrapped, records the call by value, and replays it on both sides as input 0: the candidate's `>` for `>=` shows (WITNESS, bound.observed.replayed 2, the witness naming the test). LEAN_BREAK=w9cz-observed: no test is run, PASS-bounded as before; LEAN_BREAK=w9cz-observed-replay: the calls are recorded but not replayed, PASS-bounded. (lane hs-inputs-additive) The observed calls are replayed in the late phase past the draws and the searches (input 30), and the templates of the test file the observation recorded calls from are a source of their own on top of them, so the replay's break runs with the templates off too (LEAN_BREAK=w9cz-observed-replay,hs-fixture-inputs): the literals of the same test would show the boundary.",
   "laneBOnly": true,
   "scope": [],
   "equal": {},
@@ -14,7 +14,7 @@
       }
     },
     {
-      "mechanism": "w9cz-observed-replay",
+      "mechanism": "w9cz-observed-replay,hs-fixture-inputs",
       "b": {
         "rateFor": "PASS-bounded"
       }
@@ -22,9 +22,6 @@
   ],
   "bUnder": {
     "LEAN_BREAK=w9cz-observed": {
-      "rateFor": "PASS-bounded"
-    },
-    "LEAN_BREAK=w9cz-observed-replay": {
       "rateFor": "PASS-bounded"
     }
   }
