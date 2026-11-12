@@ -43,28 +43,33 @@ The added sources are one late phase, past the phases that were there before the
    runs), the world search, then the late phase, then the unreached targets' turns. A rendered unit (no search runs
    on it) has its hunk sequences before the late phase. The draws, the input search and the world search therefore
    run exactly as in the run with no added source: the same inputs, starts, seeds and CPU clock.
-2. **The late phase.** The observation (observed.mjs, with the runner's recording where a branch gives it), then each
-   observed call replayed as an input (input n + q), then the call templates of the files the observation recorded no
-   call from, in 51fa017bb4's order and seeded as then (input n + q seeded as input q was: `seedOf`), their count
-   FIXTURE_CALLS never cut by the calls; then the input search from those runs over the targets the draws and the
-   search left (its own summary, `bound.observed.late.search`). The templates stay behind the observation because their
-   set depends on it: read before it, from every test file, a template of a file the observation records calls from
-   takes an old template's place (n8n#42484 buildWorkflow: the extra template met the parent's environment bound at
-   input 3 and ended the draws before the old witness template; measured, cc8887b7c5 -> e52f76eae8). Its witnesses are held as the searches' are: one site per new key, and
-   past the cap only for a hunk with no witness (sites.mjs `hold`, keepSite) - so every site held before it stays held,
-   and a hunk the base left unwitnessed is the one that takes a site past the cap.
+2. **The late phase.** The observation (observed.mjs; on +recorded the runner's recording where lean's own records
+   none), then its sources in the order they came to lean, each replayed (input n + q, seeded as when it was input q:
+   `seedOf`) and then searched from its own runs over the targets every source before it left (one summary each,
+   `bound.observed.late.searches`): lean's own observed calls; the call templates of the files the observation
+   recorded no call from (51fa017bb4's set, order and seeds); the templates of the files it recorded calls from (a
+   source of their own on top, their own FIXTURE_CALLS: the observation never cuts the templates); the runner's
+   recorded calls. Each source's count is its own (FIXTURE_CALLS was cut to n minus the calls replayed: n calls left no
+   template). Its witnesses are held as the searches' are: one site per new key, past the cap only for a hunk with no
+   witness (sites.mjs `hold`, keepSite), so every site held before it stays held. The changed statements its inputs and
+   searches complete are merged into the search's record (`bound.search.statements`, `byLatePhase`), which the reach
+   row reads. Why one search per source: one search from every late run stops when a later source's runs reach every
+   target left (cline#14359~h3 on +recorded: the 30 recorded calls reached the 9 targets the draws left; the templates'
+   search, which witnesses it, never tried). Why the templates stay behind the observation: their first set depends on
+   it (read before it, from every file, a template of an observed file took an old one's place: n8n#42484
+   buildWorkflow).
 3. **Shares.** Each phase keeps its own: the draws n inputs and WITNESS_SHARE past the first witness, the input search
    SEARCH_SHARE, the world search a quarter, all as before. The late phase holds OBSERVED_SHARE of the unit's seconds,
    never past TURNS_CEILING of the unit's allowance (the turns' own ceiling, read the same way): the observation is
    bounded by the share, a call is replayed only with two draws' worth of the share left, and its search takes what the
    share has left. A share a phase does not use goes to the phases after it; the turns take what every phase leaves,
    as they did.
-4. **When it runs.** Only while lane B may still buy something: no witness yet, or a hunk of the unit with none
-   (searchLeft, the rule the searches past a witness follow, design/hs-unit-cost.md), and the sites not full. A unit
-   whose hunks are all witnessed by the draws and the searches runs no test file at all (CPU saved).
-5. **Stops.** A harness stop on an added input ends the late phase, not the unit (`bound.observed.late.stop`); a
-   harness stop of the draws does not keep the late phase from running (an observed call may still differ). A
-   render-impure REFUSE on an added input is the unit's, as before.
+4. **When it runs.** Whenever the sites are not full, as the draws past a first witness look for further sites (the
+   observed calls added sites past every hunk's witness on 51fa017bb4: three.js#34532~h1). Its searches run only while
+   lane B may still buy something: no witness yet, or a hunk of the unit with none (searchLeft, design/hs-unit-cost.md).
+5. **Stops.** A harness stop on a late input ends that input alone (`bound.observed.late.stopped`, `firstStop`): each
+   runs on fresh environments; a harness stop of the draws does not keep the late phase from running (an observed call
+   may still differ) and the unit's own stop is restored past it. A render-impure REFUSE on a late input is the unit's.
 
 The bound of the unit does not grow. The one place the property is not held by construction is the turns: they take
 the remainder, and the late phase's CPU comes before them. A target the turns alone reached with no added source can be
