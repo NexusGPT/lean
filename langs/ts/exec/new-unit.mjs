@@ -11,7 +11,7 @@ import { realOfSide, sandbox, pickUnit, observe as observeRun, guardedCall, work
 import { guardSpawn, spawnRefusals } from './sandbox-list.mjs';
 import { Environment, BudgetError, render, programBuilt, escapeEntry, BEHAVIOURAL } from './fake.mjs';
 import { platformAnswered, platformMember } from './fakes/web/platform.mjs';
-import { memberStub, isWorldGlobal, trapAnswered, freeNameAnswered, globalKind, lackingKind, lackingAnswered, installedAt, moduleKind, quietModule, LOADER_NAMES, BUILTIN_MODELLED, wrapperPrelude, noteWorld, worldRows, mergeWorldRows, registerSandbox, pathKind, assetModule, generatedOutput, installedPath, realmMember } from './world.mjs'; // (lane w9cs) one model of a value from the outside world (design/w9cs-world-model.md)
+import { memberStub, isWorldGlobal, trapAnswered, freeNameAnswered, globalKind, lackingKind, lackingAnswered, installedAt, moduleKind, quietModule, LOADER_NAMES, BUILTIN_MODELLED, wrapperPrelude, noteWorld, worldRows, mergeWorldRows, registerSandbox, pathKind, assetModule, ignoredOutput, generatedOutput, installedPath, realmMember } from './world.mjs'; // (lane w9cs) one model of a value from the outside world (design/w9cs-world-model.md)
 import { bootstrapGlobal, definingFile } from './repo-map.mjs'; // (lane w9cp) a global the repository declares and one pure file of it defines
 import { admitted, member, mismatch, declaration, declaredThrow, edgePlan, edgeInput, refusalAt, freshInput, standInShape } from './declared.mjs';
 export { freshInput };
@@ -204,10 +204,14 @@ function resolveModule(specifier, from, options) {
     const runner = !broken('w9ea-runner-resolution') && runnerResolved(specifier, from);
     if (runner) return { file: runner };
     const local = sourceSpecifier(specifier, options);
-    const environmentClass = !['MODULE_NOT_FOUND', 'ERR_MODULE_NOT_FOUND'].includes(error.code) ? 'module resolution' : generatedOutput(specifier) || found?.resolvedFileName.match(/\.d\.[cm]?ts$/) ? 'missing generated output' : assetModule(specifier) ? 'build asset' : !local ? 'undeclared external package' : null;
+    // (lane hs-cov-load, design/hs-cov-load.md rule G) a source module (relative, or the project's alias to source) where
+    // the files TypeScript's resolution looked for lie in a path the repository's .gitignore excludes: a build step's
+    // output (a generated client), the world's as any generated module is, never a missing file of the program
+    const ignored = local && !found && (resolveFrom(specifier, from, options).failedLookupLocations ?? []).some((f) => !installedPath(f) && ignoredOutput(f));
+    const environmentClass = !['MODULE_NOT_FOUND', 'ERR_MODULE_NOT_FOUND'].includes(error.code) ? 'module resolution' : generatedOutput(specifier) || ignored || found?.resolvedFileName.match(/\.d\.[cm]?ts$/) ? 'missing generated output' : assetModule(specifier) ? 'build asset' : !local ? 'undeclared external package' : null;
     // (lane w9cs) the kind of the module the checkout lacks (world.mjs lackingKind): every kind but `missing` is the
     // world's, which the loader answers with a handle (link below) as it answers a declared package
-    const worldKind = environmentClass === 'module resolution' ? null : found?.resolvedFileName.match(/\.d\.[cm]?ts$/) ? 'generated' : lackingKind(specifier, { aliasTarget: aliasTargets(specifier, options)[0] ?? null, local });
+    const worldKind = environmentClass === 'module resolution' ? null : found?.resolvedFileName.match(/\.d\.[cm]?ts$/) || ignored ? 'generated' : lackingKind(specifier, { aliasTarget: aliasTargets(specifier, options)[0] ?? null, local });
     throw new LoadFailure(error, { phase: 'link', environmentClass, worldKind, link: { kind: 'unresolved source', from, specifier, local } });
   }
 }
