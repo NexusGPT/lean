@@ -17,6 +17,8 @@
 //   hs-pre-code-cache  exec/new-unit.mjs keepCodeCache: a compiled module's V8 code cache is made on its first load and
 //                      handed to V8 on the later loads of the same run (two modules, three loads: two caches made), the
 //                      loads' exports the same
+//   hs-pre-mutant-sites  exec/mutate.mjs mutate: the writer's mutant loop (new-test.mjs killsOf) hands each mutant the
+//                      sites it read once; three mutants make no program of their own, the mutants the same
 // Each check also asks that the lowering's record be the same, byte for byte, as the record with both mechanisms off.
 //
 //   node tests/hs-pre-unit.mjs              the checks, then each break (it must turn its check red)
@@ -29,7 +31,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const lean = path.join(here, '..');
-const BREAKS = { 'hs-pre-contexts': 'contexts', 'hs-pre-admissions': 'admissions', 'hs-pre-whole': 'whole', 'hs-pre-repository-reuse': 'repository-reuse', 'hs-pre-dynamic-reads': 'dynamic-reads', 'hs-pre-code-cache': 'code-cache' };
+const BREAKS = { 'hs-pre-contexts': 'contexts', 'hs-pre-admissions': 'admissions', 'hs-pre-whole': 'whole', 'hs-pre-repository-reuse': 'repository-reuse', 'hs-pre-dynamic-reads': 'dynamic-reads', 'hs-pre-code-cache': 'code-cache', 'hs-pre-mutant-sites': 'mutant-sites' };
 // a fixture with translator refusals among admitted units: two methods refused by read-after-call (each read again exactly)
 const FILE = path.join(here, 'pairs', 'cause_world_reach', 'candidate.ts');
 const PROBE = `
@@ -97,6 +99,24 @@ function codeCache(breaks) {
     try { return JSON.parse(r.stdout.trim().split('\n').pop()); } catch { return { made: null, out: null, error: (r.stderr ?? '').slice(-300) }; }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
+const MUTANTS = `
+const [lean, dir] = process.argv.slice(1);
+const path = await import('node:path');
+const { ts } = await import(path.join(lean, 'common.mjs'));
+const { sitesOf, mutate } = await import(path.join(lean, 'exec', 'mutate.mjs'));
+const file = path.join(dir, 'u.ts'), opts = { project: false, typecheck: false, hard: true };
+ts.performance.enable(); ts.performance.clearMarks();
+const read = sitesOf(file, 'f', opts), out = [0, 1, 2].map((k) => mutate(file, 'f', k, { ...opts, read })?.source ?? null);
+console.log(JSON.stringify({ programs: ts.performance.getCount('beforeProgram'), sites: read.sites.length, out }));`;
+function mutants(breaks) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hs-pre-mutants-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'u.ts'), 'export function f(a: number, b: number): number { if (a > b) { return a - b; } return Math.max(a, 1) + 2; }\n');
+    const env = { ...process.env }; if (breaks) env.LEAN_BREAK = breaks; else delete env.LEAN_BREAK;
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', MUTANTS, lean, dir], { encoding: 'utf8', env, timeout: 120000 });
+    try { return JSON.parse(r.stdout.trim().split('\n').pop()); } catch { return { programs: null, out: null, error: (r.stderr ?? '').slice(-300) }; }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
 function checks() {
   const now = lower(process.env.LEAN_BREAK ?? ''), before = lower(Object.keys(BREAKS).join(','));
   const same = !!now.rec && JSON.stringify(now.rec) === JSON.stringify(before.rec);
@@ -109,7 +129,11 @@ function checks() {
   const dynSame = !!dyn.out && JSON.stringify(dyn.out) === JSON.stringify(dynBefore.out);
   const cc = codeCache(process.env.LEAN_BREAK ?? ''), ccBefore = codeCache('hs-pre-code-cache');
   const ccSame = !!cc.out && JSON.stringify(cc.out) === JSON.stringify(ccBefore.out);
+  const mu = mutants(process.env.LEAN_BREAK ?? ''), muBefore = mutants('hs-pre-mutant-sites');
+  const muSame = !!mu.out && JSON.stringify(mu.out) === JSON.stringify(muBefore.out);
   return [
+    { check: 'mutant-sites', ok: muSame && mu.programs === 1 && mu.sites >= 3 && mu.out.every(Boolean),
+      detail: `${mu.programs} program(s) for one reading of ${mu.sites} sites and three mutants (want 1; before ${muBefore.programs}); mutants the same as before: ${muSame}${mu.error ? ` (${mu.error})` : ''}` },
     { check: 'code-cache', ok: ccSame && cc.made === 2 && JSON.stringify(cc.out) === '[7,7,7]',
       detail: `${cc.made} code caches for two modules over three loads (want 2; before ${ccBefore.made}); exports ${JSON.stringify(cc.out)}, the same as before: ${ccSame}${cc.error ? ` (${cc.error})` : ''}` },
     { check: 'dynamic-reads', ok: dynSame && dyn.walks === 2 && JSON.stringify(dyn.out?.[0]) === JSON.stringify(['./m', ['a', 'b'], [], false]),

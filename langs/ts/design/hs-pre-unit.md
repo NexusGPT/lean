@@ -95,7 +95,15 @@ The first load's module makes its code cache (createCachedData); the later loads
 (cachedData), which checks it against the source and compiles afresh where it does not fit. Code caching changes when V8
 compiles, never what the module does. `LEAN_BREAK=hs-pre-code-cache`. What would prove it wrong: as above.
 
-Both run in the new-unit child only (lane B's loader, exec/run.mjs, is not this lane's). Where they meet lane
+## Mechanism 6: the mutant loop reads the unit's mutation sites once
+
+new-test.mjs killsOf reads the unit's mutation sites (exec/mutate.mjs sitesOf: a program loaded for the file) and then
+asked mutate for each of up to 24 mutants, and mutate read the sites again each time (send: 25 readings, 4.7 s). The
+loop now hands mutate the reading it made (`read`), of the same file, unit and options (sitesOf reads `project` and
+`hard` only), in the same process a moment before. `LEAN_BREAK=hs-pre-mutant-sites`. What would prove it wrong: a
+planted mutant (its kind, lines, text, killer) that differs from the break's.
+
+Mechanisms 4 to 6 run in the new-unit child only (lane B's loader, exec/run.mjs, is not this lane's). Where they meet lane
 hs-new-code-decide: neither changes which cases, mutants or tests the writer draws, keeps or proposes; only what a load costs.
 
 ## Measured and not landed

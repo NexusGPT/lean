@@ -80,6 +80,7 @@ export const MECHANISMS = {
   'hs-pre-whole': 'translate/translate.mjs gateAdmission: the subset gate of a translation admits its own ranges (once per ranges), not read off the admission of every unit of the file, as before lane hs-pre-unit',
   'hs-pre-repository-reuse': 'common.mjs repositoryRaises: the repository\'s reading of each file of a program is a program made from lean\'s program (other options: its modules resolved again per file), as before lane hs-pre-unit',
   'hs-pre-code-cache': 'exec/new-unit.mjs keepCodeCache: each load of a unit\'s run compiles its modules\' emitted text again (no V8 code cache handed on), as before lane hs-pre-unit',
+  'hs-pre-mutant-sites': 'exec/mutate.mjs mutate: each mutant reads the unit\'s mutation sites again (a program loaded per mutant), the sites its loop read once not handed on, as before lane hs-pre-unit',
   'hs-pre-dynamic-reads': 'exec/new-unit.mjs dynamicReads: what a file reads of a module it imports dynamically is walked again at each link of each load, as before lane hs-pre-unit',
   'hs-pre-admissions': 'translate/translate.mjs translateOnce: the subset gate admits the units of each translation again, the same ranges over the same written reading or not, as before lane hs-pre-unit',
   'hs-budget-correspondence-after': 'pr.mjs: a unit the lint refused reads the correspondence proof before lane B, and keeps it only where lane B neither witnessed nor ran it new, as before lane hs-budget-units',
