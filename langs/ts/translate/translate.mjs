@@ -174,7 +174,7 @@ function translateOnce(file, fnName, opts = {}) {
   const early = core && !opts.exactNumbers ? analyze('site-steps', () => {
     const ranges = [...topLevelFunctions(normalised.sf).values()].map((u) => [lineOf(normalised.sf, u.node.getStart(normalised.sf)), lineOf(normalised.sf, u.node.getEnd())]);
     const readings = new Set();
-    const findings = admitUnits(file, ranges, { project, promiseReadings: readings, ...(opts.loaded ? { loaded: opts.loaded } : {}) }, normalised);
+    const findings = wholeAdmission(opts, normalised, project, readings, (out) => admitUnits(file, ranges, { project, promiseReadings: out, ...(opts.loaded ? { loaded: opts.loaded } : {}) }, normalised)); // (lane hs-pre-unit) one admission of every unit per written reading, the exact reading's gate's too (gateAdmission)
     const at = (line, col) => normalised.sf.getPositionOfLineAndCharacter(line - 1, col - 1);
     const asyncConstruct = (g) => (g.opaque === 'expression' && ASYNC_OPAQUE[g.rule] ? `${at(g.line, g.col)}:${at(g.endLine ?? g.line, g.endCol ?? g.col)}` : null);
     const steps = broken('faithful-steps') ? [] : [...new Set(findings.map((g) => (g.opaque && g.opaqueSite) || asyncConstruct(g)).filter(Boolean))].map((k) => k.split(':').map(Number));
@@ -310,7 +310,7 @@ function translateOnce(file, fnName, opts = {}) {
   const sameRanges = (a, b) => { const k = (r) => [...new Set(r.map((x) => x.join(':')))].sort().join(','); return k(a) === k(b); };
   const reuse = early && sameRanges(early.ranges, orderRanges); // the admission of the same units (the one above): read once
   if (reuse) for (const k of early.readings) lintReadings.add(k);
-  let gate0 = (reuse ? early.findings : gateAdmission(opts, normalised, project, orderRanges, lintReadings, (readings) => admitUnits(file, orderRanges, { project, promiseReadings: readings, ...(opts.loaded ? { loaded: opts.loaded } : {}) }, normalised))).filter((g) => !g.env && order.some((u) => u.name === unitOfFinding(g))); // a finding stops the unit it belongs to, never a neighbour; an unresolved module is the checkout's finding, not the code's
+  let gate0 = (reuse ? early.findings : gateAdmission(opts, normalised, project, orderRanges, lintReadings, (readings, ranges = orderRanges) => admitUnits(file, ranges, { project, promiseReadings: readings, ...(opts.loaded ? { loaded: opts.loaded } : {}) }, normalised), () => [...topLevelFunctions(normalised.sf).values()].map((u) => [lineOf(normalised.sf, u.node.getStart(normalised.sf)), lineOf(normalised.sf, u.node.getEnd())]))).filter((g) => !g.env && order.some((u) => u.name === unitOfFinding(g))); // a finding stops the unit it belongs to, never a neighbour; an unresolved module is the checkout's finding, not the code's
   // a nested unit the lint refuses (a callback that writes a cell its enclosing function owns, say) is read inside that
   // function only, as the loop body it is: it leaves the emission, and its finding stops nothing while the enclosing unit is
   // emitted; asked alone, it is refused as any unit is (lower.mjs: a callback's refusal never stops its enclosing unit)
@@ -8469,19 +8469,39 @@ function analysisContext(shared, given, project, exact) {
   if (!context) list.push(context = { sf: given.sf, checker: given.checker, project, exact, map: new Map() });
   return context.map;
 }
-// (lane hs-pre-unit) the subset gate's admission of the same ranges over the same written reading is read once per shared
-// map: every round of the opacity ladder (translateGraded, translateSites) and the exact reading after a refused faithful
-// one asked it again of the same units, whose inputs (the file as written, the ranges, the project, the loaded program)
-// are the same. Each use gets its own copy of the findings and adds the promise readings the admission collected.
-// LEAN_BREAK=hs-pre-admissions (and hs-pre-contexts): admitted at each use, as before
-function gateAdmission(opts, normalised, project, ranges, readingsOut, admit) {
+// (lane hs-pre-unit) the subset gate's admission of a translation's units is read off the admission of every unit of the
+// file (wholeAdmission), the findings of the translation's own units kept (translateOnce filters them by unit, as it
+// filters an admission of its ranges): a unit's findings are its own walk's, whichever other units the admission walks
+// (lint/lint.mjs admissionFindings walks a unit whose lines meet a range, the units enclosing it too, and the lint's once
+// over many spans rests on the same reading: pr.mjs changedUnits). Every unit's translation admitted its own ranges again,
+// the whole-file preparation (normalisation, callback environments, exceptions, generators) with it: n8n#42505's lint,
+// 11 of 30 s. The faithful reading's site-steps admission is that admission already, so no admission is added. The promise
+// readings are the whole admission's: each names its own node, read only where the translation meets that node.
+// LEAN_BREAK=hs-pre-whole: the ranges admitted, once per ranges; hs-pre-admissions (and hs-pre-contexts): at each use, as before
+function gateAdmission(opts, normalised, project, ranges, readingsOut, admit, allRanges) {
   const shared = opts.fileAnalysis, ADMISSIONS = (gateAdmission.key ??= Symbol('gate admissions')); // a function's own key: this file's main block (above) runs before a const here is set
   if (!shared || broken('hs-pre-admissions') || broken('hs-pre-contexts')) return admit(readingsOut);
+  if (!broken('hs-pre-whole')) { let all = null; return wholeAdmission(opts, normalised, project, readingsOut, (out) => admit(out, all ??= allRanges())); }
   if (!shared.has(ADMISSIONS)) shared.set(ADMISSIONS, new Map());
   const byReading = shared.get(ADMISSIONS);
   if (!byReading.has(normalised)) byReading.set(normalised, new Map());
   const memo = byReading.get(normalised), key = JSON.stringify([project, ranges]);
   if (!memo.has(key) || memo.get(key).loaded !== opts.loaded) { const readings = new Set(); memo.set(key, { loaded: opts.loaded, findings: admit(readings), readings }); }
+  const { findings, readings } = memo.get(key);
+  for (const k of readings) readingsOut.add(k);
+  return structuredClone(findings);
+}
+// (lane hs-pre-unit) the admission of every unit of the file as written, once per shared map and written reading (both
+// numbers readings share it): each use gets its own copy of the findings and adds the promise readings it collected.
+// Without a shared map, or under LEAN_BREAK=hs-pre-whole (or hs-pre-admissions, hs-pre-contexts): admitted at each use
+function wholeAdmission(opts, normalised, project, readingsOut, admitAll) {
+  const shared = opts.fileAnalysis, WHOLE = (wholeAdmission.key ??= Symbol('whole admissions'));
+  if (!shared || broken('hs-pre-whole') || broken('hs-pre-admissions') || broken('hs-pre-contexts')) return admitAll(readingsOut);
+  if (!shared.has(WHOLE)) shared.set(WHOLE, new Map());
+  const byReading = shared.get(WHOLE), key = JSON.stringify([project]);
+  if (!byReading.has(normalised)) byReading.set(normalised, new Map());
+  const memo = byReading.get(normalised);
+  if (!memo.has(key) || memo.get(key).loaded !== opts.loaded) { const readings = new Set(); memo.set(key, { loaded: opts.loaded, findings: admitAll(readings), readings }); }
   const { findings, readings } = memo.get(key);
   for (const k of readings) readingsOut.add(k);
   return structuredClone(findings);

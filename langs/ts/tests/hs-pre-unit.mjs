@@ -6,6 +6,8 @@
 //                      admission and its faithful rewrite once, not once per switch
 //   hs-pre-admissions  translate/translate.mjs gateAdmission: the subset gate's admission of the same ranges is read once
 //                      per file (the opacity ladder's rounds and the exact retry ask it again)
+//   hs-pre-whole       translate/translate.mjs gateAdmission: the gate of each translation is read off the one admission
+//                      of every unit of the file (the faithful reading's site-steps admission), not its own ranges'
 // Each check also asks that the lowering's record be the same, byte for byte, as the record with both mechanisms off.
 //
 //   node tests/hs-pre-unit.mjs              the checks, then each break (it must turn its check red)
@@ -16,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const lean = path.join(here, '..');
-const BREAKS = { 'hs-pre-contexts': 'contexts', 'hs-pre-admissions': 'admissions' };
+const BREAKS = { 'hs-pre-contexts': 'contexts', 'hs-pre-admissions': 'admissions', 'hs-pre-whole': 'whole' };
 // a fixture with translator refusals among admitted units: two methods refused by read-after-call (each read again exactly)
 const FILE = path.join(here, 'pairs', 'cause_world_reach', 'candidate.ts');
 const PROBE = `
@@ -40,8 +42,11 @@ function checks() {
   return [
     { check: 'contexts', ok: same && refused >= 1 && steps === 1 && faithful === 1,
       detail: `${refused} unit(s) refused by the translator; site-steps built ${steps}, faithful ${faithful} (want 1, 1; before ${before.calls['analysis site-steps']}, ${before.calls['analysis faithful']}); record the same as before: ${same}${now.error ? ` (${now.error})` : ''}` },
-    { check: 'admissions', ok: same && now.calls[admit] < lower('hs-pre-admissions').calls[admit],
+    { check: 'admissions', ok: same && now.calls[admit] < lower('hs-pre-admissions,hs-pre-whole').calls[admit],
       detail: `admissions ${now.calls[admit]} for ${now.calls[ladder]} unit translations (want fewer than with the admissions read at each use); record the same as before: ${same}` },
+    // the lint's own admission of its spans (lower.mjs admission) and the one of every unit: two for the file, none per unit
+    { check: 'whole', ok: same && now.calls[admit] === 2,
+      detail: `admissions ${now.calls[admit]} for ${now.calls[ladder]} unit translations (want 2: the lint's spans and every unit once); record the same as before: ${same}` },
   ];
 }
 
