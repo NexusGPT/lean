@@ -416,6 +416,85 @@ function changedFiles(opts, temps, ledger) {
   return entries;
 }
 
+// (lane hs-load-rest, design/hs-load-rest.md rule T) the types unit's own text where a -U0 hunk it holds also holds an
+// edit another unit owns (git aligns lines, not declarations: a new function below a new interface member is one hunk
+// with the interface's `}`), so ownHunksText's hunk put back whole would take that unit's change out too. Built from the
+// two trees: an edit of the unit wholly in trivia (a JSDoc block, a comment) is blanked on the head side (an old-side
+// one has nothing to put back: the typed reading emits with comments removed), unless it is a triple-slash line or a
+// `@jsx` pragma, which the compiler reads into the emit; any other edit names the declaration holding it on its side
+// (the top-level statement, or a class's member), and the head's declaration takes the parent's of the same key (from
+// its first token to its end, as typed.mjs unitTexts puts a function back), is taken out when the parent has none, or
+// the parent's is put after the last statement (a member: before its class's `}`) when the head has none. Undefined
+// when no hunk of the unit is shared (ownHunksText's text stands); null when a declaration has no key (an expression
+// statement) or a side does not parse: the unit is read by its hunks, as before. LEAN_BREAK=hs-types-by-declaration
+function ownTypesText(ledger, rel, parent, head) {
+  if (broken('hs-types-by-declaration') || parent == null || head == null) return undefined;
+  const file = ledger.files.find((f) => f.file === rel);
+  const all = ledger.edits.filter((e) => e.fileId === file?.id);
+  const mine = all.filter((e) => e.primary?.kind === 'unit' && e.primary.unit === TYPES_UNIT && e.offsets);
+  const hunks = new Set(mine.map((e) => e.hunkId));
+  if (!all.some((e) => hunks.has(e.hunkId) && !mine.includes(e) && !e.primary?.inert)) return undefined;
+  const parse = (text) => { const t = sourceText(text, rel); return t.length === text.length ? ts.createSourceFile(rel, t, ts.ScriptTarget.Latest, true) : null; };
+  const sf = { old: parse(parent), new: parse(head) }, text = { old: parent, new: head };
+  if (!sf.old || !sf.new || sf.old.parseDiagnostics?.length || sf.new.parseDiagnostics?.length) return null;
+  // every token's [start, end) of a side (a JSDoc node is trivia)
+  const tokens = (s) => { const out = []; const walk = (n) => { if (n.kind >= ts.SyntaxKind.FirstJSDocNode && n.kind <= ts.SyntaxKind.LastJSDocNode) return; const kids = n.getChildren(s); if (!kids.length) { if (n.end > n.getStart(s)) out.push([n.getStart(s), n.end]); } else kids.forEach(walk); }; walk(s); return out; };
+  const spans = { old: tokens(sf.old), new: tokens(sf.new) };
+  const met = (side, e) => spans[side].find(([s, f]) => s < e.offsets.end && e.offsets.start < f);
+  const pragma = (side, e) => /\/\/\/\s*<|@jsx/i.test(text[side].slice(e.offsets.start, e.offsets.end)); // read into the emit
+  const trivia = (side, e) => !met(side, e) && !pragma(side, e);
+  // a declaration's key: its kind and name (an import's or export's module and names, a member's static-ness), with
+  // its rank among the same keys; null for a statement no name tells (an expression statement)
+  const nameOf = (n) => {
+    if (n.name) return n.name.getText();
+    // by its module and whether it is type-only: a changed clause is put back in its place, a type-only one added beside a value one is taken out
+    if (ts.isImportDeclaration(n) || ts.isExportDeclaration(n)) return `${n.importClause?.isTypeOnly || n.isTypeOnly ? 'type ' : ''}${n.moduleSpecifier?.getText() ?? '{}'}`;
+    if (ts.isVariableStatement(n)) return n.declarationList.declarations.map((d) => d.name.getText()).join(',');
+    if (ts.isExportAssignment(n)) return '=';
+    if (ts.isConstructorDeclaration(n)) return 'constructor';
+    return null;
+  };
+  const keyed = (list) => { const seen = new Map(); return list.map((n) => {
+    const base = nameOf(n);
+    if (base === null) return { n, key: null };
+    const k = `${n.kind}:${ts.getCombinedModifierFlags(n) & ts.ModifierFlags.Static ? 'static ' : ''}${base}`;
+    seen.set(k, (seen.get(k) ?? 0) + 1);
+    return { n, key: `${k}#${seen.get(k)}` };
+  }); };
+  const levels = (s) => { const top = keyed([...s.statements]); return { top, members: new Map(top.filter(({ n, key }) => key && ts.isClassDeclaration(n)).map(({ n, key }) => [key, keyed([...n.members])])) }; };
+  const tree = { old: levels(sf.old), new: levels(sf.new) };
+  const holding = (list, s, pos) => list?.find(({ n }) => n.getStart(s) <= pos && pos < n.end);
+  const find = (side, top, member) => { const t = tree[side].top.find((x) => x.key === top)?.n; return member === null || !t ? t : tree[side].members.get(top)?.find((x) => x.key === member)?.n; };
+  const named = new Map(); // the declarations the unit's code edits lie in: `${top}\n${member}` -> [top, member]
+  for (const e of mine) {
+    const side = e.side === 'old' ? 'old' : 'new';
+    if (trivia(side, e)) continue;
+    const pos = Math.max(met(side, e)?.[0] ?? e.offsets.start, e.offsets.start);
+    const top = holding(tree[side].top, sf[side], pos);
+    if (!top || top.key === null) return null;
+    // a member of a class: the member when it has a key and both sides hold the class, else the class whole
+    const member = holding(tree[side].members.get(top.key), sf[side], pos);
+    const d = member?.key && find('old', top.key, null) && find('new', top.key, null) ? [top.key, member.key] : [top.key, null];
+    named.set(d.join('\n'), d);
+  }
+  const put = []; // [start, end, text] on the head
+  const parentText = (n) => parent.slice(n.getStart(sf.old), n.end);
+  for (const [top, member] of named.values()) {
+    const h = find('new', top, member), p = find('old', top, member);
+    if (h) put.push([h.getStart(sf.new), h.end, p ? parentText(p) : '']);
+    else if (member === null) put.push([head.length, head.length, `\n${parentText(p)}\n`]);
+    else { const end = find('new', top, null).members.end; put.push([end, end, `\n${parentText(p)}\n`]); }
+  }
+  // a span inside another put back (a member of a class put back whole) is the outer one's
+  put.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+  const kept = put.filter((x, i) => !put.some((k, j) => j < i && k[0] < k[1] && k[0] <= x[0] && x[1] <= k[1]));
+  const out = head.split(''); // UTF-16 units, as the offsets count
+  for (const e of mine) if (e.side !== 'old' && trivia('new', e)) for (let i = e.offsets.start; i < Math.min(e.offsets.end, head.length); i++) if (head[i] !== '\n' && head[i] !== '\r') out[i] = ' ';
+  let result = out.join('');
+  for (const [s, f, t] of kept.sort((a, b) => b[0] - a[0] || b[1] - a[1])) result = result.slice(0, s) + t + result.slice(f);
+  return result;
+}
+
 // (lane hs-new-code) the head text of an added file with every edit the ledger routes to `unit` taken out: each edit's
 // characters (its head offsets) made spaces, its line breaks kept, so every other statement keeps its place. An added
 // file has no parent text to put back (ci/ledger.mjs ownHunksText puts its one hunk back whole: the empty file); its
@@ -727,7 +806,9 @@ async function prWorker(opts) {
       // and a constructor unit an instance field's edit is routed to (ci/ledger.mjs fieldConstructor): its body's hunks and its fields'
       const fields = new Set(rows.ledger.edits.filter((x) => x.file === e.file && x.primary.kind === 'unit' && x.primary.field).map((x) => x.primary.unit));
       // (the lead, merging lane hs-components) a component's sides here are its emitted modules, while the ledger's hunks are the component's own lines: no own-hunk text for it
-      const reverts = e.component ? {} : Object.fromEntries((e.units ?? []).filter((u) => pseudo(u.name) || fields.has(u.name)).map((u) => [u.name, ownHunksText(rows.ledger, e.file, u.name, parent, head)]).filter(([, t]) => t !== null));
+      // (lane hs-load-rest) the types unit's, where a hunk it holds is shared with another unit's edits: by declaration (ownTypesText)
+      const ownText = (name) => { const t = name === TYPES_UNIT ? ownTypesText(rows.ledger, e.file, parent, head) : undefined; return t === undefined || t === null ? ownHunksText(rows.ledger, e.file, name, parent, head) : t; };
+      const reverts = e.component ? {} : Object.fromEntries((e.units ?? []).filter((u) => pseudo(u.name) || fields.has(u.name)).map((u) => [u.name, ownText(u.name)]).filter(([, t]) => t !== null));
       return { rel: e.file, ...(e.component ? { emittedExt: e.component.ext } : {}), parent, head, units: (e.units ?? []).map((u) => u.name).filter((name) => !pseudo(name)), ...(Object.keys(reverts).length ? { reverts } : {}) };
     }).concat(opts.preview || broken('hs-new-types') ? [] : files.filter((e) => !e.baseFile && e.headFile && !e.deleted && !e.error && !e.binary && !e.component && (e.units ?? []).some((u) => u.name === TYPES_UNIT)) // (the lead) an added component's types stay its emitted module's reading
       // (lane hs-new-code, design/hs-new-code.md) an added file's types unit: the head with the unit's own edits taken

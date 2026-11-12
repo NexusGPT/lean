@@ -1,0 +1,58 @@
+# The small causes that leave a unit without a decision (lane hs-load-rest)
+
+## Census
+
+The lead's run of 38 whole pull requests (machine 1, `/root/runs/lead-loop38-b650e85691-w9g45`) and the full run of the
+447 (machine 2, `/root/runs/lead-447-968f`): every undecided piece whose reason is one of proof/unlisted, load-failed,
+loader, removed-unit, asked, failed, lean-class, import-missing, module-level, not-callable, joined to lean's own row
+(coverage token and reason words). Script: `/root/lanes/hs-load-rest/measure/scripts/census447.py <run dir>`; the
+grouped table is in `/root/lanes/hs-load-rest/final.md`. One mechanism holds most of them: on the 447, 453 files carry
+a types unit `(types)` ASK "the emitted JavaScript differs in <the file>", and 279 of them have no other undecided piece;
+on the 38, 13 files (5 with no other). The rest are tens of files each (removed units 132, loaders under 20 per words).
+
+## Rule T: a types unit's own change, where its hunk is shared, is read by declaration
+
+### The gap
+
+Lane hs-edits-outside's rule 1 (design/hs-edits-outside.md) reads a pseudo-unit's own change by its own hunks put back
+(ci/ledger.mjs ownHunksText): "a hunk shared with another unit is put back whole". A -U0 hunk is a run of changed lines
+git aligned as it found shortest, not as the code is built. A new function written below a new interface member is one
+hunk; git pairs the parent's closing `}` of the interface with the new function's, so the hunk holds the member, the
+interface's `}` (the types unit) and the whole new function (its own unit, NEW). Put back, it takes the function out,
+the emit differs, and the types unit is ASK, though the type text changes nothing that runs. Reproduced on cline#14879
+`sdk/packages/shared/src/provider-auth.ts` (measure/repro/pa). A JavaScript file's JSDoc (the types of a .js file, the
+types unit's) written above a new method is the same shape: the comment and the method are one hunk.
+
+### The rule
+
+When a hunk that holds an edit of the types unit also holds an edit another unit owns (any edit not the types unit's and
+not inert), the types unit's own text is built from the two trees instead of the hunks (`ownTypesText`, pr.mjs):
+
+1. An edit of the types unit that lies wholly in trivia (no token of its side's tree meets it: a JSDoc block, a comment)
+   is blanked on the head side (its characters made spaces, its line breaks kept). An old-side one is nothing to put
+   back: the emit is read with comments removed (typed.mjs readingOptions). A triple-slash line or a `@jsx` pragma is
+   the exception (the compiler reads it into the emit): such an edit is read as code (step 2).
+2. Any other edit of the types unit names its declaration on its side: the top-level statement holding it, or, in a
+   class, the member holding it. Each declaration has a key from its tree (kind and name, an import's or export's module
+   and names, a member's name, kind and static-ness; with its rank among same keys). The head's declaration is replaced
+   by the parent's of the same key (its text from its first token to its end, as typed.mjs unitTexts puts a function's
+   parent node back); a declaration only the head has is taken out; one only the parent has is put after the head's last
+   statement (a member: before its class's closing brace). A statement with no key (an expression statement) makes no
+   text: the unit is read by its hunks, as before.
+3. The text goes to the typed reading as any pseudo-unit's text does (typedChanges[].reverts): PASS-typed when the head
+   with it emits byte-equal JavaScript in every file the change's types reach; else ASK as before.
+
+A hunk the types unit holds alone keeps rule 1's text (nothing changes there).
+
+**Proof obligation.** As rule 1's: the head with the unit's own change put back emits byte-equal JavaScript (comments
+removed) for every file of the reach. The text put back is a superset of the unit's own change at declaration grain
+(the whole declaration a type edit lies in), as rule 1 put back a superset at hunk grain: an equal emit is a claim about
+the declarations together, and a declaration that also holds another unit's change (a class whose method changed)
+makes the emit differ, so the unit stays ASK, never a false PASS-typed. A parent-only declaration is read in the head's
+program, where it is put: type text emits nothing wherever it stands; a declaration that is not type text (an enum, a
+namespace with values) emits code there and the unit stays ASK.
+
+**Where the change DOES change behaviour, lean says so** (pair `types_shared_hunk`): a type alias read by a decorated
+field under emitDecoratorMetadata, its edit in one hunk with a new function: the declaration put back changes the
+importer's `design:type`, so the types unit stays ASK naming it. `LEAN_BREAK=hs-types-by-declaration`: the shared hunk
+is put back whole, as before (the types unit ASK "the emitted JavaScript differs").

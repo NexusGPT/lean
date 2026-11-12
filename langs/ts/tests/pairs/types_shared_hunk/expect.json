@@ -1,0 +1,14 @@
+{
+ "why": "A types unit whose -U0 hunk is shared with another unit's edits (design/hs-load-rest.md rule T). index.ts adds an interface member and, below it, a new function: git pairs the interface's old `}` with the function's, so one hunk holds the member, the interface's `}` and the new function. Put back whole (rule 1 of design/hs-edits-outside.md) it takes the function out and the types unit was ASK 'the emitted JavaScript differs'; read by declaration (the parent's interface put back) the head emits the same JavaScript: PASS-typed. store.js (a JavaScript file: its JSDoc is its types) adds a method with a JSDoc block above it in one hunk: the block is trivia, blanked, and the types unit is PASS-typed. ids.ts changes a type alias in the hunk of a new function: model.ts (unchanged) reads the alias under emitDecoratorMetadata, so with the parent's alias put back its emit names String, not Number: the types unit stays ASK naming model.ts. LEAN_BREAK=hs-types-by-declaration: the shared hunk is put back whole, index.ts's and store.js's types units ASK, as before.",
+ "prOnly": true,
+ "pr": {
+  "project": "tsconfig.json",
+  "rows": [
+   { "file": "index.ts", "unit": "(types)", "verdict": "PASS-typed", "reason": "this unit's own change is erased" },
+   { "file": "index.ts", "unit": "isOptional", "verdict": "NEW" },
+   { "file": "store.js", "unit": "(types)", "verdict": "PASS-typed", "reason": "this unit's own change is erased" },
+   { "file": "ids.ts", "unit": "(types)", "verdict": "ASK", "reason": "model.ts" }
+  ],
+  "absent": [ { "file": "index.ts", "unit": "name" }, { "file": "model.ts", "unit": "field" } ]
+ }
+}
