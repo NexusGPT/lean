@@ -90,7 +90,23 @@ const WORLD_VALUES = { null: () => null, undefined: () => undefined, list: () =>
 // runs, as an instance draw's never does, instances.mjs). Null when no class of that name is there, or it refuses.
 // LEAN_BREAK=hs-guard-shapes-class-answers: none (search.mjs makes no such change)
 const nativeClass = (f) => { try { return /\{\s*\[native code\]\s*\}\s*$/.test(Function.prototype.toString.call(f)); } catch { return false; } };
+// (lane hs-reach-joint, design/hs-reach-joint.md) `<name>~own`: an instance of the class whose methods are its own members
+// answered by the world, as an object of a subclass that overrides them is (`class D extends Date { getTime() {...} }`):
+// a test of the class passes, and what the unit calls on it then is the world's answer at `own:<name>.<method>()#k`, so
+// the class test and the method's answer are set in one change (a condition `isNaN(value.getTime())` against
+// `Number.isNaN(...)` after `value instanceof Date` parts only where both hold). The methods are the prototype's own
+// functions, the class's and its bases' up to Object.prototype; lean's own reading of the value (a render, the search's
+// reading) calls the class's own function, so only the program's calls are the world's. LEAN_BREAK=hs-reach-joint-own: none (search.mjs makes no such change)
+export const OWN_INSTANCES = new WeakSet();
+const ownInstance = (env, x, name) => {
+  const keys = new Map(); // method -> the class's own function (what lean's own reading of the value calls: a render, the search's reading)
+  for (let p = Object.getPrototypeOf(x); p && p !== Object.prototype && keys.size < 64; p = Object.getPrototypeOf(p)) for (const k of Object.getOwnPropertyNames(p)) { if (k === 'constructor' || keys.has(k)) continue; const d = Object.getOwnPropertyDescriptor(p, k); if (d && typeof d.value === 'function') keys.set(k, d.value); }
+  for (const [k, own] of keys) Object.defineProperty(x, k, { value: function (...args) { return isRendering() || isReading() ? Reflect.apply(own, this, args) : Reflect.apply(env.fake(`own:${name}.${k}`), this, args); }, writable: true, configurable: true, enumerable: false });
+  OWN_INSTANCES.add(x);
+  return x;
+};
 export function classAnswer(env, name) {
+  if (typeof name === 'string' && name.endsWith('~own')) { const x = classAnswer(env, name.slice(0, -4)); return x && typeof x === 'object' ? ownInstance(env, x, name.slice(0, -4)) : null; }
   let C = env.instanceClasses?.[name];
   if (typeof C !== 'function' && env.ctx && /^[A-Za-z_$][\w$]*$/.test(name)) { try { C = vm.runInContext(`typeof ${name} === 'function' ? ${name} : undefined`, env.ctx); } catch { C = undefined; } }
   if (typeof C !== 'function' || C.__isFake || !C.prototype || typeof C.prototype !== 'object') return null;
