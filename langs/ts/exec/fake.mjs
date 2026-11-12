@@ -96,6 +96,7 @@ export function classAnswer(env, name) {
   if (typeof C !== 'function' || C.__isFake || !C.prototype || typeof C.prototype !== 'object') return null;
   try { return nativeClass(C) ? Reflect.construct(C, []) : Object.create(C.prototype); } catch { return null; }
 }
+const WELL_KNOWN = new Set(Object.getOwnPropertyNames(Symbol).map((k) => Symbol[k]).filter((s) => typeof s === 'symbol')); // the language's own protocol keys, shared by every realm
 const worldKind = (v) => (v && (typeof v === 'object' || typeof v === 'function') && v.__isFake ? 'fake' : v === null ? 'null' : v === undefined ? 'undefined' : Array.isArray(v) ? 'list' : v === '' ? 'empty' : v === 0 ? 'zero' : v === false ? 'false' : v === true ? 'true' : 'other');
 const entryKey = (k) => !!k && typeof k === 'object' && Object.hasOwn(k, 'map'); // (lane hs-member-search) a Map's entry among an edit's keys
 const isMap = (h) => { try { return Object.prototype.toString.call(h) === '[object Map]'; } catch { return false; } };
@@ -295,7 +296,7 @@ export class Environment {
     const d = depthOf(path);
     let v;
     const set = d === 0 ? undefined : this.worldSet?.get(path); // a world recipe's answer: one of the same menu, on both sides alike
-    if (set !== undefined) v = set === 'fake' ? this.fake(path) : set.startsWith('lit:') ? JSON.parse(set.slice(4)) : set.startsWith('num:') ? Number(set.slice(4)) : set.startsWith('cls:') ? classAnswer(this, set.slice(4)) : WORLD_VALUES[set](); // `lit:<json>`: a literal a guard compares the read against (exec/compared.mjs), outside the menu; `num:<text>` a number JSON cannot hold (NaN, -0; exec/conversions.mjs)
+    if (set !== undefined) v = set === 'fake' ? this.fake(path) : set.startsWith('ref:') ? this.held(set.slice(4)) : set.startsWith('lit:') ? JSON.parse(set.slice(4)) : set.startsWith('num:') ? Number(set.slice(4)) : set.startsWith('cls:') ? classAnswer(this, set.slice(4)) : WORLD_VALUES[set](); // `lit:<json>`: a literal a guard compares the read against (exec/compared.mjs), outside the menu; `num:<text>` a number JSON cannot hold (NaN, -0; exec/conversions.mjs)
     else if (leaf) v = null;
     else if (d === 0 || u < 0.55 || this.calledHere(path)) v = this.fake(path); // a member the running statement calls: a function (calledHere)
     else if (u < 0.65) v = null;
@@ -309,6 +310,25 @@ export class Environment {
     this.cache.set(path, v);
     if (d > 0) { if (!isReading()) this.answered.push({ path, kind: worldKind(v) }); (this.untyped ??= new Set()).add(path); } // (lane w9bm) untyped: the paths answered from the untyped menu, where a meet may set any primitive
     return v;
+  }
+  // (lane hs-reach-chains, design/hs-reach-chains.md) the object the run holds at a path (search.mjs worldMeetChanges
+  // `ref:<path>`, an object met in a lookup): the handle made there (an input's, the receiver's, an answer's), the same
+  // object the unit holds; a path the run has not answered yet takes a handle of its own
+  held(p) { return this.cache.has(p) ? this.cache.get(p) : this.fake(p); }
+  // (lane hs-reach-chains, design/hs-reach-chains.md) a member of a handle under a symbol key that is no protocol of the
+  // language (not one of Symbol's own: `Symbol.iterator`, `Symbol.toPrimitive`, ...) is the program's own state behind a
+  // key its module made (`event[event_symbol]`, a stream's `dest[kState]`): a member read like a named one, the world's
+  // varied answer at `<path>[Symbol(<description>)]` (answer: a handle, null, an empty list, ...; the search's moves and
+  // meets set it), the same on both sides (each side's module makes its own symbol of that description). A plain handle
+  // of a type lean reads whole declares no such member: `undefined` unless the search set it, as for a named member it
+  // does not declare. Before, every such read was `undefined` and no move could set it. Lane B's runs only: no request of
+  // the trace, none of the writer's records (a test cannot restate it), none while modules load.
+  // LEAN_BREAK=hs-reach-chains-symbol-members: `undefined`, as before
+  symbolMember(path, prop, declares = null) {
+    if (WELL_KNOWN.has(prop) || this.loading || isReading() || this.writerDraws || this.answers || broken('hs-reach-chains-symbol-members')) return undefined;
+    const at = `${path}[${String(prop)}]`;
+    if (declares) return this.edited(at, undefined);
+    return this.answer(at);
   }
   // (lane hs-planted-reach, design/hs-planted-reach.md) a cell of the unit's own module (cells.mjs) at the call's first
   // read: the value it holds (its load value, or what the load's own code set), unless the search set another there (a
@@ -417,9 +437,9 @@ export class Environment {
         if (!plain && typeof prop === 'string' && Object.hasOwn(ITERATION, prop) && !env.loading) return iterationMethod(env, receiver, path, prop); // an iteration method: the fake is read as an array when the call hands it a callback
         if (!plain && prop === 'length') return listShape(env, path, env.listSize(path)); // the length of the array a fake stands for is its drawn shape and asks nothing of the world, as the iterator asks nothing: a loop that reads it once (forEach) and one that reads it per step (a counted for) make the same requests
         if (prop === 'constructor') return Object;
-        if (typeof prop === 'symbol') return undefined;
+        if (typeof prop === 'symbol') return env.symbolMember(path, prop, declares);
         env.record('get', `${path}.${String(prop)}`);
-        return readAnswer(env, `${path}.${String(prop)}`, env.answer(`${path}.${String(prop)}`));
+        return readAnswer(env, `${path}.${String(prop)}`, plain ? env.answer(`${path}.${String(prop)}`) : listLookup(env, receiver, path, prop, env.answer(`${path}.${String(prop)}`)));
       },
       set(t, prop, value) { env.record('set', `${path}.${String(prop)}`, [render(value)]); if (typeof prop === 'string') env.modelOf(`${path}.${prop}`)?.set?.(value); if (typeof value === 'function' && !value.__isFake && env.knownCallables) env.knownCallables.push({ path: `${path}.${String(prop)}`, fn: value }); return true; }, // a handler assigned to the environment: a program may call it later
       has(t, prop) { env.record('has', `${path}.${String(prop)}`); if (defined && defined.has(prop)) return true; if (declares && typeof prop === 'string') return declares.has(prop); /* (lane w9ed) a type lean reads whole has the members it declares */ const m = typeof prop === 'string' ? env.modelOf(`${path}.${prop}`) : null; return m?.has ? !!m.has() : false; },
@@ -584,6 +604,39 @@ export function runHanded(env, path, a, tag, at, key, entry) {
 // callback is the unit's throw, never caught here; `some`, `every` and `find` stop where a real array stops. Called
 // otherwise (a service's `find(query)`), the member is the fake's plain answer, read and called as before. While a
 // module loads the member is the plain answer too.
+// (lane hs-reach-chains, design/hs-reach-chains.md) An object met in a lookup by identity (`path.indexOf(node)`,
+// `list.includes(this)`, `seen.has(o)`): the argument a handle (an input's, the receiver's, an answer of the world's),
+// the collection's elements handles too. The meet (search.mjs worldMeetChanges): an element the world answered may be
+// that very object (`into` := `ref:<the argument's path>`), and an argument the world answered may be one of the elements
+// (`refs`), so the lookup finds it at the place it has. Null when neither side is a handle. LEAN_BREAK=hs-reach-chains-object-meets: none
+const MEET_REFS = 3;
+export function objectMeetOf(x, keys) {
+  if (!isFakeHandle(x) || broken('hs-reach-chains-object-meets')) return null;
+  const refs = []; for (const k of keys) if (isFakeHandle(k) && k !== x && refs.length < MEET_REFS && !refs.includes(String(k.__fakePath))) refs.push(String(k.__fakePath));
+  if (!refs.length || keys.includes(x)) return null;
+  return { a: undefined, at: String(x.__fakePath), bs: [], refs, into: refs, ref: String(x.__fakePath), lookup: true };
+}
+const isFakeHandle = (x) => !!x && (typeof x === 'object' || typeof x === 'function') && x.__isFake === true;
+// (lane hs-reach-chains) a handle read as a list, its lookup member the world answered as a function: called with an
+// object (no text, no number: what only a list's lookup takes), the lookup is the list's own over its elements (read
+// as forEach reads them), recorded as a meet of the run (objectMeetOf); with anything else the world's function answers,
+// as before. The member's read is the world's as before. LEAN_BREAK=hs-reach-chains-object-meets: the world's function
+const LOOKUPS = new Set(['indexOf', 'includes', 'lastIndexOf']);
+function listLookup(env, self, path, prop, member) {
+  if (typeof member !== 'function' || !LOOKUPS.has(prop) || env.loading || broken('hs-reach-chains-object-meets')) return member;
+  const key = `${path}.${prop}`, memo = (env.lookupMethods ??= new Map());
+  if (memo.has(key) && memo.get(key).member === member) return memo.get(key).method;
+  const method = function (...args) {
+    const x = args[0];
+    if (x === null || (typeof x !== 'object' && typeof x !== 'function')) return Reflect.apply(member, this, args);
+    const n = elementsOf(self), xs = []; for (let k = 0; k < n; k++) xs.push(self[k]);
+    const ms = env.siteState?.meets; if (Array.isArray(ms) && ms.length < 64) { const m = objectMeetOf(x, xs); if (m && !ms.some((y) => y.at === m.at && y.refs && y.refs.join() === m.refs.join())) ms.push(m); }
+    const i = prop === 'lastIndexOf' ? xs.lastIndexOf(x) : xs.indexOf(x);
+    return prop === 'includes' ? i >= 0 : i;
+  };
+  memo.set(key, { member, method });
+  return method;
+}
 const elementsOf = (self) => { const n = Number(self.length); return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0; };
 const ITERATION = {
   forEach(self, [cb, thisArg]) { const n = elementsOf(self); for (let k = 0; k < n; k++) Reflect.apply(cb, thisArg, [self[k], k, self]); return undefined; },

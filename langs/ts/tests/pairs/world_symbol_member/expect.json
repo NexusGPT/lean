@@ -1,0 +1,9 @@
+{
+ "why": "A member of a handle under a module's own symbol key (exec/fake.mjs symbolMember; design/hs-reach-chains.md). depthOf reads the mark a handler left on the event under `Symbol('handled')`: every symbol-keyed member of a handle read `undefined`, so `if (!at)` always returned: PASS-bounded on a602f4cb92 and under LEAN_BREAK=hs-reach-chains-symbol-members. With the mechanism the read is the world's varied answer at `arg0[Symbol(handled)]`, moved by the search: WITNESS.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": { "depthOf": "WITNESS" },
+ "bUnder": { "LEAN_BREAK=hs-reach-chains-symbol-members": { "depthOf": "PASS-bounded" } },
+ "break": [ { "mechanism": "hs-reach-chains-symbol-members", "b": { "depthOf": "PASS-bounded" } } ]
+}

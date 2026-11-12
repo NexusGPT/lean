@@ -1,0 +1,9 @@
+{
+ "why": "An object met in a lookup (exec/fake.mjs objectMeetOf, listLookup; exec/search.mjs meetPairOf, worldMeetChanges `ref:`; design/hs-reach-chains.md). placeOf finds the node it is handed and the node the event names (`handledBy()`, an untyped answer of the world) in the event's path (a list of nodes) by identity; the planted `<` for `<=` differs only where both are the same object. The world's answer was always a fresh handle, never in the list: PASS-bounded ('the records agree on the 4 input(s) that complete line 13') on a602f4cb92 and under LEAN_BREAK=hs-reach-chains-object-meets. With the mechanism the search sets the answer to the very node the list holds (`world arg1.handledBy()#1 := ref:arg0`): WITNESS.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": { "placeOf": "WITNESS" },
+ "bUnder": { "LEAN_BREAK=hs-reach-chains-object-meets": { "placeOf": "PASS-bounded" } },
+ "break": [ { "mechanism": "hs-reach-chains-object-meets", "b": { "placeOf": "PASS-bounded" } } ]
+}
