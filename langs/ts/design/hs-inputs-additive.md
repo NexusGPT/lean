@@ -17,8 +17,9 @@ So an added source took from the sources before it, three ways:
 - **the CPU**: the observation's CPU (up to OBSERVED_SHARE) is spent before `unitStart`, inside the absolute ceilings
   every later phase reads (REACH_CEILING past a witness, TURNS_CEILING for the turns). A costlier observation buys the
   search and the turns fewer tries (n8n#41943~h2 on lane hs-test-replay3).
-- **the sites and the inputs' order**: the added inputs run first, so their sites are held first and the draws' come
-  after them (cline#14522 handleCommand with 30 recorded calls first: lane da-record-calls).
+- **the draw count**: the templates' count is FIXTURE_CALLS cut to n minus the calls replayed
+  (`Math.max(0, n - replayed.length)`), so n recorded calls leave no template; cline#14522 handleCommand's witnesses are
+  templates (3dd30a564a: 15 recorded calls WITNESS on template inputs 15, 19, 23; 30 recorded calls ASK).
 
 More evidence could give a worse answer. That is the fault, and it holds for any source added the same way.
 
@@ -44,8 +45,12 @@ The added sources are one late phase, past the phases that were there before the
    run exactly as in the run with no added source: the same inputs, starts, seeds and CPU clock.
 2. **The late phase.** The observation (observed.mjs, with the runner's recording where a branch gives it), then each
    observed call replayed as an input (input n + q), then the call templates of the files the observation recorded no
-   call from (as before), then the input search from those runs over the targets the draws and the search left (its
-   own summary, `bound.observed.late.search`). Its witnesses are held as the searches' are: one site per new key, and
+   call from, in 51fa017bb4's order and seeded as then (input n + q seeded as input q was: `seedOf`), their count
+   FIXTURE_CALLS never cut by the calls; then the input search from those runs over the targets the draws and the
+   search left (its own summary, `bound.observed.late.search`). The templates stay behind the observation because their
+   set depends on it: read before it, from every test file, a template of a file the observation records calls from
+   takes an old template's place (n8n#42484 buildWorkflow: the extra template met the parent's environment bound at
+   input 3 and ended the draws before the old witness template; measured, cc8887b7c5 -> e52f76eae8). Its witnesses are held as the searches' are: one site per new key, and
    past the cap only for a hunk with no witness (sites.mjs `hold`, keepSite) - so every site held before it stays held,
    and a hunk the base left unwitnessed is the one that takes a site past the cap.
 3. **Shares.** Each phase keeps its own: the draws n inputs and WITNESS_SHARE past the first witness, the input search
@@ -67,6 +72,9 @@ left unreached when the late phase spent CPU and reached nothing (measured below
 
 `LEAN_ADDED_SOURCES=0` is a measuring arm: no late phase (the draws keep the fixture harvest; LEAN_BREAK=w9cz-observed
 also switches the harvest off, so it changes the draws themselves). `LEAN_BREAK=hs-inputs-additive`: the old order.
+The recorded calls (lane/hs-inputs-additive+recorded) take the place of an own observation that records none, inside
+the late phase's observation, up to n calls (the n/2 cap of lane da-record-calls kept the draws' share when the calls
+came first; under the break n/2 as before).
 
 ## Measured
 
