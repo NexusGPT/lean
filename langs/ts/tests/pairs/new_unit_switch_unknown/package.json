@@ -1,0 +1,1 @@
+{ "name": "lean-new-unit-switch-unknown", "type": "module", "scripts": { "test": "vitest" }, "devDependencies": { "vitest": "^3.0.0" } }

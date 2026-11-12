@@ -1195,7 +1195,7 @@ function ownSearch({ abs, spec, decl, declared, edgeSteps, seed, n, ms, options,
     },
     further: (recipe) => meets.further(recipe),
     async changes(recipe, literals, { blocks = false } = {}) {
-      if (blocks && !recipe.changes.length && !meets.known(recipe) && !broken('hs-writer-reach')) { meets.blockOnly = true; try { await this.run(recipe); } finally { meets.blockOnly = false; } } // (lane hs-writer-reach) a start's own run: what it consumed of the world and whether it threw (its unblock moves), no meets
+      if (blocks && !recipe.changes.length && !meets.known(recipe) && !broken('hs-writer-reach')) { meets.blockOnly = broken('hs-newcode-reach-start-meets'); try { await this.run(recipe); } finally { meets.blockOnly = false; } } // (lane hs-writer-reach) a start's own run: what it consumed of the world and whether it threw (its unblock moves); (lane hs-newcode-reach, design/hs-newcode-reach.md) and its meets: a unit's own draws keep none (no startMeets here, as a member's receiver cases have), so the start's run is where its gates' pairs are first recorded. LEAN_BREAK=hs-newcode-reach-start-meets: no meets, as before
       const env = Environment.writer(seed, recipe.from); env.shapes = spec;
       const { inputs } = inputsOf(recipe.from, env);
       if (!applyRecipe(inputs, recipe)) return [];

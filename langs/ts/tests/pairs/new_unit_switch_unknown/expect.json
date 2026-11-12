@@ -1,0 +1,23 @@
+{
+ "why": "lane hs-newcode-reach (design/hs-newcode-reach.md). A new function switches on a parameter declared `unknown` and returns it on the listed strings (cline#13855 parseCloudProvisioningPhase): no draw is one of those strings, and the writer's reach search on the unit's own draws has no change to make: the declared type gives no leaf a literal, and a start's own run kept no meets (only a member's search had its starts' meets, startMeets), so the search stopped at 'no change left', tried 0, and `return value;` stayed unreached. Now the start's own run keeps its meets (the switch's cases, search.mjs meetTable), the leaf takes a case's string, the statement is reached and the case is written. On the base 7bc9ec739a the text holds only `parsePhase(undefined)`. LEAN_BREAK=hs-newcode-reach-start-meets: as before.",
+ "prOnly": true,
+ "pr": {
+  "project": "tsconfig.json",
+  "rows": [
+   {
+    "file": "phase.ts",
+    "unit": "parsePhase",
+    "verdict": "NEW",
+    "records": [
+     {
+      "kind": "new:proposed-test",
+      "dialect": "vitest",
+      "textHas": [
+       "parsePhase(\"provisioning\")"
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}
