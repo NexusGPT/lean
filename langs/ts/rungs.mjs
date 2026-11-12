@@ -21,14 +21,14 @@ export function parsedTree(n, replacements = new Map()) {
   const children = n.getChildren().map(c => parsedTree(c, replacements)).filter(c => c !== null);
   return children.length ? [n.kind, children] : [n.kind, n.getText()];
 }
-const tree = (n, replacements) => JSON.stringify(parsedTree(n, replacements));
+export const tree = (n, replacements) => JSON.stringify(parsedTree(n, replacements));
 // Names that reach the dynamic scope, the calling function, or a member's function object without naming its key.
 // Not here, measured or argued in design/cheap-rungs.md: `toString` (a changed function object never flows as a value,
 // so no toString can reach one), `stack` (stack frames are not part of the contract, design/stack-text.md), `require`
 // (only a self require is a container, refused below), `__filename`/`__dirname` (rendered as the unit file by lane B).
 const BAD_NAMES = new Set(['eval', 'Function', 'Reflect', 'Proxy', 'arguments', 'caller', 'callee',
   'getOwnPropertyDescriptor', 'getOwnPropertyDescriptors', 'getOwnPropertyNames', '__lookupGetter__', '__lookupSetter__', 'getPrototypeOf', '__proto__']);
-function common(P, C, env) {
+export function common(P, C, env) {
   if (env?.sameEnvironment !== true) return 'module environment not established';
   if (!P?.unit?.body || !C?.unit?.body) return 'unit missing or has no body';
   if (P.sf.parseDiagnostics.length || C.sf.parseDiagnostics.length) return 'parse diagnostics';
@@ -203,7 +203,7 @@ function builtinCallback(S, n, notes) {
   notes?.add(`an array's ${m.name.text} is the engine's (Array.prototype.${m.name.text})`);
   return true;
 }
-function sourceGuard(P, C, notes = null) {
+export function sourceGuard(P, C, notes = null) {
   const changed = changedFunctions(P, C);
   if (!changed) return 'function structure changed';
   if (!changed.length) return null;
