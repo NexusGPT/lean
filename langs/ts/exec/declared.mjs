@@ -81,6 +81,7 @@ export function member(spec, v, defs = {}, opts = {}, depth = 0) {
     case 'set': if (tag(v) !== '[object Set]') return 'no'; { const xs = []; try { Set.prototype.forEach.call(v, (x) => xs.push(m(spec.of, x))); } catch { return 'unknown'; } return all(xs); }
     case 'map': if (tag(v) !== '[object Map]') return 'no'; { const xs = []; try { Map.prototype.forEach.call(v, (x, k) => xs.push(m(spec.key, k), m(spec.value, x))); } catch { return 'unknown'; } return all(xs); }
     case 'date': return tag(v) === '[object Date]' ? 'yes' : 'no';
+    case 'regexp': return tag(v) === '[object RegExp]' ? 'yes' : 'no'; // (lane hs-cov-newcode)
     case 'error': return tag(v) === '[object Error]' ? 'yes' : 'no';
     case 'promise': return tag(v) === '[object Promise]' ? 'yes' : isObjectLike(v) && typeof v.then === 'function' ? 'unknown' : 'no';
     case 'function': case 'class': return typeof v === 'function' ? 'yes' : 'no';
@@ -169,6 +170,7 @@ export function edgeValues(spec, defs = {}, depth = 0) {
       case 'literal': return spec.values.slice(0, 6);
       case 'opaque': return spec.all ? [undefined, null, 0, '', NaN, {}, []] : [];
       case 'date': return [new Date(NaN), new Date(0)];
+      case 'regexp': return [new RegExp('(?:)'), new RegExp('$^')]; // (lane hs-cov-newcode) the pattern every text matches, and one none does
       case 'union': { // the absent options first: they are the ones a body forgets
         const absent = spec.options.filter((o) => o && (o.kind === 'null' || o.kind === 'undefined'));
         return [...absent, ...spec.options.filter((o) => !absent.includes(o))].flatMap((o) => edgeValues(o, defs, depth + 1));

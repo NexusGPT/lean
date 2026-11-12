@@ -20,6 +20,10 @@
 //   new-test-stubs    exec/new-test.mjs stubsOf: the answers as the runner's stubs (world.ts readConfig: vi.mock of node:fs)
 //   new-test-calls    exec/new-test.mjs callsOf: the requests asserted (world.ts saveNote: the write's path and content)
 //   url-strings       exec/spec.mjs: a unit that hands a string to the URL parser meets URLs (fetchJson: a response stubbed)
+//   hs-cov-newcode-url-callees exec/spec.mjs (lane hs-cov-newcode): through a local callee, and a constructor of a class
+//                     whose member does (url-callees.ts StatusClient.settingsStatus: 2 of 2 statements)
+//   hs-cov-newcode-regexp exec/spec.mjs 'regexp', gen.mjs, declared.mjs (lane hs-cov-newcode): a RegExp parameter is drawn
+//                     as patterns (pattern.ts highlight: real patterns in the test, no stubbed exec)
 //   new-test-drive-stubs exec/new-test.mjs usableCase/handedBody (lane w9as): a case that asked the world and handed out a
 //                     function is called under the case's stubs, its drives' requests answered in request order (joint.ts
 //                     loader: a drive's file read is node:fs mocked; since: the clock of the call, drives closed)
@@ -155,6 +159,7 @@ const coverageTest = (r) => records(r).find((x) => x.kind === 'new:coverage' && 
 const calc = path.join(fixtures, 'calc.ts'), handed = path.join(fixtures, 'handed.ts'), world = path.join(fixtures, 'world.ts'), joint = path.join(fixtures, 'joint.ts');
 const script = path.join(fixtures, 'script.ts'), scriptMain = path.join(fixtures, 'script-main.ts'), envFile = path.join(fixtures, 'env.ts');
 const helpers = path.join(fixtures, 'helpers.ts'), evidence = path.join(fixtures, 'evidence.ts'), through = path.join(fixtures, 'through.ts'), admitted = path.join(fixtures, 'admitted.ts');
+const urlCallees = path.join(fixtures, 'url-callees.ts'), pattern = path.join(fixtures, 'pattern.ts'); // (lane hs-cov-newcode)
 const members = path.join(fixtures, 'members.ts'), membersTimer = path.join(fixtures, 'members-timer.ts'); // (lane w9bj)
 const cache = new Map();
 const run = (unit, file = calc, m = null, n = 24, project = null) => { const k = `${file}|${unit}|${m}|${n}|${project}`; if (!cache.has(k)) cache.set(k, lean(['--candidate', file, '--unit', unit, '--n', String(n)], m, project)); return cache.get(k); };
@@ -276,6 +281,16 @@ const checks = [
     const t = proposed(run('fetchJson', world, m)); const text = t?.text ?? '';
     const ok = /mockResolvedValueOnce\(new Response\(/.test(text) && /\.resolves\./.test(text);
     return { ok, detail: text.split('\n').find((l) => /new Response/.test(l))?.trim().slice(0, 140) ?? coverageTest(run('fetchJson', world, m))?.reason ?? 'no response stubbed' };
+  }],
+  ['hs-cov-newcode-url-callees', 'a member that requests through its class\'s own helper (`${this.baseUrl}${path}`) meets URLs, its receiver built by one: the requests are made and the test completes each statement (lane hs-cov-newcode)', (m) => {
+    const t = proposed(run('StatusClient.settingsStatus', urlCallees, m)); const st = t?.statements;
+    const ok = !!t && st?.listed > 0 && st.reached === st.listed && t.check?.passed === t.cases && /new StatusClient\("https?:\/\//.test(t.text ?? '');
+    return { ok, detail: t ? `reached ${st?.reached} of ${st?.listed}, cases ${t.cases}` : coverageTest(run('StatusClient.settingsStatus', urlCallees, m))?.reason ?? 'no record' };
+  }],
+  ['hs-cov-newcode-regexp', 'a unit handed the platform\'s RegExp is called on patterns, not on a handle whose exec the test stubs: a match found and one missed, each statement completed (lane hs-cov-newcode)', (m) => {
+    const t = proposed(run('highlight', pattern, m)); const st = t?.statements; const text = t?.text ?? '';
+    const ok = !!t && st?.listed > 0 && st.reached === st.listed && t.check?.passed === t.cases && /highlight\([^\n]*, \/[^\n]*\/[gi]*\)\)\.toEqual/.test(text) && !/\.exec\)\.toHaveBeen/.test(text);
+    return { ok, detail: t ? `reached ${st?.reached} of ${st?.listed}, cases ${t.cases}: ${text.split('\n').find((l) => /expect\(highlight/.test(l))?.trim().slice(0, 90)}` : coverageTest(run('highlight', pattern, m))?.reason ?? 'no record' };
   }],
   // (lane w9au) an import the reach could not follow is followed as the repository resolves it (design/w9au-import-follow.md)
   [null, 'an alias of another workspace package\'s own tsconfig is followed (`@lib/tick` from Clock.now): the unit gets a test (lane w9cs: an alias not followed is an undeclared module the world answers, and its trapped use is no stop, so the row is plain; the gauge row below is the mechanism\'s)', (m) => {

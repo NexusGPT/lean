@@ -1,7 +1,7 @@
 // Lane B input specs: for one unit (a top-level function or Class.method), the shape of each parameter as the
 // TypeScript checker sees it, so inputs can be generated without reading the body.
 //   {kind:'number'|'string'|'boolean'|'bigint'|'null'|'undefined'|'literal'(values)|'array'(of)|'tuple'(items)
-//    |'record'(fields:{name:{spec,optional}})|'union'(options)|'opaque'|'function'(arity)|'set'(of)|'map'(key,value)|'date'}
+//    |'record'(fields:{name:{spec,optional}})|'union'(options)|'opaque'|'function'(arity)|'set'(of)|'map'(key,value)|'date'|'regexp'}
 // Usage: node spec.mjs <file.ts> --unit <name> [--project <tsconfig>|--no-project]   -> JSON on stdout
 import { ts, loadProgram, topLevelFunctions, primitiveBrand, installedDeclaration } from '../common.mjs';
 import { hookTable, hookRecordSpec } from '../hooks.mjs';
@@ -135,6 +135,9 @@ export function specOf(file, unitName, opts = {}) {
       if (name === 'Map' || name === 'ReadonlyMap') { const [k, v] = checker.getTypeArguments(t); return { kind: 'map', key: spec(k, depth + 1), value: spec(v, depth + 1) }; }
       if (['AsyncIterable', 'AsyncIterableIterator', 'AsyncGenerator'].includes(name)) return { kind: 'async-iterable', of: spec(checker.getTypeArguments(t)[0], depth + 1) };
       if (name === 'Date') return { kind: 'date' };
+      // (lane hs-cov-newcode, design/hs-cov-newcode.md) the platform's RegExp is a pattern, drawn as one (gen.mjs): read as
+      // a record its `exec`/`test` are handles, so no match is ever found or missed. LEAN_BREAK=hs-cov-newcode-regexp: a record
+      if (name === 'RegExp' && !broken('hs-cov-newcode-regexp') && (t.symbol?.declarations ?? []).length && t.symbol.declarations.every((d) => d.getSourceFile().isDeclarationFile)) return { kind: 'regexp' };
       if (name === 'Promise') return { kind: 'promise', of: spec(checker.getTypeArguments(t)[0], depth + 1) };
       const sigs = checker.getSignaturesOfType(t, ts.SignatureKind.Call);
       if (sigs.length) return { kind: 'function', arity: sigs[0].getParameters().length, returns: spec(sigs[0].getReturnType(), depth + 1) }; // what a call of it answers
@@ -442,6 +445,17 @@ export function specOf(file, unitName, opts = {}) {
     const platform = (id) => { try { const ds = checker.getSymbolAtLocation(id)?.declarations ?? []; return ds.every((d) => d.getSourceFile().isDeclarationFile); } catch { return false; } }; // the standard library's (or no declaration: a script without lib)
     const walkUrl = (n) => { if (parses) return; if (((ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === 'fetch') || (ts.isNewExpression(n) && ts.isIdentifier(n.expression) && ['URL', 'Request'].includes(n.expression.text))) && platform(n.expression)) parses = true; else ts.forEachChild(n, walkUrl); };
     walkUrl(u.body);
+    // (lane hs-cov-newcode, design/hs-cov-newcode.md) or in a function of a local file it calls (a class's own request
+    // helper: `this.request(path)` -> `fetch(`${this.baseUrl}${path}`)`), followed as a date string is (sinkLeaves, to
+    // PARSED_DEPTH calls, the arguments bound): the string the parser reads is built from the unit's input there just as
+    // well. A constructor meets them when a member of its class does: what it is handed is the instance's state those
+    // members read (`constructor(readonly baseUrl: string)`, `this.base = base`), and a test builds the receiver by it.
+    // LEAN_BREAK=hs-cov-newcode-url-callees: the unit's own body alone, as before
+    if (!parses && !broken('hs-cov-newcode-url-callees')) {
+      const urlArgs = (n) => ((ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === 'fetch') || (ts.isNewExpression(n) && ts.isIdentifier(n.expression) && ['URL', 'Request'].includes(n.expression.text))) && platform(n.expression) && n.arguments?.[0] ? [n.arguments[0]] : [];
+      const members = u.method === 'constructor' && u.cls ? u.cls.members.filter((m) => m !== u.node && m.body && (ts.isMethodDeclaration(m) || ts.isGetAccessorDeclaration(m) || ts.isSetAccessorDeclaration(m))) : [];
+      parses = [u, ...members.map((m) => ({ body: m.body, params: m.parameters, fn: m }))].some((x) => !!sinkLeaves(x, checker, urlArgs));
+    }
     if (parses) for (const v of URL_STRINGS) if (!strings.includes(v)) strings.push(v);
   }
   // (lane w9em, design/w9em-send-draws.md) a string the unit hands to the platform's date parser, in its body or in a
