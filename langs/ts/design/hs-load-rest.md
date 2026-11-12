@@ -56,3 +56,43 @@ namespace with values) emits code there and the unit stays ASK.
 field under emitDecoratorMetadata, its edit in one hunk with a new function: the declaration put back changes the
 importer's `design:type`, so the types unit stays ASK naming it. `LEAN_BREAK=hs-types-by-declaration`: the shared hunk
 is put back whole, as before (the types unit ASK "the emitted JavaScript differs").
+
+## Rule R: a removed unit compared through the units that called it
+
+### The gap
+
+A unit present at the parent and absent at the head is a row of its own, coverage `removed`: "lean compares no removed
+unit" (447: 132 files, 33 with no other undecided piece). The census (`measure/scripts/refcensus.mjs` over the 447's
+removed pieces of modified files, blobless checkouts on machine 1): of 333 pieces, about 200 are a function or a class
+member whose every reference in the parent's file lies in a unit that has its own row in the run (a changed unit), and
+the head's file names it nowhere: a helper inlined into, or dropped by, its changed callers. 32 pieces are moves (a new
+unit of the same name in another file of the PR: a later rule); 44 had no reference in the parent file at all.
+
+### The rule
+
+`removedThroughCallers` (pr.mjs, the `removed` phase after the callers phase): a removed function or member (named,
+not a constructor, not nested) is `covered-by` the units holding its parent references when
+
+1. it has at least one reference in the parent's file outside its own text (an identifier for a function, any name or
+   string key equal to it for a member), each inside a top-level unit (a nested unit is its enclosing unit's), none at
+   module level (a reference the module's evaluation holds, `{ a: f }`, is no call any row compares);
+2. each of those units has a row of this run: a changed unit, or a removed one already compared so (a fixpoint);
+3. the head's file names it nowhere (a reference left would be a caller of nothing: no comparison holds it);
+4. when other files may name it (a member, an exported function, any function of a script file, a file with an
+   `export { }` list): no other file of the parent or of the head names it as a word (`git grep -w -F`, every file).
+
+Then the parent side of each of those rows runs the removed code wherever the parent reached it, and the head side
+what replaced it: the removed unit's behaviour is part of what those rows compare, exactly as a nested unit's is part
+of its enclosing unit's. The row keeps coverage `removed` and verdict null, carries `covered-by: <the units>` and says
+so in its reason; the checker reads such a piece through those units' rows (harness/da/outcomes.py lean_pieces skips a
+covered-by row), so a file decides once they do. Any other removed unit keeps its own row.
+
+**Proof obligation.** None of its own: the claim is the callers' rows' (their WITNESS, PASS, ASK, budget stop), which
+compare both versions of each caller with the removed code reachable on the parent side. A reference the search misses
+would be a hidden caller; the search is syntactic and over-approximates (every name equal to it in the file; for a
+member, every word equal to it anywhere in the repository on either side), so it can only keep a row removed.
+
+**Where it does not hold, lean says so** (pair `removed_through_callers`): `unused` (no reference) and `Store.legacy`
+(another file, unchanged, still calls it) stay removed rows; `clamp` (called from the changed `total`) and the private
+`Store.label` (called from the changed `Store.add`) are covered. `LEAN_BREAK=hs-removed-through-callers`: every removed
+row is its own, as before.

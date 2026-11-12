@@ -330,6 +330,89 @@ function removedUnits(rel, parentText, headText) {
     name: u.name, ...(u.enclosingUnit ? { enclosingUnit: u.enclosingUnit.name } : {}), start: parent.getLineAndCharacterOfPosition(u.node.getStart(parent)).line + 1, end: parent.getLineAndCharacterOfPosition(u.node.getEnd()).line + 1 }));
 }
 
+// (lane hs-load-rest, design/hs-load-rest.md rule R) a removed unit compared through the units that called it: a removed
+// function or class member (named, not a constructor, not nested: a nested one is its enclosing unit's) whose every
+// reference in the parent's file, outside its own text, lies in a unit that has a row of this run (a changed unit, or a
+// removed one so compared), none of them at module level, while no file of the head names it and no other file of the
+// parent does (`git grep -w`, any file; a script's top-level function is the program's global). The parent side of each
+// of those rows runs the removed code where the parent reached it, the head side what replaced it: the row is
+// `covered-by` them (the checker reads the piece through them, as a nested unit's through its enclosing unit's). Any
+// other reference keeps the row `removed` (no comparison holds it). LEAN_BREAK=hs-removed-through-callers
+const NAMED_UNIT = /^([A-Za-z_$][\w$]*)(?:\.(#?[A-Za-z_$][\w$]*))?$/;
+function removedThroughCallers(rows, files, repo, base, head) {
+  if (broken('hs-removed-through-callers')) return;
+  const read = (rel, text) => ts.createSourceFile(rel, sourceText(text, rel), ts.ScriptTarget.Latest, true);
+  // the positions of every reference to `name`: an identifier for a function (not a property name), a property name or a
+  // string-keyed element access for a member; declarations of the name are no reference
+  const refs = (sf, name, member) => {
+    const out = [];
+    const walk = (n) => {
+      if ((ts.isIdentifier(n) || ts.isPrivateIdentifier(n)) && n.text === name) {
+        const p = n.parent, declared = p?.name === n && (ts.isFunctionDeclaration(p) || ts.isMethodDeclaration(p) || ts.isPropertyDeclaration(p) || ts.isGetAccessorDeclaration(p) || ts.isSetAccessorDeclaration(p) || ts.isVariableDeclaration(p) || ts.isClassDeclaration(p));
+        const property = (ts.isPropertyAccessExpression(p) || ts.isPropertyAssignment(p) || ts.isPropertySignature(p) || ts.isMethodSignature(p)) && p.name === n;
+        if (!declared && (member || !property || ts.isShorthandPropertyAssignment(p))) out.push(n.getStart(sf));
+      } else if (member && ts.isStringLiteralLike(n) && n.text === name) out.push(n.getStart(sf)); // obj['m'], a key named by text
+      n.forEachChild(walk);
+    };
+    walk(sf);
+    return out;
+  };
+  const byFile = new Map();
+  for (const r of rows) if (r.decision === 'removed' && !r['covered-by'] && !r.caller) { const m = NAMED_UNIT.exec(r.unit); if (m && m[2] !== 'constructor') (byFile.get(r.file) ?? byFile.set(r.file, []).get(r.file)).push({ row: r, name: m[2] ?? m[1], member: !!m[2] }); }
+  if (!byFile.size) return;
+  const wanted = []; // per removed unit: the units its parent references lie in
+  for (const [rel, list] of byFile) {
+    const entry = files.find((e) => e.file === rel);
+    if (!entry?.baseFile || !entry.headFile || entry.deleted || entry.error || entry.component) continue;
+    let ps, hs;
+    try { ps = read(rel, fs.readFileSync(entry.baseFile, 'utf8')); hs = read(rel, fs.readFileSync(entry.headFile, 'utf8')); } catch { continue; }
+    const script = !ps.statements.some((s) => ts.isImportDeclaration(s) || ts.isExportDeclaration(s) || ts.isExportAssignment(s) || (ts.getCombinedModifierFlags(s) & ts.ModifierFlags.Export));
+    const parentUnits = topLevelFunctions(ps);
+    const units = [...parentUnits.values()].filter((u) => !u.enclosingUnit).map((u) => ({ name: u.name, s: u.node.getStart(ps), e: u.node.end })); // a nested unit is its enclosing unit's
+    const exports = ps.statements.some((s) => ts.isExportDeclaration(s) || ts.isExportAssignment(s)); // `export { f }`: any function may be named by it
+    for (const x of list) {
+      const own = parentUnits.get(x.row.unit) && { s: parentUnits.get(x.row.unit).node.getStart(ps), e: parentUnits.get(x.row.unit).node.end };
+      if (!own || refs(hs, x.name, x.member).length) continue; // the head names it: a caller left (no comparison holds it)
+      const at = refs(ps, x.name, x.member).filter((p) => p < own.s || p >= own.e);
+      const holders = at.map((p) => units.filter((u) => u.s <= p && p < u.e).sort((a, b) => (a.e - a.s) - (b.e - b.s))[0]?.name ?? null);
+      if (!holders.length || holders.includes(null)) continue; // no reference (nothing runs it) or one at module level
+      let top = parentUnits.get(x.row.unit).node; while (top.parent && top.parent !== ps) top = top.parent; // its top-level statement (`export const f = () => ...`)
+      const exported = x.member || script || exports || (ts.getCombinedModifierFlags(top) & ts.ModifierFlags.Export) !== 0;
+      wanted.push({ ...x, rel, holders: [...new Set(holders)], exported });
+    }
+  }
+  // names other files may hold (members, exported or global functions): any file of either side naming them keeps the row removed
+  const grepNames = [...new Set(wanted.filter((w) => w.exported).map((w) => w.name.replace(/^#/, '')))];
+  const elsewhere = new Map(); // name -> set of files naming it
+  const grep = (rev) => {
+    if (!grepNames.length) return;
+    const r = spawnSync('git', ['-C', repo, 'grep', '-I', '-o', '-w', '-F', ...grepNames.flatMap((n) => ['-e', n]), ...(rev === 'WORKTREE' ? [] : [rev]), '--', '.'], { encoding: 'utf8', maxBuffer: 1 << 28, env: GIT_ENV });
+    if (r.status !== 0 && r.status !== 1) { for (const n of grepNames) elsewhere.set(n, new Set(['(git grep failed)'])); return; }
+    for (const line of r.stdout.split('\n')) {
+      const parts = rev === 'WORKTREE' ? line.split(':') : line.slice(rev.length + 1).split(':');
+      if (parts.length < 2) continue;
+      const word = parts.pop(), file = parts.join(':');
+      (elsewhere.get(word) ?? elsewhere.set(word, new Set()).get(word)).add(file);
+    }
+  };
+  grep(base); grep(head);
+  const byUnit = new Map(rows.filter((r) => !r.caller).map((r) => [`${r.file}\0${r.unit}`, r]));
+  const through = new Map(); // a removed row -> the units it is compared through
+  for (let grew = true; grew;) { // a removed caller counts once its own row is so compared
+    grew = false;
+    for (const w of wanted) {
+      if (through.has(w.row)) continue;
+      if (w.exported && [...(elsewhere.get(w.name.replace(/^#/, '')) ?? [])].some((f) => f !== w.rel)) continue;
+      const ok = w.holders.every((h) => { const r = byUnit.get(`${w.rel}\0${h}`); return r && (r.decision !== 'removed' || r['covered-by'] || through.has(r)); });
+      if (ok) { through.set(w.row, w.holders); grew = true; }
+    }
+  }
+  for (const [row, holders] of through) {
+    row['covered-by'] = holders.join(', ');
+    row.reason = `present at the parent, absent at the head: compared through the rows of the units that called it in the parent (${holders.join(', ')}); no file of the head names it`;
+  }
+}
+
 // Read the change set before selection. Files outside code and secret names need no contents.
 function changedFiles(opts, temps, ledger) {
   const { repo, base, head = 'WORKTREE', filesRoot, project = true } = opts;
@@ -871,6 +954,7 @@ async function prWorker(opts) {
         callers.push({ entry, u: { name, start, end }, caller: true });
       }
     } });
+    phase('removed', null, () => removedThroughCallers(rows, files, repo, base, head));
     for (const t of changed) unrun.add(rows[t.index]);
     // a nested row (covered-by) waits: it is committed after its enclosing unit's row holds the verdict it inherits
     for (const row of rows) if (!changed.some(t => rows[t.index] === row) && !(row['covered-by'] && row.decision !== 'removed')) commitArtifact(opts._runDir, taskId(row.file, row.unit), { ...row, coverage: row.coverage === 'pending' ? 'skipped:preview' : row.coverage });

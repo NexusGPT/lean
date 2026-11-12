@@ -1,5 +1,6 @@
 // The small causes that leave a unit without a decision (design/hs-load-rest.md, lane hs-load-rest): rule T, a types
-// unit whose hunk another unit's edits share, read by declaration. Each pair read as a pull request (tests/pr-pair.mjs):
+// unit whose hunk another unit's edits share, read by declaration; rule R, a removed unit compared through the units that
+// called it. Each pair read as a pull request (tests/pr-pair.mjs):
 // every expectation holds, and with each mechanism removed (LEAN_BREAK=<mechanism>, the suite's one break convention)
 // the pair that tests it goes red. w1f-closure (typed.mjs, lane w1f) is run on the pair too: with the importers' closure
 // removed, the types unit whose declaration put back changes another file's emit reads as a false PASS-typed.
@@ -14,8 +15,8 @@ import { fileURLToPath } from 'node:url';
 import { prPair } from './pr-pair.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const PAIRS = ['types_shared_hunk'];
-const BREAKS = { 'hs-types-by-declaration': ['types_shared_hunk'], 'w1f-closure': ['types_shared_hunk'] };
+const PAIRS = ['types_shared_hunk', 'removed_through_callers'];
+const BREAKS = { 'hs-types-by-declaration': ['types_shared_hunk'], 'hs-removed-through-callers': ['removed_through_callers'], 'w1f-closure': ['types_shared_hunk'] };
 const argAt = (k) => { const i = process.argv.indexOf(k); return i >= 0 ? process.argv[i + 1] : null; };
 const only = argAt('--break');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-hs-load-rest-'));
