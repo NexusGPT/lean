@@ -11,11 +11,19 @@
   "read_member": false,
   "planted_member": false
  },
- "why": "design/w1c-opaque-calls.md, rule unsupported-member: outside_ the construct unchanged and a change elsewhere (proved, the step listed); inside_ a change inside the construct (two symbols, never proved); read_ a value the step reads changed before it; write_ a read moved across the step, which may change it; planted_ mutate.mjs's change inside the construct (planted.json).",
+ "why": "design/w1c-opaque-calls.md, rule unsupported-member: outside_ the construct unchanged and a change elsewhere (proved, the step listed); inside_ a change inside the construct (two symbols, never proved); read_ a value the step reads changed before it; write_ a read moved across the step, which may change it; planted_ mutate.mjs's change inside the construct (planted.json). (lane hs-cov-newcode) lane B's inside_ verdict is WITNESS since a RegExp parameter is drawn as patterns (spec.mjs 'regexp'): s = \"vimid\", re = /(.)/, `s.match(re)` is [\"v\", \"v\"], so `[1]` is \"v\" and `[2]` undefined (1 + 6 vs 0 + 6); read as a record, its match was a handle on both sides and no input told them apart.",
  "b": {
   "outside_member": "PASS-bounded",
-  "inside_member": "PASS-bounded",
+  "inside_member": "WITNESS",
   "read_member": "PASS-bounded",
   "planted_member": "WITNESS"
- }
+ },
+ "break": [
+  {
+   "mechanism": "hs-cov-newcode-regexp",
+   "b": {
+    "inside_member": "PASS-bounded"
+   }
+  }
+ ]
 }

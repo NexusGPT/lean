@@ -39,7 +39,8 @@ unit whose path turns on a match (`const match = re.exec(label); if (match === n
 
 The rule. The platform's RegExp (its declarations all in declaration files) is the kind `regexp`, as Date is `date`:
 gen.mjs draws one of the file's own patterns (spec.regexes) or one of REGEXP_PATTERNS (every text, one letter, any
-character, the empty text, a word) with one of the flags '', 'i', 'g'; declared.mjs admits a RegExp and its edge values
+character, the empty text, a word) with one of the flags '' and 'i' (no `g`/`y`: a pattern holding `lastIndex` answers a renderer's second render
+other than its first, an impurity of lean's input), patterns with one group and an optional second among them; declared.mjs admits a RegExp and its edge values
 are the pattern every text matches and one none does. The writer prints a RegExp as its literal (toSource `$regex`).
 
 What would prove it wrong. A unit that reads a RegExp member lean's patterns lack (a named group, `sticky`), now never
