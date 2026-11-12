@@ -40,9 +40,10 @@ the run with no added source are those of the run with it; LEAN_BREAK=hs-inputs-
 The added sources are one late phase, past the phases that were there before them.
 
 1. **Order.** Draws (inputs 0..n-1, numbered and seeded as with no added source), the input search (from the draws'
-   runs), the world search, then the late phase, then the unreached targets' turns. A rendered unit (no search runs
-   on it) has its hunk sequences before the late phase. The draws, the input search and the world search therefore
-   run exactly as in the run with no added source: the same inputs, starts, seeds and CPU clock.
+   runs), the world search, the unreached targets' turns, then the late phase, then the turns again where the late
+   phase gave back time (below). A rendered unit (no search runs on it) has its hunk sequences before the late phase.
+   The draws, the input search and the world search therefore run exactly as in the run with no added source: the
+   same inputs, starts, seeds and CPU clock; the turns too, but for the share they keep free.
 2. **The late phase.** The observation (observed.mjs; on +recorded the runner's recording where lean's own records
    none), then its sources in the order they came to lean, each replayed (input n + q, seeded as when it was input q:
    `seedOf`) and then searched from its own runs over the targets every source before it left (one summary each,
@@ -60,10 +61,11 @@ The added sources are one late phase, past the phases that were there before the
    buildWorkflow).
 3. **Shares.** Each phase keeps its own: the draws n inputs and WITNESS_SHARE past the first witness, the input search
    SEARCH_SHARE, the world search a quarter, all as before. The late phase holds OBSERVED_SHARE of the unit's seconds,
-   never past TURNS_CEILING of the unit's allowance (the turns' own ceiling, read the same way): the observation is
-   bounded by the share, a call is replayed only with two draws' worth of the share left, and its search takes what the
-   share has left. A share a phase does not use goes to the phases after it; the turns take what every phase leaves,
-   as they did.
+   never past TURNS_CEILING of the unit's allowance. Where it has a source to read (a test file the fixture harvest
+   found, or a recording) the turns stop that share short of TURNS_CEILING (`lateReserve`); a unit with no test file
+   keeps the turns as before. What the late phase does not spend goes back to the turns: turns the reserve cut resume
+   past it from where they stopped, up to TURNS_CEILING (`bound.search.resumed.pastLatePhase`). Why the turns come
+   first: after a late phase that witnessed every hunk the turns stop, and their own sites were lost (cline#14879~h1).
 4. **When it runs.** Whenever the sites are not full, as the draws past a first witness look for further sites (the
    observed calls added sites past every hunk's witness on 51fa017bb4: three.js#34532~h1). Its searches run only while
    lane B may still buy something: no witness yet, or a hunk of the unit with none (searchLeft, design/hs-unit-cost.md).
@@ -71,9 +73,12 @@ The added sources are one late phase, past the phases that were there before the
    runs on fresh environments; a harness stop of the draws does not keep the late phase from running (an observed call
    may still differ) and the unit's own stop is restored past it. A render-impure REFUSE on a late input is the unit's.
 
-The bound of the unit does not grow. The one place the property is not held by construction is the turns: they take
-the remainder, and the late phase's CPU comes before them. A target the turns alone reached with no added source can be
-left unreached when the late phase spent CPU and reached nothing (measured below).
+The bound of the unit does not grow. What the property costs, measured (machine 1, 34 units with a test file): the
+late phase's own CPU, median 6.8 s, p90 10.1 s, max 13.7 s of a 120 s unit, most of it the observation (median 5.5 s).
+With the bound fixed that CPU comes out of the turns, the remainder phase, and only on units with a test file: a unit
+at lane B's budget edge whose turns needed it can complete fewer changed statements than with no added source
+(n8n#41943~h2: 296 tries of search and turns against 333). Holding the property there too needs the unit's bound to
+grow by the late phase's CPU on those units (at most OBSERVED_SHARE).
 
 `LEAN_ADDED_SOURCES=0` is a measuring arm: no late phase (the draws keep the fixture harvest; LEAN_BREAK=w9cz-observed
 also switches the harvest off, so it changes the draws themselves). `LEAN_BREAK=hs-inputs-additive`: the old order.
