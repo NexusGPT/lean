@@ -23,7 +23,7 @@ its program lives. The head's checker, the parent's and each unit's reverted hea
 ## The rule
 
 A program is read through a side reader (typed.mjs sideReader) that counts the text of the files its checker has checked
-(emitted or asked for diagnostics). Past TYPED_CHECK_CHARS (4,000,000 characters) the side goes on with a fresh program
+(emitted or asked for diagnostics). Past TYPED_CHECK_CHARS (8,000,000 characters; 4,000,000 in e4ca7a5454) the side goes on with a fresh program
 over the same trees: sideProgram with the program as its old one, every file the same text, so every SourceFile is taken
 over (TypeScript's structure reuse, the language service's own way of making a program after an edit) and only the
 checker is new. Nothing is kept past its last reader:
@@ -41,6 +41,23 @@ LEAN_BREAK=hs-typed-checker: one program per side for the whole group, the paren
 head emits again, as before. tests/hs-typed-memory.mjs: the reading byte-equal with the bound at 1 character (a fresh
 checker before every file) and under the break; renewals > 0 and 0; fewer emits. tests/w9f-n8n-gate.mjs `first`: a unit
 whose change runs costs 1 emit now (its reverted head's own file), 2 under the break.
+
+A program keeps its host, and sideProgram's host read its old program: a renewed side kept every program before it,
+checker and all (the first version's by-hand run grew as before). The host now lets the old program go once
+createProgram returns.
+
+## The bound against the share
+
+A renewal costs the new checker's re-check of what the next files read, paid inside the typed reading's share of the
+budget (a quarter of its CPU seconds). n8n#42224, whole run at 3,000 CPU s, 8 unit jobs:
+
+| run | peak worker rss | cli file read (wall) | units reached |
+|---|---|---|---|
+| unbounded (before) | 15.99 GB | 102 s | 50 of 306 |
+| 4 M characters | 11.36 GB | 339 s | 49 of 306 |
+| 8 M characters | 12.93 GB | 115 s | 52 of 306 |
+
+8 M is kept: the run stays far under a 16 GB worker, and the reading costs about what it did.
 
 ## Measured
 
