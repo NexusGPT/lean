@@ -65,3 +65,23 @@ is blanked with its group, and the text must still parse whole. LEAN_BREAK=hs-fl
 129 of them in 70 files before, 0 after (`measure/scripts/typeargs.mjs`); the oracle: 335 files changed, 0 with a code
 character blanked. Pair `flow_call_type_args` (new unit NEW; under the break `ASK(module evaluation): Cannot create
 property 'label' on boolean 'false'`).
+
+## Rule G: a module in a path the repository's .gitignore excludes is a build step's output
+
+A tsconfig alias or a relative import to a file the checkout does not hold was, for the new-unit loader, a missing file
+of the program (world.mjs lackingKind `missing`: REFUSE, a local linkage) unless its name said `generated`, `dist` or
+`build`. cline's `@shared/proto/*` (`apps/vscode/src/shared/proto/`, line 42 of its .gitignore, written by the proto
+build) stopped every new unit of 17 files on the 447 and cline#15024's cline-session-factory.ts on the 38. The
+repository's own .gitignore says which paths a build writes: `world.mjs ignoredOutput` reads them as git does (from the
+root, a folder holding `.git` or the source snapshot's `.lean-snapshot`, down to the path's folder; anchored and
+floating patterns, `**`, `!`, folder-only patterns, nothing re-included below an excluded folder). The snapshot
+(ci/supervise.mjs materializeSources) now holds the `.gitignore` files and the marker; the new-unit resolver
+(new-unit.mjs resolveModule, hs-newunit-world's file: the one hook) reads a source specifier whose looked-for files
+(TypeScript's failedLookupLocations, outside node_modules) lie in an excluded path as `generated`, which the loader
+answers as the world's, as any generated module. LEAN_BREAK=hs-ignored-output.
+
+**Proof obligation.** None of a verdict's: the module is the world's as a generated module already was (lackingKind
+`generated`); the rule only stops calling a build output a missing file. Checked against git: `measure/scripts/igcheck.mjs`
+compares `ignoredOutput` with `git check-ignore --no-index` on every tracked file and ten build-written names in every
+tracked folder: cline 10730 probes (3426 ignored), React 13300 (2624): 0 disagreements. Pair `ignored_output_module`
+(NEW; under the break `Cannot find module './src/rpc/codes'`, REFUSE failed:loader).

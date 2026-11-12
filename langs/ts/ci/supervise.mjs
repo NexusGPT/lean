@@ -223,7 +223,8 @@ export function materializeSources({ repo, head, dir, sensitivePath, capBytes = 
   const seen = new Set(); // an unmerged path has one index entry per stage; it is copied once
   const entries = listing.filter(e => !seen.has(e.file) && seen.add(e.file)).filter(e => e.type === 'blob' && /^100/.test(e.mode) && !sensitivePath(e.file)
     && (/\.[cm]?[jt]sx?$/.test(e.file) || /(?:^|\/)(?:package|tsconfig[^/]*)\.json$/.test(e.file) || /(?:^|\/)\.lean\/values\.json$/.test(e.file) // the root values file and each nearer one a unit reads (findValues)
-      || (!broken('snapshot-workspace') && /(?:^|\/)pnpm-workspace\.yaml$/.test(e.file)))); // (lane w9cr) the workspace a tsconfig's `extends` and the imports resolve through (common.mjs workspacePaths): without it a package's options read as TypeScript's defaults (target ES5)
+      || (!broken('snapshot-workspace') && /(?:^|\/)pnpm-workspace\.yaml$/.test(e.file)) // (lane w9cr) the workspace a tsconfig's `extends` and the imports resolve through (common.mjs workspacePaths): without it a package's options read as TypeScript's defaults (target ES5)
+      || (!broken('hs-ignored-output') && /(?:^|\/)\.gitignore$/.test(e.file)))); // (lane hs-cov-load, design/hs-cov-load.md rule G) the paths the repository says a build writes (world.mjs ignoredOutput)
   // Sizes first: the cap is checked against the whole snapshot, so a refused snapshot leaves nothing half written.
   if (head === 'WORKTREE') for (const e of entries) {
     const src = path.join(repo, e.file);
@@ -261,6 +262,9 @@ export function materializeSources({ repo, head, dir, sensitivePath, capBytes = 
     const modules = path.join(repo, parent, 'node_modules'), target = path.join(dir, parent, 'node_modules');
     if (fs.existsSync(modules) && !fs.existsSync(target)) { fs.mkdirSync(path.dirname(target), { recursive: true }); fs.symlinkSync(modules, target, 'dir'); }
   }
+  // (lane hs-cov-load, design/hs-cov-load.md rule G) the snapshot's root, as `.git` marks a checkout's (world.mjs
+  // ignoredOutput reads the repository's .gitignore files from there down; a sandboxed worker reads nothing outside it)
+  if (!broken('hs-ignored-output')) fs.writeFileSync(path.join(dir, '.lean-snapshot'), '');
   // The hash list outlives the snapshot, which is deleted once every task is terminal.
   atomicJSON(path.join(path.dirname(dir), 'sources.json'), { repo, head, bytes, files });
   return dir;
