@@ -2662,11 +2662,12 @@ async function runPairOnce(opts) {
   // inputs, numbers, seeds and clock), in a phase of their own (lateInputs below), so they add inputs and sites and never
   // take a draw's, the search's start or its CPU. LEAN_BREAK=hs-inputs-additive: the observation first, as before
   const additive = !broken('hs-inputs-additive'), lateInputs = { ran: 0 };
-  let observed = { calls: [], files: [], found: { direct: 0, transitive: 0, pr: 0, recorded: 0 }, cpuMs: 0 };
+  let observed = { calls: [], files: [], found: { direct: 0, transitive: 0, pr: 0, recorded: 0 }, cpuMs: 0 }, ownFiles = null;
   const observePhase = async (budgetMs) => {
     step('observed');
     try { observed = await observeCalls({ parent, candidate, unit, aliases: opts.candidateAlias ? [opts.candidateAlias] : [], prTests: opts.tests ?? [], seed, ms, project, maxCalls: n, budgetMs }); }
     catch (e) { observed = { ...observed, error: String(e && e.message).slice(0, 200) }; }
+    ownFiles = observed.files; // (lane hs-inputs-additive) the files lean's own observation recorded calls from: the templates' filter, whatever source later takes the observation's place
   };
   if (!broken('w9cz-observed') && !additive) await observePhase(unitSecondsValue(opts.unitSeconds) * 1000 * OBSERVED_SHARE);
   // (lane hs-fixture-inputs, design/hs-fixture-inputs.md) the calls of the unit the package's test files write (fixtures.mjs
@@ -2675,7 +2676,7 @@ async function runPairOnce(opts) {
   // observation could not run (a module it cannot load, a dialect the runner model lacks) still gives its calls' literals;
   // a file the observation ran and recorded calls from gives none (its calls are replayed by value, the observed calls)
   let replayed = broken('w9cz-observed-replay') ? [] : observed.calls; // (lane hs-inputs-additive) filled by the late phase
-  const templatesOf = () => { if (!spec.fixtures?.calls?.length) return []; let guard = new Set(); try { guard = guardLiterals(candidate, unit, changedLines(fs.readFileSync(parent, 'utf8'), fs.readFileSync(candidate, 'utf8')).candidate); } catch { /* no changed line read: harvest order */ } const ran = new Set(observed.files.filter((f) => f.calls > 0).map((f) => path.resolve(f.file))); return templateInputs({ ...spec.fixtures, calls: spec.fixtures.calls.filter((c) => !ran.has(path.resolve(c.file))) }, guard, Math.min(FIXTURE_CALLS, Math.max(0, n - (additive ? 0 : replayed.length)))).map((c, t) => ({ template: c.args, from: c.from, draw: heaps.builders.length + t })); }; // the calls of the branch the change sits in first (fixtures.mjs guardLiterals)
+  const templatesOf = () => { if (!spec.fixtures?.calls?.length) return []; let guard = new Set(); try { guard = guardLiterals(candidate, unit, changedLines(fs.readFileSync(parent, 'utf8'), fs.readFileSync(candidate, 'utf8')).candidate); } catch { /* no changed line read: harvest order */ } const ran = new Set((additive && ownFiles ? ownFiles : observed.files).filter((f) => f.calls > 0).map((f) => path.resolve(f.file))); return templateInputs({ ...spec.fixtures, calls: spec.fixtures.calls.filter((c) => !ran.has(path.resolve(c.file))) }, guard, Math.min(FIXTURE_CALLS, Math.max(0, n - (additive ? 0 : replayed.length)))).map((c, t) => ({ template: c.args, from: c.from, draw: heaps.builders.length + t })); }; // the calls of the branch the change sits in first (fixtures.mjs guardLiterals)
   // (lane hs-inputs-additive) the templates follow the observed calls in the late phase, as they followed them before the
   // draws: the files the observation recorded calls from give none, so they are read after it; their count is never cut
   // by the calls (n calls replayed first left no template at all)
