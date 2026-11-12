@@ -23,6 +23,7 @@ import crypto from 'node:crypto';
 import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
 import { createRequire } from 'node:module';
 import { fork, spawn, spawnSync, execFile } from 'node:child_process';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { captureEnvironment, captureActive, snapshot, witnessRecord, drawSummary, CLOCK_EPOCH, beginUnitRecord, finishUnitRecord, incompleteUnitRecord, unitSession } from './record.mjs';
 import { repositoryModule, bootstrapGlobal, repositoryRows } from './repo-map.mjs'; // (lane w9cp) the repository's own map and bootstrap globals (design/w9cp-repository-loader.md)
 import { environmentOf, environmentGlobals, setupFiles as environmentSetup, environmentRows } from './environment.mjs'; // (lane w9cy) the environment the repository's own tests run in, read off its test configuration (design/w9cy-environment-from-test-setup.md)
@@ -2046,19 +2047,22 @@ export async function boundedChild(cmd, args, opts) {
   const session = unitSession.get();
   try { return await unitSlot.away(run); } finally { unitSession.set(session); }
 }
-function boundedChildRun(cmd, args, { seconds, env, maxBuffer = 1 << 26 }) {
+function boundedChildRun(cmd, args, { seconds: whole, env, maxBuffer = 1 << 26 }) {
+  const cap = firstPassCap(); // (lane hs-budget-units) a first-pass unit's child: the cap left, when it is under the child's own bound
+  if (cap && (cap.store.capped || cap.left <= 0)) { cap.store.capped = true; return Promise.resolve({ stdout: '', stderr: '', status: null, signal: 'SIGKILL', stop: { why: 'first-pass cap', seconds: 0, wallSeconds: 0, cpuSeconds: 0 }, error: null }); }
+  const seconds = cap ? Math.min(whole, cap.left) : whole;
   return new Promise((resolve) => {
     const started = Date.now(), wallOnly = broken('w9bb-runner-bound');
     const child = spawn(cmd, args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
     const out = [], err = []; let outLen = 0, errLen = 0, cpu = 0, stop = null, done = false;
     child.stdout.on('data', (d) => { if (outLen < maxBuffer) { out.push(d); outLen += d.length; } });
     child.stderr.on('data', (d) => { if (errLen < maxBuffer) { err.push(d); errLen += d.length; } });
-    const kill = (why, bound) => { if (stop) return; stop = { why, seconds: Math.round(bound), wallSeconds: Math.round((Date.now() - started) / 1000), cpuSeconds: Math.round(cpu), load: Math.round(os.loadavg()[0] * 10) / 10, cores: os.cpus().length || 1 }; try { child.kill('SIGKILL'); } catch { /* already gone */ } };
+    const kill = (why, bound) => { if (stop) return; if (cap && bound < whole) cap.store.capped = true; stop = { why, seconds: Math.round(bound), wallSeconds: Math.round((Date.now() - started) / 1000), cpuSeconds: Math.round(cpu), load: Math.round(os.loadavg()[0] * 10) / 10, cores: os.cpus().length || 1 }; try { child.kill('SIGKILL'); } catch { /* already gone */ } };
     const wallAt = (s, why) => setTimeout(() => kill(why, s), Math.max(0, s * 1000 - (Date.now() - started)));
     let timer = wallAt(wallOnly ? seconds : seconds * FAR_GUARD, wallOnly ? 'wall-clock' : `far wall-clock guard (${FAR_GUARD} times the CPU-time)`);
     const watch = wallOnly ? { stop() {} } : watchCpu(child.pid, seconds, { onSample: (c) => { cpu = c; }, onBound: (c) => { cpu = c; kill('CPU-time', seconds); },
       onUnavailable: () => { clearTimeout(timer); timer = wallAt(seconds, 'wall-clock'); } });
-    const end = (status, signal, error) => { if (done) return; done = true; clearTimeout(timer); watch.stop(); resolve({ stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8'), status, signal, stop, error }); };
+    const end = (status, signal, error) => { if (done) return; done = true; clearTimeout(timer); watch.stop(); if (cap) cap.store.used += cpu; resolve({ stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8'), status, signal, stop, error }); };
     child.on('error', (e) => end(null, null, e));
     child.on('close', (status, signal) => end(status, signal, null));
   });
@@ -2076,6 +2080,17 @@ export function readLoadFactor() { const cores = os.cpus().length || 1; const lo
 const wallAllowance = (ms) => Math.round(ms * loadFactor);
 const cpuNow = () => (typeof process.threadCpuUsage === 'function' ? process.threadCpuUsage() : process.cpuUsage()); // the main thread's own time when Node exposes it, else the process's
 const cpuSpentMs = (u0) => { const u = cpuNow(); return (u.user - u0.user + u.system - u0.system) / 1000; };
+// (lane hs-budget-units, design/hs-budget-units.md) the first pass's cap: pr.mjs runs a unit of its first pass inside
+// firstPass.run({ seconds, used: 0, capped: false }). The unit's own processes (its lane B worker, the runner children
+// boundedChild starts for it) spend at most `seconds` of CPU between them, stretched as the unit's own bound is (the
+// measured slowdown of a shared core, each call at its own bound, lean's reading of the types); past it the process is
+// killed and the store reads capped, and pr.mjs writes no row of that run: the unit runs again whole in the second pass.
+// (The calls that hit their own --ms bound stretch the unit's bound, not the cap: a unit whose calls spin is costly.)
+// The shares inside a unit stay shares of its whole seconds, so a unit that ends under the cap ends as one pass ends
+// it. No store (a second pass, any caller but pr.mjs's first pass): no cap. LEAN_BREAK=hs-budget-two-pass: no cap
+export const firstPass = new AsyncLocalStorage();
+const firstPassCap = () => { const s = broken('hs-budget-two-pass') ? null : firstPass.getStore() ?? null; return s ? { store: s, left: Math.max(0, s.seconds - s.used) } : null; };
+const cappedResult = (opts) => ({ verdict: 'ASK', kind: 'first-pass-cap', unit: opts.unit, reason: 'first pass: the unit passed its cap; it runs again whole in the second pass' });
 let unitSecondsDefault = UNIT_SECONDS;
 export const setUnitSeconds = (s) => { unitSecondsDefault = unitSecondsValue(s); }; // pr.mjs: the run's per-unit bound
 export function unitSecondsValue(s) {
@@ -2205,11 +2220,13 @@ export async function runPair(opts) {
   // sink (check.mjs: certificate.timing.readingsB), never into the record; the record keeps the counts the inputs fix.
   // LEAN_BREAK=readings-seconds-record: the seconds in the record, as before (two runs differ at 0.2 against 0.3)
   const { unitSeconds, inProcess, timing = null, ...rest } = opts;
+  const cap = firstPassCap(); // (lane hs-budget-units) a first-pass unit: its worker stops at the cap left
+  if (cap && (cap.store.capped || cap.left <= 0)) { cap.store.capped = true; return cappedResult(opts); }
   const run = new Promise((resolve) => {
     let last = null, done = false;
     const box = workerSandbox(opts);
     const child = fork(workerFile, [], { execArgv: [...workerFlagsFrom(box.flags), '--experimental-vm-modules', '--disable-warning=ExperimentalWarning'], env: workerEnv(), stdio: ['ignore', 'inherit', 'inherit', 'ipc'], serialization: 'json' }); // (lane w9cz) vm modules: the observation runs the repository's tests through the module loader (new-unit.mjs loadCandidate)
-    const end = (res) => { if (done) return; done = true; clearTimeout(timer); cpuWatch.stop(); if (process.env.LEAN_PHASE_CLOCK) console.error(`lean worker ${opts.unit} cpu ${Math.round(cpuSeen * 10) / 10} s reading ${Math.round(reading * 10) / 10} s programs ${last?.programs?.built ?? 0} parsed ${last?.programs?.parsed ?? 0} wall ${Math.round((Date.now() - started) / 100) / 10} s`); /* (lane hs-speed-units) a lane B worker's CPU and the part of it lean's reading of the types took */ if (last?.programs?.built > 0 || reading > 0) { const full = { programs: last?.programs?.built ?? null, files: last?.programs?.files ?? null, parsed: last?.programs?.parsed ?? null, cpuSeconds: Math.round(reading * 10) / 10, charged: broken('w9ee-reading-bound') ? 'the unit' : 'lean' }; const { cpuSeconds, ...fixed } = full; res.readings = broken('readings-seconds-record') ? full : fixed; if (timing) timing.readingsB = full; } if (!res.record) res.record = incompleteUnitRecord(opts, res.reason ?? 'worker returned no capture'); if (box.entry) res.sandboxList = box.entry(res.sandboxSpawned); delete res.sandboxSpawned; resolve(res); };
+    const end = (res) => { if (done) return; done = true; clearTimeout(timer); cpuWatch.stop(); if (cap) cap.store.used += cpuSeen; if (process.env.LEAN_PHASE_CLOCK) console.error(`lean worker ${opts.unit} cpu ${Math.round(cpuSeen * 10) / 10} s reading ${Math.round(reading * 10) / 10} s programs ${last?.programs?.built ?? 0} parsed ${last?.programs?.parsed ?? 0} wall ${Math.round((Date.now() - started) / 100) / 10} s`); /* (lane hs-speed-units) a lane B worker's CPU and the part of it lean's reading of the types took */ if (last?.programs?.built > 0 || reading > 0) { const full = { programs: last?.programs?.built ?? null, files: last?.programs?.files ?? null, parsed: last?.programs?.parsed ?? null, cpuSeconds: Math.round(reading * 10) / 10, charged: broken('w9ee-reading-bound') ? 'the unit' : 'lean' }; const { cpuSeconds, ...fixed } = full; res.readings = broken('readings-seconds-record') ? full : fixed; if (timing) timing.readingsB = full; } if (!res.record) res.record = incompleteUnitRecord(opts, res.reason ?? 'worker returned no capture'); if (box.entry) res.sandboxList = box.entry(res.sandboxSpawned); delete res.sandboxSpawned; resolve(res); };
     const started = Date.now();
     let cpuSeen = 0, timedOut = 0, contention = 1, reading = 0;
     // (lane w9ee, design/w9ee-installed-spin.md) the CPU the worker spent building the project's type programs (lean's
@@ -2221,15 +2238,17 @@ export async function runPair(opts) {
     const allowance = () => seconds * contention + timedOut * callMs / 1000 + readingSeconds(); // the bound for an idle core, stretched by the unit's measured CPU slowdown, plus the budget of every call that hit its own, plus lean's own reading of the types
     const killAt = (why) => {
       try { child.kill('SIGKILL'); } catch { /* already gone */ }
+      if (cap && why === 'CPU-time' && cpuSeen < allowance()) { cap.store.capped = true; return end(cappedResult(opts)); } // (lane hs-budget-units) the first pass's cap, not the unit's bound
       end({ verdict: 'ASK', kind: 'spin-bound', unit: opts.unit, reason: `spin-bound: lane B passed its ${why} bound of ${seconds} s per unit (--unit-seconds${contention > 1 ? `, stretched ${contention.toFixed(2)} times by the measured CPU slowdown of a shared core` : ''}${timedOut ? `, plus ${timedOut} call(s) at their own ${callMs} ms bound` : ''}${readingSeconds() >= 0.5 ? `, plus ${Math.round(readingSeconds())} s of lean's own reading of the project's types` : ''}) after ${Math.round((Date.now() - started) / 1000)} s of wall time and ${Math.round(cpuSeen)} s of CPU time; the worker was killed at ${crumbOf(last)}`, bound: { unitSeconds: seconds, cpuSeconds: Math.round(cpuSeen), wallSeconds: Math.round((Date.now() - started) / 1000), killedAt: last, n: opts.n ?? 200, seed: opts.seed ?? 1, ms: opts.ms ?? 2000 } });
     };
     const wallGuard = () => setTimeout(() => killAt(psUnavailable ? 'wall-clock' : `far wall-clock guard (${FAR_GUARD} times the CPU-time)`), Math.max(0, allowance() * 1000 * (psUnavailable ? 1 : FAR_GUARD) - (Date.now() - started)));
     let timer = wallGuard();
-    const cpuWatch = watchCpu(child.pid, seconds, { onSample: (cpu) => { cpuSeen = cpu; }, onBound: (cpu) => { cpuSeen = cpu; killAt('CPU-time'); },
-      onUnavailable: () => { clearTimeout(timer); timer = setTimeout(() => killAt('wall-clock'), Math.max(0, allowance() * 1000 - (Date.now() - started))); } });
+    const bound = () => (cap ? Math.min(allowance(), cap.left * contention + readingSeconds()) : allowance()); // (lane hs-budget-units) the CPU the watch kills at: the unit's bound, or the first pass's cap when it is lower; the cap stretches with the core's slowdown and lean's own reading of the types, never with the calls that hit their own bound (a unit whose calls spin is a costly unit, the kind the first pass leaves for the second)
+    const cpuWatch = watchCpu(child.pid, bound(), { onSample: (cpu) => { cpuSeen = cpu; }, onBound: (cpu) => { cpuSeen = cpu; killAt('CPU-time'); },
+      onUnavailable: () => { clearTimeout(timer); timer = setTimeout(() => killAt('wall-clock'), Math.max(0, bound() * 1000 - (Date.now() - started))); } });
     child.on('message', (m) => {
       if (done) return; // (lane da-speed) a message read after the end re-armed the wall guard and held the process open
-      if (m && m.crumb) { last = m.crumb; const c = Number(m.crumb.contention) || 1, r = Number(m.crumb.reading) || 0; if (m.crumb.timedOut > timedOut || c !== contention || r > reading) { timedOut = Math.max(timedOut, m.crumb.timedOut || 0); contention = c; reading = Math.max(reading, r); const w = cpuWatched.get(child.pid); if (w) w.bound = allowance(); clearTimeout(timer); timer = wallGuard(); } return; }
+      if (m && m.crumb) { last = m.crumb; const c = Number(m.crumb.contention) || 1, r = Number(m.crumb.reading) || 0; if (m.crumb.timedOut > timedOut || c !== contention || r > reading) { timedOut = Math.max(timedOut, m.crumb.timedOut || 0); contention = c; reading = Math.max(reading, r); const w = cpuWatched.get(child.pid); if (w) w.bound = bound(); clearTimeout(timer); timer = wallGuard(); } return; }
       if (!m || !Object.hasOwn(m, 'result')) return;
       if (m.drained && guarded) { done = true; clearTimeout(timer); cpuWatch.stop(); Object.assign(crumb, { phase: last?.phase ?? crumb.phase, input: last?.input ?? null, loading: last?.loading ?? null }); return; } // the child's event loop drained before a verdict: the caller's loop drains as the in-process run's did, and its guard names what was pending
       end(m.result);
