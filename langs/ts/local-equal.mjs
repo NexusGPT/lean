@@ -103,11 +103,22 @@ function kindsOfType(S, t) {
   if (!S.strictNulls) { out.add('U'); out.add('N'); }
   return [...out].filter((k) => ALL.includes(k));
 }
-// the kinds an operand takes, or every kind when its type is not true of it
-function operandKinds(S, n) {
-  if (!S.typed) return ALL;
-  const ks = trusted(S, n) ? kindsOfType(S, S.checker.getTypeAtLocation(n)) : null;
-  return ks ?? ALL;
+// the kinds an operand takes, or every kind when its type is not true of it. A binding no code of the unit writes (one
+// value a run) takes its type where it is read, narrowed by the tests before it; any other operand is an event, its own
+// value at each evaluation, and takes its declared type: TypeScript narrows a second read of `o.a` by a test of the
+// first, and a getter may answer the second read otherwise
+function operandKinds(S, n, pure = false) {
+  if (!S.typed || !trusted(S, n)) return ALL;
+  return kindsOfType(S, pure ? S.checker.getTypeAtLocation(n) : declaredTypeOf(S, n) ?? S.checker.getAnyType()) ?? ALL;
+}
+function declaredTypeOf(S, n) {
+  while (ts.isParenthesizedExpression(n)) n = n.expression;
+  if (ts.isCallExpression(n)) { const sig = S.checker.getResolvedSignature(n); return sig ? S.checker.getReturnTypeOfSignature(sig) : null; }
+  const sym = ts.isPropertyAccessExpression(n) ? S.checker.getSymbolAtLocation(n.name) : ts.isIdentifier(n) ? S.checker.getSymbolAtLocation(n) : null;
+  const d = sym?.valueDeclaration;
+  if (!sym || !d) return null;
+  const t = S.checker.getTypeOfSymbolAtLocation(sym, d);
+  return sym.flags & ts.SymbolFlags.Optional ? S.checker.getUnionType?.([t, S.checker.getUndefinedType()]) ?? null : t;
 }
 function trusted(S, n) {
   if (broken('hs-local-equal-trust')) return true;
@@ -190,7 +201,7 @@ function evaluate(S, site, choose) {
     if (ts.isVoidExpression(n)) { const r = ev(n.expression); return r.throw || r.short ? r : val('U'); }
     if (ts.isIdentifier(n)) {
       const sym = S.checker.getSymbolAtLocation(n);
-      if (sym && S.pure.has(sym)) return val(pick(`var:${S.pure.get(sym)}`, operandKinds(S, n)), ['var', S.pure.get(sym)]);
+      if (sym && S.pure.has(sym)) return val(pick(`var:${S.pure.get(sym)}`, operandKinds(S, n, true)), ['var', S.pure.get(sym)]);
       return event(n, 'read', [key(n)]);
     }
     if (ts.isPrefixUnaryExpression(n) && n.operator === K.ExclamationToken) { const r = ev(n.operand); return r.throw ? r : bool(!truthy(r)); }
