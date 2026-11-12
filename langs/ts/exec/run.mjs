@@ -3190,6 +3190,7 @@ async function runPairOnce(opts) {
   // the turns run before the late phase, as with no added source; where the late phase has a source to read (a test
   // file the harvest found, or a recording), they leave its share free: lateReserve, in the turns' own clock. A unit with
   // no test file keeps the turns as before
+  let turnsCut = false; // the reserve below cut the turns: they go on past the late phase
   const lateReserve = additive && !broken('w9cz-observed') && process.env.LEAN_ADDED_SOURCES !== '0' && ((spec.fixtures?.files?.tests ?? 0) > 0 || opts.recorded) ? unitMsAll * OBSERVED_SHARE : 0;
   const latePhase = async () => {
     if (!additive || broken('w9cz-observed') || process.env.LEAN_ADDED_SOURCES === '0' || extra.full) return null; // LEAN_ADDED_SOURCES=0: a measuring arm, the run with no added source (the draws as they are, the fixture harvest in them)
@@ -3247,9 +3248,22 @@ async function runPairOnce(opts) {
       let r = null;
       try { r = await searchResume.resume(left); } catch (e) { if (!diffs.length) throw e; extra.error ??= `unreached turns: ${String(e && e.message).slice(0, 160)}`; } // past a witness an error ends the turns, never the WITNESS
       if (r) await searchResume.take(r);
-    } else if (searchSummary) searchSummary.resumed = { stop: 'no time left for a turn' };
+      if (lateReserve && r && r.stop === 'time bound') turnsCut = true;
+    } else { if (searchSummary) searchSummary.resumed = { stop: 'no time left for a turn' }; if (lateReserve) turnsCut = true; }
   }
   if (!sawJsx) { const r = await latePhase(); if (r) return r; } // (lane hs-inputs-additive) past the turns, in the share they left it
+  // (lane hs-inputs-additive) what the late phase left of the share the turns kept free goes back to them: turns the
+  // reserve cut go on from where they stopped, up to TURNS_CEILING, aimed at the targets still unreached
+  if (turnsCut && searchResume && (!diffs.length || reach) && searchLeft() && !harnessAsk && !sawJsx && !extra.full) {
+    const proc = ((u) => (u.user + u.system) / 1000)(process.cpuUsage()), thread = boundNow(), allowance = unitMsAll + (broken('w9ee-reading-bound') ? 0 : crumb.reading * 1000) + crumb.timedOut * ms;
+    const left = (allowance * TURNS_CEILING - proc) * Math.min(1, thread / Math.max(1, proc));
+    if (left > 2 * meanDraw && left > 0) {
+      step('unreached turns, past the late phase');
+      let r = null;
+      try { r = await searchResume.resume(left); } catch (e) { if (!diffs.length) throw e; extra.error ??= `unreached turns: ${String(e && e.message).slice(0, 160)}`; }
+      if (r) { await searchResume.take(r); if (searchSummary?.resumed) searchSummary.resumed.pastLatePhase = true; }
+    }
+  }
   // the witness lane B leads with (design/w9i-reach.md): the first found, unless the search found one whose difference
   // shows at a changed statement no draw completed (a part of the change only the search ran); then the first such
   if (reach && diffs.length > 1) {
