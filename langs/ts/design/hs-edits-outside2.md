@@ -15,7 +15,8 @@ takes the edits the deferred unit still holds: on the lead's run of 38 whole pul
 | C2. text the emit never carries: overload signatures, abstract members, `declare`, a `.d.ts` (447 census) | 0 | 0 | rule 3 |
 | I. the body of a function called where it is written (an enum's or namespace's emit, an IIFE) (447 census) | 0 | 0 | rule 4 |
 | C. a private method (`#m`) | 1 | 25 | rule 5 |
-| D. a function behind parentheses or `as` (`const f = (async () => {...}) as T`) | 1 | 17 | named |
+| A''. a decorated field (TypeORM `@Column(...)`, `@Env(...)`) (447 census: 19 files) | 0 | 0 | rule 6 |
+| D. a function behind parentheses or `as` (`const f = (async () => {...}) as T`) | 1 | 17 | rule 7 |
 | E. function values of an object literal handed to a module-level call | 2 | 8 | named |
 
 ## Rule 1: an edit anywhere inside an instance field is its class's constructor unit's
@@ -86,9 +87,44 @@ statements is the reach marks' (an unreached PASS is ASK). A private member no l
 deferred unit's. Pair `edits_private_readers` (direct: WITNESS; through another private member: WITNESS; a cast:
 PASS-typed). `LEAN_BREAK=edits-private-readers`: 6 checks red.
 
+## Rule 6: a member's decorators are evaluated when its class is defined
+
+`ci/ledger.mjs treeReading`. Every token of a class member was left to a later call. A member's decorators, and the
+name and type of the member they decorate, are evaluated where the class is defined: TypeScript emits
+`__decorate([Column({...}), __metadata('design:type', String)], User.prototype, 'name', void 0)` after the class, a
+parameter's decorator as `__param(0, Inject(X))`; the standard decorators run at the class's definition too. So those
+tokens carry the class's own flag (the module's evaluation for a class at module level); the member's initializer
+(construction), body and parameters stay left to later. An edit of a decorator (a column's options, an added decorated
+column) is the module unit's: the world's decorator is called at load with other arguments, a WITNESS. A decorator of
+the project's own whose effect lands in another module's state (a registry) shows no difference in this module's
+evaluation, and the module unit's reach marks hold no statement inside a class member (exec/run.mjs moduleChanged cuts
+instance fields): ASK "never reached", never a PASS-bounded. Pair `edits_decorated_load`; `LEAN_BREAK=
+edits-decorated-load`: 4 checks red.
+
+## Rule 7: a function behind parentheses, `as` or `satisfies` is the unit of its const
+
+`common.mjs unitOf`. A const was a unit only when its initializer was the arrow or function expression itself;
+`export const load = (async (...) => {...}) satisfies PageLoad` (SvelteKit's loaders, 23 files on the 447) and
+`const f = (async (...) => {...}) as typeof fetch` hold the function all the same: parentheses, `as`, `satisfies` and
+`<T>` are grouping and types, the binding's value is the function (moduleLiterals looks through the same wrappers for a
+literal). unitOf looks through them; the unit is the function, its node the statement, as before. An initializer that
+calls the function (`(() => {...})()`) is no function value: rule 4's. Pair `edits_wrapped_fn` (`satisfies`: WITNESS;
+`as`: WITNESS). `LEAN_BREAK=edits-wrapped-fn`: 4 checks red. (common.mjs's top-level unit list: the brief named the
+list of literal members and class fields; this is the same list's const entry, flagged for the lead by lane
+hs-edits-outside and not taken since.)
+
 ## Not decided here, with the reason
 
 - A' (implicit constructor): no `C.constructor` unit is listed for a class whose constructor is not written; listing
   one needs a unit with no declaration node, which every reader of a unit (spec.mjs, translate.mjs, heap.mjs: `u.fn`,
   `u.body.statements`) assumes. The field's own unit (`C.field`) needs exec/run.mjs pickUnit to take the member off a
-  constructed instance (it reads `Cls.prototype[member]`): not this lane's file.
+  constructed instance (it reads `Cls.prototype[member]`): not this lane's file. On the 447's census: 41 files (32
+  with no superclass, 9 derived).
+- A static field (18 files on the 447): its initializer runs at the class's definition, so the module unit would hold
+  it, but the module unit renders an exported class as a function and compares none of its own properties: routed
+  there, `static max = 5` to `6` is PASS-bounded (measured again on 5dc94dac09: a false PASS). The comparison is
+  exec/run.mjs's (`comparable`, the export rendering): an exported class's own static properties (its own property
+  names but `length`, `name`, `prototype`) rendered beside it would let the route land. Kept the deferred unit's ASK.
+- E/F (a function inside an object literal or passed to a module-level call: `createSlice({ reducers: { k: (s, a) =>
+  ... } })`, `wrapper({ k: () => ... })`; 46 files on the 447): a unit there needs lane B to take the function from the
+  call's argument at run time (exec/run.mjs: the callback units' capture reads a function passed as an argument itself).

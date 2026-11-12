@@ -600,13 +600,29 @@ function treeReading(sf) {
   // body, or of a class's members, runs only when the function is called or the class constructed
   const stack = [[sf, false]]; // an explicit stack: a 10,000-term expression must not exhaust the call stack
   const within = (c, list) => !!list && c.pos >= list.pos && c.end <= list.end;
+  // (lane hs-edits-outside2) a class's own flag, for its members' decorators: a decorator, and the name and type of the
+  // member it decorates, are evaluated when the class is defined (`__decorate([Column({...}), __metadata('design:type',
+  // String)], C.prototype, 'name')`, a parameter's `__param(0, Inject(X))`), so they are the evaluation's when the class
+  // is; the member's initializer (construction), body and parameters (a call) are left to later as before.
+  // LEAN_BREAK=edits-decorated-load: every token of a class member is left to a later call, as before
+  const classFlag = new Map(), decorated = (n) => !!n.modifiers?.some((m) => m.kind === ts.SyntaxKind.Decorator);
+  const decorationOf = (n) => { // the class whose definition evaluates n (a decorated member, or a parameter's decorator), else null
+    if (broken('edits-decorated-load') || !n.parent) return null;
+    if (ts.isClassElement(n) && decorated(n) && classFlag.has(n.parent)) return n.parent;
+    if (ts.isDecorator(n) && ts.isParameter(n.parent) && n.parent.parent && ts.isClassElement(n.parent.parent) && classFlag.has(n.parent.parent.parent)) return n.parent.parent.parent;
+    return null;
+  };
   while (stack.length) {
-    const [n, deferred] = stack.pop();
+    let [n, deferred] = stack.pop();
     if (n.kind >= ts.SyntaxKind.FirstJSDocNode && n.kind <= ts.SyntaxKind.LastJSDocNode) { if (js) directives.push([n.pos, n.end]); continue; }
+    const owner = decorationOf(n);
+    if (owner) deferred = classFlag.get(owner);
     const children = n.getChildren(sf);
     if (!children.length) { const start = n.kind === ts.SyntaxKind.JsxText ? n.pos : n.getStart(sf); if (n.end > start) tokens.push([start, n.end, deferred]); continue; } // JSX text is text the page shows, its blank space included
     const fn = ts.isFunctionLike(n) && n.body && !invokedWhereWritten(n) ? n : null, cls = ts.isClassLike(n) ? n : null;
-    for (const c of children) stack.push([c, deferred || (fn && (c === fn.body || within(c, fn.parameters))) || (cls && within(c, cls.members))]);
+    if (cls) classFlag.set(n, deferred);
+    const init = owner && ts.isClassElement(n) ? n.initializer : null;
+    for (const c of children) stack.push([c, deferred || (fn && (c === fn.body || within(c, fn.parameters))) || (cls && within(c, cls.members)) || (!!init && c === init)]);
   }
   for (const v of sf.pragmas?.values() ?? []) for (const p of [v].flat()) if (p?.range) directives.push([p.range.pos, p.range.end]);
   for (const d of sf.commentDirectives ?? []) directives.push([d.range.pos, d.range.end]);

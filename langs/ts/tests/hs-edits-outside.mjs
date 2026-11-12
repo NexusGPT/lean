@@ -14,8 +14,8 @@ import { fileURLToPath } from 'node:url';
 import { prPair } from './pr-pair.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const PAIRS = ['edits_own_hunks', 'edits_deferred', 'edits_field_ctor', 'edits_typed_first', 'edits_field_inner', 'edits_erased_forms', 'edits_iife_load', 'edits_flow_declare', 'edits_private_readers'];
-const BREAKS = { 'edits-own-hunks': ['edits_own_hunks', 'edits_deferred', 'edits_field_ctor', 'js_unit'], 'edits-deferred': ['edits_deferred'], 'edits-field-ctor': ['edits_field_ctor'], 'edits-field-inner': ['edits_field_inner'], 'edits-erased-forms': ['edits_erased_forms'], 'edits-iife-load': ['edits_iife_load'], 'hs-flow-declare': ['edits_flow_declare'], 'edits-private-readers': ['edits_private_readers'], 'edits-typed-first': ['edits_typed_first'], 'w1f-closure': ['edits_own_hunks'] };
+const PAIRS = ['edits_own_hunks', 'edits_deferred', 'edits_field_ctor', 'edits_typed_first', 'edits_field_inner', 'edits_erased_forms', 'edits_iife_load', 'edits_flow_declare', 'edits_private_readers', 'edits_decorated_load', 'edits_wrapped_fn'];
+const BREAKS = { 'edits-own-hunks': ['edits_own_hunks', 'edits_deferred', 'edits_field_ctor', 'js_unit'], 'edits-deferred': ['edits_deferred'], 'edits-field-ctor': ['edits_field_ctor'], 'edits-field-inner': ['edits_field_inner'], 'edits-erased-forms': ['edits_erased_forms'], 'edits-iife-load': ['edits_iife_load'], 'hs-flow-declare': ['edits_flow_declare'], 'edits-private-readers': ['edits_private_readers'], 'edits-decorated-load': ['edits_decorated_load'], 'edits-wrapped-fn': ['edits_wrapped_fn'], 'edits-typed-first': ['edits_typed_first'], 'w1f-closure': ['edits_own_hunks'] };
 const argAt = (k) => { const i = process.argv.indexOf(k); return i >= 0 ? process.argv[i + 1] : null; };
 const only = argAt('--break');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-hs-edits-'));

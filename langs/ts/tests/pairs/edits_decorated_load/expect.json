@@ -1,0 +1,12 @@
+{
+ "why": "(lane hs-edits-outside2, design/hs-edits-outside2.md rule 6) A member's decorator, and the name and type of the member it decorates, are evaluated when the class is defined (`__decorate([Column({...})], User.prototype, 'name')`): at module level, at the module's evaluation, so their edit is the module unit's; the member's initializer, body and parameters are left to later as before. index.ts changes a package decorator's argument (`length: 10` to `20`): the world's `Column` is called at load with other arguments: WITNESS. local.ts changes a decorator of the project's own (a registry in another module): the module unit's evaluation shows no difference and its reach marks hold no statement for a class member's decorator, so it is ASK (never reached), never a PASS. LEAN_BREAK=edits-decorated-load: both are the deferred unit's ASK, as before.",
+ "prOnly": true,
+ "pr": {
+  "project": "tsconfig.json",
+  "rows": [
+   { "file": "index.ts", "unit": "(module)", "verdict": "WITNESS" },
+   { "file": "local.ts", "unit": "(module)", "verdict": "ASK", "reason": "never reached" }
+  ],
+  "absent": [ { "file": "index.ts", "unit": "(deferred)" }, { "file": "local.ts", "unit": "(deferred)" } ]
+ }
+}
