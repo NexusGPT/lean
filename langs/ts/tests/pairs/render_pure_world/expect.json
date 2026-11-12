@@ -1,0 +1,11 @@
+{
+ "scope": ["memoclock", "clocked", "memoslug", "queried", "rolled", "counted"],
+ "equal": { "memoclock": false, "clocked": false, "memoslug": false, "queried": true, "rolled": true, "counted": true },
+ "laneBOnly": true,
+ "why": "Two renders from the same state get the same world (lane hs-render-pure, design/hs-render-pure.md). MemoClock reads the clock in a useMemo, Clocked reads it in the render, MemoSlug draws Math.random in a useMemo through a module function: the purity check's second render reads the first render's instants (fake.mjs clockMark/clockHold) and reuses the first render's memos with their requests (run.mjs useMemo, React 19's Strict Mode rule), so their renders are pure and the planted `> 0` to `>= 0` is compared: WITNESS. Queried reads a faked package's hook, the same answer on both renders: PASS-bounded. Rolled draws Math.random in the render and Counted counts its renders in module state: the component's own impurity, REFUSE render-impure on both sides.",
+ "b": { "MemoClock": "WITNESS", "Clocked": "WITNESS", "MemoSlug": "WITNESS", "Queried": "PASS-bounded", "Rolled": "REFUSE", "Counted": "REFUSE" },
+ "break": [
+  { "mechanism": "hs-render-clock", "b": { "Clocked": "REFUSE" } },
+  { "mechanism": "hs-render-memo", "b": { "MemoSlug": "REFUSE" } }
+ ]
+}
