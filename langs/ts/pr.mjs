@@ -43,7 +43,8 @@ import { check } from './check.mjs';
 import { certifyCorrespondence } from './rungs.mjs';
 import { lintFile } from './lint/lint.mjs';
 import { formatOp } from './patch.mjs';
-import { runPair, setUnitSeconds, UNIT_SECONDS, useUnitSlot } from './exec/run.mjs';
+import { runPair, setUnitSeconds, UNIT_SECONDS, useUnitSlot, unitSecondsValue } from './exec/run.mjs';
+import { openHunks, revertedHead, hunkWitness, pickWitness, HUNK_PAIRS, HUNK_PAIR_SHARE } from './exec/hunk-pairs.mjs'; // (lane hs-hunk-witness) a decision per hunk of a witnessed unit
 import { loadSandboxList, useSandboxList } from './exec/sandbox-list.mjs';
 import { callersOf, calleesOf } from './exec/callees.mjs';
 import { siteKey } from './exec/sites.mjs';
@@ -1255,7 +1256,47 @@ async function prWorker(opts) {
       if (res.verdict !== 'PASS-proved' && res.verdict !== 'WITNESS') {
         try { const f = lintFile(headFile, [[u.start, u.end]], entry.keyReading?.checker ? { loaded: entry.keyReading } : { project }); row.advice = f.slice(0, 8).map((x) => ({ line: x.line, rule: x.rule, msg: x.msg, do: x.advice })); } catch { /* none */ }
       }
+      // (lane hs-hunk-witness) a witnessed unit whose run left a hunk with no witness waits for the hunk pass (below)
+      if (res.verdict === 'WITNESS' && baseFile && headFile && !entry.component && !broken('hs-hunk-witness')) {
+        let open = []; try { open = openHunks(row, fs.readFileSync(baseFile, 'utf8'), fs.readFileSync(headFile, 'utf8')); } catch { /* no texts: no pair */ }
+        if (open.length) { heldRows.push({ row, save, open, entry, u, baseFile, headFile }); return; }
+      }
       save(row);
+    };
+    // (lane hs-hunk-witness, design/hs-hunk-witness.md) the hunk pass: after every unit of the run, for each witnessed unit
+    // whose run left hunks with no witness (exec/hunk-pairs.mjs openHunks), lane B on the head with one such hunk put back
+    // against the head, at most HUNK_PAIRS a unit, each within HUNK_PAIR_SHARE of the unit's seconds. It spends only what the
+    // run's budget leaves after the units (under a time budget, no pair starts past it; with none, no pair starts that could
+    // end past the worker's deadline, pr.mjs prReport), so no unit loses time to it. A pair's WITNESS is a witness of the row
+    // at that hunk (hunkWitness); the row's record names each pair (`hunkPairs`). A row is saved once its pairs end
+    const heldRows = [];
+    const hunkPass = async () => {
+      const pairSeconds = Math.max(5, unitSecondsValue() * HUNK_PAIR_SHARE);
+      const deadline = order.length * (unitSecondsValue() + dafnySeconds + 30) + 60, startedMs = opts._budget?.startedMs ?? Math.round(performance.timeOrigin);
+      const room = () => (timeBudget !== null ? !clock.over(timeBudget) : (Date.now() - startedMs) / 1000 + 2 * pairSeconds + 60 < deadline);
+      for (const held of heldRows) {
+        const { row, open, entry, u, baseFile, headFile } = held, pairs = [];
+        try {
+          const parentText = fs.readFileSync(baseFile, 'utf8'), headText = fs.readFileSync(headFile, 'utf8');
+          for (const [k, h] of open.slice(0, HUNK_PAIRS).entries()) {
+            if (!room()) { pairs.push({ lines: h.lines, verdict: null, reason: 'the run\'s budget left no room' }); continue; }
+            const file = path.join(path.dirname(headFile), `.lean_hunk${k}_${process.pid}_${path.basename(headFile)}`);
+            let b = null;
+            try {
+              fs.writeFileSync(file, revertedHead(parentText, headText, h));
+              b = await runPair({ parent: file, candidate: headFile, unit: u.name, n, seed, deep, project, values: valuesFile, unitSeconds: pairSeconds, ...newUnitOpts(entry) });
+            } catch (e) { b = { verdict: 'ASK', reason: `harness: ${String(e && e.message).slice(0, 200)}` }; }
+            finally { try { fs.rmSync(file, { force: true }); } catch { /* gone */ } }
+            const w = b?.verdict === 'WITNESS' ? pickWitness(b.witnesses ?? [], h) : null;
+            pairs.push({ lines: h.lines, verdict: b?.verdict ?? 'ASK', ...(w ? { input: w.input } : { reason: String(b?.reason ?? '').slice(0, 200) }) });
+            if (w) {
+              (row.witnesses ??= []).push(witnessForm(hunkWitness(w, h)));
+              const rec = row.certificate?.lanes?.B?.bound?.hunks?.find((x) => JSON.stringify(x.lines) === JSON.stringify(h.lines));
+              if (rec) Object.assign(rec, { verdict: 'witness', by: 'hunk pair' });
+            }
+          }
+        } finally { row.hunkPairs = pairs; held.save(row); }
+      }
     };
     const timedTask = async (task) => {
       const lap = process.env.LEAN_PHASE_CLOCK ? { name: `${task.entry.file}::${task.u.name}${task.caller ? ' (caller)' : ''}`, t: performance.now(), cpu: clock?.spent().cpuSeconds ?? null } : null;
@@ -1269,6 +1310,7 @@ async function prWorker(opts) {
       try { await phase('units', { jobs }, () => Promise.all(Array.from({ length: Math.min(jobs, order.length) }, runner))); } finally { useUnitSlot(null); }
       if (process.env.LEAN_PHASE_CLOCK) console.error(`lean pool jobs ${jobs} most ${slot.most}`); // the most lane B workers out at once (tests/da-speed.mjs)
     }
+    await hunkPass();
     for (const task of order) if (callerRows.has(task)) rows.push(callerRows.get(task));
   } finally { for (const t of temps) { try { fs.rmSync(t, { force: true }); } catch { /* Gone. */ } } }
   // Nested rows retain their own intake/refusal record, but never run a lane or produce an independent verdict.

@@ -1,0 +1,64 @@
+# A decision per hunk of a witnessed unit (lane hs-hunk-witness)
+
+## The class
+
+A pull request changes a function at one place on purpose and, at another place of the same function, changes its
+behaviour once more (a bug beside the intended change). Lane B compares the parent with the head. On an input where both
+places change what the unit does, the difference is attributed to one hunk (exec/run.mjs attributionFor: the hunk that
+holds the site, else the first hunk the input ran whose reversion changes the site), so the second change has no
+witness of its own and no finding stands on its lines. The first hunk's witness is the pull request's own comment
+already (`repeat-of-pr-comment`), and the second change is not reported at all.
+
+Hard set, final run final-hard-w9g55: six misses of nineteen are of this class (`witness/edit-not-a-cause`:
+Checkmate#3398~h3, cline#13974~h1, cline#14501~h2, n8n#42117~h2, svelte#17728~h1, svelte#18330~h3).
+
+## Census (before the rule)
+
+Machine 2, `python3 -I census_ab.py /root/da-bench/hour/final-hard-w9g55` (lane folder measure/scripts): the bench's
+cause stage runs, per hunk of a witnessed unit, lean with only that hunk differing (the A run): exactly the decision this
+lane adds to lean.
+
+| hard set, final-hard-w9g55 | count |
+|---|---|
+| WITNESS rows / with >= 2 hunks | 278 / 114 |
+| hunks in those 114 units | 402 |
+| hunks with no kept witness (`where.hunk`) | 215, in 88 units |
+| of those, the per-hunk run is WITNESS / PASS-bounded | 127 / 78 |
+
+Real code, the 38 pull requests of the lead's coverage run (cov-w9g59, hunks = `git diff -U0` inside the unit's head
+lines, comment and blank hunks included): 2359 changed units with a row, 342 with two hunks or more, 101 of them
+WITNESS; those hold 510 hunks, 377 with no witness, in 87 units (uncovered hunks per unit: 0: 14, 1: 13, 2: 38, 3: 6,
+4: 6, 5+: 24). 217 multi-hunk units were never run (`skipped:budget`): the rule must not take the budget from them.
+
+## The rule
+
+pr.mjs, `hunkPass`, exec/hunk-pairs.mjs. A WITNESS row whose run's record of its hunks (`certificate.lanes.B.bound.hunks`,
+design/w9cw-hunk-witnesses.md) leaves a hunk without a witness waits until every unit of the run is done. Then, for each
+such hunk H whose two texts differ past comments and blanks (`openHunks`), at most `HUNK_PAIRS` (4) per unit: lane B runs
+the head with H put back to its parent text (`revertedHead`, the other hunks as in the head) against the head, within
+`HUNK_PAIR_SHARE` (0.5) of the unit's seconds. A difference there needs H: the witness the row keeps from that run
+(`pickWitness`: one whose candidate line lies in H, else the first) is added to the row's `witnesses` with
+`where.hunk = { lines, before?, by: 'reversion', pair: 'hunk' }`; its `where.parent` is the head without H, its
+`where.candidate` the head, its input its own. `where.lines.parent` is kept only inside H (mapped to the parent's lines);
+elsewhere the reverted head's lines are the head's and are dropped. The run's hunk record marks H `witness` by
+`hunk pair`; the row's `hunkPairs` names every pair (lines, verdict, input or reason).
+
+Budget: under a time budget no pair starts once the run's clock is past it; with none, no pair starts that could end
+past the worker's deadline. The pairs never run before a unit not yet reached.
+
+LEAN_BREAK=hs-hunk-witness: no hunk pass, as before.
+
+## Pairs
+
+- `hunk_pair_masked`: total changes the unit price (line 8, every order) and the bulk fee's bound (line 13, `> 10` to
+  `>= 10`, an order of ten). Lane B's input 0 is an order of ten (21 against 35), attributed to the price by reversion
+  at the site; the fee's hunk had none. With the rule: the fee's pair witnesses the order of ten (head without the hunk
+  31, head 35) at hunk 13. Under the break: no hunk-pair witness (red, measured).
+- `hunk_pair_inert`: the fee's test written the other way round (`10 < o.qty`): its pair is PASS-bounded ("the records
+  agree on the 25 input(s) that complete line 13") and the row keeps no second finding.
+
+## For the checker (not edited here)
+
+d3 harness/da/record.py anchors a witness at its hunk when `where.hunk.by` is in ANCHORED_BY; `reversion` is. A hunk-pair
+witness's parent side is the head without the hunk, not the merge base: `where.hunk.pair == 'hunk'` says so, and a
+comment that quotes the parent outcome of such a witness should say "without this change" rather than "before".
