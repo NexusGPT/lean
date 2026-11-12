@@ -21,8 +21,9 @@ const standIn = (spec, env, path) => { const shape = standInShape(spec); return 
 // is fixed before the call, so both sides and every order meet the same answers). LEAN_BREAK=w9em-input-pool: no pool
 const POOL = 64, POOL_SHARE = 0.2;
 // (lane hs-cov-newcode, design/hs-cov-newcode.md) a RegExp leaf (spec.mjs 'regexp'): the file's own patterns (spec.regexes)
-// beside these, each with one of these flags: a match is found on some texts and missed on others
-const REGEXP_PATTERNS = ['(?:)', 'a', '.', '^$', 'lean'], REGEXP_FLAGS = ['', 'i', 'g'];
+// beside these, each with one of these flags: a match is found on some texts and missed on others, with no group, one,
+// and a second one that may not take part (a unit reading `match[1]` or `match[2]`)
+const REGEXP_PATTERNS = ['(?:)', 'a', '.', '^$', 'lean', '(.)', '(.)(.)?'], REGEXP_FLAGS = ['', 'i', 'g'];
 // a string leaf the unit hands to a parser (spec.mjs parsedLeaves: a member or a parameter read into `Date.parse`, `new
 // Date`) takes one of the parser's strings after its declared draw: each of the parser's strings (spec.mjs DATE_STRINGS: a
 // past, a future, an unparsable one) as often as the declared draw (absent, null, any word) is kept, one leaf in four
