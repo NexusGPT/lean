@@ -3065,7 +3065,7 @@ async function runPairOnce(opts) {
   // line: what a bounded PASS says nothing of (pr.mjs reachRow reads them)
   const notReachedOf = (plan, hit) => plan.statements.filter((t) => !hit(t)).map((t) => { const x = plan.statementOf(t); return { side: x.side, line: x.line }; });
   let searchSummary = null, searchResume = null; // searchResume: the stalled search's state (search.mjs resume), for the unreached targets' turns below
-  let baseUnreached = null, lateUnreached = null; const baseHits = () => (additive ? drawHits.filter((x) => x.input < lateBase) : drawHits); // (lane hs-inputs-additive) the targets the search left, the runs of the inputs before the late phase
+  let baseUnreached = null, lateUnreached = null; const lateReached = new Set(); const baseHits = () => (additive ? drawHits.filter((x) => x.input < lateBase) : drawHits); // (lane hs-inputs-additive) the targets the search left, the runs of the inputs before the late phase; lateReached: the targets the late phase's inputs and searches reached
   // with reach (design/w9i-reach.md) the search runs past the draws' witnesses too, for the changed statements and
   // branches no draw reached, each divergence one more candidate site; past a witness within what is left of three
   // quarters of the unit's seconds, so the unit's bound never turns the WITNESS into an ASK
@@ -3213,11 +3213,12 @@ async function runPairOnce(opts) {
           if (r === STOP) break;
           if (r) return r;
         }
+        for (const x of drawHits.slice(hits0)) for (const h of x.hits) lateReached.add(h);
         if (q < q1 || harnessAsk || extra.full || !searchLeft()) break;
         if (sPlan && !sPlan.error && (!diffs.length || reach) && !sawJsx && drawHits.length > hits0) {
           left ??= (() => { const before = new Set(baseHits().flatMap((x) => [...x.hits])); return (baseUnreached ?? sPlan.targets).filter((t) => !before.has(t)); })();
           const ms = share - spent();
-          if (left.length && fits(ms)) { lateUnreached = null; await inputSearch(drawHits.slice(hits0), left, ms, true); if (lateUnreached) left = left.filter((t) => lateUnreached.includes(t)); }
+          if (left.length && fits(ms)) { lateUnreached = null; await inputSearch(drawHits.slice(hits0), left, ms, true); if (lateUnreached) { for (const t of left) if (!lateUnreached.includes(t)) lateReached.add(t); left = left.filter((t) => lateUnreached.includes(t)); } }
           else (lateInputs.searches ??= []).push({ source, stop: left.length ? 'no time left in its share' : 'no target left' });
           if (lateInputs.searches?.length) lateInputs.searches.at(-1).source = source;
           if (extra.full || !searchLeft()) break;
@@ -3302,6 +3303,13 @@ async function runPairOnce(opts) {
     finally { for (const v of variants) virtualFiles.delete(path.resolve(v.file)); }
   }
   if (sawJsx) { const r = await latePhase(); if (r) return r; } // (lane hs-inputs-additive) a rendered unit: past the hunk sequences
+  // (lane hs-inputs-additive) the changed statements a late input or a late search completed are completed: the record of
+  // the search (bound.search.statements, the reach row's) counts them beside what the draws and the search completed
+  if (lateReached.size && sPlan?.statements && searchSummary?.statements) {
+    const S = searchSummary.statements, was = (t) => { const x = sPlan.statementOf(t); return !S.notReached.some((y) => y.side === x.side && y.line === x.line); };
+    const hit = (t) => was(t) || lateReached.has(t), more = sPlan.statements.filter((t) => !was(t) && lateReached.has(t)).length;
+    if (more) searchSummary.statements = { ...S, reached: sPlan.statements.filter(hit).length, notReached: notReachedOf(sPlan, hit), byLatePhase: more };
+  }
   const bound = { n, seed, ms, reached, states, render: renderRow, ...(spec.known ? { values: { ...spec.known, phase: knownLength(spec), inputs: knownRun.inputs, reachedBody: knownRun.body } } : {}), ...(spec.fixtures ? { fixtures: { tests: spec.fixtures.files.tests, files: spec.fixtures.files.fixtures, records: spec.fixtures.records.length, fields: Object.keys(spec.fixtures.fields).length, calls: spec.fixtures.calls.length } } : {}), heaps: { enumerated: heaps.distinct, assignments: heaps.assignments, space: heaps.space, pool: heaps.pool, shapes: heaps.shapes }, fakes: 'demand-driven proxies, seeded primitives, seeded recorded clocks', inputs: additive ? `${spec.known ? 'the values the project lists first (bound.values), then ' : ''}from parameter types with boundary values first; positions of one shape sometimes share one object${lateInputs.ran ? `; past the searches, the ${lateInputs.ran} call(s) the repository's tests give (bound.observed, then bound.fixtures: inputs ${lateBase}..${lateBase + lateInputs.ran - 1})` : ''}` : `${k ? `the ${k} call(s) the repository's tests make first (bound.observed, inputs 0..${k - 1}), then ` : ''}${spec.known ? 'the values the project lists first (bound.values), then ' : ''}from parameter types with boundary values first; positions of one shape sometimes share one object`, observation: 'outcome, the reachable object graph (identity up to a renaming of fresh objects), receiver fields, trace, pending work', schedule: 'after the call: every armed timer once, in due order (ties by arm order), intervals re-armed and left pending, at most 50 fired' };
   // (lane w9cz) the observed calls: how many the tests made, how many were replayed as inputs, from which files
   if (plan.signature) bound.signature = signatureRecord(plan.signature); // (lane hs-signature-pair) the declarations differ: where each parent argument came from

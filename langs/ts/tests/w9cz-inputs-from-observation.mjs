@@ -39,7 +39,10 @@ const N = 30, ADDITIVE = ['observed_opaque', 'observed_untyped'];
 // (lane hs-inputs-additive) the run with the observation against the run without it: the draws' states, the search's
 // summary and every witness site the run without it holds
 const siteOf = (w) => JSON.stringify([w.where?.field, w.where?.lines?.candidate?.start ?? null, w.where?.hunk?.id ?? null]);
-const additiveHolds = (res, off) => !!res && !!off && JSON.stringify(res.bound.states.filter((x) => x.input < N)) === JSON.stringify(off.bound.states) && JSON.stringify(res.bound.search) === JSON.stringify(off.bound.search) && (off.witnesses ?? []).every((w) => (res.witnesses ?? []).some((x) => siteOf(x) === siteOf(w)));
+// the search's summary is the one of the run with no added source, but for the changed statements the late phase also
+// completed (bound.search.statements counts them: never fewer)
+const searchHolds = (a, b) => { const { statements: sa, ...ra } = a ?? {}, { statements: sb, ...rb } = b ?? {}; return JSON.stringify(ra) === JSON.stringify(rb) && (sa?.reached ?? 0) >= (sb?.reached ?? 0) && (sa?.targets ?? 0) === (sb?.targets ?? 0); };
+const additiveHolds = (res, off) => !!res && !!off && JSON.stringify(res.bound.states.filter((x) => x.input < N)) === JSON.stringify(off.bound.states) && searchHolds(res.bound.search, off.bound.search) && (off.witnesses ?? []).every((w) => (res.witnesses ?? []).some((x) => siteOf(x) === siteOf(w)));
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'w9cz-'));
 let bad = 0;
 const say = (ok, what, got) => { if (!ok) bad++; console.log(`${ok ? 'PASS' : 'FAIL'} ${what}${got !== undefined ? `: ${got}` : ''}`); };
