@@ -1,0 +1,76 @@
+{
+ "why": "lane hs-builtin-class (design/hs-builtin-class.md): a builtin of Node whose members touch no world (exec/fakes/pure.mjs) is linked as Node's own module at load. emitter.ts extends node:events' EventEmitter at load: the class is the real one, so relay's TickBus is a real emitter, its listener runs, and the test needs no stub (relay(-1) -> -2). lines.ts constructs node:string_decoder's StringDecoder in a class field and holds node:util's isDeepStrictEqual as a value (no trap at the read): both are Node's own, decodeBoth's test decodes the bytes and compares for real. mixed.ts reads both kinds of node:util member: styleText (the stream's TTY and NO_COLOR: lean's handle, stubbed) and isDeepStrictEqual (Node's own): the test's mock states styleText alone, and the original's isDeepStrictEqual compares for real (new-test.mjs stubsOf; under lean's runner model a pure name the mock does not state is Node's own, new-unit.mjs link). Before, the mock stubbed isDeepStrictEqual too and the test asserted lean's handle answer (compareRows([], [2, 10, 2, 100, 9]) -> \\\"same:0\\\"). Counter-case: debug.ts calls node:util's debuglog at load, a member that reads the environment (NODE_DEBUG): it stays lean's handle, and traced stays refused as before (loading: call module:node:util.debuglog). Before (bbedc795d5) relay and decodeBoth were refused (the unit's reach: a builtin module binding `EventEmitter` (`isDeepStrictEqual`) is read without a trap) and compareRows's mock stubbed isDeepStrictEqual. LEAN_BREAK=hs-builtin-class: all three as before.",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "relay",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "text": "expect(relay(-1)).toEqual(-2)",
+     "world": {
+      "stubs": 0
+     },
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  },
+  {
+   "file": "candidate.ts",
+   "unit": "decodeBoth",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "world": {
+      "stubs": 0
+     },
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  },
+  {
+   "file": "mixed.ts",
+   "unit": "compareRows",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "text": "const m = { styleText: vi.fn() };",
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  },
+  {
+   "file": "debug.ts",
+   "unit": "traced",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:coverage",
+     "reason": "loading: call module:node:util.debuglog"
+    }
+   ],
+   "absent": [
+    "new:proposed-test"
+   ]
+  }
+ ]
+}

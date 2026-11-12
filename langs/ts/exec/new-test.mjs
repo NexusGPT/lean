@@ -13,6 +13,7 @@ import { memberStub, HOST_ROWS, freeNameAnswered } from './world.mjs'; // (lane 
 import { platformMember } from './fakes/web/platform.mjs'; // (lane hs-world-globals) a platform object's member typed a primitive
 import { runTests, ofRunner, TEST_MODULES } from './new-tests.mjs'; // (lane w9dj) ofRunner: the runner's own surface, shared with the loader's readers
 import { environmentOf, ownRun, namingRun, siblingRun, readsAs } from './environment.mjs'; // (lane w9cs3) the runner's globals, read off the test configuration; (lane hs-runner-manifest) the repository's run of a file
+import { ownMember } from './fakes/pure.mjs'; // (lane hs-builtin-class) a builtin's member lean linked as Node's own
 import { inputsFor } from './gen.mjs';
 import { edgeInput, member } from './declared.mjs';
 import { HANDED_CALL } from './spec.mjs';
@@ -988,7 +989,13 @@ export function handleStub(spec, names, called, D, typed, node = false, made = [
   const inOrder = (paths) => { const at = (p) => Number(/#(\d+)$/.exec(p)?.[1] ?? 0); const n = Math.max(0, ...paths.map(at)); return Array.from({ length: n }, (_, i) => paths.find((p) => at(p) === i + 1) ?? null); }; // the k-th call at load answers handle #k
   const madeMock = (x) => `(() => { const made = new Map${t.map}(), keys${typed ? ': (string | null)[]' : ''} = ${JSON.stringify(inOrder(madeBy.get(x)))}; return Object.assign(${node ? 'mock.fn' : `${D}.fn`}(function () { const key = keys.shift(); return key == null ? handle() : forward(made, key); }), { leanMade: made }); })()`;
   const members = [...new Set([...names, ...called, ...madeBy.keys()])].filter((x) => x !== '' && x !== 'default' && ident(x)).sort();
-  const m = `{ ${members.map((x) => `${x}: ${madeBy.has(x) ? madeMock(x) : called.has(x) ? (node ? 'mock.fn()' : `${D}.fn()`) : `h.${x}`}`).join(', ')} }`.replace('{  }', '{}');
+  // (lane hs-builtin-class, design/hs-builtin-class.md) a name of a builtin lean linked as Node's own (fakes/pure.mjs ownMember)
+  // that no case calls is the module's own value in the stub too, as it was in lean's run: the original's (vitest's factory
+  // starts from it), jest's requireActual, node:test's getBuiltinModule. LEAN_BREAK=hs-builtin-class: lean's handle, as before
+  const own = (x) => !called.has(x) && !madeBy.has(x) && ownMember(spec, x);
+  const actual = (x) => (D === 'jest' ? `jest.requireActual(${JSON.stringify(spec)}).${x}` : `(process.getBuiltinModule?.(${JSON.stringify(spec)}) ?? h).${x}`);
+  const fromOriginal = !node && D !== 'jest' && !broken('hs-proposed-runs'); // vitest's factory lays lean's names over the original (overOriginal)
+  const m = `{ ${members.filter((x) => !(own(x) && fromOriginal)).map((x) => `${x}: ${madeBy.has(x) ? madeMock(x) : called.has(x) ? (node ? 'mock.fn()' : `${D}.fn()`) : own(x) ? actual(x) : `h.${x}`}`).join(', ')} }`.replace('{  }', '{}');
   // (lane hs-http-server) the default a unit imports (`import http from 'node:http'`, then `http.createServer(...)`) is the
   // module itself, as an interop default is (fakes/index.mjs memberOf): a member a case calls is the same mock through it,
   // every other name the handle's. LEAN_BREAK=hs-http-server: the handle alone, so a call through the default met no mock
@@ -1229,14 +1236,19 @@ export function stubsOf(kept, dialect, imported = new Map(), { typed = false, li
     out.load = { set, undo, typed, held: [] }; out.stubs += atLoad.length;
   }
   for (const [spec, members] of modules) {
-    const alias = aliasOf(spec), named = [...members].filter((m) => m !== '' && m !== 'default').sort();
+    // (lane hs-builtin-class, design/hs-builtin-class.md) a name of a builtin lean linked as Node's own (fakes/pure.mjs) that
+    // no case calls is the module's own value in the mock too, as in lean's run: vitest's factory keeps the original's,
+    // jest's requireActual and node:test's getBuiltinModule state it. LEAN_BREAK=hs-builtin-class: a mock, as before
+    const calledHere = new Set(kept.flatMap((c) => (c.worldAnswers ?? []).filter((a) => a.kind === 'module' && a.spec === spec).map((a) => a.member)));
+    const own = (x) => !calledHere.has(x) && ownMember(spec, x), keep = (x) => (D === 'jest' ? `jest.requireActual(${JSON.stringify(spec)}).${x}` : `(process.getBuiltinModule?.(${JSON.stringify(spec)}) ?? {}).${x}`);
+    const alias = aliasOf(spec), named = [...members].filter((m) => m !== '' && m !== 'default' && !(own(m) && !M && D !== 'jest' && !broken('hs-proposed-runs'))).sort();
     if (M) {
-      out.hoisted.push(`const ${alias}${typed ? ': any' : ''} = { ${named.map((x) => `${x}: mock.fn()`).join(', ')} };`.replace('{  }', '{}'), `${alias}.default = ${members.has('') ? `Object.assign(mock.fn(), ${alias})` : alias};`, nodeModule(spec));
-      mocked.push(...named.map((x) => `${alias}.${x}`), ...(members.has('') ? [`${alias}.default`] : []));
+      out.hoisted.push(`const ${alias}${typed ? ': any' : ''} = { ${named.map((x) => `${x}: ${own(x) ? keep(x) : 'mock.fn()'}`).join(', ')} };`.replace('{  }', '{}'), `${alias}.default = ${members.has('') ? `Object.assign(mock.fn(), ${alias})` : alias};`, nodeModule(spec));
+      mocked.push(...named.filter((x) => !own(x)).map((x) => `${alias}.${x}`), ...(members.has('') ? [`${alias}.default`] : []));
       continue;
     }
     out.imports.push(`import * as ${alias} from ${JSON.stringify(spec)};`);
-    const m = `{ ${named.map((x) => `${x}: ${D}.fn()`).join(', ')} }`;
+    const m = `{ ${named.map((x) => `${x}: ${own(x) ? keep(x) : `${D}.fn()`}`).join(', ')} }`;
     const dflt = members.has('') ? `Object.assign(${D}.fn(), m)` : 'm';
     out.hoisted.push(D === 'jest' || broken('hs-proposed-runs') ? `${D}.mock(${JSON.stringify(spec)}, () => { const m = ${m}; return { ...m, default: ${dflt} }; }${D === 'jest' && lackingSet.has(spec) ? ', { virtual: true }' : ''});` : overOriginal(spec, typed, `const m = ${m};`, `{ ...real, ...m, default: ${dflt} }`)); // (lane hs-proposed-runs) the original's other names
   }
