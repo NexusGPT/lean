@@ -21,6 +21,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import crypto from 'node:crypto';
 import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
+import { cellsOf, cellMarks } from './cells.mjs'; // (lane hs-planted-reach) the program-set state of the unit's own module
 import { createRequire } from 'node:module';
 import { fork, spawn, spawnSync, execFile } from 'node:child_process';
 import { captureEnvironment, captureActive, snapshot, witnessRecord, drawSummary, CLOCK_EPOCH, beginUnitRecord, finishUnitRecord, incompleteUnitRecord, unitSession } from './record.mjs';
@@ -419,7 +420,7 @@ function compileWithSites(src, tsName, abs, metaUrl = null) {
   let initErrorName = '__lean_init_error';
   while (src.includes(initErrorName)) initErrorName += '_';
   const shadowed = shadowedIntrinsics(sf);
-  const marked = intrinsicPrologue(emit([moduleMarks, callbackMarks, statementMarks(ts, abs, sites, stateName), leanMarks(abs), ...(probe?.table ? [branchMarks(probe.table, abs, stateName, probe.reach)] : []), ...(probe?.values?.length ? [valueMarks(probe.values, abs, stateName)] : []), ...(probe?.reads?.length ? [readMarks(probe.reads, abs, stateName)] : []), ...(probe?.meets?.length ? [meetMarks(probe.meets, abs, stateName)] : []), ...(fact ? [factMarks(stateName)] : []), ...(broken('hs-other-load-init') ? [] : [initMarks(abs, stateName, initErrorName)]), ...meta]), shadowed, globalName);
+  const marked = intrinsicPrologue(emit([moduleMarks, callbackMarks, statementMarks(ts, abs, sites, stateName), leanMarks(abs), ...(probe?.table ? [branchMarks(probe.table, abs, stateName, probe.reach)] : []), ...(probe?.values?.length ? [valueMarks(probe.values, abs, stateName)] : []), ...(probe?.reads?.length ? [readMarks(probe.reads, abs, stateName)] : []), ...(probe?.meets?.length ? [meetMarks(probe.meets, abs, stateName)] : []), ...(fact ? [factMarks(stateName)] : []), ...(broken('hs-other-load-init') ? [] : [initMarks(abs, stateName, initErrorName)]), ...(probes?.has(abs) ? [cellMarks(cellsOf(sf), abs, stateName)] : []), ...meta]), shadowed, globalName);
   const functions = (text) => {
     const sf = ts.createSourceFile(abs, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS), out = [];
     const walk = (n) => { if ((ts.isFunctionLike(n) && n.body) || ts.isClassDeclaration(n) || ts.isClassExpression(n)) out.push(n.getText(sf)); ts.forEachChild(n, walk); };
@@ -958,6 +959,13 @@ export function sandbox(env, root) {
   // a meet probe (search.mjs meetMarks, lane w9bm): the left value (a lookup's receiver) held, then the right (the
   // argument) recorded against it while the search lists its meets; both go back unchanged. A stack per site, so a
   // comparison whose right side runs the same site again pairs its own values
+  // (lane hs-planted-reach, design/hs-planted-reach.md) a cell of the unit's own module (cells.mjs cellMarks): its first
+  // read in the run, outside the load and while the program has written none, takes the world's answer (fake.mjs cell,
+  // `cell:<name the file goes by>.<name>`, so both sides read one path); a write of the program's makes it the program's
+  const cellSeen = new Set();
+  env.siteState.cf = (file, name) => !env.loading && !cellSeen.has(`${file}\0${name}`);
+  env.siteState.ca = (file, name, v) => { cellSeen.add(`${file}\0${name}`); return env.cell(`cell:${path.relative(root || path.dirname(file), nameOf(file))}.${name}`, v); };
+  env.siteState.cw = (file, name) => { if (!env.loading) cellSeen.add(`${file}\0${name}`); };
   env.siteState.ml = (file, k, v) => { if (env.siteState.meets) { const key = `${file}:${k}`; const st = (env.siteState.meetHeld ??= new Map()); if (!st.has(key)) st.set(key, []); st.get(key).push(meetHeld(v)); } return v; };
   env.siteState.mt = (file, k, v) => { if (env.siteState.meets) { const key = `${file}:${k}`; const st = (env.siteState.meetHeld ??= new Map()); if (!st.has(key)) st.set(key, []); st.get(key).push(meetReceiver(v)); } return v; }; // a lookup's receiver (search.mjs meetReceiver, lane w9di): a string is held as text
   env.siteState.mz = (file, k, v) => { const ms = env.siteState.meets; if (ms && ms.length < 64) { const pair = absorbPairOf(v); if (pair && !ms.some((x) => Object.is(x.a, pair.a) && x.at === pair.at && x.bs.length === 1 && x.bs[0] === 0)) ms.push(pair); } return v; }; // an operand of a flag or product compared with 0 (search.mjs meetTable 'absorb')

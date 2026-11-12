@@ -310,6 +310,21 @@ export class Environment {
     if (d > 0) { if (!isReading()) this.answered.push({ path, kind: worldKind(v) }); (this.untyped ??= new Set()).add(path); } // (lane w9bm) untyped: the paths answered from the untyped menu, where a meet may set any primitive
     return v;
   }
+  // (lane hs-planted-reach, design/hs-planted-reach.md) a cell of the unit's own module (cells.mjs) at the call's first
+  // read: the value it holds (its load value, or what the load's own code set), unless the search set another there (a
+  // world change at `cell:<file>.<name>`: a meet's value, worldEdits; a kind of the menu, worldSet). The read is an
+  // answer of the untyped menu's kind (answered, untyped), so the meets may set any primitive there; no request of the
+  // trace: by itself it changes no observation. Once per path and run
+  cell(path, v) {
+    if (this.cache.has(path)) return this.cache.get(path);
+    const set = this.worldSet?.get(path);
+    if (set !== undefined) v = set === 'fake' ? this.fake(path) : set.startsWith('lit:') ? JSON.parse(set.slice(4)) : set.startsWith('num:') ? Number(set.slice(4)) : set.startsWith('cls:') ? classAnswer(this, set.slice(4)) : WORLD_VALUES[set]();
+    v = this.edited(path, v);
+    this.cache.set(path, v);
+    if (!isReading()) this.answered.push({ path, kind: worldKind(v) });
+    (this.untyped ??= new Set()).add(path);
+    return v;
+  }
   // (lane hs-writer-meets, design/hs-writer-meets.md) on the test writer's draws, an untyped answer of a member the unit
   // compares with a value (spec.mjs meets, compared.mjs writerMeets) is that value on MEET_SHARE of the draws, by the seed
   // and the path on a hash of its own (every other answer draws as before): a literal it is compared against, or, read as

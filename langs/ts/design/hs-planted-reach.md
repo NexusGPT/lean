@@ -1,0 +1,54 @@
+# hs-planted-reach: the path conditions no input took, by kind
+
+Lane hs-planted-reach (2026-11-12). The class: hard-set bugs whose planted statement no input completed ("no input
+completes line N: the condition at line N never took its true branch") or whose planted hunk's cause-stage A run is
+PASS-bounded ("witness/edit-not-a-cause"), and the same rows on real code (the 38-PR run's unreached rows). The report
+with every command is /root/lanes/hs-planted-reach/final.md.
+
+## Census: the condition on the path, its kind, and why the search does not take it
+
+| bug | the condition on the path (or what differs) | kind of value that takes it | the line of lean that stops it |
+|---|---|---|---|
+| n8n#42766~h1 | `value instanceof Date` | an instance of a builtin class, at an input `unknown` | search.mjs classTests/classChanges steer only world answers (`world-kind cls:`), never an input leaf. Equivalent once reached (`isNaN`/`Number.isNaN` agree on `getTime()`'s number) |
+| three.js#34734~h3 | `usage & GPUBufferUsage.INDEX` throws | a platform global (WebGPU) the node environment lacks | environment.mjs hostObjects: no `GPUBufferUsage` under a node kind. Equivalent once reached (a typed array ignores `array[length]`) |
+| cline#14501~h2 | the token string, then `input.handoff`/`requestId`, then a session record of the world's list whose `title` equals `createRequestTitle(requestId)` | a world list's element meeting values the unit computes from its input | the search climbs members of the token's fake (`getAuthToken()#2.trim()#1.replace()#1`, 136 of 654 tries) though its declared type is `string`; meets pair primitives only, never a record of a list with a computed one |
+| node#66154~h2 | `dest[kState].state === 'writable'` false | the internal state of a platform stream (an untyped JS parameter) | 0.7 s a try (56 tries in the bound); the draws give handles whose state is the world's |
+| cline#13974~h1 | `!discovered`, then `!remoteConfig`, then `providerSettings: {}` | a callee of the file returning a value only past its own gates (`isRemoteConfigEnabled`, a zod parse of a JSON text) | no move sets a callee's result; the search spends its tries on list moves of a singleton (`_instance = ["cline-pass"]`) |
+| n8n#42117~h2 | `requirement.id ∈ credentialBindResult.incomplete` in a callee | an input list's id in a world list | the bench form stops at the first divergence on the PR's own hunk 504-507 |
+| svelte#17728~h1 | `path.indexOf(handler_element) !== -1`, `handled_at` | the receiver `this` an element of the world's `composedPath()` list | meetPairOf: a lookup's argument must be a primitive; an object (the receiver) is never met |
+| svelte#18330~h3 | `parse_statement_at(parser, parser.template, …)` returns a declaration | a `Parser` (a class of the program) with a template text the parser accepts | every input draws `parser` as a handle (`{"$fake":"arg0"}`) |
+| Checkmate#3398~h3 | the effect that runs `form.reset(defaults)` | the client install | every input threw before it (no install by hand) |
+| real rows (38-PR run) | svelte#17662 `skip_nodes`: `node.nodeType === COMMENT_NODE` past `node = hydrate_node`; react#36357: `nestedUpdateCount > NESTED_UPDATE_LIMIT` | a top-level `let` of the unit's own file that its functions set | run.mjs stateCellsOf: only an imported module's exported cells, through its exports |
+
+gemini#29612~h3 (render-impure REFUSE on one run, a hit on the other), n8n#41825~h3 (time budget, unit 15 of 31) and
+n8n#41943~h2 (repeat of the PR's own comment; the search's time bound on the other run) are not this class.
+
+## Mechanism 1 (built): the program-set state of the unit's own module
+
+A top-level `let`/`var` of the pair's own file that a function of the file assigns is a cell (exec/cells.mjs cellsOf:
+syntax only; a name the file binds again, or writes by destructuring or as a for-in/of target, is left out). Inside a
+function, the run's first read of a cell, outside the load and before any write of the program's, takes the world's
+answer `cell:<file>.<name>` into the binding (cellMarks; fake.mjs `cell`): the value the cell holds unless the search set
+another. The answer is an untyped world leaf, so the meets already in lean move it: an equality's other side, an order
+compare's boundary, a handle after a throw (`:= fake`), then that handle's members.
+
+Claims: (1) no draw changes: by default every read is the load value, as before; (2) a condition on such a cell is
+taken when a meet or an unblock reaches it; (3) cost: one hash-free cache entry per cell read per run.
+What would prove it wrong: a row whose verdict or witness changes with no `cell:` change in its recipe (claim 1); a hit
+lost through the search's order (new leaves rotate the per-leaf turn); a WITNESS whose recipe sets a cell to a value
+the program could not hold (`depth = -1` where only `+= 1` writes it): the rule claims only that the world may hold any
+value of the cell's type at the call.
+
+Red first: pair world_module_cell (PASS-bounded on 10249078ed, WITNESS with the rule). LEAN_BREAK=hs-planted-reach-cells:
+no cell. tests/hs-planted-reach.mjs.
+
+## Next kinds (census above, not built here)
+
+- an instance of a class for an input leaf an `instanceof`/`.constructor ===` test reads (classTests already names
+  them; the move is an input `instance` op made in the side's realm, as `handle` is);
+- an object looked up in a world list (`path.indexOf(this)`): meetPairOf's lookup with an object argument, the list
+  answered holding that object;
+- a world list of records meeting computed values (14501): an element drawn from the list's type with the compared
+  fields set to the values the run compared them with;
+- a `switch` whose `case` is a named constant (`case RGBAFormat:`): neither a meet site (meetTable has no case clause)
+  nor a syntax value (comparedMembers reads literal cases only).

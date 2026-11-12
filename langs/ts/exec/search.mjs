@@ -1521,6 +1521,7 @@ export const RESUME_TRIES = 2;
 // `statements` (the writer's searches, a unit with no statement target) every unreached target takes turns, as before.
 // LEAN_BREAK=hs-unit-cost-turns: every unreached target takes turns
 export const TURNS_CEILING = 0.9; // the pair path's turns end by this share of the unit's allowance in the worker's process CPU (run.mjs runPair): the last tenth is the margin for a witness's replay, the records after the turns (1.8 s measured on cline#14359~h3) and the parent's CPU poll (CPU_POLL_MS)
+const SEARCH_LOG = process.env.LEAN_SEARCH_LOG === '1';
 export async function searchInputs({ seed = 1, targets, start, run, changes, maxInputs, maxMs, keep = true, onDiff = null, goals = null, proposed = false, turns = false, statements = null }) { // keep false: the --break of tests/search-inputs.mjs, an input that reaches a new branch is not kept
   const clock = clockBound(maxMs); let resumed = null; // resumed: the turn's clock, target, share and last gain, while resume() runs
   const T = new Set(targets), reached = new Set();
@@ -1608,6 +1609,7 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
     const recipe = extend(e.recipe, o.c);
     const key = recipeKey(recipe); if (seen.has(key)) continue; seen.add(key);
     const r = await run(recipe); tried++; if (turn) turn.tries++;
+    if (SEARCH_LOG) process.stderr.write(`lean search-try ${JSON.stringify({ n: tried, from: recipe.from, changes: recipe.changes.map(changeTexts), status: r.status, fresh: [...(r.hits ?? [])].filter((h) => T.has(h) && !reached.has(h)), further: !!r.further, deeper: !!r.deeper })}\n`); // LEAN_SEARCH_LOG=1: each try of the input search on stderr (a debug aid, no verdict reads it)
     if (r.status === 'skip') continue;
     if (r.status === 'diff' && !onDiff) { for (const h of r.hits) if (T.has(h)) reached.add(h); return summary('divergence', { witness: r, recipe, ...proposalsOf(o.c) }); } // the witness's branches count as reached
     if (r.status === 'diff') { divergences++; const held = await onDiff(r, recipe); if (held) { for (const h of r.hits) if (T.has(h)) reached.add(h); return summary(typeof held === 'string' ? held : 'sites held', proposalsOf(o.c)); } } // (lane hs-unit-cost) onDiff may name the stop: past a witness, 'every hunk witnessed'
