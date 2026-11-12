@@ -1318,11 +1318,12 @@ function changesRead(inputs, params, defs, lits, { maxDepth = 5, aware = true, l
   const pathMoves = (v, s, at) => { if (!pathy?.(at) || (v !== null && v !== undefined && typeof v !== 'string')) return; for (const x of paths.strings ?? []) if (x !== v && fits(s, x, defs)) out.push({ at, op: 'set', value: x, tier: 1, path: true }); };
   // (lane hs-planted-reach, design/hs-planted-reach.md) a leaf a target condition tests for a class (`value instanceof
   // Date`; search.mjs classTests `at`) whose declared type says nothing of the value (`unknown`, `any`, an untyped
-  // parameter) or admits an object lean draws as a handle: an instance of that class, made in the side's realm when the
+  // parameter; a declared type of its own may not admit the class, and the run's typed check refuses such a change):
+  // an instance of that class, made in the side's realm when the
   // recipe is applied (applyChange `instance`, the caller's maker: fake.mjs classAnswer), in the meets' tier. Only for a
   // caller that makes it on each side (`handles`). LEAN_BREAK=hs-planted-reach-instances: none
   const instanceTests = handles && aware && !broken('hs-planted-reach-instances') ? (lits.near?.classes ?? []).filter((t) => t.at) : [];
-  const instanceMoves = (v, s, at) => { if (!instanceTests.length) return; const opts = optionsOf(s, defs); if (!opts.some((o) => o.kind === 'opaque' || o.kind === 'service')) return; for (const t of instanceTests) if (JSON.stringify(t.at) === JSON.stringify(at) && !(v && typeof v === 'object' && !isHandle(v) && v.constructor?.name === t.cls)) out.push({ at, op: 'instance', cls: t.cls, tier: MEET_TIER, meet: true }); };
+  const instanceMoves = (v, s, at) => { if (!instanceTests.length) return; const opts = optionsOf(s, defs); if (!opts.some((o) => o.kind === 'opaque')) return; for (const t of instanceTests) if (JSON.stringify(t.at) === JSON.stringify(at) && !(v && typeof v === 'object' && !isHandle(v) && v.constructor?.name === t.cls)) out.push({ at, op: 'instance', cls: t.cls, tier: MEET_TIER, meet: true }); };
   const walk = (v, s, at, d, optional = false) => {
     if (d > maxDepth) return;
     note(at, v, s);

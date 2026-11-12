@@ -57,7 +57,7 @@ classTests named the read keys of `x instanceof C` / `x.constructor === C` for w
 `world-kind cls:`); an input parameter (`value: unknown`) kept whatever class the draws gave it, and the draws of
 `unknown` give one class of the unit's tests, not each (n8n#42766 `wrapSpecialValuesForGuest`: Sets, never a Date).
 classTests now also names a test of a parameter's path (`{ at: [index, ...keys], cls }`, the parameter never assigned);
-changesOf proposes `{ at, op: 'instance', cls }` on a leaf whose declared type is opaque or a handle's (`service`), in
+changesOf proposes `{ at, op: 'instance', cls }` on a leaf whose declared type is opaque (`unknown`, `any`, untyped), in
 the meets' tier; applyChange makes it through the caller's maker (`make.instance`, run.mjs: fake.mjs classAnswer in the
 side's realm: a builtin constructed with no argument, a class of the program an object of its prototype).
 Claim: one change enters each class test's branch. Wrong if a recipe's instance differs between the sides or between
