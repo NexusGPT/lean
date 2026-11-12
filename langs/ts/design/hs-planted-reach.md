@@ -64,10 +64,21 @@ Claim: one change enters each class test's branch. Wrong if a recipe's instance 
 the run and its confirmation (a builtin whose no-argument construction reads a clock lean does not seed).
 Red first: pair instance_input (PASS-bounded on 10249078ed). LEAN_BREAK=hs-planted-reach-instances: none.
 
-## Next kinds (census above, not built here)
+## Next kinds (census above, not built here), each with the line of lean that stops it today
 
-- an object looked up in a world list (`path.indexOf(this)`): meetPairOf's lookup with an object argument, the list
-  answered holding that object;
-- a world list of records meeting computed values (14501): an element drawn from the list's type with the compared
-  fields set to the values the run compared them with;
-
+- An object looked up in a world list (svelte#17728: `path.indexOf(handler_element)` with `handler_element` the
+  receiver, `path` the world's `composedPath()`): search.mjs:851 meetPairOf returns no pair when the lookup's argument
+  is not a primitive. The move: the list answered holding that object, named by its place (the receiver, an input
+  path: run.mjs inputPathsOf), so a replay on fresh environments makes the same list. 17728 needs a second identity
+  too (`event[event_symbol] === this`: a symbol-keyed member of a handle).
+- A record of a world list meeting values the unit computed (cline#14501: a session whose `title` equals
+  `createRequestTitle(requestId)`, `repoContext.repoUrl === input.repoUrl`): search.mjs:940 worldListRead fills a list
+  with primitives only (:945 `meetPrimitive(b)`); a list of records needs an element drawn from the list's type with the
+  compared fields set to the pairs the filter callback recorded.
+- Moves aimed at the unreached statement's path: the turns (search.mjs:1662 aims) choose which start entry the search
+  climbs from, never which leaves it changes; on n8n#42117's A form the 270 tries change every plan field
+  (`workflowPlan.items[0].parentFolderId`, `dataTablePlan.failures`, ...) while line 468 needs
+  `credentialRequest.requirements` grown and `credentialBindResult.incomplete` holding one of its ids. A move order
+  that ranks the changes whose leaf a guard of the target reads (run.mjs readPlace already names the place a read
+  took) would give such a chain its tries.
+- A platform global the environment kind lacks (three.js `GPUBufferUsage` under node): environment.mjs hostObjects.
