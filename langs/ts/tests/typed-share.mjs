@@ -10,10 +10,14 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 if (process.argv.includes('--break')) {
-  const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url)], { encoding: 'utf8', env: { ...process.env, LEAN_BREAK: 'typed-share' } });
-  const red = r.status !== 0;
-  console.log(`${red ? 'ok  ' : 'FAIL'} typed-share (LEAN_BREAK=typed-share): ${red ? 'red' : 'still green'}`);
-  process.exit(red ? 0 : 1);
+  let bad = 0;
+  for (const b of ['typed-share', 'typed-own-units-first']) {
+    const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url)], { encoding: 'utf8', env: { ...process.env, LEAN_BREAK: b } });
+    const red = r.status !== 0;
+    if (!red) bad++;
+    console.log(`${red ? 'ok  ' : 'FAIL'} typed-share (LEAN_BREAK=${b}): ${red ? 'red' : 'still green'}`);
+  }
+  process.exit(bad ? 1 : 0);
 }
 const { typedReading, TYPED_SPENT, TYPED_SHARE } = await import(path.join(here, '..', 'typed.mjs'));
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'typed-share-'));
@@ -46,6 +50,19 @@ try {
   delete process.env.LEAN_READING_STORE;
   check('a cut reading is not kept by the reading store', cut.get('c.ts')?.spent === true && names.every((n) => after.get(n)?.equal === true), [[...cut], [...after]]);
   check('the share is a quarter of the budget', TYPED_SHARE === 0.25, TYPED_SHARE);
+  // the own-text units of a file (its types unit: no lane decides it) are read before its named units (lanes decide those)
+  {
+    const parent = 'export interface I { a: number }\nexport function f(x: string) { return x; }\nexport function g() { return 1; }\n';
+    const head = 'export interface I { a: number; b?: string }\nexport function f(x: number) { return x; }\nexport function g() { return 2; }\n';
+    const typesBack = 'export interface I { a: number }\nexport function f(x: number) { return x; }\nexport function g() { return 2; }\n';
+    fs.writeFileSync(path.join(root, 'u.ts'), head);
+    // asked: the project 1, the own-emit pass 2 (the file, then unit f, whose change may be the erased one), before the
+    // whole programs 1, the file 1, then one per unit: the seventh answer is yes
+    let n = 0;
+    const got = typedReading({ root, changes: [{ rel: 'u.ts', parent, head, units: ['f', 'g'], reverts: { T: typesBack } }], project: false, over: () => n++ >= 6 }).get('u.ts');
+    check('a share that ends inside a file: its own-text unit was read first, its named units are left to the lanes',
+      got?.units?.T?.equal === true && !('f' in (got?.units ?? {})) && !('g' in (got?.units ?? {})) && got?.unitsCut === true, got);
+  }
 } finally { fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(store, { recursive: true, force: true }); }
 console.log(bad ? `${bad} check(s) wrong` : 'every check passed');
 process.exit(bad ? 1 : 0);

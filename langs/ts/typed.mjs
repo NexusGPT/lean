@@ -195,6 +195,7 @@ export function typedReading({ root, changes, project = true, wanted = null, ove
         }
         return memo.get(abs);
       };
+      const named = []; // each file's named units, read after every file's own-text units
       for (const c of pending) {
         if (spent()) { got.set(c.rel, cutRow()); cut = true; continue; }
         if ((c.parent === null || c.head === null) && !addedReverts(c)) { got.set(c.rel, { equal: false, reason: c.parent === null ? 'added file: no parent emit' : 'deleted file: no head emit' }); continue; }
@@ -228,7 +229,12 @@ export function typedReading({ root, changes, project = true, wanted = null, ove
         });
         if (differs.length && (c.units?.length || c.reverts) && !broken('w1f-emit')) {
           const units = {};
-          for (const [name, text] of unitTexts(c)) {
+          // (the lead, design/typed-share.md) the reading goes first to what only it can decide: a unit given by its own text
+          // (`reverts`: the module, types and deferred units, an added file's types) has no lane; a named unit has lanes A
+          // and B. Every file's own-text units are read before any file's named units, so a share that ends takes the named
+          // ones. Before, a file's named units came first and 39 own-text units of three pull requests were left unread
+          // (lead-loop38-6c48b2ac8a-w9g46). LEAN_BREAK=typed-own-units-first: a file's units in one go, named first, as before
+          const readUnits = (list) => { for (const [name, text] of list) {
             if (spent()) { cut = true; got.get(c.rel).unitsCut = true; break; } // the units left are not read: none of them is called erased
             const reverted = sideProgram(options, roots, new Map([...texts.head, [c.abs, text]]), head);
             // one differing file answers the unit (its change is not erased): the unit's own file is read first, where a
@@ -239,10 +245,14 @@ export function typedReading({ root, changes, project = true, wanted = null, ove
             const unitDiffers = [];
             for (const f of order) if (emitHash(reverted, f) !== emitHash(head, f)) { unitDiffers.push(f); if (!whole) break; }
             units[name] = { equal: !unitDiffers.length, differs: unitDiffers.map((f) => path.relative(root, f).split(path.sep).join('/')), ...(!whole && unitDiffers.length ? { first: true } : {}) };
-          }
+          } };
           got.get(c.rel).units = units;
+          const all = unitTexts(c), own = (name) => typeof c.reverts?.[name] === 'string';
+          if (broken('typed-own-units-first')) readUnits(all);
+          else { readUnits(all.filter(([name]) => own(name))); named.push(() => readUnits(all.filter(([name]) => !own(name)))); }
         }
       }
+      for (const read of named) read();
     };
     // the group's reading, read back from the reading store when one holds (reading-store.mjs, LEAN_READING_STORE): keyed
     // by the project's options and files, every change's texts and units and the files decided; the files the programs

@@ -28,3 +28,9 @@ A run with no `--time-budget` has no bound, as before.
 
 ## Break
 LEAN_BREAK=typed-share: no bound (tests/typed-share.mjs --break turns red).
+
+## Own-text units first (the lead, after lead-loop38-6c48b2ac8a-w9g46)
+The first coverage run with the share left 39 rows of three pull requests (n8n#42505 24, n8n#42224 11, n8n#41864 4) with
+the reason "the typed reading stopped at its share": units given by their own text (`reverts`: the types, module and
+deferred units), which no lane decides. A file's named units were read before them. Now every file's own-text units are
+read before any file's named units. LEAN_BREAK=typed-own-units-first: the old order.
