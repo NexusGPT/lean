@@ -1,0 +1,39 @@
+{
+ "scope": [
+  "memoclock",
+  "clocked",
+  "memoslug",
+  "memohanded",
+  "queried",
+  "rolled",
+  "counted"
+ ],
+ "equal": {
+  "memoclock": false,
+  "clocked": false,
+  "memoslug": true,
+  "memohanded": true,
+  "queried": true,
+  "rolled": true,
+  "counted": true
+ },
+ "laneBOnly": true,
+ "why": "Two renders from the same state get the same world (lane hs-render-pure, design/hs-render-pure.md). MemoClock reads the clock in a useMemo and Clocked reads it in the render: the purity check's second render reads the first render's instants (fake.mjs clockMark/clockHold), so their renders are pure and the planted `> 0` to `>= 0` is compared: WITNESS. MemoHanded hands its props' records to a faked package inside a useMemo and the world writes them: the second render's world (its calls counted from the same index) writes them again, PASS-bounded. Queried reads a faked package's hook, the same answer on both renders: PASS-bounded. MemoSlug draws Math.random in a useMemo through a module function, Rolled draws it in the render and Counted counts its renders in module state: the component's own impurity, REFUSE render-impure on both sides (lean recalculates a memo on the second render; reusing the first render's memo, React 19's Strict Mode rule, was measured and dropped: design/hs-render-pure.md).",
+ "b": {
+  "MemoClock": "WITNESS",
+  "Clocked": "WITNESS",
+  "MemoSlug": "REFUSE",
+  "MemoHanded": "PASS-bounded",
+  "Queried": "PASS-bounded",
+  "Rolled": "REFUSE",
+  "Counted": "REFUSE"
+ },
+ "break": [
+  {
+   "mechanism": "hs-render-clock",
+   "b": {
+    "Clocked": "REFUSE"
+   }
+  }
+ ]
+}

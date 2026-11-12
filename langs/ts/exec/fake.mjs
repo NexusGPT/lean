@@ -157,11 +157,25 @@ export class Environment {
   // clock answers advance with the seeded history and are recorded beside port requests
   clock(path, args = [], op = 'call') {
     { const s = this.drawSeed; if (this.clockSeed !== s) { this.clockSeed = s; this.clockRng = makeRng(s ^ 0x636c6f63); } } // (lane w9ff) the clock's stream follows the draw seed: the load's while loading, the input's after
-    this.clockMillis = (this.clockMillis ?? (this.drawSeed >>> 0) % 1000000) + 1 + Math.floor(this.clockRng() * 17);
+    const step = this.clockHeld ? (this.clockHeld.drawn.length ? this.clockHeld.drawn.shift() : this.clockHeld.spare()) : this.clockRng(); // (lane hs-render-pure) the purity check's second render reads the instants the first read (clockMark)
+    this.clockDrawn?.push(step);
+    this.clockMillis = (this.clockMillis ?? (this.drawSeed >>> 0) % 1000000) + 1 + Math.floor(step * 17);
     this.record(op, path, args.map((x) => render(x)));
     if (this.answers && !this.loading && !broken('new-test-world')) this.answers.push({ op, path, args: args.map((x) => render(x)), clock: this.clockMillis, ...driveTag(this) }); // (lane w9al) the instant handed, before the reader's epoch
     return this.clockMillis;
   }
+  // (lane hs-render-pure, design/hs-render-pure.md) the clock is the world's: two renders from the same state render at
+  // the same instant. clockMark() before the first render journals its clock steps; clockHold(mark) before the second
+  // starts the clock where the first found it and answers the same steps in order (a read past them steps on a spare
+  // stream, never the run's); clockRelease(held) leaves the clock where the first render left it, as if the second never ran
+  clockMark() { const m = { millis: this.clockMillis, seed: this.clockSeed, drawn: [] }; this.clockDrawn = m.drawn; return m; }
+  clockHold(m) {
+    const after = { millis: this.clockMillis, seed: this.clockSeed };
+    this.clockDrawn = null;
+    if (m.seed == null || m.seed === this.clockSeed) { this.clockMillis = m.millis; this.clockHeld = { drawn: m.drawn.slice(), spare: makeRng((this.drawSeed ^ 0x72656e64) >>> 0) }; } // the stream the first render stepped (or began); a mark taken under another stream (a load in between) holds nothing
+    return after;
+  }
+  clockRelease(after) { this.clockHeld = null; this.clockDrawn = null; this.clockMillis = after.millis; }
   // A typed answer: the value at `path` generated from its declared shape, seeded by (seed, path) so the same question
   // has the same answer on both sides and in any order. A method member is a callable fake that answers its return
   // type; a service is a fake with typed members.

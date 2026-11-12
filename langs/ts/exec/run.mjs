@@ -1757,14 +1757,15 @@ async function observeWindow(side, spec, args, ms) {
   let outcome, outcomeValue, hasOutcome = false, returnedPromise = null, thrownValue;
   lateErrors.length = 0;
   try {
-    const slotsBefore = (env.hookSlots ?? []).slice(), framesBefore = cloneFrames(env.childFrames), traceBefore = env.trace.length, callsBefore = new Map(env.calls), demandBefore = env.demand; // the environment's answers are seeded by path and call index: with the same counters the second render asks the same questions and gets the same answers; the clock and the random stream are not restored (a read of them in a render is the impurity the check is for)
+    const slotsBefore = (env.hookSlots ?? []).slice(), framesBefore = cloneFrames(env.childFrames), traceBefore = env.trace.length, callsBefore = new Map(env.calls), demandBefore = env.demand; // the environment's answers are seeded by path and call index: with the same counters the second render asks the same questions and gets the same answers; the clock is held too (clockMark below); the random stream is not restored (a draw in a render is the impurity the check is for)
     const call = () => { const r = guardedCall(env, () => unit.call(args), ms); returnedPromise = promiseName(r); return r; }; // a promise the world made and the unit returned as it is: its name joins the outcome
     // each render's own pending continuations settle before its requests are read: work a render started (a promise
     // chain in a hook) is that render's, never the next render's, so the two traces compare like with like
     const settleRender = async () => { await new Promise((r) => setImmediate(r)); await new Promise((r) => setImmediate(r)); };
     const outerHanded = env.handedMark(); // the world's writes to the objects the first render hands it, journaled (fake.mjs writeHanded)
+    const clock1 = env.react && !broken('hs-render-clock') ? env.clockMark() : null; // (lane hs-render-pure) the clock steps the first render reads, held for the second
     let v, handed1;
-    try { v = await commitRender(env, call, ms); if (isJsxValue(v) && env.react) await settleRender(); } finally { handed1 = env.handedTake(outerHanded); outerHanded?.push(...handed1); }
+    try { v = await commitRender(env, call, ms); if (isJsxValue(v) && env.react) await settleRender(); } finally { handed1 = env.handedTake(outerHanded); outerHanded?.push(...handed1); env.clockDrawn = null; }
     outcomeSite = env.siteState?.completed ?? null;
     if (isJsxValue(v) && env.react) { // a rendered unit renders twice from the same slots (Strict Mode's rule, run by lean alone): a differing tree or request trace is an impure render, REFUSE with both renders
       const traceAfter = env.trace.length, pendingAfter = env.pending.length, effectsAfter = (env.reactEffects ?? []).length, slotsAfter = (env.hookSlots ?? []).slice();
@@ -1775,7 +1776,8 @@ async function observeWindow(side, spec, args, ms) {
       let second;
       env.handedUndo(handed1); // the props as the first render was handed them: the world's write is the world's, and the second render's world (its calls counted from the same index) writes it again
       const outer2 = env.handedMark();
-      try { const v2 = await commitRender(env, call, ms); await settleRender(); second = { tree: render(v2), trace: env.trace.slice(traceAfter) }; } finally { resumeEscapes(env, paused); env.handedUndo(env.handedTake(outer2)); env.handedRedo(handed1); } // what the world wrote in the one render the observation keeps, the first
+      const clockAfter = clock1 ? env.clockHold(clock1) : null; // the second render renders at the first one's instant: what still differs is the component's own
+      try { const v2 = await commitRender(env, call, ms); await settleRender(); second = { tree: render(v2), trace: env.trace.slice(traceAfter) }; } finally { resumeEscapes(env, paused); env.handedUndo(env.handedTake(outer2)); env.handedRedo(handed1); if (clockAfter) env.clockRelease(clockAfter); } // what the world wrote in the one render the observation keeps, the first
       env.trace.length = traceAfter; env.pending.length = pendingAfter; if (env.reactEffects) env.reactEffects.length = effectsAfter; env.hookSlots = slotsAfter; env.childFrames = framesAfter; env.calls = callsAfter; env.demand = demandAfter; // the second render leaves nothing behind
       if (JSON.stringify(canonHandles(first)) !== JSON.stringify(canonHandles(second))) return { impure: { first, second } }; // each render makes its own closures: a function is compared by its place (handles renamed by first sight in each render), what it does is driven
     }
