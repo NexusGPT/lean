@@ -1,0 +1,12 @@
+{
+ "why": "A removed unit compared through the units that called it in other files of the change (design/hs-cov-units.md rule R'). store.ts removes the member legacy, whose one caller is report.ts's count, a changed unit with its own row, and no file of the head names legacy: its row is covered by report.ts::count. util.ts removes the exported helper, which index.ts imports (an import binds the name: no call) and calls from run (changed): covered by index.ts::run. lib.ts removes old, which barrel.ts re-exports: a re-export hands it to files no row reads, so it stays a removed row of its own. LEAN_BREAK=hs-removed-other-files: a removed unit another file of the parent names stays removed, as before.",
+ "prOnly": true,
+ "pr": {
+  "project": "tsconfig.json",
+  "rows": [
+   { "file": "store.ts", "unit": "Store.legacy", "notVerdict": "WITNESS", "coverage": "removed", "coveredBy": "report.ts::count", "reason": "compared through the rows of the units that called it in the parent (report.ts::count)" },
+   { "file": "util.ts", "unit": "helper", "notVerdict": "WITNESS", "coverage": "removed", "coveredBy": "index.ts::run" },
+   { "file": "lib.ts", "unit": "old", "notVerdict": "WITNESS", "coverage": "removed", "coveredBy": null }
+  ]
+ }
+}
