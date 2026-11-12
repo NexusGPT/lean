@@ -1,0 +1,17 @@
+{
+ "why": "Lane hs-drive-budget. makeNoteTool builds a tool by a method chain; the built tool types its handler's input `unknown` (a registry's cast), the handler's own declaration (the chain's Tool<Input>) types it `{ content, evidence }`. The edit drops the save, reached only on a record of two non-empty texts. Drawn as any value (`true`, a text, a bare handle whose own keys are none), the input never is one and both sides throw alike; drawn by the handler's own declaration (spec.mjs ownWhereOpen, the chain read by handedFunctionExpressions), the parent saves and the candidate does not.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "makeNoteTool": "WITNESS"
+ },
+ "break": [
+  {
+   "mechanism": "hs-drive-budget-own",
+   "b": {
+    "makeNoteTool": "PASS-bounded"
+   }
+  }
+ ]
+}
