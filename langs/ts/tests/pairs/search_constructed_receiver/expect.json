@@ -1,5 +1,5 @@
 {
-  "why": "(lane hs-constructed-receiver, design/hs-constructed-receiver.md) A method that reads state only its class's constructor builds runs on a receiver the constructor made (exec/instances.mjs constructedState, exec/spec.mjs `constructed`, exec/run.mjs constructedReceiver), and a member the reads call is drawn as a function (exec/spec.mjs shapeOpaque `called`). Encoder.emit looks its code up in a module table only the constructor's init() fills, then calls seven members of a sink typed any: on the plain receiver the table is undefined and every input throws at the lookup on both sides, and with the table set a sink member drawn as an opaque leaf (a handed input that is no function) throws at its call on nearly every input; PASS-bounded on 52f19d6f9e, under LEAN_BREAK=hs-constructed-receiver and under LEAN_BREAK=hs-called-members. With both the return the candidate reorders is reached: WITNESS.",
+  "why": "(lane hs-constructed-receiver, design/hs-constructed-receiver.md) A method that reads state only its class's constructor builds runs on a receiver the constructor made (exec/instances.mjs constructedState, exec/spec.mjs `constructed`, exec/run.mjs constructedReceiver), and a member the reads call is drawn as a function (exec/spec.mjs shapeOpaque `called`). Encoder.emit looks its code up in a module table only the constructor's init() fills, then calls seven members of a sink typed any: on the plain receiver the table is undefined and every input throws at the lookup on both sides, and with the table set a sink member drawn as an opaque leaf (a handed input that is no function) throws at its call on nearly every input; PASS-bounded on 52f19d6f9e, under LEAN_BREAK=hs-constructed-receiver and under LEAN_BREAK=hs-called-members. With both the return the candidate reorders is reached: WITNESS. (lane hs-planted-reach) The table is a module cell of the unit's own file (`let names`, filled by init): the cells rule answers it too (`world cell:candidate.ts.names := fake`), so the constructed receiver's break row breaks both.",
   "laneBOnly": true,
   "scope": [],
   "equal": {},
@@ -7,7 +7,7 @@
     "Encoder.emit": "WITNESS"
   },
   "bUnder": {
-    "LEAN_BREAK=hs-constructed-receiver": {
+    "LEAN_BREAK=hs-constructed-receiver+hs-planted-reach-cells": {
       "Encoder.emit": "PASS-bounded"
     },
     "LEAN_BREAK=hs-called-members": {
@@ -16,7 +16,7 @@
   },
   "break": [
     {
-      "mechanism": "hs-constructed-receiver",
+      "mechanism": "hs-constructed-receiver,hs-planted-reach-cells",
       "b": {
         "Encoder.emit": "PASS-bounded"
       }
