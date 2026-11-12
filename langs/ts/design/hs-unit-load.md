@@ -69,3 +69,16 @@ Check: tests/hs-unit-load.mjs runs lane B in process on five units of pairs arra
 key_order_imported_class with each mechanism on and off: verdicts, witnesses and records the same (timings aside), and
 the work counted smaller (traces formatted whole 5,319 -> 0, loader texts 324 + 252 -> 11 + 10, disk questions 412 ->
 9); each break turns its check red.
+
+## Mechanism 4: a bound ends when nothing can settle its promise (LEAN_BREAK=hs-unit-quiet-wait)
+Lane B's observation of the repository's tests (observed.mjs observeCalls -> new-tests.mjs runTests) bounds each test's
+promise by a real timer of max(ms x 5, 5 s) = 10 s. A test that awaits what lean's world never settles (a fake's promise,
+a timer of lean's own) waits all of it: a worker sampled once a second (scratch tree, the crumb's phase and whether the
+second was idle) spent 286 of 312 wall s idle in `observed` on gemini#26594~h3 and 66 of 98 on cline#15402~h2, at 20-30
+CPU s. exec/quiet.mjs quietStop polls process.getActiveResourcesInfo every 50 ms (an unref'd timer): when the process
+holds no live resource but the bounds' own timers (no host timer, immediate, file or socket request, child) for 500 ms,
+nothing can settle the promise and the bound fires as its timer would, through the same rejection of the same
+Promise.race (the microtask order of the race is unchanged). A live resource of anyone's (a host timer a test armed, a
+file read) keeps the wait as before.
+Measured (lane B alone, same bug back to back): gemini#26594~h3 wall 312 -> 36.7 s (CPU 21 -> 20.4), cline#15402~h2
+96.8 -> 31.8 s (CPU 26.7 -> 27.0); records and witnesses sha-equal with the base runs.

@@ -6,7 +6,7 @@
 // names a global the sandbox answers with a handle is `new:coverage` with that reason, never a failure; so is a test that
 // uses a runner feature this module does not model (a module mock, a spy, fake timers, a matcher it does not hold), and one
 // that does not settle within its bound. The runner here is a model of vitest's and jest's API, the part the tests read.
-import path from 'node:path';
+import path from 'node:path'; import { quietStop } from './quiet.mjs'; // (lane hs-unit-load) on this line: every later line keeps its number
 import vm from 'node:vm';
 import { isBuiltin } from 'node:module';
 import { ts } from '../common.mjs';
@@ -972,7 +972,7 @@ export async function runTests({ candidate, aliases = [], unit, testFiles, texts
     const worldAtLoad = pr ? graphWorld({ ...loaded, loadTrace: envWorld(loaded.loadTrace ?? []) }) : graphWorld(loaded);
     let tainted = worldAtLoad.length ? worldAtLoad.slice(0, 3).join('; ') : null; // once the file's state holds a world value, every later result may rest on it
     const timeout = Math.max(ms * 5, 5000);
-    const bounded = async (p) => { let timer; try { return await Promise.race([p, new Promise((_, no) => { timer = setTimeout(() => no(Object.assign(new Error('unsettled'), { unsettled: true })), timeout); })]); } finally { clearTimeout(timer); } };
+    const bounded = async (p) => { let timer, quiet = null; try { return await Promise.race([p, new Promise((_, no) => { const expire = () => no(Object.assign(new Error('unsettled'), { unsettled: true })); timer = setTimeout(expire, timeout); quiet = quietStop(() => { clearTimeout(timer); expire(); }); })]); } finally { clearTimeout(timer); quiet?.(); } }; // (lane hs-unit-load) the bound fires once nothing can settle the promise (exec/quiet.mjs)
     const call = async (fn) => {
       if (fn.length > 0) throw new Gap('a done callback');
       let r = guardedCall(env, () => fn(), timeout);
