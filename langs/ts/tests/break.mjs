@@ -62,6 +62,7 @@ export const MECHANISMS = {
   'undefined-global': 'exec/new-unit.mjs platformGap: a ReferenceError for a name Node does not hold (a build or host global) is read as the unit\'s fault (lane w9k)',
   'trials-constant': 'exec/new-unit.mjs: the parameter trials run although the unit returned one value on every drawn input (lane w9k)',
   'lint-wanted': 'pr.mjs changedUnits: every unit of a changed file is linted, also those the ledger does not route or --units leaves out (lane w9k)',
+  'typed-share': 'typed.mjs typedReading `over` (pr.mjs: a quarter of the run\'s time budget on its clock): the typed reading has no bound, as before, and can take the whole budget before any unit begins (the lead, tests/typed-share.mjs)',
   'typed-own-first': 'typed.mjs ownFirst: a change whose own file emits differently is read by the full typed reading, both whole-project programs made (lane w9k)',
   'w1f-module': 'ci/ledger.mjs: the module unit\'s route is removed (lane w1f)',
   // lane hs-new-code (tests/hs-new-code.mjs drives them; design/hs-new-code.md)

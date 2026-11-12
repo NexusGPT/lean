@@ -36,7 +36,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { ts, sourceText, loadProgram, loadProgramOptions, sharedParses, fileDiagnostics, topLevelFunctions, findingUnit, parseUnitList, formatUnitList, MODULE_UNIT, TYPES_UNIT } from './common.mjs';
-import { typedReading, typedReason } from './typed.mjs';
+import { typedReading, typedReason, TYPED_SHARE } from './typed.mjs';
 import { directiveRecords } from './lint/directives.mjs';
 import { check } from './check.mjs';
 import { certifyCorrespondence } from './rungs.mjs';
@@ -734,7 +734,7 @@ async function prWorker(opts) {
       // out (ownEditsOut) against the head; its declarations emit no JavaScript exactly when every file that reads them emits the same
       .map((e) => { const head = fs.readFileSync(e.headFile, 'utf8'); return { rel: e.file, parent: null, head, units: [], reverts: { [TYPES_UNIT]: ownEditsOut(rows.ledger, e.file, TYPES_UNIT, head) } }; }));
     const typed = !typedChanges.length ? new Map() : phase('typed', { parent: typedChanges.map((c) => [c.rel, c.parent === null ? null : hash(c.parent)]), head: typedChanges.map((c) => [c.rel, hash(c.head)]), units: typedChanges.map((c) => [c.rel, c.units]), wanted: [...wanted].sort() },
-      () => typedReading({ root: opts.filesRoot ?? repo, project, changes: typedChanges, wanted }));
+      () => typedReading({ root: opts.filesRoot ?? repo, project, changes: typedChanges, wanted, over: clock ? () => clock.over(timeBudget * TYPED_SHARE) : null })); // (the lead) its share of the run's budget, on the budget's own clock
     // the directive comments a change adds or removes (lint/directives.mjs): rule records, never a unit's verdict
     const directiveFiles = files.filter((e) => !e.error && !e.binary && (e.baseFile || e.headFile));
     rows.directives = phase('directives', { parent: textsOf(directiveFiles.map((e) => e.baseFile)), head: textsOf(directiveFiles.map((e) => (e.deleted ? null : e.headFile))) }, () => directiveFiles.flatMap((e) => {

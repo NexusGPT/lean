@@ -24,6 +24,13 @@ import { storedReading } from './reading-store.mjs';
 const hash = (v) => createHash('sha256').update(v).digest('hex');
 // the files of a program read beyond the changed ones are capped: past it the reading is not made (no PASS-typed)
 export const TYPED_FILE_CAP = 3000;
+// (the lead, design/typed-share.md) the share of the run's time budget the typed reading may take (pr.mjs hands `over`,
+// the budget's own clock): past it the files and units not yet read are not decided by this reading (no PASS-typed for
+// them) and go to the lanes as a file whose emit differs does. Before, the reading had no bound: on n8n#42224 (70 changed
+// code files of 8 projects, 507 units) it took the run's whole budget, 1,800 and then 5,400 CPU seconds, and no unit began.
+// LEAN_BREAK=typed-share: no bound, as before (tests/typed-share.mjs)
+export const TYPED_SHARE = 0.25;
+export const TYPED_SPENT = "the typed reading stopped at its share of the run's time budget: this file was not read";
 const TEMPORARY = /(^|[\\/])\.lean_(?:head|base|values)_\d+_/; // pr.mjs's materialised sides, never a file of the project
 // LEAN_BREAK (the suite's one convention, tests/w1f-module-units.mjs --break): `w1f-emit` compares nothing (the reading never decides), `w1f-closure`
 // reads the changed file's own emit alone (the importers' closure removed: a type read by another file's emit is missed)
@@ -132,8 +139,10 @@ function unitTexts(c) {
   for (const [name, text] of Object.entries(c.reverts ?? {})) if (typeof text === 'string') out.push([name, text]);
   return out.filter(([, text]) => text !== c.head);
 }
-export function typedReading({ root, changes, project = true, wanted = null }) {
+export function typedReading({ root, changes, project = true, wanted = null, over = null }) {
   const out = new Map();
+  let gone = false; // once the share is spent it stays spent: the clock is read until then
+  const spent = () => gone || (gone = !!over && !broken('typed-share') && !!over());
   const started = performance.now();
   const groups = new Map(); // tsconfig ('' for none) -> changes
   for (const c of changes) {
@@ -150,6 +159,9 @@ export function typedReading({ root, changes, project = true, wanted = null }) {
     const decide = wanted && !broken('w9ca-typed-wanted') ? list.filter((c) => wanted.has(c.rel)) : list;
     if (!decide.length) continue;
     const fail = (reason, into = out) => { for (const c of decide) into.set(c.rel, { equal: false, reason, project: cfg ? path.relative(root, cfg) : null }); };
+    const cutRow = () => ({ equal: false, reason: TYPED_SPENT, spent: true, project: cfg ? path.relative(root, cfg).split(path.sep).join('/') : null });
+    if (spent()) { for (const c of decide) out.set(c.rel, cutRow()); continue; }
+    let cut = false; // a file or a unit of this group was left unread: the reading is not the whole one, and is not stored
     let options, roots;
     try {
       const parsed = cfg && fs.existsSync(cfg) ? parseProjectConfig(cfg) : null;
@@ -165,8 +177,9 @@ export function typedReading({ root, changes, project = true, wanted = null }) {
       // (lane w9k) a change the full reading cannot call erased is decided before its programs are made: the files it
       // reads always include the changed file itself, so when that file's own emit differs (and, for each unit named,
       // the head with that unit's parent text put back still emits the file differently) the answer is already no
-      const pending = broken('typed-own-first') ? decide : ownFirst({ options, roots, list, decide, texts, root, cfg, out: got });
+      const pending = broken('typed-own-first') ? decide : ownFirst({ options, roots, list, decide, texts, root, cfg, out: got, spent });
       if (!pending.length) return;
+      if (spent()) { for (const c of pending) got.set(c.rel, cutRow()); cut = true; return; }
       const head = sideProgram(options, roots, texts.head, undefined);
       const parent = sideProgram(options, roots, texts.parent, head);
       head.getTypeChecker(); parent.getTypeChecker(); // binds every file: a CommonJS file is known as a module only once bound
@@ -183,6 +196,7 @@ export function typedReading({ root, changes, project = true, wanted = null }) {
         return memo.get(abs);
       };
       for (const c of pending) {
+        if (spent()) { got.set(c.rel, cutRow()); cut = true; continue; }
         if ((c.parent === null || c.head === null) && !addedReverts(c)) { got.set(c.rel, { equal: false, reason: c.parent === null ? 'added file: no parent emit' : 'deleted file: no head emit' }); continue; }
         // the files whose emit this file's change can reach
         const sides = [parent.getSourceFile(c.abs), head.getSourceFile(c.abs)];
@@ -215,6 +229,7 @@ export function typedReading({ root, changes, project = true, wanted = null }) {
         if (differs.length && (c.units?.length || c.reverts) && !broken('w1f-emit')) {
           const units = {};
           for (const [name, text] of unitTexts(c)) {
+            if (spent()) { cut = true; got.get(c.rel).unitsCut = true; break; } // the units left are not read: none of them is called erased
             const reverted = sideProgram(options, roots, new Map([...texts.head, [c.abs, text]]), head);
             // one differing file answers the unit (its change is not erased): the unit's own file is read first, where a
             // change to what runs shows, and the reading stops there; an erased unit still reads every file of the reach.
@@ -235,11 +250,15 @@ export function typedReading({ root, changes, project = true, wanted = null }) {
     const key = { cfg, options, roots: [...roots].map((r) => path.resolve(r)).sort(), decide: decide.map((c) => c.rel),
       changes: list.map((c) => ({ rel: c.rel, parent: c.parent === null ? null : hash(c.parent), head: c.head === null ? null : hash(c.head), units: c.units ?? null,
         ...(c.reverts ? { reverts: Object.fromEntries(Object.entries(c.reverts).map(([k, t]) => [k, typeof t === 'string' ? hash(t) : null])) } : {}) })) };
-    const read = storedReading('typed', key, { root }, () => {
-      const got = new Map();
-      try { readGroup(got); } catch (e) { fail(`emit failed: ${String(e.message).slice(0, 200)}`, got); }
-      return got;
-    });
+    let read, partial = null;
+    try {
+      read = storedReading('typed', key, { root }, () => {
+        const got = new Map();
+        try { readGroup(got); } catch (e) { fail(`emit failed: ${String(e.message).slice(0, 200)}`, got); }
+        if (cut) { partial = got; throw CUT; } // a build that throws stores nothing (reading-store.mjs): a later run with time left reads the whole
+        return got;
+      });
+    } catch (e) { if (e !== CUT) throw e; read = partial; }
     for (const [rel, v] of read) out.set(rel, v);
   }
   for (const v of out.values()) v.ms = Math.round(performance.now() - started);
@@ -249,6 +268,7 @@ export function typedReading({ root, changes, project = true, wanted = null }) {
 // (lane hs-new-code, design/hs-new-code.md) an added file handed with its pseudo-units' own texts (pr.mjs: the types unit's
 // text taken out) is read as a changed file's pseudo-units are: the head with that text against the head, over every file
 // that imports it. LEAN_BREAK=hs-new-types: an added file is 'added file: no parent emit', as before
+const CUT = new Error('the typed reading was cut at its share');
 const addedReverts = (c) => c.parent === null && c.head !== null && !!c.reverts && !broken('hs-new-types');
 
 // (lane w9k) the changes decided on their own file's emit, before the full reading's programs: each side one program over
@@ -258,7 +278,7 @@ const addedReverts = (c) => c.parent === null && c.head !== null && !!c.reverts 
 // its parent text put back (no unit's change can be the erased one); an added or a deleted file as the full reading
 // decides it. The rest are returned for the full reading. Decided rows say `files: 1` and `own: true`: no other file
 // was read, so `differs` names the file alone. LEAN_BREAK=typed-own-first: every change takes the full reading
-function ownFirst({ options, roots, list, decide = list, texts, root, cfg, out }) {
+function ownFirst({ options, roots, list, decide = list, texts, root, cfg, out, spent = () => false }) {
   const rel = (f) => path.relative(root, f).split(path.sep).join('/');
   const small = [...list.map((c) => c.abs), ...roots.filter((r) => /\.d\.[mc]?ts$/.test(r))];
   let head, parent;
@@ -266,6 +286,7 @@ function ownFirst({ options, roots, list, decide = list, texts, root, cfg, out }
   const ownEmit = (p, abs) => { const sf = p.getSourceFile(abs); return sf && !sf.isDeclarationFile ? emitted(p, sf).text : null; };
   const pending = [];
   for (const c of decide) {
+    if (spent()) { pending.push(c); continue; } // the full reading marks it not read
     if (addedReverts(c)) { pending.push(c); continue; } // (lane hs-new-code) an added file's own text is read by the full reading
     if (c.parent === null || c.head === null) { out.set(c.rel, { equal: false, reason: c.parent === null ? 'added file: no parent emit' : 'deleted file: no head emit' }); continue; }
     const pe = ownEmit(parent, c.abs), he = ownEmit(head, c.abs);
@@ -273,6 +294,7 @@ function ownFirst({ options, roots, list, decide = list, texts, root, cfg, out }
     const units = {};
     let open = false;
     for (const [name, text] of unitTexts(c)) { // as the full reading: a nested unit is its enclosing unit's
+      if (spent()) { open = true; break; }
       const reverted = sideProgram(options, small, new Map([...texts.head, [c.abs, text]]), head);
       if (ownEmit(reverted, c.abs) === he) { open = true; break; } // this unit's change may be the erased one: the full reading decides
       units[name] = { equal: false, differs: [rel(c.abs)] };
