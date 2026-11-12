@@ -517,7 +517,11 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
     if (cache.has(abs)) return cache.get(abs);
     if (/\.json$/.test(abs)) {
       const value = JSON.parse(fs.readFileSync(abs, 'utf8'));
-      const mod = new vm.SyntheticModule(['default'], function () { this.setExport('default', value); }, { context: host.ctx, identifier: abs });
+      // (lane hs-cov-load, design/hs-cov-load.md rule J) a JSON module's top-level keys are named exports too, as the test
+      // runners (vite's JSON plugin, jest's and TypeScript's CommonJS interop) give them: `import { version } from
+      // './package.json'`. LEAN_BREAK=hs-json-named: the default export only, as before (`does not provide an export named`)
+      const named = !broken('hs-json-named') && value && typeof value === 'object' && !Array.isArray(value) ? Object.keys(value).filter((k) => k !== 'default' && /^[A-Za-z_$][\w$]*$/.test(k)) : [];
+      const mod = new vm.SyntheticModule(['default', ...named], function () { this.setExport('default', value); for (const k of named) this.setExport(k, value[k]); }, { context: host.ctx, identifier: abs });
       cache.set(abs, mod); return mod;
     }
     let compiled = sources.get(abs);
