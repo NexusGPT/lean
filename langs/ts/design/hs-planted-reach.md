@@ -64,14 +64,24 @@ Claim: one change enters each class test's branch. Wrong if a recipe's instance 
 the run and its confirmation (a builtin whose no-argument construction reads a clock lean does not seed).
 Red first: pair instance_input (PASS-bounded on 10249078ed). LEAN_BREAK=hs-planted-reach-instances: none.
 
-## Measured (report: /root/lanes/hs-planted-reach/final.md, step 4)
+## Mechanism 4 (built): a compared member of a handle input
+
+A member a handle input's declared type does not declare (three.js's `isCompressedTexture` on a Texture, a flag a
+subclass sets) read `undefined` on every run (fake.mjs, the w9ed line), and changesOf's compared-member moves skipped
+handles. changesOf sets the world's answer at `<handle path>.<member>` to each deciding value (meets' tier); fake.mjs
+reads an undeclared member through the search's edits. Claim: a duck-typing flag (`x.isMesh === true`) of a handle
+input is taken in one change. Wrong if a recipe's member answer differs between the sides or is not replayed.
+Red first: pair handle_member (PASS-bounded on 10249078ed). LEAN_BREAK=hs-planted-reach-handle-members: none.
+
+## Measured (report: /root/lanes/hs-planted-reach/final.md, steps 4 and 6)
 
 - The 38-PR run's unreached rows, pr form by hand (base 10249078ed): 2 of 19 rows PASS-bounded → WITNESS by the
   cells (react#36357 throwIfInfiniteUpdateLoopDetected 0/10 → 6/10; svelte#17662 skip_nodes 0/4 → 4/4), none lost.
   Unit CPU on the 6 rows re-run on bc3551be3d: 130.8 → 164.9 s (react#36357 +53 s: its search now has moves that reach
   targets until its time bound; skip_nodes 12.0 → 6.6 s).
-- The switch rule on its one real row (three.js#35082 getFormat): the case is met (`world arg0.format = 1023`), the row
-  stays PASS-bounded behind `texture.isCompressedTexture === true` (a compared member of a handle input), +24.6 s.
+- The switch rule with mechanism 4 on three.js#35082 getFormat: PASS-bounded 0/4 → WITNESS 4/4 (`world arg0.format =
+  1023` from the case meet, `world arg0.isCompressedTexture = true`), tries 44 → 32, CPU 26.8 → 23.7 s. The switch
+  rule alone met the case and stayed behind the flag, +24.6 s.
 - The instance move on n8n#42766~h1's A run: the planted line reached on both sides, the records agree (equivalent).
 - Lean's pairs (226 of the families the rules can touch): base 220, head the same 220 plus the 3 new; two false
   differences found and fixed on the way (a typed cell set to `undefined`; a break row two mechanisms answer).
