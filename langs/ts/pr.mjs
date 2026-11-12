@@ -472,15 +472,15 @@ export function unitSlotOf() {
 // (lane hs-budget-units, design/hs-budget-units.md) the first pass's cap in seconds of a unit's own CPU, or null for one
 // pass: under a time budget whose seconds left, shared over the units, give each less than its bound, every unit runs
 // first under the larger of its share and FIRST_PASS_FLOOR of its bound; a unit that passes it runs again whole in a
-// second pass while the budget lasts (exec/run.mjs firstPass). The budget left is the clock's: the group's CPU, or the
-// wall times the units at once. `flag` (--first-pass-seconds): a number fixes the cap, `off` is one pass.
+// second pass while the budget lasts (exec/run.mjs firstPass). The cap is CPU, so the two passes run on the budget's CPU
+// clock only (LEAN_BUDGET_CLOCK=cpu, the bench's); the wall clock keeps one pass. `flag` (--first-pass-seconds): a
+// number fixes the cap, `off` is one pass.
 // LEAN_BREAK=hs-budget-two-pass: one pass, as before
 export const FIRST_PASS_FLOOR = 0.25;
-export function firstPassSeconds({ timeBudget, clock, units, unitSeconds, jobs = 1, flag = null }) {
-  if (flag === 'off' || broken('hs-budget-two-pass') || timeBudget === null || !clock || !units) return null;
+export function firstPassSeconds({ timeBudget, clock, units, unitSeconds, flag = null }) {
+  if (flag === 'off' || broken('hs-budget-two-pass') || timeBudget === null || clock?.kind !== 'cpu' || !units) return null;
   if (flag !== null && flag !== undefined) return budgetValue(flag, '--first-pass-seconds');
-  const spent = clock.spent();
-  const left = clock.kind === 'cpu' ? timeBudget - (spent.cpuSeconds ?? 0) : (timeBudget - spent.wallSeconds) * jobs;
+  const left = timeBudget - (clock.spent().cpuSeconds ?? 0);
   const share = left / units;
   return share >= unitSeconds ? null : Math.max(share, unitSeconds * FIRST_PASS_FLOOR);
 }
@@ -828,7 +828,7 @@ async function prWorker(opts) {
     const baseFiles = [...new Set(order.map(({ entry }) => entry.baseFile).filter(Boolean))];
     const baseReadings = order.length ? phase('base-reading', { parent: textsOf(baseFiles) }, () => sharedReadings(baseFiles, project)) : new Map();
     // (lane hs-budget-units, design/hs-budget-units.md) two passes when the budget left cannot give every unit its bound
-    const cap = firstPassSeconds({ timeBudget, clock, units: order.length, unitSeconds: unitSecondsRun, jobs: broken('da-speed-unit-pool') ? 1 : unitJobs(opts.unitJobs), flag: opts.firstPassSeconds });
+    const cap = firstPassSeconds({ timeBudget, clock, units: order.length, unitSeconds: unitSecondsRun, flag: opts.firstPassSeconds });
     if (cap !== null) rows.stop.passes = { first: Math.round(cap * 10) / 10, capped: 0, second: 0 };
     // LEAN_PHASE_CLOCK: each unit's whole task (key, lanes, save) is one lap, from its start to its end
     const endLap = (lap) => { if (lap) console.error(`lean phase unit ${Math.round(performance.now() - lap.t)} ms ${lap.name}`); };
