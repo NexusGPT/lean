@@ -1,7 +1,10 @@
 {
  "scope": ["clocked", "stamped", "pure"],
  "equal": { "pure": true },
- "why": "Clocked and Stamped read the clock during render, so their two renders from the same state differ: lane B refuses both sides as render-impure (the candidate's extra '!' is never judged). Pure renders the same tree twice and is proved equal.",
+ "why": "Clocked and Stamped read the clock during render. The clock is the world's: the purity check's second render renders at the instant the first rendered at (lane hs-render-pure, fake.mjs clockHold), so both renders are pure and the two sides are compared: Clocked's candidate adds '!' (WITNESS), Stamped is unchanged (PASS-bounded). Pure renders the same tree twice and is proved equal. With the clock not held (hs-render-clock) both are REFUSE render-impure, as they were before the lane.",
  "heap": false,
- "b": { "Clocked": "REFUSE", "Stamped": "REFUSE", "Pure": "PASS-bounded" }
+ "b": { "Clocked": "WITNESS", "Stamped": "PASS-bounded", "Pure": "PASS-bounded" },
+ "break": [
+  { "mechanism": "hs-render-clock", "b": { "Clocked": "REFUSE" } }
+ ]
 }

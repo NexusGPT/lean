@@ -736,7 +736,13 @@ function reactRuntime(env) {
     if (!prev) { env.pending.push({ op: key, deps: render(deps) }); (env.reactEffects ??= []).push(fn); }
   };
   const runtime = {
-    useMemo: (fn) => fn(),
+    useMemo: (fn, deps) => { // (lane hs-render-pure) React 19's Strict Mode: the second render of the purity check reuses the memo the first render made where the same calculation has the same deps (Object.is), in call order; every other render calculates
+      const m = env.memoReplay, k = m ? m.at++ : -1, was = m ? m.log[k] : null;
+      if (was && was.fn === String(fn) && sameDeps(was.deps, deps)) { env.trace.push(...was.asked); return was.value; } // the requests its calculation made stand in the second render's trace as they stand in the first's
+      const from = env.trace.length, value = fn();
+      env.memoLog?.push({ fn: String(fn), deps: Array.isArray(deps) ? deps.slice() : null, value, asked: env.trace.slice(from) });
+      return value;
+    },
     useCallback: (fn) => fn,
     useState: (initial) => { // slots are retained on the environment, keyed by call order, as React keys them: a second render reads the same slot
       const i = slot++; const key = `react:state:${i}`;
@@ -758,7 +764,7 @@ function reactRuntime(env) {
     useReducer: (reducer, initialArg, init) => { const i = slot++; const key = `react:state:${i}`; const slots = (env.hookSlots ??= []); if (!(i in slots)) { slots[i] = init ? init(initialArg) : initialArg; env.record('hook', key, [render(slots[i])]); } const dispatch = ownFunction((action) => { const v = reducer(slots[i], action); if (!Object.is(v, slots[i])) env.stateDirty = true; slots[i] = v; }, env); return [slots[i], dispatch]; },
     useLayoutEffect: (fn, deps) => effectSlot(fn, deps, 'react:layout-effect'), // as useEffect: after the render, in registration order (layout effects run first in React; one component, one order)
   };
-  runtime.__beginRender = () => { slot = 0; env.deepSeq = 0; }; // a render starts at slot 0 (React's call-order keying); the deep children restart their order too
+  runtime.__beginRender = () => { slot = 0; env.deepSeq = 0; if (env.memoLog) env.memoLog.length = 0; if (env.memoReplay) env.memoReplay.at = 0; }; // a render that re-renders at once (a setter during render) keeps the memos of its last pass // a render starts at slot 0 (React's call-order keying); the deep children restart their order too
   runtime.__pushFrame = (frame) => { const saved = { slot, hookSlots: env.hookSlots, effectSlots: env.effectSlots, hookFrame: env.hookFrame }; slot = 0; env.hookSlots = frame.hookSlots; env.effectSlots = frame.effectSlots; env.hookFrame = frame; return saved; }; // a child's own hook frame (its own position -> slot map too)
   runtime.__popFrame = (saved) => { slot = saved.slot; env.hookSlots = saved.hookSlots; env.effectSlots = saved.effectSlots; env.hookFrame = saved.hookFrame; };
   const proxy = new Proxy(runtime, { get(t, p) { if (p === '__esModule') return true; if (p === 'default') return proxy; return p in t ? t[p] : env.module('react')[p]; } });
@@ -1714,14 +1720,16 @@ async function observeWindow(side, spec, args, ms) {
   let outcome, outcomeValue, hasOutcome = false, returnedPromise = null, thrownValue;
   lateErrors.length = 0;
   try {
-    const slotsBefore = (env.hookSlots ?? []).slice(), framesBefore = cloneFrames(env.childFrames), traceBefore = env.trace.length, callsBefore = new Map(env.calls), demandBefore = env.demand; // the environment's answers are seeded by path and call index: with the same counters the second render asks the same questions and gets the same answers; the clock and the random stream are not restored (a read of them in a render is the impurity the check is for)
+    const slotsBefore = (env.hookSlots ?? []).slice(), framesBefore = cloneFrames(env.childFrames), traceBefore = env.trace.length, callsBefore = new Map(env.calls), demandBefore = env.demand; // the environment's answers are seeded by path and call index: with the same counters the second render asks the same questions and gets the same answers; the clock is held too (clockMark below); the random stream is not restored (a draw in a render is the impurity the check is for)
     const call = () => { const r = guardedCall(env, () => unit.call(args), ms); returnedPromise = promiseName(r); return r; }; // a promise the world made and the unit returned as it is: its name joins the outcome
     // each render's own pending continuations settle before its requests are read: work a render started (a promise
     // chain in a hook) is that render's, never the next render's, so the two traces compare like with like
     const settleRender = async () => { await new Promise((r) => setImmediate(r)); await new Promise((r) => setImmediate(r)); };
     const outerHanded = env.handedMark(); // the world's writes to the objects the first render hands it, journaled (fake.mjs writeHanded)
+    const clock1 = env.react && !broken('hs-render-clock') ? env.clockMark() : null; // (lane hs-render-pure) the clock steps the first render reads, and the memos it makes, held for the second
+    const memos1 = env.react && !broken('hs-render-memo') ? (env.memoLog = []) : null;
     let v, handed1;
-    try { v = await commitRender(env, call, ms); if (isJsxValue(v) && env.react) await settleRender(); } finally { handed1 = env.handedTake(outerHanded); outerHanded?.push(...handed1); }
+    try { v = await commitRender(env, call, ms); if (isJsxValue(v) && env.react) await settleRender(); } finally { handed1 = env.handedTake(outerHanded); outerHanded?.push(...handed1); env.clockDrawn = null; env.memoLog = null; }
     outcomeSite = env.siteState?.completed ?? null;
     if (isJsxValue(v) && env.react) { // a rendered unit renders twice from the same slots (Strict Mode's rule, run by lean alone): a differing tree or request trace is an impure render, REFUSE with both renders
       const traceAfter = env.trace.length, pendingAfter = env.pending.length, effectsAfter = (env.reactEffects ?? []).length, slotsAfter = (env.hookSlots ?? []).slice();
@@ -1732,7 +1740,8 @@ async function observeWindow(side, spec, args, ms) {
       let second;
       env.handedUndo(handed1); // the props as the first render was handed them: the world's write is the world's, and the second render's world (its calls counted from the same index) writes it again
       const outer2 = env.handedMark();
-      try { const v2 = await commitRender(env, call, ms); await settleRender(); second = { tree: render(v2), trace: env.trace.slice(traceAfter) }; } finally { resumeEscapes(env, paused); env.handedUndo(env.handedTake(outer2)); env.handedRedo(handed1); } // what the world wrote in the one render the observation keeps, the first
+      const clockAfter = clock1 ? env.clockHold(clock1) : null; if (memos1) env.memoReplay = { log: memos1, at: 0 }; // the second render renders at the first one's instant over the first one's memos (React 19 reuses them in Strict Mode's second render): what still differs is the component's own
+      try { const v2 = await commitRender(env, call, ms); await settleRender(); second = { tree: render(v2), trace: env.trace.slice(traceAfter) }; } finally { resumeEscapes(env, paused); env.handedUndo(env.handedTake(outer2)); env.handedRedo(handed1); if (clockAfter) env.clockRelease(clockAfter); env.memoReplay = null; } // what the world wrote in the one render the observation keeps, the first
       env.trace.length = traceAfter; env.pending.length = pendingAfter; if (env.reactEffects) env.reactEffects.length = effectsAfter; env.hookSlots = slotsAfter; env.childFrames = framesAfter; env.calls = callsAfter; env.demand = demandAfter; // the second render leaves nothing behind
       if (JSON.stringify(canonHandles(first)) !== JSON.stringify(canonHandles(second))) return { impure: { first, second } }; // each render makes its own closures: a function is compared by its place (handles renamed by first sight in each render), what it does is driven
     }
