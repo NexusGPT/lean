@@ -11,6 +11,12 @@
 //   hs-pre-repository-reuse  common.mjs repositoryRaises: the repository's reading (its own compiler options) of the
 //                      files of one program starts each from the first file's, so the structure is reused (TypeScript's
 //                      library resolutions once, not once per file); every file's findings the same
+//   hs-pre-dynamic-reads  exec/new-unit.mjs dynamicReads: what a file reads of a module it imports dynamically is read
+//                      once per parsed file and specifier (every load of a NEW unit's run links the same files), the
+//                      same reading each time
+//   hs-pre-code-cache  exec/new-unit.mjs keepCodeCache: a compiled module's V8 code cache is made on its first load and
+//                      handed to V8 on the later loads of the same run (two modules, three loads: two caches made), the
+//                      loads' exports the same
 // Each check also asks that the lowering's record be the same, byte for byte, as the record with both mechanisms off.
 //
 //   node tests/hs-pre-unit.mjs              the checks, then each break (it must turn its check red)
@@ -23,7 +29,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const lean = path.join(here, '..');
-const BREAKS = { 'hs-pre-contexts': 'contexts', 'hs-pre-admissions': 'admissions', 'hs-pre-whole': 'whole', 'hs-pre-repository-reuse': 'repository-reuse' };
+const BREAKS = { 'hs-pre-contexts': 'contexts', 'hs-pre-admissions': 'admissions', 'hs-pre-whole': 'whole', 'hs-pre-repository-reuse': 'repository-reuse', 'hs-pre-dynamic-reads': 'dynamic-reads', 'hs-pre-code-cache': 'code-cache' };
 // a fixture with translator refusals among admitted units: two methods refused by read-after-call (each read again exactly)
 const FILE = path.join(here, 'pairs', 'cause_world_reach', 'candidate.ts');
 const PROBE = `
@@ -60,6 +66,37 @@ function repository(breaks) {
     try { return JSON.parse(r.stdout.trim().split('\n').pop()); } catch { return { libraries: null, recs: null, error: (r.stderr ?? '').slice(-300) }; }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
+const DYNAMIC = `
+const path = await import('node:path');
+const { ts } = await import(path.join(process.argv[1], 'common.mjs'));
+const { dynamicReads } = await import(path.join(process.argv[1], 'exec', 'new-unit.mjs'));
+const sf = ts.createSourceFile('/x/a.ts', "export async function f() { const { a, b } = await import('./m'); const ns = await import('./n'); return a + b + ns.c; }", ts.ScriptTarget.Latest, true);
+const out = [];
+for (let i = 0; i < 3; i++) for (const s of ['./m', './n']) { const r = dynamicReads(sf, s); out.push([s, r.names, [...r.spaces], r.open]); }
+console.log(JSON.stringify({ walks: dynamicReads.walks, out }));`;
+function dynamic(breaks) {
+  const env = { ...process.env }; if (breaks) env.LEAN_BREAK = breaks; else delete env.LEAN_BREAK;
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', DYNAMIC, lean], { encoding: 'utf8', env, timeout: 120000 });
+  try { return JSON.parse(r.stdout.trim().split('\n').pop()); } catch { return { walks: null, out: null, error: (r.stderr ?? '').slice(-300) }; }
+}
+const LOADS = `
+const [lean, dir] = process.argv.slice(1);
+const path = await import('node:path');
+const { loadCandidate, codeCachesMade } = await import(path.join(lean, 'exec', 'new-unit.mjs'));
+const { Environment } = await import(path.join(lean, 'exec', 'fake.mjs'));
+const sources = new Map(), out = [];
+for (let i = 0; i < 3; i++) { const l = await loadCandidate(path.join(dir, 'a.ts'), new Environment(7919), {}, 2000, sources); out.push(l.exports.f(3)); }
+console.log(JSON.stringify({ made: codeCachesMade(), out }));`;
+function codeCache(breaks) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hs-pre-loads-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'a.ts'), 'import { g } from "./b";\nexport function f(n: number): number { return g(n) + 1; }\n');
+    fs.writeFileSync(path.join(dir, 'b.ts'), 'export function g(n: number): number { return n * 2; }\n');
+    const env = { ...process.env }; if (breaks) env.LEAN_BREAK = breaks; else delete env.LEAN_BREAK;
+    const r = spawnSync(process.execPath, ['--experimental-vm-modules', '--no-warnings', '--input-type=module', '-e', LOADS, lean, dir], { encoding: 'utf8', env, timeout: 120000 });
+    try { return JSON.parse(r.stdout.trim().split('\n').pop()); } catch { return { made: null, out: null, error: (r.stderr ?? '').slice(-300) }; }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
 function checks() {
   const now = lower(process.env.LEAN_BREAK ?? ''), before = lower(Object.keys(BREAKS).join(','));
   const same = !!now.rec && JSON.stringify(now.rec) === JSON.stringify(before.rec);
@@ -68,7 +105,15 @@ function checks() {
   const admit = 'phases 1-3 (including translation gates)', ladder = 'phase 4 per-unit translation (including gates)';
   const repo = repository(process.env.LEAN_BREAK ?? ''), repoBefore = repository('hs-pre-repository-reuse');
   const repoSame = !!repo.recs && JSON.stringify(repo.recs) === JSON.stringify(repoBefore.recs), advised = (repo.recs ?? []).flatMap((r) => r.findings).filter((f) => f.advisory && /repository's own compiler options/.test(f.msg)).length;
+  const dyn = dynamic(process.env.LEAN_BREAK ?? ''), dynBefore = dynamic('hs-pre-dynamic-reads');
+  const dynSame = !!dyn.out && JSON.stringify(dyn.out) === JSON.stringify(dynBefore.out);
+  const cc = codeCache(process.env.LEAN_BREAK ?? ''), ccBefore = codeCache('hs-pre-code-cache');
+  const ccSame = !!cc.out && JSON.stringify(cc.out) === JSON.stringify(ccBefore.out);
   return [
+    { check: 'code-cache', ok: ccSame && cc.made === 2 && JSON.stringify(cc.out) === '[7,7,7]',
+      detail: `${cc.made} code caches for two modules over three loads (want 2; before ${ccBefore.made}); exports ${JSON.stringify(cc.out)}, the same as before: ${ccSame}${cc.error ? ` (${cc.error})` : ''}` },
+    { check: 'dynamic-reads', ok: dynSame && dyn.walks === 2 && JSON.stringify(dyn.out?.[0]) === JSON.stringify(['./m', ['a', 'b'], [], false]),
+      detail: `${dyn.walks} walks for 6 readings of 2 specifiers (want 2; before ${dynBefore.walks}); readings the same as before: ${dynSame}; ${JSON.stringify(dyn.out?.slice(0, 2))}${dyn.error ? ` (${dyn.error})` : ''}` },
     { check: 'repository-reuse', ok: repoSame && advised >= 5 && repo.libraries < repoBefore.libraries,
       detail: `library resolutions ${repo.libraries} (before ${repoBefore.libraries}, want fewer); ${advised} finding(s) advised as beyond the repository's options; records the same as before: ${repoSame}${repo.error ? ` (${repo.error})` : ''}` },
     { check: 'contexts', ok: same && refused >= 1 && steps === 1 && faithful === 1,

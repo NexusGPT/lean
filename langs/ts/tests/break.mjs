@@ -79,6 +79,8 @@ export const MECHANISMS = {
   'hs-pre-contexts': 'translate/translate.mjs translateOnce: the shared file analyses hold one reading context, cleared when the next translation reads another (the exact reading after a refused faithful one, and back), as before lane hs-pre-unit',
   'hs-pre-whole': 'translate/translate.mjs gateAdmission: the subset gate of a translation admits its own ranges (once per ranges), not read off the admission of every unit of the file, as before lane hs-pre-unit',
   'hs-pre-repository-reuse': 'common.mjs repositoryRaises: the repository\'s reading of each file of a program is a program made from lean\'s program (other options: its modules resolved again per file), as before lane hs-pre-unit',
+  'hs-pre-code-cache': 'exec/new-unit.mjs keepCodeCache: each load of a unit\'s run compiles its modules\' emitted text again (no V8 code cache handed on), as before lane hs-pre-unit',
+  'hs-pre-dynamic-reads': 'exec/new-unit.mjs dynamicReads: what a file reads of a module it imports dynamically is walked again at each link of each load, as before lane hs-pre-unit',
   'hs-pre-admissions': 'translate/translate.mjs translateOnce: the subset gate admits the units of each translation again, the same ranges over the same written reading or not, as before lane hs-pre-unit',
   'hs-budget-correspondence-after': 'pr.mjs: a unit the lint refused reads the correspondence proof before lane B, and keeps it only where lane B neither witnessed nor ran it new, as before lane hs-budget-units',
   'hs-budget-witness-interface': 'check.mjs: lane A translates and states the theorem after every lane B WITNESS, the unit\'s declaration the same on both sides or not, as before lane hs-budget-units',

@@ -69,6 +69,35 @@ options that differ from the reading made from lean's program; checked by tests/
 (five files of the strict-false pair repo_null_checks in one program: records byte-equal, library resolutions 250 -> 50),
 tests/w9cr-strictness.mjs (and its --break), and the changed-files output of the ten parents.
 
+## What a new unit costs (census)
+
+A unit no parent holds (NEW) has no lane B worker: exec/new-unit.mjs runs it in one sandboxed child of its own, and the
+writer (exec/new-test.mjs: the cases, the adequacy mutants, the reach and survivor searches) runs in that child, its
+checks and mutants in process (no runner child per mutant). On cline#13857's head (one unit at a time) the 14 NEW units
+of cloud-sessions.ts cost 12 to 60 CPU s each. `--cpu-prof` writes nothing under node's permission model; a step aid
+(scratch tree only: each step function wrapped with a CPU timer) and an in-process inspector profile said: the loads
+dominate (CloudSessionManager.send: 639 loads of the module graph, 44.7 of the child's 59 s inclusive), and inside a load
+two readings are done again each time on the same texts:
+
+- `dynamicReads` (what a file reads of a module it imports dynamically) walks the referencing file's whole tree at each
+  link of each load: 20 of send's 48 busy s;
+- V8 compiles the same emitted module text in each fresh context (the vm module constructor): 7.4 s of send's.
+
+## Mechanism 4: dynamicReads read once per parsed file and specifier
+
+A pure reading of the file's syntax tree (the loader keeps one parsed file per path for the unit's run, `sources`), kept
+per tree and specifier; each caller gets its own copy. `LEAN_BREAK=hs-pre-dynamic-reads`. What would prove it wrong: a
+NEW row (its records, its proposed test) that differs from the row with the break.
+
+## Mechanism 5: a compiled module's V8 code cache handed to its later loads
+
+The first load's module makes its code cache (createCachedData); the later loads of the same compiled text give it to V8
+(cachedData), which checks it against the source and compiles afresh where it does not fit. Code caching changes when V8
+compiles, never what the module does. `LEAN_BREAK=hs-pre-code-cache`. What would prove it wrong: as above.
+
+Both run in the new-unit child only (lane B's loader, exec/run.mjs, is not this lane's). Where they meet lane
+hs-new-code-decide: neither changes which cases, mutants or tests the writer draws, keeps or proposes; only what a load costs.
+
 ## Measured and not landed
 
 - The git processes changedFiles starts (cat-file -e and show of each head file, git diff --unified=0 of each file's

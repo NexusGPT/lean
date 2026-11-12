@@ -217,8 +217,8 @@ function resolveModule(specifier, from, options) {
 // identifiers the namespace is bound to (`const ns = await import('x')`, `.then((ns) => ...)`: read below as a static
 // `import * as ns` is), and `open` when the namespace goes where the file's text does not follow (handed on, returned,
 // a promise kept, a rest or computed key): then every member name the file reads may be an export (memberNames)
-function dynamicReads(sf, specifier) {
-  const names = [], spaces = new Set(); let open = false;
+function dynamicReadsOnce(sf, specifier) { // (lane hs-pre-unit) read once per file and specifier: dynamicReads, at the end of this file
+  const names = [], spaces = new Set(); let open = false; dynamicReads.walks = (dynamicReads.walks ?? 0) + 1;
   const bindTo = (target) => {
     if (ts.isIdentifier(target)) { spaces.add(target.text); return; }
     if (!ts.isObjectBindingPattern(target)) { open = true; return; }
@@ -589,7 +589,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
     if (compiled.wrapper) noteWorld(env, 'loader', '__dirname', 'load', 'repository');
     noteGuards(abs, activeReading, virtualFiles.has(abs) ? null : env.environmentDid); // (lane w9dl) a compiled file's guards on this load's record
     const mod = new vm.SourceTextModule(compiled.js, {
-      context: host.ctx, identifier: abs,
+      context: host.ctx, identifier: abs, ...codeCacheOf(compiled), // (lane hs-pre-unit) V8's code cache of the module's text from its first load
       initializeImportMeta(meta) {
         meta.url = pathToFileURL(abs).href;
         Object.defineProperty(meta, 'env', { get() { throw new LoadFailure(new Error(`import.meta.env is build-injected in ${abs}`), { environmentClass: 'build-injected env' }); } });
@@ -601,7 +601,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
         return dep;
       },
     });
-    mod.leanSource = compiled.sf; mod.leanUnitSlot = compiled.unitSlot; mod.leanAwaitFlag = compiled.awaitFlag; mod.leanCommonJs = compiled.commonjs;
+    mod.leanSource = compiled.sf; mod.leanUnitSlot = compiled.unitSlot; mod.leanAwaitFlag = compiled.awaitFlag; mod.leanCommonJs = compiled.commonjs; keepCodeCache(compiled, mod);
     cache.set(abs, mod); return mod;
   }
   async function link(specifier, referencing) {
@@ -2487,3 +2487,31 @@ if (process.argv[1] && path.resolve(process.argv[1]) === here) {
     for (const unit of opts.units) { let r; try { r = await inUnitRun(() => runNew({ ...opts, unit, units: undefined, batch: undefined, ...(loaded ? { loaded } : {}) })); } catch (e) { r = { candidateOnly: true, unit, file: opts.candidate, verdict: 'ASK', reason: `harness: ${String(e?.message ?? e).slice(0, 200)}`, records: [{ kind: 'new:coverage', phase: 'harness', reason: String(e?.message ?? e).slice(0, 200) }] }; } process.stdout.write(JSON.stringify({ ...r, unit }) + '\n'); }
   }
 }
+
+// (lane hs-pre-unit, design/hs-pre-unit.md) what a file reads of a module it imports dynamically, read once per parsed
+// file and specifier (dynamicReadsOnce walks the whole file): the loader links the same parsed files on every load of a
+// unit's run (one load per case, per mutant, per search step), and each link of each import walked the referencing file
+// again (CloudSessionManager.send's writer: 20 of its 48 busy seconds). A pure reading of the file's text; each caller
+// gets its own copy. A function's own map: this file's main block (above) runs before a const here is set.
+// LEAN_BREAK=hs-pre-dynamic-reads: walked at each link, as before. Exported for tests/hs-pre-unit.mjs (`walks`: the walks so far)
+export function dynamicReads(sf, specifier) {
+  if (broken('hs-pre-dynamic-reads')) return dynamicReadsOnce(sf, specifier);
+  const byFile = (dynamicReads.memo ??= new WeakMap());
+  let bySpecifier = byFile.get(sf); if (!bySpecifier) byFile.set(sf, bySpecifier = new Map());
+  if (!bySpecifier.has(specifier)) bySpecifier.set(specifier, dynamicReadsOnce(sf, specifier));
+  const r = bySpecifier.get(specifier);
+  return { names: [...r.names], spaces: new Set(r.spaces), open: r.open };
+}
+// (lane hs-pre-unit, design/hs-pre-unit.md) a compiled module's V8 code cache: the loader makes a module of the same
+// emitted text in a fresh context on every load of a unit's run (one per case, per mutant, per search step), and V8 parsed
+// and compiled it again each time (CloudSessionManager.send's writer: the module constructor 7.4 s of its 48 busy s). The
+// first load's module gives its code cache (createCachedData), the later ones hand it to V8 (cachedData), which checks it
+// against the text and compiles afresh where it does not fit (cachedDataRejected): what the module does is the same.
+// LEAN_BREAK=hs-pre-code-cache: compiled at each load, as before
+function codeCacheOf(compiled) { return compiled.codeCache && !broken('hs-pre-code-cache') ? { cachedData: compiled.codeCache } : {}; }
+function keepCodeCache(compiled, mod) {
+  if (compiled.codeCache !== undefined || broken('hs-pre-code-cache')) return;
+  try { compiled.codeCache = mod.createCachedData(); } catch { compiled.codeCache = false; }
+  keepCodeCache.made = (keepCodeCache.made ?? 0) + 1; // the caches made in this process (a function's own count: the main block above runs first)
+}
+export function codeCachesMade() { return keepCodeCache.made ?? 0; } // exported for tests/hs-pre-unit.mjs
