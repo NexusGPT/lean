@@ -1,0 +1,15 @@
+{
+ "scope": [],
+ "equal": {},
+ "why": "lane hs-local-equal: the unit reads `raw.constructor.name` (lane A refuses it: the prototype chain) and the two sides differ only in `at == now` against `at === now`, both parameters declared number: == and === agree on two values of one type (ECMA-262 IsLooselyEqual step 1), so the local congruence (local-equal.mjs) proves the compare equal in every case of the two numbers' kinds, the rest of the unit the same text: PASS-proved. The same change on a field read through the assertion (`rec.at == now`) is refused: the assertion's type is not trusted, the field may be an object whose valueOf runs (tests/hs-local-equal.mjs).",
+ "laneBOnly": true,
+ "b": {
+  "ageText": "PASS-bounded"
+ },
+ "check": {
+  "ageText": {
+   "verdict": "PASS-proved",
+   "laneA": "PASS-proved"
+  }
+ }
+}

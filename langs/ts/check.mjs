@@ -62,6 +62,7 @@ import { lintFile } from './lint/lint.mjs';
 import { opaqueLines } from './translate/opaque.mjs'; // the opaque steps a translation lists: the certificate's lanes.A.opaque
 import { rowById, rowStatus, rowContradicted } from './decorators.mjs';
 import { certifyCorrespondence } from './rungs.mjs';
+import { localEqual } from './local-equal.mjs'; // (lane hs-local-equal) a unit lane A does not translate whole, proved from its differing expressions
 import { solveUnit, FP_SECONDS } from './solve/fp.mjs';
 import { z3Binary } from './solve/z3.mjs';
 import { dafnyVerifyArgs, dafnyTimeLimitS, outOfResourceLines, DAFNY_RESOURCE_LIMIT } from './exec/dafny-args.mjs';
@@ -210,8 +211,26 @@ async function checkUnit(opts) {
   const tr = (file, suffix, eff, heapUnits) => timed('translate', () => run('node', [path.join(here, 'translate/translate.mjs'), file, '--core', '--only', formatUnitList([unit]), '--suffix', suffix, '--callee-facts', facts[suffix].file, '--out', path.join(tmp, `${suffix}.dfy`), '--prelude', path.join(tmp, `${suffix}.pre.dfy`), ...(project === false ? ['--no-project'] : typeof project === 'string' ? ['--project', project] : []), '--heap', ...(eff ? ['--effectful', eff] : []), ...(heapUnits !== undefined ? ['--heap-units', heapUnits || '-'] : [])], 120000));
   const headerOf = (suffix, key) => { const p = path.join(tmp, `${suffix}.dfy`); if (!fs.existsSync(p)) return ''; const m = fs.readFileSync(p, 'utf8').match(new RegExp(`^// ${key}: (.*)$`, 'm')); return m ? m[1].trim() : ''; };
   const heapOf = (suffix) => headerOf(suffix, 'HEAP');
+  // (lane hs-local-equal, design/hs-local-equal.md) lane A did not prove the unit (its translation refused a construct, its
+  // theorem failed, its lemma is unproved or withheld by the identity guard), with no interface difference and no witness:
+  // the unit is proved equal from its differing expressions alone (local-equal.mjs), the rest of the unit and the module
+  // the same text; else null and lane B's rung stands. Not under an adapter (another claim) or a contradicted library row.
+  // LEAN_BREAK=hs-local-equal: never proved
+  const localProof = () => {
+    if (adapter || witnessed || b.bound?.library?.defects?.length || !cert.lanes.A) return null;
+    if (!sameInterface(parent, candidate, unit, project)) { cert.lanes.A.localEqual = { status: 'undecided', why: 'the declaration differs as a caller sees it (sameInterface): an interface change is answered as one' }; return null; }
+    const local = timed('localEqual', () => localEqual({ parent, candidate, unit, project }));
+    cert.lanes.A.localEqual = local.status === 'decided-equal' ? local.evidence : { status: local.status, why: local.why };
+    if (local.status !== 'decided-equal') return null;
+    cert.lanes.A.refused = cert.lanes.A.verdict; cert.lanes.A.verdict = 'PASS-proved'; cert.lanes.A.provedBy = 'local-equal'; cert.provedBy = 'local-equal';
+    return finish('PASS-proved', cert, { reason: `proved from the differing expressions alone (${local.evidence.sites.length ? local.evidence.sites.map((x) => `line ${x.line}: ${x.cases} cases`).join('; ') : 'erasure'}); assumes ${local.evidence.assumptions.join('; ') || 'nothing beyond the evaluated tree'}` });
+  };
   const agreed = agreeCore({ files: { parent, candidate }, dfyOf: (side) => path.join(tmp, `${side}.dfy`), tr: (side, eff, units) => tr(side === 'parent' ? parent : candidate, side, eff, units) });
-  if (agreed.failed) { if (witnessed) return witnessOut(); cert.lanes.A = { verdict: 'ASK', stage: `translate-${agreed.failed}`, detail: agreed.run.out.trim().slice(-600) }; noteDoubles(); return finish(rung(), cert, unreached({})); }
+  if (agreed.failed) {
+    if (witnessed) return witnessOut();
+    cert.lanes.A = { verdict: 'ASK', stage: `translate-${agreed.failed}`, detail: agreed.run.out.trim().slice(-600) }; noteDoubles();
+    return localProof() ?? finish(rung(), cert, unreached({}));
+  }
   const cand = fs.readFileSync(path.join(tmp, 'candidate.dfy'), 'utf8');
   // The translator states how it keyed this unit's opaque absent result; expose both sides without re-reading reach.
   const absentKey = Object.fromEntries(['parent', 'candidate'].map((side) => {
@@ -233,7 +252,7 @@ async function checkUnit(opts) {
     const why = th.out.trim().slice(-400);
     const iface = /differs|does not define|opaque block calls/.test(why);
     cert.lanes.A = { verdict: iface ? 'ASK:interface' : 'ASK:theorem', detail: why }; noteDoubles();
-    return finish(iface || adapter ? 'ASK' : (rung()), cert, iface ? {} : unreached({}));
+    return (iface ? null : localProof()) ?? finish(iface || adapter ? 'ASK' : (rung()), cert, iface ? {} : unreached({}));
   }
   const withheldLine = (fs.readFileSync(path.join(tmp, 'theorem.dfy'), 'utf8').match(new RegExp(`^// UNGUARDED Equal_${dafnyName(unit)}: (interface differs: .*)$`, 'm')) || [])[1] ?? null;
   // a signature whose every difference is a parameter's default (`x = true` to `x = false`) takes the same inputs on both
@@ -339,12 +358,14 @@ async function checkUnit(opts) {
     cert.lanes.A.numberModel = 'unproved'; // the fallback (design/doubles.md): a number-bearing unit the doubles reading does not prove is PASS-bounded at best, named
     const cx = await counterexampleStep();
     if (cx?.verdict) return cx.verdict;
+    if (!cx?.unconfirmed) { const local = localProof(); if (local) return local; }
     return finish(rung(), cert, unreached({ reason: `number model: unproved (doubles ${doubles.verdict}${doubles.reason ? ': ' + doubles.reason : ''})`, ...(cx?.unconfirmed ? { unconfirmed: cx.unconfirmed } : {}) }));
   }
   if (m && lemmas[main] && !unguarded) { cert.provedBy = 'dafny'; cert.lanes.A.provedBy = 'dafny'; return finish('PASS-proved', cert, adapter ? { reason: `proved through the declared adapter: ${adapterLine}` } : assumed.length ? { reason: `proved under ${assumed.length} declared assumption(s): ${assumed.join('; ')}` } : {}); }
-  if (m && through.length && !unguarded) return finish(rung(), cert, unreached({ reason: `unproved through ${through.join(', ')}` })); // its own lemma holds given summaries that are not proved
+  if (m && through.length && !unguarded) return localProof() ?? finish(rung(), cert, unreached({ reason: `unproved through ${through.join(', ')}` })); // its own lemma holds given summaries that are not proved
   const cx = await counterexampleStep();
   if (cx?.verdict) return cx.verdict;
+  if (!cx?.unconfirmed) { const local = localProof(); if (local) return local; } // a counterexample lane B did not confirm leaves the question open: no local proof over it
   return finish(rung(), cert, unreached({ ...(v.capLine && !m ? { reason: `not proved: ${v.capLine}` } : resourceOut ? { reason: `not proved: ${resourceOut}` } : {}), ...(cx?.unconfirmed ? { unconfirmed: cx.unconfirmed } : {}) }));
 }
 // (lane hs-budget-units) the unit's declaration as a caller sees it, the same on both sides: its kind, modifiers and
