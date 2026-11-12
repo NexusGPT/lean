@@ -1,7 +1,7 @@
 # A pull request of many units inside its time budget (lane hs-budget-units)
 
 pr.mjs stops at `--time-budget` (1,200 CPU seconds of its process group under the checker's 1,800) and every unit not
-begun reads `skipped:budget` ("not reached"). One mechanism landed, with its break row; one built, measured wrong and taken back.
+begun reads `skipped:budget` ("not reached"). Two mechanisms landed (each with its break row); one built, measured wrong by the census and taken back.
 
 ## What the census said (machine 3, `/root/lanes/hs-budget-units/runs/census1`)
 
@@ -30,6 +30,23 @@ as before. `LEAN_BREAK=hs-budget-witness-interface`.
 
 What proves it wrong: a row whose lane B is WITNESS and whose verdict before was ASK:interface (or a mapped WITNESS
 with a different certificate) that now reads a plain WITNESS. The bench arms list every changed row.
+
+## Mechanism 3: a refused unit's correspondence proof after lane B (pr.mjs)
+
+A unit the lint refused runs lane B (runPair) and may be proved equal by the correspondence rungs (certifyCorrespondence)
+only when lane B is neither WITNESS, NEW nor REFUSE and holds no library or handler defect. The proof was read first,
+for every refused unit; it is now read after lane B and only in that case, so the row is the same by construction.
+`LEAN_PHASE_CLOCK` prints `lean phase correspondence <ms>`. `LEAN_BREAK=hs-budget-correspondence-after`.
+
+What proves it wrong: any row that changes on a refused unit (the bench arms list them).
+
+## A finding, not built: callers nested in a changed unit
+
+On both census parents run whole, the callers that ran without a row were `it(...)` callbacks nested inside a
+changed `describe(...)` (n8n#41825: 5 of them, 113-120 s each; n8n#42038: 5, 80-91 s each); in the stored hard and
+easy records no caller nested in a changed unit holds a kept row. Callers run after every changed unit, so on a
+budget-stopped run they are never reached and dropping them decides nothing more there; on a run that finishes they
+are its wall.
 
 ## Mechanism 2, built and taken back: two passes (6fa7c2ff09, 59b9743e47; reverted)
 
