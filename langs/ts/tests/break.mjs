@@ -763,6 +763,8 @@ export const MECHANISMS = {
   'hs-unit-cost-witnessed': 'exec/run.mjs runPairOnce searchLeft: past a witness the input search and the unreached targets\' turns run while targets are unreached, though every hunk of the unit holds a witness already (pair cost_witnessed_hunks: 612 tries past the draws\' witness, no hunk and no site gained; the census\'s n8n#42224 SkillImporter.writerFor: 468 turn tries, 35 CPU s, WITNESS either way)',
   'da-speed-unit-pool': 'pr.mjs prWorker: the units of a run run one after another, not in a pool of --unit-jobs whose lane B workers run at once; exec/run.mjs runPair settles at the worker\'s exit, not at its channel\'s close',
   'hs-installed-package-values': 'exec/spec.mjs packageValue: a unit with no parent draws an installed package\'s type with behaviour from its declaration (a structural object the package never makes), where without the install it reads as the error type and lean\'s handle stands for it (lane hs-installed; tests/hs-installed.mjs package-values red)',
+  // lane hs-load-rest2 (design/hs-load-rest2.md; exec/record.test.mjs 'the unit session keeps no environment')
+  'hs-unit-envs-held': 'exec/record.mjs captureEnvironment: the unit\'s session holds every environment of the run (its vm context, platform globals and fakes) to finishUnitRecord, which reads only its seed and its capture\'s events and imports, so a long search grows the lane B worker\'s heap by every candidate\'s two sandboxes until the worker aborts (three.js#35082 WebGLTextureUtils.updateTexture: SIGABRT at search input 12 under the bench\'s 6144 MB worker heap), as before'
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';
