@@ -29,7 +29,7 @@ export function behaviouralFake(env, specifier) { return BEHAVIOURAL ? behaviour
 // every global the behavioural fakes hold, by name: the sandbox's globals take them over its own (exec/run.mjs sandbox)
 export function behaviouralGlobals(env) { return BEHAVIOURAL ? behavioural.globalsOf(env) : {}; }
 import { libraryFake, libraryTypeFake } from './fakes/lib/index.mjs';
-import { callsMember, holdsKey } from './called.mjs';
+import { callsMember } from './called.mjs';
 import { broken } from '../break.mjs';
 
 export class BudgetError extends Error {}
@@ -346,7 +346,7 @@ export class Environment {
     const set = d === 0 ? undefined : this.worldSet?.get(path); // a world recipe's answer: one of the same menu, on both sides alike
     if (set !== undefined) v = set === 'fake' ? this.fake(path) : set.startsWith('ref:') ? this.held(set.slice(4)) : set.startsWith('lit:') ? JSON.parse(set.slice(4)) : set.startsWith('num:') ? Number(set.slice(4)) : set.startsWith('cls:') ? classAnswer(this, set.slice(4)) : WORLD_VALUES[set](); // `lit:<json>`: a literal a guard compares the read against (exec/compared.mjs), outside the menu; `num:<text>` a number JSON cannot hold (NaN, -0; exec/conversions.mjs)
     else if (leaf) v = null;
-    else if (d === 0 || u < 0.55 || this.calledHere(path) || this.heldHere(path)) v = this.fake(path); // a member the running statement calls: a function (calledHere); an answer its function reads a member of and never tests: an object (heldHere)
+    else if (d === 0 || u < 0.55 || this.calledHere(path)) v = this.fake(path); // a member the running statement calls: a function (calledHere)
     else if (u < 0.65) v = null;
     else if (u < 0.72) v = undefined;
     else if (u < 0.79) v = [];
@@ -419,15 +419,6 @@ export class Environment {
   // handle, a dead value by its draw, a fault on its seeded draw), never a dead value the call would throw on as `x is not
   // a function`, the world's refusal and not the program's. A typed member keeps its declared type (typed); a world
   // recipe's answer stands (the world search may still set it absent). LEAN_BREAK=fake-callable-member: the menu alone.
-  // (the lead, design/reach-gates.md) An answer the running statement's function reads a member of and tests nowhere
-  // (called.mjs held): the world answers it a handle, an object whose reads answer as every read does, never a dead
-  // value the next read would throw on. The key is the path's last member, `name()` for a call's answer. A typed
-  // answer keeps its type; a world recipe's answer stands. LEAN_BREAK=held-answers: the menu alone
-  heldHere(path) {
-    if (broken('held-answers')) return false;
-    const m = /(?:^|\.)([A-Za-z_$][\w$]*)(\(\)#\d+)?$/.exec(path);
-    return !!m && holdsKey(this.siteState?.current?.site, m[2] ? `${m[1]}()` : m[1]);
-  }
   calledHere(path) {
     if (broken('fake-callable-member')) return false;
     const m = /\.([A-Za-z_$][\w$]*)$/.exec(path);
@@ -446,7 +437,7 @@ export class Environment {
     const pool = [...(sh.strings ?? []), ...(sh.literals ?? []), null, undefined, true, false, 0, '', EMPTY_LIST];
     const u = createHash('sha256').update(`${this.drawSeed}:drawn:${path}`).digest().readUInt32BE(0) / 4294967296;
     const parsed = sh.jsonKeys?.length && depthOf(path) > 0 && sh.jsonKeys.includes(/\.([A-Za-z_$][\w$]*)$/.exec(path)?.[1]); // (lane hs-state) a member the unit hands to JSON.parse: a JSON text one time in five
-    let v = u < 0.4 || (here && (this.calledHere(path) || this.heldHere(path))) ? this.fake(path) : parsed && u < 0.6 ? JSON_TEXTS[Math.floor(((u - 0.4) / 0.2) * JSON_TEXTS.length)] : pool[Math.min(pool.length - 1, Math.floor(((u - 0.4) / 0.6) * pool.length))];
+    let v = u < 0.4 || (here && this.calledHere(path)) ? this.fake(path) : parsed && u < 0.6 ? JSON_TEXTS[Math.floor(((u - 0.4) / 0.2) * JSON_TEXTS.length)] : pool[Math.min(pool.length - 1, Math.floor(((u - 0.4) / 0.6) * pool.length))];
     if (v === EMPTY_LIST) v = [];
     this.cache.set(path, v);
     return v;

@@ -85,3 +85,14 @@ none. The checker's decision states the count and the lines not run (outcomes.py
 Measured on changed files of real pull requests (machine 1, no install), NEW units with a proposed test:
 build list (28 even pull requests) 127 -> 157 of 243, lost 0, in 6 repositories; unseen list (25 odd) 83 -> 88 of
 116, lost 0, in 3 repositories. Whether each test passes in the repository's runner is measured by the checks step.
+
+## Dropped at bench level: sections 2 and 3 (odd inputs with no seeded fault, held answers)
+
+Unit level (a WITNESS on the planted function) both gained. At bench level, where the finding must sit on the planted
+line in the pull request's context, the candidate with all mechanisms lost 3 of 11 controlled bugs against the base
+lean with the same checker on the same machine (h11.sh, machine 2), gaining 1. One mechanism group off per run (h3.sh):
+with held answers off Checkmate#3185~h3 and three.js#34309~h3 are hits again (their findings had moved to another
+line: witness/wrong-line); with the odd inputs' seeded faults back three.js#34610~h3 is a hit again (its changed code
+is reached through a fault). Both are removed from the code; sections 2 and 3 above describe what was tried.
+A unit-level WITNESS count is no yardstick of a bench hit: prhit.py reads the finding's line, and the bench-level run
+of the affected bugs decides.

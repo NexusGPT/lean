@@ -6,53 +6,12 @@
 //    functions of the file they call (search.mjs changedStatements); none under the break.
 // --break: LEAN_BREAK=held-answers,changed-statement-faults for every part: parts 2 and 3 fail.
 const BREAK = process.argv.includes('--break');
-const MINE = ['held-answers', 'changed-statement-faults'];
+const MINE = ['changed-statement-faults'];
 if (BREAK) process.env.LEAN_BREAK = [process.env.LEAN_BREAK, ...MINE].filter(Boolean).join(',');
-const { calledTable, noteSource } = await import('../exec/called.mjs');
-const { Environment } = await import('../exec/fake.mjs');
 const { changedStatements } = await import('../exec/search.mjs');
 const { ts } = await import('../common.mjs');
 let checks = 0;
 const ok = (c, m) => { if (!c) { console.error(`reach-gates: FAIL ${m}`); process.exit(1); } checks++; };
-
-// 1. the answers a function holds on to
-const src = [
-  'function f(a: any) {',
-  '  const t = useTheme();',
-  '  const s = useSel();',
-  '  if (!s) return 0;',
-  '  const { u } = useStore();',
-  '  let w = useWork();',
-  '  w = null;',
-  '  const x = t.palette.primary.main;',
-  '  return a.cfg.deep.x + (a.opt?.y ?? 0) + s.z + (w ? w.k : 0) + Container.get(X).run() + (await api.load()).rows + u;',
-  '}',
-  '',
-].join('\n');
-{
-  const t = calledTable(src, 'f.ts');
-  const at = (line, text) => [...t.entries()].find(([k]) => k.startsWith(`${line}:${text}`))?.[1];
-  const holds = (line, text) => [...(at(line, text)?.holds ?? [])].sort().join(',');
-  ok(holds(2, 'const t') === 'useTheme()', `a local read on (t.palette): its call's answer is held at the declaration (${holds(2, 'const t')})`);
-  ok(holds(3, 'const s') === '', 'a local the function tests (`if (!s)`) keeps the menu');
-  ok(holds(5, 'const { u }') === 'useStore()', 'a destructured answer is held');
-  ok(holds(6, 'let w') === '', 'a local assigned again is not followed');
-  ok(holds(8, 'const x') === 'palette,primary', `a chain holds each member read on (${holds(8, 'const x')})`);
-  ok(holds(9, 'return') === 'cfg,deep,get(),load()', `members, a call's answer and an awaited call's answer; the optional chain's member is tested (${holds(9, 'return')})`);
-}
-
-// 2. a held answer is a handle on every seed
-{
-  const file = '/reach-gates/f.ts'; noteSource(file, src);
-  let handles = 0; const N = 40;
-  for (let seed = 1; seed <= N; seed++) {
-    const env = new Environment(seed);
-    env.siteState = { current: { site: { file, start: 8, text: 'const x = t.palette.primary.main;' } } };
-    const v = env.answer('arg0.palette');
-    if (v && v.__isFake === true) handles++;
-  }
-  ok(handles === N, `a member the statement reads a member of is a handle on every seed (${handles} of ${N})`);
-}
 
 // 3. the statements a change's faults are tried on
 {
