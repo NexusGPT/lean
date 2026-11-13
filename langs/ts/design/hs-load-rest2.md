@@ -27,3 +27,23 @@ same unit's heap stays a sawtooth under 1.5 GB and the search runs about three t
 `exec/record.test.mjs` "the unit session keeps no environment": three captured environments a run drops are collected
 before the unit ends (under the break: 3 alive), and the unit record's `auxiliaryEnvironments` is the same JSON with and
 without the break.
+
+## Rule R: a result the worker's channel cannot carry goes in the form its readers read (exec/reply.mjs, exec/worker.mjs)
+
+The lane B worker sends its result to the process that holds the bound as one JSON message (`fork(..., { serialization:
+'json' })`); V8's longest string is about 512 MB. gemini-cli#27234's `describe('readPathFromWorkspace')#1` reached a
+WITNESS with 8 witnesses of 89 MB each (each witness's record 45 MB, its two observations 22 MB each): `process.send`
+threw `RangeError: Invalid string length`, the throw left the message handler as an unhandled rejection, run.mjs's late
+hook (an error outside a unit run) exited 1, and the unit was ASK `harness: the lane B worker exited (code 1) before a
+verdict` (cand-base and cov-w9g59 alike; by hand on 52f1e52514 too).
+
+Its readers read of a witness past the first only its form: check.mjs's certificate (input, args, where, through) and
+pr.mjs's rows (siteWitnesses: input, args, where, through, patch); the first witness is read whole (the row's `witness`,
+its record). So a result the channel cannot carry is sent with the witnesses past the first in that form, the first
+whole, and `bound.reply` says so; a result that still cannot be carried is ASK naming the channel's bound, never a
+crash. A result the channel carries is sent as it is (no run that ended before changes). LEAN_BREAK=hs-reply-bound.
+
+**Proof obligation.** None of a verdict's: the verdict, the first witness and every witness's site are sent as computed.
+`exec/reply.test.mjs` (a channel with a small limit): carried whole when it fits; past it, the first witness whole and
+the rest in their form, the bound's note; past that, ASK. Under the break the send throws (the test fails). By hand,
+gemini-cli#27234 pathReader.test.ts (bench1.sh, `runs/bgem-dev`): WITNESS, 8 witnesses in the row, `bound.reply` set.

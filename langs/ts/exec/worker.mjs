@@ -7,12 +7,13 @@
 // run whose event loop drains before a verdict (a promise nobody settles) answers ASK naming what was pending, as the
 // command line's verdict guard does.
 import { runPairInProcess, crumbText, onCrumb, absentOutsideReads, scrubEnv } from './run.mjs';
+import { sendResult } from './reply.mjs';
 scrubEnv(); // the platform's own additions (macOS: __CF_USER_TEXT_ENCODING) leave before any unit code loads
 
 absentOutsideReads(); // a path outside the trees this process may read does not exist for the run (run.mjs)
 
 let sent = false;
-const reply = (result, drained = false) => { if (sent) return; sent = true; process.send({ result, drained }, () => process.exit(0)); };
+const reply = (result, drained = false) => { if (sent) return; sent = true; sendResult((m) => process.send(m, () => process.exit(0)), result, drained); }; // a result the channel cannot carry whole goes in the form its readers read (reply.mjs)
 process.once('message', async (m) => {
   process.channel?.unref(); // the channel never keeps the run alive: a drained loop is the guard's case below
   onCrumb((c) => { if (!sent) process.send({ crumb: c }); });
