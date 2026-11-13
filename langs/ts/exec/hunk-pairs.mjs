@@ -66,7 +66,10 @@ export function hunkWitness(w, h) {
 // nothing of what the hunk itself changes (exec/run.mjs causeByReversion's `needed`, the same reading)
 const BROKEN = ['ReferenceError', 'SyntaxError'];
 const errorsIn = (v, name) => (JSON.stringify(v ?? null).match(new RegExp(`"\\$error":"${name}"`, 'g')) ?? []).length;
-export const brokenRevert = (w) => BROKEN.some((name) => errorsIn(w?.where?.parent, name) > errorsIn(w?.where?.candidate, name));
+// read over the witness's whole observation of each side (w.parent, w.candidate: its outcome, trace and heap), not the
+// first difference alone: a reverted head that throws at the declaration's first use may first differ at a call it no
+// longer makes (a trace event), the ReferenceError only in its outcome (three.js#34532~h1's `let morphAttributesCount`)
+export const brokenRevert = (w) => BROKEN.some((name) => errorsIn([w?.parent, w?.where?.parent], name) > errorsIn([w?.candidate, w?.where?.candidate], name));
 
 // the witness of a hunk pair's WITNESS run the row keeps: of those whose reverted side did not break (brokenRevert), one
 // whose candidate line lies in the hunk, else the first; none when every one broke (the pair's verdict is `needed`)

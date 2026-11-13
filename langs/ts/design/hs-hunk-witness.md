@@ -62,6 +62,11 @@ LEAN_BREAK=hs-hunk-witness: no hunk pass, as before.
   its own: `brokenRevert`, the reading exec/run.mjs causeByReversion gives such a reversion): no finding, pair verdict
   `needed`. Red on b439852132 (the pass kept the ReferenceError as a finding on line 8, as it did on the bench for
   react#37076~h1 hunk 135-144 and three.js#34532~h1 hunk 153), green with the guard.
+- `hunk_pair_needed_trace`: the declaration (`const scale = 2`, line 8) is first used as a sink call's argument (line
+  12): the reverted head throws before the call, so the pair's first difference is the call (a trace event) and the
+  ReferenceError is only in the reverted side's outcome. The guard reads each side's whole observation (`w.parent`,
+  `w.candidate`), not the first difference. Red on d70e3e72dd (the bench kept such a finding: three.js#34532~h1 hunk 153,
+  `let morphAttributesCount = 0`, run fb-hs-hunk-witness-d70e3e72dd-234939), green now.
 - `hunk_pair_inert`: the fee's test written the other way round (`10 < o.qty`): its pair is PASS-bounded ("the records
   agree on the 25 input(s) that complete line 13") and the row keeps no second finding.
 
