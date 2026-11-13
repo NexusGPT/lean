@@ -1,0 +1,6 @@
+{
+ "why": "lane hs-newunit-world3 (design/hs-newunit-world3.md): the statements record of a case whose drives the writer sets aside. The same store.ts as new_unit_test_world_fault_drives, run by tests/hs-newunit-world3.mjs with LEAN_BREAK=hs-newunit-world3-nested (a call of `Stamp.now()` refused), so the callback's false branch (lines 17, 18) is completed only by lean's drive of the callback on drawn arguments, which the test never makes (stubRunView sets it aside): the honest record is below the bar, missed 17 and 18. LEAN_BREAK=hs-newunit-world3-nested+hs-newunit-world3-drive-reach: the case keeps the drive's statements, and a test is proposed claiming 9 of 9 while its runs never reach line 17.",
+ "candidateOnly": [
+  { "file": "store.ts", "unit": "Store.create", "verdict": "NEW", "project": true, "records": [ { "kind": "new:coverage", "phase": "test", "reason": "completes 7 of 9 statements of the unit (missed: lines 17, 18): below the bar" } ] }
+ ]
+}

@@ -1,0 +1,23 @@
+// A world call handed the unit's function, past its first stop (design/hs-newunit-world3.md, lane hs-newunit-world3): a
+// fault's drive set aside, a package static called below an export, the statements a set-aside drive alone completed.
+// Each pair is run by tests/run.mjs --pair under its own environment; with each mechanism removed its pairs go red.
+//
+//   node tests/hs-newunit-world3.mjs     the pairs, then every break (each must turn its pairs red)
+import { spawnSync } from 'node:child_process';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+// the pair and the mechanisms its green run has removed (new_unit_test_world_drive_reach isolates the drive's reach)
+const PAIRS = [['new_unit_test_world_fault_drives', []], ['new_unit_test_world_drive_reach', ['hs-newunit-world3-nested']]];
+const BREAKS = { 'hs-newunit-world3-fault-drives': ['new_unit_test_world_fault_drives'], 'hs-newunit-world3-nested': ['new_unit_test_world_fault_drives'], 'hs-newunit-world3-drive-reach': ['new_unit_test_world_drive_reach'] };
+const run = (pair, off) => {
+  const r = spawnSync(process.execPath, [path.join(here, 'run.mjs'), '--pair', pair], { env: { ...process.env, LEAN_BREAK: off.join('+') }, encoding: 'utf8', maxBuffer: 1 << 26 });
+  const total = String(r.stdout).split('\n').filter((l) => l.startsWith('| TOTAL')).pop() ?? '';
+  return { green: /ALL PASS/.test(total), total };
+};
+const lines = []; let failed = false;
+for (const [p, off] of PAIRS) { const r = run(p, off); if (!r.green) { failed = true; console.log(`FAIL ${p}: ${r.total}`); } lines.push(`${p} ${r.green ? 'green' : 'RED'}`); }
+for (const [m, ps] of Object.entries(BREAKS)) for (const p of ps) { const off = PAIRS.find(([x]) => x === p)[1]; const r = run(p, [...off, m]); if (r.green) { failed = true; console.log(`FAIL --break ${m}: ${p} stayed green`); } lines.push(`--break ${m}: ${p} ${r.green ? 'green' : 'red'}`); }
+console.log(`hs-newunit-world3: ${lines.join('; ')}${failed ? ' — FAILED' : ''}`);
+process.exit(failed ? 1 : 0);

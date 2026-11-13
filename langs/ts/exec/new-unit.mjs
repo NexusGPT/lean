@@ -1005,7 +1005,7 @@ async function runNewInner(opts) {
     const inputs = step ? edgeInput(drawn, step) : drawn;
     env.argPool = inputs.filter(x => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake);
     const shown = inputs.map((x) => render(x)); // the input as the record names it, before the call may write into it
-    if (newProbes) env.siteState.hits = new Set(); // the statements the call completes, not the load
+    if (newProbes) env.siteState.hits = callHits(env); // the statements the call completes, not the load
     env.callAnswers = new Map(); // what each call of a fake answered (lane w9am: a callback's spy answers the same)
     handedDraws(env, spec.handedParams, { standIns: true });
     if (!broken('new-test-world')) env.answers = []; // (lane w9al) the world's answers to this call, its drives' included, in request order (fake.mjs answerOf)
@@ -1156,12 +1156,27 @@ function timersOf(env, observation, requests) {
   const from = timersFrom.get(observation);
   return { from, pending: queue.map((e) => ({ kind: e.kind, at: e.due - from, ...(e.interval ? { interval: e.interval } : {}), ...(e.turn ? { turn: true } : {}) })) };
 }
+// (lane hs-newunit-world3, design/hs-newunit-world3.md) the statements a case completes, each with where it completed them:
+// the call itself ('') or a drive of a function the unit handed out (`drive#<k>`, the tag fake.mjs driveOf sets when the
+// drive draws its first argument). A drive the writer sets aside (new-test.mjs stubRunView: a function a stub runs, or one
+// handed to a call that faulted) is no call the test makes, so a statement only it completed is none the test completes.
+// Kept beside the case's `reached`, not enumerable (no record holds it). LEAN_BREAK=hs-newunit-world3-drive-reach: none kept
+class DriveHits extends Set {
+  constructor(env) { super(); this.env = env; this.by = new Map(); }
+  add(k) { const d = this.env.answerDrive ?? ''; let s = this.by.get(k); if (!s) this.by.set(k, (s = new Set())); s.add(d); return super.add(k); }
+}
+function callHits(env) { env.answerDrive = undefined; return broken('hs-newunit-world3-drive-reach') ? new Set() : new DriveHits(env); }
+function withDriveReach(env, newProbes, c) {
+  const h = env.siteState?.hits;
+  if (newProbes && h instanceof DriveHits && Array.isArray(c.reached)) Object.defineProperty(c, 'reachedIn', { value: new Map(c.reached.map((t) => [t, [...(h.by.get(t) ?? [''])]])) });
+  return c;
+}
 function caseRecord({ i, step, shown, env, observation, decl, threw, thenable, sync, world, answers, graph, requests, callbacks }) {
   // (lane w9do) what this input's own load answered that a test restates at load, and what closed its load stubs: each
   // input loads the module afresh, under its own draws (new-test.mjs loadsOf, stubsOf)
   const ask = graph?.load && env.lastLoad ? env.lastLoad.ask : null;
-  return { i, step, ...(ask && (ask.answers.length || ask.closed.length || ask.made?.length) ? { load: { answers: ask.answers, closed: ask.closed, ...(ask.made?.length ? { made: ask.made } : {}) } } : {}), args: shown, reached: newProbes ? newProbes.statements.filter((t) => env.siteState.hits?.has(t)) : null, taken: newProbes && env.siteState.hits ? [...env.siteState.hits].filter((h) => !newProbes.statements.includes(h)) : null, outcome: threw ? { threw: render(observation.raw?.threw), declared: !!declaredThrow(decl, observation.raw?.threw) } : { returned: observation.drives?.length ? observation.outcome.returned : render(observation.raw?.returned) }, drives: drivesOf(observation.drives, env), ...(callbacks?.length ? { callbacks } : {}), thenable, sync,
-    ...(world.length || answers.length || requests.length ? { world: { answers, trace: requests.map(({ op, path: p, args }) => ({ op, path: p, args })), pending: [...observation.pending.map((x) => x.op), ...(observation.drives ?? []).flatMap((d) => (Array.isArray(d.pending) ? d.pending.map((x) => x?.op ?? 'pending') : d.pending ? ['pending'] : []))], graph, ...((t) => (t ? { timers: t } : {}))(timersOf(env, observation, requests)), ...(observation.drives?.length && !broken('hs-world-callbacks') ? { driveSpans: observation.drives.map((d) => ({ fn: d.$fn, n: requestsOf({ drives: [d] }).length, pending: Array.isArray(d.pending) ? d.pending.length : d.pending ? 1 : 0 })) } : {}) } } : {}) }; // (lane hs-newcode-callbacks) each drive's requests and armed work, in requestsOf's order: a drive set aside takes them with it
+  return withDriveReach(env, newProbes, { i, step, ...(ask && (ask.answers.length || ask.closed.length || ask.made?.length) ? { load: { answers: ask.answers, closed: ask.closed, ...(ask.made?.length ? { made: ask.made } : {}) } } : {}), args: shown, reached: newProbes ? newProbes.statements.filter((t) => env.siteState.hits?.has(t)) : null, taken: newProbes && env.siteState.hits ? [...env.siteState.hits].filter((h) => !newProbes.statements.includes(h)) : null, outcome: threw ? { threw: render(observation.raw?.threw), declared: !!declaredThrow(decl, observation.raw?.threw) } : { returned: observation.drives?.length ? observation.outcome.returned : render(observation.raw?.returned) }, drives: drivesOf(observation.drives, env), ...(callbacks?.length ? { callbacks } : {}), thenable, sync,
+    ...(world.length || answers.length || requests.length ? { world: { answers, trace: requests.map(({ op, path: p, args }) => ({ op, path: p, args })), pending: [...observation.pending.map((x) => x.op), ...(observation.drives ?? []).flatMap((d) => (Array.isArray(d.pending) ? d.pending.map((x) => x?.op ?? 'pending') : d.pending ? ['pending'] : []))], graph, ...((t) => (t ? { timers: t } : {}))(timersOf(env, observation, requests)), ...(observation.drives?.length && !broken('hs-world-callbacks') ? { driveSpans: observation.drives.map((d) => ({ fn: d.$fn, n: requestsOf({ drives: [d] }).length, pending: Array.isArray(d.pending) ? d.pending.length : d.pending ? 1 : 0 })) } : {}) } } : {}) }); // (lane hs-newcode-callbacks) each drive's requests and armed work, in requestsOf's order: a drive set aside takes them with it
 }
 // the case of an admitted call, or null when the call asked the world and is no case. A call that asked the world is a
 // case (lane w9al); LEAN_BREAK=new-test-world keeps only a case whose every request is a callback's (lane w9am). A
@@ -1377,7 +1392,7 @@ async function callerCases({ candidate, caller, reading, project, options, ms, s
     if (recipe && !applyRecipe(inputs, recipe)) break;
     env.argPool = inputs.filter(x => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake);
     const shown = inputs.map((x) => render(x));
-    if (newProbes) env.siteState.hits = new Set();
+    if (newProbes) env.siteState.hits = callHits(env);
     env.callAnswers = new Map(); // (lane w9bh) the caller's call as runNew makes the unit's: its fakes' answers, its handed draws (lane w9am)
     if (!broken('new-test-through-cases')) handedDraws(env, spec.handedParams, { standIns: true });
     if (!broken('new-test-world')) env.answers = [];
@@ -1488,7 +1503,7 @@ async function memberCall({ file, kind, spec, ctor, seed, i, step, options, ms, 
   if (typeof Cls !== 'function') return { skip: 'not callable', loaded };
   await new Promise((r) => setImmediate(r));
   env.trace.length = 0; env.pending.length = 0; pastLoad(env);
-  if (newProbes) env.siteState.hits = new Set(); // the statements the receiver's making and the call complete
+  if (newProbes) env.siteState.hits = callHits(env); // the statements the receiver's making and the call complete
   env.callAnswers = new Map();
   if (recipe) applyWorldEdits(env, recipe); // (lane hs-member-search) the search's world changes: the receiver's fields among the answers they edit
   if (!broken('new-test-world')) env.answers = []; // the constructor's requests first, then the call's (fake.mjs answerOf)

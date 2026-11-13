@@ -450,7 +450,11 @@ function surfaceOf(a, specifiers, kinds = null) {
     let rest = a.path.slice(`module:${spec}`.length).replace(/^\./, '');
     if (rest === 'default') rest = ''; else if (rest.startsWith('default.')) rest = rest.slice(8);
     if (a.op !== 'call' && !(a.op === 'new' && constructs())) return refuse(a.op === 'get' ? 'a value read from the package (a stub of a module answers calls)' : 'a class of the package constructed');
-    if (rest !== '' && !/^[A-Za-z_$][\w$]*$/.test(rest)) return refuse('a member of a value the package answered');
+    // (lane hs-newunit-world3, design/hs-newunit-world3.md) a call of a member below a name the package exports, by names
+    // alone (`FieldValue.serverTimestamp()`, a static of an exported class, a function of an exported namespace object): the
+    // mock's factory holds that path (nestedMembers), a mock function at its end, as a test mocking the package writes it.
+    // A path through a call's answer (`a().b`), an index or a computed name stays refused. LEAN_BREAK=hs-newunit-world3-nested
+    if (rest !== '' && !/^[A-Za-z_$][\w$]*$/.test(rest) && !(a.op === 'call' && pathMember(rest) && !broken('hs-newunit-world3-nested'))) return refuse('a member of a value the package answered');
     return { kind: 'module', spec, member: rest, ...(a.op === 'new' ? { ctor: true } : {}) };
   }
   return refuse('a request no stub answers by itself');
@@ -626,9 +630,24 @@ const stubCaught = (t, answers) => t.op === 'callback-throw' && answers.some((a)
 // test makes no claim on that function (a server's `stop` whose close callback met a fault of the world).
 // LEAN_BREAK=hs-http-server: such a drive refuses the case (driveShape), as before
 const unfinished = (d) => !broken('hs-http-server') && typeof d.undriven === 'string' && /^(?:budget: unsettled|timeout)/.test(d.undriven);
+// the functions an argument as rendered holds: itself (`{ $fn }`), or an object's members that are (fake.mjs handsFunction)
+const handedIn = (v) => (v && typeof v === 'object' && typeof v.$fn === 'string' ? [{ $fn: v.$fn }] : v && typeof v === 'object' && !Array.isArray(v) && !Object.hasOwn(v, '$fake') ? Object.values(v).filter((x) => x && typeof x === 'object' && typeof x.$fn === 'string').map((x) => ({ $fn: x.$fn })) : []);
+// (lane hs-newunit-world3, design/hs-newunit-world3.md) the statements of a case its test completes once the drives `aside`
+// are set aside: those completed by the call itself or by a drive kept (new-unit.mjs withDriveReach `reachedIn`); a
+// statement only a set-aside drive completed is no statement the test runs, so it is no reach of the case (the bar and the
+// reach search see it uncompleted). LEAN_BREAK=hs-newunit-world3-drive-reach: the case keeps every statement, as before
+function ownReach(c, aside) {
+  if (!Array.isArray(c.reached) || !c.reachedIn || !aside?.size || broken('hs-newunit-world3-drive-reach')) return c.reached;
+  return c.reached.filter((t) => (c.reachedIn.get(t) ?? ['']).some((d) => d === '' || !aside.has(d.slice('drive'.length))));
+}
 export function stubRunView({ world, drives, outcome }) {
   if (broken('hs-world-callbacks') || !world || !drives?.length || !world.driveSpans) return null;
   const fns = new Set((world.answers ?? []).filter((a) => a.callback && ranByStub(a)).flatMap((a) => a.ran.map((r) => { const v = a.args?.[r.at]; return JSON.stringify(r.key !== undefined ? v?.[r.key] : v); })));
+  // (lane hs-newunit-world3, design/hs-newunit-world3.md) a function handed to a world call that faulted (its answer a throw
+  // or a rejection, the fake running none of what it was handed): the stub throws as lean's fake did, before any run, so
+  // lean's later drive of that function is no call the test makes either; set aside so too.
+  // LEAN_BREAK=hs-newunit-world3-fault-drives: such a drive stays the case's, its requests refused as before
+  if (!broken('hs-newunit-world3-fault-drives')) for (const a of world.answers ?? []) if (a.callback && ranByStub(a) && !a.ran.length && a.shown && (Object.hasOwn(a.shown, 'throws') || Object.hasOwn(a.shown, 'rejects'))) for (const v of a.args ?? []) for (const f of handedIn(v)) fns.add(JSON.stringify(f));
   const held = JSON.stringify(outcome ?? null);
   const aside = new Set(drives.filter((d) => typeof d.$fn === 'string' && ((fns.has(JSON.stringify({ $fn: d.$fn })) && !held.includes(JSON.stringify({ $fn: d.$fn }))) || unfinished(d))).map((d) => d.$fn));
   if (!aside.size) return null;
@@ -639,7 +658,7 @@ export function stubRunView({ world, drives, outcome }) {
   const pendTotal = spans.reduce((n, x) => n + (x.pending ?? 0), 0), pendOwn = (world.pending ?? []).length - pendTotal, pending = (world.pending ?? []).slice(0, Math.max(0, pendOwn)); let p = Math.max(0, pendOwn);
   for (const x of spans) { if (!aside.has(x.fn)) pending.push(...world.pending.slice(p, p + (x.pending ?? 0))); p += x.pending ?? 0; }
   const answers = (world.answers ?? []).filter((a) => !(typeof a.drive === 'string' && aside.has(a.drive.slice('drive'.length))));
-  return { world: { ...world, trace, answers, pending, driveSpans: spans.filter((x) => !aside.has(x.fn)) }, drives: drives.filter((d) => !aside.has(d.$fn)) };
+  return { world: { ...world, trace, answers, pending, driveSpans: spans.filter((x) => !aside.has(x.fn)) }, drives: drives.filter((d) => !aside.has(d.$fn)), aside };
 }
 // ----- (lane hs-drive-args, design/hs-drive-args.md) a drive's arguments, restated as the literals of the reads made of them -----
 // lean drives a function the unit hands out (run.mjs driveOne) on arguments it draws for that drive (`drive#<k>.arg<i>`,
@@ -995,7 +1014,8 @@ export function handleStub(spec, names, called, D, typed, node = false, made = [
   const own = (x) => !called.has(x) && !madeBy.has(x) && ownMember(spec, x);
   const actual = (x) => (D === 'jest' ? `jest.requireActual(${JSON.stringify(spec)}).${x}` : `(process.getBuiltinModule?.(${JSON.stringify(spec)}) ?? h).${x}`);
   const fromOriginal = !node && D !== 'jest' && !broken('hs-proposed-runs'); // vitest's factory lays lean's names over the original (overOriginal)
-  const m = `{ ${members.filter((x) => !(own(x) && fromOriginal)).map((x) => `${x}: ${madeBy.has(x) ? madeMock(x) : called.has(x) ? (node ? 'mock.fn()' : `${D}.fn()`) : own(x) ? actual(x) : `h.${x}`}`).join(', ')} }`.replace('{  }', '{}');
+  const nested = nestedMembers(called, node ? 'mock.fn()' : `${D}.fn()`, (x) => `h.${x}`, typed); // (lane hs-newunit-world3) a called member below an export
+  const m = `{ ${[...new Set([...members, ...nested.keys()])].sort().filter((x) => nested.has(x) || !(own(x) && fromOriginal)).map((x) => `${x}: ${nested.has(x) ? nested.get(x) : madeBy.has(x) ? madeMock(x) : called.has(x) ? (node ? 'mock.fn()' : `${D}.fn()`) : own(x) ? actual(x) : `h.${x}`}`).join(', ')} }`.replace('{  }', '{}');
   // (lane hs-http-server) the default a unit imports (`import http from 'node:http'`, then `http.createServer(...)`) is the
   // module itself, as an interop default is (fakes/index.mjs memberOf): a member a case calls is the same mock through it,
   // every other name the handle's. LEAN_BREAK=hs-http-server: the handle alone, so a call through the default met no mock
@@ -1219,7 +1239,7 @@ export function stubsOf(kept, dialect, imported = new Map(), { typed = false, li
     if (usesAlias && !M) out.imports.push(`import * as ${aliasOf(spec)} from ${JSON.stringify(spec)};`);
     out.hoisted.push(handleStub(spec, named, called, D, typed, M, atLoad, lackingSet.has(spec)));
     if (!M && !broken('hs-load-closers-2-load-made') && kept.some((c) => (c.load?.made ?? []).some((x) => x.spec === spec && (called.has(x.member) || atLoad.some((y) => y.member === x.member))))) out.loadCalls = true; // (lane hs-load-closers-2) a member the load called is one a case asserts: the load's calls are no request of the case
-    if (M) mocked.push(...[...called].filter((x) => x !== '' && x !== 'default' && ident(x)).sort().map((x) => `${aliasOf(spec)}.${x}`));
+    if (M) mocked.push(...[...called].filter((x) => x !== '' && x !== 'default' && (ident(x) || pathMember(x))).sort().map((x) => `${aliasOf(spec)}.${x}`));
     out.surfaces.add(`load:${spec}`); out.stubs++;
     modules.delete(spec);
   }
@@ -1251,12 +1271,14 @@ export function stubsOf(kept, dialect, imported = new Map(), { typed = false, li
     const own = (x) => !calledHere.has(x) && ownMember(spec, x), keep = (x) => (D === 'jest' ? `jest.requireActual(${JSON.stringify(spec)}).${x}` : `(process.getBuiltinModule?.(${JSON.stringify(spec)}) ?? {}).${x}`);
     const alias = aliasOf(spec), named = [...members].filter((m) => m !== '' && m !== 'default' && !(own(m) && !M && D !== 'jest' && !broken('hs-proposed-runs'))).sort();
     if (M) {
-      out.hoisted.push(`const ${alias}${typed ? ': any' : ''} = { ${named.map((x) => `${x}: ${own(x) ? keep(x) : 'mock.fn()'}`).join(', ')} };`.replace('{  }', '{}'), `${alias}.default = ${members.has('') ? `Object.assign(mock.fn(), ${alias})` : alias};`, nodeModule(spec));
+      const nestedM = nestedMembers(members, 'mock.fn()', null, typed); // (lane hs-newunit-world3) a called member below an export
+      out.hoisted.push(`const ${alias}${typed ? ': any' : ''} = { ${[...new Set([...named.filter((x) => !pathMember(x)), ...nestedM.keys()])].sort().map((x) => `${x}: ${nestedM.has(x) ? nestedM.get(x) : own(x) ? keep(x) : 'mock.fn()'}`).join(', ')} };`.replace('{  }', '{}'), `${alias}.default = ${members.has('') ? `Object.assign(mock.fn(), ${alias})` : alias};`, nodeModule(spec));
       mocked.push(...named.filter((x) => !own(x)).map((x) => `${alias}.${x}`), ...(members.has('') ? [`${alias}.default`] : []));
       continue;
     }
     out.imports.push(`import * as ${alias} from ${JSON.stringify(spec)};`);
-    const m = `{ ${named.map((x) => `${x}: ${own(x) ? keep(x) : `${D}.fn()`}`).join(', ')} }`;
+    const nested = nestedMembers(members, `${D}.fn()`, null, typed); // (lane hs-newunit-world3) a called member below an export
+    const m = `{ ${[...new Set([...named.filter((x) => !pathMember(x)), ...nested.keys()])].sort().map((x) => `${x}: ${nested.has(x) ? nested.get(x) : own(x) ? keep(x) : `${D}.fn()`}`).join(', ')} }`;
     const dflt = members.has('') ? `Object.assign(${D}.fn(), m)` : 'm';
     out.hoisted.push(D === 'jest' || broken('hs-proposed-runs') ? `${D}.mock(${JSON.stringify(spec)}, () => { const m = ${m}; return { ...m, default: ${dflt} }; }${D === 'jest' && lackingSet.has(spec) ? ', { virtual: true }' : ''});` : overOriginal(spec, typed, `const m = ${m};`, `{ ...real, ...m, default: ${dflt} }`)); // (lane hs-proposed-runs) the original's other names
   }
@@ -1563,6 +1585,19 @@ export function testText({ unit, binding, defaultExport, importFrom, dialect, ca
 const fakeRoutes = (v, at = [], out = new Map(), depth = 0) => { if (!v || typeof v !== 'object' || depth > 12) return out; if (typeof v.$fake === 'string') { if (!out.has(v.$fake)) out.set(v.$fake, at); return out; } if (Array.isArray(v)) v.forEach((x, i) => fakeRoutes(x, [...at, i], out, depth + 1)); else if (!Object.keys(v).some((k) => k.startsWith('$'))) for (const [k, x] of Object.entries(v)) fakeRoutes(x, [...at, k], out, depth + 1); return out; };
 const handled = (v) => !!v && typeof v === 'object' && typeof v.$fn === 'string' && /^#\d+$/.test(v.$fn);
 const ident = (k) => /^[A-Za-z_$][\w$]*$/.test(k);
+const pathMember = (k) => typeof k === 'string' && k.includes('.') && k.split('.').every(ident);
+// (lane hs-newunit-world3) the members below a package's exports the cases call (`FieldValue.serverTimestamp`), as the
+// source of each export that holds them: an object of mock functions (`fn`) at the called names, nested by the path, every
+// other member of it read from `base(head)` (lean's handle of the export, where the stub has one), else absent.
+// A map head -> source; empty under LEAN_BREAK=hs-newunit-world3-nested
+function nestedMembers(called, fn, base = null, typed = false) {
+  const tree = new Map(), out = new Map();
+  if (broken('hs-newunit-world3-nested')) return out;
+  for (const k of called) if (pathMember(k)) { let at = tree; const segs = k.split('.'); segs.forEach((g, i) => { if (!at.has(g)) at.set(g, { leaf: false, kids: new Map() }); const n = at.get(g); if (i === segs.length - 1) n.leaf = true; at = n.kids; }); }
+  const src = (n, b) => { const body = `{ ${[...n.kids].sort(([x], [y]) => (x < y ? -1 : 1)).map(([k, c]) => `${k}: ${c.kids.size ? src(c, b ? `${b}.${k}` : null) : fn}`).join(', ')} }`; return b ? `new Proxy(${body}, { get: (t${typed ? ': any' : ''}, k) => (k in t ? t[k] : (${b}${typed ? ' as any' : ''})[k]) })` : body; };
+  for (const [head, n] of tree) out.set(head, src(n, base ? base(head) : null));
+  return out;
+}
 const access = (base, keys) => keys.reduce((e, k) => (typeof k === 'number' ? `${e}[${k}]` : ident(k) ? `${e}.${k}` : `${e}[${JSON.stringify(k)}]`), base);
 // the handles a rendered value holds, each by the first path that reaches it (plain objects and arrays only)
 function handlesIn(v, at = [], out = new Map(), depth = 0) {
@@ -2188,7 +2223,10 @@ async function reachSearch({ searchOwn, listed, usable, cases, admit, seed }) {
     if (!b?.case || caseKey(a.case) !== caseKey(b.case)) { unsettled++; return { status: 'skip' }; } // not the same case twice: never kept
     const fresh = (a.case.reached ?? []).filter((t) => missed.includes(t) && !done.has(t));
     let hits = a.hits;
-    if (fresh.length) { if (admit(a.case, false)) { found.set(JSON.stringify(recipeText(recipe)), { c: a.case, recipe }); fresh.forEach((t) => done.add(t)); } else { refused++; hits = new Set([...a.hits].filter((h) => !miss.has(h) || done.has(h))); } } // a case the test cannot hold: its statements stay targets
+    // (lane hs-newunit-world3) the statements the admitted case keeps (admit sets aside the drives a stub runs, and what only
+    // they completed: ownReach) are its fresh ones; one only such a drive completed stays a target
+    const kept = (c) => (broken('hs-newunit-world3-drive-reach') ? fresh : fresh.filter((t) => (c.reached ?? []).includes(t)));
+    if (fresh.length) { if (admit(a.case, false)) { const own = kept(a.case); if (own.length) { found.set(JSON.stringify(recipeText(recipe)), { c: a.case, recipe }); own.forEach((t) => done.add(t)); } if (own.length < fresh.length) hits = new Set([...a.hits].filter((h) => !miss.has(h) || done.has(h))); } else { refused++; hits = new Set([...a.hits].filter((h) => !miss.has(h) || done.has(h))); } } // a case the test cannot hold: its statements stay targets
     for (const h of hits) if (T.has(h)) got.add(h);
     return { status: 'equal', hits, further: !!searchOwn.further?.(recipe) }; // (lane hs-writer-reach) an unblock move that took the run further is climbed
   };
@@ -2512,7 +2550,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     if (w.refused && !broken('hs-world-callbacks')) {
       const v = stubRunView(c), seen = v ? { ...c, world: v.world, drives: v.drives } : c;
       const r = worldOf(seen, { specifiers: specs, dialect, mocks, handles, spied, loads, kinds: specifierKinds, runs: true });
-      if (!r.refused) { if (v) { c.world = v.world; c.drives = v.drives; } c.made = seen.made; c.stubRuns = true; w = r; } // the mutant replay is judged through the same view (killsOf)
+      if (!r.refused) { if (v) { c.world = v.world; c.drives = v.drives; c.reached = ownReach(c, v.aside); } c.made = seen.made; c.stubRuns = true; w = r; } // the mutant replay is judged through the same view (killsOf)
     }
     if (w.refused) return no(drivesAsk(c, spied) ? 'driveWorld' : 'stub', w.refused); // a drive that asked the world: the drive's reason first (lane w9am)
     if (heldMade) { const bound = new Map(c.bound ?? []); for (const h of c.made ?? []) if (fakesIn(outcome).has(h)) bound.set(h, { expr: inputName(h) }); if (outcomeWorld(bound)) return outcomeNo(); c.bound = bound; } // (lane hs-http-server) the outcome's handles the stubs made

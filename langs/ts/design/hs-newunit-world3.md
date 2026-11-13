@@ -1,0 +1,46 @@
+# hs-newunit-world3: a world call handed the unit's function, past its first stop
+
+Lane hs-newunit-world3 (2026-11-13). Follows hs-newcode-callbacks (a world call's handed function run by its stub) on a
+real unit, a transaction: `this.db.runTransaction(async (tx) => { const snap = await tx.get(ref); if (!snap.exists) {
+tx.set(ref, { at: FieldValue.serverTimestamp() }); return true; } return false; })` in a try whose catch logs and
+rethrows, the package absent from the checkout. Three links stood between it and a passing test; each is general.
+
+## 1. A function handed to a call that faulted: no drive of the test (new-test.mjs stubRunView, handedIn)
+
+lean's fake runs a function it is handed at the call, unless the call faults on its seeded draw: then it throws first
+and runs nothing (fake.mjs request: `ran: []`). lean still drives that function afterwards (run.mjs drives what the
+unit handed out), and the drive's requests stayed the case's. The test's stub restates the fault (throws) and runs
+nothing either, so that drive is no call the test makes: it is set aside as stubRunView sets aside the drives of
+functions a stub runs. Only for a call whose answer is a throw or a rejection, the fake having run none of what it was
+handed. LEAN_BREAK=hs-newunit-world3-fault-drives.
+
+## 2. A call of a member below a package's export (new-test.mjs surfaceOf pathMember, nestedMembers)
+
+`FieldValue.serverTimestamp()` (a static of an exported class, a function of an exported namespace object) was
+refused as "a member of a value the package answered". A test mocking the package writes that path in the factory:
+`FieldValue: { serverTimestamp: vi.fn() }`, and answers it as any called member (`vi.mocked(stub.FieldValue.serverTimestamp)
+.mockReturnValueOnce(...)`). Admitted only for a call, by names alone (`A.b.c`); a path through a call's answer
+(`a().b`), an index or a computed name stays refused. In a stub at load (a package the install lacks), every other member
+of the export is lean's handle's (a Proxy over the handle's child); in a package mocked over its original, the object holds
+the called names. Same in node:test's mock.module form. LEAN_BREAK=hs-newunit-world3-nested.
+
+## 3. The statements a set-aside drive alone completed are not the test's (new-unit.mjs DriveHits, new-test.mjs ownReach)
+
+A case's `reached` was every statement its run completed, its drives' included. When the writer sets a drive aside
+(link 1, or hs-newcode-callbacks' stub runs), the written test never makes that call, yet lean's statements record
+counted what only it completed: on the transaction, lean's drive of the callback on drawn arguments took the
+`!snap.exists` branch, so a test whose stub ran the callback on `{ exists: true }` claimed the branch (its real vitest
+run never reaches it). Now each statement's hit keeps the drive it was completed in (`env.answerDrive`, the tag fake.mjs
+sets when a drive draws its first argument; '' for the call itself), and a case whose drives are set aside keeps only
+the statements the call or a kept drive completed; the reach search (reachSearch) counts a run's fresh statements after
+admit so, and keeps aiming at the others. The bar is unchanged (every statement lean reached on any draw): a statement
+only a set-aside drive reached is a missed one, which the search may still reach on the call's own path (as link 2 made
+possible here). A drive of a function with no parameter draws no argument and so takes no tag: its statements stay the
+call's, as before. LEAN_BREAK=hs-newunit-world3-drive-reach.
+
+## Pairs
+
+tests/hs-newunit-world3.mjs: new_unit_test_world_fault_drives (store.ts, `doc-db` absent: 9 of 9 statements, Stamp.now
+mocked, the fault case rethrown) and new_unit_test_world_drive_reach (the same file run with link 2 off: honest record
+"7 of 9 (missed 17, 18): below the bar"; with link 3 off too a test claims 9 of 9). On dc3ad15a72 both red: "7 of 9
+(missed: lines 23, 24)", lines 17-18 counted through the drive.
