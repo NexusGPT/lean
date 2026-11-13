@@ -69,3 +69,10 @@ evidence: a method it never ran imported nothing. With it, loadsOf returns the e
 for a reach whose every entry is answered without a package, where it returned null and worldOf refused the entries all the
 same (a gap hs-newcode-load's placeOf entries had too). LEAN_BREAK=hs-newunit-world3-computed-import,
 hs-newunit-world3-empty-loads. Pair new_unit_test_computed_import.
+
+## 6. The right operand of `instanceof` is a trapped read (new-unit.mjs trapUse instanceOfRight)
+
+`body instanceof IncomingMessage` (n8n legacy-request.ts, the closer after rule 5): the engine reads the operand's
+`Symbol.hasInstance` and `prototype`, both through the fake's traps, and the trace records `get <binding>.prototype`, so the
+read is a request the run sees, as a callee's or a member object's is. The walk's trapUse now holds it.
+LEAN_BREAK=hs-newunit-world3-instanceof. Pair new_unit_test_instanceof (red on 0fe4e0da15).
