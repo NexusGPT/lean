@@ -12,6 +12,7 @@ import { guardSpawn, spawnRefusals } from './sandbox-list.mjs';
 import { Environment, BudgetError, render, programBuilt, escapeEntry, BEHAVIOURAL } from './fake.mjs';
 import { platformAnswered, platformMember } from './fakes/web/platform.mjs';
 import { memberStub, isWorldGlobal, trapAnswered, freeNameAnswered, globalKind, lackingKind, lackingAnswered, installedAt, moduleKind, quietModule, LOADER_NAMES, BUILTIN_MODELLED, wrapperPrelude, noteWorld, worldRows, mergeWorldRows, registerSandbox, pathKind, assetModule, ignoredOutput, generatedOutput, installedPath, realmMember } from './world.mjs'; // (lane w9cs) one model of a value from the outside world (design/w9cs-world-model.md)
+import { linkPure, linkedItself, pureMember, ownNames } from './fakes/pure.mjs'; // (lane hs-builtin-class) the builtins of Node that touch no world, member by member
 import { bootstrapGlobal, definingFile } from './repo-map.mjs'; // (lane w9cp) a global the repository declares and one pure file of it defines
 import { admitted, member, mismatch, declaration, declaredThrow, edgePlan, edgeInput, refusalAt, freshInput, standInShape } from './declared.mjs';
 export { freshInput };
@@ -477,6 +478,7 @@ export function callbackCalls(shown, trace, env, { others = false } = {}) {
 // a package the loader answers with its own model (React and its JSX runtimes), never a handle (lane hs-newunit-world:
 // no test mocks one in its place)
 export const loaderModel = (specifier) => specifier === 'react' || /^react\/jsx(-dev)?-runtime$/.test(specifier);
+const builtinItself = linkedItself; // (lane hs-builtin-class) a builtin specifier lean links as Node's own module (fakes/pure.mjs)
 export async function loadCandidate(file, env, options, ms, sources = new Map(), extra = {}) {
   const host = sandbox(env, path.dirname(file));
   activeSide = sideOf(path.resolve(file)); // (lane w9g11) the entry's side, for every link of this load
@@ -617,7 +619,22 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
     cache.set(abs, mod); return mod;
   }
   async function link(specifier, referencing) {
-    if (extra.modules && Object.hasOwn(extra.modules, specifier)) { const value = extra.modules[specifier]; const keys = [...new Set(['default', ...Object.keys(value)])]; return new vm.SyntheticModule(keys, function () { for (const key of keys) this.setExport(key, key === 'default' ? value.default ?? value : value[key]); }, { context: host.ctx, identifier: `runner:${specifier}` }); }
+    if (extra.modules && Object.hasOwn(extra.modules, specifier)) {
+      const value = extra.modules[specifier];
+      // (lane hs-builtin-class, design/hs-builtin-class.md) a test's mock of a builtin lean links as Node's own: a pure name
+      // the mock does not state is the original's, Node's own value, as in lean's run (the stub lays its names over the
+      // original: new-test.mjs handleStub); a world member, and a pure call handed a value of the world, the mock's.
+      // LEAN_BREAK=hs-builtin-class: the mock's names alone, as before
+      const own = builtinItself(specifier) ? linkPure(specifier, () => value) : null, stated = new Set(Object.keys(value));
+      const bound = own ? importedNames(referencing.leanSource, specifier).filter((n) => !stated.has(n) && pureMember(specifier, n)) : [];
+      const keys = [...new Set(['default', ...stated, ...bound])];
+      // (lane hs-newunit-world2, design/hs-newunit-world2.md) and through the mock's default (`net.isIP` of `import net from
+      // 'node:net'`): a member pure on every call the mock does not state is Node's own there too, as the test's text reads the
+      // runner's original (new-test.mjs viaDefault). LEAN_BREAK=hs-newunit-world2-default: the mock's default alone, as before
+      const pures = own ? new Set(ownNames(specifier).filter((n) => !stated.has(n))) : new Set(), byDefault = value.default ?? value;
+      const dflt = pures.size && byDefault && (typeof byDefault === 'object' || typeof byDefault === 'function') ? new Proxy(byDefault, { get: (t, k, r) => (typeof k === 'string' && pures.has(k) ? own.get(k) : Reflect.get(t, k, r)) }) : byDefault;
+      return new vm.SyntheticModule(keys, function () { for (const key of keys) this.setExport(key, key === 'default' ? dflt : own && !stated.has(key) ? own.get(key) : value[key]); }, { context: host.ctx, identifier: `runner:${specifier}` });
+    }
     let resolved;
     try { resolved = resolveModule(specifier, referencing.identifier, options); }
     catch (e) { // (lane w9cs) a module the checkout lacks that is the world's (a build's output, an asset, a package no manifest declares): a handle, as a declared package is, never a load failure; a relative file no build writes stays the repository's own linkage
@@ -661,7 +678,26 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
     if (referencing.leanSource && spaces.size) walk(referencing.leanSource);
     { const set = links.get(specifier) ?? new Set(); links.set(specifier, set); for (const n of whole ? names : names.slice(0, bound)) if (/^[A-Za-z_$][\w$]*$/.test(n) && n !== 'default') set.add(n); }
     if (dynamic?.open) names.push(...memberNames(referencing.leanSource));
+    if (resolved.external && !resolved.kind && builtinItself(specifier)) return itself(specifier, names);
     return fake(specifier, names, resolved.kind ?? null);
+  }
+  // (lane hs-builtin-class, design/hs-builtin-class.md) a builtin of Node whose members touch no world (fakes/pure.mjs) is
+  // linked as Node's own module: its pure members are Node's values (a class extended at load is the real class), each of
+  // its other members, and a call of a pure one that is not pure by its arguments or that is handed a value of lean's
+  // world, the module's handle as before (the module then a faked one: `world`). One linking per load, so the default and
+  // a named export are one value in every importer. LEAN_BREAK=hs-builtin-class: every builtin a model or a handle, as before
+  const itselfLinks = new Map(); // by the specifier as imported: `events` and `node:events` keep their own handles, as before
+  function itself(specifier, names) {
+    const key = specifier.replace(/^node:/, '');
+    let linked = itselfLinks.get(specifier);
+    if (!linked) {
+      let handle = null;
+      const world = () => { if (!handle) { fakeNames.add(specifier); kinds.set(specifier, 'builtin'); noteWorld(env, 'builtin', specifier, 'load', BUILTIN_MODELLED.has(specifier.startsWith('node:') ? specifier : `node:${specifier}`) ? 'model' : 'handle'); handle = env.module(specifier); } return handle; }; // (lane hs-newunit-world2) a modelled module's world members: its model (fakes/index.mjs), as fake() links it
+      linked = linkPure(specifier, world); itselfLinks.set(specifier, linked);
+    }
+    noteWorld(env, 'builtin', specifier.startsWith('node:') ? specifier : `node:${specifier}`, 'load', 'itself');
+    const keys = [...new Set(['default', ...names])];
+    return new vm.SyntheticModule(keys, function () { const was = env.linking; env.linking = !broken('w9dj-link-reads'); try { for (const key of keys) this.setExport(key, linked.get(key)); } finally { env.linking = was; } }, { context: host.ctx, identifier: `node:${key}` });
   }
   // (lane w9cs) a name the module's evaluation reads that no scope declares and the sandbox does not give: wherever the
   // module loads, its host set the name, so the name is the world's (exec/run.mjs loadDefining does the same for the pair
@@ -1902,8 +1938,9 @@ function taintedNames(sf, faked, worldName = null) { // worldName(identifier) ->
   for (const st of sf.statements) {
     if (!ts.isImportDeclaration(st) || !ts.isStringLiteralLike(st.moduleSpecifier) || !faked.has(st.moduleSpecifier.text) || quietModule(st.moduleSpecifier.text) || !st.importClause || st.importClause.isTypeOnly) continue;
     const kind = faked.kindOf?.(st.moduleSpecifier.text) ?? 'package', spec = st.moduleSpecifier.text;
-    const c = st.importClause; if (c.name) add(c.name.text, kind, spec);
-    const nb = c.namedBindings; if (nb && ts.isNamespaceImport(nb)) add(nb.name.text, kind, spec); if (nb && ts.isNamedImports(nb)) for (const el of nb.elements) if (!el.isTypeOnly) add(el.name.text, kind, spec);
+    const own = (name) => builtinItself(spec) && pureMember(spec, name); // (lane hs-builtin-class) a binding linked as Node's own value taints nothing
+    const c = st.importClause; if (c.name && !own('default')) add(c.name.text, kind, spec);
+    const nb = c.namedBindings; if (nb && ts.isNamespaceImport(nb) && !own('default')) add(nb.name.text, kind, spec); if (nb && ts.isNamedImports(nb)) for (const el of nb.elements) if (!el.isTypeOnly && !own((el.propertyName ?? el.name).text)) add(el.name.text, kind, spec);
   }
   let hitSpec = null; // (lane w9ev) the package of the tainted name an initialiser mentions, set by `mentions`, read by the loop below
   const loaderName = (n) => ts.isIdentifier(n) && LOADER_NAMES.has(n.text) && (n.text === '__dirname' || n.text === '__filename') && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n);
@@ -1915,13 +1952,22 @@ function taintedNames(sf, faked, worldName = null) { // worldName(identifier) ->
   // `document.title`: platformRead) is a read the load's answers restate (loadAsk): a constant made from such reads alone is
   // of its own kind (RESTATED), answered by the load's stubs, never a world value the stubs miss; any other world name wins
   let restated = false;
-  const mentions = (node) => { let hit = null; hitSpec = null; restated = false; const w = (n) => { if (hit || ts.isFunctionLike(n) || ts.isClassLike(n)) return; if (ts.isIdentifier(n) && tainted.has(n.text) && !memberName(n)) { if (kinds.get(n.text) === RESTATED) restated = true; else { hit = kinds.get(n.text) ?? 'package'; hitSpec = specs.get(n.text) ?? null; } } else if (loaderName(n)) hit = 'loader'; else if (worldName && ts.isIdentifier(n) && !memberName(n) && !bindsName(n) && !envRead(n)) { const k = worldName(n); if (k && platformRead(n)) restated = true; else if (k && !realmRead(n)) hit = k; else ts.forEachChild(n, w); } else ts.forEachChild(n, w); }; if (node) w(node); return hit ?? (restated ? RESTATED : null); };
+  const mentions = (node) => { let hit = null; hitSpec = null; restated = false; const w = (n) => { if (hit || ts.isFunctionLike(n) || ts.isClassLike(n) || typeNode(n)) return; if (ts.isIdentifier(n) && tainted.has(n.text) && !memberName(n)) { if (kinds.get(n.text) === RESTATED) restated = true; else { hit = kinds.get(n.text) ?? 'package'; hitSpec = specs.get(n.text) ?? null; } } else if (loaderName(n)) hit = 'loader'; else if (worldName && ts.isIdentifier(n) && !memberName(n) && !bindsName(n) && !envRead(n)) { const k = worldName(n); if (k && platformRead(n)) restated = true; else if (k && !realmRead(n)) hit = k; else ts.forEachChild(n, w); } else ts.forEachChild(n, w); }; if (node) w(node); return hit ?? (restated ? RESTATED : null); };
   for (let grew = true; grew;) { grew = false; for (const st of sf.statements) if (ts.isVariableStatement(st)) for (const d of st.declarationList.declarations) if (ts.isIdentifier(d.name) && !tainted.has(d.name.text)) { const k = mentions(d.initializer); if (k) { add(d.name.text, k, hitSpec); grew = true; } } }
   return tainted;
 }
 // (lane w9dr) a global read as the object of a member its model does not answer (`Math.PI`, `Math['floor']`, `Date.UTC`):
 // the realm's own value, handed on by the sandbox untouched (world.mjs realmMember)
 const realmRead = (n) => { const p = n.parent; if (!p || p.expression !== n) return false; const m = ts.isPropertyAccessExpression(p) ? p.name.text : ts.isElementAccessExpression(p) && ts.isStringLiteralLike(p.argumentExpression) ? p.argumentExpression.text : null; return m !== null && realmMember(n.text, m); };
+// (lane hs-builtin-class, design/hs-builtin-class-type-names.md) a type the initialiser names (`[...] as const satisfies
+// ReadonlyArray<keyof T>`, `new Map<string, Job>()`): erased by the compiler, no value read at load.
+// LEAN_BREAK=hs-builtin-class-type-names: a type's names are read as values, as before
+const typeNode = (n) => n.kind >= ts.SyntaxKind.FirstTypeNode && n.kind <= ts.SyntaxKind.LastTypeNode && !broken('hs-builtin-class-type-names');
+// (lane hs-builtin-class) the names a file's import and export declarations take from a module by name
+const importedNames = (sf, spec) => { const out = []; for (const st of sf?.statements ?? []) { if (!st.moduleSpecifier || st.moduleSpecifier.text !== spec) continue; const b = st.importClause?.namedBindings ?? st.exportClause; if (b && (ts.isNamedImports(b) || ts.isNamedExports(b))) for (const e of b.elements) out.push((e.propertyName ?? e.name).text); } return out; };
+// (lane hs-builtin-class) the name an import declaration's binding takes from its module: a specifier's own name, `default`
+// for a default or a namespace import (the module's object)
+const importedName = (d) => (d && (ts.isImportSpecifier(d) || ts.isExportSpecifier(d)) ? (d.propertyName ?? d.name).text : 'default');
 // a use of a value that runs a trap when it runs (a callee, a member's object, `new`'s target, a tag): a trace entry
 // (lane w9g9, design/w9g9-jsx-tag.md) a component named as a JSX tag (`<Minus />`, `</Minus>`): the sandbox's JSX runtime
 // names it in the element tree and never reads it as a value (run.mjs jsxValue: a fake tag is its path, a component is
@@ -2212,7 +2258,8 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
             let target = null; try { target = checker.getAliasedSymbol(sym); } catch { target = null; }
             const targets = (target?.declarations ?? []);
             const surface = spec !== null && !faked.has(spec) && !targets.length ? surfaceOf(spec, f) : null;
-            if (spec !== null && (faked.has(spec) || surface?.package)) { const kind = loaded.kinds?.get(spec) ?? surface?.kind ?? 'package'; if (!member && !trapUse(n) && !quietModule(spec)) note(`${/^[aeiou]/.test(kindText(kind)) ? 'an' : 'a'} ${kindText(kind)} binding \`${n.text}\` is read without a trap (${at(n)})`, faked.has(spec) && (kind === 'package' || kind === 'undeclared') ? [spec] : atFileLoad(spec, f)); } // (lane w9cs) a module the world answers, by its kind; a stub at load restates a package's (w9cq), not a build output's
+            if (spec !== null && builtinItself(spec) && pureMember(spec, importedName(imp))) { /* (lane hs-builtin-class) Node's own value, linked as itself: no world read */ }
+            else if (spec !== null && (faked.has(spec) || surface?.package)) { const kind = loaded.kinds?.get(spec) ?? surface?.kind ?? 'package'; if (!member && !trapUse(n) && !quietModule(spec)) note(`${/^[aeiou]/.test(kindText(kind)) ? 'an' : 'a'} ${kindText(kind)} binding \`${n.text}\` is read without a trap (${at(n)})`, faked.has(spec) && (kind === 'package' || kind === 'undeclared') ? [spec] : atFileLoad(spec, f)); } // (lane w9cs) a module the world answers, by its kind; a stub at load restates a package's (w9cq), not a build output's
             else if (surface?.builtin) { if (!member && !trapUse(n)) note(`a ${surface.builtin} binding \`${n.text}\` is read without a trap (${at(n)})`, null); }
             else if (!targets.length) { if (!member) note(`an import lean cannot follow: \`${n.text}\` (${at(n)})${surface?.why && !broken('reach-reason') ? `: ${surface.why}` : ''}`, null); }
             else for (const d of targets) {
@@ -2402,8 +2449,9 @@ function graphWorld(loaded, sources, runner = new Set()) {
     const fakedSpecifier = (n) => n && ts.isStringLiteralLike(n) && faked.has(n.text);
     for (const st of sf.statements) {
       if (ts.isImportDeclaration(st) && fakedSpecifier(st.moduleSpecifier) && st.importClause) {
-        const c = st.importClause; if (c.name) tainted.add(c.name.text);
-        const nb = c.namedBindings; if (nb && ts.isNamespaceImport(nb)) tainted.add(nb.name.text); if (nb && ts.isNamedImports(nb)) for (const el of nb.elements) tainted.add(el.name.text);
+        const own = (name) => builtinItself(st.moduleSpecifier.text) && pureMember(st.moduleSpecifier.text, name); // (lane hs-builtin-class) Node's own value: no handle
+        const c = st.importClause; if (c.name && !own('default')) tainted.add(c.name.text);
+        const nb = c.namedBindings; if (nb && ts.isNamespaceImport(nb) && !own('default')) tainted.add(nb.name.text); if (nb && ts.isNamedImports(nb)) for (const el of nb.elements) if (!own((el.propertyName ?? el.name).text)) tainted.add(el.name.text);
       }
       if (ts.isExportDeclaration(st) && fakedSpecifier(st.moduleSpecifier)) out.push(`re-exports ${st.moduleSpecifier.text} (${where})`);
     }

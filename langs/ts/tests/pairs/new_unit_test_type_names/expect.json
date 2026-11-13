@@ -1,0 +1,8 @@
+{
+ "why": "lane hs-builtin-class (design/hs-builtin-class-type-names.md): a type named in a module constant's initialiser (`['id', 'name'] as const satisfies ReadonlyArray<keyof Row>`, `{ cost: 10 } as Readonly<Partial<Record<keyof Row, number>>>`) is erased by the compiler, so it reads no value at load: the constant is the program's own and a read of it without a trap is no world read (new-unit.mjs taintedNames). Before (bbedc795d5) the type's name was read as a global the host bridges (world.mjs globalKind `bridge`), so selectOf and limitOf were refused: the unit's reach: a bridge global binding `COLUMNS` (`LIMITS`) is read without a trap. Counter-case: stamps.ts's constant of the same shape whose value reads the clock at load stays refused (a host global binding `STAMPS` is read without a trap). LEAN_BREAK=hs-builtin-class-type-names: selectOf and limitOf refused again.",
+ "candidateOnly": [
+  { "file": "candidate.ts", "unit": "selectOf", "verdict": "NEW", "project": true, "records": [ { "kind": "new:proposed-test", "dialect": "vitest", "check": { "failed": 0, "world": 0 } } ] },
+  { "file": "candidate.ts", "unit": "limitOf", "verdict": "NEW", "project": true, "records": [ { "kind": "new:proposed-test", "dialect": "vitest", "check": { "failed": 0, "world": 0 } } ] },
+  { "file": "stamps.ts", "unit": "stampsWith", "verdict": "NEW", "project": true, "records": [ { "kind": "new:coverage", "reason": "a host global binding `STAMPS` is read without a trap" } ], "absent": [ "new:proposed-test" ] }
+ ]
+}
