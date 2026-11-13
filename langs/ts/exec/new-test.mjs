@@ -913,11 +913,16 @@ export function loadsOf(c, dialect, mocks = false) { // `mocks` (lane hs-runner-
   if (!resumeReach(g.load, clockBound(REACH_RESUME_MS).over) && !(packageFree(g.load) && c.load?.answers?.length)) return null;
   const plain = dialect === 'node:test' || dialect === 'mocha';
   const specs = new Set();
-  for (const [e, s] of g.load.notes) { const m = /^names ([A-Za-z_$][\w$]*) \(/.exec(e); if (m && stubbedByName(m[1])) continue; if (!s) return null; if (plain && m && LOADER_PLACE.has(m[1])) return null; /* (lane hs-newcode-load) a file's own place, which node:test's and mocha's ES modules do not name */ for (const x of s) if (!ofRunner(`module:${x}`, c.runner)) specs.add(x); } // every entry of the reach, the shown three and the rest (new-unit.mjs unitWorld); (lane w9cs3) a runner's own module is the runner's, never a stub
+  for (const [e, s] of g.load.notes) { const m = /^names ([A-Za-z_$][\w$]*) \(/.exec(e); if (m && stubbedByName(m[1])) continue; if (!s) return null; if (g.load.ranOnly?.has(e) && (!c.dynamicImports || c.dynamicImports.load || c.dynamicImports.call)) return null; /* (lane hs-newunit-world3) a computed import of the reach: answered only where no dynamic import ran (new-unit.mjs unitWalk ranOnly) */ if (plain && m && LOADER_PLACE.has(m[1])) return null; /* (lane hs-newcode-load) a file's own place, which node:test's and mocha's ES modules do not name */ for (const x of s) if (!ofRunner(`module:${x}`, c.runner)) specs.add(x); } // every entry of the reach, the shown three and the rest (new-unit.mjs unitWorld); (lane w9cs3) a runner's own module is the runner's, never a stub
   // a package's member the call read and lean answered with a handle (an enum's member, a class read as a value): the
   // package is stubbed at load too, and the stub's handle answers the read
   for (const a of c.world.answers ?? []) { const spec = heldRead(a, g.load.links); if (spec && !ofRunner(`module:${spec}`, c.runner)) specs.add(spec); }
   if (plain && specs.size && !mocks) return null; // a package's stub needs the runner's module mock
+  // (lane hs-newunit-world3, design/hs-newunit-world3.md) a reach whose every entry is answered and none needs a package's
+  // stub (a file's own place, a constant of it, a computed import that never ran): nothing to stub at load, and nothing
+  // the entries name refuses the case (worldOf reads an empty set so). LEAN_BREAK=hs-newunit-world3-empty-loads: no load
+  // stubs, so each entry refuses the case, as before
+  if (!specs.size && !c.load?.answers?.length && g.load.notes.size && !broken('hs-newunit-world3-empty-loads')) return specs;
   return specs.size || c.load?.answers?.length ? specs : null;
 }
 // the package a read answered with a handle belongs to (a package the run linked), or null

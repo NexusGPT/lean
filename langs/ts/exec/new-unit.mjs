@@ -611,6 +611,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
         Object.defineProperty(meta, 'env', { get() { throw new LoadFailure(new Error(`import.meta.env is build-injected in ${abs}`), { environmentClass: 'build-injected env' }); } });
       },
       async importModuleDynamically(specifier) {
+        if (env.loading) env.dynamicAtLoad = (env.dynamicAtLoad ?? 0) + 1; else env.dynamicCalls = (env.dynamicCalls ?? 0) + 1; // (lane hs-newunit-world3) a dynamic import that ran, at load or in the call (callHits, withDriveReach)
         const dep = await link(specifier, mod);
         if (dep.status === 'unlinked') await dep.link(link);
         // (lane hs-load-files, design/hs-load-files.md) under the runner's model (`extra.modules`: a test file's run) a module
@@ -1165,10 +1166,11 @@ class DriveHits extends Set {
   constructor(env) { super(); this.env = env; this.by = new Map(); }
   add(k) { const d = this.env.answerDrive ?? ''; let s = this.by.get(k); if (!s) this.by.set(k, (s = new Set())); s.add(d); return super.add(k); }
 }
-function callHits(env) { env.answerDrive = undefined; return broken('hs-newunit-world3-drive-reach') ? new Set() : new DriveHits(env); }
+function callHits(env) { env.answerDrive = undefined; env.dynamicCalls = 0; return broken('hs-newunit-world3-drive-reach') ? new Set() : new DriveHits(env); }
 function withDriveReach(env, newProbes, c) {
   const h = env.siteState?.hits;
   if (newProbes && h instanceof DriveHits && Array.isArray(c.reached)) Object.defineProperty(c, 'reachedIn', { value: new Map(c.reached.map((t) => [t, [...(h.by.get(t) ?? [''])]])) });
+  if (newProbes && h instanceof DriveHits) Object.defineProperty(c, 'dynamicImports', { value: { load: env.dynamicAtLoad ?? 0, call: env.dynamicCalls ?? 0 } }); // (lane hs-newunit-world3) the dynamic imports that ran: read by new-test.mjs loadsOf for a computed one of the reach
   return c;
 }
 function caseRecord({ i, step, shown, env, observation, decl, threw, thenable, sync, world, answers, graph, requests, callbacks }) {
@@ -2144,6 +2146,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
   // (`resume(over)`, new-test.mjs loadsOf): past the file bound and the owner bound, to its end or until the writer's own
   // bound (`over`) says stop. The entries shown stay the first three. LEAN_BREAK=w9ds-reach-resume: no walk is resumed
   const note = (entry, specs) => { if (out.length < 3) out.push(entry); const was = notes.has(entry) ? notes.get(entry) : []; notes.set(entry, was && specs ? [...new Set([...was, ...specs])] : null); if (!notes.get(entry) && !STUB_NAMES.test(entry)) open = false; };
+  const ranOnly = new Set(); // (lane hs-newunit-world3) entries answered only where no dynamic import ran
   let open = !broken('w9cq-load-stubs'), past = null, capped = false, lifted = null; const read = new Set(); // the files whose owners the walk read; `lifted`: the writer's bound of a resumed walk
   const full = () => { if (out.length < 3) return false; past ??= { walked: walked.size, files: new Set(read) }; return !open || capped; };
   // (lane w9ds, design/w9ds-reach-resume.md) past the first three entries the walk reads only files it had read, up to
@@ -2285,7 +2288,13 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
       if (unloaded(f) && atLoad(n)) return; // (lane w9ex) the file's load-time code (a heritage clause, a decorator, a static initialiser, a top-level statement): never run under the unit
       if (ts.isCallExpression(n) && n.expression.kind === ts.SyntaxKind.ImportKeyword) { // (lane w9er) a literal specifier: the module a static import of it is (dynamicImport); a computed one, or under the break, refused as before
         const arg = n.arguments[0], spec = arg && ts.isStringLiteralLike(arg) ? arg.text : null;
-        if (broken('w9er-dynamic-import') || spec === null) note(`imports a module ${spec === null ? 'whose name is computed' : 'dynamically'} (${at(n)})`, null);
+        // (lane hs-newunit-world3, design/hs-newunit-world3.md) a computed specifier the walk cannot follow is an unknown only
+        // where it runs: lean's loader sees every dynamic import that runs (importModuleDynamically), at load or in the call,
+        // so the entry closes the load stubs only for a case whose load or call ran one (new-test.mjs loadsOf `ranOnly`); in a
+        // method the unit never runs (a registry's loader of plugins), it names nothing the case met.
+        // LEAN_BREAK=hs-newunit-world3-computed-import: it closes the load stubs, as before
+        if (spec === null && !broken('w9er-dynamic-import') && !broken('hs-newunit-world3-computed-import')) { const e = `imports a module whose name is computed (${at(n)})`; ranOnly.add(e); note(e, []); }
+        else if (broken('w9er-dynamic-import') || spec === null) note(`imports a module ${spec === null ? 'whose name is computed' : 'dynamically'} (${at(n)})`, null);
         else dynamicImport(n, spec, f);
       }
       if (ts.isIdentifier(n) && !bindsName(n) && !inType(n)) {
@@ -2342,7 +2351,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
   // FIRST_UNREAD until then, and the resume records where the draws' bound stopped the first stretch (`readOn`, read by
   // the load that resumed and by every wrap after it); the wrap that resumed reads its entries again, in place
   const entriesOf = () => [...new Set(out), ...(early ? [FIRST_UNREAD] : [])];
-  const raw = { entries: entriesOf(), notes, loadSpecs, get complete() { return open && !capped; }, get early() { return early; }, readOn: null, resume: null, closedBy: null };
+  const raw = { entries: entriesOf(), notes, ranOnly, loadSpecs, get complete() { return open && !capped; }, get early() { return early; }, readOn: null, resume: null, closedBy: null };
   raw.resume = capped && (open || early) && !broken('w9ds-reach-resume') ? (over) => { const stopped = early ? cappedAt : null; lifted = over; capped = false; early = false; walkOn(); raw.resume = null; raw.entries = entriesOf(); if (stopped) raw.readOn = { stopped, whole: !capped }; return open && !capped; } : null; // (lane w9dy2) `readOn`: where the draws' bound stopped the first stretch, and whether the writer read it to its end
   // (lane w9do rule 1) the requests that closed the load stubs, kept beside the entries whenever an entry rests on the load,
   // so a refusal on any entry names them (new-test.mjs worldOf): the load's own requests (loadAsk), every entry of the reach
@@ -2359,7 +2368,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
 // early) and the load's closers (`closedBy`, read when read: lane w9ei), so a wrap after a resume sees the walk as read on; the wrap that
 // resumes reads the walk's entries again in place and takes its `readOn`
 export function wrapWalk(w, loaded) { // exported for tests/new-unit-test.mjs (w9dv-resume-wraps)
-  const r = withLoad([...w.entries], { notes: w.notes, loadSpecs: w.loadSpecs, loaded, complete: w.complete, early: w.early,
+  const r = withLoad([...w.entries], { notes: w.notes, ranOnly: w.ranOnly, loadSpecs: w.loadSpecs, loaded, complete: w.complete, early: w.early,
     resume: w.resume ? (over) => { const ok = w.resume || broken('w9dv-resume-wraps') ? w.resume(over) : w.complete; r.length = 0; r.push(...w.entries); if (w.readOn && r.load) r.load.readOn = w.readOn; return ok; } : null }); // the raw resume runs once per unit and nulls itself: a wrap made before another wrap resumed it reads the walk as read on (LEAN_BREAK=w9dv-resume-wraps: it calls the resume again, as before the fix)
   if (w.readOn && r.load) r.load.readOn = w.readOn;
   // (lane w9ei, design/w9ei-reach-resume-budget.md) the closers read when the writer reads them, so after the resume
@@ -2440,10 +2449,10 @@ const loadNamed = (asked, ask) => (ask && !ask.specs && ask.closed.length && !br
 // and the module bindings that hold a world handle; kept beside the entries (the array is what every reader reads)
 // (lane w9ds) `resume`: a walk a bound stopped with every entry so far answered; its `load` says `complete: false` until the
 // writer reads it on (resumeReach), and nothing reads its notes before then
-function withLoad(entries, { notes, loadSpecs, loaded, complete, resume = null, early = false }) {
+function withLoad(entries, { notes, ranOnly = null, loadSpecs, loaded, complete, resume = null, early = false }) {
   if ((broken('w9cq-load-stubs') && !early) || (!complete && !resume)) return entries;
   let held = null;
-  Object.defineProperty(entries, 'load', { value: { notes, loadSpecs, links: loaded.links ?? new Map(), get held() { held ??= loaded.held ? loaded.held() : new Map(); return held; }, complete, resume, ...(early ? { early: true } : {}), fakes: [...(loaded.fakes ?? [])] }, enumerable: false }); // (lane w9ek rule 2) `fakes`: the packages the load linked as fakes, read by new-test.mjs worldOf
+  Object.defineProperty(entries, 'load', { value: { notes, ...(ranOnly?.size ? { ranOnly } : {}), loadSpecs, links: loaded.links ?? new Map(), get held() { held ??= loaded.held ? loaded.held() : new Map(); return held; }, complete, resume, ...(early ? { early: true } : {}), fakes: [...(loaded.fakes ?? [])] }, enumerable: false }); // (lane w9ek rule 2) `fakes`: the packages the load linked as fakes, read by new-test.mjs worldOf
   return entries;
 }
 // (lane w9ds) a reach read whole: at once, or by resuming the walk once (the outcome kept on the reach, so every case of the

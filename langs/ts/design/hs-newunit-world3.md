@@ -57,3 +57,15 @@ same path, so the entry names no world value and closes nothing. What the code d
 request of its own, judged as before (hs-load-files: a project file is the file itself; a stat's mtime is drawn).
 LEAN_BREAK=hs-newunit-world3-loader-consts. Pair new_unit_test_loader_consts (red on aa6cd48c6d: "a loader binding
 `manifestPath` ...; the load stubs are closed by: a loader binding `APP_DIR` ..."); both texts pass in real vitest 3.2.
+
+## 5. A computed dynamic import closes the load stubs only where one ran (new-unit.mjs unitWalk ranOnly, importModuleDynamically; new-test.mjs loadsOf)
+
+The walk cannot follow `import(computed)` (n8n's `ModuleRegistry.loadModules` imports plugin entry files by name), so it noted
+an entry with no package, which closed the load stubs for every case of any unit whose reach holds the class. lean's loader
+sees each dynamic import that runs (importModuleDynamically): it now counts them at load and in the call (reset with the
+call's hits, kept on the case as `dynamicImports`), the walk's entry is answered (`ranOnly`), and loadsOf refuses the case only
+where its load or call ran a dynamic import (a case with no count is refused, as before). The unit's own runs are the
+evidence: a method it never ran imported nothing. With it, loadsOf returns the empty set (no stub needed, nothing refused)
+for a reach whose every entry is answered without a package, where it returned null and worldOf refused the entries all the
+same (a gap hs-newcode-load's placeOf entries had too). LEAN_BREAK=hs-newunit-world3-computed-import,
+hs-newunit-world3-empty-loads. Pair new_unit_test_computed_import.
