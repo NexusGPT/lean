@@ -560,7 +560,8 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
       let stateName = probed ? newProbes.stateName : '__lean_site'; while (!probed && src.includes(stateName)) stateName += '_';
       const sites = [];
       const before = [...(marked ? [statementMarks(ts, abs, sites, stateName)] : []), ...(probed ? [branchMarks(newProbes.entry.table, newProbes.abs, newProbes.stateName, newProbes.entry.reach), ...(newProbes.entry.meets?.length && !broken('hs-member-search-meet-marks') ? [meetMarks(newProbes.entry.meets, newProbes.abs, newProbes.stateName)] : [])] : [])]; // the unit's marks in lane B's order (run.mjs compileWithSites): the statements, its branches, then (lane hs-member-search) its meet sites, so its draws and the search record the pairs its gates did not meet (searchMeets); LEAN_BREAK=hs-member-search-meet-marks: no meet ever recorded on the writer's path, as before
-      const emit = (module, fileName = abs) => { sites.length = 0; return ts.transpileModule(src, { compilerOptions: { ...compile, module }, fileName, ...(before.length ? { transformers: { before } } : {}) }).outputText; };
+      const ranKeys = []; if (marked && !broken('hs-newunit-world3-ran-functions')) before.push(ranMarks(ranKeys, stateName, path.resolve(abs))); // (lane hs-newunit-world3 rule 7) the functions the run enters, marked last (on the original nodes)
+      const emit = (module, fileName = abs) => { sites.length = 0; ranKeys.length = 0; return ts.transpileModule(src, { compilerOptions: { ...compile, module }, fileName, ...(before.length ? { transformers: { before } } : {}) }).outputText; };
       // (lane w9ea, design/w9ea-loader-failures.md) a file whose module format is CommonJS (moduleFormat: its extension,
       // else the nearest package.json `type`) and whose code uses the wrapper's names (`require`, `module.exports`,
       // `exports.x`) is read in its own format: TypeScript's CommonJS emit inside an ES module that links each literal
@@ -597,10 +598,10 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
       // decorators are observed but cannot replace the code being checked
       js = js.replace(/var __decorate = \(this && this\.__decorate\) \|\| function \(decorators, target, key, desc\) \{[\s\S]*?\n\};/,
         'var __decorate = function (decorators, target, key, desc) { var c = arguments.length, r = c < 3 ? target : desc === null ? Object.getOwnPropertyDescriptor(target, key) : desc; for (var i = decorators.length - 1; i >= 0; i--) { var d = decorators[i]; if (d) { try { c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key); } catch (e) { if (!(e && e.__isFake)) throw e; } } } return r; };');
-      compiled = { js, unitSlot, awaitFlag, commonjs, wrapper: !!wrapper, sf: ts.createSourceFile(abs, js, ts.ScriptTarget.Latest, true), ...(marked ? { marks: { src, sites, stateName } } : {}) };
+      compiled = { js, unitSlot, awaitFlag, commonjs, wrapper: !!wrapper, sf: ts.createSourceFile(abs, js, ts.ScriptTarget.Latest, true), ...(marked ? { marks: { src, sites, stateName, ranKeys } } : {}) };
       sources.set(abs, compiled);
     }
-    if (compiled.marks) { noteSource(abs, compiled.marks.src); env.siteState.files[abs] = compiled.marks.sites; ctxGlobal[compiled.marks.stateName] = env.siteState; } // the marks' state on this load's sandbox; the members each statement calls (called.mjs)
+    if (compiled.marks) { noteSource(abs, compiled.marks.src); env.siteState.files[abs] = compiled.marks.sites; ctxGlobal[compiled.marks.stateName] = env.siteState; if (compiled.marks.ranKeys?.length) { env.siteState.ran ??= new Set(); (env.siteState.fnKeys ??= new Map()).set(path.resolve(abs), new Set(compiled.marks.ranKeys)); } } // the marks' state on this load's sandbox; the members each statement calls (called.mjs)
     if (compiled.wrapper) noteWorld(env, 'loader', '__dirname', 'load', 'repository');
     noteGuards(abs, activeReading, virtualFiles.has(abs) ? null : env.environmentDid); // (lane w9dl) a compiled file's guards on this load's record
     const mod = new vm.SourceTextModule(compiled.js, {
@@ -1157,6 +1158,32 @@ function timersOf(env, observation, requests) {
   const from = timersFrom.get(observation);
   return { from, pending: queue.map((e) => ({ kind: e.kind, at: e.due - from, ...(e.interval ? { interval: e.interval } : {}), ...(e.turn ? { turn: true } : {}) })) };
 }
+// (lane hs-newunit-world3, design/hs-newunit-world3.md rule 7) the functions of a file the writer's loader runs, each marked
+// at its body's start: `<state>.ran.add(key)` (the marks' state, env.siteState), the key the body's place in the file's text
+// (`fnKey`: line, column and its first characters, the same the reach walk computes on the checker's text), every key the
+// emit marked kept beside the file's sites (`keys`). A reach entry inside a function no run entered names nothing the case
+// met (new-test.mjs loadsOf); an entry whose function the loader never marked keeps its stop.
+export function fnKey(sf, body) { const pos = body.getStart(sf), lc = sf.getLineAndCharacterOfPosition(pos); return `${lc.line + 1}:${lc.character}:${sf.text.slice(pos, pos + 24)}`; }
+function ranMarks(keys, stateName, file) {
+  return (context) => {
+    const f = context.factory;
+    const add = (k) => f.createLogicalAnd(f.createPropertyAccessExpression(f.createIdentifier(stateName), 'ran'), f.createCallExpression(f.createPropertyAccessExpression(f.createPropertyAccessExpression(f.createIdentifier(stateName), 'ran'), 'add'), undefined, [f.createStringLiteral(`${file}|${k}`)]));
+    return (sf) => {
+      const osf = ts.getOriginalNode(sf); // the file as read (an earlier transformer may have updated the node)
+      const visit = (node) => {
+        const out = ts.visitEachChild(node, visit, context);
+        const o = ts.getOriginalNode(node);
+        if (!ts.isFunctionLike(out) || !out.body || !o || !o.body || o.body.pos < 0 || o.getSourceFile?.() !== osf) return out;
+        let k; try { k = fnKey(osf, o.body); } catch { return out; }
+        keys.push(k);
+        if (ts.isBlock(out.body)) { const body = f.updateBlock(out.body, [f.createExpressionStatement(add(k)), ...out.body.statements]); return ts.isArrowFunction(out) ? f.updateArrowFunction(out, out.modifiers, out.typeParameters, out.parameters, out.type, out.equalsGreaterThanToken, body) : ts.isFunctionDeclaration(out) ? f.updateFunctionDeclaration(out, out.modifiers, out.asteriskToken, out.name, out.typeParameters, out.parameters, out.type, body) : ts.isFunctionExpression(out) ? f.updateFunctionExpression(out, out.modifiers, out.asteriskToken, out.name, out.typeParameters, out.parameters, out.type, body) : ts.isMethodDeclaration(out) ? f.updateMethodDeclaration(out, out.modifiers, out.asteriskToken, out.name, out.questionToken, out.typeParameters, out.parameters, out.type, body) : ts.isConstructorDeclaration(out) ? f.updateConstructorDeclaration(out, out.modifiers, out.parameters, body) : ts.isGetAccessorDeclaration(out) ? f.updateGetAccessorDeclaration(out, out.modifiers, out.name, out.parameters, out.type, body) : ts.isSetAccessorDeclaration(out) ? f.updateSetAccessorDeclaration(out, out.modifiers, out.name, out.parameters, body) : (keys.pop(), out); }
+        if (ts.isArrowFunction(out)) return f.updateArrowFunction(out, out.modifiers, out.typeParameters, out.parameters, out.type, out.equalsGreaterThanToken, f.createParenthesizedExpression(f.createCommaListExpression([add(k), out.body])));
+        keys.pop(); return out;
+      };
+      return ts.visitNode(sf, visit);
+    };
+  };
+}
 // (lane hs-newunit-world3, design/hs-newunit-world3.md) the statements a case completes, each with where it completed them:
 // the call itself ('') or a drive of a function the unit handed out (`drive#<k>`, the tag fake.mjs driveOf sets when the
 // drive draws its first argument). A drive the writer sets aside (new-test.mjs stubRunView: a function a stub runs, or one
@@ -1170,6 +1197,7 @@ function callHits(env) { env.answerDrive = undefined; env.dynamicCalls = 0; retu
 function withDriveReach(env, newProbes, c) {
   const h = env.siteState?.hits;
   if (newProbes && h instanceof DriveHits && Array.isArray(c.reached)) Object.defineProperty(c, 'reachedIn', { value: new Map(c.reached.map((t) => [t, [...(h.by.get(t) ?? [''])]])) });
+  if (env.siteState?.ran && env.siteState.fnKeys) Object.defineProperty(c, 'ranFunctions', { value: { ran: env.siteState.ran, keys: env.siteState.fnKeys } }); // (lane hs-newunit-world3 rule 7) the functions the env's load and calls entered (a union: never fewer than the case's own)
   if (newProbes && h instanceof DriveHits) Object.defineProperty(c, 'dynamicImports', { value: { load: env.dynamicAtLoad ?? 0, call: env.dynamicCalls ?? 0 } }); // (lane hs-newunit-world3) the dynamic imports that ran: read by new-test.mjs loadsOf for a computed one of the reach
   return c;
 }
@@ -2150,7 +2178,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
   // walk so stopped while every entry so far is answered keeps where it stopped, and the writer resumes it after the draws
   // (`resume(over)`, new-test.mjs loadsOf): past the file bound and the owner bound, to its end or until the writer's own
   // bound (`over`) says stop. The entries shown stay the first three. LEAN_BREAK=w9ds-reach-resume: no walk is resumed
-  const note = (entry, specs) => { if (out.length < 3) out.push(entry); const was = notes.has(entry) ? notes.get(entry) : []; notes.set(entry, was && specs ? [...new Set([...was, ...specs])] : null); if (!notes.get(entry) && !STUB_NAMES.test(entry)) open = false; };
+  const note = (entry, specs) => { const k = fnOfNode(lastAt); if (!fnOf.has(entry)) fnOf.set(entry, new Set()); fnOf.get(entry).add(k); if (out.length < 3) out.push(entry); const was = notes.has(entry) ? notes.get(entry) : []; notes.set(entry, was && specs ? [...new Set([...was, ...specs])] : null); if (!notes.get(entry) && !STUB_NAMES.test(entry) && !([...fnOf.get(entry)].every((x) => x !== '') && !broken('hs-newunit-world3-ran-functions'))) open = false; }; // (lane hs-newunit-world3 rule 7) an entry inside function bodies alone may be answered per case (loadsOf neverRan): the walk reads on
   const ranOnly = new Set(); // (lane hs-newunit-world3) entries answered only where no dynamic import ran
   let open = !broken('w9cq-load-stubs'), past = null, capped = false, lifted = null; const read = new Set(); // the files whose owners the walk read; `lifted`: the writer's bound of a resumed walk
   const full = () => { if (out.length < 3) return false; past ??= { walked: walked.size, files: new Set(read) }; return !open || capped; };
@@ -2174,7 +2202,9 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
   const worldName = (n) => { let sym; try { sym = checker.getSymbolAtLocation(n); } catch { sym = undefined; } if (sym && !ambientOnly(sym)) return null; const k = globalKind(n.text); return k === 'host' || k === 'platform' || k === 'bridge' ? k : null; };
   const taintOf = (f) => { if (!taints.has(f)) taints.set(f, taintedNames(f, fakedIn(f), worldName)); return taints.get(f); };
   const out = [], walked = new Set(), roots = new Set(), files = new Set();
-  const at = (n) => `${path.basename(n.getSourceFile().fileName)}:${n.getSourceFile().getLineAndCharacterOfPosition(n.getStart()).line + 1}`;
+  let lastAt = null; const fnOf = new Map(); // (lane hs-newunit-world3 rule 7) each entry's places: the function body holding the node it names ('' at load-time code)
+  const fnOfNode = (n) => { for (let p = n?.parent; p && !ts.isSourceFile(p); p = p.parent) if (ts.isFunctionLike(p) && p.body && n.pos >= p.body.pos) { try { return `${path.resolve(p.getSourceFile().fileName)}|${fnKey(p.getSourceFile(), p.body)}`; } catch { return ''; } } return ''; };
+  const at = (n) => { lastAt = n; return `${path.basename(n.getSourceFile().fileName)}:${n.getSourceFile().getLineAndCharacterOfPosition(n.getStart()).line + 1}`; };
   const queue = [];
   const unlinked = unlinkedOf(loaded, start.getSourceFile()); // (lane w9eh) a source file of a package lean faked that the unit's load never linked: no code of it runs
   const loadedAtCall = new Set(); // (lane w9ex) the source files a dynamic import of the reach links when the unit runs it
@@ -2356,7 +2386,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
   // FIRST_UNREAD until then, and the resume records where the draws' bound stopped the first stretch (`readOn`, read by
   // the load that resumed and by every wrap after it); the wrap that resumed reads its entries again, in place
   const entriesOf = () => [...new Set(out), ...(early ? [FIRST_UNREAD] : [])];
-  const raw = { entries: entriesOf(), notes, ranOnly, loadSpecs, get complete() { return open && !capped; }, get early() { return early; }, readOn: null, resume: null, closedBy: null };
+  const raw = { entries: entriesOf(), notes, ranOnly, fnOf, loadSpecs, get complete() { return open && !capped; }, get early() { return early; }, readOn: null, resume: null, closedBy: null };
   raw.resume = capped && (open || early) && !broken('w9ds-reach-resume') ? (over) => { const stopped = early ? cappedAt : null; lifted = over; capped = false; early = false; walkOn(); raw.resume = null; raw.entries = entriesOf(); if (stopped) raw.readOn = { stopped, whole: !capped }; return open && !capped; } : null; // (lane w9dy2) `readOn`: where the draws' bound stopped the first stretch, and whether the writer read it to its end
   // (lane w9do rule 1) the requests that closed the load stubs, kept beside the entries whenever an entry rests on the load,
   // so a refusal on any entry names them (new-test.mjs worldOf): the load's own requests (loadAsk), every entry of the reach
@@ -2373,7 +2403,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
 // early) and the load's closers (`closedBy`, read when read: lane w9ei), so a wrap after a resume sees the walk as read on; the wrap that
 // resumes reads the walk's entries again in place and takes its `readOn`
 export function wrapWalk(w, loaded) { // exported for tests/new-unit-test.mjs (w9dv-resume-wraps)
-  const r = withLoad([...w.entries], { notes: w.notes, ranOnly: w.ranOnly, loadSpecs: w.loadSpecs, loaded, complete: w.complete, early: w.early,
+  const r = withLoad([...w.entries], { notes: w.notes, ranOnly: w.ranOnly, fnOf: w.fnOf, loadSpecs: w.loadSpecs, loaded, complete: w.complete, early: w.early,
     resume: w.resume ? (over) => { const ok = w.resume || broken('w9dv-resume-wraps') ? w.resume(over) : w.complete; r.length = 0; r.push(...w.entries); if (w.readOn && r.load) r.load.readOn = w.readOn; return ok; } : null }); // the raw resume runs once per unit and nulls itself: a wrap made before another wrap resumed it reads the walk as read on (LEAN_BREAK=w9dv-resume-wraps: it calls the resume again, as before the fix)
   if (w.readOn && r.load) r.load.readOn = w.readOn;
   // (lane w9ei, design/w9ei-reach-resume-budget.md) the closers read when the writer reads them, so after the resume
@@ -2454,10 +2484,10 @@ const loadNamed = (asked, ask) => (ask && !ask.specs && ask.closed.length && !br
 // and the module bindings that hold a world handle; kept beside the entries (the array is what every reader reads)
 // (lane w9ds) `resume`: a walk a bound stopped with every entry so far answered; its `load` says `complete: false` until the
 // writer reads it on (resumeReach), and nothing reads its notes before then
-function withLoad(entries, { notes, ranOnly = null, loadSpecs, loaded, complete, resume = null, early = false }) {
+function withLoad(entries, { notes, ranOnly = null, fnOf = null, loadSpecs, loaded, complete, resume = null, early = false }) {
   if ((broken('w9cq-load-stubs') && !early) || (!complete && !resume)) return entries;
   let held = null;
-  Object.defineProperty(entries, 'load', { value: { notes, ...(ranOnly?.size ? { ranOnly } : {}), loadSpecs, links: loaded.links ?? new Map(), get held() { held ??= loaded.held ? loaded.held() : new Map(); return held; }, complete, resume, ...(early ? { early: true } : {}), fakes: [...(loaded.fakes ?? [])] }, enumerable: false }); // (lane w9ek rule 2) `fakes`: the packages the load linked as fakes, read by new-test.mjs worldOf
+  Object.defineProperty(entries, 'load', { value: { notes, ...(ranOnly?.size ? { ranOnly } : {}), ...(fnOf?.size ? { fnOf } : {}), loadSpecs, links: loaded.links ?? new Map(), get held() { held ??= loaded.held ? loaded.held() : new Map(); return held; }, complete, resume, ...(early ? { early: true } : {}), fakes: [...(loaded.fakes ?? [])] }, enumerable: false }); // (lane w9ek rule 2) `fakes`: the packages the load linked as fakes, read by new-test.mjs worldOf
   return entries;
 }
 // (lane w9ds) a reach read whole: at once, or by resuming the walk once (the outcome kept on the reach, so every case of the

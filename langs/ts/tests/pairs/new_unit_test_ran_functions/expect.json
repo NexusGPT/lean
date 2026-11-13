@@ -1,0 +1,7 @@
+{
+ "why": "lane hs-newunit-world3 (design/hs-newunit-world3.md rule 7): an entry of the reach inside a function no run of the case entered names nothing the case met. src/filters.ts passFilter holds `allows` and `resolver: () => lookup` (node:dns's function returned as a value: n8n's passthrough-egress-filter.ts shape, the closer of n8n#42216~h3's chain after rule 6); src/guard.ts reads it beside a decorator of a package the checkout lacks. The writer's loader marks every function body it runs (new-unit.mjs ranMarks): Guard.allowed never enters `resolver`, so 'a builtin module binding `lookup` is read without a trap (filters.ts:5)' closes nothing and allowed gets a test; Guard.resolverName enters it and stays refused. LEAN_BREAK=hs-newunit-world3-ran-functions: allowed refused as before.",
+ "candidateOnly": [
+  { "file": "src/guard.ts", "unit": "Guard.allowed", "verdict": "NEW", "project": true, "records": [ { "kind": "new:proposed-test", "dialect": "vitest", "text": "expect(self.allowed(", "check": { "failed": 0, "world": 0 } } ] },
+  { "file": "src/guard.ts", "unit": "Guard.resolverName", "verdict": "NEW", "project": true, "records": [ { "kind": "new:coverage", "phase": "test", "reason": "a builtin module binding `lookup` is read without a trap (filters.ts:5)" } ] }
+ ]
+}

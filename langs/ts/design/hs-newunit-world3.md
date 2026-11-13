@@ -76,3 +76,18 @@ hs-newunit-world3-empty-loads. Pair new_unit_test_computed_import.
 `Symbol.hasInstance` and `prototype`, both through the fake's traps, and the trace records `get <binding>.prototype`, so the
 read is a request the run sees, as a callee's or a member object's is. The walk's trapUse now holds it.
 LEAN_BREAK=hs-newunit-world3-instanceof. Pair new_unit_test_instanceof (red on 0fe4e0da15).
+
+## 7. An entry inside a function no run entered names nothing the case met (new-unit.mjs ranMarks, fnKey, unitWalk fnOf; new-test.mjs loadsOf neverRan)
+
+Rules 4-6 each moved n8n#42216~h3 one stop, and every stop was the static walk counting code no case ran (a registry's
+plugin loader, a request helper's `instanceof`, a filter's `() => lookup`). The writer's loader now marks every function
+body of a file it marks (statement marks' files: program files, never test modules) with `<state>.ran.add(key)`, the key the
+body's place in the file's text (line, column, first characters; `fnKey`, the same the walk computes on the checker's text),
+and keeps the keys it marked per file (`siteState.fnKeys`). The walk keys each entry by the function bodies holding the
+nodes it names ('' for load-time code). An entry with no package to stub whose every place is a marked function body none
+of the env's runs (its load and calls: a union, never fewer than the case's own) entered closes nothing for that case; an
+entry at load-time code, in an unmarked file, or in a body some run entered keeps its stop. Such an entry no longer stops
+the walk's reading either (it may be answered per case), so the walk reads on, within its bounds as before.
+LEAN_BREAK=hs-newunit-world3-ran-functions. Pair new_unit_test_ran_functions (Guard.allowed a test; resolverName, which
+enters the arrow, refused). Rule 5 is now held by rule 7 where the import sits in a marked function body; it stays for the
+files the loader does not mark (its pair is run with rule 7 off).

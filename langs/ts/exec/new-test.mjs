@@ -901,6 +901,16 @@ const DENSE_LIST = 64, MAX_LENGTH = 2 ** 32 - 1;
 const LITERAL_SURFACES = ['input', 'receiver', 'answered-handle'];
 const LOADER_PLACE = new Set(['__filename', '__dirname']); // (lane hs-newcode-load, design/hs-newcode-load-loader-place.md) the loader names a file's own place
 const packageFree = (load) => !broken('hs-world-globals-package-free') && !broken('w9ek-package-free-reach') && !load.early && !(load.fakes ?? []).length && [...load.notes.values()].every((s) => !!s);
+// (lane hs-newunit-world3, design/hs-newunit-world3.md rule 7) an entry of the reach every place of which is inside a function
+// the writer's loader marked and no run of the case's environment entered (new-unit.mjs ranMarks, `ranFunctions`): the read
+// it names never happened, so it closes nothing. A place at load-time code, in a file the loader did not mark, or a case
+// with no record keeps the stop. LEAN_BREAK=hs-newunit-world3-ran-functions: every such entry closes the stubs, as before
+function neverRan(c, load, e) {
+  const places = load.fnOf?.get(e), r = c.ranFunctions;
+  if (broken('hs-newunit-world3-ran-functions') || !places?.size || !r) return false;
+  for (const p of places) { const i = p.indexOf('|'); if (i < 0) return false; const keys = r.keys.get(p.slice(0, i)); if (!keys?.has(p.slice(i + 1)) || r.ran.has(p)) return false; }
+  return true;
+}
 export function loadsOf(c, dialect, mocks = false) { // `mocks` (lane hs-runner-manifest): node:test's module mocks stub a package at load
   const g = c.world?.graph;
   if (g?.load?.early) resumeReach(g.load, clockBound(REACH_RESUME_MS).over); // (lane w9dy2) a walk stopped before its first entries is read on whatever they are: the entries every case shows are its own
@@ -913,7 +923,7 @@ export function loadsOf(c, dialect, mocks = false) { // `mocks` (lane hs-runner-
   if (!resumeReach(g.load, clockBound(REACH_RESUME_MS).over) && !(packageFree(g.load) && c.load?.answers?.length)) return null;
   const plain = dialect === 'node:test' || dialect === 'mocha';
   const specs = new Set();
-  for (const [e, s] of g.load.notes) { const m = /^names ([A-Za-z_$][\w$]*) \(/.exec(e); if (m && stubbedByName(m[1])) continue; if (!s) return null; if (g.load.ranOnly?.has(e) && (!c.dynamicImports || c.dynamicImports.load || c.dynamicImports.call)) return null; /* (lane hs-newunit-world3) a computed import of the reach: answered only where no dynamic import ran (new-unit.mjs unitWalk ranOnly) */ if (plain && m && LOADER_PLACE.has(m[1])) return null; /* (lane hs-newcode-load) a file's own place, which node:test's and mocha's ES modules do not name */ for (const x of s) if (!ofRunner(`module:${x}`, c.runner)) specs.add(x); } // every entry of the reach, the shown three and the rest (new-unit.mjs unitWorld); (lane w9cs3) a runner's own module is the runner's, never a stub
+  for (const [e, s] of g.load.notes) { const m = /^names ([A-Za-z_$][\w$]*) \(/.exec(e); if (m && stubbedByName(m[1])) continue; if (!s && !neverRan(c, g.load, e)) return null; if (!s) continue; if (g.load.ranOnly?.has(e) && (!c.dynamicImports || c.dynamicImports.load || c.dynamicImports.call)) return null; /* (lane hs-newunit-world3) a computed import of the reach: answered only where no dynamic import ran (new-unit.mjs unitWalk ranOnly) */ if (plain && m && LOADER_PLACE.has(m[1])) return null; /* (lane hs-newcode-load) a file's own place, which node:test's and mocha's ES modules do not name */ for (const x of s) if (!ofRunner(`module:${x}`, c.runner)) specs.add(x); } // every entry of the reach, the shown three and the rest (new-unit.mjs unitWorld); (lane w9cs3) a runner's own module is the runner's, never a stub
   // a package's member the call read and lean answered with a handle (an enum's member, a class read as a value): the
   // package is stubbed at load too, and the stub's handle answers the read
   for (const a of c.world.answers ?? []) { const spec = heldRead(a, g.load.links); if (spec && !ofRunner(`module:${spec}`, c.runner)) specs.add(spec); }
