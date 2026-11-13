@@ -20,6 +20,7 @@ import { lodashFor } from './lodash.mjs';
 import { uuidModule } from './uuid.mjs';
 import { axiosModule } from './axios.mjs';
 import { expressModule, expressTypeFake } from './express.mjs';
+import { installedModule } from './installed.mjs'; // (the lead) any package the repository installed, read as a vendored one is
 
 export const libraryFakesOn = () => process.env.LEAN_LIBRARY_FAKES !== '0' && !broken('library-fakes');
 const esModule = (members, dflt) => new Proxy(members, { get: (t, p) => (p === '__esModule' ? true : p === 'default' ? dflt : Reflect.get(t, p)) });
@@ -108,6 +109,7 @@ export function libraryFake(env, spec) {
   let mod = null;
   if (row && (row.kind === 'model' || (manifestOf(row.pkg) && declaredAdmits(env, spec, row.pkg)))) mod = row.make(env, spec) ?? null;
   if (row?.kind === 'vendored' && row.pkg !== 'date-fns') mod = withRecorded(env, mod, `module:${spec}`);
+  if (!row && !mod) mod = installedModule(env, spec); // no row of lean's own: the repository's install of the package (installed.mjs), else the recording proxy
   cache.set(spec, mod);
   return mod;
 }

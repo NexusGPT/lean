@@ -1,0 +1,81 @@
+// (the lead, design/installed-packages.md) The repository's own install of a package, loaded into one side's sandbox as a
+// vendored package is (load.mjs): the package's files, read from the node_modules the unit's package resolves it in, are
+// compiled in the side's context, so every global the package reads is the global the unit reads (the seeded clock and
+// generator, the virtual timers, lean's process), and a core module it requires is the world's (env.module: lean's fs,
+// lean's http). The package's own code is the package's; its contact with the world is lean's world, recorded as the
+// unit's is. A vendored row (index.mjs ROWS) was this for six packages by name; this is the same reading for any
+// package the repository installed, so a binding a file sets at load from a package (`const names = tinycolor.names`),
+// a schema a package builds, a class a package exports are what they are in the repository, never a stand-in whose
+// answer no test can restate.
+// Refused, and the recording proxy answers as before: no install (the package does not resolve from the unit's
+// package), an ES module or a native addon among the files the load reaches (this loader compiles CommonJS), a package
+// of the rendering protocol (it requires `react`: lean's renderer is the model of that), a load past the caps (FILES,
+// BYTES), a load that throws. A refused load leaves no module of its own in the side's cache.
+// LEAN_BREAK=installed-packages (or LEAN_INSTALLED_PACKAGES=0): no package is loaded from an install, as before.
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { createRequire, isBuiltin } from 'node:module';
+import { broken } from '../../../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
+
+export const INSTALLED_FILES = 1500, INSTALLED_BYTES = 24 * 1024 * 1024;
+class Refused extends Error {}
+const INSTALLED = /[\\/]node_modules[\\/]/;
+const RENDERING = /^(?:react|react-dom|react-native|scheduler)(?:\/|$)/;
+const texts = new Map(), cachedData = new Map(), types = new Map(); // per process: a file's text, its compiled code, a folder's module type
+// whether a .js file is CommonJS: the nearest package.json's `type`
+function commonJs(file) {
+  if (file.endsWith('.cjs') || file.endsWith('.json')) return true;
+  if (!file.endsWith('.js')) return false;
+  for (let dir = path.dirname(file); ; dir = path.dirname(dir)) {
+    if (!types.has(dir)) { let t = null; try { t = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')).type ?? 'commonjs'; } catch { t = null; } types.set(dir, t); }
+    if (types.get(dir) !== null) return types.get(dir) !== 'module';
+    if (path.dirname(dir) === dir || path.basename(dir) === 'node_modules') return true;
+  }
+}
+function load(env, state, file, fresh) {
+  if (state.modules.has(file)) return state.modules.get(file);
+  if (!commonJs(file)) throw new Refused(`${path.basename(file)} is not CommonJS`);
+  if (!texts.has(file)) texts.set(file, fs.readFileSync(file, 'utf8'));
+  const text = texts.get(file);
+  state.files++; state.bytes += text.length;
+  if (state.files > INSTALLED_FILES || state.bytes > INSTALLED_BYTES) throw new Refused(`the load reaches more than ${INSTALLED_FILES} files or ${INSTALLED_BYTES} bytes`);
+  const mod = { exports: {}, id: file, filename: file, loaded: false };
+  state.modules.set(file, mod); fresh.push(file);
+  if (file.endsWith('.json')) { mod.exports = JSON.parse(text); mod.loaded = true; return mod; }
+  const fn = vm.compileFunction(text.replace(/^#!.*/, ''), ['exports', 'require', 'module', '__filename', '__dirname'], { parsingContext: env.ctx, filename: file, cachedData: cachedData.get(file), produceCachedData: !cachedData.has(file) });
+  if (fn.cachedDataProduced && fn.cachedData) cachedData.set(file, fn.cachedData);
+  const near = createRequire(file);
+  const req = (spec) => {
+    if (typeof spec !== 'string') throw new Refused('a computed require');
+    if (isBuiltin(spec)) return env.module(spec.startsWith('node:') ? spec.slice(5) : spec); // the world's: lean's model or its recording proxy
+    if (RENDERING.test(spec)) throw new Refused(`it requires ${spec}: a package of the rendering protocol`);
+    let to; try { to = near.resolve(spec); } catch (e) { const err = new Error(`Cannot find module '${spec}'`); err.code = 'MODULE_NOT_FOUND'; throw err; } // an optional require the package guards with try/catch
+    return load(env, state, to, fresh).exports;
+  };
+  req.resolve = (spec) => near.resolve(spec);
+  fn.call(mod.exports, mod.exports, req, mod, file, path.dirname(file));
+  mod.loaded = true;
+  return mod;
+}
+// the module a bare specifier names in the install of the unit's package, or null (the recording proxy answers)
+export function installedModule(env, spec) {
+  if (broken('installed-packages') || process.env.LEAN_INSTALLED_PACKAGES === '0' || !env.ctx || !env.packageRoot || typeof spec !== 'string') return null;
+  if (spec.startsWith('.') || spec.startsWith('#') || path.isAbsolute(spec) || isBuiltin(spec) || /^[a-z][\w-]*:/.test(spec) || RENDERING.test(spec)) return null;
+  const state = (env.installedState ??= { modules: new Map(), files: 0, bytes: 0, loaded: [], refused: [] });
+  let entry;
+  try { entry = createRequire(path.join(env.packageRoot, 'package.json')).resolve(spec); } catch { return null; }
+  if (!INSTALLED.test(entry)) return null; // a workspace package's source is the loader's own reading, never this
+  const fresh = [], before = [state.files, state.bytes];
+  try {
+    const mod = load(env, state, entry, fresh);
+    state.loaded.push(spec);
+    return mod.exports;
+  } catch (e) {
+    if (!(e instanceof Refused) && (e?.name === 'BudgetError' || e?.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT')) throw e; // lean's own bounds are the run's
+    for (const f of fresh) state.modules.delete(f);
+    [state.files, state.bytes] = before;
+    state.refused.push({ spec, why: String(e?.message ?? e).slice(0, 160) });
+    return null;
+  }
+}
