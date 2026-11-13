@@ -1,0 +1,12 @@
+{
+ "why": "Lane hs-hunk-witness (design/hs-hunk-witness.md). total gains a declaration of its own (line 8, `const rate = 3`) and uses it (line 14, `o.qty * 2` to `o.qty * rate`). Lane B's difference is at the return, inside the second hunk, and stays there (putting that hunk back removes it); the declaration's hunk has no witness, so the hunk pass runs the head with it put back alone: `rate` is undeclared and every input throws a ReferenceError the head does not. That is the declaration being needed by the other hunk, not a behaviour change of its own (exec/run.mjs causeByReversion reads such a reversion as `needed`), so the row keeps no hunk-pair witness and the pair's record is `needed` (exec/hunk-pairs.mjs brokenRevert). Before the guard the pass kept that ReferenceError as a finding on line 8 (measured on the bench: react#37076~h1's hunk 135-144 and three.js#34532~h1's hunk 153, the head without the hunk threw ReferenceError).",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": { "total": "WITNESS" },
+ "pr": {
+  "rows": [
+   { "file": "index.ts", "unit": "total", "verdict": "WITNESS", "pairHunks": [] }
+  ]
+ }
+}

@@ -1,0 +1,12 @@
+{
+ "why": "Lane hs-hunk-witness (design/hs-hunk-witness.md). total changes at two places: the unit price (line 8, every order) and the bulk fee's test written the other way round (line 13, `o.qty > 10` to `10 < o.qty`: the same behaviour). The fee's hunk has no witness after lane B, so the hunk pass runs the head with it put back against the head: no input differs, and the row keeps no second finding (pairHunks []), its hunkPairs record naming the pair's verdict.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": { "total": "WITNESS" },
+ "pr": {
+  "rows": [
+   { "file": "index.ts", "unit": "total", "verdict": "WITNESS", "pairHunks": [] }
+  ]
+ }
+}

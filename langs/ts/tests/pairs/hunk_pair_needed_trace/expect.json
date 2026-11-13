@@ -1,0 +1,12 @@
+{
+ "why": "Lane hs-hunk-witness (design/hs-hunk-witness.md). total gains a declaration of its own (line 8, `const scale = 2`) and passes it to the sink (line 12, `sink.note('named', named)` to `sink.note('named', named, scale)`). Lane B's difference is that call, inside the second hunk. The declaration's hunk has no witness, so the hunk pass runs the head with it put back alone: `scale` is undeclared, the reverted head throws a ReferenceError at line 12 before the call, and the pair's first difference is the call the head makes and the reverted head does not (a trace event), the ReferenceError only in the outcome. That is the declaration being needed, not a behaviour change of its own: the guard reads the reverted side's whole observation, not the first difference alone (exec/hunk-pairs.mjs brokenRevert). Before, the pass kept the trace difference as a finding on line 8 (measured on the bench: three.js#34532~h1's hunk 153, `let morphAttributesCount = 0`, run fb-hs-hunk-witness-d70e3e72dd-234939).",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": { "total": "WITNESS" },
+ "pr": {
+  "rows": [
+   { "file": "index.ts", "unit": "total", "verdict": "WITNESS", "pairHunks": [] }
+  ]
+ }
+}

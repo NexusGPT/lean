@@ -1,0 +1,12 @@
+{
+ "why": "Lane hs-hunk-witness (design/hs-hunk-witness.md). total changes at two places: the unit price (line 8, `* 2` to `* 3`: every order, the pull request's intended change) and the bulk fee's bound (line 13, `> 10` to `>= 10`: an order of ten alone). Both flow into the returned total, so every difference lane B finds is at the return, outside both hunks, and goes to the first hunk the input ran whose reversion changes it (exec/run.mjs attributionFor): the price, on an order of ten too. The fee's hunk was `reached, no difference within the bound` and the row had no finding on it. With the rule the hunk pass runs the head with the fee's hunk put back against the head: an order of ten differs (the head returns 35, the head without the hunk 31), and that witness stands on line 13 (where.hunk by `reversion`, pair `hunk`). LEAN_BREAK=hs-hunk-witness: no hunk pair, pairHunks [] (red).",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": { "total": "WITNESS" },
+ "pr": {
+  "rows": [
+   { "file": "index.ts", "unit": "total", "verdict": "WITNESS", "pairHunks": [13] }
+  ]
+ }
+}
