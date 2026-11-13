@@ -72,3 +72,16 @@ same moves do not pass the gates that are left; not landed.
 | 162 unseen | 92 | 96 (lost 0) |
 
 The pull-request sample: see the diary of 2026-11-13.
+
+## The bar of a proposed test (LEAN_BREAK=new-test-partial)
+
+new-test.mjs held a proposed test to every statement any draw completed: a statement a draw reached through world
+answers no test can restate (`missed`) refused the test whole, while a statement no draw reached (`unreached`, lane
+w9et) was reported beside it. So an answer that let a draw run further took the unit's test away: a unit lean reached
+5 statements of 36 of got a test, one it reached 53 of (18 by restatable calls) got none. A missed statement is now
+reported as an unreached one is (`statements.missed` names the lines); a test that completes no statement is still
+none. The checker's decision states the count and the lines not run (outcomes.py reaches_part).
+
+Measured on changed files of real pull requests (machine 1, no install), NEW units with a proposed test:
+build list (28 even pull requests) 127 -> 157 of 243, lost 0, in 6 repositories; unseen list (25 odd) 83 -> 88 of
+116, lost 0, in 3 repositories. Whether each test passes in the repository's runner is measured by the checks step.
