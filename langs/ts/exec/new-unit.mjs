@@ -2006,12 +2006,13 @@ const decoratorEntry = (t, loaded) => {
   for (const a of d) if (a.startsWith(`${t.path}()#`) && /^\d+$/.test(a.slice(t.path.length + 3))) return true;
   return false;
 };
-function loadReads(loaded, faked) {
+function loadReads(loaded, faked, heritage = null) {
   const linkReads = new Set(), out = [];
   for (const t of loaded.loadTrace ?? []) {
     const { op, path: p } = t;
     if (linkerOrRunner(t, loaded)) continue;
     if (decoratorEntry(t, loaded)) continue;
+    if (heritage?.size && op === 'get' && p.endsWith('.prototype') && heritage.has(p.slice(0, -'.prototype'.length))) continue; // (lane hs-newunit-world4) the engine's read of an extended fake class (heritagePaths)
     if (!broken('w9ek-console-load') && consoleRequest(op, p)) continue; // (lane w9ek) the console is the platform's: loading asked the world nothing by it
     if (processListener(op, p)) continue;
     if (broken('w9dj-link-reads')) { const link = op === 'get' && [...faked].some((f) => p.startsWith(`module:${f}.`) && !p.slice(`module:${f}.`.length).includes('.')); if (link && !linkReads.has(p)) { linkReads.add(p); continue; } }
@@ -2589,10 +2590,39 @@ const classOperand = (n) => {
   if (CLASS_MATCHERS.has(m) || (m === 'any' && ts.isIdentifier(p.expression.expression) && p.expression.expression.text === 'expect')) return at === 0 && p.arguments.length === 1;
   return (m === 'throws' || m === 'rejects') && at === 1;
 };
+// (lane hs-newunit-world4, design/hs-newunit-world4.md) the fake classes a class of the graph extends (`class E extends
+// UserError`, `extends pkg_1.Base` in emitted CommonJS), by their paths (`module:<pkg>.<Class>`): the engine reads the
+// heritage's `prototype` once at load (a recorded request whose answer becomes the prototype's parent), and every later read
+// through the chain (an inherited member, `super(...)`, a static) is a trap of the fake, recorded when it runs. So that read
+// holds no world value the program reads untrapped, and the class is the program's own binding (its heritage alone names
+// the package: no top-level mention, no taint). LEAN_BREAK=hs-newunit-world4-heritage: a load request and a mention, as before
+function heritagePaths(loaded, sources, faked) {
+  const paths = new Set(); if (broken('hs-newunit-world4-heritage')) return paths;
+  for (const abs of loaded.graph ?? []) {
+    const sf = sources.get(abs)?.sf; if (!sf) continue;
+    const named = new Map(), spaces = new Map();
+    for (const st of sf.statements) {
+      if (ts.isImportDeclaration(st) && ts.isStringLiteralLike(st.moduleSpecifier) && faked.has(st.moduleSpecifier.text) && st.importClause && !st.importClause.isTypeOnly) {
+        const spec = st.moduleSpecifier.text, nb = st.importClause.namedBindings;
+        if (nb && ts.isNamedImports(nb)) for (const el of nb.elements) if (!el.isTypeOnly) named.set(el.name.text, `module:${spec}.${(el.propertyName ?? el.name).text}`);
+        if (nb && ts.isNamespaceImport(nb)) spaces.set(nb.name.text, `module:${spec}`);
+      }
+      if (ts.isVariableStatement(st)) for (const d of st.declarationList.declarations) { const i = d.initializer; if (ts.isIdentifier(d.name) && i && ts.isCallExpression(i) && ts.isIdentifier(i.expression) && i.expression.text === 'require' && i.arguments.length === 1 && ts.isStringLiteralLike(i.arguments[0]) && faked.has(i.arguments[0].text)) spaces.set(d.name.text, `module:${i.arguments[0].text}`); }
+    }
+    const w = (n) => {
+      if (ts.isHeritageClause(n) && n.token === ts.SyntaxKind.ExtendsKeyword) for (const t of n.types) { const e = t.expression; const at = ts.isIdentifier(e) ? named.get(e.text) : ts.isPropertyAccessExpression(e) && ts.isIdentifier(e.expression) && spaces.has(e.expression.text) ? `${spaces.get(e.expression.text)}.${e.name.text}` : null; if (at) { paths.add(at); (paths.nodes ??= new Set()).add(e); } }
+      ts.forEachChild(n, w);
+    };
+    w(sf);
+  }
+  return paths;
+}
 function graphWorld(loaded, sources, runner = new Set()) {
   const faked = new Set(loaded.fakes.filter((f) => !runner.has(f)));
+  const heritage = heritagePaths(loaded, sources, faked);
+  const heritageUse = (n) => !!heritage.nodes && (heritage.nodes.has(n) || (!!n.parent && heritage.nodes.has(n.parent) && ts.isPropertyAccessExpression(n.parent) && n.parent.expression === n));
   // what loading asked the world may be kept anywhere (a constant built through a helper)
-  const out = loadReads(loaded, faked);
+  const out = loadReads(loaded, faked, heritage);
   for (const abs of loaded.graph ?? []) {
     const sf = sources.get(abs)?.sf; if (!sf) continue;
     const where = path.basename(abs);
@@ -2607,7 +2637,7 @@ function graphWorld(loaded, sources, runner = new Set()) {
       }
       if (ts.isExportDeclaration(st) && fakedSpecifier(st.moduleSpecifier)) out.push(`re-exports ${st.moduleSpecifier.text} (${where})`);
     }
-    const mentions = (node) => { let hit = false; const w = (n) => { if (hit) return; if (decoratorList(n)) return; if (ts.isIdentifier(n) && tainted.has(n.text) && !(runner.size && classOperand(n))) hit = true; else ts.forEachChild(n, w); }; if (node) w(node); return hit; };
+    const mentions = (node) => { let hit = false; const w = (n) => { if (hit) return; if (decoratorList(n)) return; if (ts.isIdentifier(n) && tainted.has(n.text) && !(runner.size && classOperand(n)) && !heritageUse(n)) hit = true; else ts.forEachChild(n, w); }; if (node) w(node); return hit; };
     // (lane hs-newunit-world4) a decorated class is emitted as `let C = class C { ... }`: its body runs when called, as a class
     // declaration's (skipped below), so only its heritage taints the binding
     const initMentions = (e) => (decoratorList.on && e && ts.isClassExpression(e) ? !!e.heritageClauses?.some((h) => mentions(h)) : mentions(e));
@@ -2634,7 +2664,7 @@ function graphWorld(loaded, sources, runner = new Set()) {
         if (!isName && !binds && tainted.has(n.text)) {
           const traps = (ts.isCallExpression(p) && p.expression === n) || (ts.isPropertyAccessExpression(p) && p.expression === n) || (ts.isElementAccessExpression(p) && p.expression === n) || (ts.isNewExpression(p) && p.expression === n) || (ts.isTaggedTemplateExpression(p) && p.tag === n);
           const initialiser = ts.isVariableDeclaration(p) && p.initializer === n && ts.isVariableStatement(p.parent?.parent) && p.parent.parent.parent === sf; // a module constant that is the binding itself: tainted in turn, its own uses read
-          if (!traps && !initialiser && !(runner.size && classOperand(n))) out.push(`a package binding \`${n.text}\` is read without a trap (${where}:${sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1})`);
+          if (!traps && !initialiser && !(runner.size && classOperand(n)) && !heritageUse(n)) out.push(`a package binding \`${n.text}\` is read without a trap (${where}:${sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1})`);
         }
       }
       ts.forEachChild(n, walk);

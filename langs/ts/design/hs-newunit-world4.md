@@ -32,6 +32,15 @@ path `new module:<pkg>.<Class>#<k>`. The pull request's test imports the same cl
    application hold nothing the program reads. A class expression taints its binding by its heritage only, as a class
    declaration does. LEAN_BREAK=hs-newunit-world4-decorators.
 
+5. **The extended fake class** (exec/new-unit.mjs `heritagePaths`, loadReads, graphWorld `heritageUse`). A project class
+   extending a lacking package's class (`class SessionError extends BaseError`; n8n's `extends UserError`, entities
+   `extends WithTimestampsAndStringId`) made the engine's one `get <Class>.prototype` at load a load request and the class
+   declaration a top-level statement naming a package binding. The answer only becomes the prototype's parent; every later
+   read through the chain (an inherited member, `super(...)`, a static) is the fake's trap, recorded when it runs; the class
+   is the program's own binding. Resolved by the file's imports (named, namespace, emitted `require`), to the fake's path.
+   LEAN_BREAK=hs-newunit-world4-heritage. Pair tests/pairs/new_unit_pr_tests_heritage; real vitest 3.2 agrees (2 passed,
+   the planted one failed).
+
 Pair tests/pairs/new_unit_pr_tests_package_class (`node tests/hs-newunit-world4.mjs`): requireName/loadName's tests pass
 with no record; requireId's test (a missing throw) fails as a fact (new:test). Each break turns it red. Pair tests/pairs/new_unit_pr_tests_decorators: the decorated class's failing id test is a fact
 (new:test); with rule 4 off it reads "loading: call module:di-kit.Inject". Real vitest 3.2 agrees on both pairs' texts.

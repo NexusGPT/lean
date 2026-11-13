@@ -1,0 +1,7 @@
+{
+  "why": "(lane hs-newunit-world4, design/hs-newunit-world4.md) the pull request's test of a unit whose file imports a project error class extending a lacking package's class: the engine's read of the base's prototype at load is no world value the program reads untrapped, and the extending class is the program's own binding; with it a load request (LEAN_BREAK=hs-newunit-world4-heritage) every test is the world's",
+  "candidateOnly": [
+    { "file": "candidate.ts", "unit": "requireSession", "verdict": "NEW", "inputs": 30, "tests": ["candidate.test.ts"], "absent": ["new:test"] },
+    { "file": "candidate.ts", "unit": "requireId", "verdict": "NEW", "inputs": 30, "tests": ["candidate.test.ts"], "records": [ { "kind": "new:test", "file": "candidate.test.ts", "test": "sessions > an empty id is not found" } ] }
+  ]
+}
