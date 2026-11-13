@@ -31,7 +31,7 @@ import { noteWorld, worldRows, mergeWorldRows, pathKind, globalKind, assetModule
 import { asRunnerReads } from './entry-guard.mjs'; // (lane w9dl) the run-as-main guards of a module, read as the runner reads them (design/w9dl-entry-guard.md)
 import { flowStripped, holdsJsx } from './flow-syntax.mjs'; // (lane w9ea) a JavaScript file's Flow annotations, read as TypeScript reads a JavaScript file (design/w9ea-loader-failures.md)
 import { ts, loadProgram, onProgramReading, programReadings, topLevelFunctions, aliasTarget, literalMemberUnits, enclosingUnitName, MODULE_UNIT, moduleStatements, fileClassFieldsDefine } from '../common.mjs';
-import { classAnswer, makeRng, Environment, JSON_TEXTS, render, renderTree, renderDrawn, programConstructor, programBuilt, BudgetError, promiseName, withSite, rememberFunctionSource, setRoots, bindRealm, ownFunction, resetEscapes, openEscapes, closeEscapes, escapeEntry, escapeKey, undecidedDrives, undrivenOf, pauseEscapes, resumeEscapes, canonHandles, sharedFirst, enterWorld, behaviouralGlobals, isTimeout } from './fake.mjs';
+import { classAnswer, makeRng, Environment, JSON_TEXTS, render, renderTree, renderDrawn, programConstructor, programBuilt, BudgetError, promiseName, withSite, rememberFunctionSource, setRoots, bindRealm, ownFunction, resetEscapes, openEscapes, closeEscapes, escapeEntry, escapeKey, undecidedDrives, undrivenOf, pauseEscapes, resumeEscapes, canonHandles, sharedFirst, enterWorld, behaviouralGlobals, isTimeout, worldDeadline } from './fake.mjs';
 import { specOf, findValues, readValues, argsFor, fits } from './spec.mjs';
 import { inputsFor, aliasInputs, knownInput, knownLength, walkLength, applyCallTemplate, signatureMap, parentDraws, mappedArgs } from './gen.mjs';
 import { standInShape } from './declared.mjs'; // (lane hs-search-depth) a handle change's shape, as gen.mjs draws a service
@@ -1429,7 +1429,8 @@ const callUnit = (env, fn) => { const w = openWindow(env); try { return fn(); } 
 async function withTimeout(p, ms) {
   let timer;
   const t = new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('__timeout__')), wallAllowance(ms)); });
-  try { return await Promise.race([p, t]); } finally { clearTimeout(timer); }
+  const outer = worldDeadline.at; worldDeadline.at = Date.now() + wallAllowance(ms); // (lane hs-load-rest2) past it the world answers nothing (fake.mjs worldDeadline): a synchronous loop in a continuation, which the timer cannot reach, ends at the world's next answer
+  try { return await Promise.race([p, t]); } finally { clearTimeout(timer); worldDeadline.at = outer; }
 }
 
 // ----- escaped functions, driven (design/callbacks.md) -----
@@ -1756,6 +1757,7 @@ async function observeWindow(side, spec, args, ms) {
   openEscapes(env); // every function first rendered from here to the drives is driven at the end (driveWindow)
   let outcome, outcomeValue, hasOutcome = false, returnedPromise = null, thrownValue;
   lateErrors.length = 0;
+  env.worldRefused = false; // (lane hs-load-rest2) set when the world refused an answer past the deadline of the work lane B waited on (fake.mjs worldDeadline)
   try {
     const slotsBefore = (env.hookSlots ?? []).slice(), framesBefore = cloneFrames(env.childFrames), traceBefore = env.trace.length, callsBefore = new Map(env.calls), demandBefore = env.demand; // the environment's answers are seeded by path and call index: with the same counters the second render asks the same questions and gets the same answers; the clock is held too (clockMark below); the random stream is not restored (a draw in a render is the impurity the check is for)
     const call = () => { const r = guardedCall(env, () => unit.call(args), ms); returnedPromise = promiseName(r); return r; }; // a promise the world made and the unit returned as it is: its name joins the outcome
@@ -1806,6 +1808,7 @@ async function observeWindow(side, spec, args, ms) {
     outcome = { threw: render(e) }; thrownValue = e;
     if (returnedPromise) outcome.promise = returnedPromise;
   }
+  if (env.worldRefused) { callTimedOut(); return { harness: 'timeout', at: `timed out at ${stoppedAt(env)} (the world answered nothing past the call's bound)` }; } // a run the world refused past its bound is a timed-out input, whatever the unit made of the refusal
   // drain microtasks so pending work settles
   await new Promise((r) => setImmediate(r));
   await new Promise((r) => setImmediate(r)); // let a fire-and-forget continuation fail now rather than during the next side

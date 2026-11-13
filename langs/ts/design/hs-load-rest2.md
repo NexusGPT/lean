@@ -47,3 +47,25 @@ crash. A result the channel carries is sent as it is (no run that ended before c
 `exec/reply.test.mjs` (a channel with a small limit): carried whole when it fits; past it, the first witness whole and
 the rest in their form, the bound's note; past that, ASK. Under the break the send throws (the test fails). By hand,
 gemini-cli#27234 pathReader.test.ts (bench1.sh, `runs/bgem-dev`): WITNESS, 8 witnesses in the row, `bound.reply` set.
+
+## Rule D: past the bound of the work lane B waits on, the world answers nothing (exec/fake.mjs, exec/run.mjs)
+
+A call of the unit runs under the vm timeout of its `runInContext` (guardedCall); the promise it returns is awaited under
+a timer (withTimeout). The continuations after an await run from the host's microtask queue, outside every vm timeout, and
+a synchronous loop there blocks the event loop, so the timer never fires: only the unit's CPU bound, which kills the
+worker, ended it, and every input of the unit was lost (ASK spin-bound). Checkmate#3398 `initializeServices`: lane B
+input 5's candidate side reached `SuperSimpleQueueHelper.isInMaintenanceWindow`, whose `reduce` callback advances a
+window's start by `window.repeat` until it passes now; a window drawn far in the past with a small interval turns
+~10^11 times (the V8 tick log of the worker: 90 % of the ticks under that callback, in the recorder's fake reads).
+
+withTimeout now also sets the deadline of the work it waits on (`worldDeadline.at`, nested deadlines restored); past it
+a read of a fake, a coercion of one (`primitive`) or a request (`record`) throws the call's timeout (`__timeout__`), and
+the environment marks that it refused (`worldRefused`). observeWindow reads a refused observation as a timed-out input,
+whatever the unit made of the throw (a caught throw never reaches a comparison), so the input is skipped as any
+timed-out input is and the other inputs are compared. A loop that never touches the world is still bounded by the CPU
+bound alone. LEAN_BREAK=hs-world-deadline.
+
+**Proof obligation.** None of a verdict's beyond the timeout rule lane B already has (a timed-out input proves nothing and
+is skipped; a one-sided timeout is named): the deadline is the timer's own (`wallAllowance(ms)` from the await's start),
+and an observation that met it is never compared. Pair `world_deadline_loop`: WITNESS with 3 inputs skipped (`bound.skipped`,
+"last world call: get arg0.find()#1[0].repeat"); under the break ASK spin-bound at lane B input 0 (131 s).
