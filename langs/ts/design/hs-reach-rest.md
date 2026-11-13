@@ -29,6 +29,32 @@ all-108 and easy passes; Checkmate's components); (2) a component unit over its 
 
 Break: LEAN_BREAK=hs-reach-rest-rendered. Pair: search_rendered_props (PASS-bounded on d576911e35 and under the break).
 
+## Built, not landed: a receiver's collection a lookup reads holds the argument (receiver seeds)
+
+Patch with its pair (search_receiver_seed, red on d576911e35): /root/lanes/hs-reach-rest/measure/unlanded-seeds.patch.
+
+Claim: a method that answers only for what an earlier call registered (`if (!this.activeSnapshots.has(baseSnapshot))
+throw`, `this.sessions.get(id)`) is run by lane B on a receiver holding the constructor's empty collection, so every
+input stops at the lookup and nothing past it is reached. The earlier call is part of the world the method assumes.
+For each lookup `this.<field>.has(x)` / `.get(x)` in the unit's own body whose argument is a parameter or a member path
+of one, the search may change the entry by `this.<field> holds argN...`: before the call the receiver's Set or WeakSet
+takes the argument, a Map or WeakMap an entry of it (the value a handle of the world). Syntax gives the place; the run
+gives the collection (a field that holds no such collection is left as it is). Private names are skipped. A seed
+stands for an earlier call, so only a field some method of the class other than the constructor fills (`this.<field>.add(…)`,
+`.set(…)`) is seeded.
+
+What would prove it wrong: (1) a witness whose recipe seeds a collection the class's own methods can never fill with
+that argument (a method fills the field, but never with a value of the argument's kind); (2) a hit lost through the tries the seeds take (the all-108 and easy passes).
+
+Break: LEAN_BREAK=hs-reach-rest-seeds. Pair: search_receiver_seed (PASS-bounded on d576911e35 and under the break).
+
+Measured: typescript-go#4642~h3's lane B becomes a WITNESS (search try 6: `this.activeSnapshots holds arg0`; the parent's
+Set ends `{arg0}`, the candidate's keeps the temporary snapshot the planted change no longer deletes), in 53 s with
+check.mjs's witness-site lint skipped (a debug copy). As it stands the unit check gives no verdict (600 s cap): after a
+lane B witness with a candidate site check.mjs runs `lintFile(candidate, null, { project })` (check.mjs:128-136), a
+project-mode lint outside the unit's bound that took more than 14 minutes alone on that file under the machine's load.
+That cost is check.mjs's, not this rule's; with it bounded the rule gains the bug. No verdict moved on the 108 or the 75.
+
 ## Not built, each with the line of lean that stops it
 
 - Built, not landed (no measured gain): a search run that ends waiting is a search entry (search.mjs searchInputs, run.mjs
@@ -56,3 +82,13 @@ Break: LEAN_BREAK=hs-reach-rest-rendered. Pair: search_rendered_props (PASS-boun
 - n8n#42117~h2: `new Set(callee().incomplete).has(requirement.id)`: a Set the program builds from a world list is no
   lookup site (fake.mjs listLookup reads a world list's own indexOf/includes only).
 - cline#13974~h1, svelte#18330~h3: module state (singletons, a cell another module's setup writes).
+- typescript-go#3436~h3: `activeEditor?.document !== document`, a module member chain (`vscode.window.activeTextEditor`)
+  against the drawn input object: search.mjs meetPairOf gives no meet for two objects compared by identity, and
+  fake.mjs answer() returns a handle for every `module:` member read before any world setting applies.
+- n8n#41825~h3: `this.countingStores.get(req)` inside the handler the unit returns (a drive's argument, not a
+  parameter): the receiver-seed shape, out of the seeds' reach as built.
+- Built, not landed (no measured gain): the search's `seen` keyed by the recipe's run (world changes in path order;
+  250 of 600 tries on cline#14501~h2 were reorderings), /root/lanes/hs-reach-rest/measure/unlanded-permuted.patch; a meet change climbed when its
+  run executes a statement no run executed before (n8n#42117~h2 climbs, then stops at its typed draw `usedBy: {}`),
+  /root/lanes/hs-reach-rest/measure/unlanded-novel.patch; a search run that ends waiting kept as an entry (above).
+
