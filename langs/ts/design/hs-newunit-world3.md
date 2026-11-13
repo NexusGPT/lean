@@ -87,7 +87,12 @@ and keeps the keys it marked per file (`siteState.fnKeys`). The walk keys each e
 nodes it names ('' for load-time code). An entry with no package to stub whose every place is a marked function body none
 of the env's runs (its load and calls: a union, never fewer than the case's own) entered closes nothing for that case; an
 entry at load-time code, in an unmarked file, or in a body some run entered keeps its stop. Such an entry no longer stops
-the walk's reading either (it may be answered per case), so the walk reads on, within its bounds as before.
+the walk's reading either (it may be answered per case), so the walk reads on, within its bounds as before. Such an entry holds the
+walk of the draws where a closing entry stopped it (lane B reads that walk through runNew's draws: the same entries, the
+walk not complete, as before) and offers the writer's resume, which reads on past it within its bound. (First form, commit
+c92bd345e7, let the draws' walk read on: unit1.sh LOST nodejs#66159~h2 WITNESS -> PASS-bounded; fixed in the next commit.)
+A pruning of the resumed walk by the bodies no run entered was tried and dropped: on n8n the reach runs mostly through files
+the writer's loader never runs as source (30 files marked), so the resume still met its bound.
 LEAN_BREAK=hs-newunit-world3-ran-functions. Pair new_unit_test_ran_functions (Guard.allowed a test; resolverName, which
 enters the arrow, refused). Rule 5 is now held by rule 7 where the import sits in a marked function body; it stays for the
 files the loader does not mark (its pair is run with rule 7 off).
