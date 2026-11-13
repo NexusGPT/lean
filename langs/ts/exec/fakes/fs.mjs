@@ -14,6 +14,7 @@
 // file (so `stat('/a/x')` with `/a` a file is ENOTDIR, `/a/b/x` with `/a` a file and `/a/b` absent too). Only a walk
 // that reaches the last folder asks the operation's own question of the last component (ENOENT, EEXIST, EISDIR, ...).
 import nodePath from 'node:path';
+import realFs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { drawOf, drawnString, nodeError, worldPromise, nodeCallback, listOf, methodOf, entries, worldError } from './common.mjs';
 import { resolveIn } from './path.mjs';
@@ -21,6 +22,51 @@ import { broken } from '../../break.mjs';
 
 const P = nodePath.posix;
 const ROOTS = ['/', '/app', '/tmp', '/home', '/home/lean'];
+
+// ----- (lane hs-load-files, design/hs-load-files.md) a file the module's load reads from its own project -----
+// The repository's runner loads the module from the tree lean reads, so a file of that tree read while modules load (its
+// own manifest, a schema, a template beside it) is the same file, the same bytes, under lean and under the runner: the read
+// asks the world nothing and the path holds the file's own bytes. The condition: while modules load, the path is inside
+// the project root (projectRootOf: the repository the module's file is in), no part of it is `.git`, its real path (every
+// symbolic link followed) is inside the root's, and it names a regular file of at most OWN_BYTES. A path below a
+// `node_modules` folder of the root is a file the install provides: the checker installs the repository's lockfile before
+// the runner runs (harness/oracles.py), so the runner reads the installed file; lean holds its bytes when its tree holds the
+// install, else a drawn text (as lane w9ep's load-present), and the read is no request either. The test states no stub of
+// either; a case whose outcome rests on a drawn text, or on a file's modification time (the checkout's clock: a draw), fails
+// the self-check, whose world draws them anew. Any other path (lean's working directory /app, an absolute path outside the
+// root, a file the tree lacks outside node_modules) is drawn as before and stays a request. LEAN_BREAK=hs-load-files-project:
+// no such file, every path drawn as before; LEAN_BREAK=hs-load-files-request: the bytes, but the read stays a request
+const OWN_BYTES = 4 * 1024 * 1024;
+export function projectRootOf(file) {
+  let top = null;
+  for (let d = nodePath.dirname(nodePath.resolve(file)); ; ) {
+    if (realFs.existsSync(nodePath.join(d, '.git'))) return d; // the repository's checkout
+    if (realFs.existsSync(nodePath.join(d, 'package.json'))) top = d; // else the outermost manifest's folder (a copy without .git)
+    const up = nodePath.dirname(d); if (up === d) break; d = up;
+  }
+  return top;
+}
+function projectFile(env, p) {
+  const root = env.projectRoot;
+  if (!root || broken('hs-load-files-project')) return null;
+  const rel = nodePath.relative(root, p);
+  if (!rel || rel.startsWith('..') || nodePath.isAbsolute(rel)) return null;
+  const parts = rel.split(nodePath.sep);
+  if (parts.includes('.git')) return null;
+  const installed = parts.includes('node_modules');
+  const mtime = 1700000000000 + Math.floor(drawOf(env, `fs:${p}:mtime`) * 1e9); // the checkout's clock, which no tree states
+  try {
+    const real = realFs.realpathSync(p), up = nodePath.relative(realOf(root), real);
+    if (up.startsWith('..') || nodePath.isAbsolute(up)) return installed ? drawnFile(env, p, mtime) : null;
+    const st = realFs.statSync(real);
+    if (!st.isFile() || st.size > OWN_BYTES) return installed && !st.isDirectory() ? drawnFile(env, p, mtime) : null;
+    return { kind: 'file', data: realFs.readFileSync(real), mtime, own: installed ? 'install' : 'project' };
+  } catch { return installed ? drawnFile(env, p, mtime) : null; } // absent from lean's tree (no install), or a read the sandbox refuses
+}
+const realOf = (d) => { try { return realFs.realpathSync(d); } catch { return d; } }; // a root the permission model lets the run read below, not at (lane B's worker reads lean's sources and the files' tree)
+const drawnFile = (env, p, mtime) => ({ kind: 'file', data: Buffer.from(drawnString(env, `fs:${p}`), 'utf8'), mtime, own: 'install' });
+// the operations a read of an own file answers wholly, each with the path argument it reads
+const OWN_READS = new Set(['readFile', 'exists', 'access', 'stat', 'lstat', 'realpath']);
 
 function tree(env) {
   const nodes = new Map(); // absolute path -> { kind: 'file', data: Buffer, mtime } | { kind: 'dir', mtime } | { kind: 'absent' }
@@ -45,6 +91,7 @@ function tree(env) {
     const parent = P.dirname(p);
     const up = parent === p ? { kind: 'dir' } : nodes.has(parent) ? nodes.get(parent) : folder(parent);
     if (up.kind !== 'dir' || up.made) { const n = { kind: 'absent' }; nodes.set(p, n); return n; } // inside a file, an absent folder, or a folder this run made (it began empty): nothing
+    if (env.loading && want === 'file') { const own = projectFile(env, p); if (own) { nodes.set(p, own); return own; } } // (lane hs-load-files) a file of the project, or one the install provides
     const u = env.loading && !broken('w9ep-load-present') ? (want === 'dir' ? 0.9 : 0.5) : drawOf(env, `fs:${p}`);
     const n = u < 0.45 ? { kind: 'absent' } : u < 0.85 ? { kind: 'file', data: Buffer.from(drawnString(env, `fs:${p}`), 'utf8'), mtime: 1700000000000 } : { kind: 'dir', mtime: 1700000000000 };
     nodes.set(p, n); return n;
@@ -186,10 +233,22 @@ export function fsModel(env) {
     throw nodeError(code, syscall, shown(a[0]));
   }
   function removeUnder(p) { for (const k of [...t.nodes.keys()]) if (k === p || k.startsWith(p + '/')) t.nodes.set(k, { kind: 'absent' }); }
+  // (lane hs-load-files) a read at load that an own file answered (projectFile) is no request of the world: its entry (and
+  // the read of the operation on the way to it, `fs.readFileSync` held then called) leaves the trace for the computed
+  // operations, as a quiet model's call is kept (fake.mjs compute). `entry`: the call's own entry, taken when the call starts
+  const callEntry = (path) => { const tr = env.trace ?? []; const e = tr.at(-1); return env.loading && e && e.op === 'call' && e.path === path ? e : null; };
+  const ownRead = (name, args, entry) => {
+    if (!entry || !OWN_READS.has(name) || !env.compute || broken('hs-load-files-request')) return;
+    let p; try { p = pathArg(args[0]); } catch { return; }
+    if (!t.nodes.get(p)?.own) return;
+    const tr = env.trace, at = tr.lastIndexOf(entry); if (at < 0) return;
+    const before = tr[at - 1], held = before && before.op === 'get' && before.path === entry.path ? 1 : 0;
+    for (const e of tr.splice(at - held, 1 + held)) env.compute(e.op, e.path, e.args);
+  };
   const calls = {};
   for (const [name, op] of Object.entries(ops)) {
-    calls[`${name}Sync`] = (args) => op(args, 'sync');
-    calls[`promises.${name}`] = (args, self, k, path) => worldPromise(env, path, k, () => op(args, 'promise'));
+    calls[`${name}Sync`] = (args, self, k, path) => { const entry = callEntry(path); const v = op(args, 'sync'); ownRead(name, args, entry); return v; };
+    calls[`promises.${name}`] = (args, self, k, path) => { const entry = callEntry(path); return worldPromise(env, path, k, () => { const v = op(args, 'promise'); ownRead(name, args, entry); return v; }); };
     // the callback form: the last argument is the callback; existsSync's callback form takes (exists) alone
     calls[name] = (args, self, k, path) => {
       const cb = args.length && typeof args[args.length - 1] === 'function' ? args[args.length - 1] : null;

@@ -1,0 +1,1 @@
+{ "name": "lean-new-unit-test-world-fault-drives", "private": true, "dependencies": { "doc-db": "1.0.0" }, "devDependencies": { "vitest": "^2.0.0" } }

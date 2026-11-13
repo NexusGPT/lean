@@ -13,6 +13,7 @@ import { Environment, BudgetError, render, programBuilt, escapeEntry, BEHAVIOURA
 import { platformAnswered, platformMember } from './fakes/web/platform.mjs';
 import { memberStub, isWorldGlobal, trapAnswered, freeNameAnswered, globalKind, lackingKind, lackingAnswered, installedAt, moduleKind, quietModule, LOADER_NAMES, BUILTIN_MODELLED, wrapperPrelude, noteWorld, worldRows, mergeWorldRows, registerSandbox, pathKind, assetModule, ignoredOutput, generatedOutput, installedPath, realmMember } from './world.mjs'; // (lane w9cs) one model of a value from the outside world (design/w9cs-world-model.md)
 import { linkPure, linkedItself, pureMember, ownNames } from './fakes/pure.mjs'; // (lane hs-builtin-class) the builtins of Node that touch no world, member by member
+import { projectRootOf } from './fakes/fs.mjs'; // (lane hs-load-files) the repository a load reads its own files from
 import { bootstrapGlobal, definingFile } from './repo-map.mjs'; // (lane w9cp) a global the repository declares and one pure file of it defines
 import { admitted, member, mismatch, declaration, declaredThrow, edgePlan, edgeInput, refusalAt, freshInput, standInShape } from './declared.mjs';
 export { freshInput };
@@ -482,6 +483,7 @@ const builtinItself = linkedItself; // (lane hs-builtin-class) a builtin specifi
 export async function loadCandidate(file, env, options, ms, sources = new Map(), extra = {}) {
   const host = sandbox(env, path.dirname(file));
   activeSide = sideOf(path.resolve(file)); // (lane w9g11) the entry's side, for every link of this load
+  env.projectRoot ??= projectRootOf(file); // (lane hs-load-files, design/hs-load-files.md) the repository whose files a load reads as they are (fakes/fs.mjs)
   // (lane w9cy) the environment of the unit's package, set up before its module links: the kind's host objects, the
   // runner's globals, the declared values, the setup files loaded (run.mjs sandbox installEnvironment); its aliases
   // resolve the imports below (resolveModule); the row of the run names it (runNew: new:environment)
@@ -558,7 +560,8 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
       let stateName = probed ? newProbes.stateName : '__lean_site'; while (!probed && src.includes(stateName)) stateName += '_';
       const sites = [];
       const before = [...(marked ? [statementMarks(ts, abs, sites, stateName)] : []), ...(probed ? [branchMarks(newProbes.entry.table, newProbes.abs, newProbes.stateName, newProbes.entry.reach), ...(newProbes.entry.meets?.length && !broken('hs-member-search-meet-marks') ? [meetMarks(newProbes.entry.meets, newProbes.abs, newProbes.stateName)] : [])] : [])]; // the unit's marks in lane B's order (run.mjs compileWithSites): the statements, its branches, then (lane hs-member-search) its meet sites, so its draws and the search record the pairs its gates did not meet (searchMeets); LEAN_BREAK=hs-member-search-meet-marks: no meet ever recorded on the writer's path, as before
-      const emit = (module, fileName = abs) => { sites.length = 0; return ts.transpileModule(src, { compilerOptions: { ...compile, module }, fileName, ...(before.length ? { transformers: { before } } : {}) }).outputText; };
+      const ranKeys = []; if (marked && !broken('hs-newunit-world3-ran-functions')) before.push(ranMarks(ranKeys, stateName, path.resolve(abs))); // (lane hs-newunit-world3 rule 7) the functions the run enters, marked last (on the original nodes)
+      const emit = (module, fileName = abs) => { sites.length = 0; ranKeys.length = 0; return ts.transpileModule(src, { compilerOptions: { ...compile, module }, fileName, ...(before.length ? { transformers: { before } } : {}) }).outputText; };
       // (lane w9ea, design/w9ea-loader-failures.md) a file whose module format is CommonJS (moduleFormat: its extension,
       // else the nearest package.json `type`) and whose code uses the wrapper's names (`require`, `module.exports`,
       // `exports.x`) is read in its own format: TypeScript's CommonJS emit inside an ES module that links each literal
@@ -595,10 +598,10 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
       // decorators are observed but cannot replace the code being checked
       js = js.replace(/var __decorate = \(this && this\.__decorate\) \|\| function \(decorators, target, key, desc\) \{[\s\S]*?\n\};/,
         'var __decorate = function (decorators, target, key, desc) { var c = arguments.length, r = c < 3 ? target : desc === null ? Object.getOwnPropertyDescriptor(target, key) : desc; for (var i = decorators.length - 1; i >= 0; i--) { var d = decorators[i]; if (d) { try { c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key); } catch (e) { if (!(e && e.__isFake)) throw e; } } } return r; };');
-      compiled = { js, unitSlot, awaitFlag, commonjs, wrapper: !!wrapper, sf: ts.createSourceFile(abs, js, ts.ScriptTarget.Latest, true), ...(marked ? { marks: { src, sites, stateName } } : {}) };
+      compiled = { js, unitSlot, awaitFlag, commonjs, wrapper: !!wrapper, sf: ts.createSourceFile(abs, js, ts.ScriptTarget.Latest, true), ...(marked ? { marks: { src, sites, stateName, ranKeys } } : {}) };
       sources.set(abs, compiled);
     }
-    if (compiled.marks) { noteSource(abs, compiled.marks.src); env.siteState.files[abs] = compiled.marks.sites; ctxGlobal[compiled.marks.stateName] = env.siteState; } // the marks' state on this load's sandbox; the members each statement calls (called.mjs)
+    if (compiled.marks) { noteSource(abs, compiled.marks.src); env.siteState.files[abs] = compiled.marks.sites; ctxGlobal[compiled.marks.stateName] = env.siteState; if (compiled.marks.ranKeys?.length) { env.siteState.ran ??= new Set(); (env.siteState.fnKeys ??= new Map()).set(path.resolve(abs), new Set(compiled.marks.ranKeys)); } } // the marks' state on this load's sandbox; the members each statement calls (called.mjs)
     if (compiled.wrapper) noteWorld(env, 'loader', '__dirname', 'load', 'repository');
     noteGuards(abs, activeReading, virtualFiles.has(abs) ? null : env.environmentDid); // (lane w9dl) a compiled file's guards on this load's record
     const mod = new vm.SourceTextModule(compiled.js, {
@@ -609,9 +612,16 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
         Object.defineProperty(meta, 'env', { get() { throw new LoadFailure(new Error(`import.meta.env is build-injected in ${abs}`), { environmentClass: 'build-injected env' }); } });
       },
       async importModuleDynamically(specifier) {
+        if (env.loading) env.dynamicAtLoad = (env.dynamicAtLoad ?? 0) + 1; else env.dynamicCalls = (env.dynamicCalls ?? 0) + 1; // (lane hs-newunit-world3) a dynamic import that ran, at load or in the call (callHits, withDriveReach)
         const dep = await link(specifier, mod);
         if (dep.status === 'unlinked') await dep.link(link);
-        if (dep.status === 'linked') await dep.evaluate({ timeout: ms });
+        // (lane hs-load-files, design/hs-load-files.md) under the runner's model (`extra.modules`: a test file's run) a module
+        // the test imports in a hook or a case, evaluated now for the first time, loads: the unit imported in the test's first
+        // hook (new-test.mjs loadLines) loads as lean's own run loaded it, its reads of the project's files and of the
+        // install's answered as they were then. LEAN_BREAK=hs-load-files-hook-load: evaluated as a call's, as before
+        const asLoad = !!extra.modules && !env.loading && dep.status === 'linked' && !broken('hs-load-files-hook-load');
+        if (asLoad) env.loading = true;
+        try { if (dep.status === 'linked') await dep.evaluate({ timeout: ms }); } finally { if (asLoad) env.loading = false; }
         return dep;
       },
     });
@@ -997,7 +1007,7 @@ async function runNewInner(opts) {
     const inputs = step ? edgeInput(drawn, step) : drawn;
     env.argPool = inputs.filter(x => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake);
     const shown = inputs.map((x) => render(x)); // the input as the record names it, before the call may write into it
-    if (newProbes) env.siteState.hits = new Set(); // the statements the call completes, not the load
+    if (newProbes) env.siteState.hits = callHits(env); // the statements the call completes, not the load
     env.callAnswers = new Map(); // what each call of a fake answered (lane w9am: a callback's spy answers the same)
     handedDraws(env, spec.handedParams, { standIns: true });
     if (!broken('new-test-world')) env.answers = []; // (lane w9al) the world's answers to this call, its drives' included, in request order (fake.mjs answerOf)
@@ -1148,12 +1158,55 @@ function timersOf(env, observation, requests) {
   const from = timersFrom.get(observation);
   return { from, pending: queue.map((e) => ({ kind: e.kind, at: e.due - from, ...(e.interval ? { interval: e.interval } : {}), ...(e.turn ? { turn: true } : {}) })) };
 }
+// (lane hs-newunit-world3, design/hs-newunit-world3.md rule 7) the functions of a file the writer's loader runs, each marked
+// at its body's start: `<state>.ran.add(key)` (the marks' state, env.siteState), the key the body's place in the file's text
+// (`fnKey`: line, column and its first characters, the same the reach walk computes on the checker's text), every key the
+// emit marked kept beside the file's sites (`keys`). A reach entry inside a function no run entered names nothing the case
+// met (new-test.mjs loadsOf); an entry whose function the loader never marked keeps its stop.
+export function fnKey(sf, body) { const pos = body.getStart(sf), lc = sf.getLineAndCharacterOfPosition(pos); return `${lc.line + 1}:${lc.character}:${sf.text.slice(pos, pos + 24)}`; }
+function ranMarks(keys, stateName, file) {
+  return (context) => {
+    const f = context.factory;
+    const add = (k) => f.createLogicalAnd(f.createPropertyAccessExpression(f.createIdentifier(stateName), 'ran'), f.createCallExpression(f.createPropertyAccessExpression(f.createPropertyAccessExpression(f.createIdentifier(stateName), 'ran'), 'add'), undefined, [f.createStringLiteral(`${file}|${k}`)]));
+    return (sf) => {
+      const osf = ts.getOriginalNode(sf); // the file as read (an earlier transformer may have updated the node)
+      const visit = (node) => {
+        const out = ts.visitEachChild(node, visit, context);
+        const o = ts.getOriginalNode(node);
+        if (!ts.isFunctionLike(out) || !out.body || !o || !o.body || o.body.pos < 0 || o.getSourceFile?.() !== osf) return out;
+        let k; try { k = fnKey(osf, o.body); } catch { return out; }
+        keys.push(k);
+        if (ts.isBlock(out.body)) { const body = f.updateBlock(out.body, [f.createExpressionStatement(add(k)), ...out.body.statements]); return ts.isArrowFunction(out) ? f.updateArrowFunction(out, out.modifiers, out.typeParameters, out.parameters, out.type, out.equalsGreaterThanToken, body) : ts.isFunctionDeclaration(out) ? f.updateFunctionDeclaration(out, out.modifiers, out.asteriskToken, out.name, out.typeParameters, out.parameters, out.type, body) : ts.isFunctionExpression(out) ? f.updateFunctionExpression(out, out.modifiers, out.asteriskToken, out.name, out.typeParameters, out.parameters, out.type, body) : ts.isMethodDeclaration(out) ? f.updateMethodDeclaration(out, out.modifiers, out.asteriskToken, out.name, out.questionToken, out.typeParameters, out.parameters, out.type, body) : ts.isConstructorDeclaration(out) ? f.updateConstructorDeclaration(out, out.modifiers, out.parameters, body) : ts.isGetAccessorDeclaration(out) ? f.updateGetAccessorDeclaration(out, out.modifiers, out.name, out.parameters, out.type, body) : ts.isSetAccessorDeclaration(out) ? f.updateSetAccessorDeclaration(out, out.modifiers, out.name, out.parameters, body) : (keys.pop(), out); }
+        if (ts.isArrowFunction(out)) return f.updateArrowFunction(out, out.modifiers, out.typeParameters, out.parameters, out.type, out.equalsGreaterThanToken, f.createParenthesizedExpression(f.createCommaListExpression([add(k), out.body])));
+        keys.pop(); return out;
+      };
+      return ts.visitNode(sf, visit);
+    };
+  };
+}
+// (lane hs-newunit-world3, design/hs-newunit-world3.md) the statements a case completes, each with where it completed them:
+// the call itself ('') or a drive of a function the unit handed out (`drive#<k>`, the tag fake.mjs driveOf sets when the
+// drive draws its first argument). A drive the writer sets aside (new-test.mjs stubRunView: a function a stub runs, or one
+// handed to a call that faulted) is no call the test makes, so a statement only it completed is none the test completes.
+// Kept beside the case's `reached`, not enumerable (no record holds it). LEAN_BREAK=hs-newunit-world3-drive-reach: none kept
+class DriveHits extends Set {
+  constructor(env) { super(); this.env = env; this.by = new Map(); }
+  add(k) { const d = this.env.answerDrive ?? ''; let s = this.by.get(k); if (!s) this.by.set(k, (s = new Set())); s.add(d); return super.add(k); }
+}
+function callHits(env) { env.answerDrive = undefined; env.dynamicCalls = 0; return broken('hs-newunit-world3-drive-reach') ? new Set() : new DriveHits(env); }
+function withDriveReach(env, newProbes, c) {
+  const h = env.siteState?.hits;
+  if (newProbes && h instanceof DriveHits && Array.isArray(c.reached)) Object.defineProperty(c, 'reachedIn', { value: new Map(c.reached.map((t) => [t, [...(h.by.get(t) ?? [''])]])) });
+  if (env.siteState?.ran && env.siteState.fnKeys) Object.defineProperty(c, 'ranFunctions', { value: { ran: env.siteState.ran, keys: env.siteState.fnKeys } }); // (lane hs-newunit-world3 rule 7) the functions the env's load and calls entered (a union: never fewer than the case's own)
+  if (newProbes && h instanceof DriveHits) Object.defineProperty(c, 'dynamicImports', { value: { load: env.dynamicAtLoad ?? 0, call: env.dynamicCalls ?? 0 } }); // (lane hs-newunit-world3) the dynamic imports that ran: read by new-test.mjs loadsOf for a computed one of the reach
+  return c;
+}
 function caseRecord({ i, step, shown, env, observation, decl, threw, thenable, sync, world, answers, graph, requests, callbacks }) {
   // (lane w9do) what this input's own load answered that a test restates at load, and what closed its load stubs: each
   // input loads the module afresh, under its own draws (new-test.mjs loadsOf, stubsOf)
   const ask = graph?.load && env.lastLoad ? env.lastLoad.ask : null;
-  return { i, step, ...(ask && (ask.answers.length || ask.closed.length || ask.made?.length) ? { load: { answers: ask.answers, closed: ask.closed, ...(ask.made?.length ? { made: ask.made } : {}) } } : {}), args: shown, reached: newProbes ? newProbes.statements.filter((t) => env.siteState.hits?.has(t)) : null, taken: newProbes && env.siteState.hits ? [...env.siteState.hits].filter((h) => !newProbes.statements.includes(h)) : null, outcome: threw ? { threw: render(observation.raw?.threw), declared: !!declaredThrow(decl, observation.raw?.threw) } : { returned: observation.drives?.length ? observation.outcome.returned : render(observation.raw?.returned) }, drives: drivesOf(observation.drives, env), ...(callbacks?.length ? { callbacks } : {}), thenable, sync,
-    ...(world.length || answers.length || requests.length ? { world: { answers, trace: requests.map(({ op, path: p, args }) => ({ op, path: p, args })), pending: [...observation.pending.map((x) => x.op), ...(observation.drives ?? []).flatMap((d) => (Array.isArray(d.pending) ? d.pending.map((x) => x?.op ?? 'pending') : d.pending ? ['pending'] : []))], graph, ...((t) => (t ? { timers: t } : {}))(timersOf(env, observation, requests)), ...(observation.drives?.length && !broken('hs-world-callbacks') ? { driveSpans: observation.drives.map((d) => ({ fn: d.$fn, n: requestsOf({ drives: [d] }).length, pending: Array.isArray(d.pending) ? d.pending.length : d.pending ? 1 : 0 })) } : {}) } } : {}) }; // (lane hs-newcode-callbacks) each drive's requests and armed work, in requestsOf's order: a drive set aside takes them with it
+  return withDriveReach(env, newProbes, { i, step, ...(ask && (ask.answers.length || ask.closed.length || ask.made?.length) ? { load: { answers: ask.answers, closed: ask.closed, ...(ask.made?.length ? { made: ask.made } : {}) } } : {}), args: shown, reached: newProbes ? newProbes.statements.filter((t) => env.siteState.hits?.has(t)) : null, taken: newProbes && env.siteState.hits ? [...env.siteState.hits].filter((h) => !newProbes.statements.includes(h)) : null, outcome: threw ? { threw: render(observation.raw?.threw), declared: !!declaredThrow(decl, observation.raw?.threw) } : { returned: observation.drives?.length ? observation.outcome.returned : render(observation.raw?.returned) }, drives: drivesOf(observation.drives, env), ...(callbacks?.length ? { callbacks } : {}), thenable, sync,
+    ...(world.length || answers.length || requests.length ? { world: { answers, trace: requests.map(({ op, path: p, args }) => ({ op, path: p, args })), pending: [...observation.pending.map((x) => x.op), ...(observation.drives ?? []).flatMap((d) => (Array.isArray(d.pending) ? d.pending.map((x) => x?.op ?? 'pending') : d.pending ? ['pending'] : []))], graph, ...((t) => (t ? { timers: t } : {}))(timersOf(env, observation, requests)), ...(observation.drives?.length && !broken('hs-world-callbacks') ? { driveSpans: observation.drives.map((d) => ({ fn: d.$fn, n: requestsOf({ drives: [d] }).length, pending: Array.isArray(d.pending) ? d.pending.length : d.pending ? 1 : 0 })) } : {}) } } : {}) }); // (lane hs-newcode-callbacks) each drive's requests and armed work, in requestsOf's order: a drive set aside takes them with it
 }
 // the case of an admitted call, or null when the call asked the world and is no case. A call that asked the world is a
 // case (lane w9al); LEAN_BREAK=new-test-world keeps only a case whose every request is a callback's (lane w9am). A
@@ -1369,7 +1422,7 @@ async function callerCases({ candidate, caller, reading, project, options, ms, s
     if (recipe && !applyRecipe(inputs, recipe)) break;
     env.argPool = inputs.filter(x => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake);
     const shown = inputs.map((x) => render(x));
-    if (newProbes) env.siteState.hits = new Set();
+    if (newProbes) env.siteState.hits = callHits(env);
     env.callAnswers = new Map(); // (lane w9bh) the caller's call as runNew makes the unit's: its fakes' answers, its handed draws (lane w9am)
     if (!broken('new-test-through-cases')) handedDraws(env, spec.handedParams, { standIns: true });
     if (!broken('new-test-world')) env.answers = [];
@@ -1480,7 +1533,7 @@ async function memberCall({ file, kind, spec, ctor, seed, i, step, options, ms, 
   if (typeof Cls !== 'function') return { skip: 'not callable', loaded };
   await new Promise((r) => setImmediate(r));
   env.trace.length = 0; env.pending.length = 0; pastLoad(env);
-  if (newProbes) env.siteState.hits = new Set(); // the statements the receiver's making and the call complete
+  if (newProbes) env.siteState.hits = callHits(env); // the statements the receiver's making and the call complete
   env.callAnswers = new Map();
   if (recipe) applyWorldEdits(env, recipe); // (lane hs-member-search) the search's world changes: the receiver's fields among the answers they edit
   if (!broken('new-test-world')) env.answers = []; // the constructor's requests first, then the call's (fake.mjs answerOf)
@@ -1975,7 +2028,12 @@ const importedName = (d) => (d && (ts.isImportSpecifier(d) || ts.isExportSpecifi
 // by its stub, as for any binding the trace names. Before, `a package binding \`Minus\` is read without a trap` refused
 // every case of a unit rendering an icon of a package the checkout lacks. LEAN_BREAK=w9g9-jsx-tag: a tag is a value read, as before
 const jsxTag = (n, p) => !broken('w9g9-jsx-tag') && (ts.isJsxOpeningElement(p) || ts.isJsxSelfClosingElement(p) || ts.isJsxClosingElement(p)) && p.tagName === n;
-const trapUse = (n) => { const p = n.parent; return !!p && ((ts.isCallExpression(p) && p.expression === n) || (ts.isPropertyAccessExpression(p) && p.expression === n) || (ts.isElementAccessExpression(p) && p.expression === n) || (ts.isNewExpression(p) && p.expression === n) || (ts.isTaggedTemplateExpression(p) && p.tag === n) || jsxTag(n, p)); };
+// (lane hs-newunit-world3, design/hs-newunit-world3.md) the right operand of `instanceof` (`body instanceof IncomingMessage`):
+// the engine reads the operand's `Symbol.hasInstance` and `prototype` through the fake's traps (fake.mjs: the trace holds
+// `get <binding>.prototype`), so the read is a request the run records, as a callee's is. LEAN_BREAK=hs-newunit-world3-instanceof:
+// a value read without a trap, as before
+const instanceOfRight = (n, p) => !broken('hs-newunit-world3-instanceof') && ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword && p.right === n;
+const trapUse = (n) => { const p = n.parent; return !!p && (instanceOfRight(n, p) || (ts.isCallExpression(p) && p.expression === n) || (ts.isPropertyAccessExpression(p) && p.expression === n) || (ts.isElementAccessExpression(p) && p.expression === n) || (ts.isNewExpression(p) && p.expression === n) || (ts.isTaggedTemplateExpression(p) && p.tag === n) || jsxTag(n, p)); };
 // an identifier that names a member or a declaration, not a value the code reads
 const memberName = (n) => { const p = n.parent; return !!p && ((ts.isPropertyAccessExpression(p) && p.name === n) || (ts.isPropertyAssignment(p) && p.name === n) || ts.isPropertyDeclaration(p) || ts.isMethodDeclaration(p) || ts.isPropertySignature(p) || ts.isMethodSignature(p) || ts.isImportSpecifier(p) || ts.isImportClause(p) || ts.isNamespaceImport(p) || ts.isExportSpecifier(p) || ts.isQualifiedName(p) || ts.isJsxAttribute(p) || ts.isBindingElement(p) && p.propertyName === n || ts.isLabeledStatement(p) || ts.isBreakOrContinueStatement(p)); };
 const bindsName = (n) => { const p = n.parent; return !!p && (ts.isVariableDeclaration(p) || ts.isParameter(p) || ts.isFunctionDeclaration(p) || ts.isClassDeclaration(p) || ts.isBindingElement(p) || ts.isFunctionExpression(p) || ts.isClassExpression(p) || ts.isEnumDeclaration(p) || ts.isEnumMember(p) || ts.isTypeAliasDeclaration(p) || ts.isInterfaceDeclaration(p) || ts.isTypeParameterDeclaration(p)) && p.name === n; };
@@ -2120,7 +2178,8 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
   // walk so stopped while every entry so far is answered keeps where it stopped, and the writer resumes it after the draws
   // (`resume(over)`, new-test.mjs loadsOf): past the file bound and the owner bound, to its end or until the writer's own
   // bound (`over`) says stop. The entries shown stay the first three. LEAN_BREAK=w9ds-reach-resume: no walk is resumed
-  const note = (entry, specs) => { if (out.length < 3) out.push(entry); const was = notes.has(entry) ? notes.get(entry) : []; notes.set(entry, was && specs ? [...new Set([...was, ...specs])] : null); if (!notes.get(entry) && !STUB_NAMES.test(entry)) open = false; };
+  const note = (entry, specs) => { const k = fnOfNode(lastAt); if (!fnOf.has(entry)) fnOf.set(entry, new Set()); fnOf.get(entry).add(k); if (out.length < 3) out.push(entry); const was = notes.has(entry) ? notes.get(entry) : []; notes.set(entry, was && specs ? [...new Set([...was, ...specs])] : null); if (!notes.get(entry) && !STUB_NAMES.test(entry) && !([...fnOf.get(entry)].every((x) => x !== '') && !broken('hs-newunit-world3-ran-functions'))) open = false; }; // (lane hs-newunit-world3 rule 7) an entry inside function bodies alone may be answered per case (loadsOf neverRan): the walk reads on
+  const ranOnly = new Set(); // (lane hs-newunit-world3) entries answered only where no dynamic import ran
   let open = !broken('w9cq-load-stubs'), past = null, capped = false, lifted = null; const read = new Set(); // the files whose owners the walk read; `lifted`: the writer's bound of a resumed walk
   const full = () => { if (out.length < 3) return false; past ??= { walked: walked.size, files: new Set(read) }; return !open || capped; };
   // (lane w9ds, design/w9ds-reach-resume.md) past the first three entries the walk reads only files it had read, up to
@@ -2143,7 +2202,9 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
   const worldName = (n) => { let sym; try { sym = checker.getSymbolAtLocation(n); } catch { sym = undefined; } if (sym && !ambientOnly(sym)) return null; const k = globalKind(n.text); return k === 'host' || k === 'platform' || k === 'bridge' ? k : null; };
   const taintOf = (f) => { if (!taints.has(f)) taints.set(f, taintedNames(f, fakedIn(f), worldName)); return taints.get(f); };
   const out = [], walked = new Set(), roots = new Set(), files = new Set();
-  const at = (n) => `${path.basename(n.getSourceFile().fileName)}:${n.getSourceFile().getLineAndCharacterOfPosition(n.getStart()).line + 1}`;
+  let lastAt = null; const fnOf = new Map(); // (lane hs-newunit-world3 rule 7) each entry's places: the function body holding the node it names ('' at load-time code)
+  const fnOfNode = (n) => { for (let p = n?.parent; p && !ts.isSourceFile(p); p = p.parent) if (ts.isFunctionLike(p) && p.body && n.pos >= p.body.pos) { try { return `${path.resolve(p.getSourceFile().fileName)}|${fnKey(p.getSourceFile(), p.body)}`; } catch { return ''; } } return ''; };
+  const at = (n) => { lastAt = n; return `${path.basename(n.getSourceFile().fileName)}:${n.getSourceFile().getLineAndCharacterOfPosition(n.getStart()).line + 1}`; };
   const queue = [];
   const unlinked = unlinkedOf(loaded, start.getSourceFile()); // (lane w9eh) a source file of a package lean faked that the unit's load never linked: no code of it runs
   const loadedAtCall = new Set(); // (lane w9ex) the source files a dynamic import of the reach links when the unit runs it
@@ -2191,6 +2252,24 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
   // name). So the entry names no world value: no stub answers it (no package) and it closes nothing. The unit's own file
   // is loaded under the candidate's name, so its place is lean's own, as before. LEAN_BREAK=hs-newcode-load-loader-place:
   // the entry closes the load stubs, as before
+  // (lane hs-newunit-world3, design/hs-newunit-world3.md) a module constant made from the loader's names alone
+  // (`const CLI_DIR = join(__dirname, '..')`, `const packageJsonPath = join(CLI_DIR, 'package.json')`: its initialiser
+  // names no binding of a package, no world global, only `__dirname`/`__filename` and constants made so) in a file of the
+  // reach other than the unit's own is that file's own place, as the loader name itself is (placeOf): the runner gives the
+  // same file the same place, so the read names no world value and closes nothing. What the code then does with the path
+  // (a file read, a stat) is a request of its own, judged as every request is. LEAN_BREAK=hs-newunit-world3-loader-consts:
+  // the entry closes the load stubs, as before
+  const loaderOnly = (df, name, seen = new Set()) => {
+    if (seen.has(name)) return true; seen.add(name);
+    const t = taintOf(df); if (t.kinds?.get(name) !== 'loader') return false;
+    let init = null; for (const st of df.statements) if (ts.isVariableStatement(st)) for (const d of st.declarationList.declarations) if (ts.isIdentifier(d.name) && d.name.text === name) init = d.initializer;
+    if (!init) return false;
+    let ok = true;
+    const w = (x) => { if (!ok || ts.isFunctionLike(x) || ts.isClassLike(x)) return; if (ts.isIdentifier(x) && !(ts.isPropertyAccessExpression(x.parent) && x.parent.name === x) && !(ts.isPropertyAssignment(x.parent) && x.parent.name === x)) { if (t.has(x.text)) { if (!loaderOnly(df, x.text, seen)) ok = false; } else if (!LOADER_NAMES.has(x.text) && worldGlobal(x.text)) ok = false; } ts.forEachChild(x, w); };
+    w(init);
+    return ok;
+  };
+  const loaderConst = (df, name) => (!broken('hs-newunit-world3-loader-consts') && path.resolve(df.fileName) !== path.resolve(start.getSourceFile().fileName) && loaderOnly(df, name) ? [] : null); // the declaring file's place: the unit's own file is loaded under the candidate's name, its place lean's own
   const placeOf = (n, f) => (!broken('hs-newcode-load-loader-place') && (n.text === '__filename' || n.text === '__dirname') && path.resolve(f.fileName) !== path.resolve(start.getSourceFile().fileName) ? [] : null);
   // (lane w9ex) a module the unit loads dynamically links what its value imports reach (a side-effect import, an export
   // from, an import-equals of a module): their load-time code runs then, so none of them is unloaded
@@ -2244,7 +2323,13 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
       if (unloaded(f) && atLoad(n)) return; // (lane w9ex) the file's load-time code (a heritage clause, a decorator, a static initialiser, a top-level statement): never run under the unit
       if (ts.isCallExpression(n) && n.expression.kind === ts.SyntaxKind.ImportKeyword) { // (lane w9er) a literal specifier: the module a static import of it is (dynamicImport); a computed one, or under the break, refused as before
         const arg = n.arguments[0], spec = arg && ts.isStringLiteralLike(arg) ? arg.text : null;
-        if (broken('w9er-dynamic-import') || spec === null) note(`imports a module ${spec === null ? 'whose name is computed' : 'dynamically'} (${at(n)})`, null);
+        // (lane hs-newunit-world3, design/hs-newunit-world3.md) a computed specifier the walk cannot follow is an unknown only
+        // where it runs: lean's loader sees every dynamic import that runs (importModuleDynamically), at load or in the call,
+        // so the entry closes the load stubs only for a case whose load or call ran one (new-test.mjs loadsOf `ranOnly`); in a
+        // method the unit never runs (a registry's loader of plugins), it names nothing the case met.
+        // LEAN_BREAK=hs-newunit-world3-computed-import: it closes the load stubs, as before
+        if (spec === null && !broken('w9er-dynamic-import') && !broken('hs-newunit-world3-computed-import')) { const e = `imports a module whose name is computed (${at(n)})`; ranOnly.add(e); note(e, []); }
+        else if (broken('w9er-dynamic-import') || spec === null) note(`imports a module ${spec === null ? 'whose name is computed' : 'dynamically'} (${at(n)})`, null);
         else dynamicImport(n, spec, f);
       }
       if (ts.isIdentifier(n) && !bindsName(n) && !inType(n)) {
@@ -2269,7 +2354,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
               if (!sourceOf(df)) { if (!member && !trapUse(n)) note(`a package binding \`${n.text}\` is read without a trap (${at(n)})`, spec !== null && faked.has(spec) ? [spec] : atFileLoad(spec, f)); continue; }
               enqueue(rootOf(d));
               const name = d.name && ts.isIdentifier(d.name) ? d.name.text : null;
-              if (name && taintOf(df).has(name) && !trapUse(n)) note(`${/^[aeiou]/.test(bindingKind(taintOf(df), name)) ? 'an' : 'a'} ${bindingKind(taintOf(df), name)} binding \`${n.text}\` is read without a trap (${at(n)})`, bindingKind(taintOf(df), name) === 'package' ? ownSpecs(taintOf(df), name, stubbedIn(df)) ?? importedSpecs(df) : taintOf(df).kinds?.get(name) === RESTATED ? loadSpecs : null);
+              if (name && taintOf(df).has(name) && !trapUse(n)) note(`${/^[aeiou]/.test(bindingKind(taintOf(df), name)) ? 'an' : 'a'} ${bindingKind(taintOf(df), name)} binding \`${n.text}\` is read without a trap (${at(n)})`, bindingKind(taintOf(df), name) === 'package' ? ownSpecs(taintOf(df), name, stubbedIn(df)) ?? importedSpecs(df) : taintOf(df).kinds?.get(name) === RESTATED ? loadSpecs : loaderConst(df, name));
             }
           }
         } else {
@@ -2278,7 +2363,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
             if (unlinked(df)) continue; // (lane w9eh) a member of a class of a package lean faked, read in its source: the fake's trap answers it
             if (!sourceOf(df)) { if (!member && worldGlobal(n.text) && !envRead(n) && !platformTrap(n, trapUse(n) || aliasTrap(n, f))) note(`names ${n.text} (${at(n)})`, placeOf(n, f) ?? namedOutside(n, f)); continue; } // a global the platform declares
             if (df !== f) enqueue(rootOf(d)); // a member of another file's class, a value of another file
-            else if (!member && taintOf(df).has(n.text) && rootOf(d) && ts.isSourceFile(rootOf(d).parent) && !trapUse(n)) note(`${/^[aeiou]/.test(bindingKind(taintOf(df), n.text)) ? 'an' : 'a'} ${bindingKind(taintOf(df), n.text)} binding \`${n.text}\` is read without a trap (${at(n)})`, bindingKind(taintOf(df), n.text) === 'package' ? ownSpecs(taintOf(df), n.text, stubbedIn(df)) ?? importedSpecs(df) : taintOf(df).kinds?.get(n.text) === RESTATED ? loadSpecs : null);
+            else if (!member && taintOf(df).has(n.text) && rootOf(d) && ts.isSourceFile(rootOf(d).parent) && !trapUse(n)) note(`${/^[aeiou]/.test(bindingKind(taintOf(df), n.text)) ? 'an' : 'a'} ${bindingKind(taintOf(df), n.text)} binding \`${n.text}\` is read without a trap (${at(n)})`, bindingKind(taintOf(df), n.text) === 'package' ? ownSpecs(taintOf(df), n.text, stubbedIn(df)) ?? importedSpecs(df) : taintOf(df).kinds?.get(n.text) === RESTATED ? loadSpecs : loaderConst(df, n.text));
           }
         }
       }
@@ -2301,7 +2386,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
   // FIRST_UNREAD until then, and the resume records where the draws' bound stopped the first stretch (`readOn`, read by
   // the load that resumed and by every wrap after it); the wrap that resumed reads its entries again, in place
   const entriesOf = () => [...new Set(out), ...(early ? [FIRST_UNREAD] : [])];
-  const raw = { entries: entriesOf(), notes, loadSpecs, get complete() { return open && !capped; }, get early() { return early; }, readOn: null, resume: null, closedBy: null };
+  const raw = { entries: entriesOf(), notes, ranOnly, fnOf, loadSpecs, get complete() { return open && !capped; }, get early() { return early; }, readOn: null, resume: null, closedBy: null };
   raw.resume = capped && (open || early) && !broken('w9ds-reach-resume') ? (over) => { const stopped = early ? cappedAt : null; lifted = over; capped = false; early = false; walkOn(); raw.resume = null; raw.entries = entriesOf(); if (stopped) raw.readOn = { stopped, whole: !capped }; return open && !capped; } : null; // (lane w9dy2) `readOn`: where the draws' bound stopped the first stretch, and whether the writer read it to its end
   // (lane w9do rule 1) the requests that closed the load stubs, kept beside the entries whenever an entry rests on the load,
   // so a refusal on any entry names them (new-test.mjs worldOf): the load's own requests (loadAsk), every entry of the reach
@@ -2318,7 +2403,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
 // early) and the load's closers (`closedBy`, read when read: lane w9ei), so a wrap after a resume sees the walk as read on; the wrap that
 // resumes reads the walk's entries again in place and takes its `readOn`
 export function wrapWalk(w, loaded) { // exported for tests/new-unit-test.mjs (w9dv-resume-wraps)
-  const r = withLoad([...w.entries], { notes: w.notes, loadSpecs: w.loadSpecs, loaded, complete: w.complete, early: w.early,
+  const r = withLoad([...w.entries], { notes: w.notes, ranOnly: w.ranOnly, fnOf: w.fnOf, loadSpecs: w.loadSpecs, loaded, complete: w.complete, early: w.early,
     resume: w.resume ? (over) => { const ok = w.resume || broken('w9dv-resume-wraps') ? w.resume(over) : w.complete; r.length = 0; r.push(...w.entries); if (w.readOn && r.load) r.load.readOn = w.readOn; return ok; } : null }); // the raw resume runs once per unit and nulls itself: a wrap made before another wrap resumed it reads the walk as read on (LEAN_BREAK=w9dv-resume-wraps: it calls the resume again, as before the fix)
   if (w.readOn && r.load) r.load.readOn = w.readOn;
   // (lane w9ei, design/w9ei-reach-resume-budget.md) the closers read when the writer reads them, so after the resume
@@ -2399,10 +2484,10 @@ const loadNamed = (asked, ask) => (ask && !ask.specs && ask.closed.length && !br
 // and the module bindings that hold a world handle; kept beside the entries (the array is what every reader reads)
 // (lane w9ds) `resume`: a walk a bound stopped with every entry so far answered; its `load` says `complete: false` until the
 // writer reads it on (resumeReach), and nothing reads its notes before then
-function withLoad(entries, { notes, loadSpecs, loaded, complete, resume = null, early = false }) {
+function withLoad(entries, { notes, ranOnly = null, fnOf = null, loadSpecs, loaded, complete, resume = null, early = false }) {
   if ((broken('w9cq-load-stubs') && !early) || (!complete && !resume)) return entries;
   let held = null;
-  Object.defineProperty(entries, 'load', { value: { notes, loadSpecs, links: loaded.links ?? new Map(), get held() { held ??= loaded.held ? loaded.held() : new Map(); return held; }, complete, resume, ...(early ? { early: true } : {}), fakes: [...(loaded.fakes ?? [])] }, enumerable: false }); // (lane w9ek rule 2) `fakes`: the packages the load linked as fakes, read by new-test.mjs worldOf
+  Object.defineProperty(entries, 'load', { value: { notes, ...(ranOnly?.size ? { ranOnly } : {}), ...(fnOf?.size ? { fnOf } : {}), loadSpecs, links: loaded.links ?? new Map(), get held() { held ??= loaded.held ? loaded.held() : new Map(); return held; }, complete, resume, ...(early ? { early: true } : {}), fakes: [...(loaded.fakes ?? [])] }, enumerable: false }); // (lane w9ek rule 2) `fakes`: the packages the load linked as fakes, read by new-test.mjs worldOf
   return entries;
 }
 // (lane w9ds) a reach read whole: at once, or by resuming the walk once (the outcome kept on the reach, so every case of the

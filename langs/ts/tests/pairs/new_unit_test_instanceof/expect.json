@@ -1,0 +1,6 @@
+{
+ "why": "lane hs-newunit-world3 (design/hs-newunit-world3.md): the right operand of `instanceof` is a trapped read. src/kind.ts kindOf tests `body instanceof IncomingMessage` (node:http) beside a decorator of a package the checkout lacks (n8n's legacy-request.ts shape, the closer of n8n#42216~h3's chain after rule 5). The engine reads the operand's prototype through the fake's traps (the draws' trace: `get module:node:http.IncomingMessage.prototype`), so the walk's 'a builtin module binding `IncomingMessage` is read without a trap (kind.ts:7)' named a read the run records. Now a test is proposed (the stream branch is reached by no input: reported, not held). LEAN_BREAK=hs-newunit-world3-instanceof: refused as before.",
+ "candidateOnly": [
+  { "file": "src/kind.ts", "unit": "Kinds.kindOf", "verdict": "NEW", "project": true, "records": [ { "kind": "new:proposed-test", "dialect": "vitest", "text": "expect(self.kindOf(", "check": { "failed": 0, "world": 0 } } ] }
+ ]
+}
