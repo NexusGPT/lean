@@ -75,3 +75,20 @@ LEAN_BREAK=hs-hunk-witness: no hunk pass, as before.
 d3 harness/da/record.py anchors a witness at its hunk when `where.hunk.by` is in ANCHORED_BY; `reversion` is. A hunk-pair
 witness's parent side is the head without the hunk, not the merge base: `where.hunk.pair == 'hunk'` says so, and a
 comment that quotes the parent outcome of such a witness should say "without this change" rather than "before".
+
+## Measured (2026-11-12/13, the lane's final.md has every command)
+
+- bench.sh on the six (acfb412117, run fb-hs-hunk-witness-acfb412117-001031): svelte#17728~h1 wrong-line -> hit (the
+  hunk pair at the planted line 220: the head defines `event.currentTarget` where the head without the planted `<`
+  returns first; read by hand). The other five do not move, and not through this rule: Checkmate#3398~h3's pair runs and
+  is PASS-bounded (every input throws before line 100; no client install on the bench), and the planted lines of
+  cline#13974~h1, cline#14501~h2, n8n#42117~h2 and svelte#18330~h3 are not reached even with the planted hunk alone (the
+  unit check of the candidate is PASS-bounded on each): reach.
+- bench.sh on 8 hits whose units leave hunks open (run fb-hs-hunk-witness-acfb412117-001034): 8 of 8 hits both ways, no
+  LOST; 6 hunk-pair witnesses, all read and true. Two false ones on b439852132/d70e3e72dd (a declaration's hunk put back
+  alone: ReferenceError) led to `brokenRevert` and its two pairs.
+- cov.sh on six of the 38 real pull requests (two rounds): against the candidate's own run GAIN 0, LOST 0, moved 0; two
+  hunk-pair witnesses, both true (three.js#34969 hunk 302, n8n#42311's new describe block). Checkmate#3979 sat at its
+  time budget, so its pass did not run (by design).
+- Cost on the six: CPU 805 -> 1089 s in all (+35 %), every pull request far under its 2400 s budget.
+- unit1.sh all / easy: 0 verdicts differ (the rule is in pr.mjs; the unit check runs check.mjs alone).
