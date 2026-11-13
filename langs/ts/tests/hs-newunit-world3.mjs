@@ -9,8 +9,8 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // the pair and the mechanisms its green run has removed (new_unit_test_world_drive_reach isolates the drive's reach)
-const PAIRS = [['new_unit_test_world_fault_drives', []], ['new_unit_test_world_drive_reach', ['hs-newunit-world3-nested']]];
-const BREAKS = { 'hs-newunit-world3-fault-drives': ['new_unit_test_world_fault_drives'], 'hs-newunit-world3-nested': ['new_unit_test_world_fault_drives'], 'hs-newunit-world3-drive-reach': ['new_unit_test_world_drive_reach'] };
+const PAIRS = [['new_unit_test_world_fault_drives', []], ['new_unit_test_world_drive_reach', ['hs-newunit-world3-nested']], ['new_unit_test_loader_consts', []]];
+const BREAKS = { 'hs-newunit-world3-fault-drives': ['new_unit_test_world_fault_drives'], 'hs-newunit-world3-nested': ['new_unit_test_world_fault_drives'], 'hs-newunit-world3-drive-reach': ['new_unit_test_world_drive_reach'], 'hs-newunit-world3-loader-consts': ['new_unit_test_loader_consts'] };
 const run = (pair, off) => {
   const r = spawnSync(process.execPath, [path.join(here, 'run.mjs'), '--pair', pair], { env: { ...process.env, LEAN_BREAK: off.join('+') }, encoding: 'utf8', maxBuffer: 1 << 26 });
   const total = String(r.stdout).split('\n').filter((l) => l.startsWith('| TOTAL')).pop() ?? '';

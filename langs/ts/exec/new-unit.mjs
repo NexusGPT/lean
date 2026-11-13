@@ -2214,6 +2214,24 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
   // name). So the entry names no world value: no stub answers it (no package) and it closes nothing. The unit's own file
   // is loaded under the candidate's name, so its place is lean's own, as before. LEAN_BREAK=hs-newcode-load-loader-place:
   // the entry closes the load stubs, as before
+  // (lane hs-newunit-world3, design/hs-newunit-world3.md) a module constant made from the loader's names alone
+  // (`const CLI_DIR = join(__dirname, '..')`, `const packageJsonPath = join(CLI_DIR, 'package.json')`: its initialiser
+  // names no binding of a package, no world global, only `__dirname`/`__filename` and constants made so) in a file of the
+  // reach other than the unit's own is that file's own place, as the loader name itself is (placeOf): the runner gives the
+  // same file the same place, so the read names no world value and closes nothing. What the code then does with the path
+  // (a file read, a stat) is a request of its own, judged as every request is. LEAN_BREAK=hs-newunit-world3-loader-consts:
+  // the entry closes the load stubs, as before
+  const loaderOnly = (df, name, seen = new Set()) => {
+    if (seen.has(name)) return true; seen.add(name);
+    const t = taintOf(df); if (t.kinds?.get(name) !== 'loader') return false;
+    let init = null; for (const st of df.statements) if (ts.isVariableStatement(st)) for (const d of st.declarationList.declarations) if (ts.isIdentifier(d.name) && d.name.text === name) init = d.initializer;
+    if (!init) return false;
+    let ok = true;
+    const w = (x) => { if (!ok || ts.isFunctionLike(x) || ts.isClassLike(x)) return; if (ts.isIdentifier(x) && !(ts.isPropertyAccessExpression(x.parent) && x.parent.name === x) && !(ts.isPropertyAssignment(x.parent) && x.parent.name === x)) { if (t.has(x.text)) { if (!loaderOnly(df, x.text, seen)) ok = false; } else if (!LOADER_NAMES.has(x.text) && worldGlobal(x.text)) ok = false; } ts.forEachChild(x, w); };
+    w(init);
+    return ok;
+  };
+  const loaderConst = (df, name) => (!broken('hs-newunit-world3-loader-consts') && path.resolve(df.fileName) !== path.resolve(start.getSourceFile().fileName) && loaderOnly(df, name) ? [] : null); // the declaring file's place: the unit's own file is loaded under the candidate's name, its place lean's own
   const placeOf = (n, f) => (!broken('hs-newcode-load-loader-place') && (n.text === '__filename' || n.text === '__dirname') && path.resolve(f.fileName) !== path.resolve(start.getSourceFile().fileName) ? [] : null);
   // (lane w9ex) a module the unit loads dynamically links what its value imports reach (a side-effect import, an export
   // from, an import-equals of a module): their load-time code runs then, so none of them is unloaded
@@ -2292,7 +2310,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
               if (!sourceOf(df)) { if (!member && !trapUse(n)) note(`a package binding \`${n.text}\` is read without a trap (${at(n)})`, spec !== null && faked.has(spec) ? [spec] : atFileLoad(spec, f)); continue; }
               enqueue(rootOf(d));
               const name = d.name && ts.isIdentifier(d.name) ? d.name.text : null;
-              if (name && taintOf(df).has(name) && !trapUse(n)) note(`${/^[aeiou]/.test(bindingKind(taintOf(df), name)) ? 'an' : 'a'} ${bindingKind(taintOf(df), name)} binding \`${n.text}\` is read without a trap (${at(n)})`, bindingKind(taintOf(df), name) === 'package' ? ownSpecs(taintOf(df), name, stubbedIn(df)) ?? importedSpecs(df) : taintOf(df).kinds?.get(name) === RESTATED ? loadSpecs : null);
+              if (name && taintOf(df).has(name) && !trapUse(n)) note(`${/^[aeiou]/.test(bindingKind(taintOf(df), name)) ? 'an' : 'a'} ${bindingKind(taintOf(df), name)} binding \`${n.text}\` is read without a trap (${at(n)})`, bindingKind(taintOf(df), name) === 'package' ? ownSpecs(taintOf(df), name, stubbedIn(df)) ?? importedSpecs(df) : taintOf(df).kinds?.get(name) === RESTATED ? loadSpecs : loaderConst(df, name));
             }
           }
         } else {
@@ -2301,7 +2319,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
             if (unlinked(df)) continue; // (lane w9eh) a member of a class of a package lean faked, read in its source: the fake's trap answers it
             if (!sourceOf(df)) { if (!member && worldGlobal(n.text) && !envRead(n) && !platformTrap(n, trapUse(n) || aliasTrap(n, f))) note(`names ${n.text} (${at(n)})`, placeOf(n, f) ?? namedOutside(n, f)); continue; } // a global the platform declares
             if (df !== f) enqueue(rootOf(d)); // a member of another file's class, a value of another file
-            else if (!member && taintOf(df).has(n.text) && rootOf(d) && ts.isSourceFile(rootOf(d).parent) && !trapUse(n)) note(`${/^[aeiou]/.test(bindingKind(taintOf(df), n.text)) ? 'an' : 'a'} ${bindingKind(taintOf(df), n.text)} binding \`${n.text}\` is read without a trap (${at(n)})`, bindingKind(taintOf(df), n.text) === 'package' ? ownSpecs(taintOf(df), n.text, stubbedIn(df)) ?? importedSpecs(df) : taintOf(df).kinds?.get(n.text) === RESTATED ? loadSpecs : null);
+            else if (!member && taintOf(df).has(n.text) && rootOf(d) && ts.isSourceFile(rootOf(d).parent) && !trapUse(n)) note(`${/^[aeiou]/.test(bindingKind(taintOf(df), n.text)) ? 'an' : 'a'} ${bindingKind(taintOf(df), n.text)} binding \`${n.text}\` is read without a trap (${at(n)})`, bindingKind(taintOf(df), n.text) === 'package' ? ownSpecs(taintOf(df), n.text, stubbedIn(df)) ?? importedSpecs(df) : taintOf(df).kinds?.get(n.text) === RESTATED ? loadSpecs : loaderConst(df, n.text));
           }
         }
       }

@@ -1,0 +1,7 @@
+{
+ "why": "lane hs-newunit-world3 (design/hs-newunit-world3.md): a module constant another file makes from the loader's names alone is that file's own place. src/constants.ts: `APP_DIR = join(__dirname, '..')`, `manifestPath = join(APP_DIR, 'package.json')`; src/routes.ts imports a package the checkout lacks (route-kit, a decorator, load-stubbed) and manifestName returns basename(manifestPath). Before, 'a loader binding `manifestPath` is read without a trap (routes.ts:13); the load stubs are closed by: a loader binding `APP_DIR` is read without a trap (constants.ts:4)', no test (n8n's packageJsonPath shape). The runner gives constants.ts the same place lean's loader does, so the reads name no world value and close nothing: a test, manifestName() -> \"package.json\", with route-kit stubbed at load. LEAN_BREAK=hs-newunit-world3-loader-consts: refused as before.",
+ "candidateOnly": [
+  { "file": "src/routes.ts", "unit": "RoutesController.manifestName", "verdict": "NEW", "project": true, "records": [ { "kind": "new:proposed-test", "dialect": "vitest", "text": "expect(self.manifestName()).toEqual(\"package.json\")", "check": { "failed": 0, "world": 0 } } ] },
+  { "file": "src/routes.ts", "unit": "RoutesController.limitOf", "verdict": "NEW", "project": true, "records": [ { "kind": "new:proposed-test", "dialect": "vitest", "check": { "failed": 0, "world": 0 } } ] }
+ ]
+}

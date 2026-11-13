@@ -44,3 +44,16 @@ tests/hs-newunit-world3.mjs: new_unit_test_world_fault_drives (store.ts, `doc-db
 mocked, the fault case rethrown) and new_unit_test_world_drive_reach (the same file run with link 2 off: honest record
 "7 of 9 (missed 17, 18): below the bar"; with link 3 off too a test claims 9 of 9). On dc3ad15a72 both red: "7 of 9
 (missed: lines 23, 24)", lines 17-18 counted through the drive.
+
+## 4. A module constant made from the loader's names alone is its file's place (new-unit.mjs unitWalk loaderOnly, loaderConst)
+
+n8n's `packageJsonPath = join(CLI_DIR, 'package.json')` (CLI_DIR from `__dirname`): taintedNames gives such a constant the
+kind 'loader', and a read of it without a trap was an entry with no package, which closed the load stubs, so every unit
+of a file that reads it beside a load-stubbed package (n8n's `Body` decorator) got no test. hs-newcode-load's placeOf
+already reads the loader name itself, read free in a file of the reach other than the unit's own, as that file's place.
+A constant whose initialiser names nothing but `__dirname`/`__filename`, constants made so (transitively, in the same
+file) and no world global, declared in a file other than the unit's own, is that place too: the runner gives the file the
+same path, so the entry names no world value and closes nothing. What the code does with the path (a read, a stat) is a
+request of its own, judged as before (hs-load-files: a project file is the file itself; a stat's mtime is drawn).
+LEAN_BREAK=hs-newunit-world3-loader-consts. Pair new_unit_test_loader_consts (red on aa6cd48c6d: "a loader binding
+`manifestPath` ...; the load stubs are closed by: a loader binding `APP_DIR` ..."); both texts pass in real vitest 3.2.
