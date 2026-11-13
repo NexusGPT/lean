@@ -521,7 +521,7 @@ export function specOf(file, unitName, opts = {}) {
     importedMembers(sf, st, members);
     if (Object.keys(members).length) imports[st.moduleSpecifier.text] = { kind: 'service', name: st.moduleSpecifier.text, members };
   }
-  // (the lead, design/tparam-answers.md) a method of an imported binding whose declared answer is a bare type parameter
+  // (the lead, design/reach-gates.md) a method of an imported binding whose declared answer is a bare type parameter
   // (`Container.get<T>(type: Constructable<T>): T`, `registry.resolve(Token)`, `injector.get(Cls)`): what a call answers
   // is fixed by its arguments at each place, so every call `X.m(...)` in the unit's file is a site of the member, with
   // the return type the checker resolved there. An argument that is a class or a function is part of the site's key as

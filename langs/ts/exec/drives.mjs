@@ -39,7 +39,7 @@ export function changeInHanded(sf, unit, lines) {
   return found;
 }
 // the inputs that run with no seeded fault: the odd ones, for a unit whose change sits in a function it hands out
-// (the lead, design/quiet-odd-inputs.md) and for every other unit too: a call into the world faults one time in twelve
+// (the lead, design/reach-gates.md) and for every other unit too: a call into the world faults one time in twelve
 // (fake.mjs faultDraw), so a unit that makes N calls runs to its end on (11/12)^N of its inputs: one in two at 8 calls,
 // one in eight at 24, one in 440 at 70. A statement late in a long unit was reached by no input, and the world search
 // takes one fault back a try. The even inputs keep the seeded faults (the error paths), the odd ones run the unit

@@ -1014,7 +1014,7 @@ export function sandbox(env, root) {
     (env.loadInits ??= []).push({ name, shown: JSON.stringify(render(e)) });
     return env.answer(`load:${name}`); // named by the binding alone: the two sides' own files have two names
   };
-  // (the lead, design/changed-statement-faults.md) a statement that holds a changed line is running: the running statement lies in
+  // (the lead, design/reach-gates.md) a statement that holds a changed line is running: the running statement lies in
   // one (search.mjs changedStatements: the statement, or a function of its file it calls), or it is a statement of a file
   // with no change, reached since such a statement began (a function of another file the changed statement calls)
   let changedOpen = false;

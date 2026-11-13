@@ -188,7 +188,7 @@ export class Environment {
     if (tspec.kind === 'service' && !Object.keys(tspec.members ?? {}).length) return this.answer(path); // a handle with no typed member: the varied answer
     if (tspec.kind === 'method' || tspec.kind === 'service' || tspec.kind === 'class') return this.fake(path, tspec);
     if (tspec.kind === 'opaque') return this.answer(path); // a shape the spec could not read: the varied answer (a handle, null, an empty list, ...), so null checks and empty cases still run
-    // (the lead, design/tparam-answers.md) a bare type parameter names no shape either (`get<T>(type: Constructable<T>): T` called from a
+    // (the lead, design/reach-gates.md) a bare type parameter names no shape either (`get<T>(type: Constructable<T>): T` called from a
     // file whose call lean did not resolve): what the world answers there is whatever the caller asked for, a service as
     // often as a value, so it is the varied answer too, which the statement's own use shapes (calledHere) and the world
     // search can move; the input pool of a type parameter (gen.mjs: 0, 'a', true, ...) is for a value the unit is handed,
@@ -419,7 +419,7 @@ export class Environment {
   // handle, a dead value by its draw, a fault on its seeded draw), never a dead value the call would throw on as `x is not
   // a function`, the world's refusal and not the program's. A typed member keeps its declared type (typed); a world
   // recipe's answer stands (the world search may still set it absent). LEAN_BREAK=fake-callable-member: the menu alone.
-  // (the lead, design/held-answers.md) An answer the running statement's function reads a member of and tests nowhere
+  // (the lead, design/reach-gates.md) An answer the running statement's function reads a member of and tests nowhere
   // (called.mjs held): the world answers it a handle, an object whose reads answer as every read does, never a dead
   // value the next read would throw on. The key is the path's last member, `name()` for a call's answer. A typed
   // answer keeps its type; a world recipe's answer stands. LEAN_BREAK=held-answers: the menu alone
@@ -584,7 +584,7 @@ function siteReturns(tspec, args) {
   if (!tspec.sites || broken('hs-typed-world-sites')) return tspec.returns;
   const from = callerFile();
   const here = tspec.sites.filter((x) => x.file === (from && tspec.sites.some((y) => y.file === from) ? from : null));
-  // (the lead, design/tparam-answers.md) a key `{ named }`: the argument handed is a class or a function of that name; an
+  // (the lead, design/reach-gates.md) a key `{ named }`: the argument handed is a class or a function of that name; an
   // `exact` site answers only a call its key matches (spec.mjs: the sites of a member whose answer is a type parameter)
   // a class of a module lean stands in for is a handle: its name is the last member of the handle's path
   const nameOf = (a) => { try { return a.__isFake === true ? String(a.__fakePath ?? '').split('.').pop().replace(/[#(].*$/, '') : a.name; } catch { return null; } };

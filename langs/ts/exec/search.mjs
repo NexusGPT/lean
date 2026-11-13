@@ -641,7 +641,7 @@ function sideProbes(file, tag, sf, changed, reach, index = null, calleeSpans = [
   return { tag, table, reach: statements, meets, keys: probeKeys(tag, table, statements), reachHunks, branchHunks, catchTries: catchTries(sf, changed), changedStatements: changedStatements(sf, changed) };
 }
 
-// (the lead, design/changed-statement-faults.md) the simple statements that hold a changed line, as line spans: a world
+// (the lead, design/reach-gates.md) the simple statements that hold a changed line, as line spans: a world
 // call made while one of them runs (by it, or by a function it calls) is one the world search may make fail (fake.mjs
 // faultDraw, run.mjs catchMove), as a call of a try block whose catch holds a change is. Two effects in another order,
 // an effect moved past an exit, a cleanup dropped: when the calls complete both sides may end alike, and the change

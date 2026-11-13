@@ -49,7 +49,7 @@ export function calledTable(src, fileName) {
   return byKey;
 }
 
-// (the lead, design/held-answers.md) The answers a function holds on to. A read whose value the function reads a member
+// (the lead, design/reach-gates.md) The answers a function holds on to. A read whose value the function reads a member
 // of, with no test of it anywhere in the function, is an object in the world the program was written for:
 // `theme.palette.primary` (the member `palette`), `Container.get(X).run()` and `(await api.load()).rows` (the call's
 // answer, key `get()`, `load()`), `const { user } = useStore()` (a destructured answer), and through a local that is
