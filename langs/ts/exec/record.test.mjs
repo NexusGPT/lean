@@ -176,3 +176,29 @@ test('the CLI result reaches a slow pipe reader whole, whatever its size', async
   assert.ok(r.stdout.length > 65536, `the fixture's result must exceed one pipe buffer, got ${r.stdout.length}`);
   assert.equal(JSON.parse(r.stdout).verdict, 'PASS-bounded');
 });
+
+// (lane hs-load-rest2, design/hs-load-rest2.md) the unit's session keeps each captured environment's record, never the
+// environment: one the run dropped is collected before the unit ends, and the unit record says the same of it.
+// LEAN_BREAK=hs-unit-envs-held: the session holds the environment to the unit's end (this test fails: 3 alive)
+test('the unit session keeps no environment of the run alive, and records the same auxiliary environments', async () => {
+  const { beginUnitRecord, finishUnitRecord } = await import('./record.mjs');
+  const v8 = await import('node:v8'), vm = await import('node:vm');
+  v8.setFlagsFromString('--expose-gc'); const gc = vm.runInNewContext('gc');
+  const run = async (held) => {
+    const before = process.env.LEAN_BREAK; if (held) process.env.LEAN_BREAK = 'hs-unit-envs-held'; // the run as it is, under the process's own LEAN_BREAK, and the run with the environments held
+    try {
+      const record = {}; beginUnitRecord(record);
+      const refs = [];
+      for (let k = 0; k < 3; k++) (() => { const env = new Environment(5 + k); captureEnvironment(env); env.loading = true; env.module('port').ready(); env.loading = false; const x = env.fake('arg0', { kind: 'service', members: { foo: { kind: 'method', returns: { kind: 'number' } } } }); try { x.foo(k); } catch {} refs.push(new WeakRef(env)); })();
+      await new Promise((r) => setImmediate(r)); gc(); await new Promise((r) => setImmediate(r)); gc();
+      const alive = refs.filter((r) => r.deref()).length;
+      finishUnitRecord(record);
+      return { alive, aux: JSON.stringify(record.auxiliaryEnvironments) };
+    } finally { if (before === undefined) delete process.env.LEAN_BREAK; else process.env.LEAN_BREAK = before; }
+  };
+  const now = await run(false), held = await run(true);
+  assert.equal(now.alive, 0);
+  assert.equal(held.alive, 3);
+  assert.equal(now.aux, held.aux);
+  assert.equal(JSON.parse(now.aux).length, 3);
+});

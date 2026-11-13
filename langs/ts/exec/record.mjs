@@ -1,5 +1,6 @@
 // Versioned evidence, separate from the v1 observation. No answer is generated here.
 import { types } from 'node:util';
+import { broken } from '../break.mjs';
 const captures = new WeakMap();
 let currentUnit = null;
 // (lane hs-speed-units) each unit's session by its record: a unit that gives pr.mjs's in-process slot up while its
@@ -12,10 +13,8 @@ export function finishUnitRecord(record) {
   const session = sessions.get(record) ?? null; sessions.delete(record);
   if (currentUnit === session || !session) currentUnit = null;
   if (!session || session.record !== record) return;
-  record.auxiliaryEnvironments = session.environments.filter(env => !captures.get(env).claimed).map(env => {
-    const c = captures.get(env);
-    return { seed: env.seed, ...answered(c.events, [...c.imports]), invocation: { status: 'not recorded', reason: 'auxiliary program/sequence generator outside the single-draw output boundary' } };
-  });
+  const keptOf = (x) => { const c = captures.get(x); return c ? { seed: x.seed, events: c.events, imports: c.imports, claimed: c.claimed } : x; }; // an environment held (LEAN_BREAK=hs-unit-envs-held) or its kept record
+  record.auxiliaryEnvironments = session.environments.map(keptOf).filter(k => !k.claimed).map(k => ({ seed: k.seed, ...answered(k.events, [...k.imports]), invocation: { status: 'not recorded', reason: 'auxiliary program/sequence generator outside the single-draw output boundary' } }));
 }
 const KEY_QUERY = 'key query on a fake: wrapping it would query the fake twice (Proxy invariant check), so its answer is not recorded';
 const knownHandles = new WeakMap();
@@ -76,7 +75,13 @@ export function captureEnvironment(env) {
   if (captures.has(env)) return;
   const c = { events: [], imports: new Set(), silent: 0, stack: [], active: true, references: new Map() };
   captures.set(env, c);
-  currentUnit?.environments.push(env);
+  // (lane hs-load-rest2, design/hs-load-rest2.md) the unit's session keeps what finishUnitRecord reads of each captured
+  // environment (its seed, the capture's events and imports, whether a witness record claimed it), never the
+  // environment: held, every environment of the unit's run (each draw's and each search candidate's two sandboxes, their
+  // contexts, platform globals and fakes) lived to the unit's end, and a long search grew the worker's heap by about
+  // 0.8 MB an observation to the bench's 6144 MB, where the worker aborted (three.js#35082 updateTexture: SIGABRT at
+  // search input 12). LEAN_BREAK=hs-unit-envs-held: the environment held, as before
+  if (currentUnit) currentUnit.environments.push(broken('hs-unit-envs-held') ? env : (c.kept = { seed: env.seed, events: c.events, imports: c.imports, claimed: false }));
   const event = (op, path, args, fn) => {
     if (c.silent || !c.active) return fn();
     const e = { index: c.events.length, parent: c.stack.at(-1) ?? null, phase: env.loading ? 'load' : 'run', op, path, args: snapshot(env, args), site: env.siteState?.current?.site ?? null };
@@ -131,7 +136,7 @@ export function witnessRecord({ seed, leanHead, input, sides, invocation = { kin
     sides: Object.fromEntries(Object.entries(sides).map(([name, side]) => {
       const c = captures.get(side.env);
       const events = c?.events ?? [];
-      if (c) c.claimed = true;
+      if (c) { c.claimed = true; if (c.kept) c.kept.claimed = true; }
       return [name, { graphScope: 'environment', seed: side.env.seed, ...(side.commands ? { commands: side.commands } : {}), args: side.args ?? snapshot(side.env, side.inputs), events, imports: [...(c?.imports ?? [])],
         clock: events.filter(e => e.op === 'clock'), random: events.filter(e => e.op === 'rng'),
         timeline: side.env.trace.filter(e => e.op === 'fire').map(e => ({ ...e })),
