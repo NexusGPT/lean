@@ -221,7 +221,9 @@ export function secretPath(file) {
 export function unitFilter(list) {
   if (!list?.length || process.env.LEAN_BREAK === 'w7a-units') return null;
   const names = new Set(list.map((t) => String(t).replace(/^\.\//, '')));
-  return (file, unit) => names.has(unit) || names.has(`${file}::${unit}`);
+  // (the lead) `path::*` names every unit of that file: the incremental coverage run (d3 bench: delta) asks lean again about
+  // whole files whose outcome is still undecided, and a new lean may cut a file into other units than the stored rows name
+  return (file, unit) => names.has(unit) || names.has(`${file}::${unit}`) || names.has(`${file}::*`);
 }
 
 // lane B's witnesses of a WITNESS row, one per site and in lane B's order (design/w7a-lean-witnesses.md): two witnesses
