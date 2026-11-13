@@ -2557,6 +2557,19 @@ export function joinWorld(a, b) {
 // names one, or a dynamic import of the package keeps the graph a world graph. Loading asks nothing but the linker's reads:
 // a value the world answered at load (through a helper, a clock read, a random read) may be kept where no trap guards it.
 // LEAN_BREAK=closed-call switches the whole check off (new-unit.mjs)
+// (lane hs-newunit-world4, design/hs-newunit-world4.md) in a test file (`runner`: the runners' modules), a package binding
+// handed as the class a throw or instance matcher reads (`toThrow(C)`, `toThrowError(C)`, `toBeInstanceOf(C)`, `expect.any(C)`,
+// `assert.throws(fn, C)`, `assert.rejects(p, C)`) is read by the runner model through lean's fake by its path (new-tests.mjs
+// madeBy: an instance lean made by `new` of it is of it), no request and no value of the world: a repository test with the
+// package installed reads the package's class there. LEAN_BREAK=hs-newunit-world4-class-operand: a read without a trap, as before
+const CLASS_MATCHERS = new Set(['toThrow', 'toThrowError', 'toBeInstanceOf']);
+const classOperand = (n) => {
+  if (broken('hs-newunit-world4-class-operand')) return false;
+  const p = n.parent; if (!p || !ts.isCallExpression(p) || !ts.isPropertyAccessExpression(p.expression)) return false;
+  const m = p.expression.name.text, at = p.arguments.indexOf(n);
+  if (CLASS_MATCHERS.has(m) || (m === 'any' && ts.isIdentifier(p.expression.expression) && p.expression.expression.text === 'expect')) return at === 0 && p.arguments.length === 1;
+  return (m === 'throws' || m === 'rejects') && at === 1;
+};
 function graphWorld(loaded, sources, runner = new Set()) {
   const faked = new Set(loaded.fakes.filter((f) => !runner.has(f)));
   // what loading asked the world may be kept anywhere (a constant built through a helper)
@@ -2575,7 +2588,7 @@ function graphWorld(loaded, sources, runner = new Set()) {
       }
       if (ts.isExportDeclaration(st) && fakedSpecifier(st.moduleSpecifier)) out.push(`re-exports ${st.moduleSpecifier.text} (${where})`);
     }
-    const mentions = (node) => { let hit = false; const w = (n) => { if (hit) return; if (ts.isIdentifier(n) && tainted.has(n.text)) hit = true; else ts.forEachChild(n, w); }; if (node) w(node); return hit; };
+    const mentions = (node) => { let hit = false; const w = (n) => { if (hit) return; if (ts.isIdentifier(n) && tainted.has(n.text) && !(runner.size && classOperand(n))) hit = true; else ts.forEachChild(n, w); }; if (node) w(node); return hit; };
     if (tainted.size) for (let grew = true; grew;) { grew = false; for (const st of sf.statements) if (ts.isVariableStatement(st)) for (const d of st.declarationList.declarations) if (ts.isIdentifier(d.name) && !tainted.has(d.name.text) && mentions(d.initializer)) { tainted.add(d.name.text); grew = true; } }
     // a binding the package reaches, exported, is read by its importers, whose uses this file's walk does not see
     if (tainted.size) for (const st of sf.statements) {
@@ -2599,7 +2612,7 @@ function graphWorld(loaded, sources, runner = new Set()) {
         if (!isName && !binds && tainted.has(n.text)) {
           const traps = (ts.isCallExpression(p) && p.expression === n) || (ts.isPropertyAccessExpression(p) && p.expression === n) || (ts.isElementAccessExpression(p) && p.expression === n) || (ts.isNewExpression(p) && p.expression === n) || (ts.isTaggedTemplateExpression(p) && p.tag === n);
           const initialiser = ts.isVariableDeclaration(p) && p.initializer === n && ts.isVariableStatement(p.parent?.parent) && p.parent.parent.parent === sf; // a module constant that is the binding itself: tainted in turn, its own uses read
-          if (!traps && !initialiser) out.push(`a package binding \`${n.text}\` is read without a trap (${where}:${sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1})`);
+          if (!traps && !initialiser && !(runner.size && classOperand(n))) out.push(`a package binding \`${n.text}\` is read without a trap (${where}:${sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1})`);
         }
       }
       ts.forEachChild(n, walk);
