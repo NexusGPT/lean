@@ -39,12 +39,82 @@ export function calledTable(src, fileName) {
     ts.forEachChild(st, walk);
     return { calls: new Set([...calls].filter((k) => !reads.has(k))), reads };
   };
+  const keyOfStatement = (n) => { const pos = n.getStart(sf); return siteKey(sf.getLineAndCharacterOfPosition(pos).line + 1, sf.text.slice(pos, n.end)); };
   const visit = (n) => {
-    if (ts.isStatement(n) && !ts.isBlock(n)) { const pos = n.getStart(sf); byKey.set(siteKey(sf.getLineAndCharacterOfPosition(pos).line + 1, sf.text.slice(pos, n.end)), own(n)); }
+    if (ts.isStatement(n) && !ts.isBlock(n)) byKey.set(keyOfStatement(n), own(n));
     ts.forEachChild(n, visit);
   };
   visit(sf);
+  held(sf, (st, key) => { const e = byKey.get(keyOfStatement(st)); if (e) (e.holds ??= new Set()).add(key); });
   return byKey;
+}
+
+// (the lead, design/held-answers.md) The answers a function holds on to. A read whose value the function reads a member
+// of, with no test of it anywhere in the function, is an object in the world the program was written for:
+// `theme.palette.primary` (the member `palette`), `Container.get(X).run()` and `(await api.load()).rows` (the call's
+// answer, key `get()`, `load()`), `const { user } = useStore()` (a destructured answer), and through a local that is
+// never assigned again, `const t = useTheme(); ...; t.palette` (the key of the local's initializer, at the statement
+// that declares it). The untyped menu (fake.mjs answer) gives such a read a dead value on four draws in nine, and the
+// function then stops at `Cannot read properties of null` on both sides alike: the world's refusal, never the program's
+// (called.mjs's reason for a called member, one step on). A read the function tests anywhere keeps the menu: `x?.k`, a
+// condition, `!`, `&&`, `||`, `??`, a comparison, `typeof`, `in`, `instanceof` on the read or on its local: the code
+// asks whether it is there, and both answers are its cases.
+// Syntax only, per outermost function (a nested function reads the locals of the one around it); the key of a read is
+// its member name, or `name()` for a call. `hold(statement, key)` is called for each held read, with the statement that
+// makes the read. LEAN_BREAK=held-answers (fake.mjs heldHere): the menu alone
+const await0 = (e) => { for (;;) { const x = strip(e); if (x && ts.isAwaitExpression(x)) e = x.expression; else return x; } };
+const readKeyOf = (e) => {
+  e = await0(e);
+  if (!e) return null;
+  if (ts.isPropertyAccessExpression(e)) return ts.isIdentifier(e.name) ? e.name.text : null;
+  if (ts.isCallExpression(e)) { const c = strip(e.expression); const k = c && (ts.isPropertyAccessExpression(c) ? c.name.text : ts.isIdentifier(c) ? c.text : null); return k ? `${k}()` : null; }
+  return null;
+};
+const TESTS = new Set([ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken, ts.SyntaxKind.InKeyword, ts.SyntaxKind.InstanceOfKeyword, ts.SyntaxKind.AmpersandAmpersandEqualsToken, ts.SyntaxKind.BarBarEqualsToken, ts.SyntaxKind.QuestionQuestionEqualsToken]);
+function held(sf, hold) {
+  const scope = (root) => {
+    const tested = new Set(), testedLocals = new Set(), assigned = new Set(); // read keys and local names the function tests; locals assigned after their declaration
+    const locals = new Map(); // a local's name -> { key, st }: the read its declaration holds, and that statement
+    const derefs = []; // [key | null, local name | null, statement]
+    const test = (e) => { e = await0(e); if (!e) return; if (ts.isIdentifier(e)) testedLocals.add(e.text); const k = readKeyOf(e); if (k) tested.add(k); };
+    const deref = (e, st) => { e = await0(e); if (!e || !st) return; if (ts.isIdentifier(e)) derefs.push([null, e.text, st]); else { const k = readKeyOf(e); if (k) derefs.push([k, null, st]); } };
+    const walk = (n, st) => {
+      if (ts.isStatement(n) && !ts.isBlock(n)) st = n;
+      if ((ts.isPropertyAccessExpression(n) || ts.isElementAccessExpression(n)) && n.expression.kind !== ts.SyntaxKind.SuperKeyword) { if (n.questionDotToken) test(n.expression); else deref(n.expression, st); }
+      if (ts.isCallExpression(n) && n.questionDotToken) test(n.expression);
+      if (ts.isVariableDeclaration(n) && n.initializer) {
+        if (ts.isObjectBindingPattern(n.name)) deref(n.initializer, st);
+        else if (ts.isIdentifier(n.name)) { const k = readKeyOf(n.initializer); if (k && st && !locals.has(n.name.text)) locals.set(n.name.text, { key: k, st }); else assigned.add(n.name.text); } // a second declaration of the name (a shadow): not followed
+      }
+      if (ts.isBinaryExpression(n)) {
+        const op = n.operatorToken.kind;
+        if (TESTS.has(op)) { test(n.left); test(n.right); }
+        if (op >= ts.SyntaxKind.FirstAssignment && op <= ts.SyntaxKind.LastAssignment && ts.isIdentifier(n.left)) assigned.add(n.left.text);
+      }
+      if (ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.ExclamationToken) test(n.operand);
+      if (ts.isTypeOfExpression(n)) test(n.expression);
+      if (ts.isIfStatement(n) || ts.isWhileStatement(n) || ts.isDoStatement(n)) test(n.expression);
+      if (ts.isForStatement(n) && n.condition) test(n.condition);
+      if (ts.isConditionalExpression(n)) test(n.condition);
+      ts.forEachChild(n, (c) => walk(c, st));
+    };
+    walk(root, null);
+    for (const [k, name, st] of derefs) {
+      if (k) { if (!tested.has(k)) hold(st, k); continue; }
+      const l = locals.get(name);
+      if (l && !assigned.has(name) && !testedLocals.has(name) && !tested.has(l.key)) hold(l.st, l.key);
+    }
+  };
+  const top = (n) => { if (ts.isFunctionLike(n) && n.body) { scope(n); return; } ts.forEachChild(n, top); };
+  top(sf);
+}
+// whether the statement a site names holds on to the answer read under `key` (a member's name, `name()` for a call)
+export function holdsKey(site, key) {
+  if (!site || typeof site.file !== 'string' || typeof site.text !== 'string') return false;
+  const src = sources.get(site.file); if (src === undefined) return false;
+  let t = tables.get(site.file);
+  if (!t) { try { t = calledTable(src, site.file); } catch { t = new Map(); } tables.set(site.file, t); }
+  return !!t.get(siteKey(site.start, site.text))?.holds?.has(key);
 }
 
 // whether the statement a site names calls member `name` and reads it nowhere else: false when the site is unknown

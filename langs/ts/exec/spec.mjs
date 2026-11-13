@@ -521,6 +521,45 @@ export function specOf(file, unitName, opts = {}) {
     importedMembers(sf, st, members);
     if (Object.keys(members).length) imports[st.moduleSpecifier.text] = { kind: 'service', name: st.moduleSpecifier.text, members };
   }
+  // (the lead, design/tparam-answers.md) a method of an imported binding whose declared answer is a bare type parameter
+  // (`Container.get<T>(type: Constructable<T>): T`, `registry.resolve(Token)`, `injector.get(Cls)`): what a call answers
+  // is fixed by its arguments at each place, so every call `X.m(...)` in the unit's file is a site of the member, with
+  // the return type the checker resolved there. An argument that is a class or a function is part of the site's key as
+  // `{ named }` (fake.mjs siteReturns: the argument handed is a function of that name), and such a site answers only a
+  // call its key matches (`exact`): another class's answer is not this one's, and a call with no keyed argument is no
+  // site. LEAN_BREAK=tparam-answers-sites: none (the member's declared answer, fake.mjs typed)
+  if (!broken('tparam-answers-sites')) {
+    const byLocal = new Map();
+    for (const st of sf.statements) {
+      if (!ts.isImportDeclaration(st) || !st.importClause || !ts.isStringLiteral(st.moduleSpecifier)) continue;
+      const mem = imports[st.moduleSpecifier.text]?.members; if (!mem) continue;
+      if (st.importClause.name) byLocal.set(st.importClause.name.text, mem.default);
+      const nb = st.importClause.namedBindings;
+      if (nb && ts.isNamedImports(nb)) for (const el of nb.elements) byLocal.set(el.name.text, mem[(el.propertyName ?? el.name).text]);
+    }
+    const bare = (x) => !!x && (x.kind === 'tparam' || (x.kind === 'promise' && x.of?.kind === 'tparam'));
+    const holderOf = (b) => { let h = b?.kind === 'field' ? b.spec : b; if (h?.kind === 'ref') h = defs[h.key]; return h?.kind === 'service' ? h : null; };
+    const namedOf = (a) => { // the runtime name of a class or function an argument is, else null
+      try {
+        const t = checker.getTypeAtLocation(a);
+        if (checker.getSignaturesOfType(t, ts.SignatureKind.Construct).length) { const n = t.symbol?.name; return n && !n.startsWith('__') ? n : null; }
+        let sy = checker.getSymbolAtLocation(a); if (sy && (sy.flags & ts.SymbolFlags.Alias)) sy = checker.getAliasedSymbol(sy);
+        return sy && (sy.flags & ts.SymbolFlags.Function) ? sy.name : null;
+      } catch { return null; }
+    };
+    const keyedArgs = (call) => { const out = literalArgs(call); call.arguments.forEach((a, i) => { if (!ts.isIdentifier(a) || out.some(([j]) => j === i)) return; const n = namedOf(a); if (n) out.push([i, { named: n }]); }); return out.sort((x, y) => x[0] - y[0]); };
+    const w = (n) => {
+      if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && ts.isIdentifier(n.expression.expression)) {
+        const m = holderOf(byLocal.get(n.expression.expression.text))?.members?.[n.expression.name.text];
+        if (m && m.kind === 'method' && bare(m.returns) && (m.sites?.length ?? 0) < SITES) {
+          const args = keyedArgs(n), key = JSON.stringify(args), r = args.length ? resolvedReturn(n) : null;
+          if (r && !(r.flags & TF.TypeParameter) && !m.sites?.some((x) => x.file === null && JSON.stringify(x.args) === key)) (m.sites ??= []).push({ file: null, args, returns: spec(r, 1), exact: true });
+        }
+      }
+      ts.forEachChild(n, w);
+    };
+    w(sf);
+  }
   const returns = spec(rt);
   // an answer the unit casts: where a callee's declared answer names no shape (any, unknown), the unit's own cast is the
   // best type lane B has for it, so the answer is drawn at the cast type (`(await q()) as Row[]`, `f(x) as T`, a tagged
