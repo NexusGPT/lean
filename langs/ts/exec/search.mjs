@@ -638,7 +638,39 @@ function sideProbes(file, tag, sf, changed, reach, index = null, calleeSpans = [
     for (const e of table) e.probe = spans.some(([a, b]) => e.start >= a && e.end <= b) || touches(e.cond, changed) || Object.values(e.arms).some((rs) => rs.some((r) => touches(r, changed)));
     if (!broken('w9bm-meet')) meets = meetTable(sf, [...spans, ...calleeSpans]); // (lane hs-meet-callees) and the functions of this file the changed ones call (calleeSpans)
   }
-  return { tag, table, reach: statements, meets, keys: probeKeys(tag, table, statements), reachHunks, branchHunks, catchTries: catchTries(sf, changed) };
+  return { tag, table, reach: statements, meets, keys: probeKeys(tag, table, statements), reachHunks, branchHunks, catchTries: catchTries(sf, changed), changedStatements: changedStatements(sf, changed) };
+}
+
+// (the lead, design/changed-statement-faults.md) the simple statements that hold a changed line, as line spans: a world
+// call made while one of them runs (by it, or by a function it calls) is one the world search may make fail (fake.mjs
+// faultDraw, run.mjs catchMove), as a call of a try block whose catch holds a change is. Two effects in another order,
+// an effect moved past an exit, a cleanup dropped: when the calls complete both sides may end alike, and the change
+// shows when one of them throws (`store = s; subscribe(s)` against `subscribe(s); store = s`: the store is set or not
+// when subscribe fails). The seeded faults reach that call by chance, one time in twelve on the even inputs.
+// Syntax only, each side its own changed lines. LEAN_BREAK=changed-statement-faults: none
+export function changedStatements(sf, changed) {
+  if (broken('changed-statement-faults') || !changed || !changed.size) return [];
+  const out = [], names = new Set(), lineOf = (p) => sf.getLineAndCharacterOfPosition(p).line + 1;
+  // and the simple statement before and after it in its block: a line moved across a statement is a change of the
+  // order of the two (the diff names the moved line alone: `store = s;` moved below `subscribe(s);`), and a line added
+  // or removed beside a call changes what is done when that call fails
+  const simple = (n) => ts.isExpressionStatement(n) || ts.isVariableStatement(n) || ts.isReturnStatement(n) || ts.isThrowStatement(n);
+  const took = new Set(), take = (n) => { if (took.has(n)) return; took.add(n); out.push([lineOf(n.getStart(sf)), lineOf(n.end)]); callees(n); };
+  const callees = (n) => { if (ts.isCallExpression(n)) { const c = n.expression; if (ts.isIdentifier(c)) names.add(c.text); else if (ts.isPropertyAccessExpression(c) && c.expression.kind === ts.SyntaxKind.ThisKeyword) names.add(c.name.text); } ts.forEachChild(n, callees); };
+  const walk = (n) => {
+    if (simple(n)) { const r = [lineOf(n.getStart(sf)), lineOf(n.end)]; if (touches(r, changed)) { take(n); const ss = n.parent && (ts.isBlock(n.parent) || ts.isSourceFile(n.parent) || ts.isCaseClause(n.parent) || ts.isDefaultClause(n.parent) || ts.isModuleBlock(n.parent)) ? n.parent.statements : null, k = ss ? ss.indexOf(n) : -1; if (k > 0 && simple(ss[k - 1])) take(ss[k - 1]); if (k >= 0 && k + 1 < ss.length && simple(ss[k + 1])) take(ss[k + 1]); } }
+    ts.forEachChild(n, walk);
+  };
+  walk(sf);
+  // the functions of this file a changed statement calls by name (a function, a method of the class, a constant holding
+  // a function), one step: a call the world answers inside one of them is made while the changed statement runs
+  const bodies = (n) => {
+    const name = (ts.isFunctionDeclaration(n) || ts.isMethodDeclaration(n)) && n.name && ts.isIdentifier(n.name) ? n.name.text : ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer && (ts.isArrowFunction(n.initializer) || ts.isFunctionExpression(n.initializer)) ? n.name.text : null;
+    if (name && names.has(name)) out.push([lineOf(n.getStart(sf)), lineOf(n.end)]);
+    ts.forEachChild(n, bodies);
+  };
+  if (names.size) bodies(sf);
+  return out;
 }
 
 // (lane w9eo, design/w9eo-hard-guards.md) the try blocks whose catch clause holds a changed line, as line spans: a world

@@ -1014,7 +1014,12 @@ export function sandbox(env, root) {
     (env.loadInits ??= []).push({ name, shown: JSON.stringify(render(e)) });
     return env.answer(`load:${name}`); // named by the binding alone: the two sides' own files have two names
   };
-  env.catchMove = () => { const s = env.siteState.current?.site, p = s?.file ? probes?.get(s.file) : null; return !!p?.catchTries?.length && p.catchTries.some(([a, b]) => s.start >= a && s.start <= b); }; // (lane w9eo) the running statement lies in a try block whose catch holds a change (search.mjs catchTries)
+  // (the lead, design/changed-statement-faults.md) a statement that holds a changed line is running: the running statement lies in
+  // one (search.mjs changedStatements: the statement, or a function of its file it calls), or it is a statement of a file
+  // with no change, reached since such a statement began (a function of another file the changed statement calls)
+  let changedOpen = false;
+  const changedRuns = () => { const s = env.siteState.current?.site, q = s?.file ? probes?.get(s.file) : null; if (q) changedOpen = !!q.changedStatements?.length && q.changedStatements.some(([a, b]) => s.start >= a && s.start <= b); return changedOpen; };
+  env.catchMove = () => { const s = env.siteState.current?.site, p = s?.file ? probes?.get(s.file) : null; return (!!p?.catchTries?.length && p.catchTries.some(([a, b]) => s.start >= a && s.start <= b)) || changedRuns(); }; // (lane w9eo) the running statement lies in a try block whose catch holds a change (search.mjs catchTries)
   env.siteState.f = factHook(env); // a marked call site (callee-trace.mjs): recorded when env.factLog is set, else the call as written
   env.siteState.b = (file, k, v) => { const hits = env.siteState.hits, p = hits && probes?.get(file); if (p) { const key = p.keys.b[k]; hits.add(outcomeOf(p.table[k], v) === 'T' ? key.T : key.F); if (key.s) { hits.add(key.s); noteHunks(env, p.reachHunks?.[key.sid], 'statement'); } } return v; }; // a branch probe (search.mjs): the outcome is recorded while the unit runs, the value goes back unchanged; a branch that is a changed statement's point also records that statement
   env.siteState.r = (file, id, v) => { const hits = env.siteState.hits, p = hits && probes?.get(file); if (p) { hits.add(p.keys.r[id]); noteHunks(env, p.reachHunks?.[id], 'statement'); } return v; }; // a changed statement's probe (search.mjs reachTable): its point was evaluated
