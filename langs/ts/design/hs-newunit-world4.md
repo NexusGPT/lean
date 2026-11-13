@@ -23,5 +23,15 @@ path `new module:<pkg>.<Class>#<k>`. The pull request's test imports the same cl
    (no entry under the instance's path: no message, member or call read), the construction asks nothing the test's result
    rests on: set aside. LEAN_BREAK=hs-newunit-world4-judged-made.
 
+4. **The decorators at load** (exec/new-unit.mjs: the emitted `__decorate` notes each fake it applies, `__lean_decorated`;
+   loadReads `decoratorEntry`; graphWorld `decoratorList`, `initMentions`). A class decorated by a lacking package's
+   decorators (`@Service()`, `@Column()`, n8n's DI and typeorm) made every pull request test of it the world's twice: the
+   factory call and the application are load entries, and the emitted form (`let C = class C { ... }; C = __decorate([...], C)`)
+   names a package binding at the top level and taints `C` through its method bodies. lean's __decorate applies a decorator
+   and keeps what the program wrote, and no fault is drawn at load: the factory call whose answer was applied and the
+   application hold nothing the program reads. A class expression taints its binding by its heritage only, as a class
+   declaration does. LEAN_BREAK=hs-newunit-world4-decorators.
+
 Pair tests/pairs/new_unit_pr_tests_package_class (`node tests/hs-newunit-world4.mjs`): requireName/loadName's tests pass
-with no record; requireId's test (a missing throw) fails as a fact (new:test). Each break turns it red.
+with no record; requireId's test (a missing throw) fails as a fact (new:test). Each break turns it red. Pair tests/pairs/new_unit_pr_tests_decorators: the decorated class's failing id test is a fact
+(new:test); with rule 4 off it reads "loading: call module:di-kit.Inject". Real vitest 3.2 agrees on both pairs' texts.

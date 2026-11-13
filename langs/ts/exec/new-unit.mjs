@@ -513,6 +513,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
   const runner = { globals: new Set(activeReading?.globals?.runner ?? []) };
   const ctxGlobal = vm.runInContext('globalThis', host.ctx);
   if (newProbes) ctxGlobal[newProbes.stateName] = env.siteState; // the probes' state (new-unit tests)
+  if (!broken('hs-newunit-world4-decorators')) { const decorated = (env.decorated ??= new Set()); Object.defineProperty(ctxGlobal, '__lean_decorated', { value: (p) => { if (typeof p === 'string') decorated.add(p); }, enumerable: false, configurable: true, writable: true }); } // (lane hs-newunit-world4) the fakes lean's __decorate applied (loadReads)
   if (extra.globals) { const g = vm.runInContext('globalThis', host.ctx); for (const [k, v] of Object.entries(extra.globals)) g[k] = v; }
   extra.onContext?.(vm.runInContext('globalThis', host.ctx)); // (lane w9al) a proposed test's stubs set the unit's globals (new-tests.mjs makeMocks)
   const cache = new Map(), fakeNames = new Set(), edges = [];
@@ -612,7 +613,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
       else js += `\nexport function ${unitSlot}() { const u = {}; ${names.map(name => `Object.defineProperty(u, ${JSON.stringify(name)}, { enumerable: true, configurable: true, get: () => { try { return typeof ${name} === 'undefined' ? undefined : ${name}; } catch (e) { return undefined; } } });`).join(' ')} return u; }\n`;
       // decorators are observed but cannot replace the code being checked
       js = js.replace(/var __decorate = \(this && this\.__decorate\) \|\| function \(decorators, target, key, desc\) \{[\s\S]*?\n\};/,
-        'var __decorate = function (decorators, target, key, desc) { var c = arguments.length, r = c < 3 ? target : desc === null ? Object.getOwnPropertyDescriptor(target, key) : desc; for (var i = decorators.length - 1; i >= 0; i--) { var d = decorators[i]; if (d) { try { c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key); } catch (e) { if (!(e && e.__isFake)) throw e; } } } return r; };');
+        'var __decorate = function (decorators, target, key, desc) { var c = arguments.length, r = c < 3 ? target : desc === null ? Object.getOwnPropertyDescriptor(target, key) : desc; for (var i = decorators.length - 1; i >= 0; i--) { var d = decorators[i]; if (d) { if (d.__isFake === true && typeof __lean_decorated === "function") __lean_decorated(d.__fakePath); try { c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key); } catch (e) { if (!(e && e.__isFake)) throw e; } } } return r; };');
       compiled = { js, unitSlot, awaitFlag, commonjs, wrapper: !!wrapper, sf: ts.createSourceFile(abs, js, ts.ScriptTarget.Latest, true), ...(marked ? { marks: { src, sites, stateName, ranKeys } } : {}) };
       sources.set(abs, compiled);
     }
@@ -775,7 +776,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
     }
     const slot = mod.namespace[mod.leanUnitSlot];
     const loadTrace = env.trace.slice(environmentMark); // (lane w9dj) the module's own load, past the environment's install
-    const out = { exports: { ...mod.namespace, __lean_units: typeof slot === 'function' ? slot() : slot }, fakes: [...fakeNames], loadTrace, graph: [...cache.keys()], links, kinds, environmentEntries: environmentMark, runner, held: () => heldBindings(cache), modelled: loadTrace.filter((t) => env.fakeModels?.byPath.get(t.path)).map((t) => t.path), /* (lane w9cq) read off the models' memo of the load's own lookups: env.modelOf would make a model the load never made */ loadAnswers: env.loadAnswers ?? [], heldGlobals: [...heldGlobals], ...(body ? { body } : {}) };
+    const out = { exports: { ...mod.namespace, __lean_units: typeof slot === 'function' ? slot() : slot }, fakes: [...fakeNames], loadTrace, decorated: env.decorated ?? null, graph: [...cache.keys()], links, kinds, environmentEntries: environmentMark, runner, held: () => heldBindings(cache), modelled: loadTrace.filter((t) => env.fakeModels?.byPath.get(t.path)).map((t) => t.path), /* (lane w9cq) read off the models' memo of the load's own lookups: env.modelOf would make a model the load never made */ loadAnswers: env.loadAnswers ?? [], heldGlobals: [...heldGlobals], ...(body ? { body } : {}) };
     // (lane hs-load-closers-2, design/hs-load-closers-2-call-links.md) every package the loader has linked by name so far,
     // read after a call: a module the call imports dynamically links its packages then (importModuleDynamically, link)
     Object.defineProperty(out, 'linked', { value: () => [...fakeNames], enumerable: false });
@@ -1993,11 +1994,24 @@ export const pastLoad = (env) => { if (broken('hs-load-closers-2-load-numbering'
 // reads are told by position (the first `get module:<package>.<name>` is the linker's, a second importer's read the
 // program's), as before
 const linkerOrRunner = (t, loaded) => !!t.link || ofRunner(t.path, loaded.runner);
+// (lane hs-newunit-world4, design/hs-newunit-world4.md) a decorator of a package lean fakes, applied at load (`@Service()`,
+// `@Column({ ... })`): lean's __decorate calls it and keeps the class or member the program wrote (its answer is never the
+// program's), and no fault is drawn at load, so the application and the factory call whose answer was applied hold no
+// value the program reads: no request of the world a result rests on. A later read of the world the decorator stood for
+// (a container's `get`) is its own entry when it runs. LEAN_BREAK=hs-newunit-world4-decorators: both are load requests, as before
+const decoratorEntry = (t, loaded) => {
+  if (broken('hs-newunit-world4-decorators')) return false;
+  const d = loaded.decorated; if (!d?.size || t.op !== 'call') return false;
+  if (d.has(t.path)) return true;
+  for (const a of d) if (a.startsWith(`${t.path}()#`) && /^\d+$/.test(a.slice(t.path.length + 3))) return true;
+  return false;
+};
 function loadReads(loaded, faked) {
   const linkReads = new Set(), out = [];
   for (const t of loaded.loadTrace ?? []) {
     const { op, path: p } = t;
     if (linkerOrRunner(t, loaded)) continue;
+    if (decoratorEntry(t, loaded)) continue;
     if (!broken('w9ek-console-load') && consoleRequest(op, p)) continue; // (lane w9ek) the console is the platform's: loading asked the world nothing by it
     if (processListener(op, p)) continue;
     if (broken('w9dj-link-reads')) { const link = op === 'get' && [...faked].some((f) => p.startsWith(`module:${f}.`) && !p.slice(`module:${f}.`.length).includes('.')); if (link && !linkReads.has(p)) { linkReads.add(p); continue; } }
@@ -2562,6 +2576,11 @@ export function joinWorld(a, b) {
 // `assert.throws(fn, C)`, `assert.rejects(p, C)`) is read by the runner model through lean's fake by its path (new-tests.mjs
 // madeBy: an instance lean made by `new` of it is of it), no request and no value of the world: a repository test with the
 // package installed reads the package's class there. LEAN_BREAK=hs-newunit-world4-class-operand: a read without a trap, as before
+// (lane hs-newunit-world4) the decorators of an emitted `__decorate([d1, d2], target, ...)` call: lean's __decorate applies
+// them and keeps what the program wrote (loadReads decoratorEntry), so a package binding among them names no world value
+// the program holds. LEAN_BREAK=hs-newunit-world4-decorators: a mention as any other
+const decoratorList = (n) => decoratorList.on && ts.isArrayLiteralExpression(n) && !!n.parent && ts.isCallExpression(n.parent) && n.parent.arguments[0] === n && ts.isIdentifier(n.parent.expression) && n.parent.expression.text === '__decorate';
+Object.defineProperty(decoratorList, 'on', { get: () => !broken('hs-newunit-world4-decorators') });
 const CLASS_MATCHERS = new Set(['toThrow', 'toThrowError', 'toBeInstanceOf']);
 const classOperand = (n) => {
   if (broken('hs-newunit-world4-class-operand')) return false;
@@ -2588,8 +2607,11 @@ function graphWorld(loaded, sources, runner = new Set()) {
       }
       if (ts.isExportDeclaration(st) && fakedSpecifier(st.moduleSpecifier)) out.push(`re-exports ${st.moduleSpecifier.text} (${where})`);
     }
-    const mentions = (node) => { let hit = false; const w = (n) => { if (hit) return; if (ts.isIdentifier(n) && tainted.has(n.text) && !(runner.size && classOperand(n))) hit = true; else ts.forEachChild(n, w); }; if (node) w(node); return hit; };
-    if (tainted.size) for (let grew = true; grew;) { grew = false; for (const st of sf.statements) if (ts.isVariableStatement(st)) for (const d of st.declarationList.declarations) if (ts.isIdentifier(d.name) && !tainted.has(d.name.text) && mentions(d.initializer)) { tainted.add(d.name.text); grew = true; } }
+    const mentions = (node) => { let hit = false; const w = (n) => { if (hit) return; if (decoratorList(n)) return; if (ts.isIdentifier(n) && tainted.has(n.text) && !(runner.size && classOperand(n))) hit = true; else ts.forEachChild(n, w); }; if (node) w(node); return hit; };
+    // (lane hs-newunit-world4) a decorated class is emitted as `let C = class C { ... }`: its body runs when called, as a class
+    // declaration's (skipped below), so only its heritage taints the binding
+    const initMentions = (e) => (decoratorList.on && e && ts.isClassExpression(e) ? !!e.heritageClauses?.some((h) => mentions(h)) : mentions(e));
+    if (tainted.size) for (let grew = true; grew;) { grew = false; for (const st of sf.statements) if (ts.isVariableStatement(st)) for (const d of st.declarationList.declarations) if (ts.isIdentifier(d.name) && !tainted.has(d.name.text) && initMentions(d.initializer)) { tainted.add(d.name.text); grew = true; } }
     // a binding the package reaches, exported, is read by its importers, whose uses this file's walk does not see
     if (tainted.size) for (const st of sf.statements) {
       const exported = !!st.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword);

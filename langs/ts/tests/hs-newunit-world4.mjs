@@ -10,8 +10,8 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // the pair and the mechanisms its green run has removed
-const PAIRS = [['new_unit_pr_tests_package_class', []]];
-const BREAKS = { 'hs-newunit-world4-made-class': ['new_unit_pr_tests_package_class'], 'hs-newunit-world4-class-operand': ['new_unit_pr_tests_package_class'], 'hs-newunit-world4-judged-made': ['new_unit_pr_tests_package_class'] };
+const PAIRS = [['new_unit_pr_tests_package_class', []], ['new_unit_pr_tests_decorators', []]];
+const BREAKS = { 'hs-newunit-world4-made-class': ['new_unit_pr_tests_package_class'], 'hs-newunit-world4-class-operand': ['new_unit_pr_tests_package_class'], 'hs-newunit-world4-judged-made': ['new_unit_pr_tests_package_class'], 'hs-newunit-world4-decorators': ['new_unit_pr_tests_decorators'] };
 const run = (pair, off) => {
   const r = spawnSync(process.execPath, [path.join(here, 'run.mjs'), '--pair', pair], { env: { ...process.env, LEAN_BREAK: off.join('+') }, encoding: 'utf8', maxBuffer: 1 << 26 });
   const total = String(r.stdout).split('\n').filter((l) => l.startsWith('| TOTAL')).pop() ?? '';
