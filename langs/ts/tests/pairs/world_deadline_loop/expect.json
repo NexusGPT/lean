@@ -1,0 +1,17 @@
+{
+ "why": "Lane hs-load-rest2 (design/hs-load-rest2.md, rule D). inWindow awaits a repository's rows, then advances each row's start by its interval until it passes the clock: a row drawn far in the past with a small interval loops for hours, in the continuation after the await, which runs from the host's microtask queue outside the vm timeout of the call. Each turn coerces the untyped row's interval (a world answer): past the call's own bound the world answers nothing more (fake.mjs worldDeadline), so the looping input is skipped as a timed-out input is and the other inputs are compared: the planted `> 2` to `>= 2` differs on two rows, WITNESS. Under the break the world answers on, the first looping input holds the worker until the unit's CPU bound kills it: ASK spin-bound (Checkmate#3398 initializeServices' stop, SuperSimpleQueueHelper isInMaintenanceWindow).",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "inWindow": "WITNESS"
+ },
+ "break": [
+  {
+   "mechanism": "hs-world-deadline",
+   "b": {
+    "inWindow": "ASK"
+   }
+  }
+ ]
+}

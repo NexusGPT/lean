@@ -303,11 +303,13 @@ export class Environment {
     if (this.computed.length > 20000) throw new BudgetError('more than 20000 computed operations');
   }
   record(op, path, args) {
+    pastDeadline(this);
     if (isRendering()) return; // (lane hs-render-requests) a render's own reach into a fake is no request
     this.trace.push(withSite({ op, path, args: args ?? [], ...(this.linking ? { link: true } : {}) }, this.siteState?.current?.site)); // (lane w9dj) `link`: the linker's read (new-unit.mjs fake: a synthetic module's exports read at link), never the program's
     if (this.trace.length > 20000) throw new BudgetError('more than 20000 environment operations');
   }
   primitive(kind, path) {
+    pastDeadline(this);
     // deterministic per (seed, demand index): the same demand sequence gives the same value on both sides
     const h = createHash('sha256').update(`${this.drawSeed}:${isRendering() ? 'render' : this.demand++}:${kind}:${path}`).digest(); // (lane hs-render-requests) a render's demand moves no draw of the unit's
     const u = h.readUInt32BE(0) / 4294967296;
@@ -460,6 +462,7 @@ export class Environment {
       get(t, prop, receiver) {
         if (prop === '__isFake') return true;
         if (prop === '__fakePath') return path;
+        pastDeadline(env);
         if (defined && defined.has(prop)) return Reflect.get(t, prop, receiver); // (lane w9bm) a property the unit defined on the handle: what it defined (an accessor's getter runs on the handle)
         if (prop === 'then') return undefined; // never thenable
         if (prop === 'catch' || prop === 'finally') { return (h) => { env.record('call', `${path}.${prop}`, [typeof h === 'function' ? render(h) : String(h)]); return receiver; }; } // a promise-shaped chain on a fake: the handler is recorded by its handle (and driven like every escaped function), the fake flows on
@@ -822,6 +825,16 @@ export const renderTree = (v) => (Array.isArray(v) ? v.map(renderTree) : v && ty
 // left the catch; the worker's loop drained and the unit was ASK)
 export const messageText = (e) => { try { const m = e && e.message; return typeof m === 'string' ? m : undefined; } catch { return undefined; } };
 export const isTimeout = (e) => messageText(e) === '__timeout__';
+// (lane hs-load-rest2, design/hs-load-rest2.md) the deadline of the unit's work lane B is waiting on (run.mjs withTimeout:
+// a promise the unit returned, its continuations): past it the world answers nothing more. A continuation runs from the
+// host's microtask queue, outside the vm timeout of the call that started it, and a synchronous loop there (a `while`
+// that advances a drawn date by a drawn interval until it passes the clock: Checkmate#3398 isInMaintenanceWindow) held the
+// worker until the unit's CPU bound killed it, and every input of the unit was lost (spin-bound). Past the deadline a
+// read of a fake, a coercion or a request throws the call's timeout, so a loop that touches the world ends at the call's
+// own bound and its input is skipped as a timed-out input is; the observation is a timeout even when the unit caught the
+// throw (worldRefused). LEAN_BREAK=hs-world-deadline: the world answers on, as before
+export const worldDeadline = { at: 0 };
+const pastDeadline = (env) => { if (!worldDeadline.at || env.loading || Date.now() <= worldDeadline.at || broken('hs-world-deadline')) return; env.worldRefused = true; throw new Error('__timeout__'); };
 // an error's message, as its own getter answers it: a getter that throws (a ZodError whose issues hold what JSON cannot
 // print) names the throw instead of ending the run (lane hs-render-requests; the break: the read as before, uncaught)
 function messageOf(v) {
