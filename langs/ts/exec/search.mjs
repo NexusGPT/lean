@@ -13,6 +13,7 @@ import path from 'node:path';
 import { ts, topLevelFunctions } from '../common.mjs';
 import { makeRng, reading, objectMeetOf, OWN_INSTANCES } from './fake.mjs';
 import { elementDraw } from './gen.mjs';
+import { sampleRegex } from './regex-sample.mjs';
 import { fits } from './spec.mjs';
 import { pathKey, comparedTable, changedConversions, lookupOf } from './compared.mjs';
 import { broken } from '../break.mjs';
@@ -203,6 +204,7 @@ export function changedLines(aText, bText, maxD = 4000) {
 
 // ----- the target branches of a unit on one side, and the literals of its text -----
 const touches = (r, lines) => { if (!r) return false; for (let L = r[0]; L <= r[1]; L++) if (lines.has(L)) return true; return false; };
+export const NEAR_CALLEE_HOPS = 2, NEAR_CALLEES = 6; // (the lead, design/deciding-values.md) the same-file functions a target condition calls, read for the values that decide it
 export function unitBranches(sf, unit, table, changed, reach = [], guards = false) {
   const u = topLevelFunctions(sf).get(unit);
   const node = u && (u.node ?? u.fn);
@@ -233,6 +235,32 @@ export function unitBranches(sf, unit, table, changed, reach = [], guards = fals
     ts.forEachChild(n, walk);
   };
   walk(node);
+  // (the lead, design/deciding-values.md) the values that decide a test come from the test, whatever its form:
+  // 1. a regular expression inside a target condition gives strings it matches (regex-sample.mjs), as a string literal
+  //    gives itself: `/Windows/i.test(agent)` is decided by a string that holds "Windows";
+  // 2. a target condition that calls a function of the same file is decided inside that function: the literals and the
+  //    regular expressions of its body are near too, NEAR_CALLEE_HOPS calls deep, NEAR_CALLEES functions at most.
+  // LEAN_BREAK=deciding-values: the string and number literals written in the unit's own target conditions, as before
+  if (!broken('deciding-values')) {
+    const rng = makeRng(1), fns = topLevelFunctions(sf), seen = new Set([node]);
+    const sample = (n) => { const m = /^\/(.*)\/([a-z]*)$/s.exec(n.text); if (!m) return; let xs = null; try { xs = sampleRegex(m[1], rng, 2); } catch { xs = null; } for (const x of xs ?? []) { let ok = false; try { ok = new RegExp(m[1], m[2].replace(/[gy]/g, '')).test(x); } catch { ok = false; } if (ok) near.strings.add(x); } };
+    const inside = (n, hop) => { // every literal of a function a target condition calls
+      if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) near.strings.add(n.text);
+      else if (ts.isNumericLiteral(n)) near.numbers.add(ts.isPrefixUnaryExpression(n.parent) && n.parent.operator === ts.SyntaxKind.MinusToken ? -Number(n.text) : Number(n.text));
+      else if (ts.isRegularExpressionLiteral(n)) sample(n);
+      else if (ts.isCallExpression(n) && ts.isIdentifier(n.expression)) callee(n.expression.text, hop);
+      ts.forEachChild(n, (m) => inside(m, hop));
+    };
+    const callee = (name, hop) => { const f = fns.get(name), body = f && (f.node ?? f.fn); if (!body || seen.has(body) || hop >= NEAR_CALLEE_HOPS || seen.size > NEAR_CALLEES) return; seen.add(body); inside(body, hop + 1); };
+    const decide = (n) => {
+      if (conds.some(([a, b]) => n.pos >= a && n.end <= b)) {
+        if (ts.isRegularExpressionLiteral(n)) sample(n);
+        else if (ts.isCallExpression(n) && ts.isIdentifier(n.expression)) callee(n.expression.text, 0);
+      }
+      ts.forEachChild(n, decide);
+    };
+    decide(node);
+  }
   // (lane w9bf) the literals of the innermost condition whose arm holds a changed line: the test the changed line sits
   // under, nearest first (a key of a for-in kept alone holds one of them first, changesOf `only`)
   const inner = new Set();

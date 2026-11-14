@@ -60,7 +60,7 @@ import { readMarks } from './hunk-proposals.mjs';
 import { searchPlan, branchMarks, valueMarks, meetMarks, MEET_TIER, meetHeld, meetReceiver, meetPairOf, absorbPairOf, boundaryPairsOf, worldMeetChanges, worldListChanges, elementOf, fieldOf, unblockChanges, guardOffChanges, classChanges, conversionChanges, seenValue, outcomeOf, searchInputs, searchWorld, worldText, applyRecipe, changesOf, recipeText, changedLines, SEARCH_SHARE, REACH_CEILING, TURNS_CEILING } from './search.mjs';
 import { keepDifference, WITNESS_SITES, WITNESS_SHARE } from './sites.mjs';
 import { clockBound, boundNow } from './cpu-clock.mjs'; // (lane w9cx) every bound inside a unit's run reads CPU time of the thread
-import { pairRecords, recordDraw, compareRecords, agreementReason } from './behaviour.mjs'; // (lane w9ct) one behaviour record per side, compared (design/w9ct-behaviour-records.md)
+import { pairRecords, recordDraw, compareRecords, agreementReason, blockedGuards } from './behaviour.mjs'; // (lane w9ct) one behaviour record per side, compared (design/w9ct-behaviour-records.md)
 
 const require = createRequire(import.meta.url);
 // The library transition table (translate/library.json) is validated on every run: while the unit runs, each built-in
@@ -1021,7 +1021,7 @@ export function sandbox(env, root) {
   const changedRuns = () => { const s = env.siteState.current?.site, q = s?.file ? probes?.get(s.file) : null; if (q) changedOpen = !!q.changedStatements?.length && q.changedStatements.some(([a, b]) => s.start >= a && s.start <= b); return changedOpen; };
   env.catchMove = () => { const s = env.siteState.current?.site, p = s?.file ? probes?.get(s.file) : null; return (!!p?.catchTries?.length && p.catchTries.some(([a, b]) => s.start >= a && s.start <= b)) || changedRuns(); }; // (lane w9eo) the running statement lies in a try block whose catch holds a change (search.mjs catchTries)
   env.siteState.f = factHook(env); // a marked call site (callee-trace.mjs): recorded when env.factLog is set, else the call as written
-  env.siteState.b = (file, k, v) => { const hits = env.siteState.hits, p = hits && probes?.get(file); if (p) { const key = p.keys.b[k]; hits.add(outcomeOf(p.table[k], v) === 'T' ? key.T : key.F); if (key.s) { hits.add(key.s); noteHunks(env, p.reachHunks?.[key.sid], 'statement'); } } return v; }; // a branch probe (search.mjs): the outcome is recorded while the unit runs, the value goes back unchanged; a branch that is a changed statement's point also records that statement
+  env.siteState.b = (file, k, v) => { const fz = env.siteState.forced; if (fz && fz.map.has(k) && file === fz.file) { const e = probes?.get(file)?.table[k], want = fz.map.get(k) === 'T'; v = e?.mode === 'nullish' ? (want ? null : (v ?? 0)) : want; } /* (the lead, EXPERIMENT assumed-guard: LEAN_ASSUME=1) a forced guard answers the outcome that leads to the change */ const hits = env.siteState.hits, p = hits && probes?.get(file); if (p) { const key = p.keys.b[k]; hits.add(outcomeOf(p.table[k], v) === 'T' ? key.T : key.F); if (key.s) { hits.add(key.s); noteHunks(env, p.reachHunks?.[key.sid], 'statement'); } } return v; }; // a branch probe (search.mjs): the outcome is recorded while the unit runs, the value goes back unchanged; a branch that is a changed statement's point also records that statement
   env.siteState.r = (file, id, v) => { const hits = env.siteState.hits, p = hits && probes?.get(file); if (p) { hits.add(p.keys.r[id]); noteHunks(env, p.reachHunks?.[id], 'statement'); } return v; }; // a changed statement's probe (search.mjs reachTable): its point was evaluated
   // a meet probe (search.mjs meetMarks, lane w9bm): the left value (a lookup's receiver) held, then the right (the
   // argument) recorded against it while the search lists its meets; both go back unchanged. A stack per site, so a
@@ -3575,6 +3575,25 @@ async function runPairOnce(opts) {
   // no input got past a guard: the inputs drawn from the types all fell outside the domain the unit accepts (a table, a
   // check the types do not state), so the bounded run sampled the refusal only and says nothing about the body
   if (reached.body === 0 && reached.guard > 0) return { verdict: 'ASK', unreached: true, reason: `no input reached the body: every one of the ${reached.guard} inputs threw at a guard (first: ${thrownText(firstGuard)})`, unit, bound, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } };
+  // (the lead, EXPERIMENT design/assumed-guard.md; runs only under LEAN_ASSUME=1) no input took the guard of a changed
+  // statement: both sides run the first ASSUMED_INPUTS drawn inputs again with that guard answered the outcome that
+  // leads to the change. A difference there is a witness under an assumption (where.assumed names the guard): no real
+  // input stands behind it, and the caller shows it as a question that says so.
+  if (process.env.LEAN_ASSUME === '1' && behaviourRecords) {
+    const blocked = blockedGuards(behaviourRecords), ASSUMED_INPUTS = 4;
+    if (blocked.guards.length) {
+      const fileOf = (name) => path.resolve(name === 'parent' ? parent : candidate);
+      for (let i = 0; i < Math.min(n, ASSUMED_INPUTS); i++) {
+        let sides; try { sides = await mountSides(i); } catch { continue; }
+        if (harnessAsk) { harnessAsk = null; continue; }
+        for (const name of ['parent', 'candidate']) sides[name].env.siteState.forced = { file: fileOf(name), map: blocked[name] };
+        let oP, oC; try { oP = await observeSide(sides, 'parent'); oC = await observeSide(sides, 'candidate'); } catch { continue; }
+        if (oP.harness || oC.harness || JSON.stringify(oP) === JSON.stringify(oC)) continue;
+        const wheres = fieldDifferences(oP, oC), assumed = blocked.guards.map((g) => ({ side: g.side, line: g.line, text: g.text, branch: g.outcome }));
+        return { verdict: 'WITNESS', unit, assumed, witnesses: [{ input: i, ...drawnOf(sides), parent: oP, candidate: oC, where: { ...(wheres[0] ?? { field: 'outcome' }), assumed } }], bound: { ...bound, assumed: { guards: assumed, input: i } }, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } };
+      }
+    }
+  }
   const agreement = agreementReason(bound.behaviour); // (lane w9ct) the records agree on the inputs that complete the changed statements, or no input completes one and why
   return { verdict: 'PASS-bounded', unit, ...(agreement ? { reason: agreement } : {}), bound, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } };
 }
