@@ -2428,6 +2428,69 @@ export async function writeNewTest(args) {
   return { ...first, otherRoute: { route: pick.other, reason: String(second?.reason ?? '').slice(0, 400) } };
 }
 
+// ----- (the lead, design/observed-in-runner.md) a unit observed in its repository's own runner -----
+// lean chooses the inputs; the outcome is the one the repository's runner gives. For a unit no case of which the writer
+// can restate (its outcome or a request held a value of lean's world: a stand-in's answer, never the repository's), the
+// test calls the unit on the drawn inputs that are plain data, twice each on fresh copies, and asserts that both runs
+// give the same outcome and that one input at least returns. No expected value comes from lean's sandbox, no module is
+// stubbed: every import is the repository's own. Inputs: at most OBSERVED_INPUTS distinct ones, those lean's own run
+// returned on first. null when no drawn input is plain data (an argument holds a handle: observed/no-stated-input).
+export const OBSERVED_INPUTS = 6;
+const OBSERVED_MARKS = new Set(['$undefined', '$nan', '$negativeZero', '$infinity', '$bigint', '$date']);
+const plainData = (v, depth = 0) => {
+  if (v === null || ['number', 'boolean', 'string'].includes(typeof v)) return true;
+  if (typeof v !== 'object' || depth > 10) return false;
+  if (Array.isArray(v)) return v.every((x) => plainData(x, depth + 1));
+  const marks = Object.keys(v).filter((k) => k.startsWith('$'));
+  if (marks.length) return marks.length === 1 && Object.keys(v).length <= 2 && OBSERVED_MARKS.has(marks[0]);
+  return Object.values(v).every((x) => plainData(x, depth + 1));
+};
+const OBSERVED_SHAPE = [
+  'const shape = (v, seen = new Set(), depth = 0) => {',
+  "  if (v === null || ['number', 'boolean', 'string', 'undefined'].includes(typeof v)) return typeof v === 'number' && !Number.isFinite(v) ? String(v) : v === undefined ? '[undefined]' : v;",
+  "  if (typeof v === 'bigint' || typeof v === 'symbol') return String(v);",
+  "  if (typeof v === 'function') return '[function]';",
+  "  if (seen.has(v)) return '[seen]';",
+  "  if (depth > 6) return '[deep]';",
+  '  seen.add(v);',
+  '  if (Array.isArray(v)) return v.map((x) => shape(x, seen, depth + 1));',
+  "  if (v instanceof Date) return ['Date', v.getTime()];",
+  "  if (v instanceof Error) return ['Error', v.name, v.message];",
+  "  if (v instanceof Map) return ['Map', [...v].map(([k, x]) => [shape(k, seen, depth + 1), shape(x, seen, depth + 1)])];",
+  "  if (v instanceof Set) return ['Set', [...v].map((x) => shape(x, seen, depth + 1))];",
+  '  const out = {};',
+  '  for (const k of Object.keys(v).sort()) out[k] = shape(v[k], seen, depth + 1);',
+  "  const c = Object.getPrototypeOf(v)?.constructor?.name; return c && c !== 'Object' ? [c, out] : out;",
+  '};',
+  'const seen = async (f) => { try { return { returned: shape(await f()) }; } catch (e) { return { threw: shape(e) }; } };',
+];
+export function observedText({ unit, binding, defaultExport = false, importFrom, dialect, cases }) {
+  const d = DIALECT[dialect] ?? null;
+  if (!d || !binding || broken('observed-in-runner')) return null;
+  const texts = new Map();
+  for (const c of [...cases].sort((a, b) => Number(Object.hasOwn(b.outcome ?? {}, 'returned')) - Number(Object.hasOwn(a.outcome ?? {}, 'returned')))) {
+    if (texts.size >= OBSERVED_INPUTS) break;
+    if (c.via || c.receiver || !Array.isArray(c.args) || !c.args.every((x) => plainData(x))) continue;
+    let t; try { t = `[${c.args.map((x) => toSource(x)).join(', ')}]`; } catch { continue; }
+    if (!texts.has(t)) texts.set(t, c.i ?? null);
+  }
+  if (!texts.size) return null;
+  const expectStyle = d.style === 'expect';
+  const same = expectStyle ? 'expect(JSON.stringify(again)).toEqual(JSON.stringify(first));' : 'assert.deepStrictEqual(JSON.stringify(again), JSON.stringify(first));';
+  const some = expectStyle ? "expect(first.some((o) => 'returned' in o)).toBe(true);" : "assert.ok(first.some((o) => 'returned' in o));";
+  const text = [d.head, importLine([{ binding, defaultExport }], importFrom), '',
+    "// lean chose these inputs; the outcome is the one this repository's runner gives (lean design/observed-in-runner.md)",
+    ...OBSERVED_SHAPE,
+    'const INPUTS = [', ...[...texts.keys()].map((t) => `  () => ${t},`), '];', '',
+    `describe(${JSON.stringify(`${unit}, observed in the repository's runner`)}, () => {`,
+    `  it(${JSON.stringify(`gives the same outcome twice on each of ${texts.size} input(s), and returns on one at least`)}, async () => {`,
+    '    const first = [], again = [];',
+    `    for (const make of INPUTS) first.push(await seen(() => ${binding}(...make())));`,
+    `    for (const make of INPUTS) again.push(await seen(() => ${binding}(...make())));`,
+    `    ${same}`, `    ${some}`, '  });', '});', ''].join('\n');
+  return { text, cases: texts.size, inputs: [...texts.values()] };
+}
+
 async function writeRoute({ candidate, sourceName = null, unit, spec, declared = null, handedParams = null, nullable = false, cases: drawn = [], script = null, statements = null, lines = null, seed = 1, ms = 2000, options, load, project, specifiers = [], specifierKinds = null, heldGlobals = [], reading = null, drawCaller = null, drawMember = null, searchOwn = null, record: behaviourRecord = null }, pick = { route: null, through: null, other: null, attempt: 0 }) {
   // the unit as the repository's runner imports it: a top-level binding the module exports under its own name, or its default
   let exported = spec?.exported ?? null, binding = unit.includes('.') ? null : unit;
@@ -2445,6 +2508,19 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   // (lane hs-writer-stops) the drawn cases whose spied callbacks' calls name a restated handle by its literal (handedBody)
   const restatedNote = () => { const n = [...drawn, ...(pick.through?.cases ?? [])].filter((c) => c.callbackArgsRestated).length; return n ? { callbackArgsRestated: n } : {}; };
   const cover = (reason, extra = {}) => ({ kind: 'new:coverage', phase: 'test', reason, ...noteOf(), ...extra, ...restatedNote() });
+  // (the lead, design/observed-in-runner.md) no case the writer can restate: the unit is observed in the repository's
+  // runner on its drawn plain inputs. A function the module exports by name, called directly (a member, a script, a
+  // unit reached through its callers or needing an export keep the refusal: observed/no-stated-input).
+  // LEAN_BREAK=observed-in-runner: the refusal, as before
+  const observedRecord = (refusal) => {
+    if (broken('observed-in-runner') || !binding || own || through || needsExport || (!!script && !broken('new-test-script'))) return null;
+    const at = placeOf(candidate, unit, runner, broken('new-test-source-name') ? null : sourceName);
+    if (!broken('w9dn-js-import') && /^\.[cm]?js$/.test(path.extname(candidate))) at.importFrom += path.extname(candidate);
+    const got = observedText({ unit, binding, defaultExport: exported === 'default', importFrom: at.importFrom, dialect, cases: drawn });
+    if (!got) return null;
+    return { kind: 'new:proposed-test', unit, file: path.relative(dir, at.file), runner: runner ?? 'unknown (vitest dialect)', dialect, cases: got.cases, closed: 0, usable: 0,
+      observed: { inputs: got.cases, drawn: drawn.length, instead: String(refusal?.reason ?? '').slice(0, 400) }, ...noteOf(), world: { asked: 0, stubs: 0, calls: 0, surfaces: [] }, text: got.text };
+  };
   const at = (t) => lines?.[t] ?? t;
   // (lane w9bg, design/w9bg-scripts.md) a unit of a script (a module that exports nothing, new-unit.mjs isScript): its
   // cases are the body's runs (scriptCases), each a test that imports the script afresh under its stubs and asserts the
@@ -2603,7 +2679,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   };
   const reobserved = { tried: 0, dropped: 0, unverified: 0, redrawn: 0, untyped: 0, untypedFirst: null, first: null };
   const reobservedNote = () => ({ tried: reobserved.tried, dropped: reobserved.dropped, unverified: reobserved.unverified, ...(reobserved.redrawn ? { redrawn: reobserved.redrawn } : {}), ...(reobserved.untyped ? { untyped: reobserved.untyped, untypedFirst: reobserved.untypedFirst } : {}), ...(reobserved.first ? { first: reobserved.first } : {}) });
-  if (!usable.length) return noneLeft();
+  if (!usable.length) { const refusal = noneLeft(); return observedRecord(refusal) ?? refusal; }
   if (!binding) return cover(`the unit ${unit} is a member (a class method or a property): the runner cannot call it by name (needs a stub)`);
   const place = placeOf(candidate, unit, runner, broken('new-test-source-name') ? null : sourceName); // LEAN_BREAK=new-test-source-name: named after the file lean read
   // (lane w9bg) a JavaScript script is imported by its file name with its extension (Node's ESM resolves no other); a
@@ -2762,7 +2838,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   };
   const replayOf = (virtual, c) => (c.literal && literalRun ? literalRun(virtual ?? candidate, c) : replayCase(virtual ?? candidate, c, { spec, seed, ms, load, handedParams, scripted }));
   const reobserving = checking && !broken('w9eb-reobserve');
-  if (reobserving) { while (usable.length && await reobserve(selectCases(usable, listed, null))); if (!usable.length) return noneLeft(); }
+  if (reobserving) { while (usable.length && await reobserve(selectCases(usable, listed, null))); if (!usable.length) { const refusal = noneLeft(); return observedRecord(refusal) ?? refusal; } }
   let kills = await killsOf({ candidate, unit, spec, cases: usable, seed, ms, load, project, handedParams, scripted, literal: literalRun });
   // (lane hs-survivor-search) each surviving mutant searched for a case that tells it apart (survivorSearch): the case
   // drawn again with a move, through the caller it came by or the unit's own run; joined to the usable cases
@@ -2776,7 +2852,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   } // a survivor case never raises the bar (reachedAny): it may be dropped below, and the test it leaves is held to the bar it had
   let kept = selectCases(usable, listed, kills);
   if (reobserving) while (await reobserve(kept)) { // a killer or a distinct error dropped: the mutants run again on the cases left
-    if (!usable.length) return noneLeft();
+    if (!usable.length) { const refusal = noneLeft(); return observedRecord(refusal) ?? refusal; }
     kills = await killsOf({ candidate, unit, spec, cases: usable, seed, ms, load, project, handedParams, scripted, literal: literalRun });
     kept = selectCases(usable, listed, kills);
   }
