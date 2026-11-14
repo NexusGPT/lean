@@ -938,12 +938,22 @@ async function ledgerWorker(optionsFile) {
   atomicJSON(path.join(opts._runDir, 'worker-report.json'), { ...reportJSON(rows), ...(broken('hs-speed-report-rows') ? {} : { rows: undefined }) });
 }
 
+// (the lead, design/fair-unit-time.md) the bound of the next unit: what is left of the run budget, shared evenly among
+// the units not begun. On the CPU clock one wall second of a unit costs about CPU_PER_WALL CPU seconds (lane B and its
+// side processes); on the wall clock `jobs` units run at once.
+export const FAIR_FLOOR = 20, CPU_PER_WALL = 3;
+export function fairUnitSeconds({ left, unitsLeft, bound, cpu, jobs = 1 }) {
+  const share = Math.max(0, left) / (Math.max(1, unitsLeft) * (cpu ? CPU_PER_WALL : 1 / Math.max(1, jobs)));
+  return Math.max(Math.min(FAIR_FLOOR, bound), Math.min(bound, share));
+}
+
 async function prWorker(opts) {
   const { repo, base, head = 'WORKTREE', n = 100, seed = 1, deep = false, dafnySeconds = 30, project = true, scope = new Set(), adapters = null } = opts;
   const timeBudget = budgetValue(opts.timeBudget === undefined ? null : opts.timeBudget, '--time-budget');
   const unitBudget = budgetValue(opts.unitBudget === undefined ? null : opts.unitBudget, '--unit-budget', true);
   useSandboxList(loadSandboxList(repo, base)); // lane B's sandbox is the list of the parent commit, never the working tree's (exec/sandbox-list.mjs)
   setUnitSeconds(opts.unitSeconds ?? (timeBudget ? Math.min(timeBudget, UNIT_SECONDS) : UNIT_SECONDS)); // the per-unit bound (exec/run.mjs runPair): lane B of one unit ends there as ASK spin-bound; the run budget is checked before each unit, so a run ends within its budget plus one unit's bound and lane A
+  const fairBound = unitSecondsValue(); // (the lead, design/fair-unit-time.md) the run's own per-unit bound, the most a fair share gives
   const started = performance.now();
   // the budget's clock (ci/group-clock.mjs, lane w9bk): the wall since this worker began, or under LEAN_BUDGET_CLOCK=cpu
   // the CPU seconds of pr.mjs's whole process group since pr.mjs began (LEAN_BREAK=budget-clock-cpu: the wall, as before)
@@ -1168,6 +1178,16 @@ async function prWorker(opts) {
       };
       if (rows.stop.reason === 'none') {
         if (unitBudget !== null && rows.stop.reached >= unitBudget) rows.stop.reason = 'unit-budget';
+        // (the lead, design/fair-unit-time.md) every unit gets a turn: the bound of the unit about to start is the even
+        // share of what is left of the run budget among the units not begun (never over the run's own bound, never
+        // under FAIR_FLOOR), so a run with more units than its budget holds at the full bound ends with a verdict on
+        // each, and a unit that ends early leaves its time to the ones after it. LEAN_BREAK=fair-unit-time: the full
+        // bound for each unit until the budget ends, as before
+        else if (timeBudget !== null && opts.unitSeconds == null && !broken('fair-unit-time') && !clock.over(timeBudget)) {
+          const sp = clock.spent(), cpu = clock.kind === 'cpu' && sp.cpuSeconds !== null;
+          const fair = fairUnitSeconds({ left: timeBudget - (cpu ? sp.cpuSeconds : sp.wallSeconds), unitsLeft: rows.stop.total - rows.stop.reached, bound: fairBound, cpu, jobs: unitJobs(opts.unitJobs) });
+          setUnitSeconds(fair); if (fair < fairBound) rows.stop.fairUnitSeconds = Math.min(rows.stop.fairUnitSeconds ?? fairBound, Math.round(fair));
+        }
         else if (timeBudget !== null && clock.over(timeBudget)) rows.stop.reason = clock.stopReason('time-budget', timeBudget);
       }
       if (rows.stop.reason !== 'none') {
