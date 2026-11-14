@@ -17,6 +17,8 @@ put('package.json', JSON.stringify({ name: 'app', dependencies: { colors: '1', e
 put('node_modules/colors/package.json', JSON.stringify({ name: 'colors', main: 'lib/index.js' }));
 put('node_modules/colors/lib/index.js', "const names = require('./names.json'); const dep = require('dep'); const os = require('os');\nexports.names = names; exports.hex = (n) => dep.pad(names[n]); exports.host = () => os.hostname(); exports.now = () => Date.now();\n");
 put('node_modules/colors/lib/names.json', JSON.stringify({ red: 'f00', blue: '00f' }));
+put('node_modules/emit/package.json', JSON.stringify({ name: 'emit', main: 'index.js' }));
+put('node_modules/emit/index.js', "const { EventEmitter } = require('events'); const v = process.versions.node; class Bus extends EventEmitter {}\nexports.Bus = Bus; exports.v = v;\n");
 put('node_modules/dep/package.json', JSON.stringify({ name: 'dep', main: 'index.js' }));
 put('node_modules/dep/index.js', "exports.pad = (s) => '#' + s;\n");
 put('node_modules/esm/package.json', JSON.stringify({ name: 'esm', type: 'module', main: 'index.js' }));
@@ -35,5 +37,11 @@ ok(env.module('esm').__isFake === true, 'an ES module package keeps the recordin
 ok(env.module('ui').__isFake === true, 'a package that requires react keeps the recording proxy');
 ok(env.module('absent').__isFake === true, 'a package the install lacks keeps the recording proxy');
 ok(env.installedState.refused.length === 2 && env.installedState.loaded.join() === 'colors', `the state names what loaded and what was refused (${JSON.stringify(env.installedState.refused)})`);
+{
+  const at = env.trace.length; const emit = env.module('emit'); const bus = new emit.Bus(); let got = 0; bus.on('x', (n) => { got = n; }); bus.emit('x', 7);
+  ok(got === 7, 'a core module that only computes is Node\'s own: a class of the package extends EventEmitter and works');
+  const asked = env.trace.slice(at).filter((t) => !t.link);
+  ok(asked.length === 0, `what the package asks while it loads is marked as its own start-up, never the unit's request (${JSON.stringify(asked).slice(0, 120)})`);
+}
 fs.rmSync(root, { recursive: true, force: true });
 console.log(`installed-packages: ${checks} checks pass`);

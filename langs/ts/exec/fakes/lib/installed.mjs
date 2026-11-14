@@ -22,6 +22,12 @@ export const INSTALLED_FILES = 1500, INSTALLED_BYTES = 24 * 1024 * 1024;
 class Refused extends Error {}
 const INSTALLED = /[\\/]node_modules[\\/]/;
 const RENDERING = /^(?:react|react-dom|react-native|scheduler)(?:\/|$)/;
+// (measured 2026-11-14, instq: 20 of 140 proposed tests lost, none gained, with every core module the world's) the core
+// modules that only compute: no file, no socket, no clock, no process state. A package gets Node's own, as it gets
+// Node's own Array: `class X extends EventEmitter`, `util.inherits`, `util.inspect`, a querystring parse are the
+// package's computation, and a handle there (lean's recording proxy) breaks the class or the value built on it.
+const COMPUTING = new Set(['events', 'util', 'util/types', 'querystring', 'string_decoder', 'assert', 'assert/strict', 'punycode']);
+const hostRequire = createRequire(import.meta.url);
 const texts = new Map(), cachedData = new Map(), types = new Map(); // per process: a file's text, its compiled code, a folder's module type
 // whether a .js file is CommonJS: the nearest package.json's `type`
 function commonJs(file) {
@@ -48,7 +54,11 @@ function load(env, state, file, fresh) {
   const near = createRequire(file);
   const req = (spec) => {
     if (typeof spec !== 'string') throw new Refused('a computed require');
-    if (isBuiltin(spec)) return env.module(spec.startsWith('node:') ? spec.slice(5) : spec); // the world's: lean's model or its recording proxy
+    if (isBuiltin(spec)) {
+      const name = spec.startsWith('node:') ? spec.slice(5) : spec;
+      if (COMPUTING.has(name) && !broken('installed-computing-core')) return hostRequire(`node:${name}`);
+      return env.module(name); // the world's: lean's model or its recording proxy
+    }
     if (RENDERING.test(spec)) throw new Refused(`it requires ${spec}: a package of the rendering protocol`);
     let to; try { to = near.resolve(spec); } catch (e) { const err = new Error(`Cannot find module '${spec}'`); err.code = 'MODULE_NOT_FOUND'; throw err; } // an optional require the package guards with try/catch
     return load(env, state, to, fresh).exports;
@@ -67,6 +77,12 @@ export function installedModule(env, spec) {
   try { entry = createRequire(path.join(env.packageRoot, 'package.json')).resolve(spec); } catch { return null; }
   if (!INSTALLED.test(entry)) return null; // a workspace package's source is the loader's own reading, never this
   const fresh = [], before = [state.files, state.bytes];
+  // what the package asks of the world while it loads (a version read, a debug flag, a class of a core module it
+  // extends) is its own start-up, the same in the repository's runner, where the package loads for real: marked `link`
+  // on the trace as the linker's reads are (fake.mjs record), never the unit's request. What it asks when the unit
+  // calls it is the unit's request, recorded as any other. LEAN_BREAK=installed-load-quiet: unmarked
+  const was = env.linking;
+  if (!broken('installed-load-quiet')) env.linking = true;
   try {
     const mod = load(env, state, entry, fresh);
     state.loaded.push(spec);
@@ -77,5 +93,5 @@ export function installedModule(env, spec) {
     [state.files, state.bytes] = before;
     state.refused.push({ spec, why: String(e?.message ?? e).slice(0, 160) });
     return null;
-  }
+  } finally { env.linking = was; }
 }
