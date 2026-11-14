@@ -181,6 +181,21 @@ function resolveModule(specifier, from, options) {
   // is `@types/a__b`). LEAN_BREAK=w9bb-types-declared: the package's own name only, `Cannot find module 'bun'`
   const typesOf = name => broken('w9bb-types-declared') ? [] : [`@types/${name.startsWith('@') ? name.slice(1).replace('/', '__') : name}`];
   const packageNames = [packageOf(specifier), ...aliasTargets(specifier, options).filter(installedPath).map(target => packageOf(target.split(/node_modules[/\\]/).at(-1)))].flatMap(name => [name, ...typesOf(name)]);
+  // (the lead, 2026-11-13; landed with installed packages, design/installed-packages.md) a package of the repository's own workspace is the repository's code, not the world: the run loads its
+  // source (resolveFrom's workspace entry, the file the type reading already reads) as it loads a relative import, before the
+  // manifest's dependency list makes it a recording fake. Counted on the even half of the 447 pull requests (lean 780607faab, 188
+  // pull requests): of 693 new units with no proposed test, 310 asked a third-party package, and the packages most asked are the
+  // repository's own (@n8n/utils 259 requests, @cline/shared 102, n8n-workflow 98, @n8n/di 91, @n8n/api-types 91, @n8n/errors 61).
+  // The repository's runner loads the same source, so a test needs no stub of it. LEAN_BREAK=lead-workspace-run: a fake, as before
+  if (!broken('lead-workspace-run') && found && !found.isExternalLibraryImport && !specifier.startsWith('.') && !path.isAbsolute(specifier)
+    && !/[\\/]node_modules[\\/]/.test(found.resolvedFileName) && !/\.d\.[mc]?ts$/.test(found.resolvedFileName) && fs.existsSync(found.resolvedFileName)) {
+    // the file the project's own resolution names (a workspace entry, a tsconfig path onto a package's source: n8n-workflow -> packages/workflow/src/index.ts,
+    // @n8n/utils/x -> packages/@n8n/utils/src/x.ts): a source file of this repository
+    const root = projectRootOf(from);
+    // only where the repository's packages are installed (a node_modules at its root): the source then meets the packages it imports for real
+    // (fakes/lib/installed.mjs); on a bare checkout it met stand-ins at load and units lost their tests (129 -> 92 on 28 pull requests, 13 November)
+    if (root && fs.existsSync(path.join(root, 'node_modules')) && (path.resolve(found.resolvedFileName) + path.sep).startsWith(path.resolve(root) + path.sep)) return { file: found.resolvedFileName };
+  }
   if (!specifier.startsWith('.') && !path.isAbsolute(specifier)) {
     let dir = path.dirname(from);
     for (;;) {
