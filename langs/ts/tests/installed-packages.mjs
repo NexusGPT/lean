@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+process.env.LEAN_INSTALLED_PACKAGES = '1'; // the mechanism is opt-in (installed.mjs installedOn)
 const BREAK = process.argv.includes('--break');
 if (BREAK) process.env.LEAN_BREAK = [process.env.LEAN_BREAK, 'installed-packages'].filter(Boolean).join(',');
 const { Environment } = await import('../exec/fake.mjs');

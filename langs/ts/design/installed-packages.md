@@ -70,3 +70,33 @@ is one read of the run's state.
   model inside the package.
 - The same reading for the repository's test runner as the host of lean's runs (board row H3), where a unit needs the
   runner's own setup files.
+
+## Measured (2026-11-14, the lead)
+
+Like for like on 14 odd pull requests of 6 repositories (machine 2, checker f927cee4b1, each run about 20 minutes,
+against the same list with the mechanism off), and the unit check of all 345 planted bugs for the fourth form.
+
+| Form | lean | NEW units with a proposed test | files | read |
+|---|---|---|---|---|
+| 1 every core module the world's | ebb250d94c | lost 20, gained 0 | GAIN 0, LOST 1 | a package's start-up reads counted as the unit asking the world |
+| 2 start-up reads marked, computing core modules real for packages | 5ab10204d4 | lost 1, gained 0 | GAIN 0, LOST 1 | harmless, no gain |
+| 3 + the repository's workspace packages from source | d0a1f3318a | lost 1, gained 0 | GAIN 0, LOST 1 | no gain |
+| 4 + a declined vendored row falls to the install, computing core modules for the unit, no fault at load | 1362dede38 | lost 1, gained 0 | GAIN 1, LOST 1 | unit check: hard 83 -> 81, unseen 93 -> 91 |
+
+A direct probe on a real install tree (gemini-cli, `probe.mjs`) shows the loading works: tinycolor2, tinygradient,
+typescript (9 MB in 149 ms), chalk, semver and glob load for real.
+
+Two findings decide the next design, and neither is about loading:
+
+1. The reasons this mechanism was written for are other reads. With real packages on, what a load still asks is the
+   project's own file reading the process (`process.on` 14, `process.env` 11 of 36), one package behind a version rule
+   (zod 9), and the React family (bindings read "without a trap"), which stays lean's model by design.
+2. Real packages remove an observation. A stand-in records every call a unit makes into a package; real code records
+   only where the package touches the world. Six planted bugs whose difference was the order or the arguments of calls
+   into a package were found with stand-ins and are not with real packages (with `installed-packages` off they are
+   found again: Checkmate#3304~h3, #3398~h2, #3398~h3, typescript-go#4642~h2, n8n#41881~h2).
+
+So the mechanism is OFF unless `LEAN_INSTALLED_PACKAGES=1` (installed.mjs `installedOn`), and nothing in the candidate
+changes by default. It comes back on when the package boundary is recorded too: the real module behind a recording
+wrapper (each call into the package entered on the trace with its arguments, then answered by the package's own
+code), so the value is real and the observation stays.

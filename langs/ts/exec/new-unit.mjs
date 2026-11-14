@@ -194,7 +194,7 @@ function resolveModule(specifier, from, options) {
     const root = projectRootOf(from);
     // only where the repository's packages are installed (a node_modules at its root): the source then meets the packages it imports for real
     // (fakes/lib/installed.mjs); on a bare checkout it met stand-ins at load and units lost their tests (129 -> 92 on 28 pull requests, 13 November)
-    if (root && fs.existsSync(path.join(root, 'node_modules')) && (path.resolve(found.resolvedFileName) + path.sep).startsWith(path.resolve(root) + path.sep)) return { file: found.resolvedFileName };
+    if (root && process.env.LEAN_INSTALLED_PACKAGES === '1' && fs.existsSync(path.join(root, 'node_modules')) && (path.resolve(found.resolvedFileName) + path.sep).startsWith(path.resolve(root) + path.sep)) return { file: found.resolvedFileName };
   }
   if (!specifier.startsWith('.') && !path.isAbsolute(specifier)) {
     let dir = path.dirname(from);

@@ -19,6 +19,11 @@ import { createRequire, isBuiltin } from 'node:module';
 import { broken } from '../../../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
 
 export const INSTALLED_FILES = 1500, INSTALLED_BYTES = 24 * 1024 * 1024;
+// (measured 2026-11-14, four forms: design/installed-packages.md "Measured") OFF unless LEAN_INSTALLED_PACKAGES=1: with real
+// packages the calls a unit makes into a package leave the trace (only the package's own contact with the world is
+// recorded), and six planted bugs whose difference was the order or the arguments of such calls were no longer seen;
+// the coverage sample gained one file. It comes back on when the package boundary is recorded too.
+export const installedOn = () => process.env.LEAN_INSTALLED_PACKAGES === '1' && !broken('installed-packages');
 class Refused extends Error {}
 const INSTALLED = /[\\/]node_modules[\\/]/;
 const RENDERING = /^(?:react|react-dom|react-native|scheduler)(?:\/|$)/;
@@ -72,13 +77,13 @@ function load(env, state, file, fresh) {
 // only computes is computation for the unit's own imports as for a package's: Node's own, no stand-in.
 // LEAN_BREAK=installed-computing-core: lean's recording proxy, as before
 export function computingModule(spec) {
-  if (typeof spec !== 'string' || broken('installed-computing-core')) return null;
+  if (!installedOn() || typeof spec !== 'string' || broken('installed-computing-core')) return null;
   const name = spec.startsWith('node:') ? spec.slice(5) : spec;
   return COMPUTING.has(name) ? hostRequire(`node:${name}`) : null;
 }
 // the module a bare specifier names in the install of the unit's package, or null (the recording proxy answers)
 export function installedModule(env, spec) {
-  if (broken('installed-packages') || process.env.LEAN_INSTALLED_PACKAGES === '0' || !env.ctx || !env.packageRoot || typeof spec !== 'string') return null;
+  if (!installedOn() || !env.ctx || !env.packageRoot || typeof spec !== 'string') return null;
   if (spec.startsWith('.') || spec.startsWith('#') || path.isAbsolute(spec) || isBuiltin(spec) || /^[a-z][\w-]*:/.test(spec) || RENDERING.test(spec)) return null;
   const state = (env.installedState ??= { modules: new Map(), files: 0, bytes: 0, loaded: [], refused: [] });
   let entry;
