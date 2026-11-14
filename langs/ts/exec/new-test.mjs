@@ -2428,6 +2428,11 @@ export async function writeNewTest(args) {
   return { ...first, otherRoute: { route: pick.other, reason: String(second?.reason ?? '').slice(0, 400) } };
 }
 
+// (the lead, design/runner-decides-test.md) the counts of lean's runner-model check of a proposed test (selected, passed,
+// failed, world, notModelled, unsettled): true when the check did not pass and no case FAILED, so the model could not
+// follow the test and says nothing against it. A failed case is the model's word against the text: the refusal stands.
+export const runnerDecides = (s) => !broken('runner-decides-test') && !!s && s.failed === 0 && (s.selected === 0 || s.passed !== s.selected);
+
 // ----- (the lead, design/observed-in-runner.md) a unit observed in its repository's own runner -----
 // lean chooses the inputs; the outcome is the one the repository's runner gives. For a unit no case of which the writer
 // can restate (its outcome or a request held a value of lean's world: a stand-in's answer, never the repository's), the
@@ -3012,6 +3017,12 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
           kept = selectCases(usable, listed, kills, { from: prior, extras: false });
           continue;
         }
+        // (the lead, design/runner-decides-test.md) nothing failed under lean's runner model: the model could not follow
+        // the test (it selected no case, the run asked the world, a construct it does not model). The model is no judge
+        // of such a test and the repository's own runner is: the text is proposed with its check kept (record.check,
+        // not passed; record.runnerDecides) and the checker's run of it decides. LEAN_BREAK=runner-decides-test: the
+        // refusal, as before
+        if (runnerDecides(s)) { record.runnerDecides = { selected: s.selected, world: s.world, notModelled: s.notModelled, unsettled: s.unsettled, why: why.slice(0, 2).join('; ').slice(0, 200) }; if (droppedCases.length) record.droppedCases = droppedCases; if (dropped.length) Object.assign(record, { dropped, unprintable }); return record; }
         return cover(`${via}the test does not pass under lean's runner model on the candidate (selected ${s.selected}, passed ${s.passed}, failed ${s.failed}, world ${s.world}, not modelled ${s.notModelled}, unsettled ${s.unsettled}; ${why.slice(0, 2).join('; ').slice(0, 200)})${droppedNote()}`, { statements: record.statements, cases: kept.length, ...(reobserved.tried || reobserved.unverified ? { reobserved: reobservedNote() } : {}), ...(droppedCases.length ? { droppedCases } : {}), ...(dropped.length ? { dropped, unprintable } : {}) });
       }
       if (droppedCases.length) record.droppedCases = droppedCases;
