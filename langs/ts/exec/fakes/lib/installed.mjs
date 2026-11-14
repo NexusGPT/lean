@@ -68,6 +68,14 @@ function load(env, state, file, fresh) {
   mod.loaded = true;
   return mod;
 }
+// (measured 2026-11-14, inst-on3: `node:util.promisify`, `events` read by the project's own files) a core module that
+// only computes is computation for the unit's own imports as for a package's: Node's own, no stand-in.
+// LEAN_BREAK=installed-computing-core: lean's recording proxy, as before
+export function computingModule(spec) {
+  if (typeof spec !== 'string' || broken('installed-computing-core')) return null;
+  const name = spec.startsWith('node:') ? spec.slice(5) : spec;
+  return COMPUTING.has(name) ? hostRequire(`node:${name}`) : null;
+}
 // the module a bare specifier names in the install of the unit's package, or null (the recording proxy answers)
 export function installedModule(env, spec) {
   if (broken('installed-packages') || process.env.LEAN_INSTALLED_PACKAGES === '0' || !env.ctx || !env.packageRoot || typeof spec !== 'string') return null;
@@ -81,8 +89,10 @@ export function installedModule(env, spec) {
   // extends) is its own start-up, the same in the repository's runner, where the package loads for real: marked `link`
   // on the trace as the linker's reads are (fake.mjs record), never the unit's request. What it asks when the unit
   // calls it is the unit's request, recorded as any other. LEAN_BREAK=installed-load-quiet: unmarked
-  const was = env.linking;
-  if (!broken('installed-load-quiet')) env.linking = true;
+  // and no seeded fault falls on a call it makes while it loads (fake.mjs faultDraw, one call in twelve): a fault there
+  // refused the whole package by chance (undici: `fault: module:diagnostics_channel.channel`)
+  const was = env.linking, quiet = env.quietFaults;
+  if (!broken('installed-load-quiet')) { env.linking = true; env.quietFaults = true; }
   try {
     const mod = load(env, state, entry, fresh);
     state.loaded.push(spec);
@@ -93,5 +103,5 @@ export function installedModule(env, spec) {
     [state.files, state.bytes] = before;
     state.refused.push({ spec, why: String(e?.message ?? e).slice(0, 160) });
     return null;
-  } finally { env.linking = was; }
+  } finally { env.linking = was; env.quietFaults = quiet; }
 }

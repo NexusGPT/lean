@@ -43,5 +43,10 @@ ok(env.installedState.refused.length === 2 && env.installedState.loaded.join() =
   const asked = env.trace.slice(at).filter((t) => !t.link);
   ok(asked.length === 0, `what the package asks while it loads is marked as its own start-up, never the unit's request (${JSON.stringify(asked).slice(0, 120)})`);
 }
+{
+  const util = env.module('node:util');
+  ok(typeof util.promisify === 'function' && !util.__isFake && util.inspect({ a: 1 }) === '{ a: 1 }', 'a core module that only computes is Node\'s own for the unit\'s imports too');
+  ok(env.module('fs').__isFake === true || typeof env.module('fs').readFileSync === 'function', 'a core module of the world stays lean\'s');
+}
 fs.rmSync(root, { recursive: true, force: true });
 console.log(`installed-packages: ${checks} checks pass`);
