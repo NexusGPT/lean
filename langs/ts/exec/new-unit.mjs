@@ -1990,6 +1990,7 @@ function loadReads(loaded, faked) {
     const { op, path: p } = t;
     if (linkerOrRunner(t, loaded)) continue;
     if (!broken('w9ek-console-load') && consoleRequest(op, p)) continue; // (lane w9ek) the console is the platform's: loading asked the world nothing by it
+    if (processListener(op, p)) continue;
     if (broken('w9dj-link-reads')) { const link = op === 'get' && [...faked].some((f) => p.startsWith(`module:${f}.`) && !p.slice(`module:${f}.`.length).includes('.')); if (link && !linkReads.has(p)) { linkReads.add(p); continue; } }
     out.push(`loading: ${op} ${p}`); if (out.length >= 3) break;
   }
@@ -2450,6 +2451,14 @@ const STUB_NAMES = /^names fetch \(/; // a global the writer stubs by name (new-
 const CONSOLE_READ = /^module:console(?:\.[A-Za-z_$][\w$]*)?$/;
 const CONSOLE_LINE = /^module:console\.(?:log|info|warn|error|debug|trace|group|groupEnd|groupCollapsed|table|dir|dirxml|time|timeEnd|timeLog|count|countReset|assert)$/;
 const consoleRequest = (op, p) => (op === 'get' && CONSOLE_READ.test(p)) || (op === 'call' && CONSOLE_LINE.test(p));
+// (the lead, design/installed-packages.md "Measured") a listener a file registers on the process while it loads
+// (`process.on('exit', ...)`, `once`, `addListener`, `prependListener`, `setMaxListeners`): the platform's own event
+// registration. Its answer is the process itself and no value of the world flows from it into a binding, so loading
+// asked the world nothing by it, as by the console (lane w9ek). Counted with real packages on: 14 of the 36 units of 14
+// pull requests refused for 'a module binding the call reads was set at load' named `process.on` alone.
+// LEAN_BREAK=process-listener-load: a request of the world, as before
+const PROCESS_LISTENER = /^module:process\.(?:on|once|addListener|prependListener|prependOnceListener|setMaxListeners)(?:\(\)#\d+)?$/;
+const processListener = (op, p) => (op === 'get' || op === 'call') && PROCESS_LISTENER.test(p) && !broken('process-listener-load');
 function loadAsk(loaded, faked) {
   const linkReads = new Set(), specs = new Set(), modelled = new Set(loaded.modelled ?? []), closed = new Set(), answers = new Map(), made = [], counts = new Map(); // (lane hs-load-closers-2) `made`: the handles the load's calls and constructions of a package member answered
   const trace = (loaded.loadTrace ?? []).filter((t) => !linkerOrRunner(t, loaded)); // (lane w9dj) the linker's read, the runner's surface: no request of the program
@@ -2468,6 +2477,7 @@ function loadAsk(loaded, faked) {
   trace.forEach((t, k) => {
     const { op, path: p } = t;
     if (!broken('w9ek-console-load') && consoleRequest(op, p)) return; // (lane w9ek) the console is the platform's: neither a closer nor an answer
+    if (processListener(op, p)) return;
     const spec = modelled.has(p) ? null : [...faked].filter((f) => p === `module:${f}` || p.startsWith(`module:${f}.`)).sort((a, b) => b.length - a.length)[0];
     if (!spec) { // a behavioural fake answered it (a file read, the process), or no module the run linked did: a value no handle stub restates, unless the test restates the read
       const r = restated(t, k);
