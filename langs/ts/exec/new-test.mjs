@@ -2518,7 +2518,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     if (!broken('w9dn-js-import') && /^\.[cm]?js$/.test(path.extname(candidate))) at.importFrom += path.extname(candidate);
     const got = observedText({ unit, binding, defaultExport: exported === 'default', importFrom: at.importFrom, dialect, cases: drawn });
     if (!got) return null;
-    return { kind: 'new:proposed-test', unit, file: path.relative(dir, at.file), runner: runner ?? 'unknown (vitest dialect)', dialect, cases: got.cases, closed: 0, usable: 0,
+    return { kind: 'new:proposed-test', unit, file: path.relative(dir, at.file), runner: runner ?? 'unknown (vitest dialect)', dialect, cases: 1 /* the runner's count: one case holds every input */, closed: 0, usable: 0,
       observed: { inputs: got.cases, drawn: drawn.length, instead: String(refusal?.reason ?? '').slice(0, 400) }, ...noteOf(), world: { asked: 0, stubs: 0, calls: 0, surfaces: [] }, text: got.text };
   };
   const at = (t) => lines?.[t] ?? t;
