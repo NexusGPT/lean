@@ -1483,14 +1483,42 @@ export const RECEIVER_MS = 30000; // the CPU time a unit's receiver draws may ta
 const receiverUntil = () => ({ at: boundNow() + RECEIVER_MS, wall: Date.now() + RECEIVER_MS * FAR_GUARD });
 const CTOR_SEED = 7; // the constructor's draws are seeded apart from the method's (the same seed would draw the same values for both)
 // how the module exports the class a member belongs to: its name, 'default', or false
-export function classExport(sf, cls) {
-  const mods = (n) => (ts.canHaveModifiers(n) ? ts.getModifiers(n) ?? [] : []);
+// the name a module exports a top-level binding under (a function, a constant, a class), `false` when under none: an
+// `export` on its declaration (`decl`), `export default name`, `export { name as x }`, and a CommonJS module's
+// exports. One reader for a function and a class (the lead): a class read through its own copy of the first three
+// forms knew no CommonJS export, so every member of a class a CommonJS module exports (`exports.X = X`) was
+// "a member of a class its module does not export" (197 members in 14 files of one pull request of the 447).
+// `commonjs: false`: the three ES forms alone
+export function exportedName(sf, name, decl = null, { commonjs = true } = {}) {
+  const mods = (n) => (n && ts.canHaveModifiers(n) ? ts.getModifiers(n) ?? [] : []);
+  if (mods(decl).some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) return mods(decl).some((m) => m.kind === ts.SyntaxKind.DefaultKeyword) ? 'default' : name;
   for (const st of sf.statements) {
-    if (ts.isClassDeclaration(st) && st.name?.text === cls && mods(st).some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) return mods(st).some((m) => m.kind === ts.SyntaxKind.DefaultKeyword) ? 'default' : cls;
-    if (ts.isExportAssignment(st) && !st.isExportEquals && ts.isIdentifier(st.expression) && st.expression.text === cls) return 'default';
-    if (ts.isExportDeclaration(st) && st.exportClause && ts.isNamedExports(st.exportClause) && !st.moduleSpecifier) for (const el of st.exportClause.elements) if ((el.propertyName ?? el.name).text === cls) return el.name.text;
+    if (ts.isExportAssignment(st) && !st.isExportEquals && ts.isIdentifier(st.expression) && st.expression.text === name) return 'default';
+    if (ts.isExportDeclaration(st) && st.exportClause && ts.isNamedExports(st.exportClause) && !st.moduleSpecifier) for (const el of st.exportClause.elements) if ((el.propertyName ?? el.name).text === name) return el.name.text;
+  }
+  if (commonjs) {
+  // (lane w9ea) a CommonJS module's exports (commonJsFacade exports them by these names): `module.exports = name`,
+  // `module.exports = { key: name }`, `exports.key = name`, `module.exports.key = name`. LEAN_BREAK=w9ea-commonjs: none
+  if (!broken('w9ea-commonjs') && moduleFormat(sf.fileName) === 'commonjs' && usesWrapper(sf)) {
+    const exportsOf = (e) => (ts.isIdentifier(e) && e.text === 'exports') || (ts.isPropertyAccessExpression(e) && ts.isIdentifier(e.expression) && e.expression.text === 'module' && e.name.text === 'exports');
+    const isName = (e) => e && ts.isIdentifier(e) && e.text === name;
+    for (const st of sf.statements) {
+      const e = ts.isExpressionStatement(st) && ts.isBinaryExpression(st.expression) && st.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken ? st.expression : null;
+      if (!e) continue;
+      if (ts.isPropertyAccessExpression(e.left) && exportsOf(e.left.expression) && isName(e.right)) return e.left.name.text;
+      if (exportsOf(e.left) && isName(e.right)) return 'default';
+      if (exportsOf(e.left) && ts.isObjectLiteralExpression(e.right)) for (const p of e.right.properties) {
+        if (ts.isShorthandPropertyAssignment(p) && p.name.text === name) return name;
+        if (ts.isPropertyAssignment(p) && isName(p.initializer) && (ts.isIdentifier(p.name) || ts.isStringLiteralLike(p.name))) return p.name.text;
+      }
+    }
+  }
   }
   return false;
+}
+// LEAN_BREAK=class-commonjs-export: a class's export read by the ES forms alone, as before
+export function classExport(sf, cls) {
+  return exportedName(sf, cls, sf.statements.find((st) => ts.isClassDeclaration(st) && st.name?.text === cls) ?? null, { commonjs: !broken('class-commonjs-export') });
 }
 const classNode = (sf, cls) => sf.statements.find((st) => ts.isClassDeclaration(st) && st.name?.text === cls) ?? null;
 // a member no code outside the class may name: TypeScript's `private`/`protected` (the test reads it by its key, `self["m"]`)
@@ -1886,30 +1914,8 @@ export function exportKind(reading, unit) {
     const sf = reading?.sf; if (!sf) return null;
     const u = topLevelFunctions(sf).get(unit); const node = u && (u.node ?? u.fn); if (!node) return null;
     const name = unit.includes('.') ? unit.split('.')[0] : unit;
-    const mods = (n) => (ts.canHaveModifiers(n) ? ts.getModifiers(n) ?? [] : []);
     const decl = ts.isVariableDeclaration(node) ? node.parent.parent : node;
-    if (mods(decl).some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) return mods(decl).some((m) => m.kind === ts.SyntaxKind.DefaultKeyword) ? 'default' : name;
-    for (const st of sf.statements) {
-      if (ts.isExportAssignment(st) && !st.isExportEquals && ts.isIdentifier(st.expression) && st.expression.text === name) return 'default';
-      if (ts.isExportDeclaration(st) && st.exportClause && ts.isNamedExports(st.exportClause) && !st.moduleSpecifier) for (const el of st.exportClause.elements) if ((el.propertyName ?? el.name).text === name) return el.name.text;
-    }
-    // (lane w9ea) a CommonJS module's exports (commonJsFacade exports them by these names): `module.exports = name`,
-    // `module.exports = { key: name }`, `exports.key = name`, `module.exports.key = name`. LEAN_BREAK=w9ea-commonjs: none
-    if (!broken('w9ea-commonjs') && moduleFormat(sf.fileName) === 'commonjs' && usesWrapper(sf)) {
-      const exportsOf = (e) => (ts.isIdentifier(e) && e.text === 'exports') || (ts.isPropertyAccessExpression(e) && ts.isIdentifier(e.expression) && e.expression.text === 'module' && e.name.text === 'exports');
-      const isName = (e) => e && ts.isIdentifier(e) && e.text === name;
-      for (const st of sf.statements) {
-        const e = ts.isExpressionStatement(st) && ts.isBinaryExpression(st.expression) && st.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken ? st.expression : null;
-        if (!e) continue;
-        if (ts.isPropertyAccessExpression(e.left) && exportsOf(e.left.expression) && isName(e.right)) return e.left.name.text;
-        if (exportsOf(e.left) && isName(e.right)) return 'default';
-        if (exportsOf(e.left) && ts.isObjectLiteralExpression(e.right)) for (const p of e.right.properties) {
-          if (ts.isShorthandPropertyAssignment(p) && p.name.text === name) return name;
-          if (ts.isPropertyAssignment(p) && isName(p.initializer) && (ts.isIdentifier(p.name) || ts.isStringLiteralLike(p.name))) return p.name.text;
-        }
-      }
-    }
-    return false;
+    return exportedName(sf, name, decl);
   } catch { return null; }
 }
 // (lane w9av) the draw phase's reading of a refused input, parameter by parameter: each parameter's declared type as
