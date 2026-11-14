@@ -2848,6 +2848,7 @@ async function runPairOnce(opts) {
   // ran one hunk of the unit needs no reversion; one that ran none leaves the difference unattributed. The reversions
   // are at most REVERTED_HUNKS single-side runs per input, once per input. LEAN_BREAK=hunk-attribution: none
   const REVERTED_HUNKS = 8;
+  const CAUSE_INPUTS = 4, causeInputs = new Set(); // (the lead, every-cause) the differing inputs of the unit whose every cause is read
   const revertedTexts = new Map();
   const revertedText = (id) => {
     if (!revertedTexts.has(id)) {
@@ -2884,7 +2885,13 @@ async function runPairOnce(opts) {
     }
     return out;
   };
-  const siteHunk = (where) => { if (!hunkPlan) return -1; const L = where?.lines; let id = hunkPlan.hunkOf('candidate', L?.candidate?.start ?? L?.candidate?.line); if (id < 0) id = hunkPlan.hunkOf('parent', L?.parent?.start ?? L?.parent?.line); return id; };
+  // (the lead, design/every-cause.md) the hunk of a site is the hunk any line of its statement lies in, the first in
+  // line order: a statement that holds a changed line is changed, on whichever of its lines the change is (a return
+  // spread over five lines whose third changed was read by its first line alone, and its difference given to an
+  // earlier hunk). LEAN_BREAK=site-span: the statement's first line alone, as before
+  const SITE_SPAN = 400;
+  const spanHunk = (side, s) => { const from = s?.start ?? s?.line, to = broken('site-span') ? from : Math.min(s?.end ?? from, from + SITE_SPAN); if (!Number.isInteger(from)) return -1; for (let l = from; l <= (Number.isInteger(to) ? to : from); l++) { const id = hunkPlan.hunkOf(side, l); if (id >= 0) return id; } return -1; };
+  const siteHunk = (where) => { if (!hunkPlan) return -1; const L = where?.lines; let id = spanHunk('candidate', L?.candidate); if (id < 0) id = spanHunk('parent', L?.parent); return id; };
   // the attribution for one input: a function that marks a difference's witness with its hunk (where.hunk), after the
   // reversions the input's downstream sites need. run: { i, recipe?, world?, oC }. A downstream site goes to the first
   // hunk (in the order the input ran them) whose reversion changes the candidate at that site; else to the first whose
@@ -2902,7 +2909,16 @@ async function runPairOnce(opts) {
     const ownSites = unitRan.length > 1 && !broken('hs-edit-cause-site') ? [...new Set(wheres.map(siteHunk).filter((h) => unitRan.includes(h)))] : [];
     const own = ownSites.length ? await causeByReversion(run, ownSites) : null;
     const notCause = (where) => { const h = siteHunk(where), r = own?.get(h); return !!r && !r.needed && !r.sites.has(siteOf(where)); }; // the site's hunk was put back, ran, and left the candidate as it was at the site
-    const reverted = unitRan.length > 1 && wheres.some((x) => siteHunk(x) < 0 || notCause(x)) ? await causeByReversion(run, unitRan) : null;
+    // (the lead, design/every-cause.md) a difference names every hunk that causes it: on an input that ran more than
+    // one hunk of the unit, each is put back in turn, and every hunk whose reversion changes the candidate at the site
+    // is a cause (where.causes, beside where.hunk). Before, the first such hunk in the order the input ran them took
+    // the difference and the others were silent: a second change that moves the same result had no finding at its
+    // lines. The first CAUSE_INPUTS differing inputs of the unit, at most REVERTED_HUNKS runs each.
+    // LEAN_BREAK=every-cause: one hunk per difference, as before
+    const everyKey = JSON.stringify([run.i, run.recipe ? recipeText(run.recipe) : null, run.world ?? null]);
+    const every = unitRan.length > 1 && !broken('every-cause') && (causeInputs.has(everyKey) || causeInputs.size < CAUSE_INPUTS);
+    if (every) causeInputs.add(everyKey);
+    const reverted = unitRan.length > 1 && (every || wheres.some((x) => siteHunk(x) < 0 || notCause(x))) ? await causeByReversion(run, unitRan) : null;
     const pick = (where) => {
       if (!reverted) return unitRan.length ? [unitRan[0], unitRan.length === 1 ? 'the one hunk the input ran' : 'the first hunk the input ran'] : [-1, null];
       const key = siteOf(where), ok = (h) => reverted.has(h) && !reverted.get(h).needed;
@@ -2915,12 +2931,15 @@ async function runPairOnce(opts) {
     return (w) => {
       let id = siteHunk(w.where), how = 'site'; if (id < 0) [id, how] = pick(w.where);
       else if (notCause(w.where)) { const c = causeAtSite(w.where); if (c !== undefined) [id, how] = [c, 'reversion at the site']; }
-      if (id >= 0) w.where = { ...w.where, hunk: hunkMark(id, how) };
+      if (id >= 0) {
+        const key = siteOf(w.where), also = every && reverted ? unitRan.filter((h) => h !== id && reverted.has(h) && !reverted.get(h).needed && reverted.get(h).sites.has(key)) : [];
+        w.where = { ...w.where, hunk: hunkMark(id, how), ...(also.length ? { causes: also.map((h) => hunkMark(h, 'reversion at the site')) } : {}) };
+      }
       return w;
     };
   };
   const hunkMark = (id, how) => ({ id, lines: allHunks[id].lines, ...(allHunks[id].before.parent || allHunks[id].before.candidate ? { before: allHunks[id].before } : {}), ...(allHunks[id].unit ? {} : { unit: false }), by: how }); // a witness's `where.hunk`
-  const witnessedHunks = () => new Set(diffs.map((w) => w.where?.hunk?.id).filter((x) => x !== undefined && x !== null));
+  const witnessedHunks = () => new Set(diffs.flatMap((w) => [w.where?.hunk?.id, ...(w.where?.causes ?? []).map((c) => c.id)]).filter((x) => x !== undefined && x !== null)); // (the lead) every cause of a difference is a witnessed hunk
   const unwitnessedHunks = () => { const won = witnessedHunks(); return hunks.map((h) => h.id).filter((id) => !won.has(id)); };
   // (lane w9ey, design/w9ey-hunk-sites.md) the sites' cap (WITNESS_SITES, sites.mjs) ends lane B only when every hunk of
   // the unit has a witness: a unit's first hunk may differ on every input at many sites and fill the cap before any
@@ -3440,13 +3459,14 @@ async function runPairOnce(opts) {
   // `unreached`), its site (the witness's lines, or the first changed statement of the hunk) and its inputs (the witnesses'
   // inputs; how many runs ran it, of how many ran). LEAN_BREAK=hunk-record: none
   if (hunks.length && !broken('hunk-record')) {
-    const won = new Map(); for (const w of diffs) { const id = w.where?.hunk?.id; if (id !== undefined && id !== null && !won.has(id)) won.set(id, w); }
+    const idsOf = (w) => [w.where?.hunk?.id, ...(w.where?.causes ?? []).map((c) => c.id)].filter((id) => id !== undefined && id !== null); // (the lead, every-cause) a difference is a witness of each hunk that causes it
+    const won = new Map(); for (const w of diffs) for (const id of idsOf(w)) if (!won.has(id)) won.set(id, w);
     const firstStatement = (id) => { const t = (hunkPlan.statements ?? []).find((x) => hunkPlan.hunksOfTarget(x).includes(id)); return t ? (({ side, line }) => ({ statement: { side, line } }))(hunkPlan.statementOf(t)) : null; };
     bound.hunks = hunks.map((h) => {
       const w = won.get(h.id), ran = hunkRan.get(h.id) ?? 0, L = w?.where?.lines;
       const verdict = w ? 'witness' : ran ? 'reached, no difference within the bound' : 'unreached';
       const site = w ? { ...(L?.candidate?.start !== undefined ? { candidate: L.candidate.start } : {}), ...(L?.parent?.start !== undefined ? { parent: L.parent.start } : {}), field: w.where?.field ?? null, ...(w.source ? { source: w.source } : {}) } : ran ? firstStatement(h.id) : null;
-      const inputs = { ...(w ? { witnesses: diffs.filter((x) => x.where?.hunk?.id === h.id).slice(0, 3).map((x) => x.input) } : {}), ran, of: hunkRuns };
+      const inputs = { ...(w ? { witnesses: diffs.filter((x) => idsOf(x).includes(h.id)).slice(0, 3).map((x) => x.input) } : {}), ran, of: hunkRuns };
       return { lines: h.lines, ...(h.before.parent || h.before.candidate ? { before: h.before } : {}), verdict, site, inputs };
     });
   }
