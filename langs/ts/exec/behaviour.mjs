@@ -154,22 +154,6 @@ function guardOf(record, s) {
 }
 
 // ----- the summary an output carries: the statements with their status, the gaps with their reasons -----
-// (the lead, EXPERIMENT design/assumed-guard.md) the guards no input took, per side: for each changed statement no input
-// completes, the innermost probed condition whose arm holds it, when no input gave it the outcome that leads there.
-// { parent: Map k -> 'T'|'F', candidate: Map, guards: [{ side, line, text, outcome, statement }] }
-export function blockedGuards(recs) {
-  const out = { parent: new Map(), candidate: new Map(), guards: [] };
-  for (const side of ['parent', 'candidate']) {
-    const record = recs?.[side]; if (!record) continue;
-    for (const s of statementTable(record)) {
-      if (s.status !== 'unreached') continue;
-      const g = guardOf(record, s);
-      if (!g || g.takenBy.length || out[side].has(g.k)) continue;
-      out[side].set(g.k, g.outcome); out.guards.push({ side, line: g.line, text: g.text, outcome: g.outcome === 'T' ? 'true' : 'false', statement: s.line });
-    }
-  }
-  return out;
-}
 export function summaryOf(record, table, { exit = null, readsAt = null } = {}) {
   if (!record) return null;
   const gaps = gapsOn() ? table.filter((s) => s.status === 'unreached' || s.status === 'built').map((s) => ({ side: s.side, line: s.status === 'built' ? s.inner[0].line : s.line, reason: gapReason(record, s, { exit, reads: readsAt ? readsAt(s.line) : null }) })) : [];
