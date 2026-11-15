@@ -34,6 +34,9 @@ for reach-row.mjs, in the dossier), 1 a decorator change, 5 a test file's nested
 - Only named units (`topLevelFunctions`); a nested arrow or callback whose head changed is not read.
 - A unit whose body's first statement has no point (an empty body, a `super(...)` call first) gets no target.
 - The point says the call entered the body; whether the head's change made a difference is the runs' comparison.
+- The target belongs to no hunk (its `changedOwn` is empty): it counts in the reach record only, and a witness is
+  attributed to a hunk by the edit's own statements, as before. A changed signature is an input map
+  (design/hs-signature-pair.md); giving the target the head's lines turned tests/hs-signature-pair.mjs part 2 red.
 
 ## Switch
 
