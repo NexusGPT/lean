@@ -918,7 +918,7 @@ export function meetPairOf(held, v) {
     if (isHandle(v)) return objectMeetOf(v, held.keys) ?? (!broken('collection-holds') && held.obj && !held.has(v) ? { a: undefined, at: String(v.__fakePath), bs: [], lookup: true, holds: held.obj, ref: String(v.__fakePath) } : null);
     if (!meetPrimitive(v) || held.has(v)) return null;
     const ks = [], at = []; for (const k of held.keys) { if (meetPrimitive(k) && !Object.is(k, v) && ks.length < MEET_KEYS) ks.push(k); else if (isHandle(k) && at.length < MEET_KEYS) at.push(String(k.__fakePath)); }
-    const out = [...(ks.length ? [{ a: v, bs: ks, lookup: true }] : []), ...at.map((p) => ({ a: undefined, at: p, bs: [v], lookup: true })), ...(!held.keys.length && v !== null && v !== undefined && !broken('hs-meet-callees') ? [{ a: v, bs: [], lookup: true, empty: true }] : [])]; // (lane hs-meet-callees) an empty collection: its argument is what an empty list of the world may hold (worldListChanges)
+    const out = [...(ks.length ? [{ a: v, bs: ks, lookup: true }] : []), ...at.map((p) => ({ a: undefined, at: p, bs: [v], lookup: true })), ...(!held.keys.length && v !== null && v !== undefined && !broken('hs-meet-callees') ? [{ a: v, bs: [], lookup: true, empty: true, ...(held.obj && !Array.isArray(held.obj) && !broken('collection-holds') ? { holds: held.obj, lit: v } : {}) }] : [])]; // (the lead, design/collection-holds.md) an empty Set or Map may hold the looked-up primitive (a list takes it by worldListChanges) // (lane hs-meet-callees) an empty collection: its argument is what an empty list of the world may hold (worldListChanges)
     return out.length ? out : null;
   }
   // (lane w9di) a lookup of text in a string (`s.indexOf(x)`, `s.includes(x, from)`): the receiver met with itself and one

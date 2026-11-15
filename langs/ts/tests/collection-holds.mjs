@@ -56,5 +56,24 @@ const run2 = (extra) => {
 };
 const on2 = run2(BREAK ? 'handle-identity-meets' : null);
 ok(on2 && on2.verdict === 'WITNESS', `the world's answer is the input's object, the guard opens and the pair is told apart (verdict ${on2?.verdict}: ${String(on2?.reason ?? '').slice(0, 160)})`);
+// a primitive looked up in the receiver's own empty Set
+const unit3 = (body) => `export class Keys {
+  private readonly allowed = new Set<string>();
+  check(key: string): number {
+    if (!this.allowed.has(key)) return 0;
+${body}
+  }
+}
+`;
+fs.writeFileSync(path.join(dir, 'parent.ts'), unit3('    return key.length + 1;'));
+fs.writeFileSync(path.join(dir, 'candidate.ts'), unit3('    return key.length + 2;'));
+const run3 = (extra) => {
+  const out = path.join(dir, `verdict3-${extra ? 'off' : 'on'}.json`);
+  const env = { ...process.env, LEAN_BREAK: [process.env.LEAN_BREAK, extra].filter(Boolean).join(',') };
+  spawnSync('node', [path.join(here, '..', 'check.mjs'), '--parent', path.join(dir, 'parent.ts'), '--candidate', path.join(dir, 'candidate.ts'), '--unit', 'Keys.check', '--n', '30', '--seed', '1', '--dafny-seconds', '5', '--no-project', '--out', out], { env, encoding: 'utf8', timeout: 240000 });
+  try { return JSON.parse(fs.readFileSync(out, 'utf8')); } catch { return null; }
+};
+const on3 = run3(BREAK ? 'collection-holds' : null);
+ok(on3 && on3.verdict === 'WITNESS', `the empty Set holds the looked-up text, the guard opens and the pair is told apart (verdict ${on3?.verdict}: ${String(on3?.reason ?? '').slice(0, 160)})`);
 fs.rmSync(dir, { recursive: true, force: true });
 console.log(`collection-holds: ${checks} checks pass`);
