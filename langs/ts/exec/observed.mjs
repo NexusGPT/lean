@@ -165,7 +165,11 @@ export async function observeCalls({ parent = null, candidate, unit, aliases = [
       const before = recorder.calls.length;
       recorder.state.file = t.file;
       let r;
-      try { r = await runTests({ candidate: abs, aliases: targets.filter((x) => x !== abs), unit, testFiles: [t.file], ms, seed, load, graphWorld: () => [], options, mocks: true, observe: { slot: SLOT, api: recorder } }); }
+      // (lane m-speed, design/observed-share.md) the share holds inside a file too: runTests reads this before each test
+      // case. Before, it was read between files only, and one file ran past it (n8n#41959~h2: about 100 CPU s against 30).
+      // LEAN_BREAK=observed-share: between files only, as before
+      const stop = broken('observed-share') ? null : () => (cpu() > budgetMs ? `the observation's CPU share of ${Math.round(budgetMs / 1000)} s was spent inside this file` : null);
+      try { r = await runTests({ candidate: abs, aliases: targets.filter((x) => x !== abs), unit, testFiles: [t.file], ms, seed, load, graphWorld: () => [], options, mocks: true, observe: { slot: SLOT, api: recorder }, stop }); }
       catch (e) { r = { summary: null, records: [{ kind: 'new:coverage', reason: `the run failed: ${String(e && e.message).slice(0, 160)}` }] }; }
       const cov = (r.records ?? []).find((x) => x.kind === 'new:coverage');
       out.files.push({ file: t.file, depth: t.depth, pr: t.pr, tests: r.summary?.tests ?? 0, calls: recorder.calls.length - before, ...(cov ? { note: cov.reason } : {}) });

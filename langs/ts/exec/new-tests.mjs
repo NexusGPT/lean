@@ -999,7 +999,7 @@ const quietPrFaults = (env, pr) => { if (pr && !broken('pr-quiet-faults')) env.q
 // `reach` (lane hs-literal-redraw): the unit's statement keys (new-unit.mjs newUnitProbes): each outcome then names the
 // statements the test's run completed (`reached`), read from the candidate's probes, which record into the run's
 // `env.siteState.hits` while it is a Set: one set per test, from its hooks to its end
-export async function runTests({ candidate, aliases = [], unit, testFiles, texts = null, ms = 2000, seed = 1, load, graphWorld, options, mocks = false, observe = null, runnerKind = null, block = null, named = null, reach = null }) {
+export async function runTests({ candidate, aliases = [], unit, testFiles, texts = null, ms = 2000, seed = 1, load, graphWorld, options, mocks = false, observe = null, runnerKind = null, block = null, named = null, reach = null, stop = null }) { // (lane m-speed, design/observed-share.md) stop: read before each test case, a reason ends the file there
   const records = [], summary = { files: 0, selected: 0, passed: 0, failed: 0, notModelled: 0, world: 0, unsettled: 0, skipped: 0, tests: 0 };
   const ran = []; // (lane hs-eval-units) the block's tests, each with its outcome, in the order the runner ran them
   // (lane hs-writer-route-fallback) every selected test with its outcome, in run order: the writer's self-check drops the
@@ -1080,7 +1080,10 @@ export async function runTests({ candidate, aliases = [], unit, testFiles, texts
     };
     const chain = (s) => { const out = []; for (let x = s; x; x = x.parent) out.unshift(x); return out; };
     const selected = [];
+    let caseAt = 0;
     for (const t of state.tests) {
+      if (stop) { const why = stop(); if (why) { cover(file, why, state.tests.length - caseAt); break; } } // (lane m-speed) the cases left are not run
+      caseAt++;
       const scopes = chain(t.scope);
       const named = own ? inBlock(t, block.steps) : !!t.fn && (sel.all || namesIn(t.fn, sel.names) || importsIn(t.fn, sel.dynamic) || scopes.some((s) => [...s.hooks.beforeAll, ...s.hooks.beforeEach, ...s.hooks.afterEach].some((h) => namesIn(h, sel.names) || importsIn(h, sel.dynamic))));
       if (named) summary.selected++;
