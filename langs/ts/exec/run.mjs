@@ -728,6 +728,11 @@ function jsxValue(type, props, key, env = null) {
 }
 // a context of React's own (createContext in the hook runtime): named by its displayName, else by its creation order
 const contextName = (ctx) => (typeof ctx.displayName === 'string' && ctx.displayName) || ctx.__leanContext;
+// (lane m-tail-proof, design/fake-context.md) a context lean's own createContext made: never a handle of the world (a
+// context imported from a package the run fakes), whose every member read answers a truthy handle, so `ctx.__leanContext`
+// held for it, its name was a handle (a toJSON a stringify reached faulted in the worker, which exited 1), and two
+// renders named it differently (render-impure). LEAN_BREAK=fake-context: as before
+const leanMade = (x) => !!x && (!x.__isFake || broken('fake-context'));
 // what one run rendered deep: the components rendered with their depth, the handles left as names with why, every
 // context read (which frame read which context, from a provider element or from outside); the tree layer reads it
 const deepLog = { rendered: new Map(), handles: new Map(), contexts: new Map() };
@@ -754,7 +759,7 @@ function deepExpand(env, v, level, owner, counter) {
   const type = v.$type; const out = { ...v };
   if (type !== undefined) Object.defineProperty(out, '$type', { value: type, enumerable: false });
   const inPlace = () => { out.children = v.children.map((c) => deepExpand(env, c, level, owner, counter)); return out; };
-  if (type && (type.__leanProvider || type.__leanContext)) {
+  if (leanMade(type) && (type.__leanProvider || type.__leanContext)) {
     const stack = (env.contextStack ??= []); stack.push({ ctx: type.__leanProvider ?? type, value: v.props.value });
     try { return inPlace(); } finally { stack.pop(); }
   }
@@ -859,7 +864,7 @@ function reactRuntime(env) {
     useRef: (initial) => { const i = slot++; const slots = (env.hookSlots ??= []); if (!(i in slots)) slots[i] = { current: initial }; return slots[i]; }, // one box per slot, the same box on every render
     useId: () => { const i = slot++; const slots = (env.hookSlots ??= []); if (!(i in slots)) slots[i] = `:r${i}:`; return slots[i]; }, // a stable id per slot
     createContext: (defaultValue) => { const ctx = { __leanContext: `context#${env.contextCount = (env.contextCount ?? 0) + 1}`, displayName: undefined, _defaultValue: defaultValue }; ctx.Provider = { __leanProvider: ctx }; ctx.Consumer = { __leanConsumer: ctx }; return ctx; }, // React's own context: a provider element of it gives its value to everything rendered below it; the default is never read, since the nearest provider of a unit's root is outside the unit
-    useContext: (ctx) => { const i = slot++; const slots = (env.hookSlots ??= []); if (ctx && ctx.__leanContext) { env.record('get', `react:context:${i}`); slots[i] = readContext(env, ctx, env.deepFrame ?? 'unit'); return slots[i]; } if (!(i in slots)) slots[i] = env.fake(`react:context:${ctx && ctx.__fakePath ? ctx.__fakePath : ctx && ctx.displayName ? ctx.displayName : 'anonymous'}`); env.record('get', `react:context:${i}`); return slots[i]; }, // the provided value is outside the unit: one fake per context, the same on every render
+    useContext: (ctx) => { const i = slot++; const slots = (env.hookSlots ??= []); if (leanMade(ctx) && ctx.__leanContext) { env.record('get', `react:context:${i}`); slots[i] = readContext(env, ctx, env.deepFrame ?? 'unit'); return slots[i]; } if (!(i in slots)) slots[i] = env.fake(`react:context:${ctx && ctx.__fakePath ? ctx.__fakePath : ctx && ctx.displayName ? ctx.displayName : 'anonymous'}`); env.record('get', `react:context:${i}`); return slots[i]; }, // the provided value is outside the unit: one fake per context, the same on every render
     useReducer: (reducer, initialArg, init) => { const i = slot++; const key = `react:state:${i}`; const slots = (env.hookSlots ??= []); if (!(i in slots)) { slots[i] = init ? init(initialArg) : initialArg; env.record('hook', key, [render(slots[i])]); } const dispatch = ownFunction((action) => { const v = reducer(slots[i], action); if (!Object.is(v, slots[i])) env.stateDirty = true; slots[i] = v; }, env); return [slots[i], dispatch]; },
     useLayoutEffect: (fn, deps) => effectSlot(fn, deps, 'react:layout-effect'), // as useEffect: after the render, in registration order (layout effects run first in React; one component, one order)
   };
