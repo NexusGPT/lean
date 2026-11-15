@@ -855,6 +855,7 @@ export const MECHANISMS = {
   'hs-world-deadline': 'exec/fake.mjs worldDeadline/pastDeadline + exec/run.mjs withTimeout: the world answers a unit past the deadline of the promise lane B awaits, so a synchronous loop in an async continuation (outside the call\'s vm timeout) that reads the world on each turn holds the worker until the unit\'s CPU bound kills it and every input is lost, ASK spin-bound (Checkmate#3398 initializeServices), as before (lane hs-load-rest2; pair world_deadline_loop)',
   // lane q-world-tests (design/model-callable-member.md; tests/model-callable-member.mjs)
   'model-callable-member': 'exec/fakes/lib/index.mjs modelMembers: a model row\'s module (uuid) answers a member the version lean carries lacks (uuid 10+ `v7`) by the recording proxy, as a vendored row does; off, the member reads undefined and its call throws on lean\'s account',
+  'node-timer-handles': 'exec/run.mjs nodeTimer/timerId: under a node test environment the sandbox timers answer Node\'s Timeout (ref, unref, hasRef, refresh, close, the id as primitive) and the clears read its id; off, the browser\'s number, `setInterval(...).unref()` throws on lean\'s account (lane q-world-tests; tests/node-timer-handles.mjs)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';
