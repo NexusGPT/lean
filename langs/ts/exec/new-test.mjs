@@ -609,7 +609,11 @@ export function inputHandles(args, spied = new Set()) {
     if (d > 12) { other = true; return; }
     if (Array.isArray(v)) { v.forEach((x) => walk(x, d + 1)); return; }
     if (Object.hasOwn(v, '$fake') && spied.has(v.$fake)) return;
-    if (Object.hasOwn(v, '$fake')) { if (/^(?:arg|ctor)\d+(?:\.[A-Za-z_$][\w$]*)*$/.test(String(v.$fake))) out.push(v.$fake); else other = true; return; } // (lane w9bj) `ctor<k>`: a constructor's argument
+    // (design/input-handle-places.md) a handle the input holds as a list's element (`arg0.items[0]`) or under a key that is no
+    // identifier (`arg0./`) is the input's own handle as one under a named member is: its stub is declared by a name made from
+    // its path (inputName), and a request below it is restated as any input handle's (inputsOf). Before, the case holding one
+    // was refused whole, though its outcome is one the unit's own run produced. LEAN_BREAK=input-handle-places: refused, as before
+    if (Object.hasOwn(v, '$fake')) { if ((broken('input-handle-places') ? /^(?:arg|ctor)\d+(?:\.[A-Za-z_$][\w$]*)*$/ : /^(?:arg|ctor)\d+(?:\.[^.[\]]+|\[\d+\])*$/).test(String(v.$fake))) out.push(v.$fake); else other = true; return; } // (lane w9bj) `ctor<k>`: a constructor's argument
     if (madeSymbol(v)) return; // (lane w9em) a symbol the test makes
     if (['$fn', '$deep', '$cycle', '$symbol'].some((t) => Object.hasOwn(v, t)) || (Object.hasOwn(v, '$promise') && !Object.hasOwn(v, 'settled'))) { other = true; return; }
     Object.values(v).forEach((x) => walk(x, d + 1));
