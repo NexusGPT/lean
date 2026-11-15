@@ -18,19 +18,22 @@ cli-workflow-publisher.ts (6 units), n8n#41862 folder.controller.ts and credenti
 assistant-workspace-source.ts (stored row) all stop on the resume's bound (debug: loadsOf's resume branch).
 
 ## The rule
-In the resumed walk only (`lifted`), an owner of a file the load's graph does not hold (outsideLoad) and that no dynamic
-import of an evaluated file links (`callLinked`: a site in the load's graph or in a file so linked, with what the module's
-value imports reach) is set aside, not read: `deferred`, per file. A dynamic import found later that links a deferred file
-puts its owners back on the queue. The deferred files are kept on the load (read after the resume, joined for a member).
-In loadsOf, a case whose loader evaluated a deferred file (`ranFunctions.linked`, design/unloaded-bodies.md), or a case
-with no such record, keeps the reach as not read whole: refused, as before. The draws' walk is unchanged, so lane B reads
-the same reach as before.
+In the resumed walk only (`lifted`), an owner of a file the load's graph does not hold (outsideLoad) is set aside, not
+read: `deferred`, per file, kept on the load (read after the resume, joined for a member). In loadsOf, a case whose loader
+evaluated a deferred file (`ranFunctions.linked`, design/unloaded-bodies.md: a dynamic import at the call), or a case with
+no such record (a case through a caller), has the walk read the deferred owners on (`readDeferred`, once per unit, under
+the writer's REACH_RESUME_MS bound) and is judged on the reach so read, or refused as not read whole, as before. The
+draws' walk is unchanged, so lane B reads the same reach as before.
+A first form kept reading the files a dynamic import of an evaluated file could link (statically): on n8n#42302's service
+(51 files loaded) that took in 2,689 files and the resume still stopped at its bound; the per-case record decides instead.
 
 ## Limits
 - The draws' first stretch still reads such files (it is lane B's walk); only the writer's resume skips them.
 - A package binding read only in a deferred file is not stubbed at load (it is never read in a case); the proposed test is
   proved under lean's runner model, where that package is lean's fake as before.
 - A computed dynamic import (`import(name)`) stays its own entry (ranOnly), as before; it links nothing the walk can name.
+- A unit whose cases carry no loader record (cases through a caller: n8n#42302 withDraftValues through connect) reads the
+  deferred owners for the first such case: no gain there, the cost as before.
 
 ## Switch
 `LEAN_BREAK=unloaded-owners`: every owner is read, as before. Test: `node tests/unloaded-owners.mjs` (fixture
