@@ -1453,6 +1453,17 @@ export function pickUnit(exportsObj, spec, env) {
   if (spec.branded) {
     // a class holding a private name: the receiver is an instance its constructor made (a proxy holds no brand, spec.mjs
     // branded), made here, before the observation; a constructor taking arguments is not drawn yet: the unit asks
+    // (lane m-tail-proof, design/branded-ctor-args.md) a constructor taking arguments: each drawn by its declared type while
+    // the world answers with handles (as constructedReceiver draws a constructed receiver's), the same on both sides.
+    // LEAN_BREAK=branded-ctor-args: the unit asks, as before
+    if (spec.branded.required && spec.branded.params && !broken('branded-ctor-args')) {
+      const wasLoading = env.loading; env.loading = true; let inst;
+      try { const args = spec.branded.params.map((p, k) => env.typed(`new:${spec.className}.arg${k}`, p.spec, p.optional)); inst = guardedCall(env, () => Reflect.construct(Cls, args), CONSTRUCT_MS); }
+      catch (e) { env.callbackRefusal = `private-brand: ${spec.className} holds a private name and its constructor threw on arguments the world answers: ${String(e && e.message).slice(0, 160)}`; return null; }
+      finally { env.loading = wasLoading; }
+      const own = { __own: () => ({ ...inst }) };
+      return { call: (args) => spec.accessor === 'get' ? inst[member] : spec.accessor === 'set' ? (inst[member] = args[0], undefined) : routeCall(env, Cls, member, args, spec, (a) => method.apply(inst, argsFor(spec, a))), receiver: own };
+    }
     if (spec.branded.required) { env.callbackRefusal = `private-brand: ${spec.className} holds a private name, so its receiver is an instance its constructor makes, and the constructor takes ${spec.branded.required} argument(s) lane B does not draw`; return null; }
     let inst; try { inst = Reflect.construct(Cls, []); } catch (e) { env.callbackRefusal = `private-brand: ${spec.className} holds a private name and its constructor threw: ${String(e && e.message).slice(0, 160)}`; return null; }
     const own = { __own: () => ({ ...inst }) };

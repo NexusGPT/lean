@@ -638,6 +638,9 @@ export function specOf(file, unitName, opts = {}) {
       c = d ?? null;
     }
     if (has) branded = { required: ctor ? ctor.parameters.filter((p) => !p.questionToken && !p.initializer && !p.dotDotDotToken).length : 0 };
+    // (lane m-tail-proof, design/branded-ctor-args.md) a constructor that takes arguments: their declared types, so lane B
+    // makes the receiver with arguments the world answers, as a constructed receiver's are (constructedReceiver)
+    if (branded?.required && ctor && !broken('branded-ctor-args')) branded.params = ctor.parameters.filter((p) => !p.dotDotDotToken).map((p) => { let s; try { s = spec(checker.getTypeAtLocation(p), 1); } catch { s = { kind: 'opaque' }; } return { optional: !!(p.questionToken || p.initializer), spec: s }; });
   }
   // (lane hs-typed-world) a package the unit reaches through a project file it loads (the unit's file imports a hook
   // file, which imports `swr`): the loaded file's code calls the package's fake (env.module, keyed by the specifier), so
@@ -686,7 +689,7 @@ export function specOf(file, unitName, opts = {}) {
   }
   // only the shapes a `ref` points at are emitted; a shape is written inline where it first occurs
   const used = new Set(); const mark = (x) => { if (!x || typeof x !== 'object') return; if (Array.isArray(x)) return x.forEach(mark); if (x.kind === 'ref' && !used.has(x.key)) { used.add(x.key); mark(defs[x.key]); } for (const v of Object.values(x)) mark(v); };
-  mark(params); mark(returns); mark(receiver); mark(imports); mark(constructed);
+  mark(params); mark(returns); mark(receiver); mark(imports); mark(constructed); mark(branded);
   const usedDefs = {}; for (const k of used) usedDefs[k] = defs[k];
   // inputs shaped by what the unit reads (usage.mjs), on this file and on the other version's (`usageFrom`): only
   // where the declared type gives no shape, plus the compared literals a declared leaf admits drawn first
