@@ -1,0 +1,19 @@
+{
+ "why": "A static field's edit is the module unit's (design/static-field-load.md). Command's `static description` changes: a static initializer runs when the class is defined, at the module's evaluation, so the ledger routes the edit to the module unit (ci/ledger.mjs staticOwner) and lane B observes each class's own static values (exec/run.mjs classStatics): WITNESS at field `statics`, Command.description. --break static-field-load: the edit stays the deferred unit's (no module row); --break static-field-observed: the module unit compares the class as its handle and reads PASS-bounded, a false pass.",
+ "prOnly": true,
+ "pr": {
+  "rows": [
+   {
+    "file": "index.ts",
+    "unit": "(module)",
+    "verdict": "WITNESS"
+   }
+  ],
+  "absent": [
+   {
+    "file": "index.ts",
+    "unit": "(deferred)"
+   }
+  ]
+ }
+}

@@ -1,0 +1,10 @@
+{
+ "why": "An added file's types unit read with its names kept (design/types-names-kept.md). controller.ts is added: a type-only import of Request and Response (names the DOM library declares as globals too) and an interface Query, read in a decorated method's signature under emitDecoratorMetadata, so the head's metadata says Object for each. Taken out as text, Request and Response fall to the globals and Query to nothing (the typeof guard): the emit differed for names gone. keptTypeNames binds each name the declarations held to `any`, which emits Object: PASS-typed. --break types-names-kept: ASK 'without this unit's text the emit differs', as before. new_types_reach (`type Id = number` read as Number) stays ASK under the rule.",
+ "prOnly": true,
+ "pr": {
+  "project": "tsconfig.json",
+  "rows": [
+   { "file": "controller.ts", "unit": "(types)", "verdict": "PASS-typed", "reason": "new file: its type declarations emit no JavaScript" }
+  ]
+ }
+}

@@ -2505,6 +2505,32 @@ const moduleSideOf = (file) => {
   });
   return { file: path.resolve(file), statements };
 };
+// (lane p-silent, design/static-field-load.md) a class's static fields are set when the class is defined, at the module's
+// evaluation (ci/ledger.mjs staticOwner routes their edits to the module unit), while the class itself renders as its
+// handle: each class the module binds or exports gives its own data properties (not its methods, not `length`, `name`,
+// `prototype`), rendered, by the binding's or export's name. None: no class holds one. LEAN_BREAK=static-field-observed
+const CLASS_OWN = new Set(['length', 'name', 'prototype']);
+function classStatics(getters, exportsObj, read) {
+  if (broken('static-field-observed')) return null;
+  const out = {};
+  const take = (name, get) => {
+    let v; try { v = get(); } catch { return; }
+    if (typeof v !== 'function' || v.__isFake === true) return;
+    let cls = false; try { cls = /^class\b/.test(Function.prototype.toString.call(v)); } catch { /* a proxy: no class text */ }
+    if (!cls) return;
+    const own = {};
+    for (const k of Object.getOwnPropertyNames(v).sort()) {
+      if (CLASS_OWN.has(k)) continue;
+      const d = Object.getOwnPropertyDescriptor(v, k);
+      if (!d || !Object.hasOwn(d, 'value') || typeof d.value === 'function') continue;
+      own[k] = read(() => d.value);
+    }
+    if (Object.keys(own).length) out[name] = own;
+  };
+  for (const k of Object.keys(getters).sort()) take(k, getters[k]);
+  if (exportsObj && (typeof exportsObj === 'object' || typeof exportsObj === 'function')) for (const k of Object.keys(exportsObj).filter((x) => !x.startsWith('__lean')).sort()) if (!Object.hasOwn(out, k)) take(k, () => exportsObj[k]);
+  return Object.keys(out).length ? out : null;
+}
 async function observeModule(side, i, seed, ms, root) {
   await warmCompile(side, root); // the import graph compiled once, outside this input's bound
   const env = new Environment(seed * 7919 + i);
@@ -2532,8 +2558,9 @@ async function observeModule(side, i, seed, ms, root) {
   const getters = bindings ? bindings() : {};
   const values = Object.fromEntries(Object.keys(getters).sort().map((k) => [k, read(getters[k])]));
   const exported = exportsObj && (typeof exportsObj === 'object' || typeof exportsObj === 'function') ? Object.fromEntries(Object.keys(exportsObj).filter((k) => !k.startsWith('__lean')).sort().map((k) => [k, read(() => exportsObj[k])])) : null;
+  const statics = classStatics(getters, exportsObj, read);
   env.trace.length = trace.length; // a getter of an export (a re-export reads the other module) is the harness's read, never the module's request
-  return Object.defineProperty({ outcome, trace, pending, bindings: values, exports: exported }, 'marks', { value: marks });
+  return Object.defineProperty({ outcome, trace, pending, bindings: values, exports: exported, ...(statics ? { statics } : {}) }, 'marks', { value: marks });
 }
 // the statement of a side for the k-th record of a list the marks count (trace, pending): the last statement entered before it
 const markedStatement = (side, obs, list, k) => { let at = null; for (const m of obs.marks ?? []) if (m[list] <= k) at = m.index; else break; return side.statements.find((s) => s.index === at) ?? null; };
@@ -2631,6 +2658,13 @@ function moduleDifference(sides, oP, oC, cP, cC) {
     const writes = (k) => (s) => s.exportKeys.includes(k) || s.exportKeys.includes('*');
     const key = keys.sort((x, y) => order(sides.parent, writes(x)) - order(sides.parent, writes(y)))[0];
     return { field: 'exports', key, ...bounded(cP.exports?.[key] ?? { $absent: true }, cC.exports?.[key] ?? { $absent: true }), lines: lines(lastWriter(sides.parent, writes(key)), lastWriter(sides.candidate, writes(key))) };
+  }
+  if (J(cP.statics ?? null) !== J(cC.statics ?? null)) { // (lane p-silent) a class's static field: the statement that defines the class
+    const names = [...new Set([...Object.keys(cP.statics ?? {}), ...Object.keys(cC.statics ?? {})])].filter((k) => J(cP.statics?.[k]) !== J(cC.statics?.[k])).sort();
+    const name = names[0], defines = (s) => s.writes.includes(name) || s.exportKeys.includes(name);
+    const a = cP.statics?.[name] ?? {}, b = cC.statics?.[name] ?? {};
+    const key = [...new Set([...Object.keys(a), ...Object.keys(b)])].sort().find((k) => J(a[k]) !== J(b[k]));
+    return { field: 'statics', binding: name, key, ...bounded(Object.hasOwn(a, key) ? a[key] : { $absent: true }, Object.hasOwn(b, key) ? b[key] : { $absent: true }), lines: lines(lastWriter(sides.parent, defines), lastWriter(sides.candidate, defines)) };
   }
   return null;
 }

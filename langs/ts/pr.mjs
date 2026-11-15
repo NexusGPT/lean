@@ -732,6 +732,59 @@ function ownEditsOut(ledger, rel, unit, head) {
   return chars.join('');
 }
 
+// (lane p-silent, design/types-module-form.md) an added file's types unit taken out keeps the head's module form. A file
+// whose only import and export statements are type declarations (`export interface`, `import type`) is a module on the
+// head, and its compiler emits the module's empty form (`export {};`, or CommonJS's `__esModule` mark); with them taken
+// out the text is a script, which emits nothing, so the emits differed and the types unit was ASK for a mark that is the
+// file's form, not code its declarations add. The text taken out ends with `export {};` exactly when the head parses as a
+// module and the text no longer does. LEAN_BREAK=types-module-form
+function keptModuleForm(rel, head, out) {
+  if (broken('types-module-form')) return out;
+  const isModule = (text) => { const t = sourceText(text, rel); return !!ts.createSourceFile(rel, t, ts.ScriptTarget.Latest, false).externalModuleIndicator; };
+  return isModule(head) && !isModule(out) ? `${out}\nexport {};\n` : out;
+}
+
+// (lane p-silent, design/types-names-kept.md) an added file's types unit taken out keeps the names it declares, each bound
+// to the type that carries nothing (`type N<...> = any`). With a declaration taken out, its name is no longer a type of
+// the file: a reference to it in a decorated signature (emitDecoratorMetadata) reads whatever the name is outside the file
+// (a global `Response`, `Request`) or nothing (the `typeof N !== "undefined"` guard), so the emits differed for a name
+// gone, not for what the declarations say. A name bound to `any` emits what an interface or a type-only import emits
+// (`Object`); a declaration whose content the emit reads (`type Id = number`: `Number`) still differs. Names kept: an
+// interface, a type alias (its own type parameters, each defaulted; exported when it was, so an importer's reference stays
+// bound), a type-only import's bindings (four defaulted parameters: its arity is the other module's); a name the text taken out still declares in any form is not added.
+// A namespace import (`import type * as ns`) is not kept: `ns.T` stays unresolved, the reading as before.
+// LEAN_BREAK=types-names-kept
+function keptTypeNames(rel, head, out) {
+  if (broken('types-names-kept')) return out;
+  const parse = (text) => ts.createSourceFile(rel, sourceText(text, rel), ts.ScriptTarget.Latest, false);
+  const params = (n) => `<${Array.from({ length: n }, (_, i) => `_${i} = any`).join(', ')}>`;
+  const typeNames = (sf) => {
+    const got = new Map(); // name -> [its type parameters' count, exported]
+    for (const st of sf.statements) {
+      if ((ts.isInterfaceDeclaration(st) || ts.isTypeAliasDeclaration(st)) && st.name) got.set(st.name.text, [st.typeParameters?.length ?? 0, !!st.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)]);
+      if (!ts.isImportDeclaration(st) || !st.importClause) continue;
+      const c = st.importClause, all = c.isTypeOnly;
+      if (all && c.name) got.set(c.name.text, [4, false]);
+      if (c.namedBindings && ts.isNamedImports(c.namedBindings)) for (const s of c.namedBindings.elements) if (all || s.isTypeOnly) got.set(s.name.text, [4, false]);
+    }
+    return got;
+  };
+  const declared = (sf) => { // every name the text declares at its top level, in any form
+    const names = new Set();
+    const bind = (n) => { if (!n) return; if (ts.isIdentifier(n)) names.add(n.text); else if (ts.isObjectBindingPattern(n) || ts.isArrayBindingPattern(n)) for (const e of n.elements) if (!ts.isOmittedExpression(e)) bind(e.name); };
+    for (const st of sf.statements) {
+      if (ts.isVariableStatement(st)) for (const d of st.declarationList.declarations) bind(d.name);
+      else if (ts.isImportDeclaration(st) && st.importClause) { const c = st.importClause; bind(c.name); if (c.namedBindings) { if (ts.isNamespaceImport(c.namedBindings)) bind(c.namedBindings.name); else for (const s of c.namedBindings.elements) bind(s.name); } }
+      else if (ts.isImportEqualsDeclaration(st)) bind(st.name);
+      else if (st.name && ts.isIdentifier(st.name)) bind(st.name);
+    }
+    return names;
+  };
+  const had = typeNames(parse(head)), left = declared(parse(out));
+  const lines = [...had].filter(([name]) => !left.has(name)).map(([name, [n, exported]]) => `${exported ? 'export ' : ''}type ${name}${n ? params(n) : ''} = any;`);
+  return lines.length ? `${out}\n${lines.join('\n')}\n` : out;
+}
+
 // the classes of the edits of a file's deferred unit (ci/ledger.mjs DEFERRED_UNIT; each edit keeps its class as
 // `primary.deferred`): the class most of them hold first, and every class with its count of edits
 function deferredClass(ledger, rel) {
@@ -1047,7 +1100,7 @@ async function prWorker(opts) {
     }).concat(opts.preview || broken('hs-new-types') ? [] : files.filter((e) => !e.baseFile && e.headFile && !e.deleted && !e.error && !e.binary && !e.component && (e.units ?? []).some((u) => u.name === TYPES_UNIT)) // (the lead) an added component's types stay its emitted module's reading
       // (lane hs-new-code, design/hs-new-code.md) an added file's types unit: the head with the unit's own edits taken
       // out (ownEditsOut) against the head; its declarations emit no JavaScript exactly when every file that reads them emits the same
-      .map((e) => { const head = fs.readFileSync(e.headFile, 'utf8'); return { rel: e.file, parent: null, head, units: [], reverts: { [TYPES_UNIT]: ownEditsOut(rows.ledger, e.file, TYPES_UNIT, head) } }; }));
+      .map((e) => { const head = fs.readFileSync(e.headFile, 'utf8'); return { rel: e.file, parent: null, head, units: [], reverts: { [TYPES_UNIT]: keptModuleForm(e.file, head, keptTypeNames(e.file, head, ownEditsOut(rows.ledger, e.file, TYPES_UNIT, head))) } }; }));
     const typed = !typedChanges.length ? new Map() : phase('typed', { parent: typedChanges.map((c) => [c.rel, c.parent === null ? null : hash(c.parent)]), head: typedChanges.map((c) => [c.rel, hash(c.head)]), units: typedChanges.map((c) => [c.rel, c.units]), wanted: [...wanted].sort() },
       () => typedReading({ root: opts.filesRoot ?? repo, project, changes: typedChanges, wanted, over: clock ? () => clock.over(timeBudget * TYPED_SHARE) : null })); // (the lead) its share of the run's budget, on the budget's own clock
     // the directive comments a change adds or removes (lint/directives.mjs): rule records, never a unit's verdict

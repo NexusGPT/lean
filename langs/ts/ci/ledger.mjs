@@ -634,16 +634,21 @@ function treeReading(sf) {
     if (ts.isDecorator(n) && ts.isParameter(n.parent) && n.parent.parent && ts.isClassElement(n.parent.parent) && classFlag.has(n.parent.parent.parent)) return n.parent.parent.parent;
     return null;
   };
+  // (lane p-silent, design/static-field-load.md) a static field's initializer and a static block run when the class is
+  // defined (`static description = '...'`), so they are the evaluation's when the class is; a function they hold runs
+  // later as before (its body is deferred by the function rule). LEAN_BREAK=static-field-load: every token of a class
+  // member is left to a later call, as before
+  const staticOwner = (n) => (!broken('static-field-load') && n.parent && classFlag.has(n.parent) && (ts.isClassStaticBlockDeclaration(n) || (ts.isPropertyDeclaration(n) && n.modifiers?.some((m) => m.kind === ts.SyntaxKind.StaticKeyword))) ? n.parent : null);
   while (stack.length) {
     let [n, deferred] = stack.pop();
     if (n.kind >= ts.SyntaxKind.FirstJSDocNode && n.kind <= ts.SyntaxKind.LastJSDocNode) { if (js) directives.push([n.pos, n.end]); continue; }
-    const owner = decorationOf(n);
+    const decorated = decorationOf(n), owner = decorated ?? staticOwner(n);
     if (owner) deferred = classFlag.get(owner);
     const children = n.getChildren(sf);
     if (!children.length) { const start = n.kind === ts.SyntaxKind.JsxText ? n.pos : n.getStart(sf); if (n.end > start) tokens.push([start, n.end, deferred]); continue; } // JSX text is text the page shows, its blank space included
     const fn = ts.isFunctionLike(n) && n.body && !invokedWhereWritten(n) ? n : null, cls = ts.isClassLike(n) ? n : null;
     if (cls) classFlag.set(n, deferred);
-    const init = owner && ts.isClassElement(n) ? n.initializer : null;
+    const init = decorated && ts.isClassElement(n) ? n.initializer : null;
     for (const c of children) stack.push([c, deferred || (fn && (c === fn.body || within(c, fn.parameters))) || (cls && within(c, cls.members)) || (!!init && c === init)]);
   }
   for (const v of sf.pragmas?.values() ?? []) for (const p of [v].flat()) if (p?.range) directives.push([p.range.pos, p.range.end]);

@@ -1,0 +1,10 @@
+{
+ "why": "The limit of design/types-names-kept.md, where it must not decide. store.ts is added with `type Id = number`, read in a decorated method's signature under emitDecoratorMetadata: the head's metadata says Number. With the alias's name kept and bound to `any` the metadata says Object: the declaration's content reaches the emit, and the types unit stays ASK.",
+ "prOnly": true,
+ "pr": {
+  "project": "tsconfig.json",
+  "rows": [
+   { "file": "store.ts", "unit": "(types)", "verdict": "ASK", "reason": "without this unit's text the emit differs in store.ts" }
+  ]
+ }
+}
