@@ -25,6 +25,10 @@ The text taken out ends with `export {};` exactly when the head parses as a modu
 (pr.mjs keptModuleForm). The mark is what the compiler itself emits for a module with no value; the reading then compares
 the declarations alone, in this file and in its importers, as before.
 
+With design/types-names-kept.md (the next commit) an exported type-only file keeps its form through its kept names
+(`export type N = any`): the 6 files above flip under either rule. This rule alone decides a file made a module by a
+type-only import alone (its pair, tests/pairs/new_types_module_form, is that shape since then).
+
 ## Limits
 
 - A types unit that changes another file's emit (a type read under emitDecoratorMetadata, tests/pairs/new_types_reach)

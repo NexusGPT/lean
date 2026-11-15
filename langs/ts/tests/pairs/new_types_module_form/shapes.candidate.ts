@@ -1,11 +1,11 @@
 import type { Unit } from './units';
 
-/** A shape on the page. */
-export interface Shape {
+/** A shape on the page, local to this file. */
+interface Shape {
 	w: number;
 	h: number;
 	/** The unit of `w` and `h`. */
 	unit?: Unit;
 }
 
-export type Area = number;
+type Area = Shape['w'];

@@ -1,10 +1,15 @@
 {
- "why": "An added file whose every statement is a type declaration (design/types-module-form.md). shapes.ts holds an interface, a type alias and a type-only import, so it is a module and the compiler emits its empty module form (CommonJS: the `__esModule` mark). Its types unit taken out (pr.mjs ownEditsOut) leaves a text with no import or export, a script, which emits nothing; keptModuleForm ends that text with `export {};`, so the reading compares the declarations alone: PASS-typed, the declarations emit no JavaScript. --break types-module-form: the types unit is ASK 'without this unit's text the emit differs', as before.",
+ "why": "An added file whose every statement is a type declaration (design/types-module-form.md). shapes.ts holds a type-only import, an interface and a type alias, none exported: the import alone makes it a module, so the compiler emits its empty module form (CommonJS: the `__esModule` mark). Its types unit taken out (pr.mjs ownEditsOut; its names kept as `type N = any`, keptTypeNames, none exported) leaves a text with no import or export, a script, which emits nothing; keptModuleForm ends that text with `export {};`, so the reading compares the declarations alone: PASS-typed, the declarations emit no JavaScript. --break types-module-form: the types unit is ASK 'without this unit's text the emit differs', as before.",
  "prOnly": true,
  "pr": {
   "project": "tsconfig.json",
   "rows": [
-   { "file": "shapes.ts", "unit": "(types)", "verdict": "PASS-typed", "reason": "new file: its type declarations emit no JavaScript" }
+   {
+    "file": "shapes.ts",
+    "unit": "(types)",
+    "verdict": "PASS-typed",
+    "reason": "new file: its type declarations emit no JavaScript"
+   }
   ]
  }
 }
