@@ -1,0 +1,29 @@
+{
+ "why": "lane p-runner-fail (design/mocks-first.md). A jest unit calls an installed package's function (`pad` of fmt-kit), so its cases mock fmt-kit. The text imported the stub alias and the unit above the `jest.mock` line: a transform that hoists jest.mock (babel-jest's preset-jest) runs the mock first, but one that keeps the file's order (react's preprocessor, plugin-transform-modules-commonjs alone) loads the real module first, and `jest.mocked(stub.pad).mockReturnValueOnce` is not a function (react#35986; react's forks: 'This module must be shimmed'). Now the alias and the unit are required after the mocks. LEAN_BREAK=mocks-first: imports above the mocks, as before.",
+ "prOnly": true,
+ "pr": {
+  "project": "tsconfig.json",
+  "rows": [
+   {
+    "file": "limits.ts",
+    "unit": "label",
+    "verdict": "NEW",
+    "records": [
+     {
+      "kind": "new:proposed-test",
+      "dialect": "jest",
+      "textHas": [
+       "jest.mock(\"fmt-kit\", () => {",
+       "const stub_fmt_kit = require(\"fmt-kit\");",
+       "const { label } = require('./limits');"
+      ],
+      "textLacks": [
+       "import * as stub_fmt_kit",
+       "import { label }"
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

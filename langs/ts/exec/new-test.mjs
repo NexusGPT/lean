@@ -1599,6 +1599,15 @@ export function wroteLines(c, style, src) {
   }
   return out;
 }
+// (lane p-runner-fail, design/mocks-first.md) jest registers a `jest.mock` before the file's imports only where its transform
+// hoists the call (babel-jest's preset-jest does); react's own preprocessor (plugin-transform-modules-commonjs alone) keeps
+// the file's order, so an import above the mocks loads the real module first: a fork that throws at load ("This module
+// must be shimmed by a specific renderer"), a stub alias that holds the real function (`jest.mocked(...).mockReturnValueOnce
+// is not a function`). A jest text with a module mock whose stub aliases are all namespace imports requires them, and the
+// unit, after its mocks. LEAN_BREAK=mocks-first: the imports above the mocks, as before
+const ALIAS_IMPORT = /^import \* as ([A-Za-z_$][\w$]*) from ("[^"]*"|'[^']*');$/;
+const aliasRequire = (line) => line.replace(ALIAS_IMPORT, 'const $1 = require($2);');
+const mocksFirst = (stubs) => !broken('mocks-first') && !!stubs && !stubs.mocks && stubs.hoisted.some((l) => l.startsWith('jest.mock(')) && (stubs.imports ?? []).every((l) => ALIAS_IMPORT.test(l));
 // `asserts` (lane hs-literal-redraw): each case's assertions in text order, as far as the writer knows their order: a value
 // assertion by the route of the value it states (['outcome'], or ['drive', k, form, j]: handedBody), null for another (a
 // throw, a part of a value that holds functions); the spies', the requests' and the receiver fields' assertions come after
@@ -1608,7 +1617,11 @@ export function testText({ unit, binding, defaultExport, importFrom, dialect, ca
   // (lane hs-newunit-world) the load's held globals set before the unit's module evaluates, first of the hoisted lines
   if (!script && stubs?.preamble?.length && !stubs.preambled) { stubs.hoisted.unshift(...loadPreamble(stubs.preamble, dialect, importFrom, !!stubs.typed)); stubs.preambled = true; }
   // jest: a test that sets the load's globals or mocks a package the install lacks requires the unit after those lines
-  const required = !script && dialect === 'jest' && !stubs?.load && !fresh && !!(stubs?.preambled && !broken('hs-newunit-world-load-globals') || stubs?.lackingMocked);
+  const required = !script && dialect === 'jest' && !stubs?.load && !fresh && !!(stubs?.preambled && !broken('hs-newunit-world-load-globals') || stubs?.lackingMocked || mocksFirst(stubs));
+  // (lane p-runner-fail, design/mocks-first.md) and a jest test that mocks a module at all: its stub aliases and the unit
+  // are required after the mocks (aliasRequire, jestRequire), the one order a transform that hoists `jest.mock` and one that
+  // does not (react's preprocessor) both run as written
+  const aliasesAfter = required && mocksFirst(stubs);
   // (lane hs-call-time-load, design/hs-call-time-load.md) `fresh`: each case loads the unit afresh, as lean drew it: the
   // registry emptied and the unit imported again before each case (vitest keeps its module mocks across the reset)
   if (fresh && !script) stubs.load ??= { set: [], undo: [], typed: !!stubs.typed, held: [] };
@@ -1619,6 +1632,7 @@ export function testText({ unit, binding, defaultExport, importFrom, dialect, ca
   const vias = cases.some(viaOf) ? cases.map((c) => viaOf(c) ?? { binding, defaultExport }) : [{ binding, defaultExport }];
   const lazy = !script && stubs?.load ? stubs.load : null; // (lane w9do) the unit imported once its load's values are set
   const imports = script || lazy || required ? [] : [importLine(vias, importFrom)]; // (lane w9bg) a script is imported by each case, under its stubs
+  if (aliasesAfter && !stubs.aliasesRequired) { stubs.hoisted.push(...stubs.imports.map(aliasRequire)); stubs.aliasesRequired = true; } // (lane p-runner-fail) mocks-first
   if (required && !stubs.requiredLine) { stubs.hoisted.push(jestRequire(vias, importFrom)); stubs.requiredLine = true; } // (lane hs-newunit-world)
   const perCase = fresh && !script; // (lane hs-call-time-load) each case its own load
   const first = lazy ? (perCase ? 'beforeEach' : dialect === 'node:test' || dialect === 'mocha' ? 'before' : 'beforeAll') : null;
@@ -1626,7 +1640,7 @@ export function testText({ unit, binding, defaultExport, importFrom, dialect, ca
   const top = first && dialect !== 'mocha' ? head.replace(/ \} from '(vitest|@jest\/globals|node:test)';/, `, ${first} } from '$1';`) : head; // mocha's hooks are its globals
   // (lane hs-runner-manifest) under node:test's module mocks every import but the runner's own runs after the mocks, dynamically
   const after = stubs?.mocks ? [...(stubs?.imports ?? []), ...imports].map(dynamicImport) : [];
-  const lines = stubs?.mocks ? [top, '', ...stubs.hoisted, ...after, '', `describe(${JSON.stringify(title)}, () => {`, ...(lazy ? loadLines(lazy, vias, importFrom, first, reset).map((l) => `  ${l}`) : []), ...(stubs?.hooks ?? []).map((h) => `  ${h}`)] : [top, ...(stubs?.imports ?? []), ...imports, ...(stubs?.hoisted.length ? ['', ...stubs.hoisted] : []), '', `describe(${JSON.stringify(title)}, () => {`, ...(lazy ? loadLines(lazy, vias, importFrom, first, reset).map((l) => `  ${l}`) : []), ...(stubs?.hooks ?? []).map((h) => `  ${h}`)];
+  const lines = stubs?.mocks ? [top, '', ...stubs.hoisted, ...after, '', `describe(${JSON.stringify(title)}, () => {`, ...(lazy ? loadLines(lazy, vias, importFrom, first, reset).map((l) => `  ${l}`) : []), ...(stubs?.hooks ?? []).map((h) => `  ${h}`)] : [top, ...(aliasesAfter ? [] : stubs?.imports ?? []), ...imports, ...(stubs?.hoisted.length ? ['', ...stubs.hoisted] : []), '', `describe(${JSON.stringify(title)}, () => {`, ...(lazy ? loadLines(lazy, vias, importFrom, first, reset).map((l) => `  ${l}`) : []), ...(stubs?.hooks ?? []).map((h) => `  ${h}`)];
   const callOf = (c) => callExpr(calleeOf(c, binding, own), memberOfCase(c, own), (c.argsShown ?? c.args).map((a) => toSource(a, c.shared))); // (lane w9al) an input handle by its stub's name; (lane w9bj) a member on its receiver
   const seen = new Map();
   const nameOf = (name) => { const k = (seen.get(name) ?? 0) + 1; seen.set(name, k); return k > 1 ? `${name} (${k})` : name; };
