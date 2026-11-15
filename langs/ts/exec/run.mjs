@@ -26,7 +26,7 @@ import { createRequire } from 'node:module';
 import { fork, spawn, spawnSync, execFile } from 'node:child_process';
 import { captureEnvironment, captureActive, snapshot, witnessRecord, drawSummary, CLOCK_EPOCH, beginUnitRecord, finishUnitRecord, incompleteUnitRecord, unitSession } from './record.mjs';
 import { repositoryModule, bootstrapGlobal, repositoryRows } from './repo-map.mjs'; // (lane w9cp) the repository's own map and bootstrap globals (design/w9cp-repository-loader.md)
-import { environmentOf, environmentGlobals, setupFiles as environmentSetup, environmentRows } from './environment.mjs'; // (lane w9cy) the environment the repository's own tests run in, read off its test configuration (design/w9cy-environment-from-test-setup.md)
+import { environmentOf, environmentGlobals, setupFiles as environmentSetup, environmentRows, hostObjects } from './environment.mjs'; // (lane w9cy) the environment the repository's own tests run in, read off its test configuration (design/w9cy-environment-from-test-setup.md)
 import { noteWorld, worldRows, mergeWorldRows, pathKind, globalKind, assetModule } from './world.mjs'; // (lane w9cs) one model of a value from the outside world: the pair row's provenance rows (design/w9cs-world-model.md rule 5)
 import { asRunnerReads } from './entry-guard.mjs'; // (lane w9dl) the run-as-main guards of a module, read as the runner reads them (design/w9dl-entry-guard.md)
 import { flowStripped, holdsJsx } from './flow-syntax.mjs'; // (lane w9ea) a JavaScript file's Flow annotations, read as TypeScript reads a JavaScript file (design/w9ea-loader-failures.md)
@@ -311,8 +311,15 @@ export function worldListsOf(env, max = 8) {
     if (!isPlainValue(v)) return;
     for (const k of Object.keys(v).slice(0, 24)) walk(p, [...keys, k], v[k], s ? fieldOf(s, k, defs) : null, d + 1);
   };
-  for (const [p, v] of env.cache) { if (typeof p !== 'string' || (p.startsWith('module:') && !p.includes('('))) continue; walk(p, [], v, env.typedSpecs?.get(p) ?? null, 0); }
-  return out.map((l, i) => ({ l, i })).sort((x, y) => x.l.keys.length - y.l.keys.length || y.i - x.i).slice(0, max).map((x) => x.l);
+  // (lane m-hard-ask, design/call-answers-first.md) a list the unit's own call answered ranks before one lean's drives
+  // answered after the call (env.callEndAt: the world cache's size when the call's observation ended, before the drives):
+  // the drives' answers are the latest, and before, they led the kept lists and pushed the unit's own out of the search's
+  // budget whenever a drive ran further. LEAN_BREAK=call-answers-first: one order for all, the latest first, as before
+  const mark = broken('call-answers-first') || !Number.isInteger(env.callEndAt) ? Infinity : env.callEndAt;
+  let pos = 0, late = false;
+  const lateOf = new Map();
+  for (const [p, v] of env.cache) { late = pos++ >= mark; if (typeof p !== 'string' || (p.startsWith('module:') && !p.includes('('))) continue; const n0 = out.length; walk(p, [], v, env.typedSpecs?.get(p) ?? null, 0); for (let j = n0; j < out.length; j++) lateOf.set(out[j], late); }
+  return out.map((l, i) => ({ l, i, late: lateOf.get(l) ? 1 : 0 })).sort((x, y) => x.late - y.late || x.l.keys.length - y.l.keys.length || y.i - x.i).slice(0, max).map((x) => x.l);
 }
 const comparedOfFile = (abs) => { const c = siteCompiles.get(abs); return c ? (c.compared ??= comparedTable(c.src, abs)) : null; };
 // the class-field emit mode is the file's own (common.mjs fileClassFieldsDefine, the rule lane A reads from its program):
@@ -1049,6 +1056,23 @@ function platformEvents(now) {
   const timed = (Base) => ({ [Base.name]: class extends Base { get timeStamp() { return now(); } } })[Base.name]; // keeps its name: `Event`, never an anonymous subclass
   return { Event: timed(Event), EventTarget, CustomEvent: timed(CustomEvent), DOMException };
 }
+// (lane q-world-tests, design/node-timer-handles.md) Under a node test environment (the reading of the repository's test
+// configuration, environment.mjs: not jsdom, happy-dom or a browser) the timers answer Node's Timeout, not a browser's
+// number: `setInterval(beat, ms).unref()` (a heartbeat that must not keep the process alive) ran `unref is not a
+// function` on lean's account, the unit stopped at its first statement and every test of it was the world's. The
+// handle holds Node's members on the same virtual clock (ref, unref, hasRef, refresh, close, the id as its primitive)
+// and the clear functions read its id; no reading or a browser kind keeps the number. LEAN_BREAK=node-timer-handles:
+// the number everywhere, as before
+const timerIds = new WeakMap();
+const timerId = (h) => (h !== null && typeof h === 'object' && timerIds.has(h) ? timerIds.get(h) : h);
+function nodeTimer(env, id, clear) {
+  const reading = env.environment;
+  if (!reading || hostObjects(reading) || broken('node-timer-handles')) return id;
+  const h = { ref: () => h, unref: () => h, hasRef: () => true, refresh: () => h, close: () => { env.clearTimer(id, clear); return h; }, [Symbol.toPrimitive]: () => id };
+  timerIds.set(h, id);
+  return h;
+}
+
 export function sandbox(env, root) {
   const sideAlias = new Map(); // (lane w9g11) real abs -> this side's copy, set when the side's entry loads
   const aliased = (f) => (f ? sideAlias.get(path.resolve(f)) ?? f : f);
@@ -1142,9 +1166,9 @@ export function sandbox(env, root) {
   if (env.environment === undefined) env.environment = null; // (lane w9co2) not read yet: the behavioural sets a browser kind holds wait for the reading (installEnvironment; exec/fakes/web/index.mjs)
   const g = {
     console: env.module('console'), process: fakeProcess, fetch: env.fake('global:fetch'), Date: FakeDate,
-    setTimeout: (fn, ms, ...a) => env.arm('timeout', fn, ms, a), setInterval: (fn, ms, ...a) => env.arm('interval', fn, ms, a), setImmediate: (fn, ...a) => env.arm('immediate', fn, 0, a),
+    setTimeout: (fn, ms, ...a) => nodeTimer(env, env.arm('timeout', fn, ms, a), 'clearTimeout'), setInterval: (fn, ms, ...a) => nodeTimer(env, env.arm('interval', fn, ms, a), 'clearInterval'), setImmediate: (fn, ...a) => nodeTimer(env, env.arm('immediate', fn, 0, a), 'clearImmediate'),
     requestAnimationFrame: (fn) => env.arm('frame', fn, 16), requestIdleCallback: (fn) => env.arm('idle', fn, 1),
-    clearTimeout: (id) => env.clearTimer(id, 'clearTimeout'), clearInterval: (id) => env.clearTimer(id, 'clearInterval'), clearImmediate: (id) => env.clearTimer(id, 'clearImmediate'), cancelAnimationFrame: (id) => env.clearTimer(id, 'cancelAnimationFrame'), cancelIdleCallback: (id) => env.clearTimer(id, 'cancelIdleCallback'), queueMicrotask: (fn) => Promise.resolve().then(fn),
+    clearTimeout: (id) => env.clearTimer(timerId(id), 'clearTimeout'), clearInterval: (id) => env.clearTimer(timerId(id), 'clearInterval'), clearImmediate: (id) => env.clearTimer(timerId(id), 'clearImmediate'), cancelAnimationFrame: (id) => env.clearTimer(id, 'cancelAnimationFrame'), cancelIdleCallback: (id) => env.clearTimer(id, 'cancelIdleCallback'), queueMicrotask: (fn) => Promise.resolve().then(fn),
     Math: Object.assign(Object.create(Math), { random: () => { const v = env.rng(); if (env.answers && !env.loading && !broken('new-test-world')) env.answers.push({ op: 'call', path: 'Math.random', args: [], shown: { returns: v } }); return v; } }), // (lane w9al) the draw is entered among the world's answers (fake.mjs answerOf), never on the trace
     Buffer, JSON, Object, Array, String, Number, Boolean, Map, Set, WeakMap, WeakSet, Symbol, Promise, RegExp,
     Error: programConstructor(Error), TypeError: programConstructor(TypeError), RangeError: programConstructor(RangeError), SyntaxError: programConstructor(SyntaxError), ReferenceError: programConstructor(ReferenceError), EvalError: programConstructor(EvalError), URIError: programConstructor(URIError), AggregateError: programConstructor(AggregateError), // an error the unit makes is program-built (fake.mjs programConstructor); one the engine raises is observed by its class alone
@@ -1920,6 +1944,7 @@ async function observeWindow(side, spec, args, ms) {
   let moduleAfter; try { moduleAfter = moduleState(side); } catch (e) { return { harness: `module state: ${String(e && e.message).slice(0, 120)}` }; }
   const written = moduleChange(stateBefore, moduleAfter); if (written) result.module = written; // what the call left in the module's own bindings
   if (env.handedAt) env.handedRoot = hasOutcome ? outcomeValue : undefined; // (lane w9am) what the unit returned: a drive's typed draws find the function in it (new-unit.mjs handedDraws)
+  if (env.callEndAt === undefined) env.callEndAt = env.cache.size; // (design/call-answers-first.md) the answers past this mark are the drives'
   const drives = await driveWindow(env, ms); if (drives.length) result.drives = drives; // every function the observation shows, driven (design/callbacks.md)
   Object.defineProperty(result, 'raw', { value: hasOutcome ? { returned: outcomeValue } : { threw: thrownValue } }); // the values themselves, not their renderings: a unit no parent holds is checked against its declared types (new-unit.mjs)
   return Object.defineProperty(result, 'site', { value: outcomeSite });
