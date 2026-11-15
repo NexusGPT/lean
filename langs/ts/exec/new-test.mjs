@@ -510,6 +510,7 @@ function inputOf(a, handles) {
   const rest = a.path.slice(root.length);
   if (a.op === 'list') { const segs = lists ? segmentsOf(rest) : null; return segs ? { kind: 'input', root, segs, size: a.size } : refuse('a list of an argument read through a call'); }
   if (a.op === 'coerce') { const segs = rest ? segmentsOf(rest) : []; return segs ? { kind: 'input', root, segs } : refuse('a member of an argument coerced through a call'); } // (lane hs-coerced-handles) the handle, or a member of it, coerced to lean's seeded primitive
+  if (a.op === 'call' && rest.endsWith('#fn') && !broken('function-members')) { const segs = segmentsOf(rest.slice(0, -3)); if (segs?.length) return { kind: 'input', root, segs, fnMember: true }; } // (design/function-members.md) a member lean drew as a function, read as a value and called: the member's mock
   if (!rest && a.op === 'call' && heldFunction(root)) return { kind: 'input', root, segs: [], self: true }; // (design/held-functions.md) a function held below a read, called itself: a mock of the test
   if (!rest) return refuse('an argument the unit calls (a handed function: lane w9am)');
   const segs = lists ? segmentsOf(rest) : /^\.[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/.test(rest) ? rest.slice(1).split('.') : null;
@@ -1170,9 +1171,11 @@ function inputsOf(c, D, before, targets, out, typed = false) {
       if (a.op === 'coerce') { for (const sgm of broken('hs-thrown-class-nested-coerce') ? segs : segs.slice(-1)) { // (lane hs-thrown-class) the walk above holds every segment but the last: the coerced node is the last one below it (LEAN_BREAK=hs-thrown-class-nested-coerce: every segment again, the node's path doubled, as before)
         node = node.$node[sgm] ??= { $node: {}, $path: pathOf(node.$path, sgm) }; if (!node.$node) throw new Error(`${a.path}: a member read both as a value and coerced`); } (node.$coerce ??= []).push(a); out.stubs++; continue; } // (lane hs-coerced-handles)
       const last = segs.at(-1), have = node.$node[last];
+      if (a.held && have?.$calls && !broken('function-members')) continue; // (design/function-members.md) the member held is the mock its calls built
       if (a.held) { if (have && !have.$node) throw new Error(`${a.path}: a member read both as a value and as a handle`); if (!have) { node.$node[last] = { $node: {}, $path: pathOf(node.$path, last) }; out.stubs++; } continue; } // (lane w9ec) a handle held unread
       if (a.op === 'get') { if (have && !Object.hasOwn(have, '$value')) throw new Error(`${a.path}: a member read both as a value and as a handle`); if (!have) { node.$node[last] = { $value: a.shown.returns }; out.stubs++; } }
-      else { if (have && !have.$calls) throw new Error(`${a.path}: a member both read and called`); (node.$node[last] ??= { $calls: [] }).$calls.push(a); out.stubs++; }
+      else { if (have && !have.$calls && a.fnMember && have.$node && !Object.keys(have.$node).length && !broken('function-members')) delete node.$node[last]; // (design/function-members.md) held unread, then called: the member is the mock
+        const have2 = node.$node[last]; if (have2 && !have2.$calls) throw new Error(`${a.path}: a member both read and called`); (node.$node[last] ??= { $calls: [] }).$calls.push(a); out.stubs++; }
     }
     const inner = [...names].filter(([r]) => r !== root && (r.startsWith(`${root}.`) || r.startsWith(`${root}[`)));
     for (const [r, n] of inner) { const rest = r.slice(root.length), segs = segmentsOf(rest) ?? (broken('w9eq-method-stubs') ? rest.slice(1).split('.') : null); if (!segs) continue; let node = tree; for (const sgm of segs.slice(0, -1)) { node = (node.$node[sgm] ??= { $node: {}, $path: pathOf(node.$path, sgm) }); if (!node.$node && !broken('hs-receiver-fields')) break; } if (!node.$node && !broken('hs-receiver-fields')) continue; node.$node[segs.at(-1)] = { $ref: n }; } // (lane w9eq) a handle below the root at no member's path (a map's value `<v1>`, a call's `(`) is its own literal, no member of the outer one; (lane hs-receiver-fields) one inside a member read as a value (`this.ctx.logger` in `this.ctx`'s value) is that value's, printed in it by name
