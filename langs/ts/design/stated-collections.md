@@ -45,5 +45,5 @@ gives lean's outcome; the self-check runs the test.
 - three.js#34368 `Textures.dispose` (PR head a2999c243c): off no test ("46 call(s) ... none a test can restate");
   on a test of 5 cases, 5 of 9 statements, 8 of 14 mutants killed.
 - typescript-go#4642 sync `API.runWithTemporaryFileUpdate` (24080ea56d): off 3 cases, on 5 cases (same 3 of 11 statements).
-- typescript-go#4642 async `API.runWithTemporaryFileUpdate`: the refusals move from (1)/(2) to the callback gate; same
-  statements reached (no hit yet).
+- typescript-go#4642 async `API.runWithTemporaryFileUpdate`: alone, the refusals move from (1)/(2) to the next gates; with
+  held-spies (4cb45057ca) the written test reaches 5 of 11 statements, against 3 (see design/held-spies.md).
