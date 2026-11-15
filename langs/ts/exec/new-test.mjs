@@ -307,6 +307,10 @@ export function moduleLoadWorld(candidate) {
   out.globals = [...globals].sort();
   return out;
 }
+// (the lead, design/load-bound.md) the time a module's load may take in the repository's runner: the runner transforms and
+// links the module's whole graph cold inside the case, under the bound it gives a call (vitest and jest: 5 s). The one
+// place of this number. LEAN_BREAK=load-bound: the runner's own bound, as before
+export const LOAD_BOUND_MS = 120000;
 export function writeModuleTest({ candidate, sourceName = null, exports = [], faults = 0, inputs = 0 }) {
   if (broken('hs-new-module-test')) return null;
   const cover = (reason) => ({ kind: 'new:coverage', phase: 'test', reason });
@@ -337,7 +341,7 @@ export function writeModuleTest({ candidate, sourceName = null, exports = [], fa
     : [...(header ? [header.line] : []), `import { describe, it, expect, ${dialect === 'jest' ? 'jest' : 'vi'} } from '${dialect === 'jest' ? '@jest/globals' : 'vitest'}';`, ...(held.length ? ['', ...held] : []), '',
       `describe(${JSON.stringify(`${base} (module)`)}, () => {`, `  it(${JSON.stringify(title)}, async () => {`,
       `    ${dialect === 'jest' ? 'jest' : 'vi'}.resetModules();`, `    const m = await import('${place.importFrom}');`, assert,
-      '  });', '});', ''].join('\n');
+      broken('load-bound') ? '  });' : `  }, ${LOAD_BOUND_MS});`, '});', ''].join('\n'); // (the lead, design/load-bound.md) the case is the module's load: it states the load's bound, not a call's
   return { kind: 'new:proposed-test', unit: '(module)', file: path.relative(dir, place.file).split(path.sep).join('/'), runner: runner ?? 'unknown (vitest dialect)', dialect, cases: 1, module: { exports: keys.length },
     ...(header ? { environment: { kind: header.kind, from: header.from } } : {}), ...(held.length ? { world: { globals: world.globals, packages: [...world.lacking.keys()].sort() } } : {}), text,
     claim: `a test of the module's evaluation: imported afresh${held.length ? ', with the world its load reads stated (the globals no runner value holds set to lean\'s handle, the packages the install lacks mocked)' : ''}, it loads with no throw and exports every key lean saw` };
