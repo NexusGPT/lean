@@ -1,0 +1,11 @@
+{
+ "why": "design/interface-return-witness.md. remove's return type changes (void -> boolean) and nothing else of its signature: both sides take the same inputs, and lane B's same-input difference (undefined -> a boolean) is what the change states: WITNESS. Before, ASK:interface with no reason (pr.mjs read the reason from lane A's detail, which an interface ASK lacks). label changes a parameter's type too: ASK, with check.mjs's reason `interface: ...` kept on the row. count changes its parameter list only, mapped by name (lane hs-signature-pair): WITNESS, as before. LEAN_BREAK=interface-return-witness: remove ASK; LEAN_BREAK=check-reason-kept: label's reason empty.",
+ "prOnly": true,
+ "pr": {
+  "rows": [
+   { "file": "index.ts", "unit": "remove", "verdict": "WITNESS" },
+   { "file": "index.ts", "unit": "label", "verdict": "ASK", "reason": "interface: " },
+   { "file": "index.ts", "unit": "count", "verdict": "WITNESS" }
+  ]
+ }
+}
