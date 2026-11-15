@@ -1152,7 +1152,11 @@ async function prWorker(opts) {
       // (the lead, merging lane hs-components) a component's sides here are its emitted modules, while the ledger's hunks are the component's own lines: no own-hunk text for it
       // (lane hs-load-rest) the types unit's, where a hunk it holds is shared with another unit's edits: by declaration (ownTypesText)
       const ownText = (name) => { const t = name === TYPES_UNIT ? ownTypesText(rows.ledger, e.file, parent, head) : undefined; return t === undefined || t === null ? ownHunksText(rows.ledger, e.file, name, parent, head) : t; };
-      const reverts = e.component ? componentTypesText(rows.ledger, e, parent, head) : Object.fromEntries((e.units ?? []).filter((u) => pseudo(u.name) || fields.has(u.name)).map((u) => [u.name, ownText(u.name)]).filter(([, t]) => t !== null));
+      // (the lead, 15 Nov) a component's pseudo-units are read by their own hunks put back on the component's text and compiled
+      // (componentReverts, design/component-own-text.md). The emitted-hunk reading (componentTypesText, design/component-types-text.md)
+      // is not used: it marked a props type the compiler turns into a runtime prop as erased, with no row on the changed code
+      // (verdict of an independent review on ba38e37224: unsound). LEAN_BREAK=component-own-text: no own text, as before both
+      const reverts = e.component ? componentReverts(rows.ledger, e.file, (e.units ?? []).filter((u) => pseudo(u.name)).map((u) => u.name)) : Object.fromEntries((e.units ?? []).filter((u) => pseudo(u.name) || fields.has(u.name)).map((u) => [u.name, ownText(u.name)]).filter(([, t]) => t !== null));
       noteOwnTextHead(ownIsHead, e.file, reverts, head);
       return { rel: e.file, ...(e.component ? { emittedExt: e.component.ext } : {}), parent, head, units: (e.units ?? []).map((u) => u.name).filter((name) => !pseudo(name)), ...(Object.keys(reverts).length ? { reverts } : {}) };
     }).concat(opts.preview || broken('hs-new-types') ? [] : files.filter((e) => !e.baseFile && e.headFile && !e.deleted && !e.error && !e.binary && !e.component && (e.units ?? []).some((u) => u.name === TYPES_UNIT)) // (the lead) an added component's types stay its emitted module's reading
