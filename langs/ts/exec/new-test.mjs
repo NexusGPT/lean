@@ -743,6 +743,19 @@ export function timerPlan(c, w, dialect, specifiers = []) {
   return { fires: fires.length, until, armed: t.pending.length };
 }
 export const asksWorld = (c, spied = new Set()) => { const w = worldBeyond(c, spied); return !!w && !!(w.trace.length || w.answers.length || w.pending?.length || w.graph?.length); };
+// (design/member-writes.md) a write on a member of a member the case read of a handle it restates (`this._head.previous =
+// x`, the receiver's `_head` read as an object): the literal holds that member as an object (inputsOf), so the write is
+// the literal's own, as a write on the handle itself is. The read must have answered an object (a handle, a record, a
+// list); a write read back stays refused below. LEAN_BREAK=member-writes: a request no stub answers, as before
+function memberHeld(h, roots, answers) {
+  if (broken('member-writes')) return false;
+  const root = roots.filter((r) => h.startsWith(`${r}.`) || h.startsWith(`${r}[`)).sort((x, y) => y.length - x.length)[0];
+  if (!root || !segmentsOf(h.slice(root.length))) return false;
+  const read = answers.find((a) => a.op === 'get' && a.path === h);
+  const v = read?.shown && Object.hasOwn(read.shown, 'returns') ? read.shown.returns : undefined;
+  return !!v && typeof v === 'object' && !Array.isArray(v) && STUB_TAGS_OBJECT(v);
+}
+const STUB_TAGS_OBJECT = (v) => !Object.keys(v).some((k) => k.startsWith('$') && k !== '$fake'); // a plain record or one of lean's handles, not a tagged value (a Date, a Map, an error)
 export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], spied = new Set(), loads = null, kinds = null, runs = false, mocks = false } = {}) { // `runs` (lane hs-newcode-callbacks): a world call's handed functions are run by its stub; `mocks` (lane hs-runner-manifest): node:test's mock API with its module mocks (moduleMocks)
   const w = worldBeyond(c, spied);
   if (!asksWorld(c, spied)) return { answers: [] }; // an input handle the call never read is passed as an empty object
@@ -814,7 +827,7 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
   for (const t of sets) {
     const i = t.path.lastIndexOf('.'), h = t.path.slice(0, i), k = t.path.slice(i + 1);
     if (c.thrownMade && !broken('thrown-writes') && h.startsWith(`new ${c.thrownMade.path}#`) && !h.slice(`new ${c.thrownMade.path}#`.length).includes('.')) continue; // (design/thrown-writes.md) the thrown instance's own write: the mock's instance takes it (its reads are lean's own, above; the throw is asserted by the class and the construction's arguments)
-    if (!(handles.includes(h) || made.includes(h)) || !/^[A-Za-z_$][\w$]*$/.test(k)) return { refused: `${t.op} ${t.path}: a request no stub answers by itself`, entry: t };
+    if (!(handles.includes(h) || made.includes(h) || memberHeld(h, [...handles, ...made], w.answers)) || !/^[A-Za-z_$][\w$]*$/.test(k)) return { refused: `${t.op} ${t.path}: a request no stub answers by itself`, entry: t };
     if (w.answers.some((a) => a.path === t.path || a.path.startsWith(`${t.path}.`) || a.path.startsWith(`${t.path}(`))) return { refused: `set ${t.path}: a member the unit writes on a handle of lean's and reads back, which lean's handle does not hold`, entry: t };
   }
   // (lane w9ec) an element read past the list's recorded length that answered something: no array gives both
