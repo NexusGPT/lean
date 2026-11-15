@@ -1,0 +1,13 @@
+{
+ "why": "A function a module-level call is handed inside an object or array literal (`register({ handlers: { add: (n) => ... } })`, a reducer of a slice, a task's `run`) runs only when the callee calls it: it is a callback unit as a function handed directly is (design/literal-callbacks.md), named by its call and the keys that reach it, each object by its first string-valued key (`register()#0{name:'calc'}.handlers.add`, `tasks()#0[0]{name:'step'}.run`). Lane B captures it where the literal is evaluated and runs it on drawn inputs: add and run change their result, WITNESS; twice is rewritten to an equal body, no WITNESS. --break literal-callbacks: no such unit, the edits are the deferred unit's ASK as before.",
+ "prOnly": true,
+ "pr": {
+  "project": "tsconfig.json",
+  "rows": [
+   { "file": "index.ts", "unit": "register()#0{name:'calc'}.handlers.add", "verdict": "WITNESS" },
+   { "file": "index.ts", "unit": "register()#0{name:'calc'}.handlers.twice", "notVerdict": "WITNESS" },
+   { "file": "index.ts", "unit": "tasks()#0[0]{name:'step'}.run", "verdict": "WITNESS" }
+  ],
+  "absent": [ { "file": "index.ts", "unit": "(deferred)" } ]
+ }
+}

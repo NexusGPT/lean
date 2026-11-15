@@ -4042,6 +4042,31 @@ const lexicalClass = (fn, scope) => {
   if (!(ts.isMethodDeclaration(scope) || ts.isGetAccessorDeclaration(scope) || ts.isSetAccessorDeclaration(scope) || ts.isConstructorDeclaration(scope) || ts.isPropertyDeclaration(scope))) return {};
   return { cls: scope.parent, className: scope.parent.name.text, isStatic: !!scope.modifiers?.some((x) => x.kind === ts.SyntaxKind.StaticKeyword) };
 };
+// (lane q-outside, design/literal-callbacks.md) A function a call is handed inside an object or array literal argument
+// (`createSlice({ reducers: { set: (state, a) => {...} } })`, `task({ run: async () => {...} })`, `tasks([{ run }])`)
+// runs only when the callee calls it, as a function handed directly does: the argument that holds it and the keys that
+// reach it from there (`.reducers.set`, `[0].run`, each object named by its first string-valued key: namedBy), through property assignments with a plain key and array elements
+// alone (a spread, a computed key, a method or a getter is no path). Null when the function is held otherwise.
+// LEAN_BREAK=literal-callbacks: null (such a function is no unit, its edits the deferred unit's)
+// an object literal's own name for the key path: its first property before `before` whose value is a string literal
+// (`{name:'generate:extension'}`), as a direct callback's key names the literal arguments before it, so a literal of
+// many alike (one `task({ name, run })` per task) keeps its name when another is added before it; '' when none
+const namedBy = (obj, before) => { for (const q of obj.properties) { if (q === before) break; if (ts.isPropertyAssignment(q) && ts.isIdentifier(q.name) && ts.isStringLiteralLike(q.initializer)) return `{${q.name.text}:'${JSON.stringify(q.initializer.text).slice(1, -1).replace(/'/g, "\\'")}'}`; } return ''; };
+function literalPath(fn) {
+  if (broken('literal-callbacks')) return null;
+  const steps = [];
+  let n = fn;
+  for (;;) {
+    const p = n.parent;
+    if (!p) return null;
+    if (ts.isPropertyAssignment(p) && p.initializer === n && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) && /^[A-Za-z_$][\w$]*$/.test(p.name.text) && ts.isObjectLiteralExpression(p.parent)) { steps.unshift(`${namedBy(p.parent, p)}.${p.name.text}`); n = p.parent; }
+    else if (ts.isArrayLiteralExpression(p) && !ts.isSpreadElement(n)) { steps.unshift(`[${p.elements.indexOf(n)}]`); n = p; }
+    else if (ts.isParenthesizedExpression(p) || ts.isAsExpression(p) || ts.isSatisfiesExpression(p)) n = p;
+    else break;
+  }
+  const call = n.parent;
+  return steps.length && n !== fn && call && (ts.isCallExpression(call) || ts.isNewExpression(call)) && call.arguments?.includes(n) ? { arg: n, path: steps.join('') } : null;
+}
 export function callbackUnits(sf, existing) {
   const source = unitSourceOrigin.get(sf);
   const sourceUnits = source ? [...topLevelFunctions(source).values()].filter(u => u.form === 'callback') : [];
@@ -4059,6 +4084,8 @@ export function callbackUnits(sf, existing) {
     if (ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) {
       let arg = fn;
       while (arg.parent && (ts.isParenthesizedExpression(arg.parent) || ts.isAsExpression(arg.parent) || ts.isSatisfiesExpression(arg.parent) || ts.isTypeAssertionExpression(arg.parent) || ts.isNonNullExpression(arg.parent))) arg = arg.parent;
+      let held = '';
+      if (!(arg.parent && (ts.isCallExpression(arg.parent) || ts.isNewExpression(arg.parent)) && arg.parent.arguments?.includes(arg))) { const lit = literalPath(arg); if (lit) { arg = lit.arg; held = lit.path; } }
       const call = arg.parent;
       if ((ts.isCallExpression(call) || ts.isNewExpression(call)) && call.arguments?.includes(arg)) {
         let scope = null;
@@ -4066,7 +4093,7 @@ export function callbackUnits(sf, existing) {
           if (ts.isFunctionLike(p) || ts.isClassStaticBlockDeclaration(p) || ts.isPropertyDeclaration(p)) { scope = p; break; }
         }
         const index = call.arguments.indexOf(arg);
-        const key = `${call.expression.getText(sf)}(${call.arguments.slice(0, index).map(literal).filter((x) => x !== null).join(',')})#${index}`;
+        const key = `${call.expression.getText(sf)}(${call.arguments.slice(0, index).map(literal).filter((x) => x !== null).join(',')})#${index}${held}`;
         const u = { name: key, node: fn, fn, params: fn.parameters, body: fn.body, typeNode: fn.type, isAsync: !!fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword), isArrow: ts.isArrowFunction(fn), generics: fn.typeParameters, form: 'callback', ...lexicalClass(fn, scope), call, argumentIndex: index, scope, orderNamed: false };
         candidates.push(u); byFn.set(fn, u);
         if (!groups.has(scope)) groups.set(scope, new Map());
