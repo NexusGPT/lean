@@ -850,10 +850,73 @@ export function meetTable(sf, spans) {
       // a lookup (compared.mjs lookupOf): the method form, and (lane hs-paired-leaves) the primordial form `StringPrototypeIndexOf(s, x)`
       const lk = ts.isCallExpression(n) ? lookupOf(n) : null;
       if (lk && MEET_LOOKUPS.has(lk.name) && (lk.rest.length === 0 || (lk.rest.length === 1 && FROM_LOOKUPS.has(lk.name) && !broken('w9di-text-meet')))) out.push({ k: out.length, key: keyOf(n), kind: 'lookup', ...(lk.primordial ? { primordial: lk.primordial } : {}) });
+      if (ts.isElementAccessExpression(n) && keyedRead(n)) out.push({ k: out.length, key: keyOf(n), kind: 'keyed' });
     }
     ts.forEachChild(n, visit);
   };
   visit(sf);
+  return out;
+}
+// (q-unreached, design/keyed-reads.md) a table read by a computed key (`FORMATS[c.format]`, `KINDS[entry.name]`,
+// `handlers[type](...)`): a lookup written without a method, so no lookup meet saw it, and a key the draws made apart
+// from the table's own keys reads undefined on every input. A read only (no write, delete, update, optional chain or
+// `super`), its key no literal; the table is held (`state.mx`, run.mjs keyedHeld) and the key recorded against it
+// (`state.m`), so a key that is none of a plain object's own keys meets them (meetPairOf). LEAN_BREAK=keyed-reads: none
+function keyedRead(n) {
+  if (broken('keyed-reads') || ts.isOptionalChain(n) || n.expression.kind === ts.SyntaxKind.SuperKeyword) return false;
+  const a = unparen(n.argumentExpression);
+  if (!a || ts.isStringLiteralLike(a) || ts.isNumericLiteral(a) || (ts.isPrefixUnaryExpression(a) && ts.isNumericLiteral(a.operand))) return false;
+  let p = n.parent; while (p && (ts.isParenthesizedExpression(p) || ts.isNonNullExpression(p) || ts.isAsExpression(p))) p = p.parent;
+  if (!p) return false;
+  if (ts.isBinaryExpression(p) && p.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && p.operatorToken.kind <= ts.SyntaxKind.LastAssignment && unparen(p.left) === n) return false;
+  if (ts.isDeleteExpression(p) || ts.isPrefixUnaryExpression(p) && [ts.SyntaxKind.PlusPlusToken, ts.SyntaxKind.MinusMinusToken].includes(p.operator) || ts.isPostfixUnaryExpression(p)) return false;
+  if ((ts.isForInStatement(p) || ts.isForOfStatement(p)) && p.initializer === n) return false;
+  let t = n; while (t.parent && (ts.isArrayLiteralExpression(t.parent) || ts.isObjectLiteralExpression(t.parent) || ts.isPropertyAssignment(t.parent) || ts.isSpreadElement(t.parent) || ts.isSpreadAssignment(t.parent))) t = t.parent;
+  if (t !== n && ts.isBinaryExpression(t.parent) && t.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && t.parent.left === t) return false; // a destructuring target is a write
+  return true;
+}
+// the table of a keyed read (run.mjs siteState.mx): a plain object (its prototype Object's of any realm, or none) is
+// held with its own keys, a number key meeting the keys that are numbers; anything else (a list, a class's instance, a
+// handle) is no table here: its read meets nothing
+export function keyedHeld(v) {
+  try {
+    if (broken('keyed-reads') || !isPlain(v)) return { none: true };
+    const keys = Object.keys(v).slice(0, 16);
+    return { collection: true, keyed: true, keys, has: (x) => (typeof x === 'string' || typeof x === 'number') && Object.prototype.hasOwnProperty.call(v, x) };
+  } catch { return { none: true }; }
+}
+// (p-reach-guards, q-unreached; design/own-deref-unblock.md) the receiver's fields the unit dereferences, by the member
+// it reads on them: `this.f.k`, `this.f?.k`, `this.f['k']`, and through a local the unit binds from the receiver (`const
+// { f, g: h } = this`, `const h = this.f`): { k: [f, ...] } over both sides' units. Syntax only; run.mjs ownDerefFields
+// keeps the fields the run's receiver holds null. LEAN_BREAK=own-deref-unblock: none
+export function ownDerefReads(sides) {
+  const out = {};
+  if (broken('own-deref-unblock')) return out;
+  const isThis = (e) => stripRead(e)?.kind === ts.SyntaxKind.ThisKeyword;
+  const fieldOfThis = (e) => { e = stripRead(e); return e && ts.isPropertyAccessExpression(e) && isThis(e.expression) ? e.name.text : null; };
+  const add = (k, f) => { const fs = (out[k] ??= []); if (!fs.includes(f) && fs.length < 4) fs.push(f); };
+  for (const [sf, unit] of sides) {
+    const u = topLevelFunctions(sf).get(unit), node = u && (u.node ?? u.fn);
+    if (!node?.body) continue;
+    const alias = new Map(); // a local of the unit -> the receiver's field it holds
+    const bind = (n) => {
+      if (ts.isVariableDeclaration(n) && n.initializer) {
+        if (ts.isIdentifier(n.name)) { const f = fieldOfThis(n.initializer); if (f) alias.set(n.name.text, f); }
+        else if (ts.isObjectBindingPattern(n.name) && isThis(n.initializer)) for (const el of n.name.elements) { const key = el.dotDotDotToken || !ts.isIdentifier(el.name) ? null : !el.propertyName ? el.name.text : ts.isIdentifier(el.propertyName) ? el.propertyName.text : null; if (key) alias.set(el.name.text, key); }
+      }
+      ts.forEachChild(n, bind);
+    };
+    bind(node.body);
+    const look = (n) => {
+      if (ts.isPropertyAccessExpression(n) || ts.isElementAccessExpression(n)) {
+        const k = ts.isPropertyAccessExpression(n) ? n.name.text : ts.isStringLiteralLike(n.argumentExpression) ? n.argumentExpression.text : null;
+        const o = stripRead(n.expression), f = fieldOfThis(o) ?? (o && ts.isIdentifier(o) ? alias.get(o.text) : null);
+        if (k && f) add(k, f);
+      }
+      ts.forEachChild(n, look);
+    };
+    look(node.body);
+  }
   return out;
 }
 // ----- (lane hs-meet-callees, design/hs-meet-callees.md) the meets of the callees -----
@@ -983,6 +1046,7 @@ export function meetMarks(sites, abs, stateName) {
       if (e.kind === 'absorb' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('mz', e.k, n.left), n.operatorToken, call('mz', e.k, n.right));
       if (e.kind === 'flag' && ts.isBinaryExpression(n)) return call('fe', e.k, f.updateBinaryExpression(n, call('fl', e.k, n.left), n.operatorToken, call('fr', e.k, n.right))); // (p-reach-guards, design/flag-meets.md) a flag test: its operands, then its result
       if (e.kind === 'switch' && ts.isSwitchStatement(n)) { let c = 0; const clauses = n.caseBlock.clauses.map((cl) => (ts.isCaseClause(cl) && c++ < SWITCH_CASES ? f.updateCaseClause(cl, call('mc', e.k, cl.expression), cl.statements) : cl)); return f.updateSwitchStatement(n, call('ms', e.k, n.expression), f.updateCaseBlock(n.caseBlock, clauses)); } // (lane hs-planted-reach) a switch's discriminant held, each case's value recorded against it
+      if (e.kind === 'keyed' && ts.isElementAccessExpression(n)) return f.updateElementAccessExpression(n, call('mx', e.k, n.expression), call('m', e.k, n.argumentExpression)); // (q-unreached, design/keyed-reads.md) a table, then its key
       if (e.kind === 'loop') return call('mo', e.k, n); // (lane hs-meet-callees) a for-of's collection
       if (e.kind === 'held') return f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(stateName), 'mk'), undefined, [f.createStringLiteral(abs), f.createNumericLiteral(e.k), n, f.createStringLiteral(e.name)]); // (lane hs-meet-callees) an argument's receiver
       if (e.kind === 'lookup' && e.primordial && ts.isCallExpression(n) && n.arguments.length >= 2) return f.updateCallExpression(n, n.expression, n.typeArguments, [call('mt', e.k, n.arguments[0]), call('m', e.k, n.arguments[1]), ...n.arguments.slice(2)]); // (lane hs-paired-leaves) the primordial form: its receiver is its first argument
@@ -997,6 +1061,12 @@ const meetPrimitive = (v) => v === null || v === undefined || ['string', 'number
 const MEET_KEYS = 3; // a collection's first primitive keys or elements a lookup's argument may take
 const isHandle = (x) => !!x && (typeof x === 'object' || typeof x === 'function') && x.__isFake === true;
 export function meetPairOf(held, v) {
+  if (held && held.none) return null; // (q-unreached, design/keyed-reads.md) a keyed read of no table
+  if (held && held.keyed) { // (q-unreached, design/keyed-reads.md) a table's key: a primitive none of its own keys meets them (a number its keys that are numbers)
+    if (!meetPrimitive(v) || held.has(v)) return null;
+    const ks = (typeof v === 'number' ? held.keys.filter((k) => k !== '' && String(Number(k)) === k).map(Number) : held.keys).slice(0, MEET_KEYS);
+    return ks.length ? { a: v, bs: ks, lookup: true } : null;
+  }
   if (held && typeof held === 'object' && held.collection) { // a lookup: the argument may take a primitive key; a key the world answered as a handle may be the argument
     // (lane hs-reach-chains, design/hs-reach-chains.md) an object met in a lookup: the argument a handle the world
     // answered (`path.indexOf(handled_at)`, `seen.has(node)`) that the collection does not hold, the collection holding
@@ -1402,7 +1472,7 @@ export function searchPlan(parent, candidate, unit, readText, { reach = false, r
     if (en.values.length < MEMBER_VALUES && !en.values.some((y) => Object.is(y, x))) en.values.push(x);
   }
   const guardsOff = [...paramGuards(sfP, unit, tables.P).map((g) => ({ ...g, tag: `P:${g.k}` })), ...paramGuards(sfC, unit, tables.C).map((g) => ({ ...g, tag: `C:${g.k}` }))]; // (lane hs-search-depth) the guards on a parameter, either side
-  return { files: planFiles, callees, targets, statements, guardsOff, literals: { strings, numbers, near, loops, proposals }, conversions, changed: { parent: ch.parent.size, candidate: ch.candidate.size }, changedLines: ch, splits: splits.map((x) => x.tag), withSplits, values: { parent: values.P.length, candidate: values.C.length }, describe, statementOf, hunks, hunkOf, hunksOfTarget };
+  return { files: planFiles, callees, targets, statements, guardsOff, ownReads: ownDerefReads([[sfP, unit], [sfC, unit]]), literals: { strings, numbers, near, loops, proposals }, conversions, changed: { parent: ch.parent.size, candidate: ch.candidate.size }, changedLines: ch, splits: splits.map((x) => x.tag), withSplits, values: { parent: values.P.length, candidate: values.C.length }, describe, statementOf, hunks, hunkOf, hunksOfTarget };
 }
 
 // ----- the changes of one input: leaves walked with their declared types -----

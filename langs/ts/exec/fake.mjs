@@ -136,6 +136,7 @@ export function classAnswer(env, name) {
 const WELL_KNOWN = new Set(Object.getOwnPropertyNames(Symbol).map((k) => Symbol[k]).filter((s) => typeof s === 'symbol')); // the language's own protocol keys, shared by every realm
 const worldKind = (v) => (v && (typeof v === 'object' || typeof v === 'function') && v.__isFake ? 'fake' : v === null ? 'null' : v === undefined ? 'undefined' : Array.isArray(v) ? 'list' : v === '' ? 'empty' : v === 0 ? 'zero' : v === false ? 'false' : v === true ? 'true' : 'other');
 const HOLDS_MARK = '\u0000holds:'; // (the lead, design/collection-holds.md) run.mjs holdsChanges writes it: the collection holds the run's object at the path after the mark
+const OWN_HANDLE_MARK = '\u0000own-handle'; // (p-reach-guards, design/own-deref-unblock.md) run.mjs ownDerefChanges writes it
 const entryKey = (k) => !!k && typeof k === 'object' && Object.hasOwn(k, 'map'); // (lane hs-member-search) a Map's entry among an edit's keys
 const isMap = (h) => { try { return Object.prototype.toString.call(h) === '[object Map]'; } catch { return false; } };
 export class Environment {
@@ -242,6 +243,7 @@ export class Environment {
     if (!es) return v;
     for (const { keys, value: set } of es) {
       const value = Array.isArray(set) ? set.slice() : set; // (lane hs-typed) a list the search set (search.mjs worldListChanges): a copy per run, so the unit's writes to it stay in its run
+      if (set === OWN_HANDLE_MARK && !keys.length) { if ((v === null || v === undefined) && !broken('own-deref-unblock')) v = this.fake(path); continue; } // (p-reach-guards, design/own-deref-unblock.md) a field the unit dereferenced while the world answered it null: a handle
       if (typeof set === 'string' && set.startsWith(HOLDS_MARK)) { // (the lead, design/collection-holds.md) the collection at this place holds the run's object at `ref`
         let h = v; for (const k of keys) { if (!h || typeof h !== 'object' || h.__isFake) { h = null; break; } h = entryKey(k) ? (isMap(h) ? Map.prototype.get.call(h, k.map) : null) : h[k]; }
         this.holdIn(h, set.slice(HOLDS_MARK.length), path);

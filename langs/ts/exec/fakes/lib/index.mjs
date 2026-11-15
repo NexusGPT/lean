@@ -109,6 +109,10 @@ export function libraryFake(env, spec) {
   let mod = null;
   if (row && (row.kind === 'model' || (manifestOf(row.pkg) && declaredAdmits(env, spec, row.pkg)))) mod = row.make(env, spec) ?? null;
   if (row?.kind === 'vendored' && row.pkg !== 'date-fns') mod = withRecorded(env, mod, `module:${spec}`);
+  // (q-unreached, design/model-lacking-member.md) a model row's module object too (uuid: its vendored 9.0.1 under the
+  // model's crypto): a member the model's copy lacks (`v7` of uuid 10 and later) is the recording proxy's, not undefined.
+  // LEAN_BREAK=model-lacking-member: the model's module alone
+  else if (row?.kind === 'model' && !broken('model-lacking-member')) mod = withRecorded(env, mod, `module:${spec}`);
   // no module of lean's own (no row, or a vendored row whose version the project's range refuses: zod 4 where zod 3 is
   // vendored): a core module that only computes, then the repository's install of the package (installed.mjs), else the
   // recording proxy
