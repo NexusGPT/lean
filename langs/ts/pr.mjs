@@ -467,7 +467,7 @@ function moduleCallUnits(rows, files, changed) {
       const removed = r.decision === 'removed';
       const [mine, other, sf] = removed ? [pu, hu, ps] : [hu, pu, hs];
       const u = mine.get(r.unit);
-      if (!u || u.form !== 'callback' || u.scope || u.enclosingUnit || other.has(r.unit)) continue;
+      if (!u || u.form !== 'callback' || !u.call || u.scope || u.enclosingUnit || other.has(r.unit)) continue; // (lane q-outside) a member-assigned function has no call
       count ??= { parent: calls(ps), head: calls(hs) };
       const callee = u.call.expression.getText(sf);
       const [here, there] = removed ? [count.parent, count.head] : [count.head, count.parent];

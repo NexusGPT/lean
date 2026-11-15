@@ -4067,6 +4067,21 @@ function literalPath(fn) {
   const call = n.parent;
   return steps.length && n !== fn && call && (ts.isCallExpression(call) || ts.isNewExpression(call)) && call.arguments?.includes(n) ? { arg: n, path: steps.join('') } : null;
 }
+// (lane q-outside, design/member-functions.md) A function a top-level statement assigns to a member
+// (`api.scale = (n) => ...`, `C.prototype.m = function () {...}`, `module.exports = async (...) => {...}`) runs only
+// when it is called through that member, so the module's evaluation does not run its body: its name is the member as
+// written, a chain of plain names, and `=` (`C.prototype.m=`, a name no declaration takes); the statement may sit in a
+// top-level block or `if` branch. Null for any other place (an assignment inside a function is its function's code). LEAN_BREAK=member-functions: null
+function memberAssigned(arg, sf) {
+  if (broken('member-functions')) return null;
+  const b = arg.parent;
+  if (!b || !ts.isBinaryExpression(b) || b.operatorToken.kind !== ts.SyntaxKind.EqualsToken || b.right !== arg || !ts.isPropertyAccessExpression(b.left)) return null;
+  if (!b.parent || !ts.isExpressionStatement(b.parent)) return null;
+  let st = b.parent; while (st.parent && st.parent !== sf && (ts.isBlock(st.parent) || ts.isIfStatement(st.parent))) st = st.parent; // a block or a branch of the module's own code (`if (flag) { C.prototype.m = ... }`)
+  if (st.parent !== sf) return null;
+  for (let x = b.left; ; x = x.expression) { if (ts.isIdentifier(x)) break; if (!ts.isPropertyAccessExpression(x) || !ts.isIdentifier(x.name)) return null; }
+  return `${b.left.getText(sf).replace(/\s+/g, '')}=`;
+}
 export function callbackUnits(sf, existing) {
   const source = unitSourceOrigin.get(sf);
   const sourceUnits = source ? [...topLevelFunctions(source).values()].filter(u => u.form === 'callback') : [];
@@ -4087,7 +4102,15 @@ export function callbackUnits(sf, existing) {
       let held = '';
       if (!(arg.parent && (ts.isCallExpression(arg.parent) || ts.isNewExpression(arg.parent)) && arg.parent.arguments?.includes(arg))) { const lit = literalPath(arg); if (lit) { arg = lit.arg; held = lit.path; } }
       const call = arg.parent;
-      if ((ts.isCallExpression(call) || ts.isNewExpression(call)) && call.arguments?.includes(arg)) {
+      const member = memberAssigned(arg, sf);
+      if (member) { // (lane q-outside) a function a top-level statement assigns to a member: no call, no enclosing scope
+        const u = { name: member, node: fn, fn, params: fn.parameters, body: fn.body, typeNode: fn.type, isAsync: !!fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword), isArrow: ts.isArrowFunction(fn), generics: fn.typeParameters, form: 'callback', call: null, argumentIndex: -1, scope: null, orderNamed: false, assigned: true };
+        candidates.push(u); byFn.set(fn, u);
+        if (!groups.has(null)) groups.set(null, new Map());
+        const group = groups.get(null);
+        if (!group.has(member)) group.set(member, []);
+        group.get(member).push(u);
+      } else if ((ts.isCallExpression(call) || ts.isNewExpression(call)) && call.arguments?.includes(arg)) {
         let scope = null;
         for (let p = call.parent; p && p !== sf; p = p.parent) {
           if (ts.isFunctionLike(p) || ts.isClassStaticBlockDeclaration(p) || ts.isPropertyDeclaration(p)) { scope = p; break; }
