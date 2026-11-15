@@ -320,13 +320,43 @@ function sideImporter(root, read) {
     for (const t of tries) if (text(t) != null) return pathToFileURL(t);
     return null;
   };
+  // (lane p-components, design/component-stylesheet.md, paths) a bare load the install holds no file for, read through
+  // the project's own module map: the `paths` of the nearest tsconfig.json above the loading file (its `extends` chain
+  // followed, a relative one on the side, a package one in the install), as the compiler resolves a module name: an
+  // exact key, or one `*` whose match fills the target's. Every target, in order. LEAN_BREAK=component-stylesheet-paths
+  const projectPaths = (from, url) => {
+    let cfg = null;
+    for (let dir = from; !path.relative(base, dir).startsWith('..'); dir = path.dirname(dir)) { const f = path.join(dir, 'tsconfig.json'); if (text(f) != null) { cfg = f; break; } if (dir === base) break; }
+    const ts = require('./vendor/typescript/lib/typescript.js');
+    let paths = null, at = null;
+    for (let f = cfg, n = 0; f && n < 8 && !paths; n++) {
+      const t = text(f); if (t == null) break;
+      const j = ts.parseConfigFileTextToJson(f, t).config ?? {};
+      const o = j.compilerOptions ?? {};
+      if (o.paths) { paths = o.paths; at = path.resolve(path.dirname(f), o.baseUrl ?? '.'); break; }
+      const ext = Array.isArray(j.extends) ? j.extends[0] : j.extends;
+      if (typeof ext !== 'string') break;
+      f = /^\.{0,2}\//.test(ext) ? path.resolve(path.dirname(f), ext) : packagePath(base, path.dirname(f), ext);
+      if (f && !/\.json$/.test(f) && text(f) == null) f += '.json';
+    }
+    if (!paths) return [];
+    const out = [];
+    for (const [key, targets] of Object.entries(paths)) {
+      const star = key.indexOf('*');
+      const m = star < 0 ? (key === url ? '' : null) : url.startsWith(key.slice(0, star)) && url.endsWith(key.slice(star + 1)) && url.length >= key.length - 1 ? url.slice(star, url.length - (key.length - star - 1)) : null;
+      if (m === null) continue;
+      for (const t of [].concat(targets)) out.push(path.resolve(at, String(t).replace('*', m)));
+    }
+    return out;
+  };
   return {
     canonicalize(url, ctx) {
       const at = ctx?.containingUrl?.protocol === 'file:' ? fileURLToPath(ctx.containingUrl) : null;
       if (url.startsWith('file:')) return found(fileURLToPath(url));
       if (!at || /^[a-z]+:/i.test(url)) return null;
       // relative to the loading file first (sass hands `./x` on as `x`), then a bare load as a package
-      return found(path.resolve(path.dirname(at), url)) ?? (/^\.{0,2}\//.test(url) ? null : found(packagePath(base, path.dirname(at), url.replace(/^~/, ''))));
+      if (/^\.{0,2}\//.test(url)) return found(path.resolve(path.dirname(at), url));
+      return found(path.resolve(path.dirname(at), url)) ?? found(packagePath(base, path.dirname(at), url.replace(/^~/, ''))) ?? (broken('component-stylesheet-paths') ? null : projectPaths(path.dirname(at), url).map(found).find(Boolean) ?? null);
     },
     load(u) { const f = fileURLToPath(u), t = text(f); return t == null ? null : { contents: t, syntax: f.endsWith('.sass') ? 'indented' : f.endsWith('.css') ? 'css' : 'scss' }; },
   };
@@ -340,9 +370,11 @@ function packagePath(base, from, url) {
   if (segs.length < n) return null;
   for (let dir = from; ; dir = path.dirname(dir)) {
     const p = path.join(dir, 'node_modules', ...segs.slice(0, n));
-    if (fs.existsSync(p)) {
+    let link = null; try { link = fs.lstatSync(p); } catch { /* none here */ }
+    if (link) {
+      // a link is followed by its text: a workspace package's folder in the install holds no file, and may not exist
       let real, nm;
-      try { real = fs.realpathSync(p); nm = fs.realpathSync(path.join(dir, 'node_modules')); } catch { return null; }
+      try { real = link.isSymbolicLink() ? path.resolve(fs.realpathSync(path.dirname(p)), fs.readlinkSync(p)) : fs.realpathSync(p); nm = fs.realpathSync(path.join(dir, 'node_modules')); } catch { return null; }
       const rel = path.relative(base, path.join(dir, 'node_modules'));
       const installRoot = !rel.startsWith('..') && nm.endsWith(path.sep + rel) ? nm.slice(0, -rel.length - 1) : null;
       const inRoot = installRoot && path.relative(installRoot, real);

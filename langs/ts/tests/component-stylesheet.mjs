@@ -6,12 +6,14 @@
 // form: the scss partial read from the side), the compilers (vue, svelte, sass) linked from LEAN_COMPONENT_MODULES.
 //   node tests/component-stylesheet.mjs            every check passes
 //   node tests/component-stylesheet.mjs --break    the same checks with LEAN_BREAK=component-stylesheet: must fail
+//   node tests/component-stylesheet.mjs --break component-stylesheet-paths    the tsconfig-paths load off: must fail
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { fileURLToPath } from 'node:url';
 import { prPair } from './pr-pair.mjs';
 import { compareStyles } from '../components.mjs';
-const here = path.dirname(fileURLToPath(import.meta.url)); const BREAK = process.argv.includes('--break');
-const PAIRS = ['sfc_vue_style', 'sfc_vue_style_same', 'sfc_vue_scss_use', 'sfc_svelte_style', 'sfc_vue_less_missing'];
-const env = BREAK ? { LEAN_BREAK: [process.env.LEAN_BREAK, 'component-stylesheet'].filter(Boolean).join(',') } : {};
+const here = path.dirname(fileURLToPath(import.meta.url)); const at = process.argv.indexOf('--break'), BREAK = at >= 0;
+const SWITCH = BREAK && process.argv[at + 1] && !process.argv[at + 1].startsWith('-') ? process.argv[at + 1] : 'component-stylesheet';
+const PAIRS = ['sfc_vue_style', 'sfc_vue_style_same', 'sfc_vue_scss_use', 'sfc_svelte_style', 'sfc_vue_less_missing', 'sfc_vue_scss_paths'];
+const env = BREAK ? { LEAN_BREAK: [process.env.LEAN_BREAK, SWITCH].filter(Boolean).join(',') } : {};
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-component-stylesheet-'));
 let failed = 0, total = 0; const ok = (c, what) => { total++; if (!c) { failed++; console.log(`FAIL ${what}`); } };
 // the comparison itself: whitespace, comments and at-rule spacing aside; a declaration, a rule, the order
@@ -25,5 +27,5 @@ try {
     PAIRS.forEach((p, i) => { for (const r of got[i]) ok(r.ok, `${p}${worktree ? '' : ' (commits only)'}: ${r.check}: ${r.detail}`); });
   }
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
-if (failed) { console.log(`component-stylesheet${BREAK ? ' --break' : ''}: ${failed} of ${total} check(s) failed`); process.exit(1); }
-console.log(`component-stylesheet${BREAK ? ' --break' : ''}: ${total} checks pass`);
+if (failed) { console.log(`component-stylesheet${BREAK ? ' --break ' + SWITCH : ''}: ${failed} of ${total} check(s) failed`); process.exit(1); }
+console.log(`component-stylesheet${BREAK ? ' --break ' + SWITCH : ''}: ${total} checks pass`);

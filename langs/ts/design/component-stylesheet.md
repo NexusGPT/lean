@@ -36,8 +36,9 @@ compiler and comparing the two compiled stylesheets rule by rule (components.mjs
 
 - The decision is per file: each style edit group of a file states the file's whole stylesheet difference (a group that
   changes nothing itself but sits beside a changing one is a WITNESS too, unless its lines are comments).
-- Bare sass loads that a build alias maps (Vite `resolve.alias` in JavaScript config) are not read: the compile fails
-  and the edit stays ASK (4 of the 16 files, n8n `@n8n/design-system/css/...`).
+- A bare sass load that a build alias maps (Vite `resolve.alias`, JavaScript config, never evaluated) is read through
+  the project's tsconfig `paths` instead (below); where the two disagree, the stylesheet compiled is the one the type
+  checker's module map names.
 - Selector matching is not read: a changed rule whose selector matches no element is still a WITNESS (the stylesheet
   differs; whether the page shows it is not claimed).
 - Cascade order is compared as written: two rules swapped is `rule order`, never "the same".
@@ -48,9 +49,22 @@ Five n8n pull requests holding the 16 files (41815, 41845 odd; 41860, 42232 even
 style rows. Before: 40 ASK. After: 30 WITNESS, 10 ASK (2 added files, 8 a sass load an alias maps). Of the 16 files
 whose last open piece is `component-style`, 12 have every style row decided.
 
+## The paths load (component-stylesheet-paths, second commit)
+
+A bare load the install holds no file for (n8n `@use '@n8n/design-system/css/mixins/mixins'`: the package's exports
+name `./dist/css/*`, a built folder no side holds) is read through the project's own module map: the `paths` of the
+nearest tsconfig.json above the loading file, its `extends` chain followed (a relative base on the side, a package base
+through the install's link), each target tried as sass tries a file. A workspace package's link is followed by its text
+(its folder in the install holds no file, and may not exist). By hand: the 4 files the first commit left ASK on a
+compile failure are decided (AgentModal, WorkflowToolConfigContent, PromotionsSettingsView,
+AgentSessionTimelineHeader; InboxView's base config comes through `extends` of a workspace package): 40 style rows,
+38 WITNESS, 2 ASK (the two added files); all 16 files whose last open piece is component-style have every style row
+decided. `LEAN_BREAK=component-stylesheet-paths` (pair sfc_vue_scss_paths: `@use '@theme/gap'` through `paths`).
+
 ## Switch and test
 
 `LEAN_BREAK=component-stylesheet` (tests/break.mjs): no style is compiled, every style line `component style` ASK.
 `tests/component-stylesheet.mjs` (LEAN_COMPONENT_MODULES naming a folder with vue, svelte and sass): four comparison
 checks and five pairs (sfc_vue_style, sfc_vue_style_same, sfc_vue_scss_use, sfc_svelte_style, sfc_vue_less_missing),
-each on a worktree and on commits only: 36 checks pass; `--break`: 12 fail.
+each on a worktree and on commits only: 36 checks pass; `--break`: 12 fail. With sfc_vue_scss_paths: 40 pass;
+`--break`: 14 fail; `--break component-stylesheet-paths`: 2 fail.
