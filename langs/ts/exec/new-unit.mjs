@@ -9,7 +9,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { ts, loadProgram, loadProgramOptions, parseProjectConfig, topLevelFunctions, resolveFrom } from '../common.mjs';
 import { realOfSide, sandbox, pickUnit, observe as observeRun, guardedCall, workerSandbox, workerFlagsFrom, workerEnv, absentOutsideReads, scrubEnv, boundedChild, stderrCause, inUnitRun, worldLeavesOf, holdsChanges, worldEditsOf } from './run.mjs';
 import { guardSpawn, spawnRefusals } from './sandbox-list.mjs';
-import { Environment, BudgetError, render, programBuilt, escapeEntry, BEHAVIOURAL } from './fake.mjs';
+import { Environment, BudgetError, render, programBuilt, escapeEntry, BEHAVIOURAL, enterWorld } from './fake.mjs';
 import { platformAnswered, platformMember } from './fakes/web/platform.mjs';
 import { memberStub, isWorldGlobal, trapAnswered, freeNameAnswered, globalKind, lackingKind, lackingAnswered, installedAt, moduleKind, quietModule, LOADER_NAMES, BUILTIN_MODELLED, wrapperPrelude, noteWorld, worldRows, mergeWorldRows, registerSandbox, pathKind, assetModule, ignoredOutput, generatedOutput, installedPath, realmMember } from './world.mjs'; // (lane w9cs) one model of a value from the outside world (design/w9cs-world-model.md)
 import { linkPure, linkedItself, pureMember, ownNames } from './fakes/pure.mjs'; // (lane hs-builtin-class) the builtins of Node that touch no world, member by member
@@ -1327,6 +1327,7 @@ function ownSearch({ abs, spec, decl, declared, edgeSteps, seed, n, ms, options,
       env.trace.length = 0; env.pending.length = 0; pastLoad(env);
       const { step, inputs } = inputsOf(recipe.from, env);
       if (!applyRecipe(inputs, recipe)) return null;
+      if (Number.isInteger(recipe.world) && !broken('writer-full-world')) { enterWorld(env, spec, recipe.from, inputs, recipe.world); env.quietFaults = true; } // (design/writer-full-world.md) a full-world draw of the writer: every untyped read a handle, no seeded fault (the other draws fault)
       env.argPool = inputs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake);
       const shown = inputs.map((x) => render(x));
       env.siteState.hits = new Set(); env.callAnswers = new Map();

@@ -1028,8 +1028,8 @@ export function fnHash(f) { try { const emitted = Function.prototype.toString.ca
 // keeps for the caller's key carries the key; and a handle read as a list holds 1, 2 or 3 elements by turn. Typed answers
 // draw from their declared types as on every input, and calls still fault on their seeded draw. Both sides of an input
 // get the same world; the other inputs are untouched.
-export function enterWorld(env, spec, i, inputs) {
-  const turn = worldTurn(spec, i); if (turn === null) return;
+export function enterWorld(env, spec, i, inputs, at = null) { // `at` (design/writer-full-world.md): the tier's turn given, for a draw past the tier's own indices
+  const turn = at ?? worldTurn(spec, i); if (turn === null) return;
   const keys = new Map(); const prim = (v) => v !== null && v !== undefined && ['string', 'number', 'boolean', 'bigint'].includes(typeof v);
   (spec.params ?? []).forEach((p, k) => { const v = inputs[k]; if (prim(v) && /^[A-Za-z_$][\w$]*$/.test(p.name ?? '') && !keys.has(p.name)) keys.set(p.name, v); });
   for (const v of inputs) if (v && typeof v === 'object' && !v.__isFake && !Array.isArray(v)) { try { for (const [k, x] of Object.entries(v)) if (prim(x) && !keys.has(k)) keys.set(k, x); } catch { /* a value that refuses its keys gives none */ } }
