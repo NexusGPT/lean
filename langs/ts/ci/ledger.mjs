@@ -488,7 +488,7 @@ export function routeChanges(manifest) {
         const link = { id: id([file.id, MODULE_UNIT]), file: file.file, unit: MODULE_UNIT, side, start: 1, end: lines };
         edit.links = [link];
         edit.primary = { kind: 'unit', id: link.id, file: file.file, unit: MODULE_UNIT, side, start: 1, end: lines };
-      } else if (DEFERRED_CLASSES.includes(syntax.reason) && (syntax.reason === 'class field' || !broken('edits-field-inner')) && (ctor = fieldConstructor(sf, from, to, file.units[side], (cls) => implicitCtor(file, side, sf, cls))) && !broken('edits-field-ctor')) { // LEAN_BREAK=edits-field-ctor (tests/hs-edits-outside.mjs): the deferred unit's, as before
+      } else if (DEFERRED_CLASSES.includes(syntax.reason) && (syntax.reason === 'class field' || !broken('edits-field-inner')) && (ctor = fieldConstructor(sf, from, to, file.units[side], (cls) => implicitCtor(file, side, sf, cls), readings[side === 'old' ? 'new' : 'old'])) && !broken('edits-field-ctor')) { // LEAN_BREAK=edits-field-ctor (tests/hs-edits-outside.mjs): the deferred unit's, as before
         // A field's initialiser runs at construction (a base class's before its constructor's body, a derived class's
         // after super()): an edit of an instance field holding no function is its class's constructor unit's, whose
         // run constructs the object and compares it whole. pr.mjs reads the constructor unit's own change by its hunks
@@ -547,7 +547,7 @@ export const DEFERRED_UNIT = '(deferred)';
 // decorator (a decorator runs there too). A function-valued field (a method written as a field) is the constructor's as
 // well: the object constructed holds the function, and lane B drives every function a unit hands out (exec/run.mjs
 // drives; one it cannot drive makes the row ASK callback-undriven, never a PASS: design/callbacks.md). Null otherwise.
-function fieldConstructor(sf, start, end, units, implicit = null) {
+function fieldConstructor(sf, start, end, units, implicit = null, other = null) {
   const text = sf.text.slice(start, end);
   start += text.length - text.trimStart().length; end -= text.length - text.trimEnd().length; // the edit's own text, its line's blank space aside
   let field = null;
@@ -555,7 +555,11 @@ function fieldConstructor(sf, start, end, units, implicit = null) {
   ts.forEachChild(sf, walk);
   const cls = field?.parent;
   if (!field || !cls || !ts.isClassDeclaration(cls) || !cls.name) return null;
-  if (field.modifiers?.some((m) => m.kind === ts.SyntaxKind.StaticKeyword || m.kind === ts.SyntaxKind.Decorator)) return null;
+  if (field.modifiers?.some((m) => m.kind === ts.SyntaxKind.StaticKeyword)) return null;
+  // (lane q-outside, design/decorated-field-init.md) a decorated field's decorator, name and type run at the class's
+  // definition (edits-decorated-load), its initializer at construction: an edit inside the initializer is the
+  // constructor's. LEAN_BREAK=decorated-field-init: a decorated field is never the constructor's, as before
+  if (field.modifiers?.some((m) => m.kind === ts.SyntaxKind.Decorator) && (broken('decorated-field-init') || !field.initializer || !sameDecoration(field, sf, other))) return null;
   return units.find((u) => u.name === `${cls.name.text}.constructor`) ?? implicit?.(cls) ?? null;
 }
 // (lane q-outside, design/implicit-constructor.md) the ledger's unit of a class's implicit constructor (common.mjs
@@ -565,6 +569,18 @@ function implicitCtor(file, side, sf, cls) {
   if (!u) return null;
   const line = (p) => sf.getLineAndCharacterOfPosition(p).line + 1;
   return { name: u.name, side, file: file.file, start: line(cls.getStart(sf)), end: line(cls.getEnd()), offset: -1, stop: -1, id: id([file.id, side, u.name, cls.pos, cls.end, 'implicit']), implicit: true };
+}
+// (lane q-outside) the field's decoration is not this edit's: the other side holds the field (same class, same name)
+// with the same text but for its initializer; or it holds no such field (an added field, an added file) and no
+// decorator of it shares a line with its initializer, so its decorators are edits of their own lines (the module's)
+function sameDecoration(field, sf, other) {
+  if (!field.name || !field.parent?.name) return false;
+  const head = (f, s) => s.text.slice(f.getStart(s), f.initializer ? f.initializer.getStart(s) : f.end).replace(/\s+/g, ' ').trim();
+  const cls = other?.statements.find((st) => ts.isClassDeclaration(st) && st.name?.text === field.parent.name.text);
+  const twin = cls?.members.find((m) => ts.isPropertyDeclaration(m) && m.name && m.name.getText(other) === field.name.getText(sf));
+  if (twin) return !!twin.initializer && head(twin, other) === head(field, sf);
+  const line = (p) => sf.getLineAndCharacterOfPosition(p).line;
+  return (field.modifiers ?? []).filter((m) => m.kind === ts.SyntaxKind.Decorator).every((d) => line(d.end) < line(field.initializer.getStart(sf)));
 }
 // The listed units of this side reaching the private method or accessor (a `#name` member of a named class) that holds
 // [start, end): a member of the class whose text names `#name`, or names another private member that does, transitively.
