@@ -905,6 +905,7 @@ export const MECHANISMS = {
   'literal-depth': 'common.mjs literalMethod/literalMethodPath + exec/run.mjs literalMethodCapture: a method of an object literal a call is handed (`make({ build(n) {...} })`, `createRenderer({ createFragment() {...} })`) is no unit, so its edits are the deferred unit\'s ASK `unassigned:object-literal member`, as before',
   'node-timer-handles': 'exec/run.mjs nodeTimer/timerId: the sandbox timers answer the browser\'s number under a node test environment too (lane q-world-tests, design/node-timer-handles.md)',
   'call-answers-first': 'exec/run.mjs worldListsOf and observe callEndAt: the world lists the searches move are the latest answered first, the drives\' after the call among them (lane m-hard-ask, design/call-answers-first.md)',
+  'new-unit-installed': 'exec/new-unit.mjs installedReal: every declared package is the recording fake on the new-unit path, the install never read (lane m-hard-ask, design/new-unit-installed.md)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';
