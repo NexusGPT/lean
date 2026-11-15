@@ -1,0 +1,12 @@
+{
+ "why": "lane q-runner (design/global-object-names.md). An added module imports, through a tsconfig `paths` alias, a module whose top level reads `window?.matchMedia?.(...)` (Checkmate#3980's uiSlice.ts:55): lean's sandbox binds `window` to its global object under every kind, so the load succeeds in lean; the runner's kind is node, which holds no `window`, so every test of the unit fails at the import ('ReferenceError: window is not defined'). The unit's test and the module test now set `window` to the global object before the module evaluates (vitest's hoisted form), only where the runner holds no such name. A module whose reads are all under `typeof` (guarded.ts) gets no such line. LEAN_BREAK=global-object-names: no line.",
+ "prOnly": true,
+ "pr": {
+  "project": "tsconfig.json",
+  "rows": [
+   { "file": "label.ts", "unit": "label", "verdict": "NEW", "records": [ { "kind": "new:proposed-test", "dialect": "vitest", "textHas": [ "vi.hoisted(() => {", "if (!(\"window\" in globalThis)) (globalThis as any)[\"window\"] = globalThis;", "import { label } from './label';" ] } ] },
+   { "file": "label.ts", "unit": "(module)", "verdict": "NEW", "records": [ { "kind": "new:proposed-test", "dialect": "vitest", "textHas": [ "if (!(\"window\" in globalThis)) (globalThis as any)[\"window\"] = globalThis;" ] } ] },
+   { "file": "guarded.ts", "unit": "clamp", "verdict": "NEW", "records": [ { "kind": "new:proposed-test", "dialect": "vitest", "textLacks": [ "\"window\" in globalThis", "\"self\" in globalThis" ] } ] }
+  ]
+ }
+}
