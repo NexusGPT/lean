@@ -229,6 +229,25 @@ function environmentHeader(candidate, testFile, dialect) {
   if (!lean || lean.runner !== dialect || lean.kind === placed?.kind || !DOCBLOCK_KINDS.has(lean.kind)) return null;
   return { kind: lean.kind, from: lean.kindFrom, line: `/**\n * @${dialect}-environment ${lean.kind}\n */` };
 }
+// (lane p-runner-fail, design/untyped-text.md) a TypeScript test lean writes hands the unit lean's stand-ins and drawn
+// values, which the declared types need not admit (an extra key of an object literal, a handle for a service): a jest whose
+// transform is ts-jest type-checks the test file and fails it before any case ("TS2353: Object literal may only specify
+// known properties"). There the text states it is not type-checked: `// @ts-nocheck` at its top, after the environment's
+// docblock (which jest reads only as the file's first comment). vitest and babel-jest strip types and check none: their
+// texts are unchanged. LEAN_BREAK=untyped-text: no line, as before
+export function tsJestAt(file) {
+  let reading = null; try { reading = environmentOf(path.resolve(file)); } catch { return false; }
+  if (reading?.runner !== 'jest' || !reading.config) return false;
+  const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } };
+  const own = read(reading.config), files = [reading.config], dir = path.dirname(reading.config);
+  for (const m of own.matchAll(/['"`]<rootDir>\/([^'"`*]+)\/\*[^'"`]*['"`]/g)) { const d = path.join(dir, m[1]); let names = []; try { names = fs.readdirSync(d); } catch { names = []; } for (const n of names) if (/\.(?:[cm]?[jt]s|json)$/.test(n)) files.push(path.join(d, n)); } // a `projects` glob's configs
+  return files.some((f) => /['"`]ts-jest['"`]/.test(f === reading.config ? own : read(f)));
+}
+export function untypedText(text, file, checked = false) {
+  if (broken('untyped-text') || !checked || typeof text !== 'string' || !/\.[cm]?tsx?$/.test(String(file)) || /^\s*\/\/ @ts-nocheck$/m.test(text)) return text;
+  const doc = /^\/\*\*[\s\S]*?\*\/\n/.exec(text);
+  return doc ? `${doc[0]}// @ts-nocheck\n${text.slice(doc[0].length)}` : `// @ts-nocheck\n${text}`;
+}
 // where the test file goes: the package's `__tests__` folder beside the unit when the package uses one, else beside the unit
 // `sourceName` (lane w9bg): the file's repository name when lean reads it from a temporary sibling (pr.mjs)
 function placeOf(file, unit, runner, sourceName = null) {
@@ -342,8 +361,9 @@ export function writeModuleTest({ candidate, sourceName = null, exports = [], fa
       `describe(${JSON.stringify(`${base} (module)`)}, () => {`, `  it(${JSON.stringify(title)}, async () => {`,
       `    ${dialect === 'jest' ? 'jest' : 'vi'}.resetModules();`, `    const m = await import('${place.importFrom}');`, assert,
       broken('load-bound') ? '  });' : `  }, ${LOAD_BOUND_MS});`, '});', ''].join('\n'); // (the lead, design/load-bound.md) the case is the module's load: it states the load's bound, not a call's
+  const typedText = untypedText(text, place.file, dialect === 'jest' && tsJestAt(candidate)); // (lane p-runner-fail) no type check of lean's stand-ins
   return { kind: 'new:proposed-test', unit: '(module)', file: path.relative(dir, place.file).split(path.sep).join('/'), runner: runner ?? 'unknown (vitest dialect)', dialect, cases: 1, module: { exports: keys.length },
-    ...(header ? { environment: { kind: header.kind, from: header.from } } : {}), ...(held.length ? { world: { globals: world.globals, packages: [...world.lacking.keys()].sort() } } : {}), text,
+    ...(header ? { environment: { kind: header.kind, from: header.from } } : {}), ...(held.length ? { world: { globals: world.globals, packages: [...world.lacking.keys()].sort() } } : {}), text: typedText,
     claim: `a test of the module's evaluation: imported afresh${held.length ? ', with the world its load reads stated (the globals no runner value holds set to lean\'s handle, the packages the install lacks mocked)' : ''}, it loads with no throw and exports every key lean saw` };
 }
 
@@ -2634,7 +2654,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     const got = observedText({ unit, binding, defaultExport: exported === 'default', importFrom: at.importFrom, dialect, cases: drawn, inRender: hookCaller(candidate, unit) && rendersAt(at.file), lacking: moduleLoadWorld(candidate).lacking, typed: /\.[cm]?tsx?$/.test(at.file) }); // (lane p-runner-fail) a hook's caller is called inside a render; the packages the runner cannot resolve mocked
     if (!got) return null;
     return { kind: 'new:proposed-test', unit, file: path.relative(dir, at.file), runner: runner ?? 'unknown (vitest dialect)', dialect, cases: 1 /* the runner's count: one case holds every input */, closed: 0, usable: 0,
-      observed: { inputs: got.cases, drawn: drawn.length, instead: String(refusal?.reason ?? '').slice(0, 400), ...(got.packages ? { packages: got.packages } : {}) }, ...noteOf(), world: { asked: 0, stubs: 0, calls: 0, surfaces: [] }, text: got.text };
+      observed: { inputs: got.cases, drawn: drawn.length, instead: String(refusal?.reason ?? '').slice(0, 400), ...(got.packages ? { packages: got.packages } : {}) }, ...noteOf(), world: { asked: 0, stubs: 0, calls: 0, surfaces: [] }, text: untypedText(got.text, at.file, dialect === 'jest' && tsJestAt(candidate)) }; // (lane p-runner-fail) untypedText
   };
   const at = (t) => lines?.[t] ?? t;
   // (lane w9bg, design/w9bg-scripts.md) a unit of a script (a module that exports nothing, new-unit.mjs isScript): its
@@ -2826,7 +2846,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
       const stubs = stubsOf(cs, dialect, imported, { typed: opts.typed, links, mocks, loadWorld }); if (fresh && !scripted) stubs.load ??= { set: [], undo: [], typed: opts.typed, held: [] }; for (const [spec, names] of heldImports) { if (stubs.load) stubs.load.held.push({ spec, names: [...names] }); else stubs.imports.push(`import { ${[...names].map(([local, name]) => (local === name ? name : `${name} as ${local}`)).join(', ')} } from '${spec}';`); }
       const isAsync = cs.some((c) => c.thenable) || !!spec?.isAsync;
       const names = [], asserts = [], title = callers ? `${unit} (through ${callers.map((c) => c.name).join(', ')})` : unit; // (lane hs-writer-route-fallback) each case's test name, the self-check's outcomes read by it
-      const text = (header ? `${header.line}\n` : '') + testText({ unit, binding, defaultExport: exported === 'default', importFrom: place.importFrom, dialect, cases: cs, isAsync, stubs, script: scripted, title, own, fresh, names, asserts }); // (lane hs-test-environment) the environment's docblock first
+      const text = untypedText((header ? `${header.line}\n` : '') + testText({ unit, binding, defaultExport: exported === 'default', importFrom: place.importFrom, dialect, cases: cs, isAsync, stubs, script: scripted, title, own, fresh, names, asserts }), place.file, dialect === 'jest' && tsJestAt(candidate)); // (lane hs-test-environment) the environment's docblock first; (lane p-runner-fail) untypedText
       return { text, stubs, respec, callers, isAsync, names: names.map((n) => `${title} > ${n}`), asserts, cases: cs, location: scope && (scope.restated || scope.unplaced.length) ? { restated: scope.restated, ...(scope.unplaced.length ? { unplaced: scope.unplaced } : {}) } : null };
     });
   };
