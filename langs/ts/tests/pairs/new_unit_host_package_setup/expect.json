@@ -1,0 +1,40 @@
+{
+ "why": "lane p-runner-fail (design/runner-lacks.md): the limit. The same undeclared `host-kit`, but the runner's setup file mocks it (vi.mock('host-kit') in setup.ts): the runner meets it through its own config, which the test leaves alone; no lean mock is written, as before.",
+ "prOnly": true,
+ "pr": {
+  "project": "tsconfig.json",
+  "rows": [
+   {
+    "file": "limits.ts",
+    "unit": "slug",
+    "verdict": "NEW",
+    "records": [
+     {
+      "kind": "new:proposed-test",
+      "dialect": "vitest",
+      "textLacks": [
+       "vi.mock(\"host-kit\""
+      ],
+      "textHas": [
+       "import { slug } from './limits';"
+      ]
+     }
+    ]
+   },
+   {
+    "file": "limits.ts",
+    "unit": "(module)",
+    "verdict": "NEW",
+    "records": [
+     {
+      "kind": "new:proposed-test",
+      "dialect": "vitest",
+      "textLacks": [
+       "vi.mock(\"host-kit\""
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}
