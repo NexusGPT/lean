@@ -26,7 +26,7 @@ import { createRequire } from 'node:module';
 import { fork, spawn, spawnSync, execFile } from 'node:child_process';
 import { captureEnvironment, captureActive, snapshot, witnessRecord, drawSummary, CLOCK_EPOCH, beginUnitRecord, finishUnitRecord, incompleteUnitRecord, unitSession } from './record.mjs';
 import { repositoryModule, bootstrapGlobal, repositoryRows } from './repo-map.mjs'; // (lane w9cp) the repository's own map and bootstrap globals (design/w9cp-repository-loader.md)
-import { environmentOf, environmentGlobals, setupFiles as environmentSetup, environmentRows, hostObjects } from './environment.mjs'; // (lane w9cy) the environment the repository's own tests run in, read off its test configuration (design/w9cy-environment-from-test-setup.md)
+import { environmentOf, environmentGlobals, setupFiles as environmentSetup, environmentRows } from './environment.mjs'; // (lane w9cy) the environment the repository's own tests run in, read off its test configuration (design/w9cy-environment-from-test-setup.md)
 import { noteWorld, worldRows, mergeWorldRows, pathKind, globalKind, assetModule } from './world.mjs'; // (lane w9cs) one model of a value from the outside world: the pair row's provenance rows (design/w9cs-world-model.md rule 5)
 import { asRunnerReads } from './entry-guard.mjs'; // (lane w9dl) the run-as-main guards of a module, read as the runner reads them (design/w9dl-entry-guard.md)
 import { flowStripped, holdsJsx } from './flow-syntax.mjs'; // (lane w9ea) a JavaScript file's Flow annotations, read as TypeScript reads a JavaScript file (design/w9ea-loader-failures.md)
@@ -1048,23 +1048,6 @@ function platformEvents(now) {
   const timed = (Base) => ({ [Base.name]: class extends Base { get timeStamp() { return now(); } } })[Base.name]; // keeps its name: `Event`, never an anonymous subclass
   return { Event: timed(Event), EventTarget, CustomEvent: timed(CustomEvent), DOMException };
 }
-// (lane q-world-tests, design/node-timer-handles.md) Under a node test environment (the reading of the repository's test
-// configuration, environment.mjs: not jsdom, happy-dom or a browser) the timers answer Node's Timeout, not a browser's
-// number: `setInterval(beat, ms).unref()` (a heartbeat that must not keep the process alive) ran `unref is not a
-// function` on lean's account, the unit stopped at its first statement and every test of it was the world's. The
-// handle holds Node's members on the same virtual clock (ref, unref, hasRef, refresh, close, the id as its primitive)
-// and the clear functions read its id; no reading or a browser kind keeps the number. LEAN_BREAK=node-timer-handles:
-// the number everywhere, as before
-const timerIds = new WeakMap();
-const timerId = (h) => (h !== null && typeof h === 'object' && timerIds.has(h) ? timerIds.get(h) : h);
-function nodeTimer(env, id, clear) {
-  const reading = env.environment;
-  if (!reading || hostObjects(reading) || broken('node-timer-handles')) return id;
-  const h = { ref: () => h, unref: () => h, hasRef: () => true, refresh: () => h, close: () => { env.clearTimer(id, clear); return h; }, [Symbol.toPrimitive]: () => id };
-  timerIds.set(h, id);
-  return h;
-}
-
 export function sandbox(env, root) {
   const sideAlias = new Map(); // (lane w9g11) real abs -> this side's copy, set when the side's entry loads
   const aliased = (f) => (f ? sideAlias.get(path.resolve(f)) ?? f : f);
@@ -1158,9 +1141,9 @@ export function sandbox(env, root) {
   if (env.environment === undefined) env.environment = null; // (lane w9co2) not read yet: the behavioural sets a browser kind holds wait for the reading (installEnvironment; exec/fakes/web/index.mjs)
   const g = {
     console: env.module('console'), process: fakeProcess, fetch: env.fake('global:fetch'), Date: FakeDate,
-    setTimeout: (fn, ms, ...a) => nodeTimer(env, env.arm('timeout', fn, ms, a), 'clearTimeout'), setInterval: (fn, ms, ...a) => nodeTimer(env, env.arm('interval', fn, ms, a), 'clearInterval'), setImmediate: (fn, ...a) => nodeTimer(env, env.arm('immediate', fn, 0, a), 'clearImmediate'),
+    setTimeout: (fn, ms, ...a) => env.arm('timeout', fn, ms, a), setInterval: (fn, ms, ...a) => env.arm('interval', fn, ms, a), setImmediate: (fn, ...a) => env.arm('immediate', fn, 0, a),
     requestAnimationFrame: (fn) => env.arm('frame', fn, 16), requestIdleCallback: (fn) => env.arm('idle', fn, 1),
-    clearTimeout: (id) => env.clearTimer(timerId(id), 'clearTimeout'), clearInterval: (id) => env.clearTimer(timerId(id), 'clearInterval'), clearImmediate: (id) => env.clearTimer(timerId(id), 'clearImmediate'), cancelAnimationFrame: (id) => env.clearTimer(id, 'cancelAnimationFrame'), cancelIdleCallback: (id) => env.clearTimer(id, 'cancelIdleCallback'), queueMicrotask: (fn) => Promise.resolve().then(fn),
+    clearTimeout: (id) => env.clearTimer(id, 'clearTimeout'), clearInterval: (id) => env.clearTimer(id, 'clearInterval'), clearImmediate: (id) => env.clearTimer(id, 'clearImmediate'), cancelAnimationFrame: (id) => env.clearTimer(id, 'cancelAnimationFrame'), cancelIdleCallback: (id) => env.clearTimer(id, 'cancelIdleCallback'), queueMicrotask: (fn) => Promise.resolve().then(fn),
     Math: Object.assign(Object.create(Math), { random: () => { const v = env.rng(); if (env.answers && !env.loading && !broken('new-test-world')) env.answers.push({ op: 'call', path: 'Math.random', args: [], shown: { returns: v } }); return v; } }), // (lane w9al) the draw is entered among the world's answers (fake.mjs answerOf), never on the trace
     Buffer, JSON, Object, Array, String, Number, Boolean, Map, Set, WeakMap, WeakSet, Symbol, Promise, RegExp,
     Error: programConstructor(Error), TypeError: programConstructor(TypeError), RangeError: programConstructor(RangeError), SyntaxError: programConstructor(SyntaxError), ReferenceError: programConstructor(ReferenceError), EvalError: programConstructor(EvalError), URIError: programConstructor(URIError), AggregateError: programConstructor(AggregateError), // an error the unit makes is program-built (fake.mjs programConstructor); one the engine raises is observed by its class alone
