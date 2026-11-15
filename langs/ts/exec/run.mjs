@@ -3062,6 +3062,13 @@ async function runPairOnce(opts) {
   let recorderRetries = 0; // inputs re-run without the recorder after a harness stop under it (its wrapper deepens the stack and costs a little time); the verdict never depends on the recorder
   const sharedFree = sharedFreeReads(parent, candidate), runFree = new Set(); // the names both versions read undeclared, and those a call has met (freeReads)
   const freeThrown = (o) => { const e = o?.raw && Object.hasOwn(o.raw, 'threw') ? o.raw.threw : null, m = e && e.name === 'ReferenceError' && /^([A-Za-z_$][\w$]*) is not defined$/.exec(String(e.message)); return m && sharedFree.has(m[1]) && !runFree.has(m[1]) ? m[1] : null; }; // the thrown value itself (observe: raw), whose engine-made message the outcome omits
+  // (lane m-hard-ask, design/free-name-every-run.md) a run of the searches (the input search, the world search) that
+  // threw on a name the host sets (sharedFreeReads) sets it and runs the input again, as a draw does (runInput): the first
+  // input that reaches such a read is often a search's, past a guard no draw met, and before, its run stood as a throw and
+  // the code behind the read stayed unreached on every later run (three.js#34734~h3: `usage & GPUBufferUsage.INDEX` past
+  // `array.constructor === Uint16Array`, met only by a world class change). Each pass sets one more name of the file's
+  // free reads, so it ends. LEAN_BREAK=free-name-every-run: a search's run stands as it threw, as before
+  const freeAgain = async (sides, oP, oC, mount) => { if (broken('free-name-every-run')) return { sides, oP, oC }; for (let x; !harnessAsk && (x = freeThrown(oP) ?? freeThrown(oC));) { runFree.add(x); sides = await mount(); if (harnessAsk) break; [oP, oC] = await observeBoth(sides, false); } return { sides, oP, oC }; };
   const mountedEnvs = {};
   const mountSides = async (i, recipe = null, world = null, files = [['parent', parent], ['candidate', candidate]], aside = false) => { // files, aside (design/w9cw-hunk-witnesses.md): a side mounted aside (the candidate with one hunk reverted) records no fact // a fresh environment per side for input i, the unit picked, the inputs drawn; a search recipe's changes applied to the drawn input (search.mjs)
     const sides = {};
@@ -3219,7 +3226,7 @@ async function runPairOnce(opts) {
   // the search's body (lane hs-inputs-additive): from the draws' runs over the plan's targets in the search's share, and
   // in the late phase from the observed calls' runs over the targets the draws and the searches left, in that phase's share
   const inputSearch = async (start, targets, maxMs, late = false) => {
-    const pairOf = async (recipe) => { step('search', recipe.from); const sides = await mountSides(recipe.from, recipe); if (harnessAsk) { harnessAsk = null; return null; } const [oP, oC] = await observeBoth(sides, false); return { sides, oP, oC }; };
+    const pairOf = async (recipe) => { step('search', recipe.from); const sides = await mountSides(recipe.from, recipe); if (harnessAsk) { harnessAsk = null; return null; } const [oP, oC] = await observeBoth(sides, false); const a = await freeAgain(sides, oP, oC, () => mountSides(recipe.from, recipe)); if (harnessAsk) { harnessAsk = null; return null; } return a; };
     const statusOf = ({ sides, oP, oC }) => { if (oP.harness || oC.harness || oP.impure || oC.impure) return 'skip'; if (JSON.stringify(oP) === JSON.stringify(oC)) return 'equal'; return undecidedDrives(oP, oC) || unloadableOnly(oP, oC, sides) ? 'equal' : 'diff'; };
     let unconfirmed = 0;
     const run = async (recipe) => {
@@ -3279,7 +3286,7 @@ async function runPairOnce(opts) {
   const worldMs = unitMs / 4, worldLeft = unitMs * REACH_CEILING - (boundNow() - unitStart); // (the lead, integration) the same clock as unitStart: CPU time (lane w9cx); with Date.now() here the world search past a witness never ran
   if (wPlan && !harnessAsk && !sawJsx && worldStarts.length && (!diffs.length || (goalHunks && goalHunks.size && !extra.full && fits(worldLeft)))) { // (lane w9fd) two draws' worth left, past a witness
     let unconfirmed = 0;
-    const pairOf = async (recipe, world) => { step('world', recipe.from); const sides = await mountSides(recipe.from, recipe, world); if (harnessAsk) { harnessAsk = null; return null; } const [oP, oC] = await observeBoth(sides, false); return { sides, oP, oC }; };
+    const pairOf = async (recipe, world) => { step('world', recipe.from); const sides0 = await mountSides(recipe.from, recipe, world); if (harnessAsk) { harnessAsk = null; return null; } const [oP0, oC0] = await observeBoth(sides0, false); const { sides, oP, oC } = await freeAgain(sides0, oP0, oC0, () => mountSides(recipe.from, recipe, world)); if (harnessAsk) { harnessAsk = null; return null; } return { sides, oP, oC }; };
     const statusOf = ({ sides, oP, oC }) => { if (oP.harness || oC.harness || oP.impure || oC.impure) return 'skip'; if (JSON.stringify(oP) === JSON.stringify(oC)) return 'equal'; return undecidedDrives(oP, oC) || unloadableOnly(oP, oC, sides) ? 'equal' : 'diff'; };
     const run = async (recipe, world) => {
       const a = await pairOf(recipe, world); if (!a) return { status: 'skip', answered: [], ran: 0, threw: false, infected: false, at: null };
