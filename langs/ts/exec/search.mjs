@@ -916,6 +916,9 @@ export function meetPairOf(held, v) {
     // (the lead, design/collection-holds.md) no element is a handle the argument could be (objectMeetOf: none): the
     // collection itself may hold the argument (`holds`: the collection, `ref`: the argument's path; run.mjs holdsChanges)
     if (isHandle(v)) return objectMeetOf(v, held.keys) ?? (!broken('collection-holds') && held.obj && !held.has(v) ? { a: undefined, at: String(v.__fakePath), bs: [], lookup: true, holds: held.obj, ref: String(v.__fakePath) } : null);
+    // (design/member-holds.md) the looked-up object a plain value of the run's inputs (a drawn record, no handle with a path): the
+    // collection may hold it (`obj`; run.mjs holdsChanges names it by its place in the inputs). LEAN_BREAK=input-holds: none
+    if (v && typeof v === 'object' && !isHandle(v) && held.obj && !held.has(v) && !broken('input-holds')) return { a: undefined, bs: [], lookup: true, holds: held.obj, obj: v };
     if (!meetPrimitive(v) || held.has(v)) return null;
     const ks = [], at = []; for (const k of held.keys) { if (meetPrimitive(k) && !Object.is(k, v) && ks.length < MEET_KEYS) ks.push(k); else if (isHandle(k) && at.length < MEET_KEYS) at.push(String(k.__fakePath)); }
     const out = [...(ks.length ? [{ a: v, bs: ks, lookup: true }] : []), ...at.map((p) => ({ a: undefined, at: p, bs: [v], lookup: true })), ...(!held.keys.length && v !== null && v !== undefined && !broken('hs-meet-callees') ? [{ a: v, bs: [], lookup: true, empty: true, ...(held.obj && !Array.isArray(held.obj) && !broken('collection-holds') ? { holds: held.obj, lit: v } : {}) }] : [])]; // (the lead, design/collection-holds.md) an empty Set or Map may hold the looked-up primitive (a list takes it by worldListChanges) // (lane hs-meet-callees) an empty collection: its argument is what an empty list of the world may hold (worldListChanges)

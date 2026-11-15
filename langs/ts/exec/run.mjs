@@ -232,7 +232,8 @@ const HOLDS_PER_RUN = 4, HOLDS_WALK = 3000;
 export const HOLDS_MARK = '\u0000holds:';
 const ownOf = (side) => { try { const r = side?.state?.receiver ?? side?.unit?.receiver; return typeof r?.__own === 'function' ? r.__own() : null; } catch { return null; } };
 export function holdsChanges(env, pairs, own = null) {
-  const want = (pairs ?? []).filter((m) => m && m.holds && (typeof m.ref === 'string' || Object.hasOwn(m, 'lit'))).map((m) => (typeof m.ref === 'string' ? m : { ...m, ref: `lit:${JSON.stringify(m.lit)}` })); // a primitive travels in the change as its literal
+  const inRef = (o) => { const at = broken('input-holds') ? null : inputPathsOf(env.inputsNow ?? [], [o])[0]; return at ? `in:${JSON.stringify(at)}` : null; }; // (design/member-holds.md) an input object by its place
+  const want = (pairs ?? []).filter((m) => m && m.holds && (typeof m.ref === 'string' || Object.hasOwn(m, 'lit') || m.obj)).map((m) => (typeof m.ref === 'string' ? m : m.obj ? { ...m, ref: inRef(m.obj) } : { ...m, ref: `lit:${JSON.stringify(m.lit)}` })).filter((m) => m.ref); // a primitive travels in the change as its literal
   if (!want.length || broken('collection-holds')) return [];
   const out = [], seen = new Set();
   const found = (p, keys, v) => { for (const m of want) if (m.holds === v && out.length < HOLDS_PER_RUN) { const k = JSON.stringify([p, keys, m.ref]); if (!seen.has(k)) { seen.add(k); out.push({ at: ['world', p, ...keys], op: 'world', value: HOLDS_MARK + m.ref, tier: MEET_TIER + 1, meet: true }); } } };

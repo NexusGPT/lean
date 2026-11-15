@@ -213,7 +213,9 @@ export class Environment {
   holdIn(h, ref, path) {
     if (!h || typeof h !== 'object' || h.__isFake) return;
     try {
-      const x = ref.startsWith('lit:') ? JSON.parse(ref.slice(4)) : this.held(ref), tag = Object.prototype.toString.call(h);
+      const inAt = (at) => { let v = this.inputsNow?.[at[0]]; for (const k of at.slice(1)) v = v == null ? undefined : v[k]; return v; }; // (design/member-holds.md) `in:[k, ...keys]`: the run's own input at that place
+      const x = ref.startsWith('in:') ? inAt(JSON.parse(ref.slice(3))) : ref.startsWith('lit:') ? JSON.parse(ref.slice(4)) : this.held(ref), tag = Object.prototype.toString.call(h);
+      if (x === undefined) return;
       if (tag === '[object Set]') Set.prototype.add.call(h, x);
       else if (tag === '[object WeakSet]') WeakSet.prototype.add.call(h, x);
       else if (tag === '[object Map]') { if (!Map.prototype.has.call(h, x)) { const first = Map.prototype.values.call(h).next(); Map.prototype.set.call(h, x, first.done ? this.fake(`${path}[held]`) : first.value); } }

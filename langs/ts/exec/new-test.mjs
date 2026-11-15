@@ -1613,13 +1613,21 @@ export function testText({ unit, binding, defaultExport, importFrom, dialect, ca
     else {
       c.shared = { defs: [], ...(c.bound?.size ? { bound: c.bound } : {}) }; // (lane w9cq) a handle the load stubs made prints as its binding
       const recv = receiverLine(c, binding, (a) => toSource(a, c.shared)); // (lane w9bj) the receiver the test builds
+      // (design/member-holds.md) the search made the receiver's own collection hold one of the call's arguments (a change
+      // `this.<field>` holds `in:[k]`, new-unit.mjs memberCall): the argument is declared once, the collection takes it after
+      // the receiver is built, and the call is handed the same object. LEAN_BREAK=member-holds: as before, never stated
+      const heldThis = recv && !broken('member-holds') ? (c.recipe?.changes ?? []).filter((ch) => ch.op === 'world' && ch.at?.[1] === 'this' && ch.at.length === 3 && typeof ch.at[2] === 'string' && /^[A-Za-z_$][\w$]*$/.test(ch.at[2]) && typeof ch.value === 'string' && ch.value.startsWith('\u0000holds:in:')).map((ch) => ({ field: ch.at[2], at: JSON.parse(ch.value.slice('\u0000holds:in:'.length)) })).filter((h) => h.at.length === 1 && Number.isInteger(h.at[0]) && h.at[0] < (c.argsShown ?? c.args).length) : [];
+      const argsWas = c.argsShown;
+      if (heldThis.length) { const shownArgs = [...(c.argsShown ?? c.args)]; for (const k of new Set(heldThis.map((h) => h.at[0]))) { c.shared.defs.push(`const held_${k} = ${toSource(shownArgs[k], c.shared)};`); shownArgs[k] = { $input: `held_${k}` }; } c.argsShown = shownArgs; }
       const call = callOf(c), threw = Object.hasOwn(c.outcome, 'threw');
+      if (heldThis.length) c.argsShown = argsWas;
       const err = threw ? c.outcome.threw : null;
       const setter = memberOfCase(c, own)?.accessor === 'set' && !broken('new-test-static-and-getter');
       const made = !!memberOfCase(c, own)?.ctor; // (lane w3e) a constructor unit: the instance it builds is its outcome
       name = nameOf(threw ? `${short(call, 60)} throws` : setter ? short(call, 100) : made ? `${short(call, 80)} builds its instance` : `${short(call, 60)} -> ${short(toSource(c.outcome.returned, { defs: [], bound: c.bound }), 40)}`);
       for (const def of c.shared.defs) body.push(`    ${def}`);
       if (recv) body.push(`    ${recv}`);
+      { const a = stubs?.typed ? ': any' : ''; for (const h of heldThis) body.push(`    ((c${a}, x${a}) => { if (c instanceof Set || c instanceof WeakSet) c.add(x); else if (c instanceof Map || c instanceof WeakMap) { if (!c.has(x)) c.set(x, undefined); } else if (Array.isArray(c) && !c.includes(x)) c.push(x); })(self.${h.field}, held_${h.at[0]});`); } // (design/member-holds.md)
       // (lane hs-writer-timers) the fake clock advanced to the instant lean's clock fired its last timer. lean holds the outcome as
       // the call returned it, or as its promise settled (the value crosses the sandbox's realm then), and the receiver's fields
       // and the requests after the timers: the outcome is asserted as it comes (a promise's assertion made before the clock

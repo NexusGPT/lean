@@ -21,7 +21,7 @@ import { runTests, TEST_MODULES, ofRunner, runnerBlock, collectedBy } from './ne
 import { specOf, argsFor, HANDED_CALL } from './spec.mjs';
 import { inputsFor } from './gen.mjs';
 import { branchTable, reachTable, probeKeys, branchMarks, unitBranches, changesOf, unblockChanges, applyRecipe, SEARCH_SHARE, meetTable, meetMarks, worldMeetChanges, recipeText, MEET_TIER } from './search.mjs';
-import { setProbes, unitSecondsValue } from './run.mjs';
+import { setProbes, unitSecondsValue, HOLDS_MARK } from './run.mjs';
 import { writeNewTest, stubbedByName } from './new-test.mjs'; // (lane hs-newcode-load) stubbedByName: the writer's table of globals a test stubs by name, read by the reach walk (STUB_NAMES)
 import { netMode, denyNetwork, networkDenied, sandboxEntry } from './net-deny.mjs';
 import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
@@ -1327,6 +1327,7 @@ function ownSearch({ abs, spec, decl, declared, edgeSteps, seed, n, ms, options,
       env.trace.length = 0; env.pending.length = 0; pastLoad(env);
       const { step, inputs } = inputsOf(recipe.from, env);
       if (!applyRecipe(inputs, recipe)) return null;
+      env.inputsNow = inputs; // (design/member-holds.md) the run's inputs, where a holds change names its object (`in:`)
       if (Number.isInteger(recipe.world) && !broken('writer-full-world')) { enterWorld(env, spec, recipe.from, inputs, recipe.world); env.quietFaults = true; } // (design/writer-full-world.md) a full-world draw of the writer: every untyped read a handle, no seeded fault (the other draws fault)
       env.argPool = inputs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake);
       const shown = inputs.map((x) => render(x));
@@ -1633,11 +1634,21 @@ async function memberCall({ file, kind, spec, ctor, seed, i, step, options, ms, 
   const shown = inputs.map((x) => render(x));
   const own = () => { const o = {}; const at = base ?? self; if (!at || kind === 'static') return o; for (const k of Object.keys(at)) { try { o[k] = JSON.stringify(render(at[k])); } catch { o[k] = '?'; } } return o; };
   const before = kind === 'object' ? {} : own();
+  env.inputsNow = inputs; // (design/member-holds.md) the run's inputs, where a holds change names its object (`in:`)
+  // (design/member-holds.md) the receiver's own fields as values (a collection its constructor built is real), for the search's
+  // holds changes (run.mjs holdsChanges `own`): the members a test builds a receiver for had none. A change at `this.<field>`
+  // applies before the call, as pickUnit's holdOwn does on the pair path. LEAN_BREAK=member-holds: no field reaches holdsChanges,
+  // no change applies
+  const ownValues = () => { const at = base ?? self; if (!at || kind === 'static' || making || broken('member-holds')) return null; const o = {}; for (const k of Object.keys(at)) { try { o[k] = at[k]; } catch { /* a getter that throws holds no value */ } } return o; };
+  if (!broken('member-holds') && kind !== 'static' && !making && (base ?? self)) {
+    const at = base ?? self;
+    for (const { keys, value } of env.worldEdits?.get('this') ?? []) if (typeof value === 'string' && value.startsWith(HOLDS_MARK) && keys.length === 1 && typeof keys[0] === 'string' && Object.prototype.hasOwnProperty.call(at, keys[0])) env.holdIn(at[keys[0]], value.slice(HOLDS_MARK.length), `this.${keys[0]}`);
+  }
   handedDraws(env, spec.handedParams, { standIns: true });
   const methods = kind === 'static' || making ? null : ownCalls(env, Cls, base ?? self, name);
   let observation; try { observation = await observe({ env, unit: call }, spec, inputs, ms); } finally { methods?.done(); }
   const answers = env.answers ?? []; env.answers = null;
-  if (meets && keepAs) meets.keep(keepAs, env, Object.hasOwn(observation.outcome ?? {}, 'threw'), answers, ownFieldsOf(picked)); // (lane hs-member-search) what the call compared and did not meet, and the world changes that meet it
+  if (meets && keepAs) meets.keep(keepAs, env, Object.hasOwn(observation.outcome ?? {}, 'threw'), answers, ownFieldsOf(picked) ?? ownValues()); // (design/member-holds.md) the receiver's own fields; (lane hs-member-search) what the call compared and did not meet, and the world changes that meet it
   // the receiver's own fields after the call (`left`), and whether the call changed any of them
   const after = own(), left = {};
   for (const [k, v] of Object.entries(after)) { try { left[k] = JSON.parse(v); } catch { left[k] = { $deep: true }; } }
