@@ -222,6 +222,36 @@ export function absentMeetChanges(side, pairs) {
   }
   return out.slice(0, 2 * MEET_ABSENT);
 }
+// (the lead, design/collection-holds.md) the changes of a run's lookups that no element could meet (search.mjs
+// meetPairOf `holds`): the collection, where the world answered it (an answer itself, a field of a plain answer, a Map's
+// value: found by identity), takes the looked-up object: `{ at: ['world', path, ...keys], op: 'world', value: { $holds:
+// HOLDS_MARK + ref }`, applied by fake.mjs edited. A collection the program built itself is in no answer: no change.
+// LEAN_BREAK=collection-holds: none
+const HOLDS_PER_RUN = 4, HOLDS_WALK = 3000;
+// the change's value is a string (the search tells its changes apart by value, with Object.is): the mark, then the path
+export const HOLDS_MARK = '\u0000holds:';
+const ownOf = (side) => { try { const r = side?.state?.receiver ?? side?.unit?.receiver; return typeof r?.__own === 'function' ? r.__own() : null; } catch { return null; } };
+export function holdsChanges(env, pairs, own = null) {
+  const want = (pairs ?? []).filter((m) => m && m.holds && typeof m.ref === 'string');
+  if (!want.length || broken('collection-holds')) return [];
+  const out = [], seen = new Set();
+  const found = (p, keys, v) => { for (const m of want) if (m.holds === v && out.length < HOLDS_PER_RUN) { const k = JSON.stringify([p, keys, m.ref]); if (!seen.has(k)) { seen.add(k); out.push({ at: ['world', p, ...keys], op: 'world', value: HOLDS_MARK + m.ref, tier: MEET_TIER + 1, meet: true }); } } };
+  let visited = 0; // a bound on the walk: the world's answers can be large (a parsed tree, a module's table)
+  const walk = (p, keys, v, d) => {
+    if (!v || typeof v !== 'object' || v.__isFake || d > 3 || ++visited > HOLDS_WALK || out.length >= HOLDS_PER_RUN) return;
+    const tag = Object.prototype.toString.call(v);
+    if (tag === '[object Set]' || tag === '[object Map]' || tag === '[object WeakMap]' || tag === '[object WeakSet]' || Array.isArray(v)) found(p, keys, v);
+    if (tag === '[object Map]') { let n = 0; for (const [k, x] of Map.prototype.entries.call(v)) { if (n++ >= 8) break; if (k === null || ['string', 'number', 'boolean'].includes(typeof k)) walk(p, [...keys, { map: k }], x, d + 1); } return; }
+    if (Array.isArray(v)) { v.slice(0, 8).forEach((x, i) => walk(p, [...keys, i], x, d + 1)); return; }
+    if (tag === '[object Set]' || !isPlainValue(v)) return;
+    for (const k of Object.keys(v).slice(0, 24)) walk(p, [...keys, k], v[k], d + 1);
+  };
+  for (const [p, v] of env.cache) { if (typeof p !== 'string' || (p.startsWith('module:') && !p.includes('('))) continue; walk(p, [], v, 0); }
+  // a field the receiver's own constructor built (constructedReceiver keeps it real): the same change, at `this.<field>`,
+  // applied on the receiver before the call (unit handle, holdOwn)
+  if (own && typeof own === 'object') for (const k of Object.keys(own).slice(0, 48)) { const v = own[k]; if (v && typeof v === 'object' && !v.__isFake) found('this', [k], v); }
+  return out;
+}
 export function worldLeavesOf(env, max = 400) {
   const out = [];
   const walk = (p, keys, v, d) => {
@@ -1414,7 +1444,9 @@ export function pickUnit(exportsObj, spec, env) {
     },
     set(t, p, v) { const d = Object.getOwnPropertyDescriptor(Cls.prototype, p); if (d?.set) { d.set.call(self, v); return true; } env.record('set', `this.${String(p)}`, [render(v)]); t[p] = v; return true; },
   });
-  return { call: (args) => spec.accessor === 'get' ? self[member] : spec.accessor === 'set' ? (self[member] = args[0], undefined) : routeCall(env, Cls, member, args, spec, (a) => method.apply(self, argsFor(spec, a))), receiver: self }; // a handler runs through the guards and pipes its listed decorators registered
+  // (the lead, design/collection-holds.md) the search's `$holds` edits at `this.<field>`: a collection the constructor built takes the run's object before the call
+  const holdOwn = () => { const es = env.worldEdits?.get('this'); if (!es || broken('collection-holds')) return; for (const { keys, value } of es) if (typeof value === 'string' && value.startsWith(HOLDS_MARK) && keys.length === 1 && typeof keys[0] === 'string' && Object.prototype.hasOwnProperty.call(base, keys[0])) env.holdIn(base[keys[0]], value.slice(HOLDS_MARK.length), `this.${keys[0]}`); };
+  return { call: (args) => { holdOwn(); return spec.accessor === 'get' ? self[member] : spec.accessor === 'set' ? (self[member] = args[0], undefined) : routeCall(env, Cls, member, args, spec, (a) => method.apply(self, argsFor(spec, a))); }, receiver: self }; // a handler runs through the guards and pipes its listed decorators registered
 }
 
 // a synchronous call under the vm's watchdog: JavaScript cannot be preempted, so an unbounded loop (an input aliased
@@ -2981,7 +3013,7 @@ async function runPairOnce(opts) {
     if (!sPlan || sPlan.error || broken('w9bm-meet')) return;
     const pairs = []; for (const s of [sides.parent, sides.candidate]) for (const m of s.env.siteState.meets ?? []) if (!pairs.some((x) => Object.is(x.a, m.a) && x.at === m.at && JSON.stringify(x.bs) === JSON.stringify(m.bs))) pairs.push(m);
     const grows = broken('hs-meet-callees') ? [] : growsOf(sides.parent); // (lane hs-meet-callees) the input lists a for-of of a meet span ran over empty or absent
-    if (pairs.length || grows.length) meetsBy.set(meetKey(recipe), { pairs, grows, absent: broken('hs-meet-callees') ? [] : absentMeetChanges(sides.parent, pairs), world: worldMeetChanges(worldLeavesOf(sides.parent.env), pairs, sides.parent.env.untyped ?? new Set(), sides.parent.env.shapes?.parsed ?? null) }); // (lane hs-member-search) the parsed leaves of the world take the parser's strings too
+    if (pairs.length || grows.length) meetsBy.set(meetKey(recipe), { pairs, grows, absent: broken('hs-meet-callees') ? [] : absentMeetChanges(sides.parent, pairs), world: [...worldMeetChanges(worldLeavesOf(sides.parent.env), pairs, sides.parent.env.untyped ?? new Set(), sides.parent.env.shapes?.parsed ?? null), ...holdsChanges(sides.parent.env, pairs, ownOf(sides.parent))] }); // (lane hs-member-search) the parsed leaves of the world take the parser's strings too
     if (!broken('hs-typed-lists')) { for (const m of pairs) for (const b of [...m.bs, m.a]) if (metPool.length < 16 && b !== null && b !== undefined && ['string', 'number', 'boolean'].includes(typeof b) && !metPool.some((x) => Object.is(x, b))) metPool.push(b); const ls = worldListsOf(sides.parent.env); if (ls.length) listsBy.set(meetKey(recipe), ls); }
   };
   const hitsOf = (sides) => { const h = new Set([...sides.parent.env.siteState.hits, ...sides.candidate.env.siteState.hits]); return sPlan?.withSplits ? sPlan.withSplits(h) : h; }; // with the split targets the two sides' outcomes reach (search.mjs searchPlan, lane w9dd)

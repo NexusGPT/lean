@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { ts, loadProgram, loadProgramOptions, parseProjectConfig, topLevelFunctions, resolveFrom } from '../common.mjs';
-import { realOfSide, sandbox, pickUnit, observe as observeRun, guardedCall, workerSandbox, workerFlagsFrom, workerEnv, absentOutsideReads, scrubEnv, boundedChild, stderrCause, inUnitRun, worldLeavesOf, worldEditsOf } from './run.mjs';
+import { realOfSide, sandbox, pickUnit, observe as observeRun, guardedCall, workerSandbox, workerFlagsFrom, workerEnv, absentOutsideReads, scrubEnv, boundedChild, stderrCause, inUnitRun, worldLeavesOf, holdsChanges, worldEditsOf } from './run.mjs';
 import { guardSpawn, spawnRefusals } from './sandbox-list.mjs';
 import { Environment, BudgetError, render, programBuilt, escapeEntry, BEHAVIOURAL } from './fake.mjs';
 import { platformAnswered, platformMember } from './fakes/web/platform.mjs';
@@ -1265,12 +1265,13 @@ function callCase(call) {
 const EMPTY_LISTS_PER_RUN = 3;
 const listedPaths = (answers) => { if (broken('hs-newcode-tests-empty-list')) return []; const out = []; for (const a of answers ?? []) if (a.op === 'list' && a.size > 0 && !a.drive && typeof a.path === 'string' && !a.path.startsWith('drive#') && /[.[]/.test(a.path) && !out.includes(a.path) && out.length < EMPTY_LISTS_PER_RUN) out.push(a.path); return out; };
 const emptyListChanges = (paths) => paths.map((p) => ({ at: ['world', p], op: 'world-kind', value: 'list', tier: MEET_TIER, emptyList: true }));
+const ownFieldsOf = (picked) => { try { const r = picked?.receiver; return typeof r?.__own === 'function' ? r.__own() : null; } catch { return null; } }; // (the lead, design/collection-holds.md)
 const searchMeets = () => {
   const by = new Map(), blocks = new Map(), lists = new Map(), key = (recipe) => JSON.stringify(recipeText(recipe));
   return {
     arm(env) { env.siteState.meets = []; env.siteState.meetHeld = null; env.siteState.answered0 = env.answered.length; },
-    keep(recipe, env, threw = false, answers = null) { // answers: the run's writer record (env.answers, taken off the environment before the keep)
-      const pairs = env.siteState.meets ?? []; env.siteState.meets = null; const world = worldMeetChanges(worldLeavesOf(env), pairs, env.untyped ?? new Set(), env.shapes?.parsed ?? null); if ((pairs.length || world.length) && !this.blockOnly) by.set(key(recipe), { pairs, world }); // blockOnly: a start's own run (its unblock moves) keeps no meets: a start's meets are the draw's (startMeets), as before
+    keep(recipe, env, threw = false, answers = null, own = null) { // own: the receiver's own fields (a constructed receiver keeps them real), for holdsChanges // answers: the run's writer record (env.answers, taken off the environment before the keep)
+      const pairs = env.siteState.meets ?? []; env.siteState.meets = null; const world = [...worldMeetChanges(worldLeavesOf(env), pairs, env.untyped ?? new Set(), env.shapes?.parsed ?? null), ...holdsChanges(env, pairs, own)]; /* (the lead, design/collection-holds.md) a collection of the world or of the receiver takes the looked-up object */ if ((pairs.length || world.length) && !this.blockOnly) by.set(key(recipe), { pairs, world }); // blockOnly: a start's own run (its unblock moves) keeps no meets: a start's meets are the draw's (startMeets), as before
       if (!broken('hs-writer-reach')) blocks.set(key(recipe), { threw: !!threw, answered: env.answered.slice(env.siteState.answered0 ?? 0).map(({ path, kind, alts }) => ({ path, kind, ...(alts ? { alts } : {}) })) });
       { const ls = listedPaths(answers).filter((p) => !(recipe.changes ?? []).some((c) => c.op === 'world-kind' && c.value === 'list' && c.at[1] === p)); if (ls.length) lists.set(key(recipe), ls); }
     },
@@ -1332,7 +1333,7 @@ function ownSearch({ abs, spec, decl, declared, edgeSteps, seed, n, ms, options,
       meets.arm(env); applyWorldEdits(env, recipe); // (lane hs-member-search) the run's meet pairs recorded, the recipe's world changes applied
       const observation = await observe({ env, unit: picked }, spec, inputs, ms);
       const answers = env.answers ?? []; env.answers = null;
-      meets.keep(recipe, env, Object.hasOwn(observation.outcome, 'threw'), answers);
+      meets.keep(recipe, env, Object.hasOwn(observation.outcome, 'threw'), answers, ownFieldsOf(picked0));
       if (observation.harness) return null;
       // (lane hs-writer-reach) an input admitted only through a stand-in (lean's handle for a type it cannot read) is a
       // case of the test alone, as runNew's draw of it is (lane w9av): marked so, never a fact
@@ -1633,7 +1634,7 @@ async function memberCall({ file, kind, spec, ctor, seed, i, step, options, ms, 
   const methods = kind === 'static' || making ? null : ownCalls(env, Cls, base ?? self, name);
   let observation; try { observation = await observe({ env, unit: call }, spec, inputs, ms); } finally { methods?.done(); }
   const answers = env.answers ?? []; env.answers = null;
-  if (meets && keepAs) meets.keep(keepAs, env, Object.hasOwn(observation.outcome ?? {}, 'threw'), answers); // (lane hs-member-search) what the call compared and did not meet, and the world changes that meet it
+  if (meets && keepAs) meets.keep(keepAs, env, Object.hasOwn(observation.outcome ?? {}, 'threw'), answers, ownFieldsOf(picked)); // (lane hs-member-search) what the call compared and did not meet, and the world changes that meet it
   // the receiver's own fields after the call (`left`), and whether the call changed any of them
   const after = own(), left = {};
   for (const [k, v] of Object.entries(after)) { try { left[k] = JSON.parse(v); } catch { left[k] = { $deep: true }; } }

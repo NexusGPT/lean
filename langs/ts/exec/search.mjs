@@ -913,7 +913,9 @@ export function meetPairOf(held, v) {
     // objects the run holds (the receiver, an input's handle, an element the world answered): the world's answer at the
     // argument's path may be one of those very objects (`refs`, by their paths; worldMeetChanges `ref:`), so a lookup by
     // identity finds it, at the place the object has there. LEAN_BREAK=hs-reach-chains-object-meets: none
-    if (isHandle(v)) return objectMeetOf(v, held.keys);
+    // (the lead, design/collection-holds.md) no element is a handle the argument could be (objectMeetOf: none): the
+    // collection itself may hold the argument (`holds`: the collection, `ref`: the argument's path; run.mjs holdsChanges)
+    if (isHandle(v)) return objectMeetOf(v, held.keys) ?? (!broken('collection-holds') && held.obj && !held.has(v) ? { a: undefined, at: String(v.__fakePath), bs: [], lookup: true, holds: held.obj, ref: String(v.__fakePath) } : null);
     if (!meetPrimitive(v) || held.has(v)) return null;
     const ks = [], at = []; for (const k of held.keys) { if (meetPrimitive(k) && !Object.is(k, v) && ks.length < MEET_KEYS) ks.push(k); else if (isHandle(k) && at.length < MEET_KEYS) at.push(String(k.__fakePath)); }
     const out = [...(ks.length ? [{ a: v, bs: ks, lookup: true }] : []), ...at.map((p) => ({ a: undefined, at: p, bs: [v], lookup: true })), ...(!held.keys.length && v !== null && v !== undefined && !broken('hs-meet-callees') ? [{ a: v, bs: [], lookup: true, empty: true }] : [])]; // (lane hs-meet-callees) an empty collection: its argument is what an empty list of the world may hold (worldListChanges)
@@ -926,6 +928,10 @@ export function meetPairOf(held, v) {
   const l = held.value, handle = isHandle;
   if (handle(l) && meetPrimitive(v)) return { a: undefined, at: String(l.__fakePath), bs: [v] }; // a side the world answered as a handle: that answer may be the other side's value
   if (handle(v) && meetPrimitive(l)) return { a: undefined, at: String(v.__fakePath), bs: [l] };
+  // (the lead, design/collection-holds.md) two handles compared by identity (`editor.document !== document`): the one
+  // the world answered may be the very object on the other side, by reference, as a lookup's object meets are
+  // (worldMeetChanges `ref:`, only at a path the search may set). LEAN_BREAK=handle-identity-meets: no meet, as before
+  if (handle(l) && handle(v) && l !== v && !broken('handle-identity-meets')) return { a: undefined, at: String(v.__fakePath), bs: [], refs: [String(l.__fakePath)], into: [String(l.__fakePath)], ref: String(v.__fakePath) };
   if (!meetPrimitive(l) || !meetPrimitive(v) || Object.is(l, v)) return null;
   return { a: l, bs: [v] };
 }
@@ -1104,9 +1110,10 @@ export function meetHeld(v) {
     const tag = Object.prototype.toString.call(v);
     if (tag === '[object Map]' || tag === '[object Set]') { // the built-in methods read the internal slots, whatever realm made the collection; no code of the program runs
       const keys = []; for (const k of (tag === '[object Map]' ? Map.prototype.keys.call(v) : Set.prototype.values.call(v))) { keys.push(k); if (keys.length >= 16) break; }
-      return { collection: true, keys, has: (x) => (tag === '[object Map]' ? Map.prototype.has.call(v, x) : Set.prototype.has.call(v, x)) };
+      return { collection: true, keys, obj: v, has: (x) => (tag === '[object Map]' ? Map.prototype.has.call(v, x) : Set.prototype.has.call(v, x)) };
     }
-    if (Array.isArray(v)) { const keys = Array.prototype.slice.call(v, 0, 16); return { collection: true, keys, has: (x) => Array.prototype.includes.call(v, x) }; }
+    if (Array.isArray(v)) { const keys = Array.prototype.slice.call(v, 0, 16); return { collection: true, keys, obj: v, has: (x) => Array.prototype.includes.call(v, x) }; }
+    if ((tag === '[object WeakMap]' || tag === '[object WeakSet]') && !broken('collection-holds')) return { collection: true, keys: [], obj: v, has: (x) => { try { return tag === '[object WeakMap]' ? WeakMap.prototype.has.call(v, x) : WeakSet.prototype.has.call(v, x); } catch { return false; } } }; // (the lead, design/collection-holds.md)
   }
   return { value: v };
 }

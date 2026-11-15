@@ -123,6 +123,7 @@ export function classAnswer(env, name) {
 }
 const WELL_KNOWN = new Set(Object.getOwnPropertyNames(Symbol).map((k) => Symbol[k]).filter((s) => typeof s === 'symbol')); // the language's own protocol keys, shared by every realm
 const worldKind = (v) => (v && (typeof v === 'object' || typeof v === 'function') && v.__isFake ? 'fake' : v === null ? 'null' : v === undefined ? 'undefined' : Array.isArray(v) ? 'list' : v === '' ? 'empty' : v === 0 ? 'zero' : v === false ? 'false' : v === true ? 'true' : 'other');
+const HOLDS_MARK = '\u0000holds:'; // (the lead, design/collection-holds.md) run.mjs holdsChanges writes it: the collection holds the run's object at the path after the mark
 const entryKey = (k) => !!k && typeof k === 'object' && Object.hasOwn(k, 'map'); // (lane hs-member-search) a Map's entry among an edit's keys
 const isMap = (h) => { try { return Object.prototype.toString.call(h) === '[object Map]'; } catch { return false; } };
 export class Environment {
@@ -207,11 +208,29 @@ export class Environment {
   }
   // (lane w9bm) an answer with the search's meet changes at its path applied (search.mjs worldMeetChanges): a primitive
   // inside it (keys) or the answer itself (no keys) takes the value; a holder no longer there leaves it as it was
+  // (the lead, design/collection-holds.md) the collection `h` takes the run's object at path `ref`: a Set adds it, a list
+  // appends it, a Map (a WeakMap, a WeakSet alike) maps it to a value like its own values, a handle when it has none
+  holdIn(h, ref, path) {
+    if (!h || typeof h !== 'object' || h.__isFake) return;
+    try {
+      const x = this.held(ref), tag = Object.prototype.toString.call(h);
+      if (tag === '[object Set]') Set.prototype.add.call(h, x);
+      else if (tag === '[object WeakSet]') WeakSet.prototype.add.call(h, x);
+      else if (tag === '[object Map]') { if (!Map.prototype.has.call(h, x)) { const first = Map.prototype.values.call(h).next(); Map.prototype.set.call(h, x, first.done ? this.fake(`${path}[held]`) : first.value); } }
+      else if (tag === '[object WeakMap]') { if (!WeakMap.prototype.has.call(h, x)) WeakMap.prototype.set.call(h, x, this.fake(`${path}[held]`)); }
+      else if (Array.isArray(h) && !Array.prototype.includes.call(h, x)) Array.prototype.push.call(h, x);
+    } catch { /* a frozen collection keeps its elements; a primitive is no key of a weak collection */ }
+  }
   edited(path, v) {
     const es = this.worldEdits?.get(path);
     if (!es) return v;
     for (const { keys, value: set } of es) {
       const value = Array.isArray(set) ? set.slice() : set; // (lane hs-typed) a list the search set (search.mjs worldListChanges): a copy per run, so the unit's writes to it stay in its run
+      if (typeof set === 'string' && set.startsWith(HOLDS_MARK)) { // (the lead, design/collection-holds.md) the collection at this place holds the run's object at `ref`
+        let h = v; for (const k of keys) { if (!h || typeof h !== 'object' || h.__isFake) { h = null; break; } h = entryKey(k) ? (isMap(h) ? Map.prototype.get.call(h, k.map) : null) : h[k]; }
+        this.holdIn(h, set.slice(HOLDS_MARK.length), path);
+        continue;
+      }
       if (!keys.length) { v = value; continue; }
       // (lane hs-member-search) a key `{ map: k }` steps into a Map's entry (run.mjs worldLeavesOf); a plain key into a field or an element
       let h = v; for (const k of keys.slice(0, -1)) { if (!h || typeof h !== 'object' || h.__isFake) { h = null; break; } h = entryKey(k) ? (isMap(h) ? Map.prototype.get.call(h, k.map) : null) : h[k]; }
