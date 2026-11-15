@@ -26,6 +26,14 @@ and `$effect` keep their reading: the server form runs none of them, on any tag.
   function, another value), else what the run shows. Whether each of the 18 rows ends decided is the bench's measure.
 - A child that never calls the prop on the server is not read here: the importer's observation is the prop handed.
 
+## By hand through pr.mjs (scripts/pr-arm.sh: the immich scratch repository, the install linked, `--units` the files' units)
+
+The 7 files whose last open piece is component-browser-only: 5 now hold only decided pieces (RestoreFlowDetectInstall,
+MaintenanceBackupEntry of immich#32268; AuthSettings, auth/login/+page of immich#32194; AssetViewer of immich#31744:
+the unit's WITNESS and inert whitespace rows), 2 keep a browser-only row that is one (MaintenanceRestoreFlow and
+map/+page: a `$effect` body). The switch off on immich#32268 (same units): every one of the three files keeps its
+browser-only rows (4).
+
 ## Switch and test
 
 `LEAN_BREAK=component-handler-props`. `tests/component-handler-props.mjs` (pair sfc_svelte_component_prop: `<Btn
