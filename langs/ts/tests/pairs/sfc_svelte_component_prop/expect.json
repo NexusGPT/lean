@@ -1,0 +1,18 @@
+{
+ "why": "Lane p-components (component-handler-props): `<Btn onclick={end}>` -> `onclick={next}` on a component tag is a prop the server form hands the child (`Btn($$renderer, { onclick: next, ... })`), not a DOM listener: the line is read through the unit Step, never `component code only the browser module runs`. Under LEAN_BREAK=component-handler-props it is the browser-only ASK.",
+ "prOnly": true,
+ "pr": {
+  "link": {
+   "node_modules": "LEAN_COMPONENT_MODULES"
+  },
+  "rows": [
+   {
+    "file": "src/Step.svelte",
+    "unit": "Step",
+    "verdict": "WITNESS"
+   }
+  ],
+  "absent": [],
+  "artifacts": []
+ }
+}

@@ -162,13 +162,18 @@ function compileSvelte(c, root, rel, text) {
   // drops them. An edit whose changed columns meet one of these ranges is code only the browser runs
   const browserRanges = [];
   const BROWSER = new Set(['OnDirective', 'UseDirective', 'TransitionDirective', 'AnimateDirective', 'AttachTag', 'EventHandler', 'Action', 'Transition', 'Animation']);
+  const COMPONENT_TAGS = new Set(['Component', 'SvelteComponent', 'SvelteSelf', 'InlineComponent']), props = new Set();
   const seen = new Set();
   const visit = (n) => {
     if (!n || typeof n !== 'object' || seen.has(n)) return;
     seen.add(n);
     if (Array.isArray(n)) { n.forEach(visit); return; }
     const t = n.type, named = (x) => x && ((x.type === 'Identifier' && x.name.startsWith('$effect')) || (x.type === 'MemberExpression' && named(x.object)));
-    if (Number.isFinite(n.start) && Number.isFinite(n.end) && (BROWSER.has(t) || (t === 'Attribute' && /^on/i.test(n.name ?? '') && n.value !== true) || ((t === 'BindDirective' || t === 'Binding') && n.name === 'this') || (t === 'CallExpression' && named(n.callee)))) browserRanges.push([n.start, n.end]);
+    // (lane p-components, design/component-handler-props.md) an `on...` attribute of a component tag is a prop: the
+    // server form hands it to the child as any other prop (`Button($$renderer, { onclick: previous })`), so the importer's
+    // run reads it; only a DOM element's `on...` attribute is a listener the server drops. LEAN_BREAK=component-handler-props
+    if (COMPONENT_TAGS.has(t) && !broken('component-handler-props')) for (const a of n.attributes ?? []) if (a?.type === 'Attribute') props.add(a);
+    if (Number.isFinite(n.start) && Number.isFinite(n.end) && (BROWSER.has(t) || (t === 'Attribute' && /^on/i.test(n.name ?? '') && n.value !== true && !props.has(n)) || ((t === 'BindDirective' || t === 'Binding') && n.name === 'this') || (t === 'CallExpression' && named(n.callee)))) browserRanges.push([n.start, n.end]);
     for (const k of Object.keys(n)) if (k !== 'parent' && k !== 'metadata') visit(n[k]);
   };
   try { visit(major >= 5 ? svelte.parse(text, { modern: true }) : svelte.parse(text)); } catch { /* the compile above parsed it */ }
