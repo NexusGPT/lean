@@ -337,6 +337,62 @@ export function moduleLoadWorld(candidate) {
   out.globals = [...globals].sort();
   return out;
 }
+// ----- (lane q-runner, design/global-object-names.md) the global object by a browser's name, read at load -----
+// lean's sandbox binds `window` and `self` to its global object under every kind (run.mjs installEnvironment), as a
+// browser does; Node holds neither. A module whose load reads one of them unguarded (`window?.matchMedia?.(...)` at its
+// top level: optional chaining guards the member, not the name) loads in lean and throws `ReferenceError: window is not
+// defined` in a runner whose kind is node, before any case. Where the test runs under node, the names the unit's load
+// graph reads so are stated before the module evaluates, as lean's sandbox had them: the global object
+// (loadPreamble). The graph: the module's relative imports and those its runner's aliases or tsconfig `paths` send to a
+// file of the checkout, at most MODULE_WALK files, no installed package; a read under `typeof`, a member name, or a
+// binding a scope of the file declares is none. LEAN_BREAK=global-object-names: no name stated, as before
+export const GLOBAL_OBJECT_NAMES = new Set(['window', 'self']);
+const globalObjectSeen = new Map();
+export function globalObjectLoads(candidate, testFile, dialect) {
+  if (broken('global-object-names') || (dialect !== 'vitest' && dialect !== 'jest')) return [];
+  let kind = null; try { kind = environmentHeader(candidate, testFile, dialect)?.kind ?? environmentOf(testFile, { text: '' })?.kind ?? null; } catch { kind = null; }
+  if (kind !== 'node') return [];
+  const abs = path.resolve(candidate);
+  if (globalObjectSeen.has(abs)) return globalObjectSeen.get(abs);
+  let reading = null; try { reading = environmentOf(abs); } catch { reading = null; }
+  const cfg = ts.findConfigFile(path.dirname(abs), ts.sys.fileExists, 'tsconfig.json');
+  let options = null; if (cfg) { try { options = loadProgramOptions(abs, cfg).options; } catch { options = null; } }
+  const pathKeys = Object.keys(options?.paths ?? {});
+  const fileOf = (spec, from) => {
+    if (spec.startsWith('.')) { const base = path.resolve(path.dirname(from), spec); return [...EXTS.map((e) => base + e), ...(/\.[cm]?js$/.test(base) ? ['.ts', '.tsx', '.mts', '.cts'].map((e) => base.replace(/\.[cm]?js$/, e)) : [])].find((x) => { try { return fs.statSync(x).isFile(); } catch { return false; } }) ?? null; }
+    const a = reading ? aliasTarget(reading, spec) : null; if (a?.file) return a.file;
+    if (!options?.paths || !pathsKeyMatches(pathKeys, spec)) return null; // a package's name: no file of the checkout
+    const r = ts.resolveModuleName(spec, from, options, ts.sys).resolvedModule;
+    return r && !r.isExternalLibraryImport && !/\.d\.[cm]?ts$/.test(r.resolvedFileName) ? path.resolve(r.resolvedFileName) : null;
+  };
+  const names = new Set(), seen = new Set([abs]), queue = [abs];
+  while (queue.length && names.size < GLOBAL_OBJECT_NAMES.size) { // every name found: the rest of the graph adds none
+    const at = queue.shift(); let raw; try { raw = fs.readFileSync(at, 'utf8'); } catch { continue; }
+    if (raw.split('\n').some((l) => /(?<![.\w$])(?:window|self)(?![\w$:])/.test(l) && !/^\s*(?:\/\/|\*|\/\*)/.test(l))) { // a file no code line of which names either is not parsed: its imports are read by the scanner alone
+      const src = /\.[cm]?jsx?$/.test(at) ? flowStripped(raw, at) : raw;
+      const sf = ts.createSourceFile(at, src, ts.ScriptTarget.Latest, true, /x$/.test(at) ? ts.ScriptKind.TSX : /\.[cm]?js$/.test(at) ? ts.ScriptKind.JS : ts.ScriptKind.TS);
+      const declared = new Set(), reads = new Set();
+      const walk = (n, top) => {
+        if (ts.isTypeNode(n) || ts.isInterfaceDeclaration(n) || ts.isTypeAliasDeclaration(n) || ts.isTypeOfExpression(n)) return;
+        if (ts.isIdentifier(n) && n.parent && GLOBAL_OBJECT_NAMES.has(n.text)) {
+          const p = n.parent;
+          if ((ts.isVariableDeclaration(p) || ts.isParameter(p) || ts.isFunctionDeclaration(p) || ts.isClassDeclaration(p) || ts.isBindingElement(p) || ts.isImportClause(p) || ts.isImportSpecifier(p) || ts.isNamespaceImport(p)) && p.name === n) declared.add(n.text);
+          else if (top && !(ts.isPropertyAccessExpression(p) && p.name === n) && !((ts.isPropertyAssignment(p) || ts.isMethodDeclaration(p) || ts.isPropertyDeclaration(p)) && p.name === n) && !ts.isQualifiedName(p) && !ts.isJsxAttribute(p) && !ts.isExportSpecifier(p) && !(ts.isBindingElement(p) && p.propertyName === n)) reads.add(n.text);
+        }
+        ts.forEachChild(n, (k) => walk(k, top && !(ts.isFunctionLike(n) && n.body && k === n.body)));
+      };
+      walk(sf, true);
+      for (const x of reads) if (!declared.has(x)) names.add(x);
+    }
+    for (const { fileName: spec, pos } of ts.preProcessFile(raw, true, false).importedFiles) { // the module's imports and re-exports, a type-only one (no evaluation) left out
+      if (/(?:^|[;\n])\s*(?:import|export)\s+type\b[^;]*$/.test(raw.slice(Math.max(0, pos - 400), pos))) continue;
+      const f = fileOf(spec, at);
+      if (f && !seen.has(f) && seen.size < MODULE_WALK && !/node_modules/.test(f) && /\.[cm]?[jt]sx?$/.test(f)) { seen.add(f); queue.push(f); }
+    }
+  }
+  const out = [...names].sort(); globalObjectSeen.set(abs, out);
+  return out;
+}
 // (the lead, design/load-bound.md) the time a module's load may take in the repository's runner: the runner transforms and
 // links the module's whole graph cold inside the case, under the bound it gives a call (vitest and jest: 5 s). The one
 // place of this number. LEAN_BREAK=load-bound: the runner's own bound, as before
@@ -364,6 +420,7 @@ export function writeModuleTest({ candidate, sourceName = null, exports = [], fa
   // (lane hs-newunit-world, design/hs-newunit-world.md) what the load holds of the world, stated before the module evaluates:
   // its held globals (loadPreamble), a mock of each package the install lacks (handleStub; jest's virtual module)
   const typed = /\.[cm]?tsx?$/.test(place.file), world = moduleLoadWorld(candidate), D = dialect === 'jest' ? 'jest' : 'vi';
+  world.globals = [...world.globals, ...globalObjectLoads(candidate, place.file, dialect).filter((n) => !world.globals.includes(n))]; // (lane q-runner, design/global-object-names.md)
   const held = [...loadPreamble(world.globals, dialect, place.importFrom, typed), ...[...world.lacking].sort(([a], [b]) => (a < b ? -1 : 1)).map(([spec, names]) => handleStub(spec, names, new Set(), D, typed, false, [], true))];
   const text = dialect === 'jest' && !broken('hs-new-code-decide-jest-module-import')
     ? [...(header ? [header.line] : []), `import { describe, it, expect${held.length ? ', jest' : ''} } from '@jest/globals';`, ...(held.length ? ['', ...held, `const m = require('${place.importFrom}');`] : [`import * as m from '${place.importFrom}';`]), '',
@@ -1127,7 +1184,7 @@ export function loadPreamble(globals, dialect, importFrom, typed) {
   const names = (globals ?? []).filter((n) => typeof n === 'string' && /^[A-Za-z_$][\w$]*$/.test(n));
   if (!names.length || broken('hs-newunit-world-load-globals') || (dialect !== 'vitest' && dialect !== 'jest')) return [];
   const t = typed ? { any: ': any', map: '<PropertyKey, any>', args: ': any[]' } : { any: '', map: '', args: '' };
-  const sets = names.map((n) => `if (!(${JSON.stringify(n)} in globalThis)) ${typed ? '(globalThis as any)' : 'globalThis'}[${JSON.stringify(n)}] = handle();`).join(' ');
+  const sets = names.map((n) => `if (!(${JSON.stringify(n)} in globalThis)) ${typed ? '(globalThis as any)' : 'globalThis'}[${JSON.stringify(n)}] = ${GLOBAL_OBJECT_NAMES.has(n) && !broken('global-object-names') ? 'globalThis' : 'handle()'};`).join(' '); // (lane q-runner, design/global-object-names.md) a browser's name of the global object is the global object, as in lean's sandbox
   return [dialect === 'jest' ? `(() => { ${handleSource(t)} ${sets} })();` : `vi.hoisted(() => { ${handleSource(t)} ${sets} });`];
 }
 // (lane hs-newunit-world) jest: the unit's bindings required after the lines that must run first (the load's globals set,
@@ -2686,7 +2743,7 @@ const OBSERVED_RENDER = "const rendered = async (f) => { const { createElement }
 // resolve (moduleLoadWorld: the install lacks them, or nothing of the runner maps an undeclared one): no import of the
 // repository's own stands there, so each is mocked as the module test mocks it (handleStub, jest's virtual module) and
 // jest requires the unit after the mocks (jestRequire). LEAN_BREAK=runner-lacks: none, as before
-export function observedText({ unit, binding, defaultExport = false, importFrom, dialect, cases, inRender = false, lacking = null, typed = false }) { // `inRender` (lane p-runner-fail): each call made inside a render (hookCaller)
+export function observedText({ unit, binding, defaultExport = false, importFrom, dialect, cases, inRender = false, lacking = null, typed = false, globals = [] }) { // `inRender` (lane p-runner-fail): each call made inside a render (hookCaller)
   const d = DIALECT[dialect] ?? null;
   if (!d || !binding || broken('observed-in-runner')) return null;
   const texts = new Map();
@@ -2700,7 +2757,7 @@ export function observedText({ unit, binding, defaultExport = false, importFrom,
   const expectStyle = d.style === 'expect';
   const same = expectStyle ? 'expect(JSON.stringify(again)).toEqual(JSON.stringify(first));' : 'assert.deepStrictEqual(JSON.stringify(again), JSON.stringify(first));';
   const some = expectStyle ? "expect(first.some((o) => 'returned' in o)).toBe(true);" : "assert.ok(first.some((o) => 'returned' in o));";
-  const held = (dialect === 'vitest' || dialect === 'jest') && !broken('runner-lacks') ? [...(lacking ?? new Map())].sort(([a], [b]) => (a < b ? -1 : 1)).map(([spec, names]) => handleStub(spec, names, new Set(), dialect === 'jest' ? 'jest' : 'vi', typed, false, [], true)) : [];
+  const held = [...loadPreamble(globals, dialect, importFrom, typed), ...((dialect === 'vitest' || dialect === 'jest') && !broken('runner-lacks') ? [...(lacking ?? new Map())].sort(([a], [b]) => (a < b ? -1 : 1)).map(([spec, names]) => handleStub(spec, names, new Set(), dialect === 'jest' ? 'jest' : 'vi', typed, false, [], true)) : [])]; // (lane q-runner, design/global-object-names.md) `globals`: the global object's browser names the load reads, set first
   const vias = [{ binding, defaultExport }], head = held.length ? d.head.replace(SPY[dialect].from, SPY[dialect].to) : d.head;
   const text = [head, ...(held.length ? ['', ...held, dialect === 'jest' ? jestRequire(vias, importFrom) : importLine(vias, importFrom)] : [importLine(vias, importFrom)]), '',
     "// lean chose these inputs; the outcome is the one this repository's runner gives (lean design/observed-in-runner.md)",
@@ -2740,7 +2797,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     if (broken('observed-in-runner') || !binding || own || through || needsExport || (!!script && !broken('new-test-script'))) return null;
     const at = placeOf(candidate, unit, runner, broken('new-test-source-name') ? null : sourceName);
     if (!broken('w9dn-js-import') && /^\.[cm]?js$/.test(path.extname(candidate))) at.importFrom += path.extname(candidate);
-    const got = observedText({ unit, binding, defaultExport: exported === 'default', importFrom: at.importFrom, dialect, cases: drawn, inRender: hookCaller(candidate, unit) && rendersAt(at.file), lacking: moduleLoadWorld(candidate).lacking, typed: /\.[cm]?tsx?$/.test(at.file) }); // (lane p-runner-fail) a hook's caller is called inside a render; the packages the runner cannot resolve mocked
+    const got = observedText({ unit, binding, defaultExport: exported === 'default', importFrom: at.importFrom, dialect, cases: drawn, inRender: hookCaller(candidate, unit) && rendersAt(at.file), lacking: moduleLoadWorld(candidate).lacking, typed: /\.[cm]?tsx?$/.test(at.file), globals: globalObjectLoads(candidate, at.file, dialect) }); // (lane p-runner-fail) a hook's caller is called inside a render; the packages the runner cannot resolve mocked
     if (!got) return null;
     return { kind: 'new:proposed-test', unit, file: path.relative(dir, at.file), runner: runner ?? 'unknown (vitest dialect)', dialect, cases: 1 /* the runner's count: one case holds every input */, closed: 0, usable: 0,
       observed: { inputs: got.cases, drawn: drawn.length, instead: String(refusal?.reason ?? '').slice(0, 400), ...(got.packages ? { packages: got.packages } : {}) }, ...noteOf(), world: { asked: 0, stubs: 0, calls: 0, surfaces: [] }, text: untypedText(got.text, at.file, dialect === 'jest' && tsJestAt(candidate)) }; // (lane p-runner-fail) untypedText
@@ -2935,7 +2992,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   // test's folder (and, for lean's runner model, whose copy of the test sits beside the unit, from the unit's folder)
   // (lane hs-newunit-world, design/hs-newunit-world.md) what the unit's load held of the world: the globals lean answered
   // with a handle (new-unit.mjs hostGlobal), and the packages lean linked as handles that the install lacks (lacksInstall)
-  const loadWorld = { globals: heldGlobals ?? [], lacking: specifiers.filter((x) => ['package', 'undeclared'].includes(specifierKinds?.get?.(x)) && ((declaredUp(packageOf(x), candidate) && lacksInstall(x, candidate)) || runnerLacks(x, candidate) || !!loadsLacking(x, candidate)) && /* (lane p-runner-fail) or one no manifest declares that nothing of the runner maps (runnerLacks); otherwise a module the loader linked (fake), never a handle's path; a package a manifest declares: an undeclared specifier is one the runner can only meet through its own config (a mapper, a setup's mock), which no lean mock overrides */ !TEST_MODULES.has(x) && !TEST_MODULES.has(packageOf(x)) && !loaderModel(x)).sort() }; // a runner's own module is the runner's, never a stub
+  const loadWorld = { globals: [...(heldGlobals ?? []), ...globalObjectLoads(candidate, place.file, dialect).filter((n) => !(heldGlobals ?? []).includes(n))] /* (lane q-runner, design/global-object-names.md) */, lacking: specifiers.filter((x) => ['package', 'undeclared'].includes(specifierKinds?.get?.(x)) && ((declaredUp(packageOf(x), candidate) && lacksInstall(x, candidate)) || runnerLacks(x, candidate) || !!loadsLacking(x, candidate)) && /* (lane p-runner-fail) or one no manifest declares that nothing of the runner maps (runnerLacks); otherwise a module the loader linked (fake), never a handle's path; a package a manifest declares: an undeclared specifier is one the runner can only meet through its own config (a mapper, a setup's mock), which no lean mock overrides */ !TEST_MODULES.has(x) && !TEST_MODULES.has(packageOf(x)) && !loaderModel(x)).sort() }; // a runner's own module is the runner's, never a stub
   const textOf = (cs, { fresh = false } = {}) => { // `fresh` (lane hs-call-time-load): each case its own load of the unit
     const callers = through && !needsExport ? [...new Map(cs.map((c) => [c.via.name, c.via])).values()] : null; // (lane w9dq) no caller when the test is the unit's own
     const links = new Map(); for (const c of cs) for (const [k, v] of c.world?.graph?.load?.links ?? []) links.set(k, new Set([...(links.get(k) ?? []), ...v]));
