@@ -31,3 +31,8 @@ input literal is still configured after the literals, so its order holds.
   restate"); on, a test of 1 case, 3 of 3 statements, 2 of 2 mutants. It passes lean's runner model. Real vitest could not
   load it by hand (react is not installed in the partial checkout).
 - Synthetic `Hub.subscribe` (the test): no test → 2 cases, 3 of 3 statements, 2 of 2 mutants.
+- typescript-go#4642 async `API.runWithTemporaryFileUpdate` (the hard set's #4642~h3 unit): the Set `this.activeSnapshots`
+  that the guard reads holds the spied `cb` too (an aliased draw). With stated-collections and held-spies, the written test
+  reaches 5 of 11 statements (223, 228 added), against 3 with either switch off. Line 236 (the planted line) stays unreached:
+  the next stop is the untyped answer of the generic `this.client.apiRequest<UpdateSnapshotResponse>()`, which
+  Snapshot's constructor reads.
