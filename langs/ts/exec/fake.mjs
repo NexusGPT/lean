@@ -176,6 +176,7 @@ export class Environment {
     this.clockMillis = (this.clockMillis ?? (this.drawSeed >>> 0) % 1000000) + 1 + Math.floor(step * 17);
     this.record(op, path, args.map((x) => render(x)));
     if (this.answers && !this.loading && !broken('new-test-world')) this.answers.push({ op, path, args: args.map((x) => render(x)), clock: this.clockMillis, ...driveTag(this) }); // (lane w9al) the instant handed, before the reader's epoch
+    else if (this.loading && this.loadAnswers) this.loadAnswers.push({ op, path, clock: this.clockMillis }); // (lane p-load-world, design/load-clock.md) the instant a read of the clock at load took (new-unit.mjs loadAsk)
     return this.clockMillis;
   }
   // (lane hs-render-pure, design/hs-render-pure.md) the clock is the world's: two renders from the same state render at
@@ -344,7 +345,7 @@ export class Environment {
   record(op, path, args) {
     pastDeadline(this);
     if (isRendering()) return; // (lane hs-render-requests) a render's own reach into a fake is no request
-    const entry = withSite({ op, path, args: args ?? [], ...(this.linking ? { link: true } : {}) }, this.siteState?.current?.site); this.trace.push(entry); // (lane w9dj) `link`: the linker's read (new-unit.mjs fake: a synthetic module's exports read at link), never the program's
+    const entry = withSite({ op, path, args: args ?? [], ...(this.linking ? { link: true } : {}), ...(this.loadDrive ? { drive: true } : {}) }, this.siteState?.current?.site); this.trace.push(entry); // (lane p-load-world) `drive`: a request of a function lean's fake ran while the module loaded // (lane w9dj) `link`: the linker's read (new-unit.mjs fake: a synthetic module's exports read at link), never the program's
     if (this.loading && this.wholeLoad) loadEntries.add(entry);
     if (this.trace.length > TRACE_GUARD) this.traceGuard();
   }
@@ -577,7 +578,8 @@ export class Environment {
         // called with a real function first (a class or member decorator, a wrapper): the callee keeps what it was
         // given, so the result is undefined and the decorated class stays the class
         if (env.loading && args.length && typeof args[0] === 'function' && !args[0].__isFake) { // a wrapper or a decorator run while the module loads
-          for (const a of args) if (typeof a === 'function' && !a.__isFake && a.length <= 2 && !/^class\s/.test(Function.prototype.toString.call(a))) { try { const r = a(env.fake(`${path}#cb.arg0`), env.fake(`${path}#cb.arg1`)); if (r && typeof r.then === 'function') r.catch(() => {}); } catch (e) { env.record('callback-throw', path, [String(e && e.message)]); } }
+          env.loadDrive = (env.loadDrive ?? 0) + 1; // (lane p-load-world, design/load-drives.md) what the functions run here request is lean's drive, tagged on the trace (record `drive`)
+          try { for (const a of args) if (typeof a === 'function' && !a.__isFake && a.length <= 2 && !/^class\s/.test(Function.prototype.toString.call(a))) { try { const r = a(env.fake(`${path}#cb.arg0`), env.fake(`${path}#cb.arg1`)); if (r && typeof r.then === 'function') r.catch(() => {}); } catch (e) { env.record('callback-throw', path, [String(e && e.message)]); } } } finally { env.loadDrive--; }
           // the result is a callable fake: a decorator factory's product can be applied by __param, and the loader's
           // own __decorate never lets a decorator's result replace the class
         }

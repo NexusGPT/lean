@@ -843,6 +843,12 @@ export const MECHANISMS = {
   'check-reason-kept': 'pr.mjs checkReason: a row whose lane A has no detail and lane B no reason drops the reason check.mjs gave (`interface: ...`), so an ASK row has none (the checker\'s proof/no-verdict), as before lane p-reach-load (design/interface-return-witness.md; tests/interface-return-witness.mjs)',
   'callback-capture': 'exec/new-unit.mjs callbackCapture: the new-unit loader captures no instance of a callback unit (a function handed to a module-level call), so every callback unit of a file the PR adds is `unit <name> not callable`, as before lane p-reach-load (design/callback-capture.md; tests/callback-capture.mjs)',
   'meta-env-runner': 'exec/new-unit.mjs metaEnvOf: import.meta.env is build-injected under vitest too, so a new unit that reads it throws on every input (ASK build-injected env, or threw on every drawn input), as before lane p-reach-load (design/meta-env-runner.md; tests/meta-env-runner.mjs)',
+  // lane p-load-world (design/load-drives.md; tests/load-drives.mjs)
+  'load-drives': 'exec/new-unit.mjs loadDrive (exec/fake.mjs record `drive`): what a function the module hands a package\'s call while it loads asks, run by lean\'s fake at the call (a zod refine reading the clock, a listener reading its message, a forwardRef render calling hooks), is the module\'s load: it names the load and closes the load stubs (`the load stubs are closed by: new Date, callback-throw module:zod.object()#33.superRefine`), as before',
+  // lane p-load-world (design/load-clock.md; tests/load-clock.mjs)
+  'load-clock': 'exec/new-unit.mjs loadClock + exec/new-test.mjs stubsOf load (exec/fake.mjs clock `loadAnswers`): a module constant made from the clock at load (`DATE: new Date()`) closes the load stubs (`the load stubs are closed by: new Date`) and no test is written for a unit that reaches it, as before',
+  // lane p-load-world (design/held-global-loads.md; tests/held-global-loads.mjs)
+  'held-global-loads': 'exec/new-unit.mjs heldNavigation + exec/new-test.mjs loadsOf: what the load asks below a global lean held as a handle and the test states by its preamble (`get global:chrome.runtime.onMessage`, `call global:chrome.runtime.onMessage.addListener`) closes the load stubs, so a unit of a browser extension\'s module is refused for its load, as before',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';

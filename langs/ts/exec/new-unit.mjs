@@ -22,6 +22,7 @@ import { specOf, argsFor, HANDED_CALL } from './spec.mjs';
 import { inputsFor } from './gen.mjs';
 import { branchTable, reachTable, probeKeys, branchMarks, unitBranches, changesOf, unblockChanges, applyRecipe, SEARCH_SHARE, meetTable, meetMarks, worldMeetChanges, recipeText, MEET_TIER } from './search.mjs';
 import { setProbes, unitSecondsValue } from './run.mjs';
+import { CLOCK_EPOCH } from './record.mjs'; // (lane p-load-world) the epoch lean's clock readings start from (load-clock)
 import { writeNewTest, stubbedByName, stageClock } from './new-test.mjs'; // (lane hs-newcode-load) stubbedByName: the writer's table of globals a test stubs by name, read by the reach walk (STUB_NAMES)
 import { netMode, denyNetwork, networkDenied, sandboxEntry } from './net-deny.mjs';
 import { artifactClass } from '../ci/ledger.mjs'; // (lane p-reach-load) a file is a test only when its module scope registers cases
@@ -1322,7 +1323,7 @@ function caseRecord({ i, step, shown, env, observation, decl, threw, thenable, s
   // (lane w9do) what this input's own load answered that a test restates at load, and what closed its load stubs: each
   // input loads the module afresh, under its own draws (new-test.mjs loadsOf, stubsOf)
   const ask = graph?.load && env.lastLoad ? env.lastLoad.ask : null;
-  return withDriveReach(env, newProbes, { i, step, ...(ask && (ask.answers.length || ask.closed.length || ask.made?.length) ? { load: { answers: ask.answers, closed: ask.closed, ...(ask.made?.length ? { made: ask.made } : {}) } } : {}), args: shown, reached: newProbes ? newProbes.statements.filter((t) => env.siteState.hits?.has(t)) : null, taken: newProbes && env.siteState.hits ? [...env.siteState.hits].filter((h) => !newProbes.statements.includes(h)) : null, outcome: threw ? { threw: render(observation.raw?.threw), declared: !!declaredThrow(decl, observation.raw?.threw) } : { returned: observation.drives?.length ? observation.outcome.returned : render(observation.raw?.returned) }, drives: drivesOf(observation.drives, env), ...(callbacks?.length ? { callbacks } : {}), thenable, sync,
+  return withDriveReach(env, newProbes, { i, step, ...(ask && (ask.answers.length || ask.closed.length || ask.made?.length || ask.globals?.length) ? { load: { answers: ask.answers, closed: ask.closed, ...(ask.made?.length ? { made: ask.made } : {}), ...(ask.globals?.length ? { globals: ask.globals } : {}) } } : {}), args: shown, reached: newProbes ? newProbes.statements.filter((t) => env.siteState.hits?.has(t)) : null, taken: newProbes && env.siteState.hits ? [...env.siteState.hits].filter((h) => !newProbes.statements.includes(h)) : null, outcome: threw ? { threw: render(observation.raw?.threw), declared: !!declaredThrow(decl, observation.raw?.threw) } : { returned: observation.drives?.length ? observation.outcome.returned : render(observation.raw?.returned) }, drives: drivesOf(observation.drives, env), ...(callbacks?.length ? { callbacks } : {}), thenable, sync,
     ...(world.length || answers.length || requests.length ? { world: { answers, trace: requests.map(({ op, path: p, args }) => ({ op, path: p, args })), pending: [...observation.pending.map((x) => x.op), ...(observation.drives ?? []).flatMap((d) => (Array.isArray(d.pending) ? d.pending.map((x) => x?.op ?? 'pending') : d.pending ? ['pending'] : []))], graph, ...((t) => (t ? { timers: t } : {}))(timersOf(env, observation, requests)), ...(observation.drives?.length && !broken('hs-world-callbacks') ? { driveSpans: observation.drives.map((d) => ({ fn: d.$fn, n: requestsOf({ drives: [d] }).length, pending: Array.isArray(d.pending) ? d.pending.length : d.pending ? 1 : 0 })) } : {}) } } : {}) }); // (lane hs-newcode-callbacks) each drive's requests and armed work, in requestsOf's order: a drive set aside takes them with it
 }
 // the case of an admitted call, or null when the call asked the world and is no case. A call that asked the world is a
@@ -2105,11 +2106,22 @@ const decoratorEntry = (t, loaded) => {
   for (const a of d) if (a.startsWith(`${t.path}()#`) && /^\d+$/.test(a.slice(t.path.length + 3))) return true;
   return false;
 };
+// (lane p-load-world, design/load-drives.md) a function the module hands a package's call while it loads (a validator
+// `z.string().refine((v) => new Date(v) <= new Date())`, a listener `chrome.runtime.onMessage.addListener(fn)`, a component
+// `React.forwardRef((props, ref) => ...)`) is run once by lean's fake at the call, on handles of the world (fake.mjs request,
+// the trace's `drive`), so the requests it makes are lean's drive, not the module's load: the package itself does not run
+// it while the module loads (a refine runs when a value is parsed, a listener when a message comes, a render when React
+// renders), nor does the test's stub of the package (handleStub's handle runs no function it is handed). Such a request
+// is no question of the load: it neither names the load nor closes the load stubs. A write on the world inside it (a set,
+// a define, a delete) is a change the world keeps, and stays one, as before. LEAN_BREAK=load-drives: every request of a
+// load-time drive is the load's, as before
+const DRIVE_WRITES = new Set(['set', 'define', 'delete']);
+const loadDrive = (t) => !!t.drive && !DRIVE_WRITES.has(t.op) && !broken('load-drives');
 function loadReads(loaded, faked, heritage = null) {
   const linkReads = new Set(), out = [];
   for (const t of loaded.loadTrace ?? []) {
     const { op, path: p } = t;
-    if (linkerOrRunner(t, loaded)) continue;
+    if (linkerOrRunner(t, loaded) || loadDrive(t)) continue;
     if (decoratorEntry(t, loaded)) continue;
     if (heritage?.size && op === 'get' && p.endsWith('.prototype') && heritage.has(p.slice(0, -'.prototype'.length))) continue; // (lane hs-newunit-world4) the engine's read of an extended fake class (heritagePaths)
     if (!broken('w9ek-console-load') && consoleRequest(op, p)) continue; // (lane w9ek) the console is the platform's: loading asked the world nothing by it
@@ -2590,10 +2602,45 @@ const processListener = (op, p) => (op === 'get' || op === 'call') && PROCESS_LI
 // the load stubs nor marks the handle as one the load asked something of (`atLoad`). A write of a function (a handler the
 // world may call) or of a value holding a handle, and a write anywhere else (a global, the process), close them as before.
 // LEAN_BREAK=load-made-writes: every write closes the load stubs, as before
-const madeWrite = (t, made) => t.op === 'set' && !broken('load-made-writes') && plainValue(t.args?.[0]) && made.some((m) => BELOW_HANDLE.some((x) => t.path.startsWith(`${m.path}${x}`)));
+// (lane p-load-world) a value that is itself a read of a faked package (`Toast.displayName = Primitive.Viewport.displayName`,
+// lean's handle `module:<spec>.Viewport.displayName`) is the package stub's handle in the test: restated as a plain value is
+const stubbedValue = (v, faked) => !!v && typeof v === 'object' && typeof v.$fake === 'string' && Object.keys(v).length === 1 && !!faked && [...faked].some((f) => v.$fake.startsWith(`module:${f}.`));
+const madeWrite = (t, made, faked = null) => t.op === 'set' && !broken('load-made-writes') && (plainValue(t.args?.[0]) || stubbedValue(t.args?.[0], faked)) && made.some((m) => BELOW_HANDLE.some((x) => t.path.startsWith(`${m.path}${x}`)));
+// (lane p-load-world, design/load-clock.md) a module that reads the clock while it loads (`DATE: new Date()` in a module
+// constant, `const startedAt = Date.now()`) holds lean's instant, which no stub restates: the read closed the load stubs.
+// The runner's fake clock restates it as the environment variables are restated (w9do rule 2): the test sets the system
+// time to lean's instant (CLOCK_EPOCH + the clock's reading at load, fake.mjs clock `loadAnswers`) before it imports the
+// unit and puts the real clock back once it has (new-test.mjs stubsOf `load`). Only a load that read the clock once (one
+// `new Date()` or `Date.now()` of its own: a read inside a load-time drive, lean's alone (load-drives), is not the test's):
+// two reads took two instants, which a frozen clock does not give. LEAN_BREAK=load-clock: the read closes the load stubs, as before
+const clockRead = (t) => (t.op === 'new' && t.path === 'Date' && !(t.args ?? []).length) || (t.op === 'call' && t.path === 'Date.now');
+function loadClock(loaded, trace) {
+  if (broken('load-clock') || broken('w9do-load-answers')) return null;
+  const all = (loaded.loadTrace ?? []).filter(clockRead), took = (loaded.loadAnswers ?? []).filter((a) => a.clock !== undefined);
+  const own = trace.filter(clockRead); if (own.length !== 1 || all.length !== took.length) return null;
+  return { kind: 'clock', value: CLOCK_EPOCH + took[all.indexOf(own[0])].clock }; // the k-th read took the k-th instant; a drive's read (load-drives) is not the test's
+}
+// (lane p-load-world, design/held-global-loads.md) a global no scope declares that the load read (a browser extension's
+// `chrome`, a bundler-injected `__APP_CONFIG__`) is answered by lean's handle (loadCandidate hostGlobal, `heldGlobals`), and
+// the test states the same handle before the unit's module evaluates where the runner holds no value of that name
+// (new-test.mjs loadPreamble, lane hs-newunit-world). What the load asks below it (`get global:chrome.runtime.onMessage`,
+// `call global:chrome.runtime.onMessage.addListener`) is then the preamble's handle's, as what it asks of a faked package
+// is the package stub's: neither a closer nor an answer. A write on it (set, define, delete) and a request of any other
+// global close the load stubs as before; so does a held global under node:test and mocha (no preamble: new-test.mjs loadsOf).
+// LEAN_BREAK=held-global-loads: every request of a held global closes the load stubs, as before
+const HELD_OPS = new Set(['get', 'call', 'new']);
+function heldNavigation(t, held) {
+  if (broken('held-global-loads') || !held.size || !HELD_OPS.has(t.op)) return null;
+  const m = /^global:([A-Za-z_$][\w$]*)(?:$|[.#(])/.exec(t.path);
+  return m && held.has(m[1]) ? m[1] : null;
+}
 function loadAsk(loaded, faked) {
   const linkReads = new Set(), specs = new Set(), modelled = new Set(loaded.modelled ?? []), closed = new Set(), answers = new Map(), made = [], counts = new Map(); // (lane hs-load-closers-2) `made`: the handles the load's calls and constructions of a package member answered
-  const trace = (loaded.loadTrace ?? []).filter((t) => !linkerOrRunner(t, loaded)); // (lane w9dj) the linker's read, the runner's surface: no request of the program
+  const whole = (loaded.loadTrace ?? []).filter((t) => !linkerOrRunner(t, loaded)), trace = whole.filter((t) => !loadDrive(t)); // (lane w9dj) the linker's read, the runner's surface: no request of the program; (lane p-load-world) nor a load-time drive's
+  // (lane p-load-world, design/load-drives.md) a handle is named by the count of every call of its path the fake answered,
+  // a load-time drive's among them (`whole`), and a handle a drive made is one too: a plain value written on it is no question
+  const nth = new Map(), seen = new Map(), driveMade = [];
+  for (const t of whole) if (t.op === 'call' || t.op === 'new') { const n = (seen.get(`${t.op} ${t.path}`) ?? 0) + 1; seen.set(`${t.op} ${t.path}`, n); nth.set(t, n); if (loadDrive(t)) driveMade.push({ path: t.op === 'new' ? `new ${t.path}#${n}` : `${t.path}()#${n}` }); }
   const restated = (t, k) => {
     if (broken('w9do-load-answers') || t.op !== 'get') return null;
     const shown = (loaded.loadAnswers ?? []).filter((a) => a.path === t.path).map((a) => a.shown?.returns);
@@ -2606,19 +2653,23 @@ function loadAsk(loaded, faked) {
     const m = memberStub({ op: 'get', path: t.path }) ?? platformMember({ op: 'get', path: t.path }); // (lane hs-world-globals, design/hs-world-globals.md) a platform object's member typed a primitive (`navigator.userAgent`), defined on the runner's object before the import
     return m && plainValue(v) ? { kind: 'member', global: m.global, member: m.member, value: v } : null;
   };
+  const clock = loadClock(loaded, trace); // (lane p-load-world) the one instant the load read of the clock, restated
+  const held = new Set(loaded.heldGlobals ?? []), globals = new Set(); // (lane p-load-world, design/held-global-loads.md)
   trace.forEach((t, k) => {
     const { op, path: p } = t;
+    if (clock && clockRead(t)) { answers.set('clock', clock); return; }
     if (!broken('w9ek-console-load') && consoleRequest(op, p)) return; // (lane w9ek) the console is the platform's: neither a closer nor an answer
     if (processListener(op, p)) return;
     const spec = modelled.has(p) ? null : [...faked].filter((f) => p === `module:${f}` || p.startsWith(`module:${f}.`)).sort((a, b) => b.length - a.length)[0];
     if (!spec) { // a behavioural fake answered it (a file read, the process), or no module the run linked did: a value no handle stub restates, unless the test restates the read
+      const g = heldNavigation(t, held); if (g) { globals.add(g); return; } // (lane p-load-world) a global the load held a handle for: the preamble's handle
       const r = restated(t, k);
       if (!r) closed.add(`${op} ${p}`); else if (!r.nav) answers.set(r.kind === 'env' ? `env:${r.name}` : `member:${r.global}.${r.member}`, r);
       return;
     }
     if (broken('w9dj-link-reads') && op === 'get' && !p.slice(`module:${spec}.`.length).includes('.') && !linkReads.has(p)) { linkReads.add(p); return; }
     const listed = op === 'keys' && !broken('hs-load-closers-2-keys') && p.startsWith(`module:${spec}.`); // (lane hs-load-closers-2, design/hs-load-closers-2-keys.md) a key listing of a member of the package: the stub's handle lists none, as lean's handle does (new-test.mjs stubbedMember)
-    if (madeWrite(t, made)) return; // (lane p-load-world) a plain value written on a handle the load made: no question
+    if (madeWrite(t, made, faked) || madeWrite(t, driveMade, faked)) return; // (lane p-load-world) a plain value written on a handle the load made: no question
     if (op !== 'get' && op !== 'call' && op !== 'new' && !listed) { closed.add(`${op} ${p}`); return; } // a write, a listing of the namespace, a fault: the stub restates no such answer
     specs.add(spec);
     // (lane hs-load-closers-2, design/hs-load-closers-2-load-made.md) a named member of the package called or constructed at
@@ -2626,12 +2677,12 @@ function loadAsk(loaded, faked) {
     // binding may hold (`const store = new Store()`). `atLoad`: the load itself asked something of it
     const member = p.slice(`module:${spec}.`.length);
     if ((op === 'call' || op === 'new') && p.startsWith(`module:${spec}.`) && /^[A-Za-z_$][\w$]*$/.test(member) && !broken('hs-load-closers-2-load-made')) {
-      const n = (counts.get(`${op} ${p}`) ?? 0) + 1; counts.set(`${op} ${p}`, n);
+      const n = broken('load-drives') ? (counts.get(`${op} ${p}`) ?? 0) + 1 : nth.get(t); counts.set(`${op} ${p}`, n); // (lane p-load-world) the fake's own count (`nth`), a drive's calls of the path counted
       const handle = op === 'new' ? `new ${p}#${n}` : `${p}()#${n}`;
       made.push({ path: handle, spec, member, ctor: op === 'new', atLoad: trace.slice(k + 1).some((b) => BELOW_HANDLE.some((x) => b.path.startsWith(`${handle}${x}`)) && !madeWrite(b, [{ path: handle }])) });
     }
   });
-  return { specs: closed.size ? null : [...specs], closed: [...closed], answers: [...answers.values()], made };
+  return { specs: closed.size ? null : [...specs], closed: [...closed], answers: [...answers.values()], made, globals: [...globals] };
 }
 // a value a test writes as itself: a primitive, or a list or record of them (no handle of lean's world, no function)
 const BELOW_HANDLE = ['.', '(', '#', '[', '<']; // a request on a handle or below it, by its path
