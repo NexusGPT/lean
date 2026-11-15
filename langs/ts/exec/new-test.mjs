@@ -292,7 +292,7 @@ function declaredUp(name, from) {
   }
 }
 export function moduleLoadWorld(candidate) {
-  const out = { globals: [], lacking: new Map() };
+  const out = { globals: [], lacking: new Map(), held: new Map() };
   if (broken('hs-newunit-world-load-globals') && broken('hs-newunit-world-absent-packages')) return out;
   const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
   const src0 = read(candidate); if (src0 === null) return out;
@@ -328,6 +328,7 @@ export function moduleLoadWorld(candidate) {
         if (f && !seen.has(f) && seen.size < MODULE_WALK && !/node_modules/.test(f)) { seen.add(f); queue.push(f); }
         continue;
       }
+      if (!TEST_MODULES.has(spec) && !TEST_MODULES.has(packageOf(spec)) && !loaderModel(spec) && heldUndeclaredAt(spec, at)) { const names = out.held.get(spec) ?? new Set(); out.held.set(spec, names); const nb = ts.isImportDeclaration(st) ? st.importClause?.namedBindings : null; if (nb && ts.isNamedImports(nb)) for (const e of nb.elements) if (!e.isTypeOnly) names.add((e.propertyName ?? e.name).text); continue; } // (lane q-runner, design/held-undeclared.md) a module lean's loader held as a handle: the module test's (`held`), not the observed form's
       if (TEST_MODULES.has(spec) || TEST_MODULES.has(packageOf(spec)) || loaderModel(spec) || (!lacksInstall(spec, at) && !loadsLacking(spec, at)) || (lacksInstall(spec, at) && !declaredUp(packageOf(spec), at) && !runnerLacks(spec, at))) continue; // (lane p-runner-fail) or an installed package whose load requires one the runner lacks (loadsLacking) // a runner's own module is the runner's
       const names = out.lacking.get(spec) ?? new Set(); out.lacking.set(spec, names);
       const nb = ts.isImportDeclaration(st) ? st.importClause?.namedBindings : null;
@@ -393,6 +394,51 @@ export function globalObjectLoads(candidate, testFile, dialect) {
   const out = [...names].sort(); globalObjectSeen.set(abs, out);
   return out;
 }
+// ----- (lane q-runner, design/held-undeclared.md) a repository module lean's loader held as a handle is the writer's handle -----
+// An `undeclared` specifier (no manifest declares it, no install holds it, and lean's loader reads no file for it: a
+// workspace's own package path `react-client/src/ReactFlightClient`, a framework's alias `$lib/queries/client` its
+// plugin sets) is linked by lean's loader as a handle (new-unit.mjs: kind undeclared): every case's expected value is
+// what the unit gives with that handle in place. The repository's runner maps such a specifier to its real file (a
+// moduleNameMapper, a plugin's alias), whose load then runs in the test and not in lean: a renderer fork that throws at
+// evaluation ("This module must be shimmed by a specific renderer"), a module whose load calls a member the test mocks
+// bare (`Cannot destructure property 'queryKey' of 'undefined'`). The writer mocks it as lean held it: lean's handle for
+// every name its importers bind (handleStub, jest's virtual module), as a package the install lacks. The observed form
+// keeps the repository's own module (its outcome is the runner's, not lean's). LEAN_BREAK=held-undeclared: unmocked, as before
+export const heldUndeclared = (spec, kinds, from = null) => !broken('held-undeclared') && (kinds?.get?.(spec) === 'undeclared' || (kinds?.get?.(spec) === 'package' && !!from && workspaceSource(spec, from))) && !(from && runnerStates(spec, from));
+// a setup file the runner loads before every test names the specifier itself (a setup's `vi.mock('x')`): the runner's
+// answer stands, as runnerLacks leaves it (the configuration naming it maps it, which is the case above)
+export function runnerStates(spec, from) {
+  let reading = null; try { reading = environmentOf(path.resolve(from)); } catch { return false; }
+  const quoted = new RegExp(`['"\`]${escapeRe(spec)}['"\`]`);
+  for (const f of (reading?.setup ?? []).map((x) => x.file).filter(Boolean)) { let t = ''; try { t = fs.readFileSync(f, 'utf8'); } catch { t = ''; } if (quoted.test(t)) return true; }
+  return false;
+}
+// a package whose install entry is a workspace's link to the checkout's own source (yarn and npm workspaces: a symlink whose
+// target holds no `node_modules` segment), not a published package: the repository's own module, which lean held as a
+// handle at load as it holds any package. Read by lstat and readlink, as lean's workers run under Node's permission model
+// (a realpath of a linked install is refused there)
+export function workspaceSource(spec, from) {
+  if (typeof spec !== 'string' || spec.startsWith('.') || isBuiltin(spec)) return false;
+  const name = packageOf(spec);
+  for (let d = path.dirname(path.resolve(from)); ; d = path.dirname(d)) {
+    const at = path.join(d, 'node_modules', name);
+    let st = null; try { st = fs.lstatSync(at); } catch { st = null; }
+    if (st) { if (!st.isSymbolicLink()) return false; let t = ''; try { t = fs.readlinkSync(at); } catch { return false; } return !path.resolve(path.dirname(at), t).split(path.sep).includes('node_modules'); }
+    if (path.dirname(d) === d) return false;
+  }
+}
+// the module test's reading of the same shape, with no loader's kinds at hand: a bare specifier no manifest declares and no
+// install holds that something of the runner maps (runnerLacks false: an alias, a mapper, the config's or a setup's text)
+// and that lean's own reading sends to no file of the checkout (the runner's config aliases lean reads, tsconfig `paths`)
+export function heldUndeclaredAt(spec, at) {
+  if (broken('held-undeclared') || typeof spec !== 'string' || !/^(?:@[\w.$~-]+\/)?[\w.$~-]+(?:\/.*)?$/.test(spec) || isBuiltin(spec) || declaredUp(packageOf(spec), at) || runnerLacks(spec, at) || runnerStates(spec, at)) return false;
+  for (let d = path.dirname(path.resolve(at)); ; d = path.dirname(d)) { if (fs.existsSync(path.join(d, 'node_modules', packageOf(spec)))) return false; if (path.dirname(d) === d) break; } // an install holds it: a package, the install's
+  let reading = null; try { reading = environmentOf(path.resolve(at)); } catch { reading = null; }
+  if (reading && aliasTarget(reading, spec)?.file) return false;
+  const cfg = ts.findConfigFile(path.dirname(path.resolve(at)), ts.sys.fileExists, 'tsconfig.json');
+  if (cfg) { let options = null; try { options = loadProgramOptions(path.resolve(at), cfg).options; } catch { options = null; } if (options?.paths && pathsKeyMatches(Object.keys(options.paths), spec)) { const r = ts.resolveModuleName(spec, path.resolve(at), options, ts.sys).resolvedModule; if (r && !r.isExternalLibraryImport) return false; } }
+  return true;
+}
 // (the lead, design/load-bound.md) the time a module's load may take in the repository's runner: the runner transforms and
 // links the module's whole graph cold inside the case, under the bound it gives a call (vitest and jest: 5 s). The one
 // place of this number. LEAN_BREAK=load-bound: the runner's own bound, as before
@@ -421,6 +467,7 @@ export function writeModuleTest({ candidate, sourceName = null, exports = [], fa
   // its held globals (loadPreamble), a mock of each package the install lacks (handleStub; jest's virtual module)
   const typed = /\.[cm]?tsx?$/.test(place.file), world = moduleLoadWorld(candidate), D = dialect === 'jest' ? 'jest' : 'vi';
   world.globals = [...world.globals, ...globalObjectLoads(candidate, place.file, dialect).filter((n) => !world.globals.includes(n))]; // (lane q-runner, design/global-object-names.md)
+  for (const [spec, names] of world.held) if (!world.lacking.has(spec)) world.lacking.set(spec, names); // (lane q-runner, design/held-undeclared.md)
   const held = [...loadPreamble(world.globals, dialect, place.importFrom, typed), ...[...world.lacking].sort(([a], [b]) => (a < b ? -1 : 1)).map(([spec, names]) => handleStub(spec, names, new Set(), D, typed, false, [], true))];
   const text = dialect === 'jest' && !broken('hs-new-code-decide-jest-module-import')
     ? [...(header ? [header.line] : []), `import { describe, it, expect${held.length ? ', jest' : ''} } from '@jest/globals';`, ...(held.length ? ['', ...held, `const m = require('${place.importFrom}');`] : [`import * as m from '${place.importFrom}';`]), '',
@@ -2992,7 +3039,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   // test's folder (and, for lean's runner model, whose copy of the test sits beside the unit, from the unit's folder)
   // (lane hs-newunit-world, design/hs-newunit-world.md) what the unit's load held of the world: the globals lean answered
   // with a handle (new-unit.mjs hostGlobal), and the packages lean linked as handles that the install lacks (lacksInstall)
-  const loadWorld = { globals: [...(heldGlobals ?? []), ...globalObjectLoads(candidate, place.file, dialect).filter((n) => !(heldGlobals ?? []).includes(n))] /* (lane q-runner, design/global-object-names.md) */, lacking: specifiers.filter((x) => ['package', 'undeclared'].includes(specifierKinds?.get?.(x)) && ((declaredUp(packageOf(x), candidate) && lacksInstall(x, candidate)) || runnerLacks(x, candidate) || !!loadsLacking(x, candidate)) && /* (lane p-runner-fail) or one no manifest declares that nothing of the runner maps (runnerLacks); otherwise a module the loader linked (fake), never a handle's path; a package a manifest declares: an undeclared specifier is one the runner can only meet through its own config (a mapper, a setup's mock), which no lean mock overrides */ !TEST_MODULES.has(x) && !TEST_MODULES.has(packageOf(x)) && !loaderModel(x)).sort() }; // a runner's own module is the runner's, never a stub
+  const loadWorld = { globals: [...(heldGlobals ?? []), ...globalObjectLoads(candidate, place.file, dialect).filter((n) => !(heldGlobals ?? []).includes(n))] /* (lane q-runner, design/global-object-names.md) */, lacking: specifiers.filter((x) => ['package', 'undeclared'].includes(specifierKinds?.get?.(x)) && ((declaredUp(packageOf(x), candidate) && lacksInstall(x, candidate)) || runnerLacks(x, candidate) || !!loadsLacking(x, candidate) || heldUndeclared(x, specifierKinds, candidate)) && /* (lane q-runner, design/held-undeclared.md) or a repository module lean's loader held as a handle */ /* (lane p-runner-fail) or one no manifest declares that nothing of the runner maps (runnerLacks); otherwise a module the loader linked (fake), never a handle's path; a package a manifest declares: an undeclared specifier is one the runner can only meet through its own config (a mapper, a setup's mock), which no lean mock overrides */ !TEST_MODULES.has(x) && !TEST_MODULES.has(packageOf(x)) && !loaderModel(x)).sort() }; // a runner's own module is the runner's, never a stub
   const textOf = (cs, { fresh = false } = {}) => { // `fresh` (lane hs-call-time-load): each case its own load of the unit
     const callers = through && !needsExport ? [...new Map(cs.map((c) => [c.via.name, c.via])).values()] : null; // (lane w9dq) no caller when the test is the unit's own
     const links = new Map(); for (const c of cs) for (const [k, v] of c.world?.graph?.load?.links ?? []) links.set(k, new Set([...(links.get(k) ?? []), ...v]));
