@@ -33,13 +33,22 @@ typescript-go#3516 (two-commit repo of `_extension` at the PR's base and head, t
 | text | base 5e72b5803f in real vitest 4.1.11 | this change |
 |---|---|---|
 | util.ts resolveTsdkPathToExe (observed form) | `Cannot find package 'vscode'` | 1 passed |
-| client.ts Client.get_serverPid | `Cannot find package 'vscode'` | `Cannot find module 'vscode'` (vscode-languageclient's own `require`, below) |
+| client.ts Client.get_serverPid | `Cannot find package 'vscode'` | 2 passed (with loadsLacking; `Cannot find module 'vscode'` with runner-lacks alone) |
+
+## The rule's second part: a package whose load requires one the runner lacks (`loadsLacking`)
+
+The runner loads an installed package through Node, outside its module mocks: vscode-languageclient's `lib/node/main.js`
+does `require("vscode")` at its top level, and the import of the unit fails (`Cannot find module 'vscode'`) whatever mock
+of `vscode` the test writes. `loadsLacking(spec, file)` reads the package's files: its entry as its manifest names it
+(`exports` under node, require, default; else `main`), the relative files its load requires (at most 80), and a top-level
+`require` of a bare name (outside every function body and every `try`: a lazy or a guarded require is no load failure)
+that no install holds and that is no builtin. Such a package is mocked as a lacking one. The manifest is read with the
+paths as given: lean's workers run under Node's permission model, where `createRequire().resolve` realpaths a linked
+install outside the allowed folders and is refused. Switch `LEAN_BREAK=runner-lacks-required`; pair
+new_unit_host_required (a require two files down, and a guarded one that is not mocked).
 
 ## Limits
 
-- A package an installed package `require`s itself (vscode-languageclient's `require('vscode')`): Node loads the
-  installed package outside the runner's mocks; the mock of `vscode` does not reach it (a next rule: the requiring
-  package mocked too).
 - An alias whose target the checkout lacks (a generated folder: cline's `@shared/proto/*`, 7 files): no mock form
   passes in vitest (the alias rewrites the import and the mock alike, tried: raw, absolute, relative, with extension).
   The checkout needs the build step that writes it: a checker matter, not the test's text.
@@ -47,5 +56,5 @@ typescript-go#3516 (two-commit repo of `_extension` at the PR's base and head, t
 
 ## Switch
 
-`LEAN_BREAK=runner-lacks`. Test: `tests/runner-lacks.mjs` (pairs new_unit_host_package, _jest, _setup; 14 checks, 6
-fail under `--break`).
+`LEAN_BREAK=runner-lacks` and `LEAN_BREAK=runner-lacks-required`. Test: `tests/runner-lacks.mjs` (pairs
+new_unit_host_package, _jest, _setup, new_unit_host_required; 18 checks, 8 fail under `--break`, which sets both).

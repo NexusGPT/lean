@@ -298,7 +298,7 @@ export function moduleLoadWorld(candidate) {
         if (f && !seen.has(f) && seen.size < MODULE_WALK && !/node_modules/.test(f)) { seen.add(f); queue.push(f); }
         continue;
       }
-      if (TEST_MODULES.has(spec) || TEST_MODULES.has(packageOf(spec)) || loaderModel(spec) || !lacksInstall(spec, at) || (!declaredUp(packageOf(spec), at) && !runnerLacks(spec, at))) continue; // a runner's own module is the runner's
+      if (TEST_MODULES.has(spec) || TEST_MODULES.has(packageOf(spec)) || loaderModel(spec) || (!lacksInstall(spec, at) && !loadsLacking(spec, at)) || (lacksInstall(spec, at) && !declaredUp(packageOf(spec), at) && !runnerLacks(spec, at))) continue; // (lane p-runner-fail) or an installed package whose load requires one the runner lacks (loadsLacking) // a runner's own module is the runner's
       const names = out.lacking.get(spec) ?? new Set(); out.lacking.set(spec, names);
       const nb = ts.isImportDeclaration(st) ? st.importClause?.namedBindings : null;
       if (nb && ts.isNamedImports(nb)) for (const e of nb.elements) if (!e.isTypeOnly) names.add((e.propertyName ?? e.name).text);
@@ -1000,6 +1000,53 @@ export function lacksInstall(spec, fromFile) {
 // nor a setup file's names it in quotes (a setup's mock, a plugin's option). The shape: a host's API the editor or the
 // platform provides at run time (`vscode`: the manifest names it under `engines`, a types package declares it). lean's
 // loader linked it as a handle; such a package is mocked as a package the install lacks is. LEAN_BREAK=runner-lacks
+// (lane p-runner-fail, design/runner-lacks.md) an installed package whose own load requires a module the runner lacks: the
+// runner loads an installed package through Node (outside its module mocks), so the package's `require` of a module no
+// install holds fails the import of the unit (`Cannot find module 'vscode'` from vscode-languageclient's main.js) even
+// when the test mocks that module. The package is then one the runner cannot load either, and is mocked as a lacking one.
+// Read off the package's files: its entry as Node resolves it from the unit's file, the relative files its load requires,
+// at most PACKAGE_WALK; a `require` of a bare name at the file's top level (outside every function body and every `try`
+// block: a guarded or a lazy require is no load failure) that no install on the way up holds and that is no builtin.
+// The name it requires, or null. LEAN_BREAK=runner-lacks-required: none, as before
+const PACKAGE_WALK = 80;
+// the file a CommonJS require of a package's subpath loads, read off its manifest as Node reads it (`exports` under the
+// conditions node, require, default; else `main` or the subpath itself), with the paths as given: no realpath of a linked
+// install, which a sandboxed process may not read beside (Node's permission model)
+const fileOf = (p) => ['', '.js', '.cjs', '.json', '/index.js', '/index.cjs'].map((e) => p + e).find((x) => { try { return fs.statSync(x).isFile(); } catch { return false; } }) ?? null;
+function packageEntry(dir, sub) {
+  let pj; try { pj = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')); } catch { return null; }
+  const pick = (t, d = 0) => (typeof t === 'string' ? t : Array.isArray(t) ? pick(t[0], d + 1) : t && typeof t === 'object' && d < 8 ? ['node', 'require', 'default'].map((k) => (Object.hasOwn(t, k) ? pick(t[k], d + 1) : null)).find(Boolean) ?? null : null);
+  let target;
+  if (pj.exports !== undefined) { const e = typeof pj.exports === 'string' || Array.isArray(pj.exports) || !Object.keys(pj.exports).some((k) => k.startsWith('.')) ? { '.': pj.exports } : pj.exports; target = Object.hasOwn(e, sub) ? pick(e[sub]) : null; }
+  else target = sub === '.' ? (typeof pj.main === 'string' ? pj.main : 'index.js') : sub;
+  return typeof target === 'string' ? fileOf(path.resolve(dir, target)) : null;
+}
+export function loadsLacking(spec, fromFile) {
+  if (broken('runner-lacks-required') || typeof spec !== 'string' || spec.startsWith('.') || path.isAbsolute(spec) || isBuiltin(spec) || lacksInstall(spec, fromFile)) return null;
+  let home = null; for (let d = path.dirname(path.resolve(fromFile)); ; d = path.dirname(d)) { if (fs.existsSync(path.join(d, 'node_modules', packageOf(spec)))) { home = d; break; } if (path.dirname(d) === d) return null; } // the folder whose node_modules holds it (a side's copy of the file may sit where Node's own walk finds no install)
+  const entry = packageEntry(path.join(home, 'node_modules', packageOf(spec)), `.${spec.slice(packageOf(spec).length)}`); if (!entry) return null;
+  if (!path.isAbsolute(entry) || !/[\\/]node_modules[\\/]/.test(entry)) return null;
+  const seen = new Set([entry]), queue = [entry];
+  while (queue.length) {
+    const f = queue.shift(); if (!/\.c?js$/.test(f)) continue;
+    let src; try { src = fs.readFileSync(f, 'utf8'); } catch { continue; }
+    if (!src.includes('require(')) continue;
+    const sf = ts.createSourceFile(f, src, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+    let found = null;
+    const walk = (n) => {
+      if (found || ts.isTryStatement(n) || (ts.isFunctionLike(n) && n !== sf)) return;
+      if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === 'require' && n.arguments.length === 1 && ts.isStringLiteralLike(n.arguments[0])) {
+        const r = n.arguments[0].text;
+        if (r.startsWith('.')) { const to = fileOf(path.resolve(path.dirname(f), r)); if (to && !seen.has(to) && seen.size < PACKAGE_WALK) { seen.add(to); queue.push(to); } }
+        else if (!isBuiltin(r) && lacksInstall(r, f)) found = r;
+      }
+      ts.forEachChild(n, walk);
+    };
+    walk(sf);
+    if (found) return found;
+  }
+  return null;
+}
 const MOCK_EXTS = ['.js', '.cjs', '.mjs', '.ts', '.cts', '.mts', '.jsx', '.tsx'];
 export function runnerLacks(spec, fromFile) {
   if (broken('runner-lacks') || !lacksInstall(spec, fromFile)) return false;
@@ -2762,7 +2809,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   // test's folder (and, for lean's runner model, whose copy of the test sits beside the unit, from the unit's folder)
   // (lane hs-newunit-world, design/hs-newunit-world.md) what the unit's load held of the world: the globals lean answered
   // with a handle (new-unit.mjs hostGlobal), and the packages lean linked as handles that the install lacks (lacksInstall)
-  const loadWorld = { globals: heldGlobals ?? [], lacking: specifiers.filter((x) => ['package', 'undeclared'].includes(specifierKinds?.get?.(x)) && (declaredUp(packageOf(x), candidate) || runnerLacks(x, candidate)) && /* (lane p-runner-fail) or one no manifest declares that nothing of the runner maps (runnerLacks); otherwise a module the loader linked (fake), never a handle's path; a package a manifest declares: an undeclared specifier is one the runner can only meet through its own config (a mapper, a setup's mock), which no lean mock overrides */ !TEST_MODULES.has(x) && !TEST_MODULES.has(packageOf(x)) && !loaderModel(x) && lacksInstall(x, candidate)).sort() }; // a runner's own module is the runner's, never a stub
+  const loadWorld = { globals: heldGlobals ?? [], lacking: specifiers.filter((x) => ['package', 'undeclared'].includes(specifierKinds?.get?.(x)) && ((declaredUp(packageOf(x), candidate) && lacksInstall(x, candidate)) || runnerLacks(x, candidate) || !!loadsLacking(x, candidate)) && /* (lane p-runner-fail) or one no manifest declares that nothing of the runner maps (runnerLacks); otherwise a module the loader linked (fake), never a handle's path; a package a manifest declares: an undeclared specifier is one the runner can only meet through its own config (a mapper, a setup's mock), which no lean mock overrides */ !TEST_MODULES.has(x) && !TEST_MODULES.has(packageOf(x)) && !loaderModel(x)).sort() }; // a runner's own module is the runner's, never a stub
   const textOf = (cs, { fresh = false } = {}) => { // `fresh` (lane hs-call-time-load): each case its own load of the unit
     const callers = through && !needsExport ? [...new Map(cs.map((c) => [c.via.name, c.via])).values()] : null; // (lane w9dq) no caller when the test is the unit's own
     const links = new Map(); for (const c of cs) for (const [k, v] of c.world?.graph?.load?.links ?? []) links.set(k, new Set([...(links.get(k) ?? []), ...v]));
