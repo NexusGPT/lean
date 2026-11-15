@@ -23,7 +23,7 @@ import { runTests, TEST_MODULES, ofRunner, runnerBlock, collectedBy } from './ne
 import { specOf, argsFor, HANDED_CALL } from './spec.mjs';
 import { inputsFor } from './gen.mjs';
 import { branchTable, reachTable, probeKeys, branchMarks, unitBranches, changesOf, unblockChanges, applyRecipe, SEARCH_SHARE, meetTable, meetMarks, worldMeetChanges, recipeText, MEET_TIER } from './search.mjs';
-import { setProbes, unitSecondsValue, HOLDS_MARK } from './run.mjs';
+import { setProbes, unitSecondsValue, HOLDS_MARK, literalMethodsAt, literalMethodCapture } from './run.mjs'; // (lane r3-outside) literal methods captured as run.mjs captures them
 import { CLOCK_EPOCH } from './record.mjs'; // (lane p-load-world) the epoch lean's clock readings start from (load-clock)
 import { writeNewTest, stubbedByName, stageClock } from './new-test.mjs'; // (lane hs-newcode-load) stubbedByName: the writer's table of globals a test stubs by name, read by the reach walk (STUB_NAMES)
 import { netMode, denyNetwork, networkDenied, sandboxEntry } from './net-deny.mjs';
@@ -330,11 +330,12 @@ function callbackCapture(sf, src) {
   if (!units.length) return null;
   const at = new Map(units.filter((u) => !u.enclosingUnit).map((u) => [u.fn.pos, u.name]));
   let name = '__lean_callbacks'; while (src.includes(name)) name += '_';
+  const methodsAt = literalMethodsAt(units); // (lane r3-outside, design/literal-depth.md) a literal's methods, captured with it
   const marks = (context) => {
     const f = context.factory;
     const visit = (n) => {
       const value = ts.visitEachChild(n, visit, context);
-      return at.has(n.pos) && (ts.isArrowFunction(n) || ts.isFunctionExpression(n)) ? f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(name), 'capture'), undefined, [f.createStringLiteral(at.get(n.pos)), value]) : value;
+      return at.has(n.pos) && (ts.isArrowFunction(n) || ts.isFunctionExpression(n)) ? f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(name), 'capture'), undefined, [f.createStringLiteral(at.get(n.pos)), value]) : literalMethodCapture(f, methodsAt, n, value, name);
     };
     return (tree) => ts.visitNode(tree, visit);
   };

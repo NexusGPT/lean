@@ -4082,6 +4082,29 @@ function memberAssigned(arg, sf) {
   for (let x = b.left; ; x = x.expression) { if (ts.isIdentifier(x)) break; if (!ts.isPropertyAccessExpression(x) || !ts.isIdentifier(x.name)) return null; }
   return `${b.left.getText(sf).replace(/\s+/g, '')}=`;
 }
+// (lane r3-outside, design/literal-depth.md) A method (`build(n) {...}`, not an arrow) of an object literal a call is
+// handed runs only when the callee calls it, as an arrow in that place does (literalPath): it is a callback unit named the
+// same way, the call's key then the keys that reach it (`createRenderer()#0.createFragment`), captured as the literal is
+// made (exec/run.mjs literalMethodCapture). A method that names `super` reads its home object and stays a method; a method
+// of a module literal is literalMemberUnits' (a direct member) or the deferred unit's (deeper), as before.
+// LEAN_BREAK=literal-depth: no such unit, its edits the deferred unit's, as before
+const namesSuper = (n) => n.kind === ts.SyntaxKind.SuperKeyword || !!ts.forEachChild(n, (c) => (ts.isFunctionLike(c) && !ts.isArrowFunction(c) ? undefined : namesSuper(c) || undefined));
+export const literalMethod = (fn) => ts.isMethodDeclaration(fn) && !!fn.body && !!fn.parent && ts.isObjectLiteralExpression(fn.parent) && !!fn.name && (ts.isIdentifier(fn.name) || ts.isStringLiteral(fn.name)) && /^[A-Za-z_$][\w$]*$/.test(fn.name.text) && !namesSuper(fn.body) && !broken('literal-depth');
+function literalMethodPath(fn) {
+  if (!literalMethod(fn)) return null;
+  const steps = [`${namedBy(fn.parent, fn)}.${fn.name.text}`];
+  let n = fn.parent;
+  for (;;) {
+    const p = n.parent;
+    if (!p) return null;
+    if (ts.isPropertyAssignment(p) && p.initializer === n && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) && /^[A-Za-z_$][\w$]*$/.test(p.name.text) && ts.isObjectLiteralExpression(p.parent)) { steps.unshift(`${namedBy(p.parent, p)}.${p.name.text}`); n = p.parent; }
+    else if (ts.isArrayLiteralExpression(p) && !ts.isSpreadElement(n)) { steps.unshift(`[${p.elements.indexOf(n)}]`); n = p; }
+    else if (ts.isParenthesizedExpression(p) || ts.isAsExpression(p) || ts.isSatisfiesExpression(p)) n = p;
+    else break;
+  }
+  const call = n.parent;
+  return call && (ts.isCallExpression(call) || ts.isNewExpression(call)) && call.arguments?.includes(n) ? { arg: n, path: steps.join('') } : null;
+}
 export function callbackUnits(sf, existing) {
   const source = unitSourceOrigin.get(sf);
   const sourceUnits = source ? [...topLevelFunctions(source).values()].filter(u => u.form === 'callback') : [];
@@ -4096,11 +4119,11 @@ export function callbackUnits(sf, existing) {
     : ts.isNumericLiteral(n) || ts.isBigIntLiteral(n) || [ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword, ts.SyntaxKind.NullKeyword].includes(n.kind)
       || ts.isPrefixUnaryExpression(n) && [ts.SyntaxKind.MinusToken, ts.SyntaxKind.PlusToken].includes(n.operator) && ts.isNumericLiteral(n.operand) ? n.getText(sf) : null;
   const visit = (fn) => {
-    if (ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) {
+    if (ts.isArrowFunction(fn) || ts.isFunctionExpression(fn) || literalMethod(fn)) {
       let arg = fn;
       while (arg.parent && (ts.isParenthesizedExpression(arg.parent) || ts.isAsExpression(arg.parent) || ts.isSatisfiesExpression(arg.parent) || ts.isTypeAssertionExpression(arg.parent) || ts.isNonNullExpression(arg.parent))) arg = arg.parent;
       let held = '';
-      if (!(arg.parent && (ts.isCallExpression(arg.parent) || ts.isNewExpression(arg.parent)) && arg.parent.arguments?.includes(arg))) { const lit = literalPath(arg); if (lit) { arg = lit.arg; held = lit.path; } }
+      if (!(arg.parent && (ts.isCallExpression(arg.parent) || ts.isNewExpression(arg.parent)) && arg.parent.arguments?.includes(arg))) { const lit = literalMethod(fn) ? literalMethodPath(fn) : literalPath(arg); if (lit) { arg = lit.arg; held = lit.path; } } // (lane r3-outside) a literal's method: literalMethodPath
       const call = arg.parent;
       const member = memberAssigned(arg, sf);
       if (member) { // (lane q-outside) a function a top-level statement assigns to a member: no call, no enclosing scope

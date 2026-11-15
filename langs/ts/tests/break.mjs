@@ -897,6 +897,8 @@ export const MECHANISMS = {
   'witness-site-lint': 'check.mjs checkUnit: the advice of a witness\'s candidate site is read from the lint of the whole candidate file, not of the units that meet the sites\' lines (lane m-speed, design/witness-site-lint.md; tests/witness-site-lint.mjs)',
   'compiled-graph': 'exec/new-unit.mjs compiledGraph + graphLookup: each new unit\'s child compiles its module graph itself, none read from the compile its parent made (lane m-speed, design/compiled-graph.md; tests/compiled-graph.mjs)',
   'late-witnessed': 'exec/run.mjs latePhase: the late phase (the observation of the repository\'s tests, its replays and search) runs with every hunk already witnessed (lane m-speed, design/late-witnessed.md; tests/late-witnessed.mjs)',
+  // lane r3-outside (design/literal-depth.md; tests/literal-depth.mjs)
+  'literal-depth': 'common.mjs literalMethod/literalMethodPath + exec/run.mjs literalMethodCapture: a method of an object literal a call is handed (`make({ build(n) {...} })`, `createRenderer({ createFragment() {...} })`) is no unit, so its edits are the deferred unit\'s ASK `unassigned:object-literal member`, as before',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';

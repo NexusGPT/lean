@@ -30,7 +30,7 @@ import { environmentOf, environmentGlobals, setupFiles as environmentSetup, envi
 import { noteWorld, worldRows, mergeWorldRows, pathKind, globalKind, assetModule } from './world.mjs'; // (lane w9cs) one model of a value from the outside world: the pair row's provenance rows (design/w9cs-world-model.md rule 5)
 import { asRunnerReads } from './entry-guard.mjs'; // (lane w9dl) the run-as-main guards of a module, read as the runner reads them (design/w9dl-entry-guard.md)
 import { flowStripped, holdsJsx } from './flow-syntax.mjs'; // (lane w9ea) a JavaScript file's Flow annotations, read as TypeScript reads a JavaScript file (design/w9ea-loader-failures.md)
-import { ts, loadProgram, onProgramReading, programReadings, topLevelFunctions, unitNamed, aliasTarget, literalMemberUnits, enclosingUnitName, MODULE_UNIT, moduleStatements, fileClassFieldsDefine } from '../common.mjs';
+import { ts, loadProgram, onProgramReading, programReadings, topLevelFunctions, unitNamed, aliasTarget, literalMemberUnits, enclosingUnitName, MODULE_UNIT, moduleStatements, fileClassFieldsDefine, literalMethod } from '../common.mjs';
 import { classAnswer, makeRng, Environment, JSON_TEXTS, render, renderTree, renderDrawn, programConstructor, programBuilt, BudgetError, promiseName, withSite, rememberFunctionSource, setRoots, bindRealm, ownFunction, resetEscapes, openEscapes, closeEscapes, escapeEntry, escapeKey, undecidedDrives, undrivenOf, pauseEscapes, resumeEscapes, canonHandles, sharedFirst, enterWorld, behaviouralGlobals, isTimeout, worldDeadline } from './fake.mjs';
 import { specOf, findValues, readValues, argsFor, fits } from './spec.mjs';
 import { inputsFor, aliasInputs, knownInput, knownLength, walkLength, applyCallTemplate, signatureMap, parentDraws, mappedArgs } from './gen.mjs';
@@ -462,6 +462,7 @@ function compileWithSites(src, tsName, abs, metaUrl = null) {
   const sf = ts.createSourceFile(tsName, src, ts.ScriptTarget.Latest, true, tsName.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   const callbacks = [...topLevelFunctions(sf).values()].filter(u => u.form === 'callback');
   const callbackAt = new Map(callbacks.filter(u => !u.enclosingUnit).map(u => [u.fn.pos, u.name]));
+  const methodsAt = literalMethodsAt(callbacks); // (lane r3-outside) the literal methods among them, by their literal
   // Capture an argument at its evaluation point, returning that very function. The callee, receiver, other arguments
   // and their evaluation order are unchanged. The one inventory supplies the name, before other transforms add marks.
   const callbackMarks = context => {
@@ -469,7 +470,7 @@ function compileWithSites(src, tsName, abs, metaUrl = null) {
     const visit = n => {
       const value = ts.visitEachChild(n, visit, context);
       return callbackAt.has(n.pos) && (ts.isArrowFunction(n) || ts.isFunctionExpression(n))
-        ? f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(callbackName), 'capture'), undefined, [f.createStringLiteral(callbackAt.get(n.pos)), value]) : value;
+        ? f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(callbackName), 'capture'), undefined, [f.createStringLiteral(callbackAt.get(n.pos)), value]) : literalMethodCapture(f, methodsAt, n, value, callbackName);
     };
     return tree => ts.visitNode(tree, visit);
   };
@@ -1411,6 +1412,19 @@ function constructedReceiver(env, Cls, spec) {
     return inst;
   } catch (e) { env.constructedRefusal = `the constructor threw: ${String(e && e.message).slice(0, 160)}`; return null; }
   finally { env.loading = wasLoading; }
+}
+// (lane r3-outside, design/literal-depth.md) a method of an object literal that is a callback unit (common.mjs
+// deepLiteralPath) is no expression to wrap: it is written as the member `<key>: capture('<unit>', function (...) {...})`,
+// the same parameters and body at the method's own text range (a later transform reads its positions), so it is recorded
+// as the literal is made, at its place among the members. A method that names `super` is never such a unit (literalMethod)
+export function literalMethodsAt(callbacks) {
+  return new Map(callbacks.filter((u) => !u.enclosingUnit && literalMethod(u.fn)).map((u) => [u.fn.pos, u.name]));
+}
+export function literalMethodCapture(f, methodsAt, n, value, registry) {
+  if (!ts.isMethodDeclaration(n) || !methodsAt.has(n.pos) || !ts.isMethodDeclaration(value)) return value;
+  const fn = ts.setOriginalNode(ts.setTextRange(f.createFunctionExpression(value.modifiers?.filter((m) => m.kind === ts.SyntaxKind.AsyncKeyword), value.asteriskToken, undefined, value.typeParameters, value.parameters, value.type, value.body), n), n);
+  const call = f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(registry), 'capture'), undefined, [f.createStringLiteral(methodsAt.get(n.pos)), fn]);
+  return ts.setOriginalNode(ts.setTextRange(f.createPropertyAssignment(value.name, call), n), n);
 }
 export function pickUnit(exportsObj, spec, env) {
   const callback = env.callbackUnits?.get(exportsObj)?.units.get(spec.unit);
