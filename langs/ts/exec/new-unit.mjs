@@ -24,6 +24,7 @@ import { branchTable, reachTable, probeKeys, branchMarks, unitBranches, changesO
 import { setProbes, unitSecondsValue } from './run.mjs';
 import { writeNewTest, stubbedByName } from './new-test.mjs'; // (lane hs-newcode-load) stubbedByName: the writer's table of globals a test stubs by name, read by the reach walk (STUB_NAMES)
 import { netMode, denyNetwork, networkDenied, sandboxEntry } from './net-deny.mjs';
+import { artifactClass } from '../ci/ledger.mjs'; // (lane p-reach-load) a file is a test only when its module scope registers cases
 import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
 import { makeReach } from '../reach.mjs'; // the code a unit's run executes (unitWorld)
 import { beginRecord, addInput, inputEntry, addStop } from './behaviour.mjs'; // (lane w9ct) the behaviour record both paths write (design/w9ct-behaviour-records.md)
@@ -49,6 +50,17 @@ const testModule = file => /(?:^|[/\\])__tests__(?:[/\\]|$)|\.(?:spec|test)\./.t
 // (lane w9ea, design/w9ea-loader-failures.md) a file the runner collects by its name: its top level registers cases. A
 // module under a test folder that no such name marks is a helper of the tests, loaded as any module a test imports
 const testFile = file => /\.(?:spec|test)\.[^/\\]*$/.test(file);
+// (lane p-reach-load, design/test-helper-units.md) a module a test folder holds whose own evaluation registers no case
+// (ci/ledger.mjs artifactClass, the ledger's one rule of a test file: a module-scope call of describe/it/test/... or an
+// assertion module's) is a helper of the tests: code, whose new units are checked as any module's, not ASK(test module)
+// by the folder's name. Its reach (helperReach) refuses test files only, as a test's own load does (lane w9ea): a helper
+// imports its folder's other helpers. LEAN_BREAK=test-helper-units: every module of a test folder is a test module, as before
+let helperReach = false;
+function testHelper(file, name) {
+  if (broken('test-helper-units') || !testModule(file) || testFile(name ?? file) || testFile(file)) return false; // the folder is the path's, the name the repository's
+  let text; try { text = fs.readFileSync(file, 'utf8'); } catch { return false; }
+  return artifactClass(name ?? file, text) === 'source';
+}
 // assetModule, generatedOutput, installedPath: exec/world.mjs (lane w9cs), the one reading of a module the checkout lacks
 function aliasTargets(specifier, options) {
   return Object.entries(options.paths ?? {}).filter(([key]) => {
@@ -534,7 +546,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
     abs = path.resolve(abs);
     // under a test file's load (`extra.allow`) only another test file is refused; a unit's own reach refuses every module
     // of a test folder, as before. LEAN_BREAK=w9ea-test-helper: a test's helper under its test folder is refused too
-    const refusedTest = extra.allow && !broken('w9ea-test-helper') ? testFile(abs) : testModule(abs);
+    const refusedTest = (extra.allow || helperReach) && !broken('w9ea-test-helper') ? testFile(abs) : testModule(abs); // (lane p-reach-load) a helper's own reach as a test's
     if (refusedTest && !extra.allow?.has(abs)) throw new LoadFailure(new Error(`test module: ${path.relative(path.dirname(path.resolve(file)), abs) || abs}`), { phase: 'scope', environmentClass: 'test module' }); // named from the loaded file's folder: a record's reason (cut at 200) keeps the module's own name, not a run folder's
     if (cache.has(abs)) return cache.get(abs);
     if (/\.json$/.test(abs)) {
@@ -927,7 +939,8 @@ async function runNewInner(opts) {
   // in a file the repository's runner collects) is checked as the runner checks it: its file's tests run under the runner
   // model (testBlock); any other unit of a test module is out of scope, as before. LEAN_BREAK=hs-eval-units: no block
   const block = testBlock(candidate, unit);
-  if (testModule(candidate) && !block) return { ...base, verdict: 'ASK', kind: 'scope', phase: 'scope', environmentClass: 'test module', reason: `ASK(test module): ${candidate}`, loaded: false, inputs: 0 };
+  helperReach = !block && testHelper(candidate, opts.sourceName ?? null);
+  if (testModule(candidate) && !block && !helperReach) return { ...base, verdict: 'ASK', kind: 'scope', phase: 'scope', environmentClass: 'test module', reason: `ASK(test module): ${candidate}`, loaded: false, inputs: 0 };
   if (!Number.isInteger(n) || n < 1) return { ...base, verdict: 'ASK', reason: 'n must be a positive integer', loaded: false, inputs: 0 };
   // the unit's code runs in a child of its own, under the lane B worker's sandbox (design/sandbox-boundary.md): the
   // worker's flags (the permission model, its read trees, the network flag of the mode), its reduced environment, and vm

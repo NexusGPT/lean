@@ -1,0 +1,10 @@
+{
+ "why": "design/test-helper-units.md. src/__tests__/helpers.ts registers no case (no module-scope describe/it/test, no assertion module): by the ledger's rule (ci/ledger.mjs artifactClass) it is code, a helper of the tests. Its new function makeAdmin, which imports the folder's other helper factory.ts, was ASK(test module) by the folder's name; it is checked as any new unit: NEW. users.test.ts registers cases: its new function `named` stays ASK(test module) (the control). LEAN_BREAK=test-helper-units: makeAdmin ASK(test module), as before.",
+ "prOnly": true,
+ "pr": {
+  "rows": [
+   { "file": "src/__tests__/helpers.ts", "unit": "makeAdmin", "verdict": "NEW" },
+   { "file": "src/__tests__/users.test.ts", "unit": "named", "verdict": "ASK", "reason": "ASK(test module)" }
+  ]
+ }
+}

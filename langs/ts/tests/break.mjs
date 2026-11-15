@@ -800,6 +800,7 @@ export const MECHANISMS = {
   'own-text-head': 'pr.mjs noteOwnTextHead: a types (module, deferred) unit whose own text put back is the head as it is (every edit a comment or JSDoc block the parent side drops) is not read as erased, so it is ASK \'the emitted JavaScript differs\' from the other units\' change, as before lane p-reach-load',
   'component-own-text': 'pr.mjs componentReverts: a component\'s types (module, deferred) unit has no own text (its own hunks put back on the component\'s text, compiled by the repository\'s compiler), so it is ASK \'the emitted JavaScript differs\' whenever another unit of the component changed, as before lane p-reach-load (design/component-own-text.md; tests/component-own-text.mjs)',
   'typed-flow-texts': 'pr.mjs flowTexts: the changed files\' texts are handed to the typed reading raw while every other file of its programs is read Flow-stripped, so a Flow-only change (an opaque type made plain) is ASK \'the emitted JavaScript differs\', as before lane p-reach-load (design/typed-flow-texts.md; tests/typed-flow-texts.mjs)',
+  'test-helper-units': 'exec/new-unit.mjs testHelper/helperReach: every module of a test folder is a test module by the folder\'s name, so a new unit of a helper that registers no case (ci/ledger.mjs artifactClass) is ASK(test module), as before lane p-reach-load (design/test-helper-units.md; tests/test-helper-units.mjs)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';
