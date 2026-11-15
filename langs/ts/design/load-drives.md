@@ -35,3 +35,9 @@ callback's own throw included). new-unit.mjs `loadDrive` skips a tagged entry in
 immich#32194 (head 7aaf279561) server access.repository.ts PasskeyAccess.checkOwnerAccess: off, closed by `new Date,
 callback-throw module:zod.object()#33.superRefine`; on, closed by `new Date` alone (the module constant `DummyValue.DATE`,
 which load-clock answers: design/load-clock.md).
+
+## Addendum (second commit): the handle numbering
+A handle a package member's call made at load is named by the fake's count of that path's calls (`forwardRef()#3`). With
+the drive's entries out of loadAsk's trace, loadAsk counted only the rest, so a handle made after a drive's call of the same
+path got the wrong number. loadAsk now numbers over the whole trace (`nth`), the drive's calls counted; under the switch
+the count is the old one.

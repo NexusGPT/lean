@@ -38,3 +38,10 @@ fake records the write and keeps nothing (fake.mjs set), and the test's stub dro
   writes; after, the load stubs stand, the next stop "the runner cannot call it by name" (a story object's member).
 - Neither file flips on this rule alone; the pairs new_unit_test_load_made, new_unit_test_setup_unit and
   new_unit_test_link_reads are unchanged (new_unit_test_reach_closers fails on the base already, with both switches off).
+
+## Addendum (lane p-load-world, second commit)
+- A value that is itself the faked package's own member (`ToastViewport.displayName = ToastPrimitives.Viewport.displayName`,
+  the shadcn/ui pattern: lean's handle `module:@radix-ui/react-toast.Viewport.displayName`) is the package stub's handle in
+  the test: such a write is no question either (`stubbedValue`). cline#15130 page.tsx closed by six such writes; by hand
+  after: the write closers gone, the next stop `names document (page.tsx:1786)` (a browser global under the node kind).
+- A handle a load-time drive made (load-drives) is a made handle too, so a write on it is no question.

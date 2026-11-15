@@ -2500,7 +2500,10 @@ const processListener = (op, p) => (op === 'get' || op === 'call') && PROCESS_LI
 // the load stubs nor marks the handle as one the load asked something of (`atLoad`). A write of a function (a handler the
 // world may call) or of a value holding a handle, and a write anywhere else (a global, the process), close them as before.
 // LEAN_BREAK=load-made-writes: every write closes the load stubs, as before
-const madeWrite = (t, made) => t.op === 'set' && !broken('load-made-writes') && plainValue(t.args?.[0]) && made.some((m) => BELOW_HANDLE.some((x) => t.path.startsWith(`${m.path}${x}`)));
+// (lane p-load-world) a value that is itself a read of a faked package (`Toast.displayName = Primitive.Viewport.displayName`,
+// lean's handle `module:<spec>.Viewport.displayName`) is the package stub's handle in the test: restated as a plain value is
+const stubbedValue = (v, faked) => !!v && typeof v === 'object' && typeof v.$fake === 'string' && Object.keys(v).length === 1 && !!faked && [...faked].some((f) => v.$fake.startsWith(`module:${f}.`));
+const madeWrite = (t, made, faked = null) => t.op === 'set' && !broken('load-made-writes') && (plainValue(t.args?.[0]) || stubbedValue(t.args?.[0], faked)) && made.some((m) => BELOW_HANDLE.some((x) => t.path.startsWith(`${m.path}${x}`)));
 // (lane p-load-world, design/load-clock.md) a module that reads the clock while it loads (`DATE: new Date()` in a module
 // constant, `const startedAt = Date.now()`) holds lean's instant, which no stub restates: the read closed the load stubs.
 // The runner's fake clock restates it as the environment variables are restated (w9do rule 2): the test sets the system
@@ -2531,7 +2534,11 @@ function heldNavigation(t, held) {
 }
 function loadAsk(loaded, faked) {
   const linkReads = new Set(), specs = new Set(), modelled = new Set(loaded.modelled ?? []), closed = new Set(), answers = new Map(), made = [], counts = new Map(); // (lane hs-load-closers-2) `made`: the handles the load's calls and constructions of a package member answered
-  const trace = (loaded.loadTrace ?? []).filter((t) => !linkerOrRunner(t, loaded) && !loadDrive(t)); // (lane w9dj) the linker's read, the runner's surface: no request of the program; (lane p-load-world) nor a load-time drive's
+  const whole = (loaded.loadTrace ?? []).filter((t) => !linkerOrRunner(t, loaded)), trace = whole.filter((t) => !loadDrive(t)); // (lane w9dj) the linker's read, the runner's surface: no request of the program; (lane p-load-world) nor a load-time drive's
+  // (lane p-load-world, design/load-drives.md) a handle is named by the count of every call of its path the fake answered,
+  // a load-time drive's among them (`whole`), and a handle a drive made is one too: a plain value written on it is no question
+  const nth = new Map(), seen = new Map(), driveMade = [];
+  for (const t of whole) if (t.op === 'call' || t.op === 'new') { const n = (seen.get(`${t.op} ${t.path}`) ?? 0) + 1; seen.set(`${t.op} ${t.path}`, n); nth.set(t, n); if (loadDrive(t)) driveMade.push({ path: t.op === 'new' ? `new ${t.path}#${n}` : `${t.path}()#${n}` }); }
   const restated = (t, k) => {
     if (broken('w9do-load-answers') || t.op !== 'get') return null;
     const shown = (loaded.loadAnswers ?? []).filter((a) => a.path === t.path).map((a) => a.shown?.returns);
@@ -2560,7 +2567,7 @@ function loadAsk(loaded, faked) {
     }
     if (broken('w9dj-link-reads') && op === 'get' && !p.slice(`module:${spec}.`.length).includes('.') && !linkReads.has(p)) { linkReads.add(p); return; }
     const listed = op === 'keys' && !broken('hs-load-closers-2-keys') && p.startsWith(`module:${spec}.`); // (lane hs-load-closers-2, design/hs-load-closers-2-keys.md) a key listing of a member of the package: the stub's handle lists none, as lean's handle does (new-test.mjs stubbedMember)
-    if (madeWrite(t, made)) return; // (lane p-load-world) a plain value written on a handle the load made: no question
+    if (madeWrite(t, made, faked) || madeWrite(t, driveMade, faked)) return; // (lane p-load-world) a plain value written on a handle the load made: no question
     if (op !== 'get' && op !== 'call' && op !== 'new' && !listed) { closed.add(`${op} ${p}`); return; } // a write, a listing of the namespace, a fault: the stub restates no such answer
     specs.add(spec);
     // (lane hs-load-closers-2, design/hs-load-closers-2-load-made.md) a named member of the package called or constructed at
@@ -2568,7 +2575,7 @@ function loadAsk(loaded, faked) {
     // binding may hold (`const store = new Store()`). `atLoad`: the load itself asked something of it
     const member = p.slice(`module:${spec}.`.length);
     if ((op === 'call' || op === 'new') && p.startsWith(`module:${spec}.`) && /^[A-Za-z_$][\w$]*$/.test(member) && !broken('hs-load-closers-2-load-made')) {
-      const n = (counts.get(`${op} ${p}`) ?? 0) + 1; counts.set(`${op} ${p}`, n);
+      const n = broken('load-drives') ? (counts.get(`${op} ${p}`) ?? 0) + 1 : nth.get(t); counts.set(`${op} ${p}`, n); // (lane p-load-world) the fake's own count (`nth`), a drive's calls of the path counted
       const handle = op === 'new' ? `new ${p}#${n}` : `${p}()#${n}`;
       made.push({ path: handle, spec, member, ctor: op === 'new', atLoad: trace.slice(k + 1).some((b) => BELOW_HANDLE.some((x) => b.path.startsWith(`${handle}${x}`)) && !madeWrite(b, [{ path: handle }])) });
     }

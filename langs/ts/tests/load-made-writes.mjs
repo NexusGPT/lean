@@ -3,7 +3,8 @@
 // (`const Badge = wrap(render); Badge.displayName = 'Badge'`, as React.forwardRef's components are named) asks the world
 // nothing: the unit, which reads the module binding set at load, gets a proposed test. Under the break the write closes the
 // load stubs (`the load stubs are closed by: set module:widget-kit.wrap()#1.displayName`) and every case is refused; a
-// function written so (`Badge.onClick = () => 1`) closes them with the switch on too.
+// function written so (`Badge.onClick = () => 1`) closes them with the switch on too; a name copied from the package's own
+// member (`Badge.displayName = Primitive.Root.displayName`, the stub's handle) closes none.
 // `node tests/load-made-writes.mjs` passes; `--break` runs with the switch off and must fail.
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 import { spawnSync } from 'node:child_process'; import { fileURLToPath } from 'node:url';
@@ -14,6 +15,7 @@ fs.writeFileSync(path.join(dir, 'package.json'), '{ "name": "made-writes", "type
 fs.mkdirSync(path.join(dir, 'node_modules'));
 const write = (name, extra) => fs.writeFileSync(path.join(dir, name), `import { wrap } from 'widget-kit';\nconst Badge = wrap((n: number) => n);\nBadge.displayName = 'Badge';\n${extra}export function bump(n: number): number {\n  return Badge ? n + 1 : n;\n}\n`);
 write('candidate.ts', ''); write('handler.ts', 'Badge.onClick = () => 1;\n');
+fs.writeFileSync(path.join(dir, 'named.ts'), `import { wrap, Primitive } from 'widget-kit';\nconst Badge = wrap((n: number) => n);\nBadge.displayName = Primitive.Root.displayName;\nexport function bump(n: number): number {\n  return Badge ? n + 1 : n;\n}\n`);
 const run = (file) => {
   const out = path.join(dir, file + '.json');
   const env = { ...process.env, LEAN_BREAK: [process.env.LEAN_BREAK, BREAK ? 'load-made-writes' : null].filter(Boolean).join(',') };
@@ -22,11 +24,12 @@ const run = (file) => {
 };
 const shown = (r) => JSON.stringify((r?.records ?? []).map((x) => x?.reason).filter(Boolean)).slice(0, 400);
 const refusedByLoad = (r) => (r?.records ?? []).some((x) => /the load stubs are closed by: set module:widget-kit/.test(String(x?.reason)));
-const r = run('candidate.ts'), h = run('handler.ts');
+const r = run('candidate.ts'), h = run('handler.ts'), d = run('named.ts');
 ok(r?.verdict === 'NEW', `the unit is NEW (${r?.verdict})`);
 ok(!refusedByLoad(r), `the name written on the made handle closes no load stub (${shown(r)})`);
 ok((r?.records ?? []).some((x) => x?.kind === 'new:proposed-test' && x.usable > 0), `the unit gets a proposed test of lean's own cases (${shown(r)})`);
+ok(!refusedByLoad(d), `a name copied from the faked package's own member closes no load stub (${shown(d)})`);
 ok(BREAK || refusedByLoad(h), `a function written on the made handle still closes the load stubs (${shown(h)})`);
 fs.rmSync(dir, { recursive: true, force: true });
 if (failed) { console.log(`load-made-writes: ${failed} check(s) failed`); process.exit(1); }
-console.log('load-made-writes: 4 checks pass');
+console.log('load-made-writes: 5 checks pass');
