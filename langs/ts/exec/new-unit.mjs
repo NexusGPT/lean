@@ -703,10 +703,9 @@ export function compiledGraph(candidate, options) {
   } finally { newProbes = probes; activeReading = reading; }
   if (!entries.length) { graphFiles.set(id, null); return null; }
   try {
-    graphDir ??= fs.mkdtempSync(path.join(os.tmpdir(), 'lean-graph-'));
+    if (!graphDir) { graphDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-graph-')); const dir = graphDir; process.once('exit', () => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* gone */ } }); } // removed when this process exits
     const file = path.join(graphDir, createHash('sha256').update(id).digest('hex').slice(0, 24) + '.json');
     fs.writeFileSync(file, JSON.stringify(entries));
-    if (graphFiles.size === 0) process.once('exit', () => { try { fs.rmSync(graphDir, { recursive: true, force: true }); } catch { /* gone */ } });
     graphFiles.set(id, file); return file;
   } catch { graphFiles.set(id, null); return null; }
 }
