@@ -101,6 +101,14 @@ function withRecorded(env, mod, path, depth = 0) {
   } });
 }
 
+// (lane q-world-tests, design/model-callable-member.md) A model row's module (uuid: its vendored code under a seeded
+// crypto) holds the members of the version lean carries; the project may import a later version (uuid 10+'s `v7`, `v6`,
+// `MAX`), and the member it lacks was read as undefined, its call `v7 is not a function` on lean's account, the test of
+// it the world's before the unit ran. Such a member is the recording proxy's, as a vendored row's is (withRecorded): a
+// handle, its call a world ask on the trace. A function module (express) is its own. LEAN_BREAK=model-callable-member:
+// the model alone, as before
+const modelMembers = (env, mod, spec) => (broken('model-callable-member') ? mod : withRecorded(env, mod, `module:${spec}`));
+
 export function libraryFake(env, spec) {
   if (!libraryFakesOn() || typeof spec !== 'string' || !env.ctx) return null;
   const cache = (env.libraryModules ??= new Map());
@@ -109,6 +117,7 @@ export function libraryFake(env, spec) {
   let mod = null;
   if (row && (row.kind === 'model' || (manifestOf(row.pkg) && declaredAdmits(env, spec, row.pkg)))) mod = row.make(env, spec) ?? null;
   if (row?.kind === 'vendored' && row.pkg !== 'date-fns') mod = withRecorded(env, mod, `module:${spec}`);
+  if (row?.kind === 'model') mod = modelMembers(env, mod, spec);
   // no module of lean's own (no row, or a vendored row whose version the project's range refuses: zod 4 where zod 3 is
   // vendored): a core module that only computes, then the repository's install of the package (installed.mjs), else the
   // recording proxy
