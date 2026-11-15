@@ -3411,6 +3411,13 @@ async function runPairOnce(opts) {
   const lateReserve = additive && !broken('w9cz-observed') && process.env.LEAN_ADDED_SOURCES !== '0' && ((spec.fixtures?.files?.tests ?? 0) > 0 || opts.recorded) ? unitMsAll * OBSERVED_SHARE : 0;
   const latePhase = async () => {
     if (!additive || broken('w9cz-observed') || process.env.LEAN_ADDED_SOURCES === '0' || extra.full) return null; // LEAN_ADDED_SOURCES=0: a measuring arm, the run with no added source (the draws as they are, the fixture harvest in them)
+    // (lane m-speed, design/late-witnessed.md) the phase runs while lane B may still buy something (the rule above: no
+    // witness, or a hunk of the unit with none, searchLeft): with every hunk witnessed its observation, replays and search
+    // decide nothing the draws did not, and its observation is bounded only between test files (observed.mjs). On
+    // n8n#41959~h2 the draws held the witness at 7 CPU s; the observation then ran some 100 s against its 30 s share and,
+    // with any added cost on the way, the unit passed its bound and lost the witness (ASK spin-bound).
+    // LEAN_BREAK=late-witnessed: the phase runs whatever the witnesses, as before
+    if (!searchLeft() && !broken('late-witnessed')) { lateInputs.stop = 'every hunk witnessed'; return null; }
     const t0 = boundNow(), share = Math.min(unitMsAll * OBSERVED_SHARE, lateLeft()), spent = () => boundNow() - t0;
     lateInputs.share = Math.round(share);
     if (!(share > 2 * meanDraw)) { lateInputs.stop = 'no time left for the observation'; return null; }
