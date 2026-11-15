@@ -1,0 +1,35 @@
+{
+  "why": "(lane hs-newunit-world4, design/hs-newunit-world4.md) the pull request's tests of a class decorated by a lacking package's decorators: the decorator factory calls and their applications at load hold no value the program reads (lean's __decorate keeps the class), so they taint no test; with them a load request (LEAN_BREAK=hs-newunit-world4-decorators) every test is the world's; Names.require's PR-tests record is asserted (the file's tests name the class, so the failing id test is selected for each member)",
+  "candidateOnly": [
+    {
+      "file": "candidate.ts",
+      "unit": "Names.require",
+      "verdict": "NEW",
+      "inputs": 30,
+      "tests": [
+        "candidate.test.ts"
+      ],
+      "records": [
+        {
+          "kind": "new:pr-tests"
+        }
+      ]
+    },
+    {
+      "file": "candidate.ts",
+      "unit": "Names.requireId",
+      "verdict": "NEW",
+      "inputs": 30,
+      "tests": [
+        "candidate.test.ts"
+      ],
+      "records": [
+        {
+          "kind": "new:test",
+          "file": "candidate.test.ts",
+          "test": "Names > an empty id is not found"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+{
+ "why": "design/meta-env-runner.md. web/ is a vitest project: its new apiBase reads import.meta.env, which vitest states at test time (process.env with MODE/DEV/PROD/SSR/BASE_URL); every drawn input threw 'import.meta.env is build-injected' (30 faults: the checker's 'threw on every drawn input'), now none does. plain/ has no runner: import.meta.env is a bundler's, every input still throws (the control). tests/meta-env-runner.mjs reads lane B's fault counts. LEAN_BREAK=meta-env-runner: web's apiBase throws on every input, as before.",
+ "prOnly": true,
+ "pr": { "rows": [ { "file": "web/src/url.ts", "unit": "apiBase", "verdict": "NEW" }, { "file": "plain/src/url.ts", "unit": "apiBase", "verdict": "NEW" } ] }
+}

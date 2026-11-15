@@ -28,7 +28,7 @@ import { createRun, registerTask, startTask, commitArtifact, atomicJSON, supervi
 import { budgetClock, groupOf } from './ci/group-clock.mjs';
 import { buildChangeManifest, routeChanges, ledgerRows, ledgerMarkdown, sensitivePath, binaryBytes, DEFERRED_UNIT, ownHunksText } from './ci/ledger.mjs';
 import { broken } from './break.mjs';
-import { mapRow, componentLines } from './components.mjs'; // (lane hs-components) a component's rows on its own lines
+import { mapRow, componentLines, compileComponent } from './components.mjs'; // (lane hs-components) a component's rows on its own lines
 import { reachOf, reachRule } from './reach-row.mjs'; // (lane hs-reach-honest) the changed statements a bounded PASS reached
 import path from 'node:path';
 import os from 'node:os';
@@ -633,6 +633,24 @@ function changedFiles(opts, temps, ledger) {
 // the parent's is put after the last statement (a member: before its class's `}`) when the head has none. Undefined
 // when no hunk of the unit is shared (ownHunksText's text stands); null when a declaration has no key (an expression
 // statement) or a side does not parse: the unit is read by its hunks, as before. LEAN_BREAK=hs-types-by-declaration
+// (lane p-components, design/component-types-text.md) A component's types unit by its own text: its sides here are
+// the emitted modules, and the ledger classed each hunk of their diff (ci/ledger.mjs componentHunks): code a unit or the
+// module's evaluation runs, a type (outside every unit, not evaluated), or comments alone. The types unit's text is the
+// head's emitted module with every type hunk put back to the parent's lines (a comment hunk stays the head's: it is no
+// unit's and the emit keeps comments); the typed reading then decides it as a TypeScript file's types unit: erased
+// exactly when that text emits the head's JavaScript. {} when the ledger routed nothing to the types unit or classed no
+// hunk (before: no own text, the whole emit read, ASK). LEAN_BREAK=component-types-text
+function componentTypesText(ledger, e, parent, head) {
+  const hunks = ledger.files.find((f) => f.file === e.file)?.componentHunks;
+  if (broken('component-types-text') || !hunks || !(e.units ?? []).some((u) => u.name === TYPES_UNIT)) return {};
+  const old = parent.split('\n'), out = head.split('\n');
+  // from the last hunk up, so each hunk's head lines are where the diff placed them
+  for (const h of [...hunks].filter((x) => x.kind === 'types').sort((a, b) => b.new[0] - a.new[0])) {
+    const at = h.new[1] ? h.new[0] - 1 : h.new[0]; // a pure insertion of the parent's lines goes after head line new[0]
+    out.splice(at, h.new[1], ...(h.old[1] ? old.slice(h.old[0] - 1, h.old[0] - 1 + h.old[1]) : []));
+  }
+  return { [TYPES_UNIT]: out.join('\n') };
+}
 function ownTypesText(ledger, rel, parent, head) {
   if (broken('hs-types-by-declaration') || parent == null || head == null) return undefined;
   const file = ledger.files.find((f) => f.file === rel);
@@ -701,6 +719,57 @@ function ownTypesText(ledger, rel, parent, head) {
   return result;
 }
 
+// (lane p-reach-load, design/typed-flow-texts.md) the texts handed to the typed reading as every other file of its programs
+// is read: the Flow forms TypeScript cannot parse blanked (common.mjs sourceText, the reading ts.sys.readFile gives every
+// file it reads from disk). typed.mjs sideProgram parses a handed text as it is, so a changed Flow file was the one file
+// of the program read raw: `export opaque type T = U` emitted as code on one side and `export type T = U` erased on the
+// other, and a Flow-only change was ASK 'the emitted JavaScript differs'. A text TypeScript parses whole is unchanged.
+// LEAN_BREAK=typed-flow-texts: the texts raw, as before
+function flowTexts(c) {
+  if (broken('typed-flow-texts') || c.emittedExt) return c; // a component's sides are its compiler's emitted module
+  const strip = (t) => (typeof t === 'string' ? sourceText(t, c.rel) : t);
+  return { ...c, parent: strip(c.parent), head: strip(c.head), ...(c.reverts ? { reverts: Object.fromEntries(Object.entries(c.reverts).map(([k, t]) => [k, strip(t)])) } : {}) };
+}
+
+// (lane p-reach-load, design/component-own-text.md) a component's units the ledger alone makes (types, module, deferred),
+// read as any file's are: the unit's own hunks put back on the component's own text (ci/ledger.mjs ownHunksText: the
+// ledger's hunks are the component's lines), that text compiled by the repository's compiler on the head's side
+// (components.mjs compileComponent, as the ledger compiled the head), its emitted module the unit's text for the typed
+// reading. Before, a component had no such text and its types unit was ASK 'the emitted JavaScript differs' whenever
+// any other unit of it changed. A text that does not compile gives no reading (the row stays ASK).
+// LEAN_BREAK=component-own-text: no text, as before
+function componentReverts(ledger, rel, names) {
+  if (broken('component-own-text') || !names.length) return {};
+  const frame = ledger.files.find((f) => f.file === rel), src = frame ? ledger.sources.get(frame.id) : null;
+  if (src?.old == null || src?.new == null) return {};
+  const repo = ledger.root, ref = ledger.head;
+  const read = Object.assign((r) => { try { return ref === 'WORKTREE' ? fs.readFileSync(path.join(repo, r), 'utf8') : (() => { const x = spawnSync('git', ['-C', repo, 'cat-file', 'blob', `${ref}:${r}`], { maxBuffer: 1 << 28, env: GIT_ENV }); return x.status === 0 ? x.stdout.toString('utf8') : null; })(); } catch { return null; } }, { side: ref });
+  const out = {};
+  for (const name of names) {
+    const text = ownHunksText(ledger, rel, name, src.old, src.new);
+    if (text === null) continue;
+    const c = text === src.new ? ledger.components?.get(frame.id)?.new : compileComponent(repo, rel, text, read);
+    if (typeof c?.code === 'string') out[name] = c.code;
+  }
+  return out;
+}
+
+// (lane p-reach-load, design/interface-return-witness.md) the reason check.mjs gave its verdict (`interface: <what differs>`
+// on an ASK:interface, whose lane A has no `detail` and whose lane B, a WITNESS, no reason): a row's last reason, so no
+// ASK row is left without one (the checker's proof/no-verdict). LEAN_BREAK=check-reason-kept: null, as before
+function checkReason(res) { return broken('check-reason-kept') || !String(res.verdict).startsWith('ASK') ? null : res.reason ?? null; }
+
+// (lane p-reach-load, design/own-text-head.md) a unit the ledger alone makes (types, module, deferred) whose own text, put
+// back, is the head's text as it is: every edit of it lies on the parent side in text the compiler drops (a removed
+// comment or JSDoc block beside a removed declaration another unit holds), so the head holds none of its change and its
+// change reaches no emit. typed.mjs reads no such text (unitTexts: a text equal to the head is no reading), so the row
+// was ASK 'the emitted JavaScript differs' from the other units' change. Such a unit is erased: PASS-typed.
+// LEAN_BREAK=own-text-head: no unit is noted, the row is ASK as before
+function noteOwnTextHead(into, rel, reverts, head) {
+  if (broken('own-text-head')) return;
+  for (const [name, text] of Object.entries(reverts)) if (text === head) into.add(`${rel}\n${name}`);
+}
+
 // (lane hs-new-code) the head text of an added file with every edit the ledger routes to `unit` taken out: each edit's
 // characters (its head offsets) made spaces, its line breaks kept, so every other statement keeps its place. An added
 // file has no parent text to put back (ci/ledger.mjs ownHunksText puts its one hunk back whole: the empty file); its
@@ -712,6 +781,59 @@ function ownEditsOut(ledger, rel, unit, head) {
     for (let i = e.offsets.start; i < Math.min(e.offsets.end, head.length); i++) if (head[i] !== '\n' && head[i] !== '\r') chars[i] = ' ';
   }
   return chars.join('');
+}
+
+// (lane p-silent, design/types-module-form.md) an added file's types unit taken out keeps the head's module form. A file
+// whose only import and export statements are type declarations (`export interface`, `import type`) is a module on the
+// head, and its compiler emits the module's empty form (`export {};`, or CommonJS's `__esModule` mark); with them taken
+// out the text is a script, which emits nothing, so the emits differed and the types unit was ASK for a mark that is the
+// file's form, not code its declarations add. The text taken out ends with `export {};` exactly when the head parses as a
+// module and the text no longer does. LEAN_BREAK=types-module-form
+function keptModuleForm(rel, head, out) {
+  if (broken('types-module-form')) return out;
+  const isModule = (text) => { const t = sourceText(text, rel); return !!ts.createSourceFile(rel, t, ts.ScriptTarget.Latest, false).externalModuleIndicator; };
+  return isModule(head) && !isModule(out) ? `${out}\nexport {};\n` : out;
+}
+
+// (lane p-silent, design/types-names-kept.md) an added file's types unit taken out keeps the names it declares, each bound
+// to the type that carries nothing (`type N<...> = any`). With a declaration taken out, its name is no longer a type of
+// the file: a reference to it in a decorated signature (emitDecoratorMetadata) reads whatever the name is outside the file
+// (a global `Response`, `Request`) or nothing (the `typeof N !== "undefined"` guard), so the emits differed for a name
+// gone, not for what the declarations say. A name bound to `any` emits what an interface or a type-only import emits
+// (`Object`); a declaration whose content the emit reads (`type Id = number`: `Number`) still differs. Names kept: an
+// interface, a type alias (its own type parameters, each defaulted; exported when it was, so an importer's reference stays
+// bound), a type-only import's bindings (four defaulted parameters: its arity is the other module's); a name the text taken out still declares in any form is not added.
+// A namespace import (`import type * as ns`) is not kept: `ns.T` stays unresolved, the reading as before.
+// LEAN_BREAK=types-names-kept
+function keptTypeNames(rel, head, out) {
+  if (broken('types-names-kept')) return out;
+  const parse = (text) => ts.createSourceFile(rel, sourceText(text, rel), ts.ScriptTarget.Latest, false);
+  const params = (n) => `<${Array.from({ length: n }, (_, i) => `_${i} = any`).join(', ')}>`;
+  const typeNames = (sf) => {
+    const got = new Map(); // name -> [its type parameters' count, exported]
+    for (const st of sf.statements) {
+      if ((ts.isInterfaceDeclaration(st) || ts.isTypeAliasDeclaration(st)) && st.name) got.set(st.name.text, [st.typeParameters?.length ?? 0, !!st.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)]);
+      if (!ts.isImportDeclaration(st) || !st.importClause) continue;
+      const c = st.importClause, all = c.isTypeOnly;
+      if (all && c.name) got.set(c.name.text, [4, false]);
+      if (c.namedBindings && ts.isNamedImports(c.namedBindings)) for (const s of c.namedBindings.elements) if (all || s.isTypeOnly) got.set(s.name.text, [4, false]);
+    }
+    return got;
+  };
+  const declared = (sf) => { // every name the text declares at its top level, in any form
+    const names = new Set();
+    const bind = (n) => { if (!n) return; if (ts.isIdentifier(n)) names.add(n.text); else if (ts.isObjectBindingPattern(n) || ts.isArrayBindingPattern(n)) for (const e of n.elements) if (!ts.isOmittedExpression(e)) bind(e.name); };
+    for (const st of sf.statements) {
+      if (ts.isVariableStatement(st)) for (const d of st.declarationList.declarations) bind(d.name);
+      else if (ts.isImportDeclaration(st) && st.importClause) { const c = st.importClause; bind(c.name); if (c.namedBindings) { if (ts.isNamespaceImport(c.namedBindings)) bind(c.namedBindings.name); else for (const s of c.namedBindings.elements) bind(s.name); } }
+      else if (ts.isImportEqualsDeclaration(st)) bind(st.name);
+      else if (st.name && ts.isIdentifier(st.name)) bind(st.name);
+    }
+    return names;
+  };
+  const had = typeNames(parse(head)), left = declared(parse(out));
+  const lines = [...had].filter(([name]) => !left.has(name)).map(([name, [n, exported]]) => `${exported ? 'export ' : ''}type ${name}${n ? params(n) : ''} = any;`);
+  return lines.length ? `${out}\n${lines.join('\n')}\n` : out;
 }
 
 // the classes of the edits of a file's deferred unit (ci/ledger.mjs DEFERRED_UNIT; each edit keeps its class as
@@ -830,6 +952,11 @@ export function writeRefusals(rows, dir, opts = {}) {
   } finally { fs.rmSync(temporary, { force: true }); }
 }
 
+// (lane m-tail-proof, design/module-reason.md) the reason of a row no PASS decides: lane A's words, else lane B's. On the
+// module unit lane A's words are a fixed sentence (check.mjs: lane A translates functions, the module unit is lane B's
+// alone), so lane B's own reason (a budget, a timeout, a harness stop) leads, the sentence after it: every open piece
+// names its cause. LEAN_BREAK=module-reason: lane A's fixed sentence alone, as before
+export const askReason = (lanes) => (lanes.A?.stage === 'module-unit' && lanes.B?.reason && !broken('module-reason') ? `${lanes.B.reason}; ${lanes.A.detail}` : lanes.A?.detail ?? lanes.B?.reason ?? null);
 export async function prReport(opts) {
   const ledger = routeChanges(buildChangeManifest(opts));
   const artifactRows = ledgerRows(ledger);
@@ -1017,6 +1144,7 @@ async function prWorker(opts) {
     // (lane hs-edits-outside) a unit the ledger alone makes (module, types, deferred) is read by its own hunks put back
     // (ci/ledger.mjs ownHunksText): its change is erased exactly when the head with them put back emits the head's JavaScript
     const pseudo = (name) => name === MODULE_UNIT || name === TYPES_UNIT || name === DEFERRED_UNIT;
+    const ownIsHead = new Set(); // (lane p-reach-load) the pseudo-units whose own text put back is the head's (noteOwnTextHead)
     const typedChanges = (opts.preview ? [] : compared).map((e) => {
       const parent = fs.readFileSync(e.baseFile, 'utf8'), head = fs.readFileSync(e.headFile, 'utf8');
       // and a constructor unit an instance field's edit is routed to (ci/ledger.mjs fieldConstructor): its body's hunks and its fields'
@@ -1024,12 +1152,13 @@ async function prWorker(opts) {
       // (the lead, merging lane hs-components) a component's sides here are its emitted modules, while the ledger's hunks are the component's own lines: no own-hunk text for it
       // (lane hs-load-rest) the types unit's, where a hunk it holds is shared with another unit's edits: by declaration (ownTypesText)
       const ownText = (name) => { const t = name === TYPES_UNIT ? ownTypesText(rows.ledger, e.file, parent, head) : undefined; return t === undefined || t === null ? ownHunksText(rows.ledger, e.file, name, parent, head) : t; };
-      const reverts = e.component ? {} : Object.fromEntries((e.units ?? []).filter((u) => pseudo(u.name) || fields.has(u.name)).map((u) => [u.name, ownText(u.name)]).filter(([, t]) => t !== null));
+      const reverts = e.component ? componentTypesText(rows.ledger, e, parent, head) : Object.fromEntries((e.units ?? []).filter((u) => pseudo(u.name) || fields.has(u.name)).map((u) => [u.name, ownText(u.name)]).filter(([, t]) => t !== null));
+      noteOwnTextHead(ownIsHead, e.file, reverts, head);
       return { rel: e.file, ...(e.component ? { emittedExt: e.component.ext } : {}), parent, head, units: (e.units ?? []).map((u) => u.name).filter((name) => !pseudo(name)), ...(Object.keys(reverts).length ? { reverts } : {}) };
     }).concat(opts.preview || broken('hs-new-types') ? [] : files.filter((e) => !e.baseFile && e.headFile && !e.deleted && !e.error && !e.binary && !e.component && (e.units ?? []).some((u) => u.name === TYPES_UNIT)) // (the lead) an added component's types stay its emitted module's reading
       // (lane hs-new-code, design/hs-new-code.md) an added file's types unit: the head with the unit's own edits taken
       // out (ownEditsOut) against the head; its declarations emit no JavaScript exactly when every file that reads them emits the same
-      .map((e) => { const head = fs.readFileSync(e.headFile, 'utf8'); return { rel: e.file, parent: null, head, units: [], reverts: { [TYPES_UNIT]: ownEditsOut(rows.ledger, e.file, TYPES_UNIT, head) } }; }));
+      .map((e) => { const head = fs.readFileSync(e.headFile, 'utf8'); return { rel: e.file, parent: null, head, units: [], reverts: { [TYPES_UNIT]: keptModuleForm(e.file, head, keptTypeNames(e.file, head, ownEditsOut(rows.ledger, e.file, TYPES_UNIT, head))) } }; })).map(flowTexts);
     const typed = !typedChanges.length ? new Map() : phase('typed', { parent: typedChanges.map((c) => [c.rel, c.parent === null ? null : hash(c.parent)]), head: typedChanges.map((c) => [c.rel, hash(c.head)]), units: typedChanges.map((c) => [c.rel, c.units]), wanted: [...wanted].sort() },
       () => typedReading({ root: opts.filesRoot ?? repo, project, changes: typedChanges, wanted, over: clock ? () => clock.over(timeBudget * TYPED_SHARE) : null })); // (the lead) its share of the run's budget, on the budget's own clock
     // the directive comments a change adds or removes (lint/directives.mjs): rule records, never a unit's verdict
@@ -1202,13 +1331,13 @@ async function prWorker(opts) {
       // the typed reading decides first: a file whose reachable emit is byte-equal runs the same JavaScript, so each of its
       // changed units (the module unit, the types unit, a function whatever the lint said of it) is PASS-typed; the types
       // unit has no other reading, so without that it is ASK naming the files whose emit differs
-      const t = caller ? null : typed.get(rel), erased = !!(t?.equal || t?.units?.[u.name]?.equal);
+      const t = caller ? null : typed.get(rel), headless = !caller && !t?.equal && !t?.units?.[u.name] && ownIsHead.has(`${rel}\n${u.name}`), erased = !!(t?.equal || t?.units?.[u.name]?.equal || headless);
       // the deferred unit has no reading but the typed one either: undecided, it stays its edits' class (`unassigned:<class>`)
       if (!caller && (erased || u.name === TYPES_UNIT || u.name === DEFERRED_UNIT)) {
         const deferred = !erased && u.name === DEFERRED_UNIT ? deferredClass(rows.ledger, rel) : null;
         save({ file: rel, unit: u.name, lines: [u.start, u.end], verdict: erased ? 'PASS-typed' : 'ASK', coverage: deferred ? `unassigned:${deferred.main}` : 'checked', laneB: null, laneA: null, witness: null,
           certificate: { ...basicCertificate(), typed: t ?? { equal: false, reason: entry.deleted ? 'deleted file' : !baseFile ? 'added file: no parent emit' : 'no typed reading' } },
-          reason: (t ? typedReason(t, u.name) : entry.deleted ? 'deleted file: no head emit' : !baseFile ? 'new file: no parent emit to compare with' : 'the typed reading made no decision') + (deferred ? `; code outside every listed unit that runs only through a later call (${deferred.text}): no unit lean runs holds it` : ''), advice: [] });
+          reason: (headless ? `this unit's own change is erased: every edit of it is text the compiler drops on the parent side (a comment, a JSDoc block), so the head holds none of it and the head's emit carries none of it; the file's emit differs elsewhere (${(t?.differs ?? [rel]).slice(0, 3).join(', ')})` : t ? typedReason(t, u.name) : entry.deleted ? 'deleted file: no head emit' : !baseFile ? 'new file: no parent emit to compare with' : 'the typed reading made no decision') + (deferred ? `; code outside every listed unit that runs only through a later call (${deferred.text}): no unit lean runs holds it` : ''), advice: [] });
         return;
       }
       if (!u.findings?.length) {
@@ -1283,7 +1412,7 @@ async function prWorker(opts) {
       try { res = await check({ parent: baseFile, candidate: headFile, unit: u.name, n, seed, deep, project, dafnySeconds, adapters, identity: rows.identity, values: valuesFile, witnesses: true, ...newUnitOpts(entry) }); }
       catch (e) { res = { verdict: 'ASK', certificate: basicCertificate({ B: { verdict: 'ASK:harness', reason: `harness: ${String(e.message).slice(0, 300)}` } }) }; }
       const lanes = res.certificate?.lanes ?? {};
-      const row = { file: rel, unit: u.name, lines: [u.start, u.end], verdict: res.verdict, coverage: coverageOf(res), certificate: res.certificate, laneB: lanes.B?.verdict ?? null, laneA: lanes.A?.verdict ?? null, witness: res.witness ? { ...(res.witness.record ? { record: res.witness.record } : {}), input: res.witness.input, args: res.witness.args, where: res.witness.where, ...(res.witness.through ? { through: res.witness.through } : {}), ...(Array.isArray(res.witness.patch) ? { patch: res.witness.patch, patchSummary: res.witness.patchSummary } : {}) } : null, ...(lanes.B?.verdict === 'WITNESS' ? { witnesses: siteWitnesses(res.witnesses ?? lanes.B.witnesses) } : {}), reason: res.verdict === 'PASS-bounded' && lanes.B?.reason ? [lanes.B.reason, lanes.A?.detail].filter(Boolean).join('; ') : lanes.A?.detail ?? lanes.B?.reason ?? null, advice: [], ...(lanes.B?.bound?.unreached ? { unreached: lanes.B.bound.unreached } : {}), ...(lanes.A?.adapter ? { adapter: lanes.A.adapter.theorem } : {}), ...(lanes.A?.restsOn?.length ? { restsOn: lanes.A.restsOn.map((x) => `${x.callee} ${x.verdict}`) } : {}), ...(res.certificate?.newUnit ? { records: res.certificate.newUnit.records } : {}), ...(lanes.A?.opaque?.steps?.length ? { opaque: lanes.A.opaque.steps.length } : {}) }; // opaque: the unit's opaque steps (design/w1a-opaque-mutation.md)
+      const row = { file: rel, unit: u.name, lines: [u.start, u.end], verdict: res.verdict, coverage: coverageOf(res), certificate: res.certificate, laneB: lanes.B?.verdict ?? null, laneA: lanes.A?.verdict ?? null, witness: res.witness ? { ...(res.witness.record ? { record: res.witness.record } : {}), input: res.witness.input, args: res.witness.args, where: res.witness.where, ...(res.witness.through ? { through: res.witness.through } : {}), ...(Array.isArray(res.witness.patch) ? { patch: res.witness.patch, patchSummary: res.witness.patchSummary } : {}) } : null, ...(lanes.B?.verdict === 'WITNESS' ? { witnesses: siteWitnesses(res.witnesses ?? lanes.B.witnesses) } : {}), reason: res.verdict === 'PASS-bounded' && lanes.B?.reason ? [lanes.B.reason, lanes.A?.detail].filter(Boolean).join('; ') : askReason(lanes) ?? checkReason(res), advice: [], ...(lanes.B?.bound?.unreached ? { unreached: lanes.B.bound.unreached } : {}), ...(lanes.A?.adapter ? { adapter: lanes.A.adapter.theorem } : {}), ...(lanes.A?.restsOn?.length ? { restsOn: lanes.A.restsOn.map((x) => `${x.callee} ${x.verdict}`) } : {}), ...(res.certificate?.newUnit ? { records: res.certificate.newUnit.records } : {}), ...(lanes.A?.opaque?.steps?.length ? { opaque: lanes.A.opaque.steps.length } : {}) }; // opaque: the unit's opaque steps (design/w1a-opaque-mutation.md)
       if (res.verdict !== 'PASS-proved' && res.verdict !== 'WITNESS') {
         try { const f = lintFile(headFile, [[u.start, u.end]], entry.keyReading?.checker ? { loaded: entry.keyReading } : { project }); row.advice = f.slice(0, 8).map((x) => ({ line: x.line, rule: x.rule, msg: x.msg, do: x.advice })); } catch { /* none */ }
       }

@@ -397,6 +397,11 @@ async function checkUnit(opts) {
   // decorator, a map not total, or a type the candidate's value does not carry stays ASK:interface.
   // LEAN_BREAK=hs-signature-pair-verdict: ASK:interface whatever the map
   if (withheldLine && !adapter && witnessed && mappedParameters(withheldLine, b.bound?.signature) && !broken('hs-signature-pair-verdict')) { cert.lanes.A = { verdict: 'ASK:interface', identity: withheldLine, dir: tmp, answeredBy: 'lane B on the by-name map (certificate.signature)' }; cert.lanes.B.consulted = 'mapped by name: bound.signature'; return witnessOut(); }
+  // (lane p-reach-load, design/interface-return-witness.md) an interface difference that is the return type's alone (the
+  // TypeScript or the Dafny return type; parameters, receiver and decorators the same): both sides take the same inputs,
+  // so lane B's same-input difference is no missing argument's and no reordered one's: it is what the unit now returns or
+  // does, the change the return type states. WITNESS. LEAN_BREAK=interface-return-witness: ASK:interface, as before
+  if (withheldLine && !adapter && witnessed && returnOnly(withheldLine) && !broken('interface-return-witness')) { cert.lanes.A = { verdict: 'ASK:interface', identity: withheldLine, dir: tmp, answeredBy: 'lane B: the parameters agree, only the return type differs' }; return witnessOut(); }
   if (withheldLine && !adapter) { // a changed signature without an adapter: ASK:interface naming the door, whatever lane B found
     cert.lanes.A = { verdict: 'ASK:interface', identity: withheldLine, dir: tmp };
     if (b.verdict === 'WITNESS') cert.lanes.B.consulted = false; // ran and recorded; not the answer to an ill-posed comparison
@@ -526,6 +531,12 @@ function defaultsOnly(line) {
   const m = /^interface differs: (.*?); (?:no adapter declared: |an adapter maps the parameters only)/.exec(line);
   if (!m || m[1].length >= 300) return false;
   return m[1].split('; ').every((part) => /^parameter \d+ default /.test(part));
+}
+// (lane p-reach-load) the interface difference is the return type's alone (check above)
+function returnOnly(line) {
+  const m = /^interface differs: (.*?); (?:no adapter declared: |an adapter maps the parameters only)/.exec(line);
+  if (!m || m[1].length >= 300) return false;
+  return m[1].split('; ').every((part) => /^(Dafny )?return type /.test(part));
 }
 // (lane hs-signature-pair) the interface difference is the parameters' alone and lane B's map covers it (check above)
 function mappedParameters(line, sig) {

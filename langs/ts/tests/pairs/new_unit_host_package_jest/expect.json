@@ -1,0 +1,40 @@
+{
+ "why": "lane p-runner-fail (design/runner-lacks.md). An added module imports a package no manifest declares (`host-kit`: named only under `engines`, as a host editor's API `vscode` is: the host provides it, typescript-go's _extension) and no install holds (node_modules holds other-kit only). lean's loader links it as a handle; the runner's config maps it nowhere and no setup file names it, so the runner fails the import ('Cannot find package'). Every test of the unit now mocks it, the module test too. On the base 5e72b5803f no text holds the mock. LEAN_BREAK=runner-lacks: none mocked. jest: a virtual module.",
+ "prOnly": true,
+ "pr": {
+  "project": "tsconfig.json",
+  "rows": [
+   {
+    "file": "limits.ts",
+    "unit": "slug",
+    "verdict": "NEW",
+    "records": [
+     {
+      "kind": "new:proposed-test",
+      "dialect": "jest",
+      "textHas": [
+       "jest.mock(\"host-kit\", () => {",
+       "}, { virtual: true });",
+       "const { slug } = require('./limits');"
+      ]
+     }
+    ]
+   },
+   {
+    "file": "limits.ts",
+    "unit": "(module)",
+    "verdict": "NEW",
+    "records": [
+     {
+      "kind": "new:proposed-test",
+      "dialect": "jest",
+      "textHas": [
+       "jest.mock(\"host-kit\", () => {",
+       "}, { virtual: true });"
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

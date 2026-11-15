@@ -33,6 +33,18 @@ import { callsMember } from './called.mjs';
 import { broken } from '../break.mjs';
 
 export class BudgetError extends Error {}
+// (lane m-tail-proof, design/load-trace-guard.md) the count guard of the environment's trace: TRACE_GUARD operations of a
+// unit's run (a run that asks the world without end stops there); while the module unit's own load runs (its observation
+// is the load: `wholeLoad`, set by exec/run.mjs observeModule), LOAD_TRACE_GUARD. A load is one
+// evaluation of the module's top level, bounded by the load's own time bound; a module that walks a data table at load
+// and calls an imported function on each row (a catalog of 12,300 models filtered by a package's predicate: 24,600
+// operations) is finite work, and stopping it at the run's count left the module unread. LEAN_BREAK=load-trace-guard:
+// the run's count while loading too, as before
+export const TRACE_GUARD = 20000, LOAD_TRACE_GUARD = 200000;
+// the entries a load recorded: past the load, a run's own operations are counted without the load's still on the trace
+// (a continuation the load armed, a unit's call before the trace is emptied), so a load past TRACE_GUARD never stops
+// the first request after it
+const loadEntries = new WeakSet();
 // (lane w9ep, design/w9ep-fake-fidelity.md) A handle of the world handed to a platform function at a position the
 // platform declares a primitive (a model's `params`, exec/fakes/common.mjs entries: `path.dirname(p: string)`) stands for a
 // value of that kind, as the world that made it holds one there: a string is the handle's own string (its seeded
@@ -142,6 +154,7 @@ export class Environment {
     this.cache = new Map(); // path -> fake, so the same handle is one handle
     this.calls = new Map(); // path -> number of calls so far
     this.loading = false;   // true while modules load: every answer is a handle
+    this.wholeLoad = false; // (design/load-trace-guard.md) the module unit's observation, whose load is the whole run: its load takes LOAD_TRACE_GUARD
     this.clockSeed = null;  // (lane w9ff) the seed the clock's stream was made from
     this.loadSeed = null;   // (lane w9ff, design/w9ff-load-seed.md) when set, the seed the load's answers draw from: the writer's draws load a unit's module under one seed per unit, so every case shares the load a test sets
     this.cbDepth = 0;       // nesting of callbacks the environment is running
@@ -163,6 +176,7 @@ export class Environment {
     this.clockMillis = (this.clockMillis ?? (this.drawSeed >>> 0) % 1000000) + 1 + Math.floor(step * 17);
     this.record(op, path, args.map((x) => render(x)));
     if (this.answers && !this.loading && !broken('new-test-world')) this.answers.push({ op, path, args: args.map((x) => render(x)), clock: this.clockMillis, ...driveTag(this) }); // (lane w9al) the instant handed, before the reader's epoch
+    else if (this.loading && this.loadAnswers) this.loadAnswers.push({ op, path, clock: this.clockMillis }); // (lane p-load-world, design/load-clock.md) the instant a read of the clock at load took (new-unit.mjs loadAsk)
     return this.clockMillis;
   }
   // (lane hs-render-pure, design/hs-render-pure.md) the clock is the world's: two renders from the same state render at
@@ -213,7 +227,9 @@ export class Environment {
   holdIn(h, ref, path) {
     if (!h || typeof h !== 'object' || h.__isFake) return;
     try {
-      const x = ref.startsWith('lit:') ? JSON.parse(ref.slice(4)) : this.held(ref), tag = Object.prototype.toString.call(h);
+      const inAt = (at) => { let v = this.inputsNow?.[at[0]]; for (const k of at.slice(1)) v = v == null ? undefined : v[k]; return v; }; // (design/member-holds.md) `in:[k, ...keys]`: the run's own input at that place
+      const x = ref.startsWith('in:') ? inAt(JSON.parse(ref.slice(3))) : ref.startsWith('lit:') ? JSON.parse(ref.slice(4)) : this.held(ref), tag = Object.prototype.toString.call(h);
+      if (x === undefined) return;
       if (tag === '[object Set]') Set.prototype.add.call(h, x);
       else if (tag === '[object WeakSet]') WeakSet.prototype.add.call(h, x);
       else if (tag === '[object Map]') { if (!Map.prototype.has.call(h, x)) { const first = Map.prototype.values.call(h).next(); Map.prototype.set.call(h, x, first.done ? this.fake(`${path}[held]`) : first.value); } }
@@ -331,8 +347,18 @@ export class Environment {
   record(op, path, args) {
     pastDeadline(this);
     if (isRendering()) return; // (lane hs-render-requests) a render's own reach into a fake is no request
-    this.trace.push(withSite({ op, path, args: args ?? [], ...(this.linking ? { link: true } : {}) }, this.siteState?.current?.site)); // (lane w9dj) `link`: the linker's read (new-unit.mjs fake: a synthetic module's exports read at link), never the program's
-    if (this.trace.length > 20000) throw new BudgetError('more than 20000 environment operations');
+    const entry = withSite({ op, path, args: args ?? [], ...(this.linking ? { link: true } : {}), ...(this.loadDrive ? { drive: true } : {}) }, this.siteState?.current?.site); this.trace.push(entry); // (lane p-load-world) `drive`: a request of a function lean's fake ran while the module loaded // (lane w9dj) `link`: the linker's read (new-unit.mjs fake: a synthetic module's exports read at link), never the program's
+    if (this.loading && this.wholeLoad) loadEntries.add(entry);
+    if (this.trace.length > TRACE_GUARD) this.traceGuard();
+  }
+  // (design/load-trace-guard.md) the trace past TRACE_GUARD: while loading, the load's own guard; else the run's operations,
+  // the load's entries still on the trace set aside (counted once per trace: again when it was emptied or cut)
+  traceGuard() {
+    if (broken('load-trace-guard')) throw new BudgetError(`more than ${TRACE_GUARD} environment operations`);
+    if (this.loading && this.wholeLoad) { if (this.trace.length > LOAD_TRACE_GUARD) throw new BudgetError(`more than ${LOAD_TRACE_GUARD} environment operations`); return; }
+    let c = this.loadCount;
+    if (!c || this.trace.length < c.len || this.trace[0] !== c.first) c = this.loadCount = { len: this.trace.length, first: this.trace[0], n: this.trace.reduce((k, e) => k + (loadEntries.has(e) ? 1 : 0), 0) };
+    if (this.trace.length - c.n > TRACE_GUARD) throw new BudgetError(`more than ${TRACE_GUARD} environment operations`);
   }
   primitive(kind, path) {
     pastDeadline(this);
@@ -554,7 +580,8 @@ export class Environment {
         // called with a real function first (a class or member decorator, a wrapper): the callee keeps what it was
         // given, so the result is undefined and the decorated class stays the class
         if (env.loading && args.length && typeof args[0] === 'function' && !args[0].__isFake) { // a wrapper or a decorator run while the module loads
-          for (const a of args) if (typeof a === 'function' && !a.__isFake && a.length <= 2 && !/^class\s/.test(Function.prototype.toString.call(a))) { try { const r = a(env.fake(`${path}#cb.arg0`), env.fake(`${path}#cb.arg1`)); if (r && typeof r.then === 'function') r.catch(() => {}); } catch (e) { env.record('callback-throw', path, [String(e && e.message)]); } }
+          env.loadDrive = (env.loadDrive ?? 0) + 1; // (lane p-load-world, design/load-drives.md) what the functions run here request is lean's drive, tagged on the trace (record `drive`)
+          try { for (const a of args) if (typeof a === 'function' && !a.__isFake && a.length <= 2 && !/^class\s/.test(Function.prototype.toString.call(a))) { try { const r = a(env.fake(`${path}#cb.arg0`), env.fake(`${path}#cb.arg1`)); if (r && typeof r.then === 'function') r.catch(() => {}); } catch (e) { env.record('callback-throw', path, [String(e && e.message)]); } } } finally { env.loadDrive--; }
           // the result is a callable fake: a decorator factory's product can be applied by __param, and the loader's
           // own __decorate never lets a decorator's result replace the class
         }
@@ -1046,8 +1073,8 @@ export function fnHash(f) { try { const emitted = Function.prototype.toString.ca
 // keeps for the caller's key carries the key; and a handle read as a list holds 1, 2 or 3 elements by turn. Typed answers
 // draw from their declared types as on every input, and calls still fault on their seeded draw. Both sides of an input
 // get the same world; the other inputs are untouched.
-export function enterWorld(env, spec, i, inputs) {
-  const turn = worldTurn(spec, i); if (turn === null) return;
+export function enterWorld(env, spec, i, inputs, at = null) { // `at` (design/writer-full-world.md): the tier's turn given, for a draw past the tier's own indices
+  const turn = at ?? worldTurn(spec, i); if (turn === null) return;
   const keys = new Map(); const prim = (v) => v !== null && v !== undefined && ['string', 'number', 'boolean', 'bigint'].includes(typeof v);
   (spec.params ?? []).forEach((p, k) => { const v = inputs[k]; if (prim(v) && /^[A-Za-z_$][\w$]*$/.test(p.name ?? '') && !keys.has(p.name)) keys.set(p.name, v); });
   for (const v of inputs) if (v && typeof v === 'object' && !v.__isFake && !Array.isArray(v)) { try { for (const [k, x] of Object.entries(v)) if (prim(x) && !keys.has(k)) keys.set(k, x); } catch { /* a value that refuses its keys gives none */ } }

@@ -1,0 +1,30 @@
+{
+ "why": "Lane p-components (component-stylesheet): a scoped style block reformatted (`display:flex` -> `display: flex`, extra spaces) and a comment line added: the compiled stylesheets hold the same rules in the same order, so the reformatted line is PASS-proved and the comment line inert; under the break both are `component style` ASK.",
+ "prOnly": true,
+ "pr": {
+  "link": {
+   "node_modules": "LEAN_COMPONENT_MODULES"
+  },
+  "rows": [],
+  "coverages": [
+   {
+    "file": "src/Panel.vue",
+    "coverage": "unassigned:component style",
+    "verdict": "PASS-proved",
+    "reason": "same 1 rule"
+   },
+   {
+    "file": "src/Panel.vue",
+    "coverage": "unassigned:comment",
+    "verdict": null
+   }
+  ],
+  "artifacts": [],
+  "absent": [
+   {
+    "file": "src/Panel.vue",
+    "unit": "default.setup"
+   }
+  ]
+ }
+}

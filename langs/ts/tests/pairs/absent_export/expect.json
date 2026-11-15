@@ -1,0 +1,19 @@
+{
+ "why": "design/absent-export.md. app/ is a vitest project whose config aliases `core-lib` to a stub that lacks `hashSecret`; names.ts imports it and adds `shortLabel`. Under vitest (vite's transform reads each import as a property at its use) the name is undefined and the module loads; lean's new-unit loader refused it at the ESM link (REFUSE: does not provide an export named 'hashSecret'). Linked as the runner links it, shortLabel runs: NEW. plain/ has no runner: Node's ESM link refuses the absent `upper`, so the new `last` stays REFUSE (the control). LEAN_BREAK=absent-export: shortLabel REFUSE, as before.",
+ "prOnly": true,
+ "pr": {
+  "rows": [
+   {
+    "file": "app/src/names.ts",
+    "unit": "shortLabel",
+    "verdict": "NEW"
+   },
+   {
+    "file": "plain/src/words.ts",
+    "unit": "last",
+    "verdict": "REFUSE",
+    "reason": "does not provide an export named 'upper'"
+   }
+  ]
+ }
+}

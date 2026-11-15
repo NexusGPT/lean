@@ -117,7 +117,7 @@ export function specOf(file, unitName, opts = {}) {
       const parts = t.types;
       const lits = parts.filter((x) => x.flags & (TF.StringLiteral | TF.NumberLiteral | TF.BooleanLiteral));
       if (lits.length === parts.length) return { kind: 'literal', values: lits.map((x) => (x.flags & TF.BooleanLiteral ? x.intrinsicName === 'true' : x.value)) };
-      return { kind: 'union', options: parts.map((x) => spec(x, depth + 1)) };
+      return { kind: 'union', options: parts.map((x) => spec(x, broken('union-not-a-level') ? depth + 1 : depth)) }; // (lane d-hard-cause, design/union-not-a-level.md) a union is no level of structure: `T | undefined` (every optional field) nests no deeper than T
     }
     if (f & (TF.Intersection | TF.Object)) {
       // a callable (also an intersection of callables, as decorators are typed) answers its return type; a class answers an instance
@@ -151,8 +151,9 @@ export function specOf(file, unitName, opts = {}) {
   // else (LEAN_BREAK=w9av-cut-leaves: opaque, as before). Any other type is an opaque lean stopped reading; an object
   // type (not a list), or a union of such and the absent values, is marked `cut` (not enumerable, the serialised spec is
   // unchanged): its value is an object lean reads no member of, which lean's handle stands for (declared.mjs member)
-  function cutSpec(t) {
-    const f = t.flags;
+  function cutSpec(t, mode = null) { // mode 'leaf': a leaf or null (cutRecord's members); 'cut': no record read (a member past it)
+    const f = t.flags, leavesOnly = mode === 'leaf';
+    if (!mode && !broken('cut-record-leaves')) { const r = cutRecord(t); if (r) return r; }
     if (!broken('w9av-cut-leaves')) {
       if (f & (TF.StringLiteral | TF.NumberLiteral)) return { kind: 'literal', values: [t.value] };
       if (f & TF.BooleanLiteral) return { kind: 'literal', values: [t.intrinsicName === 'true'] };
@@ -163,6 +164,12 @@ export function specOf(file, unitName, opts = {}) {
       if (f & TF.EnumLike) { const lits = (t.types ?? [t]).filter((x) => x.flags & (TF.StringLiteral | TF.NumberLiteral)).map((x) => x.value); return lits.length ? { kind: 'literal', values: lits } : { kind: 'number' }; }
       if ((f & TF.Union) && t.types.every((x) => x.flags & (TF.StringLiteral | TF.NumberLiteral | TF.BooleanLiteral))) return { kind: 'literal', values: t.types.map((x) => (x.flags & TF.BooleanLiteral ? x.intrinsicName === 'true' : x.value)) };
     }
+    if (leavesOnly) { // a member of a record read past the bound (cutRecord): a leaf, or a leaf with the absent values; else none
+      if (f & TF.Null) return { kind: 'null' };
+      if (f & (TF.Undefined | TF.Void)) return { kind: 'undefined' };
+      if (f & TF.Union) { const os = t.types.map((x) => cutSpec(x, 'leaf')); return os.every(Boolean) ? { kind: 'union', options: os } : null; }
+      return null;
+    }
     const objectLike = (x) => !!(x.flags & (TF.Object | TF.Intersection)) && !checker.isArrayType(x) && !checker.isTupleType(x);
     const parts = f & TF.Union ? t.types.filter((x) => !(x.flags & (TF.Null | TF.Undefined | TF.Void))) : [t];
     const o = { kind: 'opaque' };
@@ -171,6 +178,40 @@ export function specOf(file, unitName, opts = {}) {
     // (lane w9ed) a cut type with a call or construct signature is a function: its stand-in stays callable (standInShape)
     if (parts.some((x) => checker.getSignaturesOfType(x, ts.SignatureKind.Call).length || checker.getSignaturesOfType(x, ts.SignatureKind.Construct).length)) Object.defineProperty(o, 'callable', { value: true });
     return o;
+  }
+  // (lane d-hard-cause, design/cut-record-leaves.md) plain data past the bound: an object type with no call or construct
+  // signature, no method and no index signature (or such a type with the absent values) is read as a record of its
+  // members, each a leaf (a primitive, a literal, a union of literals, each with the absent values) as everywhere else
+  // and every other member cut (cutSpec: lean's handle stands for it), never read further; a list of such leaves or
+  // records is read as a list of them. The discriminant and the id a guard compares (`kind === 'workflow'`, `id`) stay
+  // values the draws and the search hold. null for any other type (cutSpec reads it as before). LEAN_BREAK=cut-record-leaves
+  function cutRecord(t) {
+    const f = t.flags, absent = f & TF.Union ? t.types.filter((x) => x.flags & (TF.Null | TF.Undefined | TF.Void)) : [];
+    const parts = f & TF.Union ? t.types.filter((x) => !(x.flags & (TF.Null | TF.Undefined | TF.Void))) : [t];
+    if (parts.length !== 1) return null;
+    const x = parts[0];
+    const one = (y) => {
+      if (checker.isArrayType(y)) { const e = checker.getTypeArguments(y)[0], of = e && (cutSpec(e, 'leaf') ?? plain(e)); return of ? { kind: 'array', of } : null; }
+      return plain(y);
+    };
+    const r = one(x);
+    if (!r) return null;
+    return absent.length ? { kind: 'union', options: [r, ...absent.map((y) => (y.flags & TF.Null ? { kind: 'null' } : { kind: 'undefined' }))] } : r;
+  }
+  function plain(x) {
+    if (!(x.flags & (TF.Object | TF.Intersection)) || checker.isArrayType(x) || checker.isTupleType(x)) return null;
+    if (checker.getSignaturesOfType(x, ts.SignatureKind.Call).length || checker.getSignaturesOfType(x, ts.SignatureKind.Construct).length) return null;
+    if (checker.getIndexInfoOfType(x, ts.IndexKind.String) || checker.getIndexInfoOfType(x, ts.IndexKind.Number)) return null;
+    const props = checker.getPropertiesOfType(x);
+    if (!props.length || props.length > 24) return null;
+    const out = { kind: 'record', fields: {} };
+    for (const p of props) {
+      const pt = checker.getTypeOfSymbolAtLocation(p, u.node);
+      if (checker.getSignaturesOfType(checker.getNonNullableType(pt), ts.SignatureKind.Call).length) return null; // a method: a service, lean's handle stands for it
+      if (budget-- <= 0) return null;
+      out.fields[p.name] = { spec: cutSpec(pt, 'leaf') ?? cutSpec(pt, 'cut'), optional: !!(p.flags & ts.SymbolFlags.Optional) };
+    }
+    return out;
   }
   // (lane w9ed, design/w9ed-stand-in-shape.md) what the unit's own code does with a value whose type the program cannot
   // resolve, the one reading lean has of it: `uses` (not enumerable, the serialised spec is unchanged) is 'call' when the
