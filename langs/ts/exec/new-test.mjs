@@ -29,6 +29,17 @@ import { addInput, statementTable, summaryOf } from './behaviour.mjs'; // (lane 
 import { searchInputs, applyRecipe, recipeText, MEET_TIER } from './search.mjs'; // (lane w3d) the reach search of the pair path, on the unit's own statements (design/w3d-writer-reach.md)
 
 export const CASES = 12; // the cases a proposed test holds at most (design/constants.md)
+// (lane m-speed) LEAN_UNIT_TRACE=1, a measuring aid off by default: a new unit's thread CPU by stage, each stage's own
+// time (a stage inside another is not counted twice); new-unit.mjs runNew prints one stderr line `lean new-unit-trace`
+// at the unit's end, never in a record (a CPU reading in a record breaks two runs' byte-equality)
+export const stageClock = (() => {
+  if (process.env.LEAN_UNIT_TRACE !== '1') return { on: false, enter() {}, leave() {}, take() { return null; } };
+  const now = () => { const u = typeof process.threadCpuUsage === 'function' ? process.threadCpuUsage() : process.cpuUsage(); return (u.user + u.system) / 1000; };
+  let stack = [], at = now(), acc = {};
+  const charge = () => { const t = now(); const top = stack.length ? stack[stack.length - 1] : 'other'; acc[top] = (acc[top] ?? 0) + t - at; at = t; };
+  return { on: true, enter(n) { charge(); stack.push(n); }, leave() { charge(); stack.pop(); }, take() { charge(); const r = Object.fromEntries(Object.entries(acc).map(([k, v]) => [k, Math.round(v)])); acc = {}; stack = []; return r; } };
+})();
+export const timedStage = async (name, f) => { stageClock.enter(name); try { return await f(); } finally { stageClock.leave(); } };
 export const MUTANTS = 24; // the mutants planted in the unit at most, every kind once first (design/constants.md)
 export const KILL_MS = 60000; // the CPU time the mutant loop may take per unit (design/w9cx-cpu-bounds.md; the wall a far guard)
 
@@ -2702,7 +2713,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   // LEAN_BREAK=new-test-through-order: the callers are looked for before a script's runs (a script has no export to call)
   let cases = scripted ? script.cases : drawn, through = null, needsExport = null;
   if (binding && exported === false && (!scripted || broken('new-test-through-order'))) {
-    through = pick.through ??= await throughCallers({ candidate, unit, reading, drawCaller, listed, at }); // (lane hs-writer-route-fallback) drawn once for both routes
+    through = pick.through ??= await timedStage('callers', () => throughCallers({ candidate, unit, reading, drawCaller, listed, at })); // (lane hs-writer-route-fallback) drawn once for both routes
     // (lane w9dq, design/w9dq-export-test.md) no exported caller completes the unit on a drawn input: the unit's own closed
     // calls are the cases and the test imports it under an export the proposal adds (needs.export: one `export ` per
     // declaration statement of the name); a unit the file cannot export that way (not a top-level declaration, a CommonJS
@@ -2821,7 +2832,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   // (lane w3d, design/w3d-writer-reach.md) the statements the usable cases leave uncompleted: the reach search of the pair
   // path runs on them (reachSearch), each input it keeps a case of the test; (lane hs-writer-reach) a unit no export names
   // whose own draws are the cases (needsExport) is searched as an exported one is. LEAN_BREAK=hs-writer-reach-unexported: not
-  const search = searchOwn && (!through || (needsExport && cases === drawn && !broken('hs-writer-reach-unexported'))) && (!own || searchOwn.member) && !scripted && !broken('new-test-search') ? await reachSearch({ searchOwn, listed, usable, cases, admit, seed }) : null; // (lane hs-member-search) a member's search runs on its receiver cases
+  const search = searchOwn && (!through || (needsExport && cases === drawn && !broken('hs-writer-reach-unexported'))) && (!own || searchOwn.member) && !scripted && !broken('new-test-search') ? await timedStage('search', () => reachSearch({ searchOwn, listed, usable, cases, admit, seed })) : null; // (lane hs-member-search) a member's search runs on its receiver cases
   if (search) for (const c of search.cases) {
     usable.push(c);
     if (behaviourRecord) addInput(behaviourRecord, { i: c.i, family: 'search', step: c.step ?? null, args: c.args ?? null, receiver: c.receiver ?? null, admitted: 'yes', outcome: Object.hasOwn(c.outcome ?? {}, 'threw') ? { threw: c.outcome.threw } : { returned: c.outcome?.returned }, completed: c.reached ?? null, taken: c.taken ?? null, asked: false, search: c.search });
@@ -2898,7 +2909,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     for (const [at, here] of respec) textAt = textAt.replaceAll(`'${at}'`, `'${here}'`); // (lane w9cq) a bound binding's module, from the unit's folder
     const s = { files: 0, selected: 0, passed: 0, failed: 0, world: 0, notModelled: 0, unsettled: 0 }, bad = [], outcomes = [];
     for (const name of callers ? [...new Set(callers.map((c) => c.binding))] : [own ? binding : unit]) { // (lane w9bj) a member's tests name its class
-      const r = await runTests({ candidate: path.resolve(checked), unit: name, testFiles: [virtual], texts: new Map([[virtual, textAt]]), ms, seed, load, graphWorld: () => [], options, mocks: true, runnerKind: dialect, reach: checked === candidate ? listed : null }); // (lane w9al) the test's own stubs run as the runner runs them; (lane w9cs3) its matchers as that runner reads them
+      const r = await timedStage('test-check', () => runTests({ candidate: path.resolve(checked), unit: name, testFiles: [virtual], texts: new Map([[virtual, textAt]]), ms, seed, load, graphWorld: () => [], options, mocks: true, runnerKind: dialect, reach: checked === candidate ? listed : null })); // (lane w9al) the test's own stubs run as the runner runs them; (lane w9cs3) its matchers as that runner reads them
       for (const k of Object.keys(s)) s[k] += r.summary[k] ?? 0;
       outcomes.push(...(r.outcomes ?? []));
       bad.push(...r.records.filter((x) => x.kind !== 'new:coverage' || x.phase !== 'test' || !/does not import/.test(String(x.reason))));
@@ -3006,13 +3017,13 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   const replayOf = (virtual, c) => (c.literal && literalRun ? literalRun(virtual ?? candidate, c) : replayCase(virtual ?? candidate, c, { spec, seed, ms, load, handedParams, scripted }));
   const reobserving = checking && !broken('w9eb-reobserve');
   if (reobserving) { while (usable.length && await reobserve(selectCases(usable, listed, null))); if (!usable.length) { const refusal = noneLeft(); return observedRecord(refusal) ?? refusal; } }
-  let kills = await killsOf({ candidate, unit, spec, cases: usable, seed, ms, load, project, handedParams, scripted, literal: literalRun });
+  let kills = await timedStage('mutants', () => killsOf({ candidate, unit, spec, cases: usable, seed, ms, load, project, handedParams, scripted, literal: literalRun }));
   // (lane hs-survivor-search) each surviving mutant searched for a case that tells it apart (survivorSearch): the case
   // drawn again with a move, through the caller it came by or the unit's own run; joined to the usable cases
   const loadKey = (c) => (c.loads && c.load?.answers?.length && !broken('w9do-load-answers') ? JSON.stringify(c.load.answers) : '');
   const rerun = async (c, recipe) => (c.via && !c.via.member ? (await drawCaller?.(c.via.name, recipe))?.cases?.[0] ?? null : !c.via && searchOwn && !searchOwn.member ? (await searchOwn.run(recipe))?.case ?? null : null);
   const prepare = (c) => { c.runner = runnerSurface ?? (c.world ? runnerSurfaceOf(candidate) : null); c.drives = runnerDrives(c.drives, { trace: c.world?.trace, answers: c.world?.answers, outcome: c.outcome }, c.runner); };
-  const told = !scripted && !own ? await survivorSearch({ kills, usable, rerun, admit, prepare, sameLoad: (c) => loadKey(c) === loadKey(usable[0]), replay: replayOf, searchOwn, listed, at }) : null; // (lane hs-literal-redraw) a literal case by its test's run
+  const told = !scripted && !own ? await timedStage('survivor-search', () => survivorSearch({ kills, usable, rerun, admit, prepare, sameLoad: (c) => loadKey(c) === loadKey(usable[0]), replay: replayOf, searchOwn, listed, at })) : null; // (lane hs-literal-redraw) a literal case by its test's run
   if (told) for (const c of told.cases) {
     usable.push(c);
     if (behaviourRecord) addInput(behaviourRecord, { i: c.i, family: 'search', step: c.step ?? null, args: c.args ?? null, receiver: null, admitted: 'yes', outcome: Object.hasOwn(c.outcome ?? {}, 'threw') ? { threw: c.outcome.threw } : { returned: c.outcome?.returned }, completed: c.reached ?? null, taken: c.taken ?? null, asked: !!c.world, search: c.search });
@@ -3020,7 +3031,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   let kept = selectCases(usable, listed, kills);
   if (reobserving) while (await reobserve(kept)) { // a killer or a distinct error dropped: the mutants run again on the cases left
     if (!usable.length) { const refusal = noneLeft(); return observedRecord(refusal) ?? refusal; }
-    kills = await killsOf({ candidate, unit, spec, cases: usable, seed, ms, load, project, handedParams, scripted, literal: literalRun });
+    kills = await timedStage('mutants', () => killsOf({ candidate, unit, spec, cases: usable, seed, ms, load, project, handedParams, scripted, literal: literalRun }));
     kept = selectCases(usable, listed, kills);
   }
   // (lane hs-survivor-search) a survivor's case is kept only where the test holding it passes lean's runner model: the

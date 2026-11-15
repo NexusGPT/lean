@@ -22,7 +22,7 @@ import { specOf, argsFor, HANDED_CALL } from './spec.mjs';
 import { inputsFor } from './gen.mjs';
 import { branchTable, reachTable, probeKeys, branchMarks, unitBranches, changesOf, unblockChanges, applyRecipe, SEARCH_SHARE, meetTable, meetMarks, worldMeetChanges, recipeText, MEET_TIER } from './search.mjs';
 import { setProbes, unitSecondsValue } from './run.mjs';
-import { writeNewTest, stubbedByName } from './new-test.mjs'; // (lane hs-newcode-load) stubbedByName: the writer's table of globals a test stubs by name, read by the reach walk (STUB_NAMES)
+import { writeNewTest, stubbedByName, stageClock } from './new-test.mjs'; // (lane hs-newcode-load) stubbedByName: the writer's table of globals a test stubs by name, read by the reach walk (STUB_NAMES)
 import { netMode, denyNetwork, networkDenied, sandboxEntry } from './net-deny.mjs';
 import { artifactClass } from '../ci/ledger.mjs'; // (lane p-reach-load) a file is a test only when its module scope registers cases
 import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
@@ -915,7 +915,9 @@ function loadFailure(base, failure, inputs, bound) {
 export const newUnitSeconds = ({ n, ms, unitSeconds }) => Math.max(30, ((n + TRIAL_RUNS) * ms + 10000) / 1000) + (broken('new-test-search') ? 0 : unitSecondsValue(unitSeconds) * SEARCH_SHARE);
 export async function runNew(opts) {
   lastEnvironment = null; resetNoted();
+  if (stageClock.on) { stageClock.take(); stageClock.enter('start'); }
   const r = await runNewInner(opts);
+  if (stageClock.on && vm.SourceTextModule && process.permission) console.error(`lean new-unit-trace ${JSON.stringify({ unit: opts.unit, verdict: r?.verdict ?? null, phases: stageClock.take() })}`); // (lane m-speed) the measuring aid (new-test.mjs stageClock): the child's stages
   // (lane w9cy) the row names the environment the unit ran under (exec/environment.mjs environmentRow): the runner, its
   // config, the kind, the setup files loaded, the globals and aliases taken from it; a child's row carries its own
   if (lastEnvironment && r && typeof r === 'object' && !r.records?.some((x) => x?.kind === 'new:environment')) { const row = environmentRow(lastEnvironment.reading, { ...lastEnvironment.did, entryGuards: notedGuards() }); /* (lane w9dl) the guards of every load of the run */ if (row) { r.records = [...(r.records ?? []), { kind: 'new:environment', environment: row }]; if (r.bound && typeof r.bound === 'object') r.bound.environment = row; } }
@@ -988,8 +990,10 @@ async function runNewInner(opts) {
     }
     if (block) return await blockRun({ base, abs, unit, block, options, ms, seed, sources });
     newProbes = newUnitProbes(abs, unit); setProbes(newProbes ? new Map([[abs, newProbes.entry]]) : null);
+    stageClock.leave(); stageClock.enter('load');
     await loadCandidate(abs, new Environment(seed * 7919), options, ms, sources);
   } catch (e) { const r = loadFailure(base, e, 0, bound); return { ...r, records: [coverage('load', r.reason)] }; }
+  stageClock.leave(); stageClock.enter('reading');
   let spec, reading, decl, nullable = false, exactOptional = false;
   try {
     reading = typeof opts.loaded === 'function' ? opts.loaded() : opts.loaded ?? loadProgram(candidate, { project });
@@ -1020,6 +1024,7 @@ async function runNewInner(opts) {
   // reads it beside the cases and names the statements no input completes (design/w9ct-behaviour-records.md)
   const record = beginRecord({ unit, file: abs, side: 'candidate', leanHead: opts.recordHead ?? 'unknown', seed, tag: 'C', statements: newProbes ? newProbes.entry.reach.filter((r) => newProbes.statements.includes(`C:s${r.id}`)) : [], branches: newProbes?.entry.table ?? [] });
   const stop = (extra) => { addStop(record, 'draw', extra.reason); return { ...base, verdict: 'ASK', loaded: true, faults, bound, ...extra, records: [...book.list(), coverage('draw', extra.reason)], declaration: declarationRecord(decl, reach, nullable, edges), ...(record ? { behaviour: record.summary ?? null } : {}) }; };
+  stageClock.leave(); stageClock.enter('draws');
   for (let i = 0; i < n; i++) {
     const env = Environment.writer(seed, i); env.shapes = spec;
     let loaded;
@@ -1135,9 +1140,11 @@ async function runNewInner(opts) {
   const outcomes = new Set(bases.map((b) => b.returned));
   const chosen = [...bases.filter((b, k) => bases.findIndex((x) => x.returned === b.returned) === k), ...bases.filter((b, k) => bases.findIndex((x) => x.returned === b.returned) !== k)].slice(0, BASES);
   if (!broken('ignored-param') && declared && chosen.length >= MIN_TRIALS && (outcomes.size > 1 || broken('trials-constant'))) {
+    stageClock.leave(); stageClock.enter('trials');
     for (const r of await parameterTrials({ candidate, unit, options, ms, sources, spec, seed, n, declared, nullable, exactOptional, bases: chosen, reading })) book.add(r, `${r.kind} ${r.param ?? ''}`);
   }
   // the PR's own tests that call the unit (new-tests.mjs): each is run against the candidate under the same sandbox
+  stageClock.leave(); stageClock.enter('pr-tests');
   let tests = null;
   if (opts.tests?.length && !broken('pr-tests')) {
     // a test read at its checkout path imports the unit's file there: that file is the candidate when its bytes are the candidate's
@@ -1151,6 +1158,7 @@ async function runNewInner(opts) {
     if (prTests) book.add(prTests, 'pr-tests');
   }
   // (new-unit tests) a test for the unit from its closed calls: the record new:proposed-test, or a coverage record naming why none
+  stageClock.leave(); stageClock.enter('writer');
   if (!broken('new-test')) {
     let proposed;
     // (lane w9be) an exported caller of an unexported unit drawn as the unit is, the unit's own probes counting what it completes
