@@ -1095,13 +1095,29 @@ export function conversionChanges(answered, conversions) {
   for (const { path: p, kind } of answered ?? []) for (const k of conversions.get(pathKey(p)) ?? []) if (k !== kind && out.length < CONVERSIONS_PER_RUN && !out.some((c) => c.at[1] === p && c.value === k)) out.push({ at: ['world', p], op: 'world-kind', value: k, tier: MEET_TIER, meet: true });
   return out;
 }
-export function unblockChanges(answered, threw) {
+export function unblockChanges(answered, threw, deref = null) { // deref: the kind the run's TypeError read a member of ('null', 'undefined'; run.mjs derefOf)
   if (!threw || broken('w9bm-unblock')) return [];
   const out = [];
   for (let i = answered.length - 1; i >= 0 && out.length < UNBLOCK_PER_RUN; i--) {
     const { path: p, kind, alts } = answered[i];
     if (kind === 'fake' || alts) continue; // (lane w9eo) an answer with its own alternatives (a call a catch's try makes) is no stop of the run
     out.push(p.startsWith('fault:') ? { at: ['world', p], op: 'world-kind', value: 'ok', tier: MEET_TIER, unblock: true } : { at: ['world', p], op: 'world-kind', value: 'fake', tier: MEET_TIER, unblock: true });
+  }
+  return [...out, ...derefUnblocks(answered, deref, out)];
+}
+// (p-reach-guards, design/deref-unblock.md) a run that stopped at `Cannot read properties of null (reading 'k')` stopped
+// at an answer of that kind, which need not be among the run's last answers: a state cell read into a local
+// (`const finishedWork = pendingFinishedWork`) before four more cells are read is dereferenced after them. The answers
+// of the kind the TypeError names, latest first, DEREF_PER_RUN at most, become handles too (beside the run's last
+// answers, unblockChanges). LEAN_BREAK=deref-unblock: the last answers alone, as before
+export const DEREF_PER_RUN = 3;
+function derefUnblocks(answered, deref, have) {
+  if (!deref || broken('deref-unblock')) return [];
+  const out = [];
+  for (let i = answered.length - 1; i >= 0 && out.length < DEREF_PER_RUN; i--) {
+    const { path: p, kind, alts } = answered[i];
+    if (kind !== deref || alts || p.startsWith('fault:') || have.some((c) => c.at[1] === p) || out.some((c) => c.at[1] === p)) continue;
+    out.push({ at: ['world', p], op: 'world-kind', value: 'fake', tier: MEET_TIER, unblock: true });
   }
   return out;
 }
