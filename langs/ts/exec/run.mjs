@@ -2367,6 +2367,9 @@ export function workerFlagsFrom(flags) {
   const heapMb = fromEnv > 0 ? Math.floor(fromEnv) : Math.max(4096, Math.floor(os.totalmem() / 4 / 1048576));
   return [...process.execArgv.filter((x) => !/^--(permission|allow-|max-old-space-size)/.test(x)), `--max-old-space-size=${heapMb}`, ...flags];
 }
+// (design/worker-last-words.md) a dead worker's last words: from the last line that names an error (lean's own `lean: ...`
+// line, Node's `FATAL ERROR`, an `Error:`), at most 4 lines and 500 characters; the last 3 lines when none names one
+const lastWords = (text) => { const lines = String(text ?? '').split('\n').map((l) => l.trim()).filter(Boolean); if (!lines.length) return ''; let at = -1; lines.forEach((l, k) => { if (/^(lean: |FATAL ERROR|\w*Error\b)|Error: /.test(l)) at = k; }); const pick = at >= 0 ? lines.slice(at, at + 4) : lines.slice(-3); return `; its last words: ${pick.join(' | ').slice(0, 500)}`; };
 const crumbOf = (c) => (c ? `${c.phase}${c.input !== null && c.input !== undefined ? ` (input ${c.input})` : ''}${c.side ? `, the ${c.side} side running` : ''}${c.loading ? `, loading ${c.loading}` : ''}` : 'start');
 // a unit whose parent does not hold it runs as today (new-unit.mjs starts its own bounded process); every other unit runs
 // in the child under the bound, the module unit always (an added file's evaluation runs candidate-only there: runModuleUnit)
@@ -2418,7 +2421,10 @@ export async function runPair(opts) {
   const run = new Promise((resolve) => {
     let last = null, done = false;
     const box = workerSandbox(opts);
-    const child = fork(workerFile, [], { execArgv: [...workerFlagsFrom(box.flags), '--experimental-vm-modules', '--disable-warning=ExperimentalWarning'], env: workerEnv(), stdio: ['ignore', 'inherit', 'inherit', 'ipc'], serialization: 'json' }); // (lane w9cz) vm modules: the observation runs the repository's tests through the module loader (new-unit.mjs loadCandidate)
+    const child = fork(workerFile, [], { execArgv: [...workerFlagsFrom(box.flags), '--experimental-vm-modules', '--disable-warning=ExperimentalWarning'], env: workerEnv(), stdio: ['ignore', 'inherit', broken('worker-last-words') ? 'inherit' : 'pipe', 'ipc'], serialization: 'json' });
+    // (lane m-tail-proof, design/worker-last-words.md) the worker's stderr passes through to ours as before, and its last
+    // 4,000 characters are kept: a worker that exits before a verdict leaves its own words in the row
+    let said = ''; child.stderr?.on('data', (d) => { process.stderr.write(d); said = (said + d).slice(-4000); }); // (lane w9cz) vm modules: the observation runs the repository's tests through the module loader (new-unit.mjs loadCandidate)
     const end = (res) => { if (done) return; done = true; clearTimeout(timer); cpuWatch.stop(); if (process.env.LEAN_PHASE_CLOCK) console.error(`lean worker ${opts.unit} cpu ${Math.round(cpuSeen * 10) / 10} s reading ${Math.round(reading * 10) / 10} s programs ${last?.programs?.built ?? 0} parsed ${last?.programs?.parsed ?? 0} wall ${Math.round((Date.now() - started) / 100) / 10} s`); /* (lane hs-speed-units) a lane B worker's CPU and the part of it lean's reading of the types took */ if (last?.programs?.built > 0 || reading > 0) { const full = { programs: last?.programs?.built ?? null, files: last?.programs?.files ?? null, parsed: last?.programs?.parsed ?? null, cpuSeconds: Math.round(reading * 10) / 10, charged: broken('w9ee-reading-bound') ? 'the unit' : 'lean' }; const { cpuSeconds, ...fixed } = full; res.readings = broken('readings-seconds-record') ? full : fixed; if (timing) timing.readingsB = full; } if (!res.record) res.record = incompleteUnitRecord(opts, res.reason ?? 'worker returned no capture'); if (box.entry) res.sandboxList = box.entry(res.sandboxSpawned); delete res.sandboxSpawned; resolve(res); };
     const started = Date.now();
     let cpuSeen = 0, timedOut = 0, contention = 1, reading = 0;
@@ -2447,7 +2453,7 @@ export async function runPair(opts) {
     child.on('error', (e) => end({ verdict: 'ASK', unit: opts.unit, reason: `harness: the lane B worker failed to start: ${String(e && e.message).slice(0, 200)}` }));
     // (lane da-speed) settled at 'close', after the IPC channel has given up every message: a parent busy with another
     // unit's work in-process (pr.mjs's pool) read the child's exit before its verdict, and the unit was ASK 'exited before a verdict'
-    child.on(broken('da-speed-unit-pool') ? 'exit' : 'close', (code, signal) => end({ verdict: 'ASK', unit: opts.unit, reason: `harness: the lane B worker exited (${signal ?? `code ${code}`}) before a verdict; pending: ${crumbOf(last)}` }));
+    child.on(broken('da-speed-unit-pool') ? 'exit' : 'close', (code, signal) => end({ verdict: 'ASK', unit: opts.unit, reason: `harness: the lane B worker exited (${signal ?? `code ${code}`}) before a verdict; pending: ${crumbOf(last)}${lastWords(said)}` }));
     child.send({ opts: { ...rest, unitSeconds: broken('worker-unit-seconds') ? undefined : seconds, boundSeconds: seconds, sandboxList: undefined, ...(box.spawn ? { sandboxSpawn: box.spawn } : {}) } }); // unitSeconds: the unit's seconds the shares inside the worker are taken of (the lead, 2026-11-04: before, the worker read the 120 s default whatever --unit-seconds said; LEAN_BREAK=worker-unit-seconds); boundSeconds: the unit's CPU bound this parent enforces, for the stages that take a share of it (programs.mjs maxCpuMs)
   });
   return unitSlot ? unitSlot.away(run) : run; // the worker is forked already: the slot is free while it runs
