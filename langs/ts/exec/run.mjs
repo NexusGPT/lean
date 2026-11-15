@@ -3065,8 +3065,8 @@ async function runPairOnce(opts) {
   // (lane m-hard-ask, design/free-name-every-run.md) a run of the searches (the input search, the world search) that
   // threw on a name the host sets (sharedFreeReads) sets it and runs the input again, as a draw does (runInput): the first
   // input that reaches such a read is often a search's, past a guard no draw met, and before, its run stood as a throw and
-  // the code behind the read stayed unreached on every later run (three.js#34734~h3: `usage & GPUBufferUsage.INDEX` past
-  // `array.constructor === Uint16Array`, met only by a world class change). Each pass sets one more name of the file's
+  // the code behind the read stayed unreached on every later run (a host's flag table read past a class test of a world
+  // answer, a test met only by a world class change). Each pass sets one more name of the file's
   // free reads, so it ends. LEAN_BREAK=free-name-every-run: a search's run stands as it threw, as before
   const freeAgain = async (sides, oP, oC, mount) => { if (broken('free-name-every-run')) return { sides, oP, oC }; for (let x; !harnessAsk && (x = freeThrown(oP) ?? freeThrown(oC));) { runFree.add(x); sides = await mount(); if (harnessAsk) break; [oP, oC] = await observeBoth(sides, false); } return { sides, oP, oC }; };
   const mountedEnvs = {};

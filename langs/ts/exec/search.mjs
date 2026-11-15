@@ -401,7 +401,7 @@ export function classChanges(answered, classes) {
 }
 // (lane m-hard-ask, design/bit-tests.md) the flag tests of the target conditions: a bitwise `a & b` (`&=`) a target
 // condition holds, or one a local it reads holds in its declaration or an assignment in the unit (`const isIndex = usage
-// & GPUBufferUsage.INDEX; ... if (isIndex && isStorage)`), READ_HOPS deep. The test is true only on a bit both sides share,
+// & Flags.INDEX; ... if (isIndex && isStorage)`), READ_HOPS deep. The test is true only on a bit both sides share,
 // and the flag side is most often a constant the unit does not write as a literal (a host's or a module's flag table), so
 // no literal of the unit, no boundary and no compared value meets it. Each non-literal side is followed to what it reads
 // (subjectsOf: a parameter by its index, a member by its name): `{ param }` or `{ key }`, BIT_TESTS at most. changesOf
