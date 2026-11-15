@@ -1,0 +1,19 @@
+{
+ "why": "Lane p-components (component-stylesheet): a Svelte style rule `color: red` -> `blue`: the client compile's CSS (scope hash fixed) differs at that declaration: a WITNESS on the ledger row.",
+ "prOnly": true,
+ "pr": {
+  "link": {
+   "node_modules": "LEAN_COMPONENT_MODULES"
+  },
+  "rows": [],
+  "coverages": [
+   {
+    "file": "src/Count.svelte",
+    "coverage": "unassigned:component style",
+    "verdict": "WITNESS",
+    "reason": "\\.count\\.svelte-lean \\{ color: red -> blue \\}"
+   }
+  ],
+  "artifacts": []
+ }
+}

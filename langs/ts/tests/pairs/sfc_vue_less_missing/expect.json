@@ -1,0 +1,22 @@
+{
+ "why": "Lane p-components (component-stylesheet): a `lang=\"less\"` block with no less in the install: the stylesheet cannot be emitted, so the edit keeps `component style` (ASK) and the row's `why` names the preprocessor; never a PASS.",
+ "prOnly": true,
+ "pr": {
+  "link": {
+   "node_modules": "LEAN_COMPONENT_MODULES"
+  },
+  "rows": [],
+  "coverages": [
+   {
+    "file": "src/Panel.vue",
+    "coverage": "unassigned:component style",
+    "verdict": "ASK",
+    "why": "preprocessor not installed: less"
+   }
+  ],
+  "artifacts": [],
+  "noPass": [
+   "src/Panel.vue"
+  ]
+ }
+}
