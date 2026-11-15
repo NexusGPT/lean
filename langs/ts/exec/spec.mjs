@@ -117,7 +117,7 @@ export function specOf(file, unitName, opts = {}) {
       const parts = t.types;
       const lits = parts.filter((x) => x.flags & (TF.StringLiteral | TF.NumberLiteral | TF.BooleanLiteral));
       if (lits.length === parts.length) return { kind: 'literal', values: lits.map((x) => (x.flags & TF.BooleanLiteral ? x.intrinsicName === 'true' : x.value)) };
-      return { kind: 'union', options: parts.map((x) => spec(x, broken('union-not-a-level') ? depth + 1 : depth)) }; // (lane d-hard-cause, design/union-not-a-level.md) a union is no level of structure: `T | undefined` (every optional field) nests no deeper than T
+      return { kind: 'union', options: parts.map((x) => spec(x, depth + 1)) };
     }
     if (f & (TF.Intersection | TF.Object)) {
       // a callable (also an intersection of callables, as decorators are typed) answers its return type; a class answers an instance
