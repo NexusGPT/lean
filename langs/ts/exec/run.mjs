@@ -737,7 +737,22 @@ const leanMade = (x) => !!x && (!x.__isFake || broken('fake-context'));
 // context read (which frame read which context, from a provider element or from outside); the tree layer reads it
 const deepLog = { rendered: new Map(), handles: new Map(), contexts: new Map() };
 const logOnce = (m, k, v) => { if (!m.has(k)) m.set(k, v); };
-const BUDGET_STOP = /^budget: more than \d+ environment operations$/; // (design/budget-input.md) the environment's count (fake.mjs TRACE_GUARD) as an observation's harness words
+// (lane m-tail-proof, design/allocation-bound.md) the unit's own realm builds no array, string or buffer whose size an
+// input names past ALLOCATION_BOUND elements (Array.from of an array-like's length, fill of an array's length, repeat,
+// padStart and padEnd of a target length, an ArrayBuffer's bytes): such an input (a drawn count of 2^31) took the worker's
+// whole heap and killed it (`FATAL ERROR: invalid table size`), every input with it. The bound is a harness stop, the
+// environment's budget words, so the input is skipped as one stopped at the operation count (budget-input).
+// LEAN_BREAK=allocation-bound: no guard, as before
+export const ALLOCATION_BOUND = 10000000;
+const ALLOCATION_GUARD = `(() => { const stop = globalThis.__leanAllocationStop, L = ${ALLOCATION_BOUND};
+  const put = (o, k, f) => Object.defineProperty(o, k, { value: f, writable: true, configurable: true, enumerable: false });
+  const from = Array.from; put(Array, 'from', { from(a, ...r) { if (a != null && typeof a === 'object' && typeof a[Symbol.iterator] !== 'function' && Number(a.length) > L) stop('Array.from', Number(a.length)); return from.call(this, a, ...r); } }.from);
+  const fill = Array.prototype.fill; put(Array.prototype, 'fill', { fill(...a) { if (this != null && Number(this.length) > L) stop('Array.prototype.fill', Number(this.length)); return fill.apply(this, a); } }.fill);
+  const repeat = String.prototype.repeat; put(String.prototype, 'repeat', { repeat(c) { const n = String(this).length * Number(c); if (n > L) stop('String.prototype.repeat', n); return repeat.call(this, c); } }.repeat);
+  for (const k of ['padStart', 'padEnd']) { const f = String.prototype[k]; put(String.prototype, k, { [k](n, ...r) { if (Number(n) > L) stop('String.prototype.' + k, Number(n)); return f.call(this, n, ...r); } }[k]); }
+  const AB = ArrayBuffer; globalThis.ArrayBuffer = new Proxy(AB, { construct(t, a, nt) { if (Number(a[0]) > L) stop('ArrayBuffer', Number(a[0])); return Reflect.construct(t, a, nt); } });
+})()`;
+const BUDGET_STOP = /^budget: (?:more than \d+ environment operations|an allocation of \d+ by \S+, past the bound of \d+)$/; // (design/budget-input.md) the environment's count (fake.mjs TRACE_GUARD) as an observation's harness words
 const harnessStop = (e) => e instanceof BudgetError || isTimeout(e) || e instanceof Suspended || e instanceof RenderLoop || e instanceof CallTimeout;
 // a useContext read: the value of the nearest provider element of that context above the frame in the rendered tree;
 // with none, the outside value, one fake per context, the same at every frame and every render (hooks.json, useContext)
@@ -1188,6 +1203,7 @@ export function sandbox(env, root) {
   g.__lean_s = (pos, pair, file) => { const i = Array.isArray(pair) && typeof pair[1] === 'function' ? env.setterIndex?.get(pair[1]) : undefined; if (i !== undefined) { const holder = env.hookFrame ?? env; (holder.statePos ??= new Map()).set(`${file}:${pos}`, i); } return pair; };
   const ctx = vm.createContext(g);
   env.realm = vm.runInContext('({ Array: [].constructor, Object: ({}).constructor })', ctx);
+  if (!broken('allocation-bound')) { g.__leanAllocationStop = (what, n) => { throw new BudgetError(`an allocation of ${n} by ${what}, past the bound of ${ALLOCATION_BOUND}`); }; vm.runInContext(ALLOCATION_GUARD, ctx); } // (design/allocation-bound.md)
   bindRealm(vm.runInContext('Function.prototype', ctx), env); // a function this side's code made is this side's: its handle is numbered on this environment (fake.mjs escapeHandle) // the context's own intrinsics: an array literal in the unit uses them, not the host's Array; patched while a recording window is open
   env.ctx = ctx; // a unit call runs under this context's watchdog (guardedCall): a synchronous loop that never ends is a timeout, never a hang or a native crash
   // a module is inside the package root only when its real path is the root's real path or starts with it and a separator:
