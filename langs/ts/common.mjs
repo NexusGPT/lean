@@ -933,6 +933,28 @@ export function classMethodUnits(st) {
   return out;
 }
 
+// (lane q-outside, design/implicit-constructor.md) The constructor the language writes for a named class declaration that
+// declares none (empty for a base class, `constructor(...args) { super(...args); }` for a derived one) as the unit
+// `C.constructor`, when the class holds an instance field with an initializer (which that constructor runs). It has no
+// text of its own (`implicit`: its node and its body are the class, whose fields it runs, its parameters none), so it is never one of
+// topLevelFunctions: only the edits routed to it by name name it (ci/ledger.mjs fieldConstructor), and lane B reads it by
+// name (unitNamed). Null otherwise. LEAN_BREAK=implicit-constructor: null (the fields' edits are the deferred unit's)
+export function implicitConstructorUnit(st) {
+  if (broken('implicit-constructor') || !ts.isClassDeclaration(st) || !st.name) return null;
+  const has = (m, k) => !!m.modifiers?.some((x) => x.kind === k);
+  if (has(st, ts.SyntaxKind.DeclareKeyword) || st.members.some((m) => ts.isConstructorDeclaration(m))) return null;
+  const fields = st.members.filter((m) => ts.isPropertyDeclaration(m) && m.initializer && !has(m, ts.SyntaxKind.StaticKeyword) && !has(m, ts.SyntaxKind.DeclareKeyword) && !has(m, ts.SyntaxKind.AbstractKeyword));
+  if (!fields.length) return null;
+  return { name: `${st.name.text}.constructor`, node: st, fn: st, params: [], body: st, typeNode: undefined, isAsync: false, isArrow: false, generics: undefined, cls: st, className: st.name.text, method: 'constructor', isStatic: false, isCtor: true, implicit: true };
+}
+// a unit of the file by its name: a listed one (topLevelFunctions), else a class's implicit constructor
+export function unitNamed(sf, name, units = topLevelFunctions(sf)) {
+  const u = units.get(name);
+  if (u || !/\.constructor$/.test(name)) return u;
+  for (const st of sf.statements) if (ts.isClassDeclaration(st) && st.name && `${st.name.text}.constructor` === name) return implicitConstructorUnit(st) ?? undefined;
+  return undefined;
+}
+
 const TF = ts.TypeFlags;
 export function isArrayLike(checker, type) {
   if (checker.isArrayType(type) || checker.isTupleType(type)) return true;

@@ -1,6 +1,6 @@
 // The version-control frame exists before parsing or unit admission. No source text is persisted.
 import fs from 'node:fs';
-import { ts, topLevelFunctions, MODULE_UNIT, TYPES_UNIT, sourceText } from '../common.mjs';
+import { ts, topLevelFunctions, MODULE_UNIT, TYPES_UNIT, sourceText, implicitConstructorUnit } from '../common.mjs';
 import path from 'node:path';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
@@ -488,7 +488,7 @@ export function routeChanges(manifest) {
         const link = { id: id([file.id, MODULE_UNIT]), file: file.file, unit: MODULE_UNIT, side, start: 1, end: lines };
         edit.links = [link];
         edit.primary = { kind: 'unit', id: link.id, file: file.file, unit: MODULE_UNIT, side, start: 1, end: lines };
-      } else if (DEFERRED_CLASSES.includes(syntax.reason) && (syntax.reason === 'class field' || !broken('edits-field-inner')) && (ctor = fieldConstructor(sf, from, to, file.units[side])) && !broken('edits-field-ctor')) { // LEAN_BREAK=edits-field-ctor (tests/hs-edits-outside.mjs): the deferred unit's, as before
+      } else if (DEFERRED_CLASSES.includes(syntax.reason) && (syntax.reason === 'class field' || !broken('edits-field-inner')) && (ctor = fieldConstructor(sf, from, to, file.units[side], (cls) => implicitCtor(file, side, sf, cls))) && !broken('edits-field-ctor')) { // LEAN_BREAK=edits-field-ctor (tests/hs-edits-outside.mjs): the deferred unit's, as before
         // A field's initialiser runs at construction (a base class's before its constructor's body, a derived class's
         // after super()): an edit of an instance field holding no function is its class's constructor unit's, whose
         // run constructs the object and compares it whole. pr.mjs reads the constructor unit's own change by its hunks
@@ -547,7 +547,7 @@ export const DEFERRED_UNIT = '(deferred)';
 // decorator (a decorator runs there too). A function-valued field (a method written as a field) is the constructor's as
 // well: the object constructed holds the function, and lane B drives every function a unit hands out (exec/run.mjs
 // drives; one it cannot drive makes the row ASK callback-undriven, never a PASS: design/callbacks.md). Null otherwise.
-function fieldConstructor(sf, start, end, units) {
+function fieldConstructor(sf, start, end, units, implicit = null) {
   const text = sf.text.slice(start, end);
   start += text.length - text.trimStart().length; end -= text.length - text.trimEnd().length; // the edit's own text, its line's blank space aside
   let field = null;
@@ -556,7 +556,15 @@ function fieldConstructor(sf, start, end, units) {
   const cls = field?.parent;
   if (!field || !cls || !ts.isClassDeclaration(cls) || !cls.name) return null;
   if (field.modifiers?.some((m) => m.kind === ts.SyntaxKind.StaticKeyword || m.kind === ts.SyntaxKind.Decorator)) return null;
-  return units.find((u) => u.name === `${cls.name.text}.constructor`) ?? null;
+  return units.find((u) => u.name === `${cls.name.text}.constructor`) ?? implicit?.(cls) ?? null;
+}
+// (lane q-outside, design/implicit-constructor.md) the ledger's unit of a class's implicit constructor (common.mjs
+// implicitConstructorUnit): the class's lines, no span of its own (no edit touches it: only fieldConstructor names it)
+function implicitCtor(file, side, sf, cls) {
+  const u = implicitConstructorUnit(cls);
+  if (!u) return null;
+  const line = (p) => sf.getLineAndCharacterOfPosition(p).line + 1;
+  return { name: u.name, side, file: file.file, start: line(cls.getStart(sf)), end: line(cls.getEnd()), offset: -1, stop: -1, id: id([file.id, side, u.name, cls.pos, cls.end, 'implicit']), implicit: true };
 }
 // The listed units of this side reaching the private method or accessor (a `#name` member of a named class) that holds
 // [start, end): a member of the class whose text names `#name`, or names another private member that does, transitively.
