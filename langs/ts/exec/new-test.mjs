@@ -1293,9 +1293,16 @@ export function stubsOf(kept, dialect, imported = new Map(), { typed = false, li
     }
     out.imports.push(`import * as ${alias} from ${JSON.stringify(spec)};`);
     const nested = nestedMembers(members, `${D}.fn()`, null, typed); // (lane hs-newunit-world3) a called member below an export
-    const m = `{ ${[...new Set([...named.filter((x) => !pathMember(x)), ...nested.keys()])].sort().map((x) => `${x}: ${nested.has(x) ? nested.get(x) : own(x) ? keep(x) : `${D}.fn()`}`).join(', ')} }`;
+    // (the lead, design/uncalled-name-handle.md) a name of the mocked package no case calls: the unit's load may call it (a
+    // decorator at a class's definition, a value a module binding holds), and lean's run answered such a call with a handle (a
+    // decorator applied answers nothing). A bare mock answers undefined: `decorator is not a function` at the import. Its
+    // mock's implementation is lean's handle. LEAN_BREAK=uncalled-name-handle: a bare mock, as before
+    const tt = typed ? { any: ': any', map: '<PropertyKey, any>', args: ': any[]' } : { any: '', map: '', args: '' };
+    let loadSafe = false; const atLoadOnly = (x) => !calledHere.has(x) && !broken('uncalled-name-handle') && (loadSafe = true);
+    const m = `{ ${[...new Set([...named.filter((x) => !pathMember(x)), ...nested.keys()])].sort().map((x) => `${x}: ${nested.has(x) ? nested.get(x) : own(x) ? keep(x) : atLoadOnly(x) ? `${D}.fn(function (...a${tt.args}) { return h(...a); })` : `${D}.fn()`}`).join(', ')} }`;
+    const pre = loadSafe ? `${handleSource(tt)} const h = handle(); ` : '';
     const dflt = members.has('') ? `Object.assign(${D}.fn(), m)` : 'm';
-    out.hoisted.push(D === 'jest' || broken('hs-proposed-runs') ? `${D}.mock(${JSON.stringify(spec)}, () => { const m = ${m}; return { ...m, default: ${dflt} }; }${D === 'jest' && lackingSet.has(spec) ? ', { virtual: true }' : ''});` : overOriginal(spec, typed, `const m = ${m};`, `{ ...real, ...m, default: ${dflt} }`)); // (lane hs-proposed-runs) the original's other names
+    out.hoisted.push(D === 'jest' || broken('hs-proposed-runs') ? `${D}.mock(${JSON.stringify(spec)}, () => { ${pre}const m = ${m}; return { ...m, default: ${dflt} }; }${D === 'jest' && lackingSet.has(spec) ? ', { virtual: true }' : ''});` : overOriginal(spec, typed, `${pre}const m = ${m};`, `{ ...real, ...m, default: ${dflt} }`)); // (lane hs-proposed-runs) the original's other names
   }
   // (lane hs-newunit-world, design/hs-newunit-world.md) a package the install lacks that no stub above mocks (no case calls
   // it, the load made nothing of it a case restates) is mocked all the same: lean's handle for every name its importers
