@@ -538,7 +538,7 @@ export class Environment {
         if (prop === '__fakePath') return path;
         pastDeadline(env);
         if (defined && defined.has(prop)) return Reflect.get(t, prop, receiver); // (lane w9bm) a property the unit defined on the handle: what it defined (an accessor's getter runs on the handle)
-        if (prop === 'then') return undefined; // never thenable
+        if (prop === 'then') return handedThen(receiver); // never thenable, but an answer awaited after the callbacks its call ran (settleAfterHanded)
         if (prop === 'catch' || prop === 'finally') { return (h) => { env.record('call', `${path}.${prop}`, [typeof h === 'function' ? render(h) : String(h)]); return receiver; }; } // a promise-shaped chain on a fake: the handler is recorded by its handle (and driven like every escaped function), the fake flows on
         if (plain && (prop === Symbol.toPrimitive || prop === 'valueOf' || prop === 'toString') && !typedMember(prop)) return Reflect.get(t, prop, receiver); // (lane w9ed) an object's own coercion (Object.prototype's), no seeded answer
         if (plain && prop === Symbol.iterator) return undefined; // (lane w9ed) an object is no list: its `length` and `forEach` are members like any other (below)
@@ -574,7 +574,7 @@ export class Environment {
       },
       apply(t, thisArg, args) { return env.answers && !env.loading && !env.modelOf(path)?.quiet ? answerOf(env, { op: 'call', path, args }, (entry) => handler.request(t, thisArg, args, entry)) : handler.request(t, thisArg, args); }, // (lane w9al) a quiet model's call is no request: the real module computes the same
       request(t, thisArg, args, entry = null) { // `entry` (lane hs-newcode-callbacks): the writer's record of this call (answerOf), which names the callbacks run
-        const model = env.modelOf(path);
+        const model = env.modelOf(path); let handedRuns = null; // (lane q-world-tests) the promises of the callbacks this call ran (settleAfterHanded)
         env[model?.quiet ? 'compute' : 'record']('call', path, args.map((x) => render(x)));
         if (model?.call) { // a behavioural fake answers from its state (exec/fakes): the call is recorded as every call is; a call that can fail still faults on its seeded draw, as the model's own failure (a rejected promise, an error handed to the callback)
           const k = (env.calls.get(path) ?? 0) + 1; env.calls.set(path, k);
@@ -603,11 +603,12 @@ export class Environment {
             else if (a && typeof a === 'object' && !a.__isFake && !Array.isArray(a)) for (const k of Object.keys(a)) if (typeof a[k] === 'function' && !a[k].__isFake) cbs.push([a[k], '.' + k, at, k]);
           }
           for (const [a, tag] of cbs) if (env.knownCallables && !/^class\s/.test(Function.prototype.toString.call(a))) env.knownCallables.push({ path: path + tag, fn: a }); // a callback handed to the environment: a program may fire it again
-          for (const [a, tag, at, key] of cbs) if (a.length <= 2 && !/^class\s/.test(Function.prototype.toString.call(a))) runHanded(env, path, a, tag, at, key, entry);
+          for (const [a, tag, at, key] of cbs) if (a.length <= 2 && !/^class\s/.test(Function.prototype.toString.call(a))) { const r = runHanded(env, path, a, tag, at, key, entry); if (r) (handedRuns ??= []).push(r); }
         }
         const answer = tspec && tspec.kind === 'method' ? env.typed(`${path}()#${k}`, siteReturns(tspec, args)) : env.answer(`${path}()#${k}`); // the declared return type answers, else the varied answer
+        const settled = handedRuns ? settleAfterHanded(answer, handedRuns) : answer;
         env.callAnswers?.set(`${path}()#${k}`, { value: answer, wrote });
-        return answer;
+        return settled;
       },
       construct(t, args) { return env.answers && !env.loading && !env.modelOf(path)?.quiet ? answerOf(env, { op: 'new', path, args }, () => handler.made(t, args)) : handler.made(t, args); },
       made(t, args) { const model = env.modelOf(path); env[model?.quiet ? 'compute' : 'record']('new', path, args.map((x) => render(x))); if (model?.construct) return model.construct(args); const k = (env.calls.get(path) ?? 0) + 1; env.calls.set(path, k); if (tspec && tspec.kind === 'class') return madeWith(env.typed(`new ${path}#${k}`, tspec.instance), args); return madeWith(env.fake(`new ${path}#${k}`), args); },
@@ -710,12 +711,29 @@ function readAnswer(env, path, v) {
 // (design/fake-recursion.md). (lane hs-newcode-callbacks, design/hs-newcode-callbacks.md) the run named on the call's
 // record (`entry.ran`, when the writer keeps one): which argument, the handles it was handed, whether it threw; the
 // writer's stub runs it so (new-test.mjs worldOf, ranOnce)
+// (lane q-world-tests, design/handed-callback-settles.md) A call of the world that ran a callback it was handed
+// (runHanded) and got a promise back from it: the package holds its answer until the callback settles, as a lock, a
+// transaction or a retry wrapper does (`await lock.acquire(key, async () => { config = await build(); })`, then
+// `config.x`). The answer, a handle, is awaited after those promises (its `then`, once), and a declared Promise (a typed
+// answer) is chained after them, so the unit reads what its own callback wrote; a handle never awaited is unchanged. The
+// callback's outcome is not the answer's (a rejection inside it is the callback's, recorded as before). LEAN_BREAK=handed-callback-settles: the handle settles at once, as before
+const handedSettles = new WeakMap();
+function settleAfterHanded(answer, runs) {
+  if (broken('handed-callback-settles')) return answer;
+  if (isFakeHandle(answer)) { handedSettles.set(answer, Promise.allSettled(runs)); return answer; }
+  if (answer instanceof Promise || (answer && typeof answer === 'object' && Object.prototype.toString.call(answer) === '[object Promise]')) { const p = answer.constructor.resolve(Promise.allSettled(runs)).then(() => answer); p.catch(() => {}); return p; } // a declared Promise (typed answer): the same promise, after the callbacks
+  return answer;
+}
+function handedThen(receiver) {
+  const wait = handedSettles.get(receiver); if (!wait) return undefined;
+  return (resolve, reject) => wait.then(() => { handedSettles.delete(receiver); resolve(receiver); }, reject);
+}
 export function runHanded(env, path, a, tag, at, key, entry) {
   if (env.cbDepth >= CB_DEPTH) return;
   env.cbDepth++;
   const ran = entry?.ran ? { at, ...(key !== undefined ? { key } : {}), handles: [`${path}#cb${tag}.arg0`, `${path}#cb${tag}.arg1`] } : null;
   if (ran) entry.ran.push(ran);
-  try { const r = a(env.fake(`${path}#cb${tag}.arg0`), env.fake(`${path}#cb${tag}.arg1`)); if (r && typeof r.then === 'function') r.catch(() => {}); }
+  try { const r = a(env.fake(`${path}#cb${tag}.arg0`), env.fake(`${path}#cb${tag}.arg1`)); if (r && typeof r.then === 'function') { r.catch(() => {}); return r; } }
   catch (e) { if (e instanceof BudgetError) throw e; if (e instanceof RangeError) throw new BudgetError('stack overflow inside a callback'); env.record('callback-throw', path + tag, [String(e && e.message)]); if (ran) ran.threw = true; }
   finally { env.cbDepth--; }
 }
