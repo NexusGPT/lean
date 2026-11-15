@@ -3109,8 +3109,14 @@ async function runPairOnce(opts) {
   // set as the environment's fake from then on and the try runs once more. A gate past such a read (`usage &
   // GPUBufferUsage.INDEX` behind a branch only a search change opens) was reached by no try: each threw there.
   // LEAN_BREAK=search-free-globals: the try stays its ReferenceError, as before
+  // (lane m-hard-ask, design/free-name-every-run.md) a run of the searches (the input search, the world search) that
+  // threw on a name the host sets (sharedFreeReads) sets it and runs the input again, as a draw does (runInput): the first
+  // input that reaches such a read is often a search's, past a guard no draw met, and before, its run stood as a throw and
+  // the code behind the read stayed unreached on every later run (a host's flag table read past a class test of a world
+  // answer, a test met only by a world class change). Each pass sets one more name of the file's
+  // free reads, so it ends. LEAN_BREAK=free-name-every-run: a search's run stands as it threw, as before
   const searchFree = async (got, mount) => {
-    if (broken('search-free-globals')) return got;
+    if (broken('search-free-globals') || broken('free-name-every-run')) return got; // (merge, lane/batch2) one mechanism under two lanes' names: either switch restores the try's ReferenceError, as before
     let { sides, oP, oC } = got;
     for (let x; (x = freeThrown(oP) ?? freeThrown(oC));) { runFree.add(x); sides = await mount(); if (harnessAsk) { harnessAsk = null; return null; } [oP, oC] = await observeBoth(sides, false); }
     return { sides, oP, oC };
