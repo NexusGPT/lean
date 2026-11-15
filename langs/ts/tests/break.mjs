@@ -804,6 +804,8 @@ export const MECHANISMS = {
   'load-drives': 'exec/new-unit.mjs loadDrive (exec/fake.mjs record `drive`): what a function the module hands a package\'s call while it loads asks, run by lean\'s fake at the call (a zod refine reading the clock, a listener reading its message, a forwardRef render calling hooks), is the module\'s load: it names the load and closes the load stubs (`the load stubs are closed by: new Date, callback-throw module:zod.object()#33.superRefine`), as before',
   // lane p-load-world (design/load-clock.md; tests/load-clock.mjs)
   'load-clock': 'exec/new-unit.mjs loadClock + exec/new-test.mjs stubsOf load (exec/fake.mjs clock `loadAnswers`): a module constant made from the clock at load (`DATE: new Date()`) closes the load stubs (`the load stubs are closed by: new Date`) and no test is written for a unit that reaches it, as before',
+  // lane p-load-world (design/held-global-loads.md; tests/held-global-loads.mjs)
+  'held-global-loads': 'exec/new-unit.mjs heldNavigation + exec/new-test.mjs loadsOf: what the load asks below a global lean held as a handle and the test states by its preamble (`get global:chrome.runtime.onMessage`, `call global:chrome.runtime.onMessage.addListener`) closes the load stubs, so a unit of a browser extension\'s module is refused for its load, as before',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';

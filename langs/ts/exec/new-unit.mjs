@@ -1235,7 +1235,7 @@ function caseRecord({ i, step, shown, env, observation, decl, threw, thenable, s
   // (lane w9do) what this input's own load answered that a test restates at load, and what closed its load stubs: each
   // input loads the module afresh, under its own draws (new-test.mjs loadsOf, stubsOf)
   const ask = graph?.load && env.lastLoad ? env.lastLoad.ask : null;
-  return withDriveReach(env, newProbes, { i, step, ...(ask && (ask.answers.length || ask.closed.length || ask.made?.length) ? { load: { answers: ask.answers, closed: ask.closed, ...(ask.made?.length ? { made: ask.made } : {}) } } : {}), args: shown, reached: newProbes ? newProbes.statements.filter((t) => env.siteState.hits?.has(t)) : null, taken: newProbes && env.siteState.hits ? [...env.siteState.hits].filter((h) => !newProbes.statements.includes(h)) : null, outcome: threw ? { threw: render(observation.raw?.threw), declared: !!declaredThrow(decl, observation.raw?.threw) } : { returned: observation.drives?.length ? observation.outcome.returned : render(observation.raw?.returned) }, drives: drivesOf(observation.drives, env), ...(callbacks?.length ? { callbacks } : {}), thenable, sync,
+  return withDriveReach(env, newProbes, { i, step, ...(ask && (ask.answers.length || ask.closed.length || ask.made?.length || ask.globals?.length) ? { load: { answers: ask.answers, closed: ask.closed, ...(ask.made?.length ? { made: ask.made } : {}), ...(ask.globals?.length ? { globals: ask.globals } : {}) } } : {}), args: shown, reached: newProbes ? newProbes.statements.filter((t) => env.siteState.hits?.has(t)) : null, taken: newProbes && env.siteState.hits ? [...env.siteState.hits].filter((h) => !newProbes.statements.includes(h)) : null, outcome: threw ? { threw: render(observation.raw?.threw), declared: !!declaredThrow(decl, observation.raw?.threw) } : { returned: observation.drives?.length ? observation.outcome.returned : render(observation.raw?.returned) }, drives: drivesOf(observation.drives, env), ...(callbacks?.length ? { callbacks } : {}), thenable, sync,
     ...(world.length || answers.length || requests.length ? { world: { answers, trace: requests.map(({ op, path: p, args }) => ({ op, path: p, args })), pending: [...observation.pending.map((x) => x.op), ...(observation.drives ?? []).flatMap((d) => (Array.isArray(d.pending) ? d.pending.map((x) => x?.op ?? 'pending') : d.pending ? ['pending'] : []))], graph, ...((t) => (t ? { timers: t } : {}))(timersOf(env, observation, requests)), ...(observation.drives?.length && !broken('hs-world-callbacks') ? { driveSpans: observation.drives.map((d) => ({ fn: d.$fn, n: requestsOf({ drives: [d] }).length, pending: Array.isArray(d.pending) ? d.pending.length : d.pending ? 1 : 0 })) } : {}) } } : {}) }); // (lane hs-newcode-callbacks) each drive's requests and armed work, in requestsOf's order: a drive set aside takes them with it
 }
 // the case of an admitted call, or null when the call asked the world and is no case. A call that asked the world is a
@@ -2515,6 +2515,20 @@ function loadClock(loaded, trace) {
   const own = trace.filter(clockRead); if (own.length !== 1 || all.length !== took.length) return null;
   return { kind: 'clock', value: CLOCK_EPOCH + took[all.indexOf(own[0])].clock }; // the k-th read took the k-th instant; a drive's read (load-drives) is not the test's
 }
+// (lane p-load-world, design/held-global-loads.md) a global no scope declares that the load read (a browser extension's
+// `chrome`, a bundler-injected `__APP_CONFIG__`) is answered by lean's handle (loadCandidate hostGlobal, `heldGlobals`), and
+// the test states the same handle before the unit's module evaluates where the runner holds no value of that name
+// (new-test.mjs loadPreamble, lane hs-newunit-world). What the load asks below it (`get global:chrome.runtime.onMessage`,
+// `call global:chrome.runtime.onMessage.addListener`) is then the preamble's handle's, as what it asks of a faked package
+// is the package stub's: neither a closer nor an answer. A write on it (set, define, delete) and a request of any other
+// global close the load stubs as before; so does a held global under node:test and mocha (no preamble: new-test.mjs loadsOf).
+// LEAN_BREAK=held-global-loads: every request of a held global closes the load stubs, as before
+const HELD_OPS = new Set(['get', 'call', 'new']);
+function heldNavigation(t, held) {
+  if (broken('held-global-loads') || !held.size || !HELD_OPS.has(t.op)) return null;
+  const m = /^global:([A-Za-z_$][\w$]*)(?:$|[.#(])/.exec(t.path);
+  return m && held.has(m[1]) ? m[1] : null;
+}
 function loadAsk(loaded, faked) {
   const linkReads = new Set(), specs = new Set(), modelled = new Set(loaded.modelled ?? []), closed = new Set(), answers = new Map(), made = [], counts = new Map(); // (lane hs-load-closers-2) `made`: the handles the load's calls and constructions of a package member answered
   const trace = (loaded.loadTrace ?? []).filter((t) => !linkerOrRunner(t, loaded) && !loadDrive(t)); // (lane w9dj) the linker's read, the runner's surface: no request of the program; (lane p-load-world) nor a load-time drive's
@@ -2531,6 +2545,7 @@ function loadAsk(loaded, faked) {
     return m && plainValue(v) ? { kind: 'member', global: m.global, member: m.member, value: v } : null;
   };
   const clock = loadClock(loaded, trace); // (lane p-load-world) the one instant the load read of the clock, restated
+  const held = new Set(loaded.heldGlobals ?? []), globals = new Set(); // (lane p-load-world, design/held-global-loads.md)
   trace.forEach((t, k) => {
     const { op, path: p } = t;
     if (clock && clockRead(t)) { answers.set('clock', clock); return; }
@@ -2538,6 +2553,7 @@ function loadAsk(loaded, faked) {
     if (processListener(op, p)) return;
     const spec = modelled.has(p) ? null : [...faked].filter((f) => p === `module:${f}` || p.startsWith(`module:${f}.`)).sort((a, b) => b.length - a.length)[0];
     if (!spec) { // a behavioural fake answered it (a file read, the process), or no module the run linked did: a value no handle stub restates, unless the test restates the read
+      const g = heldNavigation(t, held); if (g) { globals.add(g); return; } // (lane p-load-world) a global the load held a handle for: the preamble's handle
       const r = restated(t, k);
       if (!r) closed.add(`${op} ${p}`); else if (!r.nav) answers.set(r.kind === 'env' ? `env:${r.name}` : `member:${r.global}.${r.member}`, r);
       return;
@@ -2557,7 +2573,7 @@ function loadAsk(loaded, faked) {
       made.push({ path: handle, spec, member, ctor: op === 'new', atLoad: trace.slice(k + 1).some((b) => BELOW_HANDLE.some((x) => b.path.startsWith(`${handle}${x}`)) && !madeWrite(b, [{ path: handle }])) });
     }
   });
-  return { specs: closed.size ? null : [...specs], closed: [...closed], answers: [...answers.values()], made };
+  return { specs: closed.size ? null : [...specs], closed: [...closed], answers: [...answers.values()], made, globals: [...globals] };
 }
 // a value a test writes as itself: a primitive, or a list or record of them (no handle of lean's world, no function)
 const BELOW_HANDLE = ['.', '(', '#', '[', '<']; // a request on a handle or below it, by its path
