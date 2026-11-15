@@ -452,9 +452,10 @@ const checks = [
     const ok = d.admitted > 0 && d.closed > 0 && !!t && /expect\(deepName\(\{ a: \{ b: \{ c: \{ d: \{ e: \{[^}]*name: "[^"]*"/.test(t.text) && t.check?.passed === t.cases;
     return { ok, detail: `admitted ${d.admitted} of ${d.drawn}, closed ${d.closed}; ${t ? t.text.split('\n').find((l) => /expect\(/.test(l))?.trim() : coverageTest(r)?.reason ?? 'no record'}` };
   }],
-  ['w9av-unread-type', 'an object type lean reads no member of (an empty interface, a record past the depth bound) admits lean\'s handle; the test passes input stubs', (m) => {
+  ['w9av-unread-type', 'an object type lean reads no member of (an empty interface) admits lean\'s handle; the test passes input stubs; a plain record past the depth bound is drawn with its leaves (lane d-hard-cause, cut-record-leaves), the stand-in under that break', (m) => {
     const r = run('tagged', admitted, m, 12); const d = r.certificate?.newUnit?.declaration?.inputs ?? {}; const t = proposed(r);
-    const ok = d.standIn?.closed > 0 && !!t && /const input_arg0 = \{\};/.test(t.text) && /const input_arg1_a_b_c_d_e_held = \{\};/.test(t.text) && t.check?.passed === t.cases;
+    const held = (process.env.LEAN_BREAK ?? '').split(/[,+]/).includes('cut-record-leaves') ? /const input_arg1_a_b_c_d_e_held = \{\};/ : /held: \{ id: "[^"]*" \}/; // (lane d-hard-cause, design/cut-record-leaves.md) Holder is plain data: its leaf is read past the bound
+    const ok = d.standIn?.closed > 0 && !!t && /const input_arg0 = \{\};/.test(t.text) && held.test(t.text) && t.check?.passed === t.cases;
     return { ok, detail: `stand-in ${JSON.stringify(d.standIn ?? null)} of ${d.drawn}; ${t ? `${t.text.split('\n').filter((l) => /const input_/.test(l)).map((l) => l.trim()).slice(0, 2).join(' ')} check ${JSON.stringify(t.check)}` : coverageTest(r)?.reason ?? 'no record'}` };
   }],
   [null, 'a handed-out function that asks the world gets no test, with the reason', () => {
