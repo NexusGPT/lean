@@ -242,8 +242,17 @@ async function checkUnit(opts) {
   const b = await timed('B', () => runPair({ parent, candidate, unit, parentAs: opts.parentAs ?? null, candidateAs: opts.candidateAs ?? null, n, seed, project, deep, timing: bTiming, values: opts.values, unitSeconds: opts.unitSeconds, ...(opts.tests?.length ? { tests: opts.tests, ...(opts.candidateAlias ? { candidateAlias: opts.candidateAlias } : {}), ...(opts.testsRoot ? { testsRoot: opts.testsRoot } : {}) } : {}), ...(opts.sourceName ? { sourceName: opts.sourceName } : {}) })); // (lane w9bg) sourceName: the candidate's repository file name, when it is read from a temporary copy (pr.mjs)
   if (bTiming.readingsB) cert.timing.readingsB = bTiming.readingsB; // (lane w9ee) the lane B worker's reading of the types, outside the unit's bound, with its CPU seconds
   if (b.bound?.values) cert.values = { file: b.bound.values.file, sha256: b.bound.values.sha256, phase: b.bound.values.phase, inputs: b.bound.values.inputs, reachedBody: b.bound.values.reachedBody }; // the values file lane B drew from, by hash
-  if (b.witnesses?.some((w) => w.where?.lines?.candidate)) {
-    const findings = lintFile(candidate, null, { project });
+  // (lane m-speed, design/witness-site-lint.md) a witness's advice is the finding with advice that covers its candidate
+  // site (below): a finding lies in the unit that holds it, so the lint of the units that meet the sites' lines (lintFile
+  // ranges, as pr.mjs reads a row's advice by its unit's lines) holds every finding that can cover a site. Before, the
+  // whole candidate file was linted, every unit translated, for each witnessed unit: typescript-go#4493's
+  // Program.constructor (api.ts, 1,968 lines) was still in that lint after 1,500 s, its own lines' lint 7.07 CPU s, and the
+  // run was killed at its worker deadline. No candidate site, no lint (no witness's advice could come from it).
+  // LEAN_BREAK=witness-site-lint: the whole file, as before
+  const siteRanges = broken('witness-site-lint') ? null : [...new Map((b.witnesses ?? []).map((w) => w.where?.lines?.candidate).filter((s) => s && s.file && path.resolve(s.file) === path.resolve(candidate) && Number.isInteger(s.start) && Number.isInteger(s.end)).map((s) => [`${s.start}:${s.end}`, [s.start, s.end]])).values()];
+  if (b.witnesses?.some((w) => w.where?.lines?.candidate) && (siteRanges === null || siteRanges.length)) {
+    Object.defineProperty(cert, 'adviceLint', { value: { ranges: siteRanges }, enumerable: false, configurable: true }); // the lines the advice's lint read (null: the whole file); a property of the certificate object only, no JSON carries it
+    const findings = lintFile(candidate, siteRanges, { project });
     for (const w of b.witnesses) {
       const site = w.where?.lines?.candidate;
       if (!site || path.resolve(site.file) !== path.resolve(candidate)) continue;
