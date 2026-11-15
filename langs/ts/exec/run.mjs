@@ -1715,7 +1715,7 @@ async function warmCompile(side, root) {
   const key = coldKey(side);
   if (coldLoads.has(key)) return coldLoads.get(key);
   const t0 = Date.now(), before = siteCompiles.size;
-  const env = new Environment(0);
+  const env = new Environment(0); env.wholeLoad = true; // (design/load-trace-guard.md) the module unit's load: past the run's count, so the whole graph compiles here
   const box = sandbox(env, root);
   try { box.load(side.file); } catch { /* the timed load reports what the module does; the warm load only compiles */ }
   await new Promise((r) => setImmediate(r));
@@ -2507,7 +2507,7 @@ const moduleSideOf = (file) => {
 };
 async function observeModule(side, i, seed, ms, root) {
   await warmCompile(side, root); // the import graph compiled once, outside this input's bound
-  const env = new Environment(seed * 7919 + i);
+  const env = new Environment(seed * 7919 + i); env.wholeLoad = true; // (design/load-trace-guard.md) the observation is the load: the load's own count guard
   const box = sandbox(env, root);
   const marks = []; let bindings = null;
   env.siteState.enter = (f, index, b) => { if (f !== side.file) return; marks.push({ index, trace: env.trace.length, pending: env.pending.length }); if (b) bindings = b; };

@@ -34,12 +34,17 @@ import { broken } from '../break.mjs';
 
 export class BudgetError extends Error {}
 // (lane m-tail-proof, design/load-trace-guard.md) the count guard of the environment's trace: TRACE_GUARD operations of a
-// unit's run (a run that asks the world without end stops there); while a module loads, LOAD_TRACE_GUARD. A load is one
+// unit's run (a run that asks the world without end stops there); while the module unit's own load runs (its observation
+// is the load: `wholeLoad`, set by exec/run.mjs observeModule), LOAD_TRACE_GUARD. A load is one
 // evaluation of the module's top level, bounded by the load's own time bound; a module that walks a data table at load
 // and calls an imported function on each row (a catalog of 12,300 models filtered by a package's predicate: 24,600
 // operations) is finite work, and stopping it at the run's count left the module unread. LEAN_BREAK=load-trace-guard:
 // the run's count while loading too, as before
 export const TRACE_GUARD = 20000, LOAD_TRACE_GUARD = 200000;
+// the entries a load recorded: past the load, a run's own operations are counted without the load's still on the trace
+// (a continuation the load armed, a unit's call before the trace is emptied), so a load past TRACE_GUARD never stops
+// the first request after it
+const loadEntries = new WeakSet();
 // (lane w9ep, design/w9ep-fake-fidelity.md) A handle of the world handed to a platform function at a position the
 // platform declares a primitive (a model's `params`, exec/fakes/common.mjs entries: `path.dirname(p: string)`) stands for a
 // value of that kind, as the world that made it holds one there: a string is the handle's own string (its seeded
@@ -149,6 +154,7 @@ export class Environment {
     this.cache = new Map(); // path -> fake, so the same handle is one handle
     this.calls = new Map(); // path -> number of calls so far
     this.loading = false;   // true while modules load: every answer is a handle
+    this.wholeLoad = false; // (design/load-trace-guard.md) the module unit's observation, whose load is the whole run: its load takes LOAD_TRACE_GUARD
     this.clockSeed = null;  // (lane w9ff) the seed the clock's stream was made from
     this.loadSeed = null;   // (lane w9ff, design/w9ff-load-seed.md) when set, the seed the load's answers draw from: the writer's draws load a unit's module under one seed per unit, so every case shares the load a test sets
     this.cbDepth = 0;       // nesting of callbacks the environment is running
@@ -338,8 +344,18 @@ export class Environment {
   record(op, path, args) {
     pastDeadline(this);
     if (isRendering()) return; // (lane hs-render-requests) a render's own reach into a fake is no request
-    this.trace.push(withSite({ op, path, args: args ?? [], ...(this.linking ? { link: true } : {}) }, this.siteState?.current?.site)); // (lane w9dj) `link`: the linker's read (new-unit.mjs fake: a synthetic module's exports read at link), never the program's
-    if (this.trace.length > TRACE_GUARD) { const guard = this.loading && !broken('load-trace-guard') ? LOAD_TRACE_GUARD : TRACE_GUARD; if (this.trace.length > guard) throw new BudgetError(`more than ${guard} environment operations`); }
+    const entry = withSite({ op, path, args: args ?? [], ...(this.linking ? { link: true } : {}) }, this.siteState?.current?.site); this.trace.push(entry); // (lane w9dj) `link`: the linker's read (new-unit.mjs fake: a synthetic module's exports read at link), never the program's
+    if (this.loading && this.wholeLoad) loadEntries.add(entry);
+    if (this.trace.length > TRACE_GUARD) this.traceGuard();
+  }
+  // (design/load-trace-guard.md) the trace past TRACE_GUARD: while loading, the load's own guard; else the run's operations,
+  // the load's entries still on the trace set aside (counted once per trace: again when it was emptied or cut)
+  traceGuard() {
+    if (broken('load-trace-guard')) throw new BudgetError(`more than ${TRACE_GUARD} environment operations`);
+    if (this.loading && this.wholeLoad) { if (this.trace.length > LOAD_TRACE_GUARD) throw new BudgetError(`more than ${LOAD_TRACE_GUARD} environment operations`); return; }
+    let c = this.loadCount;
+    if (!c || this.trace.length < c.len || this.trace[0] !== c.first) c = this.loadCount = { len: this.trace.length, first: this.trace[0], n: this.trace.reduce((k, e) => k + (loadEntries.has(e) ? 1 : 0), 0) };
+    if (this.trace.length - c.n > TRACE_GUARD) throw new BudgetError(`more than ${TRACE_GUARD} environment operations`);
   }
   primitive(kind, path) {
     pastDeadline(this);
