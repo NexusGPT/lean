@@ -12,7 +12,7 @@ module loads. Common shapes: a test config aliasing a workspace package to a stu
 3 files under proof/import-missing (#15026, #15243) and 4 under proof/loader (#15024, #13799 x3, mostly added files);
 react fork modules under jest: 8 files under proof/import-missing (#35650, #35730, #36156, #36950, #35661, #36357, #37147,
 #37315). By hand: cline#15024 flips its units to NEW; cline#15026 links and loads, then its two units pass the runner's
-CPU bound (no install linked by hand). React not read by hand (its jest setup also swaps the fork module; see limits).
+CPU bound (no install linked by hand); react#36156 links, then the fork stub throws at evaluation (see by hand).
 
 **Rule.** exec/new-unit.mjs `absentExport`: when the link fails with "does not provide an export named X", the
 environment's runner is vitest, or jest with no `--experimental-vm-modules` in its NODE_OPTIONS, X is an identifier
@@ -32,3 +32,8 @@ vitest project aliasing `core-lib` to a stub = NEW; plain/ no runner = REFUSE) 2
 **By hand** (pr.mjs `--units` on a checkout of the head, no install; before = `LEAN_BREAK=absent-export`):
 - cline#15024 `apps/vscode/src/sdk/cline-session-factory.ts` isLocalNetworkUrl, resolveProviderFetch: REFUSE -> NEW (30 inputs, a proposed test each)
 - cline#15026 `apps/vscode/src/sdk/SdkController.ts` performRestoreCheckpoint, performEditMessageAndRegenerate: REFUSE -> ASK runner-bound (the module now loads; the run then passes its CPU bound)
+- react#36156 `packages/react-client/src/ReactFlightClient.js` resolveErrorDev: REFUSE -> ASK(fake answering at module
+  evaluation): "This module must be shimmed by a specific renderer." The link passes; the fork stub then throws at its
+  own evaluation, as react's jest setup never lets it (it jest.mocks the stub with a renderer's fork). The 8 react files
+  stay open until the setup's module replacement is read (exec/environment.mjs: a setup file's `jest.mock(path, factory)`
+  whose factory requires another repository file); not built here.
