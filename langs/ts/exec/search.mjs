@@ -52,6 +52,24 @@ export function branchTable(sf) {
   return out;
 }
 
+// (lane m-hard-ask, design/head-entry.md) the functions of the two versions whose declaration head changed where it runs
+// at the call: each unit of topLevelFunctions present on both sides, its head read as the text of what binds at the call
+// (per parameter: a rest's `...`, the name or pattern, `=` and the default, a constructor parameter's property
+// modifiers; the function's `async` and `*`), never its types. { P, C }: the original nodes' keys on each side
+export function headChanges(sfP, sfC) {
+  const out = { P: new Set(), C: new Set() };
+  if (broken('head-entry') || !sfP || !sfC) return out;
+  const PARAM_MODS = new Set([ts.SyntaxKind.PublicKeyword, ts.SyntaxKind.PrivateKeyword, ts.SyntaxKind.ProtectedKeyword, ts.SyntaxKind.ReadonlyKeyword]);
+  const flat = (t) => t.replace(/\s+/g, ' ').trim();
+  const headOf = (n, sf) => { if (!n || !n.parameters) return null; const ctor = ts.isConstructorDeclaration(n); return JSON.stringify([(n.modifiers ?? []).some((m) => m.kind === ts.SyntaxKind.AsyncKeyword), !!n.asteriskToken, n.parameters.map((p) => `${ctor ? (p.modifiers ?? []).filter((m) => PARAM_MODS.has(m.kind)).map((m) => m.getText(sf)).join(' ') : ''}|${p.dotDotDotToken ? '...' : ''}${flat(p.name.getText(sf))}${p.initializer ? `=${flat(p.initializer.getText(sf))}` : ''}`)]); };
+  const uP = topLevelFunctions(sfP), uC = topLevelFunctions(sfC);
+  for (const [k, u] of uC) {
+    const v = uP.get(k); if (!v) continue;
+    const nC = u.node ?? u.fn, nP = v.node ?? v.fn, hC = headOf(nC, sfC), hP = headOf(nP, sfP);
+    if (hC !== null && hP !== null && hC !== hP) { out.C.add(`${nC.pos}:${nC.end}:${nC.kind}`); out.P.add(`${nP.pos}:${nP.end}:${nP.kind}`); }
+  }
+  return out;
+}
 // ----- the changed statements (design/w9i-reach.md): the statements of a file a changed line falls in -----
 // A statement's own text is its text less the statements nested in it (through blocks and function bodies); a statement
 // is changed when a changed line holds a character of its own text. Each changed statement has the point whose
@@ -62,7 +80,7 @@ export function branchTable(sf) {
 // have no point and are never a target. The key is the original node's, as for the branches
 const keyOf = (n) => `${n.pos}:${n.end}:${n.kind}`;
 const transparent = (n) => ts.isBlock(n) || ts.isFunctionDeclaration(n) || ts.isClassDeclaration(n) || ts.isModuleBlock(n);
-export function reachTable(sf, changed, table = branchTable(sf)) {
+export function reachTable(sf, changed, table = branchTable(sf), headKeys = null) { // headKeys (design/head-entry.md): the functions whose runtime head changed
   const text = sf.text, lineOf = (pos) => sf.getLineAndCharacterOfPosition(pos).line + 1;
   const branchAt = new Map(table.map((e) => [e.key, e.k]));
   const out = [];
@@ -94,6 +112,41 @@ export function reachTable(sf, changed, table = branchTable(sf)) {
     ts.forEachChild(n, visit);
   };
   visit(sf);
+  // (lane m-hard-ask, design/head-entry.md) a function whose declaration head changed where it runs (`headKeys`, read
+  // across both versions by headChanges: a parameter's binding, its name or pattern, a default, a rest `...`, a
+  // constructor's parameter property modifier, the `async` keyword, a generator's `*`; a type annotation, `export`, a
+  // decorator and a method's accessibility word run nothing at the call) on a line of the change. Such a change acts when
+  // the call enters the body, before any statement of it, so it
+  // is a changed statement whose point is the body's first statement with a point (through a leading block or try):
+  // completed when that statement completes. Skipped when that statement is itself a target (its probe already says the
+  // call got there). Before, such a change held no statement (`targets 0`) and reach-row.mjs turned the row ASK
+  // "the change holds no statement lane B marks" whatever the runs did. LEAN_BREAK=head-entry: none
+  if (!broken('head-entry') && headKeys?.size) {
+    const taken = new Set(out.map((r) => r.at).filter(Boolean));
+    const touched = (a, b) => { for (let p = a; p < b; p++) if (!/\s/.test(text[p]) && changed.has(lineOf(p))) return true; return false; };
+    const runsIn = (n) => !!headKeys && headKeys.has(keyOf(n)) && touched(n.getStart(sf), n.body.getStart(sf));
+    const firstPoint = (sts) => { for (const st of sts) { if (ts.isBlock(st)) { const x = firstPoint(st.statements); if (x) return x; continue; } if (ts.isTryStatement(st)) { const x = firstPoint(st.tryBlock.statements); if (x) return x; continue; } return st; } return null; };
+    const pointAt = (st) => {
+      if (ts.isExpressionStatement(st)) return ts.isCallExpression(st.expression) && st.expression.expression.kind === ts.SyntaxKind.SuperKeyword ? null : { probe: 'expression', at: keyOf(st) };
+      if (ts.isReturnStatement(st) || ts.isThrowStatement(st) || ts.isSwitchStatement(st) || ts.isForOfStatement(st) || ts.isForInStatement(st)) return { probe: 'expression', at: keyOf(st) };
+      if (ts.isVariableStatement(st)) return st.modifiers?.some((m) => m.kind === ts.SyntaxKind.DeclareKeyword) || [ts.NodeFlags.Using, ts.NodeFlags.AwaitUsing].includes(st.declarationList.flags & ts.NodeFlags.BlockScoped) ? null : { probe: 'declaration', at: keyOf(st) };
+      if ((ts.isIfStatement(st) || ts.isWhileStatement(st) || ts.isDoStatement(st) || (ts.isForStatement(st) && st.condition)) && branchAt.has(keyOf(st))) return { probe: 'branch', branch: branchAt.get(keyOf(st)) };
+      return null;
+    };
+    const heads = (n) => {
+      if ((ts.isFunctionDeclaration(n) || ts.isMethodDeclaration(n) || ts.isConstructorDeclaration(n) || ts.isFunctionExpression(n) || ts.isArrowFunction(n) || ts.isGetAccessorDeclaration(n) || ts.isSetAccessorDeclaration(n)) && n.body && ts.isBlock(n.body) && runsIn(n)) {
+        const st = firstPoint(n.body.statements), point = st ? pointAt(st) : null;
+        if (point && !(point.at && taken.has(point.at)) && !out.some((r) => r.probe === 'branch' && point.probe === 'branch' && r.branch === point.branch)) {
+          const start = st.getStart(sf), head = n.getStart(sf), bodyAt = n.body.getStart(sf);
+          const own = []; for (let L = lineOf(head); L <= lineOf(bodyAt); L++) if (changed.has(L)) own.push(L);
+          out.push({ id: out.length, ...point, start, end: st.end, line: lineOf(start), endLine: lineOf(st.end), text: text.slice(start, st.end).slice(0, 80), changedOwn: own, head: true });
+          if (point.at) taken.add(point.at);
+        }
+      }
+      ts.forEachChild(n, heads);
+    };
+    heads(sf);
+  }
   return out;
 }
 
@@ -683,9 +736,9 @@ export function loopsOf(sf, node, changed) {
 // is probed only inside a top-level function a changed line falls in (or when it touches one): an unchanged callee's
 // conditions are no target of any unit, and a probe in its loops is time
 const sideFiles = new Map();
-function sideProbes(file, tag, sf, changed, reach, index = null, calleeSpans = []) {
+function sideProbes(file, tag, sf, changed, reach, index = null, calleeSpans = [], headKeys = null) {
   const table = branchTable(sf);
-  const statements = reach ? reachTable(sf, changed, table) : [];
+  const statements = reach ? reachTable(sf, changed, table, headKeys) : [];
   const side = tag === 'P' ? 'parent' : 'candidate';
   const reachHunks = index ? statements.map((r) => index.ofLines(side, r.changedOwn)) : statements.map(() => []); // per changed statement, its hunks (design/w9cw-hunk-witnesses.md)
   const branchHunks = index ? table.map((e) => [...new Set([...index.ofRange(side, e.cond, changed), ...Object.values(e.arms).flatMap((rs) => rs.flatMap((r) => index.ofRange(side, r, changed)))])]) : table.map(() => []); // per branch, the hunks its condition or arms hold
@@ -1237,7 +1290,7 @@ export function searchPlan(parent, candidate, unit, readText, { reach = false, r
     }
     const callees = {};
     for (const [to, spans] of other) { try { const sf = ts.createSourceFile(to, readText(to), ts.ScriptTarget.Latest, true, /x$/.test(to) ? ts.ScriptKind.TSX : ts.ScriptKind.TS), meets = meetTable(sf, spans); if (meets.length) callees[to] = { tag: 'callee', meets }; } catch { /* a file lean cannot read is no probe */ } }
-    pair = { tP, tC, sfP, sfC, ch, index, callees, files: { [absP]: sideProbes(parent, 'P', sfP, ch.parent, reach, index, own[absP]), [absC]: sideProbes(candidate, 'C', sfC, ch.candidate, reach, index, own[absC]) } };
+    pair = { tP, tC, sfP, sfC, ch, index, callees, files: (() => { const hk = reach ? headChanges(sfP, sfC) : null; return { [absP]: sideProbes(parent, 'P', sfP, ch.parent, reach, index, own[absP], hk?.P), [absC]: sideProbes(candidate, 'C', sfC, ch.candidate, reach, index, own[absC], hk?.C) }; })() }; // (design/head-entry.md) the heads that changed, read across both versions
     sideFiles.clear(); sideFiles.set(pairKey, pair); // one pair at a time: a worker checks the units of one pair in a row
   }
   const { sfP, sfC, ch, files, index, callees } = pair;
