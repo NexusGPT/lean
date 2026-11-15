@@ -593,13 +593,14 @@ function madeHandle(a, surface) {
 // restates. The case is re-observed on the literals (w9eb `receiver`, `answered-handle`), which keeps it only where they
 // give lean's outcome. LEAN_BREAK=hs-receiver-fields: such a value is refused, as before
 const BELOW = ['.', '<', '[', '(', '#'];
+const SET_ELEMENT = '{'; // (design/stated-collections.md) a Set's drawn element, `<path>{k}` (gen.mjs `set`): held below the read as a Map's value is. LEAN_BREAK=stated-collections: not, as before
 function heldHandles(a, surface, shown) {
   if (broken('hs-receiver-fields') || !shown || !(surface.kind === 'input' ? a.op === 'get' || a.op === 'call' : (a.op === 'call' || a.op === 'new') && MADE_SURFACES.has(surface.kind))) return [];
   const out = [];
   const walk = (v, d) => {
     if (!v || typeof v !== 'object' || d > 12) return;
     if (Array.isArray(v)) { v.forEach((x) => walk(x, d + 1)); return; }
-    if (typeof v.$fake === 'string') { if (Object.keys(v).length === 1 && BELOW.some((x) => v.$fake.startsWith(`${a.path}${x}`)) && !out.includes(v.$fake)) out.push(v.$fake); return; }
+    if (typeof v.$fake === 'string') { if (Object.keys(v).length === 1 && [...BELOW, ...(broken('stated-collections') ? [] : [SET_ELEMENT])].some((x) => v.$fake.startsWith(`${a.path}${x}`)) && !out.includes(v.$fake)) out.push(v.$fake); return; }
     Object.values(v).forEach((x) => walk(x, d + 1));
   };
   walk(shown, 0);
@@ -1122,6 +1123,23 @@ const thunkOf = (shown) => (Object.hasOwn(shown, 'returns') ? `() => ${answerSou
 const aliasOf = (spec) => `stub_${spec.replace(/[^\w$]+/g, '_')}`;
 const keyOf = (a) => (a.kind === 'module' ? `module ${a.spec} ${a.member}` : a.kind === 'global' ? `global ${a.name}` : a.kind === 'member' ? `member ${a.global} ${a.member} ${a.op}` : a.kind === 'method' ? `method ${a.name}` : a.kind);
 
+// (design/stated-collections.md) the input literals in an order where each one another literal holds by name (`$input`
+// in an answer of its reads: a receiver's Set that holds an argument, `new Set([input_arg0])`) is declared first; the
+// order is otherwise the one given (an inner handle first). A cycle keeps the given order (no `const` literal states it;
+// the case's re-observation drops it). LEAN_BREAK=stated-collections: the given order, as before
+function heldFirst(roots, names) {
+  if (broken('stated-collections')) return roots;
+  const byName = new Map([...names].map(([r, n]) => [n, r])), at = new Map(roots.map((x) => [x[0], x]));
+  const held = (v, out, d = 0) => { if (!v || typeof v !== 'object' || d > 12) return out; if (typeof v.$input === 'string' && byName.has(v.$input)) out.add(byName.get(v.$input)); for (const x of Object.values(v)) held(x, out, d + 1); return out; };
+  const out = [], done = new Set(), open = new Set();
+  const visit = (x) => {
+    if (done.has(x[0]) || open.has(x[0])) return; open.add(x[0]);
+    for (const r of held(x[1].map((a) => a.shown), new Set())) if (r !== x[0] && at.has(r)) visit(at.get(r));
+    open.delete(x[0]); done.add(x[0]); out.push(x);
+  };
+  roots.forEach(visit);
+  return out;
+}
 // (lane w9al) a case's input handles as object literals built from lean's answers: a member read is its value, a member
 // called a mock with its answers in call order (a recorder by hand in node:test and mocha), a member read through is a
 // nested object; the argument is passed by its name (`$input`) and its called members are asserted like every stub
@@ -1133,7 +1151,7 @@ function inputsOf(c, D, before, targets, out, typed = false) {
   const names = new Map([...roots.keys()].map((r) => [r, inputName(r)]));
   const restated = new Map(); // (lane w9ec) a handle inside a literal (an element, a member held), by its path: the expression that reaches it
   const objects = new Map(); Object.defineProperty(c, 'restatedObjects', { value: objects, configurable: true, writable: true }); // (lane hs-coerced-handles) the handles restated as object (or list) literals: the re-draw's type guard (writeRoute redraw)
-  for (const [root, as] of [...roots].sort((x, y) => y[0].length - x[0].length)) { // an inner handle first: an outer one may hold it
+  for (const [root, as] of heldFirst([...roots].sort((x, y) => y[0].length - x[0].length), names)) { // an inner handle first: an outer one may hold it; (stated-collections) one another literal holds by name before it
     // a node: its members by name and its elements by index (`$node`), and (lane w9ec) the list's shape read (`$size`)
     const tree = { $node: {}, $path: root };
     for (const a of as) {
