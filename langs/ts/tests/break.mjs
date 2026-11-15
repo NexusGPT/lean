@@ -897,6 +897,8 @@ export const MECHANISMS = {
   'witness-site-lint': 'check.mjs checkUnit: the advice of a witness\'s candidate site is read from the lint of the whole candidate file, not of the units that meet the sites\' lines (lane m-speed, design/witness-site-lint.md; tests/witness-site-lint.mjs)',
   'compiled-graph': 'exec/new-unit.mjs compiledGraph + graphLookup: each new unit\'s child compiles its module graph itself, none read from the compile its parent made (lane m-speed, design/compiled-graph.md; tests/compiled-graph.mjs)',
   'late-witnessed': 'exec/run.mjs latePhase: the late phase (the observation of the repository\'s tests, its replays and search) runs with every hunk already witnessed (lane m-speed, design/late-witnessed.md; tests/late-witnessed.mjs)',
+  'node-timer-handles': 'exec/run.mjs nodeTimer/timerId: the sandbox timers answer the browser\'s number under a node test environment too (lane q-world-tests, design/node-timer-handles.md)',
+  'call-answers-first': 'exec/run.mjs worldListsOf and observe callEndAt: the world lists the searches move are the latest answered first, the drives\' after the call among them (lane m-hard-ask, design/call-answers-first.md)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';

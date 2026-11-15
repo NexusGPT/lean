@@ -311,8 +311,15 @@ export function worldListsOf(env, max = 8) {
     if (!isPlainValue(v)) return;
     for (const k of Object.keys(v).slice(0, 24)) walk(p, [...keys, k], v[k], s ? fieldOf(s, k, defs) : null, d + 1);
   };
-  for (const [p, v] of env.cache) { if (typeof p !== 'string' || (p.startsWith('module:') && !p.includes('('))) continue; walk(p, [], v, env.typedSpecs?.get(p) ?? null, 0); }
-  return out.map((l, i) => ({ l, i })).sort((x, y) => x.l.keys.length - y.l.keys.length || y.i - x.i).slice(0, max).map((x) => x.l);
+  // (lane m-hard-ask, design/call-answers-first.md) a list the unit's own call answered ranks before one lean's drives
+  // answered after the call (env.callEndAt: the world cache's size when the call's observation ended, before the drives):
+  // the drives' answers are the latest, and before, they led the kept lists and pushed the unit's own out of the search's
+  // budget whenever a drive ran further. LEAN_BREAK=call-answers-first: one order for all, the latest first, as before
+  const mark = broken('call-answers-first') || !Number.isInteger(env.callEndAt) ? Infinity : env.callEndAt;
+  let pos = 0, late = false;
+  const lateOf = new Map();
+  for (const [p, v] of env.cache) { late = pos++ >= mark; if (typeof p !== 'string' || (p.startsWith('module:') && !p.includes('('))) continue; const n0 = out.length; walk(p, [], v, env.typedSpecs?.get(p) ?? null, 0); for (let j = n0; j < out.length; j++) lateOf.set(out[j], late); }
+  return out.map((l, i) => ({ l, i, late: lateOf.get(l) ? 1 : 0 })).sort((x, y) => x.late - y.late || x.l.keys.length - y.l.keys.length || y.i - x.i).slice(0, max).map((x) => x.l);
 }
 const comparedOfFile = (abs) => { const c = siteCompiles.get(abs); return c ? (c.compared ??= comparedTable(c.src, abs)) : null; };
 // the class-field emit mode is the file's own (common.mjs fileClassFieldsDefine, the rule lane A reads from its program):
@@ -1912,6 +1919,7 @@ async function observeWindow(side, spec, args, ms) {
   let moduleAfter; try { moduleAfter = moduleState(side); } catch (e) { return { harness: `module state: ${String(e && e.message).slice(0, 120)}` }; }
   const written = moduleChange(stateBefore, moduleAfter); if (written) result.module = written; // what the call left in the module's own bindings
   if (env.handedAt) env.handedRoot = hasOutcome ? outcomeValue : undefined; // (lane w9am) what the unit returned: a drive's typed draws find the function in it (new-unit.mjs handedDraws)
+  if (env.callEndAt === undefined) env.callEndAt = env.cache.size; // (design/call-answers-first.md) the answers past this mark are the drives'
   const drives = await driveWindow(env, ms); if (drives.length) result.drives = drives; // every function the observation shows, driven (design/callbacks.md)
   Object.defineProperty(result, 'raw', { value: hasOutcome ? { returned: outcomeValue } : { threw: thrownValue } }); // the values themselves, not their renderings: a unit no parent holds is checked against its declared types (new-unit.mjs)
   return Object.defineProperty(result, 'site', { value: outcomeSite });
