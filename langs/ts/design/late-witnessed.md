@@ -1,4 +1,4 @@
-# late-witnessed: lane B's late phase runs only while it can still buy something
+# late-witnessed: an opt-in skip of lane B's late phase on a unit witnessed on every hunk
 
 ## What was missing
 
@@ -14,10 +14,14 @@ observation's CPU share of 30 s was spent after 2 file(s)", replayed 0), and the
 wall, near the 120 s bound. Any added cost on the way (a helper tree's probes, a busier machine) passes the bound, the
 worker is killed, and the witness found at 7 s is lost: ASK spin-bound.
 
-## The rule
+## The rule (revised)
 
-With every hunk of the unit witnessed (searchLeft false) the late phase does not run (`bound.observed.late.stop`:
-`every hunk witnessed`). A unit with no witness, or with a hunk no witness reached, runs it as before.
+By default the late phase runs as before: design/hs-inputs-additive.md and design/w9cz-inputs-from-observation.md make
+the observation an added source past the draws whose replays may add sites to a witnessed unit
+(tests/w9cz-inputs-from-observation.mjs observed_stubbed expects `bound.observed.replayed 1` on a unit its draws
+witnessed). The first form of this lane (6f97fdb54c) skipped the phase whenever every hunk was witnessed and broke that
+check. The skip is now opt-in: `LEAN_LATE_SKIP=witnessed` skips the phase on a unit witnessed on every hunk
+(`bound.observed.late.stop`: `every hunk witnessed`), so the two forms can be measured on the benches.
 
 ## Limits
 
@@ -27,4 +31,4 @@ With every hunk of the unit witnessed (searchLeft false) the late phase does not
 
 ## Switch
 
-`LEAN_BREAK=late-witnessed`: the late phase runs whatever the witnesses, as before. Test: `tests/late-witnessed.mjs`.
+`LEAN_BREAK=late-witnessed`: the opt-in skips nothing. Test: `tests/late-witnessed.mjs`.
