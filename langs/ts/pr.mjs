@@ -701,6 +701,18 @@ function ownTypesText(ledger, rel, parent, head) {
   return result;
 }
 
+// (lane p-reach-load, design/typed-flow-texts.md) the texts handed to the typed reading as every other file of its programs
+// is read: the Flow forms TypeScript cannot parse blanked (common.mjs sourceText, the reading ts.sys.readFile gives every
+// file it reads from disk). typed.mjs sideProgram parses a handed text as it is, so a changed Flow file was the one file
+// of the program read raw: `export opaque type T = U` emitted as code on one side and `export type T = U` erased on the
+// other, and a Flow-only change was ASK 'the emitted JavaScript differs'. A text TypeScript parses whole is unchanged.
+// LEAN_BREAK=typed-flow-texts: the texts raw, as before
+function flowTexts(c) {
+  if (broken('typed-flow-texts') || c.emittedExt) return c; // a component's sides are its compiler's emitted module
+  const strip = (t) => (typeof t === 'string' ? sourceText(t, c.rel) : t);
+  return { ...c, parent: strip(c.parent), head: strip(c.head), ...(c.reverts ? { reverts: Object.fromEntries(Object.entries(c.reverts).map(([k, t]) => [k, strip(t)])) } : {}) };
+}
+
 // (lane p-reach-load, design/component-own-text.md) a component's units the ledger alone makes (types, module, deferred),
 // read as any file's are: the unit's own hunks put back on the component's own text (ci/ledger.mjs ownHunksText: the
 // ledger's hunks are the component's lines), that text compiled by the repository's compiler on the head's side
@@ -1065,7 +1077,7 @@ async function prWorker(opts) {
     }).concat(opts.preview || broken('hs-new-types') ? [] : files.filter((e) => !e.baseFile && e.headFile && !e.deleted && !e.error && !e.binary && !e.component && (e.units ?? []).some((u) => u.name === TYPES_UNIT)) // (the lead) an added component's types stay its emitted module's reading
       // (lane hs-new-code, design/hs-new-code.md) an added file's types unit: the head with the unit's own edits taken
       // out (ownEditsOut) against the head; its declarations emit no JavaScript exactly when every file that reads them emits the same
-      .map((e) => { const head = fs.readFileSync(e.headFile, 'utf8'); return { rel: e.file, parent: null, head, units: [], reverts: { [TYPES_UNIT]: ownEditsOut(rows.ledger, e.file, TYPES_UNIT, head) } }; }));
+      .map((e) => { const head = fs.readFileSync(e.headFile, 'utf8'); return { rel: e.file, parent: null, head, units: [], reverts: { [TYPES_UNIT]: ownEditsOut(rows.ledger, e.file, TYPES_UNIT, head) } }; })).map(flowTexts);
     const typed = !typedChanges.length ? new Map() : phase('typed', { parent: typedChanges.map((c) => [c.rel, c.parent === null ? null : hash(c.parent)]), head: typedChanges.map((c) => [c.rel, hash(c.head)]), units: typedChanges.map((c) => [c.rel, c.units]), wanted: [...wanted].sort() },
       () => typedReading({ root: opts.filesRoot ?? repo, project, changes: typedChanges, wanted, over: clock ? () => clock.over(timeBudget * TYPED_SHARE) : null })); // (the lead) its share of the run's budget, on the budget's own clock
     // the directive comments a change adds or removes (lint/directives.mjs): rule records, never a unit's verdict
