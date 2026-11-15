@@ -1,0 +1,1 @@
+{ "name": "lean-new-unit-pr-tests-quiet-faults", "private": true, "dependencies": { "service-registry": "1.0.0" }, "devDependencies": { "vitest": "^2.0.0" } }

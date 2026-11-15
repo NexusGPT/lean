@@ -957,6 +957,12 @@ const namesIn = (fn, names) => { let src; try { src = Function.prototype.toStrin
 // (lane hs-literal-redraw) a failed assertion's place among the test's assertions and the value its run gave, rendered by
 // value (fake.mjs render: a value of lean's world stays a `$fake`, a function a `$fn` handle)
 const failedAt = (e) => { if (!(e instanceof Failure) || !Number.isInteger(e.index)) return {}; let actual; try { actual = Object.hasOwn(e, 'actual') ? { actual: render(e.actual) } : {}; } catch { actual = {}; } return { index: e.index, ...actual }; };
+// (lane p-pr-tests, design/pr-quiet-faults.md) a pull request's own test file runs as the repository's runner runs it, where
+// the package is installed and works: lean draws no seeded fault on its calls into a fake (the fault is the input search's
+// probe of the program's error paths, never what the runner meets), so a test's set-up through a lacking package does not
+// end before the unit. Each call is still on the test's trace: a test that fails after one is the world's, as before; no
+// failure becomes a fact by this. LEAN_BREAK=pr-quiet-faults: faults drawn on the PR's tests' calls, as before
+const quietPrFaults = (env, pr) => { if (pr && !broken('pr-quiet-faults')) env.quietFaults = true; };
 // run every test file's tests in their order (a file's tests share its module state, as the runners run them), report
 // the ones that name the unit
 // (lane w9cz, exec/observed.mjs) `observe`: { slot, api } runs the files as an observation of the unit's calls: every test
@@ -1002,6 +1008,7 @@ export async function runTests({ candidate, aliases = [], unit, testFiles, texts
     const state = { tests: [], assertions: 0, global: null, mocked: null, waits: [], runnerKind };
     const runner = makeRunner(state, mocks || pr, pr);
     const env = new Environment(seed * 7919 + 104729);
+    quietPrFaults(env, pr);
     if (named) env.environmentNamed = named;
     if (block) state.env = env; // (lane hs-eval-units) the config that collects the file, which its environment is read from
     if (pr) state.envOf = env;
