@@ -701,6 +701,7 @@ const contextName = (ctx) => (typeof ctx.displayName === 'string' && ctx.display
 // context read (which frame read which context, from a provider element or from outside); the tree layer reads it
 const deepLog = { rendered: new Map(), handles: new Map(), contexts: new Map() };
 const logOnce = (m, k, v) => { if (!m.has(k)) m.set(k, v); };
+const BUDGET_STOP = /^budget: more than \d+ environment operations$/; // (design/budget-input.md) the environment's count (fake.mjs TRACE_GUARD) as an observation's harness words
 const harnessStop = (e) => e instanceof BudgetError || isTimeout(e) || e instanceof Suspended || e instanceof RenderLoop || e instanceof CallTimeout;
 // a useContext read: the value of the nearest provider element of that context above the frame in the rendered tree;
 // with none, the outside value, one fake per context, the same at every frame and every render (hooks.json, useContext)
@@ -3056,7 +3057,7 @@ async function runPairOnce(opts) {
   const diffs = [], records = []; // records: the unit's built-in calls of the library table, checked against it at the end
   const bridgeSeen = { calls: new Set(), callbacks: new Set() }; // the bridge calls the fake for an unset global answered on the parent's mounts, and the callbacks it fired, by path (exec/bridge.mjs)
   const states = []; // every state lane B reached: the input as drawn and, for a rendered unit, the tree it rendered (bound.states)
-  let harnessAsk = null, loadDiffers = null, sawJsx = false, timeoutAt = null; const skipped = [], oneSided = [], escaped = []; // escaped (design/escaped-input.md): the inputs lean's own observation failed on // timeoutAt: where the first timed-out input stood (stoppedAt)
+  let harnessAsk = null, loadDiffers = null, sawJsx = false, timeoutAt = null; const skipped = [], oneSided = [], escaped = [], budgetSkipped = []; // budgetSkipped (design/budget-input.md): inputs both sides stopped at the environment's count // escaped (design/escaped-input.md): the inputs lean's own observation failed on // timeoutAt: where the first timed-out input stood (stoppedAt)
   const reached = { body: 0, guard: 0 }; let firstGuard = null; // per input: whether the call got past its guards (atGuard), the bound's count
   const knownRun = spec.known ? { inputs: 0, body: 0 } : null; // the inputs of the known phase (the project's listed values) and how many of them reached the body
   let recorderRetries = 0; // inputs re-run without the recorder after a harness stop under it (its wrapper deepens the stack and costs a little time); the verdict never depends on the recorder
@@ -3170,6 +3171,13 @@ async function runPairOnce(opts) {
       if (keepSite(at0(w0))) { extra.full = true; if (!sawJsx) return STOP; treeDone = true; }
       return null;
     }
+    // (lane m-tail-proof, design/budget-input.md) both sides stopped at the environment's count on this input (a loop the
+    // input sizes, a walk of the world's tree, a cascade of driven callbacks): the input was not observed in full on
+    // either side and proves nothing, as a timed-out input proves nothing; the other inputs still decide. One side alone
+    // at the count, the other complete, stays ASK as before; so does a stop before any input completed on both sides (a
+    // unit whose first draw already asks without end would spin through every input to its CPU bound: measured, a React
+    // hook's reconnect effect, ASK at once became 120 s spin-bound). LEAN_BREAK=budget-input: the first such input ends the unit
+    if (BUDGET_STOP.test(oP.harness ?? '') && BUDGET_STOP.test(oC.harness ?? '') && states.length > 0 && !broken('budget-input')) { skipped.push(i); budgetSkipped.push(i); return null; }
     if (oP.harness || oC.harness) { harnessAsk = `input ${i}: ${oP.harness ? 'parent ' + oP.harness : 'candidate ' + oC.harness}`; return STOP; }
     states.push({ input: i, args: sides.parent.drawn, ...(sides.parent.observed ? { observed: sides.parent.observed } : {}), ...(sides.parent.sawJsx && oP.outcome && Object.hasOwn(oP.outcome, 'returned') ? { tree: oP.outcome.returned } : {}) }); // the state reached on input i, as both sides started it
     { const b = bridgeCounts(sides.parent.env); b.calls.forEach((x) => bridgeSeen.calls.add(x)); b.callbacks.forEach((x) => bridgeSeen.callbacks.add(x)); }
@@ -3524,7 +3532,8 @@ async function runPairOnce(opts) {
   Object.defineProperty(bound, 'library', { enumerable: true, get: () => { const sm = summarizeRecords(records, libraryTableOf()); libraryCases(sm); if (recorderRetries) sm.retriedWithoutRecorder = recorderRetries; return sm; } }); // read when the result is written, after every rung
   if (escaped.length) bound.escaped = { inputs: escaped.length, first: escaped[0], reason: 'an error escaped lean\'s own observation of that input (not the unit\'s outcome): the input proves nothing' };
   if (escaped.length && !diffs.length && escaped.length + skipped.length >= n + k) return { verdict: 'ASK', reason: `harness: pending: ${escaped[0].phase} (input ${escaped[0].input}): ${escaped[0].error}; every other input was skipped`, unit, bound, ran: 0 };
-  if (skipped.length) bound.skipped = { inputs: skipped.length, oneSided: oneSided.length, reason: 'a side timed out on that input (an unbounded loop), or both sides exhausted the call stack; the input proves nothing', ...(timeoutAt ? { at: timeoutAt } : {}) };
+  if (budgetSkipped.length) bound.budgetSkipped = { inputs: budgetSkipped.length, first: budgetSkipped[0], reason: 'both sides stopped at the environment\'s count of operations on that input: the input proves nothing' };
+  if (skipped.length) bound.skipped = { inputs: skipped.length, oneSided: oneSided.length, reason: 'a side timed out on that input (an unbounded loop), both sides exhausted the call stack, or both stopped at the environment\'s count (budgetSkipped); the input proves nothing', ...(timeoutAt ? { at: timeoutAt } : {}) };
   const where = timeoutAt ? `; first: ${timeoutAt}` : ''; // the statement it ran or awaited at and the world call before it (lane w9ab)
   if (!diffs.length && oneSided.length) return { verdict: 'ASK', reason: `one side timed out on ${oneSided.length} input(s) (first: input ${oneSided[0].input}, ${oneSided[0].side})${where}; the other inputs showed no difference`, unit, bound, ran: n - skipped.length };
   if (skipped.length && skipped.length >= n + k + (additive ? lateInputs.ran : 0) - (harnessAsk ? 1 : 0) && !diffs.length) return { verdict: 'ASK', reason: `every input timed out (${skipped.length} of ${n + k + (additive ? lateInputs.ran : 0)})${where}`, unit, bound };
