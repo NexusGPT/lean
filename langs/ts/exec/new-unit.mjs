@@ -297,6 +297,22 @@ function memberNames(sf) {
 // outside every function), or null: the module evaluates up to there before it waits on anything
 const BODY_TURNS = 8;
 const FREE_PASSES = 12; // (lane w9cs) the free names one load may be answered, one per pass
+// (lane p-reach-load, design/meta-env-runner.md) `import.meta.env` is a bundler's: vite writes it into the build. Under
+// vitest it is the runner's own object at test time: the variables of `process.env` (vitest loads the .env files of the
+// test mode into it) with the five keys vite states, MODE 'test', DEV true, PROD false, SSR true outside a browser
+// environment, BASE_URL '/'. A read of any other key is the sandbox's `process.env` read (the world's answer, which a test
+// stubs by its value), so the unit runs where it threw on every input. Any other runner, or none: build-injected, ASK as
+// before. LEAN_BREAK=meta-env-runner: build-injected under vitest too
+function metaEnvOf(reading, g) {
+  if (broken('meta-env-runner') || reading?.runner !== 'vitest') return null;
+  const fixed = { MODE: 'test', DEV: true, PROD: false, SSR: reading.kind !== 'browser', BASE_URL: '/' };
+  const env = () => { try { return g.process?.env; } catch { return undefined; } };
+  return new Proxy({}, {
+    get: (t, k) => (typeof k !== 'string' ? undefined : Object.hasOwn(fixed, k) ? fixed[k] : env()?.[k]),
+    has: (t, k) => typeof k === 'string' && (Object.hasOwn(fixed, k) || (env() ? k in env() : false)),
+    set: (t, k, v) => { const e = env(); if (typeof k === 'string' && e) e[k] = v; return true; },
+  });
+}
 // (lane p-reach-load, design/callback-capture.md) a callback unit (common.mjs callbackUnits: a function handed to a call,
 // `forwardRef((props, ref) => ...)`, `route('/x', handler)`, `Fn(() => ...)`, `defineStore('s', () => ...)`) has no name a
 // caller reads it by: lane B's loader (run.mjs compileWithSites callbackMarks) wraps the function expression in
@@ -683,7 +699,8 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
       initializeImportMeta(meta) {
         meta.url = pathToFileURL(abs).href;
         if (!broken('hs-meta-paths')) { meta.filename = abs; meta.dirname = path.dirname(abs); } // (lane hs-cov-load, design/hs-cov-load.md rule M) the file's path and folder, as Node (20.11 on) and the test runners give a file module
-        Object.defineProperty(meta, 'env', { get() { throw new LoadFailure(new Error(`import.meta.env is build-injected in ${abs}`), { environmentClass: 'build-injected env' }); } });
+        const runnerEnv = metaEnvOf(activeReading, ctxGlobal); // (lane p-reach-load) the runner's import.meta.env, where it has one
+        Object.defineProperty(meta, 'env', { get() { if (runnerEnv) return runnerEnv; throw new LoadFailure(new Error(`import.meta.env is build-injected in ${abs}`), { environmentClass: 'build-injected env' }); } });
       },
       async importModuleDynamically(specifier) {
         if (env.loading) env.dynamicAtLoad = (env.dynamicAtLoad ?? 0) + 1; else env.dynamicCalls = (env.dynamicCalls ?? 0) + 1; // (lane hs-newunit-world3) a dynamic import that ran, at load or in the call (callHits, withDriveReach)
