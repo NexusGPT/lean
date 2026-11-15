@@ -933,6 +933,28 @@ export function classMethodUnits(st) {
   return out;
 }
 
+// (lane q-outside, design/implicit-constructor.md) The constructor the language writes for a named class declaration that
+// declares none (empty for a base class, `constructor(...args) { super(...args); }` for a derived one) as the unit
+// `C.constructor`, when the class holds an instance field with an initializer (which that constructor runs). It has no
+// text of its own (`implicit`: its node and its body are the class, whose fields it runs, its parameters none), so it is never one of
+// topLevelFunctions: only the edits routed to it by name name it (ci/ledger.mjs fieldConstructor), and lane B reads it by
+// name (unitNamed). Null otherwise. LEAN_BREAK=implicit-constructor: null (the fields' edits are the deferred unit's)
+export function implicitConstructorUnit(st) {
+  if (broken('implicit-constructor') || !ts.isClassDeclaration(st) || !st.name) return null;
+  const has = (m, k) => !!m.modifiers?.some((x) => x.kind === k);
+  if (has(st, ts.SyntaxKind.DeclareKeyword) || st.members.some((m) => ts.isConstructorDeclaration(m))) return null;
+  const fields = st.members.filter((m) => ts.isPropertyDeclaration(m) && m.initializer && !has(m, ts.SyntaxKind.StaticKeyword) && !has(m, ts.SyntaxKind.DeclareKeyword) && !has(m, ts.SyntaxKind.AbstractKeyword));
+  if (!fields.length) return null;
+  return { name: `${st.name.text}.constructor`, node: st, fn: st, params: [], body: st, typeNode: undefined, isAsync: false, isArrow: false, generics: undefined, cls: st, className: st.name.text, method: 'constructor', isStatic: false, isCtor: true, implicit: true };
+}
+// a unit of the file by its name: a listed one (topLevelFunctions), else a class's implicit constructor
+export function unitNamed(sf, name, units = topLevelFunctions(sf)) {
+  const u = units.get(name);
+  if (u || !/\.constructor$/.test(name)) return u;
+  for (const st of sf.statements) if (ts.isClassDeclaration(st) && st.name && `${st.name.text}.constructor` === name) return implicitConstructorUnit(st) ?? undefined;
+  return undefined;
+}
+
 const TF = ts.TypeFlags;
 export function isArrayLike(checker, type) {
   if (checker.isArrayType(type) || checker.isTupleType(type)) return true;
@@ -4020,6 +4042,46 @@ const lexicalClass = (fn, scope) => {
   if (!(ts.isMethodDeclaration(scope) || ts.isGetAccessorDeclaration(scope) || ts.isSetAccessorDeclaration(scope) || ts.isConstructorDeclaration(scope) || ts.isPropertyDeclaration(scope))) return {};
   return { cls: scope.parent, className: scope.parent.name.text, isStatic: !!scope.modifiers?.some((x) => x.kind === ts.SyntaxKind.StaticKeyword) };
 };
+// (lane q-outside, design/literal-callbacks.md) A function a call is handed inside an object or array literal argument
+// (`createSlice({ reducers: { set: (state, a) => {...} } })`, `task({ run: async () => {...} })`, `tasks([{ run }])`)
+// runs only when the callee calls it, as a function handed directly does: the argument that holds it and the keys that
+// reach it from there (`.reducers.set`, `[0].run`, each object named by its first string-valued key: namedBy), through property assignments with a plain key and array elements
+// alone (a spread, a computed key, a method or a getter is no path). Null when the function is held otherwise.
+// LEAN_BREAK=literal-callbacks: null (such a function is no unit, its edits the deferred unit's)
+// an object literal's own name for the key path: its first property before `before` whose value is a string literal
+// (`{name:'generate:extension'}`), as a direct callback's key names the literal arguments before it, so a literal of
+// many alike (one `task({ name, run })` per task) keeps its name when another is added before it; '' when none
+const namedBy = (obj, before) => { for (const q of obj.properties) { if (q === before) break; if (ts.isPropertyAssignment(q) && ts.isIdentifier(q.name) && ts.isStringLiteralLike(q.initializer)) return `{${q.name.text}:'${JSON.stringify(q.initializer.text).slice(1, -1).replace(/'/g, "\\'")}'}`; } return ''; };
+function literalPath(fn) {
+  if (broken('literal-callbacks')) return null;
+  const steps = [];
+  let n = fn;
+  for (;;) {
+    const p = n.parent;
+    if (!p) return null;
+    if (ts.isPropertyAssignment(p) && p.initializer === n && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) && /^[A-Za-z_$][\w$]*$/.test(p.name.text) && ts.isObjectLiteralExpression(p.parent)) { steps.unshift(`${namedBy(p.parent, p)}.${p.name.text}`); n = p.parent; }
+    else if (ts.isArrayLiteralExpression(p) && !ts.isSpreadElement(n)) { steps.unshift(`[${p.elements.indexOf(n)}]`); n = p; }
+    else if (ts.isParenthesizedExpression(p) || ts.isAsExpression(p) || ts.isSatisfiesExpression(p)) n = p;
+    else break;
+  }
+  const call = n.parent;
+  return steps.length && n !== fn && call && (ts.isCallExpression(call) || ts.isNewExpression(call)) && call.arguments?.includes(n) ? { arg: n, path: steps.join('') } : null;
+}
+// (lane q-outside, design/member-functions.md) A function a top-level statement assigns to a member
+// (`api.scale = (n) => ...`, `C.prototype.m = function () {...}`, `module.exports = async (...) => {...}`) runs only
+// when it is called through that member, so the module's evaluation does not run its body: its name is the member as
+// written, a chain of plain names, and `=` (`C.prototype.m=`, a name no declaration takes); the statement may sit in a
+// top-level block or `if` branch. Null for any other place (an assignment inside a function is its function's code). LEAN_BREAK=member-functions: null
+function memberAssigned(arg, sf) {
+  if (broken('member-functions')) return null;
+  const b = arg.parent;
+  if (!b || !ts.isBinaryExpression(b) || b.operatorToken.kind !== ts.SyntaxKind.EqualsToken || b.right !== arg || !ts.isPropertyAccessExpression(b.left)) return null;
+  if (!b.parent || !ts.isExpressionStatement(b.parent)) return null;
+  let st = b.parent; while (st.parent && st.parent !== sf && (ts.isBlock(st.parent) || ts.isIfStatement(st.parent))) st = st.parent; // a block or a branch of the module's own code (`if (flag) { C.prototype.m = ... }`)
+  if (st.parent !== sf) return null;
+  for (let x = b.left; ; x = x.expression) { if (ts.isIdentifier(x)) break; if (!ts.isPropertyAccessExpression(x) || !ts.isIdentifier(x.name)) return null; }
+  return `${b.left.getText(sf).replace(/\s+/g, '')}=`;
+}
 export function callbackUnits(sf, existing) {
   const source = unitSourceOrigin.get(sf);
   const sourceUnits = source ? [...topLevelFunctions(source).values()].filter(u => u.form === 'callback') : [];
@@ -4037,14 +4099,27 @@ export function callbackUnits(sf, existing) {
     if (ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) {
       let arg = fn;
       while (arg.parent && (ts.isParenthesizedExpression(arg.parent) || ts.isAsExpression(arg.parent) || ts.isSatisfiesExpression(arg.parent) || ts.isTypeAssertionExpression(arg.parent) || ts.isNonNullExpression(arg.parent))) arg = arg.parent;
+      let held = '';
+      if (!(arg.parent && (ts.isCallExpression(arg.parent) || ts.isNewExpression(arg.parent)) && arg.parent.arguments?.includes(arg))) { const lit = literalPath(arg); if (lit) { arg = lit.arg; held = lit.path; } }
       const call = arg.parent;
-      if ((ts.isCallExpression(call) || ts.isNewExpression(call)) && call.arguments?.includes(arg)) {
+      const member = memberAssigned(arg, sf);
+      if (member) { // (lane q-outside) a function a top-level statement assigns to a member: no call, no enclosing scope
+        const u = { name: member, node: fn, fn, params: fn.parameters, body: fn.body, typeNode: fn.type, isAsync: !!fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword), isArrow: ts.isArrowFunction(fn), generics: fn.typeParameters, form: 'callback', call: null, argumentIndex: -1, scope: null, orderNamed: false, assigned: true };
+        candidates.push(u); byFn.set(fn, u);
+        if (!groups.has(null)) groups.set(null, new Map());
+        const group = groups.get(null);
+        if (!group.has(member)) group.set(member, []);
+        group.get(member).push(u);
+      } else if ((ts.isCallExpression(call) || ts.isNewExpression(call)) && call.arguments?.includes(arg)) {
         let scope = null;
         for (let p = call.parent; p && p !== sf; p = p.parent) {
+          // (lane q-outside, design/decorator-callbacks.md) a decorator's call runs when its class is defined: the scope is
+          // the class's, past the member (or the parameter and its function) it decorates. LEAN_BREAK=decorator-callbacks
+          if (ts.isDecorator(p) && !broken('decorator-callbacks')) { p = p.parent; if (ts.isParameter(p)) p = p.parent; continue; }
           if (ts.isFunctionLike(p) || ts.isClassStaticBlockDeclaration(p) || ts.isPropertyDeclaration(p)) { scope = p; break; }
         }
         const index = call.arguments.indexOf(arg);
-        const key = `${call.expression.getText(sf)}(${call.arguments.slice(0, index).map(literal).filter((x) => x !== null).join(',')})#${index}`;
+        const key = `${call.expression.getText(sf)}(${call.arguments.slice(0, index).map(literal).filter((x) => x !== null).join(',')})#${index}${held}`;
         const u = { name: key, node: fn, fn, params: fn.parameters, body: fn.body, typeNode: fn.type, isAsync: !!fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword), isArrow: ts.isArrowFunction(fn), generics: fn.typeParameters, form: 'callback', ...lexicalClass(fn, scope), call, argumentIndex: index, scope, orderNamed: false };
         candidates.push(u); byFn.set(fn, u);
         if (!groups.has(scope)) groups.set(scope, new Map());

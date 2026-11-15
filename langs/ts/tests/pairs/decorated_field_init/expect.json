@@ -1,0 +1,13 @@
+{
+ "why": "A decorated instance field's decorator, name and type run when the class is defined (edits-decorated-load), but its initializer runs at construction like any instance field's (design/decorated-field-init.md): an edit inside the initializer is the constructor unit's, the written one (counts.ts) or the implicit one (index.ts). Both change the constructed value: WITNESS. typed.ts changes the type too (its `design:type` metadata, read at definition): not the constructor's. --break decorated-field-init: the deferred unit's ASK, as before.",
+ "prOnly": true,
+ "pr": {
+  "project": "tsconfig.json",
+  "rows": [
+   { "file": "index.ts", "unit": "Settings.constructor", "verdict": "WITNESS" },
+   { "file": "counts.ts", "unit": "Counts.constructor", "verdict": "WITNESS" },
+   { "file": "added.ts", "unit": "Added.constructor", "verdict": "WITNESS" }
+  ],
+  "absent": [ { "file": "index.ts", "unit": "(deferred)" }, { "file": "counts.ts", "unit": "(deferred)" }, { "file": "typed.ts", "unit": "Typed.constructor" } ]
+ }
+}

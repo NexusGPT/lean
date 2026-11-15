@@ -36,7 +36,7 @@ import v8 from 'node:v8';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { ts, sourceText, loadProgram, loadProgramOptions, sharedParses, parseStore, dropParses, fileDiagnostics, topLevelFunctions, findingUnit, parseUnitList, formatUnitList, MODULE_UNIT, TYPES_UNIT } from './common.mjs';
+import { ts, unitNamed, sourceText, loadProgram, loadProgramOptions, sharedParses, parseStore, dropParses, fileDiagnostics, topLevelFunctions, findingUnit, parseUnitList, formatUnitList, MODULE_UNIT, TYPES_UNIT } from './common.mjs';
 import { typedReading, typedReason, TYPED_SHARE } from './typed.mjs';
 import { directiveRecords } from './lint/directives.mjs';
 import { check } from './check.mjs';
@@ -325,6 +325,16 @@ export function changedUnits(loaded, ranges, file, keep = null, listed = null) {
   });
 }
 
+// (lane q-outside, design/implicit-constructor.md) the implicit constructors (common.mjs implicitConstructorUnit) the
+// ledger routes an instance field's edit to: a unit of the class's lines, no lint finding (it has no text of its own)
+function implicitCtorUnits(sf, routed, listed) {
+  const have = new Set(listed.map((u) => u.name)), line = (p) => sf.getLineAndCharacterOfPosition(p).line + 1;
+  return [...routed].filter((name) => /\.constructor$/.test(name) && !have.has(name)).flatMap((name) => {
+    const u = unitNamed(sf, name);
+    return u?.implicit ? [{ name, start: line(u.node.getStart(sf)), end: line(u.node.getEnd()), findings: [], implicit: true }] : [];
+  });
+}
+
 // the units of the parent text that the head text no longer has, by name, with the parent's own lines; the two texts are
 // read for their syntax only, so a head that fails to load in the program still shows which units it kept
 function removedUnits(rel, parentText, headText) {
@@ -457,7 +467,7 @@ function moduleCallUnits(rows, files, changed) {
       const removed = r.decision === 'removed';
       const [mine, other, sf] = removed ? [pu, hu, ps] : [hu, pu, hs];
       const u = mine.get(r.unit);
-      if (!u || u.form !== 'callback' || u.scope || u.enclosingUnit || other.has(r.unit)) continue;
+      if (!u || u.form !== 'callback' || !u.call || u.scope || u.enclosingUnit || other.has(r.unit)) continue; // (lane q-outside) a member-assigned function has no call
       count ??= { parent: calls(ps), head: calls(hs) };
       const callee = u.call.expression.getText(sf);
       const [here, there] = removed ? [count.parent, count.head] : [count.head, count.parent];
@@ -613,6 +623,7 @@ function changedFiles(opts, temps, ledger) {
       // the types unit (common.mjs TYPES_UNIT) likewise: the file's text its emitted JavaScript does not carry, read by the typed reading alone
       // the deferred unit (ci/ledger.mjs DEFERRED_UNIT) likewise: the code outside every listed unit the module's evaluation leaves to a later call
       for (const name of [MODULE_UNIT, TYPES_UNIT, DEFERRED_UNIT]) if (routed.has(name)) entry.units.push({ name, start: 1, end: reading.sf.getLineAndCharacterOfPosition(Math.max(0, reading.sf.text.length - 1)).line + 1, findings: [] });
+      entry.units.push(...implicitCtorUnits(reading.sf, routed, entry.units)); // (lane q-outside) a class's implicit constructor the ledger routes to
     } catch (e) {
       entry.error = String(e.message).slice(0, 300);
       try { entry.units = changedUnits({ sf: ts.createSourceFile(entry.component ? rel + entry.component.ext : rel, entry.component ? text : sourceText(text, rel), ts.ScriptTarget.Latest, true) }, ranges, entry.headFile); } catch (f) { entry.error = String(f.message).slice(0, 300); }

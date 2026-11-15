@@ -3,7 +3,7 @@
 //   {kind:'number'|'string'|'boolean'|'bigint'|'null'|'undefined'|'literal'(values)|'array'(of)|'tuple'(items)
 //    |'record'(fields:{name:{spec,optional}})|'union'(options)|'opaque'|'function'(arity)|'set'(of)|'map'(key,value)|'date'|'regexp'}
 // Usage: node spec.mjs <file.ts> --unit <name> [--project <tsconfig>|--no-project]   -> JSON on stdout
-import { ts, loadProgram, topLevelFunctions, primitiveBrand, installedDeclaration } from '../common.mjs';
+import { ts, loadProgram, topLevelFunctions, unitNamed, primitiveBrand, installedDeclaration } from '../common.mjs';
 import { hookTable, hookRecordSpec } from '../hooks.mjs';
 import { usage, mergeUsage, newNode } from './usage.mjs';
 import { valuesOf, searchValuesOf } from './conversions.mjs';
@@ -49,7 +49,7 @@ const REACHED_FILES = 200, REACHED_BUDGET = 8000, REACHED_DEPTH = 3, SITES = 24;
 export function specOf(file, unitName, opts = {}) {
   const { sf, checker, program } = opts.loaded ?? loadProgram(file, { project: opts.project ?? true });
   const fns = topLevelFunctions(sf);
-  const u = fns.get(unitName);
+  const u = unitNamed(sf, unitName, fns); // (lane q-outside) a class's implicit constructor too
   if (!u) throw new Error(`no unit ${unitName}`);
   const TF = ts.TypeFlags;
   const seen = new Map();
@@ -433,7 +433,7 @@ export function specOf(file, unitName, opts = {}) {
     walkInputKey(u.body);
     for (const i of inputKeys) if (params[i] && (params[i].spec.kind === 'string' || (params[i].spec.kind === 'union' && params[i].spec.options.some((o) => o && o.kind === 'string')))) params[i].inputKey = true; // a key of a literal type is none of its members' prototype names
   }
-  let rt = checker.getSignatureFromDeclaration(u.fn).getReturnType();
+  let rt = u.implicit ? checker.getDeclaredTypeOfSymbol(checker.getSymbolAtLocation(u.cls.name)) : checker.getSignatureFromDeclaration(u.fn).getReturnType(); // (lane q-outside) an implicit constructor returns its class's instance
   if (rt.symbol?.name === 'Promise') rt = checker.getTypeArguments(rt)[0];
   const literals = []; const strings = []; const regexes = [];
   // every regular expression of the file (a unit often parses its input with a module-level pattern)
@@ -814,7 +814,7 @@ export function specOf(file, unitName, opts = {}) {
   };
   const handedRead = (route, hint = null) => {
     try {
-      let t = awaitedOf(checker.getSignatureFromDeclaration(u.fn).getReturnType());
+      let t = awaitedOf(u.implicit ? checker.getDeclaredTypeOfSymbol(checker.getSymbolAtLocation(u.cls.name)) : checker.getSignatureFromDeclaration(u.fn).getReturnType());
       for (const step of route) {
         t = checker.getNonNullableType(t);
         if (openFn(t) && !broken('hs-fn-drive')) return declaredHanded(route, hint);

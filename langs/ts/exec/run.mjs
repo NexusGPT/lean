@@ -30,7 +30,7 @@ import { environmentOf, environmentGlobals, setupFiles as environmentSetup, envi
 import { noteWorld, worldRows, mergeWorldRows, pathKind, globalKind, assetModule } from './world.mjs'; // (lane w9cs) one model of a value from the outside world: the pair row's provenance rows (design/w9cs-world-model.md rule 5)
 import { asRunnerReads } from './entry-guard.mjs'; // (lane w9dl) the run-as-main guards of a module, read as the runner reads them (design/w9dl-entry-guard.md)
 import { flowStripped, holdsJsx } from './flow-syntax.mjs'; // (lane w9ea) a JavaScript file's Flow annotations, read as TypeScript reads a JavaScript file (design/w9ea-loader-failures.md)
-import { ts, loadProgram, onProgramReading, programReadings, topLevelFunctions, aliasTarget, literalMemberUnits, enclosingUnitName, MODULE_UNIT, moduleStatements, fileClassFieldsDefine } from '../common.mjs';
+import { ts, loadProgram, onProgramReading, programReadings, topLevelFunctions, unitNamed, aliasTarget, literalMemberUnits, enclosingUnitName, MODULE_UNIT, moduleStatements, fileClassFieldsDefine } from '../common.mjs';
 import { classAnswer, makeRng, Environment, JSON_TEXTS, render, renderTree, renderDrawn, programConstructor, programBuilt, BudgetError, promiseName, withSite, rememberFunctionSource, setRoots, bindRealm, ownFunction, resetEscapes, openEscapes, closeEscapes, escapeEntry, escapeKey, undecidedDrives, undrivenOf, pauseEscapes, resumeEscapes, canonHandles, sharedFirst, enterWorld, behaviouralGlobals, isTimeout, worldDeadline } from './fake.mjs';
 import { specOf, findValues, readValues, argsFor, fits } from './spec.mjs';
 import { inputsFor, aliasInputs, knownInput, knownLength, walkLength, applyCallTemplate, signatureMap, parentDraws, mappedArgs } from './gen.mjs';
@@ -2289,7 +2289,7 @@ export function workerFlagsFrom(flags) {
 const crumbOf = (c) => (c ? `${c.phase}${c.input !== null && c.input !== undefined ? ` (input ${c.input})` : ''}${c.side ? `, the ${c.side} side running` : ''}${c.loading ? `, loading ${c.loading}` : ''}` : 'start');
 // a unit whose parent does not hold it runs as today (new-unit.mjs starts its own bounded process); every other unit runs
 // in the child under the bound, the module unit always (an added file's evaluation runs candidate-only there: runModuleUnit)
-const parentHolds = (parent, unit) => unit === MODULE_UNIT || (!!parent && fs.existsSync(parent) && topLevelFunctions(ts.createSourceFile(parent, fs.readFileSync(parent, 'utf8'), ts.ScriptTarget.Latest, true)).has(unit));
+const parentHolds = (parent, unit) => unit === MODULE_UNIT || (!!parent && fs.existsSync(parent) && !!unitNamed(ts.createSourceFile(parent, fs.readFileSync(parent, 'utf8'), ts.ScriptTarget.Latest, true), unit)); // (lane q-outside) an implicit constructor too
 let recordHeadCache = null;
 // lean's own head, as pr.mjs leanVersion reads it: the commit of the checkout that TRACKS this file; a copy of lean placed
 // inside some other repository (a harness's temp folder under its own checkout) must not name that repository's head
@@ -2482,7 +2482,7 @@ export function inputPlan(parent, candidate, unit, { project = true, seed = 1, v
 // arguments by position as before, and the record says why
 const paramForms = (file, unit) => {
   const sf = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, /x$/.test(file) ? ts.ScriptKind.TSX : /\.[cm]?jsx?$/.test(file) ? ts.ScriptKind.JS : ts.ScriptKind.TS);
-  const u = topLevelFunctions(sf).get(unit); if (!u) return null;
+  const u = unitNamed(sf, unit); if (!u) return null;
   return [...u.params].map((p) => ({ name: ts.isIdentifier(p.name) ? p.name.text : null, keys: ts.isObjectBindingPattern(p.name) ? p.name.elements.map((e) => (e.propertyName ?? e.name).getText(sf)) : null, optional: !!p.questionToken || !!p.initializer, rest: !!p.dotDotDotToken, type: p.type ? p.type.getText(sf) : null, text: p.name.getText(sf) }));
 };
 function sideSignature(parent, candidate, unit, { project }) {
@@ -2810,7 +2810,7 @@ async function runPairOnce(opts) {
   deepMode.depth = deepDepth(deep); deepLog.rendered.clear(); deepLog.handles.clear(); deepLog.contexts.clear();
   const styles = stylesLayer({ parent: projectConfig(parent), candidate: projectConfig(candidate) }); let treeDone = false; // the styles layer reads every input both sides rendered, past the tree layer's witnesses too; each side's classes under its own project's Tailwind configuration (the nearest tailwind.config.* or CSS entry, exec/styles.mjs projectConfig)
   // a missing parent unit has no equality question
-  if (!parent || !fs.existsSync(parent) || !topLevelFunctions(ts.createSourceFile(parent, fs.readFileSync(parent, 'utf8'), ts.ScriptTarget.Latest, true)).has(unit)) {
+  if (!parent || !fs.existsSync(parent) || !unitNamed(ts.createSourceFile(parent, fs.readFileSync(parent, 'utf8'), ts.ScriptTarget.Latest, true), unit)) {
     return runNew(opts);
   }
   let plan; step('inputs');

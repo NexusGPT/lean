@@ -1,0 +1,14 @@
+{
+ "why": "A function a top-level statement assigns to a member (`api.scale = (n) => ...`, `Counter.prototype.bump = function (k) {...}`, `module.exports = async (...) => {...}`) runs only when it is called through that member: it is a unit, named by the member written and `=` (`api.scale=`), captured where the assignment evaluates it as a callback is (design/member-functions.md). scale, bump and reset (assigned in a top-level `if` branch) change their result: WITNESS; same is rewritten to an equal body: no WITNESS. --break member-functions: no such unit, the edits are the deferred unit's ASK as before.",
+ "prOnly": true,
+ "pr": {
+  "project": "tsconfig.json",
+  "rows": [
+   { "file": "index.ts", "unit": "api.scale=", "verdict": "WITNESS" },
+   { "file": "index.ts", "unit": "api.same=", "notVerdict": "WITNESS" },
+   { "file": "index.ts", "unit": "Counter.prototype.bump=", "verdict": "WITNESS" },
+   { "file": "index.ts", "unit": "Counter.prototype.reset=", "verdict": "WITNESS" }
+  ],
+  "absent": [ { "file": "index.ts", "unit": "(deferred)" } ]
+ }
+}
