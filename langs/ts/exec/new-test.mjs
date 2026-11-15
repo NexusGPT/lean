@@ -14,11 +14,11 @@ import { platformMember } from './fakes/web/platform.mjs'; // (lane hs-world-glo
 import { runTests, ofRunner, TEST_MODULES } from './new-tests.mjs'; // (lane w9dj) ofRunner: the runner's own surface, shared with the loader's readers
 import { environmentOf, ownRun, namingRun, siblingRun, readsAs, aliasTarget } from './environment.mjs'; // (lane w9cs3) the runner's globals, read off the test configuration; (lane hs-runner-manifest) the repository's run of a file
 import { ownMember, ownNames } from './fakes/pure.mjs'; // (lane hs-builtin-class) a builtin's member lean linked as Node's own
-import { inputsFor } from './gen.mjs';
+import { inputsFor, WORLD } from './gen.mjs';
 import { edgeInput, member } from './declared.mjs';
 import { HANDED_CALL } from './spec.mjs';
 import { pickUnit, observe, treeOf, registerSide } from './run.mjs'; // (lane w9g11) registerSide: a mutant's or a sibling's copy stands for the candidate
-import { Environment, render } from './fake.mjs';
+import { Environment, render, enterWorld } from './fake.mjs';
 import { sitesOf, mutate } from './mutate.mjs';
 import { setVirtual, callbackCalls, withDriveFns, handedDraws, requestsOf, exportKind, classExport, freshInput, resumeReach, pastLoad, loaderModel } from './new-unit.mjs';
 import { ts, loadProgramOptions, pathsKeyMatches } from '../common.mjs';
@@ -2048,6 +2048,7 @@ async function replayCase(virtual, c, { spec, seed, ms, load, handedParams = nul
     await new Promise((r) => setImmediate(r)); env.trace.length = 0; env.pending.length = 0; if (broken('w9g7-replay-past-load')) env.calls.clear(); else pastLoad(env);
     const drawn = inputsFor(callSpec, seed, draw, env); const inputs = c.recipe ? freshInput(c.step ? edgeInput(drawn, c.step) : drawn) : c.step ? edgeInput(drawn, c.step) : drawn;
     if (c.recipe && !applyRecipe(inputs, c.recipe)) return { load: 'the searched input could not be made again' }; // (lane w3d) a searched case: its draw with the search's changes, as the search ran it
+    if (Number.isInteger(c.recipe?.world) && !broken('writer-full-world')) { enterWorld(env, callSpec, draw, inputs, c.recipe.world); env.quietFaults = true; } // (design/writer-full-world.md) the draw's full-world tier, as ownSearch.run drew it
     env.argPool = inputs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake);
     env.callAnswers = new Map(); handedDraws(env, c.via ? c.via.spec?.handedParams ?? null : handedParams, { standIns: true });
     const kinds = worldKinds(c.recipe); if (kinds.length) env.worldSet = new Map(kinds);
@@ -2399,6 +2400,7 @@ async function throughCallers({ candidate, unit, reading, drawCaller, listed, at
 // and gives the same case on a second run (the replay). The bounds are the pair path's: the inputs drawn, a share of the
 // unit's seconds (SEARCH_SHARE). Each kept case carries its recipe: the mutant loop replays the draw with its changes.
 // LEAN_BREAK=new-test-search: no search, the writer judges the draws alone
+export const WORLD_INDEX = 920000; // (design/writer-full-world.md) a full-world draw's case: past the reach search's, before the survivor search's
 export const SEARCH_INDEX = 900000; // a searched case's index: past every draw's, caller's (CALLER_DRAWS) and receiver's (new-unit.mjs RECEIVER_DRAWS)
 // a call whose request lean's world left pending: no stub restates it. A call that asked the world and was answered is a
 // case as a drawn one is: it meets the same gates (admit: every request one a stub answers with lean's answer), and its
@@ -2510,7 +2512,7 @@ async function survivorSearch({ kills, usable, rerun, admit, prepare, sameLoad, 
         if (n >= SURVIVOR_TRIES) break search;
         if (clock?.over()) { stop = 'the mutant loop\'s bound'; break search; }
         n++; tried++;
-        const recipe = { from, changes: [...base.filter((c) => JSON.stringify(c.at) !== JSON.stringify(mv.at)), mv] };
+        const recipe = { from, changes: [...base.filter((c) => JSON.stringify(c.at) !== JSON.stringify(mv.at)), mv], ...(Number.isInteger(s.recipe?.world) ? { world: s.recipe.world } : {}) }; // (design/writer-full-world.md) a start's full-world tier kept
         let a; try { a = await rerun(s, recipe); } catch { a = null; }
         if (!a || a.world?.pending?.length) continue;
         Object.assign(a, { i: SURVIVOR_INDEX + found.length, draw: from, step: s.step ?? null, recipe, search: recipeText(recipe), ...(s.via ? { via: s.via, isAsync: !!a.thenable || !!s.via.spec?.isAsync } : {}) });
@@ -2882,6 +2884,23 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     if (behaviourRecord) addInput(behaviourRecord, { i: c.i, family: 'search', step: c.step ?? null, args: c.args ?? null, receiver: c.receiver ?? null, admitted: 'yes', outcome: Object.hasOwn(c.outcome ?? {}, 'threw') ? { threw: c.outcome.threw } : { returned: c.outcome?.returned }, completed: c.reached ?? null, taken: c.taken ?? null, asked: false, search: c.search });
   }
   if (search) for (const c of search.cases) for (const t of c.reached ?? []) reachedAny.add(t);
+  // (design/writer-full-world.md) the full-world tier lane B's draws hold (fake.mjs enterWorld: every untyped read a handle,
+  // no dead value along a chain of reads), as draws of the writer past its own: a unit that walks a chain of calls on what
+  // it is handed meets a dead answer on every seeded draw and never completes its last statements. Each extra draw is kept
+  // as the reach search keeps a case: it completes a statement no usable case completed, asks nothing the stubs leave
+  // pending, meets the writer's gates (admit). LEAN_BREAK=writer-full-world: none
+  if (searchOwn && !searchOwn.member && search !== null && !broken('writer-full-world')) {
+    const done = new Set(usable.flatMap((c) => c.reached ?? [])), W = Math.ceil((searchOwn.maxInputs ?? 0) / WORLD);
+    for (let k = 0; k < W; k++) {
+      const recipe = { from: (searchOwn.maxInputs ?? 0) + k, changes: [], world: k };
+      let a = null; try { a = await searchOwn.run(recipe); } catch { a = null; }
+      if (!a?.case || callAsks(a.case) || !(a.case.reached ?? []).some((t) => listed.includes(t) && !done.has(t)) || !admit(a.case, false)) continue;
+      const c = { ...a.case, i: WORLD_INDEX + k, draw: recipe.from, recipe, search: recipeText(recipe) };
+      for (const t of c.reached ?? []) { done.add(t); reachedAny.add(t); }
+      usable.push(c);
+      if (behaviourRecord) addInput(behaviourRecord, { i: c.i, family: 'search', step: null, args: c.args ?? null, receiver: null, admitted: 'yes', outcome: Object.hasOwn(c.outcome ?? {}, 'threw') ? { threw: c.outcome.threw } : { returned: c.outcome?.returned }, completed: c.reached ?? null, taken: c.taken ?? null, asked: !!c.world, search: c.search });
+    }
+  }
   const searched = search ? { search: search.summary } : {};
   // (int5 merge) the reach search's cases joined above: the load filter below applies to them too
   // (lane w9do) the test imports the unit once (testText): the cases kept are those whose loads answered as most usable
