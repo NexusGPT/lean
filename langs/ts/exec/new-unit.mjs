@@ -495,6 +495,18 @@ export function callbackCalls(shown, trace, env, { others = false } = {}) {
 // no test mocks one in its place)
 export const loaderModel = (specifier) => specifier === 'react' || /^react\/jsx(-dev)?-runtime$/.test(specifier);
 const builtinItself = linkedItself; // (lane hs-builtin-class) a builtin specifier lean links as Node's own module (fakes/pure.mjs)
+// (lane p-load-world, design/setup-settled.md) a setup file's work that resolves after its body ran (the rest of an async
+// hook it hands the runner, `beforeAll(async () => { await init(); Element.prototype.animate = … })`, which lean's fake
+// runs at the call) is the setup's, as its body is: the runner runs it before the test file's tests, under the proposed
+// test as under every repository test. Before, the rest ran at the module's link, past the environment mark, so its
+// requests were the module's own load (`loading: set global:Element.prototype.animate`) and closed the load stubs. The
+// install's pending continuations settle in SETUP_TURNS turns before the mark is taken; work a timer arms stays armed.
+// LEAN_BREAK=setup-settled: no turn, as before
+const SETUP_TURNS = 8;
+async function setupSettled(env) {
+  if (broken('setup-settled') || !env.environmentDid?.setup?.size) return;
+  for (let turn = 0; turn < SETUP_TURNS; turn++) await new Promise((r) => setImmediate(r));
+}
 export async function loadCandidate(file, env, options, ms, sources = new Map(), extra = {}) {
   const host = sandbox(env, path.dirname(file));
   activeSide = sideOf(path.resolve(file)); // (lane w9g11) the entry's side, for every link of this load
@@ -503,7 +515,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
   // runner's globals, the declared values, the setup files loaded (run.mjs sandbox installEnvironment); its aliases
   // resolve the imports below (resolveModule); the row of the run names it (runNew: new:environment)
   const traceStart = env.trace.length;
-  { const wasLoading = env.loading; env.loading = true; try { activeReading = host.environment(path.resolve(file), virtualFiles.get(path.resolve(file)) ?? null); /* (lane hs-test-environment) a proposed test's docblock is in its text */ } finally { env.loading = wasLoading; } lastEnvironment = { reading: activeReading, did: env.environmentDid }; }
+  { const wasLoading = env.loading, installed = !!env.environment; env.loading = true; try { activeReading = host.environment(path.resolve(file), virtualFiles.get(path.resolve(file)) ?? null); /* (lane hs-test-environment) a proposed test's docblock is in its text */ if (!installed) await setupSettled(env); } finally { env.loading = wasLoading; } lastEnvironment = { reading: activeReading, did: env.environmentDid }; }
   // (lane w9dj, design/w9dj-link-reads.md) the entries the environment's install made (the setup files the runner loads
   // before every test file, run.mjs installEnvironment) are the runner's: the module's load trace starts past them, and a
   // script's run (scriptCases) reads its own trace past them too (`environmentEntries`). The runner's own surface for the
@@ -2483,6 +2495,15 @@ const consoleRequest = (op, p) => (op === 'get' && CONSOLE_READ.test(p)) || (op 
 // LEAN_BREAK=process-listener-load: a request of the world, as before
 const PROCESS_LISTENER = /^module:process\.(?:on|once|addListener|prependListener|prependOnceListener|setMaxListeners)(?:\(\)#\d+)?$/;
 const processListener = (op, p) => (op === 'get' || op === 'call') && PROCESS_LISTENER.test(p) && !broken('process-listener-load');
+// (lane p-load-world, design/load-made-writes.md) a write at load of a plain value (a primitive, a list or record of them)
+// on a handle a package member's call or construction made while loading (`Input.displayName = "Input"` on what
+// `React.forwardRef(...)` answered: `set module:react.forwardRef()#1.displayName`, or the typed answer below it, `#1#fn`)
+// asks the world nothing: its value is the program's own, lean's fake records it and keeps nothing (fake.mjs set), and the
+// test's stub drops it at load too (handleStub `forward`: no literal is set before the case). Such a write neither closes
+// the load stubs nor marks the handle as one the load asked something of (`atLoad`). A write of a function (a handler the
+// world may call) or of a value holding a handle, and a write anywhere else (a global, the process), close them as before.
+// LEAN_BREAK=load-made-writes: every write closes the load stubs, as before
+const madeWrite = (t, made) => t.op === 'set' && !broken('load-made-writes') && plainValue(t.args?.[0]) && made.some((m) => BELOW_HANDLE.some((x) => t.path.startsWith(`${m.path}${x}`)));
 function loadAsk(loaded, faked) {
   const linkReads = new Set(), specs = new Set(), modelled = new Set(loaded.modelled ?? []), closed = new Set(), answers = new Map(), made = [], counts = new Map(); // (lane hs-load-closers-2) `made`: the handles the load's calls and constructions of a package member answered
   const trace = (loaded.loadTrace ?? []).filter((t) => !linkerOrRunner(t, loaded)); // (lane w9dj) the linker's read, the runner's surface: no request of the program
@@ -2510,6 +2531,7 @@ function loadAsk(loaded, faked) {
     }
     if (broken('w9dj-link-reads') && op === 'get' && !p.slice(`module:${spec}.`.length).includes('.') && !linkReads.has(p)) { linkReads.add(p); return; }
     const listed = op === 'keys' && !broken('hs-load-closers-2-keys') && p.startsWith(`module:${spec}.`); // (lane hs-load-closers-2, design/hs-load-closers-2-keys.md) a key listing of a member of the package: the stub's handle lists none, as lean's handle does (new-test.mjs stubbedMember)
+    if (madeWrite(t, made)) return; // (lane p-load-world) a plain value written on a handle the load made: no question
     if (op !== 'get' && op !== 'call' && op !== 'new' && !listed) { closed.add(`${op} ${p}`); return; } // a write, a listing of the namespace, a fault: the stub restates no such answer
     specs.add(spec);
     // (lane hs-load-closers-2, design/hs-load-closers-2-load-made.md) a named member of the package called or constructed at
@@ -2519,7 +2541,7 @@ function loadAsk(loaded, faked) {
     if ((op === 'call' || op === 'new') && p.startsWith(`module:${spec}.`) && /^[A-Za-z_$][\w$]*$/.test(member) && !broken('hs-load-closers-2-load-made')) {
       const n = (counts.get(`${op} ${p}`) ?? 0) + 1; counts.set(`${op} ${p}`, n);
       const handle = op === 'new' ? `new ${p}#${n}` : `${p}()#${n}`;
-      made.push({ path: handle, spec, member, ctor: op === 'new', atLoad: trace.slice(k + 1).some((b) => BELOW_HANDLE.some((x) => b.path.startsWith(`${handle}${x}`))) });
+      made.push({ path: handle, spec, member, ctor: op === 'new', atLoad: trace.slice(k + 1).some((b) => BELOW_HANDLE.some((x) => b.path.startsWith(`${handle}${x}`)) && !madeWrite(b, [{ path: handle }])) });
     }
   });
   return { specs: closed.size ? null : [...specs], closed: [...closed], answers: [...answers.values()], made };
