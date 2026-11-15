@@ -1074,6 +1074,21 @@ export function fairUnitSeconds({ left, unitsLeft, bound, cpu, jobs = 1 }) {
   return Math.max(Math.min(FAIR_FLOOR, bound), Math.min(bound, share));
 }
 
+// (lane q-time-file, design/whole-files-first.md) a file is decided only when every unit of it is: under a budget that
+// cannot hold every unit, the units of the files with the fewest units that need a lane run first, so the budget ends
+// with the most files whole. A unit the typed reading decides needs no lane: it keeps its place before the others and
+// counts for no file's cost. Stable: a file keeps its place among files of its cost, a unit its place in its file.
+// LEAN_BREAK=whole-files-first: the files in the ledger's order, as before
+export function wholeFilesFirst(tasks, free = () => false) {
+  if (broken('whole-files-first')) return tasks;
+  const cost = new Map(), first = new Map();
+  tasks.forEach((t, i) => { const f = t.entry.file; if (!first.has(f)) first.set(f, i); if (!free(t)) cost.set(f, (cost.get(f) ?? 0) + 1); });
+  const keyed = tasks.map((t, i) => ({ t, i, k: free(t) ? -1 : cost.get(t.entry.file) }));
+  keyed.sort((a, b) => a.k - b.k || (a.k < 0 ? 0 : first.get(a.t.entry.file) - first.get(b.t.entry.file)) || a.i - b.i);
+  keyed.forEach(({ t }, i) => { tasks[i] = t; });
+  return tasks;
+}
+
 async function prWorker(opts) {
   const { repo, base, head = 'WORKTREE', n = 100, seed = 1, deep = false, dafnySeconds = 30, project = true, scope = new Set(), adapters = null } = opts;
   const timeBudget = budgetValue(opts.timeBudget === undefined ? null : opts.timeBudget, '--time-budget');
@@ -1232,6 +1247,7 @@ async function prWorker(opts) {
     // killed worker never takes a verdict already in hand. Stable: the others keep their order. LEAN_BREAK=edits-typed-first
     const typedNow = ({ entry, u }) => u.name === TYPES_UNIT || u.name === DEFERRED_UNIT || !!(typed.get(entry.file)?.equal || typed.get(entry.file)?.units?.[u.name]?.equal);
     if (!broken('edits-typed-first')) changed.sort((a, b) => Number(typedNow(b)) - Number(typedNow(a)));
+    wholeFilesFirst(changed, typedNow); // (lane q-time-file, design/whole-files-first.md) the files with the fewest lane units first
     // The heap group stays empty until discovery supplies extra units.
     const groups = [{ group: 'changed', units: changed }, { group: 'callers', units: callers }, { group: 'heap', units: heap }];
     const order = groups.flatMap((g) => g.units);
