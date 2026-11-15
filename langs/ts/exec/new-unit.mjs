@@ -22,6 +22,7 @@ import { specOf, argsFor, HANDED_CALL } from './spec.mjs';
 import { inputsFor } from './gen.mjs';
 import { branchTable, reachTable, probeKeys, branchMarks, unitBranches, changesOf, unblockChanges, applyRecipe, SEARCH_SHARE, meetTable, meetMarks, worldMeetChanges, recipeText, MEET_TIER } from './search.mjs';
 import { setProbes, unitSecondsValue } from './run.mjs';
+import { CLOCK_EPOCH } from './record.mjs'; // (lane p-load-world) the epoch lean's clock readings start from (load-clock)
 import { writeNewTest, stubbedByName } from './new-test.mjs'; // (lane hs-newcode-load) stubbedByName: the writer's table of globals a test stubs by name, read by the reach walk (STUB_NAMES)
 import { netMode, denyNetwork, networkDenied, sandboxEntry } from './net-deny.mjs';
 import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
@@ -2500,6 +2501,20 @@ const processListener = (op, p) => (op === 'get' || op === 'call') && PROCESS_LI
 // world may call) or of a value holding a handle, and a write anywhere else (a global, the process), close them as before.
 // LEAN_BREAK=load-made-writes: every write closes the load stubs, as before
 const madeWrite = (t, made) => t.op === 'set' && !broken('load-made-writes') && plainValue(t.args?.[0]) && made.some((m) => BELOW_HANDLE.some((x) => t.path.startsWith(`${m.path}${x}`)));
+// (lane p-load-world, design/load-clock.md) a module that reads the clock while it loads (`DATE: new Date()` in a module
+// constant, `const startedAt = Date.now()`) holds lean's instant, which no stub restates: the read closed the load stubs.
+// The runner's fake clock restates it as the environment variables are restated (w9do rule 2): the test sets the system
+// time to lean's instant (CLOCK_EPOCH + the clock's reading at load, fake.mjs clock `loadAnswers`) before it imports the
+// unit and puts the real clock back once it has (new-test.mjs stubsOf `load`). Only a load that read the clock once (one
+// `new Date()` or `Date.now()` of its own: a read inside a load-time drive, lean's alone (load-drives), is not the test's):
+// two reads took two instants, which a frozen clock does not give. LEAN_BREAK=load-clock: the read closes the load stubs, as before
+const clockRead = (t) => (t.op === 'new' && t.path === 'Date' && !(t.args ?? []).length) || (t.op === 'call' && t.path === 'Date.now');
+function loadClock(loaded, trace) {
+  if (broken('load-clock') || broken('w9do-load-answers')) return null;
+  const all = (loaded.loadTrace ?? []).filter(clockRead), took = (loaded.loadAnswers ?? []).filter((a) => a.clock !== undefined);
+  const own = trace.filter(clockRead); if (own.length !== 1 || all.length !== took.length) return null;
+  return { kind: 'clock', value: CLOCK_EPOCH + took[all.indexOf(own[0])].clock }; // the k-th read took the k-th instant; a drive's read (load-drives) is not the test's
+}
 function loadAsk(loaded, faked) {
   const linkReads = new Set(), specs = new Set(), modelled = new Set(loaded.modelled ?? []), closed = new Set(), answers = new Map(), made = [], counts = new Map(); // (lane hs-load-closers-2) `made`: the handles the load's calls and constructions of a package member answered
   const trace = (loaded.loadTrace ?? []).filter((t) => !linkerOrRunner(t, loaded) && !loadDrive(t)); // (lane w9dj) the linker's read, the runner's surface: no request of the program; (lane p-load-world) nor a load-time drive's
@@ -2515,8 +2530,10 @@ function loadAsk(loaded, faked) {
     const m = memberStub({ op: 'get', path: t.path }) ?? platformMember({ op: 'get', path: t.path }); // (lane hs-world-globals, design/hs-world-globals.md) a platform object's member typed a primitive (`navigator.userAgent`), defined on the runner's object before the import
     return m && plainValue(v) ? { kind: 'member', global: m.global, member: m.member, value: v } : null;
   };
+  const clock = loadClock(loaded, trace); // (lane p-load-world) the one instant the load read of the clock, restated
   trace.forEach((t, k) => {
     const { op, path: p } = t;
+    if (clock && clockRead(t)) { answers.set('clock', clock); return; }
     if (!broken('w9ek-console-load') && consoleRequest(op, p)) return; // (lane w9ek) the console is the platform's: neither a closer nor an answer
     if (processListener(op, p)) return;
     const spec = modelled.has(p) ? null : [...faked].filter((f) => p === `module:${f}` || p.startsWith(`module:${f}.`)).sort((a, b) => b.length - a.length)[0];

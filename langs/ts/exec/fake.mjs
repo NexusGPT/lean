@@ -163,6 +163,7 @@ export class Environment {
     this.clockMillis = (this.clockMillis ?? (this.drawSeed >>> 0) % 1000000) + 1 + Math.floor(step * 17);
     this.record(op, path, args.map((x) => render(x)));
     if (this.answers && !this.loading && !broken('new-test-world')) this.answers.push({ op, path, args: args.map((x) => render(x)), clock: this.clockMillis, ...driveTag(this) }); // (lane w9al) the instant handed, before the reader's epoch
+    else if (this.loading && this.loadAnswers) this.loadAnswers.push({ op, path, clock: this.clockMillis }); // (lane p-load-world, design/load-clock.md) the instant a read of the clock at load took (new-unit.mjs loadAsk)
     return this.clockMillis;
   }
   // (lane hs-render-pure, design/hs-render-pure.md) the clock is the world's: two renders from the same state render at

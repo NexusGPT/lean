@@ -926,6 +926,7 @@ export function loadsOf(c, dialect, mocks = false) { // `mocks` (lane hs-runner-
   // LEAN_BREAK=hs-world-globals-package-free: the refusal stands, as before
   if (!resumeReach(g.load, clockBound(REACH_RESUME_MS).over) && !(packageFree(g.load) && c.load?.answers?.length)) return null;
   const plain = dialect === 'node:test' || dialect === 'mocha';
+  if (plain && c.load?.answers?.some((a) => a.kind === 'clock')) return null; // (lane p-load-world, design/load-clock.md) the clock at load is restated by vitest's and jest's fake Date only
   const specs = new Set();
   for (const [e, s] of g.load.notes) { const m = /^names ([A-Za-z_$][\w$]*) \(/.exec(e); if (m && stubbedByName(m[1])) continue; if (!s && !neverRan(c, g.load, e)) return null; if (!s) continue; if (g.load.ranOnly?.has(e) && (!c.dynamicImports || c.dynamicImports.load || c.dynamicImports.call)) return null; /* (lane hs-newunit-world3) a computed import of the reach: answered only where no dynamic import ran (new-unit.mjs unitWalk ranOnly) */ if (plain && m && LOADER_PLACE.has(m[1])) return null; /* (lane hs-newcode-load) a file's own place, which node:test's and mocha's ES modules do not name */ for (const x of s) if (!ofRunner(`module:${x}`, c.runner)) specs.add(x); } // every entry of the reach, the shown three and the rest (new-unit.mjs unitWorld); (lane w9cs3) a runner's own module is the runner's, never a stub
   // a package's member the call read and lean answered with a handle (an enum's member, a class read as a value): the
@@ -1279,7 +1280,10 @@ export function stubsOf(kept, dialect, imported = new Map(), { typed = false, li
       set.push(`const ${was} = Object.getOwnPropertyDescriptor(${a.global}, ${key});`, `Object.defineProperty(${a.global}, ${key}, { value: ${answerSource(a.value)}, configurable: true, writable: true, enumerable: true });`);
       undo.push(`if (${was}) Object.defineProperty(${a.global}, ${key}, ${was}); else delete ${a.global}[${key}];`);
     }
-    for (const a of atLoad) out.surfaces.add(a.kind === 'env' ? `load:env:${a.name}` : `load:${a.global}.${a.member}`);
+    // (lane p-load-world, design/load-clock.md) the one instant the load read of the clock: the runner's fake Date set to it
+    // before the import, the real clock back once the unit has loaded. LEAN_BREAK=load-clock: never an answer (loadAsk)
+    for (const a of atLoad.filter((x) => x.kind === 'clock')) { set.push(`${D}.useFakeTimers(${D === 'vi' ? "{ toFake: ['Date'] }" : ''});`, `${D}.setSystemTime(${a.value});`); undo.push(`${D}.useRealTimers();`); }
+    for (const a of atLoad) out.surfaces.add(a.kind === 'env' ? `load:env:${a.name}` : a.kind === 'clock' ? 'load:clock' : `load:${a.global}.${a.member}`);
     out.load = { set, undo, typed, held: [] }; out.stubs += atLoad.length;
   }
   for (const [spec, members] of modules) {
