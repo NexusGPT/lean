@@ -610,7 +610,7 @@ export class Environment {
         env.callAnswers?.set(`${path}()#${k}`, { value: answer, wrote });
         return settled;
       },
-      construct(t, args) { return env.answers && !env.loading && !env.modelOf(path)?.quiet ? answerOf(env, { op: 'new', path, args }, () => handler.made(t, args)) : handler.made(t, args); },
+      construct(t, args, nt) { const made = env.answers && !env.loading && !env.modelOf(path)?.quiet ? answerOf(env, { op: 'new', path, args }, () => handler.made(t, args)) : handler.made(t, args); return subclassInstance(made, nt, p, args); },
       made(t, args) { const model = env.modelOf(path); env[model?.quiet ? 'compute' : 'record']('new', path, args.map((x) => render(x))); if (model?.construct) return model.construct(args); const k = (env.calls.get(path) ?? 0) + 1; env.calls.set(path, k); if (tspec && tspec.kind === 'class') return madeWith(env.typed(`new ${path}#${k}`, tspec.instance), args); return madeWith(env.fake(`new ${path}#${k}`), args); },
       getPrototypeOf() { return plain ? Object.prototype : Function.prototype; },
       ownKeys(t) { env.record('keys', path); return Reflect.ownKeys(t); },
@@ -711,6 +711,29 @@ function readAnswer(env, path, v) {
 // (design/fake-recursion.md). (lane hs-newcode-callbacks, design/hs-newcode-callbacks.md) the run named on the call's
 // record (`entry.ran`, when the writer keeps one): which argument, the handles it was handed, whether it threw; the
 // writer's stub runs it so (new-test.mjs worldOf, ranOnce)
+// (lane q-world-tests, design/fake-subclass-instance.md) `super(...)` of a class the program extends from a lacking
+// package's class (`class Greet extends Command`, `class FooError extends UserError`) reaches the fake's construct trap
+// with the subclass as `new.target`. The fake's construction (a handle) was returned as it is, and the engine made it the
+// subclass's `this`: the subclass's own methods, fields and identity were gone (`command.run()` answered the fake's
+// `run`, `instanceof Greet` false). The instance is now an object of the subclass (its prototype `new.target.prototype`):
+// what the subclass's prototypes and the instance itself hold is theirs, every other member is the fake construction's
+// (a world read on its path, `new module:<pkg>.<Class>#k`, as before); `__isFake`/`__fakePath` are the construction's, so
+// the made-class and made-message readings see it. A `new` of the fake class itself is unchanged.
+// LEAN_BREAK=fake-subclass-instance: the construction alone, as before
+const ownsFakePath = (q) => { try { return Object.prototype.hasOwnProperty.call(q, '__fakePath'); } catch { return false; } };
+function subclassInstance(made, nt, cls, args) {
+  if (!nt || nt === cls || typeof nt !== 'function' || ownsFakePath(nt) || !isFakeHandle(made) || broken('fake-subclass-instance')) return made; // a fake new.target (the class itself, another handle of it; own path, not a subclass's inherited one): unchanged, nothing read
+  let proto; try { proto = nt.prototype; } catch { return made; }
+  if (proto === null || (typeof proto !== 'object' && typeof proto !== 'function') || ownsFakePath(proto)) return made;
+  const theirs = (prop) => { for (let q = target; q; q = Object.getPrototypeOf(q)) { if (ownsFakePath(q)) return false; if (Object.prototype.hasOwnProperty.call(q, prop)) return true; } return false; };
+  const target = Object.create(proto);
+  const inst = new Proxy(target, {
+    get(t, prop, receiver) { return theirs(prop) ? Reflect.get(t, prop, receiver) : made[prop]; },
+    has(t, prop) { return theirs(prop) || prop in made; },
+    set(t, prop, value, receiver) { return theirs(prop) ? Reflect.set(t, prop, value, receiver) : Reflect.defineProperty(t, prop, { value, writable: true, enumerable: true, configurable: true }); }, // the instance's own field (`this.x = ...` in the subclass)
+  });
+  return madeWith(inst, args);
+}
 // (lane q-world-tests, design/handed-callback-settles.md) A call of the world that ran a callback it was handed
 // (runHanded) and got a promise back from it: the package holds its answer until the callback settles, as a lock, a
 // transaction or a retry wrapper does (`await lock.acquire(key, async () => { config = await build(); })`, then
