@@ -4113,6 +4113,9 @@ export function callbackUnits(sf, existing) {
       } else if ((ts.isCallExpression(call) || ts.isNewExpression(call)) && call.arguments?.includes(arg)) {
         let scope = null;
         for (let p = call.parent; p && p !== sf; p = p.parent) {
+          // (lane q-outside, design/decorator-callbacks.md) a decorator's call runs when its class is defined: the scope is
+          // the class's, past the member (or the parameter and its function) it decorates. LEAN_BREAK=decorator-callbacks
+          if (ts.isDecorator(p) && !broken('decorator-callbacks')) { p = p.parent; if (ts.isParameter(p)) p = p.parent; continue; }
           if (ts.isFunctionLike(p) || ts.isClassStaticBlockDeclaration(p) || ts.isPropertyDeclaration(p)) { scope = p; break; }
         }
         const index = call.arguments.indexOf(arg);
