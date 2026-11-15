@@ -804,6 +804,7 @@ export const MECHANISMS = {
   'absent-export': 'exec/new-unit.mjs absentExport: a named import a local source module lacks fails the ESM link (REFUSE: does not provide an export named) even under a runner that links imports by property (vitest, jest without native ESM), where the name is undefined at use, as before lane p-reach-load (design/absent-export.md; tests/absent-export.mjs)',
   'interface-return-witness': 'check.mjs returnOnly: an interface difference that is the return type\'s alone keeps lane B\'s same-input WITNESS behind ASK:interface (pr.mjs gave the row no reason: proof/no-verdict), as before lane p-reach-load (design/interface-return-witness.md; tests/interface-return-witness.mjs)',
   'check-reason-kept': 'pr.mjs checkReason: a row whose lane A has no detail and lane B no reason drops the reason check.mjs gave (`interface: ...`), so an ASK row has none (the checker\'s proof/no-verdict), as before lane p-reach-load (design/interface-return-witness.md; tests/interface-return-witness.mjs)',
+  'callback-capture': 'exec/new-unit.mjs callbackCapture: the new-unit loader captures no instance of a callback unit (a function handed to a module-level call), so every callback unit of a file the PR adds is `unit <name> not callable`, as before lane p-reach-load (design/callback-capture.md; tests/callback-capture.mjs)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';
