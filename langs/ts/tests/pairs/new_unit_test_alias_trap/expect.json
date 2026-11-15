@@ -1,5 +1,5 @@
 {
- "why": "lane hs-newcode-load: a host global held under a const alias whose every use is a member read, a call or a write through it (`const scope = global as any; scope.x`, as typeorm's getMetadataArgsStorage holds `global`) is read through the same trap as a direct member read (`global.x`, w9cs rule 3: a request the run records), so the reach notes nothing for it: the unit gets a test. Before, the alias held the global as a value, `names global` closed the load stubs and the unit got no test (n8n#41883~h1: @n8n/typeorm globals.ts:28). Under LEAN_BREAK=hs-newcode-load-alias-trap the refusal is back. `whereOf` reaches an alias handed on as a value (no trap use): refused, on the branch and under the break alike.",
+ "why": "lane hs-newcode-load: a host global held under a const alias whose every use is a member read, a call or a write through it (`const scope = global as any; scope.x`, as typeorm's getMetadataArgsStorage holds `global`) is read through the same trap as a direct member read (`global.x`, w9cs rule 3: a request the run records), so the reach notes nothing for it: the unit gets a test. Before, the alias held the global as a value, `names global` closed the load stubs and the unit got no test (n8n#41883~h1: @n8n/typeorm globals.ts:28). Under LEAN_BREAK=hs-newcode-load-alias-trap the refusal is back. `whereOf` reaches an alias handed on as a value (no trap use): refused, on the branch and under the break alike. (lane q-bindings, design/unloaded-bodies.md) Scoped reaches store.ts through `import type` only: `s` is lean's handle and store.ts never loads under the unit, so Scoped.where's handing-on of `global` never runs in a case: whereOf gets a test (LEAN_BREAK=unloaded-bodies: refused, as before); the draws still name the read. statusOf's Repo is reached the same way, so unloaded-bodies answers it under LEAN_BREAK=hs-newcode-load-alias-trap too.",
  "candidateOnly": [
   {
    "file": "packages/app/candidate.ts",
@@ -27,10 +27,14 @@
      "kind": "new:coverage",
      "phase": "draw",
      "reason": "names global (store.ts:13)"
+    },
+    {
+     "kind": "new:proposed-test",
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
     }
-   ],
-   "absent": [
-    "new:proposed-test"
    ]
   }
  ]

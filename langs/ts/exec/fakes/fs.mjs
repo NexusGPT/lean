@@ -16,7 +16,7 @@
 import nodePath from 'node:path';
 import realFs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { drawOf, drawnString, nodeError, worldPromise, nodeCallback, listOf, methodOf, entries, worldError } from './common.mjs';
+import { drawOf, drawnString, nodeError, worldPromise, nodeCallback, listOf, methodOf, entries, worldError, bytesOf } from './common.mjs';
 import { resolveIn } from './path.mjs';
 import { broken } from '../../break.mjs';
 
@@ -224,6 +224,22 @@ export function fsModel(env) {
       return undefined;
     },
     realpath(a) { const p = pathArg(a[0]); if (t.reach(p, 'realpath', shown(a[0])).kind === 'absent') throw nodeError('ENOENT', 'realpath', shown(a[0])); return p; },
+    // (lane q-world-tests, design/fs-mkdtemp.md) Node's mkdtemp (uv_fs_mkdtemp): the prefix and six characters of
+    // [A-Za-z0-9], a folder made there (empty, as every folder the run makes), its path the answer; the walk to the
+    // prefix's folder fails as mkdir's does. The six characters are drawn by the seed, the prefix and the count, so both
+    // sides make the same name. LEAN_BREAK=fs-mkdtemp: no such operation, the recording proxy answers as before
+    ...(broken('fs-mkdtemp') ? {} : { mkdtemp(a) {
+      if (typeof a[0] !== 'string' && !Buffer.isBuffer(a[0])) throw worldError(TypeError, `The "prefix" argument must be of type string. Received ${a[0] === null ? 'null' : typeof a[0]}`, { code: 'ERR_INVALID_ARG_TYPE' });
+      const prefix = shown(a[0]), ABC = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+      for (let k = 0; ; k++) {
+        const tail = [...bytesOf(env, `fs:mkdtemp:${prefix}:${t.temps = (t.temps ?? 0) + 1}`, 6)].map((b) => ABC[b % ABC.length]).join('');
+        const name = prefix + tail, p = pathArg(name), e = t.walk(p);
+        if (e) throw nodeError(e, 'mkdtemp', `${prefix}XXXXXX`);
+        if (t.nodes.has(p) && t.nodes.get(p).kind !== 'absent' && k < 8) continue; // a path the run holds: libuv draws again (an untouched one is no draw: the name is new)
+        t.nodes.set(p, { kind: 'dir', made: true, mtime: t.now() });
+        return name;
+      }
+    } }),
   };
   // stat and lstat: `throwIfNoEntry: false` answers undefined where there is no entry, ENOENT or ENOTDIR alike (Node's binding)
   function statAt(a, syscall) {

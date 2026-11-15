@@ -1,0 +1,1 @@
+{ "name": "lean-new-unit-pr-tests-spy-world-member", "private": true, "dependencies": { "loader-kit": "1.0.0" }, "devDependencies": { "vitest": "^2.0.0" } }

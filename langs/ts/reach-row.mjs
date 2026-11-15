@@ -30,6 +30,15 @@ export function reachOf(row, mapLine = null) {
 export function reachRule(row, { component = false } = {}) {
   const r = row.reach;
   if (row.verdict !== 'PASS-bounded' || !r || broken('hs-reach-honest') || broken('hs-components-unreached')) return row;
+  // (lane m-hard-ask, design/no-run-change.md) no changed statement and the unit's runtime text equal on both sides (its
+  // own text, comments, whitespace and its `export` word dropped; check.mjs unitRunEqual): the change runs nothing of the
+  // unit (a changed line outside its text, a separator after it, the export word), so no run is owed. The row is decided
+  // by that syntax comparison, as an emit byte-equal on both sides is: PASS-typed. LEAN_BREAK=no-run-change: ASK, as before
+  if (!(r.targets > 0) && r.measured !== false && row.certificate?.unitRunEqual === true && !broken('no-run-change')) {
+    row.verdict = 'PASS-typed';
+    row.reason = 'no executable change: the unit\'s own text, comments, whitespace and its export word dropped, is equal on both sides' + (row.reason ? `; ${row.reason}` : '');
+    return row;
+  }
   const lines = (r.notReached ?? []).map((x) => `${x.side} ${x.line}${x.nested ? ' (nested)' : ''}`).join(', ') + (r.moreNotReached ? ` and ${r.moreNotReached} more` : '');
   const why = r.measured === false ? `lane B made no count of the changed statements its inputs completed (${r.why})`
     : !(r.targets > 0) ? 'the change holds no statement lane B marks, so no run says it was evaluated'

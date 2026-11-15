@@ -1,0 +1,6 @@
+{
+  "why": "(lane q-world-tests, design/fake-subclass-instance.md) a pull request's test builds an instance of the unit's class, which extends a lacking package's class, spies on an inherited member and calls the unit: `super()` of the fake class gives an object of the subclass (its own methods are its own, the rest the fake construction's), so `command.run()` runs the unit and its run reaches it (new:pr-tests reached 1, passed 1); before, the fake's construction was `this` and `run` was the fake's (LEAN_BREAK=fake-subclass-instance)",
+  "candidateOnly": [
+    { "file": "candidate.ts", "unit": "Greet.run", "verdict": "NEW", "inputs": 30, "tests": ["candidate.test.ts"], "records": [ { "kind": "new:pr-tests", "files": [ { "file": "candidate.test.ts", "named": 1, "reached": 1, "passed": 1 } ] } ] }
+  ]
+}

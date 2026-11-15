@@ -52,6 +52,12 @@ const loadEntries = new WeakSet();
 // computes on it, as Node computes on what the world holds, never refusing lean's own handle (`The "path" argument must
 // be of type string. Received function`). A position of any other kind keeps the handle. LEAN_BREAK=w9ep-declared-kinds:
 // the handle is handed as it is, as before
+// (lane q-world-tests, design/made-error-message.md) the arguments a fake class's construction was handed, by the instance
+// lean made (`new module:<pkg>.<Class>#k`): a throw matcher reads a lacking package's error by the message its `new` was
+// given (new-tests.mjs madeMessage). The instance's own reads stay the world's
+const madeArgs = new WeakMap();
+const madeWith = (inst, args) => { if (inst !== null && (typeof inst === 'object' || typeof inst === 'function')) madeArgs.set(inst, args); return inst; };
+export const constructedWith = (v) => (v !== null && (typeof v === 'object' || typeof v === 'function') ? madeArgs.get(v) ?? null : null);
 export function declaredArgs(kinds, args) {
   if (!kinds || broken('w9ep-declared-kinds')) return args;
   const rest = kinds.length && typeof kinds.at(-1) === 'string' && kinds.at(-1).endsWith('...') ? kinds.at(-1).slice(0, -3) : null;
@@ -136,6 +142,7 @@ export function classAnswer(env, name) {
 const WELL_KNOWN = new Set(Object.getOwnPropertyNames(Symbol).map((k) => Symbol[k]).filter((s) => typeof s === 'symbol')); // the language's own protocol keys, shared by every realm
 const worldKind = (v) => (v && (typeof v === 'object' || typeof v === 'function') && v.__isFake ? 'fake' : v === null ? 'null' : v === undefined ? 'undefined' : Array.isArray(v) ? 'list' : v === '' ? 'empty' : v === 0 ? 'zero' : v === false ? 'false' : v === true ? 'true' : 'other');
 const HOLDS_MARK = '\u0000holds:'; // (the lead, design/collection-holds.md) run.mjs holdsChanges writes it: the collection holds the run's object at the path after the mark
+const OWN_HANDLE_MARK = '\u0000own-handle'; // (p-reach-guards, design/own-deref-unblock.md) run.mjs ownDerefChanges writes it
 const entryKey = (k) => !!k && typeof k === 'object' && Object.hasOwn(k, 'map'); // (lane hs-member-search) a Map's entry among an edit's keys
 const isMap = (h) => { try { return Object.prototype.toString.call(h) === '[object Map]'; } catch { return false; } };
 export class Environment {
@@ -242,6 +249,7 @@ export class Environment {
     if (!es) return v;
     for (const { keys, value: set } of es) {
       const value = Array.isArray(set) ? set.slice() : set; // (lane hs-typed) a list the search set (search.mjs worldListChanges): a copy per run, so the unit's writes to it stay in its run
+      if (set === OWN_HANDLE_MARK && !keys.length) { if ((v === null || v === undefined) && !broken('own-deref-unblock')) v = this.fake(path); continue; } // (p-reach-guards, design/own-deref-unblock.md) a field the unit dereferenced while the world answered it null: a handle
       if (typeof set === 'string' && set.startsWith(HOLDS_MARK)) { // (the lead, design/collection-holds.md) the collection at this place holds the run's object at `ref`
         let h = v; for (const k of keys) { if (!h || typeof h !== 'object' || h.__isFake) { h = null; break; } h = entryKey(k) ? (isMap(h) ? Map.prototype.get.call(h, k.map) : null) : h[k]; }
         this.holdIn(h, set.slice(HOLDS_MARK.length), path);
@@ -534,7 +542,7 @@ export class Environment {
         if (prop === '__fakePath') return path;
         pastDeadline(env);
         if (defined && defined.has(prop)) return Reflect.get(t, prop, receiver); // (lane w9bm) a property the unit defined on the handle: what it defined (an accessor's getter runs on the handle)
-        if (prop === 'then') return undefined; // never thenable
+        if (prop === 'then') return handedThen(receiver); // never thenable, but an answer awaited after the callbacks its call ran (settleAfterHanded)
         if (prop === 'catch' || prop === 'finally') { return (h) => { env.record('call', `${path}.${prop}`, [typeof h === 'function' ? render(h) : String(h)]); return receiver; }; } // a promise-shaped chain on a fake: the handler is recorded by its handle (and driven like every escaped function), the fake flows on
         if (plain && (prop === Symbol.toPrimitive || prop === 'valueOf' || prop === 'toString') && !typedMember(prop)) return Reflect.get(t, prop, receiver); // (lane w9ed) an object's own coercion (Object.prototype's), no seeded answer
         if (plain && prop === Symbol.iterator) return undefined; // (lane w9ed) an object is no list: its `length` and `forEach` are members like any other (below)
@@ -570,7 +578,7 @@ export class Environment {
       },
       apply(t, thisArg, args) { return env.answers && !env.loading && !env.modelOf(path)?.quiet ? answerOf(env, { op: 'call', path, args }, (entry) => handler.request(t, thisArg, args, entry)) : handler.request(t, thisArg, args); }, // (lane w9al) a quiet model's call is no request: the real module computes the same
       request(t, thisArg, args, entry = null) { // `entry` (lane hs-newcode-callbacks): the writer's record of this call (answerOf), which names the callbacks run
-        const model = env.modelOf(path);
+        const model = env.modelOf(path); let handedRuns = null; // (lane q-world-tests) the promises of the callbacks this call ran (settleAfterHanded)
         env[model?.quiet ? 'compute' : 'record']('call', path, args.map((x) => render(x)));
         if (model?.call) { // a behavioural fake answers from its state (exec/fakes): the call is recorded as every call is; a call that can fail still faults on its seeded draw, as the model's own failure (a rejected promise, an error handed to the callback)
           const k = (env.calls.get(path) ?? 0) + 1; env.calls.set(path, k);
@@ -599,14 +607,15 @@ export class Environment {
             else if (a && typeof a === 'object' && !a.__isFake && !Array.isArray(a)) for (const k of Object.keys(a)) if (typeof a[k] === 'function' && !a[k].__isFake) cbs.push([a[k], '.' + k, at, k]);
           }
           for (const [a, tag] of cbs) if (env.knownCallables && !/^class\s/.test(Function.prototype.toString.call(a))) env.knownCallables.push({ path: path + tag, fn: a }); // a callback handed to the environment: a program may fire it again
-          for (const [a, tag, at, key] of cbs) if (a.length <= 2 && !/^class\s/.test(Function.prototype.toString.call(a))) runHanded(env, path, a, tag, at, key, entry);
+          for (const [a, tag, at, key] of cbs) if (a.length <= 2 && !/^class\s/.test(Function.prototype.toString.call(a))) { const r = runHanded(env, path, a, tag, at, key, entry); if (r) (handedRuns ??= []).push(r); }
         }
         const answer = tspec && tspec.kind === 'method' ? env.typed(`${path}()#${k}`, siteReturns(tspec, args)) : env.answer(`${path}()#${k}`); // the declared return type answers, else the varied answer
+        const settled = handedRuns ? settleAfterHanded(answer, handedRuns) : answer;
         env.callAnswers?.set(`${path}()#${k}`, { value: answer, wrote });
-        return answer;
+        return settled;
       },
-      construct(t, args) { return env.answers && !env.loading && !env.modelOf(path)?.quiet ? answerOf(env, { op: 'new', path, args }, () => handler.made(t, args)) : handler.made(t, args); },
-      made(t, args) { const model = env.modelOf(path); env[model?.quiet ? 'compute' : 'record']('new', path, args.map((x) => render(x))); if (model?.construct) return model.construct(args); const k = (env.calls.get(path) ?? 0) + 1; env.calls.set(path, k); if (tspec && tspec.kind === 'class') return env.typed(`new ${path}#${k}`, tspec.instance); return env.fake(`new ${path}#${k}`); },
+      construct(t, args, nt) { const made = env.answers && !env.loading && !env.modelOf(path)?.quiet ? answerOf(env, { op: 'new', path, args }, () => handler.made(t, args)) : handler.made(t, args); return subclassInstance(made, nt, p, args); },
+      made(t, args) { const model = env.modelOf(path); env[model?.quiet ? 'compute' : 'record']('new', path, args.map((x) => render(x))); if (model?.construct) return model.construct(args); const k = (env.calls.get(path) ?? 0) + 1; env.calls.set(path, k); if (tspec && tspec.kind === 'class') return madeWith(env.typed(`new ${path}#${k}`, tspec.instance), args); return madeWith(env.fake(`new ${path}#${k}`), args); },
       getPrototypeOf() { return plain ? Object.prototype : Function.prototype; },
       ownKeys(t) { env.record('keys', path); return Reflect.ownKeys(t); },
       getOwnPropertyDescriptor(t, prop) { return Reflect.getOwnPropertyDescriptor(t, prop); },
@@ -706,12 +715,52 @@ function readAnswer(env, path, v) {
 // (design/fake-recursion.md). (lane hs-newcode-callbacks, design/hs-newcode-callbacks.md) the run named on the call's
 // record (`entry.ran`, when the writer keeps one): which argument, the handles it was handed, whether it threw; the
 // writer's stub runs it so (new-test.mjs worldOf, ranOnce)
+// (lane q-world-tests, design/fake-subclass-instance.md) `super(...)` of a class the program extends from a lacking
+// package's class (`class Greet extends Command`, `class FooError extends UserError`) reaches the fake's construct trap
+// with the subclass as `new.target`. The fake's construction (a handle) was returned as it is, and the engine made it the
+// subclass's `this`: the subclass's own methods, fields and identity were gone (`command.run()` answered the fake's
+// `run`, `instanceof Greet` false). The instance is now an object of the subclass (its prototype `new.target.prototype`):
+// what the subclass's prototypes and the instance itself hold is theirs, every other member is the fake construction's
+// (a world read on its path, `new module:<pkg>.<Class>#k`, as before); `__isFake`/`__fakePath` are the construction's, so
+// the made-class and made-message readings see it. A `new` of the fake class itself is unchanged.
+// LEAN_BREAK=fake-subclass-instance: the construction alone, as before
+const ownsFakePath = (q) => { try { return Object.prototype.hasOwnProperty.call(q, '__fakePath'); } catch { return false; } };
+function subclassInstance(made, nt, cls, args) {
+  if (!nt || nt === cls || typeof nt !== 'function' || ownsFakePath(nt) || !isFakeHandle(made) || broken('fake-subclass-instance')) return made; // a fake new.target (the class itself, another handle of it; own path, not a subclass's inherited one): unchanged, nothing read
+  let proto; try { proto = nt.prototype; } catch { return made; }
+  if (proto === null || (typeof proto !== 'object' && typeof proto !== 'function') || ownsFakePath(proto)) return made;
+  const theirs = (prop) => { for (let q = target; q; q = Object.getPrototypeOf(q)) { if (ownsFakePath(q)) return false; if (Object.prototype.hasOwnProperty.call(q, prop)) return true; } return false; };
+  const target = Object.create(proto);
+  const inst = new Proxy(target, {
+    get(t, prop, receiver) { return theirs(prop) ? Reflect.get(t, prop, receiver) : made[prop]; },
+    has(t, prop) { return theirs(prop) || prop in made; },
+    set(t, prop, value, receiver) { return theirs(prop) ? Reflect.set(t, prop, value, receiver) : Reflect.defineProperty(t, prop, { value, writable: true, enumerable: true, configurable: true }); }, // the instance's own field (`this.x = ...` in the subclass)
+  });
+  return madeWith(inst, args);
+}
+// (lane q-world-tests, design/handed-callback-settles.md) A call of the world that ran a callback it was handed
+// (runHanded) and got a promise back from it: the package holds its answer until the callback settles, as a lock, a
+// transaction or a retry wrapper does (`await lock.acquire(key, async () => { config = await build(); })`, then
+// `config.x`). The answer, a handle, is awaited after those promises (its `then`, once), and a declared Promise (a typed
+// answer) is chained after them, so the unit reads what its own callback wrote; a handle never awaited is unchanged. The
+// callback's outcome is not the answer's (a rejection inside it is the callback's, recorded as before). LEAN_BREAK=handed-callback-settles: the handle settles at once, as before
+const handedSettles = new WeakMap();
+function settleAfterHanded(answer, runs) {
+  if (broken('handed-callback-settles')) return answer;
+  if (isFakeHandle(answer)) { handedSettles.set(answer, Promise.allSettled(runs)); return answer; }
+  if (answer instanceof Promise || (answer && typeof answer === 'object' && Object.prototype.toString.call(answer) === '[object Promise]')) { const p = answer.constructor.resolve(Promise.allSettled(runs)).then(() => answer); p.catch(() => {}); return p; } // a declared Promise (typed answer): the same promise, after the callbacks
+  return answer;
+}
+function handedThen(receiver) {
+  const wait = handedSettles.get(receiver); if (!wait) return undefined;
+  return (resolve, reject) => wait.then(() => { handedSettles.delete(receiver); resolve(receiver); }, reject);
+}
 export function runHanded(env, path, a, tag, at, key, entry) {
   if (env.cbDepth >= CB_DEPTH) return;
   env.cbDepth++;
   const ran = entry?.ran ? { at, ...(key !== undefined ? { key } : {}), handles: [`${path}#cb${tag}.arg0`, `${path}#cb${tag}.arg1`] } : null;
   if (ran) entry.ran.push(ran);
-  try { const r = a(env.fake(`${path}#cb${tag}.arg0`), env.fake(`${path}#cb${tag}.arg1`)); if (r && typeof r.then === 'function') r.catch(() => {}); }
+  try { const r = a(env.fake(`${path}#cb${tag}.arg0`), env.fake(`${path}#cb${tag}.arg1`)); if (r && typeof r.then === 'function') { r.catch(() => {}); return r; } }
   catch (e) { if (e instanceof BudgetError) throw e; if (e instanceof RangeError) throw new BudgetError('stack overflow inside a callback'); env.record('callback-throw', path + tag, [String(e && e.message)]); if (ran) ran.threw = true; }
   finally { env.cbDepth--; }
 }

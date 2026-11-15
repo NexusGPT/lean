@@ -1,0 +1,15 @@
+{
+ "why": "An instance field of a class that declares no constructor runs at construction all the same, under the constructor the language writes for it (design/implicit-constructor.md). Its edit is that implicit constructor's unit, `C.constructor`, which lane B runs by constructing both sides' objects with no argument and comparing them whole, driving each function-valued field. index.ts changes `limit = 10` to `20` and runner.ts an arrow field's body: WITNESS. same.ts rewrites an arrow field's body to an equal one: no WITNESS. counts.ts widens a field's type only: the unit's own hunks put back emit the head's JavaScript, PASS-typed. derived.ts changes a field of a derived class (its implicit constructor passes its arguments to super): WITNESS. --break implicit-constructor: each is the deferred unit's ASK, as before.",
+ "prOnly": true,
+ "pr": {
+  "project": "tsconfig.json",
+  "rows": [
+   { "file": "index.ts", "unit": "Limits.constructor", "verdict": "WITNESS" },
+   { "file": "runner.ts", "unit": "Runner.constructor", "verdict": "WITNESS" },
+   { "file": "same.ts", "unit": "Same.constructor", "notVerdict": "WITNESS" },
+   { "file": "counts.ts", "unit": "Counts.constructor", "verdict": "PASS-typed" },
+   { "file": "derived.ts", "unit": "Derived.constructor", "verdict": "WITNESS" }
+  ],
+  "absent": [ { "file": "index.ts", "unit": "(deferred)" }, { "file": "runner.ts", "unit": "(deferred)" }, { "file": "same.ts", "unit": "(deferred)" }, { "file": "counts.ts", "unit": "(deferred)" }, { "file": "derived.ts", "unit": "(deferred)" } ]
+ }
+}

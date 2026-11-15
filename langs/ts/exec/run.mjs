@@ -26,11 +26,11 @@ import { createRequire } from 'node:module';
 import { fork, spawn, spawnSync, execFile } from 'node:child_process';
 import { captureEnvironment, captureActive, snapshot, witnessRecord, drawSummary, CLOCK_EPOCH, beginUnitRecord, finishUnitRecord, incompleteUnitRecord, unitSession } from './record.mjs';
 import { repositoryModule, bootstrapGlobal, repositoryRows } from './repo-map.mjs'; // (lane w9cp) the repository's own map and bootstrap globals (design/w9cp-repository-loader.md)
-import { environmentOf, environmentGlobals, setupFiles as environmentSetup, environmentRows } from './environment.mjs'; // (lane w9cy) the environment the repository's own tests run in, read off its test configuration (design/w9cy-environment-from-test-setup.md)
+import { environmentOf, environmentGlobals, setupFiles as environmentSetup, environmentRows, hostObjects } from './environment.mjs'; // (lane w9cy) the environment the repository's own tests run in, read off its test configuration (design/w9cy-environment-from-test-setup.md)
 import { noteWorld, worldRows, mergeWorldRows, pathKind, globalKind, assetModule } from './world.mjs'; // (lane w9cs) one model of a value from the outside world: the pair row's provenance rows (design/w9cs-world-model.md rule 5)
 import { asRunnerReads } from './entry-guard.mjs'; // (lane w9dl) the run-as-main guards of a module, read as the runner reads them (design/w9dl-entry-guard.md)
 import { flowStripped, holdsJsx } from './flow-syntax.mjs'; // (lane w9ea) a JavaScript file's Flow annotations, read as TypeScript reads a JavaScript file (design/w9ea-loader-failures.md)
-import { ts, loadProgram, onProgramReading, programReadings, topLevelFunctions, aliasTarget, literalMemberUnits, enclosingUnitName, MODULE_UNIT, moduleStatements, fileClassFieldsDefine } from '../common.mjs';
+import { ts, loadProgram, onProgramReading, programReadings, topLevelFunctions, unitNamed, aliasTarget, literalMemberUnits, enclosingUnitName, MODULE_UNIT, moduleStatements, fileClassFieldsDefine } from '../common.mjs';
 import { classAnswer, makeRng, Environment, JSON_TEXTS, render, renderTree, renderDrawn, programConstructor, programBuilt, BudgetError, promiseName, withSite, rememberFunctionSource, setRoots, bindRealm, ownFunction, resetEscapes, openEscapes, closeEscapes, escapeEntry, escapeKey, undecidedDrives, undrivenOf, pauseEscapes, resumeEscapes, canonHandles, sharedFirst, enterWorld, behaviouralGlobals, isTimeout, worldDeadline } from './fake.mjs';
 import { specOf, findValues, readValues, argsFor, fits } from './spec.mjs';
 import { inputsFor, aliasInputs, knownInput, knownLength, walkLength, applyCallTemplate, signatureMap, parentDraws, mappedArgs } from './gen.mjs';
@@ -57,7 +57,7 @@ import { currentSandboxList, applyList, guardSpawn, spawnRefusals } from './sand
 import { factMarks, factHook } from './callee-trace.mjs'; // the per-callee fact's record: every call site of the pair's files (lane w8e, callee-facts.mjs)
 import { noteSource } from './called.mjs';
 import { readMarks } from './hunk-proposals.mjs';
-import { searchPlan, branchMarks, valueMarks, meetMarks, MEET_TIER, meetHeld, meetReceiver, meetPairOf, absorbPairOf, flagPairsOf, boundaryPairsOf, worldMeetChanges, worldListChanges, elementOf, fieldOf, unblockChanges, guardOffChanges, classChanges, conversionChanges, seenValue, outcomeOf, searchInputs, searchWorld, worldText, applyRecipe, changesOf, recipeText, changedLines, SEARCH_SHARE, REACH_CEILING, TURNS_CEILING } from './search.mjs';
+import { searchPlan, branchMarks, valueMarks, meetMarks, MEET_TIER, meetHeld, meetReceiver, keyedHeld, meetPairOf, absorbPairOf, flagPairsOf, boundaryPairsOf, worldMeetChanges, worldListChanges, elementOf, fieldOf, unblockChanges, guardOffChanges, classChanges, conversionChanges, seenValue, outcomeOf, searchInputs, searchWorld, worldText, applyRecipe, changesOf, recipeText, changedLines, SEARCH_SHARE, REACH_CEILING, TURNS_CEILING } from './search.mjs';
 import { keepDifference, WITNESS_SITES, WITNESS_SHARE } from './sites.mjs';
 import { clockBound, boundNow } from './cpu-clock.mjs'; // (lane w9cx) every bound inside a unit's run reads CPU time of the thread
 import { pairRecords, recordDraw, compareRecords, agreementReason } from './behaviour.mjs'; // (lane w9ct) one behaviour record per side, compared (design/w9ct-behaviour-records.md)
@@ -231,6 +231,28 @@ const HOLDS_PER_RUN = 4, HOLDS_WALK = 3000;
 // the change's value is a string (the search tells its changes apart by value, with Object.is): the mark, then the path
 export const HOLDS_MARK = '\u0000holds:';
 const ownOf = (side) => { try { const r = side?.state?.receiver ?? side?.unit?.receiver; return typeof r?.__own === 'function' ? r.__own() : null; } catch { return null; } };
+// (p-reach-guards, q-unreached; design/own-deref-unblock.md) a run stopped at `Cannot read properties of null (reading
+// 'k')` on a field of the receiver the constructor left null (`this.gl = null`, set by an init() the unit does not run):
+// the receiver's fields the unit reads `k` on (search.mjs ownDerefReads: `this.f.k`, or a local it binds from the
+// receiver, `const { f } = this; f.k`) that hold null or undefined take a handle before the call (`{ at: ['world',
+// 'this', f], op: 'world', value: OWN_HANDLE_MARK }`, pickUnit handOwn), in the unblock moves' tier, OWN_DEREF_PER_RUN
+// at most. LEAN_BREAK=own-deref-unblock: none
+export const OWN_HANDLE_MARK = '\u0000own-handle';
+const OWN_DEREF_PER_RUN = 3;
+// A field the constructor did not set is the world's answer at `this.<f>` (a typed one, `?Nodes`, may be null and is no
+// entry of `answered`, so the unblock moves never reach it): the same mark as a world edit at that path (fake.mjs edited).
+export function ownDerefFields(own, member, reads, read = null) { // reads: the plan's { member: [field] }; read: the side's answers by path (env.cache): a field the run read at `this.<f>` and found null
+  if (!member || !reads || broken('own-deref-unblock')) return [];
+  const out = [];
+  for (const f of Object.hasOwn(reads, member) ? reads[member] : []) {
+    if (out.length >= OWN_DEREF_PER_RUN) break;
+    const mine = !!own && typeof own === 'object' && Object.prototype.hasOwnProperty.call(own, f);
+    if (mine ? own[f] !== null && own[f] !== undefined : !(read && read.has(`this.${f}`) && (read.get(`this.${f}`) === null || read.get(`this.${f}`) === undefined))) continue;
+    if (!out.some((x) => x.f === f)) out.push({ f, own: mine });
+  }
+  return out;
+}
+export const ownDerefChanges = (fields) => (fields ?? []).map(({ f, own }) => (own ? { at: ['world', 'this', f], op: 'world', value: OWN_HANDLE_MARK, tier: MEET_TIER, unblock: true } : { at: ['world', `this.${f}`], op: 'world', value: OWN_HANDLE_MARK, tier: MEET_TIER, unblock: true }));
 export function holdsChanges(env, pairs, own = null) {
   const inRef = (o) => { const at = broken('input-holds') ? null : inputPathsOf(env.inputsNow ?? [], [o])[0]; return at ? `in:${JSON.stringify(at)}` : null; }; // (design/member-holds.md) an input object by its place
   const want = (pairs ?? []).filter((m) => m && m.holds && (typeof m.ref === 'string' || Object.hasOwn(m, 'lit') || m.obj)).map((m) => (typeof m.ref === 'string' ? m : m.obj ? { ...m, ref: inRef(m.obj) } : { ...m, ref: `lit:${JSON.stringify(m.lit)}` })).filter((m) => m.ref); // a primitive travels in the change as its literal
@@ -1026,6 +1048,23 @@ function platformEvents(now) {
   const timed = (Base) => ({ [Base.name]: class extends Base { get timeStamp() { return now(); } } })[Base.name]; // keeps its name: `Event`, never an anonymous subclass
   return { Event: timed(Event), EventTarget, CustomEvent: timed(CustomEvent), DOMException };
 }
+// (lane q-world-tests, design/node-timer-handles.md) Under a node test environment (the reading of the repository's test
+// configuration, environment.mjs: not jsdom, happy-dom or a browser) the timers answer Node's Timeout, not a browser's
+// number: `setInterval(beat, ms).unref()` (a heartbeat that must not keep the process alive) ran `unref is not a
+// function` on lean's account, the unit stopped at its first statement and every test of it was the world's. The
+// handle holds Node's members on the same virtual clock (ref, unref, hasRef, refresh, close, the id as its primitive)
+// and the clear functions read its id; no reading or a browser kind keeps the number. LEAN_BREAK=node-timer-handles:
+// the number everywhere, as before
+const timerIds = new WeakMap();
+const timerId = (h) => (h !== null && typeof h === 'object' && timerIds.has(h) ? timerIds.get(h) : h);
+function nodeTimer(env, id, clear) {
+  const reading = env.environment;
+  if (!reading || hostObjects(reading) || broken('node-timer-handles')) return id;
+  const h = { ref: () => h, unref: () => h, hasRef: () => true, refresh: () => h, close: () => { env.clearTimer(id, clear); return h; }, [Symbol.toPrimitive]: () => id };
+  timerIds.set(h, id);
+  return h;
+}
+
 export function sandbox(env, root) {
   const sideAlias = new Map(); // (lane w9g11) real abs -> this side's copy, set when the side's entry loads
   const aliased = (f) => (f ? sideAlias.get(path.resolve(f)) ?? f : f);
@@ -1070,6 +1109,7 @@ export function sandbox(env, root) {
   // (`ms`), each case's value it is compared with recorded against it (`mc`) as an equality's right side is; both back unchanged
   env.siteState.ms = (file, k, v) => { if (env.siteState.meets) (env.siteState.switchHeld ??= new Map()).set(`${file}:${k}`, meetHeld(v)); return v; };
   env.siteState.mc = (file, k, v) => { const held = env.siteState.switchHeld?.get(`${file}:${k}`), ms = env.siteState.meets; if (held && ms && ms.length < 64) { const got = meetPairOf(held, v); for (const pair of !got ? [] : Array.isArray(got) ? got : [got]) if (!ms.some((x) => Object.is(x.a, pair.a) && x.at === pair.at && x.bs.length === pair.bs.length && x.bs.every((b, i) => Object.is(b, pair.bs[i])))) ms.push(pair); } return v; };
+  env.siteState.mx = (file, k, v) => { if (env.siteState.meets) { const key = `${file}:${k}`; const st = (env.siteState.meetHeld ??= new Map()); if (!st.has(key)) st.set(key, []); st.get(key).push(keyedHeld(v)); } return v; }; // (q-unreached, design/keyed-reads.md) a keyed read's table (search.mjs meetTable 'keyed')
   env.siteState.mt = (file, k, v) => { if (env.siteState.meets) { const key = `${file}:${k}`; const st = (env.siteState.meetHeld ??= new Map()); if (!st.has(key)) st.set(key, []); st.get(key).push(meetReceiver(v)); } return v; }; // a lookup's receiver (search.mjs meetReceiver, lane w9di): a string is held as text
   env.siteState.mz = (file, k, v) => { const ms = env.siteState.meets; if (ms && ms.length < 64) { const pair = absorbPairOf(v); if (pair && !ms.some((x) => Object.is(x.a, pair.a) && x.at === pair.at && x.bs.length === 1 && x.bs[0] === 0)) ms.push(pair); } return v; }; // an operand of a flag or product compared with 0 (search.mjs meetTable 'absorb')
   // (p-reach-guards, design/flag-meets.md) a flag test (search.mjs meetTable 'flag'): its left held (`fl`), its right
@@ -1118,9 +1158,9 @@ export function sandbox(env, root) {
   if (env.environment === undefined) env.environment = null; // (lane w9co2) not read yet: the behavioural sets a browser kind holds wait for the reading (installEnvironment; exec/fakes/web/index.mjs)
   const g = {
     console: env.module('console'), process: fakeProcess, fetch: env.fake('global:fetch'), Date: FakeDate,
-    setTimeout: (fn, ms, ...a) => env.arm('timeout', fn, ms, a), setInterval: (fn, ms, ...a) => env.arm('interval', fn, ms, a), setImmediate: (fn, ...a) => env.arm('immediate', fn, 0, a),
+    setTimeout: (fn, ms, ...a) => nodeTimer(env, env.arm('timeout', fn, ms, a), 'clearTimeout'), setInterval: (fn, ms, ...a) => nodeTimer(env, env.arm('interval', fn, ms, a), 'clearInterval'), setImmediate: (fn, ...a) => nodeTimer(env, env.arm('immediate', fn, 0, a), 'clearImmediate'),
     requestAnimationFrame: (fn) => env.arm('frame', fn, 16), requestIdleCallback: (fn) => env.arm('idle', fn, 1),
-    clearTimeout: (id) => env.clearTimer(id, 'clearTimeout'), clearInterval: (id) => env.clearTimer(id, 'clearInterval'), clearImmediate: (id) => env.clearTimer(id, 'clearImmediate'), cancelAnimationFrame: (id) => env.clearTimer(id, 'cancelAnimationFrame'), cancelIdleCallback: (id) => env.clearTimer(id, 'cancelIdleCallback'), queueMicrotask: (fn) => Promise.resolve().then(fn),
+    clearTimeout: (id) => env.clearTimer(timerId(id), 'clearTimeout'), clearInterval: (id) => env.clearTimer(timerId(id), 'clearInterval'), clearImmediate: (id) => env.clearTimer(timerId(id), 'clearImmediate'), cancelAnimationFrame: (id) => env.clearTimer(id, 'cancelAnimationFrame'), cancelIdleCallback: (id) => env.clearTimer(id, 'cancelIdleCallback'), queueMicrotask: (fn) => Promise.resolve().then(fn),
     Math: Object.assign(Object.create(Math), { random: () => { const v = env.rng(); if (env.answers && !env.loading && !broken('new-test-world')) env.answers.push({ op: 'call', path: 'Math.random', args: [], shown: { returns: v } }); return v; } }), // (lane w9al) the draw is entered among the world's answers (fake.mjs answerOf), never on the trace
     Buffer, JSON, Object, Array, String, Number, Boolean, Map, Set, WeakMap, WeakSet, Symbol, Promise, RegExp,
     Error: programConstructor(Error), TypeError: programConstructor(TypeError), RangeError: programConstructor(RangeError), SyntaxError: programConstructor(SyntaxError), ReferenceError: programConstructor(ReferenceError), EvalError: programConstructor(EvalError), URIError: programConstructor(URIError), AggregateError: programConstructor(AggregateError), // an error the unit makes is program-built (fake.mjs programConstructor); one the engine raises is observed by its class alone
@@ -1453,7 +1493,9 @@ export function pickUnit(exportsObj, spec, env) {
   });
   // (the lead, design/collection-holds.md) the search's `$holds` edits at `this.<field>`: a collection the constructor built takes the run's object before the call
   const holdOwn = () => { const es = env.worldEdits?.get('this'); if (!es || broken('collection-holds')) return; for (const { keys, value } of es) if (typeof value === 'string' && value.startsWith(HOLDS_MARK) && keys.length === 1 && typeof keys[0] === 'string' && Object.prototype.hasOwnProperty.call(base, keys[0])) env.holdIn(base[keys[0]], value.slice(HOLDS_MARK.length), `this.${keys[0]}`); };
-  return { call: (args) => { holdOwn(); return spec.accessor === 'get' ? self[member] : spec.accessor === 'set' ? (self[member] = args[0], undefined) : routeCall(env, Cls, member, args, spec, (a) => method.apply(self, argsFor(spec, a))); }, receiver: self }; // a handler runs through the guards and pipes its listed decorators registered
+  // (p-reach-guards, design/own-deref-unblock.md) the search's own-handle edits at `this.<field>`: a field the constructor left null or undefined holds a handle for the call
+  const handOwn = () => { const es = env.worldEdits?.get('this'); if (!es || broken('own-deref-unblock')) return; for (const { keys, value } of es) if (value === OWN_HANDLE_MARK && keys.length === 1 && typeof keys[0] === 'string' && Object.prototype.hasOwnProperty.call(base, keys[0]) && (base[keys[0]] === null || base[keys[0]] === undefined)) base[keys[0]] = env.fake(`this.${keys[0]}`); };
+  return { call: (args) => { holdOwn(); handOwn(); return spec.accessor === 'get' ? self[member] : spec.accessor === 'set' ? (self[member] = args[0], undefined) : routeCall(env, Cls, member, args, spec, (a) => method.apply(self, argsFor(spec, a))); }, receiver: self }; // a handler runs through the guards and pipes its listed decorators registered
 }
 
 // a synchronous call under the vm's watchdog: JavaScript cannot be preempted, so an unbounded loop (an input aliased
@@ -2290,7 +2332,7 @@ export function workerFlagsFrom(flags) {
 const crumbOf = (c) => (c ? `${c.phase}${c.input !== null && c.input !== undefined ? ` (input ${c.input})` : ''}${c.side ? `, the ${c.side} side running` : ''}${c.loading ? `, loading ${c.loading}` : ''}` : 'start');
 // a unit whose parent does not hold it runs as today (new-unit.mjs starts its own bounded process); every other unit runs
 // in the child under the bound, the module unit always (an added file's evaluation runs candidate-only there: runModuleUnit)
-const parentHolds = (parent, unit) => unit === MODULE_UNIT || (!!parent && fs.existsSync(parent) && topLevelFunctions(ts.createSourceFile(parent, fs.readFileSync(parent, 'utf8'), ts.ScriptTarget.Latest, true)).has(unit));
+const parentHolds = (parent, unit) => unit === MODULE_UNIT || (!!parent && fs.existsSync(parent) && !!unitNamed(ts.createSourceFile(parent, fs.readFileSync(parent, 'utf8'), ts.ScriptTarget.Latest, true), unit)); // (lane q-outside) an implicit constructor too
 let recordHeadCache = null;
 // lean's own head, as pr.mjs leanVersion reads it: the commit of the checkout that TRACKS this file; a copy of lean placed
 // inside some other repository (a harness's temp folder under its own checkout) must not name that repository's head
@@ -2483,7 +2525,7 @@ export function inputPlan(parent, candidate, unit, { project = true, seed = 1, v
 // arguments by position as before, and the record says why
 const paramForms = (file, unit) => {
   const sf = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, /x$/.test(file) ? ts.ScriptKind.TSX : /\.[cm]?jsx?$/.test(file) ? ts.ScriptKind.JS : ts.ScriptKind.TS);
-  const u = topLevelFunctions(sf).get(unit); if (!u) return null;
+  const u = unitNamed(sf, unit); if (!u) return null;
   return [...u.params].map((p) => ({ name: ts.isIdentifier(p.name) ? p.name.text : null, keys: ts.isObjectBindingPattern(p.name) ? p.name.elements.map((e) => (e.propertyName ?? e.name).getText(sf)) : null, optional: !!p.questionToken || !!p.initializer, rest: !!p.dotDotDotToken, type: p.type ? p.type.getText(sf) : null, text: p.name.getText(sf) }));
 };
 function sideSignature(parent, candidate, unit, { project }) {
@@ -2811,7 +2853,7 @@ async function runPairOnce(opts) {
   deepMode.depth = deepDepth(deep); deepLog.rendered.clear(); deepLog.handles.clear(); deepLog.contexts.clear();
   const styles = stylesLayer({ parent: projectConfig(parent), candidate: projectConfig(candidate) }); let treeDone = false; // the styles layer reads every input both sides rendered, past the tree layer's witnesses too; each side's classes under its own project's Tailwind configuration (the nearest tailwind.config.* or CSS entry, exec/styles.mjs projectConfig)
   // a missing parent unit has no equality question
-  if (!parent || !fs.existsSync(parent) || !topLevelFunctions(ts.createSourceFile(parent, fs.readFileSync(parent, 'utf8'), ts.ScriptTarget.Latest, true)).has(unit)) {
+  if (!parent || !fs.existsSync(parent) || !unitNamed(ts.createSourceFile(parent, fs.readFileSync(parent, 'utf8'), ts.ScriptTarget.Latest, true), unit)) {
     return runNew(opts);
   }
   let plan; step('inputs');
@@ -2877,6 +2919,7 @@ async function runPairOnce(opts) {
   const worldStarts = []; // per input that ran on both sides: its draw, the world answers it consumed, whether the change infected it (the world search's start)
   // (p-reach-guards, design/deref-unblock.md) the kind a side's TypeError read a member of (`Cannot read properties of
   // null (reading 'k')`, `of undefined`): the thrown value itself (observe: raw), the engine's message; search.mjs unblockChanges
+  const derefMember = (oP, oC) => { for (const o of [oP, oC]) { const e = o?.raw && Object.hasOwn(o.raw, 'threw') ? o.raw.threw : null, m = e && e.name === 'TypeError' && /^Cannot read properties of (?:null|undefined) \(reading '([^']+)'\)/.exec(String(e.message)); if (m) return m[1]; } return null; }; // (p-reach-guards, design/own-deref-unblock.md) the member the TypeError read
   const derefOf = (oP, oC) => { for (const o of [oP, oC]) { const e = o?.raw && Object.hasOwn(o.raw, 'threw') ? o.raw.threw : null, m = e && e.name === 'TypeError' && /^Cannot (?:read|set) properties of (null|undefined)\b/.exec(String(e.message)); if (m) return m[1]; } return null; };
   const threwOf = (oP, oC) => !!(oP.outcome && Object.hasOwn(oP.outcome, 'threw')) || !!(oC.outcome && Object.hasOwn(oC.outcome, 'threw'));
   const ranOf = (sides) => (sides.parent.env.siteState.ran?.() ?? 0) + (sides.candidate.env.siteState.ran?.() ?? 0);
@@ -3048,7 +3091,7 @@ async function runPairOnce(opts) {
   // changes of its entry, search.mjs unblockChanges); a recipe one change further went further when it consumed more
   // of the world or no longer threw
   const blockBy = new Map();
-  const keepBlock = (recipe, sides, oP, oC) => { if (!sPlan || sPlan.error || broken('w9bm-unblock')) return null; const now = { threw: threwOf(oP, oC), answered: answeredOf(sides), ran: ranOf(sides), hits: hitsOf(sides), deref: derefOf(oP, oC) }; blockBy.set(meetKey(recipe), now); const prev = recipe.changes.length ? blockBy.get(meetKey({ from: recipe.from, changes: recipe.changes.slice(0, -1) })) : null; return !!prev && prev.threw && (!now.threw || now.answered.length > prev.answered.length); };
+  const keepBlock = (recipe, sides, oP, oC) => { if (!sPlan || sPlan.error || broken('w9bm-unblock')) return null; const now = { threw: threwOf(oP, oC), answered: answeredOf(sides), ran: ranOf(sides), hits: hitsOf(sides), deref: derefOf(oP, oC) }; { const k = derefMember(oP, oC); if (k && !broken('own-deref-unblock')) now.ownNull = ownDerefFields(ownOf(sides.parent), k, sPlan.ownReads, sides.parent.env.cache); } blockBy.set(meetKey(recipe), now); const prev = recipe.changes.length ? blockBy.get(meetKey({ from: recipe.from, changes: recipe.changes.slice(0, -1) })) : null; return !!prev && prev.threw && (!now.threw || now.answered.length > prev.answered.length); };
   // (lane hs-meet-callees) a recipe one change further ran more statements than the recipe it extends (either side)
   const deeperOf = (recipe) => { if (!recipe.changes.length || broken('hs-meet-callees')) return false; const now = blockBy.get(meetKey(recipe)), prev = blockBy.get(meetKey({ from: recipe.from, changes: recipe.changes.slice(0, -1) })); return !!now && !!prev && now.ran > prev.ran; };
   // (lane hs-proposal-reach) the places the run's read sites took (siteState.pr), by the site's text: changesOf `reads`
@@ -3306,7 +3349,7 @@ async function runPairOnce(opts) {
       if (!b || JSON.stringify(b.oP) !== JSON.stringify(a.oP) || JSON.stringify(b.oC) !== JSON.stringify(a.oC)) { unconfirmed++; return { status: 'skip', hits }; }
       return { status, hits, ...a };
     };
-    const changes = async (recipe) => { const sides = await mountSides(recipe.from, recipe); if (harnessAsk) { harnessAsk = null; return null; } const mt = meetsBy.get(meetKey(recipe)), bl = blockBy.get(meetKey(recipe)), ls = listsBy.get(meetKey(recipe)); const out = [...unblockChanges(bl?.answered ?? [], !!bl?.threw, bl?.deref ?? null), ...guardOffChanges(sPlan.guardsOff, bl?.hits, !!bl?.threw, spec.params, spec.defs ?? {}), ...classChanges(bl?.answered ?? [], sPlan.literals.near?.classes), ...conversionChanges(bl?.answered ?? [], sPlan.conversions), ...(mt?.absent ?? []), ...(mt?.world ?? []), ...(ls ? worldListChanges(ls, mt?.pairs ?? [], metPool, spec.defs ?? {}) : []), ...changesOf(sides.parent.inputs, spec.params, spec.defs, sPlan.literals, { aware: !/\bvalues\b/.test(process.env.LEAN_SEARCH_BREAK ?? ''), lists: reach, meets: mt?.pairs ?? null, grows: mt?.grows ?? null, handles: true, reads: readsBy.get(meetKey(recipe)) ?? null })]; return out; }; // (lane w9bm) a recipe's meets first: the world changes, then each input leaf's // LEAN_SEARCH_BREAK: tests/search-inputs.mjs --break removes a mechanism (values: the literal and boundary values; keep: the kept inputs)
+    const changes = async (recipe) => { const sides = await mountSides(recipe.from, recipe); if (harnessAsk) { harnessAsk = null; return null; } const mt = meetsBy.get(meetKey(recipe)), bl = blockBy.get(meetKey(recipe)), ls = listsBy.get(meetKey(recipe)); const out = [...unblockChanges(bl?.answered ?? [], !!bl?.threw, bl?.deref ?? null), ...ownDerefChanges(bl?.ownNull), ...guardOffChanges(sPlan.guardsOff, bl?.hits, !!bl?.threw, spec.params, spec.defs ?? {}), ...classChanges(bl?.answered ?? [], sPlan.literals.near?.classes), ...conversionChanges(bl?.answered ?? [], sPlan.conversions), ...(mt?.absent ?? []), ...(mt?.world ?? []), ...(ls ? worldListChanges(ls, mt?.pairs ?? [], metPool, spec.defs ?? {}) : []), ...changesOf(sides.parent.inputs, spec.params, spec.defs, sPlan.literals, { aware: !/\bvalues\b/.test(process.env.LEAN_SEARCH_BREAK ?? ''), lists: reach, meets: mt?.pairs ?? null, grows: mt?.grows ?? null, handles: true, reads: readsBy.get(meetKey(recipe)) ?? null })]; return out; }; // (lane w9bm) a recipe's meets first: the world changes, then each input leaf's // LEAN_SEARCH_BREAK: tests/search-inputs.mjs --break removes a mechanism (values: the literal and boundary values; keep: the kept inputs)
     const onDiff = reach ? async (r, recipe) => { // a divergence the search found: a site per differing field, as a draw's (keepDifference)
       const base = { input: { source: 'search', ...recipeText(recipe) }, ...drawnOf(r.sides), parent: r.oP, candidate: r.oC, source: 'search', replayed: true, reached: reachedOf(r.hits) };
       if (base.record) base.record.search = recipeText(recipe); // the record's input is draw `from` with these changes, not the plain draw
