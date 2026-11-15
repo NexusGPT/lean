@@ -98,6 +98,14 @@ export function calleeWitness(parent, candidate, unit) {
   return { unitTextEqual, unitSha256: { parent: own(P), candidate: own(C) }, through };
 }
 
+// (lane m-hard-ask, design/no-run-change.md) the unit's runtime text on both sides, equal or not: its own text as unitText
+// prints it (comments and whitespace dropped) less its `export` and `default` words, which bind the module's name and run
+// nothing of the unit. A parse only; null when a side lacks the file or the unit
+export function unitRunEqual(parent, candidate, unit) {
+  const textOf = (file) => { if (!file || !fs.existsSync(file)) return null; const sf = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, /x$/.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS); const t = unitText(sf, unit); return t ? t.text.replace(/^export (default )?/, '') : null; };
+  const a = textOf(parent), b = textOf(candidate);
+  return a === null || b === null ? null : a === b;
+}
 // the unit's own text on both sides, equal or not (a parse only, no checker): null when a side lacks the file or the unit
 export function unitTextEqual(parent, candidate, unit) {
   const textOf = (file) => { if (!file || !fs.existsSync(file)) return null; const sf = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, /x$/.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS); return unitText(sf, unit)?.sha256 ?? null; };
