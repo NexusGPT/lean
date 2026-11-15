@@ -60,5 +60,9 @@ read as a pull request: the writer's test and the module test mock `host-fork`),
   parcel ClientEdge.js, unbundled ClientEdge.js (the three react#35731 files the cause alone holds) and turbopack/webpack
   ClientEdge.js: off, all five fail "This module must be shimmed by a specific renderer" (ReactFlightClientConfig.js:20,
   loaded by ReactFlightReplyClient.js:42); on, all five pass (1/1, 1/1, 2/2, 2/2, 2/2).
+- react#37315 (same recipe, install 539e405a51f8e2fbdb3cf582), encodeReply of the five files of the count (parcel
+  ClientBrowser, parcel/turbopack/unbundled/webpack ClientEdge), lean's texts in react's jest: held-undeclared and
+  lacking-every-name off, 1 of 5 files pass (parcel ClientBrowser, through mocks-first) and 4 fail "This module must be
+  shimmed by a specific renderer"; on, 5 of 5 files pass (2/2 cases each).
 - CPU (moduleLoadWorld plus the writer's check on every specifier of the load, on vs off, environment read first): parcel
   ClientEdge.js 169 vs 147 ms, unbundled ClientEdge.js 102 vs 92 ms, immich config-admin.query.ts 61 vs 9 ms.
