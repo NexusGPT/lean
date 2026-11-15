@@ -15,16 +15,17 @@ unit's own array in the sandbox realm. A ten-line class with the same line repro
 
 The unit's own realm (exec/run.mjs `sandbox`, its vm context) guards the built-ins that allocate by a number an input can
 name: `Array.from` of an array-like whose `length` is past `ALLOCATION_BOUND` (10,000,000), `Array.prototype.fill` of an
-array that long, `String.prototype.repeat`, `padStart` and `padEnd` to such a length, and an `ArrayBuffer` of such a byte
-count. Past the bound the call throws the environment's budget stop (`budget: an allocation of N by <what>, past the
+array that long, `String.prototype.repeat`, `padStart` and `padEnd` to such a length, an `ArrayBuffer` of such a byte
+count, and each typed-array constructor given such a length. The bound is one constant: 10,000,000 elements at 8 bytes,
+80 MB, a fiftieth of the lane B worker's heap (4,096 MB at least). `new Array(n)` allocates no elements (a sparse array)
+and is not guarded; filling it is. Past the bound the call throws the environment's budget stop (`budget: an allocation of N by <what>, past the
 bound of 10000000`): a harness stop, so an input on which both sides stop there is skipped and named
 (`bound.budgetSkipped`, budget-input), and one side alone is ASK, as for the operation count. Lean's host realm and its
 heap bound are unchanged.
 
 ## Limits
 
-- Allocations by other paths (`[...Array(n)]`, a loop pushing n times, typed-array constructors given a length) are not
-  guarded; a loop that runs that long meets the call's time bound instead.
+- Allocations by other paths (`[...Array(n)]`, a loop pushing n times) are not guarded; a loop that runs that long meets the call's time bound instead.
 - A unit whose catch swallows the stop sees it as a thrown error, as it would the operation count's.
 
 ## Switch
