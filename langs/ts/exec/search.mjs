@@ -741,6 +741,11 @@ export function meetTable(sf, spans) {
         // decides it; each operand is probed (`state.mz`) and one the draws made nonzero is met with 0
         if (!broken('w9bm-absorb')) for (const [x, y] of [[n.left, n.right], [n.right, n.left]]) { const lit = unparen(y), e = unparen(x); if (ts.isNumericLiteral(lit) && Number(lit.text) === 0 && ts.isBinaryExpression(e) && ABSORB_OPS.has(e.operatorToken.kind)) out.push({ k: out.length, key: keyOf(e), kind: 'absorb' }); }
       }
+      // (p-reach-guards, design/flag-meets.md) a flag test `usage & GPUBufferUsage.INDEX`, `(f.flags & Update) === NoFlags`,
+      // `const isIndex = usage & INDEX; if (isIndex && !isStorage)`: its result decides a gate wherever it goes; each operand
+      // is held (`state.fl`, `state.fr`) and the result recorded (`state.fe`, run.mjs): flagPairsOf. An `&` an absorb compare
+      // already probes (`(x & F) === 0`) keeps that probe. LEAN_BREAK=flag-meets: none
+      else if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.AmpersandToken && !broken('flag-meets') && !out.some((x) => x.kind === 'absorb' && x.key === keyOf(n))) out.push({ k: out.length, key: keyOf(n), kind: 'flag' });
       // (lane hs-meet-callees) a for-of whose collection the run hands as an empty list: the gates of its body never run;
       // the collection is probed (`state.mo`), the left of `xs ?? []` / `xs || []` (the list the program was handed)
       else if (ts.isForOfStatement(n) && !broken('hs-meet-callees')) { let x = unparen(n.expression); if (ts.isBinaryExpression(x) && [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken].includes(x.operatorToken.kind)) x = unparen(x.left); if (!ts.isArrayLiteralExpression(x)) out.push({ k: out.length, key: keyOf(x), kind: 'loop' }); }
@@ -892,6 +897,7 @@ export function meetMarks(sites, abs, stateName) {
       if (e.kind === 'bound' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('rl', e.k, n.left), n.operatorToken, call('rr', e.k, n.right));
       if (e.kind === 'compare' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('ml', e.k, n.left), n.operatorToken, call('m', e.k, n.right));
       if (e.kind === 'absorb' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('mz', e.k, n.left), n.operatorToken, call('mz', e.k, n.right));
+      if (e.kind === 'flag' && ts.isBinaryExpression(n)) return call('fe', e.k, f.updateBinaryExpression(n, call('fl', e.k, n.left), n.operatorToken, call('fr', e.k, n.right))); // (p-reach-guards, design/flag-meets.md) a flag test: its operands, then its result
       if (e.kind === 'switch' && ts.isSwitchStatement(n)) { let c = 0; const clauses = n.caseBlock.clauses.map((cl) => (ts.isCaseClause(cl) && c++ < SWITCH_CASES ? f.updateCaseClause(cl, call('mc', e.k, cl.expression), cl.statements) : cl)); return f.updateSwitchStatement(n, call('ms', e.k, n.expression), f.updateCaseBlock(n.caseBlock, clauses)); } // (lane hs-planted-reach) a switch's discriminant held, each case's value recorded against it
       if (e.kind === 'loop') return call('mo', e.k, n); // (lane hs-meet-callees) a for-of's collection
       if (e.kind === 'held') return f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(stateName), 'mk'), undefined, [f.createStringLiteral(abs), f.createNumericLiteral(e.k), n, f.createStringLiteral(e.name)]); // (lane hs-meet-callees) an argument's receiver
@@ -1089,7 +1095,7 @@ export function conversionChanges(answered, conversions) {
   for (const { path: p, kind } of answered ?? []) for (const k of conversions.get(pathKey(p)) ?? []) if (k !== kind && out.length < CONVERSIONS_PER_RUN && !out.some((c) => c.at[1] === p && c.value === k)) out.push({ at: ['world', p], op: 'world-kind', value: k, tier: MEET_TIER, meet: true });
   return out;
 }
-export function unblockChanges(answered, threw) {
+export function unblockChanges(answered, threw, deref = null) { // deref: the kind the run's TypeError read a member of ('null', 'undefined'; run.mjs derefOf)
   if (!threw || broken('w9bm-unblock')) return [];
   const out = [];
   for (let i = answered.length - 1; i >= 0 && out.length < UNBLOCK_PER_RUN; i--) {
@@ -1097,12 +1103,48 @@ export function unblockChanges(answered, threw) {
     if (kind === 'fake' || alts) continue; // (lane w9eo) an answer with its own alternatives (a call a catch's try makes) is no stop of the run
     out.push(p.startsWith('fault:') ? { at: ['world', p], op: 'world-kind', value: 'ok', tier: MEET_TIER, unblock: true } : { at: ['world', p], op: 'world-kind', value: 'fake', tier: MEET_TIER, unblock: true });
   }
+  return [...out, ...derefUnblocks(answered, deref, out)];
+}
+// (p-reach-guards, design/deref-unblock.md) a run that stopped at `Cannot read properties of null (reading 'k')` stopped
+// at an answer of that kind, which need not be among the run's last answers: a state cell read into a local
+// (`const finishedWork = pendingFinishedWork`) before four more cells are read is dereferenced after them. The answers
+// of the kind the TypeError names, latest first, DEREF_PER_RUN at most, become handles too (beside the run's last
+// answers, unblockChanges). LEAN_BREAK=deref-unblock: the last answers alone, as before
+export const DEREF_PER_RUN = 3;
+function derefUnblocks(answered, deref, have) {
+  if (!deref || broken('deref-unblock')) return [];
+  const out = [];
+  for (let i = answered.length - 1; i >= 0 && out.length < DEREF_PER_RUN; i--) {
+    const { path: p, kind, alts } = answered[i];
+    if (kind !== deref || alts || p.startsWith('fault:') || have.some((c) => c.at[1] === p) || out.some((c) => c.at[1] === p)) continue;
+    out.push({ at: ['world', p], op: 'world-kind', value: 'fake', tier: MEET_TIER, unblock: true });
+  }
   return out;
 }
 // an operand of a flag or product compared with 0 (meetTable 'absorb'): met with 0 when the draws made it nonzero
 export function absorbPairOf(v) {
   if (isHandle(v)) return { a: undefined, at: String(v.__fakePath), bs: [0] };
   return typeof v === 'number' && v !== 0 && !Number.isNaN(v) ? { a: v, bs: [0] } : null;
+}
+// (p-reach-guards, design/flag-meets.md) the pairs of a flag test `l & r` whose result the run took (meetTable 'flag'):
+// each operand that is a number or a handle may take the value that turns the test's outcome: with the other operand a
+// known flag F (a nonzero 32-bit number), `v | F` where the test gave 0 and `v & ~F` where it gave nonzero; with the
+// other operand unknown (a handle the world answered, a value no number), every flag (-1) or none (0). `all`: the
+// operand's flips at the run's other flag tests so far, applied in turn (fl.all, keyed by the operand's value), so a
+// gate that wants two flags of one value (`isIndex && isStorage`) has them in one change. A bigint never meets
+export function flagPairsOf(l, r, result, all = null) {
+  if (typeof result !== 'number' || typeof l === 'bigint' || typeof r === 'bigint') return [];
+  const out = [], zero = (result | 0) === 0;
+  for (const [v, o] of [[l, r], [r, l]]) {
+    const F = typeof o === 'number' && (o | 0) !== 0 ? o | 0 : null;
+    if (isHandle(v)) { out.push({ a: undefined, at: String(v.__fakePath), bs: [zero ? (F ?? -1) : 0], flag: true }); continue; }
+    if (typeof v !== 'number') continue;
+    const flip = (x) => (zero ? (F !== null ? x | F : -1) : (F !== null ? x & ~F : 0));
+    const one = flip(v | 0), bs = [one];
+    if (all) { const t = flip(all.has(v) ? all.get(v) : v | 0); all.set(v, t); if (!bs.includes(t)) bs.push(t); }
+    if (!Object.is(one, v)) out.push({ a: v, bs, flag: true });
+  }
+  return out;
 }
 // what a meet probe holds of the left value: a real Map's or Set's keys, an array's elements (never a fake's), else the value
 export function meetHeld(v) {

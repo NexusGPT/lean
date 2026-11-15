@@ -354,6 +354,7 @@ export class Environment {
     // while a module loads (schemas, decorators, constants), and for a module's own members, the answer is always
     // a handle: varied answers are for what the unit itself asks at run time
     { const v = this.meetOf(path); if (v !== undefined) { this.cache.set(path, v); if (!isReading()) this.answered.push({ path, kind: worldKind(v) }); (this.untyped ??= new Set()).add(path); return v; } } // (lane hs-writer-meets) a read the unit compares with a value, on the writer's draws: that value (meetOf), a callback handle's member too
+    if (!this.loading && path.startsWith('module:') && !path.includes('(') && !broken('module-state-answers')) return this.moduleState(path); // (p-reach-guards, design/module-state-answers.md)
     if (this.loading || (path.startsWith('module:') && !path.includes('('))) return this.fake(path);
     if (path.startsWith('drive#')) return this.drawn(path); // a read through a drive's argument draws like the argument
     const leaf = (depthOf(path) > FAKE_DEPTH || pathSize(path) > FAKE_PATH) && !broken('fake-finite-depth'); // (lane w9bs) a fake tree is finite, as its lists are (listSize): past FAKE_DEPTH reads a member is a leaf (null), on every input, so a walk along the world's links (`n = n.parentNode || n.host`) ends there, not at the path budget
@@ -382,6 +383,23 @@ export class Environment {
   // `ref:<path>`, an object met in a lookup): the handle made there (an input's, the receiver's, an answer's), the same
   // object the unit holds; a path the run has not answered yet takes a handle of its own
   held(p) { return this.cache.has(p) ? this.cache.get(p) : this.fake(p); }
+  // (p-reach-guards, design/module-state-answers.md) a member of a module lean answers (`module:<spec>.<name>`, deeper
+  // `module:shared/Internals.default.T.gesture`) read while the unit runs is that module's state or its build flag
+  // (`disableLegacyMode`, `Internals.T` a transition or null): a handle, as before, on every draw; and a world answer
+  // the search may set (`untyped`, `answered`; a recipe's world edits and world-kind sets apply), so a gate on it
+  // (`transition !== null`, `if (transition.gesture) throw`) takes its other outcome by the meets and the world search.
+  // A member the running statement calls stays a handle. LEAN_BREAK=module-state-answers: a handle the search never sets
+  moduleState(path) {
+    let v = this.fake(path);
+    if (this.calledHere(path)) return v;
+    const set = this.worldSet?.get(path);
+    if (set !== undefined) v = set === 'fake' ? v : set.startsWith('ref:') ? this.held(set.slice(4)) : set.startsWith('lit:') ? JSON.parse(set.slice(4)) : set.startsWith('num:') ? Number(set.slice(4)) : set.startsWith('cls:') ? classAnswer(this, set.slice(4)) : (WORLD_VALUES[set] ?? (() => v))();
+    v = this.edited(path, v);
+    this.cache.set(path, v);
+    if (!isReading()) this.answered.push({ path, kind: worldKind(v) });
+    (this.untyped ??= new Set()).add(path);
+    return v;
+  }
   // (lane hs-reach-chains, design/hs-reach-chains.md) a member of a handle under a symbol key that is no protocol of the
   // language (not one of Symbol's own: `Symbol.iterator`, `Symbol.toPrimitive`, ...) is the program's own state behind a
   // key its module made (`event[event_symbol]`, a stream's `dest[kState]`): a member read like a named one, the world's
