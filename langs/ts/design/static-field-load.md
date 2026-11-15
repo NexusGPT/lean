@@ -47,3 +47,5 @@ switch off alone and each turns static_field_load red.
 then on: n8n#42117 apply.ts and promote.ts (deferred) ASK `unassigned:class field` -> (module) WITNESS (the changed
 `static override description`, seen in the trace: the class extends a package class, so the static's write is a request
 of lean's world, `set module:@oclif/core.Command.description`), reach 2 of 2 on each.
+n8n#42251 import.ts: (deferred) ASK `unassigned:object-literal member` -> (module) WITNESS (the changed
+`Flags.option({ description })` call inside `static flags`, in the trace), reach 2 of 2.
