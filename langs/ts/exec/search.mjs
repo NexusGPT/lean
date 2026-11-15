@@ -885,6 +885,40 @@ export function keyedHeld(v) {
     return { collection: true, keyed: true, keys, has: (x) => (typeof x === 'string' || typeof x === 'number') && Object.prototype.hasOwnProperty.call(v, x) };
   } catch { return { none: true }; }
 }
+// (p-reach-guards, q-unreached; design/own-deref-unblock.md) the receiver's fields the unit dereferences, by the member
+// it reads on them: `this.f.k`, `this.f?.k`, `this.f['k']`, and through a local the unit binds from the receiver (`const
+// { f, g: h } = this`, `const h = this.f`): { k: [f, ...] } over both sides' units. Syntax only; run.mjs ownDerefFields
+// keeps the fields the run's receiver holds null. LEAN_BREAK=own-deref-unblock: none
+export function ownDerefReads(sides) {
+  const out = {};
+  if (broken('own-deref-unblock')) return out;
+  const isThis = (e) => stripRead(e)?.kind === ts.SyntaxKind.ThisKeyword;
+  const fieldOfThis = (e) => { e = stripRead(e); return e && ts.isPropertyAccessExpression(e) && isThis(e.expression) ? e.name.text : null; };
+  const add = (k, f) => { const fs = (out[k] ??= []); if (!fs.includes(f) && fs.length < 4) fs.push(f); };
+  for (const [sf, unit] of sides) {
+    const u = topLevelFunctions(sf).get(unit), node = u && (u.node ?? u.fn);
+    if (!node?.body) continue;
+    const alias = new Map(); // a local of the unit -> the receiver's field it holds
+    const bind = (n) => {
+      if (ts.isVariableDeclaration(n) && n.initializer) {
+        if (ts.isIdentifier(n.name)) { const f = fieldOfThis(n.initializer); if (f) alias.set(n.name.text, f); }
+        else if (ts.isObjectBindingPattern(n.name) && isThis(n.initializer)) for (const el of n.name.elements) { const key = el.dotDotDotToken || !ts.isIdentifier(el.name) ? null : !el.propertyName ? el.name.text : ts.isIdentifier(el.propertyName) ? el.propertyName.text : null; if (key) alias.set(el.name.text, key); }
+      }
+      ts.forEachChild(n, bind);
+    };
+    bind(node.body);
+    const look = (n) => {
+      if (ts.isPropertyAccessExpression(n) || ts.isElementAccessExpression(n)) {
+        const k = ts.isPropertyAccessExpression(n) ? n.name.text : ts.isStringLiteralLike(n.argumentExpression) ? n.argumentExpression.text : null;
+        const o = stripRead(n.expression), f = fieldOfThis(o) ?? (o && ts.isIdentifier(o) ? alias.get(o.text) : null);
+        if (k && f) add(k, f);
+      }
+      ts.forEachChild(n, look);
+    };
+    look(node.body);
+  }
+  return out;
+}
 // ----- (lane hs-meet-callees, design/hs-meet-callees.md) the meets of the callees -----
 // A gate the changed code passes through may sit in a function it calls, of its own file or of another: a membership
 // test of a helper (`sourceIds.has(requirement.id)`), a brand check of a validator (`value[kType] === brand`), a value
@@ -1435,7 +1469,7 @@ export function searchPlan(parent, candidate, unit, readText, { reach = false, r
     if (en.values.length < MEMBER_VALUES && !en.values.some((y) => Object.is(y, x))) en.values.push(x);
   }
   const guardsOff = [...paramGuards(sfP, unit, tables.P).map((g) => ({ ...g, tag: `P:${g.k}` })), ...paramGuards(sfC, unit, tables.C).map((g) => ({ ...g, tag: `C:${g.k}` }))]; // (lane hs-search-depth) the guards on a parameter, either side
-  return { files: planFiles, callees, targets, statements, guardsOff, literals: { strings, numbers, near, loops, proposals }, conversions, changed: { parent: ch.parent.size, candidate: ch.candidate.size }, changedLines: ch, splits: splits.map((x) => x.tag), withSplits, values: { parent: values.P.length, candidate: values.C.length }, describe, statementOf, hunks, hunkOf, hunksOfTarget };
+  return { files: planFiles, callees, targets, statements, guardsOff, ownReads: ownDerefReads([[sfP, unit], [sfC, unit]]), literals: { strings, numbers, near, loops, proposals }, conversions, changed: { parent: ch.parent.size, candidate: ch.candidate.size }, changedLines: ch, splits: splits.map((x) => x.tag), withSplits, values: { parent: values.P.length, candidate: values.C.length }, describe, statementOf, hunks, hunkOf, hunksOfTarget };
 }
 
 // ----- the changes of one input: leaves walked with their declared types -----
