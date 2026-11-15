@@ -1283,6 +1283,11 @@ export function handleStub(spec, names, called, D, typed, node = false, made = [
   // (lane hs-runner-manifest) node:test defines a CommonJS module's named exports (a builtin's) onto its default, which must then
   // be an object: the default is an object whose members are the mocks, every other name the handle's
   if (node) return `const ${aliasOf(spec)}${t.any} = (() => { ${handle}${forward ? ` ${forward}` : ''} const h = handle(); const m = ${m}; return { ...m, default: new Proxy({}, { get: (_t, k) => (typeof k === 'string' && Object.hasOwn(m, k) ? (${typed ? 'm as any' : 'm'})[k] : ${viaDefault('(h as any)[k]', `process.getBuiltinModule(${JSON.stringify(spec)})`)}) }) }; })();\n${nodeModule(spec)}`.replace('(h as any)', typed ? '(h as any)' : 'h');
+  // (lane q-runner, design/lacking-every-name.md) jest's virtual module (a module the runner cannot resolve, or one lean held
+  // as a handle, design/held-undeclared.md) answers every name as lean's handle does, as vitest's form does: a module deeper in
+  // the load binds names the unit's file never named (`ReactNativeViewConfigRegistry`), which lean's handle answered.
+  // LEAN_BREAK=lacking-every-name: the names lean listed alone, as before
+  if (D === 'jest' && virtual && !broken('lacking-every-name')) return `jest.mock(${JSON.stringify(spec)}, () => { ${handle}${forward ? ` ${forward}` : ''} const h = handle(); const m = ${m}; return new Proxy({ ...m, default: ${dflt} }, { has: (t, k) => typeof k === 'string' || k in t, get: (t${t.any}, k) => (k in t ? t[k] : typeof k === 'string' && k !== '__esModule' ? ${typed ? '(h as any)' : 'h'}[k] : undefined) }); }, { virtual: true });`;
   if (D === 'jest' || broken('hs-proposed-runs')) return `${D}.mock(${JSON.stringify(spec)}, () => { ${handle}${forward ? ` ${forward}` : ''} const h = handle(); const m = ${m}; return { ...m, default: ${dflt} }; }${virtual && D === 'jest' ? ', { virtual: true }' : ''});`;
   // (lane hs-proposed-runs) every other name of the package is the original's, and lean's handle where the original holds none
   // (the package not installed, not built): `in` answers every name, as vitest's own check of a mock's names reads it
