@@ -798,6 +798,7 @@ export const MECHANISMS = {
   'hs-world-deadline': 'exec/fake.mjs worldDeadline/pastDeadline + exec/run.mjs withTimeout: the world answers a unit past the deadline of the promise lane B awaits, so a synchronous loop in an async continuation (outside the call\'s vm timeout) that reads the world on each turn holds the worker until the unit\'s CPU bound kills it and every input is lost, ASK spin-bound (Checkmate#3398 initializeServices), as before (lane hs-load-rest2; pair world_deadline_loop)'
   // lane p-reach-load (design/own-text-head.md; tests/own-text-head.mjs)
   'own-text-head': 'pr.mjs noteOwnTextHead: a types (module, deferred) unit whose own text put back is the head as it is (every edit a comment or JSDoc block the parent side drops) is not read as erased, so it is ASK \'the emitted JavaScript differs\' from the other units\' change, as before lane p-reach-load',
+  'component-own-text': 'pr.mjs componentReverts: a component\'s types (module, deferred) unit has no own text (its own hunks put back on the component\'s text, compiled by the repository\'s compiler), so it is ASK \'the emitted JavaScript differs\' whenever another unit of the component changed, as before lane p-reach-load (design/component-own-text.md; tests/component-own-text.mjs)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';

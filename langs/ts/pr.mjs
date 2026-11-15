@@ -28,7 +28,7 @@ import { createRun, registerTask, startTask, commitArtifact, atomicJSON, supervi
 import { budgetClock, groupOf } from './ci/group-clock.mjs';
 import { buildChangeManifest, routeChanges, ledgerRows, ledgerMarkdown, sensitivePath, binaryBytes, DEFERRED_UNIT, ownHunksText } from './ci/ledger.mjs';
 import { broken } from './break.mjs';
-import { mapRow, componentLines } from './components.mjs'; // (lane hs-components) a component's rows on its own lines
+import { mapRow, componentLines, compileComponent } from './components.mjs'; // (lane hs-components) a component's rows on its own lines
 import { reachOf, reachRule } from './reach-row.mjs'; // (lane hs-reach-honest) the changed statements a bounded PASS reached
 import path from 'node:path';
 import os from 'node:os';
@@ -701,6 +701,29 @@ function ownTypesText(ledger, rel, parent, head) {
   return result;
 }
 
+// (lane p-reach-load, design/component-own-text.md) a component's units the ledger alone makes (types, module, deferred),
+// read as any file's are: the unit's own hunks put back on the component's own text (ci/ledger.mjs ownHunksText: the
+// ledger's hunks are the component's lines), that text compiled by the repository's compiler on the head's side
+// (components.mjs compileComponent, as the ledger compiled the head), its emitted module the unit's text for the typed
+// reading. Before, a component had no such text and its types unit was ASK 'the emitted JavaScript differs' whenever
+// any other unit of it changed. A text that does not compile gives no reading (the row stays ASK).
+// LEAN_BREAK=component-own-text: no text, as before
+function componentReverts(ledger, rel, names) {
+  if (broken('component-own-text') || !names.length) return {};
+  const frame = ledger.files.find((f) => f.file === rel), src = frame ? ledger.sources.get(frame.id) : null;
+  if (src?.old == null || src?.new == null) return {};
+  const repo = ledger.root, ref = ledger.head;
+  const read = Object.assign((r) => { try { return ref === 'WORKTREE' ? fs.readFileSync(path.join(repo, r), 'utf8') : (() => { const x = spawnSync('git', ['-C', repo, 'cat-file', 'blob', `${ref}:${r}`], { maxBuffer: 1 << 28, env: GIT_ENV }); return x.status === 0 ? x.stdout.toString('utf8') : null; })(); } catch { return null; } }, { side: ref });
+  const out = {};
+  for (const name of names) {
+    const text = ownHunksText(ledger, rel, name, src.old, src.new);
+    if (text === null) continue;
+    const c = text === src.new ? ledger.components?.get(frame.id)?.new : compileComponent(repo, rel, text, read);
+    if (typeof c?.code === 'string') out[name] = c.code;
+  }
+  return out;
+}
+
 // (lane p-reach-load, design/own-text-head.md) a unit the ledger alone makes (types, module, deferred) whose own text, put
 // back, is the head's text as it is: every edit of it lies on the parent side in text the compiler drops (a removed
 // comment or JSDoc block beside a removed declaration another unit holds), so the head holds none of its change and its
@@ -1036,7 +1059,7 @@ async function prWorker(opts) {
       // (the lead, merging lane hs-components) a component's sides here are its emitted modules, while the ledger's hunks are the component's own lines: no own-hunk text for it
       // (lane hs-load-rest) the types unit's, where a hunk it holds is shared with another unit's edits: by declaration (ownTypesText)
       const ownText = (name) => { const t = name === TYPES_UNIT ? ownTypesText(rows.ledger, e.file, parent, head) : undefined; return t === undefined || t === null ? ownHunksText(rows.ledger, e.file, name, parent, head) : t; };
-      const reverts = e.component ? {} : Object.fromEntries((e.units ?? []).filter((u) => pseudo(u.name) || fields.has(u.name)).map((u) => [u.name, ownText(u.name)]).filter(([, t]) => t !== null));
+      const reverts = e.component ? componentReverts(rows.ledger, e.file, (e.units ?? []).filter((u) => pseudo(u.name)).map((u) => u.name)) : Object.fromEntries((e.units ?? []).filter((u) => pseudo(u.name) || fields.has(u.name)).map((u) => [u.name, ownText(u.name)]).filter(([, t]) => t !== null));
       noteOwnTextHead(ownIsHead, e.file, reverts, head);
       return { rel: e.file, ...(e.component ? { emittedExt: e.component.ext } : {}), parent, head, units: (e.units ?? []).map((u) => u.name).filter((name) => !pseudo(name)), ...(Object.keys(reverts).length ? { reverts } : {}) };
     }).concat(opts.preview || broken('hs-new-types') ? [] : files.filter((e) => !e.baseFile && e.headFile && !e.deleted && !e.error && !e.binary && !e.component && (e.units ?? []).some((u) => u.name === TYPES_UNIT)) // (the lead) an added component's types stay its emitted module's reading

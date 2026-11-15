@@ -1,0 +1,11 @@
+{
+ "why": "design/component-own-text.md. List.vue changes a type-only import (an emit-erased edit: the types unit's) and a function body: the file's emitted module differs, and a component's types unit had no own text, so it was ASK 'the emitted JavaScript differs'. Read as any file's types unit is (its own hunks put back), on the component's own text compiled by the repository's compiler, its change is erased: PASS-typed. Card.vue removes a member of the interface defineProps reads, which Vue's compiler emits as a runtime prop: the reverted compile differs, the types unit stays ASK (the control). LEAN_BREAK=component-own-text: List.vue's types unit is ASK, as before.",
+ "prOnly": true,
+ "pr": {
+  "link": { "node_modules": "LEAN_COMPONENT_MODULES" },
+  "rows": [
+   { "file": "src/List.vue", "unit": "(types)", "verdict": "PASS-typed", "reason": "this unit's own change is erased" },
+   { "file": "src/Card.vue", "unit": "(types)", "verdict": "ASK" }
+  ]
+ }
+}
