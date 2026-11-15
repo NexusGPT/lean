@@ -422,7 +422,7 @@ export function thrownConstruction(c, dialect = 'vitest') {
   // request, or any other request of the instance (a write, a call), is its own, and the mock's instance holds none of it
   const inst = `new ${a.path}#`, on = (t) => typeof t.path === 'string' && t.path.startsWith(inst);
   for (const list of [c.world?.trace ?? [], c.world?.answers ?? []]) {
-    const k = list.findIndex(on), touched = k < 0 ? null : list.slice(k).find((t) => !on(t) || t.op !== 'get') ?? null;
+    const k = list.findIndex(on), touched = k < 0 ? null : list.slice(k).find((t) => !on(t) || (t.op !== 'get' && !(t.op === 'set' && !broken('thrown-writes')))) ?? null; // (design/thrown-writes.md) a write onto the instance needs no answer: the mock's own instance takes it as lean's did
     if (touched) return refuse(`the unit ${on(touched) ? `${touched.op === 'set' ? 'wrote' : 'asked'} the instance (${touched.op} ${touched.path})` : `read the instance (${list[k].op} ${list[k].path}) before it asked ${touched.op} ${touched.path}`}, which the mock's own instance does not hold`);
   }
   return { path: a.path, shown: JSON.stringify(a.shown) };
@@ -813,6 +813,7 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
   // holds the write, the literal would). LEAN_BREAK=hs-http-server: every write refused, as before
   for (const t of sets) {
     const i = t.path.lastIndexOf('.'), h = t.path.slice(0, i), k = t.path.slice(i + 1);
+    if (c.thrownMade && !broken('thrown-writes') && h.startsWith(`new ${c.thrownMade.path}#`) && !h.slice(`new ${c.thrownMade.path}#`.length).includes('.')) continue; // (design/thrown-writes.md) the thrown instance's own write: the mock's instance takes it (its reads are lean's own, above; the throw is asserted by the class and the construction's arguments)
     if (!(handles.includes(h) || made.includes(h)) || !/^[A-Za-z_$][\w$]*$/.test(k)) return { refused: `${t.op} ${t.path}: a request no stub answers by itself`, entry: t };
     if (w.answers.some((a) => a.path === t.path || a.path.startsWith(`${t.path}.`) || a.path.startsWith(`${t.path}(`))) return { refused: `set ${t.path}: a member the unit writes on a handle of lean's and reads back, which lean's handle does not hold`, entry: t };
   }
