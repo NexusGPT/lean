@@ -422,7 +422,7 @@ export function thrownConstruction(c, dialect = 'vitest') {
   // request, or any other request of the instance (a write, a call), is its own, and the mock's instance holds none of it
   const inst = `new ${a.path}#`, on = (t) => typeof t.path === 'string' && t.path.startsWith(inst);
   for (const list of [c.world?.trace ?? [], c.world?.answers ?? []]) {
-    const k = list.findIndex(on), touched = k < 0 ? null : list.slice(k).find((t) => !on(t) || t.op !== 'get') ?? null;
+    const k = list.findIndex(on), touched = k < 0 ? null : list.slice(k).find((t) => !on(t) || (t.op !== 'get' && !(t.op === 'set' && !broken('thrown-writes')))) ?? null; // (design/thrown-writes.md) a write onto the instance needs no answer: the mock's own instance takes it as lean's did
     if (touched) return refuse(`the unit ${on(touched) ? `${touched.op === 'set' ? 'wrote' : 'asked'} the instance (${touched.op} ${touched.path})` : `read the instance (${list[k].op} ${list[k].path}) before it asked ${touched.op} ${touched.path}`}, which the mock's own instance does not hold`);
   }
   return { path: a.path, shown: JSON.stringify(a.shown) };
@@ -496,6 +496,12 @@ function segmentsOf(rest) {
   return out;
 }
 const heldFake = (a) => a.op === 'get' && a.shown?.returns && typeof a.shown.returns === 'object' && Object.hasOwn(a.shown.returns, '$fake');
+// (design/held-functions.md) a handle lean drew as a function (`#fn`) held below the read that answered it (a Set's or a
+// Map's function element, `this.listeners{0}#fn`; heldHandles) and called by the unit itself is restated as a mock that
+// answers each call as lean's fake answered it, its calls asserted as a stub's are (inputsOf `$self`); the case is
+// re-observed on it (w9eb `answered-handle`). A function lean drew for a parameter (`arg<k>#fn`, `ctor<k>#fn`) or a drive's
+// argument is a callback the test spies (w9am, hs-drive-args), as before. LEAN_BREAK=held-functions: refused, as before
+const heldFunction = (root) => !broken('held-functions') && root.endsWith('#fn') && !/^(?:arg|ctor)\d+#fn$/.test(root) && !root.startsWith('drive#');
 function inputOf(a, handles) {
   const lists = !broken('w9ec-list-literal');
   const root = handles.filter((h) => a.path === h || a.path.startsWith(`${h}.`) || (lists && a.path.startsWith(`${h}[`))).sort((x, y) => y.length - x.length)[0];
@@ -504,6 +510,8 @@ function inputOf(a, handles) {
   const rest = a.path.slice(root.length);
   if (a.op === 'list') { const segs = lists ? segmentsOf(rest) : null; return segs ? { kind: 'input', root, segs, size: a.size } : refuse('a list of an argument read through a call'); }
   if (a.op === 'coerce') { const segs = rest ? segmentsOf(rest) : []; return segs ? { kind: 'input', root, segs } : refuse('a member of an argument coerced through a call'); } // (lane hs-coerced-handles) the handle, or a member of it, coerced to lean's seeded primitive
+  if (a.op === 'call' && rest.endsWith('#fn') && !broken('function-members')) { const segs = segmentsOf(rest.slice(0, -3)); if (segs?.length) return { kind: 'input', root, segs, fnMember: true }; } // (design/function-members.md) a member lean drew as a function, read as a value and called: the member's mock
+  if (!rest && a.op === 'call' && heldFunction(root)) return { kind: 'input', root, segs: [], self: true }; // (design/held-functions.md) a function held below a read, called itself: a mock of the test
   if (!rest) return refuse('an argument the unit calls (a handed function: lane w9am)');
   const segs = lists ? segmentsOf(rest) : /^\.[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/.test(rest) ? rest.slice(1).split('.') : null;
   if (!segs) return refuse('a member of an argument read by index or through a call');
@@ -593,13 +601,14 @@ function madeHandle(a, surface) {
 // restates. The case is re-observed on the literals (w9eb `receiver`, `answered-handle`), which keeps it only where they
 // give lean's outcome. LEAN_BREAK=hs-receiver-fields: such a value is refused, as before
 const BELOW = ['.', '<', '[', '(', '#'];
+const SET_ELEMENT = '{'; // (design/stated-collections.md) a Set's drawn element, `<path>{k}` (gen.mjs `set`): held below the read as a Map's value is. LEAN_BREAK=stated-collections: not, as before
 function heldHandles(a, surface, shown) {
   if (broken('hs-receiver-fields') || !shown || !(surface.kind === 'input' ? a.op === 'get' || a.op === 'call' : (a.op === 'call' || a.op === 'new') && MADE_SURFACES.has(surface.kind))) return [];
   const out = [];
   const walk = (v, d) => {
     if (!v || typeof v !== 'object' || d > 12) return;
     if (Array.isArray(v)) { v.forEach((x) => walk(x, d + 1)); return; }
-    if (typeof v.$fake === 'string') { if (Object.keys(v).length === 1 && BELOW.some((x) => v.$fake.startsWith(`${a.path}${x}`)) && !out.includes(v.$fake)) out.push(v.$fake); return; }
+    if (typeof v.$fake === 'string') { if (Object.keys(v).length === 1 && [...BELOW, ...(broken('stated-collections') ? [] : [SET_ELEMENT])].some((x) => v.$fake.startsWith(`${a.path}${x}`)) && !out.includes(v.$fake)) out.push(v.$fake); return; }
     Object.values(v).forEach((x) => walk(x, d + 1));
   };
   walk(shown, 0);
@@ -734,6 +743,19 @@ export function timerPlan(c, w, dialect, specifiers = []) {
   return { fires: fires.length, until, armed: t.pending.length };
 }
 export const asksWorld = (c, spied = new Set()) => { const w = worldBeyond(c, spied); return !!w && !!(w.trace.length || w.answers.length || w.pending?.length || w.graph?.length); };
+// (design/member-writes.md) a write on a member of a member the case read of a handle it restates (`this._head.previous =
+// x`, the receiver's `_head` read as an object): the literal holds that member as an object (inputsOf), so the write is
+// the literal's own, as a write on the handle itself is. The read must have answered an object (a handle, a record, a
+// list); a write read back stays refused below. LEAN_BREAK=member-writes: a request no stub answers, as before
+function memberHeld(h, roots, answers) {
+  if (broken('member-writes')) return false;
+  const root = roots.filter((r) => h.startsWith(`${r}.`) || h.startsWith(`${r}[`)).sort((x, y) => y.length - x.length)[0];
+  if (!root || !segmentsOf(h.slice(root.length))) return false;
+  const read = answers.find((a) => a.op === 'get' && a.path === h);
+  const v = read?.shown && Object.hasOwn(read.shown, 'returns') ? read.shown.returns : undefined;
+  return !!v && typeof v === 'object' && !Array.isArray(v) && STUB_TAGS_OBJECT(v);
+}
+const STUB_TAGS_OBJECT = (v) => !Object.keys(v).some((k) => k.startsWith('$') && k !== '$fake'); // a plain record or one of lean's handles, not a tagged value (a Date, a Map, an error)
 export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], spied = new Set(), loads = null, kinds = null, runs = false, mocks = false } = {}) { // `runs` (lane hs-newcode-callbacks): a world call's handed functions are run by its stub; `mocks` (lane hs-runner-manifest): node:test's mock API with its module mocks (moduleMocks)
   const w = worldBeyond(c, spied);
   if (!asksWorld(c, spied)) return { answers: [] }; // an input handle the call never read is passed as an empty object
@@ -791,7 +813,7 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
     // that literal, the same object in the test as in lean's run (fake.mjs keeps one handle per path).
     // LEAN_BREAK=hs-http-server: a value no test restates, as before
     let lazy = false; // (lane hs-http-server) the answer names a literal that may be the one this mock is built into (namesLiteral)
-    if (!madeNow && !broken('hs-http-server') && shown) { const held = [...fakesIn(shown)].filter((p) => handles.includes(p) || made.includes(p)); if (held.length) { shown = inputArgs(shown, held); lazy = true; } }
+    if (!madeNow && !broken('hs-http-server') && shown) { const spy = (p) => spied.has(p) && (dialect === 'vitest' || dialect === 'jest') && !broken('held-spies'); const held = [...fakesIn(shown)].filter((p) => handles.includes(p) || made.includes(p) || spy(p)); for (const p of held) if (spy(p)) (c.heldSpies ??= new Set()).add(p); if (held.length) { shown = inputArgs(shown, held); lazy = true; } } // (design/held-spies.md) a callback the test spies, held in an answer: the spy, by its name
     if (!shown || !stubPrintable(shown)) return { refused: `${a.op} ${a.path}: the world answered a value no test restates (${JSON.stringify(shown ?? null).slice(0, 80)})`, entry: a };
     answers.push({ ...surface, op: a.op, path: a.path, args: a.args ?? [], shown, ...(a.callback ? { ran: a.ran } : {}), ...(lazy ? { lazy } : {}) });
   }
@@ -804,7 +826,8 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
   // holds the write, the literal would). LEAN_BREAK=hs-http-server: every write refused, as before
   for (const t of sets) {
     const i = t.path.lastIndexOf('.'), h = t.path.slice(0, i), k = t.path.slice(i + 1);
-    if (!(handles.includes(h) || made.includes(h)) || !/^[A-Za-z_$][\w$]*$/.test(k)) return { refused: `${t.op} ${t.path}: a request no stub answers by itself`, entry: t };
+    if (c.thrownMade && !broken('thrown-writes') && h.startsWith(`new ${c.thrownMade.path}#`) && !h.slice(`new ${c.thrownMade.path}#`.length).includes('.')) continue; // (design/thrown-writes.md) the thrown instance's own write: the mock's instance takes it (its reads are lean's own, above; the throw is asserted by the class and the construction's arguments)
+    if (!(handles.includes(h) || made.includes(h) || memberHeld(h, [...handles, ...made], w.answers)) || !/^[A-Za-z_$][\w$]*$/.test(k)) return { refused: `${t.op} ${t.path}: a request no stub answers by itself`, entry: t };
     if (w.answers.some((a) => a.path === t.path || a.path.startsWith(`${t.path}.`) || a.path.startsWith(`${t.path}(`))) return { refused: `set ${t.path}: a member the unit writes on a handle of lean's and reads back, which lean's handle does not hold`, entry: t };
   }
   // (lane w9ec) an element read past the list's recorded length that answered something: no array gives both
@@ -1127,6 +1150,23 @@ const thunkOf = (shown) => (Object.hasOwn(shown, 'returns') ? `() => ${answerSou
 const aliasOf = (spec) => `stub_${spec.replace(/[^\w$]+/g, '_')}`;
 const keyOf = (a) => (a.kind === 'module' ? `module ${a.spec} ${a.member}` : a.kind === 'global' ? `global ${a.name}` : a.kind === 'member' ? `member ${a.global} ${a.member} ${a.op}` : a.kind === 'method' ? `method ${a.name}` : a.kind);
 
+// (design/stated-collections.md) the input literals in an order where each one another literal holds by name (`$input`
+// in an answer of its reads printed as a value: a receiver's Set that holds an argument, `new Set([input_arg0])`) is declared first; the
+// order is otherwise the one given (an inner handle first). A cycle keeps the given order (no `const` literal states it;
+// the case's re-observation drops it). LEAN_BREAK=stated-collections: the given order, as before
+function heldFirst(roots, names) {
+  if (broken('stated-collections')) return roots;
+  const byName = new Map([...names].map(([r, n]) => [n, r])), at = new Map(roots.map((x) => [x[0], x]));
+  const held = (v, out, d = 0) => { if (!v || typeof v !== 'object' || d > 12) return out; if (typeof v.$input === 'string' && byName.has(v.$input)) out.add(byName.get(v.$input)); for (const x of Object.values(v)) held(x, out, d + 1); return out; };
+  const out = [], done = new Set(), open = new Set();
+  const visit = (x) => {
+    if (done.has(x[0]) || open.has(x[0])) return; open.add(x[0]);
+    for (const r of held(x[1].filter((a) => a.op === 'get' || !namesLiteral(a)).map((a) => a.shown), new Set())) if (r !== x[0] && at.has(r)) visit(at.get(r)); // a call's answer that names a literal is a thunk (onceOf): no order
+    open.delete(x[0]); done.add(x[0]); out.push(x);
+  };
+  roots.forEach(visit);
+  return out;
+}
 // (lane w9al) a case's input handles as object literals built from lean's answers: a member read is its value, a member
 // called a mock with its answers in call order (a recorder by hand in node:test and mocha), a member read through is a
 // nested object; the argument is passed by its name (`$input`) and its called members are asserted like every stub
@@ -1136,21 +1176,25 @@ function inputsOf(c, D, before, targets, out, typed = false) {
   const handles = c.handles ?? inputHandles(c.args, new Set((c.callbacks ?? []).map((x) => x.path))) ?? []; // (lane w9bj) with the receiver's
   for (const h of [...handles, ...(c.made ?? []), ...driveArgHandles(c.drives)]) if (!roots.has(h)) roots.set(h, []); // (lane w9cs3) a handle the world answered, restated as an input's is; (lane hs-drive-args) a drive's argument, read or not
   const names = new Map([...roots.keys()].map((r) => [r, inputName(r)]));
+  for (const p of broken('held-spies') ? [] : c.heldSpies ?? []) { if (!D) throw new Error(`${p}: a spy an answer holds is written with the runner's mocks`); before.push(`const ${inputName(p)} = ${D}.fn();`); } // (design/held-spies.md) declared before every literal that may hold it; its answers are set where the spies are (handedBody)
   const restated = new Map(); // (lane w9ec) a handle inside a literal (an element, a member held), by its path: the expression that reaches it
   const objects = new Map(); Object.defineProperty(c, 'restatedObjects', { value: objects, configurable: true, writable: true }); // (lane hs-coerced-handles) the handles restated as object (or list) literals: the re-draw's type guard (writeRoute redraw)
-  for (const [root, as] of [...roots].sort((x, y) => y[0].length - x[0].length)) { // an inner handle first: an outer one may hold it
+  for (const [root, as] of heldFirst([...roots].sort((x, y) => y[0].length - x[0].length), names)) { // an inner handle first: an outer one may hold it; (stated-collections) one another literal holds by name before it
     // a node: its members by name and its elements by index (`$node`), and (lane w9ec) the list's shape read (`$size`)
     const tree = { $node: {}, $path: root };
     for (const a of as) {
+      if (a.self) { (tree.$self ??= []).push(a); out.stubs++; continue; } // (design/held-functions.md) the handle's own calls
       const segs = a.segs; let node = tree;
       for (const sgm of a.op === 'list' ? segs : segs.slice(0, -1)) { const next = node.$node[sgm] ??= { $node: {}, $path: pathOf(node.$path, sgm) }; if (!next.$node) throw new Error(`${a.path}: a member read both as a value and through`); node = next; }
       if (a.op === 'list') { node.$size = Math.max(node.$size ?? 0, a.size); continue; }
       if (a.op === 'coerce') { for (const sgm of broken('hs-thrown-class-nested-coerce') ? segs : segs.slice(-1)) { // (lane hs-thrown-class) the walk above holds every segment but the last: the coerced node is the last one below it (LEAN_BREAK=hs-thrown-class-nested-coerce: every segment again, the node's path doubled, as before)
         node = node.$node[sgm] ??= { $node: {}, $path: pathOf(node.$path, sgm) }; if (!node.$node) throw new Error(`${a.path}: a member read both as a value and coerced`); } (node.$coerce ??= []).push(a); out.stubs++; continue; } // (lane hs-coerced-handles)
       const last = segs.at(-1), have = node.$node[last];
+      if (a.held && have?.$calls && !broken('function-members')) continue; // (design/function-members.md) the member held is the mock its calls built
       if (a.held) { if (have && !have.$node) throw new Error(`${a.path}: a member read both as a value and as a handle`); if (!have) { node.$node[last] = { $node: {}, $path: pathOf(node.$path, last) }; out.stubs++; } continue; } // (lane w9ec) a handle held unread
       if (a.op === 'get') { if (have && !Object.hasOwn(have, '$value')) throw new Error(`${a.path}: a member read both as a value and as a handle`); if (!have) { node.$node[last] = { $value: a.shown.returns }; out.stubs++; } }
-      else { if (have && !have.$calls) throw new Error(`${a.path}: a member both read and called`); (node.$node[last] ??= { $calls: [] }).$calls.push(a); out.stubs++; }
+      else { if (have && !have.$calls && a.fnMember && have.$node && !Object.keys(have.$node).length && !broken('function-members')) delete node.$node[last]; // (design/function-members.md) held unread, then called: the member is the mock
+        const have2 = node.$node[last]; if (have2 && !have2.$calls) throw new Error(`${a.path}: a member both read and called`); (node.$node[last] ??= { $calls: [] }).$calls.push(a); out.stubs++; }
     }
     const inner = [...names].filter(([r]) => r !== root && (r.startsWith(`${root}.`) || r.startsWith(`${root}[`)));
     for (const [r, n] of inner) { const rest = r.slice(root.length), segs = segmentsOf(rest) ?? (broken('w9eq-method-stubs') ? rest.slice(1).split('.') : null); if (!segs) continue; let node = tree; for (const sgm of segs.slice(0, -1)) { node = (node.$node[sgm] ??= { $node: {}, $path: pathOf(node.$path, sgm) }); if (!node.$node && !broken('hs-receiver-fields')) break; } if (!node.$node && !broken('hs-receiver-fields')) continue; node.$node[segs.at(-1)] = { $ref: n }; } // (lane w9eq) a handle below the root at no member's path (a map's value `<v1>`, a call's `(`) is its own literal, no member of the outer one; (lane hs-receiver-fields) one inside a member read as a value (`this.ctx.logger` in `this.ctx`'s value) is that value's, printed in it by name
@@ -1187,6 +1231,11 @@ function inputsOf(c, D, before, targets, out, typed = false) {
       return rest.length || co.members.length ? `Object.assign(${list}, ${named(rest, at, co.members)})` : list;
     };
     restated.set(root, name);
+    if (tree.$self) { // (design/held-functions.md) a mock answering the handle's calls in order, its members (if read) assigned onto it
+      if (!D) throw new Error(`${root}: a held function is written with the runner's mocks`);
+      const fn = `${D}.fn()${tree.$self.map((a) => onceOf(a.shown, a, typed)).join('')}`; targets.push({ expr: name, answers: tree.$self });
+      before.push(`const ${name} = ${Object.keys(tree.$node).length ? `Object.assign(${fn}, ${print(tree, name)})` : fn};`);
+    } else
     before.push(`const ${name} = ${print(tree, name)};`);
     // (lane hs-load-closers-2) a handle the load made: the object the load got (the stub's forward) answers through this literal
     const atLoad = (c.loadMade ?? []).find((m) => m.path === root);
@@ -1738,7 +1787,7 @@ export function handedBody(c, { binding, dialect, isAsync, handedParams = null, 
   for (const cb of callbacks) { // a spy per callback, named after the parameter lean drew it for
     const top = /^arg(\d+)#fn$/.exec(cb.path); // a parameter of the unit's own: its declared name
     let base = top && paramNames[Number(top[1])] && ident(paramNames[Number(top[1])]) ? paramNames[Number(top[1])] : /^drive#/.test(cb.path) ? `fn_${cb.path.replace(/#fn$/, '').replace(/[^\w$]+/g, '_')}` : (cb.path.replace(/#fn$/, '').split(/[^\w$]+/).filter(Boolean).pop() ?? 'fn'); if (!/^[A-Za-z_$]/.test(base)) base = `fn${base}`; // (lane hs-drive-args) a drive's callback by its drive's path
-    let name = base; for (let j = 2; used.has(name) || used.has(`${name}Calls`); j++) name = `${base}${j}`;
+    let name = base; for (let j = 2; used.has(name) || used.has(`${name}Calls`); j++) name = `${base}${j}`; if (c.heldSpies?.has(cb.path) && !broken('held-spies')) name = inputName(cb.path); // (design/held-spies.md) declared with the input literals
     used.add(name); used.add(`${name}Calls`); shared.spies.set(cb.path, name);
   }
   // (lane hs-writer-stops, design/hs-writer-stops.md) a handle the case restates (an input's, the receiver's, one the world
@@ -1750,6 +1799,7 @@ export function handedBody(c, { binding, dialect, isAsync, handedParams = null, 
     const name = shared.spies.get(cb.path), threw = (x) => Object.hasOwn(x, 'threw'), answers = cb.calls.map((x) => (threw(x) ? null : src(x.returned))), argsOf = (x) => { const shown = restated.length ? inputArgs(x.args, restated) : x.args; if (JSON.stringify(shown) !== JSON.stringify(x.args)) Object.defineProperty(c, 'callbackArgsRestated', { value: true, configurable: true, writable: true }); return shown.map((a) => src(a)); };
     const thrown = cb.calls.some(threw), thunks = () => cb.calls.map((x, j) => (threw(x) ? `() => { throw ${answerSource(x.threw)}; }` : `() => ${answers[j]}`)); // (lane hs-drive-args) a call lean's fake faulted throws in the spy
     if (expectStyle) {
+      if (c.heldSpies?.has(cb.path) && !broken('held-spies')) { const chain = cb.calls.map((x, j) => (threw(x) ? `.mockImplementationOnce(() => { throw ${answerSource(x.threw)}; })` : `.mockReturnValueOnce(${answers[j]})`)).join(''); if (chain) pre.push(`${name}${chain};`); } else // (design/held-spies.md) declared already: its answers here
       pre.push(`const ${name} = ${dialect === 'jest' ? 'jest' : 'vi'}.fn()${cb.calls.map((x, j) => (threw(x) ? `.mockImplementationOnce(() => { throw ${answerSource(x.threw)}; })` : `.mockReturnValueOnce(${answers[j]})`)).join('')};`);
       post.push(`expect(${name}).toHaveBeenCalledTimes(${cb.calls.length});`, ...cb.calls.map((x, j) => `expect(${name}).toHaveBeenNthCalledWith(${[j + 1, ...argsOf(x)].join(', ')});`));
     } else {
