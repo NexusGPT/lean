@@ -799,7 +799,7 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
     // that literal, the same object in the test as in lean's run (fake.mjs keeps one handle per path).
     // LEAN_BREAK=hs-http-server: a value no test restates, as before
     let lazy = false; // (lane hs-http-server) the answer names a literal that may be the one this mock is built into (namesLiteral)
-    if (!madeNow && !broken('hs-http-server') && shown) { const held = [...fakesIn(shown)].filter((p) => handles.includes(p) || made.includes(p)); if (held.length) { shown = inputArgs(shown, held); lazy = true; } }
+    if (!madeNow && !broken('hs-http-server') && shown) { const spy = (p) => spied.has(p) && (dialect === 'vitest' || dialect === 'jest') && !broken('held-spies'); const held = [...fakesIn(shown)].filter((p) => handles.includes(p) || made.includes(p) || spy(p)); for (const p of held) if (spy(p)) (c.heldSpies ??= new Set()).add(p); if (held.length) { shown = inputArgs(shown, held); lazy = true; } } // (design/held-spies.md) a callback the test spies, held in an answer: the spy, by its name
     if (!shown || !stubPrintable(shown)) return { refused: `${a.op} ${a.path}: the world answered a value no test restates (${JSON.stringify(shown ?? null).slice(0, 80)})`, entry: a };
     answers.push({ ...surface, op: a.op, path: a.path, args: a.args ?? [], shown, ...(a.callback ? { ran: a.ran } : {}), ...(lazy ? { lazy } : {}) });
   }
@@ -1156,6 +1156,7 @@ function inputsOf(c, D, before, targets, out, typed = false) {
   const handles = c.handles ?? inputHandles(c.args, new Set((c.callbacks ?? []).map((x) => x.path))) ?? []; // (lane w9bj) with the receiver's
   for (const h of [...handles, ...(c.made ?? []), ...driveArgHandles(c.drives)]) if (!roots.has(h)) roots.set(h, []); // (lane w9cs3) a handle the world answered, restated as an input's is; (lane hs-drive-args) a drive's argument, read or not
   const names = new Map([...roots.keys()].map((r) => [r, inputName(r)]));
+  for (const p of broken('held-spies') ? [] : c.heldSpies ?? []) { if (!D) throw new Error(`${p}: a spy an answer holds is written with the runner's mocks`); before.push(`const ${inputName(p)} = ${D}.fn();`); } // (design/held-spies.md) declared before every literal that may hold it; its answers are set where the spies are (handedBody)
   const restated = new Map(); // (lane w9ec) a handle inside a literal (an element, a member held), by its path: the expression that reaches it
   const objects = new Map(); Object.defineProperty(c, 'restatedObjects', { value: objects, configurable: true, writable: true }); // (lane hs-coerced-handles) the handles restated as object (or list) literals: the re-draw's type guard (writeRoute redraw)
   for (const [root, as] of heldFirst([...roots].sort((x, y) => y[0].length - x[0].length), names)) { // an inner handle first: an outer one may hold it; (stated-collections) one another literal holds by name before it
@@ -1762,7 +1763,7 @@ export function handedBody(c, { binding, dialect, isAsync, handedParams = null, 
   for (const cb of callbacks) { // a spy per callback, named after the parameter lean drew it for
     const top = /^arg(\d+)#fn$/.exec(cb.path); // a parameter of the unit's own: its declared name
     let base = top && paramNames[Number(top[1])] && ident(paramNames[Number(top[1])]) ? paramNames[Number(top[1])] : /^drive#/.test(cb.path) ? `fn_${cb.path.replace(/#fn$/, '').replace(/[^\w$]+/g, '_')}` : (cb.path.replace(/#fn$/, '').split(/[^\w$]+/).filter(Boolean).pop() ?? 'fn'); if (!/^[A-Za-z_$]/.test(base)) base = `fn${base}`; // (lane hs-drive-args) a drive's callback by its drive's path
-    let name = base; for (let j = 2; used.has(name) || used.has(`${name}Calls`); j++) name = `${base}${j}`;
+    let name = base; for (let j = 2; used.has(name) || used.has(`${name}Calls`); j++) name = `${base}${j}`; if (c.heldSpies?.has(cb.path) && !broken('held-spies')) name = inputName(cb.path); // (design/held-spies.md) declared with the input literals
     used.add(name); used.add(`${name}Calls`); shared.spies.set(cb.path, name);
   }
   // (lane hs-writer-stops, design/hs-writer-stops.md) a handle the case restates (an input's, the receiver's, one the world
@@ -1774,6 +1775,7 @@ export function handedBody(c, { binding, dialect, isAsync, handedParams = null, 
     const name = shared.spies.get(cb.path), threw = (x) => Object.hasOwn(x, 'threw'), answers = cb.calls.map((x) => (threw(x) ? null : src(x.returned))), argsOf = (x) => { const shown = restated.length ? inputArgs(x.args, restated) : x.args; if (JSON.stringify(shown) !== JSON.stringify(x.args)) Object.defineProperty(c, 'callbackArgsRestated', { value: true, configurable: true, writable: true }); return shown.map((a) => src(a)); };
     const thrown = cb.calls.some(threw), thunks = () => cb.calls.map((x, j) => (threw(x) ? `() => { throw ${answerSource(x.threw)}; }` : `() => ${answers[j]}`)); // (lane hs-drive-args) a call lean's fake faulted throws in the spy
     if (expectStyle) {
+      if (c.heldSpies?.has(cb.path) && !broken('held-spies')) { const chain = cb.calls.map((x, j) => (threw(x) ? `.mockImplementationOnce(() => { throw ${answerSource(x.threw)}; })` : `.mockReturnValueOnce(${answers[j]})`)).join(''); if (chain) pre.push(`${name}${chain};`); } else // (design/held-spies.md) declared already: its answers here
       pre.push(`const ${name} = ${dialect === 'jest' ? 'jest' : 'vi'}.fn()${cb.calls.map((x, j) => (threw(x) ? `.mockImplementationOnce(() => { throw ${answerSource(x.threw)}; })` : `.mockReturnValueOnce(${answers[j]})`)).join('')};`);
       post.push(`expect(${name}).toHaveBeenCalledTimes(${cb.calls.length});`, ...cb.calls.map((x, j) => `expect(${name}).toHaveBeenNthCalledWith(${[j + 1, ...argsOf(x)].join(', ')});`));
     } else {
