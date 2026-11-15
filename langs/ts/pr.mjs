@@ -714,6 +714,18 @@ function ownEditsOut(ledger, rel, unit, head) {
   return chars.join('');
 }
 
+// (lane p-silent, design/types-module-form.md) an added file's types unit taken out keeps the head's module form. A file
+// whose only import and export statements are type declarations (`export interface`, `import type`) is a module on the
+// head, and its compiler emits the module's empty form (`export {};`, or CommonJS's `__esModule` mark); with them taken
+// out the text is a script, which emits nothing, so the emits differed and the types unit was ASK for a mark that is the
+// file's form, not code its declarations add. The text taken out ends with `export {};` exactly when the head parses as a
+// module and the text no longer does. LEAN_BREAK=types-module-form
+function keptModuleForm(rel, head, out) {
+  if (broken('types-module-form')) return out;
+  const isModule = (text) => { const t = sourceText(text, rel); return !!ts.createSourceFile(rel, t, ts.ScriptTarget.Latest, false).externalModuleIndicator; };
+  return isModule(head) && !isModule(out) ? `${out}\nexport {};\n` : out;
+}
+
 // the classes of the edits of a file's deferred unit (ci/ledger.mjs DEFERRED_UNIT; each edit keeps its class as
 // `primary.deferred`): the class most of them hold first, and every class with its count of edits
 function deferredClass(ledger, rel) {
@@ -1029,7 +1041,7 @@ async function prWorker(opts) {
     }).concat(opts.preview || broken('hs-new-types') ? [] : files.filter((e) => !e.baseFile && e.headFile && !e.deleted && !e.error && !e.binary && !e.component && (e.units ?? []).some((u) => u.name === TYPES_UNIT)) // (the lead) an added component's types stay its emitted module's reading
       // (lane hs-new-code, design/hs-new-code.md) an added file's types unit: the head with the unit's own edits taken
       // out (ownEditsOut) against the head; its declarations emit no JavaScript exactly when every file that reads them emits the same
-      .map((e) => { const head = fs.readFileSync(e.headFile, 'utf8'); return { rel: e.file, parent: null, head, units: [], reverts: { [TYPES_UNIT]: ownEditsOut(rows.ledger, e.file, TYPES_UNIT, head) } }; }));
+      .map((e) => { const head = fs.readFileSync(e.headFile, 'utf8'); return { rel: e.file, parent: null, head, units: [], reverts: { [TYPES_UNIT]: keptModuleForm(e.file, head, ownEditsOut(rows.ledger, e.file, TYPES_UNIT, head)) } }; }));
     const typed = !typedChanges.length ? new Map() : phase('typed', { parent: typedChanges.map((c) => [c.rel, c.parent === null ? null : hash(c.parent)]), head: typedChanges.map((c) => [c.rel, hash(c.head)]), units: typedChanges.map((c) => [c.rel, c.units]), wanted: [...wanted].sort() },
       () => typedReading({ root: opts.filesRoot ?? repo, project, changes: typedChanges, wanted, over: clock ? () => clock.over(timeBudget * TYPED_SHARE) : null })); // (the lead) its share of the run's budget, on the budget's own clock
     // the directive comments a change adds or removes (lint/directives.mjs): rule records, never a unit's verdict
