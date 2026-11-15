@@ -1,0 +1,23 @@
+{
+ "why": "Lane p-components (component-types-text): a template edit (`n > 0` -> `n >= 0`) beside a type-only edit (a name added to an `import type`, a type alias and its comment added). The emitted modules differ (the render), so the types unit read as the whole emit was ASK `the emitted JavaScript differs`; read by its own text (the head's emitted module with the type hunks put back) it emits the head's JavaScript: PASS-typed. default.setup stays the WITNESS of the template edit. Under LEAN_BREAK=component-types-text the (types) row is the ASK again.",
+ "prOnly": true,
+ "pr": {
+  "link": {
+   "node_modules": "LEAN_COMPONENT_MODULES"
+  },
+  "rows": [
+   {
+    "file": "src/Panel.vue",
+    "unit": "default.setup",
+    "verdict": "WITNESS"
+   },
+   {
+    "file": "src/Panel.vue",
+    "unit": "(types)",
+    "verdict": "PASS-typed",
+    "reason": "own change is erased"
+   }
+  ],
+  "artifacts": []
+ }
+}

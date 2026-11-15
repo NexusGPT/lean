@@ -375,20 +375,25 @@ export function routeChanges(manifest) {
       if (emittedDiff.equal) return emittedDiff;
       const seen = new Set();
       const add = (side, a, b) => {
-        const sf = readings[side]; if (!sf) return;
+        const sf = readings[side]; if (!sf) return null;
         // every unit the changed lines lie in, the smallest first (a nested unit's row waits on its enclosing unit's)
         const inside = file.units[side].filter((u) => u.offset < b && a < u.stop).sort((x, y) => (x.stop - x.offset) - (y.stop - y.offset));
         const whole = (manifest.sources.get(file.id)?.[side] ?? '').split('\n').length;
         const targets = inside.length ? inside.map((u) => ({ id: u.id, file: file.file, unit: u.name, side, start: u.start, end: u.end }))
           : [{ id: id([file.id, evaluated(sf, a, b) && !broken('w1f-module') ? MODULE_UNIT : TYPES_UNIT]), file: file.file, unit: evaluated(sf, a, b) && !broken('w1f-module') ? MODULE_UNIT : TYPES_UNIT, side, start: 1, end: whole }];
         for (const t of targets) { if (seen.has(side + '\0' + t.unit)) continue; seen.add(side + '\0' + t.unit); emittedDiff.links.push(t); }
+        // (lane p-components) the range's class for the types unit's own text: a unit's code, comments and blank text
+        // alone (no token), the types unit's (routed there here), else the module's
+        return inside.length ? 'code' : !tokenIn(treeReading(sf).tokens, a, b) ? 'comment' : targets[0].unit === TYPES_UNIT ? 'types' : 'module';
       };
       for (const h of pairedPatch(manifest.root, comps.old.code, comps.new.code).matchAll(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gm)) {
+        const hunk = { old: [+h[1], +(h[2] ?? 1)], new: [+h[3], +(h[4] ?? 1)], sides: {} };
         for (const [side, start, count] of [['old', +h[1], +(h[2] ?? 1)], ['new', +h[3], +(h[4] ?? 1)]]) {
           const sf = readings[side]; if (!sf || !count) continue;
-          const st = sf.getLineStarts();
-          add(side, st[start - 1] ?? sf.text.length, st[start - 1 + count] ?? sf.text.length);
+          const st = sf.getLineStarts(), a = st[start - 1] ?? sf.text.length, b = st[start - 1 + count] ?? sf.text.length;
+          hunk.sides[side] = { at: [a, b], kind: add(side, a, b) };
         }
+        (emittedDiff.hunks ??= []).push(hunk);
       }
       return emittedDiff;
     };
@@ -512,6 +517,19 @@ export function routeChanges(manifest) {
         edit.links = [link];
         edit.primary = { kind: 'unit', id: link.id, file: file.file, unit: DEFERRED_UNIT, side, start: 1, end: lines, deferred: syntax.reason };
       } else edit.primary = { kind: 'unassigned', reason: syntax.reason, parent: syntax.parent, side };
+    }
+    // (lane p-components, design/component-types-text.md) the emitted diff's hunks by class, for pr.mjs to read a
+    // component's types unit by its own text, as a TypeScript file's: `types` when a side's change is the types unit's
+    // (routed there by the emitted diff, or met by an edit routed there by its own emitted spans) and holds a token,
+    // `comment` when every side holds none, else `code`. Every types hunk is put back: one that holds a unit's code too
+    // makes the reading differ (ASK), never erased
+    if (comps?.old && comps?.new && !broken('component-types-text')) {
+      const t = emittedTargets();
+      if (!t.equal) file.componentHunks = (t.hunks ?? []).map((h) => {
+        const sides = Object.entries(h.sides);
+        const met = sides.some(([side, x]) => x.kind !== 'comment' && expanded.some((e) => e.side === side && e.primary?.unit === TYPES_UNIT && e.offsets && e.offsets.start < x.at[1] && x.at[0] < e.offsets.end));
+        return { old: h.old, new: h.new, kind: met || sides.some(([, x]) => x.kind === 'types') ? 'types' : sides.every(([, x]) => x.kind === 'comment') ? 'comment' : 'code' };
+      });
     }
   }
   manifest.reconciliation = reconcileEdits(manifest);
