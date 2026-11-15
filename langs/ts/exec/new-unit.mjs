@@ -2005,11 +2005,22 @@ export const pastLoad = (env) => { if (broken('hs-load-closers-2-load-numbering'
 // reads are told by position (the first `get module:<package>.<name>` is the linker's, a second importer's read the
 // program's), as before
 const linkerOrRunner = (t, loaded) => !!t.link || ofRunner(t.path, loaded.runner);
+// (lane p-load-world, design/load-drives.md) a function the module hands a package's call while it loads (a validator
+// `z.string().refine((v) => new Date(v) <= new Date())`, a listener `chrome.runtime.onMessage.addListener(fn)`, a component
+// `React.forwardRef((props, ref) => ...)`) is run once by lean's fake at the call, on handles of the world (fake.mjs request,
+// the trace's `drive`), so the requests it makes are lean's drive, not the module's load: the package itself does not run
+// it while the module loads (a refine runs when a value is parsed, a listener when a message comes, a render when React
+// renders), nor does the test's stub of the package (handleStub's handle runs no function it is handed). Such a request
+// is no question of the load: it neither names the load nor closes the load stubs. A write on the world inside it (a set,
+// a define, a delete) is a change the world keeps, and stays one, as before. LEAN_BREAK=load-drives: every request of a
+// load-time drive is the load's, as before
+const DRIVE_WRITES = new Set(['set', 'define', 'delete']);
+const loadDrive = (t) => !!t.drive && !DRIVE_WRITES.has(t.op) && !broken('load-drives');
 function loadReads(loaded, faked) {
   const linkReads = new Set(), out = [];
   for (const t of loaded.loadTrace ?? []) {
     const { op, path: p } = t;
-    if (linkerOrRunner(t, loaded)) continue;
+    if (linkerOrRunner(t, loaded) || loadDrive(t)) continue;
     if (!broken('w9ek-console-load') && consoleRequest(op, p)) continue; // (lane w9ek) the console is the platform's: loading asked the world nothing by it
     if (processListener(op, p)) continue;
     if (broken('w9dj-link-reads')) { const link = op === 'get' && [...faked].some((f) => p.startsWith(`module:${f}.`) && !p.slice(`module:${f}.`.length).includes('.')); if (link && !linkReads.has(p)) { linkReads.add(p); continue; } }
@@ -2491,7 +2502,7 @@ const processListener = (op, p) => (op === 'get' || op === 'call') && PROCESS_LI
 const madeWrite = (t, made) => t.op === 'set' && !broken('load-made-writes') && plainValue(t.args?.[0]) && made.some((m) => BELOW_HANDLE.some((x) => t.path.startsWith(`${m.path}${x}`)));
 function loadAsk(loaded, faked) {
   const linkReads = new Set(), specs = new Set(), modelled = new Set(loaded.modelled ?? []), closed = new Set(), answers = new Map(), made = [], counts = new Map(); // (lane hs-load-closers-2) `made`: the handles the load's calls and constructions of a package member answered
-  const trace = (loaded.loadTrace ?? []).filter((t) => !linkerOrRunner(t, loaded)); // (lane w9dj) the linker's read, the runner's surface: no request of the program
+  const trace = (loaded.loadTrace ?? []).filter((t) => !linkerOrRunner(t, loaded) && !loadDrive(t)); // (lane w9dj) the linker's read, the runner's surface: no request of the program; (lane p-load-world) nor a load-time drive's
   const restated = (t, k) => {
     if (broken('w9do-load-answers') || t.op !== 'get') return null;
     const shown = (loaded.loadAnswers ?? []).filter((a) => a.path === t.path).map((a) => a.shown?.returns);

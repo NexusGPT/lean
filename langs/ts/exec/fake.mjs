@@ -331,7 +331,7 @@ export class Environment {
   record(op, path, args) {
     pastDeadline(this);
     if (isRendering()) return; // (lane hs-render-requests) a render's own reach into a fake is no request
-    this.trace.push(withSite({ op, path, args: args ?? [], ...(this.linking ? { link: true } : {}) }, this.siteState?.current?.site)); // (lane w9dj) `link`: the linker's read (new-unit.mjs fake: a synthetic module's exports read at link), never the program's
+    this.trace.push(withSite({ op, path, args: args ?? [], ...(this.linking ? { link: true } : {}), ...(this.loadDrive ? { drive: true } : {}) }, this.siteState?.current?.site)); // (lane p-load-world) `drive`: a request of a function lean's fake ran while the module loaded // (lane w9dj) `link`: the linker's read (new-unit.mjs fake: a synthetic module's exports read at link), never the program's
     if (this.trace.length > 20000) throw new BudgetError('more than 20000 environment operations');
   }
   primitive(kind, path) {
@@ -536,7 +536,8 @@ export class Environment {
         // called with a real function first (a class or member decorator, a wrapper): the callee keeps what it was
         // given, so the result is undefined and the decorated class stays the class
         if (env.loading && args.length && typeof args[0] === 'function' && !args[0].__isFake) { // a wrapper or a decorator run while the module loads
-          for (const a of args) if (typeof a === 'function' && !a.__isFake && a.length <= 2 && !/^class\s/.test(Function.prototype.toString.call(a))) { try { const r = a(env.fake(`${path}#cb.arg0`), env.fake(`${path}#cb.arg1`)); if (r && typeof r.then === 'function') r.catch(() => {}); } catch (e) { env.record('callback-throw', path, [String(e && e.message)]); } }
+          env.loadDrive = (env.loadDrive ?? 0) + 1; // (lane p-load-world, design/load-drives.md) what the functions run here request is lean's drive, tagged on the trace (record `drive`)
+          try { for (const a of args) if (typeof a === 'function' && !a.__isFake && a.length <= 2 && !/^class\s/.test(Function.prototype.toString.call(a))) { try { const r = a(env.fake(`${path}#cb.arg0`), env.fake(`${path}#cb.arg1`)); if (r && typeof r.then === 'function') r.catch(() => {}); } catch (e) { env.record('callback-throw', path, [String(e && e.message)]); } } } finally { env.loadDrive--; }
           // the result is a callable fake: a decorator factory's product can be applied by __param, and the loader's
           // own __decorate never lets a decorator's result replace the class
         }

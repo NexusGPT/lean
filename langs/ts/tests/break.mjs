@@ -800,6 +800,8 @@ export const MECHANISMS = {
   'setup-settled': 'exec/new-unit.mjs setupSettled: the continuations a setup file left (the rest of an async runner hook after its await) run past the environment mark, at the module\'s link, so their requests are the module\'s own load and close the load stubs (`loading: set global:Element.prototype.animate`, immich\'s setup beforeAll); the unit is refused as before',
   // lane p-load-world (design/load-made-writes.md; tests/load-made-writes.mjs)
   'load-made-writes': 'exec/new-unit.mjs loadAsk madeWrite: a plain value the load writes on a handle a package member made while loading (`Input.displayName = "Input"` on what React.forwardRef answered) closes the load stubs (`the load stubs are closed by: set module:react.forwardRef()#1.displayName`) and marks the handle as asked at load, so every case of a unit that reaches such a component is refused, as before',
+  // lane p-load-world (design/load-drives.md; tests/load-drives.mjs)
+  'load-drives': 'exec/new-unit.mjs loadDrive (exec/fake.mjs record `drive`): what a function the module hands a package\'s call while it loads asks, run by lean\'s fake at the call (a zod refine reading the clock, a listener reading its message, a forwardRef render calling hooks), is the module\'s load: it names the load and closes the load stubs (`the load stubs are closed by: new Date, callback-throw module:zod.object()#33.superRefine`), as before',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';
