@@ -652,13 +652,15 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
       // LEAN_BREAK=hs-builtin-class: the mock's names alone, as before
       const own = builtinItself(specifier) ? linkPure(specifier, () => value) : null, stated = new Set(Object.keys(value));
       const bound = own ? importedNames(referencing.leanSource, specifier).filter((n) => !stated.has(n) && pureMember(specifier, n)) : [];
-      const keys = [...new Set(['default', ...stated, ...bound])];
+      const keys0 = new Set(['default', ...stated, ...bound]);
+      const gaps = new Map(extra.unstated ? importedNames(referencing.leanSource, specifier).filter((n) => !keys0.has(n)).map((n) => [n, extra.unstated(specifier, n)]) : []); // (the lead, design/runner-surface.md) a bound name the stand-in does not state: its use states the gap
+      const keys = [...keys0, ...gaps.keys()];
       // (lane hs-newunit-world2, design/hs-newunit-world2.md) and through the mock's default (`net.isIP` of `import net from
       // 'node:net'`): a member pure on every call the mock does not state is Node's own there too, as the test's text reads the
       // runner's original (new-test.mjs viaDefault). LEAN_BREAK=hs-newunit-world2-default: the mock's default alone, as before
       const pures = own ? new Set(ownNames(specifier).filter((n) => !stated.has(n))) : new Set(), byDefault = value.default ?? value;
       const dflt = pures.size && byDefault && (typeof byDefault === 'object' || typeof byDefault === 'function') ? new Proxy(byDefault, { get: (t, k, r) => (typeof k === 'string' && pures.has(k) ? own.get(k) : Reflect.get(t, k, r)) }) : byDefault;
-      return new vm.SyntheticModule(keys, function () { for (const key of keys) this.setExport(key, key === 'default' ? dflt : own && !stated.has(key) ? own.get(key) : value[key]); }, { context: host.ctx, identifier: `runner:${specifier}` });
+      return new vm.SyntheticModule(keys, function () { for (const key of keys) this.setExport(key, key === 'default' ? dflt : gaps.has(key) ? gaps.get(key) : own && !stated.has(key) ? own.get(key) : value[key]); }, { context: host.ctx, identifier: `runner:${specifier}` });
     }
     let resolved;
     try { resolved = resolveModule(specifier, referencing.identifier, options); }

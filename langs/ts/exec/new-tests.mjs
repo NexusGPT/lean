@@ -845,11 +845,20 @@ function makeRunner(state, mocks = false, pr = false) {
   const api = { describe, it: test, test, expect, assert, beforeAll: hook('beforeAll'), afterAll: hook('afterAll'), beforeEach: hook('beforeEach'), afterEach: hook('afterEach'), before: hook('beforeAll'), after: hook('afterAll'), vi, jest: vi, suite: describe, QUnit };
   const modules = {};
   for (const m of ['vitest', '@jest/globals', 'bun:test']) modules[m] = api;
+  // (the lead, design/runner-surface.md) two names the real runners state beside these: vitest's `vitest` is its `vi`
+  // object under a second name, bun:test's `mock(fn)` makes a mock function as `jest.fn(fn)` does (its other members are
+  // not modelled). LEAN_BREAK=runner-surface: neither, as before
+  if (!broken('runner-surface')) { modules.vitest = { ...api, vitest: vi }; modules['bun:test'] = { ...api, mock: new Proxy(function mock(impl) { return vi.fn(impl); }, { get: (t, k, r) => (typeof k === 'symbol' || Object.hasOwn(t, k) || k in Function.prototype ? Reflect.get(t, k, r) : () => { throw new Gap(`mock.${String(k)}`); }) }) }; }
+  // a name an importer binds that a stand-in module does not state (a runner's module, a test's module mock): the import
+  // links, and the name's use states the gap, as the runners fail a missing name where it is read and never at the link.
+  // LEAN_BREAK=runner-surface-unstated: the link fails (`does not provide an export named`), as before
+  const gapMember = (what) => new Proxy(function () {}, { apply() { throw new Gap(what); }, construct() { throw new Gap(what); }, get(t, k, r) { if (typeof k === 'symbol' || k === 'then' || Object.hasOwn(t, k)) return Reflect.get(t, k, r); throw new Gap(what); } });
+  const unstated = broken('runner-surface-unstated') ? null : (spec, name) => gapMember(RUNNER_MODULES.has(spec) ? `${spec}: ${name}` : `the name ${name} of the stand-in for '${spec}'`);
   modules['node:test'] = { ...api, default: test, ...(mocks && !broken('hs-runner-manifest-mocks') ? { mock: nodeMock(vi, modules) } : {}) };
   for (const m of ['node:assert', 'assert', 'node:assert/strict', 'assert/strict']) modules[m] = { ...assert, default: assert };
   modules.qunit = { ...QUnit, default: QUnit };
   if (pr && !broken('hs-pr-test-mocks-extended')) { const x = mockExtended(vi); for (const m of ['vitest-mock-extended', 'jest-mock-extended']) modules[m] = x; } // (lane hs-pr-test-mocks) the runners' mock objects
-  return { api, modules, root };
+  return { api, modules, root, unstated };
 }
 
 // the test files' tests that name the unit: the file imports the unit's binding from the candidate (a named import, the
@@ -967,7 +976,7 @@ export async function runTests({ candidate, aliases = [], unit, testFiles, texts
     let loaded;
     try {
       if (mocks) { state.mocked = await mockModules(file, text, runner.api.vi, !!texts?.has(file)); for (const [spec, value] of state.mocked) runner.modules[spec] = value; }
-      loaded = await load(file, env, { allow: new Set([file]), globals: observe ? { ...runner.api, [observe.slot]: observe.api } : runner.api, modules: runner.modules, onContext: (g) => { state.global = g; if (mocks || pr) settableStatics(g, 'AbortSignal'); if (state.mocked?.preamble?.length) runPreamble(state.mocked.preamble, env, state, Math.max(ms * 5, 5000)); if (pm && (pm.specs.length || pm.hoisted)) installPrMocks(pm, g, runner.api.vi, state, runner.modules, env, Math.max(ms * 5, 5000)); }, onReset: (reset) => { state.resetModules = reset; } });
+      loaded = await load(file, env, { allow: new Set([file]), globals: observe ? { ...runner.api, [observe.slot]: observe.api } : runner.api, modules: runner.modules, unstated: runner.unstated, onContext: (g) => { state.global = g; if (mocks || pr) settableStatics(g, 'AbortSignal'); if (state.mocked?.preamble?.length) runPreamble(state.mocked.preamble, env, state, Math.max(ms * 5, 5000)); if (pm && (pm.specs.length || pm.hoisted)) installPrMocks(pm, g, runner.api.vi, state, runner.modules, env, Math.max(ms * 5, 5000)); }, onReset: (reset) => { state.resetModules = reset; } });
     }
     catch (e) { if (e instanceof Gap) { cover(file, `not modelled: ${e.gap}`); summary.notModelled++; continue; } cover(file, `the test file did not load: ${String(e?.message ?? e).slice(0, 200)}`); continue; }
     const replaced = !pr ? [] : [...new Set([...text.matchAll(new RegExp(MOCKS.source, 'g'))].map((m) => m[0].replace(/\s+/g, '')).concat(/['"]((?:vitest|jest)-mock-extended)['"]/.exec(text)?.[1] ?? []))]; // (lane hs-pr-test-mocks) the runner API the file replaced through, the mock objects' package too
