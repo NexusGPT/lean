@@ -291,7 +291,7 @@ export function unitBranches(sf, unit, table, changed, reach = [], guards = fals
     seek(node);
   }
   const testNodes = [...condNodes, ...valueNodes];
-  return { targets, owned, statements, loops: loopsOf(sf, node, changed), literals: { strings: [...strings], numbers: [...numbers], near: { strings: [...near.strings], numbers: [...near.numbers], inner: [...inner], truths: truthKeys(testNodes), owns: ownKeys(testNodes), members: comparedMembers(testNodes, node, sf, { strings: [...near.strings], numbers: [...near.numbers] }), classes: classTests(condNodes, node), pairs: readRelations(condNodes, node, sf) } } };
+  return { targets, owned, statements, loops: loopsOf(sf, node, changed), literals: { strings: [...strings], numbers: [...numbers], near: { strings: [...near.strings], numbers: [...near.numbers], inner: [...inner], truths: truthKeys(testNodes), owns: ownKeys(testNodes), members: comparedMembers(testNodes, node, sf, { strings: [...near.strings], numbers: [...near.numbers] }), classes: classTests(condNodes, node), pairs: readRelations(condNodes, node, sf), bits: bitTests(condNodes, node) } } };
 }
 // (lane hs-guard-shapes, design/hs-guard-shapes-class-answers.md) the class tests of the target conditions: `x
 // instanceof C`, `x.constructor === C` (`!==`, `==`, `!=`), C a name or a chain of names. Each as { key, cls }: `key`
@@ -344,6 +344,35 @@ export function classChanges(answered, classes) {
     const k = pathKey(p);
     for (const t of classes) if (t.key !== undefined && t.key === k && out.length < CLASS_PER_RUN && !out.some((c) => c.at[1] === p && c.value === `cls:${t.cls}`)) out.push({ at: ['world', p], op: 'world-kind', value: `cls:${t.cls}`, tier: MEET_TIER, guard: true });
   }
+  return out;
+}
+// (lane m-hard-ask, design/bit-tests.md) the flag tests of the target conditions: a bitwise `a & b` (`&=`) a target
+// condition holds, or one a local it reads holds in its declaration or an assignment in the unit (`const isIndex = usage
+// & GPUBufferUsage.INDEX; ... if (isIndex && isStorage)`), READ_HOPS deep. The test is true only on a bit both sides share,
+// and the flag side is most often a constant the unit does not write as a literal (a host's or a module's flag table), so
+// no literal of the unit, no boundary and no compared value meets it. Each non-literal side is followed to what it reads
+// (subjectsOf: a parameter by its index, a member by its name): `{ param }` or `{ key }`, BIT_TESTS at most. changesOf
+// `bits` sets such a leaf to every bit (BIT_VALUES), as a meet change. Syntax only. LEAN_BREAK=bit-tests: none
+export const BIT_ALL = 0x7fffffff, BIT_VALUES = [-1, BIT_ALL], BIT_TESTS = 8; // every bit (ToInt32 all ones), and every bit but the sign (a leaf a test also needs positive)
+export function bitTests(conds, unitNode) {
+  if (broken('bit-tests') || !conds.length || !unitNode) return [];
+  const params = new Map(); (unitNode.parameters ?? []).forEach((p, i) => { if (ts.isIdentifier(p.name)) params.set(p.name.text, i); });
+  const out = [], add = (t) => { if (out.length < BIT_TESTS && !out.some((x) => x.param === t.param && x.key === t.key)) out.push(t); };
+  const isBitAnd = (n) => ts.isBinaryExpression(n) && (n.operatorToken.kind === ts.SyntaxKind.AmpersandToken || n.operatorToken.kind === ts.SyntaxKind.AmpersandEqualsToken);
+  const bits = (e) => { const f = (n) => { if (isBitAnd(n)) for (const x of [n.left, n.right]) if (literalOf(x) === undefined) for (const t of subjectsOf(x, unitNode, params)) if (t.param !== undefined || (t.key !== undefined && !SKIP_MEMBERS.has(t.key))) add(t.param !== undefined ? { param: t.param } : { key: t.key }); if (!ts.isFunctionLike(n)) ts.forEachChild(n, f); }; f(e); };
+  const names = (e) => { const acc = new Set(); const f = (n) => { if (ts.isIdentifier(n) && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n)) acc.add(n.text); if (!ts.isFunctionLike(n)) ts.forEachChild(n, f); }; f(e); return acc; };
+  const seen = new Set();
+  const follow = (name, d) => {
+    if (d > READ_HOPS || seen.has(name) || params.has(name)) return;
+    seen.add(name);
+    const holds = (n) => {
+      const init = ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === name ? n.initializer : ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(n.left) && n.left.text === name ? n.right : null;
+      if (init) { bits(init); for (const x of names(init)) follow(x, d + 1); }
+      if (n === unitNode || !ts.isFunctionLike(n)) ts.forEachChild(n, holds);
+    };
+    holds(unitNode);
+  };
+  for (const c of conds) { bits(c); for (const x of names(c)) follow(x, 1); }
   return out;
 }
 // (lane hs-guard-shapes, design/hs-guard-shapes-own-keys.md) the keys a target condition tests an object for owning: an
@@ -1231,7 +1260,7 @@ export function searchPlan(parent, candidate, unit, readText, { reach = false, r
   const targets = [...bP.targets.map((t) => `P:${t}`), ...bC.targets.map((t) => `C:${t}`), ...statements, ...splits.map((x) => x.tag)];
   const strings = [...new Set([...bC.literals.strings, ...bP.literals.strings])], numbers = [...new Set([...bC.literals.numbers, ...bP.literals.numbers])];
   const loops = [...bC.loops, ...bP.loops.filter((l) => !bC.loops.some((x) => JSON.stringify(x.at) === JSON.stringify(l.at)))]; // (lane w9bf) the loops a changed line sits in, either version
-  const near = { strings: [...new Set([...bC.literals.near.strings, ...bP.literals.near.strings])], numbers: [...new Set([...bC.literals.near.numbers, ...bP.literals.near.numbers])], inner: [...new Set([...(bC.literals.near.inner ?? []), ...(bP.literals.near.inner ?? [])])], truths: [...new Set([...(bC.literals.near.truths ?? []), ...(bP.literals.near.truths ?? [])])], owns: [...new Set([...(bC.literals.near.owns ?? []), ...(bP.literals.near.owns ?? [])])], classes: [...(bC.literals.near.classes ?? []), ...(bP.literals.near.classes ?? []).filter((t) => !(bC.literals.near.classes ?? []).some((x) => x.key === t.key && x.cls === t.cls))], pairs: [...(bC.literals.near.pairs ?? []), ...(bP.literals.near.pairs ?? []).filter((t) => !(bC.literals.near.pairs ?? []).some((x) => JSON.stringify(x) === JSON.stringify(t)))] };
+  const near = { strings: [...new Set([...bC.literals.near.strings, ...bP.literals.near.strings])], numbers: [...new Set([...bC.literals.near.numbers, ...bP.literals.near.numbers])], inner: [...new Set([...(bC.literals.near.inner ?? []), ...(bP.literals.near.inner ?? [])])], truths: [...new Set([...(bC.literals.near.truths ?? []), ...(bP.literals.near.truths ?? [])])], owns: [...new Set([...(bC.literals.near.owns ?? []), ...(bP.literals.near.owns ?? [])])], classes: [...(bC.literals.near.classes ?? []), ...(bP.literals.near.classes ?? []).filter((t) => !(bC.literals.near.classes ?? []).some((x) => x.key === t.key && x.cls === t.cls))], pairs: [...(bC.literals.near.pairs ?? []), ...(bP.literals.near.pairs ?? []).filter((t) => !(bC.literals.near.pairs ?? []).some((x) => JSON.stringify(x) === JSON.stringify(t)))], bits: [...(bC.literals.near.bits ?? []), ...(bP.literals.near.bits ?? []).filter((t) => !(bC.literals.near.bits ?? []).some((x) => x.param === t.param && x.key === t.key))] };
   // (lane hs-pass-bounded, design/hs-pass-bounded.md) the compared members (lane hs-compared-members) on the pair path too:
   // each side's, with those of the tests that decide its target conditions' locals (decidedMembers), the candidate's
   // first. LEAN_BREAK=hs-pass-bounded-members: none (the pair path's plan dropped them before)
@@ -1420,9 +1449,16 @@ function changesRead(inputs, params, defs, lits, { maxDepth = 5, aware = true, l
   // caller that makes it on each side (`handles`). LEAN_BREAK=hs-planted-reach-instances: none
   const instanceTests = handles && aware && !broken('hs-planted-reach-instances') ? (lits.near?.classes ?? []).filter((t) => t.at) : [];
   const instanceMoves = (v, s, at) => { if (!instanceTests.length) return; const opts = optionsOf(s, defs); if (!opts.some((o) => o.kind === 'opaque')) return; for (const t of instanceTests) if (JSON.stringify(t.at) === JSON.stringify(at)) { const is = !!v && typeof v === 'object' && !isHandle(v) && v.constructor?.name === t.cls; if (!is) out.push({ at, op: 'instance', cls: t.cls, tier: MEET_TIER, meet: true }); else if (!OWN_INSTANCES.has(v) && !broken('hs-reach-joint-own')) out.push({ at, op: 'instance', cls: `${t.cls}~own`, tier: MEET_TIER, meet: true, climb: true }); } }; // (lane hs-reach-joint) an instance the test passes: next, one whose methods the world answers (fake.mjs classAnswer `~own`)
+  // (lane m-hard-ask, design/bit-tests.md) a leaf a flag test of a target condition reads (bitTests: the parameter, or a
+  // member by its key) takes every bit (BIT_VALUES) where its type admits it, in the meets' tier and as a meet change, so
+  // an input whose other leaves first open the way to the test (a class change, a compared member) still tries it: a leaf
+  // found inert on the draws, before the way was open, is not inert for a meet. LEAN_BREAK=bit-tests: none
+  const bitLeaves = aware && !broken('bit-tests') ? (lits.near?.bits ?? []) : [];
+  const bitMoves = (v, s, at) => { if (!bitLeaves.length || (v !== null && typeof v === 'object' && !isHandle(v))) return; for (const t of bitLeaves) if ((t.param !== undefined && at.length === 1 && at[0] === t.param) || (t.key !== undefined && at.length > 1 && at.at(-1) === t.key)) for (const x of BIT_VALUES) if (!Object.is(v, x) && fits(s, x, defs)) out.push({ at, op: 'set', value: x, tier: MEET_TIER, meet: true, bits: true }); };
   const walk = (v, s, at, d, optional = false) => {
     if (d > maxDepth) return;
     note(at, v, s);
+    bitMoves(v, s, at);
     pathMoves(v, s, at);
     propose(at, v, s, optional);
     const opts = optionsOf(s, defs);
