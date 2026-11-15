@@ -297,6 +297,63 @@ function memberNames(sf) {
 // outside every function), or null: the module evaluates up to there before it waits on anything
 const BODY_TURNS = 8;
 const FREE_PASSES = 12; // (lane w9cs) the free names one load may be answered, one per pass
+// (lane p-reach-load, design/meta-env-runner.md) `import.meta.env` is a bundler's: vite writes it into the build. Under
+// vitest it is the runner's own object at test time: the variables of `process.env` (vitest loads the .env files of the
+// test mode into it) with the five keys vite states, MODE 'test', DEV true, PROD false, SSR true outside a browser
+// environment, BASE_URL '/'. A read of any other key is the sandbox's `process.env` read (the world's answer, which a test
+// stubs by its value), so the unit runs where it threw on every input. Any other runner, or none: build-injected, ASK as
+// before. LEAN_BREAK=meta-env-runner: build-injected under vitest too
+function metaEnvOf(reading, g) {
+  if (broken('meta-env-runner') || reading?.runner !== 'vitest') return null;
+  const fixed = { MODE: 'test', DEV: true, PROD: false, SSR: reading.kind !== 'browser', BASE_URL: '/' };
+  const env = () => { try { return g.process?.env; } catch { return undefined; } };
+  return new Proxy({}, {
+    get: (t, k) => (typeof k !== 'string' ? undefined : Object.hasOwn(fixed, k) ? fixed[k] : env()?.[k]),
+    has: (t, k) => typeof k === 'string' && (Object.hasOwn(fixed, k) || (env() ? k in env() : false)),
+    set: (t, k, v) => { const e = env(); if (typeof k === 'string' && e) e[k] = v; return true; },
+  });
+}
+// (lane p-reach-load, design/callback-capture.md) a callback unit (common.mjs callbackUnits: a function handed to a call,
+// `forwardRef((props, ref) => ...)`, `route('/x', handler)`, `Fn(() => ...)`, `defineStore('s', () => ...)`) has no name a
+// caller reads it by: lane B's loader (run.mjs compileWithSites callbackMarks) wraps the function expression in
+// `capture(<unit>, fn)`, which records the very function the call is handed and returns it, so the callee, its other
+// arguments and their order are unchanged, and pickUnit calls the one instance made. This loader had no such capture, so
+// every callback unit of a file the PR adds was `unit <name> not callable`. The same capture, first among the emit's
+// transformers (the positions it keys on are the parse's own), each module's registry bound in its own scope.
+// LEAN_BREAK=callback-capture: none, `not callable` as before
+function callbackCapture(sf, src) {
+  if (broken('callback-capture')) return null;
+  const units = [...topLevelFunctions(sf).values()].filter((u) => u.form === 'callback');
+  if (!units.length) return null;
+  const at = new Map(units.filter((u) => !u.enclosingUnit).map((u) => [u.fn.pos, u.name]));
+  let name = '__lean_callbacks'; while (src.includes(name)) name += '_';
+  const marks = (context) => {
+    const f = context.factory;
+    const visit = (n) => {
+      const value = ts.visitEachChild(n, visit, context);
+      return at.has(n.pos) && (ts.isArrowFunction(n) || ts.isFunctionExpression(n)) ? f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(name), 'capture'), undefined, [f.createStringLiteral(at.get(n.pos)), value]) : value;
+    };
+    return (tree) => ts.visitNode(tree, visit);
+  };
+  return { name, marks, units: units.map((u) => ({ name: u.name, inBody: !!u.enclosingUnit })) };
+}
+// (lane p-reach-load, design/absent-export.md) a named import a local source module does not provide, under a runner that
+// links imports by property: vitest (vite's transform reads `__vi_import_0__.name` at each use) and jest without native ESM
+// (babel's CommonJS transform reads `_m.name`). There the name is undefined where it is read and never fails the link, so
+// a module's load is the runner's: the name is appended to the module lacking it as `export var name;` (undefined at use)
+// and the load starts again. Node's own ESM link (node:test, mocha, jest with --experimental-vm-modules, no runner) still
+// refuses it. Only an identifier, never `default`, never a CommonJS facade (its own wrapper reading). One name per pass,
+// ABSENT_PASSES at most. LEAN_BREAK=absent-export: the link fails, REFUSE as before
+const ABSENT_PASSES = 24;
+function absentExport(error, edges, reading) {
+  if (broken('absent-export')) return null;
+  const m = String(error?.message ?? '').match(/requested module ['"](.+?)['"] does not provide an export named ['"](.+?)['"]/);
+  if (!m || !/^[A-Za-z_$][\w$]*$/.test(m[2]) || m[2] === 'default') return null;
+  const byProperty = reading?.runner === 'vitest' || (reading?.runner === 'jest' && !/experimental-vm-modules/.test(String(reading?.env?.NODE_OPTIONS ?? '')));
+  if (!byProperty) return null;
+  const targets = new Set(edges.filter((e) => e.specifier === m[1] && e.local && !e.commonjs).map((e) => path.resolve(e.target)));
+  return targets.size === 1 ? { target: [...targets][0], name: m[2] } : null;
+}
 function topLevelAwait(sf) {
   const awaits = (n) => { if (ts.isFunctionLike(n) || ts.isClassLike(n)) return false; if (ts.isAwaitExpression(n) || (ts.isForOfStatement(n) && n.awaitModifier)) return true; return !!ts.forEachChild(n, (c) => awaits(c) || undefined); };
   for (const st of sf.statements) if (awaits(st)) return st.getStart(sf);
@@ -536,11 +593,12 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
   const environmentMark = broken('w9dj-environment-trace') ? traceStart : env.trace.length;
   const runner = { globals: new Set(activeReading?.globals?.runner ?? []) };
   const ctxGlobal = vm.runInContext('globalThis', host.ctx);
+  const callbackRegistry = {}; // (lane p-reach-load) each module's callback registry by its file (callbackCapture)
   if (newProbes) ctxGlobal[newProbes.stateName] = env.siteState; // the probes' state (new-unit tests)
   if (!broken('hs-newunit-world4-decorators')) { const decorated = (env.decorated ??= new Set()); Object.defineProperty(ctxGlobal, '__lean_decorated', { value: (p) => { if (typeof p === 'string') decorated.add(p); }, enumerable: false, configurable: true, writable: true }); } // (lane hs-newunit-world4) the fakes lean's __decorate applied (loadReads)
   if (extra.globals) { const g = vm.runInContext('globalThis', host.ctx); for (const [k, v] of Object.entries(extra.globals)) g[k] = v; }
   extra.onContext?.(vm.runInContext('globalThis', host.ctx)); // (lane w9al) a proposed test's stubs set the unit's globals (new-tests.mjs makeMocks)
-  const cache = new Map(), fakeNames = new Set(), edges = [];
+  const cache = new Map(), fakeNames = new Set(), edges = [], absentExports = new Map(); // absentExports: absentExport
   const links = new Map(); // (lane w9cq) each package lean linked: the names its importers bind from it (a module stub exports them)
   const kinds = new Map(); // (lane w9cs) each module lean faked: its provenance kind (world.mjs moduleKind, lackingKind)
   extra.onReset?.(() => { for (const k of [...cache.keys()]) if (k !== path.resolve(file)) cache.delete(k); }); // (lane w9bg) a test's `vi.resetModules()`: every module but the test's own evaluates afresh when next imported
@@ -599,7 +657,8 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
       const probed = !!newProbes && (newProbes.abs === abs || !!newProbes.aliases?.has(abs));
       let stateName = probed ? newProbes.stateName : '__lean_site'; while (!probed && src.includes(stateName)) stateName += '_';
       const sites = [];
-      const before = [...(marked ? [statementMarks(ts, abs, sites, stateName)] : []), ...(probed ? [branchMarks(newProbes.entry.table, newProbes.abs, newProbes.stateName, newProbes.entry.reach), ...(newProbes.entry.meets?.length && !broken('hs-member-search-meet-marks') ? [meetMarks(newProbes.entry.meets, newProbes.abs, newProbes.stateName)] : [])] : [])]; // the unit's marks in lane B's order (run.mjs compileWithSites): the statements, its branches, then (lane hs-member-search) its meet sites, so its draws and the search record the pairs its gates did not meet (searchMeets); LEAN_BREAK=hs-member-search-meet-marks: no meet ever recorded on the writer's path, as before
+      const cb = callbackCapture(sf, src); // (lane p-reach-load) the callback units' instances, captured as they are made
+      const before = [...(cb ? [cb.marks] : []), ...(marked ? [statementMarks(ts, abs, sites, stateName)] : []), ...(probed ? [branchMarks(newProbes.entry.table, newProbes.abs, newProbes.stateName, newProbes.entry.reach), ...(newProbes.entry.meets?.length && !broken('hs-member-search-meet-marks') ? [meetMarks(newProbes.entry.meets, newProbes.abs, newProbes.stateName)] : [])] : [])]; // the unit's marks in lane B's order (run.mjs compileWithSites): the statements, its branches, then (lane hs-member-search) its meet sites, so its draws and the search record the pairs its gates did not meet (searchMeets); LEAN_BREAK=hs-member-search-meet-marks: no meet ever recorded on the writer's path, as before
       const ranKeys = []; if (marked && !broken('hs-newunit-world3-ran-functions')) before.push(ranMarks(ranKeys, stateName, path.resolve(abs))); // (lane hs-newunit-world3 rule 7) the functions the run enters, marked last (on the original nodes)
       const emit = (module, fileName = abs) => { sites.length = 0; ranKeys.length = 0; return ts.transpileModule(src, { compilerOptions: { ...compile, module }, fileName, ...(before.length ? { transformers: { before } } : {}) }).outputText; };
       // (lane w9ea, design/w9ea-loader-failures.md) a file whose module format is CommonJS (moduleFormat: its extension,
@@ -623,6 +682,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
       // global when the module evaluates, as lane B's wrapper hands it in as a parameter: a mark is a write of a local's
       // member, not a write through the context's global object (a loop of 1e8 turns: 0.6 s, against 11.6 s that way)
       if (marked) js = `const ${stateName} = globalThis.${stateName};\n${js}`;
+      if (cb) js = `const ${cb.name} = globalThis.${cb.name}[${JSON.stringify(path.resolve(abs))}];\n${js}`; // (lane p-reach-load) this module's own registry (callbackCapture)
       let unitSlot = '__lean_units'; while (src.includes(unitSlot)) unitSlot += '_';
       // a module whose top level awaits (a script that asks a server, then polls it): the harness reads its units while
       // the body waits at an await, as run.mjs's loader does (lane w9ab). The surface is a function declaration, which the
@@ -638,18 +698,22 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
       // decorators are observed but cannot replace the code being checked
       js = js.replace(/var __decorate = \(this && this\.__decorate\) \|\| function \(decorators, target, key, desc\) \{[\s\S]*?\n\};/,
         'var __decorate = function (decorators, target, key, desc) { var c = arguments.length, r = c < 3 ? target : desc === null ? Object.getOwnPropertyDescriptor(target, key) : desc; for (var i = decorators.length - 1; i >= 0; i--) { var d = decorators[i]; if (d) { if (d.__isFake === true && typeof __lean_decorated === "function") __lean_decorated(d.__fakePath); try { c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key); } catch (e) { if (!(e && e.__isFake)) throw e; } } } return r; };');
-      compiled = { js, unitSlot, awaitFlag, commonjs, wrapper: !!wrapper, sf: ts.createSourceFile(abs, js, ts.ScriptTarget.Latest, true), ...(marked ? { marks: { src, sites, stateName, ranKeys } } : {}) };
+      compiled = { js, unitSlot, awaitFlag, commonjs, wrapper: !!wrapper, ...(cb ? { callbacks: { name: cb.name, units: cb.units } } : {}), sf: ts.createSourceFile(abs, js, ts.ScriptTarget.Latest, true), ...(marked ? { marks: { src, sites, stateName, ranKeys } } : {}) };
       sources.set(abs, compiled);
     }
+    const callbacks = compiled.callbacks ? { units: new Map(compiled.callbacks.units.map((u) => [u.name, { inBody: u.inBody, instances: [] }])), capture(name, fn) { callbacks.units.get(name)?.instances.push(fn); return fn; } } : null;
+    if (callbacks) { callbackRegistry[path.resolve(abs)] = callbacks; ctxGlobal[compiled.callbacks.name] = callbackRegistry; } // assigned, never read first: the sandbox answers a name it lacks with a handle
     if (compiled.marks) { noteSource(abs, compiled.marks.src); env.siteState.files[abs] = compiled.marks.sites; ctxGlobal[compiled.marks.stateName] = env.siteState; if (compiled.marks.ranKeys?.length) { env.siteState.ran ??= new Set(); (env.siteState.fnKeys ??= new Map()).set(path.resolve(abs), new Set(compiled.marks.ranKeys)); } } // the marks' state on this load's sandbox; the members each statement calls (called.mjs)
     if (compiled.wrapper) noteWorld(env, 'loader', '__dirname', 'load', 'repository');
     noteGuards(abs, activeReading, virtualFiles.has(abs) ? null : env.environmentDid); // (lane w9dl) a compiled file's guards on this load's record
-    const mod = new vm.SourceTextModule(compiled.js, {
-      context: host.ctx, identifier: abs, ...codeCacheOf(compiled), // (lane hs-pre-unit) V8's code cache of the module's text from its first load
+    const absent = absentExports.get(path.resolve(abs)); // (lane p-reach-load) the names its importers bind that it lacks, under a runner that links by property
+    const mod = new vm.SourceTextModule(absent ? `${compiled.js}\n${[...absent].map((n) => `export var ${n};`).join('\n')}\n` : compiled.js, {
+      context: host.ctx, identifier: abs, ...(absent ? {} : codeCacheOf(compiled)), // (lane hs-pre-unit) V8's code cache of the module's text from its first load
       initializeImportMeta(meta) {
         meta.url = pathToFileURL(abs).href;
         if (!broken('hs-meta-paths')) { meta.filename = abs; meta.dirname = path.dirname(abs); } // (lane hs-cov-load, design/hs-cov-load.md rule M) the file's path and folder, as Node (20.11 on) and the test runners give a file module
-        Object.defineProperty(meta, 'env', { get() { throw new LoadFailure(new Error(`import.meta.env is build-injected in ${abs}`), { environmentClass: 'build-injected env' }); } });
+        const runnerEnv = metaEnvOf(activeReading, ctxGlobal); // (lane p-reach-load) the runner's import.meta.env, where it has one
+        Object.defineProperty(meta, 'env', { get() { if (runnerEnv) return runnerEnv; throw new LoadFailure(new Error(`import.meta.env is build-injected in ${abs}`), { environmentClass: 'build-injected env' }); } });
       },
       async importModuleDynamically(specifier) {
         if (env.loading) env.dynamicAtLoad = (env.dynamicAtLoad ?? 0) + 1; else env.dynamicCalls = (env.dynamicCalls ?? 0) + 1; // (lane hs-newunit-world3) a dynamic import that ran, at load or in the call (callHits, withDriveReach)
@@ -665,7 +729,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
         return dep;
       },
     });
-    mod.leanSource = compiled.sf; mod.leanUnitSlot = compiled.unitSlot; mod.leanAwaitFlag = compiled.awaitFlag; mod.leanCommonJs = compiled.commonjs; keepCodeCache(compiled, mod);
+    mod.leanCallbacks = callbacks; mod.leanSource = compiled.sf; mod.leanUnitSlot = compiled.unitSlot; mod.leanAwaitFlag = compiled.awaitFlag; mod.leanCommonJs = compiled.commonjs; if (!absent) keepCodeCache(compiled, mod);
     cache.set(abs, mod); return mod;
   }
   async function link(specifier, referencing) {
@@ -774,7 +838,8 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
     for (let pass = 0; ; pass++) { // one pass per free name the world answers (FREE_PASSES at most), as run.mjs loadDefining
     phase = 'link';
     const mod = moduleFor(file);
-    await mod.link(link); // the Node linker checks actual local exports, including re-export chains and cycles
+    try { await mod.link(link); } // the Node linker checks actual local exports, including re-export chains and cycles
+    catch (error) { const at = pass < ABSENT_PASSES ? absentExport(error, edges, activeReading) : null; if (!at) throw error; (absentExports.get(at.target) ?? absentExports.set(at.target, new Set()).get(at.target)).add(at.name); cache.clear(); edges.length = 0; env.trace.length = traceMark; env.pending.length = pendingMark; if (env.loadAnswers) env.loadAnswers.length = 0; continue; }
     phase = 'evaluation';
     // (lane w9bg) a script's body observed as its unit's run (scriptCases): the world answers it as it answers a call,
     // every request entered among the answers, the body awaited until it settles or waits on work no turn runs
@@ -801,6 +866,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
     const slot = mod.namespace[mod.leanUnitSlot];
     const loadTrace = env.trace.slice(environmentMark); // (lane w9dj) the module's own load, past the environment's install
     const out = { exports: { ...mod.namespace, __lean_units: typeof slot === 'function' ? slot() : slot }, fakes: [...fakeNames], loadTrace, decorated: env.decorated ?? null, graph: [...cache.keys()], links, kinds, environmentEntries: environmentMark, runner, held: () => heldBindings(cache), modelled: loadTrace.filter((t) => env.fakeModels?.byPath.get(t.path)).map((t) => t.path), /* (lane w9cq) read off the models' memo of the load's own lookups: env.modelOf would make a model the load never made */ loadAnswers: env.loadAnswers ?? [], heldGlobals: [...heldGlobals], ...(body ? { body } : {}) };
+    if (mod.leanCallbacks) (env.callbackUnits ??= new Map()).set(out.exports, mod.leanCallbacks);
     // (lane hs-load-closers-2, design/hs-load-closers-2-call-links.md) every package the loader has linked by name so far,
     // read after a call: a module the call imports dynamically links its packages then (importModuleDynamically, link)
     Object.defineProperty(out, 'linked', { value: () => [...fakeNames], enumerable: false });
