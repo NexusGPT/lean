@@ -1,0 +1,5 @@
+{
+ "why": "The limit of design/static-field-load.md where it must not call a difference: Command's `static description` is rewritten as a concatenation of the same text. The edit is the module unit's (a static initializer runs at the class's definition) and the class's static values read the same on both sides: PASS-bounded.",
+ "prOnly": true,
+ "pr": { "rows": [ { "file": "index.ts", "unit": "(module)", "verdict": "PASS-bounded" } ] }
+}

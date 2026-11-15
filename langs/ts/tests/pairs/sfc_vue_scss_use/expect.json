@@ -1,0 +1,25 @@
+{
+ "why": "Lane p-components (component-stylesheet): a scss module block whose `@use './tokens'` the side's own files hold; `padding: t.$gap` -> `t.$gap * 2` compiles to 4px -> 8px: a WITNESS on the ledger row naming the selector, the property and both values (the nested `&:hover` rule the same).",
+ "prOnly": true,
+ "pr": {
+  "link": {
+   "node_modules": "LEAN_COMPONENT_MODULES"
+  },
+  "rows": [],
+  "coverages": [
+   {
+    "file": "src/Panel.vue",
+    "coverage": "unassigned:component style",
+    "verdict": "WITNESS",
+    "reason": "\\.panel \\{ padding: 4px -> 8px \\}; every other rule the same"
+   }
+  ],
+  "artifacts": [],
+  "absent": [
+   {
+    "file": "src/Panel.vue",
+    "unit": "default.setup"
+   }
+  ]
+ }
+}

@@ -1,0 +1,44 @@
+{
+ "why": "lane p-runner-fail (design/runner-lacks.md, loadsLacking). An added module imports an installed package (`host-client`) whose own load requires, two files down (lib/main.js -> ./parts -> require('host-kit')), a module no install holds (as vscode-languageclient requires `vscode`). The runner loads the installed package through Node, outside its mocks: the import of the unit fails (`Cannot find module 'host-kit'`) whatever mock of host-kit the test writes. Every test of the unit now mocks host-client too. `safe-client` requires host-kit only inside a try and inside a function: no load failure, not mocked. LEAN_BREAK=runner-lacks-required: host-client not mocked, as before.",
+ "prOnly": true,
+ "pr": {
+  "project": "tsconfig.json",
+  "rows": [
+   {
+    "file": "limits.ts",
+    "unit": "slug",
+    "verdict": "NEW",
+    "records": [
+     {
+      "kind": "new:proposed-test",
+      "dialect": "vitest",
+      "textHas": [
+       "vi.mock(\"host-client\", () => {",
+       "import { slug } from './limits';"
+      ],
+      "textLacks": [
+       "vi.mock(\"safe-client\""
+      ]
+     }
+    ]
+   },
+   {
+    "file": "limits.ts",
+    "unit": "(module)",
+    "verdict": "NEW",
+    "records": [
+     {
+      "kind": "new:proposed-test",
+      "dialect": "vitest",
+      "textHas": [
+       "vi.mock(\"host-client\", () => {"
+      ],
+      "textLacks": [
+       "vi.mock(\"safe-client\""
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

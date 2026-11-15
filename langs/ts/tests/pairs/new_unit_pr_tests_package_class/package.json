@@ -1,0 +1,1 @@
+{ "name": "lean-new-unit-pr-tests-package-class", "private": true, "dependencies": { "service-errors": "1.0.0" }, "devDependencies": { "vitest": "^2.0.0" } }

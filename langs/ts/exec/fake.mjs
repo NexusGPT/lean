@@ -33,6 +33,18 @@ import { callsMember } from './called.mjs';
 import { broken } from '../break.mjs';
 
 export class BudgetError extends Error {}
+// (lane m-tail-proof, design/load-trace-guard.md) the count guard of the environment's trace: TRACE_GUARD operations of a
+// unit's run (a run that asks the world without end stops there); while the module unit's own load runs (its observation
+// is the load: `wholeLoad`, set by exec/run.mjs observeModule), LOAD_TRACE_GUARD. A load is one
+// evaluation of the module's top level, bounded by the load's own time bound; a module that walks a data table at load
+// and calls an imported function on each row (a catalog of 12,300 models filtered by a package's predicate: 24,600
+// operations) is finite work, and stopping it at the run's count left the module unread. LEAN_BREAK=load-trace-guard:
+// the run's count while loading too, as before
+export const TRACE_GUARD = 20000, LOAD_TRACE_GUARD = 200000;
+// the entries a load recorded: past the load, a run's own operations are counted without the load's still on the trace
+// (a continuation the load armed, a unit's call before the trace is emptied), so a load past TRACE_GUARD never stops
+// the first request after it
+const loadEntries = new WeakSet();
 // (lane w9ep, design/w9ep-fake-fidelity.md) A handle of the world handed to a platform function at a position the
 // platform declares a primitive (a model's `params`, exec/fakes/common.mjs entries: `path.dirname(p: string)`) stands for a
 // value of that kind, as the world that made it holds one there: a string is the handle's own string (its seeded
@@ -142,6 +154,7 @@ export class Environment {
     this.cache = new Map(); // path -> fake, so the same handle is one handle
     this.calls = new Map(); // path -> number of calls so far
     this.loading = false;   // true while modules load: every answer is a handle
+    this.wholeLoad = false; // (design/load-trace-guard.md) the module unit's observation, whose load is the whole run: its load takes LOAD_TRACE_GUARD
     this.clockSeed = null;  // (lane w9ff) the seed the clock's stream was made from
     this.loadSeed = null;   // (lane w9ff, design/w9ff-load-seed.md) when set, the seed the load's answers draw from: the writer's draws load a unit's module under one seed per unit, so every case shares the load a test sets
     this.cbDepth = 0;       // nesting of callbacks the environment is running
@@ -163,6 +176,7 @@ export class Environment {
     this.clockMillis = (this.clockMillis ?? (this.drawSeed >>> 0) % 1000000) + 1 + Math.floor(step * 17);
     this.record(op, path, args.map((x) => render(x)));
     if (this.answers && !this.loading && !broken('new-test-world')) this.answers.push({ op, path, args: args.map((x) => render(x)), clock: this.clockMillis, ...driveTag(this) }); // (lane w9al) the instant handed, before the reader's epoch
+    else if (this.loading && this.loadAnswers) this.loadAnswers.push({ op, path, clock: this.clockMillis }); // (lane p-load-world, design/load-clock.md) the instant a read of the clock at load took (new-unit.mjs loadAsk)
     return this.clockMillis;
   }
   // (lane hs-render-pure, design/hs-render-pure.md) the clock is the world's: two renders from the same state render at
@@ -333,8 +347,18 @@ export class Environment {
   record(op, path, args) {
     pastDeadline(this);
     if (isRendering()) return; // (lane hs-render-requests) a render's own reach into a fake is no request
-    this.trace.push(withSite({ op, path, args: args ?? [], ...(this.linking ? { link: true } : {}) }, this.siteState?.current?.site)); // (lane w9dj) `link`: the linker's read (new-unit.mjs fake: a synthetic module's exports read at link), never the program's
-    if (this.trace.length > 20000) throw new BudgetError('more than 20000 environment operations');
+    const entry = withSite({ op, path, args: args ?? [], ...(this.linking ? { link: true } : {}), ...(this.loadDrive ? { drive: true } : {}) }, this.siteState?.current?.site); this.trace.push(entry); // (lane p-load-world) `drive`: a request of a function lean's fake ran while the module loaded // (lane w9dj) `link`: the linker's read (new-unit.mjs fake: a synthetic module's exports read at link), never the program's
+    if (this.loading && this.wholeLoad) loadEntries.add(entry);
+    if (this.trace.length > TRACE_GUARD) this.traceGuard();
+  }
+  // (design/load-trace-guard.md) the trace past TRACE_GUARD: while loading, the load's own guard; else the run's operations,
+  // the load's entries still on the trace set aside (counted once per trace: again when it was emptied or cut)
+  traceGuard() {
+    if (broken('load-trace-guard')) throw new BudgetError(`more than ${TRACE_GUARD} environment operations`);
+    if (this.loading && this.wholeLoad) { if (this.trace.length > LOAD_TRACE_GUARD) throw new BudgetError(`more than ${LOAD_TRACE_GUARD} environment operations`); return; }
+    let c = this.loadCount;
+    if (!c || this.trace.length < c.len || this.trace[0] !== c.first) c = this.loadCount = { len: this.trace.length, first: this.trace[0], n: this.trace.reduce((k, e) => k + (loadEntries.has(e) ? 1 : 0), 0) };
+    if (this.trace.length - c.n > TRACE_GUARD) throw new BudgetError(`more than ${TRACE_GUARD} environment operations`);
   }
   primitive(kind, path) {
     pastDeadline(this);
@@ -356,6 +380,7 @@ export class Environment {
     // while a module loads (schemas, decorators, constants), and for a module's own members, the answer is always
     // a handle: varied answers are for what the unit itself asks at run time
     { const v = this.meetOf(path); if (v !== undefined) { this.cache.set(path, v); if (!isReading()) this.answered.push({ path, kind: worldKind(v) }); (this.untyped ??= new Set()).add(path); return v; } } // (lane hs-writer-meets) a read the unit compares with a value, on the writer's draws: that value (meetOf), a callback handle's member too
+    if (!this.loading && path.startsWith('module:') && !path.includes('(') && !broken('module-state-answers')) return this.moduleState(path); // (p-reach-guards, design/module-state-answers.md)
     if (this.loading || (path.startsWith('module:') && !path.includes('('))) return this.fake(path);
     if (path.startsWith('drive#')) return this.drawn(path); // a read through a drive's argument draws like the argument
     const leaf = (depthOf(path) > FAKE_DEPTH || pathSize(path) > FAKE_PATH) && !broken('fake-finite-depth'); // (lane w9bs) a fake tree is finite, as its lists are (listSize): past FAKE_DEPTH reads a member is a leaf (null), on every input, so a walk along the world's links (`n = n.parentNode || n.host`) ends there, not at the path budget
@@ -384,6 +409,23 @@ export class Environment {
   // `ref:<path>`, an object met in a lookup): the handle made there (an input's, the receiver's, an answer's), the same
   // object the unit holds; a path the run has not answered yet takes a handle of its own
   held(p) { return this.cache.has(p) ? this.cache.get(p) : this.fake(p); }
+  // (p-reach-guards, design/module-state-answers.md) a member of a module lean answers (`module:<spec>.<name>`, deeper
+  // `module:shared/Internals.default.T.gesture`) read while the unit runs is that module's state or its build flag
+  // (`disableLegacyMode`, `Internals.T` a transition or null): a handle, as before, on every draw; and a world answer
+  // the search may set (`untyped`, `answered`; a recipe's world edits and world-kind sets apply), so a gate on it
+  // (`transition !== null`, `if (transition.gesture) throw`) takes its other outcome by the meets and the world search.
+  // A member the running statement calls stays a handle. LEAN_BREAK=module-state-answers: a handle the search never sets
+  moduleState(path) {
+    let v = this.fake(path);
+    if (this.calledHere(path)) return v;
+    const set = this.worldSet?.get(path);
+    if (set !== undefined) v = set === 'fake' ? v : set.startsWith('ref:') ? this.held(set.slice(4)) : set.startsWith('lit:') ? JSON.parse(set.slice(4)) : set.startsWith('num:') ? Number(set.slice(4)) : set.startsWith('cls:') ? classAnswer(this, set.slice(4)) : (WORLD_VALUES[set] ?? (() => v))();
+    v = this.edited(path, v);
+    this.cache.set(path, v);
+    if (!isReading()) this.answered.push({ path, kind: worldKind(v) });
+    (this.untyped ??= new Set()).add(path);
+    return v;
+  }
   // (lane hs-reach-chains, design/hs-reach-chains.md) a member of a handle under a symbol key that is no protocol of the
   // language (not one of Symbol's own: `Symbol.iterator`, `Symbol.toPrimitive`, ...) is the program's own state behind a
   // key its module made (`event[event_symbol]`, a stream's `dest[kState]`): a member read like a named one, the world's
@@ -538,7 +580,8 @@ export class Environment {
         // called with a real function first (a class or member decorator, a wrapper): the callee keeps what it was
         // given, so the result is undefined and the decorated class stays the class
         if (env.loading && args.length && typeof args[0] === 'function' && !args[0].__isFake) { // a wrapper or a decorator run while the module loads
-          for (const a of args) if (typeof a === 'function' && !a.__isFake && a.length <= 2 && !/^class\s/.test(Function.prototype.toString.call(a))) { try { const r = a(env.fake(`${path}#cb.arg0`), env.fake(`${path}#cb.arg1`)); if (r && typeof r.then === 'function') r.catch(() => {}); } catch (e) { env.record('callback-throw', path, [String(e && e.message)]); } }
+          env.loadDrive = (env.loadDrive ?? 0) + 1; // (lane p-load-world, design/load-drives.md) what the functions run here request is lean's drive, tagged on the trace (record `drive`)
+          try { for (const a of args) if (typeof a === 'function' && !a.__isFake && a.length <= 2 && !/^class\s/.test(Function.prototype.toString.call(a))) { try { const r = a(env.fake(`${path}#cb.arg0`), env.fake(`${path}#cb.arg1`)); if (r && typeof r.then === 'function') r.catch(() => {}); } catch (e) { env.record('callback-throw', path, [String(e && e.message)]); } } } finally { env.loadDrive--; }
           // the result is a callable fake: a decorator factory's product can be applied by __param, and the loader's
           // own __decorate never lets a decorator's result replace the class
         }

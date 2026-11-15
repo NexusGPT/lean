@@ -1,5 +1,5 @@
 {
- "why": "Lane hs-components: a style-only edit (overflow-x auto -> hidden) emits no JavaScript, yet the page looks different: the edit keeps a reason of its own (unassigned:component style, ASK), never a PASS, and no unit row (the emitted module is the same).",
+ "why": "Lane hs-components, then lane p-components (component-stylesheet): a style-only edit (overflow-x auto -> hidden) emits no JavaScript, yet the page looks different: the two stylesheets the compiler emits differ at `.panel { overflow-x }`, so the ledger row is a WITNESS naming both values (no unit row: the emitted module is the same); never a PASS. Under LEAN_BREAK=component-stylesheet it is `component style` ASK, as before the lane.",
  "prOnly": true,
  "pr": {
   "link": {
@@ -16,7 +16,8 @@
    {
     "file": "src/Panel.vue",
     "coverage": "unassigned:component style",
-    "verdict": "ASK"
+    "verdict": "WITNESS",
+    "reason": "\\.panel \\{ overflow-x: auto -> hidden \\}"
    }
   ],
   "noPass": [

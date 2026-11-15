@@ -1,0 +1,6 @@
+{
+  "why": "(lane p-pr-tests, design/pr-quiet-faults.md) a pull request's test sets up through a package the checkout lacks before it calls the unit: under the runner model no seeded fault ends the set-up, so the test's run reaches the unit (new:pr-tests reached); before, one of the 40 calls drew lean's fault, the hook threw and the unit was never reached (LEAN_BREAK=pr-quiet-faults)",
+  "candidateOnly": [
+    { "file": "candidate.ts", "unit": "total", "verdict": "NEW", "inputs": 30, "tests": ["candidate.test.ts"], "records": [ { "kind": "new:pr-tests", "files": [ { "file": "candidate.test.ts", "named": 1, "reached": 1, "passed": 1 } ] } ] }
+  ]
+}

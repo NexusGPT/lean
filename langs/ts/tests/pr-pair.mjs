@@ -167,9 +167,10 @@ export async function prPair(dir, { tmp, env = {}, worktree = true } = {}) {
   }
   // (lane hs-components) `coverages: [{ file, coverage, verdict? }]`: a row of the file with that coverage (and verdict;
   // `null` for an inert row) exists; `noPass: [file]`: no row of the file says PASS of any kind
+  // (lane p-components) `reason`: a pattern the row's reason holds (`why`: one its `why` holds)
   for (const want of exp.coverages ?? []) {
-    const got = rows.filter((x) => x.file === want.file && x.coverage === want.coverage);
-    results.push({ check: `pr ${want.file} a row ${want.coverage}${want.verdict !== undefined ? ' ' + want.verdict : ''}`, ok: got.some((x) => want.verdict === undefined || (x.verdict ?? null) === want.verdict), detail: rows.filter((x) => x.file === want.file).map((x) => `${x.unit}: ${x.verdict} ${x.coverage}`).join(' | ').slice(0, 400) || 'no row' });
+    const got = rows.filter((x) => x.file === want.file && x.coverage === want.coverage && (want.reason === undefined || new RegExp(want.reason).test(x.reason ?? '')) && (want.why === undefined || new RegExp(want.why).test(x.why ?? '')));
+    results.push({ check: `pr ${want.file} a row ${want.coverage}${want.verdict !== undefined ? ' ' + want.verdict : ''}${want.reason !== undefined ? ' /' + want.reason + '/' : ''}${want.why !== undefined ? ' why /' + want.why + '/' : ''}`, ok: got.some((x) => want.verdict === undefined || (x.verdict ?? null) === want.verdict), detail: rows.filter((x) => x.file === want.file).map((x) => `${x.unit}: ${x.verdict} ${x.coverage}`).join(' | ').slice(0, 400) || 'no row' });
   }
   for (const file of exp.noPass ?? []) {
     const bad = rows.filter((x) => x.file === file && /^PASS/.test(x.verdict ?? ''));

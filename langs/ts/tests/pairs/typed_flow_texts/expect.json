@@ -1,0 +1,10 @@
+{
+ "why": "design/typed-flow-texts.md. index.js (a Flow file) makes an opaque type plain: `export opaque type Id = string` -> `export type Id = string`. typed.mjs parses the texts it is handed as they are, while every other file of its programs is read Flow-stripped (common.mjs sourceText): the opaque form parsed as code on the parent, the plain one erased on the head, and the types unit was ASK 'the emitted JavaScript differs'. Handed stripped, both sides emit the same: PASS-typed. count.js changes the same type and the function's code: inc is not PASS-typed (the control). LEAN_BREAK=typed-flow-texts: index.js's types unit ASK, as before.",
+ "prOnly": true,
+ "pr": {
+  "rows": [
+   { "file": "index.js", "unit": "(types)", "verdict": "PASS-typed" },
+   { "file": "count.js", "unit": "inc", "notVerdict": "PASS-typed" }
+  ]
+ }
+}

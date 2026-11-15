@@ -1,0 +1,8 @@
+{
+  "why": "(lane hs-newunit-world4, design/hs-newunit-world4.md) a PR test asserts the throw of a package's error class the checkout lacks: lean's instance made by `new` of the class's fake is of that class under the runner model, read by the paths (no request); before, `instanceof` on the fake answered false and the run read as the world's (LEAN_BREAK=hs-newunit-world4-made-class)",
+  "candidateOnly": [
+    { "file": "candidate.ts", "unit": "requireName", "verdict": "NEW", "inputs": 30, "tests": ["candidate.test.ts"], "absent": ["new:test", "new:coverage"] },
+    { "file": "candidate.ts", "unit": "loadName", "verdict": "NEW", "inputs": 30, "tests": ["candidate.test.ts"], "absent": ["new:test", "new:coverage"] },
+    { "file": "candidate.ts", "unit": "requireId", "verdict": "NEW", "inputs": 30, "tests": ["candidate.test.ts"], "records": [ { "kind": "new:test", "file": "candidate.test.ts", "test": "ids > an empty id is not found" } ] }
+  ]
+}

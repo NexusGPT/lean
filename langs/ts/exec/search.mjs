@@ -52,6 +52,24 @@ export function branchTable(sf) {
   return out;
 }
 
+// (lane m-hard-ask, design/head-entry.md) the functions of the two versions whose declaration head changed where it runs
+// at the call: each unit of topLevelFunctions present on both sides, its head read as the text of what binds at the call
+// (per parameter: a rest's `...`, the name or pattern, `=` and the default, a constructor parameter's property
+// modifiers; the function's `async` and `*`), never its types. { P, C }: the original nodes' keys on each side
+export function headChanges(sfP, sfC) {
+  const out = { P: new Set(), C: new Set() };
+  if (broken('head-entry') || !sfP || !sfC) return out;
+  const PARAM_MODS = new Set([ts.SyntaxKind.PublicKeyword, ts.SyntaxKind.PrivateKeyword, ts.SyntaxKind.ProtectedKeyword, ts.SyntaxKind.ReadonlyKeyword]);
+  const flat = (t) => t.replace(/\s+/g, ' ').trim();
+  const headOf = (n, sf) => { if (!n || !n.parameters) return null; const ctor = ts.isConstructorDeclaration(n); return JSON.stringify([(n.modifiers ?? []).some((m) => m.kind === ts.SyntaxKind.AsyncKeyword), !!n.asteriskToken, n.parameters.map((p) => `${ctor ? (p.modifiers ?? []).filter((m) => PARAM_MODS.has(m.kind)).map((m) => m.getText(sf)).join(' ') : ''}|${p.dotDotDotToken ? '...' : ''}${flat(p.name.getText(sf))}${p.initializer ? `=${flat(p.initializer.getText(sf))}` : ''}`)]); };
+  const uP = topLevelFunctions(sfP), uC = topLevelFunctions(sfC);
+  for (const [k, u] of uC) {
+    const v = uP.get(k); if (!v) continue;
+    const nC = u.node ?? u.fn, nP = v.node ?? v.fn, hC = headOf(nC, sfC), hP = headOf(nP, sfP);
+    if (hC !== null && hP !== null && hC !== hP) { out.C.add(`${nC.pos}:${nC.end}:${nC.kind}`); out.P.add(`${nP.pos}:${nP.end}:${nP.kind}`); }
+  }
+  return out;
+}
 // ----- the changed statements (design/w9i-reach.md): the statements of a file a changed line falls in -----
 // A statement's own text is its text less the statements nested in it (through blocks and function bodies); a statement
 // is changed when a changed line holds a character of its own text. Each changed statement has the point whose
@@ -62,7 +80,7 @@ export function branchTable(sf) {
 // have no point and are never a target. The key is the original node's, as for the branches
 const keyOf = (n) => `${n.pos}:${n.end}:${n.kind}`;
 const transparent = (n) => ts.isBlock(n) || ts.isFunctionDeclaration(n) || ts.isClassDeclaration(n) || ts.isModuleBlock(n);
-export function reachTable(sf, changed, table = branchTable(sf)) {
+export function reachTable(sf, changed, table = branchTable(sf), headKeys = null) { // headKeys (design/head-entry.md): the functions whose runtime head changed
   const text = sf.text, lineOf = (pos) => sf.getLineAndCharacterOfPosition(pos).line + 1;
   const branchAt = new Map(table.map((e) => [e.key, e.k]));
   const out = [];
@@ -94,6 +112,43 @@ export function reachTable(sf, changed, table = branchTable(sf)) {
     ts.forEachChild(n, visit);
   };
   visit(sf);
+  // (lane m-hard-ask, design/head-entry.md) a function whose declaration head changed where it runs (`headKeys`, read
+  // across both versions by headChanges: a parameter's binding, its name or pattern, a default, a rest `...`, a
+  // constructor's parameter property modifier, the `async` keyword, a generator's `*`; a type annotation, `export`, a
+  // decorator and a method's accessibility word run nothing at the call) on a line of the change. Such a change acts when
+  // the call enters the body, before any statement of it, so it
+  // is a changed statement whose point is the body's first statement with a point (through a leading block or try):
+  // completed when that statement completes. Skipped when that statement is itself a target (its probe already says the
+  // call got there). Before, such a change held no statement (`targets 0`) and reach-row.mjs turned the row ASK
+  // "the change holds no statement lane B marks" whatever the runs did. LEAN_BREAK=head-entry: none
+  if (!broken('head-entry') && headKeys?.size) {
+    const taken = new Set(out.map((r) => r.at).filter(Boolean));
+    const touched = (a, b) => { for (let p = a; p < b; p++) if (!/\s/.test(text[p]) && changed.has(lineOf(p))) return true; return false; };
+    const runsIn = (n) => !!headKeys && headKeys.has(keyOf(n)) && touched(n.getStart(sf), n.body.getStart(sf));
+    const firstPoint = (sts) => { for (const st of sts) { if (ts.isBlock(st)) { const x = firstPoint(st.statements); if (x) return x; continue; } if (ts.isTryStatement(st)) { const x = firstPoint(st.tryBlock.statements); if (x) return x; continue; } return st; } return null; };
+    const pointAt = (st) => {
+      if (ts.isExpressionStatement(st)) return ts.isCallExpression(st.expression) && st.expression.expression.kind === ts.SyntaxKind.SuperKeyword ? null : { probe: 'expression', at: keyOf(st) };
+      if (ts.isReturnStatement(st) || ts.isThrowStatement(st) || ts.isSwitchStatement(st) || ts.isForOfStatement(st) || ts.isForInStatement(st)) return { probe: 'expression', at: keyOf(st) };
+      if (ts.isVariableStatement(st)) return st.modifiers?.some((m) => m.kind === ts.SyntaxKind.DeclareKeyword) || [ts.NodeFlags.Using, ts.NodeFlags.AwaitUsing].includes(st.declarationList.flags & ts.NodeFlags.BlockScoped) ? null : { probe: 'declaration', at: keyOf(st) };
+      if ((ts.isIfStatement(st) || ts.isWhileStatement(st) || ts.isDoStatement(st) || (ts.isForStatement(st) && st.condition)) && branchAt.has(keyOf(st))) return { probe: 'branch', branch: branchAt.get(keyOf(st)) };
+      return null;
+    };
+    const heads = (n) => {
+      if ((ts.isFunctionDeclaration(n) || ts.isMethodDeclaration(n) || ts.isConstructorDeclaration(n) || ts.isFunctionExpression(n) || ts.isArrowFunction(n) || ts.isGetAccessorDeclaration(n) || ts.isSetAccessorDeclaration(n)) && n.body && ts.isBlock(n.body) && runsIn(n)) {
+        const st = firstPoint(n.body.statements), point = st ? pointAt(st) : null;
+        if (point && !(point.at && taken.has(point.at)) && !out.some((r) => r.probe === 'branch' && point.probe === 'branch' && r.branch === point.branch)) {
+          const start = st.getStart(sf);
+          // changedOwn empty: the target counts in the reach record and belongs to no hunk, so a witness is attributed to a
+          // hunk by the edit's own statements as before (design/hs-signature-pair.md: a changed signature is an input map,
+          // not the hunk a witness stands at; tests/hs-signature-pair.mjs part 2)
+          out.push({ id: out.length, ...point, start, end: st.end, line: lineOf(start), endLine: lineOf(st.end), text: text.slice(start, st.end).slice(0, 80), changedOwn: [], head: true });
+          if (point.at) taken.add(point.at);
+        }
+      }
+      ts.forEachChild(n, heads);
+    };
+    heads(sf);
+  }
   return out;
 }
 
@@ -291,7 +346,7 @@ export function unitBranches(sf, unit, table, changed, reach = [], guards = fals
     seek(node);
   }
   const testNodes = [...condNodes, ...valueNodes];
-  return { targets, owned, statements, loops: loopsOf(sf, node, changed), literals: { strings: [...strings], numbers: [...numbers], near: { strings: [...near.strings], numbers: [...near.numbers], inner: [...inner], truths: truthKeys(testNodes), owns: ownKeys(testNodes), members: comparedMembers(testNodes, node, sf, { strings: [...near.strings], numbers: [...near.numbers] }), classes: classTests(condNodes, node), pairs: readRelations(condNodes, node, sf) } } };
+  return { targets, owned, statements, loops: loopsOf(sf, node, changed), literals: { strings: [...strings], numbers: [...numbers], near: { strings: [...near.strings], numbers: [...near.numbers], inner: [...inner], truths: truthKeys(testNodes), owns: ownKeys(testNodes), members: comparedMembers(testNodes, node, sf, { strings: [...near.strings], numbers: [...near.numbers] }), classes: classTests(condNodes, node), pairs: readRelations(condNodes, node, sf), bits: bitTests(condNodes, node) } } };
 }
 // (lane hs-guard-shapes, design/hs-guard-shapes-class-answers.md) the class tests of the target conditions: `x
 // instanceof C`, `x.constructor === C` (`!==`, `==`, `!=`), C a name or a chain of names. Each as { key, cls }: `key`
@@ -344,6 +399,35 @@ export function classChanges(answered, classes) {
     const k = pathKey(p);
     for (const t of classes) if (t.key !== undefined && t.key === k && out.length < CLASS_PER_RUN && !out.some((c) => c.at[1] === p && c.value === `cls:${t.cls}`)) out.push({ at: ['world', p], op: 'world-kind', value: `cls:${t.cls}`, tier: MEET_TIER, guard: true });
   }
+  return out;
+}
+// (lane m-hard-ask, design/bit-tests.md) the flag tests of the target conditions: a bitwise `a & b` (`&=`) a target
+// condition holds, or one a local it reads holds in its declaration or an assignment in the unit (`const isIndex = usage
+// & Flags.INDEX; ... if (isIndex && isStorage)`), READ_HOPS deep. The test is true only on a bit both sides share,
+// and the flag side is most often a constant the unit does not write as a literal (a host's or a module's flag table), so
+// no literal of the unit, no boundary and no compared value meets it. Each non-literal side is followed to what it reads
+// (subjectsOf: a parameter by its index, a member by its name): `{ param }` or `{ key }`, BIT_TESTS at most. changesOf
+// `bits` sets such a leaf to every bit (BIT_VALUES), as a meet change. Syntax only. LEAN_BREAK=bit-tests: none
+export const BIT_ALL = 0x7fffffff, BIT_VALUES = [-1, BIT_ALL], BIT_TESTS = 8; // every bit (ToInt32 all ones), and every bit but the sign (a leaf a test also needs positive)
+export function bitTests(conds, unitNode) {
+  if (broken('bit-tests') || !conds.length || !unitNode) return [];
+  const params = new Map(); (unitNode.parameters ?? []).forEach((p, i) => { if (ts.isIdentifier(p.name)) params.set(p.name.text, i); });
+  const out = [], add = (t) => { if (out.length < BIT_TESTS && !out.some((x) => x.param === t.param && x.key === t.key)) out.push(t); };
+  const isBitAnd = (n) => ts.isBinaryExpression(n) && (n.operatorToken.kind === ts.SyntaxKind.AmpersandToken || n.operatorToken.kind === ts.SyntaxKind.AmpersandEqualsToken);
+  const bits = (e) => { const f = (n) => { if (isBitAnd(n)) for (const x of [n.left, n.right]) if (literalOf(x) === undefined) for (const t of subjectsOf(x, unitNode, params)) if (t.param !== undefined || (t.key !== undefined && !SKIP_MEMBERS.has(t.key))) add(t.param !== undefined ? { param: t.param } : { key: t.key }); if (!ts.isFunctionLike(n)) ts.forEachChild(n, f); }; f(e); };
+  const names = (e) => { const acc = new Set(); const f = (n) => { if (ts.isIdentifier(n) && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n)) acc.add(n.text); if (!ts.isFunctionLike(n)) ts.forEachChild(n, f); }; f(e); return acc; };
+  const seen = new Set();
+  const follow = (name, d) => {
+    if (d > READ_HOPS || seen.has(name) || params.has(name)) return;
+    seen.add(name);
+    const holds = (n) => {
+      const init = ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === name ? n.initializer : ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(n.left) && n.left.text === name ? n.right : null;
+      if (init) { bits(init); for (const x of names(init)) follow(x, d + 1); }
+      if (n === unitNode || !ts.isFunctionLike(n)) ts.forEachChild(n, holds);
+    };
+    holds(unitNode);
+  };
+  for (const c of conds) { bits(c); for (const x of names(c)) follow(x, 1); }
   return out;
 }
 // (lane hs-guard-shapes, design/hs-guard-shapes-own-keys.md) the keys a target condition tests an object for owning: an
@@ -654,9 +738,9 @@ export function loopsOf(sf, node, changed) {
 // is probed only inside a top-level function a changed line falls in (or when it touches one): an unchanged callee's
 // conditions are no target of any unit, and a probe in its loops is time
 const sideFiles = new Map();
-function sideProbes(file, tag, sf, changed, reach, index = null, calleeSpans = []) {
+function sideProbes(file, tag, sf, changed, reach, index = null, calleeSpans = [], headKeys = null) {
   const table = branchTable(sf);
-  const statements = reach ? reachTable(sf, changed, table) : [];
+  const statements = reach ? reachTable(sf, changed, table, headKeys) : [];
   const side = tag === 'P' ? 'parent' : 'candidate';
   const reachHunks = index ? statements.map((r) => index.ofLines(side, r.changedOwn)) : statements.map(() => []); // per changed statement, its hunks (design/w9cw-hunk-witnesses.md)
   const branchHunks = index ? table.map((e) => [...new Set([...index.ofRange(side, e.cond, changed), ...Object.values(e.arms).flatMap((rs) => rs.flatMap((r) => index.ofRange(side, r, changed)))])]) : table.map(() => []); // per branch, the hunks its condition or arms hold
@@ -741,6 +825,11 @@ export function meetTable(sf, spans) {
         // decides it; each operand is probed (`state.mz`) and one the draws made nonzero is met with 0
         if (!broken('w9bm-absorb')) for (const [x, y] of [[n.left, n.right], [n.right, n.left]]) { const lit = unparen(y), e = unparen(x); if (ts.isNumericLiteral(lit) && Number(lit.text) === 0 && ts.isBinaryExpression(e) && ABSORB_OPS.has(e.operatorToken.kind)) out.push({ k: out.length, key: keyOf(e), kind: 'absorb' }); }
       }
+      // (p-reach-guards, design/flag-meets.md) a flag test `usage & GPUBufferUsage.INDEX`, `(f.flags & Update) === NoFlags`,
+      // `const isIndex = usage & INDEX; if (isIndex && !isStorage)`: its result decides a gate wherever it goes; each operand
+      // is held (`state.fl`, `state.fr`) and the result recorded (`state.fe`, run.mjs): flagPairsOf. An `&` an absorb compare
+      // already probes (`(x & F) === 0`) keeps that probe. LEAN_BREAK=flag-meets: none
+      else if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.AmpersandToken && !broken('flag-meets') && !out.some((x) => x.kind === 'absorb' && x.key === keyOf(n))) out.push({ k: out.length, key: keyOf(n), kind: 'flag' });
       // (lane hs-meet-callees) a for-of whose collection the run hands as an empty list: the gates of its body never run;
       // the collection is probed (`state.mo`), the left of `xs ?? []` / `xs || []` (the list the program was handed)
       else if (ts.isForOfStatement(n) && !broken('hs-meet-callees')) { let x = unparen(n.expression); if (ts.isBinaryExpression(x) && [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken].includes(x.operatorToken.kind)) x = unparen(x.left); if (!ts.isArrayLiteralExpression(x)) out.push({ k: out.length, key: keyOf(x), kind: 'loop' }); }
@@ -892,6 +981,7 @@ export function meetMarks(sites, abs, stateName) {
       if (e.kind === 'bound' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('rl', e.k, n.left), n.operatorToken, call('rr', e.k, n.right));
       if (e.kind === 'compare' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('ml', e.k, n.left), n.operatorToken, call('m', e.k, n.right));
       if (e.kind === 'absorb' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('mz', e.k, n.left), n.operatorToken, call('mz', e.k, n.right));
+      if (e.kind === 'flag' && ts.isBinaryExpression(n)) return call('fe', e.k, f.updateBinaryExpression(n, call('fl', e.k, n.left), n.operatorToken, call('fr', e.k, n.right))); // (p-reach-guards, design/flag-meets.md) a flag test: its operands, then its result
       if (e.kind === 'switch' && ts.isSwitchStatement(n)) { let c = 0; const clauses = n.caseBlock.clauses.map((cl) => (ts.isCaseClause(cl) && c++ < SWITCH_CASES ? f.updateCaseClause(cl, call('mc', e.k, cl.expression), cl.statements) : cl)); return f.updateSwitchStatement(n, call('ms', e.k, n.expression), f.updateCaseBlock(n.caseBlock, clauses)); } // (lane hs-planted-reach) a switch's discriminant held, each case's value recorded against it
       if (e.kind === 'loop') return call('mo', e.k, n); // (lane hs-meet-callees) a for-of's collection
       if (e.kind === 'held') return f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(stateName), 'mk'), undefined, [f.createStringLiteral(abs), f.createNumericLiteral(e.k), n, f.createStringLiteral(e.name)]); // (lane hs-meet-callees) an argument's receiver
@@ -1092,7 +1182,7 @@ export function conversionChanges(answered, conversions) {
   for (const { path: p, kind } of answered ?? []) for (const k of conversions.get(pathKey(p)) ?? []) if (k !== kind && out.length < CONVERSIONS_PER_RUN && !out.some((c) => c.at[1] === p && c.value === k)) out.push({ at: ['world', p], op: 'world-kind', value: k, tier: MEET_TIER, meet: true });
   return out;
 }
-export function unblockChanges(answered, threw) {
+export function unblockChanges(answered, threw, deref = null) { // deref: the kind the run's TypeError read a member of ('null', 'undefined'; run.mjs derefOf)
   if (!threw || broken('w9bm-unblock')) return [];
   const out = [];
   for (let i = answered.length - 1; i >= 0 && out.length < UNBLOCK_PER_RUN; i--) {
@@ -1100,12 +1190,48 @@ export function unblockChanges(answered, threw) {
     if (kind === 'fake' || alts) continue; // (lane w9eo) an answer with its own alternatives (a call a catch's try makes) is no stop of the run
     out.push(p.startsWith('fault:') ? { at: ['world', p], op: 'world-kind', value: 'ok', tier: MEET_TIER, unblock: true } : { at: ['world', p], op: 'world-kind', value: 'fake', tier: MEET_TIER, unblock: true });
   }
+  return [...out, ...derefUnblocks(answered, deref, out)];
+}
+// (p-reach-guards, design/deref-unblock.md) a run that stopped at `Cannot read properties of null (reading 'k')` stopped
+// at an answer of that kind, which need not be among the run's last answers: a state cell read into a local
+// (`const finishedWork = pendingFinishedWork`) before four more cells are read is dereferenced after them. The answers
+// of the kind the TypeError names, latest first, DEREF_PER_RUN at most, become handles too (beside the run's last
+// answers, unblockChanges). LEAN_BREAK=deref-unblock: the last answers alone, as before
+export const DEREF_PER_RUN = 3;
+function derefUnblocks(answered, deref, have) {
+  if (!deref || broken('deref-unblock')) return [];
+  const out = [];
+  for (let i = answered.length - 1; i >= 0 && out.length < DEREF_PER_RUN; i--) {
+    const { path: p, kind, alts } = answered[i];
+    if (kind !== deref || alts || p.startsWith('fault:') || have.some((c) => c.at[1] === p) || out.some((c) => c.at[1] === p)) continue;
+    out.push({ at: ['world', p], op: 'world-kind', value: 'fake', tier: MEET_TIER, unblock: true });
+  }
   return out;
 }
 // an operand of a flag or product compared with 0 (meetTable 'absorb'): met with 0 when the draws made it nonzero
 export function absorbPairOf(v) {
   if (isHandle(v)) return { a: undefined, at: String(v.__fakePath), bs: [0] };
   return typeof v === 'number' && v !== 0 && !Number.isNaN(v) ? { a: v, bs: [0] } : null;
+}
+// (p-reach-guards, design/flag-meets.md) the pairs of a flag test `l & r` whose result the run took (meetTable 'flag'):
+// each operand that is a number or a handle may take the value that turns the test's outcome: with the other operand a
+// known flag F (a nonzero 32-bit number), `v | F` where the test gave 0 and `v & ~F` where it gave nonzero; with the
+// other operand unknown (a handle the world answered, a value no number), every flag (-1) or none (0). `all`: the
+// operand's flips at the run's other flag tests so far, applied in turn (fl.all, keyed by the operand's value), so a
+// gate that wants two flags of one value (`isIndex && isStorage`) has them in one change. A bigint never meets
+export function flagPairsOf(l, r, result, all = null) {
+  if (typeof result !== 'number' || typeof l === 'bigint' || typeof r === 'bigint') return [];
+  const out = [], zero = (result | 0) === 0;
+  for (const [v, o] of [[l, r], [r, l]]) {
+    const F = typeof o === 'number' && (o | 0) !== 0 ? o | 0 : null;
+    if (isHandle(v)) { out.push({ a: undefined, at: String(v.__fakePath), bs: [zero ? (F ?? -1) : 0], flag: true }); continue; }
+    if (typeof v !== 'number') continue;
+    const flip = (x) => (zero ? (F !== null ? x | F : -1) : (F !== null ? x & ~F : 0));
+    const one = flip(v | 0), bs = [one];
+    if (all) { const t = flip(all.has(v) ? all.get(v) : v | 0); all.set(v, t); if (!bs.includes(t)) bs.push(t); }
+    if (!Object.is(one, v)) out.push({ a: v, bs, flag: true });
+  }
+  return out;
 }
 // what a meet probe holds of the left value: a real Map's or Set's keys, an array's elements (never a fake's), else the value
 export function meetHeld(v) {
@@ -1211,7 +1337,7 @@ export function searchPlan(parent, candidate, unit, readText, { reach = false, r
     }
     const callees = {};
     for (const [to, spans] of other) { try { const sf = ts.createSourceFile(to, readText(to), ts.ScriptTarget.Latest, true, /x$/.test(to) ? ts.ScriptKind.TSX : ts.ScriptKind.TS), meets = meetTable(sf, spans); if (meets.length) callees[to] = { tag: 'callee', meets }; } catch { /* a file lean cannot read is no probe */ } }
-    pair = { tP, tC, sfP, sfC, ch, index, callees, files: { [absP]: sideProbes(parent, 'P', sfP, ch.parent, reach, index, own[absP]), [absC]: sideProbes(candidate, 'C', sfC, ch.candidate, reach, index, own[absC]) } };
+    pair = { tP, tC, sfP, sfC, ch, index, callees, files: (() => { const hk = reach ? headChanges(sfP, sfC) : null; return { [absP]: sideProbes(parent, 'P', sfP, ch.parent, reach, index, own[absP], hk?.P), [absC]: sideProbes(candidate, 'C', sfC, ch.candidate, reach, index, own[absC], hk?.C) }; })() }; // (design/head-entry.md) the heads that changed, read across both versions
     sideFiles.clear(); sideFiles.set(pairKey, pair); // one pair at a time: a worker checks the units of one pair in a row
   }
   const { sfP, sfC, ch, files, index, callees } = pair;
@@ -1234,7 +1360,7 @@ export function searchPlan(parent, candidate, unit, readText, { reach = false, r
   const targets = [...bP.targets.map((t) => `P:${t}`), ...bC.targets.map((t) => `C:${t}`), ...statements, ...splits.map((x) => x.tag)];
   const strings = [...new Set([...bC.literals.strings, ...bP.literals.strings])], numbers = [...new Set([...bC.literals.numbers, ...bP.literals.numbers])];
   const loops = [...bC.loops, ...bP.loops.filter((l) => !bC.loops.some((x) => JSON.stringify(x.at) === JSON.stringify(l.at)))]; // (lane w9bf) the loops a changed line sits in, either version
-  const near = { strings: [...new Set([...bC.literals.near.strings, ...bP.literals.near.strings])], numbers: [...new Set([...bC.literals.near.numbers, ...bP.literals.near.numbers])], inner: [...new Set([...(bC.literals.near.inner ?? []), ...(bP.literals.near.inner ?? [])])], truths: [...new Set([...(bC.literals.near.truths ?? []), ...(bP.literals.near.truths ?? [])])], owns: [...new Set([...(bC.literals.near.owns ?? []), ...(bP.literals.near.owns ?? [])])], classes: [...(bC.literals.near.classes ?? []), ...(bP.literals.near.classes ?? []).filter((t) => !(bC.literals.near.classes ?? []).some((x) => x.key === t.key && x.cls === t.cls))], pairs: [...(bC.literals.near.pairs ?? []), ...(bP.literals.near.pairs ?? []).filter((t) => !(bC.literals.near.pairs ?? []).some((x) => JSON.stringify(x) === JSON.stringify(t)))] };
+  const near = { strings: [...new Set([...bC.literals.near.strings, ...bP.literals.near.strings])], numbers: [...new Set([...bC.literals.near.numbers, ...bP.literals.near.numbers])], inner: [...new Set([...(bC.literals.near.inner ?? []), ...(bP.literals.near.inner ?? [])])], truths: [...new Set([...(bC.literals.near.truths ?? []), ...(bP.literals.near.truths ?? [])])], owns: [...new Set([...(bC.literals.near.owns ?? []), ...(bP.literals.near.owns ?? [])])], classes: [...(bC.literals.near.classes ?? []), ...(bP.literals.near.classes ?? []).filter((t) => !(bC.literals.near.classes ?? []).some((x) => x.key === t.key && x.cls === t.cls))], pairs: [...(bC.literals.near.pairs ?? []), ...(bP.literals.near.pairs ?? []).filter((t) => !(bC.literals.near.pairs ?? []).some((x) => JSON.stringify(x) === JSON.stringify(t)))], bits: [...(bC.literals.near.bits ?? []), ...(bP.literals.near.bits ?? []).filter((t) => !(bC.literals.near.bits ?? []).some((x) => x.param === t.param && x.key === t.key))] };
   // (lane hs-pass-bounded, design/hs-pass-bounded.md) the compared members (lane hs-compared-members) on the pair path too:
   // each side's, with those of the tests that decide its target conditions' locals (decidedMembers), the candidate's
   // first. LEAN_BREAK=hs-pass-bounded-members: none (the pair path's plan dropped them before)
@@ -1423,9 +1549,16 @@ function changesRead(inputs, params, defs, lits, { maxDepth = 5, aware = true, l
   // caller that makes it on each side (`handles`). LEAN_BREAK=hs-planted-reach-instances: none
   const instanceTests = handles && aware && !broken('hs-planted-reach-instances') ? (lits.near?.classes ?? []).filter((t) => t.at) : [];
   const instanceMoves = (v, s, at) => { if (!instanceTests.length) return; const opts = optionsOf(s, defs); if (!opts.some((o) => o.kind === 'opaque')) return; for (const t of instanceTests) if (JSON.stringify(t.at) === JSON.stringify(at)) { const is = !!v && typeof v === 'object' && !isHandle(v) && v.constructor?.name === t.cls; if (!is) out.push({ at, op: 'instance', cls: t.cls, tier: MEET_TIER, meet: true }); else if (!OWN_INSTANCES.has(v) && !broken('hs-reach-joint-own')) out.push({ at, op: 'instance', cls: `${t.cls}~own`, tier: MEET_TIER, meet: true, climb: true }); } }; // (lane hs-reach-joint) an instance the test passes: next, one whose methods the world answers (fake.mjs classAnswer `~own`)
+  // (lane m-hard-ask, design/bit-tests.md) a leaf a flag test of a target condition reads (bitTests: the parameter, or a
+  // member by its key) takes every bit (BIT_VALUES) where its type admits it, in the meets' tier and as a meet change, so
+  // an input whose other leaves first open the way to the test (a class change, a compared member) still tries it: a leaf
+  // found inert on the draws, before the way was open, is not inert for a meet. LEAN_BREAK=bit-tests: none
+  const bitLeaves = aware && !broken('bit-tests') ? (lits.near?.bits ?? []) : [];
+  const bitMoves = (v, s, at) => { if (!bitLeaves.length || (v !== null && typeof v === 'object' && !isHandle(v))) return; for (const t of bitLeaves) if ((t.param !== undefined && at.length === 1 && at[0] === t.param) || (t.key !== undefined && at.length > 1 && at.at(-1) === t.key)) for (const x of BIT_VALUES) if (!Object.is(v, x) && fits(s, x, defs)) out.push({ at, op: 'set', value: x, tier: MEET_TIER, meet: true, bits: true }); };
   const walk = (v, s, at, d, optional = false) => {
     if (d > maxDepth) return;
     note(at, v, s);
+    bitMoves(v, s, at);
     pathMoves(v, s, at);
     propose(at, v, s, optional);
     const opts = optionsOf(s, defs);

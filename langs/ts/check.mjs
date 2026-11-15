@@ -51,7 +51,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { spawnSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { runPair, crumb, crumbText, verdictGuard, deepDepth, valuesOpt, unitSecondsValue, treeOf } from './exec/run.mjs';
 import { loadSandboxList, useSandboxList } from './exec/sandbox-list.mjs';
@@ -86,6 +86,123 @@ function z3Record() { const z = z3Binary(); return { z3: z.version, z3Path: z.pa
 // agreement repeats, sums): only around a lane that runs, so a lane that did not run is an absent key, never a zero
 const timer = (timing) => (key, go) => { const t0 = performance.now(); const add = () => { timing[key] = (timing[key] ?? 0) + (performance.now() - t0) / 1000; }; let out; try { out = go(); } catch (e) { add(); throw e; } if (out instanceof Promise) return out.finally(add); add(); return out; };
 const run = (cmd, args, timeoutMs) => { const r = spawnSync(cmd, args, { encoding: 'utf8', timeout: timeoutMs }); return { status: r.status, out: (r.stdout || '') + (r.stderr || ''), timedOut: !!r.error && r.error.code === 'ETIMEDOUT' }; };
+
+// (lane m-speed, design/warm-translator.md) lane A's translations of one process go to one translator process that
+// stays: a child of this process (`node check.mjs --translator <dir> <pid>`) that runs translate/translate.mjs's
+// translate() on each request, as translate.mjs's command line does, and keeps what TypeScript parsed (common.mjs
+// sharedParses) from one translation to the next. Before, each translation was a fresh `node translate.mjs` that built
+// the project's program from nothing: n8n's cli, 10,238 files, 26 CPU s of a 44 CPU s child, two to four children a unit
+// (agreeCore), every unit again. The answer is the command line's: the same files written, the same words, status 0 or
+// a refusal's status 1 (`translate: <why>`). Any other end (an error that is not the translator's refusal, a usage error,
+// the child gone) is answered by the fresh child exactly as before, and the translator process is replaced. A request
+// keeps the fresh child's bound (timeoutMs): past it the translator process is killed, the answer a timeout. The child
+// leaves when this process does (the exit hook) or when its parent changes (a killed parent). A request is a file
+// written whole (renamed into place); this process waits for the answer's file (Atomics.wait between looks), so a
+// translation still blocks the caller as spawnSync did. LEAN_BREAK=warm-translator: a fresh child each time, as before
+const WARM_POLL_MS = 15;
+let warmChild = null; // { child, dir, seq }
+const warmWait = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const writeWhole = (file, text) => { const t = `${file}.${process.pid}.tmp`; fs.writeFileSync(t, text); fs.renameSync(t, file); };
+// a child that has ended: on Linux /proc names a process that ended but is not yet reaped (this process waits, its loop
+// does not run) as a zombie; elsewhere a signal 0 says whether the pid is taken
+function warmAlive(pid) {
+  if (!pid) return false;
+  try { return !/^\d+ \(.*\) [ZX] /s.test(fs.readFileSync(`/proc/${pid}/stat`, 'utf8')); }
+  catch { if (fs.existsSync('/proc/self/stat')) return false; try { process.kill(pid, 0); return true; } catch { return false; } }
+}
+function stopWarm() {
+  if (!warmChild) return;
+  try { process.kill(warmChild.child.pid, 'SIGKILL'); } catch { /* gone */ }
+  try { fs.rmSync(warmChild.dir, { recursive: true, force: true }); } catch { /* gone */ }
+  warmChild = null;
+}
+let warmHooked = false;
+// the translation's answer from the translator process ({ status, out, timedOut, parsed, shared }), or null: the fresh child answers
+export function warmTranslate(args, timeoutMs) {
+  if (broken('warm-translator')) return null;
+  if (!warmChild) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-translator-'));
+    let child;
+    try { child = spawn('node', [fileURLToPath(import.meta.url), '--translator', dir, String(process.pid)], { stdio: 'ignore' }); } catch { fs.rmSync(dir, { recursive: true, force: true }); return null; }
+    child.on('error', () => { /* never started: warmAlive says so */ });
+    child.unref();
+    warmChild = { child, dir, seq: 0 };
+    if (!warmHooked) { warmHooked = true; process.on('exit', stopWarm); }
+  }
+  const { child, dir } = warmChild, n = ++warmChild.seq;
+  writeWhole(path.join(dir, `req-${n}.json`), JSON.stringify({ args, cwd: process.cwd(), env: Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith('LEAN_'))) }));
+  const answer = path.join(dir, `res-${n}.json`), t0 = Date.now();
+  for (;;) {
+    if (fs.existsSync(answer)) {
+      let r = null; try { r = JSON.parse(fs.readFileSync(answer, 'utf8')); } catch { r = null; }
+      try { fs.rmSync(answer, { force: true }); } catch { /* gone */ }
+      if (!r || r.fallback) { stopWarm(); return null; }
+      return r;
+    }
+    if (Date.now() - t0 > timeoutMs) { stopWarm(); return { status: null, out: '', timedOut: true }; }
+    if (!warmAlive(child.pid)) { stopWarm(); return null; }
+    warmWait(WARM_POLL_MS);
+  }
+}
+// the translator process: translate.mjs's command line (its flags, its files, its words) for each request, in turn
+async function translatorLoop(dir, parent) {
+  const { translate } = await import('./translate/translate.mjs');
+  const { readFacts } = await import('./callee-facts.mjs');
+  const reply = (n, r) => writeWhole(path.join(dir, `res-${n}.json`), JSON.stringify(r));
+  for (let n = 1; ; n++) {
+    const req = path.join(dir, `req-${n}.json`);
+    while (!fs.existsSync(req)) { if (process.ppid !== parent || !fs.existsSync(dir)) process.exit(0); await new Promise((r) => setTimeout(r, 10)); }
+    let request; try { request = JSON.parse(fs.readFileSync(req, 'utf8')); fs.rmSync(req, { force: true }); } catch { reply(n, { fallback: true }); process.exit(0); }
+    for (const k of Object.keys(process.env)) if (k.startsWith('LEAN_') && !Object.hasOwn(request.env, k)) delete process.env[k];
+    Object.assign(process.env, request.env);
+    try { process.chdir(request.cwd); } catch { reply(n, { fallback: true }); process.exit(0); }
+    const said = { stdout: '', stderr: '' }, write = { stdout: process.stdout.write, stderr: process.stderr.write };
+    process.stdout.write = (c) => { said.stdout += String(c); return true; }; process.stderr.write = (c) => { said.stderr += String(c); return true; };
+    const p0 = parseCounts.parsed, s0 = parseCounts.shared;
+    let status;
+    try { status = translateCommand(request.args, translate, readFacts); }
+    catch (e) { if (e?.constructor?.name === 'Unsupported') { console.error(`translate: ${e.message}`); status = 1; } else status = null; }
+    finally { process.stdout.write = write.stdout; process.stderr.write = write.stderr; }
+    if (status === null) { reply(n, { fallback: true }); process.exit(0); }
+    reply(n, { status, out: said.stdout + said.stderr, timedOut: false, parsed: parseCounts.parsed - p0, shared: parseCounts.shared - s0 });
+  }
+}
+// translate.mjs's command line on one argument list: 0 when it wrote its files; null for what it would end otherwise
+function translateCommand(args, translate, readFacts) {
+  const opts = { real: false, requires: [], ensures: [], invariants: [], core: false, suffix: '', only: null, project: true, preludeOut: null, heap: false, heapUnits: null };
+  let file = null, fn = null, out = null;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === '--fn') fn = args[++i];
+    else if (a === '--out') out = args[++i];
+    else if (a === '--prelude') opts.preludeOut = args[++i];
+    else if (a === '--real') opts.real = true;
+    else if (a === '--core') opts.core = true;
+    else if (a === '--exact-numbers') opts.exactNumbers = true;
+    else if (a === '--suffix') opts.suffix = args[++i] ?? '';
+    else if (a === '--only') opts.only = parseUnitList(args[++i]);
+    else if (a === '--effectful') opts.effectful = parseUnitList(args[++i]);
+    else if (a === '--project') opts.project = args[++i];
+    else if (a === '--no-project') opts.project = false;
+    else if (a === '--tolerant') opts.tolerant = true;
+    else if (a === '--heap') opts.heap = true;
+    else if (a === '--callee-facts') { const v = args[++i]; opts.calleeFacts = v === 'pending' ? 'pending' : readFacts(v) ?? { keys: {} }; }
+    else if (a === '--heap-units') { opts.heap = true; opts.heapUnits = parseUnitList(args[++i]); }
+    else if (a === '--report') opts.reportOut = args[++i];
+    else if (a === '--requires') opts.requires.push(args[++i]);
+    else if (a === '--ensures') opts.ensures.push(args[++i]);
+    else if (a === '--invariant') { const v = args[++i]; const m = v.match(/^(\d+):(.*)$/); opts.invariants.push(m ? { loop: Number(m[1]), expr: m[2] } : { loop: null, expr: v }); }
+    else if (!a.startsWith('--') && !file) file = a;
+    else return null;
+  }
+  if (!file || !out || (!fn && !opts.core)) return null;
+  const res = translate(file, fn, opts);
+  fs.mkdirSync(path.dirname(path.resolve(out)), { recursive: true });
+  fs.writeFileSync(out, res.main);
+  if (opts.preludeOut) { fs.mkdirSync(path.dirname(path.resolve(opts.preludeOut)), { recursive: true }); fs.writeFileSync(opts.preludeOut, res.prelude); }
+  console.log(`wrote ${out}${opts.preludeOut ? ` and ${opts.preludeOut}` : ''}`);
+  return 0;
+}
 
 // the wall cap of a `node check.mjs` child (tests/run.mjs): three times the bounds its command line states (lane B's
 // --unit-seconds, Dafny's per-batch bound (--dafny-seconds, never below exec/dafny-args.mjs DAFNY_TIME_LIMIT_S), the
@@ -125,8 +242,17 @@ async function checkUnit(opts) {
   const b = await timed('B', () => runPair({ parent, candidate, unit, parentAs: opts.parentAs ?? null, candidateAs: opts.candidateAs ?? null, n, seed, project, deep, timing: bTiming, values: opts.values, unitSeconds: opts.unitSeconds, ...(opts.tests?.length ? { tests: opts.tests, ...(opts.candidateAlias ? { candidateAlias: opts.candidateAlias } : {}), ...(opts.testsRoot ? { testsRoot: opts.testsRoot } : {}) } : {}), ...(opts.sourceName ? { sourceName: opts.sourceName } : {}) })); // (lane w9bg) sourceName: the candidate's repository file name, when it is read from a temporary copy (pr.mjs)
   if (bTiming.readingsB) cert.timing.readingsB = bTiming.readingsB; // (lane w9ee) the lane B worker's reading of the types, outside the unit's bound, with its CPU seconds
   if (b.bound?.values) cert.values = { file: b.bound.values.file, sha256: b.bound.values.sha256, phase: b.bound.values.phase, inputs: b.bound.values.inputs, reachedBody: b.bound.values.reachedBody }; // the values file lane B drew from, by hash
-  if (b.witnesses?.some((w) => w.where?.lines?.candidate)) {
-    const findings = lintFile(candidate, null, { project });
+  // (lane m-speed, design/witness-site-lint.md) a witness's advice is the finding with advice that covers its candidate
+  // site (below): a finding lies in the unit that holds it, so the lint of the units that meet the sites' lines (lintFile
+  // ranges, as pr.mjs reads a row's advice by its unit's lines) holds every finding that can cover a site. Before, the
+  // whole candidate file was linted, every unit translated, for each witnessed unit: typescript-go#4493's
+  // Program.constructor (api.ts, 1,968 lines) was still in that lint after 1,500 s, its own lines' lint 7.07 CPU s, and the
+  // run was killed at its worker deadline. No candidate site, no lint (no witness's advice could come from it).
+  // LEAN_BREAK=witness-site-lint: the whole file, as before
+  const siteRanges = broken('witness-site-lint') ? null : [...new Map((b.witnesses ?? []).map((w) => w.where?.lines?.candidate).filter((s) => s && s.file && path.resolve(s.file) === path.resolve(candidate) && Number.isInteger(s.start) && Number.isInteger(s.end)).map((s) => [`${s.start}:${s.end}`, [s.start, s.end]])).values()];
+  if (b.witnesses?.some((w) => w.where?.lines?.candidate) && (siteRanges === null || siteRanges.length)) {
+    Object.defineProperty(cert, 'adviceLint', { value: { ranges: siteRanges }, enumerable: false, configurable: true }); // the lines the advice's lint read (null: the whole file); a property of the certificate object only, no JSON carries it
+    const findings = lintFile(candidate, siteRanges, { project });
     for (const w of b.witnesses) {
       const site = w.where?.lines?.candidate;
       if (!site || path.resolve(site.file) !== path.resolve(candidate)) continue;
@@ -208,7 +334,10 @@ async function checkUnit(opts) {
   const facts = { parent: factsOf('parent', parent), candidate: factsOf('candidate', candidate) };
   if (facts.parent.eligible.length || facts.candidate.eligible.length) cert.lanes.B.calleeFacts = Object.fromEntries(['parent', 'candidate'].map((x) => [x, { confirmed: facts[x].keys, eligible: facts[x].eligible, ...(facts[x].error ? { error: facts[x].error } : {}) }]));
   // the heap core (references, layer 2) is on: a unit over plain records and arrays is read through one heap; the core is agreed on both sides like EFFECTFUL, since a unit in the core on one side only would change its signature (agreeCore: on the units both translations hold)
-  const tr = (file, suffix, eff, heapUnits) => timed('translate', () => run('node', [path.join(here, 'translate/translate.mjs'), file, '--core', '--only', formatUnitList([unit]), '--suffix', suffix, '--callee-facts', facts[suffix].file, '--out', path.join(tmp, `${suffix}.dfy`), '--prelude', path.join(tmp, `${suffix}.pre.dfy`), ...(project === false ? ['--no-project'] : typeof project === 'string' ? ['--project', project] : []), '--heap', ...(eff ? ['--effectful', eff] : []), ...(heapUnits !== undefined ? ['--heap-units', heapUnits || '-'] : [])], 120000));
+  const warmRuns = { runs: 0, parsed: 0, shared: 0 }; // (lane m-speed) the translations the translator process answered, and the files it parsed and shared for them
+  Object.defineProperty(cert, 'translations', { value: warmRuns, enumerable: false, configurable: true }); // a property of the certificate object only: no JSON, no row, no timing key carries it
+  const translateRun = (args, ms) => { const w = warmTranslate(args, ms); if (!w) return run('node', [path.join(here, 'translate/translate.mjs'), ...args], ms); warmRuns.runs++; warmRuns.parsed += w.parsed ?? 0; warmRuns.shared += w.shared ?? 0; return { status: w.status, out: w.out, timedOut: w.timedOut }; };
+  const tr = (file, suffix, eff, heapUnits) => timed('translate', () => translateRun([file, '--core', '--only', formatUnitList([unit]), '--suffix', suffix, '--callee-facts', facts[suffix].file, '--out', path.join(tmp, `${suffix}.dfy`), '--prelude', path.join(tmp, `${suffix}.pre.dfy`), ...(project === false ? ['--no-project'] : typeof project === 'string' ? ['--project', project] : []), '--heap', ...(eff ? ['--effectful', eff] : []), ...(heapUnits !== undefined ? ['--heap-units', heapUnits || '-'] : [])], 120000));
   const headerOf = (suffix, key) => { const p = path.join(tmp, `${suffix}.dfy`); if (!fs.existsSync(p)) return ''; const m = fs.readFileSync(p, 'utf8').match(new RegExp(`^// ${key}: (.*)$`, 'm')); return m ? m[1].trim() : ''; };
   const heapOf = (suffix) => headerOf(suffix, 'HEAP');
   // (lane hs-local-equal, design/hs-local-equal.md) lane A did not prove the unit (its translation refused a construct, its
@@ -268,6 +397,11 @@ async function checkUnit(opts) {
   // decorator, a map not total, or a type the candidate's value does not carry stays ASK:interface.
   // LEAN_BREAK=hs-signature-pair-verdict: ASK:interface whatever the map
   if (withheldLine && !adapter && witnessed && mappedParameters(withheldLine, b.bound?.signature) && !broken('hs-signature-pair-verdict')) { cert.lanes.A = { verdict: 'ASK:interface', identity: withheldLine, dir: tmp, answeredBy: 'lane B on the by-name map (certificate.signature)' }; cert.lanes.B.consulted = 'mapped by name: bound.signature'; return witnessOut(); }
+  // (lane p-reach-load, design/interface-return-witness.md) an interface difference that is the return type's alone (the
+  // TypeScript or the Dafny return type; parameters, receiver and decorators the same): both sides take the same inputs,
+  // so lane B's same-input difference is no missing argument's and no reordered one's: it is what the unit now returns or
+  // does, the change the return type states. WITNESS. LEAN_BREAK=interface-return-witness: ASK:interface, as before
+  if (withheldLine && !adapter && witnessed && returnOnly(withheldLine) && !broken('interface-return-witness')) { cert.lanes.A = { verdict: 'ASK:interface', identity: withheldLine, dir: tmp, answeredBy: 'lane B: the parameters agree, only the return type differs' }; return witnessOut(); }
   if (withheldLine && !adapter) { // a changed signature without an adapter: ASK:interface naming the door, whatever lane B found
     cert.lanes.A = { verdict: 'ASK:interface', identity: withheldLine, dir: tmp };
     if (b.verdict === 'WITNESS') cert.lanes.B.consulted = false; // ran and recorded; not the answer to an ill-posed comparison
@@ -398,6 +532,12 @@ function defaultsOnly(line) {
   if (!m || m[1].length >= 300) return false;
   return m[1].split('; ').every((part) => /^parameter \d+ default /.test(part));
 }
+// (lane p-reach-load) the interface difference is the return type's alone (check above)
+function returnOnly(line) {
+  const m = /^interface differs: (.*?); (?:no adapter declared: |an adapter maps the parameters only)/.exec(line);
+  if (!m || m[1].length >= 300) return false;
+  return m[1].split('; ').every((part) => /^(Dafny )?return type /.test(part));
+}
 // (lane hs-signature-pair) the interface difference is the parameters' alone and lane B's map covers it (check above)
 function mappedParameters(line, sig) {
   if (!sig?.total || !sig.typesAgree) return false;
@@ -504,7 +644,8 @@ export function commentAdapters(file) {
 // a run that ends without a verdict, or a harness error that escapes a lane: ASK:harness, the phase named
 const harnessAsk = (reason, opts) => finish('ASK', { tool: 'lean-ts v3', unit: opts.unit, parent: { file: opts.parent, sha256: sha(opts.parent) }, candidate: { file: opts.candidate, sha256: sha(opts.candidate) }, lanes: { B: { verdict: 'ASK:harness', reason } } }, { reason });
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]) && process.argv[2] === '--translator') await translatorLoop(process.argv[3], Number(process.argv[4])); // (lane m-speed) the translator process (warmTranslate)
+else if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
   const a = process.argv.slice(2);
   const opt = (k, d) => (a.includes(k) ? a[a.indexOf(k) + 1] : d);
   const files = { parent: opt('--parent'), candidate: opt('--candidate'), unit: opt('--unit') };

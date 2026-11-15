@@ -1,0 +1,28 @@
+{
+ "why": "design/callback-capture.md. src/routes.ts is new: `route('/double')#1` and `[1, 2].map()#0` are callback units (functions handed to module-level calls). The new-unit loader captured no callback instance, so each was `not callable`; with lane B's capture (the function expression wrapped in `capture(<unit>, fn)`, the very function handed on) each is called on drawn inputs: NEW. The callback `each()#1` inside the map's callback is nested: covered by it, as on the pair path. LEAN_BREAK=callback-capture: both not callable, as before.",
+ "prOnly": true,
+ "pr": {
+  "rows": [
+   {
+    "file": "src/routes.ts",
+    "unit": "route('/double')#1",
+    "verdict": "NEW"
+   },
+   {
+    "file": "src/routes.ts",
+    "unit": "[1, 2].map()#0",
+    "verdict": "NEW"
+   },
+   {
+    "file": "src/routes.ts",
+    "unit": "[1, 2].map()#0/each()#1",
+    "coveredBy": "[1, 2].map()#0"
+   },
+   {
+    "file": "src/routes.ts",
+    "unit": "plain",
+    "verdict": "NEW"
+   }
+  ]
+ }
+}

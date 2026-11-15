@@ -1,0 +1,19 @@
+{
+ "why": "Lane p-components (component-stylesheet-paths): a scss module block whose bare `@use '@theme/gap'` no install holds; the project's tsconfig `paths` maps `@theme/*` to ./theme/*, read from the side: margin 2px -> 6px, a WITNESS on the ledger row. Under LEAN_BREAK=component-stylesheet-paths the load is not found: `component style` ASK with the compile failure as its why.",
+ "prOnly": true,
+ "pr": {
+  "link": {
+   "node_modules": "LEAN_COMPONENT_MODULES"
+  },
+  "rows": [],
+  "coverages": [
+   {
+    "file": "src/Panel.vue",
+    "coverage": "unassigned:component style",
+    "verdict": "WITNESS",
+    "reason": "\\.panel \\{ margin: 2px -> 6px \\}"
+   }
+  ],
+  "artifacts": []
+ }
+}

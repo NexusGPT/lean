@@ -1,0 +1,12 @@
+{
+ "why": "design/own-text-head.md. index.js removes a JSDoc'd `export const` and util.js a JSDoc'd function: each -U0 hunk holds the JSDoc block (the types unit's edits, parent-side trivia) and the removed declaration (the module unit's, the removed unit's). The types unit's own text put back is the head as it is, typed.mjs reads no such text, and the row was ASK 'the emitted JavaScript differs' from the module's change. The head holds none of the types unit's change: PASS-typed. LEAN_BREAK=own-text-head: both types units ASK, as before.",
+ "prOnly": true,
+ "pr": {
+  "project": "tsconfig.json",
+  "rows": [
+   { "file": "index.js", "unit": "(types)", "verdict": "PASS-typed", "reason": "this unit's own change is erased" },
+   { "file": "index.js", "unit": "(module)", "verdict": "WITNESS" },
+   { "file": "util.js", "unit": "(types)", "verdict": "PASS-typed", "reason": "this unit's own change is erased" }
+  ]
+ }
+}

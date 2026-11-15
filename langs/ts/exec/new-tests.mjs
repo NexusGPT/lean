@@ -169,7 +169,40 @@ const MOCKS = /\b(?:vi|jest)\s*\.\s*(mock|doMock|unmock|hoisted|stubGlobal|stubE
 // by name along it too, since the unit's realm (lean's sandbox) and the test's may hold different copies of TypeError;
 // under the runner they are one realm, and instanceof is the reading this approximates
 const BUILTIN_ERRORS = new Set(['Error', 'TypeError', 'RangeError', 'SyntaxError', 'ReferenceError', 'EvalError', 'URIError', 'AggregateError']);
+// (lane hs-newunit-world4, design/hs-newunit-world4.md) a class of the world lean fakes (a package the run lacks, its export
+// `module:<pkg>.<Class>`) and an instance lean's fake made by `new` of it (path `new <that path>#<k>`): under the runner the
+// test's class and the unit's are one (the package's, or the stub a repository test writes), and the instance is of it.
+// Read by the paths, which asks nothing of the world: `instanceof` on the fake reads its `Symbol.hasInstance` and
+// `prototype` through its traps (recorded requests) and answered false, so `toThrow(NotFoundError)` of a package's error
+// failed as "the test reached the world". LEAN_BREAK=hs-newunit-world4-made-class: `instanceof` on the fake, as before
+const fakePathOf = (v) => { try { return v != null && (typeof v === 'object' || typeof v === 'function') && v.__isFake === true ? v.__fakePath : null; } catch { return null; } };
+function madeBy(v, cls) { // true or false where `cls` is a fake class, null otherwise (the engine's reading stands)
+  if (broken('hs-newunit-world4-made-class')) return null;
+  const c = typeof cls === 'function' ? fakePathOf(cls) : null; if (typeof c !== 'string') return null;
+  const p = fakePathOf(v); const made = typeof p === 'string' && p.startsWith(`new ${c}#`) && /^\d+$/.test(p.slice(c.length + 5));
+  if (made) judgedMade.add(p);
+  return made;
+}
+// (lane hs-newunit-world4) the instances a matcher judged of their class by the path (above), this test's: the `new` that made
+// one asks the world nothing the test's result rests on when the test reads nothing else of it (no entry under its path):
+// the runner, with the package installed, judges the package's instance of the package's class alike. Any read of the
+// instance (its message, a member, a call) keeps the construction the world's. LEAN_BREAK=hs-newunit-world4-judged-made:
+// every construction the world's, as before
+const judgedMade = new Set();
+function judgedAside(trace, calls) {
+  if (broken('hs-newunit-world4-judged-made') || !judgedMade.size) return trace;
+  const left = new Map(); for (const t of trace) if (t.op === 'new') left.set(t.path, (left.get(t.path) ?? 0) + 1);
+  const seen = new Map();
+  return trace.filter((t) => {
+    if (t.op !== 'new') return true;
+    const i = (seen.get(t.path) ?? 0) + 1; seen.set(t.path, i);
+    const k = (calls.get(t.path) ?? 0) - left.get(t.path) + i, inst = `new ${t.path}#${k}`;
+    return !(judgedMade.has(inst) && !trace.some((u) => u.path === inst || u.path.startsWith(`${inst}.`) || u.path.startsWith(`${inst}[`) || u.path.startsWith(`${inst}#`)));
+  });
+}
+const instanceOf = (v, C) => madeBy(v, C) ?? v instanceof C;
 function isA(err, cls) {
+  const made = madeBy(err, cls); if (made !== null) return made;
   try { if (err instanceof cls) return true; } catch { return false; }
   if (broken('new-test-world-stubs') || typeof cls !== 'function' || !BUILTIN_ERRORS.has(cls.name)) return false;
   for (let p = err && typeof err === 'object' ? Object.getPrototypeOf(err) : null, k = 0; p && k < 32; p = Object.getPrototypeOf(p), k++) { let name; try { name = p.constructor?.name; } catch { name = null; } if (name === cls.name) return true; }
@@ -250,7 +283,7 @@ const show = (v) => { try { return JSON.stringify(render(v)).slice(0, 200); } ca
 // (lane w9eb) what a throw matcher expects: a class (`toThrow(TypeError)`, assert.throws(fn, TypeError)) is an error of that
 // class, named so; render reads any function as a handle, so the message said `{"$fn":"host:TypeError"}`, a function where the
 // matcher asks for an error. LEAN_BREAK=w9eb-throw-class: the class rendered as a function, as before
-const expectedShown = (e) => (typeof e === 'function' && !broken('w9eb-throw-class') ? `an error of class ${e.name || 'anonymous'}` : show(e));
+const expectedShown = (e) => (typeof e === 'function' && !broken('w9eb-throw-class') ? `an error of class ${fakePathOf(e) ?? (e.name || 'anonymous')}` : show(e));
 
 function makeExpect(state) {
   const asym = (test) => ({ [ASYM]: test });
@@ -269,7 +302,7 @@ function makeExpect(state) {
         toBeFalsy: () => assert(!actual, 'to be falsy'),
         toBeNaN: () => assert(Number.isNaN(actual), 'to be NaN'),
         toBeTypeOf: (t) => assert(typeof actual === t, `to be of type ${t}`),
-        toBeInstanceOf: (C) => assert(actual instanceof C, `to be an instance of ${C?.name}`),
+        toBeInstanceOf: (C) => assert(instanceOf(actual, C), `to be an instance of ${fakePathOf(C) ?? C?.name}`),
         toBeGreaterThan: (e) => assert(actual > e, `to be greater than ${show(e)}`),
         toBeGreaterThanOrEqual: (e) => assert(actual >= e, `to be at least ${show(e)}`),
         toBeLessThan: (e) => assert(actual < e, `to be less than ${show(e)}`),
@@ -314,7 +347,7 @@ function makeExpect(state) {
     } });
   }
   Object.assign(expect, {
-    any: (C) => { C = builtinOf(C); return asym((v) => (C === String ? typeof v === 'string' || v instanceof String : C === Number ? typeof v === 'number' || v instanceof Number : C === Boolean ? typeof v === 'boolean' : C === Function ? typeof v === 'function' : C === Object ? v !== null && typeof v === 'object' : v instanceof C)); },
+    any: (C) => { C = builtinOf(C); return asym((v) => (C === String ? typeof v === 'string' || v instanceof String : C === Number ? typeof v === 'number' || v instanceof Number : C === Boolean ? typeof v === 'boolean' : C === Function ? typeof v === 'function' : C === Object ? v !== null && typeof v === 'object' : instanceOf(v, C))); },
     anything: () => asym((v) => v !== null && v !== undefined),
     objectContaining: (o) => asym((v) => v !== null && typeof v === 'object' && Object.keys(o).every((k) => k in v && equals(v[k], o[k], false))),
     arrayContaining: (xs) => asym((v) => Array.isArray(v) && xs.every((x) => v.some((y) => equals(y, x, false)))),
@@ -345,7 +378,7 @@ function makeAssert(state) { // node:assert, the part tests read
 function makeQAssert(state) {
   const fail = (pass, text) => { state.assertions++; if (!pass) throw new Failure(text); };
   const thrown = (fn) => { let threw = false, err; try { fn(); } catch (x) { threw = true; err = x; } return { threw, err }; };
-  const matches = (err, e) => e === undefined || (typeof e === 'function' && !(e.prototype instanceof Error) && e !== Error ? !!e(err) : typeof e === 'function' ? isA(err, e) : e instanceof RegExp || tagOf(e) === '[object RegExp]' ? e.test(String(err?.message ?? err)) : typeof e === 'string' ? String(err?.message ?? err) === e : true);
+  const matches = (err, e) => e === undefined || (typeof e === 'function' && madeBy(err, e) === null && !(e.prototype instanceof Error) && e !== Error ? !!e(err) : typeof e === 'function' ? isA(err, e) : e instanceof RegExp || tagOf(e) === '[object RegExp]' ? e.test(String(err?.message ?? err)) : typeof e === 'string' ? String(err?.message ?? err) === e : true);
   const a = {
     ok: (v, m) => fail(!!v, m ?? `expected ${show(v)} to be truthy`), notOk: (v, m) => fail(!v, m ?? `expected ${show(v)} to be falsy`),
     true: (v, m) => fail(v === true, m ?? `expected ${show(v)} to be true`), false: (v, m) => fail(v === false, m ?? `expected ${show(v)} to be false`),
@@ -924,6 +957,12 @@ const namesIn = (fn, names) => { let src; try { src = Function.prototype.toStrin
 // (lane hs-literal-redraw) a failed assertion's place among the test's assertions and the value its run gave, rendered by
 // value (fake.mjs render: a value of lean's world stays a `$fake`, a function a `$fn` handle)
 const failedAt = (e) => { if (!(e instanceof Failure) || !Number.isInteger(e.index)) return {}; let actual; try { actual = Object.hasOwn(e, 'actual') ? { actual: render(e.actual) } : {}; } catch { actual = {}; } return { index: e.index, ...actual }; };
+// (lane p-pr-tests, design/pr-quiet-faults.md) a pull request's own test file runs as the repository's runner runs it, where
+// the package is installed and works: lean draws no seeded fault on its calls into a fake (the fault is the input search's
+// probe of the program's error paths, never what the runner meets), so a test's set-up through a lacking package does not
+// end before the unit. Each call is still on the test's trace: a test that fails after one is the world's, as before; no
+// failure becomes a fact by this. LEAN_BREAK=pr-quiet-faults: faults drawn on the PR's tests' calls, as before
+const quietPrFaults = (env, pr) => { if (pr && !broken('pr-quiet-faults')) env.quietFaults = true; };
 // run every test file's tests in their order (a file's tests share its module state, as the runners run them), report
 // the ones that name the unit
 // (lane w9cz, exec/observed.mjs) `observe`: { slot, api } runs the files as an observation of the unit's calls: every test
@@ -969,6 +1008,7 @@ export async function runTests({ candidate, aliases = [], unit, testFiles, texts
     const state = { tests: [], assertions: 0, global: null, mocked: null, waits: [], runnerKind };
     const runner = makeRunner(state, mocks || pr, pr);
     const env = new Environment(seed * 7919 + 104729);
+    quietPrFaults(env, pr);
     if (named) env.environmentNamed = named;
     if (block) state.env = env; // (lane hs-eval-units) the config that collects the file, which its environment is read from
     if (pr) state.envOf = env;
@@ -1021,7 +1061,7 @@ export async function runTests({ candidate, aliases = [], unit, testFiles, texts
       const named = own ? inBlock(t, block.steps) : !!t.fn && (sel.all || namesIn(t.fn, sel.names) || importsIn(t.fn, sel.dynamic) || scopes.some((s) => [...s.hooks.beforeAll, ...s.hooks.beforeEach, ...s.hooks.afterEach].some((h) => namesIn(h, sel.names) || importsIn(h, sel.dynamic))));
       if (named) summary.selected++;
       if (!t.fn) { if (named) { summary.skipped++; outcomes.push({ test: t.name, outcome: 'skipped' }); if (own) ran.push({ test: t.name, outcome: t.skipped ?? 'skip', ...(t.registeredOn ? { registeredOn: t.registeredOn } : {}) }); } continue; }
-      env.trace.length = 0; env.pending.length = 0;
+      env.trace.length = 0; env.pending.length = 0; judgedMade.clear();
       if (observe) { observe.api.state.test = t.name; summary.tests++; }
       let outcome, after = false;
       const hitsWas = env.siteState?.hits ?? null; if (reach && env.siteState) env.siteState.hits = new Set(); // (lane hs-literal-redraw) the test's own statements
@@ -1044,7 +1084,7 @@ export async function runTests({ candidate, aliases = [], unit, testFiles, texts
       // they run after a passing test only, as before
       if (!after && !broken('new-test-world-stubs') && (outcome.failed || outcome.gap)) for (const s of [...scopes].reverse()) for (const h of s.hooks.afterEach) { try { await call(h); } catch { /* the test's own failure is its outcome */ } }
       const reached = reach && env.siteState?.hits ? reach.filter((t) => env.siteState.hits.has(t)) : null; if (reach && env.siteState) env.siteState.hits = hitsWas;
-      const asked = envWorld(env.trace); // (lane hs-pr-test-mocks) the test's entries the world answered
+      const asked = judgedAside(envWorld(env.trace), env.calls); judgedMade.clear(); // (lane hs-pr-test-mocks) the test's entries the world answered
       const world = broken('closed-test') ? null : tainted ?? (asked.length ? asked.slice(0, 3).map(({ op, path: p }) => `${op} ${p}`).join('; ') : null);
       if (asked.length && !tainted) tainted = `an earlier test or hook reached the world (${asked[0].op} ${asked[0].path})`;
       if (!named) continue;

@@ -6,7 +6,7 @@ import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
 import { spawnSync } from 'node:child_process';
-import { isComponent, compileComponent, partOf, spansOfLine, componentLines } from '../components.mjs'; // (lane hs-components) a file a compiler of the repository turns into a module
+import { isComponent, compileComponent, partOf, spansOfLine, componentLines, componentStyles, compareStyles } from '../components.mjs'; // (lane hs-components) a file a compiler of the repository turns into a module
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 const id = value => hash(JSON.stringify(value));
@@ -227,6 +227,9 @@ export function buildChangeManifest({ repo, base, head = 'WORKTREE' }) {
         else if (failed) file.componentReason = sides[failed].reason + (sides.old && sides.new && !sides[failed === 'old' ? 'new' : 'old'].reason ? ` (the ${failed === 'old' ? 'parent' : 'head'} side)` : '');
         else {
           components.set(file.id, sides);
+          // (lane p-components) each side's compiled stylesheet, compiled when a style line of the file changed (styleRoute)
+          const sheets = {};
+          Object.defineProperty(sides, 'stylesheet', { value: (s) => (sheets[s] ??= (s === 'old' ? oldText : newText) == null ? null : componentStyles(repo, s === 'old' ? oldName : newName, s === 'old' ? oldText : newText, sideRead(s === 'old' ? before : after))) });
           const c = (sides.new ?? sides.old).compiler;
           file.component = { compiler: c.name, version: c.version, ext: (sides.new ?? sides.old).ext };
           file.class = c.own ? 'test' : 'source';
@@ -372,20 +375,25 @@ export function routeChanges(manifest) {
       if (emittedDiff.equal) return emittedDiff;
       const seen = new Set();
       const add = (side, a, b) => {
-        const sf = readings[side]; if (!sf) return;
+        const sf = readings[side]; if (!sf) return null;
         // every unit the changed lines lie in, the smallest first (a nested unit's row waits on its enclosing unit's)
         const inside = file.units[side].filter((u) => u.offset < b && a < u.stop).sort((x, y) => (x.stop - x.offset) - (y.stop - y.offset));
         const whole = (manifest.sources.get(file.id)?.[side] ?? '').split('\n').length;
         const targets = inside.length ? inside.map((u) => ({ id: u.id, file: file.file, unit: u.name, side, start: u.start, end: u.end }))
           : [{ id: id([file.id, evaluated(sf, a, b) && !broken('w1f-module') ? MODULE_UNIT : TYPES_UNIT]), file: file.file, unit: evaluated(sf, a, b) && !broken('w1f-module') ? MODULE_UNIT : TYPES_UNIT, side, start: 1, end: whole }];
         for (const t of targets) { if (seen.has(side + '\0' + t.unit)) continue; seen.add(side + '\0' + t.unit); emittedDiff.links.push(t); }
+        // (lane p-components) the range's class for the types unit's own text: a unit's code, comments and blank text
+        // alone (no token), the types unit's (routed there here), else the module's
+        return inside.length ? 'code' : !tokenIn(treeReading(sf).tokens, a, b) ? 'comment' : targets[0].unit === TYPES_UNIT ? 'types' : 'module';
       };
       for (const h of pairedPatch(manifest.root, comps.old.code, comps.new.code).matchAll(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gm)) {
+        const hunk = { old: [+h[1], +(h[2] ?? 1)], new: [+h[3], +(h[4] ?? 1)], sides: {} };
         for (const [side, start, count] of [['old', +h[1], +(h[2] ?? 1)], ['new', +h[3], +(h[4] ?? 1)]]) {
           const sf = readings[side]; if (!sf || !count) continue;
-          const st = sf.getLineStarts();
-          add(side, st[start - 1] ?? sf.text.length, st[start - 1 + count] ?? sf.text.length);
+          const st = sf.getLineStarts(), a = st[start - 1] ?? sf.text.length, b = st[start - 1 + count] ?? sf.text.length;
+          hunk.sides[side] = { at: [a, b], kind: add(side, a, b) };
         }
+        (emittedDiff.hunks ??= []).push(hunk);
       }
       return emittedDiff;
     };
@@ -406,7 +414,8 @@ export function routeChanges(manifest) {
       if (edit.component) {
         const compText = (manifest.sources.get(file.id)?.[side] ?? '').split('\n')[span.start - 1] ?? '';
         if (edit.component === 'unread') edit.primary = { kind: 'unassigned', reason: file.componentReason, side };
-        else if (edit.component === 'style' || edit.component === 'custom') edit.primary = { kind: 'unassigned', reason: edit.component === 'style' ? 'component style' : 'component custom block', side };
+        else if (edit.component === 'style') edit.primary = styleRoute(comps, compText, side);
+        else if (edit.component === 'custom') edit.primary = { kind: 'unassigned', reason: 'component custom block', side };
         else if (edit.component === 'browser-only') edit.primary = { kind: 'unassigned', reason: 'component code only the browser module runs', side };
         else if (!compText.trim()) edit.primary = { kind: 'unassigned', reason: 'whitespace', inert: true, side };
         else if (!comps?.old || !comps?.new) { // a component one side lacks: the line is its side's whole module's
@@ -508,6 +517,19 @@ export function routeChanges(manifest) {
         edit.links = [link];
         edit.primary = { kind: 'unit', id: link.id, file: file.file, unit: DEFERRED_UNIT, side, start: 1, end: lines, deferred: syntax.reason };
       } else edit.primary = { kind: 'unassigned', reason: syntax.reason, parent: syntax.parent, side };
+    }
+    // (lane p-components, design/component-types-text.md) the emitted diff's hunks by class, for pr.mjs to read a
+    // component's types unit by its own text, as a TypeScript file's: `types` when a side's change is the types unit's
+    // (routed there by the emitted diff, or met by an edit routed there by its own emitted spans) and holds a token,
+    // `comment` when every side holds none, else `code`. Every types hunk is put back: one that holds a unit's code too
+    // makes the reading differ (ASK), never erased
+    if (comps?.old && comps?.new && !broken('component-types-text')) {
+      const t = emittedTargets();
+      if (!t.equal) file.componentHunks = (t.hunks ?? []).map((h) => {
+        const sides = Object.entries(h.sides);
+        const met = sides.some(([side, x]) => x.kind !== 'comment' && expanded.some((e) => e.side === side && e.primary?.unit === TYPES_UNIT && e.offsets && e.offsets.start < x.at[1] && x.at[0] < e.offsets.end));
+        return { old: h.old, new: h.new, kind: met || sides.some(([, x]) => x.kind === 'types') ? 'types' : sides.every(([, x]) => x.kind === 'comment') ? 'comment' : 'code' };
+      });
     }
   }
   manifest.reconciliation = reconcileEdits(manifest);
@@ -612,16 +634,21 @@ function treeReading(sf) {
     if (ts.isDecorator(n) && ts.isParameter(n.parent) && n.parent.parent && ts.isClassElement(n.parent.parent) && classFlag.has(n.parent.parent.parent)) return n.parent.parent.parent;
     return null;
   };
+  // (lane p-silent, design/static-field-load.md) a static field's initializer and a static block run when the class is
+  // defined (`static description = '...'`), so they are the evaluation's when the class is; a function they hold runs
+  // later as before (its body is deferred by the function rule). LEAN_BREAK=static-field-load: every token of a class
+  // member is left to a later call, as before
+  const staticOwner = (n) => (!broken('static-field-load') && n.parent && classFlag.has(n.parent) && (ts.isClassStaticBlockDeclaration(n) || (ts.isPropertyDeclaration(n) && n.modifiers?.some((m) => m.kind === ts.SyntaxKind.StaticKeyword))) ? n.parent : null);
   while (stack.length) {
     let [n, deferred] = stack.pop();
     if (n.kind >= ts.SyntaxKind.FirstJSDocNode && n.kind <= ts.SyntaxKind.LastJSDocNode) { if (js) directives.push([n.pos, n.end]); continue; }
-    const owner = decorationOf(n);
+    const decorated = decorationOf(n), owner = decorated ?? staticOwner(n);
     if (owner) deferred = classFlag.get(owner);
     const children = n.getChildren(sf);
     if (!children.length) { const start = n.kind === ts.SyntaxKind.JsxText ? n.pos : n.getStart(sf); if (n.end > start) tokens.push([start, n.end, deferred]); continue; } // JSX text is text the page shows, its blank space included
     const fn = ts.isFunctionLike(n) && n.body && !invokedWhereWritten(n) ? n : null, cls = ts.isClassLike(n) ? n : null;
     if (cls) classFlag.set(n, deferred);
-    const init = owner && ts.isClassElement(n) ? n.initializer : null;
+    const init = decorated && ts.isClassElement(n) ? n.initializer : null;
     for (const c of children) stack.push([c, deferred || (fn && (c === fn.body || within(c, fn.parameters))) || (cls && within(c, cls.members)) || (!!init && c === init)]);
   }
   for (const v of sf.pragmas?.values() ?? []) for (const p of [v].flat()) if (p?.range) directives.push([p.range.pos, p.range.end]);
@@ -697,6 +724,27 @@ function syntaxContext(sf, line, offsets) {
   return { reason: c?.reason ?? 'module-level statement', parent: c ? ts.SyntaxKind[c.node.parent.kind] : 'SourceFile', node: c ? ts.SyntaxKind[c.node.kind] : 'SourceFile' };
 }
 
+// (lane p-components, design/component-stylesheet.md) A changed line of a component's style block, decided by the two
+// stylesheets the repository's compiler emits from the component (components.mjs componentStyles, compareStyles): a
+// line that holds only a CSS comment or blank text is inert (`comment`); the same rules in the same order on both sides
+// is PASS-proved (the page is styled the same: every selector, at-rule and declaration kept); else a WITNESS naming
+// what the page's stylesheet gains, loses or changes (selector, property, both values). A side with no stylesheet
+// (an added or deleted component), or one the compiler or its preprocessor cannot emit, keeps `component style` (ASK)
+// with the reason. LEAN_BREAK=component-stylesheet: every style line `component style`, ASK.
+function styleRoute(comps, lineText, side) {
+  const ask = (why) => ({ kind: 'unassigned', reason: 'component style', ...(why ? { why } : {}), side });
+  if (broken('component-stylesheet') || typeof comps?.stylesheet !== 'function') return ask();
+  if (/^\s*(?:\/\*(?:(?!\*\/).)*\*\/\s*)*$/.test(lineText)) return { kind: 'unassigned', reason: lineText.trim() ? 'comment' : 'whitespace', inert: true, side };
+  const a = comps.stylesheet('old'), b = comps.stylesheet('new');
+  if (!a || !b) return ask();
+  if (a.reason || b.reason) return ask((a.reason ?? b.reason) + (a.reason && b.reason ? '' : a.reason ? ' (the parent side)' : ' (the head side)'));
+  const c = compareStyles(a.css, b.css);
+  const by = `both sides compiled by ${b.compiler}`;
+  if (c.same) return { kind: 'unassigned', reason: 'component style', verdict: 'PASS-proved', detail: `the compiled stylesheets hold the same ${c.rules} rule(s) in the same order (${by}): the page is styled the same`, side };
+  const shown = c.delta.slice(0, 6).join('; ') + (c.delta.length > 6 ? `; and ${c.delta.length - 6} more` : '');
+  return { kind: 'unassigned', reason: 'component style', verdict: 'WITNESS', detail: `the compiled stylesheet differs (${by}): ${shown}; every other rule the same`, style: c.delta, side };
+}
+
 // One ASK row per (file, hunk, route): a 3,000-line lockfile hunk is one row naming 3,000 edit identities, not 3,000 rows.
 // Every edit identity stays on exactly one row, so the rows still reconcile to the ledger edit by edit. A row is named by
 // its first edit identity: two groups of one hunk (same route, different context) never share a task identity.
@@ -710,8 +758,8 @@ export function ledgerRows(manifest) {
     if (g) { g.editIds.push(e.id); g.lines = [Math.min(g.lines[0], line), Math.max(g.lines[1], line)]; continue; }
     // an inert group (comments and blank lines only) is an intake row with no verdict: nothing in it can behave differently
     groups.set(key, { file: e.file, unit: `(edits from ${e.id.slice(0, 12)} ${e.primary.kind}:${e.primary.reason})`, editIds: [e.id], lines: [line, line],
-      verdict: e.primary.inert ? null : 'ASK', ...(e.primary.inert ? { inert: true } : {}), decision: e.primary.kind, coverage: `${e.primary.kind}:${e.primary.reason}`,
-      reason: e.primary.reason + (e.primary.context ? ` (${e.primary.context})` : ''), context: e.context, advice: [] });
+      verdict: e.primary.inert ? null : (e.primary.verdict ?? 'ASK'), ...(e.primary.inert ? { inert: true } : {}), decision: e.primary.kind, coverage: `${e.primary.kind}:${e.primary.reason}`,
+      reason: e.primary.reason + (e.primary.context ? ` (${e.primary.context})` : '') + (e.primary.detail ? `: ${e.primary.detail}` : ''), context: e.context, ...(e.primary.why ? { why: e.primary.why } : {}), advice: [] });
   }
   return [...groups.values()];
 }
