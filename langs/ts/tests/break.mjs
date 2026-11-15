@@ -798,6 +798,8 @@ export const MECHANISMS = {
   'hs-world-deadline': 'exec/fake.mjs worldDeadline/pastDeadline + exec/run.mjs withTimeout: the world answers a unit past the deadline of the promise lane B awaits, so a synchronous loop in an async continuation (outside the call\'s vm timeout) that reads the world on each turn holds the worker until the unit\'s CPU bound kills it and every input is lost, ASK spin-bound (Checkmate#3398 initializeServices), as before (lane hs-load-rest2; pair world_deadline_loop)',
   // lane p-load-world (design/setup-settled.md; tests/setup-settled.mjs)
   'setup-settled': 'exec/new-unit.mjs setupSettled: the continuations a setup file left (the rest of an async runner hook after its await) run past the environment mark, at the module\'s link, so their requests are the module\'s own load and close the load stubs (`loading: set global:Element.prototype.animate`, immich\'s setup beforeAll); the unit is refused as before',
+  // lane p-load-world (design/load-made-writes.md; tests/load-made-writes.mjs)
+  'load-made-writes': 'exec/new-unit.mjs loadAsk madeWrite: a plain value the load writes on a handle a package member made while loading (`Input.displayName = "Input"` on what React.forwardRef answered) closes the load stubs (`the load stubs are closed by: set module:react.forwardRef()#1.displayName`) and marks the handle as asked at load, so every case of a unit that reaches such a component is refused, as before',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';

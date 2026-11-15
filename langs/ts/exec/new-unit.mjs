@@ -2480,6 +2480,15 @@ const consoleRequest = (op, p) => (op === 'get' && CONSOLE_READ.test(p)) || (op 
 // LEAN_BREAK=process-listener-load: a request of the world, as before
 const PROCESS_LISTENER = /^module:process\.(?:on|once|addListener|prependListener|prependOnceListener|setMaxListeners)(?:\(\)#\d+)?$/;
 const processListener = (op, p) => (op === 'get' || op === 'call') && PROCESS_LISTENER.test(p) && !broken('process-listener-load');
+// (lane p-load-world, design/load-made-writes.md) a write at load of a plain value (a primitive, a list or record of them)
+// on a handle a package member's call or construction made while loading (`Input.displayName = "Input"` on what
+// `React.forwardRef(...)` answered: `set module:react.forwardRef()#1.displayName`, or the typed answer below it, `#1#fn`)
+// asks the world nothing: its value is the program's own, lean's fake records it and keeps nothing (fake.mjs set), and the
+// test's stub drops it at load too (handleStub `forward`: no literal is set before the case). Such a write neither closes
+// the load stubs nor marks the handle as one the load asked something of (`atLoad`). A write of a function (a handler the
+// world may call) or of a value holding a handle, and a write anywhere else (a global, the process), close them as before.
+// LEAN_BREAK=load-made-writes: every write closes the load stubs, as before
+const madeWrite = (t, made) => t.op === 'set' && !broken('load-made-writes') && plainValue(t.args?.[0]) && made.some((m) => BELOW_HANDLE.some((x) => t.path.startsWith(`${m.path}${x}`)));
 function loadAsk(loaded, faked) {
   const linkReads = new Set(), specs = new Set(), modelled = new Set(loaded.modelled ?? []), closed = new Set(), answers = new Map(), made = [], counts = new Map(); // (lane hs-load-closers-2) `made`: the handles the load's calls and constructions of a package member answered
   const trace = (loaded.loadTrace ?? []).filter((t) => !linkerOrRunner(t, loaded)); // (lane w9dj) the linker's read, the runner's surface: no request of the program
@@ -2507,6 +2516,7 @@ function loadAsk(loaded, faked) {
     }
     if (broken('w9dj-link-reads') && op === 'get' && !p.slice(`module:${spec}.`.length).includes('.') && !linkReads.has(p)) { linkReads.add(p); return; }
     const listed = op === 'keys' && !broken('hs-load-closers-2-keys') && p.startsWith(`module:${spec}.`); // (lane hs-load-closers-2, design/hs-load-closers-2-keys.md) a key listing of a member of the package: the stub's handle lists none, as lean's handle does (new-test.mjs stubbedMember)
+    if (madeWrite(t, made)) return; // (lane p-load-world) a plain value written on a handle the load made: no question
     if (op !== 'get' && op !== 'call' && op !== 'new' && !listed) { closed.add(`${op} ${p}`); return; } // a write, a listing of the namespace, a fault: the stub restates no such answer
     specs.add(spec);
     // (lane hs-load-closers-2, design/hs-load-closers-2-load-made.md) a named member of the package called or constructed at
@@ -2516,7 +2526,7 @@ function loadAsk(loaded, faked) {
     if ((op === 'call' || op === 'new') && p.startsWith(`module:${spec}.`) && /^[A-Za-z_$][\w$]*$/.test(member) && !broken('hs-load-closers-2-load-made')) {
       const n = (counts.get(`${op} ${p}`) ?? 0) + 1; counts.set(`${op} ${p}`, n);
       const handle = op === 'new' ? `new ${p}#${n}` : `${p}()#${n}`;
-      made.push({ path: handle, spec, member, ctor: op === 'new', atLoad: trace.slice(k + 1).some((b) => BELOW_HANDLE.some((x) => b.path.startsWith(`${handle}${x}`))) });
+      made.push({ path: handle, spec, member, ctor: op === 'new', atLoad: trace.slice(k + 1).some((b) => BELOW_HANDLE.some((x) => b.path.startsWith(`${handle}${x}`)) && !madeWrite(b, [{ path: handle }])) });
     }
   });
   return { specs: closed.size ? null : [...specs], closed: [...closed], answers: [...answers.values()], made };
