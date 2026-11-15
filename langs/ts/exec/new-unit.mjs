@@ -297,6 +297,23 @@ function memberNames(sf) {
 // outside every function), or null: the module evaluates up to there before it waits on anything
 const BODY_TURNS = 8;
 const FREE_PASSES = 12; // (lane w9cs) the free names one load may be answered, one per pass
+// (lane p-reach-load, design/absent-export.md) a named import a local source module does not provide, under a runner that
+// links imports by property: vitest (vite's transform reads `__vi_import_0__.name` at each use) and jest without native ESM
+// (babel's CommonJS transform reads `_m.name`). There the name is undefined where it is read and never fails the link, so
+// a module's load is the runner's: the name is appended to the module lacking it as `export var name;` (undefined at use)
+// and the load starts again. Node's own ESM link (node:test, mocha, jest with --experimental-vm-modules, no runner) still
+// refuses it. Only an identifier, never `default`, never a CommonJS facade (its own wrapper reading). One name per pass,
+// ABSENT_PASSES at most. LEAN_BREAK=absent-export: the link fails, REFUSE as before
+const ABSENT_PASSES = 24;
+function absentExport(error, edges, reading) {
+  if (broken('absent-export')) return null;
+  const m = String(error?.message ?? '').match(/requested module ['"](.+?)['"] does not provide an export named ['"](.+?)['"]/);
+  if (!m || !/^[A-Za-z_$][\w$]*$/.test(m[2]) || m[2] === 'default') return null;
+  const byProperty = reading?.runner === 'vitest' || (reading?.runner === 'jest' && !/experimental-vm-modules/.test(String(reading?.env?.NODE_OPTIONS ?? '')));
+  if (!byProperty) return null;
+  const targets = new Set(edges.filter((e) => e.specifier === m[1] && e.local && !e.commonjs).map((e) => path.resolve(e.target)));
+  return targets.size === 1 ? { target: [...targets][0], name: m[2] } : null;
+}
 function topLevelAwait(sf) {
   const awaits = (n) => { if (ts.isFunctionLike(n) || ts.isClassLike(n)) return false; if (ts.isAwaitExpression(n) || (ts.isForOfStatement(n) && n.awaitModifier)) return true; return !!ts.forEachChild(n, (c) => awaits(c) || undefined); };
   for (const st of sf.statements) if (awaits(st)) return st.getStart(sf);
@@ -527,7 +544,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
   if (newProbes) ctxGlobal[newProbes.stateName] = env.siteState; // the probes' state (new-unit tests)
   if (extra.globals) { const g = vm.runInContext('globalThis', host.ctx); for (const [k, v] of Object.entries(extra.globals)) g[k] = v; }
   extra.onContext?.(vm.runInContext('globalThis', host.ctx)); // (lane w9al) a proposed test's stubs set the unit's globals (new-tests.mjs makeMocks)
-  const cache = new Map(), fakeNames = new Set(), edges = [];
+  const cache = new Map(), fakeNames = new Set(), edges = [], absentExports = new Map(); // absentExports: absentExport
   const links = new Map(); // (lane w9cq) each package lean linked: the names its importers bind from it (a module stub exports them)
   const kinds = new Map(); // (lane w9cs) each module lean faked: its provenance kind (world.mjs moduleKind, lackingKind)
   extra.onReset?.(() => { for (const k of [...cache.keys()]) if (k !== path.resolve(file)) cache.delete(k); }); // (lane w9bg) a test's `vi.resetModules()`: every module but the test's own evaluates afresh when next imported
@@ -631,8 +648,9 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
     if (compiled.marks) { noteSource(abs, compiled.marks.src); env.siteState.files[abs] = compiled.marks.sites; ctxGlobal[compiled.marks.stateName] = env.siteState; if (compiled.marks.ranKeys?.length) { env.siteState.ran ??= new Set(); (env.siteState.fnKeys ??= new Map()).set(path.resolve(abs), new Set(compiled.marks.ranKeys)); } } // the marks' state on this load's sandbox; the members each statement calls (called.mjs)
     if (compiled.wrapper) noteWorld(env, 'loader', '__dirname', 'load', 'repository');
     noteGuards(abs, activeReading, virtualFiles.has(abs) ? null : env.environmentDid); // (lane w9dl) a compiled file's guards on this load's record
-    const mod = new vm.SourceTextModule(compiled.js, {
-      context: host.ctx, identifier: abs, ...codeCacheOf(compiled), // (lane hs-pre-unit) V8's code cache of the module's text from its first load
+    const absent = absentExports.get(path.resolve(abs)); // (lane p-reach-load) the names its importers bind that it lacks, under a runner that links by property
+    const mod = new vm.SourceTextModule(absent ? `${compiled.js}\n${[...absent].map((n) => `export var ${n};`).join('\n')}\n` : compiled.js, {
+      context: host.ctx, identifier: abs, ...(absent ? {} : codeCacheOf(compiled)), // (lane hs-pre-unit) V8's code cache of the module's text from its first load
       initializeImportMeta(meta) {
         meta.url = pathToFileURL(abs).href;
         if (!broken('hs-meta-paths')) { meta.filename = abs; meta.dirname = path.dirname(abs); } // (lane hs-cov-load, design/hs-cov-load.md rule M) the file's path and folder, as Node (20.11 on) and the test runners give a file module
@@ -652,7 +670,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
         return dep;
       },
     });
-    mod.leanSource = compiled.sf; mod.leanUnitSlot = compiled.unitSlot; mod.leanAwaitFlag = compiled.awaitFlag; mod.leanCommonJs = compiled.commonjs; keepCodeCache(compiled, mod);
+    mod.leanSource = compiled.sf; mod.leanUnitSlot = compiled.unitSlot; mod.leanAwaitFlag = compiled.awaitFlag; mod.leanCommonJs = compiled.commonjs; if (!absent) keepCodeCache(compiled, mod);
     cache.set(abs, mod); return mod;
   }
   async function link(specifier, referencing) {
@@ -761,7 +779,8 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
     for (let pass = 0; ; pass++) { // one pass per free name the world answers (FREE_PASSES at most), as run.mjs loadDefining
     phase = 'link';
     const mod = moduleFor(file);
-    await mod.link(link); // the Node linker checks actual local exports, including re-export chains and cycles
+    try { await mod.link(link); } // the Node linker checks actual local exports, including re-export chains and cycles
+    catch (error) { const at = pass < ABSENT_PASSES ? absentExport(error, edges, activeReading) : null; if (!at) throw error; (absentExports.get(at.target) ?? absentExports.set(at.target, new Set()).get(at.target)).add(at.name); cache.clear(); edges.length = 0; env.trace.length = traceMark; env.pending.length = pendingMark; if (env.loadAnswers) env.loadAnswers.length = 0; continue; }
     phase = 'evaluation';
     // (lane w9bg) a script's body observed as its unit's run (scriptCases): the world answers it as it answers a call,
     // every request entered among the answers, the body awaited until it settles or waits on work no turn runs
