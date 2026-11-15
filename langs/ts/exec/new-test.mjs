@@ -2501,11 +2501,36 @@ const OBSERVED_SHAPE = [
   '};',
   'const seen = async (f) => { try { return { returned: shape(await f()) }; } catch (e) { return { threw: shape(e) }; } };',
 ];
+// (lane p-runner-fail, design/hooks-in-render.md) a unit whose own body calls a React hook (a component, a custom hook:
+// a call of `use`, `useX` or `R.useX` outside any function nested in it) throws on every plain call: React's hook
+// dispatcher is set inside a render alone ("Invalid hook call", "Cannot read properties of null (reading 'useMemo')"), so
+// the observed form's "returns on one at least" fails in the runner whatever the input. Such a unit is called inside a
+// render: a probe component calls it and keeps what it returns, rendered once per call by react-dom/server's
+// renderToStaticMarkup (no DOM: any test environment), from the react the unit's own folder resolves. Only where the
+// install on the way up holds react-dom (`rendersAt`). LEAN_BREAK=hooks-in-render: the plain call, as before
+const HOOK_NAME = /^use(?:[A-Z0-9_]\w*)?$/;
+export function hookCaller(candidate, unit) {
+  if (broken('hooks-in-render') || typeof unit !== 'string' || !/^[A-Za-z_$][\w$]*$/.test(unit)) return false;
+  let src; try { src = fs.readFileSync(candidate, 'utf8'); } catch { return false; }
+  const sf = ts.createSourceFile(candidate, /\.[cm]?jsx?$/.test(candidate) ? flowStripped(src, candidate) : src, ts.ScriptTarget.Latest, true, /x$/.test(candidate) ? ts.ScriptKind.TSX : /\.[cm]?js$/.test(candidate) ? ts.ScriptKind.JSX : ts.ScriptKind.TS);
+  let fn = null;
+  const find = (n) => { if (fn) return; if (ts.isFunctionDeclaration(n) && n.name?.text === unit && n.body) fn = n; else if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === unit && n.initializer) { let i = n.initializer; while (ts.isCallExpression(i) && i.arguments.length && !fn) { const a = i.arguments.find((x) => ts.isArrowFunction(x) || ts.isFunctionExpression(x)); if (!a) break; i = a; } if (ts.isArrowFunction(i) || ts.isFunctionExpression(i)) fn = i; } if (!ts.isFunctionLike(n) || n === sf) ts.forEachChild(n, find); };
+  ts.forEachChild(sf, find); // a top-level declaration of the name (a wrapper's argument too: memo(), forwardRef())
+  if (!fn?.body) return false;
+  let hit = false;
+  const walk = (n) => { if (hit) return; if (n !== fn.body && ts.isFunctionLike(n)) return; if (ts.isCallExpression(n)) { const e = n.expression; if ((ts.isIdentifier(e) && HOOK_NAME.test(e.text)) || (ts.isPropertyAccessExpression(e) && HOOK_NAME.test(e.name.text))) { hit = true; return; } } ts.forEachChild(n, walk); };
+  walk(fn.body);
+  return hit;
+}
+export function rendersAt(file) {
+  for (let d = path.dirname(path.resolve(file)); ; d = path.dirname(d)) { const nm = path.join(d, 'node_modules'); if (fs.existsSync(path.join(nm, 'react-dom', 'package.json')) && fs.existsSync(path.join(nm, 'react', 'package.json'))) return true; if (path.dirname(d) === d) return false; }
+}
+const OBSERVED_RENDER = "const rendered = async (f) => { const { createElement } = await import('react'); const { renderToStaticMarkup } = await import('react-dom/server'); let out; const Probe = () => { out = f(); return null; }; renderToStaticMarkup(createElement(Probe)); return out; };";
 // (lane p-runner-fail, design/runner-lacks.md) `lacking`: the packages the unit's load imports that the runner cannot
 // resolve (moduleLoadWorld: the install lacks them, or nothing of the runner maps an undeclared one): no import of the
 // repository's own stands there, so each is mocked as the module test mocks it (handleStub, jest's virtual module) and
 // jest requires the unit after the mocks (jestRequire). LEAN_BREAK=runner-lacks: none, as before
-export function observedText({ unit, binding, defaultExport = false, importFrom, dialect, cases, lacking = null, typed = false }) {
+export function observedText({ unit, binding, defaultExport = false, importFrom, dialect, cases, inRender = false, lacking = null, typed = false }) { // `inRender` (lane p-runner-fail): each call made inside a render (hookCaller)
   const d = DIALECT[dialect] ?? null;
   if (!d || !binding || broken('observed-in-runner')) return null;
   const texts = new Map();
@@ -2523,13 +2548,13 @@ export function observedText({ unit, binding, defaultExport = false, importFrom,
   const vias = [{ binding, defaultExport }], head = held.length ? d.head.replace(SPY[dialect].from, SPY[dialect].to) : d.head;
   const text = [head, ...(held.length ? ['', ...held, dialect === 'jest' ? jestRequire(vias, importFrom) : importLine(vias, importFrom)] : [importLine(vias, importFrom)]), '',
     "// lean chose these inputs; the outcome is the one this repository's runner gives (lean design/observed-in-runner.md)",
-    ...OBSERVED_SHAPE,
+    ...OBSERVED_SHAPE, ...(inRender ? [OBSERVED_RENDER] : []),
     'const INPUTS = [', ...[...texts.keys()].map((t) => `  () => ${t},`), '];', '',
     `describe(${JSON.stringify(`${unit}, observed in the repository's runner`)}, () => {`,
     `  it(${JSON.stringify(`gives the same outcome twice on each of ${texts.size} input(s), and returns on one at least`)}, async () => {`,
     '    const first = [], again = [];',
-    `    for (const make of INPUTS) first.push(await seen(() => ${binding}(...make())));`,
-    `    for (const make of INPUTS) again.push(await seen(() => ${binding}(...make())));`,
+    `    for (const make of INPUTS) first.push(await seen(() => ${inRender ? `rendered(() => ${binding}(...make()))` : `${binding}(...make())`}));`,
+    `    for (const make of INPUTS) again.push(await seen(() => ${inRender ? `rendered(() => ${binding}(...make()))` : `${binding}(...make())`}));`,
     `    ${same}`, `    ${some}`, '  });', '});', ''].join('\n');
   return { text, cases: texts.size, inputs: [...texts.values()], ...(held.length ? { packages: [...lacking.keys()].sort() } : {}) };
 }
@@ -2559,7 +2584,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     if (broken('observed-in-runner') || !binding || own || through || needsExport || (!!script && !broken('new-test-script'))) return null;
     const at = placeOf(candidate, unit, runner, broken('new-test-source-name') ? null : sourceName);
     if (!broken('w9dn-js-import') && /^\.[cm]?js$/.test(path.extname(candidate))) at.importFrom += path.extname(candidate);
-    const got = observedText({ unit, binding, defaultExport: exported === 'default', importFrom: at.importFrom, dialect, cases: drawn, lacking: moduleLoadWorld(candidate).lacking, typed: /\.[cm]?tsx?$/.test(at.file) }); // (lane p-runner-fail) the packages the runner cannot resolve mocked
+    const got = observedText({ unit, binding, defaultExport: exported === 'default', importFrom: at.importFrom, dialect, cases: drawn, inRender: hookCaller(candidate, unit) && rendersAt(at.file), lacking: moduleLoadWorld(candidate).lacking, typed: /\.[cm]?tsx?$/.test(at.file) }); // (lane p-runner-fail) a hook's caller is called inside a render; the packages the runner cannot resolve mocked
     if (!got) return null;
     return { kind: 'new:proposed-test', unit, file: path.relative(dir, at.file), runner: runner ?? 'unknown (vitest dialect)', dialect, cases: 1 /* the runner's count: one case holds every input */, closed: 0, usable: 0,
       observed: { inputs: got.cases, drawn: drawn.length, instead: String(refusal?.reason ?? '').slice(0, 400), ...(got.packages ? { packages: got.packages } : {}) }, ...noteOf(), world: { asked: 0, stubs: 0, calls: 0, surfaces: [] }, text: got.text };
