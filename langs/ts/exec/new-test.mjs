@@ -229,6 +229,25 @@ function environmentHeader(candidate, testFile, dialect) {
   if (!lean || lean.runner !== dialect || lean.kind === placed?.kind || !DOCBLOCK_KINDS.has(lean.kind)) return null;
   return { kind: lean.kind, from: lean.kindFrom, line: `/**\n * @${dialect}-environment ${lean.kind}\n */` };
 }
+// (lane p-runner-fail, design/untyped-text.md) a TypeScript test lean writes hands the unit lean's stand-ins and drawn
+// values, which the declared types need not admit (an extra key of an object literal, a handle for a service): a jest whose
+// transform is ts-jest type-checks the test file and fails it before any case ("TS2353: Object literal may only specify
+// known properties"). There the text states it is not type-checked: `// @ts-nocheck` at its top, after the environment's
+// docblock (which jest reads only as the file's first comment). vitest and babel-jest strip types and check none: their
+// texts are unchanged. LEAN_BREAK=untyped-text: no line, as before
+export function tsJestAt(file) {
+  let reading = null; try { reading = environmentOf(path.resolve(file)); } catch { return false; }
+  if (reading?.runner !== 'jest' || !reading.config) return false;
+  const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } };
+  const own = read(reading.config), files = [reading.config], dir = path.dirname(reading.config);
+  for (const m of own.matchAll(/['"`]<rootDir>\/([^'"`*]+)\/\*[^'"`]*['"`]/g)) { const d = path.join(dir, m[1]); let names = []; try { names = fs.readdirSync(d); } catch { names = []; } for (const n of names) if (/\.(?:[cm]?[jt]s|json)$/.test(n)) files.push(path.join(d, n)); } // a `projects` glob's configs
+  return files.some((f) => /['"`]ts-jest['"`]/.test(f === reading.config ? own : read(f)));
+}
+export function untypedText(text, file, checked = false) {
+  if (broken('untyped-text') || !checked || typeof text !== 'string' || !/\.[cm]?tsx?$/.test(String(file)) || /^\s*\/\/ @ts-nocheck$/m.test(text)) return text;
+  const doc = /^\/\*\*[\s\S]*?\*\/\n/.exec(text);
+  return doc ? `${doc[0]}// @ts-nocheck\n${text.slice(doc[0].length)}` : `// @ts-nocheck\n${text}`;
+}
 // where the test file goes: the package's `__tests__` folder beside the unit when the package uses one, else beside the unit
 // `sourceName` (lane w9bg): the file's repository name when lean reads it from a temporary sibling (pr.mjs)
 function placeOf(file, unit, runner, sourceName = null) {
@@ -298,7 +317,7 @@ export function moduleLoadWorld(candidate) {
         if (f && !seen.has(f) && seen.size < MODULE_WALK && !/node_modules/.test(f)) { seen.add(f); queue.push(f); }
         continue;
       }
-      if (TEST_MODULES.has(spec) || TEST_MODULES.has(packageOf(spec)) || loaderModel(spec) || !lacksInstall(spec, at) || (!declaredUp(packageOf(spec), at) && !runnerLacks(spec, at))) continue; // a runner's own module is the runner's
+      if (TEST_MODULES.has(spec) || TEST_MODULES.has(packageOf(spec)) || loaderModel(spec) || (!lacksInstall(spec, at) && !loadsLacking(spec, at)) || (lacksInstall(spec, at) && !declaredUp(packageOf(spec), at) && !runnerLacks(spec, at))) continue; // (lane p-runner-fail) or an installed package whose load requires one the runner lacks (loadsLacking) // a runner's own module is the runner's
       const names = out.lacking.get(spec) ?? new Set(); out.lacking.set(spec, names);
       const nb = ts.isImportDeclaration(st) ? st.importClause?.namedBindings : null;
       if (nb && ts.isNamedImports(nb)) for (const e of nb.elements) if (!e.isTypeOnly) names.add((e.propertyName ?? e.name).text);
@@ -342,8 +361,9 @@ export function writeModuleTest({ candidate, sourceName = null, exports = [], fa
       `describe(${JSON.stringify(`${base} (module)`)}, () => {`, `  it(${JSON.stringify(title)}, async () => {`,
       `    ${dialect === 'jest' ? 'jest' : 'vi'}.resetModules();`, `    const m = await import('${place.importFrom}');`, assert,
       broken('load-bound') ? '  });' : `  }, ${LOAD_BOUND_MS});`, '});', ''].join('\n'); // (the lead, design/load-bound.md) the case is the module's load: it states the load's bound, not a call's
+  const typedText = untypedText(text, place.file, dialect === 'jest' && tsJestAt(candidate)); // (lane p-runner-fail) no type check of lean's stand-ins
   return { kind: 'new:proposed-test', unit: '(module)', file: path.relative(dir, place.file).split(path.sep).join('/'), runner: runner ?? 'unknown (vitest dialect)', dialect, cases: 1, module: { exports: keys.length },
-    ...(header ? { environment: { kind: header.kind, from: header.from } } : {}), ...(held.length ? { world: { globals: world.globals, packages: [...world.lacking.keys()].sort() } } : {}), text,
+    ...(header ? { environment: { kind: header.kind, from: header.from } } : {}), ...(held.length ? { world: { globals: world.globals, packages: [...world.lacking.keys()].sort() } } : {}), text: typedText,
     claim: `a test of the module's evaluation: imported afresh${held.length ? ', with the world its load reads stated (the globals no runner value holds set to lean\'s handle, the packages the install lacks mocked)' : ''}, it loads with no throw and exports every key lean saw` };
 }
 
@@ -1001,6 +1021,53 @@ export function lacksInstall(spec, fromFile) {
 // nor a setup file's names it in quotes (a setup's mock, a plugin's option). The shape: a host's API the editor or the
 // platform provides at run time (`vscode`: the manifest names it under `engines`, a types package declares it). lean's
 // loader linked it as a handle; such a package is mocked as a package the install lacks is. LEAN_BREAK=runner-lacks
+// (lane p-runner-fail, design/runner-lacks.md) an installed package whose own load requires a module the runner lacks: the
+// runner loads an installed package through Node (outside its module mocks), so the package's `require` of a module no
+// install holds fails the import of the unit (`Cannot find module 'vscode'` from vscode-languageclient's main.js) even
+// when the test mocks that module. The package is then one the runner cannot load either, and is mocked as a lacking one.
+// Read off the package's files: its entry as Node resolves it from the unit's file, the relative files its load requires,
+// at most PACKAGE_WALK; a `require` of a bare name at the file's top level (outside every function body and every `try`
+// block: a guarded or a lazy require is no load failure) that no install on the way up holds and that is no builtin.
+// The name it requires, or null. LEAN_BREAK=runner-lacks-required: none, as before
+const PACKAGE_WALK = 80;
+// the file a CommonJS require of a package's subpath loads, read off its manifest as Node reads it (`exports` under the
+// conditions node, require, default; else `main` or the subpath itself), with the paths as given: no realpath of a linked
+// install, which a sandboxed process may not read beside (Node's permission model)
+const fileOf = (p) => ['', '.js', '.cjs', '.json', '/index.js', '/index.cjs'].map((e) => p + e).find((x) => { try { return fs.statSync(x).isFile(); } catch { return false; } }) ?? null;
+function packageEntry(dir, sub) {
+  let pj; try { pj = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')); } catch { return null; }
+  const pick = (t, d = 0) => (typeof t === 'string' ? t : Array.isArray(t) ? pick(t[0], d + 1) : t && typeof t === 'object' && d < 8 ? ['node', 'require', 'default'].map((k) => (Object.hasOwn(t, k) ? pick(t[k], d + 1) : null)).find(Boolean) ?? null : null);
+  let target;
+  if (pj.exports !== undefined) { const e = typeof pj.exports === 'string' || Array.isArray(pj.exports) || !Object.keys(pj.exports).some((k) => k.startsWith('.')) ? { '.': pj.exports } : pj.exports; target = Object.hasOwn(e, sub) ? pick(e[sub]) : null; }
+  else target = sub === '.' ? (typeof pj.main === 'string' ? pj.main : 'index.js') : sub;
+  return typeof target === 'string' ? fileOf(path.resolve(dir, target)) : null;
+}
+export function loadsLacking(spec, fromFile) {
+  if (broken('runner-lacks-required') || typeof spec !== 'string' || spec.startsWith('.') || path.isAbsolute(spec) || isBuiltin(spec) || lacksInstall(spec, fromFile)) return null;
+  let home = null; for (let d = path.dirname(path.resolve(fromFile)); ; d = path.dirname(d)) { if (fs.existsSync(path.join(d, 'node_modules', packageOf(spec)))) { home = d; break; } if (path.dirname(d) === d) return null; } // the folder whose node_modules holds it (a side's copy of the file may sit where Node's own walk finds no install)
+  const entry = packageEntry(path.join(home, 'node_modules', packageOf(spec)), `.${spec.slice(packageOf(spec).length)}`); if (!entry) return null;
+  if (!path.isAbsolute(entry) || !/[\\/]node_modules[\\/]/.test(entry)) return null;
+  const seen = new Set([entry]), queue = [entry];
+  while (queue.length) {
+    const f = queue.shift(); if (!/\.c?js$/.test(f)) continue;
+    let src; try { src = fs.readFileSync(f, 'utf8'); } catch { continue; }
+    if (!src.includes('require(')) continue;
+    const sf = ts.createSourceFile(f, src, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+    let found = null;
+    const walk = (n) => {
+      if (found || ts.isTryStatement(n) || (ts.isFunctionLike(n) && n !== sf)) return;
+      if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === 'require' && n.arguments.length === 1 && ts.isStringLiteralLike(n.arguments[0])) {
+        const r = n.arguments[0].text;
+        if (r.startsWith('.')) { const to = fileOf(path.resolve(path.dirname(f), r)); if (to && !seen.has(to) && seen.size < PACKAGE_WALK) { seen.add(to); queue.push(to); } }
+        else if (!isBuiltin(r) && lacksInstall(r, f)) found = r;
+      }
+      ts.forEachChild(n, walk);
+    };
+    walk(sf);
+    if (found) return found;
+  }
+  return null;
+}
 const MOCK_EXTS = ['.js', '.cjs', '.mjs', '.ts', '.cts', '.mts', '.jsx', '.tsx'];
 export function runnerLacks(spec, fromFile) {
   if (broken('runner-lacks') || !lacksInstall(spec, fromFile)) return false;
@@ -1550,6 +1617,15 @@ export function wroteLines(c, style, src) {
   }
   return out;
 }
+// (lane p-runner-fail, design/mocks-first.md) jest registers a `jest.mock` before the file's imports only where its transform
+// hoists the call (babel-jest's preset-jest does); react's own preprocessor (plugin-transform-modules-commonjs alone) keeps
+// the file's order, so an import above the mocks loads the real module first: a fork that throws at load ("This module
+// must be shimmed by a specific renderer"), a stub alias that holds the real function (`jest.mocked(...).mockReturnValueOnce
+// is not a function`). A jest text with a module mock whose stub aliases are all namespace imports requires them, and the
+// unit, after its mocks. LEAN_BREAK=mocks-first: the imports above the mocks, as before
+const ALIAS_IMPORT = /^import \* as ([A-Za-z_$][\w$]*) from ("[^"]*"|'[^']*');$/;
+const aliasRequire = (line) => line.replace(ALIAS_IMPORT, 'const $1 = require($2);');
+const mocksFirst = (stubs) => !broken('mocks-first') && !!stubs && !stubs.mocks && stubs.hoisted.some((l) => l.startsWith('jest.mock(')) && (stubs.imports ?? []).every((l) => ALIAS_IMPORT.test(l));
 // `asserts` (lane hs-literal-redraw): each case's assertions in text order, as far as the writer knows their order: a value
 // assertion by the route of the value it states (['outcome'], or ['drive', k, form, j]: handedBody), null for another (a
 // throw, a part of a value that holds functions); the spies', the requests' and the receiver fields' assertions come after
@@ -1559,7 +1635,11 @@ export function testText({ unit, binding, defaultExport, importFrom, dialect, ca
   // (lane hs-newunit-world) the load's held globals set before the unit's module evaluates, first of the hoisted lines
   if (!script && stubs?.preamble?.length && !stubs.preambled) { stubs.hoisted.unshift(...loadPreamble(stubs.preamble, dialect, importFrom, !!stubs.typed)); stubs.preambled = true; }
   // jest: a test that sets the load's globals or mocks a package the install lacks requires the unit after those lines
-  const required = !script && dialect === 'jest' && !stubs?.load && !fresh && !!(stubs?.preambled && !broken('hs-newunit-world-load-globals') || stubs?.lackingMocked);
+  const required = !script && dialect === 'jest' && !stubs?.load && !fresh && !!(stubs?.preambled && !broken('hs-newunit-world-load-globals') || stubs?.lackingMocked || mocksFirst(stubs));
+  // (lane p-runner-fail, design/mocks-first.md) and a jest test that mocks a module at all: its stub aliases and the unit
+  // are required after the mocks (aliasRequire, jestRequire), the one order a transform that hoists `jest.mock` and one that
+  // does not (react's preprocessor) both run as written
+  const aliasesAfter = required && mocksFirst(stubs);
   // (lane hs-call-time-load, design/hs-call-time-load.md) `fresh`: each case loads the unit afresh, as lean drew it: the
   // registry emptied and the unit imported again before each case (vitest keeps its module mocks across the reset)
   if (fresh && !script) stubs.load ??= { set: [], undo: [], typed: !!stubs.typed, held: [] };
@@ -1570,6 +1650,7 @@ export function testText({ unit, binding, defaultExport, importFrom, dialect, ca
   const vias = cases.some(viaOf) ? cases.map((c) => viaOf(c) ?? { binding, defaultExport }) : [{ binding, defaultExport }];
   const lazy = !script && stubs?.load ? stubs.load : null; // (lane w9do) the unit imported once its load's values are set
   const imports = script || lazy || required ? [] : [importLine(vias, importFrom)]; // (lane w9bg) a script is imported by each case, under its stubs
+  if (aliasesAfter && !stubs.aliasesRequired) { stubs.hoisted.push(...stubs.imports.map(aliasRequire)); stubs.aliasesRequired = true; } // (lane p-runner-fail) mocks-first
   if (required && !stubs.requiredLine) { stubs.hoisted.push(jestRequire(vias, importFrom)); stubs.requiredLine = true; } // (lane hs-newunit-world)
   const perCase = fresh && !script; // (lane hs-call-time-load) each case its own load
   const first = lazy ? (perCase ? 'beforeEach' : dialect === 'node:test' || dialect === 'mocha' ? 'before' : 'beforeAll') : null;
@@ -1577,7 +1658,7 @@ export function testText({ unit, binding, defaultExport, importFrom, dialect, ca
   const top = first && dialect !== 'mocha' ? head.replace(/ \} from '(vitest|@jest\/globals|node:test)';/, `, ${first} } from '$1';`) : head; // mocha's hooks are its globals
   // (lane hs-runner-manifest) under node:test's module mocks every import but the runner's own runs after the mocks, dynamically
   const after = stubs?.mocks ? [...(stubs?.imports ?? []), ...imports].map(dynamicImport) : [];
-  const lines = stubs?.mocks ? [top, '', ...stubs.hoisted, ...after, '', `describe(${JSON.stringify(title)}, () => {`, ...(lazy ? loadLines(lazy, vias, importFrom, first, reset).map((l) => `  ${l}`) : []), ...(stubs?.hooks ?? []).map((h) => `  ${h}`)] : [top, ...(stubs?.imports ?? []), ...imports, ...(stubs?.hoisted.length ? ['', ...stubs.hoisted] : []), '', `describe(${JSON.stringify(title)}, () => {`, ...(lazy ? loadLines(lazy, vias, importFrom, first, reset).map((l) => `  ${l}`) : []), ...(stubs?.hooks ?? []).map((h) => `  ${h}`)];
+  const lines = stubs?.mocks ? [top, '', ...stubs.hoisted, ...after, '', `describe(${JSON.stringify(title)}, () => {`, ...(lazy ? loadLines(lazy, vias, importFrom, first, reset).map((l) => `  ${l}`) : []), ...(stubs?.hooks ?? []).map((h) => `  ${h}`)] : [top, ...(aliasesAfter ? [] : stubs?.imports ?? []), ...imports, ...(stubs?.hoisted.length ? ['', ...stubs.hoisted] : []), '', `describe(${JSON.stringify(title)}, () => {`, ...(lazy ? loadLines(lazy, vias, importFrom, first, reset).map((l) => `  ${l}`) : []), ...(stubs?.hooks ?? []).map((h) => `  ${h}`)];
   const callOf = (c) => callExpr(calleeOf(c, binding, own), memberOfCase(c, own), (c.argsShown ?? c.args).map((a) => toSource(a, c.shared))); // (lane w9al) an input handle by its stub's name; (lane w9bj) a member on its receiver
   const seen = new Map();
   const nameOf = (name) => { const k = (seen.get(name) ?? 0) + 1; seen.set(name, k); return k > 1 ? `${name} (${k})` : name; };
@@ -2605,7 +2686,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     const got = observedText({ unit, binding, defaultExport: exported === 'default', importFrom: at.importFrom, dialect, cases: drawn, inRender: hookCaller(candidate, unit) && rendersAt(at.file), lacking: moduleLoadWorld(candidate).lacking, typed: /\.[cm]?tsx?$/.test(at.file) }); // (lane p-runner-fail) a hook's caller is called inside a render; the packages the runner cannot resolve mocked
     if (!got) return null;
     return { kind: 'new:proposed-test', unit, file: path.relative(dir, at.file), runner: runner ?? 'unknown (vitest dialect)', dialect, cases: 1 /* the runner's count: one case holds every input */, closed: 0, usable: 0,
-      observed: { inputs: got.cases, drawn: drawn.length, instead: String(refusal?.reason ?? '').slice(0, 400), ...(got.packages ? { packages: got.packages } : {}) }, ...noteOf(), world: { asked: 0, stubs: 0, calls: 0, surfaces: [] }, text: got.text };
+      observed: { inputs: got.cases, drawn: drawn.length, instead: String(refusal?.reason ?? '').slice(0, 400), ...(got.packages ? { packages: got.packages } : {}) }, ...noteOf(), world: { asked: 0, stubs: 0, calls: 0, surfaces: [] }, text: untypedText(got.text, at.file, dialect === 'jest' && tsJestAt(candidate)) }; // (lane p-runner-fail) untypedText
   };
   const at = (t) => lines?.[t] ?? t;
   // (lane w9bg, design/w9bg-scripts.md) a unit of a script (a module that exports nothing, new-unit.mjs isScript): its
@@ -2780,7 +2861,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   // test's folder (and, for lean's runner model, whose copy of the test sits beside the unit, from the unit's folder)
   // (lane hs-newunit-world, design/hs-newunit-world.md) what the unit's load held of the world: the globals lean answered
   // with a handle (new-unit.mjs hostGlobal), and the packages lean linked as handles that the install lacks (lacksInstall)
-  const loadWorld = { globals: heldGlobals ?? [], lacking: specifiers.filter((x) => ['package', 'undeclared'].includes(specifierKinds?.get?.(x)) && (declaredUp(packageOf(x), candidate) || runnerLacks(x, candidate)) && /* (lane p-runner-fail) or one no manifest declares that nothing of the runner maps (runnerLacks); otherwise a module the loader linked (fake), never a handle's path; a package a manifest declares: an undeclared specifier is one the runner can only meet through its own config (a mapper, a setup's mock), which no lean mock overrides */ !TEST_MODULES.has(x) && !TEST_MODULES.has(packageOf(x)) && !loaderModel(x) && lacksInstall(x, candidate)).sort() }; // a runner's own module is the runner's, never a stub
+  const loadWorld = { globals: heldGlobals ?? [], lacking: specifiers.filter((x) => ['package', 'undeclared'].includes(specifierKinds?.get?.(x)) && ((declaredUp(packageOf(x), candidate) && lacksInstall(x, candidate)) || runnerLacks(x, candidate) || !!loadsLacking(x, candidate)) && /* (lane p-runner-fail) or one no manifest declares that nothing of the runner maps (runnerLacks); otherwise a module the loader linked (fake), never a handle's path; a package a manifest declares: an undeclared specifier is one the runner can only meet through its own config (a mapper, a setup's mock), which no lean mock overrides */ !TEST_MODULES.has(x) && !TEST_MODULES.has(packageOf(x)) && !loaderModel(x)).sort() }; // a runner's own module is the runner's, never a stub
   const textOf = (cs, { fresh = false } = {}) => { // `fresh` (lane hs-call-time-load): each case its own load of the unit
     const callers = through && !needsExport ? [...new Map(cs.map((c) => [c.via.name, c.via])).values()] : null; // (lane w9dq) no caller when the test is the unit's own
     const links = new Map(); for (const c of cs) for (const [k, v] of c.world?.graph?.load?.links ?? []) links.set(k, new Set([...(links.get(k) ?? []), ...v]));
@@ -2797,7 +2878,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
       const stubs = stubsOf(cs, dialect, imported, { typed: opts.typed, links, mocks, loadWorld }); if (fresh && !scripted) stubs.load ??= { set: [], undo: [], typed: opts.typed, held: [] }; for (const [spec, names] of heldImports) { if (stubs.load) stubs.load.held.push({ spec, names: [...names] }); else stubs.imports.push(`import { ${[...names].map(([local, name]) => (local === name ? name : `${name} as ${local}`)).join(', ')} } from '${spec}';`); }
       const isAsync = cs.some((c) => c.thenable) || !!spec?.isAsync;
       const names = [], asserts = [], title = callers ? `${unit} (through ${callers.map((c) => c.name).join(', ')})` : unit; // (lane hs-writer-route-fallback) each case's test name, the self-check's outcomes read by it
-      const text = (header ? `${header.line}\n` : '') + testText({ unit, binding, defaultExport: exported === 'default', importFrom: place.importFrom, dialect, cases: cs, isAsync, stubs, script: scripted, title, own, fresh, names, asserts }); // (lane hs-test-environment) the environment's docblock first
+      const text = untypedText((header ? `${header.line}\n` : '') + testText({ unit, binding, defaultExport: exported === 'default', importFrom: place.importFrom, dialect, cases: cs, isAsync, stubs, script: scripted, title, own, fresh, names, asserts }), place.file, dialect === 'jest' && tsJestAt(candidate)); // (lane hs-test-environment) the environment's docblock first; (lane p-runner-fail) untypedText
       return { text, stubs, respec, callers, isAsync, names: names.map((n) => `${title} > ${n}`), asserts, cases: cs, location: scope && (scope.restated || scope.unplaced.length) ? { restated: scope.restated, ...(scope.unplaced.length ? { unplaced: scope.unplaced } : {}) } : null };
     });
   };
