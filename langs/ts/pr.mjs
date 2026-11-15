@@ -314,13 +314,13 @@ export function changedUnits(loaded, ranges, file, keep = null, listed = null) {
   const lintSpans = spans.filter(({ u }) => linted(u.name));
   let once = null;
   if (loaded.checker && lintSpans.length > 1 && !broken('w9f-lint-once')) {
-    try { once = lintFile(file, lintSpans.map(({ start, end }) => [start, end]), { loaded }); } catch { once = null; }
+    try { once = lintFile(file, lintSpans.map(({ start, end }) => [start, end]), { loaded, units: lintSpans.map(({ u }) => u.name) }); } catch { once = null; } // (lane m-speed, design/lint-routed-only.md) the units it reads, named
   }
   return spans.map(({ u, start, end }) => {
     const named = { name: u.name, start, end, ...(u.enclosingUnit ? { enclosingUnit: u.enclosingUnit.name } : {}) };
     if (!linted(u.name)) return { ...named, findings: [], unlisted: true };
     if (loaded.checker) loaded.linted = (loaded.linted ?? 0) + 1;
-    try { return { ...named, findings: loaded.checker ? (once ?? lintFile(file, [[start, end]], { loaded })).filter(f => findingUnit(sf, units, f)?.name === u.name) : [] }; }
+    try { return { ...named, findings: loaded.checker ? (once ?? lintFile(file, [[start, end]], { loaded, units: [u.name] })).filter(f => findingUnit(sf, units, f)?.name === u.name) : [] }; }
     catch (e) { return { name: u.name, start, end, error: String(e.message).slice(0, 300) }; }
   });
 }

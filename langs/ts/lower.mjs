@@ -18,6 +18,7 @@
 //
 // Usage: node lower.mjs --audit [--json] [--md <file>]
 //        node lower.mjs <file.ts> [--no-project]        the record of each unit, as JSON
+import { broken } from './break.mjs'; // (lane m-speed) lint-routed-only's switch
 import { OPAQUE_CALLS, opaqueCallsForm } from './lint/opaque-calls.mjs'; // the rules an opaque site's refusal may name (the audit's site.rule)
 import fs from 'node:fs';
 import { elementWritePath, syncLoopCallback, reduceAccumulator, plainDataRecord } from './common.mjs';
@@ -878,15 +879,18 @@ export function gateFinding(message) {
   const g = /^outside the subset:\n\s+(?:(?!: )[^\n])*?:(\d+):\d+\s+(\S+)\s+(.*)$/m.exec(String(message));
   return g ? { line: Number(g[1]), rule: g[2], msg: g[3] } : null;
 }
+// (lane m-speed, design/lint-routed-only.md) the units a caller of the lint asks for (`opts.units`), sorted, or null for
+// every unit the ranges admit. LEAN_BREAK=lint-routed-only: null, every admitted unit translated, as before
+const unitsAsked = (opts) => (Array.isArray(opts.units) && !broken('lint-routed-only') ? [...new Set(opts.units)].sort() : null);
 export function lowerFile(file, ranges = null, opts = {}) {
   const abs = path.resolve(file);
   const given = opts.loaded ?? measureLowering('load file', () => loadProgram(file, { project: opts.project ?? true }));
   // Unknown options may alter admission or collect side effects; do not cache them.
   const cacheable = process.env.LEAN_CACHE !== '0' &&
-    Object.keys(opts).every((k) => ['project', 'loaded', 'advisory', 'anyType', 'emission'].includes(k)) &&
+    Object.keys(opts).every((k) => ['project', 'loaded', 'advisory', 'anyType', 'emission', 'units'].includes(k)) &&
     !process.env.LEAN_DECORATOR_TABLE && !process.env.LEAN_DECORATOR_FIXTURES;
   const key = cacheable ? sha(JSON.stringify({ file, abs, text: sha(given.sf.text),
-    project: opts.project ?? true, ranges, advisory: !!opts.advisory, anyType: !!opts.anyType,
+    project: opts.project ?? true, ranges, advisory: !!opts.advisory, anyType: !!opts.anyType, units: unitsAsked(opts),
     emission: opts.emission !== false, withdrawals: withdrawalKey(), breaks: process.env.LEAN_BREAK ?? '',
     versions: READINGS.map((r) => [r.id, currentVersion(r)]), producer: producers(),
     program: programHash(given.program), diagnostics: given.diagnostics.map((d) =>
@@ -918,6 +922,9 @@ export function lowerFile(file, ranges = null, opts = {}) {
   if (open.length && opts.emission !== false) {
     const refuse = (u, id, rule, reason, line, by, site = null) => { u.refusal = { id, version: readingById(id) ? currentVersion(readingById(id)) : null, rule, reason, line, by, ...(site ? { site } : {}) }; };
     for (const u of open) {
+      // (lane m-speed, design/lint-routed-only.md) a caller that names its units (pr.mjs changedUnits: the units edits route
+      // to) reads only their findings: a unit it did not name is not translated here (its phase 1-3 findings stay)
+      if (unitsAsked(opts) && !unitsAsked(opts).includes(u.unit)) continue;
       try { const tr = measureLowering('phase 4 per-unit translation (including gates)', () => translate(file, null, { core: true, heap: true, project: opts.project ?? true, only: [u.unit], loaded: given, normalized: L, fileAnalysis, calleeFacts: opts.calleeFacts === undefined ? 'pending' : opts.calleeFacts })); if (tr?.opaque?.[u.unit]) u.opaqueSteps = tr.opaque[u.unit]; const pend = [...new Set([...String(tr?.main ?? '').matchAll(/^\/\/ ASSUME \S+: callee (.+?) writes none of its arguments.*\(pending lane B's record\)$/gm)].map((m) => m[1]))]; if (pend.length) u.calleeFacts = pend; } // the unit's opaque steps, their spans and its opaque fraction (A5: the census reads them per unit)
       catch (e) {
         const message = String(e?.message ?? e);
