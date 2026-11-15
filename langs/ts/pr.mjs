@@ -701,6 +701,17 @@ function ownTypesText(ledger, rel, parent, head) {
   return result;
 }
 
+// (lane p-reach-load, design/own-text-head.md) a unit the ledger alone makes (types, module, deferred) whose own text, put
+// back, is the head's text as it is: every edit of it lies on the parent side in text the compiler drops (a removed
+// comment or JSDoc block beside a removed declaration another unit holds), so the head holds none of its change and its
+// change reaches no emit. typed.mjs reads no such text (unitTexts: a text equal to the head is no reading), so the row
+// was ASK 'the emitted JavaScript differs' from the other units' change. Such a unit is erased: PASS-typed.
+// LEAN_BREAK=own-text-head: no unit is noted, the row is ASK as before
+function noteOwnTextHead(into, rel, reverts, head) {
+  if (broken('own-text-head')) return;
+  for (const [name, text] of Object.entries(reverts)) if (text === head) into.add(`${rel}\n${name}`);
+}
+
 // (lane hs-new-code) the head text of an added file with every edit the ledger routes to `unit` taken out: each edit's
 // characters (its head offsets) made spaces, its line breaks kept, so every other statement keeps its place. An added
 // file has no parent text to put back (ci/ledger.mjs ownHunksText puts its one hunk back whole: the empty file); its
@@ -1017,6 +1028,7 @@ async function prWorker(opts) {
     // (lane hs-edits-outside) a unit the ledger alone makes (module, types, deferred) is read by its own hunks put back
     // (ci/ledger.mjs ownHunksText): its change is erased exactly when the head with them put back emits the head's JavaScript
     const pseudo = (name) => name === MODULE_UNIT || name === TYPES_UNIT || name === DEFERRED_UNIT;
+    const ownIsHead = new Set(); // (lane p-reach-load) the pseudo-units whose own text put back is the head's (noteOwnTextHead)
     const typedChanges = (opts.preview ? [] : compared).map((e) => {
       const parent = fs.readFileSync(e.baseFile, 'utf8'), head = fs.readFileSync(e.headFile, 'utf8');
       // and a constructor unit an instance field's edit is routed to (ci/ledger.mjs fieldConstructor): its body's hunks and its fields'
@@ -1025,6 +1037,7 @@ async function prWorker(opts) {
       // (lane hs-load-rest) the types unit's, where a hunk it holds is shared with another unit's edits: by declaration (ownTypesText)
       const ownText = (name) => { const t = name === TYPES_UNIT ? ownTypesText(rows.ledger, e.file, parent, head) : undefined; return t === undefined || t === null ? ownHunksText(rows.ledger, e.file, name, parent, head) : t; };
       const reverts = e.component ? {} : Object.fromEntries((e.units ?? []).filter((u) => pseudo(u.name) || fields.has(u.name)).map((u) => [u.name, ownText(u.name)]).filter(([, t]) => t !== null));
+      noteOwnTextHead(ownIsHead, e.file, reverts, head);
       return { rel: e.file, ...(e.component ? { emittedExt: e.component.ext } : {}), parent, head, units: (e.units ?? []).map((u) => u.name).filter((name) => !pseudo(name)), ...(Object.keys(reverts).length ? { reverts } : {}) };
     }).concat(opts.preview || broken('hs-new-types') ? [] : files.filter((e) => !e.baseFile && e.headFile && !e.deleted && !e.error && !e.binary && !e.component && (e.units ?? []).some((u) => u.name === TYPES_UNIT)) // (the lead) an added component's types stay its emitted module's reading
       // (lane hs-new-code, design/hs-new-code.md) an added file's types unit: the head with the unit's own edits taken
@@ -1202,13 +1215,13 @@ async function prWorker(opts) {
       // the typed reading decides first: a file whose reachable emit is byte-equal runs the same JavaScript, so each of its
       // changed units (the module unit, the types unit, a function whatever the lint said of it) is PASS-typed; the types
       // unit has no other reading, so without that it is ASK naming the files whose emit differs
-      const t = caller ? null : typed.get(rel), erased = !!(t?.equal || t?.units?.[u.name]?.equal);
+      const t = caller ? null : typed.get(rel), headless = !caller && !t?.equal && !t?.units?.[u.name] && ownIsHead.has(`${rel}\n${u.name}`), erased = !!(t?.equal || t?.units?.[u.name]?.equal || headless);
       // the deferred unit has no reading but the typed one either: undecided, it stays its edits' class (`unassigned:<class>`)
       if (!caller && (erased || u.name === TYPES_UNIT || u.name === DEFERRED_UNIT)) {
         const deferred = !erased && u.name === DEFERRED_UNIT ? deferredClass(rows.ledger, rel) : null;
         save({ file: rel, unit: u.name, lines: [u.start, u.end], verdict: erased ? 'PASS-typed' : 'ASK', coverage: deferred ? `unassigned:${deferred.main}` : 'checked', laneB: null, laneA: null, witness: null,
           certificate: { ...basicCertificate(), typed: t ?? { equal: false, reason: entry.deleted ? 'deleted file' : !baseFile ? 'added file: no parent emit' : 'no typed reading' } },
-          reason: (t ? typedReason(t, u.name) : entry.deleted ? 'deleted file: no head emit' : !baseFile ? 'new file: no parent emit to compare with' : 'the typed reading made no decision') + (deferred ? `; code outside every listed unit that runs only through a later call (${deferred.text}): no unit lean runs holds it` : ''), advice: [] });
+          reason: (headless ? `this unit's own change is erased: every edit of it is text the compiler drops on the parent side (a comment, a JSDoc block), so the head holds none of it and the head's emit carries none of it; the file's emit differs elsewhere (${(t?.differs ?? [rel]).slice(0, 3).join(', ')})` : t ? typedReason(t, u.name) : entry.deleted ? 'deleted file: no head emit' : !baseFile ? 'new file: no parent emit to compare with' : 'the typed reading made no decision') + (deferred ? `; code outside every listed unit that runs only through a later call (${deferred.text}): no unit lean runs holds it` : ''), advice: [] });
         return;
       }
       if (!u.findings?.length) {
