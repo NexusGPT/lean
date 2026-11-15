@@ -986,6 +986,10 @@ export function loadsOf(c, dialect, mocks = false) { // `mocks` (lane hs-runner-
   // package faked no module stub is missing, and the load's own requests are the restated answers (`c.load.answers`).
   // LEAN_BREAK=hs-world-globals-package-free: the refusal stands, as before
   if (!resumeReach(g.load, clockBound(REACH_RESUME_MS).over) && !(packageFree(g.load) && c.load?.answers?.length)) return null;
+  // (design/unloaded-owners.md) a file the resumed walk set aside as one no load of the unit evaluates, that this case's loader
+  // evaluated all the same (or a case with no record of what it evaluated): the walk did not read what its functions read
+  // there, so the reach is not read whole for this case. LEAN_BREAK=unloaded-owners: nothing set aside, nothing to read
+  if (!broken('unloaded-owners') && g.load.deferred?.length && (!c.ranFunctions?.linked || g.load.deferred.some((f) => c.ranFunctions.linked.has(f)))) return null;
   const plain = dialect === 'node:test' || dialect === 'mocha';
   if (plain && c.load?.globals?.length) return null; // (lane p-load-world, design/held-global-loads.md) a held global's requests at load are the preamble's handle's, which node:test and mocha do not write
   if (plain && c.load?.answers?.some((a) => a.kind === 'clock')) return null; // (lane p-load-world, design/load-clock.md) the clock at load is restated by vitest's and jest's fake Date only

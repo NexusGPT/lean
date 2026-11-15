@@ -856,7 +856,9 @@ export const MECHANISMS = {
   // lane q-bindings (design/joined-places.md; tests/joined-places.mjs)
   'joined-places': 'exec/new-unit.mjs joinWorld: a member\'s reach joined with its constructor\'s keeps no places of its entries (fnOf), so new-test.mjs neverRan never answers an entry of a member unit and every such entry closes the load stubs, as before (pair new_unit_test_joined_places)',
   // lane q-bindings (design/unloaded-bodies.md; tests/unloaded-bodies.mjs)
-  'unloaded-bodies': 'exec/new-unit.mjs unitWalk unloadedAt + loader `linked`, exec/new-test.mjs neverLoaded: an entry of the reach inside a function of a file the load never linked and the case\'s loader never evaluated (a service reached through a constructor\'s parameter type, whose module returns node:dns\'s `lookup`) closes the load stubs, so the unit gets no test, as before (pair new_unit_test_unloaded_bodies)'
+  'unloaded-bodies': 'exec/new-unit.mjs unitWalk unloadedAt + loader `linked`, exec/new-test.mjs neverLoaded: an entry of the reach inside a function of a file the load never linked and the case\'s loader never evaluated (a service reached through a constructor\'s parameter type, whose module returns node:dns\'s `lookup`) closes the load stubs, so the unit gets no test, as before (pair new_unit_test_unloaded_bodies)',
+  // lane q-bindings (design/unloaded-owners.md; tests/unloaded-owners.mjs)
+  'unloaded-owners': 'exec/new-unit.mjs unitWalk deferOwner, exec/new-test.mjs loadsOf: the writer\'s resumed walk reads every owner of a file the load never linked (a service and its helpers reached through constructor parameter types), past its 20 s bound on an n8n controller, so the reach is not read whole and every case is refused, as before (pair new_unit_test_unloaded_owners)'
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';

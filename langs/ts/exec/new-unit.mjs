@@ -2338,6 +2338,13 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
   // link made them (a dynamic import at the call), which the case's own loader records (new-test.mjs neverLoaded).
   // LEAN_BREAK=unloaded-bodies: none recorded, so such an entry keeps its stop, as before
   const unloadedAt = new Set();
+  // (design/unloaded-owners.md) the writer's resumed walk (`lifted`: its own bound, past the draws' walk lane B reads) does
+  // not read an owner of a file the load's graph does not hold and no dynamic import of an evaluated file links (callLinks):
+  // no function of it exists in a case's run unless the case's loader evaluated the file, which new-test.mjs loadsOf reads
+  // against the files kept here (`deferred`). A dynamic import found later that links the file reads its owners then.
+  // LEAN_BREAK=unloaded-owners: every owner is read, as before
+  const deferred = new Map(); // a source file -> its owners the resumed walk set aside
+  const deferOwner = (o) => { if (lifted === null || broken('unloaded-owners')) return false; const f = o.getSourceFile(); if (f === start.getSourceFile() || !outsideLoad(f) || callLinked.has(f)) return false; if (!deferred.has(f)) deferred.set(f, []); deferred.get(f).push(o); return true; };
   const placeUnloaded = (k) => { if (k && lastAt && !broken('unloaded-bodies') && outsideLoad(lastAt.getSourceFile())) unloadedAt.add(k); };
   let held = false; // (lane hs-newunit-world3 rule 7) the draws' walk held at an entry inside function bodies alone
   let open = !broken('w9cq-load-stubs'), past = null, capped = false, lifted = null; const read = new Set(); // the files whose owners the walk read; `lifted`: the writer's bound of a resumed walk
@@ -2445,6 +2452,24 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
       }
     }
   };
+  // (design/unloaded-owners.md) the files a dynamic import can link when the unit runs: one whose site stands in a file the
+  // load evaluated or one so linked (a dynamic import in a file no load evaluates never runs), with what their value imports
+  // reach. A deferred file so linked is read now. LEAN_BREAK=unloaded-owners: none (nothing is deferred)
+  const callLinked = new Set();
+  const callLinks = (from, sf) => {
+    if (broken('unloaded-owners') || (outsideLoad(from) && !callLinked.has(from))) return;
+    const todo = [sf];
+    while (todo.length) {
+      const f = todo.pop(); if (!sourceOf(f) || callLinked.has(f)) continue; callLinked.add(f);
+      if (deferred.has(f)) { queue.push(...deferred.get(f)); deferred.delete(f); }
+      for (const st of f.statements) {
+        const spec = ts.isImportDeclaration(st) && (!st.importClause || !st.importClause.isTypeOnly) ? st.moduleSpecifier : ts.isExportDeclaration(st) && !st.isTypeOnly && st.moduleSpecifier ? st.moduleSpecifier : ts.isImportEqualsDeclaration(st) && ts.isExternalModuleReference(st.moduleReference) ? st.moduleReference.expression : null;
+        if (!spec) continue;
+        let s; try { s = checker.getSymbolAtLocation(spec); } catch { s = undefined; }
+        const t = s?.declarations?.find((d) => ts.isSourceFile(d)); if (t) todo.push(t);
+      }
+    }
+  };
   const enqueue = (root) => { if (!root || roots.has(root)) return; roots.add(root); const f = root.getSourceFile(); if (!sourceOf(f) || unlinked(f)) return; files.add(f); const owners = own && root === start ? reachFor(f).ownOwners(root) : reachFor(f).owners(root); for (const o of owners ?? f.statements) queue.push(o); };
   // (lane w9er, design/w9er-dynamic-import.md) a dynamic import of a literal specifier reaches what a static import of it
   // reaches: the loader links and evaluates the module when the unit runs it (importModuleDynamically), so a source
@@ -2457,7 +2482,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
     const target = sym?.declarations?.find((d) => ts.isSourceFile(d)) ?? null;
     if (!target) { const s = faked.has(spec) ? { package: spec } : surfaceOf(spec, f); if (!s.package && !s.builtin) note(`an import lean cannot follow: '${spec}' (${at(n)})${s.why && !broken('reach-reason') ? `: ${s.why}` : ''}`, null); return; }
     if (!sourceOf(target) || unlinked(target)) return; // a package's declarations: the namespace is the fake's; a file the load never linked: none of it runs
-    linksAtCall(target); // (lane w9ex) the module and what its value imports reach load when the unit runs the import
+    callLinks(f, target); linksAtCall(target); // (lane w9ex) the module and what its value imports reach load when the unit runs the import
     const reads = dynamicReads(f, spec);
     if (reads.spaces.size || reads.open || !reads.names.length) { for (const st of target.statements) enqueue(st); return; }
     let exports = []; try { exports = checker.getExportsOfModule(sym); } catch { exports = []; }
@@ -2472,6 +2497,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
   while (queue.length && !full()) {
     const o = queue.shift();
     if (walked.has(o)) continue;
+    if (deferOwner(o)) continue;
     if (beyond(o)) { queue.unshift(o); break; } walked.add(o); read.add(o.getSourceFile()); // (lane w9ds) the owner a bound stopped at is the first a resumed walk reads
     const f = o.getSourceFile();
     if (asked.length && rootOf(o) === o && !unloaded(f)) { // (lane w9ex) an unloaded file's load-time code never ran under the unit: loading's requests reached none of it
@@ -2546,7 +2572,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
   // FIRST_UNREAD until then, and the resume records where the draws' bound stopped the first stretch (`readOn`, read by
   // the load that resumed and by every wrap after it); the wrap that resumed reads its entries again, in place
   const entriesOf = () => [...new Set(out), ...(early ? [FIRST_UNREAD] : [])];
-  const raw = { entries: entriesOf(), notes, ranOnly, fnOf, unloadedAt, loadSpecs, get complete() { return open && !capped && (!held || lifted !== null); }, get early() { return early; }, readOn: null, resume: null, closedBy: null };
+  const raw = { entries: entriesOf(), notes, ranOnly, fnOf, unloadedAt, get deferred() { return [...deferred.keys()].map((f) => path.resolve(f.fileName)); }, loadSpecs, get complete() { return open && !capped && (!held || lifted !== null); }, get early() { return early; }, readOn: null, resume: null, closedBy: null };
   raw.resume = (capped || held) && (open || early) && !broken('w9ds-reach-resume') ? (over) => { const stopped = early ? cappedAt : null; lifted = over; capped = false; early = false; walkOn(); raw.resume = null; raw.entries = entriesOf(); if (stopped) raw.readOn = { stopped, whole: !capped }; return open && !capped; } : null; // (lane w9dy2) `readOn`: where the draws' bound stopped the first stretch, and whether the writer read it to its end
   // (lane w9do rule 1) the requests that closed the load stubs, kept beside the entries whenever an entry rests on the load,
   // so a refusal on any entry names them (new-test.mjs worldOf): the load's own requests (loadAsk), every entry of the reach
@@ -2563,7 +2589,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
 // early) and the load's closers (`closedBy`, read when read: lane w9ei), so a wrap after a resume sees the walk as read on; the wrap that
 // resumes reads the walk's entries again in place and takes its `readOn`
 export function wrapWalk(w, loaded) { // exported for tests/new-unit-test.mjs (w9dv-resume-wraps)
-  const r = withLoad([...w.entries], { notes: w.notes, ranOnly: w.ranOnly, fnOf: w.fnOf, unloadedAt: w.unloadedAt, loadSpecs: w.loadSpecs, loaded, complete: w.complete, early: w.early,
+  const r = withLoad([...w.entries], { notes: w.notes, ranOnly: w.ranOnly, fnOf: w.fnOf, unloadedAt: w.unloadedAt, deferredOf: () => w.deferred, loadSpecs: w.loadSpecs, loaded, complete: w.complete, early: w.early,
     resume: w.resume ? (over) => { const ok = w.resume || broken('w9dv-resume-wraps') ? w.resume(over) : w.complete; r.length = 0; r.push(...w.entries); if (w.readOn && r.load) r.load.readOn = w.readOn; return ok; } : null }); // the raw resume runs once per unit and nulls itself: a wrap made before another wrap resumed it reads the walk as read on (LEAN_BREAK=w9dv-resume-wraps: it calls the resume again, as before the fix)
   if (w.readOn && r.load) r.load.readOn = w.readOn;
   // (lane w9ei, design/w9ei-reach-resume-budget.md) the closers read when the writer reads them, so after the resume
@@ -2702,10 +2728,11 @@ const loadNamed = (asked, ask) => (ask && !ask.specs && ask.closed.length && !br
 // and the module bindings that hold a world handle; kept beside the entries (the array is what every reader reads)
 // (lane w9ds) `resume`: a walk a bound stopped with every entry so far answered; its `load` says `complete: false` until the
 // writer reads it on (resumeReach), and nothing reads its notes before then
-function withLoad(entries, { notes, ranOnly = null, fnOf = null, unloadedAt = null, loadSpecs, loaded, complete, resume = null, early = false }) {
+function withLoad(entries, { notes, ranOnly = null, fnOf = null, unloadedAt = null, deferredOf = null, loadSpecs, loaded, complete, resume = null, early = false }) {
   if ((broken('w9cq-load-stubs') && !early) || (!complete && !resume)) return entries;
   let held = null;
   Object.defineProperty(entries, 'load', { value: { notes, ...(ranOnly?.size ? { ranOnly } : {}), ...(fnOf?.size ? { fnOf } : {}), ...(unloadedAt ? { unloadedAt } : {}), loadSpecs, links: loaded.links ?? new Map(), get held() { held ??= loaded.held ? loaded.held() : new Map(); return held; }, complete, resume, ...(early ? { early: true } : {}), fakes: [...(loaded.fakes ?? [])] }, enumerable: false }); // (lane w9ek rule 2) `fakes`: the packages the load linked as fakes, read by new-test.mjs worldOf
+  if (deferredOf) Object.defineProperty(entries.load, 'deferred', { get: deferredOf, enumerable: true }); // (design/unloaded-owners.md) read after the resume
   return entries;
 }
 // (lane w9ds) a reach read whole: at once, or by resuming the walk once (the outcome kept on the reach, so every case of the
@@ -2732,6 +2759,7 @@ export function joinWorld(a, b) {
   // (design/joined-places.md) each entry's places (fnOf) and those in unloaded files (unloadedAt), both sides', read when
   // the writer reads them (after a resume too), so new-test.mjs neverRan judges a member's entries as it judges a lone
   // unit's. LEAN_BREAK=joined-places: the joined reach has none, so every entry of it keeps its stop, as before
+  Object.defineProperty(load, 'deferred', { get: () => [...new Set([...(a.load.deferred ?? []), ...(b.load.deferred ?? [])])], enumerable: true }); // (design/unloaded-owners.md) the files either side's resumed walk set aside
   if (!broken('joined-places')) Object.defineProperties(load, { fnOf: { get: () => joinedPlaces(a.load.fnOf, b.load.fnOf), enumerable: true }, unloadedAt: { get: () => new Set([...(a.load.unloadedAt ?? []), ...(b.load.unloadedAt ?? [])]), enumerable: true } });
   // (lane w9dy2) a side stopped before its first entries: both read on, the joined entries read again in place
   if (a.load.complete === false || b.load.complete === false) Object.assign(load, { complete: false, ...(a.load.early || b.load.early ? { early: true } : {}), resume: (over) => { const ok = [resumeReach(a.load, over), resumeReach(b.load, over)].every(Boolean); load.notes = join(); out.length = 0; out.push(...new Set([...a, ...b])); return ok; } });
