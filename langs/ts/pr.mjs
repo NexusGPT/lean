@@ -36,7 +36,7 @@ import v8 from 'node:v8';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { ts, sourceText, loadProgram, loadProgramOptions, sharedParses, parseStore, dropParses, fileDiagnostics, topLevelFunctions, findingUnit, parseUnitList, formatUnitList, MODULE_UNIT, TYPES_UNIT } from './common.mjs';
+import { ts, unitNamed, sourceText, loadProgram, loadProgramOptions, sharedParses, parseStore, dropParses, fileDiagnostics, topLevelFunctions, findingUnit, parseUnitList, formatUnitList, MODULE_UNIT, TYPES_UNIT } from './common.mjs';
 import { typedReading, typedReason, TYPED_SHARE } from './typed.mjs';
 import { directiveRecords } from './lint/directives.mjs';
 import { check } from './check.mjs';
@@ -314,14 +314,24 @@ export function changedUnits(loaded, ranges, file, keep = null, listed = null) {
   const lintSpans = spans.filter(({ u }) => linted(u.name));
   let once = null;
   if (loaded.checker && lintSpans.length > 1 && !broken('w9f-lint-once')) {
-    try { once = lintFile(file, lintSpans.map(({ start, end }) => [start, end]), { loaded }); } catch { once = null; }
+    try { once = lintFile(file, lintSpans.map(({ start, end }) => [start, end]), { loaded, units: lintSpans.map(({ u }) => u.name) }); } catch { once = null; } // (lane m-speed, design/lint-routed-only.md) the units it reads, named
   }
   return spans.map(({ u, start, end }) => {
     const named = { name: u.name, start, end, ...(u.enclosingUnit ? { enclosingUnit: u.enclosingUnit.name } : {}) };
     if (!linted(u.name)) return { ...named, findings: [], unlisted: true };
     if (loaded.checker) loaded.linted = (loaded.linted ?? 0) + 1;
-    try { return { ...named, findings: loaded.checker ? (once ?? lintFile(file, [[start, end]], { loaded })).filter(f => findingUnit(sf, units, f)?.name === u.name) : [] }; }
+    try { return { ...named, findings: loaded.checker ? (once ?? lintFile(file, [[start, end]], { loaded, units: [u.name] })).filter(f => findingUnit(sf, units, f)?.name === u.name) : [] }; }
     catch (e) { return { name: u.name, start, end, error: String(e.message).slice(0, 300) }; }
+  });
+}
+
+// (lane q-outside, design/implicit-constructor.md) the implicit constructors (common.mjs implicitConstructorUnit) the
+// ledger routes an instance field's edit to: a unit of the class's lines, no lint finding (it has no text of its own)
+function implicitCtorUnits(sf, routed, listed) {
+  const have = new Set(listed.map((u) => u.name)), line = (p) => sf.getLineAndCharacterOfPosition(p).line + 1;
+  return [...routed].filter((name) => /\.constructor$/.test(name) && !have.has(name)).flatMap((name) => {
+    const u = unitNamed(sf, name);
+    return u?.implicit ? [{ name, start: line(u.node.getStart(sf)), end: line(u.node.getEnd()), findings: [], implicit: true }] : [];
   });
 }
 
@@ -457,7 +467,7 @@ function moduleCallUnits(rows, files, changed) {
       const removed = r.decision === 'removed';
       const [mine, other, sf] = removed ? [pu, hu, ps] : [hu, pu, hs];
       const u = mine.get(r.unit);
-      if (!u || u.form !== 'callback' || u.scope || u.enclosingUnit || other.has(r.unit)) continue;
+      if (!u || u.form !== 'callback' || !u.call || u.scope || u.enclosingUnit || other.has(r.unit)) continue; // (lane q-outside) a member-assigned function has no call
       count ??= { parent: calls(ps), head: calls(hs) };
       const callee = u.call.expression.getText(sf);
       const [here, there] = removed ? [count.parent, count.head] : [count.head, count.parent];
@@ -613,6 +623,7 @@ function changedFiles(opts, temps, ledger) {
       // the types unit (common.mjs TYPES_UNIT) likewise: the file's text its emitted JavaScript does not carry, read by the typed reading alone
       // the deferred unit (ci/ledger.mjs DEFERRED_UNIT) likewise: the code outside every listed unit the module's evaluation leaves to a later call
       for (const name of [MODULE_UNIT, TYPES_UNIT, DEFERRED_UNIT]) if (routed.has(name)) entry.units.push({ name, start: 1, end: reading.sf.getLineAndCharacterOfPosition(Math.max(0, reading.sf.text.length - 1)).line + 1, findings: [] });
+      entry.units.push(...implicitCtorUnits(reading.sf, routed, entry.units)); // (lane q-outside) a class's implicit constructor the ledger routes to
     } catch (e) {
       entry.error = String(e.message).slice(0, 300);
       try { entry.units = changedUnits({ sf: ts.createSourceFile(entry.component ? rel + entry.component.ext : rel, entry.component ? text : sourceText(text, rel), ts.ScriptTarget.Latest, true) }, ranges, entry.headFile); } catch (f) { entry.error = String(f.message).slice(0, 300); }
@@ -1074,6 +1085,21 @@ export function fairUnitSeconds({ left, unitsLeft, bound, cpu, jobs = 1 }) {
   return Math.max(Math.min(FAIR_FLOOR, bound), Math.min(bound, share));
 }
 
+// (lane q-time-file, design/whole-files-first.md) a file is decided only when every unit of it is: under a budget that
+// cannot hold every unit, the units of the files with the fewest units that need a lane run first, so the budget ends
+// with the most files whole. A unit the typed reading decides needs no lane: it keeps its place before the others and
+// counts for no file's cost. Stable: a file keeps its place among files of its cost, a unit its place in its file.
+// LEAN_BREAK=whole-files-first: the files in the ledger's order, as before
+export function wholeFilesFirst(tasks, free = () => false) {
+  if (broken('whole-files-first')) return tasks;
+  const cost = new Map(), first = new Map();
+  tasks.forEach((t, i) => { const f = t.entry.file; if (!first.has(f)) first.set(f, i); if (!free(t)) cost.set(f, (cost.get(f) ?? 0) + 1); });
+  const keyed = tasks.map((t, i) => ({ t, i, k: free(t) ? -1 : cost.get(t.entry.file) }));
+  keyed.sort((a, b) => a.k - b.k || (a.k < 0 ? 0 : first.get(a.t.entry.file) - first.get(b.t.entry.file)) || a.i - b.i);
+  keyed.forEach(({ t }, i) => { tasks[i] = t; });
+  return tasks;
+}
+
 async function prWorker(opts) {
   const { repo, base, head = 'WORKTREE', n = 100, seed = 1, deep = false, dafnySeconds = 30, project = true, scope = new Set(), adapters = null } = opts;
   const timeBudget = budgetValue(opts.timeBudget === undefined ? null : opts.timeBudget, '--time-budget');
@@ -1152,7 +1178,11 @@ async function prWorker(opts) {
       // (the lead, merging lane hs-components) a component's sides here are its emitted modules, while the ledger's hunks are the component's own lines: no own-hunk text for it
       // (lane hs-load-rest) the types unit's, where a hunk it holds is shared with another unit's edits: by declaration (ownTypesText)
       const ownText = (name) => { const t = name === TYPES_UNIT ? ownTypesText(rows.ledger, e.file, parent, head) : undefined; return t === undefined || t === null ? ownHunksText(rows.ledger, e.file, name, parent, head) : t; };
-      const reverts = e.component ? componentTypesText(rows.ledger, e, parent, head) : Object.fromEntries((e.units ?? []).filter((u) => pseudo(u.name) || fields.has(u.name)).map((u) => [u.name, ownText(u.name)]).filter(([, t]) => t !== null));
+      // (the lead, 15 Nov) a component's pseudo-units are read by their own hunks put back on the component's text and compiled
+      // (componentReverts, design/component-own-text.md). The emitted-hunk reading (componentTypesText, design/component-types-text.md)
+      // is not used: it marked a props type the compiler turns into a runtime prop as erased, with no row on the changed code
+      // (verdict of an independent review on ba38e37224: unsound). LEAN_BREAK=component-own-text: no own text, as before both
+      const reverts = e.component ? componentReverts(rows.ledger, e.file, (e.units ?? []).filter((u) => pseudo(u.name)).map((u) => u.name)) : Object.fromEntries((e.units ?? []).filter((u) => pseudo(u.name) || fields.has(u.name)).map((u) => [u.name, ownText(u.name)]).filter(([, t]) => t !== null));
       noteOwnTextHead(ownIsHead, e.file, reverts, head);
       return { rel: e.file, ...(e.component ? { emittedExt: e.component.ext } : {}), parent, head, units: (e.units ?? []).map((u) => u.name).filter((name) => !pseudo(name)), ...(Object.keys(reverts).length ? { reverts } : {}) };
     }).concat(opts.preview || broken('hs-new-types') ? [] : files.filter((e) => !e.baseFile && e.headFile && !e.deleted && !e.error && !e.binary && !e.component && (e.units ?? []).some((u) => u.name === TYPES_UNIT)) // (the lead) an added component's types stay its emitted module's reading
@@ -1228,6 +1258,7 @@ async function prWorker(opts) {
     // killed worker never takes a verdict already in hand. Stable: the others keep their order. LEAN_BREAK=edits-typed-first
     const typedNow = ({ entry, u }) => u.name === TYPES_UNIT || u.name === DEFERRED_UNIT || !!(typed.get(entry.file)?.equal || typed.get(entry.file)?.units?.[u.name]?.equal);
     if (!broken('edits-typed-first')) changed.sort((a, b) => Number(typedNow(b)) - Number(typedNow(a)));
+    wholeFilesFirst(changed, typedNow); // (lane q-time-file, design/whole-files-first.md) the files with the fewest lane units first
     // The heap group stays empty until discovery supplies extra units.
     const groups = [{ group: 'changed', units: changed }, { group: 'callers', units: callers }, { group: 'heap', units: heap }];
     const order = groups.flatMap((g) => g.units);

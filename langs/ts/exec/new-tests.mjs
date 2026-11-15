@@ -10,7 +10,7 @@ import path from 'node:path'; import { quietStop } from './quiet.mjs'; // (lane 
 import vm from 'node:vm';
 import { isBuiltin } from 'node:module';
 import { ts } from '../common.mjs';
-import { Environment, BudgetError, render, isTimeout } from './fake.mjs';
+import { Environment, BudgetError, render, isTimeout, constructedWith } from './fake.mjs';
 import { guardedCall } from './run.mjs';
 import { setVirtual } from './new-unit.mjs';
 import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
@@ -200,6 +200,29 @@ function judgedAside(trace, calls) {
     return !(judgedMade.has(inst) && !trace.some((u) => u.path === inst || u.path.startsWith(`${inst}.`) || u.path.startsWith(`${inst}[`) || u.path.startsWith(`${inst}#`)));
   });
 }
+// (lane q-world-tests, design/made-error-message.md) a throw matcher's message of an error lean's fake made: an instance of a
+// lacking package's class (`new module:<pkg>.<Class>#k`) whose construction was handed a text first is read by that text,
+// as an Error subclass's constructor writes `message` (`super(message)`): `rejects.toThrow('Session not found')` of a
+// `new NotFoundError('Session not found')` failed on the handle lean answers for `.message`, before the test's next call
+// of the unit. The construction stays an entry of the test's trace (a failure after it is the world's, as before); a
+// later version of the class that writes its message otherwise fails the matcher as before. LEAN_BREAK=made-error-message: the handle's `.message`, as before
+// (lane q-world-tests, design/spy-world-member.md) a PR test's `vi.spyOn(obj, key)` where the member is the world's: obj
+// is lean's handle (an instance of a class that extends a lacking package's class: `super()` answers the fake's
+// construction as `this`), or the member is reached through such a handle on obj's prototype chain. Under the runner the
+// object is the package's and the member its method, and the spy replaces it there; lean's handle held no written member
+// ("a member the model cannot replace") or answered a non-function. The spy is defined on the handle (fake.mjs
+// defineProperty trap: read back as written, recorded `define` on the trace), or written on the real object; its own
+// implementation calls the world's member when that is a function. LEAN_BREAK=spy-world-member: not modelled, as before
+function worldMember(obj, key) {
+  if (broken('spy-world-member')) return false;
+  for (let p = obj, k = 0; p && k < 16; p = Object.getPrototypeOf(p), k++) { if (fakePathOf(p)) return true; if (Object.prototype.hasOwnProperty.call(p, key)) return false; }
+  return false;
+}
+function madeMessage(err) {
+  if (broken('made-error-message')) return null;
+  const p = fakePathOf(err); if (typeof p !== 'string' || !p.startsWith('new module:')) return null;
+  const args = constructedWith(err); return args && typeof args[0] === 'string' ? args[0] : null;
+}
 const instanceOf = (v, C) => madeBy(v, C) ?? v instanceof C;
 function isA(err, cls) {
   const made = madeBy(err, cls); if (made !== null) return made;
@@ -315,7 +338,7 @@ function makeExpect(state) {
         toMatchObject: (e) => assert(subset(actual, e), `to match the object ${show(e)}`),
         toHaveProperty: (p, ...v) => { const keys = Array.isArray(p) ? p : String(p).split('.'); let cur = actual, has = true; for (const k of keys) { if (cur == null || !(k in Object(cur))) { has = false; break; } cur = cur[k]; } assert(has && (!v.length || equals(cur, v[0], false)), `to have property ${keys.join('.')}${v.length ? ' equal to ' + show(v[0]) : ''}`); },
         toThrow: (e) => {
-          const r = thrownBy(actual); const err = r.error; const msg = err && typeof err === 'object' ? String(err.message) : String(err);
+          const r = thrownBy(actual); const err = r.error; const msg = madeMessage(err) ?? (err && typeof err === 'object' ? String(err.message) : String(err));
           const ok = r.threw && (e === undefined || (typeof e === 'string' ? (e === '' && state.runnerKind === 'vitest' ? msg === '' : msg.includes(e)) : e instanceof RegExp || tagOf(e) === '[object RegExp]' ? e.test(msg) : typeof e === 'function' ? isA(err, e) : e && typeof e === 'object' ? msg === e.message : false));
           state.assertions++; if (ok === negate) throw new Failure(`expected the function ${negate ? 'not ' : ''}to throw${e === undefined ? '' : ' ' + expectedShown(e)}${r.threw ? `; it threw ${show(err)}` : '; it returned'}`, { index: state.assertions - 1 });
         },
@@ -416,10 +439,11 @@ function makeMocks(state, pr = false) {
   const spyOn = (obj, key, access) => {
     if (obj == null || (typeof obj !== 'object' && typeof obj !== 'function')) throw new Failure(`cannot spy on ${String(key)} of ${show(obj)}`);
     if (access !== undefined && pr) throw new Gap(`a spy on the ${String(access)} accessor of ${String(key)}`); // (lane hs-pr-test-mocks) an accessor's spy: not modelled
-    const original = obj[key];
-    if (typeof original !== 'function') throw new Failure(`cannot spy on ${String(key)}: not a function`);
-    const f = fn(function (...a) { return original.apply(this, a); });
-    f.original = original; f.restore = () => { obj[key] = original; };
+    const original = obj[key], world = pr && worldMember(obj, key);
+    if (typeof original !== 'function' && !world) throw new Failure(`cannot spy on ${String(key)}: not a function`);
+    const f = fn(function (...a) { return typeof original === 'function' ? original.apply(this, a) : undefined; });
+    f.original = typeof original === 'function' ? original : undefined; f.restore = () => { obj[key] = original; };
+    if (world && fakePathOf(obj)) { Object.defineProperty(obj, key, { value: f, writable: true, configurable: true }); spies.push(f); return f; } // (lane q-world-tests) worldMember
     // (lane hs-pr-test-mocks) a member the model cannot replace (a module namespace's export, a frozen object, a handle of
     // lean's world, whose member is the world's whatever is written) is no spy the unit meets: not modelled, never the
     // TypeError of the write. LEAN_BREAK=hs-pr-test-mocks: written, as before
@@ -975,7 +999,7 @@ const quietPrFaults = (env, pr) => { if (pr && !broken('pr-quiet-faults')) env.q
 // `reach` (lane hs-literal-redraw): the unit's statement keys (new-unit.mjs newUnitProbes): each outcome then names the
 // statements the test's run completed (`reached`), read from the candidate's probes, which record into the run's
 // `env.siteState.hits` while it is a Set: one set per test, from its hooks to its end
-export async function runTests({ candidate, aliases = [], unit, testFiles, texts = null, ms = 2000, seed = 1, load, graphWorld, options, mocks = false, observe = null, runnerKind = null, block = null, named = null, reach = null }) {
+export async function runTests({ candidate, aliases = [], unit, testFiles, texts = null, ms = 2000, seed = 1, load, graphWorld, options, mocks = false, observe = null, runnerKind = null, block = null, named = null, reach = null, stop = null }) { // (lane m-speed, design/observed-share.md) stop: read before each test case, a reason ends the file there
   const records = [], summary = { files: 0, selected: 0, passed: 0, failed: 0, notModelled: 0, world: 0, unsettled: 0, skipped: 0, tests: 0 };
   const ran = []; // (lane hs-eval-units) the block's tests, each with its outcome, in the order the runner ran them
   // (lane hs-writer-route-fallback) every selected test with its outcome, in run order: the writer's self-check drops the
@@ -1056,7 +1080,10 @@ export async function runTests({ candidate, aliases = [], unit, testFiles, texts
     };
     const chain = (s) => { const out = []; for (let x = s; x; x = x.parent) out.unshift(x); return out; };
     const selected = [];
+    let caseAt = 0;
     for (const t of state.tests) {
+      if (stop) { const why = stop(); if (why) { cover(file, why, state.tests.length - caseAt); break; } } // (lane m-speed) the cases left are not run
+      caseAt++;
       const scopes = chain(t.scope);
       const named = own ? inBlock(t, block.steps) : !!t.fn && (sel.all || namesIn(t.fn, sel.names) || importsIn(t.fn, sel.dynamic) || scopes.some((s) => [...s.hooks.beforeAll, ...s.hooks.beforeEach, ...s.hooks.afterEach].some((h) => namesIn(h, sel.names) || importsIn(h, sel.dynamic))));
       if (named) summary.selected++;

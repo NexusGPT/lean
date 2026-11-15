@@ -56,7 +56,7 @@ import { fileURLToPath } from 'node:url';
 import { runPair, crumb, crumbText, verdictGuard, deepDepth, valuesOpt, unitSecondsValue, treeOf } from './exec/run.mjs';
 import { loadSandboxList, useSandboxList } from './exec/sandbox-list.mjs';
 import { formatOp } from './patch.mjs';
-import { unitTextEqual } from './exec/callees.mjs';
+import { unitTextEqual, unitRunEqual } from './exec/callees.mjs';
 import { ts, loadProgram, programReadings, parseCounts, topLevelFunctions, dn, parseUnitList, formatUnitList, enclosingUnitName, MODULE_UNIT } from './common.mjs';
 import { lintFile } from './lint/lint.mjs';
 import { opaqueLines } from './translate/opaque.mjs'; // the opaque steps a translation lists: the certificate's lanes.A.opaque
@@ -265,6 +265,9 @@ async function checkUnit(opts) {
   cert.lanes.B = { verdict: b.verdict, reason: b.reason ?? null, bound: b.bound ?? null, witnesses: b.witnesses ? b.witnesses.map((w) => ({ input: w.input, args: w.args, where: w.where, ...(w.through ? { through: w.through } : {}) })) : null, ...(b.record ? { record: b.record } : {}) }; // record: the witness-record/v2 unit certificate (exec/record.mjs), additive
   if (opts.witnesses && b.verdict === 'WITNESS' && b.witnesses?.length) laneBWitnesses.set(cert, b.witnesses); // asked for (pr.mjs): every result below carries them
   try { cert.unitTextEqual = b.unitTextEqual ?? unitTextEqual(parent, candidate, unit); } catch { cert.unitTextEqual = null; } // the unit's own text, comments and whitespace dropped, equal on both sides or not: beside the file hashes, it says whether a difference came through this function's text or through what it calls
+  // (lane m-hard-ask, design/no-run-change.md) a bounded PASS whose change holds no statement lane B marks: whether the
+  // unit's runtime text is equal on both sides (reach-row.mjs reachRule reads it); computed only for such a row
+  if (b.verdict === 'PASS-bounded' && !((b.bound?.search?.statements ?? b.bound?.reach)?.targets > 0) && !broken('no-run-change')) { try { cert.unitRunEqual = unitRunEqual(parent, candidate, unit); } catch { cert.unitRunEqual = null; } }
   cert.observation = b.bound?.frontEnd ? { ...b.bound.frontEnd } : { layer: 'values and the reachable object graph', renders: null, effects: 'the trace of environment requests and pending work', schedule: 'synchronous; pending work recorded, never fired' }; // every verdict names its layer (research 18, 19)
   if (b.bound?.frontEnd?.layers) { const L = b.bound.frontEnd.layers; cert.layers = { tree: { ...L.tree, proof: 'lane A reads the unit alone: a component tag is a name and useContext a world read keyed by the context, so a proof covers the unit\'s own tree of names' }, styles: L.styles, notObserved: L.notObserved }; } // a rendered unit: each layer its own result with its assumptions (design/ui-layers.md)
   if (b.candidateOnly && b.records) cert.newUnit = { declaration: b.declaration ?? null, records: b.records, ...(b.tests ? { tests: b.tests } : {}), ...(b.behaviour ? { behaviour: b.behaviour } : {}) }; // behaviour (lane w9ct): the record's summary, its statements' status and gaps (design/w9ct-behaviour-records.md) // a unit no parent holds, checked against its declaration (exec/new-unit.mjs, design/w1h-new-units.md): the records DA's requester renders

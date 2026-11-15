@@ -1,5 +1,7 @@
 // a unit without a parent is loaded and observed, never compared for equality
 import fs from 'node:fs';
+import os from 'node:os';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import vm from 'node:vm';
 import { createRequire, isBuiltin } from 'node:module';
@@ -26,7 +28,7 @@ import { CLOCK_EPOCH } from './record.mjs'; // (lane p-load-world) the epoch lea
 import { writeNewTest, stubbedByName, stageClock } from './new-test.mjs'; // (lane hs-newcode-load) stubbedByName: the writer's table of globals a test stubs by name, read by the reach walk (STUB_NAMES)
 import { netMode, denyNetwork, networkDenied, sandboxEntry } from './net-deny.mjs';
 import { artifactClass } from '../ci/ledger.mjs'; // (lane p-reach-load) a file is a test only when its module scope registers cases
-import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
+import { broken, breakList } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
 import { makeReach } from '../reach.mjs'; // the code a unit's run executes (unitWorld)
 import { beginRecord, addInput, inputEntry, addStop } from './behaviour.mjs'; // (lane w9ct) the behaviour record both paths write (design/w9ct-behaviour-records.md)
 import { projectConfigOf } from '../project-config.mjs'; // the tsconfig that covers a file (lane w9cr)
@@ -577,6 +579,136 @@ async function setupSettled(env) {
   if (broken('setup-settled') || !env.environmentDid?.setup?.size) return;
   for (let turn = 0; turn < SETUP_TURNS; turn++) await new Promise((r) => setImmediate(r));
 }
+// the compile of one module of a new unit's loads (loadCandidate's link): its text as the run reads it, emitted with the
+// marks, probes and captures the loader's readers key on. `lookup(key, abs)`: a compiled module the parent made from the same
+// inputs (lane m-speed, design/compiled-graph.md), else null
+function compileText(abs, src, options, lookup = null) {
+  const sf = ts.createSourceFile(abs, src, ts.ScriptTarget.Latest, true);
+  // literal dynamic imports are checked even when their branch is not drawn; their modules are not evaluated here
+  let commonjs = /\.c[jt]s$/.test(abs);
+  function literals(n) {
+    if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isPropertyAccessExpression(n.left)) {
+      const owner = n.left.expression;
+      if ((ts.isIdentifier(owner) && owner.text === 'exports') || (ts.isIdentifier(owner) && owner.text === 'module' && n.left.name.text === 'exports')) commonjs = true;
+    }
+    if (ts.isCallExpression(n) && n.expression.kind === ts.SyntaxKind.ImportKeyword && n.arguments.length && ts.isStringLiteralLike(n.arguments[0])) { try { resolveModule(n.arguments[0].text, abs, options); } catch (e) { if (!(e instanceof LoadFailure) || !lackingAnswered(e.worldKind)) throw e; } } // (lane w9cs) a module the world answers is no failure
+    ts.forEachChild(n, literals);
+  }
+  literals(sf);
+  // (lane hs-writer-marks, design/hs-writer-marks.md) a file of the program (a test module's is the runner's, not the
+  // program's; a mutant, an export sibling or a wrapped target held as text is the program's) runs under the statement
+  // marks lane B's loader gives it (run.mjs compileWithSites, patch.mjs statementMarks): the running statement is
+  // `env.siteState.current` on the writer's draws too, so every rule keyed on it applies there (fake.mjs calledHere: a
+  // member the statement calls is callable; the site of a request, of a thrown value).
+  // LEAN_BREAK=hs-writer-marks: the branch probes alone, as before
+  const marked = !broken('hs-writer-marks') && !testModule(abs);
+  // (lane hs-new-code) a file of the unit's bytes the PR's tests import in its place (the checkout's own file, aliases)
+  // carries the unit's probes too, so a test's run names the unit's statements it completed
+  const probed = !!newProbes && (newProbes.abs === abs || !!newProbes.aliases?.has(abs));
+  let stateName = probed ? newProbes.stateName : '__lean_site'; while (!probed && src.includes(stateName)) stateName += '_';
+  // (lane m-speed, design/compiled-graph.md) the parent's compile of this file, when every input of the compile is the child's own
+  const graphKey = !probed ? compileKey(abs, src, marked, stateName) : null;
+  const stored = graphKey && lookup ? lookup(graphKey, abs) : null;
+  if (stored) return stored;
+  const names = [...new Set([...topLevelFunctions(sf).values()].map(u => u.className ?? u.name))].filter((name) => /^[A-Za-z_$][\w$]*$/.test(name)); // the module's own bindings: a callback or a literal member (`describe()#1`, `ops.add`) is reached through its holder, never by name
+  const sites = [];
+  const cb = callbackCapture(sf, src); // (lane p-reach-load) the callback units' instances, captured as they are made
+  const before = [...(cb ? [cb.marks] : []), ...(marked ? [statementMarks(ts, abs, sites, stateName)] : []), ...(probed ? [branchMarks(newProbes.entry.table, newProbes.abs, newProbes.stateName, newProbes.entry.reach), ...(newProbes.entry.meets?.length && !broken('hs-member-search-meet-marks') ? [meetMarks(newProbes.entry.meets, newProbes.abs, newProbes.stateName)] : [])] : [])]; // the unit's marks in lane B's order (run.mjs compileWithSites): the statements, its branches, then (lane hs-member-search) its meet sites, so its draws and the search record the pairs its gates did not meet (searchMeets); LEAN_BREAK=hs-member-search-meet-marks: no meet ever recorded on the writer's path, as before
+  const ranKeys = []; if (marked && !broken('hs-newunit-world3-ran-functions')) before.push(ranMarks(ranKeys, stateName, path.resolve(abs))); // (lane hs-newunit-world3 rule 7) the functions the run enters, marked last (on the original nodes)
+  const emit = (module, fileName = abs) => { sites.length = 0; ranKeys.length = 0; return ts.transpileModule(src, { compilerOptions: { ...compile, module }, fileName, ...(before.length ? { transformers: { before } } : {}) }).outputText; };
+  // (lane w9ea, design/w9ea-loader-failures.md) a file whose module format is CommonJS (moduleFormat: its extension,
+  // else the nearest package.json `type`) and whose code uses the wrapper's names (`require`, `module.exports`,
+  // `exports.x`) is read in its own format: TypeScript's CommonJS emit inside an ES module that links each literal
+  // `require` as an import and exports `module.exports` (commonJsFacade). A file written as an ES module is emitted as
+  // one whatever its extension, as the test runners emit it: a `.cts`/`.cjs` name is not handed to the emit, which
+  // would make it CommonJS. LEAN_BREAK=w9ea-commonjs: every file emitted as ESM under its own name, so a `require`
+  // fails the load (ASK(CommonJS wrapper): require is not defined), as before
+  const facade = !broken('w9ea-commonjs') && moduleFormat(abs) === 'commonjs' && usesWrapper(sf);
+  if (facade) commonjs = true;
+  const resolveFile = (spec) => { try { const r = resolveModule(spec, abs, options); return r.file ?? (r.external ? installedAt(spec, abs) : null); } catch (e) { return e instanceof LoadFailure && lackingAnswered(e.worldKind) ? installedAt(spec, abs) : null; } }; // (lane w9ep) a package the loader answers as the world's resolves where it is installed (world.mjs installedAt)
+  let js = facade ? commonJsFacade(emit(ts.ModuleKind.CommonJS), abs, resolveFile) : emit(compile.module, broken('w9ea-commonjs') ? abs : abs.replace(/\.c([jt]sx?)$/, '.$1'));
+  // (lead, lane w9g17) a shebang line (`#!/usr/bin/env node`, a script's first line) is legal only as the very first
+  // bytes: the preludes prepended below (the wrapper's names, the marks' state binding) would leave it mid-file, a syntax
+  // error at module preparation (ASK: Invalid or unexpected token). Lane B's loader strips it (run.mjs); so does this one.
+  // LEAN_BREAK=w9g17-shebang: kept, as before
+  if (!broken('w9g17-shebang')) js = js.replace(/^#![^\n]*\n?/, '');
+  const wrapper = wrapperPrelude(js, abs); if (wrapper) js = `${wrapper}\n${js}`; // (lane w9cs) __dirname and __filename, the loader's own, bound in a module loaded as ESM (world.mjs)
+  // (lane hs-writer-marks) the marks' state is a binding of the module's own scope, read once from the sandbox's
+  // global when the module evaluates, as lane B's wrapper hands it in as a parameter: a mark is a write of a local's
+  // member, not a write through the context's global object (a loop of 1e8 turns: 0.6 s, against 11.6 s that way)
+  if (marked) js = `const ${stateName} = globalThis.${stateName};\n${js}`;
+  if (cb) js = `const ${cb.name} = globalThis.${cb.name}[${JSON.stringify(path.resolve(abs))}];\n${js}`; // (lane p-reach-load) this module's own registry (callbackCapture)
+  let unitSlot = '__lean_units'; while (src.includes(unitSlot)) unitSlot += '_';
+  // a module whose top level awaits (a script that asks a server, then polls it): the harness reads its units while
+  // the body waits at an await, as run.mjs's loader does (lane w9ab). The surface is a function declaration, which the
+  // module holds from its link on, each unit a getter that reads its binding when picked (one still uninitialised reads
+  // as undefined); `awaitFlag` is set just before the first top-level statement that awaits, so a rejection after it is
+  // the body's reaction to what the world answered, never its load. LEAN_BREAK=await-units: the surface is a constant
+  // written at the body's end, and the whole evaluation is awaited, as before
+  const firstAwait = broken('await-units') ? null : topLevelAwait(ts.createSourceFile(abs, js, ts.ScriptTarget.Latest, true));
+  let awaitFlag = null;
+  if (firstAwait) { awaitFlag = `${unitSlot}_awaited`; js = `${js.slice(0, firstAwait)}${awaitFlag} = true; ${js.slice(firstAwait)}\nvar ${awaitFlag};\nexport function ${awaitFlag}_at() { return ${awaitFlag} === true; }\n`; }
+  if (broken('await-units')) js += `\nexport const ${unitSlot} = {${names.map(name => `${JSON.stringify(name)}: typeof ${name} === 'undefined' ? undefined : ${name}`).join(',')}};\n`;
+  else js += `\nexport function ${unitSlot}() { const u = {}; ${names.map(name => `Object.defineProperty(u, ${JSON.stringify(name)}, { enumerable: true, configurable: true, get: () => { try { return typeof ${name} === 'undefined' ? undefined : ${name}; } catch (e) { return undefined; } } });`).join(' ')} return u; }\n`;
+  // decorators are observed but cannot replace the code being checked
+  js = js.replace(/var __decorate = \(this && this\.__decorate\) \|\| function \(decorators, target, key, desc\) \{[\s\S]*?\n\};/,
+    'var __decorate = function (decorators, target, key, desc) { var c = arguments.length, r = c < 3 ? target : desc === null ? Object.getOwnPropertyDescriptor(target, key) : desc; for (var i = decorators.length - 1; i >= 0; i--) { var d = decorators[i]; if (d) { if (d.__isFake === true && typeof __lean_decorated === "function") __lean_decorated(d.__fakePath); try { c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key); } catch (e) { if (!(e && e.__isFake)) throw e; } } } return r; };');
+  const compiled = { js, unitSlot, awaitFlag, commonjs, wrapper: !!wrapper, ...(cb ? { callbacks: { name: cb.name, units: cb.units } } : {}), sf: ts.createSourceFile(abs, js, ts.ScriptTarget.Latest, true), ...(marked ? { marks: { src, sites, stateName, ranKeys } } : {}) };
+  Object.defineProperty(compiled, 'graph', { value: { key: graphKey, facade, sf }, enumerable: false }); // (lane m-speed) the parent's walk reads the key, the format and the parse
+  return compiled;
+}
+// (lane m-speed, design/compiled-graph.md) the parent of a new unit's child (runNewInner) compiles the unit's module graph
+// once per pull request worker: from the unit's file, every local module its literal specifiers resolve to (static
+// imports and re-exports, literal `import()` and `require()`), compiled by compileText with no probes and no unit code
+// run (nothing is evaluated: the walk reads the files' syntax). The compiled modules are written to one file the child
+// may read (run.mjs workerReads); no child writes to it. A child takes a module from it only when the key of its own
+// compile equals the stored one: the file, the text as the child reads it (its runner's reading of run-as-main guards
+// included), the marks' flag and state name, the LEAN_BREAK list. A CommonJS facade (its requires resolved under the
+// runner's aliases) and the unit's own probed file are never taken. LEAN_COMPILED_GRAPH_VERIFY=1: every module taken is
+// compiled again and compared (graphStats.mismatches). LEAN_BREAK=compiled-graph: each child compiles its graph itself
+const GRAPH_FILES = 6000; // the modules a walk compiles at most
+export const graphStats = { taken: 0, compiled: 0, mismatches: 0 };
+const compileKey = (abs, src, marked, stateName) => createHash('sha256').update(JSON.stringify([path.resolve(abs), src, marked, stateName, breakList().sort()])).digest('hex');
+const graphEntry = (c) => ({ js: c.js, unitSlot: c.unitSlot, awaitFlag: c.awaitFlag, commonjs: c.commonjs, wrapper: c.wrapper, ...(c.callbacks ? { callbacks: c.callbacks } : {}), ...(c.marks ? { marks: { src: c.marks.src, sites: c.marks.sites.map((x) => ({ ...x, text: x.text })), stateName: c.marks.stateName, ranKeys: c.marks.ranKeys } } : {}) });
+function graphRevive(e, abs) {
+  const c = { js: e.js, unitSlot: e.unitSlot, awaitFlag: e.awaitFlag, commonjs: e.commonjs, wrapper: e.wrapper, ...(e.callbacks ? { callbacks: e.callbacks } : {}) };
+  if (e.marks) c.marks = { src: e.marks.src, sites: e.marks.sites.map(({ text, ...x }) => Object.defineProperty(x, 'text', { value: text })), stateName: e.marks.stateName, ranKeys: e.marks.ranKeys };
+  let sf = null; Object.defineProperty(c, 'sf', { get: () => (sf ??= ts.createSourceFile(abs, e.js, ts.ScriptTarget.Latest, true)), enumerable: true }); // parsed when a reader asks
+  return c;
+}
+let graphStore = null, verifyOptions = null; // the child's: key -> entry, read once from the file its parent named; the options its verify compiles with
+function graphLookup(key, abs) {
+  const e = graphStore?.get(key); if (!e) { graphStats.compiled++; return null; }
+  const c = graphRevive(e, abs); graphStats.taken++;
+  if (process.env.LEAN_COMPILED_GRAPH_VERIFY === '1') { graphStore.delete(key); const src = c.marks?.src ?? null; graphStore.set(key, e); try { const fresh = src === null ? null : compileText(abs, src, verifyOptions); if (!fresh || JSON.stringify(graphEntry(fresh)) !== JSON.stringify(e)) graphStats.mismatches++; } catch { graphStats.mismatches++; } }
+  return c;
+}
+const graphFiles = new Map(); // the parent's: `${file}\0${options}` -> the file it wrote
+let graphDir = null;
+const specifiersOf = (sf) => { const out = []; const walk = (n) => { if ((ts.isImportDeclaration(n) || ts.isExportDeclaration(n)) && n.moduleSpecifier && ts.isStringLiteralLike(n.moduleSpecifier)) out.push(n.moduleSpecifier.text); else if (ts.isCallExpression(n) && n.arguments.length === 1 && ts.isStringLiteralLike(n.arguments[0]) && (n.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(n.expression) && n.expression.text === 'require'))) out.push(n.arguments[0].text); ts.forEachChild(n, walk); }; walk(sf); return out; };
+export function compiledGraph(candidate, options) {
+  if (broken('compiled-graph')) return null;
+  const root = path.resolve(candidate), id = `${root}\0${JSON.stringify(options)}`;
+  if (graphFiles.has(id)) return graphFiles.get(id);
+  const entries = [], seen = new Set(), todo = [root];
+  const probes = newProbes, reading = activeReading; newProbes = null; activeReading = null; // the parent's compile: no unit's probes, no runner's aliases
+  try {
+    while (todo.length && seen.size < GRAPH_FILES) {
+      const abs = todo.pop(); if (seen.has(abs)) continue; seen.add(abs);
+      if (!/\.[cm]?[jt]sx?$/.test(abs) || /\.d\.[cm]?ts$/.test(abs) || testModule(abs)) continue;
+      let c; try { const src = asRunnerReads(flowStripped(fs.readFileSync(abs, 'utf8'), abs), abs, null, null); c = compileText(abs, src, options); } catch { continue; }
+      if (c.graph.key && !c.graph.facade) entries.push([c.graph.key, graphEntry(c)]);
+      for (const spec of specifiersOf(c.graph.sf)) { let r = null; try { r = resolveModule(spec, abs, options); } catch { r = null; } if (r?.file) todo.push(path.resolve(r.file)); }
+    }
+  } finally { newProbes = probes; activeReading = reading; }
+  if (!entries.length) { graphFiles.set(id, null); return null; }
+  try {
+    if (!graphDir) { graphDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-graph-')); const dir = graphDir; process.once('exit', () => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* gone */ } }); } // removed when this process exits
+    const file = path.join(graphDir, createHash('sha256').update(id).digest('hex').slice(0, 24) + '.json');
+    fs.writeFileSync(file, JSON.stringify(entries));
+    graphFiles.set(id, file); return file;
+  } catch { graphFiles.set(id, null); return null; }
+}
 export async function loadCandidate(file, env, options, ms, sources = new Map(), extra = {}) {
   const host = sandbox(env, path.dirname(file));
   activeSide = sideOf(path.resolve(file)); // (lane w9g11) the entry's side, for every link of this load
@@ -633,77 +765,12 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
     let compiled = sources.get(abs);
     if (!compiled) {
       const src = asRunnerReads(flowStripped(virtualFiles.get(abs) ?? fs.readFileSync(abs, 'utf8'), abs), abs, activeReading, virtualFiles.has(abs) ? null : env.environmentDid); // (lane w9dl) a run-as-main guard is false under the runner the environment states (exec/entry-guard.mjs); (lane w9ea) a Flow file's annotations TypeScript rejects are blanked (exec/flow-syntax.mjs)
-      const sf = ts.createSourceFile(abs, src, ts.ScriptTarget.Latest, true);
-      // literal dynamic imports are checked even when their branch is not drawn; their modules are not evaluated here
-      let commonjs = /\.c[jt]s$/.test(abs);
-      function literals(n) {
-        if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isPropertyAccessExpression(n.left)) {
-          const owner = n.left.expression;
-          if ((ts.isIdentifier(owner) && owner.text === 'exports') || (ts.isIdentifier(owner) && owner.text === 'module' && n.left.name.text === 'exports')) commonjs = true;
-        }
-        if (ts.isCallExpression(n) && n.expression.kind === ts.SyntaxKind.ImportKeyword && n.arguments.length && ts.isStringLiteralLike(n.arguments[0])) { try { resolveModule(n.arguments[0].text, abs, options); } catch (e) { if (!(e instanceof LoadFailure) || !lackingAnswered(e.worldKind)) throw e; } } // (lane w9cs) a module the world answers is no failure
-        ts.forEachChild(n, literals);
-      }
-      literals(sf);
-      const names = [...new Set([...topLevelFunctions(sf).values()].map(u => u.className ?? u.name))].filter((name) => /^[A-Za-z_$][\w$]*$/.test(name)); // the module's own bindings: a callback or a literal member (`describe()#1`, `ops.add`) is reached through its holder, never by name
-      // (lane hs-writer-marks, design/hs-writer-marks.md) a file of the program (a test module's is the runner's, not the
-      // program's; a mutant, an export sibling or a wrapped target held as text is the program's) runs under the statement
-      // marks lane B's loader gives it (run.mjs compileWithSites, patch.mjs statementMarks): the running statement is
-      // `env.siteState.current` on the writer's draws too, so every rule keyed on it applies there (fake.mjs calledHere: a
-      // member the statement calls is callable; the site of a request, of a thrown value).
-      // LEAN_BREAK=hs-writer-marks: the branch probes alone, as before
-      const marked = !broken('hs-writer-marks') && !testModule(abs);
-      // (lane hs-new-code) a file of the unit's bytes the PR's tests import in its place (the checkout's own file, aliases)
-      // carries the unit's probes too, so a test's run names the unit's statements it completed
-      const probed = !!newProbes && (newProbes.abs === abs || !!newProbes.aliases?.has(abs));
-      let stateName = probed ? newProbes.stateName : '__lean_site'; while (!probed && src.includes(stateName)) stateName += '_';
-      const sites = [];
-      const cb = callbackCapture(sf, src); // (lane p-reach-load) the callback units' instances, captured as they are made
-      const before = [...(cb ? [cb.marks] : []), ...(marked ? [statementMarks(ts, abs, sites, stateName)] : []), ...(probed ? [branchMarks(newProbes.entry.table, newProbes.abs, newProbes.stateName, newProbes.entry.reach), ...(newProbes.entry.meets?.length && !broken('hs-member-search-meet-marks') ? [meetMarks(newProbes.entry.meets, newProbes.abs, newProbes.stateName)] : [])] : [])]; // the unit's marks in lane B's order (run.mjs compileWithSites): the statements, its branches, then (lane hs-member-search) its meet sites, so its draws and the search record the pairs its gates did not meet (searchMeets); LEAN_BREAK=hs-member-search-meet-marks: no meet ever recorded on the writer's path, as before
-      const ranKeys = []; if (marked && !broken('hs-newunit-world3-ran-functions')) before.push(ranMarks(ranKeys, stateName, path.resolve(abs))); // (lane hs-newunit-world3 rule 7) the functions the run enters, marked last (on the original nodes)
-      const emit = (module, fileName = abs) => { sites.length = 0; ranKeys.length = 0; return ts.transpileModule(src, { compilerOptions: { ...compile, module }, fileName, ...(before.length ? { transformers: { before } } : {}) }).outputText; };
-      // (lane w9ea, design/w9ea-loader-failures.md) a file whose module format is CommonJS (moduleFormat: its extension,
-      // else the nearest package.json `type`) and whose code uses the wrapper's names (`require`, `module.exports`,
-      // `exports.x`) is read in its own format: TypeScript's CommonJS emit inside an ES module that links each literal
-      // `require` as an import and exports `module.exports` (commonJsFacade). A file written as an ES module is emitted as
-      // one whatever its extension, as the test runners emit it: a `.cts`/`.cjs` name is not handed to the emit, which
-      // would make it CommonJS. LEAN_BREAK=w9ea-commonjs: every file emitted as ESM under its own name, so a `require`
-      // fails the load (ASK(CommonJS wrapper): require is not defined), as before
-      const facade = !broken('w9ea-commonjs') && moduleFormat(abs) === 'commonjs' && usesWrapper(sf);
-      if (facade) commonjs = true;
-      const resolveFile = (spec) => { try { const r = resolveModule(spec, abs, options); return r.file ?? (r.external ? installedAt(spec, abs) : null); } catch (e) { return e instanceof LoadFailure && lackingAnswered(e.worldKind) ? installedAt(spec, abs) : null; } }; // (lane w9ep) a package the loader answers as the world's resolves where it is installed (world.mjs installedAt)
-      let js = facade ? commonJsFacade(emit(ts.ModuleKind.CommonJS), abs, resolveFile) : emit(compile.module, broken('w9ea-commonjs') ? abs : abs.replace(/\.c([jt]sx?)$/, '.$1'));
-      // (lead, lane w9g17) a shebang line (`#!/usr/bin/env node`, a script's first line) is legal only as the very first
-      // bytes: the preludes prepended below (the wrapper's names, the marks' state binding) would leave it mid-file, a syntax
-      // error at module preparation (ASK: Invalid or unexpected token). Lane B's loader strips it (run.mjs); so does this one.
-      // LEAN_BREAK=w9g17-shebang: kept, as before
-      if (!broken('w9g17-shebang')) js = js.replace(/^#![^\n]*\n?/, '');
-      const wrapper = wrapperPrelude(js, abs); if (wrapper) js = `${wrapper}\n${js}`; // (lane w9cs) __dirname and __filename, the loader's own, bound in a module loaded as ESM (world.mjs)
-      // (lane hs-writer-marks) the marks' state is a binding of the module's own scope, read once from the sandbox's
-      // global when the module evaluates, as lane B's wrapper hands it in as a parameter: a mark is a write of a local's
-      // member, not a write through the context's global object (a loop of 1e8 turns: 0.6 s, against 11.6 s that way)
-      if (marked) js = `const ${stateName} = globalThis.${stateName};\n${js}`;
-      if (cb) js = `const ${cb.name} = globalThis.${cb.name}[${JSON.stringify(path.resolve(abs))}];\n${js}`; // (lane p-reach-load) this module's own registry (callbackCapture)
-      let unitSlot = '__lean_units'; while (src.includes(unitSlot)) unitSlot += '_';
-      // a module whose top level awaits (a script that asks a server, then polls it): the harness reads its units while
-      // the body waits at an await, as run.mjs's loader does (lane w9ab). The surface is a function declaration, which the
-      // module holds from its link on, each unit a getter that reads its binding when picked (one still uninitialised reads
-      // as undefined); `awaitFlag` is set just before the first top-level statement that awaits, so a rejection after it is
-      // the body's reaction to what the world answered, never its load. LEAN_BREAK=await-units: the surface is a constant
-      // written at the body's end, and the whole evaluation is awaited, as before
-      const firstAwait = broken('await-units') ? null : topLevelAwait(ts.createSourceFile(abs, js, ts.ScriptTarget.Latest, true));
-      let awaitFlag = null;
-      if (firstAwait) { awaitFlag = `${unitSlot}_awaited`; js = `${js.slice(0, firstAwait)}${awaitFlag} = true; ${js.slice(firstAwait)}\nvar ${awaitFlag};\nexport function ${awaitFlag}_at() { return ${awaitFlag} === true; }\n`; }
-      if (broken('await-units')) js += `\nexport const ${unitSlot} = {${names.map(name => `${JSON.stringify(name)}: typeof ${name} === 'undefined' ? undefined : ${name}`).join(',')}};\n`;
-      else js += `\nexport function ${unitSlot}() { const u = {}; ${names.map(name => `Object.defineProperty(u, ${JSON.stringify(name)}, { enumerable: true, configurable: true, get: () => { try { return typeof ${name} === 'undefined' ? undefined : ${name}; } catch (e) { return undefined; } } });`).join(' ')} return u; }\n`;
-      // decorators are observed but cannot replace the code being checked
-      js = js.replace(/var __decorate = \(this && this\.__decorate\) \|\| function \(decorators, target, key, desc\) \{[\s\S]*?\n\};/,
-        'var __decorate = function (decorators, target, key, desc) { var c = arguments.length, r = c < 3 ? target : desc === null ? Object.getOwnPropertyDescriptor(target, key) : desc; for (var i = decorators.length - 1; i >= 0; i--) { var d = decorators[i]; if (d) { if (d.__isFake === true && typeof __lean_decorated === "function") __lean_decorated(d.__fakePath); try { c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key); } catch (e) { if (!(e && e.__isFake)) throw e; } } } return r; };');
-      compiled = { js, unitSlot, awaitFlag, commonjs, wrapper: !!wrapper, ...(cb ? { callbacks: { name: cb.name, units: cb.units } } : {}), sf: ts.createSourceFile(abs, js, ts.ScriptTarget.Latest, true), ...(marked ? { marks: { src, sites, stateName, ranKeys } } : {}) };
+      compiled = compileText(abs, src, options, virtualFiles.has(abs) || broken('compiled-graph') ? null : graphLookup);
       sources.set(abs, compiled);
     }
     const callbacks = compiled.callbacks ? { units: new Map(compiled.callbacks.units.map((u) => [u.name, { inBody: u.inBody, instances: [] }])), capture(name, fn) { callbacks.units.get(name)?.instances.push(fn); return fn; } } : null;
     if (callbacks) { callbackRegistry[path.resolve(abs)] = callbacks; ctxGlobal[compiled.callbacks.name] = callbackRegistry; } // assigned, never read first: the sandbox answers a name it lacks with a handle
+    if (env.siteState && !broken('unloaded-bodies')) (env.siteState.linked ??= new Set()).add(path.resolve(abs)); // (design/unloaded-bodies.md) every program file this env's loader evaluated, marked or not
     if (compiled.marks) { noteSource(abs, compiled.marks.src); env.siteState.files[abs] = compiled.marks.sites; ctxGlobal[compiled.marks.stateName] = env.siteState; if (compiled.marks.ranKeys?.length) { env.siteState.ran ??= new Set(); (env.siteState.fnKeys ??= new Map()).set(path.resolve(abs), new Set(compiled.marks.ranKeys)); } } // the marks' state on this load's sandbox; the members each statement calls (called.mjs)
     if (compiled.wrapper) noteWorld(env, 'loader', '__dirname', 'load', 'repository');
     noteGuards(abs, activeReading, virtualFiles.has(abs) ? null : env.environmentDid); // (lane w9dl) a compiled file's guards on this load's record
@@ -730,7 +797,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
         return dep;
       },
     });
-    mod.leanCallbacks = callbacks; mod.leanSource = compiled.sf; mod.leanUnitSlot = compiled.unitSlot; mod.leanAwaitFlag = compiled.awaitFlag; mod.leanCommonJs = compiled.commonjs; if (!absent) keepCodeCache(compiled, mod);
+    mod.leanCallbacks = callbacks; Object.defineProperty(mod, 'leanSource', { get: () => compiled.sf, configurable: true, enumerable: true }); mod.leanUnitSlot = compiled.unitSlot; mod.leanAwaitFlag = compiled.awaitFlag; mod.leanCommonJs = compiled.commonjs; if (!absent) keepCodeCache(compiled, mod);
     cache.set(abs, mod); return mod;
   }
   async function link(specifier, referencing) {
@@ -984,7 +1051,7 @@ export async function runNew(opts) {
   lastEnvironment = null; resetNoted();
   if (stageClock.on) { stageClock.take(); stageClock.enter('start'); }
   const r = await runNewInner(opts);
-  if (stageClock.on && vm.SourceTextModule && process.permission) console.error(`lean new-unit-trace ${JSON.stringify({ unit: opts.unit, verdict: r?.verdict ?? null, phases: stageClock.take() })}`); // (lane m-speed) the measuring aid (new-test.mjs stageClock): the child's stages
+  if (stageClock.on && vm.SourceTextModule && process.permission) console.error(`lean new-unit-trace ${JSON.stringify({ unit: opts.unit, verdict: r?.verdict ?? null, phases: stageClock.take(), ...(graphStore ? { graph: { ...graphStats } } : {}) })}`); // (lane m-speed) the measuring aid (new-test.mjs stageClock): the child's stages
   // (lane w9cy) the row names the environment the unit ran under (exec/environment.mjs environmentRow): the runner, its
   // config, the kind, the setup files loaded, the globals and aliases taken from it; a child's row carries its own
   if (lastEnvironment && r && typeof r === 'object' && !r.records?.some((x) => x?.kind === 'new:environment')) { const row = environmentRow(lastEnvironment.reading, { ...lastEnvironment.did, entryGuards: notedGuards() }); /* (lane w9dl) the guards of every load of the run */ if (row) { r.records = [...(r.records ?? []), { kind: 'new:environment', environment: row }]; if (r.bound && typeof r.bound === 'object') r.bound.environment = row; } }
@@ -1011,6 +1078,22 @@ async function blockRun({ base, abs, unit, block, options, ms, seed, sources }) 
   if (!ran.length && !tests.records.some((r) => r.kind === 'new:coverage')) records.push({ kind: 'new:coverage', phase: 'test', reason: 'the block registered no test when its file ran under the runner model' });
   return { ...base, verdict: 'NEW', loaded: true, inputs: 0, seed, fakes: [], faults: 0, traceShape: [], records, tests: tests.summary, bound: { ms, seed, runner: 'lean\'s runner model (exec/new-tests.mjs)' } };
 }
+// the compiler options a new unit's loads read (its project's, the aliases relative to their defining config): one
+// function for the child's run and the parent's compile of the graph (compiledGraph), so both read the same
+function unitOptions(abs, project) {
+  const config = project === false ? null : typeof project === 'string' ? projectConfigOf(abs, project) : projectConfigOf(abs);
+  const options = loadProgramOptions(abs, config).options;
+  // project aliases remain relative to their defining config when workspace paths add a baseUrl
+  if (config) {
+    const raw = ts.readConfigFile(config, ts.sys.readFile);
+    if (!raw.error) {
+      const parsed = ts.parseJsonConfigFileContent(raw.config, ts.sys, path.dirname(config));
+      const base = parsed.options.baseUrl ?? parsed.options.pathsBasePath ?? path.dirname(config);
+      for (const [key, targets] of Object.entries(parsed.options.paths ?? {})) options.paths[key] = targets.map(target => path.resolve(base, target));
+    }
+  }
+  return options;
+}
 async function runNewInner(opts) {
   const { candidate, unit, n = 200, seed = 1, ms = 2000, project = true } = opts;
   fixtureModules = [candidate, opts.sourceName ?? null];
@@ -1028,6 +1111,8 @@ async function runNewInner(opts) {
   // worker's flags (the permission model, its read trees, the network flag of the mode), its reduced environment, and vm
   // modules, enabled only for this runner. Only a process that already holds both runs the unit itself (that child)
   if (!vm.SourceTextModule || !process.permission) {
+    let graph = null; try { graph = compiledGraph(candidate, unitOptions(path.resolve(candidate), project)); } catch { graph = null; } // (lane m-speed, design/compiled-graph.md)
+    if (graph) opts = { ...opts, compiledGraph: graph };
     const box = workerSandbox(opts); // the project's list (sandbox-list.mjs) holds this child as it holds the worker
     // the draws and the parameter trials (lane w9k) bound the runner's CPU time, the paired lane B's rule (run.mjs
     // boundedChild, lane w9bb); a stop or an exit with no result is ASK with the budget it hit or the child's own last words
@@ -1043,18 +1128,9 @@ async function runNewInner(opts) {
   const abs = path.resolve(candidate);
   let options;
   const sources = new Map();
+  if (opts.compiledGraph && !broken('compiled-graph')) { try { graphStore = new Map(JSON.parse(fs.readFileSync(opts.compiledGraph, 'utf8'))); } catch { graphStore = null; } } // (lane m-speed) the parent's compile of the graph
   try {
-    const config = project === false ? null : typeof project === 'string' ? projectConfigOf(abs, project) : projectConfigOf(abs);
-    options = loadProgramOptions(abs, config).options;
-    // project aliases remain relative to their defining config when workspace paths add a baseUrl
-    if (config) {
-      const raw = ts.readConfigFile(config, ts.sys.readFile);
-      if (!raw.error) {
-        const parsed = ts.parseJsonConfigFileContent(raw.config, ts.sys, path.dirname(config));
-        const base = parsed.options.baseUrl ?? parsed.options.pathsBasePath ?? path.dirname(config);
-        for (const [key, targets] of Object.entries(parsed.options.paths ?? {})) options.paths[key] = targets.map(target => path.resolve(base, target));
-      }
-    }
+    options = unitOptions(abs, project); verifyOptions = options;
     if (block) return await blockRun({ base, abs, unit, block, options, ms, seed, sources });
     newProbes = newUnitProbes(abs, unit); setProbes(newProbes ? new Map([[abs, newProbes.entry]]) : null);
     stageClock.leave(); stageClock.enter('load');
@@ -1315,7 +1391,7 @@ function callHits(env) { env.answerDrive = undefined; env.dynamicCalls = 0; retu
 function withDriveReach(env, newProbes, c) {
   const h = env.siteState?.hits;
   if (newProbes && h instanceof DriveHits && Array.isArray(c.reached)) Object.defineProperty(c, 'reachedIn', { value: new Map(c.reached.map((t) => [t, [...(h.by.get(t) ?? [''])]])) });
-  if (env.siteState?.ran && env.siteState.fnKeys) Object.defineProperty(c, 'ranFunctions', { value: { ran: env.siteState.ran, keys: env.siteState.fnKeys } }); // (lane hs-newunit-world3 rule 7) the functions the env's load and calls entered (a union: never fewer than the case's own)
+  if (env.siteState?.ran && env.siteState.fnKeys) Object.defineProperty(c, 'ranFunctions', { value: { ran: env.siteState.ran, keys: env.siteState.fnKeys, ...(env.siteState.linked ? { linked: env.siteState.linked } : {}) } }); // (lane hs-newunit-world3 rule 7) the functions the env's load and calls entered (a union: never fewer than the case's own)
   if (newProbes && h instanceof DriveHits) Object.defineProperty(c, 'dynamicImports', { value: { load: env.dynamicAtLoad ?? 0, call: env.dynamicCalls ?? 0 } }); // (lane hs-newunit-world3) the dynamic imports that ran: read by new-test.mjs loadsOf for a computed one of the reach
   return c;
 }
@@ -2341,8 +2417,22 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
   // walk so stopped while every entry so far is answered keeps where it stopped, and the writer resumes it after the draws
   // (`resume(over)`, new-test.mjs loadsOf): past the file bound and the owner bound, to its end or until the writer's own
   // bound (`over`) says stop. The entries shown stay the first three. LEAN_BREAK=w9ds-reach-resume: no walk is resumed
-  const note = (entry, specs) => { const k = fnOfNode(lastAt); if (!fnOf.has(entry)) fnOf.set(entry, new Set()); fnOf.get(entry).add(k); if (out.length < 3) out.push(entry); const was = notes.has(entry) ? notes.get(entry) : []; notes.set(entry, was && specs ? [...new Set([...was, ...specs])] : null); if (!notes.get(entry) && !STUB_NAMES.test(entry) ) { if ([...fnOf.get(entry)].every((x) => x !== '') && !broken('hs-newunit-world3-ran-functions')) held = true; else open = false; } }; // (lane hs-newunit-world3 rule 7) an entry inside function bodies alone may be answered per case (loadsOf neverRan): it holds the draws' walk where it stood (as a closing entry did: lane B reads that walk), and the writer's resume reads on past it
+  const note = (entry, specs) => { const k = fnOfNode(lastAt); if (!fnOf.has(entry)) fnOf.set(entry, new Set()); fnOf.get(entry).add(k); placeUnloaded(k); if (out.length < 3) out.push(entry); const was = notes.has(entry) ? notes.get(entry) : []; notes.set(entry, was && specs ? [...new Set([...was, ...specs])] : null); if (!notes.get(entry) && !STUB_NAMES.test(entry) ) { if ([...fnOf.get(entry)].every((x) => x !== '') && !broken('hs-newunit-world3-ran-functions')) held = true; else open = false; } }; // (lane hs-newunit-world3 rule 7) an entry inside function bodies alone may be answered per case (loadsOf neverRan): it holds the draws' walk where it stood (as a closing entry did: lane B reads that walk), and the writer's resume reads on past it
   const ranOnly = new Set(); // (lane hs-newunit-world3) entries answered only where no dynamic import ran
+  // (design/unloaded-bodies.md) the places of the entries (fnOf keys) inside a function of a file the load's graph does not
+  // hold (outsideLoad): no module of it was evaluated by the load, so its functions exist in a case's run only if a later
+  // link made them (a dynamic import at the call), which the case's own loader records (new-test.mjs neverLoaded).
+  // LEAN_BREAK=unloaded-bodies: none recorded, so such an entry keeps its stop, as before
+  const unloadedAt = new Set();
+  // (design/unloaded-owners.md) the writer's resumed walk (`lifted`: its own bound, past the draws' walk lane B reads) does
+  // not read an owner of a file the load's graph does not hold: no function of it exists in a case's run unless the case's
+  // loader evaluated the file (a dynamic import at the call), which new-test.mjs loadsOf reads against the files kept here
+  // (`deferred`); for such a case the walk reads the deferred owners on (readDeferred), under the writer's bound.
+  // LEAN_BREAK=unloaded-owners: every owner is read, as before
+  const deferred = new Map(); // a source file -> its owners the resumed walk set aside
+  let readAll = false; // the deferred owners read on (readDeferred): nothing more is set aside
+  const deferOwner = (o) => { if (lifted === null || readAll || broken('unloaded-owners')) return false; const f = o.getSourceFile(); if (f === start.getSourceFile() || !outsideLoad(f)) return false; if (!deferred.has(f)) deferred.set(f, []); deferred.get(f).push(o); return true; };
+  const placeUnloaded = (k) => { if (k && lastAt && !broken('unloaded-bodies') && outsideLoad(lastAt.getSourceFile())) unloadedAt.add(k); };
   let held = false; // (lane hs-newunit-world3 rule 7) the draws' walk held at an entry inside function bodies alone
   let open = !broken('w9cq-load-stubs'), past = null, capped = false, lifted = null; const read = new Set(); // the files whose owners the walk read; `lifted`: the writer's bound of a resumed walk
   const full = () => { if (out.length < 3) return false; past ??= { walked: walked.size, files: new Set(read) }; return !open || capped || (held && lifted === null); };
@@ -2476,6 +2566,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
   while (queue.length && !full()) {
     const o = queue.shift();
     if (walked.has(o)) continue;
+    if (deferOwner(o)) continue;
     if (beyond(o)) { queue.unshift(o); break; } walked.add(o); read.add(o.getSourceFile()); // (lane w9ds) the owner a bound stopped at is the first a resumed walk reads
     const f = o.getSourceFile();
     if (asked.length && rootOf(o) === o && !unloaded(f)) { // (lane w9ex) an unloaded file's load-time code never ran under the unit: loading's requests reached none of it
@@ -2550,7 +2641,8 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
   // FIRST_UNREAD until then, and the resume records where the draws' bound stopped the first stretch (`readOn`, read by
   // the load that resumed and by every wrap after it); the wrap that resumed reads its entries again, in place
   const entriesOf = () => [...new Set(out), ...(early ? [FIRST_UNREAD] : [])];
-  const raw = { entries: entriesOf(), notes, ranOnly, fnOf, loadSpecs, get complete() { return open && !capped && (!held || lifted !== null); }, get early() { return early; }, readOn: null, resume: null, closedBy: null };
+  const raw = { entries: entriesOf(), notes, ranOnly, fnOf, unloadedAt, get deferred() { return [...deferred.keys()].map((f) => path.resolve(f.fileName)); }, loadSpecs, get complete() { return open && !capped && (!held || lifted !== null); }, get early() { return early; }, readOn: null, resume: null, closedBy: null };
+  raw.readDeferred = (over) => { if (!deferred.size) return open && !capped; readAll = true; lifted = over; capped = false; for (const os of deferred.values()) queue.push(...os); deferred.clear(); walkOn(); raw.entries = entriesOf(); return open && !capped; }; // (design/unloaded-owners.md)
   raw.resume = (capped || held) && (open || early) && !broken('w9ds-reach-resume') ? (over) => { const stopped = early ? cappedAt : null; lifted = over; capped = false; early = false; walkOn(); raw.resume = null; raw.entries = entriesOf(); if (stopped) raw.readOn = { stopped, whole: !capped }; return open && !capped; } : null; // (lane w9dy2) `readOn`: where the draws' bound stopped the first stretch, and whether the writer read it to its end
   // (lane w9do rule 1) the requests that closed the load stubs, kept beside the entries whenever an entry rests on the load,
   // so a refusal on any entry names them (new-test.mjs worldOf): the load's own requests (loadAsk), every entry of the reach
@@ -2567,7 +2659,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
 // early) and the load's closers (`closedBy`, read when read: lane w9ei), so a wrap after a resume sees the walk as read on; the wrap that
 // resumes reads the walk's entries again in place and takes its `readOn`
 export function wrapWalk(w, loaded) { // exported for tests/new-unit-test.mjs (w9dv-resume-wraps)
-  const r = withLoad([...w.entries], { notes: w.notes, ranOnly: w.ranOnly, fnOf: w.fnOf, loadSpecs: w.loadSpecs, loaded, complete: w.complete, early: w.early,
+  const r = withLoad([...w.entries], { notes: w.notes, ranOnly: w.ranOnly, fnOf: w.fnOf, unloadedAt: w.unloadedAt, deferredOf: () => w.deferred, readDeferred: (over) => { const ok = w.readDeferred(over); r.length = 0; r.push(...w.entries); return ok; }, loadSpecs: w.loadSpecs, loaded, complete: w.complete, early: w.early,
     resume: w.resume ? (over) => { const ok = w.resume || broken('w9dv-resume-wraps') ? w.resume(over) : w.complete; r.length = 0; r.push(...w.entries); if (w.readOn && r.load) r.load.readOn = w.readOn; return ok; } : null }); // the raw resume runs once per unit and nulls itself: a wrap made before another wrap resumed it reads the walk as read on (LEAN_BREAK=w9dv-resume-wraps: it calls the resume again, as before the fix)
   if (w.readOn && r.load) r.load.readOn = w.readOn;
   // (lane w9ei, design/w9ei-reach-resume-budget.md) the closers read when the writer reads them, so after the resume
@@ -2706,10 +2798,11 @@ const loadNamed = (asked, ask) => (ask && !ask.specs && ask.closed.length && !br
 // and the module bindings that hold a world handle; kept beside the entries (the array is what every reader reads)
 // (lane w9ds) `resume`: a walk a bound stopped with every entry so far answered; its `load` says `complete: false` until the
 // writer reads it on (resumeReach), and nothing reads its notes before then
-function withLoad(entries, { notes, ranOnly = null, fnOf = null, loadSpecs, loaded, complete, resume = null, early = false }) {
+function withLoad(entries, { notes, ranOnly = null, fnOf = null, unloadedAt = null, deferredOf = null, readDeferred = null, loadSpecs, loaded, complete, resume = null, early = false }) {
   if ((broken('w9cq-load-stubs') && !early) || (!complete && !resume)) return entries;
   let held = null;
-  Object.defineProperty(entries, 'load', { value: { notes, ...(ranOnly?.size ? { ranOnly } : {}), ...(fnOf?.size ? { fnOf } : {}), loadSpecs, links: loaded.links ?? new Map(), get held() { held ??= loaded.held ? loaded.held() : new Map(); return held; }, complete, resume, ...(early ? { early: true } : {}), fakes: [...(loaded.fakes ?? [])] }, enumerable: false }); // (lane w9ek rule 2) `fakes`: the packages the load linked as fakes, read by new-test.mjs worldOf
+  Object.defineProperty(entries, 'load', { value: { notes, ...(ranOnly?.size ? { ranOnly } : {}), ...(fnOf?.size ? { fnOf } : {}), ...(unloadedAt ? { unloadedAt } : {}), loadSpecs, links: loaded.links ?? new Map(), get held() { held ??= loaded.held ? loaded.held() : new Map(); return held; }, complete, resume, ...(early ? { early: true } : {}), fakes: [...(loaded.fakes ?? [])] }, enumerable: false }); // (lane w9ek rule 2) `fakes`: the packages the load linked as fakes, read by new-test.mjs worldOf
+  if (deferredOf) Object.defineProperties(entries.load, { deferred: { get: deferredOf, enumerable: true }, readDeferred: { value: readDeferred, enumerable: false } }); // (design/unloaded-owners.md) read after the resume
   return entries;
 }
 // (lane w9ds) a reach read whole: at once, or by resuming the walk once (the outcome kept on the reach, so every case of the
@@ -2721,6 +2814,8 @@ export function resumeReach(load, over) {
   const r = load.resume; load.resume = null; load.complete = !!r(over);
   return load.complete;
 }
+// (design/joined-places.md) the places of each entry of two reaches: a place either side noted
+const joinedPlaces = (x, y) => { const out = new Map(); for (const m of [x, y]) for (const [e, ps] of m ?? []) out.set(e, new Set([...(out.get(e) ?? []), ...ps])); return out; };
 // (lane w9cq) two reaches joined (a member's and its constructor's): the entries of both, each note kept
 export function joinWorld(a, b) {
   const out = [...new Set([...a, ...b])];
@@ -2731,6 +2826,12 @@ export function joinWorld(a, b) {
   const join = () => { const notes = new Map(a.load.notes); for (const [k, v] of b.load.notes) notes.set(k, notes.has(k) && notes.get(k) && v ? [...new Set([...notes.get(k), ...v])] : notes.has(k) ? null : v); return notes; };
   // (lane w9ds) a resumable side: the joined reach is complete when both are, its notes joined again after the resume
   const load = { notes: join(), loadSpecs: a.load.loadSpecs, links: a.load.links, get held() { return a.load.held; } };
+  // (design/joined-places.md) each entry's places (fnOf) and those in unloaded files (unloadedAt), both sides', read when
+  // the writer reads them (after a resume too), so new-test.mjs neverRan judges a member's entries as it judges a lone
+  // unit's. LEAN_BREAK=joined-places: the joined reach has none, so every entry of it keeps its stop, as before
+  Object.defineProperty(load, 'deferred', { get: () => [...new Set([...(a.load.deferred ?? []), ...(b.load.deferred ?? [])])], enumerable: true }); // (design/unloaded-owners.md) the files either side's resumed walk set aside
+  load.readDeferred = (over) => { const ok = [a, b].map((x) => (x.load.readDeferred ? x.load.readDeferred(over) : true)).every(Boolean); load.notes = join(); out.length = 0; out.push(...new Set([...a, ...b])); return ok; };
+  if (!broken('joined-places')) Object.defineProperties(load, { fnOf: { get: () => joinedPlaces(a.load.fnOf, b.load.fnOf), enumerable: true }, unloadedAt: { get: () => new Set([...(a.load.unloadedAt ?? []), ...(b.load.unloadedAt ?? [])]), enumerable: true } });
   // (lane w9dy2) a side stopped before its first entries: both read on, the joined entries read again in place
   if (a.load.complete === false || b.load.complete === false) Object.assign(load, { complete: false, ...(a.load.early || b.load.early ? { early: true } : {}), resume: (over) => { const ok = [resumeReach(a.load, over), resumeReach(b.load, over)].every(Boolean); load.notes = join(); out.length = 0; out.push(...new Set([...a, ...b])); return ok; } });
   Object.defineProperty(out, 'load', { value: load, enumerable: false }); // never a spread: `held` reads the graph's exports, only when a handle is bound

@@ -1,0 +1,9 @@
+{
+ "why": "A decorator's call runs when its class is defined, so a function handed to it (`@relation(() => Target, ...)`, TypeORM's and immich's relation targets, a column's default) is a callback of the module's own evaluation, as one handed to a top-level call is (design/decorator-callbacks.md): a unit named by its call and the keys that reach it (`column()#0{name:'label'}.fallback`). A parameter's decorator likewise. The changed fallback returns another value: WITNESS. --break decorator-callbacks: its scope is the decorated field, no unit holds it, the edit is the deferred unit's ASK as before.",
+ "prOnly": true,
+ "pr": {
+  "project": "tsconfig.json",
+  "rows": [ { "file": "index.ts", "unit": "column()#0{name:'label'}.fallback", "verdict": "WITNESS" } ],
+  "absent": [ { "file": "index.ts", "unit": "(deferred)" } ]
+ }
+}
