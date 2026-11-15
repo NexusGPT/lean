@@ -1,0 +1,6 @@
+{
+  "why": "(lane q-world-tests, design/made-error-message.md) a pull request's test asserts the message of a lacking package's error the unit throws (`rejects.toThrow('Session not found')` of `new NotFoundError('Session not found')`), then calls the next unit on an owned session: the throw matcher reads the instance lean's fake made by the text its construction was handed, so the test goes on to `stream` and its run reaches it (new:pr-tests reached 1); before, the handle's `.message` failed the first assertion and `stream` was never called (LEAN_BREAK=made-error-message)",
+  "candidateOnly": [
+    { "file": "candidate.ts", "unit": "Sessions.stream", "verdict": "NEW", "inputs": 30, "tests": ["candidate.test.ts"], "records": [ { "kind": "new:pr-tests", "files": [ { "file": "candidate.test.ts", "named": 1, "reached": 1, "passed": 1 } ] } ] }
+  ]
+}

@@ -52,6 +52,12 @@ const loadEntries = new WeakSet();
 // computes on it, as Node computes on what the world holds, never refusing lean's own handle (`The "path" argument must
 // be of type string. Received function`). A position of any other kind keeps the handle. LEAN_BREAK=w9ep-declared-kinds:
 // the handle is handed as it is, as before
+// (lane q-world-tests, design/made-error-message.md) the arguments a fake class's construction was handed, by the instance
+// lean made (`new module:<pkg>.<Class>#k`): a throw matcher reads a lacking package's error by the message its `new` was
+// given (new-tests.mjs madeMessage). The instance's own reads stay the world's
+const madeArgs = new WeakMap();
+const madeWith = (inst, args) => { if (inst !== null && (typeof inst === 'object' || typeof inst === 'function')) madeArgs.set(inst, args); return inst; };
+export const constructedWith = (v) => (v !== null && (typeof v === 'object' || typeof v === 'function') ? madeArgs.get(v) ?? null : null);
 export function declaredArgs(kinds, args) {
   if (!kinds || broken('w9ep-declared-kinds')) return args;
   const rest = kinds.length && typeof kinds.at(-1) === 'string' && kinds.at(-1).endsWith('...') ? kinds.at(-1).slice(0, -3) : null;
@@ -604,7 +610,7 @@ export class Environment {
         return answer;
       },
       construct(t, args) { return env.answers && !env.loading && !env.modelOf(path)?.quiet ? answerOf(env, { op: 'new', path, args }, () => handler.made(t, args)) : handler.made(t, args); },
-      made(t, args) { const model = env.modelOf(path); env[model?.quiet ? 'compute' : 'record']('new', path, args.map((x) => render(x))); if (model?.construct) return model.construct(args); const k = (env.calls.get(path) ?? 0) + 1; env.calls.set(path, k); if (tspec && tspec.kind === 'class') return env.typed(`new ${path}#${k}`, tspec.instance); return env.fake(`new ${path}#${k}`); },
+      made(t, args) { const model = env.modelOf(path); env[model?.quiet ? 'compute' : 'record']('new', path, args.map((x) => render(x))); if (model?.construct) return model.construct(args); const k = (env.calls.get(path) ?? 0) + 1; env.calls.set(path, k); if (tspec && tspec.kind === 'class') return madeWith(env.typed(`new ${path}#${k}`, tspec.instance), args); return madeWith(env.fake(`new ${path}#${k}`), args); },
       getPrototypeOf() { return plain ? Object.prototype : Function.prototype; },
       ownKeys(t) { env.record('keys', path); return Reflect.ownKeys(t); },
       getOwnPropertyDescriptor(t, prop) { return Reflect.getOwnPropertyDescriptor(t, prop); },

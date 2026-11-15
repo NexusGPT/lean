@@ -10,7 +10,7 @@ import path from 'node:path'; import { quietStop } from './quiet.mjs'; // (lane 
 import vm from 'node:vm';
 import { isBuiltin } from 'node:module';
 import { ts } from '../common.mjs';
-import { Environment, BudgetError, render, isTimeout } from './fake.mjs';
+import { Environment, BudgetError, render, isTimeout, constructedWith } from './fake.mjs';
 import { guardedCall } from './run.mjs';
 import { setVirtual } from './new-unit.mjs';
 import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
@@ -200,6 +200,17 @@ function judgedAside(trace, calls) {
     return !(judgedMade.has(inst) && !trace.some((u) => u.path === inst || u.path.startsWith(`${inst}.`) || u.path.startsWith(`${inst}[`) || u.path.startsWith(`${inst}#`)));
   });
 }
+// (lane q-world-tests, design/made-error-message.md) a throw matcher's message of an error lean's fake made: an instance of a
+// lacking package's class (`new module:<pkg>.<Class>#k`) whose construction was handed a text first is read by that text,
+// as an Error subclass's constructor writes `message` (`super(message)`): `rejects.toThrow('Session not found')` of a
+// `new NotFoundError('Session not found')` failed on the handle lean answers for `.message`, before the test's next call
+// of the unit. The construction stays an entry of the test's trace (a failure after it is the world's, as before); a
+// later version of the class that writes its message otherwise fails the matcher as before. LEAN_BREAK=made-error-message: the handle's `.message`, as before
+function madeMessage(err) {
+  if (broken('made-error-message')) return null;
+  const p = fakePathOf(err); if (typeof p !== 'string' || !p.startsWith('new module:')) return null;
+  const args = constructedWith(err); return args && typeof args[0] === 'string' ? args[0] : null;
+}
 const instanceOf = (v, C) => madeBy(v, C) ?? v instanceof C;
 function isA(err, cls) {
   const made = madeBy(err, cls); if (made !== null) return made;
@@ -315,7 +326,7 @@ function makeExpect(state) {
         toMatchObject: (e) => assert(subset(actual, e), `to match the object ${show(e)}`),
         toHaveProperty: (p, ...v) => { const keys = Array.isArray(p) ? p : String(p).split('.'); let cur = actual, has = true; for (const k of keys) { if (cur == null || !(k in Object(cur))) { has = false; break; } cur = cur[k]; } assert(has && (!v.length || equals(cur, v[0], false)), `to have property ${keys.join('.')}${v.length ? ' equal to ' + show(v[0]) : ''}`); },
         toThrow: (e) => {
-          const r = thrownBy(actual); const err = r.error; const msg = err && typeof err === 'object' ? String(err.message) : String(err);
+          const r = thrownBy(actual); const err = r.error; const msg = madeMessage(err) ?? (err && typeof err === 'object' ? String(err.message) : String(err));
           const ok = r.threw && (e === undefined || (typeof e === 'string' ? (e === '' && state.runnerKind === 'vitest' ? msg === '' : msg.includes(e)) : e instanceof RegExp || tagOf(e) === '[object RegExp]' ? e.test(msg) : typeof e === 'function' ? isA(err, e) : e && typeof e === 'object' ? msg === e.message : false));
           state.assertions++; if (ok === negate) throw new Failure(`expected the function ${negate ? 'not ' : ''}to throw${e === undefined ? '' : ' ' + expectedShown(e)}${r.threw ? `; it threw ${show(err)}` : '; it returned'}`, { index: state.assertions - 1 });
         },

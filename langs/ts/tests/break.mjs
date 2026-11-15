@@ -856,6 +856,7 @@ export const MECHANISMS = {
   // lane q-world-tests (design/model-callable-member.md; tests/model-callable-member.mjs)
   'model-callable-member': 'exec/fakes/lib/index.mjs modelMembers: a model row\'s module (uuid) answers a member the version lean carries lacks (uuid 10+ `v7`) by the recording proxy, as a vendored row does; off, the member reads undefined and its call throws on lean\'s account',
   'node-timer-handles': 'exec/run.mjs nodeTimer/timerId: under a node test environment the sandbox timers answer Node\'s Timeout (ref, unref, hasRef, refresh, close, the id as primitive) and the clears read its id; off, the browser\'s number, `setInterval(...).unref()` throws on lean\'s account (lane q-world-tests; tests/node-timer-handles.mjs)',
+  'made-error-message': 'exec/new-tests.mjs madeMessage + exec/fake.mjs constructedWith: a throw matcher reads an instance lean\'s fake made of a lacking package\'s class by the text its construction was handed first; off, the handle\'s `.message` fails `toThrow("text")` (lane q-world-tests; tests/made-error-message.mjs, pair new_unit_pr_tests_made_error_message)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';
