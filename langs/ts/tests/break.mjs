@@ -875,7 +875,13 @@ export const MECHANISMS = {
   'bit-tests': 'exec/search.mjs bitTests and changesRead bitMoves: no flag test of a target condition is read and no leaf takes every bit',
   'head-entry': 'exec/search.mjs headChanges and reachTable headKeys: a changed declaration head that runs at the call adds no changed statement (targets 0)',
   'no-run-change': 'reach-row.mjs reachRule and check.mjs unitRunEqual: a PASS-bounded row with no changed statement is ASK even when the unit\'s own text, comments, whitespace and export word dropped, is equal on both sides',
-  'hs-world-deadline': 'exec/fake.mjs worldDeadline/pastDeadline + exec/run.mjs withTimeout: the world answers a unit past the deadline of the promise lane B awaits, so a synchronous loop in an async continuation (outside the call\'s vm timeout) that reads the world on each turn holds the worker until the unit\'s CPU bound kills it and every input is lost, ASK spin-bound (Checkmate#3398 initializeServices), as before (lane hs-load-rest2; pair world_deadline_loop)'
+  'hs-world-deadline': 'exec/fake.mjs worldDeadline/pastDeadline + exec/run.mjs withTimeout: the world answers a unit past the deadline of the promise lane B awaits, so a synchronous loop in an async continuation (outside the call\'s vm timeout) that reads the world on each turn holds the worker until the unit\'s CPU bound kills it and every input is lost, ASK spin-bound (Checkmate#3398 initializeServices), as before (lane hs-load-rest2; pair world_deadline_loop)',
+  // lane q-bindings (design/joined-places.md; tests/joined-places.mjs)
+  'joined-places': 'exec/new-unit.mjs joinWorld: a member\'s reach joined with its constructor\'s keeps no places of its entries (fnOf), so new-test.mjs neverRan never answers an entry of a member unit and every such entry closes the load stubs, as before (pair new_unit_test_joined_places)',
+  // lane q-bindings (design/unloaded-bodies.md; tests/unloaded-bodies.mjs)
+  'unloaded-bodies': 'exec/new-unit.mjs unitWalk unloadedAt + loader `linked`, exec/new-test.mjs neverLoaded: an entry of the reach inside a function of a file the load never linked and the case\'s loader never evaluated (a service reached through a constructor\'s parameter type, whose module returns node:dns\'s `lookup`) closes the load stubs, so the unit gets no test, as before (pair new_unit_test_unloaded_bodies)',
+  // lane q-bindings (design/unloaded-owners.md; tests/unloaded-owners.mjs)
+  'unloaded-owners': 'exec/new-unit.mjs unitWalk deferOwner, exec/new-test.mjs loadsOf: the writer\'s resumed walk reads every owner of a file the load never linked (a service and its helpers reached through constructor parameter types), past its 20 s bound on an n8n controller, so the reach is not read whole and every case is refused, as before (pair new_unit_test_unloaded_owners)'
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';

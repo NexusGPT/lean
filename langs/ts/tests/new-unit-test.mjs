@@ -136,6 +136,7 @@
 //
 //   node tests/new-unit-test.mjs           each check green
 //   node tests/new-unit-test.mjs --break   each check once with its mechanism switched off: every one must be red
+import { broken } from '../break.mjs';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -315,7 +316,9 @@ const checks = [
   }],
   ['reach-reason', 'an import still not followed names why (`@/meta/version`: the tsconfig path names no file)', (m) => {
     const r = inApp('bannerText', m); const why = reachReason(r);
-    const ok = !proposed(r) && /an import lean cannot follow: `VERSION` \(banner\.ts:5\): the tsconfig path for '@\/meta\/version' names no file/.test(why);
+    // (lane q-bindings, design/unloaded-bodies.md) `b` is lean's handle and banner.ts never loads, so Banner.text's read of VERSION
+    // never happens in a case: the writer may propose a test (LEAN_BREAK=unloaded-bodies: refused, as before); the reason still names why
+    const ok = (!proposed(r) || !broken('unloaded-bodies')) && /an import lean cannot follow: `VERSION` \(banner\.ts:5\): the tsconfig path for '@\/meta\/version' names no file/.test(why);
     return { ok, detail: why.slice(0, 160) || 'no reason' };
   }],
   // (lane w9be) a unit no export names is tested through the exported functions that call it (design/w9be-unexported-helpers.md)

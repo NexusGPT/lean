@@ -1067,10 +1067,17 @@ const packageFree = (load) => !broken('hs-world-globals-package-free') && !broke
 // the writer's loader marked and no run of the case's environment entered (new-unit.mjs ranMarks, `ranFunctions`): the read
 // it names never happened, so it closes nothing. A place at load-time code, in a file the loader did not mark, or a case
 // with no record keeps the stop. LEAN_BREAK=hs-newunit-world3-ran-functions: every such entry closes the stubs, as before
+// (design/unloaded-bodies.md) a place inside a function of a file the unit's load never linked (new-unit.mjs unitWalk
+// `unloadedAt`: the load's graph does not hold it) that the case's loader never evaluated either (`linked`: neither its
+// load nor any call of the case's environment, a dynamic import included, linked the file as a program module): no module of
+// it was evaluated, so the function never existed in the case's run, and the read never happened. The walk reaches such a
+// file through a type (a constructor's parameter typed by a class of another file, every instance of it lean's handle).
+// LEAN_BREAK=unloaded-bodies: such a place keeps the stop, as before
+const neverLoaded = (r, load, file, p) => !broken('unloaded-bodies') && !!r.linked && !!load.unloadedAt?.has(p) && !r.linked.has(file) && !r.keys.has(file);
 function neverRan(c, load, e) {
   const places = load.fnOf?.get(e), r = c.ranFunctions;
   if (broken('hs-newunit-world3-ran-functions') || !places?.size || !r) return false;
-  for (const p of places) { const i = p.indexOf('|'); if (i < 0) return false; const keys = r.keys.get(p.slice(0, i)); if (!keys?.has(p.slice(i + 1)) || r.ran.has(p)) return false; }
+  for (const p of places) { const i = p.indexOf('|'); if (i < 0) return false; if (neverLoaded(r, load, p.slice(0, i), p)) continue; const keys = r.keys.get(p.slice(0, i)); if (!keys?.has(p.slice(i + 1)) || r.ran.has(p)) return false; }
   return true;
 }
 export function loadsOf(c, dialect, mocks = false) { // `mocks` (lane hs-runner-manifest): node:test's module mocks stub a package at load
@@ -1083,6 +1090,11 @@ export function loadsOf(c, dialect, mocks = false) { // `mocks` (lane hs-runner-
   // package faked no module stub is missing, and the load's own requests are the restated answers (`c.load.answers`).
   // LEAN_BREAK=hs-world-globals-package-free: the refusal stands, as before
   if (!resumeReach(g.load, clockBound(REACH_RESUME_MS).over) && !(packageFree(g.load) && c.load?.answers?.length)) return null;
+  // (design/unloaded-owners.md) a file the resumed walk set aside as one no load of the unit evaluates, that this case's loader
+  // evaluated all the same (a dynamic import at the call; or a case with no record of what it evaluated): the walk reads the
+  // deferred owners on, under the writer's bound, and the case is judged on the reach read so, or refused as not read whole.
+  // LEAN_BREAK=unloaded-owners: nothing set aside, nothing to read
+  if (!broken('unloaded-owners') && g.load.deferred?.length && (!c.ranFunctions?.linked || g.load.deferred.some((f) => c.ranFunctions.linked.has(f))) && !(g.load.readDeferred?.(clockBound(REACH_RESUME_MS).over) ?? false)) return null;
   const plain = dialect === 'node:test' || dialect === 'mocha';
   if (plain && c.load?.globals?.length) return null; // (lane p-load-world, design/held-global-loads.md) a held global's requests at load are the preamble's handle's, which node:test and mocha do not write
   if (plain && c.load?.answers?.some((a) => a.kind === 'clock')) return null; // (lane p-load-world, design/load-clock.md) the clock at load is restated by vitest's and jest's fake Date only

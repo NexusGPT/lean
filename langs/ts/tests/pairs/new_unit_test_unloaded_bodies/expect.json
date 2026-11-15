@@ -1,0 +1,6 @@
+{
+ "why": "design/unloaded-bodies.md and design/joined-places.md: src/hosts.controller.ts takes its HostsService by its constructor's type only (`import type`), so the load links no file of the service: src/filters.ts, whose passFilter.resolver returns node:dns's `lookup` as a value (n8n's passthrough-egress-filter.ts shape), never loads under the unit, and the writer's loader never evaluates it, so no function of it exists in a case's run. HostsController.check's reach still walks HostsService.allows into filters.ts and notes 'a package binding `lookup` is read without a trap (filters.ts:5)'; that entry names nothing the case met and check gets a test. LEAN_BREAK=unloaded-bodies: the entry closes the load stubs (refused, as before); LEAN_BREAK=joined-places: the member's reach joined with its constructor's has no places, refused as before.",
+ "candidateOnly": [
+  { "file": "src/hosts.controller.ts", "unit": "HostsController.check", "verdict": "NEW", "project": true, "records": [ { "kind": "new:proposed-test", "dialect": "vitest", "text": "expect(self.check(", "check": { "failed": 0, "world": 0 } } ] }
+ ]
+}
