@@ -74,6 +74,8 @@ const fileHash = (file) => hash(fs.readFileSync(file));
 // each digest naming what the phase read on that side (two runs whose digests match read the same inputs there);
 // stdout and every record are unchanged, and without the variable nothing is printed
 export function phase(name, inputs, fn) {
+  // (lane m-tail-proof, a measuring aid) LEAN_MEM_TRACE=<file>: each phase's end, with the process's memory and the parse registry
+  if (process.env.LEAN_MEM_TRACE && !process.env.LEAN_PHASE_CLOCK) { const t = performance.now(); const note = () => { const m = process.memoryUsage(); fs.appendFileSync(process.env.LEAN_MEM_TRACE, JSON.stringify({ phase: name, ms: Math.round(performance.now() - t), s: Math.round(performance.now() / 1000), rss: m.rss, heapUsed: m.heapUsed, parses: parseStore() }) + '\n'); }; let out; try { out = fn(); } catch (e) { note(); throw e; } if (out && typeof out.then === 'function') return out.finally(note); note(); return out; }
   if (!process.env.LEAN_PHASE_CLOCK) return fn();
   const digest = (v) => hash(JSON.stringify(v ?? null)).slice(0, 16);
   const named = inputs && !Array.isArray(inputs) && typeof inputs === 'object' ? Object.entries(inputs).map(([k, v]) => `${k}=${digest(v)}`).join(' ') : `inputs=${digest(inputs)}`;
