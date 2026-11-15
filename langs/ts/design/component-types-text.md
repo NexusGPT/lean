@@ -38,6 +38,10 @@ The 13 files whose last open piece is `(types)` unlisted, in seven n8n pull requ
 (PromotionFieldChanges and PromotionWorkflowDiff: a type import became a value import; SettingsSkillsView). The 4
 files with style + unlisted: all 4 erased (and their style rows decided by component-stylesheet).
 
+Through pr.mjs (scripts/pr-arm.sh on the scratch n8n repository, n8n#42091, `--units` the two files' `(types)`): switch
+on, both PASS-typed "this unit's own change is erased by the compiler"; switch off, both ASK "the emitted JavaScript
+differs in ...vue.ts" (the stored record's reading).
+
 ## Switch and test
 
 `LEAN_BREAK=component-types-text`: no hunk classes, no own text, the whole emit read (ASK). `tests/component-types-text.mjs`
