@@ -1,0 +1,6 @@
+{
+ "why": "design/joined-places.md: rule 7 of lane hs-newunit-world3 (new_unit_test_ran_functions) on a member whose class has a constructor. Guard.allowed's reach is joined with Guard.constructor's (new-unit.mjs joinWorld); the join kept no places of its entries (fnOf), so new-test.mjs neverRan never answered 'a builtin module binding `lookup` is read without a trap (filters.ts:5)' (passFilter.resolver, never entered) and the member got no test. The join keeps both sides' places: allowed gets a test. LEAN_BREAK=joined-places: refused, as before.",
+ "candidateOnly": [
+  { "file": "src/guard.ts", "unit": "Guard.allowed", "verdict": "NEW", "project": true, "records": [ { "kind": "new:proposed-test", "dialect": "vitest", "text": "expect(self.allowed(", "check": { "failed": 0, "world": 0 } } ] }
+ ]
+}

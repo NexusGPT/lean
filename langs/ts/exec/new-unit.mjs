@@ -2710,6 +2710,8 @@ export function resumeReach(load, over) {
   const r = load.resume; load.resume = null; load.complete = !!r(over);
   return load.complete;
 }
+// (design/joined-places.md) the places of each entry of two reaches: a place either side noted
+const joinedPlaces = (x, y) => { const out = new Map(); for (const m of [x, y]) for (const [e, ps] of m ?? []) out.set(e, new Set([...(out.get(e) ?? []), ...ps])); return out; };
 // (lane w9cq) two reaches joined (a member's and its constructor's): the entries of both, each note kept
 export function joinWorld(a, b) {
   const out = [...new Set([...a, ...b])];
@@ -2720,6 +2722,10 @@ export function joinWorld(a, b) {
   const join = () => { const notes = new Map(a.load.notes); for (const [k, v] of b.load.notes) notes.set(k, notes.has(k) && notes.get(k) && v ? [...new Set([...notes.get(k), ...v])] : notes.has(k) ? null : v); return notes; };
   // (lane w9ds) a resumable side: the joined reach is complete when both are, its notes joined again after the resume
   const load = { notes: join(), loadSpecs: a.load.loadSpecs, links: a.load.links, get held() { return a.load.held; } };
+  // (design/joined-places.md) each entry's places (fnOf), both sides', read when the writer reads them (after a resume
+  // too), so new-test.mjs neverRan judges a member's entries as it judges a lone unit's. LEAN_BREAK=joined-places: the
+  // joined reach has none, so every entry of it keeps its stop, as before
+  if (!broken('joined-places')) Object.defineProperty(load, 'fnOf', { get: () => joinedPlaces(a.load.fnOf, b.load.fnOf), enumerable: true });
   // (lane w9dy2) a side stopped before its first entries: both read on, the joined entries read again in place
   if (a.load.complete === false || b.load.complete === false) Object.assign(load, { complete: false, ...(a.load.early || b.load.early ? { early: true } : {}), resume: (over) => { const ok = [resumeReach(a.load, over), resumeReach(b.load, over)].every(Boolean); load.notes = join(); out.length = 0; out.push(...new Set([...a, ...b])); return ok; } });
   Object.defineProperty(out, 'load', { value: load, enumerable: false }); // never a spread: `held` reads the graph's exports, only when a handle is bound
