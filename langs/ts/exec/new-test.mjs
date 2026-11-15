@@ -1146,7 +1146,7 @@ const aliasOf = (spec) => `stub_${spec.replace(/[^\w$]+/g, '_')}`;
 const keyOf = (a) => (a.kind === 'module' ? `module ${a.spec} ${a.member}` : a.kind === 'global' ? `global ${a.name}` : a.kind === 'member' ? `member ${a.global} ${a.member} ${a.op}` : a.kind === 'method' ? `method ${a.name}` : a.kind);
 
 // (design/stated-collections.md) the input literals in an order where each one another literal holds by name (`$input`
-// in an answer of its reads: a receiver's Set that holds an argument, `new Set([input_arg0])`) is declared first; the
+// in an answer of its reads printed as a value: a receiver's Set that holds an argument, `new Set([input_arg0])`) is declared first; the
 // order is otherwise the one given (an inner handle first). A cycle keeps the given order (no `const` literal states it;
 // the case's re-observation drops it). LEAN_BREAK=stated-collections: the given order, as before
 function heldFirst(roots, names) {
@@ -1156,7 +1156,7 @@ function heldFirst(roots, names) {
   const out = [], done = new Set(), open = new Set();
   const visit = (x) => {
     if (done.has(x[0]) || open.has(x[0])) return; open.add(x[0]);
-    for (const r of held(x[1].map((a) => a.shown), new Set())) if (r !== x[0] && at.has(r)) visit(at.get(r));
+    for (const r of held(x[1].filter((a) => a.op === 'get' || !namesLiteral(a)).map((a) => a.shown), new Set())) if (r !== x[0] && at.has(r)) visit(at.get(r)); // a call's answer that names a literal is a thunk (onceOf): no order
     open.delete(x[0]); done.add(x[0]); out.push(x);
   };
   roots.forEach(visit);
