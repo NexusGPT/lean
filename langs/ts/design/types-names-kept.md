@@ -40,7 +40,8 @@ a declaration whose content the emit reads still differs:
 
 `pr.mjs --units '<file>::(types)'` on a checkout at the pull request's head, LEAN_BREAK=types-names-kept then on:
 n8n#41890 agent-memory.controller.ts ASK -> PASS-typed (4 files read), n8n#42112 app-auth.controller.ts ASK -> PASS-typed
-(4). react#35944 ReactFiberConfigNoop.js (Flow, exported types): ASK with both rules off, PASS-typed with either on.
+(4), n8n#42670 assistant-agent.controller.ts ASK -> PASS-typed (6), n8n#41883 rate-limits.public.controller.ts ASK -> PASS-typed
+(294). react#35944 ReactFiberConfigNoop.js (Flow, exported types): ASK with both rules off, PASS-typed with either on.
 
 ## Switch
 
