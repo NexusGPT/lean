@@ -356,6 +356,7 @@ function makeExpect(state) {
       });
       Object.assign(m, { toBeCalled: m.toHaveBeenCalled, toBeCalledTimes: m.toHaveBeenCalledTimes, toBeCalledWith: m.toHaveBeenCalledWith, nthCalledWith: m.toHaveBeenNthCalledWith, lastCalledWith: m.toHaveBeenLastCalledWith });
       if (mode) { // resolves / rejects: the matchers wait for the promise, then judge what it settled to
+        return new Proxy({}, { get: (t, k) => { if (k === 'then') return undefined; if (!Object.hasOwn(m, k)) throw new Gap(`matcher .${mode}.${String(k)}`); return async (...a) => { let v, ok; try { v = await actual; ok = true; } catch (e) { v = e; ok = false; } if (ok !== (mode === 'resolves')) throw new Failure(`expected the promise to ${mode === 'resolves' ? 'resolve' : 'reject'}; it ${ok ? 'resolved to' : 'rejected with'} ${show(v)}`); return expect(mode === 'rejects' && (k === 'toThrow' || k === 'toThrowError') ? () => { throw v; } : v, message)[negate ? 'not' : 'self'][k](...a); }; } }); // `.rejects.toThrow` judges the rejection as the error a call threw (the runners' own reading)
       }
       return m;
     };
