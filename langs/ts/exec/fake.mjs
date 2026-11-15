@@ -33,6 +33,13 @@ import { callsMember } from './called.mjs';
 import { broken } from '../break.mjs';
 
 export class BudgetError extends Error {}
+// (lane m-tail-proof, design/load-trace-guard.md) the count guard of the environment's trace: TRACE_GUARD operations of a
+// unit's run (a run that asks the world without end stops there); while a module loads, LOAD_TRACE_GUARD. A load is one
+// evaluation of the module's top level, bounded by the load's own time bound; a module that walks a data table at load
+// and calls an imported function on each row (a catalog of 12,300 models filtered by a package's predicate: 24,600
+// operations) is finite work, and stopping it at the run's count left the module unread. LEAN_BREAK=load-trace-guard:
+// the run's count while loading too, as before
+export const TRACE_GUARD = 20000, LOAD_TRACE_GUARD = 200000;
 // (lane w9ep, design/w9ep-fake-fidelity.md) A handle of the world handed to a platform function at a position the
 // platform declares a primitive (a model's `params`, exec/fakes/common.mjs entries: `path.dirname(p: string)`) stands for a
 // value of that kind, as the world that made it holds one there: a string is the handle's own string (its seeded
@@ -332,7 +339,7 @@ export class Environment {
     pastDeadline(this);
     if (isRendering()) return; // (lane hs-render-requests) a render's own reach into a fake is no request
     this.trace.push(withSite({ op, path, args: args ?? [], ...(this.linking ? { link: true } : {}) }, this.siteState?.current?.site)); // (lane w9dj) `link`: the linker's read (new-unit.mjs fake: a synthetic module's exports read at link), never the program's
-    if (this.trace.length > 20000) throw new BudgetError('more than 20000 environment operations');
+    if (this.trace.length > TRACE_GUARD) { const guard = this.loading && !broken('load-trace-guard') ? LOAD_TRACE_GUARD : TRACE_GUARD; if (this.trace.length > guard) throw new BudgetError(`more than ${guard} environment operations`); }
   }
   primitive(kind, path) {
     pastDeadline(this);
