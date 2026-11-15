@@ -137,9 +137,11 @@ export function reachTable(sf, changed, table = branchTable(sf), headKeys = null
       if ((ts.isFunctionDeclaration(n) || ts.isMethodDeclaration(n) || ts.isConstructorDeclaration(n) || ts.isFunctionExpression(n) || ts.isArrowFunction(n) || ts.isGetAccessorDeclaration(n) || ts.isSetAccessorDeclaration(n)) && n.body && ts.isBlock(n.body) && runsIn(n)) {
         const st = firstPoint(n.body.statements), point = st ? pointAt(st) : null;
         if (point && !(point.at && taken.has(point.at)) && !out.some((r) => r.probe === 'branch' && point.probe === 'branch' && r.branch === point.branch)) {
-          const start = st.getStart(sf), head = n.getStart(sf), bodyAt = n.body.getStart(sf);
-          const own = []; for (let L = lineOf(head); L <= lineOf(bodyAt); L++) if (changed.has(L)) own.push(L);
-          out.push({ id: out.length, ...point, start, end: st.end, line: lineOf(start), endLine: lineOf(st.end), text: text.slice(start, st.end).slice(0, 80), changedOwn: own, head: true });
+          const start = st.getStart(sf);
+          // changedOwn empty: the target counts in the reach record and belongs to no hunk, so a witness is attributed to a
+          // hunk by the edit's own statements as before (design/hs-signature-pair.md: a changed signature is an input map,
+          // not the hunk a witness stands at; tests/hs-signature-pair.mjs part 2)
+          out.push({ id: out.length, ...point, start, end: st.end, line: lineOf(start), endLine: lineOf(st.end), text: text.slice(start, st.end).slice(0, 80), changedOwn: [], head: true });
           if (point.at) taken.add(point.at);
         }
       }
