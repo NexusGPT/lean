@@ -14,7 +14,8 @@ lets a member's entries be judged by their places. By hand it is needed for ever
 members of a constructed receiver).
 
 ## The rule
-The joined load record has `fnOf` (each entry's places, both sides', a place either side noted), read when the writer reads them, so after a resumed walk too. An entry one side noted at load-time code (`''`)
+The joined load record has `fnOf` (each entry's places, both sides', a place either side noted) and `unloadedAt` (both
+sides', design/unloaded-bodies.md), read when the writer reads them, so after a resumed walk too. An entry one side noted at load-time code (`''`)
 keeps that place in the join, so rule 7 still keeps its stop there.
 
 ## Limits
@@ -28,4 +29,6 @@ Test: `node tests/joined-places.mjs` (pair new_unit_test_joined_places green), `
 
 ## Measured by hand
 Alone it flips no unit read by hand: the n8n members whose entries it lets rule 7 judge stand in files no load of the case
-evaluated, which rule 7 does not answer (design/unloaded-bodies.md, the next commit, measures the two together).
+evaluated, which rule 7 does not answer. With unloaded-bodies: see design/unloaded-bodies.md (n8n#42332
+SkillsController.listVersions and getVersion, n8n#42644 SkillSourceController.checkNow: no test before, a passing
+proposed test after).

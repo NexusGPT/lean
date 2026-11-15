@@ -963,10 +963,17 @@ const packageFree = (load) => !broken('hs-world-globals-package-free') && !broke
 // the writer's loader marked and no run of the case's environment entered (new-unit.mjs ranMarks, `ranFunctions`): the read
 // it names never happened, so it closes nothing. A place at load-time code, in a file the loader did not mark, or a case
 // with no record keeps the stop. LEAN_BREAK=hs-newunit-world3-ran-functions: every such entry closes the stubs, as before
+// (design/unloaded-bodies.md) a place inside a function of a file the unit's load never linked (new-unit.mjs unitWalk
+// `unloadedAt`: the load's graph does not hold it) that the case's loader never evaluated either (`linked`: neither its
+// load nor any call of the case's environment, a dynamic import included, linked the file as a program module): no module of
+// it was evaluated, so the function never existed in the case's run, and the read never happened. The walk reaches such a
+// file through a type (a constructor's parameter typed by a class of another file, every instance of it lean's handle).
+// LEAN_BREAK=unloaded-bodies: such a place keeps the stop, as before
+const neverLoaded = (r, load, file, p) => !broken('unloaded-bodies') && !!r.linked && !!load.unloadedAt?.has(p) && !r.linked.has(file) && !r.keys.has(file);
 function neverRan(c, load, e) {
   const places = load.fnOf?.get(e), r = c.ranFunctions;
   if (broken('hs-newunit-world3-ran-functions') || !places?.size || !r) return false;
-  for (const p of places) { const i = p.indexOf('|'); if (i < 0) return false; const keys = r.keys.get(p.slice(0, i)); if (!keys?.has(p.slice(i + 1)) || r.ran.has(p)) return false; }
+  for (const p of places) { const i = p.indexOf('|'); if (i < 0) return false; if (neverLoaded(r, load, p.slice(0, i), p)) continue; const keys = r.keys.get(p.slice(0, i)); if (!keys?.has(p.slice(i + 1)) || r.ran.has(p)) return false; }
   return true;
 }
 export function loadsOf(c, dialect, mocks = false) { // `mocks` (lane hs-runner-manifest): node:test's module mocks stub a package at load
