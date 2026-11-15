@@ -54,9 +54,13 @@ export function makeReach(checker, sf) {
   // (lane w9dy2) a class's base and its subclasses in this file, read once per class (each member a closure adds asked
   // every class of the file again, the checker's symbol of each base included: most of a 2.4 MB bundle's reach time)
   const bases = new Map(), subclasses = new Map();
-  const baseOf = (c) => { if (bases.has(c) && !broken('w9dy2-reach-steps')) return bases.get(c); const h = c.heritageClauses?.find((x) => x.token === K.ExtendsKeyword)?.types?.[0]; let r = null; if (h) { const sym = checker.getSymbolAtLocation(h.expression); const d = sym && (sym.flags & ts.SymbolFlags.Alias ? null : sym.valueDeclaration ?? sym.declarations?.[0]); r = isClassLike(d) && d.getSourceFile() === sf ? d : null; } bases.set(c, r); return r; };
+  // (lane m-speed, design/reach-steps-once.md) the w9dy2 switch as the close running read it once (stepsOff), else read at
+  // this use: a close's millions of steps asked the environment for it each time (39 % of three.js's resumed walk)
+  let stepsOff = null;
+  const stepsBroken = () => stepsOff ?? broken('w9dy2-reach-steps');
+  const baseOf = (c) => { if (bases.has(c) && !stepsBroken()) return bases.get(c); const h = c.heritageClauses?.find((x) => x.token === K.ExtendsKeyword)?.types?.[0]; let r = null; if (h) { const sym = checker.getSymbolAtLocation(h.expression); const d = sym && (sym.flags & ts.SymbolFlags.Alias ? null : sym.valueDeclaration ?? sym.declarations?.[0]); r = isClassLike(d) && d.getSourceFile() === sf ? d : null; } bases.set(c, r); return r; };
   const extendsClass = (c, base) => { for (let b = baseOf(c), i = 0; b && i < 32; b = baseOf(b), i++) if (b === base) return true; return false; };
-  const subclassesOf = (c) => { let r = subclasses.get(c); if (!r || broken('w9dy2-reach-steps')) { r = classes.filter((d) => extendsClass(d, c)); subclasses.set(c, r); } return r; };
+  const subclassesOf = (c) => { let r = subclasses.get(c); if (!r || stepsBroken()) { r = classes.filter((d) => extendsClass(d, c)); subclasses.set(c, r); } return r; };
   const memberName = (m) => (m.name && (ts.isIdentifier(m.name) || ts.isStringLiteral(m.name) || ts.isPrivateIdentifier(m.name)) ? m.name.text : null);
   // a class's header: its decorators and its heritage clauses (a decorator may replace a member, the base supplies the inherited ones)
   const headerOf = (c) => [...(ts.getDecorators?.(c) ?? []).map((d) => d.getText(sf)), ...(c.heritageClauses ?? []).map((h) => h.getText(sf))].join(' ');
@@ -64,7 +68,7 @@ export function makeReach(checker, sf) {
   // (lane w9dy2) the classes whose instance type is assignable to t, in the file's order, read once per type: a type is
   // met again under many others (a property's type), and each meeting asked every class of the file again
   const direct = new Map();
-  const directOf = (t) => { let r = direct.get(t); if (!r || broken('w9dy2-reach-steps')) { r = []; for (const [c, inst] of instanceOf) if (t.flags & (TF.Any | TF.Unknown) || checker.isTypeAssignableTo(inst, t)) r.push(c); direct.set(t, r); } return r; };
+  const directOf = (t) => { let r = direct.get(t); if (!r || stepsBroken()) { r = []; for (const [c, inst] of instanceOf) if (t.flags & (TF.Any | TF.Unknown) || checker.isTypeAssignableTo(inst, t)) r.push(c); direct.set(t, r); } return r; };
   const objectish = (t) => !!(t.flags & (TF.Any | TF.Unknown | TF.NonPrimitive | TF.Object | TF.TypeParameter | TF.Intersection | TF.Union | TF.Index | TF.IndexedAccess | TF.Conditional));
   // the classes a value of type t may be or may lead to (through its properties, elements and type arguments)
   function classesOfType(t, out, seen, depth) {
@@ -144,13 +148,28 @@ export function makeReach(checker, sf) {
   const carriedAt = (n) => { let hit = carriedMemo.get(n); if (hit) return hit; hit = []; if (!fromOutside(n)) { let t; try { t = checker.getTypeAtLocation(n); } catch { t = null; } if (t && objectish(t)) { const key = t; let h = memo.get(key); if (!h) { h = new Set(); classesOfType(t, h, new Set(), 0); memo.set(key, h); } hit = [...h]; } } carriedMemo.set(n, hit); return hit; };
   // the ordered list of what walking `n` (an owner, or a decorator of one) adds, with `o` the owner walked
   const stepOf = (o, n) => { let at = steps.get(o); if (!at) steps.set(o, at = new Map()); const key = n ?? o; let got = at.get(key); if (!got) { got = []; walkSteps(o, (kind, x) => got.push([kind, x]))(key); at.set(key, got); } return got; };
+  // (lane m-speed, design/reach-steps-once.md) an owner's step list without the steps that cannot change a closure: every
+  // step is idempotent (a set's add, a flag) and a closure's sets only grow, so a step identical to an earlier one of the
+  // same list (the same kind and node) does nothing, and a `carriedAt` step does nothing once every class is carried
+  // (`rest`). Kept: the first of each, in the list's order, so every set is the same and filled in the same order
+  const onceOf = new WeakMap();
+  const onceSteps = (got) => { let r = onceOf.get(got); if (r) return r; const seen = new Map(), all = []; for (const st of got) { const [kind, x] = st; if (kind !== 'carriedAt') { let k = seen.get(kind); if (!k) seen.set(kind, k = new Set()); if (k.has(x)) continue; k.add(x); } all.push(st); } r = { all, rest: all.filter(([kind]) => kind !== 'carriedAt') }; onceOf.set(got, r); return r; };
+  let applied = 0; // the steps closes applied (reachOf.stepsApplied, tests/reach-steps-once.mjs)
+  // LEAN_BREAK=reach-steps-once: every step of every list applied, each switch read at each step, as before
   function close(roots) {
+    const once = !broken('reach-steps-once'), off = broken('w9dy2-reach-steps'), was = stepsOff;
+    if (once) stepsOff = off;
+    try { return closeOn(roots, once, off); } finally { stepsOff = was; }
+  }
+  function closeOn(roots, once, off) {
     const owners = new Set(), wholeClasses = new Set(), carried = new Set(), valueFns = new Set(), literalMethods = new Set();
     let dynamic = false;
     const queue = [];
     const add = (o) => { if (o && !owners.has(o)) { owners.add(o); queue.push(o); } };
     const addClass = (c) => { if (!c || wholeClasses.has(c)) return; wholeClasses.add(c); add(c.parent && ts.isSourceFile(c.parent) ? c : ownerOf(c) ?? c); for (const m of c.members) add(m); addClass(baseOf(c)); }; // an instance runs its inherited members too
+    const membered = new Set(); // (reach-steps-once) a member whose overrides and field initializers this close added
     const addMember = (m) => {
+      if (once && !off) { if (membered.has(m)) return; membered.add(m); }
       add(m);
       const c = classOfMember(m); if (!c) return;
       const name = memberName(m);
@@ -159,8 +178,13 @@ export function makeReach(checker, sf) {
     };
     // (lane w9dy2) a value's classes are read only while some class of the file is not carried yet: once every class is
     // (an untyped value carries them all), no read adds one
-    const act = (kind, x) => { if (kind === 'carriedAt') { if (carried.size < classes.length || broken('w9dy2-reach-steps')) for (const c of carriedAt(x)) carried.add(c); } else if (kind === 'dynamic') dynamic = true; else if (kind === 'addClass') addClass(x); else if (kind === 'carried') carried.add(x); else if (kind === 'addMember') addMember(x); else if (kind === 'add') add(x); else if (kind === 'valueFn') valueFns.add(x); else if (kind === 'literal') literalMethods.add(x); };
-    const replay = (o, n) => { if (broken('w9dy2-reach-steps')) { walkSteps(o, act)(n ?? o); return; } for (const [kind, x] of stepOf(o, n)) act(kind, x); };
+    const act = (kind, x) => { if (kind === 'carriedAt') { if (carried.size < classes.length || (once ? off : broken('w9dy2-reach-steps'))) for (const c of carriedAt(x)) carried.add(c); } else if (kind === 'dynamic') dynamic = true; else if (kind === 'addClass') addClass(x); else if (kind === 'carried') carried.add(x); else if (kind === 'addMember') addMember(x); else if (kind === 'add') add(x); else if (kind === 'valueFn') valueFns.add(x); else if (kind === 'literal') literalMethods.add(x); };
+    const replay = (o, n) => {
+      if (once ? off : broken('w9dy2-reach-steps')) { walkSteps(o, act)(n ?? o); return; }
+      const got = stepOf(o, n), list = once ? (carried.size >= classes.length ? onceSteps(got).rest : onceSteps(got).all) : got;
+      applied += list.length;
+      for (const [kind, x] of list) act(kind, x);
+    };
     for (const r of roots) if (isClassLike(r)) addClass(r); else add(r); // a class root is its whole code
     while (queue.length) {
       const o = queue.shift();
@@ -211,6 +235,7 @@ export function makeReach(checker, sf) {
   reachOf.owners = (root) => { const { own, code, dynamic } = closure(root); return dynamic ? null : [...new Set([...own.owners, ...code.owners])]; };
   // (lane w9bj) the declarations the root's own run executes, without the code its values carry out (a constructor's `this`:
   // what the instance's holder later runs is that run's own reach, read on its own)
+  reachOf.stepsApplied = () => applied; // (reach-steps-once) read by tests/reach-steps-once.mjs
   reachOf.ownOwners = (root) => { const { own, dynamic } = closure(root); return dynamic ? null : [...own.owners]; };
   // ----- an inherited method read on `this` (design/inherited-method.md) -----
   // `this.m(args)` where m is declared by a base class, in this file or another: the call runs the base method's body
