@@ -35,6 +35,11 @@ A first form kept reading the files a dynamic import of an evaluated file could 
 - A unit whose cases carry no loader record (cases through a caller: n8n#42302 withDraftValues through connect) reads the
   deferred owners for the first such case: no gain there, the cost as before.
 
+- Cost: a unit the bound used to refuse early now runs the writer's later stages (search, re-observation). Mostly the
+  unit gets cheaper (the 20 s resume is gone), but n8n#42425 CredentialsService.updateDescription went 97.3 -> 138.2 s of
+  CPU (past a unit's 120 s), and its proposed test reaches the world under the runner model (world 2 of 2): the piece
+  stays open at more cost. n8n#41862 previewTransfer: 65.4 -> 78.9 s, next stop.
+
 ## Switch
 `LEAN_BREAK=unloaded-owners`: every owner is read, as before. Test: `node tests/unloaded-owners.mjs` (fixture
 tests/fixtures/unloaded-owners: HostsController.check's test stubs route-kit only, not tag-kit, which only the service's
