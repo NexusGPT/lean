@@ -496,6 +496,12 @@ function segmentsOf(rest) {
   return out;
 }
 const heldFake = (a) => a.op === 'get' && a.shown?.returns && typeof a.shown.returns === 'object' && Object.hasOwn(a.shown.returns, '$fake');
+// (design/held-functions.md) a handle lean drew as a function (`#fn`) held below the read that answered it (a Set's or a
+// Map's function element, `this.listeners{0}#fn`; heldHandles) and called by the unit itself is restated as a mock that
+// answers each call as lean's fake answered it, its calls asserted as a stub's are (inputsOf `$self`); the case is
+// re-observed on it (w9eb `answered-handle`). A function lean drew for a parameter (`arg<k>#fn`, `ctor<k>#fn`) or a drive's
+// argument is a callback the test spies (w9am, hs-drive-args), as before. LEAN_BREAK=held-functions: refused, as before
+const heldFunction = (root) => !broken('held-functions') && root.endsWith('#fn') && !/^(?:arg|ctor)\d+#fn$/.test(root) && !root.startsWith('drive#');
 function inputOf(a, handles) {
   const lists = !broken('w9ec-list-literal');
   const root = handles.filter((h) => a.path === h || a.path.startsWith(`${h}.`) || (lists && a.path.startsWith(`${h}[`))).sort((x, y) => y.length - x.length)[0];
@@ -504,6 +510,7 @@ function inputOf(a, handles) {
   const rest = a.path.slice(root.length);
   if (a.op === 'list') { const segs = lists ? segmentsOf(rest) : null; return segs ? { kind: 'input', root, segs, size: a.size } : refuse('a list of an argument read through a call'); }
   if (a.op === 'coerce') { const segs = rest ? segmentsOf(rest) : []; return segs ? { kind: 'input', root, segs } : refuse('a member of an argument coerced through a call'); } // (lane hs-coerced-handles) the handle, or a member of it, coerced to lean's seeded primitive
+  if (!rest && a.op === 'call' && heldFunction(root)) return { kind: 'input', root, segs: [], self: true }; // (design/held-functions.md) a function held below a read, called itself: a mock of the test
   if (!rest) return refuse('an argument the unit calls (a handed function: lane w9am)');
   const segs = lists ? segmentsOf(rest) : /^\.[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/.test(rest) ? rest.slice(1).split('.') : null;
   if (!segs) return refuse('a member of an argument read by index or through a call');
@@ -1155,6 +1162,7 @@ function inputsOf(c, D, before, targets, out, typed = false) {
     // a node: its members by name and its elements by index (`$node`), and (lane w9ec) the list's shape read (`$size`)
     const tree = { $node: {}, $path: root };
     for (const a of as) {
+      if (a.self) { (tree.$self ??= []).push(a); out.stubs++; continue; } // (design/held-functions.md) the handle's own calls
       const segs = a.segs; let node = tree;
       for (const sgm of a.op === 'list' ? segs : segs.slice(0, -1)) { const next = node.$node[sgm] ??= { $node: {}, $path: pathOf(node.$path, sgm) }; if (!next.$node) throw new Error(`${a.path}: a member read both as a value and through`); node = next; }
       if (a.op === 'list') { node.$size = Math.max(node.$size ?? 0, a.size); continue; }
@@ -1200,6 +1208,11 @@ function inputsOf(c, D, before, targets, out, typed = false) {
       return rest.length || co.members.length ? `Object.assign(${list}, ${named(rest, at, co.members)})` : list;
     };
     restated.set(root, name);
+    if (tree.$self) { // (design/held-functions.md) a mock answering the handle's calls in order, its members (if read) assigned onto it
+      if (!D) throw new Error(`${root}: a held function is written with the runner's mocks`);
+      const fn = `${D}.fn()${tree.$self.map((a) => onceOf(a.shown, a, typed)).join('')}`; targets.push({ expr: name, answers: tree.$self });
+      before.push(`const ${name} = ${Object.keys(tree.$node).length ? `Object.assign(${fn}, ${print(tree, name)})` : fn};`);
+    } else
     before.push(`const ${name} = ${print(tree, name)};`);
     // (lane hs-load-closers-2) a handle the load made: the object the load got (the stub's forward) answers through this literal
     const atLoad = (c.loadMade ?? []).find((m) => m.path === root);
