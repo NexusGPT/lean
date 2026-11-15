@@ -1012,7 +1012,7 @@ function jestRequire(vias, importFrom) {
   const def = vias.find((v) => v.defaultExport), named = [...new Set(vias.filter((v) => !v.defaultExport).map((v) => v.binding))];
   return `const { ${[...(def ? [`default: ${def.binding}`] : []), ...named].join(', ')} } = require('${importFrom}');`;
 }
-export function handleStub(spec, names, called, D, typed, node = false, made = [], virtual = false) { // `node` (lane hs-runner-manifest): node:test's mock.module, the stub a const the test holds; `made` (lane hs-load-closers-2): the handles its members answered at load that a case restates; `virtual` (lane hs-newunit-world): a package the install lacks, which jest mocks only as a virtual module
+export function handleStub(spec, names, called, D, typed, node = false, made = [], virtual = false, again = false) { // `again` (design/fresh-load-made.md): every case loads the unit afresh, so the load-made answers start again on each load (`leanLoad`); `node` (lane hs-runner-manifest): node:test's mock.module, the stub a const the test holds; `made` (lane hs-load-closers-2): the handles its members answered at load that a case restates; `virtual` (lane hs-newunit-world): a package the install lacks, which jest mocks only as a virtual module
   // the runners' own protocol reads (`then`, `__esModule`, `asymmetricMatch`) find nothing, so a handle is no promise, no
 // module wrapper and no matcher to them; a decorator applied (a class handed first, or a target with a member's key: TypeScript's own helper calls it so) answers
   // nothing, so the decorated class stays the class, as lean's loader keeps it (new-unit.mjs loadCandidate __decorate)
@@ -1025,7 +1025,12 @@ export function handleStub(spec, names, called, D, typed, node = false, made = [
   const madeBy = new Map(); for (const x of made) { if (!madeBy.has(x.member)) madeBy.set(x.member, []); if (!madeBy.get(x.member).includes(x.path)) madeBy.get(x.member).push(x.path); }
   const forward = madeBy.size ? `const forward = (made${t.any}, key${typed ? ': string' : ''})${t.any} => new Proxy(function () {}, { get: (_t, k) => { const v = made.get(key); return v == null ? undefined : v[k]; }, has: (_t, k) => { const v = made.get(key); return v != null && k in v; }, set: (_t, k, x) => { const v = made.get(key); if (v != null) v[k] = x; return true; }, apply: (_t, s, args${t.args}) => made.get(key)?.apply(s, args) });` : '';
   const inOrder = (paths) => { const at = (p) => Number(/#(\d+)$/.exec(p)?.[1] ?? 0); const n = Math.max(0, ...paths.map(at)); return Array.from({ length: n }, (_, i) => paths.find((p) => at(p) === i + 1) ?? null); }; // the k-th call at load answers handle #k
-  const madeMock = (x) => `(() => { const made = new Map${t.map}(), keys${typed ? ': (string | null)[]' : ''} = ${JSON.stringify(inOrder(madeBy.get(x)))}; return Object.assign(${node ? 'mock.fn' : `${D}.fn`}(function () { const key = keys.shift(); return key == null ? handle() : forward(made, key); }), { leanMade: made }); })()`;
+  // (design/fresh-load-made.md) where each case loads the unit afresh (testText `fresh`), every load makes its handles again in
+  // the load's order: the mock's `leanLoad`, called before each import, starts the order again, forgets the literals an earlier
+  // case set and gives the mock its answer again (an afterEach's resetAllMocks takes it away in vitest 2 and gives it back in
+  // vitest 3 and later). Without it the first load takes every key and a later case's restated handle is never the one its
+  // load made (`expected spy to have been called 1 time(s) (calls [])`). LEAN_BREAK=fresh-load-made: one order for the file
+  const madeMock = (x) => (again && !node ? `(() => { const made = new Map${t.map}(), at${typed ? ': (string | null)[]' : ''} = ${JSON.stringify(inOrder(madeBy.get(x)))}, keys = [...at]; const answer = function () { const key = keys.shift(); return key == null ? handle() : forward(made, key); }; const f = ${D}.fn(answer); return Object.assign(f, { leanMade: made, leanLoad: () => { keys.splice(0, keys.length, ...at); made.clear(); f.mockImplementation(answer); } }); })()` : `(() => { const made = new Map${t.map}(), keys${typed ? ': (string | null)[]' : ''} = ${JSON.stringify(inOrder(madeBy.get(x)))}; return Object.assign(${node ? 'mock.fn' : `${D}.fn`}(function () { const key = keys.shift(); return key == null ? handle() : forward(made, key); }), { leanMade: made }); })()`);
   const members = [...new Set([...names, ...called, ...madeBy.keys()])].filter((x) => x !== '' && x !== 'default' && ident(x)).sort();
   // (lane hs-builtin-class, design/hs-builtin-class.md) a name of a builtin lean linked as Node's own (fakes/pure.mjs ownMember)
   // that no case calls is the module's own value in the stub too, as it was in lean's run: the original's (vitest's factory
@@ -1233,8 +1238,8 @@ export function inputArgs(args, handles) {
 const TIMER_APIS = ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate'];
 const fakeTimerLines = (D, typed) => [D === 'jest' ? "jest.useFakeTimers({ doNotFake: ['Date', 'hrtime', 'nextTick', 'performance', 'queueMicrotask', 'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback', 'cancelIdleCallback'] });" : `vi.useFakeTimers({ toFake: [${TIMER_APIS.map((x) => `'${x}'`).join(', ')}] });`,
   `${D}.spyOn(AbortSignal, 'timeout').mockImplementation((ms${typed ? ': number' : ''}) => { const c = new AbortController(); setTimeout(() => c.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError')), ms); return c.signal; });`];
-export function stubsOf(kept, dialect, imported = new Map(), { typed = false, links = new Map(), mocks = false, loadWorld = null } = {}) { // `loadWorld` (lane hs-newunit-world): the load's held globals and the packages the install lacks
-  const out = { imports: [], hoisted: [], hooks: [], cases: new Map(), stubs: 0, surfaces: new Set(), typed };
+export function stubsOf(kept, dialect, imported = new Map(), { typed = false, links = new Map(), mocks = false, loadWorld = null, fresh = false } = {}) { // `fresh` (design/fresh-load-made.md): each case loads the unit afresh (testText); `loadWorld` (lane hs-newunit-world): the load's held globals and the packages the install lacks
+  const out = { imports: [], hoisted: [], hooks: [], cases: new Map(), stubs: 0, surfaces: new Set(), typed, reloads: [] };
   if (broken('new-test-stubs')) { for (const c of kept) out.cases.set(c, { before: [], targets: [], restore: [] }); return out; }
   const D = dialect === 'jest' ? 'jest' : 'vi', plain = dialect === 'node:test' || dialect === 'mocha';
   const M = !!mocks && dialect === 'node:test', mocked = []; // (lane hs-runner-manifest) node:test's module mocks; the mock functions reset after each case
@@ -1256,7 +1261,9 @@ export function stubsOf(kept, dialect, imported = new Map(), { typed = false, li
     const atLoad = kept.flatMap((c) => c.loadMade ?? []).filter((x) => x.spec === spec); // (lane hs-load-closers-2) the handles its members made at load that a case restates
     const usesAlias = modules.has(spec) || atLoad.length > 0 || kept.some((c) => [...(c.bound?.values() ?? [])].some((b) => b.spec === spec));
     if (usesAlias && !M) out.imports.push(`import * as ${aliasOf(spec)} from ${JSON.stringify(spec)};`);
-    out.hoisted.push(handleStub(spec, named, called, D, typed, M, atLoad, lackingSet.has(spec)));
+    const again = fresh && !M && atLoad.length > 0 && !broken('fresh-load-made'); // (design/fresh-load-made.md)
+    out.hoisted.push(handleStub(spec, named, called, D, typed, M, atLoad, lackingSet.has(spec), again));
+    if (again) for (const x of [...new Set(atLoad.map((y) => y.member))].sort()) out.reloads.push(typed ? `(${aliasOf(spec)}.${x} as any)` : `${aliasOf(spec)}.${x}`); // the load-made answers started again before each case's load
     if (!M && !broken('hs-load-closers-2-load-made') && kept.some((c) => (c.load?.made ?? []).some((x) => x.spec === spec && (called.has(x.member) || atLoad.some((y) => y.member === x.member))))) out.loadCalls = true; // (lane hs-load-closers-2) a member the load called is one a case asserts: the load's calls are no request of the case
     if (M) mocked.push(...[...called].filter((x) => x !== '' && x !== 'default' && (ident(x) || pathMember(x))).sort().map((x) => `${aliasOf(spec)}.${x}`));
     out.surfaces.add(`load:${spec}`); out.stubs++;
@@ -1534,7 +1541,7 @@ export function testText({ unit, binding, defaultExport, importFrom, dialect, ca
   if (required && !stubs.requiredLine) { stubs.hoisted.push(jestRequire(vias, importFrom)); stubs.requiredLine = true; } // (lane hs-newunit-world)
   const perCase = fresh && !script; // (lane hs-call-time-load) each case its own load
   const first = lazy ? (perCase ? 'beforeEach' : dialect === 'node:test' || dialect === 'mocha' ? 'before' : 'beforeAll') : null;
-  const reset = perCase ? [`${dialect === 'jest' ? 'jest' : 'vi'}.resetModules();`] : [];
+  const reset = perCase ? [`${dialect === 'jest' ? 'jest' : 'vi'}.resetModules();`, ...(stubs.reloads ?? []).map((x) => `${x}.leanLoad();`)] : []; // (design/fresh-load-made.md) each load-made mock's order started again
   const top = first && dialect !== 'mocha' ? head.replace(/ \} from '(vitest|@jest\/globals|node:test)';/, `, ${first} } from '$1';`) : head; // mocha's hooks are its globals
   // (lane hs-runner-manifest) under node:test's module mocks every import but the runner's own runs after the mocks, dynamically
   const after = stubs?.mocks ? [...(stubs?.imports ?? []), ...imports].map(dynamicImport) : [];
@@ -2724,7 +2731,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     // (lane hs-own-location) a value under lean's copy of the repository is printed as its place under the runner (locatedScope)
     const scope = locatedScope({ candidate, importFrom: place.importFrom, esm: dialect === 'vitest' || esModuleAt(place.file) });
     return withLocated(scope, () => {
-      const stubs = stubsOf(cs, dialect, imported, { typed: opts.typed, links, mocks, loadWorld }); if (fresh && !scripted) stubs.load ??= { set: [], undo: [], typed: opts.typed, held: [] }; for (const [spec, names] of heldImports) { if (stubs.load) stubs.load.held.push({ spec, names: [...names] }); else stubs.imports.push(`import { ${[...names].map(([local, name]) => (local === name ? name : `${name} as ${local}`)).join(', ')} } from '${spec}';`); }
+      const stubs = stubsOf(cs, dialect, imported, { typed: opts.typed, links, mocks, loadWorld, fresh: fresh && !scripted }); if (fresh && !scripted) stubs.load ??= { set: [], undo: [], typed: opts.typed, held: [] }; for (const [spec, names] of heldImports) { if (stubs.load) stubs.load.held.push({ spec, names: [...names] }); else stubs.imports.push(`import { ${[...names].map(([local, name]) => (local === name ? name : `${name} as ${local}`)).join(', ')} } from '${spec}';`); }
       const isAsync = cs.some((c) => c.thenable) || !!spec?.isAsync;
       const names = [], asserts = [], title = callers ? `${unit} (through ${callers.map((c) => c.name).join(', ')})` : unit; // (lane hs-writer-route-fallback) each case's test name, the self-check's outcomes read by it
       const text = (header ? `${header.line}\n` : '') + testText({ unit, binding, defaultExport: exported === 'default', importFrom: place.importFrom, dialect, cases: cs, isAsync, stubs, script: scripted, title, own, fresh, names, asserts }); // (lane hs-test-environment) the environment's docblock first
