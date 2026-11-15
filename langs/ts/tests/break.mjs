@@ -858,6 +858,7 @@ export const MECHANISMS = {
   'hs-world-deadline': 'exec/fake.mjs worldDeadline/pastDeadline + exec/run.mjs withTimeout: the world answers a unit past the deadline of the promise lane B awaits, so a synchronous loop in an async continuation (outside the call\'s vm timeout) that reads the world on each turn holds the worker until the unit\'s CPU bound kills it and every input is lost, ASK spin-bound (Checkmate#3398 initializeServices), as before (lane hs-load-rest2; pair world_deadline_loop)',
   'warm-translator': 'check.mjs warmTranslate: lane A\'s translations are each a fresh `node translate.mjs` that builds the project\'s program again, none kept between them (lane m-speed, design/warm-translator.md; tests/warm-translator.mjs)',
   'witness-site-lint': 'check.mjs checkUnit: the advice of a witness\'s candidate site is read from the lint of the whole candidate file, not of the units that meet the sites\' lines (lane m-speed, design/witness-site-lint.md; tests/witness-site-lint.mjs)',
+  'compiled-graph': 'exec/new-unit.mjs compiledGraph + graphLookup: each new unit\'s child compiles its module graph itself, none read from the compile its parent made (lane m-speed, design/compiled-graph.md; tests/compiled-graph.mjs)',
   'late-witnessed': 'exec/run.mjs latePhase: the late phase (the observation of the repository\'s tests, its replays and search) runs with every hunk already witnessed (lane m-speed, design/late-witnessed.md; tests/late-witnessed.mjs)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
