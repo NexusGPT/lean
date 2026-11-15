@@ -1,0 +1,6 @@
+{
+  "why": "(lane q-world-tests, design/spy-world-member.md) a pull request's test spies on a member of a lacking package's instance (lean's handle) and hands it to the unit: the spy is defined on the handle and read back, so the test goes on to call the unit and its run reaches it (new:pr-tests reached 1, passed 1); before, the spy was 'a member the model cannot replace' and the test stopped before the unit (LEAN_BREAK=spy-world-member)",
+  "candidateOnly": [
+    { "file": "candidate.ts", "unit": "boot", "verdict": "NEW", "inputs": 30, "tests": ["candidate.test.ts"], "records": [ { "kind": "new:pr-tests", "files": [ { "file": "candidate.test.ts", "named": 1, "reached": 1, "passed": 1 } ] } ] }
+  ]
+}

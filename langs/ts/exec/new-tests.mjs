@@ -206,6 +206,18 @@ function judgedAside(trace, calls) {
 // `new NotFoundError('Session not found')` failed on the handle lean answers for `.message`, before the test's next call
 // of the unit. The construction stays an entry of the test's trace (a failure after it is the world's, as before); a
 // later version of the class that writes its message otherwise fails the matcher as before. LEAN_BREAK=made-error-message: the handle's `.message`, as before
+// (lane q-world-tests, design/spy-world-member.md) a PR test's `vi.spyOn(obj, key)` where the member is the world's: obj
+// is lean's handle (an instance of a class that extends a lacking package's class: `super()` answers the fake's
+// construction as `this`), or the member is reached through such a handle on obj's prototype chain. Under the runner the
+// object is the package's and the member its method, and the spy replaces it there; lean's handle held no written member
+// ("a member the model cannot replace") or answered a non-function. The spy is defined on the handle (fake.mjs
+// defineProperty trap: read back as written, recorded `define` on the trace), or written on the real object; its own
+// implementation calls the world's member when that is a function. LEAN_BREAK=spy-world-member: not modelled, as before
+function worldMember(obj, key) {
+  if (broken('spy-world-member')) return false;
+  for (let p = obj, k = 0; p && k < 16; p = Object.getPrototypeOf(p), k++) { if (fakePathOf(p)) return true; if (Object.prototype.hasOwnProperty.call(p, key)) return false; }
+  return false;
+}
 function madeMessage(err) {
   if (broken('made-error-message')) return null;
   const p = fakePathOf(err); if (typeof p !== 'string' || !p.startsWith('new module:')) return null;
@@ -344,7 +356,6 @@ function makeExpect(state) {
       });
       Object.assign(m, { toBeCalled: m.toHaveBeenCalled, toBeCalledTimes: m.toHaveBeenCalledTimes, toBeCalledWith: m.toHaveBeenCalledWith, nthCalledWith: m.toHaveBeenNthCalledWith, lastCalledWith: m.toHaveBeenLastCalledWith });
       if (mode) { // resolves / rejects: the matchers wait for the promise, then judge what it settled to
-        return new Proxy({}, { get: (t, k) => { if (k === 'then') return undefined; if (!Object.hasOwn(m, k)) throw new Gap(`matcher .${mode}.${String(k)}`); return async (...a) => { let v, ok; try { v = await actual; ok = true; } catch (e) { v = e; ok = false; } if (ok !== (mode === 'resolves')) throw new Failure(`expected the promise to ${mode === 'resolves' ? 'resolve' : 'reject'}; it ${ok ? 'resolved to' : 'rejected with'} ${show(v)}`); return expect(mode === 'rejects' && (k === 'toThrow' || k === 'toThrowError') ? () => { throw v; } : v, message)[negate ? 'not' : 'self'][k](...a); }; } }); // `.rejects.toThrow` judges the rejection as the error a call threw (the runners' own reading)
       }
       return m;
     };
@@ -427,10 +438,11 @@ function makeMocks(state, pr = false) {
   const spyOn = (obj, key, access) => {
     if (obj == null || (typeof obj !== 'object' && typeof obj !== 'function')) throw new Failure(`cannot spy on ${String(key)} of ${show(obj)}`);
     if (access !== undefined && pr) throw new Gap(`a spy on the ${String(access)} accessor of ${String(key)}`); // (lane hs-pr-test-mocks) an accessor's spy: not modelled
-    const original = obj[key];
-    if (typeof original !== 'function') throw new Failure(`cannot spy on ${String(key)}: not a function`);
-    const f = fn(function (...a) { return original.apply(this, a); });
-    f.original = original; f.restore = () => { obj[key] = original; };
+    const original = obj[key], world = pr && worldMember(obj, key);
+    if (typeof original !== 'function' && !world) throw new Failure(`cannot spy on ${String(key)}: not a function`);
+    const f = fn(function (...a) { return typeof original === 'function' ? original.apply(this, a) : undefined; });
+    f.original = typeof original === 'function' ? original : undefined; f.restore = () => { obj[key] = original; };
+    if (world && fakePathOf(obj)) { Object.defineProperty(obj, key, { value: f, writable: true, configurable: true }); spies.push(f); return f; } // (lane q-world-tests) worldMember
     // (lane hs-pr-test-mocks) a member the model cannot replace (a module namespace's export, a frozen object, a handle of
     // lean's world, whose member is the world's whatever is written) is no spy the unit meets: not modelled, never the
     // TypeError of the write. LEAN_BREAK=hs-pr-test-mocks: written, as before
