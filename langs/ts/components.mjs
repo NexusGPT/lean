@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { broken } from './break.mjs';
 
 const require = createRequire(import.meta.url);
@@ -252,3 +253,157 @@ const escapeRx = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 // A bounded PASS of a component's unit rests on the run reaching the changed code: reach-row.mjs reachRule, the one rule
 // for every row (lane hs-reach-honest folded this file's unreachedComponent into it).
+
+// (lane p-components, design/component-stylesheet.md) A component's style blocks as the repository's compiler emits
+// them: the stylesheet the page applies, one CSS text per side, or { reason } (no preprocessor, a block the compiler
+// rejects). Vue: each block through `compileStyle` (its `lang` preprocessed by the preprocessor that resolves from the
+// component's folder, as the build's; a scoped block keyed by one fixed id, a module block's class names kept as
+// written: the hash the build gives them is a function of the names, the same on both sides); a file the preprocessor
+// loads (`@use`, `@import`) is the side's own (`read`). Svelte: the client compile's external CSS, its scope hash fixed.
+// LEAN_BREAK=component-stylesheet: no style is compiled (every style edit `component style`, ASK).
+const styleCache = new Map();
+export function componentStyles(root, rel, text, read) {
+  if (broken('component-stylesheet')) return { reason: 'component style' };
+  read = readOf(root, read);
+  const c = compilerFor(root, rel, read);
+  if (c.reason || !c.module) return { reason: c.reason ?? 'component style' };
+  const key = hash(JSON.stringify([c.file, rel, text, read.side ?? null]));
+  if (styleCache.has(key)) return styleCache.get(key);
+  let out;
+  try { out = { css: c.entry.name === 'vue' ? vueStyles(c, root, rel, text, read) : svelteStyles(c, rel, text), compiler: `${c.entry.name}${c.version ? ' ' + c.version : ''}` }; }
+  catch (e) { const at = e.span?.text ?? e.cause?.span?.text; out = { reason: e.styleReason ?? `component style compile failed (${c.entry.name}${c.version ? ' ' + c.version : ''}): ${String(e.message).split('\n')[0].slice(0, 200)}${at ? ` at \`${String(at).slice(0, 120)}\`` : ''}` }; }
+  styleCache.set(key, out);
+  return out;
+}
+
+const BUILD_TOOLS = ['vite'];
+const PREPROCESSORS = { scss: ['sass', 'sass-embedded'], sass: ['sass', 'sass-embedded'], less: ['less'], styl: ['stylus'], stylus: ['stylus'] };
+function vueStyles(c, root, rel, text, read) {
+  const sfc = c.module, filename = path.join(path.resolve(root), rel);
+  const from = createRequire(path.join(path.dirname(filename), '__lean_component__.js'));
+  const { descriptor } = sfc.parse(text, { filename });
+  const out = [];
+  for (const s of descriptor.styles ?? []) {
+    if (s.src) throw Object.assign(new Error('src'), { styleReason: 'component style from another file (src)' });
+    let load = null;
+    if (s.lang && s.lang !== 'css') {
+      const names = PREPROCESSORS[s.lang] ?? [s.lang];
+      // as the build resolves it: from the component's folder, else from the build tool's own package (Vite loads a
+      // preprocessor from the project root and falls back to its own location: a package that declares none uses the one
+      // its Vite was installed with)
+      const at = [from, ...BUILD_TOOLS.flatMap((t) => { try { return [createRequire(fs.realpathSync(from.resolve(t)))]; } catch { return []; } })];
+      for (const r of at) { for (const m of names) { try { load = { name: m, module: r(m) }; break; } catch { /* the next name */ } } if (load) break; }
+      if (!load) throw Object.assign(new Error('pre'), { styleReason: `component style preprocessor not installed: ${names.join(' or ')} does not resolve from ${path.dirname(rel) || '.'}` });
+    }
+    const r = sfc.compileStyle({ source: s.content, filename, id: 'data-v-lean', scoped: !!s.scoped, isProd: true, preprocessLang: s.lang,
+      preprocessOptions: /^s[ac]ss$/.test(s.lang ?? '') ? { importer: sideImporter(root, read), importers: [sideImporter(root, read)] } : undefined,
+      preprocessCustomRequire: (id) => (load && (id === 'sass' || id === s.lang || id === load.name) ? load.module : require(id)) });
+    if (r.errors?.length) throw new Error(String(r.errors[0].message ?? r.errors[0]));
+    out.push(r.code);
+  }
+  return out.join('\n');
+}
+// a sass importer reading the side's own files: a relative load against the file that loads it, as sass resolves one
+// (`x` -> x.scss, _x.scss, x.sass, x.css, x/index.scss, x/_index.scss); a path under an install is read from the disk
+function sideImporter(root, read) {
+  const base = path.resolve(root);
+  const text = (abs) => { const r = path.relative(base, abs); if (!r.startsWith('..') && !path.isAbsolute(r) && !r.split(path.sep).includes('node_modules')) return read(r.split(path.sep).join('/')); try { return fs.readFileSync(abs, 'utf8'); } catch { return null; } };
+  const found = (want) => {
+    if (!want) return null;
+    const dir = path.dirname(want), b = path.basename(want);
+    const tries = /\.(s[ac]ss|css)$/.test(b) ? [want, path.join(dir, '_' + b)] : ['.scss', '.sass', '.css'].flatMap((x) => [path.join(dir, b + x), path.join(dir, '_' + b + x)]).concat(['.scss', '.sass', '.css'].flatMap((x) => [path.join(want, 'index' + x), path.join(want, '_index' + x)]));
+    for (const t of tries) if (text(t) != null) return pathToFileURL(t);
+    return null;
+  };
+  return {
+    canonicalize(url, ctx) {
+      const at = ctx?.containingUrl?.protocol === 'file:' ? fileURLToPath(ctx.containingUrl) : null;
+      if (url.startsWith('file:')) return found(fileURLToPath(url));
+      if (!at || /^[a-z]+:/i.test(url)) return null;
+      // relative to the loading file first (sass hands `./x` on as `x`), then a bare load as a package
+      return found(path.resolve(path.dirname(at), url)) ?? (/^\.{0,2}\//.test(url) ? null : found(packagePath(base, path.dirname(at), url.replace(/^~/, ''))));
+    },
+    load(u) { const f = fileURLToPath(u), t = text(f); return t == null ? null : { contents: t, syntax: f.endsWith('.sass') ? 'indented' : f.endsWith('.css') ? 'css' : 'scss' }; },
+  };
+}
+// a bare load (`pkg/css/x`, `@scope/pkg/x`) as the build's resolver finds it: the package folder an install holds
+// (node_modules, walking up from the loading file's folder). A workspace package's link leads out of every node_modules
+// folder: that folder is the repository's own (its path under the install's root, which the linked node_modules
+// folder's own path gives), read from the side as every file of the repository is
+function packagePath(base, from, url) {
+  const segs = url.split('/'), n = url.startsWith('@') ? 2 : 1;
+  if (segs.length < n) return null;
+  for (let dir = from; ; dir = path.dirname(dir)) {
+    const p = path.join(dir, 'node_modules', ...segs.slice(0, n));
+    if (fs.existsSync(p)) {
+      let real, nm;
+      try { real = fs.realpathSync(p); nm = fs.realpathSync(path.join(dir, 'node_modules')); } catch { return null; }
+      const rel = path.relative(base, path.join(dir, 'node_modules'));
+      const installRoot = !rel.startsWith('..') && nm.endsWith(path.sep + rel) ? nm.slice(0, -rel.length - 1) : null;
+      const inRoot = installRoot && path.relative(installRoot, real);
+      if (inRoot && !inRoot.startsWith('..') && !inRoot.split(path.sep).includes('node_modules')) return path.join(base, inRoot, ...segs.slice(n));
+      return path.join(real, ...segs.slice(n));
+    }
+    if (dir === path.dirname(dir)) return null;
+  }
+}
+function svelteStyles(c, rel, text) {
+  const svelte = c.module, major = Number(String(svelte.VERSION ?? c.version ?? '5').split('.')[0]);
+  const r = svelte.compile(text, { filename: rel, generate: major >= 5 ? 'client' : 'dom', dev: false, css: major >= 4 ? 'external' : false, cssHash: () => 'svelte-lean' });
+  return r.css?.code ?? '';
+}
+
+// A compiled stylesheet as its rules in order: [{ at: [the enclosing at-rule preludes], selector, decls: [[property,
+// value, important]] }], comments and whitespace aside (a declaration outside every rule, as in `@font-face`, belongs to
+// its at-rule). Plain CSS (the compiler's output): strings, comments, parentheses and braces are the only structure read.
+export function cssRules(css) {
+  const t = String(css ?? ''), rules = [], stack = [];
+  let buf = '', quote = null, paren = 0, decls = null;
+  const norm = (s) => s.replace(/\s+/g, ' ').replace(/\s*([,>+~])\s*/g, '$1').trim();
+  const decl = (s) => { s = s.trim(); if (!s) return; const k = s.indexOf(':'); if (k < 0) { (decls ??= []).push([norm(s), '', false]); return; } let v = s.slice(k + 1).replace(/\s+/g, ' ').trim(); const imp = /!\s*important$/i.test(v); if (imp) v = v.replace(/\s*!\s*important$/i, ''); (decls ??= []).push([s.slice(0, k).trim().toLowerCase().startsWith('--') ? s.slice(0, k).trim() : s.slice(0, k).trim().toLowerCase(), v, imp]); };
+  const flush = () => { if (decls?.length) { const top = stack[stack.length - 1]; rules.push({ at: stack.filter((x) => x.at).map((x) => x.prelude), selector: top && !top.at ? top.prelude : '', decls }); } decls = null; };
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i];
+    if (quote) { buf += ch; if (ch === '\\') buf += t[++i] ?? ''; else if (ch === quote) quote = null; continue; }
+    if (ch === '/' && t[i + 1] === '*') { const e = t.indexOf('*/', i + 2); i = e < 0 ? t.length : e + 1; buf += ' '; continue; }
+    if (ch === '"' || ch === "'") { quote = ch; buf += ch; continue; }
+    if (ch === '(') paren++; else if (ch === ')') paren = Math.max(0, paren - 1);
+    if (paren) { buf += ch; continue; }
+    if (ch === '{') { const pre = norm(buf); buf = ''; flush(); stack.push({ prelude: pre.startsWith('@') ? pre.replace(/\s*:\s*/g, ':') : pre, at: pre.startsWith('@') }); continue; }
+    if (ch === '}') { decl(buf); buf = ''; flush(); stack.pop(); continue; }
+    if (ch === ';') { if (!stack.length) { const s = norm(buf); if (s) rules.push({ at: [], selector: s, decls: [] }); } else decl(buf); buf = ''; continue; }
+    buf += ch;
+  }
+  if (buf.trim()) { const s = norm(buf); rules.push({ at: [], selector: s, decls: [] }); }
+  return rules;
+}
+
+// Two compiled stylesheets compared: { same: true } when they hold the same rules in the same order, else { same: false,
+// delta: [text] }: each rule one side holds and the other does not, each declaration a rule pair differs in (property:
+// old -> new), and `rule order` when both hold the same rules in another order
+export function compareStyles(oldCss, newCss) {
+  const a = cssRules(oldCss), b = cssRules(newCss);
+  const keyOf = (r) => [...r.at, r.selector].join(' › ') || '(top level)';
+  if (JSON.stringify(a) === JSON.stringify(b)) return { same: true, rules: b.length };
+  const show = (d) => `${d[0]}: ${d[1]}${d[2] ? ' !important' : ''}`;
+  const delta = [], used = new Set();
+  const byKey = (rs) => { const m = new Map(); rs.forEach((r, i) => { const k = keyOf(r); if (!m.has(k)) m.set(k, []); m.get(k).push(i); }); return m; };
+  const ka = byKey(a), kb = byKey(b);
+  for (const [k, is] of kb) {
+    const js = ka.get(k) ?? [];
+    is.forEach((i, n) => {
+      const j = js[n];
+      if (j === undefined) { delta.push(`${k} added { ${b[i].decls.map(show).join('; ')} }`); return; }
+      used.add(j);
+      const da = new Map(a[j].decls.map((d) => [d[0], d])), db = new Map(b[i].decls.map((d) => [d[0], d]));
+      const parts = [];
+      for (const [p, d] of db) { const o = da.get(p); if (!o) parts.push(`+${show(d)}`); else if (JSON.stringify(o) !== JSON.stringify(d)) parts.push(`${p}: ${o[1]}${o[2] ? ' !important' : ''} -> ${d[1]}${d[2] ? ' !important' : ''}`); }
+      for (const [p] of da) if (!db.has(p)) parts.push(`-${p}`);
+      if (!parts.length && JSON.stringify(a[j].decls) !== JSON.stringify(b[i].decls)) parts.push('declaration order');
+      if (parts.length) delta.push(`${k} { ${parts.join('; ')} }`);
+    });
+  }
+  for (const [k, js] of ka) js.forEach((j) => { if (!used.has(j)) delta.push(`${k} removed`); });
+  if (!delta.length) delta.push('rule order');
+  return { same: false, delta };
+}
