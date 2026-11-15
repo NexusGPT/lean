@@ -143,6 +143,74 @@ function emitted(program, sf) {
   return { text: out.map(([n, t]) => `//# ${path.basename(n)}\n${t}`).join('\n'), skipped: r.emitSkipped };
 }
 
+// (lane r3-outside, design/new-types-comments.md) an added file's types unit whose own text, taken out, changes only its
+// file's emit: what differs is read by form. The emit already drops comments (removeComments), but keeps two kinds the
+// unit's text may hold: a shebang line and a pinned `/*! ... */` comment. With both normalised away (and blank lines),
+// equal emits leave three cases:
+// - the head's emit starts with a shebang the reverted one lacks: the shell reads it to run the file (open, named);
+// - a comment of the file holds a form a tool of the build or test chain reads (TOOL_READ_COMMENTS), or the file's code
+//   reads a function's own source text (FUNCTION_SOURCE): open, named;
+// - else the difference is comments the runtime does not read (license, description JSDoc): the unit is equal, `comments`.
+// Emits that still differ, and differ only in `__metadata("design:...")` lines under emitDecoratorMetadata, are named as
+// the annotations reaching the emit as design:type metadata. Any other difference keeps the reading as before.
+// LEAN_BREAK=new-types-comments: none of this, as before
+export const TOOL_READ_COMMENTS = [ // what reads it: a transform, a test runner, a bundler, a coverage tool, a debugger
+  ['a file pragma (the JSX transform, the test runner, Flow)', /@jsx(?:ImportSource|Frag|Runtime)?\b|@(?:vitest|jest)-environment\b|@flow\b/],
+  ["a bundler's magic comment", /webpack(?:ChunkName|Ignore|Mode|Prefetch|Preload|Include|Exclude|Exports)\b|@vite-ignore\b|[#@]__PURE__|@__NO_SIDE_EFFECTS__/],
+  ['a coverage or source-map directive', /\b(?:istanbul|c8|v8)\s+ignore\b|[#@]\s*source(?:Mapping)?URL\s*=/],
+];
+const commentsOf = (text) => {
+  const scanner = ts.createScanner(ts.ScriptTarget.Latest, false, ts.LanguageVariant.JSX, text), out = [];
+  for (let k = scanner.scan(); k !== ts.SyntaxKind.EndOfFileToken; k = scanner.scan()) if (k === ts.SyntaxKind.SingleLineCommentTrivia || k === ts.SyntaxKind.MultiLineCommentTrivia) out.push(scanner.getTokenText());
+  return out;
+};
+// a read of a function's own source text: Function.prototype.toString, or `.toString()` called on a name the file binds to a function
+function readsFunctionSource(sf) {
+  const fns = new Set();
+  const seen = (n) => {
+    if ((ts.isFunctionDeclaration(n) || ts.isClassDeclaration(n)) && n.name) fns.add(n.name.text);
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer && (ts.isArrowFunction(n.initializer) || ts.isFunctionExpression(n.initializer) || ts.isClassExpression(n.initializer))) fns.add(n.name.text);
+    ts.forEachChild(n, seen);
+  };
+  seen(sf);
+  let hit = false;
+  const walk = (n) => {
+    if (hit) return;
+    if (ts.isPropertyAccessExpression(n) && n.name.text === 'toString' && ((ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === 'prototype' && ts.isIdentifier(n.expression.expression) && n.expression.expression.text === 'Function')
+      || (ts.isCallExpression(n.parent) && n.parent.expression === n && (ts.isFunctionExpression(n.expression) || ts.isArrowFunction(n.expression) || (ts.isIdentifier(n.expression) && fns.has(n.expression.text)))))) { hit = true; return; }
+    ts.forEachChild(n, walk);
+  };
+  walk(sf);
+  return hit;
+}
+// the comments the unit's own text holds: those of the head that the head without that text lacks (a multiset difference)
+export function ownComments(headSource, revertedSource) {
+  const left = new Map(); for (const c of commentsOf(revertedSource)) left.set(c, (left.get(c) ?? 0) + 1);
+  const out = []; for (const c of commentsOf(headSource)) { const n = left.get(c) ?? 0; if (n) left.set(c, n - 1); else out.push(c); }
+  return out;
+}
+// a comment of the unit's own text that a tool of the build or test chain reads, or a file that reads a function's source
+export function toolRead(comments, sf) {
+  if (broken('new-types-comments') || !comments.length) return null;
+  for (const c of comments) for (const [kind, rx] of TOOL_READ_COMMENTS) { const m = rx.exec(c); if (m) return `its text holds ${kind} (${m[0]}), which a tool of the build or test chain reads`; }
+  if (sf && readsFunctionSource(sf)) return "the file's code reads a function's own source text, where its comments are part of what it reads";
+  return null;
+}
+const normalEmit = (text) => text.replace(/^#!.*$/gm, '').replace(/\/\*![\s\S]*?\*\//g, '').split('\n').filter((l) => l.trim()).join('\n');
+const metadataFree = (text) => text.split('\n').filter((l) => !/__metadata\("design:/.test(l)).join('\n');
+export function ownTextDiffers(headText, revertedText, comments, sf, options) {
+  if (broken('new-types-comments')) return null;
+  const h = normalEmit(headText), r = normalEmit(revertedText);
+  if (h === r) {
+    const bang = /^#!.*$/m.exec(headText);
+    if (bang && !/^#!/m.test(revertedText)) return { why: `its text holds the file's shebang (${bang[0].slice(0, 60)}), which the shell reads to run the file` };
+    const tool = toolRead(comments, sf);
+    return tool ? { why: tool } : { comments: true };
+  }
+  if (options?.emitDecoratorMetadata && /__metadata\("design:/.test(headText + revertedText) && metadataFree(h) === metadataFree(r)) return { why: 'its type annotations reach the emit as design:type metadata (emitDecoratorMetadata)' };
+  return null;
+}
+
 // the hash of a file's emit in a program, computed once per program
 const emitHashes = new WeakMap();
 function emitHash(program, abs) {
@@ -304,7 +372,16 @@ export function typedReading({ root, changes, project = true, wanted = null, ove
             const unitDiffers = [];
             for (const f of order) if (reverted.hash(f) !== head.hash(f)) { unitDiffers.push(f); if (!whole) break; }
             memAt('unit', { rel: c.rel, name, read: order.indexOf(unitDiffers[0] ?? order.at(-1)) + 1 });
-            units[name] = { equal: !unitDiffers.length, differs: unitDiffers.map((f) => path.relative(root, f).split(path.sep).join('/')), ...(!whole && unitDiffers.length ? { first: true } : {}) };
+            let read = null, tool = null; // (lane r3-outside) an added file's types unit: what its own text does, by form (ownTextDiffers, toolRead)
+            if (c.parent === null && name === '(types)' && !broken('new-types-comments')) {
+              const hs = head.sourceFile(c.abs), rs = reverted.sourceFile(c.abs), mine = ownComments(c.head ?? '', text);
+              if (unitDiffers[0] === c.abs) {
+                read = hs && rs ? ownTextDiffers(head.emit(hs).text, reverted.emit(rs).text, mine, hs, options) : null;
+                if (read?.comments) { unitDiffers.length = 0; for (const f of files) if (f !== c.abs && reverted.hash(f) !== head.hash(f)) unitDiffers.push(f); if (unitDiffers.length) read = null; }
+              } else if (!unitDiffers.length) tool = toolRead(mine, hs); // the emit drops comments: one a tool reads is no erased text
+            }
+            units[name] = tool ? { equal: false, differs: [], toolRead: tool }
+              : { equal: !unitDiffers.length, differs: unitDiffers.map((f) => path.relative(root, f).split(path.sep).join('/')), ...(!whole && unitDiffers.length ? { first: true } : {}), ...(read?.comments && !unitDiffers.length ? { comments: true } : {}), ...(read?.why ? { why: read.why } : {}) };
           } };
           got.get(c.rel).units = units;
           const all = unitTexts(c), own = (name) => typeof c.reverts?.[name] === 'string';
@@ -320,7 +397,7 @@ export function typedReading({ root, changes, project = true, wanted = null, ove
     // the group's reading, read back from the reading store when one holds (reading-store.mjs, LEAN_READING_STORE): keyed
     // by the project's options and files, every change's texts and units and the files decided; the files the programs
     // read beyond these are its trace
-    const key = { cfg, options, roots: [...roots].map((r) => path.resolve(r)).sort(), decide: decide.map((c) => c.rel),
+    const key = { cfg, options, roots: [...roots].map((r) => path.resolve(r)).sort(), decide: decide.map((c) => c.rel), ...(broken('new-types-comments') ? {} : { newTypesComments: 1 }), // (lane r3-outside) a reading stored before ownTextDiffers is not this one
       changes: list.map((c) => ({ rel: c.rel, parent: c.parent === null ? null : hash(c.parent), head: c.head === null ? null : hash(c.head), units: c.units ?? null,
         ...(c.reverts ? { reverts: Object.fromEntries(Object.entries(c.reverts).map(([k, t]) => [k, typeof t === 'string' ? hash(t) : null])) } : {}) })) };
     let read, partial = null;
@@ -385,8 +462,10 @@ function ownFirst({ options, roots, list, decide = list, texts, root, cfg, out, 
 // the sentence of a row the reading decided (a unit of a file whose emit differs: its own reading, `unit`)
 export function typedReason(t, unit = null) {
   // (lane hs-new-code) an added file: no parent emit; its types unit is decided by the head emitted without its own text
+  if (t.added && unit && t.units?.[unit]?.toolRead) return `new file: the head emitted without this unit's text equals the head's, but ${t.units[unit].toolRead}: no comment the runtime ignores`; // (lane r3-outside, toolRead)
+  if (t.added && unit && t.units?.[unit]?.equal && t.units[unit].comments) return `new file: its text is comments the runtime does not read: the head emitted without it differs from the head's only in comments (a pinned comment, blank lines), and in no other file that reads it (${t.files} file(s) read: this file and every file that imports it)`; // (lane r3-outside, ownTextDiffers)
   if (t.added && unit && t.units?.[unit]?.equal) return `new file: its type declarations emit no JavaScript: the head emitted without them is byte-equal to the head's in every file that reads them (${t.files} file(s) read: this file and every file that imports it)`;
-  if (t.added) return `new file: no parent emit to compare with${unit && t.units?.[unit] ? `; without this unit's text the emit differs in ${t.units[unit].differs.slice(0, 3).join(', ')}` : ''}`;
+  if (t.added) return `new file: no parent emit to compare with${unit && t.units?.[unit] ? `; without this unit's text the emit differs in ${t.units[unit].differs.slice(0, 3).join(', ')}${t.units[unit].why ? `: ${t.units[unit].why}` : ''}` : ''}`;
   if (unit && t.units?.[unit]?.equal) return `this unit's own change is erased by the compiler: the head emitted with this unit's parent text is byte-equal to the head's (${t.files} file(s) read); the file's emit differs elsewhere (${t.differs.slice(0, 3).join(', ')})`;
   if (t.equal) return `the emitted JavaScript is byte-equal on both sides (${t.files} file(s) read: this file and every file whose emit its types can reach); the change is erased by the compiler${t.errors.head > t.errors.parent ? `; the head has ${t.errors.head - t.errors.parent} more type error(s) in this file` : ''}`;
   if (t.differs?.length) return `the emitted JavaScript differs in ${t.differs.slice(0, 3).join(', ')}${t.differs.length > 3 ? ` and ${t.differs.length - 3} more` : ''}${t.unchangedDiffers?.length ? `; ${t.unchangedDiffers.slice(0, 3).join(', ')} unchanged: its emit reads this change's types` : ''}`;
