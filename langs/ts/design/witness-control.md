@@ -48,3 +48,9 @@ nodejs#66159~h1 and ~h3 under the per-context guard chain had the same witness a
   - a class method whose versions differ only by state the loads carry: the programs stage reads "differs from itself"
     and there is no WITNESS (red at 2653462a1f).
 - **Still not covered:** the module unit path, races, environment programs, front-end renders.
+
+- **The module unit path** (exec/run.mjs runModuleUnit): each witnessing input's evaluation is run twice more on each
+  version. A version whose two evaluations differ is dropped as a witness; a replay that cannot run is named
+  inconclusive and its witness kept. tests/witness-control.mjs check 5: a module whose versions differ only by state the
+  loads carry gives ASK "differs from itself" (WITNESS before; red first). Still not covered: races, environment programs,
+  front-end renders.

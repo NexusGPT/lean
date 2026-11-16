@@ -2937,6 +2937,26 @@ async function runModuleUnit(opts) {
     if (keepDifference(diffs, { input: i, args: [], parent: cP, candidate: cC, where: moduleDifference(sides, oP, oC, cP, cC) })) { extra.full = true; break; }
   }
   reachRecord();
+  // (lane m-speed, design/witness-control.md) the module unit's witnesses get the same control as the drawn path's: each
+  // witnessing input's evaluation is run twice more on each version; a version whose two evaluations differ differs from
+  // itself (state carried between loads), and that witness is dropped; a replay that cannot run is named inconclusive and
+  // its witness kept. LEAN_BREAK=witness-control: every difference is a witness, as before
+  if (diffs.length && !broken('witness-control')) {
+    const self = [], inconclusive = [];
+    for (const d of diffs) {
+      const differs = [];
+      for (const nm of ['parent', 'candidate']) {
+        const a = await observeModule(sides[nm], d.input, seed, ms, roots[nm]), b = await observeModule(sides[nm], d.input, seed, ms, roots[nm]);
+        if (a.harness || b.harness) { inconclusive.push({ input: d.input, side: nm, why: String(a.harness ?? b.harness).slice(0, 200) }); d.control = 'inconclusive'; continue; }
+        if (JSON.stringify(comparable(a, b)) !== JSON.stringify(comparable(b, a))) differs.push(nm);
+      }
+      if (differs.length) { d.control = 'self-differs'; d.selfDiffers = differs; self.push(d); } else if (!d.control) d.control = 'clean';
+    }
+    const held = diffs.filter((d) => d.control !== 'self-differs');
+    bound.witnessControl = { witnesses: diffs.length, held: held.length, selfDiffers: self.map((d) => ({ input: d.input, sides: d.selfDiffers })), inconclusive };
+    if (!held.length) return { verdict: 'ASK', unit, reason: `harness: the same version differs from itself on input ${self[0].input} (the ${self[0].selfDiffers.join(' and the ')}, evaluated twice more): not a witness`, bound };
+    diffs.splice(0, diffs.length, ...held);
+  }
   if (diffs.length) return { verdict: 'WITNESS', unit, witnesses: diffs, bound: { ...bound, sites: extra.summary(diffs, n, stopped) } };
   if (skipped.length) bound.skipped = { inputs: skipped.length, reason: 'both sides timed out on that input' };
   if (skipped.length >= n) return { verdict: 'ASK', unit, reason: `every input timed out (${skipped.length} of ${n})`, bound };
