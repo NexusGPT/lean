@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 const BREAK = process.argv.includes('--break');
 if (BREAK) process.env.LEAN_BREAK = [process.env.LEAN_BREAK, 'js-class-fields'].filter(Boolean).join(',');
 const { prReport } = await import('../pr.mjs');
+const { fileClassFieldsDefine } = await import('../common.mjs');
 let checks = 0;
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jsfields-'));
 const ok = (c, m) => { if (!c) { console.error(`js-class-fields: FAIL ${m}`); fs.rmSync(tmp, { recursive: true, force: true }); process.exit(1); } checks++; };
@@ -46,6 +47,11 @@ export function fail(n) {
   ok(em && typeof em.text === 'string', `a test of makeEmitter is written (${JSON.stringify(rows.filter((x) => x.file === 'src/kinds.js').map((x) => [x.unit, x.verdict]))})`);
   const line = em.text.split('\n').find((l) => /expect\(makeEmitter/.test(l)) ?? '';
   ok(/_callbacks: undefined/.test(line) && /_event: undefined/.test(line) && /options: "(big|small)"/.test(line), `the declared fields are own keys of the instance, as the engine defines them (${line})`);
+  // a Flow file's type-only field (`x: T;`) is stripped by its toolchain (Babel's flow-strip-types by default): no key
+  write('src/flowed.js', '/**\n * @flow\n */\nexport class Ev {\n  _native: {[string]: mixed};\n  _stopped: boolean;\n  constructor(n) { this._native = n; this._stopped = false; }\n}\n');
+  write('src/typed.js', 'export class Ev {\n  _native: Object;\n  constructor(n) { this._native = n; }\n}\n');
+  ok(fileClassFieldsDefine(path.join(tmp, 'src/emitter.js')) === true, 'a plain JavaScript file defines its declared fields');
+  ok(fileClassFieldsDefine(path.join(tmp, 'src/flowed.js')) === false && fileClassFieldsDefine(path.join(tmp, 'src/typed.js')) === false, "a Flow file's type-only fields are stripped, as its toolchain does");
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 console.log(`js-class-fields: ${checks} checks pass`);
 process.exit(0);

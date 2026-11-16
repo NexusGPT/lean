@@ -145,12 +145,24 @@ function buildProgram(file, opts) {
 // (classFieldsDefine(program.getCompilerOptions())), lane B from the same discovery (fileClassFieldsDefine)
 export const classFieldsDefine = (options) => !!ts.getUseDefineForClassFields(options);
 const fieldModes = new Map();
+// a JavaScript file written in Flow: its leading comment names `@flow` or `@noflow`, or a class of it declares a field by a
+// type annotation alone (`name: T;`), which plain JavaScript cannot hold
+const TYPED_FIELD = /^\s+(?:static\s+)?[A-Za-z_$#][\w$]*\??\s*:\s*[^=;(){}\n]+;\s*$/m;
+function flowFile(abs) {
+  let text = ''; try { text = fs.readFileSync(abs, 'utf8'); } catch { return false; }
+  const head = /^\s*(?:\/\*[\s\S]*?\*\/|\/\/[^\n]*|\s)*/.exec(text)?.[0] ?? '';
+  return /@(?:no)?flow\b/.test(head) || TYPED_FIELD.test(text);
+}
 export function fileClassFieldsDefine(file, project = true) {
   const abs = path.resolve(file);
   // (lane m-tail-proof, design/js-class-fields.md) a JavaScript file runs as written: the engine defines each declared
   // field on the instance (`_event;` is an own key holding undefined), whatever a project's TypeScript options say for
   // its emit. LEAN_BREAK=js-class-fields: the project's mode, as before
-  if (/\.[cm]?jsx?$/i.test(abs) && !broken('js-class-fields')) return true;
+  // A Flow file is the exception: its toolchain strips a type-only field (`x: T;`, no initializer) as Babel's
+  // flow-strip-types does by default (only `declare` fields are kept as declarations when allowDeclareFields is on), so
+  // the program its build runs has no such key; it reads the project's mode, as before. LEAN_BREAK=js-class-fields-flow:
+  // every JavaScript file defines its fields
+  if (/\.[cm]?jsx?$/i.test(abs) && !broken('js-class-fields') && (broken('js-class-fields-flow') || !flowFile(abs))) return true;
   let configFile = null;
   if (typeof project === 'string') configFile = projectConfigOf(abs, project);
   else if (project) configFile = projectConfigOf(abs);
