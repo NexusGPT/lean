@@ -17,7 +17,7 @@
 // names no runner.
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ts, topLevelFunctions } from '../common.mjs';
 import { findTests, optionsFor } from './import-graph.mjs';
 import { broken } from '../break.mjs';
@@ -48,7 +48,7 @@ export function wrapModule(text, file, unit, rel) {
     if (unit === 'default' || !/^[A-Za-z_$][\w$]*$/.test(unit)) return null;
     letOf(unit); body = `${unit} = __o.fn(${unit}, ${q(unit)}, ${q(rel)});`;
   }
-  return `${out}\n/* v8 ignore start */\n/* istanbul ignore next */\n${body.replace(/__o\./g, `globalThis[${q(SLOT)}].`)}\n/* v8 ignore stop */\n`; // one plain statement, as wrapAll's
+  return `${out}\n/* v8 ignore start */\n/* node:coverage disable */\n/* istanbul ignore next */\n${body.replace(/__o\./g, `globalThis[${q(SLOT)}].`)}\n/* node:coverage enable */\n/* v8 ignore stop */\n`; // one plain statement, as wrapAll's
 }
 
 // every unit of a module at its top level: each class once (its construction and methods), each function, each member
@@ -69,7 +69,7 @@ export function wrapAll(text, file, rel) {
   // the recorder (harness tests/test_recorder.py). The setup file installs the recorder before any module loads; its
   // methods never throw
   const flat = (body) => `/* istanbul ignore next */\n${body.replace(/__o\./g, `globalThis[${q(SLOT)}].`)}`;
-  return `${out}\n/* v8 ignore start */\n${bodies.map(([, b]) => flat(b)).join('\n')}\n/* v8 ignore stop */\n`;
+  return `${out}\n/* v8 ignore start */\n/* node:coverage disable */\n${bodies.map(([, b]) => flat(b)).join('\n')}\n/* node:coverage enable */\n/* v8 ignore stop */\n`;
 }
 
 // ---- the runners: how each takes a setup file and the module's wrapped text. One entry per runner; vitest is built
@@ -93,10 +93,29 @@ export const RUNNERS = {
     // the repository's config loaded by vite as vitest loads it, the module's wrapped text served for its paths, the setup appended
     config: ({ vite, repoConfig, root, served, setup, cacheDir }) => `import fs from 'node:fs';\nconst { loadConfigFromFile } = await import(${q(vite)});\n${repoConfig ? `const loaded = await loadConfigFromFile({ command: 'serve', mode: 'test' }, ${q(repoConfig)}, ${q(root)});\nconst b = loaded?.config ?? {};\n` : 'const b = {};\n'}const SERVED = new Map(${q(Object.entries(served))});\nconst t = b.test ?? {};\nexport default { ...b, root: ${q(root)}, cacheDir: ${q(cacheDir)}, plugins: [...(b.plugins ?? []), { name: 'lean-record', enforce: 'pre', load(id) { const w = SERVED.get(id.split('?')[0]); return w ? fs.readFileSync(w, 'utf8') : null; } }], test: { ...t, setupFiles: [...[].concat(t.setupFiles ?? []), ${q(setup)}], watch: false } };\n`, // SERVED: a module's path (and real path) to its wrapped text
     argv: ({ bin, config, root }) => [bin, 'run', '--config', config, '--root', root, '--coverage.enabled=false', '--reporter=dot'],
+    attach({ root, cwd, dir, served, baseConfig, at, outVar }) {
+      const cfg = baseConfig ? { file: path.resolve(root, baseConfig), root: path.dirname(path.resolve(root, baseConfig)) } : this.configOf(path.join(root, cwd));
+      const setup = path.join(dir, 'lean-record.setup.mjs'); fs.writeFileSync(setup, this.setup(outVar));
+      const config = path.join(dir, 'lean-record.config.mjs');
+      fs.writeFileSync(config, this.config({ vite: at.vite, repoConfig: cfg.file, root: cfg.root, served, setup, cacheDir: path.join(dir, 'cache') }));
+      return { configArgs: ['--config', config] };
+    },
   },
   // jest: --setupFilesAfterEnv <setup>, the module through a transformer that wraps it; node:test and mocha: --import
   // <setup> with a module.register load hook. Not built: a tree whose tests run under one of them gets `runner: null`
-  jest: null, 'node:test': null, mocha: null,
+  // node:test: each test file runs in a process node starts; NODE_OPTIONS carries `--import <hand-over>` to every one of
+  // them. The hand-over installs the recorder and serves the changed modules' wrapped text through module.registerHooks
+  // (import and require alike); each process writes its calls at exit. node:test names no test to code outside it: a
+  // call's `test` is null, its `testFile` the process's test file
+  'node:test': {
+    find() { return { node: process.execPath }; },
+    attach({ dir, served, outVar }) {
+      const hand = path.join(dir, 'lean-record.register.mjs');
+      fs.writeFileSync(hand, `import fs from 'node:fs';\nimport { registerHooks } from 'node:module';\nimport { fileURLToPath } from 'node:url';\n${recorderText()}\nconst rec = globalThis[${q(SLOT)}] ?? (globalThis[${q(SLOT)}] = makeRecorder());\nrec.startTest(null, process.argv[1] ?? null);\nconst SERVED = new Map(${q(Object.entries(served))});\nregisterHooks({ load(url, context, nextLoad) { const r = nextLoad(url, context); let p = null; try { p = url.startsWith('file:') ? fileURLToPath(url) : null; } catch { p = null; } const w = p && SERVED.get(p); return w ? { ...r, source: fs.readFileSync(w, 'utf8'), shortCircuit: true } : r; } });\nprocess.on('exit', () => { const dir = process.env[${q(outVar)}]; if (dir && rec.state.calls.length) fs.writeFileSync(dir + '/' + process.pid + '-' + Math.random().toString(36).slice(2) + '.json', JSON.stringify({ calls: rec.state.calls, failures: rec.state.failures, wrapped: rec.state.wrapped })); });\n`);
+      return { configArgs: [], envAppend: { NODE_OPTIONS: `--import ${pathToFileURL(hand).href}` } };
+    },
+  },
+  jest: null, mocha: null,
 };
 
 export function plan({ tree, tmp, module: rel, unit, side, tests = null, baseConfig = null }) {
@@ -144,11 +163,8 @@ export function attach({ tree, tmp, modules, cwd = '.', baseConfig = null, side,
     for (const f of new Set([file, fs.realpathSync(file)])) served[f] = wf;
   });
   if (!wrappedUnits.length) return { runner: null, note: 'no unit of the changed modules can be wrapped from its top level' };
-  const cfg = baseConfig ? { file: path.resolve(root, baseConfig), root: path.dirname(path.resolve(root, baseConfig)) } : R.configOf(path.join(root, cwd));
-  const setup = path.join(dir, 'lean-record.setup.mjs'); fs.writeFileSync(setup, R.setup('LEAN_RECORD_OUT'));
-  const config = path.join(dir, 'lean-record.config.mjs');
-  fs.writeFileSync(config, R.config({ vite: at.vite, repoConfig: cfg.file, root: cfg.root, served, setup, cacheDir: path.join(dir, 'cache') }));
-  return { runner, configArgs: ['--config', config], env: { LEAN_RECORD_OUT: outDir }, outDir, modules: wrappedUnits };
+  const add = R.attach({ root, cwd, dir, served, baseConfig, at, outVar: 'LEAN_RECORD_OUT' }); // the runner's own part: its config words, its variables
+  return { runner, configArgs: add.configArgs ?? [], env: { LEAN_RECORD_OUT: outDir, ...(add.env ?? {}) }, ...(add.envAppend ? { envAppend: add.envAppend } : {}), outDir, modules: wrappedUnits };
 }
 
 export function collect({ dir, side, out = null, tree = null, byUnit = null }) {
