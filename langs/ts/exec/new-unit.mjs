@@ -187,7 +187,17 @@ const sideOf = (abs) => { const real = realOfSide(abs); return real ? { real, co
 // (lane m-hard-ask) the workspace sources this load linked (resolveModule), and the specifiers whose source a load could
 // not evaluate: one that throws at evaluation (its code meets a fake: a plugin that patches a real package's prototype)
 // is the recording fake again, as before the rule, on the next pass and for every later load of this process
-const linkedUsed = new Set(), linkedRefused = new Set();
+const linkedUsed = new Map(), linkedRefused = new Set(); // specifier -> the package folder its linked code lives in
+const packageDirOf = (file) => { for (let d = path.dirname(path.resolve(file)); ; d = path.dirname(d)) { if (fs.existsSync(path.join(d, 'package.json'))) return d; if (path.dirname(d) === d) return path.dirname(path.resolve(file)); } };
+// (lane m-hard-ask) the linked specifiers to refuse after a load failed: those whose package folder a frame of the error's
+// stack names, innermost first (the module that threw: an installed package reading a global the sandbox lacks); every
+// one when no frame names any, as before
+function refusedBy(error) {
+  const e = error && error.original ? error.original : error;
+  let stack = ''; try { stack = String(e?.stack ?? ''); } catch { stack = ''; }
+  for (const line of stack.split('\n').slice(1)) for (const [sp, dir] of linkedUsed) if (dir && (line.includes(dir + path.sep) || line.includes(pathToFileURL(dir).href + '/'))) return [sp];
+  return [...linkedUsed.keys()];
+}
 function linkedSource(from, file) {
   const target = path.resolve(file);
   for (let dir = path.dirname(path.resolve(from)); ; dir = path.dirname(dir)) {
@@ -221,7 +231,7 @@ function resolveModule(specifier, from, options) {
   // install (a node_modules) and the source: the package manager's link, so the runner loads the same source. The compiler
   // marks such a link external when it reads it through node_modules, and the nearest project folder of a workspace
   // member holds no node_modules of its own: the rule below misses both. LEAN_BREAK=new-unit-installed: as before
-  if (!broken('new-unit-installed') && found && !specifier.startsWith('.') && !path.isAbsolute(specifier) && !/[\\/]node_modules[\\/]/.test(found.resolvedFileName) && !/\.d\.[mc]?ts$/.test(found.resolvedFileName) && fs.existsSync(found.resolvedFileName) && !linkedRefused.has(specifier) && linkedSource(from, found.resolvedFileName)) { linkedUsed.add(specifier); return { file: found.resolvedFileName }; }
+  if (!broken('new-unit-installed') && found && !specifier.startsWith('.') && !path.isAbsolute(specifier) && !/[\\/]node_modules[\\/]/.test(found.resolvedFileName) && !/\.d\.[mc]?ts$/.test(found.resolvedFileName) && fs.existsSync(found.resolvedFileName) && !linkedRefused.has(specifier) && linkedSource(from, found.resolvedFileName)) { linkedUsed.set(specifier, packageDirOf(found.resolvedFileName)); return { file: found.resolvedFileName }; }
   if (!broken('lead-workspace-run') && found && !found.isExternalLibraryImport && !specifier.startsWith('.') && !path.isAbsolute(specifier)
     && !/[\\/]node_modules[\\/]/.test(found.resolvedFileName) && !/\.d\.[mc]?ts$/.test(found.resolvedFileName) && fs.existsSync(found.resolvedFileName)) {
     // the file the project's own resolution names (a workspace entry, a tsconfig path onto a package's source: n8n-workflow -> packages/workflow/src/index.ts,
@@ -871,7 +881,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
     // the package's whole static graph is resolved now: one module of it that refuses keeps this package a fake, and
     // nothing else (a refusal found while the loader links would fail the load and turn every linked source into a fake)
     const prelink = (mod, seen) => { if (seen.has(mod)) return; seen.add(mod); if (!mod.leanInstalledEsm) return; for (const sp of mod.dependencySpecifiers ?? []) prelink(linkInstalled(sp, mod), seen); };
-    try { const mod = installedEsm(f); prelink(mod, new Set()); linkedUsed.add(specifier); realNames.add(specifier); kinds.set(specifier, 'installed'); noteWorld(env, 'package', specifier, 'load', 'installed'); return mod; }
+    try { const mod = installedEsm(f); prelink(mod, new Set()); linkedUsed.set(specifier, packageDirOf(f)); realNames.add(specifier); kinds.set(specifier, 'installed'); noteWorld(env, 'package', specifier, 'load', 'installed'); return mod; }
     catch (e) { if (!(e instanceof EsmRefused)) throw e; installedEsmRefused.set(specifier, e.message); return null; }
   }
   // external modules keep the recording fakes and React protocol of paired execution
@@ -1050,7 +1060,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
     phase = 'link';
     const mod = moduleFor(file);
     try { await mod.link(link); } // the Node linker checks actual local exports, including re-export chains and cycles
-    catch (error) { if (linkedUsed.size && pass < FREE_PASSES && !absentExport(error, edges, activeReading)) { for (const sp of linkedUsed) linkedRefused.add(sp); linkedUsed.clear(); cache.clear(); edges.length = 0; env.trace.length = traceMark; env.pending.length = pendingMark; if (env.loadAnswers) env.loadAnswers.length = 0; continue; } /* (m-hard-ask) a linked workspace source or installed ES package that cannot link: the fake again */ const at = pass < ABSENT_PASSES ? absentExport(error, edges, activeReading) : null; if (!at) throw error; (absentExports.get(at.target) ?? absentExports.set(at.target, new Set()).get(at.target)).add(at.name); cache.clear(); edges.length = 0; env.trace.length = traceMark; env.pending.length = pendingMark; if (env.loadAnswers) env.loadAnswers.length = 0; continue; }
+    catch (error) { if (linkedUsed.size && pass < FREE_PASSES && !absentExport(error, edges, activeReading)) { for (const sp of refusedBy(error)) linkedRefused.add(sp); linkedUsed.clear(); cache.clear(); edges.length = 0; env.trace.length = traceMark; env.pending.length = pendingMark; if (env.loadAnswers) env.loadAnswers.length = 0; continue; } /* (m-hard-ask) a linked workspace source or installed ES package that cannot link: the fake again */ const at = pass < ABSENT_PASSES ? absentExport(error, edges, activeReading) : null; if (!at) throw error; (absentExports.get(at.target) ?? absentExports.set(at.target, new Set()).get(at.target)).add(at.name); cache.clear(); edges.length = 0; env.trace.length = traceMark; env.pending.length = pendingMark; if (env.loadAnswers) env.loadAnswers.length = 0; continue; }
     phase = 'evaluation';
     // (lane w9bg) a script's body observed as its unit's run (scriptCases): the world answers it as it answers a call,
     // every request entered among the answers, the body awaited until it settles or waits on work no turn runs
@@ -1064,7 +1074,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
     }
     let evaluation;
     try { evaluation = mod.evaluate({ timeout: ms }); if (!mod.leanAwaitFlag) await evaluation; }
-    catch (error) { const free = pass < FREE_PASSES ? freeNameOf(error) : null; if (free) { retry(free); continue; } if (linkedUsed.size && pass < FREE_PASSES) { for (const sp of linkedUsed) linkedRefused.add(sp); linkedUsed.clear(); cache.clear(); edges.length = 0; env.trace.length = traceMark; env.pending.length = pendingMark; if (env.loadAnswers) env.loadAnswers.length = 0; continue; } throw error; }
+    catch (error) { const free = pass < FREE_PASSES ? freeNameOf(error) : null; if (free) { retry(free); continue; } if (linkedUsed.size && pass < FREE_PASSES) { for (const sp of refusedBy(error)) linkedRefused.add(sp); linkedUsed.clear(); cache.clear(); edges.length = 0; env.trace.length = traceMark; env.pending.length = pendingMark; if (env.loadAnswers) env.loadAnswers.length = 0; continue; } throw error; }
     let body = null; // a body that awaits at its top level: 'pending' (it waits on the world still), or the error it rejected with after its first await
     if (mod.leanAwaitFlag) {
       let state = 0, failure;

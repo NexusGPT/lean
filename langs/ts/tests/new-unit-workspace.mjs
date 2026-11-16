@@ -83,7 +83,21 @@ const stops4 = recs4.filter((x) => x.kind === 'new:coverage').map((x) => String(
 const said4 = JSON.stringify({ verdict: v4?.verdict ?? null, stops: stops4.slice(0, 300), test: test4.slice(0, 300) });
 console.log(`linked workspace unit: ${said4}`);
 ok(v4 && v4.verdict === 'NEW' && !/asked the world|read without a trap|reached the world/.test(stops4) && /keys: 2/.test(test4) && !/vi\.mock\(["']tinyschema/.test(test4), `a workspace package whose node_modules links outside the checkout still admits its package in the sandboxed child (${said4})`);
+// an installed ES package that throws while it loads, beside a workspace source in the same load: only the package
+// whose code threw (its folder on the error's stack) becomes the fake; the workspace source stays the repository's code
+put('node_modules/badesm/package.json', JSON.stringify({ name: 'badesm', type: 'module', main: './index.js', types: './index.d.ts' }));
+put('node_modules/badesm/index.js', "export const tag = (() => { throw new Error('this package cannot start here'); })();\n");
+put('node_modules/badesm/index.d.ts', 'export declare const tag: string;\n');
+put('packages/app/src/both.ts', "import { LEVELS } from '@ws/shared';\nimport { tag } from 'badesm';\nconst UPPER = LEVELS.filter((l) => l !== 'low');\nexport function topLevel(): string {\n  return UPPER[UPPER.length - 1];\n}\nexport const label = tag;\n");
+const out5 = path.join(root, 'v5.json');
+spawnSync('node', [path.join(here, '..', 'check.mjs'), '--parent', path.join(root, 'packages/app/src/parent.ts'), '--candidate', path.join(root, 'packages/app/src/both.ts'), '--unit', 'topLevel', '--n', '10', '--seed', '1', '--dafny-seconds', '5', '--out', out5], { env, cwd: root, encoding: 'utf8', timeout: 400000, maxBuffer: 1 << 26 });
+let v5 = null; try { v5 = JSON.parse(fs.readFileSync(out5, 'utf8')); } catch { v5 = null; }
+const recs5 = v5?.certificate?.newUnit?.records ?? [];
+const test5 = String((recs5.find((x) => x.kind === 'new:proposed-test') ?? {}).text ?? '');
+const said5 = JSON.stringify({ verdict: v5?.verdict ?? null, test: test5.slice(0, 300) });
+console.log(`thrown package unit: ${said5}`);
+ok(v5 && v5.verdict === 'NEW' && /toEqual\("high"\)/.test(test5) && !/vi\.mock\(["']@ws\/shared/.test(test5), `a package that throws at load is the fake alone: the workspace source beside it stays real (${said5})`);
 fs.rmSync(store, { recursive: true, force: true });
 fs.rmSync(root, { recursive: true, force: true });
 if (failed) { console.log(`new-unit-workspace: ${failed} check(s) failed`); process.exit(1); }
-console.log('new-unit-workspace: 6 checks pass');
+console.log('new-unit-workspace: 7 checks pass');
