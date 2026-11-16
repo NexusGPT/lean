@@ -2003,13 +2003,6 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
   const rng = makeRng((seed ^ 0x51ed270b) >>> 0);
   const gain = (hits) => [...hits].filter((h) => T.has(h)).length;
   const hitKey = (hits) => [...hits].sort().join(',');
-  // (lane m-hard-survivors, design/same-state-repeats.md) a change that reached no new target and moved no outcome from
-  // an entry is not tried again from an entry whose run hit the same outcomes (`same-state-repeats`: key the change's
-  // text and the entry's hit set), or (`start-repeats`) from any entry of the same start (the change's text and the
-  // recipe's start); a longer recipe whose run hit something new is another state and gets the change again. A hunk
-  // proposal is never dropped (PROPOSAL_INPUTS bounds it). LEAN_BREAK=same-state-repeats, start-repeats: each key off
-  const stale = new Set(); let dropped = 0;
-  const repeatKeys = (e, c) => { if (c.proposal) return []; const t = changeTexts(c), out = []; if (!broken('same-state-repeats')) out.push(`s|${t}|${e.base ?? hitKey(e.hits ?? new Set())}`); if (!broken('start-repeats')) out.push(`f|${t}|${e.recipe?.from}`); return out; };
   // with onDiff (design/w9i-reach.md) the drawn inputs at the frontier go first: those that took the other outcome of a
   // target branch not yet reached (they evaluated its condition), the most such branches first
   const other = (t) => (/[TF]$/.test(t) ? t.slice(0, -1) + (t.endsWith('T') ? 'F' : 'T') : null);
@@ -2079,7 +2072,6 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
     o.done = true;
     if (o.c.proposal) { usedProposal.set(proposalKey(o.c), (usedProposal.get(proposalKey(o.c)) ?? 0) + 1); proposalsTried++; if (proposalRuns.length < 16) proposalRuns.push(`${e.recipe.from}:${[...e.recipe.changes, o.c].map(changeText).join(';')}`); }
     const recipe = extend(e.recipe, o.c);
-    const rk = repeatKeys(e, o.c); if (rk.some((k) => stale.has(k))) { dropped++; if (SEARCH_LOG) process.stderr.write(`lean search-drop ${JSON.stringify({ at: tried, change: changeTexts(o.c) })}\n`); continue; } // (lane m-hard-survivors, design/same-state-repeats.md) a change that moved nothing from this state (or this start) before
     const key = recipeKey(recipe); if (seen.has(key)) continue; seen.add(key);
     const r = await run(recipe); tried++; if (turn) turn.tries++;
     if (SEARCH_LOG) process.stderr.write(`lean search-try ${JSON.stringify({ n: tried, from: recipe.from, changes: recipe.changes.map(changeTexts), status: r.status, fresh: [...(r.hits ?? [])].filter((h) => T.has(h) && !reached.has(h)), further: !!r.further, deeper: !!r.deeper })}\n`); // LEAN_SEARCH_LOG=1: each try of the input search on stderr (a debug aid, no verdict reads it)
@@ -2090,7 +2082,6 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
     if (shared) for (const h of r.hits ?? []) shared.seen.add(h);
     if (!moved) { const n = (e.still.get(o.leaf) ?? 0) + 1; e.still.set(o.leaf, n); if (n >= 2) e.inert.add(o.leaf); }
     const fresh = [...r.hits].filter((h) => T.has(h) && !reached.has(h));
-    if (!fresh.length && !moved && r.status !== 'diff') for (const k of rk) stale.add(k); // (lane m-hard-survivors, design/same-state-repeats.md) it moved nothing: not again from the same state (or start)
     if (!fresh.length && (o.c.unblock ? r.further : o.c.climb || (o.c.meet && r.deeper)) && keep) { stack.push({ recipe, base: hitKey(r.hits), hits: new Set(r.hits), ops: null, root: e.root }); continue; } // (lane hs-reach-joint) a change marked `climb` (an own-methods instance: its methods' answers are leaves its own run first consumed) is climbed once, whatever it reached; (lane w9bm) an unblock change that took the run further is climbed: the gates past the answer that stopped it come next; (lane hs-meet-callees) so is a meet change that ran more statements than its entry (a gate past which the run had thrown, met: what is past it comes next; never a meet that returns early)
     if (fresh.length) {
       fresh.forEach((h) => reached.add(h)); gainedAt = tried; if (resumed) resumed.gainedAt = tried; if (turn) { turn.tries = 0; turn.t0 = clock.spent(); } // a start that completes new targets keeps its turn
