@@ -1309,11 +1309,11 @@ async function runNewInner(opts) {
     if (world.length) {
       if (only) reach.standIn.world++; else reach.world++; for (const w of world.slice(0, 3)) reach.worldOps.set(w, (reach.worldOps.get(w) ?? 0) + 1);
       if (broken('new-test-cases')) continue;
-      const c = caseOf(); if (c) cases.push({ ...c, ...(only ? { standIn: true } : {}) });
+      const c = caseOf(); if (c) cases.push(withRunRecord({ ...c, ...(only ? { standIn: true } : {}) }, c));
       continue;
     }
     if (only) reach.standIn.closed++; else reach.closed++;
-    if (!broken('new-test-cases')) cases.push({ ...caseOf(), ...(only ? { standIn: true } : {}) }); // (lane w9cb) the head's case record (callCase), w9av's stand-in mark on it
+    if (!broken('new-test-cases')) { const c = caseOf(); cases.push(withRunRecord({ ...c, ...(only ? { standIn: true } : {}) }, c)); } // (lane w9cb) the head's case record (callCase), w9av's stand-in mark on it
     if (only) continue; // (lane w9av) a stand-in's call is no fact
     const named = { input: i, args: shown, ...(step ? { edge: declared.params[step.param]?.name ?? `arg${step.param}` } : {}) };
     const wide = declared.params.some((p, k) => p.spec?.all && !(p.optional && inputs[k] === undefined)); // admitted only because a parameter's type is any or unknown, which admit every value: a validator's own rejection reads so
@@ -1457,6 +1457,15 @@ class DriveHits extends Set {
   add(k) { const d = this.env.answerDrive ?? ''; let s = this.by.get(k); if (!s) this.by.set(k, (s = new Set())); s.add(d); return super.add(k); }
 }
 function callHits(env) { env.answerDrive = undefined; env.dynamicCalls = 0; return broken('hs-newunit-world3-drive-reach') ? new Set() : new DriveHits(env); }
+// (lane m-speed, design/load-binding-readers.md) the case's run record above is not enumerable (no record holds it), so a
+// copy of the case (`{ ...c, standIn: true }`, a searched case's own record) dropped it, and new-test.mjs neverRan had no
+// record to answer an entry with: each copy takes it from the case it copies. LEAN_BREAK=case-run-record: dropped, as before
+export const RUN_RECORD = ['reachedIn', 'ranFunctions', 'dynamicImports', 'unreadBindings'];
+export function withRunRecord(to, from) {
+  if (!to || !from || to === from || broken('case-run-record') || broken('reach-steps-once')) return to;
+  for (const k of RUN_RECORD) if (from[k] !== undefined && !Object.hasOwn(to, k)) Object.defineProperty(to, k, { value: from[k], enumerable: false });
+  return to;
+}
 function withDriveReach(env, newProbes, c) {
   const h = env.siteState?.hits;
   if (newProbes && h instanceof DriveHits && Array.isArray(c.reached)) Object.defineProperty(c, 'reachedIn', { value: new Map(c.reached.map((t) => [t, [...(h.by.get(t) ?? [''])]])) });
@@ -1591,7 +1600,7 @@ function ownSearch({ abs, spec, decl, declared, edgeSteps, seed, n, ms, options,
       if (!strict && !only) return null;
       const world = broken('closed-call') ? [] : [...graph, ...observation.trace.map(({ op, path: p }) => `${op} ${p}`)];
       const c = callCase({ i: recipe.from, step, shown, env, observation, decl, threw: Object.hasOwn(observation.outcome, 'threw'), thenable, sync, world, answers, graph });
-      return { case: c && only ? { ...c, standIn: true } : c, hits: new Set(env.siteState.hits) };
+      return { case: c && only ? withRunRecord({ ...c, standIn: true }, c) : c, hits: new Set(env.siteState.hits) };
     },
   };
 }
@@ -2466,6 +2475,24 @@ function unitWorld(reading, unit, loaded, options = null, { own = false } = {}) 
   const w = memo.get(key);
   return w && wrapWalk(w, loaded);
 }
+// (lane m-speed, design/walk-queue.md) the reach walk's queue: owners taken first in, first out. An array's shift() moves
+// every element left, and enqueue pushes the whole closure of each root (duplicates included), so on three.js#34402
+// the resumed walk spent 26.4 of its 36.4 s in its own loop. Here a head index takes the next owner, and a push of an
+// owner the walk already walked (`skip`) is not kept: the walk skipped such a copy when it came to it, so every owner is
+// walked in the same order (a copy of one still waiting is kept: its first copy may be deferred, and the later copy's
+// place is where the original walk reads it on). A bound's putting an owner back is the head stepping back.
+// LEAN_BREAK=walk-queue (or reach-steps-once): the array's own push, shift and unshift, as before
+export function walkQueue(skip = () => false) {
+  const items = []; let head = 0; let kept = 0;
+  const fast = !broken('walk-queue') && !broken('reach-steps-once');
+  return {
+    get length() { return items.length - head; },
+    get kept() { return kept; }, // the pushes held (tests/walk-queue.mjs)
+    push(...os) { for (const o of os) { if (fast && skip(o)) continue; items.push(o); kept++; } return items.length - head; },
+    shift() { if (!fast) return items.shift(); if (head >= items.length) return undefined; const o = items[head]; items[head++] = undefined; if (head > 4096 && head * 2 > items.length) { items.splice(0, head); head = 0; } return o; },
+    unshift(o) { if (!fast) return items.unshift(o); if (head > 0) items[--head] = o; else items.unshift(o); return items.length - head; },
+  };
+}
 function unitWalk(reading, unit, loaded, options = null, { own = false, walk = false } = {}) { // (lane w9bj) `own`: the unit's own run only (reach.mjs ownOwners), its start's carried code left to whoever runs it; (lane w9dv) `walk`: the walk's own result, wrapped by unitWorld per load
   const u = topLevelFunctions(reading.sf).get(unit);
   const start = u?.node ? rootOf(u.node) ?? u.node : null;
@@ -2487,7 +2514,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
   // walk so stopped while every entry so far is answered keeps where it stopped, and the writer resumes it after the draws
   // (`resume(over)`, new-test.mjs loadsOf): past the file bound and the owner bound, to its end or until the writer's own
   // bound (`over`) says stop. The entries shown stay the first three. LEAN_BREAK=w9ds-reach-resume: no walk is resumed
-  const note = (entry, specs) => { const k = fnOfNode(lastAt); if (!fnOf.has(entry)) fnOf.set(entry, new Set()); fnOf.get(entry).add(k); placeUnloaded(k); if (out.length < 3) out.push(entry); const was = notes.has(entry) ? notes.get(entry) : []; notes.set(entry, was && specs ? [...new Set([...was, ...specs])] : null); if (!notes.get(entry) && !STUB_NAMES.test(entry) ) { if ([...fnOf.get(entry)].every((x) => x !== '') && !broken('hs-newunit-world3-ran-functions')) held = true; else open = false; } }; // (lane hs-newunit-world3 rule 7) an entry inside function bodies alone may be answered per case (loadsOf neverRan): it holds the draws' walk where it stood (as a closing entry did: lane B reads that walk), and the writer's resume reads on past it
+  const note = (entry, specs) => { const k0 = fnOfNode(lastAt), k = k0 === '' ? bindToken(walking) ?? '' : k0; if (k !== k0) { if (!viaBind.has(entry)) viaBind.set(entry, new Set()); viaBind.get(entry).add(walking); } if (!fnOf.has(entry)) fnOf.set(entry, new Set()); fnOf.get(entry).add(k); placeUnloaded(k); if (out.length < 3) out.push(entry); const was = notes.has(entry) ? notes.get(entry) : []; notes.set(entry, was && specs ? [...new Set([...was, ...specs])] : null); if (!notes.get(entry) && !STUB_NAMES.test(entry) ) { if ([...fnOf.get(entry)].every((x) => x !== '') && !broken('hs-newunit-world3-ran-functions')) held = true; else open = false; } }; // (lane hs-newunit-world3 rule 7) an entry inside function bodies alone may be answered per case (loadsOf neverRan): it holds the draws' walk where it stood (as a closing entry did: lane B reads that walk), and the writer's resume reads on past it
   const ranOnly = new Set(); // (lane hs-newunit-world3) entries answered only where no dynamic import ran
   // (design/unloaded-bodies.md) the places of the entries (fnOf keys) inside a function of a file the load's graph does not
   // hold (outsideLoad): no module of it was evaluated by the load, so its functions exist in a case's run only if a later
@@ -2528,8 +2555,25 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
   const out = [], walked = new Set(), roots = new Set(), files = new Set();
   let lastAt = null; const fnOf = new Map(); // (lane hs-newunit-world3 rule 7) each entry's places: the function body holding the node it names ('' at load-time code)
   const fnOfNode = (n) => { for (let p = n?.parent; p && !ts.isSourceFile(p); p = p.parent) if (ts.isFunctionLike(p) && p.body && n.pos >= p.body.pos) { try { return `${path.resolve(p.getSourceFile().fileName)}|${fnKey(p.getSourceFile(), p.body)}`; } catch { return ''; } } return ''; };
+  // (lane m-speed, design/load-binding-readers.md) a read at load-time code that only sets a module binding: a top-level
+  // variable statement whose initialisers only read (no call, `new`, tag, assignment, update, delete, await, yield, function
+  // or class) reaches a case only through the bindings it declares, so its entry's places are the places reading them
+  // (`readers`, met as the walk reads the reach; a reader in another such declaration followed through it; one in any other
+  // load-time code is '' and keeps the stop), which new-test.mjs neverRan answers per case as it answers an entry inside a
+  // function body (hs-newunit-world3 rule 7). Until expanded the place is a token neverRan never answers. Off with
+  // reach-steps-once (the walk read whole is what reaches such reads). LEAN_BREAK=load-binding-readers: '' as before
+  const bindOn = !broken('load-binding-readers') && !broken('reach-steps-once');
+  let walking = null; const readers = new Map(), viaBind = new Map(), bindIds = new Map(), bindsOf = new Map();
+  const opaque = new Set(); // (the lead's condition 1) a file whose namespace the reach holds as a value (passed, spread, a computed member, a dynamic import's namespace kept): its bindings are read where no reference says, '' for each
+  const readsOnly = (e) => { let ok = true; const v = (x) => { if (!ok) return; if (ts.isCallExpression(x) || ts.isNewExpression(x) || ts.isTaggedTemplateExpression(x) || ts.isSpreadElement(x) || ts.isSpreadAssignment(x) || ts.isObjectBindingPattern(x) || ts.isArrayBindingPattern(x) || ts.isTemplateExpression(x) || ts.isDeleteExpression(x) || ts.isAwaitExpression(x) || ts.isYieldExpression(x) || ts.isFunctionLike(x) || ts.isClassLike(x) || (ts.isBinaryExpression(x) && x.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && x.operatorToken.kind <= ts.SyntaxKind.LastAssignment) || ((ts.isPrefixUnaryExpression(x) || ts.isPostfixUnaryExpression(x)) && (x.operator === ts.SyntaxKind.PlusPlusToken || x.operator === ts.SyntaxKind.MinusMinusToken))) { ok = false; return; } ts.forEachChild(x, v); }; v(e); return ok; };
+  const pureDecl = (o) => !!o && ts.isVariableStatement(o) && !!o.parent && ts.isSourceFile(o.parent) && o.declarationList.declarations.every((d) => ts.isIdentifier(d.name) && (!d.initializer || readsOnly(d.initializer)));
+  const bindToken = (o) => { if (!bindOn || !pureDecl(o)) return null; if (!bindIds.has(o)) bindIds.set(o, `load-binding:${bindIds.size}`); return bindIds.get(o); };
+  const readAt = (n, d) => { if (!bindOn || inExportSpecifier(n)) return; const P = rootOf(d); if (!P || !pureDecl(P) || P === walking) return; const k = fnOfNode(n); if (!readers.has(P)) readers.set(P, new Set()); readers.get(P).add(k !== '' ? k : pureDecl(walking) ? walking : ''); };
+  const inExportSpecifier = (n) => { for (let x = n.parent; x && !ts.isSourceFile(x); x = x.parent) if (ts.isExportSpecifier(x) || ts.isImportClause(x) || ts.isImportSpecifier(x) || ts.isNamespaceImport(x) || ts.isExportDeclaration(x) || (ts.isImportEqualsDeclaration(x) && x.name === n)) return true; return false; }; // an import or an export names a binding, its references read it (the checker's alias chain resolves each to its declaration)
+  const placesOf = (P, seen = new Set()) => { if (seen.has(P)) return []; seen.add(P); const out = opaque.has(P.getSourceFile()) ? [''] : []; for (const r of readers.get(P) ?? []) { if (typeof r === 'string') out.push(r); else out.push(...placesOf(r, seen)); } return out; };
+  const expandBinds = () => { for (const [e, Ps] of viaBind) { const tokens = new Set([...Ps].map((P) => bindIds.get(P))); const kept = [...(fnOf.get(e) ?? [])].filter((x) => !tokens.has(x) && !x.startsWith('load-binding:')); const ps = new Set(kept); for (const P of Ps) { const r = placesOf(P); if (!r.length) ps.add(bindIds.get(P)); for (const x of r) ps.add(x); } fnOf.set(e, ps); bindsOf.set(e, [...Ps].map((P) => ({ bindings: P.declarationList.declarations.map((d) => d.name.text), at: `${path.basename(P.getSourceFile().fileName)}:${P.getSourceFile().getLineAndCharacterOfPosition(P.getStart()).line + 1}`, readers: placesOf(P).length }))); } }; // a declaration no reader reads keeps its token: neverRan never answers it
   const at = (n) => { lastAt = n; return `${path.basename(n.getSourceFile().fileName)}:${n.getSourceFile().getLineAndCharacterOfPosition(n.getStart()).line + 1}`; };
-  const queue = [];
+  const queue = walkQueue((o) => walked.has(o));
   const unlinked = unlinkedOf(loaded, start.getSourceFile()); // (lane w9eh) a source file of a package lean faked that the unit's load never linked: no code of it runs
   const loadedAtCall = new Set(); // (lane w9ex) the source files a dynamic import of the reach links when the unit runs it
   const unloaded = unloadedOf(loaded, start.getSourceFile(), loadedAtCall); // (lane w9ex) a file the load never linked: its members may run under the unit, its load-time code never does
@@ -2623,12 +2667,12 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
     if (!sourceOf(target) || unlinked(target)) return; // a package's declarations: the namespace is the fake's; a file the load never linked: none of it runs
     linksAtCall(target); // (lane w9ex) the module and what its value imports reach load when the unit runs the import
     const reads = dynamicReads(f, spec);
-    if (reads.spaces.size || reads.open || !reads.names.length) { for (const st of target.statements) enqueue(st); return; }
+    if (reads.spaces.size || reads.open || !reads.names.length) { if (bindOn) opaque.add(target); for (const st of target.statements) enqueue(st); return; }
     let exports = []; try { exports = checker.getExportsOfModule(sym); } catch { exports = []; }
     for (const name of reads.names) {
       const e = exports.find((x) => x.name === name); if (!e) continue;
       let t = e; if (e.flags & ts.SymbolFlags.Alias) { try { t = checker.getAliasedSymbol(e); } catch { t = e; } }
-      for (const d of t.declarations ?? []) { const df = d.getSourceFile(); if (!sourceOf(df) || unlinked(df)) continue; enqueue(rootOf(d)); }
+      for (const d of t.declarations ?? []) { const df = d.getSourceFile(); if (!sourceOf(df) || unlinked(df)) continue; enqueue(rootOf(d)); readAt(n, d); }
     }
   };
   enqueue(start);
@@ -2637,7 +2681,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
     const o = queue.shift();
     if (walked.has(o)) continue;
     if (deferOwner(o)) continue;
-    if (beyond(o)) { queue.unshift(o); break; } walked.add(o); read.add(o.getSourceFile()); // (lane w9ds) the owner a bound stopped at is the first a resumed walk reads
+    if (beyond(o)) { queue.unshift(o); break; } walked.add(o); read.add(o.getSourceFile()); walking = o; // (lane w9ds) the owner a bound stopped at is the first a resumed walk reads
     const f = o.getSourceFile();
     if (asked.length && rootOf(o) === o && !unloaded(f)) { // (lane w9ex) an unloaded file's load-time code never ran under the unit: loading's requests reached none of it
       if (ts.isVariableStatement(o) && (!(o.declarationList.flags & ts.NodeFlags.Const) || o.declarationList.declarations.some((d) => runsAtLoad(d.initializer)))) note(`a module binding the call reads was set at load, and loading asked the world (${at(o)}; ${loadText})`, loadSpecs);
@@ -2676,9 +2720,9 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
             else for (const d of targets) {
               const df = d.getSourceFile();
               if (unlinked(df)) continue; // (lane w9eh) a declaration in a file the load never linked: none of it runs
-              if (ts.isSourceFile(d)) { if (sourceOf(df)) for (const s of df.statements) enqueue(s); continue; } // a namespace import: the module's statements
+              if (ts.isSourceFile(d)) { if (bindOn && !inExportSpecifier(n) && !(ts.isPropertyAccessExpression(n.parent) && n.parent.expression === n && ts.isIdentifier(n.parent.name))) opaque.add(df); if (sourceOf(df)) for (const s of df.statements) enqueue(s); continue; } // a namespace import: the module's statements
               if (!sourceOf(df)) { if (!member && !trapUse(n)) note(`a package binding \`${n.text}\` is read without a trap (${at(n)})`, spec !== null && faked.has(spec) ? [spec] : atFileLoad(spec, f)); continue; }
-              enqueue(rootOf(d));
+              enqueue(rootOf(d)); readAt(n, d);
               const name = d.name && ts.isIdentifier(d.name) ? d.name.text : null;
               if (name && taintOf(df).has(name) && !trapUse(n)) note(`${/^[aeiou]/.test(bindingKind(taintOf(df), name)) ? 'an' : 'a'} ${bindingKind(taintOf(df), name)} binding \`${n.text}\` is read without a trap (${at(n)})`, bindingKind(taintOf(df), name) === 'package' ? ownSpecs(taintOf(df), name, stubbedIn(df)) ?? importedSpecs(df) : taintOf(df).kinds?.get(name) === RESTATED ? loadSpecs : loaderConst(df, name));
             }
@@ -2688,7 +2732,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
             const df = d.getSourceFile();
             if (unlinked(df)) continue; // (lane w9eh) a member of a class of a package lean faked, read in its source: the fake's trap answers it
             if (!sourceOf(df)) { if (!member && worldGlobal(n.text) && !envRead(n) && !platformTrap(n, trapUse(n) || aliasTrap(n, f))) note(`names ${n.text} (${at(n)})`, placeOf(n, f) ?? namedOutside(n, f)); continue; } // a global the platform declares
-            if (df !== f) enqueue(rootOf(d)); // a member of another file's class, a value of another file
+            readAt(n, d); if (df !== f) enqueue(rootOf(d)); // a member of another file's class, a value of another file
             else if (!member && taintOf(df).has(n.text) && rootOf(d) && ts.isSourceFile(rootOf(d).parent) && !trapUse(n)) note(`${/^[aeiou]/.test(bindingKind(taintOf(df), n.text)) ? 'an' : 'a'} ${bindingKind(taintOf(df), n.text)} binding \`${n.text}\` is read without a trap (${at(n)})`, bindingKind(taintOf(df), n.text) === 'package' ? ownSpecs(taintOf(df), n.text, stubbedIn(df)) ?? importedSpecs(df) : taintOf(df).kinds?.get(n.text) === RESTATED ? loadSpecs : loaderConst(df, n.text));
           }
         }
@@ -2703,6 +2747,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
     if (ts.isImportDeclaration(st) || ts.isExportDeclaration(st) || ts.isFunctionDeclaration(st) || ts.isVariableStatement(st) || ts.isClassDeclaration(st) || ts.isInterfaceDeclaration(st) || ts.isTypeAliasDeclaration(st) || ts.isEnumDeclaration(st) || ts.isModuleDeclaration(st) || ts.isEmptyStatement(st) || ts.isImportEqualsDeclaration(st) || (ts.isExportAssignment(st) && !runsAtLoad(st.expression))) continue;
     note(`a top-level statement of a file the call reaches runs at load, and loading asked the world (${at(st)}; ${loadText})`, loadSpecs);
   }
+  expandBinds();
   };
   walkOn();
   // (lane w9ds) a walk a bound stopped while every entry so far was answered: the writer may read it on to its end;
@@ -2712,7 +2757,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
   // FIRST_UNREAD until then, and the resume records where the draws' bound stopped the first stretch (`readOn`, read by
   // the load that resumed and by every wrap after it); the wrap that resumed reads its entries again, in place
   const entriesOf = () => [...new Set(out), ...(early ? [FIRST_UNREAD] : [])];
-  const raw = { entries: entriesOf(), notes, ranOnly, fnOf, unloadedAt, get deferred() { return [...deferred.keys()].map((f) => path.resolve(f.fileName)); }, loadSpecs, get complete() { return open && !capped && (!held || lifted !== null); }, get early() { return early; }, readOn: null, resume: null, closedBy: null };
+  const raw = { entries: entriesOf(), notes, ranOnly, fnOf, bindsOf, unloadedAt, get deferred() { return [...deferred.keys()].map((f) => path.resolve(f.fileName)); }, loadSpecs, get complete() { return open && !capped && (!held || lifted !== null); }, get early() { return early; }, readOn: null, resume: null, closedBy: null };
   raw.readDeferred = (over) => { if (!deferred.size) return open && !capped; readAll = true; lifted = over; capped = false; for (const os of deferred.values()) queue.push(...os); deferred.clear(); walkOn(); raw.entries = entriesOf(); return open && !capped; }; // (design/unloaded-owners.md)
   raw.resume = (capped || held) && (open || early) && !broken('w9ds-reach-resume') ? (over) => { const stopped = early ? cappedAt : null; lifted = over; capped = false; early = false; walkOn(); raw.resume = null; raw.entries = entriesOf(); if (stopped) raw.readOn = { stopped, whole: !capped }; return open && !capped; } : null; // (lane w9dy2) `readOn`: where the draws' bound stopped the first stretch, and whether the writer read it to its end
   // (lane w9do rule 1) the requests that closed the load stubs, kept beside the entries whenever an entry rests on the load,
@@ -2730,7 +2775,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
 // early) and the load's closers (`closedBy`, read when read: lane w9ei), so a wrap after a resume sees the walk as read on; the wrap that
 // resumes reads the walk's entries again in place and takes its `readOn`
 export function wrapWalk(w, loaded) { // exported for tests/new-unit-test.mjs (w9dv-resume-wraps)
-  const r = withLoad([...w.entries], { notes: w.notes, ranOnly: w.ranOnly, fnOf: w.fnOf, unloadedAt: w.unloadedAt, deferredOf: () => w.deferred, readDeferred: (over) => { const ok = w.readDeferred(over); r.length = 0; r.push(...w.entries); return ok; }, loadSpecs: w.loadSpecs, loaded, complete: w.complete, early: w.early,
+  const r = withLoad([...w.entries], { notes: w.notes, ranOnly: w.ranOnly, fnOf: w.fnOf, bindsOf: w.bindsOf, unloadedAt: w.unloadedAt, deferredOf: () => w.deferred, readDeferred: (over) => { const ok = w.readDeferred(over); r.length = 0; r.push(...w.entries); return ok; }, loadSpecs: w.loadSpecs, loaded, complete: w.complete, early: w.early,
     resume: w.resume ? (over) => { const ok = w.resume || broken('w9dv-resume-wraps') ? w.resume(over) : w.complete; r.length = 0; r.push(...w.entries); if (w.readOn && r.load) r.load.readOn = w.readOn; return ok; } : null }); // the raw resume runs once per unit and nulls itself: a wrap made before another wrap resumed it reads the walk as read on (LEAN_BREAK=w9dv-resume-wraps: it calls the resume again, as before the fix)
   if (w.readOn && r.load) r.load.readOn = w.readOn;
   // (lane w9ei, design/w9ei-reach-resume-budget.md) the closers read when the writer reads them, so after the resume
@@ -2869,10 +2914,10 @@ const loadNamed = (asked, ask) => (ask && !ask.specs && ask.closed.length && !br
 // and the module bindings that hold a world handle; kept beside the entries (the array is what every reader reads)
 // (lane w9ds) `resume`: a walk a bound stopped with every entry so far answered; its `load` says `complete: false` until the
 // writer reads it on (resumeReach), and nothing reads its notes before then
-function withLoad(entries, { notes, ranOnly = null, fnOf = null, unloadedAt = null, deferredOf = null, readDeferred = null, loadSpecs, loaded, complete, resume = null, early = false }) {
+function withLoad(entries, { notes, ranOnly = null, fnOf = null, bindsOf = null, unloadedAt = null, deferredOf = null, readDeferred = null, loadSpecs, loaded, complete, resume = null, early = false }) {
   if ((broken('w9cq-load-stubs') && !early) || (!complete && !resume)) return entries;
   let held = null;
-  Object.defineProperty(entries, 'load', { value: { notes, ...(ranOnly?.size ? { ranOnly } : {}), ...(fnOf?.size ? { fnOf } : {}), ...(unloadedAt ? { unloadedAt } : {}), loadSpecs, links: loaded.links ?? new Map(), get held() { held ??= loaded.held ? loaded.held() : new Map(); return held; }, complete, resume, ...(early ? { early: true } : {}), fakes: [...(loaded.fakes ?? [])] }, enumerable: false }); // (lane w9ek rule 2) `fakes`: the packages the load linked as fakes, read by new-test.mjs worldOf
+  Object.defineProperty(entries, 'load', { value: { notes, ...(ranOnly?.size ? { ranOnly } : {}), ...(fnOf?.size ? { fnOf } : {}), ...(bindsOf ? { bindsOf } : {}), ...(unloadedAt ? { unloadedAt } : {}), loadSpecs, links: loaded.links ?? new Map(), get held() { held ??= loaded.held ? loaded.held() : new Map(); return held; }, complete, resume, ...(early ? { early: true } : {}), fakes: [...(loaded.fakes ?? [])] }, enumerable: false }); // (lane w9ek rule 2) `fakes`: the packages the load linked as fakes, read by new-test.mjs worldOf
   if (deferredOf) Object.defineProperties(entries.load, { deferred: { get: deferredOf, enumerable: true }, readDeferred: { value: readDeferred, enumerable: false } }); // (design/unloaded-owners.md) read after the resume
   return entries;
 }
@@ -2902,6 +2947,7 @@ export function joinWorld(a, b) {
   // unit's. LEAN_BREAK=joined-places: the joined reach has none, so every entry of it keeps its stop, as before
   Object.defineProperty(load, 'deferred', { get: () => [...new Set([...(a.load.deferred ?? []), ...(b.load.deferred ?? [])])], enumerable: true }); // (design/unloaded-owners.md) the files either side's resumed walk set aside
   load.readDeferred = (over) => { const ok = [a, b].map((x) => (x.load.readDeferred ? x.load.readDeferred(over) : true)).every(Boolean); load.notes = join(); out.length = 0; out.push(...new Set([...a, ...b])); return ok; };
+  if (a.load.bindsOf || b.load.bindsOf) Object.defineProperty(load, 'bindsOf', { get: () => new Map([...(a.load.bindsOf ?? []), ...(b.load.bindsOf ?? [])]), enumerable: true }); // (load-binding-readers) the bindings each side's entries sit at
   if (!broken('joined-places')) Object.defineProperties(load, { fnOf: { get: () => joinedPlaces(a.load.fnOf, b.load.fnOf), enumerable: true }, unloadedAt: { get: () => new Set([...(a.load.unloadedAt ?? []), ...(b.load.unloadedAt ?? [])]), enumerable: true } });
   // (lane w9dy2) a side stopped before its first entries: both read on, the joined entries read again in place
   if (a.load.complete === false || b.load.complete === false) Object.assign(load, { complete: false, ...(a.load.early || b.load.early ? { early: true } : {}), resume: (over) => { const ok = [resumeReach(a.load, over), resumeReach(b.load, over)].every(Boolean); load.notes = join(); out.length = 0; out.push(...new Set([...a, ...b])); return ok; } });

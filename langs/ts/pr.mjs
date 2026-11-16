@@ -73,7 +73,31 @@ const fileHash = (file) => hash(fs.readFileSync(file));
 // LEAN_PHASE_CLOCK=1 (lane w9ca): one stderr line per reading phase, `lean phase <name> <ms> ms <side>=<digest>...`,
 // each digest naming what the phase read on that side (two runs whose digests match read the same inputs there);
 // stdout and every record are unchanged, and without the variable nothing is printed
+// (a measuring aid) the programs LEAN_MEM_PROBE noted that are still reachable: their count, their distinct source files and
+// the three places that built most of them
+const livePrograms = () => { const all = globalThis.__leanPrograms; if (!all) return {}; const alive = all.filter((x) => x.ref.deref()); const files = new Set(); const at = new Map(); for (const x of alive) { for (const f of x.ref.deref().getSourceFiles()) files.add(f); at.set(x.at, (at.get(x.at) ?? 0) + 1); } return { programs: alive.length, programFiles: files.size, builtAt: [...at].sort((a, b) => b[1] - a[1]).slice(0, 3) }; };
+// (lane m-tail-proof, design/typed-child.md) the typed reading in a child process that exits: its programs (one per tsconfig,
+// emit on) are let go with the child and never sit beside the head readings this process keeps for the units' keys (n8n's
+// cli program of 4,840 files beside 10,590 files of head readings passed the worker's 4 GB). The child reads the same budget
+// clock (the process group's CPU). A child that ends without its result leaves every change unread, its exit named, never a
+// crash of the run. LEAN_BREAK=typed-child: the reading in this process, as before
+export const typedApart = { children: 0 }; // the typed readings run in a child (tests/typed-child.mjs)
+function typedReadingApart(args) {
+  const { budget, ...inProcess } = args;
+  if (broken('typed-child')) return typedReading(inProcess);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-typed-')), inFile = path.join(dir, 'in.json'), outFile = path.join(dir, 'out.json');
+  try {
+    fs.writeFileSync(inFile, JSON.stringify({ root: args.root, project: args.project, changes: args.changes, wanted: args.wanted ? [...args.wanted] : null, budget }));
+    const r = spawnSync(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), 'typed-child.mjs'), inFile, outFile], { stdio: ['ignore', 'inherit', 'inherit'], env: process.env });
+    typedApart.children++;
+    if (r.status === 0 && fs.existsSync(outFile)) return new Map(JSON.parse(fs.readFileSync(outFile, 'utf8')));
+    const why = `the typed reading's process ended without a result (${r.signal ?? `exit ${r.status}`}): this file was not read`;
+    return new Map(args.changes.map((c) => [c.rel, { equal: false, reason: why }]));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
 export function phase(name, inputs, fn) {
+  // (lane m-tail-proof, a measuring aid) LEAN_MEM_TRACE=<file>: each phase's end, with the process's memory and the parse registry
+  if (process.env.LEAN_MEM_TRACE && !process.env.LEAN_PHASE_CLOCK) { const t = performance.now(); const note = () => { const m = process.memoryUsage(); fs.appendFileSync(process.env.LEAN_MEM_TRACE, JSON.stringify({ phase: name, ms: Math.round(performance.now() - t), s: Math.round(performance.now() / 1000), rss: m.rss, heapUsed: m.heapUsed, parses: parseStore(), ...livePrograms() }) + '\n'); }; let out; try { out = fn(); } catch (e) { note(); throw e; } if (out && typeof out.then === 'function') return out.finally(note); note(); return out; }
   if (!process.env.LEAN_PHASE_CLOCK) return fn();
   const digest = (v) => hash(JSON.stringify(v ?? null)).slice(0, 16);
   const named = inputs && !Array.isArray(inputs) && typeof inputs === 'object' ? Object.entries(inputs).map(([k, v]) => `${k}=${digest(v)}`).join(' ') : `inputs=${digest(inputs)}`;
@@ -1190,7 +1214,7 @@ async function prWorker(opts) {
       // out (ownEditsOut) against the head; its declarations emit no JavaScript exactly when every file that reads them emits the same
       .map((e) => { const head = fs.readFileSync(e.headFile, 'utf8'); return { rel: e.file, parent: null, head, units: [], reverts: { [TYPES_UNIT]: keptModuleForm(e.file, head, keptTypeNames(e.file, head, ownEditsOut(rows.ledger, e.file, TYPES_UNIT, head))) } }; })).map(flowTexts);
     const typed = !typedChanges.length ? new Map() : phase('typed', { parent: typedChanges.map((c) => [c.rel, c.parent === null ? null : hash(c.parent)]), head: typedChanges.map((c) => [c.rel, hash(c.head)]), units: typedChanges.map((c) => [c.rel, c.units]), wanted: [...wanted].sort() },
-      () => typedReading({ root: opts.filesRoot ?? repo, project, changes: typedChanges, wanted, over: clock ? () => clock.over(timeBudget * TYPED_SHARE) : null })); // (the lead) its share of the run's budget, on the budget's own clock
+      () => typedReadingApart({ root: opts.filesRoot ?? repo, project, changes: typedChanges, wanted, over: clock ? () => clock.over(timeBudget * TYPED_SHARE) : null, budget: clock ? { clock: { group: opts._budget?.group ?? groupOf(), startedMs: opts._budget?.startedMs ?? Math.round(performance.timeOrigin), wallStarted: started }, seconds: timeBudget * TYPED_SHARE } : null })); // (the lead) its share of the run's budget, on the budget's own clock
     // the directive comments a change adds or removes (lint/directives.mjs): rule records, never a unit's verdict
     const directiveFiles = files.filter((e) => !e.error && !e.binary && (e.baseFile || e.headFile));
     rows.directives = phase('directives', { parent: textsOf(directiveFiles.map((e) => e.baseFile)), head: textsOf(directiveFiles.map((e) => (e.deleted ? null : e.headFile))) }, () => directiveFiles.flatMap((e) => {

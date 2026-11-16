@@ -780,6 +780,10 @@ const logOnce = (m, k, v) => { if (!m.has(k)) m.set(k, v); };
 // whole heap and killed it (`FATAL ERROR: invalid table size`), every input with it. The bound is a harness stop, the
 // environment's budget words, so the input is skipped as one stopped at the operation count (budget-input).
 // LEAN_BREAK=allocation-bound: no guard, as before
+// The one bound: 10,000,000 elements, at 8 bytes each (a double or a pointer) 80 MB, a fiftieth of the lane B worker's heap
+// (workerFlagsFrom: 4,096 MB at least), so one allocation of an input never takes the worker's memory while a unit's real
+// sizes (lists, strings, buffers of a few thousand) run as written. `new Array(n)` allocates no elements (a sparse array)
+// and is not guarded; filling it is (fill).
 export const ALLOCATION_BOUND = 10000000;
 const ALLOCATION_GUARD = `(() => { const stop = globalThis.__leanAllocationStop, L = ${ALLOCATION_BOUND};
   const put = (o, k, f) => Object.defineProperty(o, k, { value: f, writable: true, configurable: true, enumerable: false });
@@ -788,6 +792,7 @@ const ALLOCATION_GUARD = `(() => { const stop = globalThis.__leanAllocationStop,
   const repeat = String.prototype.repeat; put(String.prototype, 'repeat', { repeat(c) { const n = String(this).length * Number(c); if (n > L) stop('String.prototype.repeat', n); return repeat.call(this, c); } }.repeat);
   for (const k of ['padStart', 'padEnd']) { const f = String.prototype[k]; put(String.prototype, k, { [k](n, ...r) { if (Number(n) > L) stop('String.prototype.' + k, Number(n)); return f.call(this, n, ...r); } }[k]); }
   const AB = ArrayBuffer; globalThis.ArrayBuffer = new Proxy(AB, { construct(t, a, nt) { if (Number(a[0]) > L) stop('ArrayBuffer', Number(a[0])); return Reflect.construct(t, a, nt); } });
+  for (const k of ['Int8Array', 'Uint8Array', 'Uint8ClampedArray', 'Int16Array', 'Uint16Array', 'Int32Array', 'Uint32Array', 'Float32Array', 'Float64Array', 'BigInt64Array', 'BigUint64Array']) { const C = globalThis[k]; if (typeof C !== 'function') continue; globalThis[k] = new Proxy(C, { construct(t, a, nt) { if (typeof a[0] === 'number' && a[0] > L) stop(k, a[0]); return Reflect.construct(t, a, nt); } }); }
 })()`;
 const BUDGET_STOP = /^budget: (?:more than \d+ environment operations|an allocation of \d+ by \S+, past the bound of \d+)$/; // (design/budget-input.md) the environment's count (fake.mjs TRACE_GUARD) as an observation's harness words
 const harnessStop = (e) => e instanceof BudgetError || isTimeout(e) || e instanceof Suspended || e instanceof RenderLoop || e instanceof CallTimeout;
