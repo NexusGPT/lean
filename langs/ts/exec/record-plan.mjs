@@ -8,7 +8,9 @@
 //            runner's setup file (exec/recorder.mjs inlined) and, for vitest, a config that loads the repository's own;
 //            prints one JSON line: { runner, cwd, argv, files, env, outDir } (argv: the runner's own words, after the node
 //            binary; files: the test files that reach the module, from cwd)
-//   attach   node record-plan.mjs attach --tree <side tree> --tmp <run tmp> --modules a.ts,b.ts [--cwd <dir>] [--base-config <file>] --side <side>
+//   attach   node record-plan.mjs attach --tree <side tree> --tmp <run tmp> --modules a.ts,b.ts [--cwd <dir>] [--base-config <file>] --side <side> [--answers]
+//            --answers: a recorded call's collaborators are watched for its length (off unless asked: the watching replaces
+//            the test's own functions by proxies for the call, which a test that checks identity during the call would see)
 //            the checker's mode: { runner, configArgs, env, outDir }; its own related-test command takes configArgs in place
 //            of its --config and the env; every top-level unit of the modules is recorded
 //   collect  node record-plan.mjs collect --dir <outDir> --side <side> --tree <side tree> (--out <calls.json> | --by-unit <dir>)
@@ -93,13 +95,13 @@ export const RUNNERS = {
   vitest: {
     find(dir) { const pkg = nearest(dir, (d) => { const p = path.join(d, 'node_modules', 'vitest', 'package.json'); return fs.existsSync(p) ? p : null; }); if (!pkg) return null; const real = fs.realpathSync(path.dirname(pkg)); const vite = viteOf(real); return vite ? { bin: path.join(path.dirname(pkg), 'vitest.mjs'), vite } : null; },
     configOf(dir) { return nearest(dir, (d) => { for (const c of CONFIGS) if (fs.existsSync(path.join(d, c))) return { file: path.join(d, c), root: d }; return fs.existsSync(path.join(d, 'package.json')) ? { file: null, root: d } : null; }) ?? { file: null, root: dir }; },
-    setup: (outVar) => `import fs from 'node:fs';\nimport { beforeEach, afterAll } from 'vitest';\n${recorderText()}\nconst rec = globalThis[${q(SLOT)}] ?? (globalThis[${q(SLOT)}] = makeRecorder());\nrec.state.answers = ${!broken('recorded-answers')};\nbeforeEach((ctx) => { rec.startTest(ctx.task?.name ?? null, ctx.task?.file?.filepath ?? null); });\nafterAll(async () => { await new Promise((r) => setTimeout(r, 0)); const dir = process.env[${q(outVar)}]; if (dir) fs.writeFileSync(dir + '/' + process.pid + '-' + Math.random().toString(36).slice(2) + '.json', JSON.stringify({ calls: rec.state.calls, failures: rec.state.failures, wrapped: rec.state.wrapped })); });\n`,
+    setup: (outVar, answers = false) => `import fs from 'node:fs';\nimport { beforeEach, afterAll } from 'vitest';\n${recorderText()}\nconst rec = globalThis[${q(SLOT)}] ?? (globalThis[${q(SLOT)}] = makeRecorder());\nrec.state.answers = ${!!answers && !broken('recorded-answers')};\nbeforeEach((ctx) => { rec.startTest(ctx.task?.name ?? null, ctx.task?.file?.filepath ?? null); });\nafterAll(async () => { await new Promise((r) => setTimeout(r, 0)); const dir = process.env[${q(outVar)}]; if (dir) fs.writeFileSync(dir + '/' + process.pid + '-' + Math.random().toString(36).slice(2) + '.json', JSON.stringify({ calls: rec.state.calls, failures: rec.state.failures, wrapped: rec.state.wrapped })); });\n`,
     // the repository's config loaded by vite as vitest loads it, the module's wrapped text served for its paths, the setup appended
     config: ({ vite, repoConfig, root, served, setup, cacheDir }) => `import fs from 'node:fs';\nconst { loadConfigFromFile } = await import(${q(vite)});\n${repoConfig ? `const loaded = await loadConfigFromFile({ command: 'serve', mode: 'test' }, ${q(repoConfig)}, ${q(root)});\nconst b = loaded?.config ?? {};\n` : 'const b = {};\n'}const SERVED = new Map(${q(Object.entries(served))});\nconst t = b.test ?? {};\nexport default { ...b, root: ${q(root)}, cacheDir: ${q(cacheDir)}, plugins: [...(b.plugins ?? []), { name: 'lean-record', enforce: 'pre', load(id) { const w = SERVED.get(id.split('?')[0]); return w ? fs.readFileSync(w, 'utf8') : null; } }], test: { ...t, setupFiles: [...[].concat(t.setupFiles ?? []), ${q(setup)}], watch: false } };\n`, // SERVED: a module's path (and real path) to its wrapped text
     argv: ({ bin, config, root }) => [bin, 'run', '--config', config, '--root', root, '--coverage.enabled=false', '--reporter=dot'],
-    attach({ root, cwd, dir, served, baseConfig, at, outVar }) {
+    attach({ root, cwd, dir, served, baseConfig, at, outVar, answers = false }) {
       const cfg = baseConfig ? { file: path.resolve(root, baseConfig), root: path.dirname(path.resolve(root, baseConfig)) } : this.configOf(path.join(root, cwd));
-      const setup = path.join(dir, 'lean-record.setup.mjs'); fs.writeFileSync(setup, this.setup(outVar));
+      const setup = path.join(dir, 'lean-record.setup.mjs'); fs.writeFileSync(setup, this.setup(outVar, answers));
       const config = path.join(dir, 'lean-record.config.mjs');
       fs.writeFileSync(config, this.config({ vite: at.vite, repoConfig: cfg.file, root: cfg.root, served, setup, cacheDir: path.join(dir, 'cache') }));
       return { configArgs: ['--config', config] };
@@ -113,9 +115,9 @@ export const RUNNERS = {
   // call's `test` is null, its `testFile` the process's test file
   'node:test': {
     find() { return { node: process.execPath }; },
-    attach({ dir, served, outVar }) {
+    attach({ dir, served, outVar, answers = false }) {
       const hand = path.join(dir, 'lean-record.register.mjs');
-      fs.writeFileSync(hand, `import fs from 'node:fs';\nimport { registerHooks } from 'node:module';\nimport { fileURLToPath } from 'node:url';\n${recorderText()}\nconst rec = globalThis[${q(SLOT)}] ?? (globalThis[${q(SLOT)}] = makeRecorder());\nrec.state.answers = ${!broken('recorded-answers')};\nrec.startTest(null, process.argv[1] ?? null);\nconst SERVED = new Map(${q(Object.entries(served))});\nregisterHooks({ load(url, context, nextLoad) { const r = nextLoad(url, context); let p = null; try { p = url.startsWith('file:') ? fileURLToPath(url) : null; } catch { p = null; } const w = p && SERVED.get(p); return w ? { ...r, source: fs.readFileSync(w, 'utf8'), shortCircuit: true } : r; } });\nprocess.on('exit', () => { const dir = process.env[${q(outVar)}]; if (dir && rec.state.calls.length) fs.writeFileSync(dir + '/' + process.pid + '-' + Math.random().toString(36).slice(2) + '.json', JSON.stringify({ calls: rec.state.calls, failures: rec.state.failures, wrapped: rec.state.wrapped })); });\n`);
+      fs.writeFileSync(hand, `import fs from 'node:fs';\nimport { registerHooks } from 'node:module';\nimport { fileURLToPath } from 'node:url';\n${recorderText()}\nconst rec = globalThis[${q(SLOT)}] ?? (globalThis[${q(SLOT)}] = makeRecorder());\nrec.state.answers = ${!!answers && !broken('recorded-answers')};\nrec.startTest(null, process.argv[1] ?? null);\nconst SERVED = new Map(${q(Object.entries(served))});\nregisterHooks({ load(url, context, nextLoad) { const r = nextLoad(url, context); let p = null; try { p = url.startsWith('file:') ? fileURLToPath(url) : null; } catch { p = null; } const w = p && SERVED.get(p); return w ? { ...r, source: fs.readFileSync(w, 'utf8'), shortCircuit: true } : r; } });\nprocess.on('exit', () => { const dir = process.env[${q(outVar)}]; if (dir && rec.state.calls.length) fs.writeFileSync(dir + '/' + process.pid + '-' + Math.random().toString(36).slice(2) + '.json', JSON.stringify({ calls: rec.state.calls, failures: rec.state.failures, wrapped: rec.state.wrapped })); });\n`);
       return { configArgs: [], envAppend: { NODE_OPTIONS: `--import ${pathToFileURL(hand).href}` } };
     },
   },
@@ -127,10 +129,10 @@ export const RUNNERS = {
   jest: {
     find(dir) { const pkg = nearest(dir, (d) => { const p = path.join(d, 'node_modules', 'jest', 'package.json'); return fs.existsSync(p) ? p : null; }); return pkg ? { jest: path.dirname(pkg) } : null; },
     configOf(dir) { return nearest(dir, (d) => { for (const c of ['jest.config.js', 'jest.config.cjs', 'jest.config.mjs', 'jest.config.json']) if (fs.existsSync(path.join(d, c))) return { file: path.join(d, c), root: d }; const pj = path.join(d, 'package.json'); if (fs.existsSync(pj)) { let j = null; try { j = JSON.parse(fs.readFileSync(pj, 'utf8')); } catch { j = null; } return { file: j && j.jest ? pj : null, root: d }; } return null; }) ?? { file: null, root: dir }; },
-    attach({ root, cwd, dir, served, baseConfig, outVar }) {
+    attach({ root, cwd, dir, served, baseConfig, outVar, answers = false }) {
       const cfg = baseConfig ? { file: path.resolve(root, baseConfig), root: path.dirname(path.resolve(root, baseConfig)) } : this.configOf(path.join(root, cwd));
       const setup = path.join(dir, 'lean-record.jest-setup.cjs');
-      fs.writeFileSync(setup, `const fs = require('node:fs');\n${recorderText()}\nconst rec = globalThis[${q(SLOT)}] ?? (globalThis[${q(SLOT)}] = makeRecorder());\nrec.state.answers = ${!broken('recorded-answers')};\nbeforeEach(() => { const st = expect.getState(); rec.startTest(st.currentTestName ?? null, st.testPath ?? null); });\nafterAll(async () => { await new Promise((r) => setTimeout(r, 0)); const dir = process.env[${q(outVar)}]; if (dir) fs.writeFileSync(dir + '/' + process.pid + '-' + Math.random().toString(36).slice(2) + '.json', JSON.stringify({ calls: rec.state.calls, failures: rec.state.failures, wrapped: rec.state.wrapped })); });\n`);
+      fs.writeFileSync(setup, `const fs = require('node:fs');\n${recorderText()}\nconst rec = globalThis[${q(SLOT)}] ?? (globalThis[${q(SLOT)}] = makeRecorder());\nrec.state.answers = ${!!answers && !broken('recorded-answers')};\nbeforeEach(() => { const st = expect.getState(); rec.startTest(st.currentTestName ?? null, st.testPath ?? null); });\nafterAll(async () => { await new Promise((r) => setTimeout(r, 0)); const dir = process.env[${q(outVar)}]; if (dir) fs.writeFileSync(dir + '/' + process.pid + '-' + Math.random().toString(36).slice(2) + '.json', JSON.stringify({ calls: rec.state.calls, failures: rec.state.failures, wrapped: rec.state.wrapped })); });\n`);
       const transformer = path.join(dir, 'lean-record.jest-transform.cjs');
       fs.writeFileSync(transformer, `const fs = require('node:fs'), path = require('node:path'), { createRequire } = require('node:module');\nconst SERVED = new Map(${q(Object.entries(served))});\nconst made = new Map();\nconst of = (d, rootDir) => { const key = JSON.stringify(d); if (!made.has(key)) { let t = createRequire(path.join(rootDir, 'x.js'))(d.module); t = t && t.default ? t.default : t; if (t && t.createTransformer) t = t.createTransformer(d.options); made.set(key, t); } return made.get(key); };\nmodule.exports = { process(src, filename, options) { const d = (options.transformerConfig && options.transformerConfig.delegates || {})[filename] || { module: 'babel-jest', options: {} }; const w = SERVED.get(filename); return of(d, options.config.rootDir).process(w ? fs.readFileSync(w, 'utf8') : src, filename, options); } };\n`);
       const config = path.join(dir, 'lean-record.jest.config.cjs');
@@ -172,7 +174,7 @@ const MAX_FILE_BYTES = Number(process.env.LEAN_RECORD_MAX_FILE_BYTES) || 32 << 2
 const wellFormed = (c) => c && typeof c === 'object' && !Array.isArray(c) && typeof c.unit === 'string' && Array.isArray(c.args) && (c.seq === undefined || Number.isFinite(c.seq));
 // the checker's mode: its own related-test command runs, with `--config <lean's>` in place of the config it named
 // (`baseConfig`, from the tree; none: the default of `cwd`) and the env. Every unit of `modules` is recorded
-export function attach({ tree, tmp, modules, cwd = '.', baseConfig = null, side, runner = 'vitest' }) {
+export function attach({ tree, tmp, modules, cwd = '.', baseConfig = null, side, runner = 'vitest', answers = false }) {
   if (broken('real-recorder')) return { runner: null, note: 'LEAN_BREAK=real-recorder' };
   const root = path.resolve(tree), dir = path.join(path.resolve(tmp), 'lean-record', side), outDir = path.join(dir, 'calls');
   const R = Object.hasOwn(RUNNERS, runner) ? RUNNERS[runner] : null;
@@ -188,7 +190,7 @@ export function attach({ tree, tmp, modules, cwd = '.', baseConfig = null, side,
     for (const f of new Set([file, fs.realpathSync(file)])) served[f] = wf;
   });
   if (!wrappedUnits.length) return { runner: null, note: 'no unit of the changed modules can be wrapped from its top level' };
-  const add = R.attach({ root, cwd, dir, served, baseConfig, at, outVar: 'LEAN_RECORD_OUT' }); // the runner's own part: its config words, its variables
+  const add = R.attach({ root, cwd, dir, served, baseConfig, at, outVar: 'LEAN_RECORD_OUT', answers }); // answers: the collaborators watched only when asked (--answers) // the runner's own part: its config words, its variables
   return { runner, configArgs: add.configArgs ?? [], env: { LEAN_RECORD_OUT: outDir, ...(add.env ?? {}) }, ...(add.envAppend ? { envAppend: add.envAppend } : {}), outDir, modules: wrappedUnits };
 }
 
@@ -231,7 +233,7 @@ export function collect({ dir, side, out = null, tree = null, byUnit = null }) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const a = process.argv.slice(2), opt = (k, d = null) => (a.includes(k) ? a[a.indexOf(k) + 1] : d);
-  const r = a[0] === 'attach' ? attach({ tree: opt('--tree'), tmp: opt('--tmp'), modules: String(opt('--modules', '')).split(',').filter(Boolean), cwd: opt('--cwd', '.'), baseConfig: opt('--base-config'), side: opt('--side'), runner: opt('--runner', 'vitest') })
+  const r = a[0] === 'attach' ? attach({ tree: opt('--tree'), tmp: opt('--tmp'), modules: String(opt('--modules', '')).split(',').filter(Boolean), cwd: opt('--cwd', '.'), baseConfig: opt('--base-config'), side: opt('--side'), runner: opt('--runner', 'vitest'), answers: a.includes('--answers') })
     : a[0] === 'plan' ? plan({ tree: opt('--tree'), tmp: opt('--tmp'), module: opt('--module'), unit: opt('--unit'), side: opt('--side'), tests: opt('--tests') ? opt('--tests').split(',') : null, baseConfig: opt('--base-config') })
     : a[0] === 'collect' ? collect({ dir: opt('--dir'), side: opt('--side'), out: opt('--out'), tree: opt('--tree'), byUnit: opt('--by-unit') }) : { error: 'plan or collect' };
   console.log(JSON.stringify(r));

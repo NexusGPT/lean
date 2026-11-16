@@ -11,7 +11,7 @@ const tag = (v) => Object.prototype.toString.call(v);
 const isPlain = (v) => { const p = Object.getPrototypeOf(v); if (p === null) return true; const c = p.constructor; return (!c || c.name === 'Object') && Object.getPrototypeOf(p) === null; };
 export function makeRecorder() {
   let ids = new WeakMap(), nextId = 1, seq = 0; const stack = [];
-  const st = { calls: [], failures: [], wrapped: 0, test: null, testFile: null, answers: true }; // answers: watch the call's collaborators (the planner turns it off)
+  const st = { calls: [], failures: [], wrapped: 0, test: null, testFile: null, answers: false }; // answers: watch the call's collaborators; off unless the planner's setup turns it on (--answers)
   const watching = new WeakSet(); // the wrappers of watched functions: never wrapped twice
   const idOf = (v) => { let k = ids.get(v); if (k === undefined) { k = nextId++; ids.set(v, k); } return k; };
   const cap = (v, s, depth, seen) => {
