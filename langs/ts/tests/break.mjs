@@ -921,6 +921,11 @@ export const MECHANISMS = {
   'verdict-first': 'pr.mjs shareSeconds + exec/new-test.mjs killBound/setUnitShare: a new unit\'s mutant loop takes its full KILL_MS whatever is left of the run\'s CPU budget, so a costly unit\'s mutants may leave a later unit with no verdict, as before (lane m-speed, design/verdict-first.md; tests/verdict-first.mjs)',
   'walk-store': 'exec/new-unit.mjs walksToKeep/keepWalks/storedWalk + pr.mjs walkStore: every new unit\'s child walks its reach again, none taken from a unit before it, as before (lane m-speed, design/walk-store.md; tests/walk-store.mjs)',
   'load-cpu-bound': 'exec/new-unit.mjs evaluateBounded: a new unit\'s module load is stopped by vm\'s timeout of ms on the wall, so a loaded machine turns a decided unit into ASK(load budget), as before (lane m-speed, design/load-cpu-bound.md; tests/load-cpu-bound.mjs)',
+  // lane r3-replay (design/recorded-replay.md; tests/recorded-replay.mjs drives each)
+  'recorded-calls': 'exec/recorded.mjs recordedOption, recordedSource: no recorded calls file is read (--recorded, LEAN_RECORDED_CALLS) (lane r3-replay)',
+  'recorded-replay': 'exec/new-unit.mjs runNewInner, callerCases, memberCases: the recorded calls of the unit, of its caller and of its receivers are not cases; the draws alone (lane r3-replay; fixtures headers, through, buffer, entries)',
+  'recorded-sequence': 'exec/recorded.mjs sequenceOf: a recorded call takes none of its receiver\'s earlier calls; the receiver is its recorded own fields (lane r3-replay; fixture buffer)',
+  'recorded-identity': 'exec/observed.mjs revive, exec/new-unit.mjs shownShared: every captured object is revived and printed afresh, the same $id two objects (lane r3-replay; fixture entries)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';

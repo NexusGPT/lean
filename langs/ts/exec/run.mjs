@@ -49,6 +49,7 @@ import { stylesLayer, projectConfig } from './styles.mjs';
 import { contextRow } from '../hooks.mjs';
 import { bridgeGlobal, bridgeCounts, isBridgeName, libGlobalNames, typeofGlobals } from './bridge.mjs';
 import { classShim, moduleClasses, standIns, instanceTestsOf, giveInstances, instanceInput } from './instances.mjs'; // the instance draws (design/w9bf-reach-limits.md)
+import { recordedOf, recordedSource } from './recorded.mjs'; // (lane r3-replay, design/recorded-replay.md) the calls the repository's runner recorded, handed by the checker
 import { observeCalls, reviveCall, fillReceiver, admittedForm } from './observed.mjs'; // (lane w9cz) observed calls: the repository's tests' calls of the unit as its first inputs (design/w9cz-inputs-from-observation.md)
 const OBSERVED_SHARE = 0.25; // the share of the unit's CPU bound the observation of its tests may take (observed.mjs)
 import { changeInHanded, quietInput } from './drives.mjs'; // (lane w9bf) a change inside a function the unit hands out
@@ -2962,6 +2963,16 @@ async function runPairOnce(opts) {
   let observed = { calls: [], files: [], found: { direct: 0, transitive: 0, pr: 0, recorded: 0 }, cpuMs: 0 }, ownFiles = null;
   const observePhase = async (budgetMs) => {
     step('observed');
+    // (lane r3-replay, design/recorded-replay.md) the calls the repository's own runner recorded of this unit (the checker's
+    // file, recorded.mjs) take the observation's place: the same form, replayed as its calls are (bound.observed.recorded).
+    // A caller's row (pr.mjs) reads its own calls so: both versions run the caller on them, the callee's lines its targets.
+    // LEAN_BREAK=recorded-replay: lean's own observation, as before
+    const rec = broken('recorded-replay') ? [] : recordedOf(recordedSource(opts), { unit, names: [candidate, parent, opts.sourceName ?? null, opts.candidateAlias ?? null] });
+    if (rec.length) {
+      const holds = (f) => (f && typeof f === 'object' ? ('$handle' in f || '$fake' in f || Object.values(f).some(holds)) : false);
+      observed = { calls: rec.slice(0, n).map((c) => ({ file: c.testFile, test: c.test, args: c.args, this: c.this, construct: c.construct, nested: false, outcome: c.outcome ?? { pending: true }, requests: [], handles: c.args.some(holds) || holds(c.this) })), files: [], found: { direct: 0, transitive: 0, pr: 0, recorded: rec.length }, cpuMs: 0, recorded: rec.length };
+      ownFiles = []; return;
+    }
     try { observed = await observeCalls({ parent, candidate, unit, aliases: opts.candidateAlias ? [opts.candidateAlias] : [], prTests: opts.tests ?? [], seed, ms, project, maxCalls: n, budgetMs }); }
     catch (e) { observed = { ...observed, error: String(e && e.message).slice(0, 200) }; }
     ownFiles = observed.files; // (lane hs-inputs-additive) the files lean's own observation recorded calls from: the templates' filter, whatever source later takes the observation's place
@@ -2990,7 +3001,7 @@ async function runPairOnce(opts) {
   const lateBase = additive ? n + k : 0; // the input number of the first observed call
   const lateAt = (calls) => (calls.length && lateCalls.includes(calls[0]) ? lateCalls.indexOf(calls[0]) : 0), lateRan = (calls) => Math.max(0, Math.min(calls.length, lateInputs.ran - lateAt(calls))); // where a late source's calls begin among the late inputs, and how many of them ran
   const seedOf = (i) => (additive && i >= lateBase ? i - lateBase : i); // (lane hs-inputs-additive) the q-th observed call is seeded n + q, as when it was input q: its world answers are the ones it had
-  const observedFile = (f) => (f ? path.relative(findRoot(candidate), f) : null);
+  const observedFile = (f) => (f ? (path.isAbsolute(f) ? path.relative(findRoot(candidate), f) : f) : null); // (lane r3-replay) a recorded call's test file is already the repository's path
   const classesOf = (env) => { const m = new Map(env.loadedClasses ?? []); for (const [name, C] of Object.entries(env.instanceClasses ?? {})) if (typeof C === 'function') m.set(name, C); return m; }; // the side's classes by name: the loader's (loadInner), the module's own instanceof operands first
   // the input search (search.mjs): on unless LEAN_SEARCH=0 or --no-search; with it lane B reaches for the unit's changed
   // statements (design/w9i-reach.md). LEAN_BREAK=w9i-reach restores the earlier rule: the w3c search behind its flag only
@@ -3300,8 +3311,9 @@ async function runPairOnce(opts) {
           const call = callOf(i), classes = classesOf(env);
           if (call.template) inputs = applyCallTemplate(plan.draw(call.draw, env), spec, call.template, makeRng(seed * 7919 + n + seedOf(i))); // (lane hs-fixture-inputs) a test's call written in its file: a draw with its literal arguments
           else {
-          inputs = reviveCall(call, env, spec, i, classes);
-          if (spec.isMethod && call.this && u.receiver) fillReceiver(u.receiver, call.this, env, `obs#${i}`, classes);
+          const ids = new Map(); // (lane r3-replay) one object per `$id` over the call's arguments and its receiver's fields
+          inputs = reviveCall(call, env, spec, i, classes, ids);
+          if (spec.isMethod && call.this && u.receiver) fillReceiver(u.receiver, call.this, env, `obs#${i}`, classes, ids);
           enterWorld(env, spec, n + seedOf(i), inputs);
           }
         }
@@ -3547,7 +3559,7 @@ async function runPairOnce(opts) {
   // file the harvest found, or a recording), they leave its share free: lateReserve, in the turns' own clock. A unit with
   // no test file keeps the turns as before
   let turnsCut = false; // the reserve below cut the turns: they go on past the late phase
-  const lateReserve = additive && !broken('w9cz-observed') && process.env.LEAN_ADDED_SOURCES !== '0' && ((spec.fixtures?.files?.tests ?? 0) > 0 || opts.recorded) ? unitMsAll * OBSERVED_SHARE : 0;
+  const lateReserve = additive && !broken('w9cz-observed') && process.env.LEAN_ADDED_SOURCES !== '0' && ((spec.fixtures?.files?.tests ?? 0) > 0 || opts.recorded || (opts.recordedCalls?.length > 0 && !broken('recorded-replay'))) ? unitMsAll * OBSERVED_SHARE : 0;
   const latePhase = async () => {
     if (!additive || broken('w9cz-observed') || process.env.LEAN_ADDED_SOURCES === '0' || extra.full) return null; // LEAN_ADDED_SOURCES=0: a measuring arm, the run with no added source (the draws as they are, the fixture harvest in them)
     // (lane m-speed, design/late-witnessed.md) opt-in, off by default: LEAN_LATE_SKIP=witnessed skips the phase on a unit

@@ -1,0 +1,86 @@
+{
+ "schema": "lean-recorded-calls/v1",
+ "file": "entries.ts",
+ "calls": [
+  {
+   "unit": "VertexArrays.constructor",
+   "args": [],
+   "this": null,
+   "construct": true,
+   "outcome": {
+    "returned": {
+     "$instance": "VertexArrays",
+     "fields": {}
+    }
+   },
+   "test": "releases",
+   "testFile": "entries.test.ts",
+   "seq": 0,
+   "receiver": 1
+  },
+  {
+   "unit": "VertexArrays.acquire",
+   "args": [
+    {
+     "$id": 7,
+     "id": 3
+    }
+   ],
+   "this": {
+    "$instance": "VertexArrays",
+    "$id": 1,
+    "fields": {
+     "entries": {
+      "$map": []
+     }
+    }
+   },
+   "construct": false,
+   "outcome": {
+    "returned": {
+     "$undefined": true
+    }
+   },
+   "test": "releases",
+   "testFile": "entries.test.ts",
+   "seq": 1,
+   "receiver": 1
+  },
+  {
+   "unit": "VertexArrays.release",
+   "args": [
+    {
+     "$id": 7,
+     "id": 3
+    }
+   ],
+   "this": {
+    "$instance": "VertexArrays",
+    "$id": 1,
+    "fields": {
+     "entries": {
+      "$map": [
+       [
+        {
+         "$id": 7,
+         "id": 3
+        },
+        {
+         "count": 1
+        }
+       ]
+      ]
+     }
+    }
+   },
+   "construct": false,
+   "outcome": {
+    "returned": true
+   },
+   "test": "releases",
+   "testFile": "entries.test.ts",
+   "seq": 2,
+   "receiver": 1
+  }
+ ]
+}

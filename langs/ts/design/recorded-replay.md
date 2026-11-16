@@ -1,0 +1,64 @@
+# Recorded calls replayed: new units, callers and receivers (lane r3-replay, 2026-11-16)
+
+Code: `exec/recorded.mjs` (the reader), `exec/observed.mjs` (revive and fillReceiver take `ids`), `exec/new-unit.mjs`
+(recordedFnCall, recordedCases, recordedMemberCall, shownShared; runNewInner, callerCases, memberCases), `exec/new-test.mjs`
+(receiverLine, kind `recorded`), `exec/run.mjs` (observePhase reads the file), `check.mjs` (`--recorded`). Suite:
+`tests/recorded-replay.mjs` (with `--break`), fixtures under `tests/fixtures/recorded-replay`.
+
+## The issue
+
+The pair path takes the calls the repository's tests make of a unit as inputs (design/w9cz-inputs-from-observation.md).
+Three places did not:
+
+1. A new unit (no parent) drew its inputs from its declared types alone. Its written test's cases were draws; a statement
+   only a real value reaches was never a case.
+2. A unit no test can call (not exported) was reached through its exported callers on drawn inputs only.
+3. A recorded call carried its receiver's own fields at the call (a snapshot). A private field (`#x`), a closure, an
+   internal slot and an object two calls share (a map keyed by the argument) are not in a snapshot.
+
+No reader took a recorded-calls file from the checker either: `opts.recorded` was read and never set.
+
+## The mechanism
+
+One form, one reader, every place that draws a unit's calls.
+
+- **The form** is observed.mjs capture, one call per entry: `unit`, `file`, `args`, `this`, `construct`, `outcome`,
+  `test`, `testFile`, and three fields for order and identity:
+  - `seq` is the call's place in its test;
+  - `receiver` is an id of the object the call was made on (a construction names the object it made);
+  - `parent` is the seq of the recorded call it was made inside.
+  A captured object may carry `$id`, the same for one object over the calls of one test.
+- **The reader** (`recordedOf`) gives the unit's calls in its module, top-level first and deduplicated. Each call carries
+  `before`: the calls its receiver took earlier in the same test, at the top level, in order, without the calls it was
+  made inside (`sequenceOf`).
+- **New units.** The unit's recorded calls are cases, put before the draws' cases. They are run after the draws, in
+  environments of their own index (RECORDED_INDEX), so the draws, their seeds and their clock are unchanged.
+- **A unit no test can call.** callerCases runs the exported caller's recorded calls with the unit's probes. A case's
+  reach is the unit's statements, and the test calls the caller.
+- **Receivers.** memberCases runs a method's recorded calls first. When the construction is recorded, the receiver is
+  built by it and takes its earlier calls in order. Otherwise the receiver is an object of the prototype that holds the
+  recorded fields. The written test states the same thing: `const self = new C(...); self.a(...);`.
+- **Identity.** One object per `$id` is revived across the receiver's state, its earlier calls and the call. An object
+  printed twice is one binding of the test (`const s100 = ...`).
+- **The pair path.** observePhase reads the file's calls of the unit in place of its own observation
+  (`bound.observed.recorded`). A caller's row (pr.mjs) runs both versions of the caller on them, and the callee's lines
+  are its targets.
+
+## Promises and their checks (tests/recorded-replay.mjs)
+
+| Promise | Check | Break |
+|---|---|---|
+| A new unit's recorded call is a case | headers: 12 of 12 statements (7 without) | recorded-replay |
+| An unexported unit is reached through its caller's recorded call, with no export edit | through: via contentLengthOf | recorded-replay |
+| A receiver's state comes from its recorded construction and its earlier calls | buffer: 13 of 14 (2 without) | recorded-sequence, recorded-replay |
+| One object per `$id`, bound once in the test | entries: the delete reached, the test passes | recorded-identity, recorded-replay |
+| Both versions run the caller on its recorded call | pair: WITNESS on input 30 (PASS-bounded without) | recorded-replay, recorded-calls |
+| A file with none of the unit's calls changes nothing | additive | none |
+
+## Limits
+
+- The new-unit path reads the file only. It does not run lean's own observation (observed.mjs observeCalls).
+- The pair path replays a receiver's recorded fields, not its earlier calls (pickUnit's receiver is lean's proxy).
+- A recorded case is no start of the writer's reach search.
+- The writer prints a typed array (Uint8Array) as a plain object (fake.mjs render). The fixtures hold bytes as
+  `number[]`.
