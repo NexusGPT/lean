@@ -1,0 +1,52 @@
+{
+ "schema": "lean-recorded-calls/v1",
+ "file": "headers.ts",
+ "calls": [
+  {
+   "unit": "readContentLength",
+   "args": [
+    [
+     67,
+     111,
+     110,
+     116,
+     101,
+     110,
+     116,
+     45,
+     76,
+     101,
+     110,
+     103,
+     116,
+     104,
+     58,
+     32,
+     49,
+     50,
+     13,
+     10,
+     13,
+     10,
+     123,
+     34,
+     105,
+     100,
+     34,
+     58,
+     49,
+     125
+    ]
+   ],
+   "this": null,
+   "construct": false,
+   "outcome": {
+    "returned": 12
+   },
+   "test": "reads the length",
+   "testFile": "headers.test.ts",
+   "seq": 0,
+   "receiver": null
+  }
+ ]
+}

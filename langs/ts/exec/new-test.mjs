@@ -1906,6 +1906,12 @@ export function receiverLine(c, binding, src) {
   if (r.kind === 'static') return `const self = new ${viaOf(c)?.binding ?? binding}();`; // LEAN_BREAK=new-test-static-and-getter: a receiver for a static too
   const cls = viaOf(c)?.binding ?? binding;
   if (r.kind === 'constructed') return `const self = new ${cls}(${(r.argsShown ?? r.args ?? []).map(src).join(', ')});`;
+  // (lane r3-replay, design/recorded-replay.md) a recorded call's receiver: the construction its test made and the calls it
+  // took before, in their order; with no construction recorded, an object of the prototype holding its recorded fields
+  if (r.kind === 'recorded') {
+    const made = r.args ? `const self = new ${cls}(${(r.argsShown ?? r.args).map(src).join(', ')});` : `const self = Object.assign(Object.create(${cls}.prototype), ${src(r.state ?? {})});`;
+    return [made, ...(r.calls ?? []).map((x) => `self${/^[A-Za-z_$][\w$]*$/.test(x.member) ? `.${x.member}` : `[${JSON.stringify(x.member)}]`}(${x.args.map(src).join(', ')});`)].join(' ');
+  }
   return `const self = Object.assign(Object.create(${cls}.prototype), ${inputName('this')});`;
 }
 // the receiver's own fields after the call (new-unit.mjs memberCases `left`), asserted after its outcome where they print
