@@ -921,6 +921,7 @@ export const MECHANISMS = {
   'verdict-first': 'pr.mjs shareSeconds + exec/new-test.mjs killBound/setUnitShare: a new unit\'s mutant loop takes its full KILL_MS whatever is left of the run\'s CPU budget, so a costly unit\'s mutants may leave a later unit with no verdict, as before (lane m-speed, design/verdict-first.md; tests/verdict-first.mjs)',
   'walk-store': 'exec/new-unit.mjs walksToKeep/keepWalks/storedWalk + pr.mjs walkStore: every new unit\'s child walks its reach again, none taken from a unit before it, as before (lane m-speed, design/walk-store.md; tests/walk-store.mjs)',
   'load-cpu-bound': 'exec/new-unit.mjs evaluateBounded: a new unit\'s module load is stopped by vm\'s timeout of ms on the wall, so a loaded machine turns a decided unit into ASK(load budget), as before (lane m-speed, design/load-cpu-bound.md; tests/load-cpu-bound.mjs)',
+  'allocation-guard-once': 'exec/run.mjs guardHostBuiltins + ALLOCATION_GUARD put: each new context wraps the host\'s shared Array.from, fill, repeat, padStart and padEnd again over the previous context\'s wrapper, so every context stays alive, as before (lane m-speed, design/allocation-guard-once.md; tests/allocation-guard-once.mjs)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';
