@@ -2395,6 +2395,7 @@ function workerReads(opts) {
   // LEAN_BREAK=hs-snapshot-reads: the package only, as before
   if (!broken('hs-snapshot-reads')) for (const f of [opts.parent, opts.candidate]) if (f) { for (let d = path.dirname(path.resolve(f)); ; ) { if (fs.existsSync(path.join(d, '.git'))) break; if (fs.existsSync(path.join(d, '.lean-snapshot'))) { read.add(d); break; } const up = path.dirname(d); if (up === d) break; d = up; } }
   if (typeof opts.values === 'string') read.add(path.resolve(opts.values));
+  if (typeof opts.walkStore === 'string') read.add(path.resolve(opts.walkStore)); // (lane m-speed, design/walk-store.md) the run's finished walks, read only
   if (typeof opts.compiledGraph === 'string') read.add(path.resolve(opts.compiledGraph)); // (lane m-speed, design/compiled-graph.md) the compiled graph the parent wrote, read only
   if (typeof opts.project === 'string') read.add(path.dirname(path.resolve(opts.project)));
   if (process.env.LEAN_LIBRARY_TABLE) read.add(path.resolve(process.env.LEAN_LIBRARY_TABLE));

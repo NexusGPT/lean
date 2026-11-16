@@ -26,7 +26,7 @@ import { inputsFor } from './gen.mjs';
 import { branchTable, reachTable, probeKeys, branchMarks, unitBranches, changesOf, unblockChanges, applyRecipe, SEARCH_SHARE, meetTable, meetMarks, worldMeetChanges, recipeText, MEET_TIER } from './search.mjs';
 import { setProbes, unitSecondsValue, HOLDS_MARK, literalMethodsAt, literalMethodCapture } from './run.mjs'; // (lane r3-outside) literal methods captured as run.mjs captures them
 import { CLOCK_EPOCH } from './record.mjs'; // (lane p-load-world) the epoch lean's clock readings start from (load-clock)
-import { writeNewTest, stubbedByName, stageClock } from './new-test.mjs'; // (lane hs-newcode-load) stubbedByName: the writer's table of globals a test stubs by name, read by the reach walk (STUB_NAMES)
+import { writeNewTest, stubbedByName, stageClock, setUnitShare } from './new-test.mjs'; // (lane hs-newcode-load) stubbedByName: the writer's table of globals a test stubs by name, read by the reach walk (STUB_NAMES)
 import { netMode, denyNetwork, networkDenied, sandboxEntry } from './net-deny.mjs';
 import { artifactClass } from '../ci/ledger.mjs'; // (lane p-reach-load) a file is a test only when its module scope registers cases
 import { broken, breakList } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
@@ -1126,9 +1126,11 @@ function loadFailure(base, failure, inputs, bound) {
 export const newUnitSeconds = ({ n, ms, unitSeconds }) => Math.max(30, ((n + TRIAL_RUNS) * ms + 10000) / 1000) + (broken('new-test-search') ? 0 : unitSecondsValue(unitSeconds) * SEARCH_SHARE);
 export async function runNew(opts) {
   lastEnvironment = null; resetNoted();
+  setUnitShare(opts.shareSeconds ?? null); walkStoreDir = walkStoreOn() && typeof opts.walkStore === 'string' ? opts.walkStore : null; walkRegistry.length = 0; walkStats = { taken: 0, kept: 0 }; // (lane m-speed, design/verdict-first.md) the unit's CPU share, its mutants bounded by what is left of it
   if (stageClock.on) { stageClock.take(); stageClock.enter('start'); }
   const r = await runNewInner(opts);
-  if (stageClock.on && vm.SourceTextModule && process.permission) console.error(`lean new-unit-trace ${JSON.stringify({ unit: opts.unit, verdict: r?.verdict ?? null, phases: stageClock.take(), ...(graphStore ? { graph: { ...graphStats } } : {}) })}`); // (lane m-speed) the measuring aid (new-test.mjs stageClock): the child's stages
+  if (walkStoreDir && process.permission && vm.SourceTextModule && r && typeof r === 'object') r.reachWalks = walksToKeep(); // (walk-store) the child's finished walks, to its parent
+  if (stageClock.on && vm.SourceTextModule && process.permission) console.error(`lean new-unit-trace ${JSON.stringify({ unit: opts.unit, verdict: r?.verdict ?? null, phases: stageClock.take(), ...(graphStore ? { graph: { ...graphStats } } : {}), ...(walkStoreDir ? { walks: { ...walkStats, kept: walkRegistry.length } } : {}) })}`); // (lane m-speed) the measuring aid (new-test.mjs stageClock): the child's stages
   // (lane w9cy) the row names the environment the unit ran under (exec/environment.mjs environmentRow): the runner, its
   // config, the kind, the setup files loaded, the globals and aliases taken from it; a child's row carries its own
   if (lastEnvironment && r && typeof r === 'object' && !r.records?.some((x) => x?.kind === 'new:environment')) { const row = environmentRow(lastEnvironment.reading, { ...lastEnvironment.did, entryGuards: notedGuards() }); /* (lane w9dl) the guards of every load of the run */ if (row) { r.records = [...(r.records ?? []), { kind: 'new:environment', environment: row }]; if (r.bound && typeof r.bound === 'object') r.bound.environment = row; } }
@@ -1196,7 +1198,7 @@ async function runNewInner(opts) {
     const seconds = newUnitSeconds({ n, ms, unitSeconds: opts.unitSeconds });
     const child = await boundedChild(process.execPath, [...workerFlagsFrom(box.flags), '--experimental-vm-modules', here, JSON.stringify({ ...opts, sandboxList: undefined, ...(box.spawn ? { sandboxSpawn: box.spawn } : {}) })], { seconds, env: workerEnv(), maxBuffer: 16 * 1024 * 1024 });
     if (child.stderr) process.stderr.write(child.stderr);
-    try { const r = JSON.parse(child.stdout); if (box.entry) r.sandboxList = box.entry(r.sandboxSpawned); delete r.sandboxSpawned; return r; }
+    try { const r = JSON.parse(child.stdout); if (box.entry) r.sandboxList = box.entry(r.sandboxSpawned); delete r.sandboxSpawned; if (r.reachWalks) { keepWalks(walkStoreOn() ? opts.walkStore : null, r.reachWalks); delete r.reachWalks; } return r; }
     catch { return { ...base, verdict: 'ASK', reason: runnerReason(child, { n, ms, seconds }), ...(child.stop ? { bound: { ...child.stop, n, ms, trialRuns: TRIAL_RUNS } } : {}), loaded: false, inputs: 0 }; }
   }
   const bound = { n, seed, ms, fakes: 'demand-driven proxies, seeded primitives, frozen clock', inputs: 'from parameter types with boundary values first' };
@@ -2541,6 +2543,27 @@ function importSurface(spec, fromAbs, options) {
 // run linked (their kinds), so one reading of a unit serves every load that asked the same: each receiver kind and each
 // draw of a member, read once. LEAN_BREAK=w9dv-reach-once: read again per kind, as before
 const reachMemo = new WeakMap(); // reading -> options -> key -> the walk's result
+// (lane m-speed, design/walk-store.md) a walk read to its end (complete, nothing deferred, not stopped early) is plain data:
+// its entries, notes, places, bindings, closers. The child hands each such walk to its parent (runNew `reachWalks`), which
+// keeps it in the run's store; a later unit's child whose walk has the same key (the walk's own memo key, the candidate's
+// path, the compiler options, the switches, this code) and whose read files hold the same texts takes it instead of
+// walking again: the members of one class each joined the same constructor walk (three.js#34402: 16 VXGINode members).
+// LEAN_BREAK=walk-store (or reach-steps-once): every child walks, as before
+const walkStoreOn = () => !broken('walk-store') && !broken('reach-steps-once');
+let walkStoreDir = null; const walkRegistry = []; let walkStats = { taken: 0, kept: 0 };
+let codeKey = null; const codeOf = () => (codeKey ??= createHash('sha256').update(['new-unit.mjs', 'new-test.mjs', '../reach.mjs'].map((f) => { try { return fs.readFileSync(new URL(f, import.meta.url), 'utf8'); } catch { return f; } }).join('\0')).digest('hex'));
+const fullWalkKey = (key, reading, options) => JSON.stringify([key, path.resolve(reading.sf.fileName), JSON.stringify(options ?? null), [...breakList()].sort(), codeOf()]);
+const walkFile = (dir, k) => path.join(dir, `${createHash('sha256').update(k).digest('hex').slice(0, 40)}.json`);
+const textHash = (t) => createHash('sha256').update(t).digest('hex');
+function walkData(w) { if (!w || w.fromStore || w.complete !== true || w.early || w.resume || (w.deferred?.length ?? 0) || !w.files) return null; return { entries: w.entries, notes: [...w.notes], ranOnly: [...(w.ranOnly ?? [])], fnOf: [...(w.fnOf ?? [])].map(([e, s]) => [e, [...s]]), bindsOf: [...(w.bindsOf ?? [])], unloadedAt: [...(w.unloadedAt ?? [])], loadSpecs: w.loadSpecs instanceof Set ? { $set: [...w.loadSpecs] } : w.loadSpecs ?? null, readOn: w.readOn ?? null, closedBy: w.closedBy?.() ?? null, files: [...w.files].map((f) => [path.resolve(f.fileName), textHash(f.text)]) }; }
+function storedWalk(k) {
+  if (!walkStoreDir) return null; let d; try { d = JSON.parse(fs.readFileSync(walkFile(walkStoreDir, k), 'utf8')); } catch { return null; }
+  if (d.key !== k) return null; for (const [f, h] of d.data.files) { let t; try { t = fs.readFileSync(f, 'utf8'); } catch { return null; } if (textHash(t) !== h) return null; }
+  const x = d.data; walkStats.taken++;
+  return { entries: x.entries, notes: new Map(x.notes), ranOnly: new Set(x.ranOnly), fnOf: new Map(x.fnOf.map(([e, s]) => [e, new Set(s)])), bindsOf: new Map(x.bindsOf), unloadedAt: new Set(x.unloadedAt), deferred: [], loadSpecs: x.loadSpecs && Array.isArray(x.loadSpecs.$set) ? new Set(x.loadSpecs.$set) : x.loadSpecs, complete: true, early: false, readOn: x.readOn, resume: null, closedBy: () => x.closedBy, readDeferred: () => true, fromStore: true };
+}
+export function walksToKeep() { const out = []; for (const { k, w } of walkRegistry) { const data = walkData(w); if (data) out.push({ key: k, data }); } return out; }
+export function keepWalks(dir, walks) { if (!dir || !Array.isArray(walks)) return 0; let n = 0; for (const { key, data } of walks) { const f = walkFile(dir, key); if (fs.existsSync(f)) continue; const t = `${f}.${process.pid}.tmp`; try { fs.writeFileSync(t, JSON.stringify({ key, data })); fs.renameSync(t, f); n++; } catch { /* the store is a speed-up only */ } } return n; }
 function unitWorld(reading, unit, loaded, options = null, { own = false } = {}) {
   if (broken('unit-reach') || !reading?.checker || !reading.sf) return null;
   if (broken('w9dv-reach-once')) return unitWalk(reading, unit, loaded, options, { own });
@@ -2551,7 +2574,7 @@ function unitWorld(reading, unit, loaded, options = null, { own = false } = {}) 
   if (!reachMemo.has(reading)) reachMemo.set(reading, new Map());
   const byOptions = reachMemo.get(reading); if (!byOptions.has(options)) byOptions.set(options, new Map());
   const memo = byOptions.get(options);
-  if (!memo.has(key)) memo.set(key, unitWalk(reading, unit, loaded, options, { own, walk: true }));
+  if (!memo.has(key)) { const k = walkStoreOn() && walkStoreDir ? fullWalkKey(key, reading, options) : null; const got = k ? storedWalk(k) : null; const w0 = got ?? unitWalk(reading, unit, loaded, options, { own, walk: true }); memo.set(key, w0); if (k && !got && w0) walkRegistry.push({ k, w: w0 }); }
   const w = memo.get(key);
   return w && wrapWalk(w, loaded);
 }
@@ -2837,7 +2860,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
   // FIRST_UNREAD until then, and the resume records where the draws' bound stopped the first stretch (`readOn`, read by
   // the load that resumed and by every wrap after it); the wrap that resumed reads its entries again, in place
   const entriesOf = () => [...new Set(out), ...(early ? [FIRST_UNREAD] : [])];
-  const raw = { entries: entriesOf(), notes, ranOnly, fnOf, bindsOf, unloadedAt, get deferred() { return [...deferred.keys()].map((f) => path.resolve(f.fileName)); }, loadSpecs, get complete() { return open && !capped && (!held || lifted !== null); }, get early() { return early; }, readOn: null, resume: null, closedBy: null };
+  const raw = { entries: entriesOf(), notes, ranOnly, fnOf, bindsOf, files, unloadedAt, get deferred() { return [...deferred.keys()].map((f) => path.resolve(f.fileName)); }, loadSpecs, get complete() { return open && !capped && (!held || lifted !== null); }, get early() { return early; }, readOn: null, resume: null, closedBy: null };
   raw.readDeferred = (over) => { if (!deferred.size) return open && !capped; readAll = true; lifted = over; capped = false; for (const os of deferred.values()) queue.push(...os); deferred.clear(); walkOn(); raw.entries = entriesOf(); return open && !capped; }; // (design/unloaded-owners.md)
   raw.resume = (capped || held) && (open || early) && !broken('w9ds-reach-resume') ? (over) => { const stopped = early ? cappedAt : null; lifted = over; capped = false; early = false; walkOn(); raw.resume = null; raw.entries = entriesOf(); if (stopped) raw.readOn = { stopped, whole: !capped }; return open && !capped; } : null; // (lane w9dy2) `readOn`: where the draws' bound stopped the first stretch, and whether the writer read it to its end
   // (lane w9do rule 1) the requests that closed the load stubs, kept beside the entries whenever an entry rests on the load,
