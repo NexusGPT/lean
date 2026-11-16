@@ -27,6 +27,8 @@ of those slots and their records do not move): the last deps and the value.
 - The order restarts at each render (`__beginRender`), and a child component's frame has its own slots
   (`__pushFrame` / `__popFrame`), as for the other hooks.
 
+The purity check's second render (a rendered unit renders twice from the same state; design/hs-render-pure.md) starts from the memo slots the first render started from, and a frame's memo slots are cloned with its other slots. So a memo is recomputed there as before, and the pair render_pure_world keeps its rows (MemoClock WITNESS, MemoSlug REFUSE, MemoHanded PASS-bounded). Without this, the second render reused the first render's memo and those three rows changed.
+
 `LEAN_BREAK=memo-slots`: a new value on every render, as before.
 
 ## Test
