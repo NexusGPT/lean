@@ -157,3 +157,6 @@ tests/new-unit-esm.mjs.
 
 A throw inside an install refuses the installed packages, not the workspace sources. The mutant loop counts the CPU
 time outside the module loads its replays make (killsOf); the unit's share still bounds the unit with them.
+
+A test whose fixture installs a package the switch now reads (tests/hs-installed.mjs: tree-kit, an ES module) runs its
+rows on the handle premise with the switch off and states the new expectation with it on (row installed-read).
