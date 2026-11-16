@@ -157,6 +157,16 @@ function lean(args, mechanism, project = null) {
 const records = (r) => r.certificate?.newUnit?.records ?? [];
 const proposed = (r) => records(r).find((x) => x.kind === 'new:proposed-test') ?? null;
 const coverageTest = (r) => records(r).find((x) => x.kind === 'new:coverage' && x.phase === 'test') ?? null;
+// (the lead's observed-in-runner, 42f43a21bd, design/observed-in-runner.md) a unit whose every call asks lean's world gets
+// either the refusal (no test, the coverage record names the surface) or the observed-in-runner form: a proposed test
+// with `observed`, whose `observed.instead` carries the same refusal word for word. The refusal is matched by `re` in
+// either place; under LEAN_BREAK=observed-in-runner only the old strict form passes (no test, the refusal)
+const refusedOrObserved = (r, re, cut = re) => { // `cut`: the pattern read in observed.instead, which the writer cuts at 400 characters (new-test.mjs observedRecord)
+  const t = proposed(r), c = coverageTest(r);
+  if (broken('observed-in-runner')) return { ok: !t && !!c && re.test(c.reason), text: c?.reason ?? (t ? 'a test was proposed' : 'no coverage record') };
+  if (t) return { ok: !!t.observed && cut.test(t.observed.instead ?? ''), text: t.observed ? `observed: ${String(t.observed.instead ?? '').slice(0, 200)}` : 'a test was proposed, not in the observed-in-runner form' };
+  return { ok: !!c && re.test(c.reason), text: c?.reason ?? 'no coverage record' };
+};
 const calc = path.join(fixtures, 'calc.ts'), handed = path.join(fixtures, 'handed.ts'), world = path.join(fixtures, 'world.ts'), joint = path.join(fixtures, 'joint.ts');
 const script = path.join(fixtures, 'script.ts'), scriptMain = path.join(fixtures, 'script-main.ts'), envFile = path.join(fixtures, 'env.ts');
 const helpers = path.join(fixtures, 'helpers.ts'), evidence = path.join(fixtures, 'evidence.ts'), through = path.join(fixtures, 'through.ts'), admitted = path.join(fixtures, 'admitted.ts');
@@ -387,9 +397,8 @@ const checks = [
     return { ok, detail: t ? text.split('\n').find((l) => /const input_arg0/.test(l))?.trim().slice(0, 150) ?? 'no input stub' : coverageTest(run('describeUser', world))?.reason ?? 'no record' };
   }],
   [null, 'a unit that asks the world where no stub answers gets no test, and the reason names the surface', () => {
-    const r = run('elapsed', world); const c = coverageTest(r);
-    const ok = !proposed(r) && !!c && /performance/.test(c.reason);
-    return { ok, detail: c?.reason ?? (proposed(r) ? 'a test was proposed' : 'no coverage record') };
+    const v = refusedOrObserved(run('elapsed', world), /performance/);
+    return { ok: v.ok, detail: v.text };
   }],
   [null, 'a helper only the module\'s top level calls gets no test, and the reason says where it is called (the export proposal switched off, lane w9dq)', () => {
     const r = run('banner', helpers, 'w9dq-export-test'); const c = coverageTest(r);
@@ -659,8 +668,8 @@ const checks = [
     return { ok, detail: t ? text.split('\n').filter((l) => /self/.test(l)).slice(0, 2).join(' / ').trim().slice(0, 140) : coverageTest(r)?.reason ?? 'no record' };
   }],
   [null, 'a binding a behavioural fake set at load (a file read) keeps its refusal, naming the read (fs-load.ts capped)', () => {
-    const r = onLoad('capped', null, path.join(loadPair, 'fs-load.ts')); const c = coverageTest(r);
-    const ok = !proposed(r) && !!c && /set at load, and loading asked the world \(settings\.ts:12; loading: call module:node:fs\.existsSync(?:; the load stubs are closed by: [^)]*call module:node:fs\.existsSync[^)]*)?\)/.test(c.reason); // (lane w9do) rule 1 appends what closed the load stubs
+    const v = refusedOrObserved(onLoad('capped', null, path.join(loadPair, 'fs-load.ts')), /set at load, and loading asked the world \(settings\.ts:12; loading: call module:node:fs\.existsSync(?:; the load stubs are closed by: [^)]*call module:node:fs\.existsSync[^)]*)?\)/, /set at load, and loading asked the world \(settings\.ts:12; loading: call module:node:fs\.existsSync/); // (lane w9do) rule 1 appends what closed the load stubs; the observed form's text is cut before the closing parenthesis
+    const ok = v.ok, c = { reason: v.text };
     return { ok, detail: c?.reason?.slice(0, 160) ?? 'a test was proposed' };
   }],
   [null, 'two runs of the writer on a load-stubbed unit are byte-equal (userForm; targetOf)', () => {
@@ -703,9 +712,9 @@ const checks = [
     return { ok, detail: t ? `cases ${t.cases}, check ${JSON.stringify(t.check)}, surfaces ${JSON.stringify(t.world.surfaces)}` : coverageTest(r)?.reason ?? reachReason(r) ?? 'no record' };
   }],
   ['w9do-load-reasons', 'a constant os.homedir() set at load, read behind another reach entry: the refusal names the call that closed the load stubs (home.ts dataFile)', (m) => {
-    const r = onAnswers('dataFile', 'home.ts', m); const c = coverageTest(r);
-    const ok = !proposed(r) && /the load stubs are closed by: call module:node:os\.homedir/.test(c?.reason ?? '') && (c?.surfaces ?? []).some((x) => x.includes('the load stubs are closed by: call module:node:os.homedir'));
-    return { ok, detail: c?.reason ?? 'no record' };
+    const r = onAnswers('dataFile', 'home.ts', m); const c = coverageTest(r), v = refusedOrObserved(r, /the load stubs are closed by: call module:node:os\.homedir/);
+    const ok = v.ok && (proposed(r) || (c?.surfaces ?? []).some((x) => x.includes('the load stubs are closed by: call module:node:os.homedir'))); // the refusal form also names the surface in its surfaces list
+    return { ok, detail: v.text };
   }],
   // (lane w9dn) a JavaScript unit is imported with its extension
   ['w9dn-js-import', 'a function unit in a .mjs file: the proposed test imports it as ./plain.mjs and passes the self-check (plain.mjs clamp)', (m) => {
