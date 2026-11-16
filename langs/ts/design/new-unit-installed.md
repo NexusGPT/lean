@@ -43,3 +43,25 @@ for it: the written test imports the real package.
 `LEAN_BREAK=new-unit-installed`: every declared package is the recording fake on the new-unit path, as before. Test:
 `tests/new-unit-installed.mjs` (3 checks; 2 fail under `--break`: the load stop returns and the written test mocks the
 package with a handle).
+
+## The record rule: a package's value is not walked by the drive route search
+
+Measured (LEAN_RUNNER_DEBUG, the child profiled from a worker thread) on a new hook that returns a schema built by an
+installed validation package: with the rule above and nothing more, the candidate runner ran until its CPU bound on
+every n (216 s at n 10). 16 to 17 s of every 20 s sampled was handedDraws `find`: 2,229,650 searches and 1,062,839,185
+queue steps. No call reached its own 2000 ms bound. The package gives each instance its own methods. Each of them
+escapes in the outcome's render and is driven, and each drive returns a new instance. Each drive's route search
+walked the outcome and every earlier drive's result, up to 2,000 objects each, so the cost was drives x results x
+nodes.
+
+The rule: a value whose prototype chain holds the prototype of a function the admitted package exported is the
+package's (its own export, or a member of an exported object two levels deep, read as a consumer reads it, a
+re-export's getter included). The route search does not walk into it: a function it holds keeps lean's drawn
+arguments, as a function found nowhere does. A plain object the package returns is not marked and is walked as before.
+Same switch (LEAN_BREAK=new-unit-installed: nothing is admitted, so nothing is marked).
+
+Check: tests/new-unit-installed.mjs check 4 (a package class with 20 per-instance methods, each returning a new
+instance with 2,000 objects): NEW in 14 s; on b0b415061b ASK runner-bound after 216 s of CPU.
+
+Open: render and the escapes (exec/fake.mjs) still walk such a value to its depth bound; the record of a package value
+by its provenance (package, export or call, ordinal) needs that file.

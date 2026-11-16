@@ -27,6 +27,21 @@ const said = JSON.stringify({ verdict: v?.verdict ?? null, stops: stops.slice(0,
 ok(v && v.verdict === 'NEW', `the unit is read as new code (${said})`);
 ok(v && !/asked the world|read without a trap|reached the world/.test(stops), `no stop names the package's load as the world's: the schema is the install's own value (${said})`);
 ok(/keys: 2/.test(test) && !/vi\.mock\(["']tinyschema/.test(test), `the written test asserts what the installed package computes and mocks no module of it (${said})`);
+// (the record rule) a package whose class gives each instance its own methods, each returning a new instance with a
+// large graph: the drives of those methods are found nowhere by a walk into the package's values, so the run ends
+// within its bound; before the rule every drive's route search walked the outcome and every earlier drive's result
+put('node_modules/biggraph/package.json', JSON.stringify({ name: 'biggraph', main: 'index.js', types: 'index.d.ts' }));
+put('node_modules/biggraph/index.js', "const rows = (n) => { const out = []; for (let i = 0; i < n; i++) out.push({ i, leaf: { v: i } }); return out; };\nconst NAMES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't'];\nclass Schema { constructor(def) { this.def = def; for (const m of NAMES) this[m] = (x) => new Schema({ of: m, x: typeof x === 'number' ? x : 0, rows: rows(1000) }); } }\nexports.Schema = Schema;\nexports.schema = () => new Schema({ rows: rows(1000) });\n");
+put('node_modules/biggraph/index.d.ts', 'export declare class Schema { def: unknown; [m: string]: unknown }\nexport declare function schema(): Schema;\n');
+put('src/graph.ts', "import { schema } from 'biggraph';\nconst s = schema();\nexport function build(n: number): { s: unknown; n: number } {\n  return { s, n: n + 1 };\n}\n");
+put('src/graph-parent.ts', 'export const other = 1;\n');
+const out2 = path.join(root, 'v2.json');
+const t0 = Date.now();
+const r2 = spawnSync('node', [path.join(here, '..', 'check.mjs'), '--parent', path.join(root, 'src/graph-parent.ts'), '--candidate', path.join(root, 'src/graph.ts'), '--unit', 'build', '--n', '10', '--seed', '1', '--dafny-seconds', '5', '--out', out2], { env, cwd: root, encoding: 'utf8', maxBuffer: 1 << 26, timeout: 600000 });
+let v2 = null; try { v2 = JSON.parse(fs.readFileSync(out2, 'utf8')); } catch { v2 = null; }
+const said2 = JSON.stringify({ verdict: v2?.verdict ?? null, reason: String(v2?.reason ?? '').slice(0, 200), seconds: Math.round((Date.now() - t0) / 1000), stderr: String(r2.stderr ?? '').slice(-200) });
+ok(v2 && v2.verdict === 'NEW' && !/runner-bound/.test(String(v2.reason ?? '')), `a unit that returns an installed package's value with per-instance methods is decided within its bound (${said2})`);
+console.log(`graph unit: ${said2}`);
 fs.rmSync(root, { recursive: true, force: true });
 if (failed) { console.log(`new-unit-installed: ${failed} check(s) failed`); process.exit(1); }
-console.log('new-unit-installed: 3 checks pass');
+console.log('new-unit-installed: 4 checks pass');

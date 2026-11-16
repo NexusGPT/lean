@@ -493,7 +493,7 @@ export function handedDraws(env, handedParams, { standIns = false } = {}) {
     while (queue.length) {
       const [v, at, holder] = queue.shift();
       if (v === fn) return { route: at, holder };
-      if (!v || typeof v !== 'object' || v.__isFake || seen.has(v) || at.length - base.length > 6 || seen.size > 2000) continue;
+      if (!v || typeof v !== 'object' || v.__isFake || seen.has(v) || packageValue(v) || at.length - base.length > 6 || seen.size > 2000) continue;
       seen.add(v);
       if (Array.isArray(v)) { v.forEach((x, i) => queue.push([x, [...at, i], v])); continue; }
       let keys; try { keys = Object.keys(v); } catch { continue; }
@@ -506,6 +506,31 @@ export function handedDraws(env, handedParams, { standIns = false } = {}) {
   env.handedAt = (fn) => { const r = locate(fn); return r ? { params: handedParams(r.route, fn), holder: r.holder } : null; }; // (lane hs-fn-drive) the function itself: a route typed Function or any reads its declaration by it
   env.driveResults = new Map(); // (lane hs-builder-callbacks) per driven function, whether each call's value holds a class instance (drivesOf `instances`)
   env.handedResult = (fn, value) => { const list = env.driveResults.get(fn) ?? []; list.push(holdsInstance(value)); env.driveResults.set(fn, list); const r = routes.get(fn); if (r && value && (typeof value === 'object' || typeof value === 'function')) results.push({ value, route: [...r.route, HANDED_CALL] }); };
+}
+// (lane m-hard-ask, design/new-unit-installed.md, the record rule) an admitted package's value is the package's: the
+// route search of a handed-out function (handedDraws `find`) does not walk into it. A value is the package's when its
+// prototype chain holds the prototype of a function the package exported (its own export, or a member of an exported
+// object, two levels deep, read as a consumer reads it: a re-export's getter included): a class's instance, a builder's product. A package that gives each instance its own bound
+// methods made every drive's route search walk the whole graph of the outcome and of every earlier drive's result
+// (drives x results x nodes: 1.06 billion queue steps on one unit). A plain object the package returns is not marked
+// and is walked as before. LEAN_BREAK=new-unit-installed: no package is admitted, so nothing is marked
+const packageProtos = new WeakSet(); let packageMarked = false;
+function notePackageClasses(value) {
+  const seen = new Set();
+  const visit = (v, depth) => {
+    if (!v || (typeof v !== 'object' && typeof v !== 'function') || seen.has(v) || depth > 2 || seen.size > 5000) return;
+    seen.add(v);
+    if (typeof v === 'function') { let p = null; try { p = Object.hasOwn(v, 'prototype') ? v.prototype : null; } catch { p = null; } if (p && typeof p === 'object') { packageProtos.add(p); packageMarked = true; } }
+    let keys; try { keys = Object.keys(v); } catch { return; }
+    for (const k of keys) { let x; try { x = v[k]; } catch { continue; } visit(x, depth + 1); } // an export's own enumerable members, a re-export's getter included (a compiled `export *` is one)
+  };
+  visit(value, 0);
+}
+function packageValue(v) {
+  if (!packageMarked) return false;
+  let p; try { p = Object.getPrototypeOf(v); } catch { return false; }
+  for (let i = 0; p && i < 16; i++) { if (packageProtos.has(p)) return true; try { p = Object.getPrototypeOf(p); } catch { return false; } }
+  return false;
 }
 const STAND_IN_PROBE = Object.freeze({ __isFake: true });
 const standInOnly = (sp) => !!sp && member(sp, STAND_IN_PROBE, {}, { side: 'input', standIn: true }) === 'yes' && member(sp, STAND_IN_PROBE, {}, { side: 'input' }) !== 'yes';
@@ -753,7 +778,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
     let value = null;
     try { process.env.LEAN_INSTALLED_PACKAGES = '1'; value = installedModule(env, specifier); } finally { if (was === undefined) delete process.env.LEAN_INSTALLED_PACKAGES; else process.env.LEAN_INSTALLED_PACKAGES = was; }
     if (value === null || value === undefined) return null;
-    realNames.add(specifier); kinds.set(specifier, 'installed');
+    realNames.add(specifier); kinds.set(specifier, 'installed'); notePackageClasses(value);
     noteWorld(env, 'package', specifier, 'load', 'installed');
     const def = value && typeof value === 'object' && value.__esModule && 'default' in value ? value.default : value;
     const keys = [...new Set(['default', ...names])];
