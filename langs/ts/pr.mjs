@@ -1351,6 +1351,9 @@ async function prWorker(opts) {
         if (row.certificate && !caller && typed.get(rel) && !row.certificate.typed) row.certificate.typed = typed.get(rel);
         if (row.certificate?.values) { const read = valuesRead(row.certificate.values); row.certificate.values = { ...row.certificate.values, file: read.file, from: read.from }; } // the project's file by its name in the checkout, never the temporary copy of a head ref
         if (!caller) row.editIds = rows[index].editIds;
+        // (lane r3-late, design/late-after-run.md) an error that escaped after the unit's run is on its row: it fired after the
+        // run's last observation, so it changed nothing the run observed and the verdict stands; the row says so in its words
+        { const late = row.certificate?.lanes?.B?.bound?.lateAfterRun; if (Array.isArray(late) && late.length && !broken('late-after-run')) row.late = { after: 'run', errors: late.slice(0, 3), effect: 'it fired after the run\'s last observation: it changed nothing the run observed' }; }
         if (!caller && entry.movedFrom) row.movedFrom = entry.movedFrom; // (rule M) its parent is the unit it moved from
         const named = (text) => checkoutNamed(text, rel);
         row.reason = named(row.reason);
@@ -1639,6 +1642,7 @@ export function markdown(allRows, base, head) {
         note += `; ${file}:${site.start}${label ? ' [' + label + ']' : ''}`;
       }
     }
+    if (r.late?.errors?.length) note += `${note ? '; ' : ''}late error after the run (${r.late.effect}): ${String(r.late.errors[0]).slice(0, 160)}`.replace(/\|/g, '/'); // (lane r3-late)
     // Rendering never mutates the durable result.
     lines.push(`| ${r.file} | ${unitCell(r.unit)} (${r.lines[0]}-${r.lines[1]}) | **${r.verdict ?? ''}** | ${r.coverage ?? ''} | ${r.laneB ?? ''} | ${r.laneA ?? ''}${r.opaque ? ` (opaque ${r.opaque})` : ''} | ${note} |`);  }
   const patched = rows.filter((r) => r.verdict === 'WITNESS' && r.witness?.patch?.length); // a front-end WITNESS: the first three ops of its patch, one per line

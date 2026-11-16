@@ -1901,8 +1901,15 @@ async function warmCompile(side, root) {
   coldLoads.set(key, paid);
   return paid;
 }
+// (lane r3-late, design/late-after-run.md) a process that hosts unit runs (the lane B worker, the new-unit child) and has
+// ended one: an error that escapes after it (a dangling promise of the unit's, or of lean's own code around it) is that
+// unit's, kept and handed back with its result (takeAfterRunErrors), never the side's crash. A process that ran no unit
+// (an importer, the command's own load) exits as before. LEAN_BREAK=late-after-run: exit 1, as before
+let unitsRan = 0;
+const afterRunErrors = [];
+export const takeAfterRunErrors = () => afterRunErrors.splice(0);
 let runsInFlight = 0; // unit runs in this process (runPairInProcess): an error that escapes one of them is the unit's
-const lateHook = (kind) => (e) => { if (runsInFlight > 0) { lateErrors.push(String(e && e.message || e)); return; } process.stderr.write(`lean: ${kind} outside a unit run: ${e && e.stack ? e.stack : String(e)}\n`); process.exit(1); }; // outside a run the error is the importing script's own: printed, exit 1, never swallowed
+const lateHook = (kind) => (e) => { if (runsInFlight > 0) { lateErrors.push(String(e && e.message || e)); return; } if (unitsRan > 0 && !broken('late-after-run')) { const m = `${kind} after the unit's run: ${e && e.stack ? String(e.stack).split('\n').slice(0, 3).join(' | ') : String(e)}`.slice(0, 400); afterRunErrors.push(m); process.stderr.write(`lean: ${m} (kept as the unit's late error)\n`); return; } process.stderr.write(`lean: ${kind} outside a unit run: ${e && e.stack ? e.stack : String(e)}\n`); process.exit(1); }; // outside a run the error is the importing script's own: printed, exit 1, never swallowed
 if (!globalThis.__leanLateHooks) { globalThis.__leanLateHooks = true; process.on('unhandledRejection', lateHook('unhandled rejection')); process.on('uncaughtException', lateHook('uncaught exception')); }
 export async function observe(side, spec, args, ms) {
   try { return await observeWindow(side, spec, args, ms); }
@@ -2559,8 +2566,8 @@ export async function runPair(opts) {
 // escape after it returned (a fire-and-forget promise that rejects) is the unit's, a late-error record, as in a paired run;
 // before, the child's late hooks took it for lean's own and exited 1 (`candidate runner exited 1: `, n8n#41805's
 // recover, whose swapped await left the recovery promise unawaited). LEAN_BREAK=w9bb-runner-late-errors: not counted
-export async function inUnitRun(f) { const on = !broken('w9bb-runner-late-errors'); if (on) runsInFlight++; try { return await f(); } finally { if (on) runsInFlight--; } }
-export async function runPairInProcess(opts) { runsInFlight++; let r = null; traceStart(); try { return r = await runPairInFlight(opts); } finally { runsInFlight--; traceEnd(opts.unit, r?.verdict ?? null); } } // a unit run in flight: the late hooks record what escapes it
+export async function inUnitRun(f) { const on = !broken('w9bb-runner-late-errors'); if (on) runsInFlight++; try { return await f(); } finally { if (on) runsInFlight--; unitsRan++; } }
+export async function runPairInProcess(opts) { runsInFlight++; let r = null; traceStart(); try { return r = await runPairInFlight(opts); } finally { runsInFlight--; unitsRan++; traceEnd(opts.unit, r?.verdict ?? null); } } // a unit run in flight: the late hooks record what escapes it
 async function runPairInFlight(opts) {
   readLoadFactor();
   realPaths.clear(); relatives.clear(); // (lane hs-unit-load) the loader's disk answers are one unit run's
