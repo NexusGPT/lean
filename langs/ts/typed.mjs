@@ -332,6 +332,7 @@ export function typedReading({ root, changes, project = true, wanted = null, ove
         let reach;
         if (broken('w1f-closure')) reach = new Set([c.abs]);
         else if ((c.parent === null ? sides.slice(1) : sides).some((sf) => !sf || declaresGlobals(sf))) reach = new Set(all); // an added file: its head side alone
+        else if (!broken('typed-reach-by-name') && (reach = byNameReach(c, parent, head, by))) { /* (lane r3-outside, typed-reach-by-name) the files that read a changed name */ }
         else {
           reach = new Set([c.abs]);
           const queue = [c.abs];
@@ -354,7 +355,7 @@ export function typedReading({ root, changes, project = true, wanted = null, ove
           options: { module: options.module ?? null, target: options.target ?? null, emitDecoratorMetadata: !!options.emitDecoratorMetadata, isolatedModules: !!options.isolatedModules, verbatimModuleSyntax: !!options.verbatimModuleSyntax },
           ...(breakList().some((b) => b.startsWith('w1f-')) ? { broken: breakList().filter((b) => b.startsWith('w1f-')).join(',') } : {}),
         });
-        memAt('file', { rel: c.rel, files: files.length, emitted: memo.size });
+        memAt('file', { rel: c.rel, files: files.length, emitted: memo.size, ...(process.env.LEAN_MEM_TRACE ? { read: files.map((f) => path.relative(root, f).split(path.sep).join('/')) } : {}) }); // (lane r3-outside) the files read, for the reach's proof
         if (differs.length && (c.units?.length || c.reverts) && !broken('w1f-emit')) {
           const units = {};
           // (the lead, design/typed-share.md) the reading goes first to what only it can decide: a unit given by its own text
@@ -473,6 +474,184 @@ function expandReach(queue, by, reach) {
   return reach;
 }
 
+// (lane r3-outside, design/typed-reach-by-name.md) the reach of a changed file read by name: the changed file and every
+// file that reads a changed name of it, through any chain of imports and re-exports, on either version. Another file's
+// emit reads a module's types only through a name it imports from that module (a const enum's value inlined, an import
+// kept or elided by what the name is, decorator metadata naming a type's runtime constructor), and a name's type is
+// built from the names its declaration's text holds. So a name is changed when the text of what declares it differs
+// (a declaration, an import binding, an export-list entry), and, in any file, when a top-level declaration's text holds
+// a changed name (a type alias over a changed class, an interface whose member is typed with it): the changed names
+// pass from file to file, and a file is read when it binds one. A decorated parameter typed through an alias of a
+// changed class therefore stays in: the alias's name is changed in its own file, and the decorated file imports it.
+// A file that takes a module whole is read and passes every name on: a namespace import, `import x = require`,
+// `export *`, `export * as`, a side-effect import (read, binding nothing), and any import the declarations above do not
+// show (`import()`, `typeof import()`, require, a reference: the file is read and every name it exports is changed).
+// The whole importer closure is kept (null: expandReach) when the names cannot be told: a JavaScript or CommonJS
+// changed file, an `export =` on a side, a changed `export *` list, or a changed name whose symbol also has a
+// declaration in another file (a module augmentation, a merge). A changed file that declares globals is read whole
+// before this (declaresGlobals). Each file is expanded through every side's importers (typed-reach-both-sides).
+// A const enum is covered by name: a use names the enum through an import or a re-export chain. Import elision (a name
+// that turns from a value into a type) is covered: the file that imports the name binds it.
+// LEAN_BREAK=typed-reach-by-name: the whole importer closure, as before (tests/typed-reach-by-name.mjs)
+const EVERY = '*'; // every name a module exports
+const JS_FILE = /\.[cm]?jsx?$/i;
+const moduleModels = new WeakMap();
+// what a side's file declares, binds and exports, by top-level statement
+function moduleModel(sf) {
+  if (moduleModels.has(sf)) return moduleModels.get(sf);
+  const m = { keys: new Map(), stmts: [], exported: new Map(), imports: [], reexports: [], exportEquals: false, stars: [], named: [] };
+  const key = (k, text) => m.keys.set(k, (m.keys.has(k) ? m.keys.get(k) + '\n' : '') + text);
+  const idsOf = (n) => { const out = new Set(); const w = (x) => { if (ts.isIdentifier(x)) out.add(x.text); ts.forEachChild(x, w); }; w(n); return out; };
+  const bind = (n, out) => { if (!n) return; if (ts.isIdentifier(n)) out.push(n.text); else if (ts.isObjectBindingPattern(n) || ts.isArrayBindingPattern(n)) for (const e of n.elements) if (!ts.isOmittedExpression(e)) bind(e.name, out); };
+  for (const st of sf.statements) {
+    const text = st.getText(sf);
+    if (ts.isImportDeclaration(st)) {
+      const spec = ts.isStringLiteral(st.moduleSpecifier) ? st.moduleSpecifier.text : null; if (spec === null) continue;
+      const cl = st.importClause, t = cl?.isTypeOnly ? 'type ' : '';
+      if (!cl) { m.imports.push({ spec, kind: 'side' }); continue; }
+      if (cl.name) { m.imports.push({ spec, kind: 'named', local: cl.name.text, imported: 'default' }); key(cl.name.text, `import ${t}default from ${spec}`); }
+      const nb = cl.namedBindings;
+      if (nb && ts.isNamespaceImport(nb)) { m.imports.push({ spec, kind: 'whole', local: nb.name.text }); key(nb.name.text, `import ${t}* from ${spec}`); }
+      if (nb && ts.isNamedImports(nb)) for (const e of nb.elements) { const imported = (e.propertyName ?? e.name).text; m.imports.push({ spec, kind: 'named', local: e.name.text, imported }); key(e.name.text, `import ${t}${e.isTypeOnly ? 'type ' : ''}${imported} from ${spec}`); }
+      continue;
+    }
+    if (ts.isImportEqualsDeclaration(st)) {
+      const r = st.moduleReference;
+      if (ts.isExternalModuleReference(r) && ts.isStringLiteral(r.expression)) m.imports.push({ spec: r.expression.text, kind: 'whole', local: st.name.text });
+      else m.stmts.push({ names: [st.name.text], ids: idsOf(r) }); // `import x = N.y`: an alias of a name of the file's scope
+      key(st.name.text, text); continue;
+    }
+    if (ts.isExportDeclaration(st)) {
+      const spec = st.moduleSpecifier && ts.isStringLiteral(st.moduleSpecifier) ? st.moduleSpecifier.text : null, t = st.isTypeOnly ? 'type ' : '';
+      if (!st.exportClause) { if (spec !== null) { m.reexports.push({ spec, kind: 'star' }); m.stars.push(spec); } continue; }
+      if (ts.isNamespaceExport(st.exportClause)) { const ex = st.exportClause.name.text; if (spec !== null) m.reexports.push({ spec, kind: 'whole', exported: ex }); key('export ' + ex, `${t}* from ${spec}`); continue; }
+      for (const e of st.exportClause.elements) {
+        const ex = e.name.text, local = (e.propertyName ?? e.name).text;
+        if (spec !== null) { m.reexports.push({ spec, kind: 'named', exported: ex, imported: local }); key('export ' + ex, `${t}${local} from ${spec}`); }
+        else { m.exported.set(ex, local); key('export ' + ex, `${t}${e.isTypeOnly ? 'type ' : ''}${local}`); }
+      }
+      continue;
+    }
+    if (ts.isExportAssignment(st)) {
+      if (st.isExportEquals) { m.exportEquals = true; m.stmts.push({ names: ['export='], ids: idsOf(st.expression) }); key('export=', text); }
+      else { m.stmts.push({ names: ['default'], ids: idsOf(st.expression) }); m.exported.set('default', 'default'); key('default', text); }
+      continue;
+    }
+    const names = [];
+    if (ts.isVariableStatement(st)) for (const d of st.declarationList.declarations) bind(d.name, names);
+    else if ((ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st) || ts.isInterfaceDeclaration(st) || ts.isTypeAliasDeclaration(st) || ts.isEnumDeclaration(st) || ts.isModuleDeclaration(st)) && st.name && ts.isIdentifier(st.name)) { names.push(st.name.text); m.named.push(st); }
+    const mods = ts.canHaveModifiers(st) ? ts.getModifiers(st) ?? [] : [];
+    const exp = mods.some((x) => x.kind === ts.SyntaxKind.ExportKeyword), dflt = mods.some((x) => x.kind === ts.SyntaxKind.DefaultKeyword);
+    if (dflt) { names.push('default'); m.exported.set('default', 'default'); }
+    if (exp && !dflt) for (const n of names) m.exported.set(n, n);
+    if (!names.length) continue; // a statement that declares no name (an expression, a `declare module` augmentation of another module) types no name another file imports
+    m.stmts.push({ names, ids: idsOf(st) });
+    for (const n of names) key(n, text);
+  }
+  moduleModels.set(sf, m);
+  return m;
+}
+// the names a file's text exports changed, given the local names changed in it: each top-level declaration whose text
+// holds a changed name changes the names it declares, until nothing more changes
+function exportedChanged(m, locals, exports) {
+  const L = new Set(locals);
+  for (let grew = true; grew;) { grew = false; for (const s of m.stmts) if (s.names.some((n) => !L.has(n)) && [...s.ids].some((i) => L.has(i))) { for (const n of s.names) L.add(n); grew = true; } }
+  if (L.has('export=')) return EVERY;
+  const E = new Set(exports);
+  for (const [ex, local] of m.exported) if (L.has(local)) E.add(ex);
+  return E;
+}
+const resolvers = new WeakMap();
+function resolverOf(program) {
+  if (!resolvers.has(program)) {
+    const options = program.getCompilerOptions(), cache = ts.createModuleResolutionCache(program.getCurrentDirectory(), (x) => x, options), memo = new Map();
+    resolvers.set(program, (spec, from) => { const k = from + '\0' + spec; if (!memo.has(k)) { const t = ts.resolveModuleName(spec, from, options, ts.sys, cache).resolvedModule?.resolvedFileName; memo.set(k, t ? path.resolve(t) : null); } return memo.get(k); });
+  }
+  return resolvers.get(program);
+}
+// how many of a file's imports (preProcessFile's, as importers() reads them) resolve to the target
+function importCount(program, sf, target) {
+  const resolve = resolverOf(program), info = ts.preProcessFile(sf.text, true, true);
+  let n = 0;
+  for (const s of info.importedFiles) if (resolve(s.fileName, sf.fileName) === target) n++;
+  for (const r of info.referencedFiles) if (path.resolve(path.dirname(sf.fileName), r.fileName) === target) n++;
+  return n;
+}
+// what an importer reads of a target whose changed exported names are E: { read, exports } (exports: the names it then exports changed)
+function readsOf(program, sf, target, E) {
+  const m = moduleModel(sf), resolve = resolverOf(program), every = E === EVERY, any = every || E.size > 0;
+  const has = (n) => every || E.has(n);
+  if (JS_FILE.test(sf.fileName) || sf.commonJsModuleIndicator) return { read: true, exports: EVERY }; // a JavaScript or CommonJS importer: its exports are not read by name
+  const locals = new Set(), exports = new Set(); let read = false, statics = 0, all = false;
+  for (const i of m.imports) {
+    if (resolve(i.spec, sf.fileName) !== target) continue;
+    statics++;
+    if (i.kind === 'side' || i.kind === 'whole') read = true;
+    if (i.kind === 'whole' && any) locals.add(i.local);
+    if (i.kind === 'named' && has(i.imported)) { read = true; locals.add(i.local); }
+  }
+  for (const r of m.reexports) {
+    if (resolve(r.spec, sf.fileName) !== target) continue;
+    statics++;
+    if (r.kind === 'star') { read = true; if (every) all = true; else for (const n of E) if (n !== 'default') exports.add(n); }
+    if (r.kind === 'whole') { read = true; if (any) exports.add(r.exported); }
+    if (r.kind === 'named' && has(r.imported)) { read = true; exports.add(r.exported); }
+  }
+  if (importCount(program, sf, target) > statics) return { read: true, exports: EVERY }; // an import the declarations do not show (import(), require, a reference)
+  if (!read) return { read: false };
+  return { read: true, exports: all ? EVERY : exportedChanged(m, locals, exports) };
+}
+const byNameMemo = new WeakMap(); // change -> its reach (the order and the loop read it once)
+function byNameReach(c, parent, head, by) {
+  if (!byNameMemo.has(c)) byNameMemo.set(c, byNameWalk(c, parent, head, by));
+  return byNameMemo.get(c);
+}
+function byNameWalk(c, parent, head, by) {
+  const sfs = [parent.sourceFile(c.abs), head.sourceFile(c.abs)].filter(Boolean);
+  if (JS_FILE.test(c.abs) || sfs.some((sf) => sf.commonJsModuleIndicator)) return null;
+  const models = sfs.map(moduleModel);
+  if (models.some((m) => m.exportEquals)) return null;
+  if (models.length === 2 && models[0].stars.slice().sort().join('\n') !== models[1].stars.slice().sort().join('\n')) return null;
+  // the changed file's own changed names: between the versions, and between the head and each unit's text put back
+  const texts = []; if (c.parent !== null && c.head !== null) texts.push(c.parent);
+  for (const t of c.parent === null ? Object.values(c.reverts ?? {}).filter((x) => typeof x === 'string') : unitTexts(c).map(([, x]) => x)) texts.push(t);
+  const hm = moduleModel(head.sourceFile(c.abs) ?? sfs[0]);
+  const changed = new Set();
+  for (const t of texts) {
+    const om = moduleModel(ts.createSourceFile(c.abs, t, ts.ScriptTarget.Latest, true));
+    if (om.exportEquals || om.stars.slice().sort().join('\n') !== hm.stars.slice().sort().join('\n')) return null;
+    for (const k of new Set([...om.keys.keys(), ...hm.keys.keys()])) if (om.keys.get(k) !== hm.keys.get(k)) changed.add(k);
+  }
+  // a changed name whose symbol has a declaration in another file (a module augmentation, a merge): every importer
+  for (const [side, sf] of [[parent, parent.sourceFile(c.abs)], [head, head.sourceFile(c.abs)]]) {
+    if (!sf) continue;
+    const checker = side.program.getTypeChecker();
+    for (const st of moduleModel(sf).named) if (changed.has(st.name.text)) {
+      const sym = checker.getSymbolAtLocation(st.name);
+      if (sym?.declarations?.some((d) => path.resolve(d.getSourceFile().fileName) !== c.abs)) return null;
+    }
+  }
+  const locals = [...changed].filter((k) => !k.startsWith('export ')), exports = [...changed].filter((k) => k.startsWith('export ')).map((k) => k.slice(7));
+  const E0 = new Set(); for (const m of models) { const e = exportedChanged(m, locals, exports); if (e === EVERY) return null; for (const n of e) E0.add(n); }
+  const names = new Map([[c.abs, E0]]), reach = new Set([c.abs]), queue = [c.abs];
+  const sidesOf = [[head, by[0]], [parent, by[1]]];
+  while (queue.length) {
+    const t = queue.shift(), E = names.get(t);
+    for (const [side, g] of sidesOf) for (const imp of g.get(t) ?? []) {
+      const sf = side.sourceFile(imp); if (!sf) continue;
+      const r = readsOf(side.program, sf, t, E);
+      if (!r.read) continue;
+      reach.add(imp);
+      const was = names.get(imp);
+      if (was === EVERY) continue;
+      if (r.exports === EVERY) { names.set(imp, EVERY); queue.push(imp); continue; }
+      const next = new Set(was ?? []); for (const n of r.exports) next.add(n);
+      if (next.size > (was?.size ?? 0)) { names.set(imp, next); queue.push(imp); } // a file whose exports hold no changed name passes nothing on
+    }
+  }
+  return reach;
+}
+
 // (lane r3-outside, design/typed-smallest-reach.md) the order a group's pending files are read in: by the size of the
 // importer closure each one's reading emits (the reach the loop below computes, computed the same way here), smallest
 // first, ties in the order they came. A file a thousand files import costs its reading minutes (n8n#42275:
@@ -483,6 +662,8 @@ function reachSizeOf(c, parent, head, by, all) {
   if (broken('w1f-closure')) return 1;
   const sides = [parent.sourceFile(c.abs), head.sourceFile(c.abs)];
   if ((c.parent === null ? sides.slice(1) : sides).some((sf) => !sf || declaresGlobals(sf))) return Infinity;
+  const named = broken('typed-reach-by-name') ? null : byNameReach(c, parent, head, by); // (lane r3-outside) the reach the loop reads
+  if (named) return [...named].filter((f) => all.has(f) || f === c.abs).length;
   const reach = new Set([c.abs]);
   const queue = [c.abs];
   expandReach(queue, by, reach);
