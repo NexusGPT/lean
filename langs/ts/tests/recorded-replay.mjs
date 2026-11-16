@@ -15,6 +15,8 @@
 //   pair      the pair path (a caller's row): the private helper changed, its exported caller's recorded call replayed
 //             on both versions finds the difference no draw reaches (WITNESS on input 30; red under LEAN_BREAK=
 //             recorded-replay and recorded-calls)
+//   pair-buffer the pair path on a receiver: the recorded construction and earlier calls replayed in order on each side's
+//             own instance; the changed header read differs (WITNESS on input 30; red under LEAN_BREAK=recorded-sequence)
 //   additive  a calls file that names none of the unit's calls leaves the proposed test as with no file
 //   reader    recorded.mjs in process: the order per receiver, the calls a nested one was made inside, the module match
 //   node langs/ts/tests/recorded-replay.mjs            every check green
@@ -34,9 +36,9 @@ function lean(file, unit, calls, mechanism = null) {
   const r = spawnSync('node', [path.join(here, '..', 'check.mjs'), '--candidate', path.join(fx, file), '--unit', unit, '--n', '24', '--no-project', '--json', ...(calls ? ['--recorded', path.join(fx, calls)] : [])], { encoding: 'utf8', env, maxBuffer: 1 << 26 });
   try { return JSON.parse(r.stdout); } catch { return { verdict: `unparsed (exit ${r.status})`, stderr: String(r.stderr).slice(-300) }; }
 }
-function pair(mechanism) {
-  const d = path.join(fx, 'pair'), env = { ...process.env, LC_ALL: 'en_US.UTF-8' }; delete env.LEAN_RECORDED_CALLS; if (mechanism) env.LEAN_BREAK = mechanism; else delete env.LEAN_BREAK;
-  const r = spawnSync('node', [path.join(here, '..', 'check.mjs'), '--parent', path.join(d, 'parent.ts'), '--candidate', path.join(d, 'candidate.ts'), '--unit', 'contentLengthOf', '--n', '30', '--no-project', '--json', '--recorded', path.join(d, 'calls.json')], { encoding: 'utf8', env, maxBuffer: 1 << 26 });
+function pair(mechanism, dir = 'pair', unit = 'contentLengthOf') {
+  const d = path.join(fx, dir), env = { ...process.env, LC_ALL: 'en_US.UTF-8' }; delete env.LEAN_RECORDED_CALLS; if (mechanism) env.LEAN_BREAK = mechanism; else delete env.LEAN_BREAK;
+  const r = spawnSync('node', [path.join(here, '..', 'check.mjs'), '--parent', path.join(d, 'parent.ts'), '--candidate', path.join(d, 'candidate.ts'), '--unit', unit, '--n', '30', '--no-project', '--json', '--recorded', path.join(d, 'calls.json')], { encoding: 'utf8', env, maxBuffer: 1 << 26 });
   try { return JSON.parse(r.stdout); } catch { return { verdict: `unparsed (exit ${r.status})` }; }
 }
 const proposed = (r) => (r.certificate?.newUnit?.records ?? []).find((x) => x.kind === 'new:proposed-test') ?? null;
@@ -49,6 +51,7 @@ const CHECKS = [
   ['buffer', ['recorded-sequence', 'recorded-replay'], (m) => { const t = proposed(lean('buffer.ts', 'MessageBuffer.tryReadHeaders', 'buffer.calls.json', m)); return { ok: !!t && reachedOf(t) >= 13, got: t ? `reached ${reachedOf(t)} of ${t.statements.listed}` : 'no proposed test' }; }],
   ['entries', ['recorded-identity', 'recorded-replay'], (m) => { const t = proposed(lean('entries.ts', 'VertexArrays.release', 'entries.calls.json', m)); return { ok: !!t && (t.statements?.lines ?? []).includes(15) && reachedOf(t) >= 6 && /const s100 = /.test(t.text ?? ''), got: t ? `reached ${reachedOf(t)} of ${t.statements.listed}` : 'no proposed test' }; }],
   ['observed', ['recorded-observe', 'recorded-replay'], (m) => { const r = lean(path.join('observed', 'src', 'headers.ts'), 'readContentLength', null, m), t = proposed(r), o = r.certificate?.lanes?.B?.bound?.observed; return { ok: !!t && reachedOf(t) === 12 && o?.calls === 1, got: t ? `reached ${reachedOf(t)} of ${t.statements.listed}, observed ${JSON.stringify(o ?? null)}` : `no proposed test (${r.verdict})` }; }],
+  ['pair-buffer', ['recorded-sequence', 'recorded-replay'], (m) => { const r = pair(m, 'pair-buffer', 'MessageBuffer.tryReadHeaders'), b = r.certificate?.lanes?.B ?? {}, w = (b.witnesses ?? [])[0]; return { ok: r.verdict === 'WITNESS' && w?.input === 30, got: `${r.verdict}, witness input ${w?.input ?? null}` }; }],
   ['pair', ['recorded-replay', 'recorded-calls'], (m) => { const r = pair(m), b = r.certificate?.lanes?.B ?? {}, w = (b.witnesses ?? [])[0]; return { ok: r.verdict === 'WITNESS' && w?.input === 30 && b.bound?.observed?.found?.recorded === 1 && b.bound?.observed?.inputs?.[0]?.file === 'through.test.ts', got: `${r.verdict}, witness input ${w?.input ?? null}, recorded ${b.bound?.observed?.found?.recorded ?? null}, file ${b.bound?.observed?.inputs?.[0]?.file ?? null}` }; }],
 ];
 for (const [name, breaks, run] of CHECKS) {

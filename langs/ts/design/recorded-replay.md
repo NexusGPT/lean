@@ -42,7 +42,9 @@ One form, one reader, every place that draws a unit's calls.
   printed twice is one binding of the test (`const s100 = ...`).
 - **The pair path.** observePhase reads the file's calls of the unit in place of its own observation
   (`bound.observed.recorded`). A caller's row (pr.mjs) runs both versions of the caller on them, and the callee's lines
-  are its targets.
+  are its targets. For a method whose construction is recorded, each side's own class builds the receiver, and the
+  receiver takes its earlier calls in order (run.mjs recordedReceiver). The unit is then called on that receiver in
+  place of pickUnit's proxy.
 
 - **Lean's own observation, for new units.** With no recorded call of the unit in the file, a new unit runs lean's own
   observation of the tests that reach its module (observed.mjs observeCalls), as the pair path's late phase does. It runs
@@ -58,12 +60,12 @@ One form, one reader, every place that draws a unit's calls.
 | A receiver's state comes from its recorded construction and its earlier calls | buffer: 13 of 14 (2 without) | recorded-sequence, recorded-replay |
 | One object per `$id`, bound once in the test | entries: the delete reached, the test passes | recorded-identity, recorded-replay |
 | With no file, lean's own observation of the module's test gives the case | observed: 12 of 12 | recorded-observe, recorded-replay |
+| Both versions build the receiver from its recorded construction and its earlier calls | pair-buffer: WITNESS on input 30 (PASS-bounded without) | recorded-sequence, recorded-replay |
 | Both versions run the caller on its recorded call | pair: WITNESS on input 30 (PASS-bounded without) | recorded-replay, recorded-calls |
 | A file with none of the unit's calls changes nothing | additive | none |
 
 ## Limits
 
-- The pair path replays a receiver's recorded fields, not its earlier calls (pickUnit's receiver is lean's proxy).
 - A recorded case is no start of the writer's reach search.
 - The writer prints a typed array (Uint8Array) as a plain object (fake.mjs render). The fixtures hold bytes as
   `number[]`.
