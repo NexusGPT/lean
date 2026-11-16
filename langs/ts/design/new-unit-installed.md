@@ -203,3 +203,6 @@ measured on cline#13974 resolveTraceSamplingKey, 305 s user against 367 s, the r
 A property of the global object that the program's own code assigns (a loaded program file holds <expr>.NAME = or
 <expr>[NAME] =) and the runtime does not define is program state, on both paths: undefined until written
 (exec/bridge.mjs bridgeGlobal). tests/global-program-state.mjs.
+
+The unset rule holds at load only (a read inside a call stays a drawn input the test may set). tests/new-unit-test.mjs rows
+that restate drawn variables read at load run with the switch off.
