@@ -772,12 +772,39 @@ const allocationStop = (what, n) => { throw new BudgetError(`an allocation of ${
 let hostGuarded = false;
 function guardHostBuiltins() {
   if (hostGuarded) return; hostGuarded = true; const L = ALLOCATION_BOUND;
+  if (!broken('allocation-guard-reads')) return guardHostReadOnce(L);
   const put = (o, k, f) => { if (o[k] && o[k][ALLOCATION_MARK]) return; Object.defineProperty(f, ALLOCATION_MARK, { value: true }); Object.defineProperty(o, k, { value: f, writable: true, configurable: true, enumerable: false }); };
   const from = Array.from; put(Array, 'from', { from(a, ...r) { if (a != null && typeof a === 'object' && typeof a[Symbol.iterator] !== 'function' && Number(a.length) > L) allocationStop('Array.from', Number(a.length)); return from.call(this, a, ...r); } }.from);
   const fill = Array.prototype.fill; put(Array.prototype, 'fill', { fill(...a) { if (this != null && Number(this.length) > L) allocationStop('Array.prototype.fill', Number(this.length)); return fill.apply(this, a); } }.fill);
   const repeat = String.prototype.repeat; put(String.prototype, 'repeat', { repeat(c) { const n = String(this).length * Number(c); if (n > L) allocationStop('String.prototype.repeat', n); return repeat.call(this, c); } }.repeat);
   for (const k of ['padStart', 'padEnd']) { const f = String.prototype[k]; put(String.prototype, k, { [k](n, ...r) { if (Number(n) > L) allocationStop('String.prototype.' + k, Number(n)); return f.call(this, n, ...r); } }[k]); }
 }
+// (lane m-speed, design/allocation-guard-once.md "reads") the guard must not change what the code observes: each wrapper
+// reads each argument once, in the native's order, and hands the native the value it read. A length is read from its data
+// property (never a getter, never through a proxy's traps: a lean fake is a proxy). nodejs#66159~h1/~h3: the wrapper
+// read a repeat count twice (Number(c), then the native's ToNumber), so a fake count's valueOf answered twice per call;
+// with one wrapper per context (LEAN_BREAK=allocation-guard-once) the two sides called it a different number of times
+// and differed on an input whose code was the same on both sides (a WITNESS of the harness, not of the change).
+// LEAN_BREAK=allocation-guard-reads: the wrappers read twice, as at 34b8da4cbc
+const isProxy = createRequire(import.meta.url)('node:util').types.isProxy;
+const dataLength = (o) => { // the number in o's own or inherited `length` data property, else null (an accessor, a proxy, none)
+  if (o === null || (typeof o !== 'object' && typeof o !== 'function')) return null;
+  for (let x = o; x !== null; x = Object.getPrototypeOf(x)) { if (isProxy(x)) return null; const d = Object.getOwnPropertyDescriptor(x, 'length'); if (d) return 'value' in d && typeof d.value === 'number' ? d.value : null; }
+  return null;
+};
+const plainIterable = (o) => { // whether o has an @@iterator, read as dataLength reads a length; null when it cannot be read without code
+  for (let x = o; x !== null; x = Object.getPrototypeOf(x)) { if (isProxy(x)) return null; const d = Object.getOwnPropertyDescriptor(x, Symbol.iterator); if (d) return 'value' in d ? d.value != null : null; }
+  return false;
+};
+function guardHostReadOnce(L) {
+  const put = (o, k, f) => { if (o[k] && o[k][ALLOCATION_MARK]) return; Object.defineProperty(f, ALLOCATION_MARK, { value: true }); Object.defineProperty(o, k, { value: f, writable: true, configurable: true, enumerable: false }); };
+  const from = Array.from; put(Array, 'from', { from(a, ...r) { if (a != null && typeof a === 'object' && plainIterable(a) === false) { const n = dataLength(a); if (n !== null && n > L) allocationStop('Array.from', n); } return from.call(this, a, ...r); } }.from);
+  const fill = Array.prototype.fill; put(Array.prototype, 'fill', { fill(...a) { const n = dataLength(this); if (n !== null && n > L) allocationStop('Array.prototype.fill', n); return fill.apply(this, a); } }.fill);
+  const self = (t) => (t === null || t === undefined || typeof t === 'symbol' ? null : String(t)); // the native's ToString(this), once; null: the native throws for it
+  const repeat = String.prototype.repeat; put(String.prototype, 'repeat', { repeat(c) { const t = self(this); if (t === null) return repeat.call(this, c); const k = Number(c); if (t.length * k > L) allocationStop('String.prototype.repeat', t.length * k); return repeat.call(t, k); } }.repeat);
+  for (const k of ['padStart', 'padEnd']) { const f = String.prototype[k]; put(String.prototype, k, { [k](n, ...r) { const t = self(this); if (t === null) return f.call(this, n, ...r); const m = Number(n); if (m > L) allocationStop('String.prototype.' + k, m); return f.call(t, m, ...r); } }[k]); }
+}
+export const guardHostBuiltinsForTests = () => guardHostBuiltins(); // tests/allocation-guard-reads.mjs
 export const hostGuardedForTests = () => hostGuarded; // tests/allocation-guard-once.mjs
 const BUDGET_STOP = /^budget: (?:more than \d+ environment operations|an allocation of \d+ by \S+, past the bound of \d+)$/; // (design/budget-input.md) the environment's count (fake.mjs TRACE_GUARD) as an observation's harness words
 const harnessStop = (e) => e instanceof BudgetError || isTimeout(e) || e instanceof Suspended || e instanceof RenderLoop || e instanceof CallTimeout;
@@ -956,6 +983,12 @@ export const crumb = { phase: 'start', input: null, loading: null, side: null, t
 // a listener of the breadcrumb (worker.mjs sends each step to the process that holds the bound, so a killed run names where it was)
 let crumbListener = null;
 export const onCrumb = (f) => { crumbListener = f; };
+// (lane m-speed, design/held-witness.md) a result the unit already holds, handed to the process that holds lane B's bound
+// before an optional stage past it (the searches past a witness, the witness control): a kill at the bound then ends the
+// unit with what it held, never ASK. LEAN_BREAK=held-witness: nothing is handed, a kill reads ASK, as before
+let heldListener = null;
+export const onHeld = (f) => { heldListener = f; };
+const tellHeld = (make) => { if (!heldListener || broken('held-witness')) return; try { heldListener(make()); } catch { /* a result the channel cannot carry is not held */ } };
 const tellCrumb = () => { if (crumbListener) crumbListener({ phase: crumb.phase, input: crumb.input, side: crumb.side, loading: crumb.loading, timedOut: crumb.timedOut, contention: crumb.contention, reading: crumb.reading, programs: crumb.programs }); };
 onProgramReading((r) => { crumb.reading = r.cpuMs / 1000; crumb.programs = { built: r.programs, files: r.files, parsed: r.parsed }; tellCrumb(); }); // (lane w9ee) each program lean builds tells the process that holds the bound what it cost
 const callTimedOut = () => { crumb.timedOut++; tellCrumb(); }; // a call that hit its own bound: paid for by that bound, reported to the process that holds the unit's
@@ -2539,9 +2572,10 @@ export async function runPair(opts) {
     // unit ran. LEAN_BREAK=w9ee-reading-bound: the reading is charged to the unit, as before
     const readingSeconds = () => (broken('w9ee-reading-bound') ? 0 : reading);
     const allowance = () => seconds * contention + timedOut * callMs / 1000 + readingSeconds(); // the bound for an idle core, stretched by the unit's measured CPU slowdown, plus the budget of every call that hit its own, plus lean's own reading of the types
+    let held = null; // (lane m-speed, design/held-witness.md) the result the worker handed before an optional stage
     const killAt = (why) => {
       try { child.kill('SIGKILL'); } catch { /* already gone */ }
-      end({ verdict: 'ASK', kind: 'spin-bound', unit: opts.unit, reason: `spin-bound: lane B passed its ${why} bound of ${seconds} s per unit (--unit-seconds${contention > 1 ? `, stretched ${contention.toFixed(2)} times by the measured CPU slowdown of a shared core` : ''}${timedOut ? `, plus ${timedOut} call(s) at their own ${callMs} ms bound` : ''}${readingSeconds() >= 0.5 ? `, plus ${Math.round(readingSeconds())} s of lean's own reading of the project's types` : ''}) after ${Math.round((Date.now() - started) / 1000)} s of wall time and ${Math.round(cpuSeen)} s of CPU time; the worker was killed at ${crumbOf(last)}`, bound: { unitSeconds: seconds, cpuSeconds: Math.round(cpuSeen), wallSeconds: Math.round((Date.now() - started) / 1000), killedAt: last, n: opts.n ?? 200, seed: opts.seed ?? 1, ms: opts.ms ?? 2000 } });
+      const ask = ({ verdict: 'ASK', kind: 'spin-bound', unit: opts.unit, reason: `spin-bound: lane B passed its ${why} bound of ${seconds} s per unit (--unit-seconds${contention > 1 ? `, stretched ${contention.toFixed(2)} times by the measured CPU slowdown of a shared core` : ''}${timedOut ? `, plus ${timedOut} call(s) at their own ${callMs} ms bound` : ''}${readingSeconds() >= 0.5 ? `, plus ${Math.round(readingSeconds())} s of lean's own reading of the project's types` : ''}) after ${Math.round((Date.now() - started) / 1000)} s of wall time and ${Math.round(cpuSeen)} s of CPU time; the worker was killed at ${crumbOf(last)}`, bound: { unitSeconds: seconds, cpuSeconds: Math.round(cpuSeen), wallSeconds: Math.round((Date.now() - started) / 1000), killedAt: last, n: opts.n ?? 200, seed: opts.seed ?? 1, ms: opts.ms ?? 2000 } }); if (held && !broken('held-witness')) { end({ ...held, bound: { ...(held.bound ?? {}), stoppedPastWitness: ask.reason } }); return; } end(ask);
     };
     const wallGuard = () => setTimeout(() => killAt(psUnavailable ? 'wall-clock' : `far wall-clock guard (${FAR_GUARD} times the CPU-time)`), Math.max(0, allowance() * 1000 * (psUnavailable ? 1 : FAR_GUARD) - (Date.now() - started)));
     let timer = wallGuard();
@@ -2549,6 +2583,7 @@ export async function runPair(opts) {
       onUnavailable: () => { clearTimeout(timer); timer = setTimeout(() => killAt('wall-clock'), Math.max(0, allowance() * 1000 - (Date.now() - started))); } });
     child.on('message', (m) => {
       if (done) return; // (lane da-speed) a message read after the end re-armed the wall guard and held the process open
+      if (m && m.held) { held = m.held; return; } // (lane m-speed, design/held-witness.md) the result the worker holds before an optional stage
       if (m && m.crumb) { last = m.crumb; const c = Number(m.crumb.contention) || 1, r = Number(m.crumb.reading) || 0; if (m.crumb.timedOut > timedOut || c !== contention || r > reading) { timedOut = Math.max(timedOut, m.crumb.timedOut || 0); contention = c; reading = Math.max(reading, r); const w = cpuWatched.get(child.pid); if (w) w.bound = allowance(); clearTimeout(timer); timer = wallGuard(); } return; }
       if (!m || !Object.hasOwn(m, 'result')) return;
       if (m.drained && guarded) { done = true; clearTimeout(timer); cpuWatch.stop(); Object.assign(crumb, { phase: last?.phase ?? crumb.phase, input: last?.input ?? null, loading: last?.loading ?? null }); return; } // the child's event loop drained before a verdict: the caller's loop drains as the in-process run's did, and its guard names what was pending
@@ -2948,6 +2983,26 @@ async function runModuleUnit(opts) {
     if (keepDifference(diffs, { input: i, args: [], parent: cP, candidate: cC, where: moduleDifference(sides, oP, oC, cP, cC) })) { extra.full = true; break; }
   }
   reachRecord();
+  // (lane m-speed, design/witness-control.md) the module unit's witnesses get the same control as the drawn path's: each
+  // witnessing input's evaluation is run twice more on each version; a version whose two evaluations differ differs from
+  // itself (state carried between loads), and that witness is dropped; a replay that cannot run is named inconclusive and
+  // its witness kept. LEAN_BREAK=witness-control: every difference is a witness, as before
+  if (diffs.length && !broken('witness-control')) {
+    const self = [], inconclusive = [];
+    for (const d of diffs) {
+      const differs = [];
+      for (const nm of ['parent', 'candidate']) {
+        const a = await observeModule(sides[nm], d.input, seed, ms, roots[nm]), b = await observeModule(sides[nm], d.input, seed, ms, roots[nm]);
+        if (a.harness || b.harness) { inconclusive.push({ input: d.input, side: nm, why: String(a.harness ?? b.harness).slice(0, 200) }); d.control = 'inconclusive'; continue; }
+        if (JSON.stringify(comparable(a, b)) !== JSON.stringify(comparable(b, a))) differs.push(nm);
+      }
+      if (differs.length) { d.control = 'self-differs'; d.selfDiffers = differs; self.push(d); } else if (!d.control) d.control = 'clean';
+    }
+    const held = diffs.filter((d) => d.control !== 'self-differs');
+    bound.witnessControl = { witnesses: diffs.length, held: held.length, selfDiffers: self.map((d) => ({ input: d.input, sides: d.selfDiffers })), inconclusive };
+    if (!held.length) return { verdict: 'ASK', unit, reason: `harness: the same version differs from itself on input ${self[0].input} (the ${self[0].selfDiffers.join(' and the ')}, evaluated twice more): not a witness`, bound };
+    diffs.splice(0, diffs.length, ...held);
+  }
   if (diffs.length) return { verdict: 'WITNESS', unit, witnesses: diffs, bound: { ...bound, sites: extra.summary(diffs, n, stopped) } };
   if (skipped.length) bound.skipped = { inputs: skipped.length, reason: 'both sides timed out on that input' };
   if (skipped.length >= n) return { verdict: 'ASK', unit, reason: `every input timed out (${skipped.length} of ${n})`, bound };
@@ -3434,7 +3489,7 @@ async function runPairOnce(opts) {
     const { runPrograms } = await import('./programs.mjs'); step('programs');
     try { programRun = await recording(records, () => runPrograms({ files: { parent, candidate }, roots, spec, seed, ms, project, recordHead: opts.recordHead, rt: { sandbox, observe, guardedCall, firstDifference }, maxCpuMs: broken('programs-share') ? Infinity : (opts.boundSeconds ?? unitSecondsValue(opts.unitSeconds)) * 1000 / 4 })); } catch (e) { if (e instanceof BudgetError) programRun = { verdict: 'ASK', reason: `budget: ${e.message}`, programs: 0, commands: 0 }; else throw e; }
   }
-  const unitMsAll = unitSecondsValue(opts.unitSeconds) * 1000; let drawCpu = 0, drawCount = 0; // (lane w9fd) a draw's measured CPU: the searches past a witness start only with two draws' worth left
+  const unitMsAll = unitSecondsValue(opts.unitSeconds) * 1000; let drawCpu = 0, drawCount = 0, drawMax = 0; const drawCost = new Map(); // (lane w9fd) a draw's measured CPU: the searches past a witness start only with two draws' worth left
   const extra = extraDraws(opts, () => boundNow() > unitMsAll * REACH_CEILING); // (lane w9fd2) the ceiling in the worker's own CPU, as the harness's bound counts it: lean's reading of the project before the unit began is inside it
   // one input on both sides (a draw, a call template, an observed call): null to go on, STOP to end the draws, or the
   // verdict (a render-impure REFUSE) (lane hs-inputs-additive: the draws' body, shared with the late phase)
@@ -3445,7 +3500,7 @@ async function runPairOnce(opts) {
     if (harnessAsk) return STOP;
     let [oP, oC] = await observeBoth(sides, !treeDone);
     for (let x; !harnessAsk && (x = freeThrown(oP) ?? freeThrown(oC));) { runFree.add(x); sides = await mountSides(i); if (!harnessAsk) [oP, oC] = await observeBoth(sides, !treeDone); } // a name the host sets (sharedFreeReads): the input once more with it set
-    drawCpu += boundNow() - d0; drawCount++;
+    drawCpu += boundNow() - d0; drawCount++; drawMax = Math.max(drawMax, boundNow() - d0); drawCost.set(i, Math.max(drawCost.get(i) ?? 0, boundNow() - d0)); // drawMax: the costliest input the draws ran (the gate past a witness, design/held-witness.md)
     if (harnessAsk) return STOP;
     if (!treeDone && (oP.harness === 'stack overflow' || oC.harness === 'stack overflow' || oP.harness === 'timeout' || oC.harness === 'timeout')) { // the stop may be the recorder's: once more without it, on fresh environments; a second stop stands
       recorderRetries++; sides = await mountSides(i); if (harnessAsk) return STOP; [oP, oC] = await observeBoth(sides, false);
@@ -3524,7 +3579,7 @@ async function runPairOnce(opts) {
   // (lane w9fd, design/w9fd-search-fit.md) past a witness a search starts only when its share holds two draws' worth of CPU (a
   // run and its replay), measured on the draws: a search started on a sliver overran the unit's bound by its first input
   // (n8n#42024~h3, killed at search input 0). LEAN_BREAK=w9fd-search-fit: any share above zero starts it, as before
-  const meanDraw = drawCount ? drawCpu / drawCount : 0, fits = (left) => Math.min(left, broken('w9fd-search-fit') ? Infinity : unitMsAll * REACH_CEILING - boundNow()) > (diffs.length && !broken('w9fd-search-fit') ? 2 * meanDraw : 0); // (lane w9fd2) what is left under the absolute ceiling too
+  const meanDraw = drawCount ? drawCpu / drawCount : 0, fits = (left) => Math.min(left, broken('w9fd-search-fit') ? Infinity : unitMsAll * REACH_CEILING - boundNow()) > (diffs.length && !broken('w9fd-search-fit') ? 2 * (broken('gate-costliest') ? meanDraw : Math.max(meanDraw, drawMax)) : 0); // (lane m-speed, design/held-witness.md) two runs of the COSTLIEST input the draws saw, not of the mean: n8n#42349~h2's input 5 took 56 s where the mean was 2.5 s, and the world search past its witness passed the unit's bound on its first try. LEAN_BREAK=gate-costliest: the mean // (lane w9fd2) what is left under the absolute ceiling too
   // the search's body (lane hs-inputs-additive): from the draws' runs over the plan's targets in the search's share, and
   // in the late phase from the observed calls' runs over the targets the draws and the searches left, in that phase's share
   const inputSearch = async (start, targets, maxMs, late = false) => {
@@ -3572,6 +3627,10 @@ async function runPairOnce(opts) {
   };
   // (lane hs-reach-rest, design/hs-reach-rest.md) a rendered unit is searched too: its props are the inputs a parent component hands it, and a prop value no draw gave (one literal of a union of many) is a change of the search like any input's; each run renders twice (the purity check), a harness or impure stop is a skip. LEAN_BREAK=hs-reach-rest-rendered: a rendered unit gets no input search, as before
   const searchJsx = !sawJsx || !broken('hs-reach-rest-rendered');
+  // LEAN_HELD_TEST=spin-after-hold (tests/held-witness.mjs): past the hand-over the worker spins, so the parent's bound kills it
+  const boundSoFar = () => { try { return { ...bound }; } catch { return { n, seed, ms }; } }; // the unit's bound object is declared past the searches: before it, the held result names what it has
+  const holdNow = (stage) => { if (diffs.length && process.env.LEAN_HELD_TEST === 'spin-after-hold' && heldListener) { tellHeld(() => JSON.parse(JSON.stringify({ verdict: 'WITNESS', unit, witnesses: diffs, bound: { ...boundSoFar(), held: { before: stage } } }))); return new Promise(() => setTimeout(() => { for (;;) { /* the test's spin, once the hand-over has left */ } }, 200)); } if (diffs.length) tellHeld(() => JSON.parse(JSON.stringify({ verdict: 'WITNESS', unit, witnesses: diffs.map((d) => ({ ...d, ...(d.control ? {} : { control: 'not run: the unit\'s bound stopped the run first' }) })), ...(boundSoFar().hunks ? { hunks: boundSoFar().hunks } : {}), bound: { ...boundSoFar(), held: { before: stage } }, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } }))); };
+  await holdNow('the input search past the witness');
   if (sPlan && !sPlan.error && (!diffs.length || reach) && searchLeft() && !extra.full && fits(searchMs) && !harnessAsk && searchJsx) await inputSearch(drawHits, sPlan.targets, searchMs);
   else if (sPlan) { const T = new Set(sPlan.targets ?? []), got = new Set(drawHits.flatMap((x) => [...x.hits].filter((h) => T.has(h)))); searchSummary = { source: 'search', stop: sPlan.error ? `plan: ${sPlan.error}` : diffs.length && !reach ? 'the draws differ' : harnessAsk ? 'harness stop' : !searchJsx ? 'rendered unit' : extra.full ? `${WITNESS_SITES} sites held` : !searchLeft() ? 'every hunk witnessed' : 'no time left past the witness', targets: T.size, reachedByDraws: got.size, reached: got.size, tried: 0, ...(reach && sPlan.statements ? { statements: { targets: sPlan.statements.length, reachedByDraws: sPlan.statements.filter((t) => got.has(t)).length, reached: sPlan.statements.filter((t) => got.has(t)).length, notReached: notReachedOf(sPlan, (t) => got.has(t)) } } : {}) }; } // not searched: the branches the draws reached, for the before/after count
   // the world search (search.mjs searchWorld, design/w9l-bounded-and-moves.md): the draws and the input search agree; an
@@ -3586,6 +3645,7 @@ async function runPairOnce(opts) {
   // LEAN_BREAK=hunk-objective: past a witness no world search, as before
   const goalHunks = diffs.length && hunkPlan && !broken('hunk-objective') ? new Set(unwitnessedHunks()) : null;
   const worldMs = unitMs / 4, worldLeft = unitMs * REACH_CEILING - (boundNow() - unitStart); // (the lead, integration) the same clock as unitStart: CPU time (lane w9cx); with Date.now() here the world search past a witness never ran
+  await holdNow('the world search past the witness');
   if (wPlan && !harnessAsk && !sawJsx && worldStarts.length && (!diffs.length || (goalHunks && goalHunks.size && !extra.full && fits(worldLeft)))) { // (lane w9fd) two draws' worth left, past a witness
     let unconfirmed = 0;
     const pairOf = async (recipe, world) => { step('world', recipe.from); const sides = await mountSides(recipe.from, recipe, world); if (harnessAsk) { harnessAsk = null; return null; } const [oP, oC] = await observeBoth(sides, false); return searchFree({ sides, oP, oC }, () => mountSides(recipe.from, recipe, world)); };
@@ -3847,10 +3907,11 @@ async function runPairOnce(opts) {
     const member = spec.member ?? unit.split('.')[1];
     bound.programs = { programs: programRun.programs, commands: programRun.commands, methods: programRun.methods, maxLen: 5, seed, ...(programRun.skipped ? { skipped: programRun.skipped } : {}), ...(programRun.stop ? { stop: programRun.stop } : {}) };
     if (programRun.verdict === 'ASK') bound.programs.ask = programRun.reason;
+    if (programRun.control) bound.programs.control = programRun.control; // (lane m-speed, design/witness-control.md) the diverging program's replay: clean, inconclusive (why) or self-differs (sides)
     if (programRun.verdict === 'WITNESS') {
       const mine = programRun.program.some((c) => c.method === member);
       bound.programs.divergence = { method: programRun.divergence.method, commands: programRun.program.length, program: programRun.program, mine };
-      if (mine) return { verdict: 'WITNESS', unit, witnesses: [{ record: programRun.record, input: `program ${programRun.programIndex}`, program: programRun.program, args: programRun.program.map((c) => c.args), parent: programRun.divergence.parent, candidate: programRun.divergence.candidate, where: { ...programRun.divergence.where, command: programRun.divergence.command, method: programRun.divergence.method } }, ...diffs], bound, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } };
+      if (mine) return { verdict: 'WITNESS', unit, witnesses: [{ ...(programRun.control ? { control: programRun.control } : {}), record: programRun.record, input: `program ${programRun.programIndex}`, program: programRun.program, args: programRun.program.map((c) => c.args), parent: programRun.divergence.parent, candidate: programRun.divergence.candidate, where: { ...programRun.divergence.where, command: programRun.divergence.command, method: programRun.divergence.method } }, ...diffs], bound, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } };
     }
   }
   // races (design/schedules.md): an async unit called twice, the second call arriving while the first is pending, every
@@ -3863,6 +3924,44 @@ async function runPairOnce(opts) {
     const rr = await racesOf(() => runClassRaces({ files: { parent, candidate }, roots, spec, seed, ms, project, rt: { sandbox, guardedCall, awaitUnit } }));
     if (rr?.verdict === 'WITNESS') return raceWitness(rr);
     if (rr?.undecided) return { verdict: 'ASK', reason: rr.reason, unit, bound };
+  }
+  // (lane m-speed, design/witness-control.md) a witness must be a difference of the change, not of the harness: before
+  // the row is WITNESS, each kept witness of a drawn input is replayed twice on the same versions, each side on a fresh
+  // environment as the draws mount them (aside: no fact recorded). A side whose two replays differ differs from itself on
+  // that input: the difference is the harness's (state carried between loads, a value read a different number of times),
+  // and the witness is dropped. A witness whose input ran no changed statement is kept only when its control is clean, and
+  // says so. Up to three clean witnesses that ran a changed line are enough; the others keep their place unchecked.
+  // With no witness left, the unit is ASK and names the side. nodejs#66159~h1/~h3 under the per-context guard chain.
+  // LEAN_BREAK=witness-control: every difference is a witness, as before
+  await holdNow('the witness control');
+  if (diffs.length && !broken('witness-control')) {
+    const was = harnessAsk, noLine = (d) => Array.isArray(d.reached) && d.reached.length === 0, self = [];
+    let clean = 0;
+    for (const d of diffs) {
+      if (typeof d.input !== 'number') { d.control = 'not replayable'; continue; }
+      if (clean >= 3 && !noLine(d)) { d.control = 'unchecked'; continue; }
+      const runs = [];
+      // the replays run only when the unit's bound leaves two runs of this input (its draw's CPU): a control the bound would
+      // cut is named, not run (n8n#42349~h2: input 5 costs 56 s of a 120 s unit). LEAN_BREAK=gate-costliest: always run
+      if (!broken('gate-costliest') && unitMsAll - boundNow() < 2 * (drawCost.get(d.input) ?? drawMax)) { d.control = 'inconclusive'; d.controlWhy = `the unit's bound leaves no time for two replays of this input (${Math.round((drawCost.get(d.input) ?? drawMax) / 1000)} s of CPU each)`; continue; }
+      harnessAsk = null; // a stop an earlier input left (the run's harnessAsk) is not this replay's: each replay reads its own
+      for (let k = 0; k < 2; k++) { const s = await mountSides(d.input, null, null, undefined, true); if (harnessAsk) break; runs.push(await observeBoth(s, false)); }
+      if (harnessAsk || runs.length < 2) { d.controlWhy = String(harnessAsk ?? 'fewer than two replays').slice(0, 300); harnessAsk = was; d.control = 'inconclusive'; continue; }
+      const differs = ['parent', 'candidate'].filter((nm, x) => JSON.stringify(runs[0][x]) !== JSON.stringify(runs[1][x]));
+      harnessAsk = was;
+      if (differs.length) { d.control = 'self-differs'; d.selfDiffers = differs; self.push(d); } else { d.control = 'clean'; if (!noLine(d)) clean++; }
+    }
+    harnessAsk = was;
+    // an inconclusive control (the replay could not run: a stop of its own) is named and the witness kept: only a replay
+    // that differs drops one
+    const held = diffs.filter((d) => d.control === 'clean' || d.control === 'inconclusive' || (d.control !== 'self-differs' && !noLine(d)));
+    for (const d of held) if (d.control === 'inconclusive') d.note = `the control could not replay this input: ${d.controlWhy}`; else if (noLine(d)) d.note = 'the witnessing input ran no changed statement; replayed twice on each version, neither differed from itself';
+    bound.witnessControl = { witnesses: diffs.length, held: held.length, selfDiffers: self.map((d) => ({ input: d.input, sides: d.selfDiffers })), noChangedLine: diffs.filter(noLine).length, unchecked: diffs.filter((d) => d.control === 'unchecked' || d.control === 'not replayable').length, inconclusive: diffs.filter((d) => d.control === 'inconclusive').map((d) => ({ input: d.input, why: d.controlWhy })) };
+    if (!held.length) {
+      const d = self[0];
+      return { verdict: 'ASK', unit, reason: d ? `harness: the same version differs from itself on input ${d.input} (the ${d.selfDiffers.join(' and the ')}, replayed twice on fresh environments): not a witness` : 'harness: no witness held: every witnessing input ran no changed statement and could not be replayed', bound };
+    }
+    diffs.splice(0, diffs.length, ...held);
   }
   if (diffs.length && sawJsx) for (const d of diffs) Object.assign(d, witnessPatch(d.parent, d.candidate)); // a rendered unit: each witness carries the patch from the parent's tree to the candidate's
   if (diffs.length) return { verdict: 'WITNESS', unit, witnesses: diffs, ...(bound.hunks ? { hunks: bound.hunks } : {}), bound, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } }; // hunks: the record per hunk, beside the witnesses (design/w9cw-hunk-witnesses.md)

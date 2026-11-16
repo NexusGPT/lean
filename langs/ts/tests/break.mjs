@@ -951,6 +951,10 @@ export const MECHANISMS = {
   'observed-stable': 'exec/new-test.mjs observedRecord: a drawn call that read a clock no runner fakes is observed as any other, so a coarse clock read passes by luck (lane r3-observed-stable; tests/observed-stable.mjs)',
   'ledger-late': 'exec/run.mjs lateHook, pr.mjs ledgerWorker: an error that escapes in the ledger worker outside every unit run exits it 1, as before (every row not yet saved failed:crash) (lane r3-ledger-late; tests/ledger-late.mjs)',
   'removed-references': 'pr.mjs removedReferences: a removed row carries no references (what names the removed unit or the deleted file on either side), as before (lane r3-removed; tests/removed-references.mjs)',
+  'allocation-guard-reads': 'exec/run.mjs guardHostBuiltins: the host wrappers read each argument twice (Number(c) then the native ToNumber; String(this); a.length) and padStart reads its length before this, as at 34b8da4cbc (lane m-speed, design/allocation-guard-once.md reads; tests/allocation-guard-reads.mjs)',
+  'witness-control': 'exec/run.mjs (the drawn path, before WITNESS) exec/programs.mjs (the diverging program) and runModuleUnit (the module unit): every difference is a witness; no replay on the same versions (lane m-speed, design/witness-control.md; tests/witness-control.mjs)',
+  'held-witness': 'exec/run.mjs holdNow/onHeld + runPair killAt + exec/worker.mjs: no result is handed to the parent before an optional stage past a witness; a kill at lane B\'s bound reads ASK, as before (lane m-speed, design/held-witness.md; tests/held-witness.mjs)',
+  'gate-costliest': 'exec/run.mjs fits + the witness control: the stage past a witness needs two MEAN draws and the control always replays, as before (lane m-speed, design/held-witness.md; tests/held-witness.mjs)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';

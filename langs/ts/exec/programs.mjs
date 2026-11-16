@@ -49,7 +49,7 @@ export async function runPrograms({ files, roots, spec, seed, ms, rt, project, r
   let ctorSpec = null; try { ctorSpec = specOf(files.candidate, `${className}.constructor`, specOpts); } catch { ctorSpec = null; }
   const draw = (p) => { const rng = makeRng(seed * 7907 + p * 13 + 1); const len = 1 + Math.floor(rng() * maxLen); return Array.from({ length: len }, (_, k) => ({ method: k === len - 1 || !cmds.includes(member) ? (cmds.includes(member) ? member : cmds[Math.floor(rng() * cmds.length)]) : cmds[Math.floor(rng() * cmds.length)], index: p * 101 + k })); }; // the last command is the unit's own
   const run = async (program) => {
-    const sides = {};
+    const sides = {}, seen = { parent: [], candidate: [] }; // seen: each side's observations, command by command (the witness control)
     for (const name of ['parent', 'candidate']) {
       const env = new Environment(seed * 7919 + 4242); env.shapes = spec;
       if (program.some((c) => c.later)) env.quietFaults = true; // (lane hs-state) a later step reads what a completed unit left: no seeded fault ends the unit early (the drawn programs and the draws keep theirs)
@@ -84,11 +84,11 @@ export async function runPrograms({ files, roots, spec, seed, ms, rt, project, r
         const side = { env: s.env, unit: { call: (a) => keep(method.apply(s.inst, argsFor(specs[c.method], a))), receiver: { __own: () => ({ ...s.inst }) } } };
         obs[`${name}Args`] = renderDrawn(args); // the command's arguments as drawn, before the call writes them
         s.commands.push({ method: c.method, args: snapshot(s.env, args) });
-        obs[name] = await rt.observe(side, specs[c.method], args, ms);
+        obs[name] = await rt.observe(side, specs[c.method], args, ms); seen[name].push(obs[name]);
       }
       if (obs.parent.harness || obs.candidate.harness) return { harness: `command ${k} (${c.method}): ${obs.parent.harness ? 'parent ' + obs.parent.harness : 'candidate ' + obs.candidate.harness}` };
       steps.push({ method: c.method, args: obs.parentArgs });
-      if (JSON.stringify(obs.parent) !== JSON.stringify(obs.candidate)) return { record: witnessRecord({ seed, leanHead: recordHead ?? 'unknown', input: null, sides, invocation: { kind: 'program', className } }), diverged: k, steps, parent: obs.parent, candidate: obs.candidate, where: rt.firstDifference(obs.parent, obs.candidate) };
+      if (JSON.stringify(obs.parent) !== JSON.stringify(obs.candidate)) return { seen, record: witnessRecord({ seed, leanHead: recordHead ?? 'unknown', input: null, sides, invocation: { kind: 'program', className } }), diverged: k, steps, parent: obs.parent, candidate: obs.candidate, where: rt.firstDifference(obs.parent, obs.candidate) };
     }
     return { steps, record: witnessRecord({ seed, leanHead: recordHead ?? 'unknown', input: null, sides, invocation: { kind: 'program', className } }) };
   };
@@ -108,8 +108,22 @@ export async function runPrograms({ files, roots, spec, seed, ms, rt, project, r
     if (r.built) return { verdict: 'PASS-bounded', programs: 0, commands: 0, methods: [], skipped: 'the two constructions build different instances, so the instances differ before any command; the constructor reports it' };
     if (r.diverged === undefined) continue;
     program = program.slice(0, r.diverged + 1); let last = r; // the divergence and what led to it
-    for (let i = program.length - 2; i >= 0; i--) { const trial = program.filter((_, j) => j !== i); const t = await run(trial); if (t.diverged !== undefined) { program = trial; last = t; } } // greedy deletion: a command whose removal keeps a divergence was not needed
-    return { verdict: 'WITNESS', record: last.record, program: last.steps, divergence: { command: last.diverged, method: last.steps[last.diverged].method, where: last.where, parent: last.parent, candidate: last.candidate }, seed, programIndex: p, programs: ran, commands, methods: cmds, ...(p >= programs ? { laterStep: true } : {}) };
+    for (let i = program.length - 2; i >= 0; i--) { const trial = program.filter((_, j) => j !== i); const t = await run(trial); if (t.diverged !== undefined) { program = trial; last = t; } }
+    // (lane m-speed, design/witness-control.md) the program that diverged is run twice more on fresh instances of both
+    // versions: a side whose two runs differ differs from itself, and the divergence is the harness's (state carried
+    // between loads), not the change's. The programs stage then reads ASK and the draws decide the unit. A replay that
+    // cannot run is named (inconclusive) and the witness kept. LEAN_BREAK=witness-control: no replay, as before
+    let control = null;
+    if (!broken('witness-control')) {
+      const a = await run(program), b = await run(program);
+      if (a.harness || b.harness || a.cut || b.cut) control = { state: 'inconclusive', why: String(a.harness ?? b.harness ?? 'the stage share was spent').slice(0, 200) };
+      else {
+        const differs = ['parent', 'candidate'].filter((nm) => JSON.stringify(a.seen?.[nm]) !== JSON.stringify(b.seen?.[nm]));
+        if (differs.length || a.diverged !== b.diverged) return { verdict: 'ASK', reason: `harness: the same version differs from itself on program ${p} (the ${(differs.length ? differs : ['parent', 'candidate']).join(' and the ')}, run twice on fresh instances): not a witness`, programs: ran, commands, methods: cmds, control: { state: 'self-differs', sides: differs } };
+        control = { state: 'clean' };
+      }
+    } // greedy deletion: a command whose removal keeps a divergence was not needed
+    return { verdict: 'WITNESS', ...(control ? { control } : {}), record: last.record, program: last.steps, divergence: { command: last.diverged, method: last.steps[last.diverged].method, where: last.where, parent: last.parent, candidate: last.candidate }, seed, programIndex: p, programs: ran, commands, methods: cmds, ...(p >= programs ? { laterStep: true } : {}) };
   }
   return { verdict: 'PASS-bounded', programs: ran, commands, methods: cmds, ...(later.length ? { later: later.length } : {}) };
 }
