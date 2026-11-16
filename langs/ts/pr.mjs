@@ -1186,7 +1186,11 @@ async function prWorker(opts) {
     // over the units not begun): a new unit's mutant scoring spends at most what its verdict work left of it, so every unit
     // gets its verdict before any unit's mutants take the budget. LEAN_BREAK=verdict-first: no share, as before
     let unitShareNow = null;
-    const newUnitOpts = (entry) => ({ ...(prTests.length ? { tests: prTests, testsRoot: opts.filesRoot ?? repo, candidateAlias: atCheckout(entry) } : {}), ...sourceName(entry), ...(unitShareNow !== null ? { shareSeconds: unitShareNow } : {}) });
+    // (lane m-speed, design/walk-store.md) the run's store of finished reach walks: each new unit's child reads the walks a
+    // unit before it finished with the same key. LEAN_BREAK=walk-store: none, as before
+    const walkStore = opts._runDir && !broken('walk-store') && !broken('reach-steps-once') ? path.join(opts._runDir, 'walks') : null;
+    if (walkStore) fs.mkdirSync(walkStore, { recursive: true });
+    const newUnitOpts = (entry) => ({ ...(prTests.length ? { tests: prTests, testsRoot: opts.filesRoot ?? repo, candidateAlias: atCheckout(entry) } : {}), ...sourceName(entry), ...(unitShareNow !== null ? { shareSeconds: unitShareNow } : {}), ...(walkStore ? { walkStore } : {}) });
     // the typed reading (typed.mjs): per changed file read on both sides, whether every file its types can reach emits
     // byte-equal JavaScript; such a file's rows are PASS-typed before any lane runs. A preview runs no reading.
     const unitRoutes = rows.ledger.edits.filter(e => e.primary.kind === 'unit');
