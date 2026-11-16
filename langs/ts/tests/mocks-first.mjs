@@ -40,7 +40,7 @@ try {
     ok(off.status !== 0, 'the same cases with the imports above the mocks fail there');
   }
   // the new expectation, with new-unit-installed on: the installed package is no mock, the unit is required as written
-  if (!BREAK) {
+  if (!BREAK && !String(process.env.LEAN_BREAK ?? '').split(/[,+]/).includes('new-unit-installed')) { // with the switch off by the caller, only the old expectation holds
     const tmp2 = path.join(tmp, 'installed'); fs.mkdirSync(tmp2);
     await prPair(pair, { tmp: tmp2, env: { LEAN_W1F_KEEP: '1', ...(process.env.LEAN_BREAK ? { LEAN_BREAK: process.env.LEAN_BREAK } : {}) } }); // its own checks hold the old expectation: read for the text only
     const work2 = fs.readdirSync(tmp2).map((d) => path.join(tmp2, d)).find((d) => fs.existsSync(path.join(d, 'report.json')));
