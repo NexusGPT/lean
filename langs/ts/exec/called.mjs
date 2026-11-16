@@ -15,6 +15,8 @@ import { ts } from '../common.mjs';
 
 const sources = new Map(); // absolute file -> its source text, as the loader compiled it (exec/run.mjs compileWithSites)
 const tables = new Map();  // absolute file -> { src, byKey: Map(site key -> { calls, reads }) }
+// (lane m-hard-ask) the program files' texts as loaded, read-only (exec/bridge.mjs programWrites)
+export const programSources = () => sources;
 export function noteSource(abs, src) { if (sources.get(abs) !== src) { sources.set(abs, src); tables.delete(abs); } }
 
 const strip = (e) => { while (e && (ts.isParenthesizedExpression(e) || ts.isNonNullExpression(e) || ts.isAsExpression(e) || ts.isTypeAssertionExpression?.(e) || ts.isSatisfiesExpression?.(e))) e = e.expression; return e; };

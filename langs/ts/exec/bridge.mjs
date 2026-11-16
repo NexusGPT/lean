@@ -16,6 +16,7 @@
 // Both sides of a pair receive the same fakes in the same order (paths and call counters per environment, the same
 // turn), so a difference between them is the app's. Each call and each fired callback is counted on the environment
 // (env.bridge), and the render row reports them (bound.render.bridge).
+import { programSources } from './called.mjs';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
@@ -114,8 +115,23 @@ export function typeofGlobals(env, g, src, file) {
   }
   return out;
 }
+// (lane m-hard-ask, design/new-unit-installed.md) a property of the global object that the program's own code assigns
+// (`<expr>.NAME = …` or `<expr>['NAME'] = …` in a program file the run loaded) and the runtime does not define is program
+// state, not the host's: it reads undefined until the program writes it, then what was written (the object holds it), on
+// both paths. Read off the loaded program texts (called.mjs), once per text. LEAN_BREAK=new-unit-installed: a bridge
+// name, as before
+const writesMemo = new Map();
+function programWrites(name) {
+  if (broken('new-unit-installed')) return false;
+  for (const [abs, src] of programSources()) {
+    let names = writesMemo.get(abs);
+    if (!names || names.src !== src) { const set = new Set(); for (const m of String(src).matchAll(/\.\s*([A-Za-z_$][\w$]*)\s*=(?![=>])|\[\s*['"]([A-Za-z_$][\w$]*)['"]\s*\]\s*=(?![=>])/g)) set.add(m[1] ?? m[2]); names = { src, set }; writesMemo.set(abs, names); }
+    if (names.set.has(name)) return true;
+  }
+  return false;
+}
 export function bridgeGlobal(env, g) {
-  const named = (t, prop) => !(prop in t) && isBridgeName(prop) && bridgePresent(env, prop);
+  const named = (t, prop) => !(prop in t) && isBridgeName(prop) && !programWrites(prop) && bridgePresent(env, prop);
   return new Proxy(g, {
     get(t, prop, receiver) { if (named(t, prop)) return bridgeFake(env, `global:${prop}`); if (worldAbsent(env, t, prop)) return absentAnswer(env, prop); return Reflect.get(t, prop, receiver); },
     has(t, prop) { return prop in t || named(t, prop) || (worldAbsent(env, t, prop) && env.worldSet?.get(`global:${prop}`) === 'fake'); },
