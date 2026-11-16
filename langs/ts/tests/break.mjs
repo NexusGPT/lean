@@ -941,6 +941,7 @@ export const MECHANISMS = {
   'global-program-state': 'exec/bridge.mjs bridgeGlobal programWrites: a global-object property the program itself assigns is a bridge name, as before (design/program-facts.md)',
   'handed-function-binding': 'exec/new-unit.mjs handedFunction: a function or class binding read as a value is a read without a trap, as before (design/program-facts.md)',
   'env-unset-at-load': 'exec/fakes/process.mjs + new-unit.mjs: a variable read at load that no test configuration defines is drawn, as before (design/program-facts.md)',
+  'memory-stop': 'exec/new-unit.mjs runnerReason + pr.mjs coverageOf + ci/supervise.mjs: a runner child or a lean worker the engine stops at its heap limit reads as an exit of the code (candidate runner exited SIGABRT) and a crash, as before (lane m-speed, design/memory-stop.md; tests/memory-stop.mjs)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';
