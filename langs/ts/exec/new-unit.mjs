@@ -15,6 +15,7 @@ import { Environment, BudgetError, render, programBuilt, escapeEntry, BEHAVIOURA
 import { platformAnswered, platformMember } from './fakes/web/platform.mjs';
 import { memberStub, isWorldGlobal, trapAnswered, freeNameAnswered, globalKind, lackingKind, lackingAnswered, installedAt, moduleKind, quietModule, LOADER_NAMES, BUILTIN_MODELLED, wrapperPrelude, noteWorld, worldRows, mergeWorldRows, registerSandbox, pathKind, assetModule, ignoredOutput, generatedOutput, installedPath, realmMember } from './world.mjs'; // (lane w9cs) one model of a value from the outside world (design/w9cs-world-model.md)
 import { linkPure, linkedItself, pureMember, ownNames } from './fakes/pure.mjs'; // (lane hs-builtin-class) the builtins of Node that touch no world, member by member
+import { realCodeOf } from './real-code.mjs'; // (lane m-hard-ask, design/real-or-fake.md) the real code of an edge, in a second attempt
 import { installedModule, realGraph } from './fakes/lib/installed.mjs'; // (lane m-hard-ask, design/new-unit-installed.md) the install's own reading of a package
 import { projectRootOf } from './fakes/fs.mjs'; // (lane hs-load-files) the repository a load reads its own files from
 import { bootstrapGlobal, definingFile } from './repo-map.mjs'; // (lane w9cp) a global the repository declares and one pure file of it defines
@@ -213,6 +214,10 @@ const sideOf = (abs) => { const real = realOfSide(abs); return real ? { real, co
 // not evaluate: one that throws at evaluation (its code meets a fake: a plugin that patches a real package's prototype)
 // is the recording fake again, as before the rule, on the next pass and for every later load of this process
 const linkedUsed = new Map(), linkedRefused = new Set();
+// (lane m-hard-ask, design/real-or-fake.md, the keep) why a linked specifier was kept lean's handle, and the realCodeOf
+// route of each real edge taken
+const linkedKept = new Map(), realVia = new Map();
+const keptReason = (error, sp) => { const e = error && error.original ? error.original : error; let first = ''; try { first = String(e?.message ?? e).split('\n')[0].slice(0, 200); } catch { first = 'an error'; } const dir = linkedUsed.get(sp) ?? ''; return /[\\/]node_modules[\\/]/.test(dir) ? `the installed package throws at load: ${first}` : `the repository's own code throws at load: ${first}`; };
 // (lane m-hard-ask, design/new-unit-installed.md) the host globals that only compute are the runtime's own, not world
 // handles: the names come from the Node release in use (globalThis's own names), minus those already in the sandbox's
 // context and minus the ones that reach outside or are not repeatable, which stay as they are (lean's model or its
@@ -301,6 +306,14 @@ function resolveModule(specifier, from, options) {
   // install (a node_modules) and the source: the package manager's link, so the runner loads the same source. The compiler
   // marks such a link external when it reads it through node_modules, and the nearest project folder of a workspace
   // member holds no node_modules of its own: the rule below misses both. LEAN_BREAK=new-unit-installed: as before
+  // (lane m-hard-ask, design/real-or-fake.md) in a second attempt each bare edge takes the repository's real code where
+  // realCodeOf names a file of it (the runner's own map first, then the manifest, a subpath, a declaration's JavaScript):
+  // a linked module, so a throw at its load keeps it lean's handle (refusedBy), its reason named on the record (new:kept)
+  if (realGraph() && !specifier.startsWith('.') && !path.isAbsolute(specifier) && !isBuiltin(specifier) && linkedRefused.has(specifier)) return { external: specifier }; // the keep: it stays lean's handle
+  if (realGraph() && !specifier.startsWith('.') && !path.isAbsolute(specifier) && !isBuiltin(specifier) && !linkedRefused.has(specifier)) {
+    let rc = null; try { rc = realCodeOf(specifier, from, { ...(activeReading ? { reading: activeReading } : {}), root: projectRootOf(from) ?? null }); } catch { rc = null; }
+    if (rc?.file && !/[\\/]node_modules[\\/]/.test(rc.file) && fs.existsSync(rc.file) && path.resolve(rc.file) !== path.resolve(from)) { linkedUsed.set(specifier, packageDirOf(rc.file)); realVia.set(specifier, rc.via); return { file: rc.file }; }
+  }
   if (realGraph() && found && !specifier.startsWith('.') && !path.isAbsolute(specifier) && !/[\\/]node_modules[\\/]/.test(found.resolvedFileName) && !/\.d\.[mc]?ts$/.test(found.resolvedFileName) && fs.existsSync(found.resolvedFileName) && !linkedRefused.has(specifier) && linkedSource(from, found.resolvedFileName)) { linkedUsed.set(specifier, packageDirOf(found.resolvedFileName)); return { file: found.resolvedFileName }; }
   if (!broken('lead-workspace-run') && found && !found.isExternalLibraryImport && !specifier.startsWith('.') && !path.isAbsolute(specifier)
     && !/[\\/]node_modules[\\/]/.test(found.resolvedFileName) && !/\.d\.[mc]?ts$/.test(found.resolvedFileName) && fs.existsSync(found.resolvedFileName)) {
@@ -1177,7 +1190,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
     }
     let evaluation;
     try { evaluation = evaluateBounded(mod, ms); if (!mod.leanAwaitFlag) await evaluation; }
-    catch (error) { const free = pass < FREE_PASSES ? freeNameOf(error) : null; if (free) { retry(free); continue; } if (linkedUsed.size && pass < FREE_PASSES) { for (const sp of refusedBy(error)) linkedRefused.add(sp); linkedUsed.clear(); cache.clear(); edges.length = 0; env.trace.length = traceMark; env.pending.length = pendingMark; if (env.loadAnswers) env.loadAnswers.length = 0; continue; } throw error; }
+    catch (error) { const free = pass < FREE_PASSES ? freeNameOf(error) : null; if (free) { retry(free); continue; } if (linkedUsed.size && pass < FREE_PASSES) { for (const sp of refusedBy(error)) { linkedRefused.add(sp); if (!linkedKept.has(sp)) linkedKept.set(sp, keptReason(error, sp)); } linkedUsed.clear(); cache.clear(); edges.length = 0; env.trace.length = traceMark; env.pending.length = pendingMark; if (env.loadAnswers) env.loadAnswers.length = 0; continue; } throw error; }
     let body = null; // a body that awaits at its top level: 'pending' (it waits on the world still), or the error it rejected with after its first await
     if (mod.leanAwaitFlag) {
       let state = 0, failure;
@@ -1629,6 +1642,7 @@ async function runNewInner(opts) {
   if (!broken('hs-new-draws')) book.add({ kind: 'new:draws', drawn: n, refused: refused.length, faults, returned: Math.max(0, n - refused.length - faults), claim: `of ${n} drawn inputs, ${refused.length} skipped (the module's evaluation refused their world), ${faults} threw, the rest returned` }, 'draws');
   if (refused.length) { bound.refusedWorlds = { inputs: refused.length, first: refused[0], reason: refusedReason }; book.add(coverage('load', `${refused.length} of ${n} inputs skipped: the module's evaluation refused their drawn world (first, input ${refused[0]}: ${refusedReason})`)); }
   { const rows = mergeWorldRows(worldAll); if (rows) book.add({ kind: 'new:world', rows: rows.sort((a, b) => b.n - a.n).slice(0, 48), claim: 'the world values this unit\'s inputs met, by provenance kind, name, when (load, run) and what lean answered; no claim about the unit' }, 'world'); } // (lane w9cs, design/w9cs-world-model.md rule 5)
+  if (realGraph() && [...linkedKept.keys()].some((m) => fakes.has(m))) book.add({ kind: 'new:kept', modules: [...linkedKept].filter(([m]) => fakes.has(m)).map(([module, reason]) => ({ module, reason })).sort((x, y) => x.module.localeCompare(y.module)), claim: 'the modules this second attempt kept as lean\'s handles: a real module that throws at load stays a handle, and so does every importer that reads it at load' }); // (m-hard-ask, design/real-or-fake.md) the keep
   if (!reach.closed) book.add({ ...coverage('draw', decl?.overloaded ? 'the unit is overloaded: its callers are admitted by its overload signatures, which this reading does not take one by one' : !declared ? 'the declaration was not read' : reach.admitted === 0 ? `no drawn input is one the declared types say they admit (${reach.notAdmitted} of ${reach.inputs}: a parameter type lean reads as opaque, a type parameter, or a draw wider than the declaration)${standInText(reach)}` : `every admitted input reached the world (${reach.world} of ${reach.admitted}): ${[...reach.worldOps.keys()].slice(0, 4).join('; ')}`), ...(reach.params ? { params: refusedSummary(reach.params) } : {}) }, 'coverage draw');
   return { ...base, verdict: 'NEW', loaded: true, inputs: n, seed, fakes: [...fakes].sort(), faults, faultExamples, traceShape: [...shapes.values()], bound, records: book.list(), declaration: declarationRecord(decl, reach, nullable, edges), ...(record ? { behaviour: record.summary ?? null } : {}), ...(tests ? { tests: tests.summary } : {}), ...(networkDenied() ? { sandbox: sandboxEntry() } : {}), ...(opts.sandboxSpawn ? { sandboxSpawned: spawnRefusals() } : {}) };
 }

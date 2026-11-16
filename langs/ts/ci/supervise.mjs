@@ -102,6 +102,15 @@ export function commitArtifact(dir, id, row) {
   atomicJSON(path.join(task.folder, 'completion.json'), { task: id, attemptId: task.attemptId, artifact });
   return artifact;
 }
+// (lane m-hard-ask, design/real-or-fake.md) a row the worker holds for a unit's second attempt: written into the task's
+// folder when it is held, so that if the worker is gone before the attempt ends, reconcileTasks commits it as the unit's
+// row (its first attempt: undecided, its own stops), never a failed task. LEAN_BREAK=real-held-rows: not written
+export function holdArtifact(dir, id, row) {
+  if (broken('real-held-rows')) return;
+  const task = taskIndex(dir).get(id);
+  if (!task) throw new Error('hold for unregistered task');
+  atomicJSON(path.join(task.folder, 'held-row.json'), row);
+}
 const attemptState = (task) => { try { return read(path.join(task.folder, 'attempt.json')).state; } catch { return null; } };
 export function reconcileTasks(dir, failure = { state: 'lost-worker' }) {
   if (fs.existsSync(path.join(dir, 'terminal.json'))) return read(path.join(dir, 'terminal.json'));
@@ -113,6 +122,8 @@ export function reconcileTasks(dir, failure = { state: 'lost-worker' }) {
   const rows = [], tasks = [];
   for (const task of manifest.tasks) {
     let row, artifact, state = failure.state;
+    const held = path.join(task.folder, 'held-row.json');
+    if (!broken('real-held-rows') && !fs.existsSync(path.join(task.folder, 'completion.json')) && fs.existsSync(held)) { try { commitArtifact(dir, task.id, read(held)); } catch { /* the failure row below */ } } // (m-hard-ask) a held first row
     try {
       const completion = read(path.join(task.folder, 'completion.json'));
       const target = path.join(task.folder, 'row.json');

@@ -24,7 +24,7 @@
 // Lane B draws its values first on every unit; the report names the file and its hash, each certificate carries the
 // hash, and the cache keys on it. Without a root file, each unit reads the nearest `.lean/values.json` above its file.
 import fs from 'node:fs';
-import { createRun, registerTask, startTask, commitArtifact, atomicJSON, supervise, reconcileTasks, taskId, materializeSources } from './ci/supervise.mjs';
+import { createRun, registerTask, startTask, commitArtifact, holdArtifact, atomicJSON, supervise, reconcileTasks, taskId, materializeSources } from './ci/supervise.mjs';
 import { budgetClock, groupOf } from './ci/group-clock.mjs';
 import { buildChangeManifest, routeChanges, ledgerRows, ledgerMarkdown, sensitivePath, binaryBytes, DEFERRED_UNIT, ownHunksText } from './ci/ledger.mjs';
 import { broken } from './break.mjs';
@@ -47,6 +47,8 @@ const realResolves = new Map();
 const realStopOf = (row) => [row?.reason, ...(row?.records ?? []).filter((x) => x && ['new:coverage', 'new:test', 'new:fault'].includes(x.kind)).map((x) => x.reason)].filter(Boolean).join(' | ');
 function realQualifies(row, dir) {
   if (!row || !['NEW', 'ASK'].includes(row.verdict) || row.coverage === 'skipped:budget') return null;
+  // a decided unit never changes: a NEW row whose written test passes lean's runner model is the unit's, held by no one
+  { const t = realProposed(row); if (t && (t.check?.passed ?? 0) > 0 && (t.check?.failed ?? 0) === 0) return null; }
   const text = realStopOf(row);
   const hits = REAL_REASONS.filter(([, p]) => p.test(text)).map(([name]) => name);
   if (!hits.length || REAL_OTHER.test(text)) return null;
@@ -58,14 +60,11 @@ function realQualifies(row, dir) {
   return hits;
 }
 const realProposed = (row) => (row?.records ?? []).find((x) => x && x.kind === 'new:proposed-test') ?? null;
-// a stop of the reading (`new:coverage`): the unit's inputs reached the world, or no input was one; the row reads less
-const realStops = (row) => (row?.records ?? []).filter((x) => x && x.kind === 'new:coverage').length;
 function realDecidesMore(first, second) {
   if (!second) return false;
   const a = realProposed(first), b = realProposed(second);
   const passes = (t) => !!t && (t.check?.passed ?? 0) > 0 && (t.check?.failed ?? 0) === 0;
   if (passes(b) && !passes(a)) return true;
-  if (passes(b) && realStops(second) < realStops(first)) return true; // the same written test's standing, read with fewer stops
   if (first.verdict === 'ASK' && second.verdict && second.verdict !== 'ASK') return true;
   return false;
 }
@@ -1402,7 +1401,7 @@ async function prWorker(opts) {
         // (m-hard-ask, real on demand) a first row that qualifies for a second attempt is held, as a hunk pass holds its
         // rows, and committed once its second attempt ends; a second attempt's row is kept aside for the choice
         if (realPhase) realSecond = row;
-        else if (!caller && !broken('new-unit-installed') && realQualifies(row, path.dirname(path.join(opts.filesRoot ?? repo, rel)))) realHeld.set(index, { attempt, dir: path.dirname(path.join(opts.filesRoot ?? repo, rel)) });
+        else if (!caller && !broken('new-unit-installed') && realQualifies(row, path.dirname(path.join(opts.filesRoot ?? repo, rel)))) { const dir = path.dirname(path.join(opts.filesRoot ?? repo, rel)); realHeld.set(index, { attempt, dir }); holdArtifact(opts._runDir, attempt, { ...row, realAttempt: { reasons: realQualifies(row, dir), stop: 'the worker ended before the second attempt did' } }); }
         else commitArtifact(opts._runDir, attempt, row);
         memTrace();
         if (caller) callerRows.set(task, row); else { rows[index] = row; commitNested(false); }
@@ -1598,6 +1597,7 @@ async function prWorker(opts) {
         let chosen = first;
         try {
           if (!room()) { first.realAttempt = { reasons: pk.q, skipped: 'the run\'s budget left no room' }; continue; }
+          if (process.env.LEAN_LEDGER_TEST_FAULT === 'worker-crash-real-phase') process.exit(73); // the injected stop of tests/real-on-demand.mjs: the worker dies in the second phase
           const reached = rows.stop.reached; realPhase = true; realSecond = null; process.env.LEAN_REAL_ATTEMPT = '1';
           try { await runTask(pk.task); } catch { realSecond = null; } finally { delete process.env.LEAN_REAL_ATTEMPT; realPhase = false; rows.stop.reached = reached; }
           const second = realSecond;

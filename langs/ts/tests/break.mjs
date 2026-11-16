@@ -920,6 +920,7 @@ export const MECHANISMS = {
   'literal-depth': 'common.mjs literalMethod/literalMethodPath + exec/run.mjs literalMethodCapture: a method of an object literal a call is handed (`make({ build(n) {...} })`, `createRenderer({ createFragment() {...} })`) is no unit, so its edits are the deferred unit\'s ASK `unassigned:object-literal member`, as before',
   'node-timer-handles': 'exec/run.mjs nodeTimer/timerId: the sandbox timers answer the browser\'s number under a node test environment too (lane q-world-tests, design/node-timer-handles.md)',
   'call-answers-first': 'exec/run.mjs worldListsOf and observe callEndAt: the world lists the searches move are the latest answered first, the drives\' after the call among them (lane m-hard-ask, design/call-answers-first.md)',
+  'real-held-rows': 'ci/supervise.mjs holdArtifact + reconcileTasks: a row held for a second attempt is not written, so a worker that dies in the second phase leaves a failed task, as before (design/real-or-fake.md)',
   'global-program-state': 'exec/bridge.mjs bridgeGlobal programWrites: a global-object property the program itself assigns is a bridge name, as before (design/program-facts.md)',
   'handed-function-binding': 'exec/new-unit.mjs handedFunction: a function or class binding read as a value is a read without a trap, as before (design/program-facts.md)',
   'env-unset-at-load': 'exec/fakes/process.mjs + new-unit.mjs: a variable read at load that no test configuration defines is drawn, as before (design/program-facts.md)',

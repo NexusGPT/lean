@@ -41,28 +41,9 @@ for it: the written test imports the real package.
 ## Switch, and when the real graph runs (real on demand)
 
 The real graph (installed packages, workspace sources, ES packages, the platform rules below) runs only in a unit's
-second attempt (exec/fakes/lib/installed.mjs realGraph: LEAN_REAL_ATTEMPT=1 in the attempt's environment). A unit's first
-attempt reads every package as lean's handle, as before. The three program facts once kept here (program-state globals,
-handed-function bindings, environment variables unset at load) are first-attempt rules under their own switches:
-design/program-facts.md.
-
-pr.mjs gives the second attempts as the pull request's last phase, after every unit's first attempt and after the hunk
-pass, cheapest first (the first attempt's CPU seconds), while the run's budget leaves time. A unit qualifies when its
-first row (NEW or ASK) names a stop that real code can change, and no other stop: a fake answering at module evaluation,
-an absent export, a load that asked a package, a package binding read without a trap, a written test refused by the
-runner model. A stop on input admission, an uncallable member, a handed-out function with no path, a world call no stub
-answers, or the budget disqualifies it. A unit whose stops all name packages also needs one named package to resolve
-from the unit's folder; that answer is asked once per package and folder. A qualifying unit's first row is held, as the
-hunk pass holds its rows, and committed when its second attempt ends; any row still held when the phase ends is
-committed then. The second row replaces the first only when it decides more: its written test passes the runner model
-where the first's did not, or it passes with fewer reading stops, or it gives a verdict where the first asked. Otherwise
-the first row stands. Either way the row records `realAttempt` (its reasons, and whether the second row replaced the
-first). A second row is never cached under the first's key. A unit that does not qualify keeps its first row unchanged.
-
-`LEAN_BREAK=new-unit-installed`: no second attempt, and no real graph even with LEAN_REAL_ATTEMPT set.
-tests/real-on-demand.mjs: a unit whose first attempt stopped on an installed package gets a second attempt that replaces
-its row, and a unit with no such stop has the same row as with the switch off. Both checks fail under `--break`.
-tests/new-unit-installed.mjs and the other real-graph tests run their attempt with LEAN_REAL_ATTEMPT=1.
+second attempt. When that attempt runs, which rows it may replace, how a held row survives the worker, and the edge and
+keep rules are in design/real-or-fake.md. The three program facts once kept here are first-attempt rules under their own
+switches: design/program-facts.md.
 
 ## The edge rule
 
