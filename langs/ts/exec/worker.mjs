@@ -6,7 +6,7 @@
 // before it starts, so that a run the parent kills at the bound names the step, the input and the side it was in. A
 // run whose event loop drains before a verdict (a promise nobody settles) answers ASK naming what was pending, as the
 // command line's verdict guard does.
-import { runPairInProcess, crumbText, onCrumb, absentOutsideReads, scrubEnv } from './run.mjs';
+import { runPairInProcess, crumbText, onCrumb, onHeld, absentOutsideReads, scrubEnv } from './run.mjs';
 import { sendResult } from './reply.mjs';
 scrubEnv(); // the platform's own additions (macOS: __CF_USER_TEXT_ENCODING) leave before any unit code loads
 
@@ -17,6 +17,7 @@ const reply = (result, drained = false) => { if (sent) return; sent = true; send
 process.once('message', async (m) => {
   process.channel?.unref(); // the channel never keeps the run alive: a drained loop is the guard's case below
   onCrumb((c) => { if (!sent) process.send({ crumb: c }); });
+  onHeld((h) => { if (!sent) process.send({ held: h }); }); // (lane m-speed, design/held-witness.md) what the run holds before an optional stage: a kill at the bound ends with it
   const result = await runPairInProcess(m.opts).catch((e) => ({ verdict: 'ASK', reason: `harness: ${crumbText()}: ${String(e && e.message || e).slice(0, 300)}` })); // an error that escapes the harness is ASK, never a crash
   // (design/worker-last-words.md) LEAN_WORKER_CRASH_TEST=late-rejection: a rejection nothing handles, after the run, as a
   // dangling promise of lean's own code makes one: the worker dies before its reply, for tests/worker-last-words.mjs

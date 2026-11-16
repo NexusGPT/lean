@@ -982,6 +982,12 @@ export const crumb = { phase: 'start', input: null, loading: null, side: null, t
 // a listener of the breadcrumb (worker.mjs sends each step to the process that holds the bound, so a killed run names where it was)
 let crumbListener = null;
 export const onCrumb = (f) => { crumbListener = f; };
+// (lane m-speed, design/held-witness.md) a result the unit already holds, handed to the process that holds lane B's bound
+// before an optional stage past it (the searches past a witness, the witness control): a kill at the bound then ends the
+// unit with what it held, never ASK. LEAN_BREAK=held-witness: nothing is handed, a kill reads ASK, as before
+let heldListener = null;
+export const onHeld = (f) => { heldListener = f; };
+const tellHeld = (make) => { if (!heldListener || broken('held-witness')) return; try { heldListener(make()); } catch { /* a result the channel cannot carry is not held */ } };
 const tellCrumb = () => { if (crumbListener) crumbListener({ phase: crumb.phase, input: crumb.input, side: crumb.side, loading: crumb.loading, timedOut: crumb.timedOut, contention: crumb.contention, reading: crumb.reading, programs: crumb.programs }); };
 onProgramReading((r) => { crumb.reading = r.cpuMs / 1000; crumb.programs = { built: r.programs, files: r.files, parsed: r.parsed }; tellCrumb(); }); // (lane w9ee) each program lean builds tells the process that holds the bound what it cost
 const callTimedOut = () => { crumb.timedOut++; tellCrumb(); }; // a call that hit its own bound: paid for by that bound, reported to the process that holds the unit's
@@ -2529,9 +2535,10 @@ export async function runPair(opts) {
     // unit ran. LEAN_BREAK=w9ee-reading-bound: the reading is charged to the unit, as before
     const readingSeconds = () => (broken('w9ee-reading-bound') ? 0 : reading);
     const allowance = () => seconds * contention + timedOut * callMs / 1000 + readingSeconds(); // the bound for an idle core, stretched by the unit's measured CPU slowdown, plus the budget of every call that hit its own, plus lean's own reading of the types
+    let held = null; // (lane m-speed, design/held-witness.md) the result the worker handed before an optional stage
     const killAt = (why) => {
       try { child.kill('SIGKILL'); } catch { /* already gone */ }
-      end({ verdict: 'ASK', kind: 'spin-bound', unit: opts.unit, reason: `spin-bound: lane B passed its ${why} bound of ${seconds} s per unit (--unit-seconds${contention > 1 ? `, stretched ${contention.toFixed(2)} times by the measured CPU slowdown of a shared core` : ''}${timedOut ? `, plus ${timedOut} call(s) at their own ${callMs} ms bound` : ''}${readingSeconds() >= 0.5 ? `, plus ${Math.round(readingSeconds())} s of lean's own reading of the project's types` : ''}) after ${Math.round((Date.now() - started) / 1000)} s of wall time and ${Math.round(cpuSeen)} s of CPU time; the worker was killed at ${crumbOf(last)}`, bound: { unitSeconds: seconds, cpuSeconds: Math.round(cpuSeen), wallSeconds: Math.round((Date.now() - started) / 1000), killedAt: last, n: opts.n ?? 200, seed: opts.seed ?? 1, ms: opts.ms ?? 2000 } });
+      const ask = ({ verdict: 'ASK', kind: 'spin-bound', unit: opts.unit, reason: `spin-bound: lane B passed its ${why} bound of ${seconds} s per unit (--unit-seconds${contention > 1 ? `, stretched ${contention.toFixed(2)} times by the measured CPU slowdown of a shared core` : ''}${timedOut ? `, plus ${timedOut} call(s) at their own ${callMs} ms bound` : ''}${readingSeconds() >= 0.5 ? `, plus ${Math.round(readingSeconds())} s of lean's own reading of the project's types` : ''}) after ${Math.round((Date.now() - started) / 1000)} s of wall time and ${Math.round(cpuSeen)} s of CPU time; the worker was killed at ${crumbOf(last)}`, bound: { unitSeconds: seconds, cpuSeconds: Math.round(cpuSeen), wallSeconds: Math.round((Date.now() - started) / 1000), killedAt: last, n: opts.n ?? 200, seed: opts.seed ?? 1, ms: opts.ms ?? 2000 } }); if (held && !broken('held-witness')) { end({ ...held, bound: { ...(held.bound ?? {}), stoppedPastWitness: ask.reason } }); return; } end(ask);
     };
     const wallGuard = () => setTimeout(() => killAt(psUnavailable ? 'wall-clock' : `far wall-clock guard (${FAR_GUARD} times the CPU-time)`), Math.max(0, allowance() * 1000 * (psUnavailable ? 1 : FAR_GUARD) - (Date.now() - started)));
     let timer = wallGuard();
@@ -2539,6 +2546,7 @@ export async function runPair(opts) {
       onUnavailable: () => { clearTimeout(timer); timer = setTimeout(() => killAt('wall-clock'), Math.max(0, allowance() * 1000 - (Date.now() - started))); } });
     child.on('message', (m) => {
       if (done) return; // (lane da-speed) a message read after the end re-armed the wall guard and held the process open
+      if (m && m.held) { held = m.held; return; } // (lane m-speed, design/held-witness.md) the result the worker holds before an optional stage
       if (m && m.crumb) { last = m.crumb; const c = Number(m.crumb.contention) || 1, r = Number(m.crumb.reading) || 0; if (m.crumb.timedOut > timedOut || c !== contention || r > reading) { timedOut = Math.max(timedOut, m.crumb.timedOut || 0); contention = c; reading = Math.max(reading, r); const w = cpuWatched.get(child.pid); if (w) w.bound = allowance(); clearTimeout(timer); timer = wallGuard(); } return; }
       if (!m || !Object.hasOwn(m, 'result')) return;
       if (m.drained && guarded) { done = true; clearTimeout(timer); cpuWatch.stop(); Object.assign(crumb, { phase: last?.phase ?? crumb.phase, input: last?.input ?? null, loading: last?.loading ?? null }); return; } // the child's event loop drained before a verdict: the caller's loop drains as the in-process run's did, and its guard names what was pending
@@ -3408,7 +3416,7 @@ async function runPairOnce(opts) {
     const { runPrograms } = await import('./programs.mjs'); step('programs');
     try { programRun = await recording(records, () => runPrograms({ files: { parent, candidate }, roots, spec, seed, ms, project, recordHead: opts.recordHead, rt: { sandbox, observe, guardedCall, firstDifference }, maxCpuMs: broken('programs-share') ? Infinity : (opts.boundSeconds ?? unitSecondsValue(opts.unitSeconds)) * 1000 / 4 })); } catch (e) { if (e instanceof BudgetError) programRun = { verdict: 'ASK', reason: `budget: ${e.message}`, programs: 0, commands: 0 }; else throw e; }
   }
-  const unitMsAll = unitSecondsValue(opts.unitSeconds) * 1000; let drawCpu = 0, drawCount = 0; // (lane w9fd) a draw's measured CPU: the searches past a witness start only with two draws' worth left
+  const unitMsAll = unitSecondsValue(opts.unitSeconds) * 1000; let drawCpu = 0, drawCount = 0, drawMax = 0; const drawCost = new Map(); // (lane w9fd) a draw's measured CPU: the searches past a witness start only with two draws' worth left
   const extra = extraDraws(opts, () => boundNow() > unitMsAll * REACH_CEILING); // (lane w9fd2) the ceiling in the worker's own CPU, as the harness's bound counts it: lean's reading of the project before the unit began is inside it
   // one input on both sides (a draw, a call template, an observed call): null to go on, STOP to end the draws, or the
   // verdict (a render-impure REFUSE) (lane hs-inputs-additive: the draws' body, shared with the late phase)
@@ -3419,7 +3427,7 @@ async function runPairOnce(opts) {
     if (harnessAsk) return STOP;
     let [oP, oC] = await observeBoth(sides, !treeDone);
     for (let x; !harnessAsk && (x = freeThrown(oP) ?? freeThrown(oC));) { runFree.add(x); sides = await mountSides(i); if (!harnessAsk) [oP, oC] = await observeBoth(sides, !treeDone); } // a name the host sets (sharedFreeReads): the input once more with it set
-    drawCpu += boundNow() - d0; drawCount++;
+    drawCpu += boundNow() - d0; drawCount++; drawMax = Math.max(drawMax, boundNow() - d0); drawCost.set(i, Math.max(drawCost.get(i) ?? 0, boundNow() - d0)); // drawMax: the costliest input the draws ran (the gate past a witness, design/held-witness.md)
     if (harnessAsk) return STOP;
     if (!treeDone && (oP.harness === 'stack overflow' || oC.harness === 'stack overflow' || oP.harness === 'timeout' || oC.harness === 'timeout')) { // the stop may be the recorder's: once more without it, on fresh environments; a second stop stands
       recorderRetries++; sides = await mountSides(i); if (harnessAsk) return STOP; [oP, oC] = await observeBoth(sides, false);
@@ -3498,7 +3506,7 @@ async function runPairOnce(opts) {
   // (lane w9fd, design/w9fd-search-fit.md) past a witness a search starts only when its share holds two draws' worth of CPU (a
   // run and its replay), measured on the draws: a search started on a sliver overran the unit's bound by its first input
   // (n8n#42024~h3, killed at search input 0). LEAN_BREAK=w9fd-search-fit: any share above zero starts it, as before
-  const meanDraw = drawCount ? drawCpu / drawCount : 0, fits = (left) => Math.min(left, broken('w9fd-search-fit') ? Infinity : unitMsAll * REACH_CEILING - boundNow()) > (diffs.length && !broken('w9fd-search-fit') ? 2 * meanDraw : 0); // (lane w9fd2) what is left under the absolute ceiling too
+  const meanDraw = drawCount ? drawCpu / drawCount : 0, fits = (left) => Math.min(left, broken('w9fd-search-fit') ? Infinity : unitMsAll * REACH_CEILING - boundNow()) > (diffs.length && !broken('w9fd-search-fit') ? 2 * (broken('gate-costliest') ? meanDraw : Math.max(meanDraw, drawMax)) : 0); // (lane m-speed, design/held-witness.md) two runs of the COSTLIEST input the draws saw, not of the mean: n8n#42349~h2's input 5 took 56 s where the mean was 2.5 s, and the world search past its witness passed the unit's bound on its first try. LEAN_BREAK=gate-costliest: the mean // (lane w9fd2) what is left under the absolute ceiling too
   // the search's body (lane hs-inputs-additive): from the draws' runs over the plan's targets in the search's share, and
   // in the late phase from the observed calls' runs over the targets the draws and the searches left, in that phase's share
   const inputSearch = async (start, targets, maxMs, late = false) => {
@@ -3546,6 +3554,10 @@ async function runPairOnce(opts) {
   };
   // (lane hs-reach-rest, design/hs-reach-rest.md) a rendered unit is searched too: its props are the inputs a parent component hands it, and a prop value no draw gave (one literal of a union of many) is a change of the search like any input's; each run renders twice (the purity check), a harness or impure stop is a skip. LEAN_BREAK=hs-reach-rest-rendered: a rendered unit gets no input search, as before
   const searchJsx = !sawJsx || !broken('hs-reach-rest-rendered');
+  // LEAN_HELD_TEST=spin-after-hold (tests/held-witness.mjs): past the hand-over the worker spins, so the parent's bound kills it
+  const boundSoFar = () => { try { return { ...bound }; } catch { return { n, seed, ms }; } }; // the unit's bound object is declared past the searches: before it, the held result names what it has
+  const holdNow = (stage) => { if (diffs.length && process.env.LEAN_HELD_TEST === 'spin-after-hold' && heldListener) { tellHeld(() => JSON.parse(JSON.stringify({ verdict: 'WITNESS', unit, witnesses: diffs, bound: { ...boundSoFar(), held: { before: stage } } }))); return new Promise(() => setTimeout(() => { for (;;) { /* the test's spin, once the hand-over has left */ } }, 200)); } if (diffs.length) tellHeld(() => JSON.parse(JSON.stringify({ verdict: 'WITNESS', unit, witnesses: diffs.map((d) => ({ ...d, ...(d.control ? {} : { control: 'not run: the unit\'s bound stopped the run first' }) })), ...(boundSoFar().hunks ? { hunks: boundSoFar().hunks } : {}), bound: { ...boundSoFar(), held: { before: stage } }, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } }))); };
+  await holdNow('the input search past the witness');
   if (sPlan && !sPlan.error && (!diffs.length || reach) && searchLeft() && !extra.full && fits(searchMs) && !harnessAsk && searchJsx) await inputSearch(drawHits, sPlan.targets, searchMs);
   else if (sPlan) { const T = new Set(sPlan.targets ?? []), got = new Set(drawHits.flatMap((x) => [...x.hits].filter((h) => T.has(h)))); searchSummary = { source: 'search', stop: sPlan.error ? `plan: ${sPlan.error}` : diffs.length && !reach ? 'the draws differ' : harnessAsk ? 'harness stop' : !searchJsx ? 'rendered unit' : extra.full ? `${WITNESS_SITES} sites held` : !searchLeft() ? 'every hunk witnessed' : 'no time left past the witness', targets: T.size, reachedByDraws: got.size, reached: got.size, tried: 0, ...(reach && sPlan.statements ? { statements: { targets: sPlan.statements.length, reachedByDraws: sPlan.statements.filter((t) => got.has(t)).length, reached: sPlan.statements.filter((t) => got.has(t)).length, notReached: notReachedOf(sPlan, (t) => got.has(t)) } } : {}) }; } // not searched: the branches the draws reached, for the before/after count
   // the world search (search.mjs searchWorld, design/w9l-bounded-and-moves.md): the draws and the input search agree; an
@@ -3560,6 +3572,7 @@ async function runPairOnce(opts) {
   // LEAN_BREAK=hunk-objective: past a witness no world search, as before
   const goalHunks = diffs.length && hunkPlan && !broken('hunk-objective') ? new Set(unwitnessedHunks()) : null;
   const worldMs = unitMs / 4, worldLeft = unitMs * REACH_CEILING - (boundNow() - unitStart); // (the lead, integration) the same clock as unitStart: CPU time (lane w9cx); with Date.now() here the world search past a witness never ran
+  await holdNow('the world search past the witness');
   if (wPlan && !harnessAsk && !sawJsx && worldStarts.length && (!diffs.length || (goalHunks && goalHunks.size && !extra.full && fits(worldLeft)))) { // (lane w9fd) two draws' worth left, past a witness
     let unconfirmed = 0;
     const pairOf = async (recipe, world) => { step('world', recipe.from); const sides = await mountSides(recipe.from, recipe, world); if (harnessAsk) { harnessAsk = null; return null; } const [oP, oC] = await observeBoth(sides, false); return searchFree({ sides, oP, oC }, () => mountSides(recipe.from, recipe, world)); };
@@ -3847,6 +3860,7 @@ async function runPairOnce(opts) {
   // says so. Up to three clean witnesses that ran a changed line are enough; the others keep their place unchecked.
   // With no witness left, the unit is ASK and names the side. nodejs#66159~h1/~h3 under the per-context guard chain.
   // LEAN_BREAK=witness-control: every difference is a witness, as before
+  await holdNow('the witness control');
   if (diffs.length && !broken('witness-control')) {
     const was = harnessAsk, noLine = (d) => Array.isArray(d.reached) && d.reached.length === 0, self = [];
     let clean = 0;
@@ -3854,6 +3868,9 @@ async function runPairOnce(opts) {
       if (typeof d.input !== 'number') { d.control = 'not replayable'; continue; }
       if (clean >= 3 && !noLine(d)) { d.control = 'unchecked'; continue; }
       const runs = [];
+      // the replays run only when the unit's bound leaves two runs of this input (its draw's CPU): a control the bound would
+      // cut is named, not run (n8n#42349~h2: input 5 costs 56 s of a 120 s unit). LEAN_BREAK=gate-costliest: always run
+      if (!broken('gate-costliest') && unitMsAll - boundNow() < 2 * (drawCost.get(d.input) ?? drawMax)) { d.control = 'inconclusive'; d.controlWhy = `the unit's bound leaves no time for two replays of this input (${Math.round((drawCost.get(d.input) ?? drawMax) / 1000)} s of CPU each)`; continue; }
       harnessAsk = null; // a stop an earlier input left (the run's harnessAsk) is not this replay's: each replay reads its own
       for (let k = 0; k < 2; k++) { const s = await mountSides(d.input, null, null, undefined, true); if (harnessAsk) break; runs.push(await observeBoth(s, false)); }
       if (harnessAsk || runs.length < 2) { d.controlWhy = String(harnessAsk ?? 'fewer than two replays').slice(0, 300); harnessAsk = was; d.control = 'inconclusive'; continue; }

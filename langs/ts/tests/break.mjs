@@ -925,6 +925,8 @@ export const MECHANISMS = {
   'memory-stop': 'exec/new-unit.mjs runnerReason + pr.mjs coverageOf + ci/supervise.mjs: a runner child or a lean worker the engine stops at its heap limit reads as an exit of the code (candidate runner exited SIGABRT) and a crash, as before (lane m-speed, design/memory-stop.md; tests/memory-stop.mjs)',
   'allocation-guard-reads': 'exec/run.mjs guardHostBuiltins: the host wrappers read each argument twice (Number(c) then the native ToNumber; String(this); a.length) and padStart reads its length before this, as at 34b8da4cbc (lane m-speed, design/allocation-guard-once.md reads; tests/allocation-guard-reads.mjs)',
   'witness-control': 'exec/run.mjs (the drawn path, before WITNESS) exec/programs.mjs (the diverging program) and runModuleUnit (the module unit): every difference is a witness; no replay on the same versions (lane m-speed, design/witness-control.md; tests/witness-control.mjs)',
+  'held-witness': 'exec/run.mjs holdNow/onHeld + runPair killAt + exec/worker.mjs: no result is handed to the parent before an optional stage past a witness; a kill at lane B\'s bound reads ASK, as before (lane m-speed, design/held-witness.md; tests/held-witness.mjs)',
+  'gate-costliest': 'exec/run.mjs fits + the witness control: the stage past a witness needs two MEAN draws and the control always replays, as before (lane m-speed, design/held-witness.md; tests/held-witness.mjs)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';
