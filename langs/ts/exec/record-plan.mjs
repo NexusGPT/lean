@@ -115,8 +115,11 @@ export const RUNNERS = {
       return { configArgs: [], envAppend: { NODE_OPTIONS: `--import ${pathToFileURL(hand).href}` } };
     },
   },
-  jest: null, mocha: null,
+  jest: null,
 };
+// mocha runs in node (and c8 starts node again for its coverage): node:test's hand-over through NODE_OPTIONS reaches it
+// unchanged; mocha names its tests to its own reporter only, so a call's `test` is null there too
+RUNNERS.mocha = RUNNERS['node:test'];
 
 export function plan({ tree, tmp, module: rel, unit, side, tests = null, baseConfig = null }) {
   if (broken('real-recorder')) return { runner: null, note: 'LEAN_BREAK=real-recorder' };
