@@ -1385,6 +1385,74 @@ export const seenValue = (v) => (v === null ? 'null' : typeof v === 'object' ? (
 // the search's plan for a pair: the branch table of each file, the targets (side-tagged: P parent, C candidate) and the
 // literals of both versions of the unit; with `reach` (design/w9i-reach.md) also the unit's changed statements, as
 // targets `P:s<id>` / `C:s<id>` (`statements`)
+// (lane m-hard-survivors, design/read-chain-order.md) the read chains of each target condition: every member, element or
+// call chain the condition reads (`executionData.source`, `source[kState].state`, `outputTypes.length`), its root
+// followed through the unit's locals (a const bound to a chain, a for-of variable over one: `item` of `items[i]`),
+// closures of the unit included, to a parameter (`param:<index>`), the receiver (`this`) or a module name (an import:
+// `NodeHelpers.getConnectionTypes()`). A chain is a list of steps: a member name, `[]` for an element read, `()` after
+// a call's name. Syntax only. LEAN_BREAK=read-chain-order: none, and the search's order is the tiers' alone
+export const GUARD_CHAINS = new Map();
+const CHAIN_DEPTH = 4;
+export function guardChains(sf, unit, table, targets) {
+  const u = topLevelFunctions(sf).get(unit), node = u && (u.node ?? u.fn), out = new Map();
+  if (!node) return out;
+  const params = new Map(); const fnOf = u.fn ?? node; (fnOf.parameters ?? []).forEach((p, i) => { if (ts.isIdentifier(p.name)) params.set(p.name.text, i); });
+  const binds = new Map(); // a local's name -> the expression it is bound to (`[]` appended for a for-of variable)
+  const visit = (n) => {
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer && n.parent && (n.parent.flags & ts.NodeFlags.Const) && !binds.has(n.name.text)) binds.set(n.name.text, { e: n.initializer, elem: false });
+    if (ts.isForOfStatement(n) && ts.isVariableDeclarationList(n.initializer) && n.initializer.declarations.length === 1 && ts.isIdentifier(n.initializer.declarations[0].name) && !binds.has(n.initializer.declarations[0].name.text)) binds.set(n.initializer.declarations[0].name.text, { e: n.expression, elem: true });
+    ts.forEachChild(n, visit);
+  };
+  visit(node);
+  const strip = (e) => { while (e && (ts.isParenthesizedExpression(e) || ts.isNonNullExpression(e) || ts.isAsExpression(e) || ts.isAwaitExpression(e))) e = e.expression; return e; };
+  const chainOf = (e, d = 0) => { // [steps] or null
+    e = strip(e); if (!e || d > CHAIN_DEPTH) return null;
+    if (ts.isPropertyAccessExpression(e) && ts.isIdentifier(e.name)) { const c = chainOf(e.expression, d); return c ? [...c, e.name.text] : null; }
+    if (ts.isElementAccessExpression(e)) { const c = chainOf(e.expression, d); return c ? [...c, '[]'] : null; }
+    if (ts.isCallExpression(e)) { const c = chainOf(e.expression, d); return c && c.length ? [...c.slice(0, -1), `${c[c.length - 1]}()`] : null; }
+    if (ts.isConditionalExpression(e)) return chainOf(e.whenTrue, d) ?? chainOf(e.whenFalse, d);
+    if (e.kind === ts.SyntaxKind.ThisKeyword) return ['this'];
+    if (ts.isIdentifier(e)) {
+      if (params.has(e.text)) return [`param:${params.get(e.text)}`];
+      const b = binds.get(e.text); if (b) { const c = chainOf(b.e, d + 1); return c ? (b.elem ? [...c, '[]'] : c) : null; }
+      return [e.text];
+    }
+    return null;
+  };
+  for (const t of targets) {
+    const k = Number(String(t).slice(0, -1)), e = table[k]; if (!e) continue;
+    const cond = conditionAt(node, e.cs, e.ce); if (!cond) continue;
+    const chains = [];
+    const walk = (n) => {
+      if (ts.isPropertyAccessExpression(n) || ts.isElementAccessExpression(n) || ts.isCallExpression(n) || ts.isIdentifier(n)) {
+        const c = chainOf(n); if (c && c.length && !chains.some((x) => x.join('.') === c.join('.'))) chains.push(c);
+        if (!ts.isIdentifier(n)) { if (ts.isCallExpression(n)) n.arguments.forEach(walk); if (ts.isElementAccessExpression(n)) walk(n.argumentExpression); }
+        return;
+      }
+      ts.forEachChild(n, walk);
+    };
+    walk(cond);
+    if (chains.length) out.set(t, chains.slice(0, 16));
+  }
+  return out;
+}
+// a change's place as steps: an input path [i, ...keys] is `param:i` then its keys (an element index as `[]`); a world
+// path (`module:pkg.NodeHelpers.getConnectionTypes()#1`, `arg0.nodeTypes.get()#2.description`, `this.x`) its dotted steps,
+// a call's answer count dropped, `argN` as `param:N`
+export function placeSteps(at) {
+  if (!Array.isArray(at) || !at.length) return [];
+  if (at[0] === 'world') { const p = String(at[1] ?? ''); const steps = p.replace(/^module:[^.]*\./, '').replace(/#\d+/g, '').replace(/\[\d+\]/g, '.[]').split('.').filter(Boolean).map((x) => (/^arg\d+$/.test(x) ? `param:${x.slice(3)}` : x)); return [...steps, ...at.slice(2).map((k) => (typeof k === 'number' ? '[]' : String(k)))]; }
+  if (typeof at[0] !== 'number') return [];
+  return [`param:${at[0]}`, ...at.slice(1).map((k) => (typeof k === 'number' ? '[]' : String(k)))];
+}
+// how much of a change's place a read chain holds: the longest m with the place's last m steps the chain's first m
+// (an element step matches an element step); whole: the place's every step is the chain's start (the change sets the
+// place the chain reads, or a container it reads through)
+export function chainMatch(steps, chains) {
+  let best = 0, whole = false;
+  for (const c of chains) for (let m = Math.min(steps.length, c.length); m > best; m--) { let ok = true; for (let j = 0; j < m; j++) if (steps[steps.length - m + j] !== c[j]) { ok = false; break; } if (ok) { best = m; whole = m === steps.length; break; } }
+  return { m: best, whole };
+}
 export function searchPlan(parent, candidate, unit, readText, { reach = false, resolve = null } = {}) {
   const tP = readText(parent), tC = readText(candidate);
   const pairKey = `${path.resolve(parent)}\n${path.resolve(candidate)}\n${reach}`;
@@ -1428,6 +1496,7 @@ export function searchPlan(parent, candidate, unit, readText, { reach = false, r
   }
   const withSplits = (hits) => { for (const x of splits) if ((hits.has(`P:${x.p}T`) && hits.has(`C:${x.c}F`)) || (hits.has(`P:${x.p}F`) && hits.has(`C:${x.c}T`))) hits.add(x.tag); return hits; };
   const targets = [...bP.targets.map((t) => `P:${t}`), ...bC.targets.map((t) => `C:${t}`), ...statements, ...splits.map((x) => x.tag)];
+  if (!broken('read-chain-order')) { GUARD_CHAINS.clear(); for (const [side, sf, table, b] of [['P', sfP, tables.P, bP], ['C', sfC, tables.C, bC]]) for (const [k, cs] of guardChains(sf, unit, table, b.targets)) GUARD_CHAINS.set(`${side}:${k}`, cs); } // (lane m-hard-survivors, design/read-chain-order.md)
   const strings = [...new Set([...bC.literals.strings, ...bP.literals.strings])], numbers = [...new Set([...bC.literals.numbers, ...bP.literals.numbers])];
   const loops = [...bC.loops, ...bP.loops.filter((l) => !bC.loops.some((x) => JSON.stringify(x.at) === JSON.stringify(l.at)))]; // (lane w9bf) the loops a changed line sits in, either version
   const near = { strings: [...new Set([...bC.literals.near.strings, ...bP.literals.near.strings])], numbers: [...new Set([...bC.literals.near.numbers, ...bP.literals.near.numbers])], inner: [...new Set([...(bC.literals.near.inner ?? []), ...(bP.literals.near.inner ?? [])])], truths: [...new Set([...(bC.literals.near.truths ?? []), ...(bP.literals.near.truths ?? [])])], owns: [...new Set([...(bC.literals.near.owns ?? []), ...(bP.literals.near.owns ?? [])])], classes: [...(bC.literals.near.classes ?? []), ...(bP.literals.near.classes ?? []).filter((t) => !(bC.literals.near.classes ?? []).some((x) => x.key === t.key && x.cls === t.cls))], pairs: [...(bC.literals.near.pairs ?? []), ...(bP.literals.near.pairs ?? []).filter((t) => !(bC.literals.near.pairs ?? []).some((x) => JSON.stringify(x) === JSON.stringify(t)))], bits: [...(bC.literals.near.bits ?? []), ...(bP.literals.near.bits ?? []).filter((t) => !(bC.literals.near.bits ?? []).some((x) => x.param === t.param && x.key === t.key))] };
@@ -1963,7 +2032,11 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
     const rank = new Map(leaves.map((l, i) => [l, (i - turn + leaves.length) % leaves.length]));
     const nth = new Map(); // a change's place among its leaf's changes of the same tier
     const placed = all.map((c, i) => { const k = `${c.tier}|${JSON.stringify(c.at)}`; const m = nth.get(k) ?? 0; nth.set(k, m + 1); return { c, i, m: c.op === 'only' ? -1 : m, leaf: JSON.stringify(c.at) }; }); // (lane w9bf) a for-in key kept alone goes first in its tier: it chooses the branch the loop takes, a leaf's value moves within one
-    return placed.sort((a, b) => a.c.tier - b.c.tier || a.m - b.m || rank.get(a.leaf) - rank.get(b.leaf) || a.i - b.i).map((x) => ({ c: x.c, leaf: x.leaf, done: false }));
+    if (!broken('read-chain-order') && GUARD_CHAINS.size) { // (lane m-hard-survivors, design/read-chain-order.md) the guards at the entry's frontier: a target not reached whose other outcome the entry's run took
+      const front = [...T].filter((t) => !reached.has(t) && other(t) && e.hits?.has?.(other(t)) && GUARD_CHAINS.has(t)), chains = front.flatMap((t) => GUARD_CHAINS.get(t));
+      for (const x of placed) { const r = chains.length ? chainMatch(placeSteps(x.c.at), chains) : { m: 0, whole: false }; x.whole = r.whole && r.m > 0 ? 0 : 1; x.cm = r.m; }
+    }
+    return placed.sort((a, b) => (a.whole ?? 1) - (b.whole ?? 1) || a.c.tier - b.c.tier || (b.cm ?? 0) - (a.cm ?? 0) || a.m - b.m || rank.get(a.leaf) - rank.get(b.leaf) || a.i - b.i).map((x) => ({ c: x.c, leaf: x.leaf, done: false }));
   };
   // a leaf whose changes moved no branch outcome of the entry (every probe, either side) twice is inert: its other changes
   // wait until every live leaf's are tried
