@@ -18,7 +18,7 @@ import { inputsFor, WORLD } from './gen.mjs';
 import { edgeInput, member } from './declared.mjs';
 import { HANDED_CALL } from './spec.mjs';
 import { pickUnit, observe, treeOf, registerSide } from './run.mjs'; // (lane w9g11) registerSide: a mutant's or a sibling's copy stands for the candidate
-import { Environment, render, enterWorld } from './fake.mjs';
+import { Environment, render, enterWorld, renderedAs } from './fake.mjs';
 import { sitesOf, mutate } from './mutate.mjs';
 import { setVirtual, callbackCalls, withDriveFns, handedDraws, requestsOf, exportKind, classExport, freshInput, resumeReach, pastLoad, loaderModel, withRunRecord } from './new-unit.mjs';
 import { ts, loadProgramOptions, pathsKeyMatches } from '../common.mjs';
@@ -162,6 +162,24 @@ export function elementForm(v, depth = 0) { // lean's tree with React's key, or 
   return { $el: tag, props, children };
 }
 export const holdsElementValue = (v, depth = 0) => depth <= 40 && (isElementValue(v) || (Array.isArray(v) && v.some((x) => holdsElementValue(x, depth + 1))));
+// (lane m-tail-proof, design/value-kind-form.md) a rendered object stated as the code's own API shows it (fake.mjs renderedAs):
+// a typed array and a buffer as a literal of its own kind with its contents; an instance as its class (imported from
+// where the unit's module gets it: located.classOf) with its own fields, so the test still separates a value of another
+// class or other fields; an iterator by the protocol it answers, its sequence asserted by the drives that call its
+// `next`. null: the plain form stands (a class no import of the test reaches: located.unnamed names it)
+const BUILTIN_ERRORS = new Set(['Error', 'TypeError', 'RangeError', 'SyntaxError', 'ReferenceError', 'EvalError', 'URIError', 'AggregateError']);
+function kindSource(v, as, shared) {
+  const fields = () => Object.keys(v).map((k) => `${/^[A-Za-z_$][\w$]*$/.test(k) ? k : JSON.stringify(k)}: ${toSource(v[k], shared)}`).join(', ');
+  if (as.kind === 'typed') return `new ${as.name}([${as.values.map((x) => toSource(x, shared)).join(', ')}])`;
+  if (as.kind === 'buffer') { if (!Array.isArray(as.bytes)) return null; return as.bytes.every((b) => b === 0) ? `new ${as.name}(${as.length})` : `((b) => (new Uint8Array(b).set([${as.bytes.join(', ')}]), b))(new ${as.name}(${as.length}))`; }
+  if (as.kind === 'iterator') return shared?.fnAs === 'expect.any(Function)' ? 'expect.objectContaining({ next: expect.any(Function) })' : null;
+  if (as.kind === 'instance') {
+    const expr = shared?.classOf ? shared.classOf(as.ctor) : null;
+    if (!expr) { if (located?.unnamed && !located.unnamed.includes(as.name)) located.unnamed.push(as.name); return null; }
+    return Object.keys(v).length ? `Object.assign(Object.create(${expr}.prototype), { ${fields()} })` : `Object.create(${expr}.prototype)`;
+  }
+  return null;
+}
 export function toSource(v, shared = null) {
   if (broken('new-test-source')) return 'null';
   if (v === null) return 'null';
@@ -182,6 +200,15 @@ export function toSource(v, shared = null) {
   if (madeSymbol(v)) return v.for ? `Symbol.for(${JSON.stringify(v.$symbol)})` : symbolName(v.at); // (lane w9em) declared by the case (symbolDefs)
   if (Object.hasOwn(v, '$map')) return `new Map([${v.$map.map(([k, x]) => `[${toSource(k, shared)}, ${toSource(x, shared)}]`).join(', ')}])`;
   if (Object.hasOwn(v, '$set')) return `new Set([${v.$set.map((x) => toSource(x, shared)).join(', ')}])`;
+  const as = broken('value-kind-form') ? null : renderedAs.get(v); // (lane m-tail-proof, design/value-kind-form.md)
+  if (as?.kind === 'error' && Object.hasOwn(v, '$error')) { // an error as its class with its own fields (vitest compares an error's class too)
+    let base = toSource(Object.fromEntries(Object.entries(v)), shared); if (Object.keys(as.fields).length) base = `Object.assign(${base}, ${toSource(as.fields, shared)})`;
+    if (!as.ctor || BUILTIN_ERRORS.has(as.name)) return base;
+    const expr = shared?.classOf ? shared.classOf(as.ctor) : null;
+    if (expr) return `Object.setPrototypeOf(${base}, ${expr}.prototype)`;
+    if (located?.unnamed && !located.unnamed.includes(as.name)) located.unnamed.push(as.name);
+  }
+  if (as && as.kind !== 'error') { const k = kindSource(v, as, shared); if (k !== null) return k; }
   if (Object.hasOwn(v, '$error')) return v.$error === 'Error' || !v.$error ? `new Error(${stringSource(String(v.message ?? ''))})` : `Object.assign(new Error(${stringSource(String(v.message ?? ''))}), { name: ${JSON.stringify(v.$error)} })`;
   if (Object.hasOwn(v, '$promise')) return `Promise.resolve(${toSource(v.settled, shared)})`;
   if (Object.hasOwn(v, '$ref')) { if (!shared) throw new Error('a shared value outside a sharing scope'); if (Object.hasOwn(v, 'value')) { shared.defs.push(`const s${v.$ref} = ${toSource(v.value, shared)};`); } return `s${v.$ref}`; }
@@ -1933,6 +1960,7 @@ export function testText({ unit, binding, defaultExport, importFrom, dialect, ca
   const vias = cases.some(viaOf) ? cases.map((c) => viaOf(c) ?? { binding, defaultExport }) : [{ binding, defaultExport }];
   const lazy = !script && stubs?.load ? stubs.load : null; // (lane w9do) the unit imported once its load's values are set
   const imports = script || lazy || required ? [] : [importLine(vias, importFrom)]; // (lane w9bg) a script is imported by each case, under its stubs
+  if (located) located.classOk = imports.length > 0 && !stubs?.mocks; // (lane m-tail-proof, design/value-kind-form.md) a class is imported beside the unit only where the unit is
   if (aliasesAfter && !stubs.aliasesRequired) { stubs.hoisted.push(...stubs.imports.map(aliasRequire)); stubs.aliasesRequired = true; } // (lane p-runner-fail) mocks-first
   if (required && !stubs.requiredLine) { stubs.hoisted.push(jestRequire(vias, importFrom)); stubs.requiredLine = true; } // (lane hs-newunit-world)
   const perCase = fresh && !script; // (lane hs-call-time-load) each case its own load
@@ -1958,7 +1986,7 @@ export function testText({ unit, binding, defaultExport, importFrom, dialect, ca
       body.push(threw ? `    await expect(${imp}).rejects.toThrow(${thrownMatcher(err).expect});` : `    await ${imp};`); stated.push(null);
     } else if (c.handed) { name = nameOf(c.handed.name); async = awaits || c.handed.async; body.push(...c.handed.body.map((l) => `    ${l}`)); stated.push(...(c.handed.asserts ?? [])); } // (lane w9am) handedBody; (lane w9as) under the case's stubs
     else {
-      c.shared = { defs: [], ...(c.bound?.size ? { bound: c.bound } : {}) }; // (lane w9cq) a handle the load stubs made prints as its binding
+      c.shared = { defs: [], ...(c.bound?.size ? { bound: c.bound } : {}), ...(located?.classOf && located.classOk ? { classOf: (ctor) => located.classOf(c, ctor) } : {}) }; // (lane w9cq) a handle the load stubs made prints as its binding; (lane m-tail-proof) a class by its import
       const recv = receiverLine(c, binding, (a) => toSource(a, c.shared)); // (lane w9bj) the receiver the test builds
       // (design/member-holds.md) the search made the receiver's own collection hold one of the call's arguments (a change
       // `this.<field>` holds `in:[k]`, new-unit.mjs memberCall): the argument is declared once, the collection takes it after
@@ -3200,12 +3228,30 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     }
     // (lane hs-own-location) a value under lean's copy of the repository is printed as its place under the runner (locatedScope)
     const scope = locatedScope({ candidate, importFrom: place.importFrom, esm: dialect === 'vitest' || esModuleAt(place.file) });
+    // (lane m-tail-proof, design/value-kind-form.md) a class a value's prototype names, imported from the module of the load
+    // that exports it (new-unit.mjs exportersOf), from the test's place; its path from the unit's folder for the self-check
+    const classImports = new Map();
+    if (scope && !broken('value-kind-form')) {
+      scope.unnamed = [];
+      const relFrom = (dirAt, abs) => { let r = path.relative(dirAt, abs).split(path.sep).join('/'); if (!r.startsWith('.')) r = `./${r}`; return /\.[cm]?js$/.test(abs) ? r : r.replace(/\.[cm]?[jt]sx?$/, '').replace(/\/index$/, ''); };
+      scope.classOf = (c, ctor) => {
+        let ex = null; try { ex = typeof c.exportersAtLoad === 'function' ? c.exportersAtLoad() : null; } catch { ex = null; }
+        const hit = ex?.get(ctor); if (!hit || !/^[A-Za-z_$][\w$]*$/.test(hit.name)) return null;
+        const own = path.resolve(hit.file) === path.resolve(candidate);
+        const at = own ? place.importFrom : relFrom(path.dirname(place.file), hit.file);
+        if (!own) { const here = relFrom(path.dirname(path.resolve(candidate)), hit.file); if (here !== at) respec.set(at, here); }
+        const local = `cls_${hit.name}`; const m = classImports.get(at) ?? new Map(); classImports.set(at, m); m.set(local, hit.name);
+        return local;
+      };
+    }
     return withLocated(scope, () => {
       const stubs = stubsOf(cs, dialect, imported, { typed: opts.typed, links, mocks, loadWorld, fresh: fresh && !scripted }); if (fresh && !scripted) stubs.load ??= { set: [], undo: [], typed: opts.typed, held: [] }; for (const [spec, names] of heldImports) { if (stubs.load) stubs.load.held.push({ spec, names: [...names] }); else stubs.imports.push(`import { ${[...names].map(([local, name]) => (local === name ? name : `${name} as ${local}`)).join(', ')} } from '${spec}';`); }
       const isAsync = cs.some((c) => c.thenable) || !!spec?.isAsync;
       const names = [], asserts = [], title = callers ? `${unit} (through ${callers.map((c) => c.name).join(', ')})` : unit; // (lane hs-writer-route-fallback) each case's test name, the self-check's outcomes read by it
-      const text = untypedText((header ? `${header.line}\n` : '') + testText({ unit, binding, defaultExport: exported === 'default', importFrom: place.importFrom, dialect, cases: cs, isAsync, stubs, script: scripted, title, own, fresh, names, asserts }), place.file, dialect === 'jest' && tsJestAt(candidate)); // (lane hs-test-environment) the environment's docblock first; (lane p-runner-fail) untypedText
-      return { text, stubs, respec, callers, isAsync, names: names.map((n) => `${title} > ${n}`), asserts, cases: cs, location: scope && (scope.restated || scope.unplaced.length) ? { restated: scope.restated, ...(scope.unplaced.length ? { unplaced: scope.unplaced } : {}) } : null };
+      let body = testText({ unit, binding, defaultExport: exported === 'default', importFrom: place.importFrom, dialect, cases: cs, isAsync, stubs, script: scripted, title, own, fresh, names, asserts });
+      if (classImports.size) { const ls = body.split('\n'); ls.splice(1, 0, ...[...classImports].map(([at, m]) => `import { ${[...m].map(([local, name]) => `${name} as ${local}`).join(', ')} } from '${at}';`)); body = ls.join('\n'); } // (lane m-tail-proof) the classes the expectations name
+      const text = untypedText((header ? `${header.line}\n` : '') + body, place.file, dialect === 'jest' && tsJestAt(candidate)); // (lane hs-test-environment) the environment's docblock first; (lane p-runner-fail) untypedText
+      return { text, stubs, respec, callers, isAsync, names: names.map((n) => `${title} > ${n}`), asserts, cases: cs, ...(() => { const got = new Set([...classImports.values()].flatMap((m) => [...m.values()])), unnamed = (scope?.unnamed ?? []).filter((n) => !got.has(n)).sort(); return unnamed.length || classImports.size ? { valueKinds: { imported: [...classImports].flatMap(([at, m]) => [...m.values()].map((n) => `${n} from ${at}`)).sort(), ...(unnamed.length ? { unnamed, why: "value's class not nameable from the test" } : {}) } } : {}; })(), /* a class named in one case and imported in another counts as imported */ location: scope && (scope.restated || scope.unplaced.length) ? { restated: scope.restated, ...(scope.unplaced.length ? { unplaced: scope.unplaced } : {}) } : null };
     });
   };
   // the self-check's run: the text under lean's runner model against the candidate; every case passes, the run asks nothing
@@ -3468,7 +3514,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
       kept = selectCases(usable, listed, kills, { from: prior, extras: false });
       continue;
     }
-    const { text, stubs, callers, location } = built;
+    const { text, stubs, callers, location, valueKinds } = built;
     const record = withAbsent(candidate, { kind: 'new:proposed-test', unit, ...(needsExport ? { needs: { export: { name: needsExport.name, edits: needsExport.edits } }, through: { callers: [], tried: needsExport.tried, refused: needsExport.refused, direct: true } } : {}), file: path.relative(dir, place.file), runner: runner ?? 'unknown (vitest dialect)', dialect, ...runRecord(run, dir, place.file, mocks), cases: kept.length, closed, usable: usable.length, drives: { cases: kept.filter((c) => c.drives?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.drives?.length ? c.handed?.calls ?? 0 : 0), 0) }, callbacks: { cases: kept.filter((c) => c.callbacks?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.handed?.callbackCalls ?? 0), 0), ...(kept.some((c) => c.callbackArgsRestated) ? { restated: kept.filter((c) => c.callbackArgsRestated).length } : {}) }, ...restatedNote(), statements: { listed: listed.length, reached: reached.size, lines: listed.map(at), missed: missed.map(at), unreached: unreached.map(at), ...named }, mutants: mutantsOf(kills, told?.summary), ...(scripted ? { script: { runs: cases.length, imported: place.importFrom } } : {}),
       world: { asked, stubs: stubs.stubs, calls: stubs.calls ?? 0, surfaces: [...stubs.surfaces].sort(), ...(refusals.length ? { refused: [...new Set(refusals)].slice(0, 4) } : {}), ...(kept.some((c) => c.world?.graph?.load?.readOn) ? { readOn: kept.find((c) => c.world?.graph?.load?.readOn).world.graph.load.readOn } : {}), /* (lane w9dy2) a reach the draws' bound stopped before its first entries, read on by the writer */ ...(kept.some((c) => c.loads) ? { loads: [...new Set(kept.flatMap((c) => [...(c.loads ?? [])]))].sort(), bound: [...new Set(kept.flatMap((c) => [...(c.bound?.values() ?? [])].map((b) => b.expr)))].sort() } : {}) }, // (lane w9cq) the packages stubbed at load, the handles stated as bindings
       ...(callers ? { through: { callers: callers.map((c) => c.name), tried: through.tried, reaches: [...reached].map(at) } } : {}),
@@ -3479,7 +3525,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
       ...(own || kept.some((c) => c.receiver) ? { receiver: receiverRecord(kept, own, receivers, ownReach ? unreached.map((t) => ({ line: at(t), reads: readsAt(candidate, reading, unit, at(t)) })) : null) } : {}),
       ...(header ? { environment: { kind: header.kind, from: header.from, docblock: true } } : {}), // (lane hs-test-environment) the kind the test states for itself, and where lean read it
       ...(kept.some((c) => c.unreadBindings?.length) ? { unreadBindings: [...new Map(kept.flatMap((c) => c.unreadBindings ?? []).map((b) => [`${b.entry}\u0000${b.at}`, b])).values()] } : {}), /* (lane m-speed, design/load-binding-readers.md) each load-time binding a world read set that a kept case's admission rests on: none of its readers ran in that case */
-      ...(location ? { location } : {}), /* (lane hs-own-location) the values printed as a place under the runner, and those under lean's run folder no place of the repository holds */ text });
+      ...(valueKinds ? { valueKinds } : {}), /* (lane m-tail-proof, design/value-kind-form.md) the classes the expectations import, and those no import reaches */ ...(location ? { location } : {}), /* (lane hs-own-location) the values printed as a place under the runner, and those under lean's run folder no place of the repository holds */ text });
     // (lane m-speed, design/verdict-first.md) a unit whose share cut its mutant loop or its survivor search keeps its verdict
     // and test; the record names what the cut left: the statements no kill reached ('completed': no mutant run on it,
     // 'unseparated': its mutants ran, none killed), each one only a kill would have made 'witnessed', and the cases only a

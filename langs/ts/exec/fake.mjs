@@ -1002,17 +1002,35 @@ function thrownAt(e) {
   }
   return { message };
 }
+// (lane m-tail-proof, design/value-kind-form.md) the kind of value a rendered object stood for, beside the rendered form
+// and never in it (no comparison, record or text of lean reads it): a typed array and its elements, an ArrayBuffer or a
+// SharedArrayBuffer and its bytes, an error's own fields, an instance's class (its constructor, its name), an iterator.
+// The test writer reads it to state the value as the code's own API shows it (new-test.mjs toSource).
+// LEAN_BREAK=value-kind-form: nothing kept
+export const renderedAs = new WeakMap();
+const dataAt = (o, k) => { for (let p = o, i = 0; p && i < 32; p = Object.getPrototypeOf(p), i++) { const d = Object.getOwnPropertyDescriptor(p, k); if (d) return 'value' in d ? d.value : undefined; } return undefined; };
+const kindOf = (out, as) => { if (!broken('value-kind-form')) renderedAs.set(out, as); return out; };
+const ownFields = (v, depth, seen, share) => { const o = {}; try { for (const k of Object.keys(v).sort()) if (!['message', 'stack', 'name'].includes(k)) o[k] = render(v[k], depth + 1, seen, share); } catch { return null; } return o; };
 function renderBody(v, depth, seen, share) {
   if (Array.isArray(v)) return v.map((x) => render(x, depth + 1, seen, share));
+  const tag = (() => { try { return Object.prototype.toString.call(v); } catch { return ''; } })();
+  if (tag === '[object ArrayBuffer]' || tag === '[object SharedArrayBuffer]') { let bytes = null; try { bytes = v.byteLength <= 4096 ? Array.from(new Uint8Array(v)) : null; } catch { bytes = null; } return kindOf({}, { kind: 'buffer', name: tag.slice(8, -1), length: v.byteLength, bytes }); }
   if (BEHAVIOURAL) for (const r of behavioural.RENDERERS) { const out = r(v, (x) => render(x, depth + 1, seen, share)); if (out !== undefined) return out; } // a platform object whose state is in internal slots (a URL, a Headers, a Response): rendered by that state, never as `{}`
   if (v instanceof Date) return { $date: Number.isNaN(v.getTime()) ? 'invalid' : v.toISOString() };
   if (v instanceof Map) return { $map: [...v.entries()].map(([k, x]) => [render(k, depth + 1, seen, share), render(x, depth + 1, seen, share)]) };
   if (v instanceof Set) return { $set: [...v].map((x) => render(x, depth + 1, seen, share)) };
-  if (isError(v)) { const o = { $error: v.constructor?.name ?? 'Error', ...(engineRaised(v) ? {} : { message: messageOf(v) }) }; const at = thrownAt(v); if (at) Object.defineProperty(o, '$at', { value: at, enumerable: false }); return o; } // (lane m-hard-survivors, design/thrown-record.md) where it threw: off the observation (not enumerable), for the record only; // the class and its own fields; a program-built message is program data; an engine-made message is implementation-defined (ECMA-262) and no outcome (owner 29 Oct, row f0d879ac); the stack never (design/stack-text.md)
+  if (isError(v)) { const o = { $error: v.constructor?.name ?? 'Error', ...(engineRaised(v) ? {} : { message: messageOf(v) }) }; const at = thrownAt(v); if (at) Object.defineProperty(o, '$at', { value: at, enumerable: false }); const f = ownFields(v, depth, seen, share); if (f) kindOf(o, { kind: 'error', fields: f, name: v.constructor?.name, ctor: typeof v.constructor === 'function' ? v.constructor : null }); return o; } // (lane m-hard-survivors, design/thrown-record.md) where it threw: off the observation (not enumerable), for the record only; // the class and its own fields; a program-built message is program data; an engine-made message is implementation-defined (ECMA-262) and no outcome (owner 29 Oct, row f0d879ac); the stack never (design/stack-text.md)
   if (v instanceof RegExp) return { $regex: String(v) };
   if (typeof v.then === 'function') { const n = promiseNames.get(v); return n ? { $promise: n.label, settled: Object.hasOwn(n, 'reason') ? { rejected: render(n.reason, depth + 1, seen, share) } : render(n.value, depth + 1, seen, share) } : { $promise: true }; } // a promise the world or the input made is named by its creation; one the unit made is anonymous
   const out = {};
   for (const k of Object.keys(v).sort()) out[k] = render(v[k], depth + 1, seen, share);
+  if (broken('value-kind-form')) return out;
+  try {
+    if (ArrayBuffer.isView(v) && !/DataView/.test(tag) && v.length <= 1000) return kindOf(out, { kind: 'typed', name: tag.slice(8, -1), values: Array.from(v, (x) => render(x, depth + 1, seen, share)) });
+    if (typeof dataAt(v, 'next') === 'function' && typeof dataAt(v, Symbol.iterator) === 'function') return kindOf(out, { kind: 'iterator' }); // read through descriptors: no getter of the program runs
+    const proto = Object.getPrototypeOf(v);
+    if (proto && Object.getPrototypeOf(proto) !== null && typeof proto.constructor === 'function' && proto.constructor.name) return kindOf(out, { kind: 'instance', name: proto.constructor.name, ctor: proto.constructor });
+  } catch { /* a value whose reading throws keeps its plain form */ }
   return out;
 }
 
