@@ -2407,6 +2407,24 @@ function unitWorld(reading, unit, loaded, options = null, { own = false } = {}) 
   const w = memo.get(key);
   return w && wrapWalk(w, loaded);
 }
+// (lane m-speed, design/walk-queue.md) the reach walk's queue: owners taken first in, first out. An array's shift() moves
+// every element left, and enqueue pushes the whole closure of each root (duplicates included), so on three.js#34402
+// the resumed walk spent 26.4 of its 36.4 s in its own loop. Here a head index takes the next owner, and a push of an
+// owner the walk already walked (`skip`) is not kept: the walk skipped such a copy when it came to it, so every owner is
+// walked in the same order (a copy of one still waiting is kept: its first copy may be deferred, and the later copy's
+// place is where the original walk reads it on). A bound's putting an owner back is the head stepping back.
+// LEAN_BREAK=walk-queue (or reach-steps-once): the array's own push, shift and unshift, as before
+export function walkQueue(skip = () => false) {
+  const items = []; let head = 0; let kept = 0;
+  const fast = !broken('walk-queue') && !broken('reach-steps-once');
+  return {
+    get length() { return items.length - head; },
+    get kept() { return kept; }, // the pushes held (tests/walk-queue.mjs)
+    push(...os) { for (const o of os) { if (fast && skip(o)) continue; items.push(o); kept++; } return items.length - head; },
+    shift() { if (!fast) return items.shift(); if (head >= items.length) return undefined; const o = items[head]; items[head++] = undefined; if (head > 4096 && head * 2 > items.length) { items.splice(0, head); head = 0; } return o; },
+    unshift(o) { if (!fast) return items.unshift(o); if (head > 0) items[--head] = o; else items.unshift(o); return items.length - head; },
+  };
+}
 function unitWalk(reading, unit, loaded, options = null, { own = false, walk = false } = {}) { // (lane w9bj) `own`: the unit's own run only (reach.mjs ownOwners), its start's carried code left to whoever runs it; (lane w9dv) `walk`: the walk's own result, wrapped by unitWorld per load
   const u = topLevelFunctions(reading.sf).get(unit);
   const start = u?.node ? rootOf(u.node) ?? u.node : null;
@@ -2486,7 +2504,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
   const placesOf = (P, seen = new Set()) => { if (seen.has(P)) return []; seen.add(P); const out = opaque.has(P.getSourceFile()) ? [''] : []; for (const r of readers.get(P) ?? []) { if (typeof r === 'string') out.push(r); else out.push(...placesOf(r, seen)); } return out; };
   const expandBinds = () => { for (const [e, Ps] of viaBind) { const tokens = new Set([...Ps].map((P) => bindIds.get(P))); const kept = [...(fnOf.get(e) ?? [])].filter((x) => !tokens.has(x) && !x.startsWith('load-binding:')); const ps = new Set(kept); for (const P of Ps) { const r = placesOf(P); if (!r.length) ps.add(bindIds.get(P)); for (const x of r) ps.add(x); } fnOf.set(e, ps); bindsOf.set(e, [...Ps].map((P) => ({ bindings: P.declarationList.declarations.map((d) => d.name.text), at: `${path.basename(P.getSourceFile().fileName)}:${P.getSourceFile().getLineAndCharacterOfPosition(P.getStart()).line + 1}`, readers: placesOf(P).length }))); } }; // a declaration no reader reads keeps its token: neverRan never answers it
   const at = (n) => { lastAt = n; return `${path.basename(n.getSourceFile().fileName)}:${n.getSourceFile().getLineAndCharacterOfPosition(n.getStart()).line + 1}`; };
-  const queue = [];
+  const queue = walkQueue((o) => walked.has(o));
   const unlinked = unlinkedOf(loaded, start.getSourceFile()); // (lane w9eh) a source file of a package lean faked that the unit's load never linked: no code of it runs
   const loadedAtCall = new Set(); // (lane w9ex) the source files a dynamic import of the reach links when the unit runs it
   const unloaded = unloadedOf(loaded, start.getSourceFile(), loadedAtCall); // (lane w9ex) a file the load never linked: its members may run under the unit, its load-time code never does
