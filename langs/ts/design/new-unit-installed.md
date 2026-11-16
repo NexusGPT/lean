@@ -66,9 +66,7 @@ tests/new-unit-installed.mjs and the other real-graph tests run their attempt wi
 
 ## The edge rule
 
-A module loads for real only when every edge it needs at load also loads for real. If any edge is lean's fake, the
-module stays lean's handle as a whole, and the record names the edge that kept it a handle (linkedRefused, refusedBy).
-This wording is proposed and is waiting for m-merge-lean's agreement.
+In design/real-or-fake.md (shared with m-merge-lean): the edge rule, the keep and the trigger.
 
 ## The record rule: a package's value is not walked by the drive route search
 
