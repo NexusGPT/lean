@@ -499,7 +499,17 @@ const moduleModels = new WeakMap();
 // what a side's file declares, binds and exports, by top-level statement
 function moduleModel(sf) {
   if (moduleModels.has(sf)) return moduleModels.get(sf);
-  const m = { keys: new Map(), stmts: [], exported: new Map(), imports: [], reexports: [], exportEquals: false, stars: [], named: [] };
+  const m = { keys: new Map(), stmts: [], exported: new Map(), imports: [], reexports: [], exportEquals: false, stars: [], named: [], dynamic: [] };
+  // `import('x')` and `typeof import('x')` anywhere in the file: an `import()` whose value is discarded (an expression
+  // statement, under `await` or `void`) binds nothing, as a side-effect import; any other takes the module whole
+  const dyn = (n) => {
+    if (ts.isCallExpression(n) && n.expression.kind === ts.SyntaxKind.ImportKeyword && n.arguments[0] && ts.isStringLiteralLike(n.arguments[0])) {
+      let up = n.parent; while (up && (ts.isAwaitExpression(up) || ts.isParenthesizedExpression(up) || ts.isVoidExpression(up))) up = up.parent;
+      m.dynamic.push({ spec: n.arguments[0].text, discarded: !!up && ts.isExpressionStatement(up) });
+    } else if (ts.isImportTypeNode(n) && ts.isLiteralTypeNode(n.argument) && ts.isStringLiteral(n.argument.literal)) m.dynamic.push({ spec: n.argument.literal.text, discarded: false });
+    ts.forEachChild(n, dyn);
+  };
+  if (!broken('typed-reach-dynamic')) dyn(sf);
   const key = (k, text) => m.keys.set(k, (m.keys.has(k) ? m.keys.get(k) + '\n' : '') + text);
   const idsOf = (n) => { const out = new Set(); const w = (x) => { if (ts.isIdentifier(x)) out.add(x.text); ts.forEachChild(x, w); }; w(n); return out; };
   const bind = (n, out) => { if (!n) return; if (ts.isIdentifier(n)) out.push(n.text); else if (ts.isObjectBindingPattern(n) || ts.isArrayBindingPattern(n)) for (const e of n.elements) if (!ts.isOmittedExpression(e)) bind(e.name, out); };
@@ -518,7 +528,7 @@ function moduleModel(sf) {
     if (ts.isImportEqualsDeclaration(st)) {
       const r = st.moduleReference;
       if (ts.isExternalModuleReference(r) && ts.isStringLiteral(r.expression)) m.imports.push({ spec: r.expression.text, kind: 'whole', local: st.name.text });
-      else m.stmts.push({ names: [st.name.text], ids: idsOf(r) }); // `import x = N.y`: an alias of a name of the file's scope
+      else m.stmts.push({ names: [st.name.text], ids: idsOf(r), carries: true }); // `import x = N.y`: an alias of a name of the file's scope
       key(st.name.text, text); continue;
     }
     if (ts.isExportDeclaration(st)) {
@@ -533,8 +543,8 @@ function moduleModel(sf) {
       continue;
     }
     if (ts.isExportAssignment(st)) {
-      if (st.isExportEquals) { m.exportEquals = true; m.stmts.push({ names: ['export='], ids: idsOf(st.expression) }); key('export=', text); }
-      else { m.stmts.push({ names: ['default'], ids: idsOf(st.expression) }); m.exported.set('default', 'default'); key('default', text); }
+      if (st.isExportEquals) { m.exportEquals = true; m.stmts.push({ names: ['export='], ids: idsOf(st.expression), carries: true }); key('export=', text); }
+      else { m.stmts.push({ names: ['default'], ids: idsOf(st.expression), carries: true }); m.exported.set('default', 'default'); key('default', text); }
       continue;
     }
     const names = [];
@@ -545,17 +555,49 @@ function moduleModel(sf) {
     if (dflt) { names.push('default'); m.exported.set('default', 'default'); }
     if (exp && !dflt) for (const n of names) m.exported.set(n, n);
     if (!names.length) continue; // a statement that declares no name (an expression, a `declare module` augmentation of another module) types no name another file imports
-    m.stmts.push({ names, ids: idsOf(st) });
-    for (const n of names) key(n, text);
+    const typeText = broken('typed-reach-surface') ? [st] : surfaceOf(st);
+    // what passes a changed name on to another file's emit: an enum (its members' values, inlined when const), a re-export
+    // (above); a class, a function, an interface, a type alias or a variable keeps its kind whatever its type holds, and
+    // what looks inside a type (decorator metadata through an alias) is read by metadataHits
+    m.stmts.push({ names, ids: new Set(typeText.flatMap((n) => [...idsOf(n)])), carries: ts.isEnumDeclaration(st) || broken('typed-reach-carry') });
+    for (const n of names) key(n, typeText.map((n) => n.getText(sf)).join('\u0000'));
   }
   moduleModels.set(sf, m);
   return m;
+}
+// the parts of a declaration its type is built from, which is all another file's emit reads of it: an interface, a type
+// alias, an enum or a namespace whole; a function's or a member's signature (modifiers, type parameters, parameters
+// with their defaults, the annotation), and its body or initializer only where no annotation gives the type (the type
+// is then inferred from it); a class's heritage and each member's; a variable's annotation, else its initializer. A
+// decorator, a body under an annotation, a constructor's body type nothing another file reads.
+// LEAN_BREAK=typed-reach-surface: the whole statement's text
+function surfaceOf(st) {
+  const mods = (n) => (ts.canHaveModifiers(n) ? (ts.getModifiers(n) ?? []) : []);
+  const sig = (n, bodyToo) => [...mods(n), ...(n.name ? [n.name] : []), ...(n.questionToken ? [n.questionToken] : []), ...(n.asteriskToken ? [n.asteriskToken] : []), ...(n.typeParameters ?? []), ...(n.parameters ?? []), ...(n.type ? [n.type] : bodyToo && n.body ? [n.body] : [])];
+  if (ts.isFunctionDeclaration(st)) return sig(st, true);
+  if (ts.isClassDeclaration(st)) {
+    const out = [...mods(st), ...(st.typeParameters ?? []), ...(st.heritageClauses ?? [])];
+    for (const m of st.members) {
+      if (ts.isConstructorDeclaration(m)) out.push(...mods(m), ...m.parameters);
+      else if (ts.isPropertyDeclaration(m)) out.push(...mods(m), m.name, ...(m.questionToken ? [m.questionToken] : []), ...(m.exclamationToken ? [m.exclamationToken] : []), ...(m.type ? [m.type] : m.initializer ? [m.initializer] : []));
+      else if (ts.isMethodDeclaration(m) || ts.isGetAccessor(m) || ts.isSetAccessor(m)) out.push(...sig(m, !ts.isSetAccessor(m)));
+      else if (ts.isClassStaticBlockDeclaration(m)) continue;
+      else out.push(m); // an index signature, a semicolon
+    }
+    return out;
+  }
+  if (ts.isVariableStatement(st)) {
+    const out = [...mods(st)];
+    for (const d of st.declarationList.declarations) out.push(d.name, ...(d.exclamationToken ? [d.exclamationToken] : []), ...(d.type ? [d.type] : d.initializer ? [d.initializer] : []));
+    return out.length ? [st.declarationList.getFirstToken() ?? st, ...out] : [st]; // `const` or `let`: a literal's type
+  }
+  return [st];
 }
 // the names a file's text exports changed, given the local names changed in it: each top-level declaration whose text
 // holds a changed name changes the names it declares, until nothing more changes
 function exportedChanged(m, locals, exports) {
   const L = new Set(locals);
-  for (let grew = true; grew;) { grew = false; for (const s of m.stmts) if (s.names.some((n) => !L.has(n)) && [...s.ids].some((i) => L.has(i))) { for (const n of s.names) L.add(n); grew = true; } }
+  for (let grew = true; grew;) { grew = false; for (const s of m.stmts) if (s.carries && s.names.some((n) => !L.has(n)) && [...s.ids].some((i) => L.has(i))) { for (const n of s.names) L.add(n); grew = true; } }
   if (L.has('export=')) return EVERY;
   const E = new Set(exports);
   for (const [ex, local] of m.exported) if (L.has(local)) E.add(ex);
@@ -597,7 +639,13 @@ function readsOf(program, sf, target, E) {
     if (r.kind === 'whole') { read = true; if (any) exports.add(r.exported); }
     if (r.kind === 'named' && has(r.imported)) { read = true; exports.add(r.exported); }
   }
-  if (importCount(program, sf, target) > statics) return { read: true, exports: EVERY }; // an import the declarations do not show (import(), require, a reference)
+  for (const d of m.dynamic) {
+    if (resolve(d.spec, sf.fileName) !== target) continue;
+    statics++;
+    read = true; // the module's value or type is used where it is loaded: the file is read; a type built from it is read by metadataHits
+    if (!d.discarded && broken('typed-reach-dynamic')) return { read: true, exports: EVERY };
+  }
+  if (importCount(program, sf, target) > statics) return { read: true, exports: EVERY }; // an import the declarations do not show (require, a reference)
   if (!read) return { read: false };
   return { read: true, exports: all ? EVERY : exportedChanged(m, locals, exports) };
 }
@@ -649,7 +697,86 @@ function byNameWalk(c, parent, head, by) {
       if (next.size > (was?.size ?? 0)) { names.set(imp, next); queue.push(imp); } // a file whose exports hold no changed name passes nothing on
     }
   }
+  // decorator metadata: a file of the whole closure whose decorated annotation resolves to a changed name
+  const whole = expandReach([c.abs], by, new Set([c.abs]));
+  const changedAt = (file, name) => (file === c.abs && changed.has(name)) || (names.get(file) instanceof Set && names.get(file).has(name)) || names.get(file) === EVERY;
+  if (!broken('typed-reach-metadata')) for (const side of [head, parent]) for (const f of metadataHits(side, whole, changedAt)) reach.add(f); // LEAN_BREAK=typed-reach-metadata: none (tests/typed-reach-by-name.mjs case 10)
   return reach;
+}
+
+// (lane r3-outside, typed-reach-by-name) the files of `files` with a decorated class, member or parameter whose type
+// annotation resolves to a changed name (changedAt(file, name)): each type reference's name resolved by the checker
+// (through import and re-export aliases), a type alias followed into its own type, and a node that looks inside a type
+// (`typeof x`, `X['m']`, `keyof X`, a mapped, conditional or import type) followed through every name its declarations'
+// types hold. A class or an interface named plainly is serialised by what it is (its constructor, or Object), whatever
+// its members are. No emit and no type check: names are resolved, not types.
+const decoratedTypes = new WeakMap(); // source file -> the type nodes of its decorated annotations
+function annotationsOf(sf) {
+  if (decoratedTypes.has(sf)) return decoratedTypes.get(sf);
+  const out = [];
+  const decorated = (n) => !!(ts.canHaveDecorators(n) && ts.getDecorators(n)?.length);
+  const visit = (n) => {
+    if (ts.isClassLike(n)) {
+      const ctor = n.members.find(ts.isConstructorDeclaration);
+      if (ctor && (decorated(n) || ctor.parameters.some(decorated))) for (const p of ctor.parameters) if (p.type) out.push(p.type);
+      for (const m of n.members) {
+        if (ts.isConstructorDeclaration(m) || !(decorated(m) || (m.parameters ?? []).some(decorated))) continue;
+        if (m.type) out.push(m.type);
+        for (const p of m.parameters ?? []) if (p.type) out.push(p.type);
+      }
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  decoratedTypes.set(sf, out);
+  return out;
+}
+const STRUCTURAL = new Set([ts.SyntaxKind.TypeQuery, ts.SyntaxKind.IndexedAccessType, ts.SyntaxKind.TypeOperator, ts.SyntaxKind.MappedType, ts.SyntaxKind.ConditionalType, ts.SyntaxKind.ImportType, ts.SyntaxKind.InferType]);
+function metadataHits(side, files, changedAt) {
+  const checker = side.program.getTypeChecker(), hits = [];
+  const target = (sym) => { if (sym && sym.flags & ts.SymbolFlags.Alias) { try { return checker.getAliasedSymbol(sym); } catch { return sym; } } return sym; };
+  const isChanged = (sym) => (sym?.declarations ?? []).some((d) => { const n = ts.getNameOfDeclaration(d); const name = d.kind === ts.SyntaxKind.ExportAssignment ? 'default' : n && ts.isIdentifier(n) ? n.text : sym.name; return changedAt(path.resolve(d.getSourceFile().fileName), name); });
+  const aliasMemo = new Map(), deepMemo = new Map();
+  const ofType = (node) => { // a type node: does what it serialises to read a changed name?
+    if (!node) return false;
+    if (STRUCTURAL.has(node.kind)) return deepNames(node);
+    if (ts.isTypeReferenceNode(node) || ts.isExpressionWithTypeArguments(node)) {
+      const nameNode = ts.isTypeReferenceNode(node) ? node.typeName : node.expression;
+      const id = ts.isQualifiedName(nameNode) ? nameNode.right : ts.isPropertyAccessExpression(nameNode) ? nameNode.name : nameNode;
+      const sym = target(checker.getSymbolAtLocation(id));
+      if (isChanged(sym)) return true;
+      if (sym && aliasOf(sym)) return true;
+      return (node.typeArguments ?? []).some(ofType);
+    }
+    let hit = false; ts.forEachChild(node, (n) => { if (!hit && ofType(n)) hit = true; }); return hit;
+  };
+  const aliasOf = (sym) => { // a type alias: what its own type serialises to
+    if (aliasMemo.has(sym)) return aliasMemo.get(sym);
+    aliasMemo.set(sym, false);
+    const v = (sym.declarations ?? []).some((d) => ts.isTypeAliasDeclaration(d) && ofType(d.type));
+    aliasMemo.set(sym, v); return v;
+  };
+  const deepNames = (node) => { let hit = false; const w = (n) => { if (hit) return; if (ts.isIdentifier(n) && deepSym(target(checker.getSymbolAtLocation(n)))) { hit = true; return; } ts.forEachChild(n, w); }; w(node); return hit; };
+  const deepSym = (sym) => { // every name a declaration's type holds, transitively
+    if (!sym) return false;
+    if (deepMemo.has(sym)) return deepMemo.get(sym);
+    deepMemo.set(sym, false);
+    let v = isChanged(sym);
+    for (const d of sym.declarations ?? []) {
+      if (v) break;
+      const sf = d.getSourceFile();
+      if (sf.isDeclarationFile && side.program.isSourceFileFromExternalLibrary(sf)) continue; // a library's types are the same on both sides
+      const st = ts.isVariableDeclaration(d) ? d.parent?.parent : d;
+      const parts = st && (ts.isVariableStatement(st) || ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st)) ? surfaceOf(st) : [d];
+      v = parts.some((p) => deepNames(p));
+    }
+    deepMemo.set(sym, v); return v;
+  };
+  for (const f of files) {
+    const sf = side.sourceFile(f); if (!sf || sf.isDeclarationFile) continue;
+    if (annotationsOf(sf).some(ofType)) hits.push(f);
+  }
+  return hits;
 }
 
 // (lane r3-outside, design/typed-smallest-reach.md) the order a group's pending files are read in: by the size of the
