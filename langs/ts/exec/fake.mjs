@@ -103,6 +103,14 @@ const sameTimer = (a, b) => a.kind === b.kind && (a.site && b.site ? a.site.file
 // ended a run of the unit being checked (run.mjs noteFaultEnd, on the draws' and the search's runs): a seeded fault there is
 // not drawn again in that unit's runs; a world recipe's explicit fault still stands. Cleared when a unit's runs start
 export const FAULT_ENDED = new Set();
+// (16 Nov fix) the rationing holds only while a target of the unit is still unreached (FAULT_RATION.active, set by run.mjs
+// from the runs' hits; false for a unit with no target and once every target is reached: faults are drawn as before), and
+// even then a rationed site keeps its seeded fault on one input in FAULT_SHARE: a witness may need that fault later, with
+// other draws and answers around it (one fault run per site is not the fault's whole space). 8: a rationed site faults on
+// one input in 96 (the draw's one in twelve, kept on one seed in eight): a few times over a unit's runs of a few hundred,
+// not on every other input (measured: 4 lost gemini-cli#27971~h1, which needs the site's ordinary answer; 8 keeps it). The finite (decided) exploration clears
+// the record first (run.mjs), so a decided pass never rests on runs from which a fault was withheld
+export const FAULT_RATION = { active: false }; export const FAULT_SHARE = 8;
 // the varied answer's menu (Environment.answer), by kind: what a world recipe may set a path to
 export const WORLD_KINDS = ['fake', 'null', 'undefined', 'list', 'empty', 'zero', 'false', 'true'];
 // (lane hs-state, design/hs-state-later-steps.md) the texts the platform's JSON parser admits: a unit that parses JSON
@@ -318,7 +326,7 @@ export class Environment {
   modelOf(path) { return modelAt(this, path); }
   // whether a call faults: about one call in twelve, decided by the seed and the call's path
   faultDraw(path) {
-    if (!broken('fault-once') && this.worldSet?.get(`fault:${path}`) === undefined && FAULT_ENDED.has(String(path).replace(/\(\)#\d+$/, ''))) return false; // (lane m-hard-survivors, design/fault-once.md) this call site's fault already ended a run of the unit: the fault case is observed; its other answers are drawn now
+    if (!broken('fault-once') && FAULT_RATION.active && this.worldSet?.get(`fault:${path}`) === undefined && FAULT_ENDED.has(String(path).replace(/\(\)#\d+$/, '')) && createHash('sha256').update(`${this.drawSeed}:fault-share:${path}`).digest().readUInt32BE(0) % FAULT_SHARE !== 0) return false; // (lane m-hard-survivors, design/fault-once.md) this call site's fault already ended a run of the unit: the fault case is observed; its other answers are drawn now
     const set = this.worldSet?.get(`fault:${path}`); // a world recipe's choice for this call (search.mjs searchWorld): 'fault' or 'ok'
     const h = set === undefined ? createHash('sha256').update(`${this.drawSeed}:fault:${path}`).digest() : null;
     if (isRendering()) return false; // (lane hs-render-requests) a render's reach into a fake never faults

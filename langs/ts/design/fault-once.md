@@ -13,3 +13,21 @@ recorded.
 Measured: n8n#42117~h2, inputs that end on that fault 18 -> 9 (logs/2610), verdict PASS-bounded both (21 of 30 now return
 before the line: the two answered lists that must share an id). No red-first test yet: a fixture of sixty awaited calls
 of one world method is witnessed with the switch off too.
+
+## Fix (16 Nov, after the 345 round on batch 9)
+
+The first form removed a site's seeded fault for the rest of the unit's runs. It lost a witness that needs the fault on a
+later input (svelte#18326~h3), and it let two planted bugs end as a decided pass (react#37778~h1, ~h2): the finite
+exploration of the Header component decides PASS-decided when no explored handler fails; with the fault at
+`module:clsx.default` withheld, nothing failed, where before the fault stopped the exploration as "harness: pending:
+finite: fault: module:clsx.default", an ASK.
+
+Now the fault is rationed, not removed. (1) Only while the unit still needs it rationed: a target unreached, or no
+difference seen yet between the two sides (FAULT_RATION.active, set by run.mjs from the runs' hits and observations; false
+for a unit with no target). (2) Even then the site keeps its seeded fault on one input in FAULT_SHARE (8): one input in
+96, a few times over a unit's runs. 4 lost gemini-cli#27971~h1 (it needs the site's ordinary answer), 8 keeps it.
+(3) The finite (decided) exploration clears the record and the rationing first, so a decided pass never rests on runs
+from which a fault was withheld.
+
+Measured on the five bugs the 345 round moved: react#37778~h1 and ~h2 ASK (not decided), gemini-cli#27971~h1 WITNESS,
+n8n#41890~h3 WITNESS, svelte#18326~h3 WITNESS (logs/3610).
