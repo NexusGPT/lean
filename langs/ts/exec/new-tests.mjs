@@ -153,7 +153,75 @@ export function collectedBy(file) {
     if (fs.existsSync(path.join(d, '.git'))) break;
     const up = path.dirname(d); if (up === d) break; d = up;
   }
+  const entry = entryCollected(abs); // (lane r3-entry) a file an entry of a test script or of a page it names loads
+  if (entry) return { collected: true, config: null, via: entry.via, ...(entry.dialects.length ? { dialects: entry.dialects } : {}) };
   return { collected: false, config: null };
+}
+// ----- (lane r3-entry, design/entry-collect.md) a test file collected through the entry a test script or its page loads -----
+// Read, never run: each package.json from the file's folder up to the repository root, its scripts `test` and `test*`
+// and the ones they call (`npm run x`, `yarn x`, `pnpm run x`), one level. In each command a word or a flag value that
+// names a code file is an entry; one that names an HTML page (from the package's folder, else beside a code file the
+// command names) gives the page's local `<script src>` files and its inline module scripts' relative imports as entries,
+// and a remote script's URL that names a runner (qunit, mocha, jasmine) as the page's dialect. The entries' static
+// relative imports are followed (depth 10, 3000 files); a file in that closure is collected. LEAN_BREAK=entry-collect
+const ENTRY_CACHE = new Map(); // package folder -> [{ via, dialects, files: Set }]
+const IMPORT_SPEC = /(?:\brequire\s*\(\s*|\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)(['"])(\.{1,2}\/[^'"\n]+)\1/g;
+const CODE_FILE = /\.(?:[cm]?[jt]sx?)$/;
+function importClosure(entries) {
+  const seen = new Set(), queue = entries.map((f) => [f, 0]);
+  while (queue.length && seen.size < 3000) {
+    const [f, depth] = queue.shift(); if (seen.has(f)) continue; seen.add(f);
+    if (depth >= 10) continue;
+    let text; try { text = fs.readFileSync(f, 'utf8'); } catch { continue; }
+    for (const m of text.matchAll(IMPORT_SPEC)) {
+      const at = path.resolve(path.dirname(f), m[2]);
+      const hit = [at, ...['.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx'].map((e) => at + e), ...['.js', '.ts'].map((e) => path.join(at, 'index' + e))].find((x) => { try { return fs.statSync(x).isFile(); } catch { return false; } });
+      if (hit && !seen.has(hit)) queue.push([hit, depth + 1]);
+    }
+  }
+  return seen;
+}
+function pageEntries(page) {
+  let html; try { html = fs.readFileSync(page, 'utf8'); } catch { return { entries: [], dialects: [] }; }
+  const entries = [], dialects = new Set(), dir = path.dirname(page);
+  for (const m of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
+    const src = /\bsrc\s*=\s*["']([^"']+)["']/i.exec(m[1])?.[1];
+    if (src && /^(?:https?:)?\/\//i.test(src)) { for (const d of ['qunit', 'mocha', 'jasmine']) if (new RegExp(`(?:^|[/@.-])${d}(?:[/@.-]|$)`, 'i').test(src)) dialects.add(d); continue; }
+    if (src) { const f = path.resolve(dir, src.replace(/[?#].*$/, '')); if (CODE_FILE.test(f) && fs.existsSync(f)) entries.push(f); continue; }
+    if (/\btype\s*=\s*["']module["']/i.test(m[1])) for (const im of m[2].matchAll(IMPORT_SPEC)) { const f = path.resolve(dir, im[2]); if (fs.existsSync(f)) entries.push(f); }
+  }
+  return { entries, dialects: [...dialects] };
+}
+function entryCollected(abs) {
+  if (broken('entry-collect')) return null;
+  const read = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
+  for (let d = path.dirname(abs), i = 0; i < 24; i++) {
+    const pj = read(path.join(d, 'package.json'));
+    if (pj && pj.scripts && typeof pj.scripts === 'object') {
+      if (!ENTRY_CACHE.has(d)) {
+        const scripts = pj.scripts, names = Object.keys(scripts).filter((n) => /^test(?:$|[:_-])/.test(n)), seen = new Set(), list = [];
+        const expand = (n, depth) => { if (seen.has(n) || typeof scripts[n] !== 'string') return; seen.add(n); for (const part of scripts[n].split(/&&|\|\||;/)) { const ws = part.trim().split(/\s+/); const run = /^(?:npm|pnpm)$/.test(ws[0]) && ws[1] === 'run' ? ws[2] : ws[0] === 'yarn' && ws[1] && !ws[1].startsWith('-') ? ws[1] : null; if (run && depth < 1) { expand(run, depth + 1); continue; } list.push({ script: n, words: ws }); } };
+        for (const n of names) expand(n, 0);
+        const groups = [];
+        for (const { script, words } of list) {
+          const vals = words.flatMap((w) => (w.startsWith('-') && w.includes('=') ? [w.slice(w.indexOf('=') + 1)] : w.startsWith('-') ? [] : [w])).map((w) => w.replace(/^["']|["']$/g, ''));
+          const code = vals.filter((w) => CODE_FILE.test(w)).map((w) => path.resolve(d, w)).filter((f) => fs.existsSync(f));
+          const entries = [...code], dialects = new Set();
+          for (const w of vals.filter((x) => /\.html?$/i.test(x))) {
+            const page = [path.resolve(d, w), ...code.map((c) => path.resolve(path.dirname(c), w))].find((f) => fs.existsSync(f));
+            if (!page) continue;
+            const pe = pageEntries(page); entries.push(...pe.entries); pe.dialects.forEach((x) => dialects.add(x));
+          }
+          if (entries.length) groups.push({ via: `the ${script} script's entry ${path.relative(d, entries[0]).split(path.sep).join('/')}`, dialects: [...dialects], files: importClosure(entries) });
+        }
+        ENTRY_CACHE.set(d, groups);
+      }
+      for (const g of ENTRY_CACHE.get(d)) if (g.files.has(abs)) return g;
+    }
+    if (fs.existsSync(path.join(d, '.git'))) break;
+    const up = path.dirname(d); if (up === d) break; d = up;
+  }
+  return null;
 }
 const globMatch = (g, rel) => {
   let re = '', i = 0; const s = g.replace(/^\.\//, '');
@@ -888,7 +956,8 @@ function declaredDialects(file) {
 }
 function dialectGlobals(file, runner) {
   if (broken('runner-globals')) return {};
-  const ds = declaredDialects(file), a = runner.api, out = {};
+  const ds = declaredDialects(file); for (const x of entryCollected(path.resolve(file))?.dialects ?? []) ds.add(x); // (lane r3-entry) a page that loads a runner declares its dialect
+  const a = runner.api, out = {};
   const skip = (f) => (f && typeof f.skip === 'function' ? f.skip : f), only = (f) => (f && typeof f.only === 'function' ? f.only : f);
   if (ds.has('qunit') && runner.modules.qunit) out.QUnit = runner.modules.qunit.default;
   if (ds.has('mocha')) Object.assign(out, { context: a.describe, specify: a.it, suite: a.describe, setup: a.beforeEach, teardown: a.afterEach, suiteSetup: a.beforeAll, suiteTeardown: a.afterAll, xit: skip(a.it), xspecify: skip(a.it), xdescribe: skip(a.describe), xcontext: skip(a.describe) });
