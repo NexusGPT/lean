@@ -44,7 +44,7 @@ import { recordedOption } from './exec/recorded.mjs'; // (lane m-hard-survivors,
 import { certifyCorrespondence } from './rungs.mjs';
 import { lintFile } from './lint/lint.mjs';
 import { formatOp } from './patch.mjs';
-import { runPair, setUnitSeconds, UNIT_SECONDS, useUnitSlot, unitSecondsValue } from './exec/run.mjs';
+import { runPair, setUnitSeconds, UNIT_SECONDS, useUnitSlot, unitSecondsValue, hostTasks, takeTaskErrors } from './exec/run.mjs';
 import { openHunks, revertedHead, hunkWitness, pickWitness, HUNK_PAIRS, HUNK_PAIR_SHARE } from './exec/hunk-pairs.mjs'; // (lane hs-hunk-witness) a decision per hunk of a witnessed unit
 import { loadSandboxList, useSandboxList } from './exec/sandbox-list.mjs';
 import { callersOf, calleesOf } from './exec/callees.mjs';
@@ -1087,6 +1087,7 @@ function repoRunRoot(repo) {
 
 // The worker reads only its options file: the same code whether the supervisor spawned it or a preview runs it inline.
 async function ledgerWorker(optionsFile) {
+  hostTasks.on = true; // (lane r3-ledger-late) this process holds the pull request's unit tasks
   const opts = JSON.parse(fs.readFileSync(optionsFile, 'utf8'));
   opts.scope = new Set(opts.scope);
   opts.paths = opts.selectedPaths ? f => opts.selectedPaths.includes(f) : null;
@@ -1361,6 +1362,11 @@ async function prWorker(opts) {
         if (!caller) row.editIds = rows[index].editIds;
         // (lane r3-late, design/late-after-run.md) an error that escaped after the unit's run is on its row: it fired after the
         // run's last observation, so it changed nothing the run observed and the verdict stands; the row says so in its words
+        // (lane r3-ledger-late) an error that escaped in this worker outside every unit run since the previous row was saved:
+        // on this row, its verdict kept; lean cannot tell which unit's work it came from nor whether it changed what a run
+        // observed, and the row says so (LEAN_WORKER_CRASH_TEST=ledger-rejection makes one, after the first row)
+        { const task = hostTasks.on ? takeTaskErrors() : []; if (task.length) row.taskLate = { errors: task.slice(0, 3), effect: 'it fired in the worker outside every unit run, before this row was saved: lean cannot tell which unit\'s work it came from, nor whether it changed what a run observed' }; }
+        if (process.env.LEAN_WORKER_CRASH_TEST === 'ledger-rejection' && hostTasks.on && !hostTasks.injected) { hostTasks.injected = true; Promise.reject(new TypeError("Cannot set properties of undefined (setting 'value')")); }
         { const late = row.certificate?.lanes?.B?.bound?.lateAfterRun; if (Array.isArray(late) && late.length && !broken('late-after-run')) row.late = { after: 'run', errors: late.slice(0, 3), effect: 'it fired after the run\'s last observation: it changed nothing the run observed' }; }
         if (!caller && entry.movedFrom) row.movedFrom = entry.movedFrom; // (rule M) its parent is the unit it moved from
         const named = (text) => checkoutNamed(text, rel);
@@ -1650,6 +1656,7 @@ export function markdown(allRows, base, head) {
         note += `; ${file}:${site.start}${label ? ' [' + label + ']' : ''}`;
       }
     }
+    if (r.taskLate?.errors?.length) note += `${note ? '; ' : ''}an error escaped in the worker before this row (${r.taskLate.effect}): ${String(r.taskLate.errors[0]).slice(0, 160)}`.replace(/\|/g, '/'); // (lane r3-ledger-late)
     if (r.late?.errors?.length) note += `${note ? '; ' : ''}late error after the run (${r.late.effect}): ${String(r.late.errors[0]).slice(0, 160)}`.replace(/\|/g, '/'); // (lane r3-late)
     // Rendering never mutates the durable result.
     lines.push(`| ${r.file} | ${unitCell(r.unit)} (${r.lines[0]}-${r.lines[1]}) | **${r.verdict ?? ''}** | ${r.coverage ?? ''} | ${r.laneB ?? ''} | ${r.laneA ?? ''}${r.opaque ? ` (opaque ${r.opaque})` : ''} | ${note} |`);  }
