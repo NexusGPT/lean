@@ -3818,6 +3818,36 @@ async function runPairOnce(opts) {
     if (rr?.verdict === 'WITNESS') return raceWitness(rr);
     if (rr?.undecided) return { verdict: 'ASK', reason: rr.reason, unit, bound };
   }
+  // (lane m-speed, design/witness-control.md) a witness must be a difference of the change, not of the harness: before
+  // the row is WITNESS, each kept witness of a drawn input is replayed twice on the same versions, each side on a fresh
+  // environment as the draws mount them (aside: no fact recorded). A side whose two replays differ differs from itself on
+  // that input: the difference is the harness's (state carried between loads, a value read a different number of times),
+  // and the witness is dropped. A witness whose input ran no changed statement is kept only when its control is clean, and
+  // says so. Up to three clean witnesses that ran a changed line are enough; the others keep their place unchecked.
+  // With no witness left, the unit is ASK and names the side. nodejs#66159~h1/~h3 under the per-context guard chain.
+  // LEAN_BREAK=witness-control: every difference is a witness, as before
+  if (diffs.length && !broken('witness-control')) {
+    const was = harnessAsk, noLine = (d) => Array.isArray(d.reached) && d.reached.length === 0, self = [];
+    let clean = 0;
+    for (const d of diffs) {
+      if (typeof d.input !== 'number') { d.control = 'not replayable'; continue; }
+      if (clean >= 3 && !noLine(d)) { d.control = 'unchecked'; continue; }
+      const runs = [];
+      for (let k = 0; k < 2; k++) { const s = await mountSides(d.input, null, null, undefined, true); if (harnessAsk) break; runs.push(await observeBoth(s, false)); }
+      if (harnessAsk || runs.length < 2) { harnessAsk = was; d.control = 'inconclusive'; continue; }
+      const differs = ['parent', 'candidate'].filter((nm, x) => JSON.stringify(runs[0][x]) !== JSON.stringify(runs[1][x]));
+      if (differs.length) { d.control = 'self-differs'; d.selfDiffers = differs; self.push(d); } else { d.control = 'clean'; if (!noLine(d)) clean++; }
+    }
+    harnessAsk = was;
+    const held = diffs.filter((d) => d.control === 'clean' || (d.control !== 'self-differs' && !noLine(d)));
+    for (const d of held) if (noLine(d)) d.note = 'the witnessing input ran no changed statement; replayed twice on each version, neither differed from itself';
+    bound.witnessControl = { witnesses: diffs.length, held: held.length, selfDiffers: self.map((d) => ({ input: d.input, sides: d.selfDiffers })), noChangedLine: diffs.filter(noLine).length, unchecked: diffs.filter((d) => d.control === 'unchecked' || d.control === 'not replayable' || d.control === 'inconclusive').length };
+    if (!held.length) {
+      const d = self[0];
+      return { verdict: 'ASK', unit, reason: d ? `harness: the same version differs from itself on input ${d.input} (the ${d.selfDiffers.join(' and the ')}, replayed twice on fresh environments): not a witness` : 'harness: no witness held: every witnessing input ran no changed statement and could not be replayed', bound };
+    }
+    diffs.splice(0, diffs.length, ...held);
+  }
   if (diffs.length && sawJsx) for (const d of diffs) Object.assign(d, witnessPatch(d.parent, d.candidate)); // a rendered unit: each witness carries the patch from the parent's tree to the candidate's
   if (diffs.length) return { verdict: 'WITNESS', unit, witnesses: diffs, ...(bound.hunks ? { hunks: bound.hunks } : {}), bound, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } }; // hunks: the record per hunk, beside the witnesses (design/w9cw-hunk-witnesses.md)
   if (loadDiffers && !harnessAsk) return { verdict: 'ASK', reason: loadDiffers, unit, bound, ran: 0 }; // (lane hs-other) the loads threw otherwise and the unit's runs showed no difference: the load failed, as before

@@ -924,6 +924,7 @@ export const MECHANISMS = {
   'allocation-guard-once': 'exec/run.mjs guardHostBuiltins + ALLOCATION_GUARD put: each new context wraps the host\'s shared Array.from, fill, repeat, padStart and padEnd again over the previous context\'s wrapper, so every context stays alive, as before (lane m-speed, design/allocation-guard-once.md; tests/allocation-guard-once.mjs)',
   'memory-stop': 'exec/new-unit.mjs runnerReason + pr.mjs coverageOf + ci/supervise.mjs: a runner child or a lean worker the engine stops at its heap limit reads as an exit of the code (candidate runner exited SIGABRT) and a crash, as before (lane m-speed, design/memory-stop.md; tests/memory-stop.mjs)',
   'allocation-guard-reads': 'exec/run.mjs guardHostBuiltins: the host wrappers read each argument twice (Number(c) then the native ToNumber; String(this); a.length) and padStart reads its length before this, as at 34b8da4cbc (lane m-speed, design/allocation-guard-once.md reads; tests/allocation-guard-reads.mjs)',
+  'witness-control': 'exec/run.mjs (the drawn path, before WITNESS): every difference is a witness; no replay of the witnessing input on the same versions (lane m-speed, design/witness-control.md; tests/witness-control.mjs)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';
