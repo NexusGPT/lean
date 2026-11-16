@@ -48,7 +48,7 @@ export function wrapModule(text, file, unit, rel) {
     if (unit === 'default' || !/^[A-Za-z_$][\w$]*$/.test(unit)) return null;
     letOf(unit); body = `${unit} = __o.fn(${unit}, ${q(unit)}, ${q(rel)});`;
   }
-  return `${out}\n;(function () { var __o = globalThis[${q(SLOT)}]; if (!__o) return; try { ${body} } catch (e) { __o.failed(${q(unit)}, String(e && e.message || e)); } })();\n`;
+  return `${out}\n/* v8 ignore start */\n/* istanbul ignore next */\n${body.replace(/__o\./g, `globalThis[${q(SLOT)}].`)}\n/* v8 ignore stop */\n`; // one plain statement, as wrapAll's
 }
 
 // every unit of a module at its top level: each class once (its construction and methods), each function, each member
@@ -64,8 +64,12 @@ export function wrapAll(text, file, rel) {
   }
   if (!bodies.length) return null;
   for (const name of lets) for (const st of sf.statements) if (ts.isVariableStatement(st) && (st.declarationList.flags & ts.NodeFlags.Const) && st.declarationList.declarations.some((d) => ts.isIdentifier(d.name) && d.name.text === name)) { const at = st.declarationList.getStart(sf); if (out.slice(at, at + 5) === 'const') out = out.slice(0, at) + 'let  ' + out.slice(at + 5); }
-  const guard = ([unit, body]) => `try { ${body} } catch (e) { __o.failed(${q(unit)}, String(e && e.message || e)); }`;
-  return `${out}\n;(function () { var __o = globalThis[${q(SLOT)}]; if (!__o) return; ${bodies.map(guard).join(' ')} })();\n`;
+  // one plain statement per unit, no function, no condition (a function or a branch would be read as the module's
+  // coverage; the ignore hints take statements out of it): the coverage reading of the module's own lines is the run's without
+  // the recorder (harness tests/test_recorder.py). The setup file installs the recorder before any module loads; its
+  // methods never throw
+  const flat = (body) => `/* istanbul ignore next */\n${body.replace(/__o\./g, `globalThis[${q(SLOT)}].`)}`;
+  return `${out}\n/* v8 ignore start */\n${bodies.map(([, b]) => flat(b)).join('\n')}\n/* v8 ignore stop */\n`;
 }
 
 // ---- the runners: how each takes a setup file and the module's wrapped text. One entry per runner; vitest is built

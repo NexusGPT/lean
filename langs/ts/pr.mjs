@@ -40,6 +40,7 @@ import { ts, unitNamed, sourceText, loadProgram, loadProgramOptions, sharedParse
 import { typedReading, typedReason, TYPED_SHARE } from './typed.mjs';
 import { directiveRecords } from './lint/directives.mjs';
 import { check } from './check.mjs';
+import { recordedOption } from './exec/recorded.mjs'; // (lane m-hard-survivors, design/real-recorder.md) the calls the repository's runner recorded
 import { certifyCorrespondence } from './rungs.mjs';
 import { lintFile } from './lint/lint.mjs';
 import { formatOp } from './patch.mjs';
@@ -1190,7 +1191,12 @@ async function prWorker(opts) {
     // unit before it finished with the same key. LEAN_BREAK=walk-store: none, as before
     const walkStore = opts._runDir && !broken('walk-store') && !broken('reach-steps-once') ? path.join(opts._runDir, 'walks') : null;
     if (walkStore) fs.mkdirSync(walkStore, { recursive: true });
-    const newUnitOpts = (entry) => ({ ...(prTests.length ? { tests: prTests, testsRoot: opts.filesRoot ?? repo, candidateAlias: atCheckout(entry) } : {}), ...sourceName(entry), ...(unitShareNow !== null ? { shareSeconds: unitShareNow } : {}), ...(walkStore ? { walkStore } : {}) });
+    const recordedHere = recordedOption(process.env.LEAN_RECORDED_CALLS) ?? {}; // (design/real-recorder.md) read once in the parent; none when unset
+    // each unit gets its own module's calls (the file the call names, from the repository's root, is the entry's), named as
+    // this run's module: lean's run reads a snapshot copy whose path is not the repository's
+    const relOf = (f) => String(f ?? '').split(path.sep).join('/').replace(/^\.\//, '');
+    const recordedFor = (entry) => (Array.isArray(recordedHere.recordedCalls) ? { recordedCalls: recordedHere.recordedCalls.filter((c) => c.file && relOf(c.file) === relOf(entry.file)).map((c) => ({ ...c, file: null })) } : recordedHere);
+    const newUnitOpts = (entry) => ({ ...recordedFor(entry), ...(prTests.length ? { tests: prTests, testsRoot: opts.filesRoot ?? repo, candidateAlias: atCheckout(entry) } : {}), ...sourceName(entry), ...(unitShareNow !== null ? { shareSeconds: unitShareNow } : {}), ...(walkStore ? { walkStore } : {}) });
     // the typed reading (typed.mjs): per changed file read on both sides, whether every file its types can reach emits
     // byte-equal JavaScript; such a file's rows are PASS-typed before any lane runs. A preview runs no reading.
     const unitRoutes = rows.ledger.edits.filter(e => e.primary.kind === 'unit');
@@ -1684,6 +1690,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
   } else {
   checkPin('pr.mjs', { refuse: false }); // the pin (solve/pin.mjs): a warning, first; the certificate names the Z3 that ran
   const a = process.argv.slice(2);
+  { const i = a.indexOf('--recorded'); if (i >= 0 && a[i + 1]) { process.env.LEAN_RECORDED_CALLS = a[i + 1]; a.splice(i, 2); } } // (design/real-recorder.md) --recorded <file>: the same as LEAN_RECORDED_CALLS
   const opt = (k, d) => (a.includes(k) ? a[a.indexOf(k) + 1] : d);
   const repo = path.resolve(opt('--repo', '.')); const base = opt('--base'); const head = opt('--head', 'WORKTREE');
   if (!base) { console.error('usage: pr.mjs --repo <checkout> --base <ref> [--head <ref|WORKTREE>] [--scope f,Class.m,file.ts:f] [--units path::unit,unit] [--preview] [--out report.md] [--json report.json]'); process.exit(2); }
