@@ -210,3 +210,16 @@ that restate drawn variables read at load run with the switch off.
 A module binding whose value is a function or a class (its declared type, or for a core module the runtime's own value), read
 as a value (put into an object, passed along), is no read without a trap: its calls are trapped where they happen.
 tests/handed-function-binding.mjs.
+
+What the load-time environment rule gives up: lean no longer draws values for a variable a module reads while it loads
+(and no test configuration defines), so a difference that shows only when such a variable is set at load is not
+searched; a variable read inside a call stays a drawn input. Counted on the stored new-unit rows (records/pr/lean,
+units with new: records whose world rows name `process` at load or whose stop reads module:process.env at load; the
+`process` rows include its other members, so this is an upper bound): even half b6-a-full 320 of 3,039 units in 107
+files; odd half b6-b-full 423 of 2,576 units in 104 files.
+
+The program-state rule on its own case, cline#14224 sdk/packages/shared/src/runtime/cline-client-identity.ts through
+pr.mjs (out/c14224): switch on, getClineClientIdentity NEW with a written test `expect(getClineClientIdentity())
+.toStrictEqual(undefined)` that passes lean's model (1 of 1); switch off, no test: "expected {"$fake":
+"global:__clineClientIdentity"} to strictly equal {"$undefined":true}". identityHolder and setClineClientIdentity have a
+passing test both ways. The written test has the before-a-set case only (the unit run alone has no set before it).
