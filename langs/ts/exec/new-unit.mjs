@@ -35,7 +35,7 @@ import { projectConfigOf } from '../project-config.mjs'; // the tsconfig that co
 import { boundNow, cpuMs } from './cpu-clock.mjs'; // (lane w9cx) the receiver draws' bound is CPU time of the thread
 import { FAR_GUARD } from './cpu-bounds.mjs';
 import { recordedOf, recordedSource, RECORDED_INDEX } from './recorded.mjs'; // (lane r3-replay, design/recorded-replay.md) the recorded calls of a unit, its receiver's earlier calls with each
-import { revive, reviveCall, fillReceiver } from './observed.mjs';
+import { revive, reviveCall, fillReceiver, observeCalls } from './observed.mjs';
 // (lane m-speed, design/load-cpu-bound.md) a module's load is bounded by its own CPU time, as a call is (run.mjs
 // guardedCall): vm's `timeout` counts the wall, so on a loaded machine a load that needs 0.3 s of CPU and waits 2 s for a
 // core was stopped and its unit turned ASK (three.js#34402: 3 units in 3 runs at 3780). The evaluation runs on this
@@ -1313,6 +1313,17 @@ async function runNewInner(opts) {
   // (lane r3-replay, design/recorded-replay.md) the recorded calls of the unit are its first cases: each revived and run as
   // a draw is, after the draws (their seeds, numbers and clock as with none), and put before them, so the written test's
   // first cases are the repository's own calls. A method's are its receivers' (memberCases). LEAN_BREAK=recorded-replay: none
+  // (lane r3-replay) with no recorded call of the unit handed in, lean's own observation of the repository's tests that
+  // reach its module (observed.mjs observeCalls, the pair path's late phase) is the source: the same form, the same cases.
+  // It finds the tests as the pair path does (observed.mjs findTests: a walk of the package folder, no run when none
+  // reaches the module) and runs them under a quarter of the unit's seconds (OBSERVE_SHARE). LEAN_BREAK=recorded-observe:
+  // the file alone
+  if (!broken('recorded-replay') && !broken('recorded-observe') && !recordedOf(recordedCalls, { unit, names: recordedNames }).length) {
+    stageClock.leave(); stageClock.enter('observed');
+    let seen; try { seen = await observeCalls({ parent: null, candidate, unit, aliases: opts.candidateAlias ? [opts.candidateAlias] : [], prTests: opts.tests ?? [], seed, ms, project, maxCalls: n, budgetMs: unitSecondsValue(opts.unitSeconds) * 1000 * OBSERVE_SHARE, loader: { loadCandidate, setVirtual, runTests } }); } catch (e) { seen = { calls: [], files: [], error: String(e?.message ?? e).slice(0, 160) }; }
+    bound.observed = { calls: seen.found?.recorded ?? 0, kept: seen.calls.length, files: seen.files.length, ...(seen.skipped ? { skipped: seen.skipped } : {}), ...(seen.stopped ? { stopped: seen.stopped } : {}), ...(seen.error ? { error: seen.error } : {}) };
+    recordedCalls = [...recordedCalls, ...seen.calls.map((c) => ({ unit, file: null, args: c.args, this: c.this, construct: c.construct, outcome: c.outcome, test: c.test, testFile: c.file, nested: c.nested, from: 'observed' }))];
+  }
   if (!spec.isMethod && reach.graphWorld && !broken('recorded-replay')) { const own = await recordedCases({ file: candidate, spec, decl, unit, seed, options, ms, sources, graph: reach.graphWorld }); if (own.length && !broken('new-test-cases')) cases.unshift(...own); bound.recorded = { calls: recordedOf(recordedCalls, { unit, names: recordedNames }).length, cases: own.length }; }
   // (lane w9k) a parameter the returned value does not depend on: each base input run again, then with that parameter
   // alone replaced by a different drawn value; when every trial returns the same value and leaves the other arguments
@@ -1794,6 +1805,7 @@ function classesOfLoaded(loaded) {
   for (const src of [loaded?.exports ?? {}, loaded?.exports?.__lean_units ?? {}]) { try { for (const [k, v] of Object.entries(src)) if (typeof v === 'function' && v.prototype) { m.set(k, v); if (v.name) m.set(v.name, v); } } catch { /* exports that refuse their keys */ } }
   return m;
 }
+const OBSERVE_SHARE = 0.25; // (lane r3-replay) the share of a new unit's seconds lean's own observation of its tests may take, as the pair path's OBSERVED_SHARE
 const fakesOf = (xs) => xs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake);
 // the values of a recorded call as the test prints them, in its order (the receiver's state, its construction's and its
 // earlier calls' arguments, the call's): an object met more than once is one binding of the test (`{ $ref, value }` where

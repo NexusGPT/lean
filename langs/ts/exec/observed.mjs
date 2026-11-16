@@ -139,7 +139,10 @@ export function makeRecorder() {
 // `targets`: the files the tests may resolve the unit's module to (the candidate, the parent, the checkout's own copy);
 // each that exists is loaded with the wrap. The files are run one at a time under a CPU share; the calls recorded are
 // deduplicated by value, the top-level ones first, at most `maxCalls`
-export async function observeCalls({ parent = null, candidate, unit, aliases = [], prTests = [], seed = 1, ms = 2000, project = true, maxCalls = 30, budgetMs = 30000, tests = null }) {
+// `loader` (lane r3-replay): new-unit.mjs's loadCandidate and setVirtual and new-tests.mjs's runTests, handed in by a
+// caller that is new-unit.mjs's own child: there the entry's module cycle is still evaluating (its top-level await), and a
+// dynamic import of a module of that cycle waits on it for ever
+export async function observeCalls({ parent = null, candidate, unit, aliases = [], prTests = [], seed = 1, ms = 2000, project = true, maxCalls = 30, budgetMs = 30000, tests = null, loader = null }) {
   const out = { calls: [], files: [], found: { direct: 0, transitive: 0, pr: 0, recorded: 0 }, cpuMs: 0 };
   if (broken('w9cz-observed')) return { ...out, skipped: 'LEAN_BREAK=w9cz-observed' };
   const abs = path.resolve(candidate);
@@ -150,8 +153,8 @@ export async function observeCalls({ parent = null, candidate, unit, aliases = [
   const found = tests ?? findTests({ targets, prTests, options }).tests;
   out.found.direct = found.filter((t) => t.depth === 1).length; out.found.transitive = found.filter((t) => t.depth > 1).length; out.found.pr = found.filter((t) => t.pr).length;
   if (!found.length) { out.cpuMs = Math.round(cpu()); return out; }
-  const { runTests } = await import('./new-tests.mjs');
-  const { loadCandidate, setVirtual } = await import('./new-unit.mjs');
+  const { runTests } = loader?.runTests ? loader : await import('./new-tests.mjs');
+  const { loadCandidate, setVirtual } = loader ?? await import('./new-unit.mjs');
   const recorder = makeRecorder();
   const wrapped = []; // the targets whose text took the wrap
   try {

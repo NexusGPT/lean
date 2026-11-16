@@ -925,6 +925,7 @@ export const MECHANISMS = {
   'recorded-calls': 'exec/recorded.mjs recordedOption, recordedSource: no recorded calls file is read (--recorded, LEAN_RECORDED_CALLS) (lane r3-replay)',
   'recorded-replay': 'exec/new-unit.mjs runNewInner, callerCases, memberCases: the recorded calls of the unit, of its caller and of its receivers are not cases; the draws alone (lane r3-replay; fixtures headers, through, buffer, entries)',
   'recorded-sequence': 'exec/recorded.mjs sequenceOf: a recorded call takes none of its receiver\'s earlier calls; the receiver is its recorded own fields (lane r3-replay; fixture buffer)',
+  'recorded-observe': 'exec/new-unit.mjs runNewInner: a new unit with no recorded call in the file does not run lean\'s own observation of its module\'s tests (observed.mjs observeCalls) (lane r3-replay; fixture observed)',
   'recorded-identity': 'exec/observed.mjs revive, exec/new-unit.mjs shownShared: every captured object is revived and printed afresh, the same $id two objects (lane r3-replay; fixture entries)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/

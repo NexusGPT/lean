@@ -44,6 +44,11 @@ One form, one reader, every place that draws a unit's calls.
   (`bound.observed.recorded`). A caller's row (pr.mjs) runs both versions of the caller on them, and the callee's lines
   are its targets.
 
+- **Lean's own observation, for new units.** With no recorded call of the unit in the file, a new unit runs lean's own
+  observation of the tests that reach its module (observed.mjs observeCalls), as the pair path's late phase does. It runs
+  in a quarter of the unit's seconds, and its calls are read as recorded ones. The child hands observeCalls its loader and
+  runTests: there the entry's module cycle is still evaluating, and a dynamic import of one of its modules waits for ever.
+
 ## Promises and their checks (tests/recorded-replay.mjs)
 
 | Promise | Check | Break |
@@ -52,12 +57,12 @@ One form, one reader, every place that draws a unit's calls.
 | An unexported unit is reached through its caller's recorded call, with no export edit | through: via contentLengthOf | recorded-replay |
 | A receiver's state comes from its recorded construction and its earlier calls | buffer: 13 of 14 (2 without) | recorded-sequence, recorded-replay |
 | One object per `$id`, bound once in the test | entries: the delete reached, the test passes | recorded-identity, recorded-replay |
+| With no file, lean's own observation of the module's test gives the case | observed: 12 of 12 | recorded-observe, recorded-replay |
 | Both versions run the caller on its recorded call | pair: WITNESS on input 30 (PASS-bounded without) | recorded-replay, recorded-calls |
 | A file with none of the unit's calls changes nothing | additive | none |
 
 ## Limits
 
-- The new-unit path reads the file only. It does not run lean's own observation (observed.mjs observeCalls).
 - The pair path replays a receiver's recorded fields, not its earlier calls (pickUnit's receiver is lean's proxy).
 - A recorded case is no start of the writer's reach search.
 - The writer prints a typed array (Uint8Array) as a plain object (fake.mjs render). The fixtures hold bytes as

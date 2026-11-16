@@ -10,6 +10,8 @@
 //             their order on one object, give the state (red under LEAN_BREAK=recorded-sequence and recorded-replay)
 //   entries   a method whose receiver's map is keyed by the object the earlier call handed in: one object per `$id`, and
 //             the written test binds it once (red under LEAN_BREAK=recorded-identity and recorded-replay)
+//   observed  no file: lean's own observation of the module's test (observed/test/headers.test.ts) gives the call, a case as
+//             a recorded one is (12 of 12; red under LEAN_BREAK=recorded-observe and recorded-replay)
 //   pair      the pair path (a caller's row): the private helper changed, its exported caller's recorded call replayed
 //             on both versions finds the difference no draw reaches (WITNESS on input 30; red under LEAN_BREAK=
 //             recorded-replay and recorded-calls)
@@ -46,6 +48,7 @@ const CHECKS = [
   ['through', ['recorded-replay'], (m) => { const t = proposed(lean('through.ts', 'headerValue', 'through.calls.json', m)); return { ok: !!t && !t.needs && (t.through?.callers ?? []).includes('contentLengthOf') && lineOf(t, 6), got: t ? `callers ${JSON.stringify(t.through?.callers ?? null)}, reaches ${JSON.stringify(t.through?.reaches ?? null)}, needs ${!!t.needs}` : 'no proposed test' }; }],
   ['buffer', ['recorded-sequence', 'recorded-replay'], (m) => { const t = proposed(lean('buffer.ts', 'MessageBuffer.tryReadHeaders', 'buffer.calls.json', m)); return { ok: !!t && reachedOf(t) >= 13, got: t ? `reached ${reachedOf(t)} of ${t.statements.listed}` : 'no proposed test' }; }],
   ['entries', ['recorded-identity', 'recorded-replay'], (m) => { const t = proposed(lean('entries.ts', 'VertexArrays.release', 'entries.calls.json', m)); return { ok: !!t && (t.statements?.lines ?? []).includes(15) && reachedOf(t) >= 6 && /const s100 = /.test(t.text ?? ''), got: t ? `reached ${reachedOf(t)} of ${t.statements.listed}` : 'no proposed test' }; }],
+  ['observed', ['recorded-observe', 'recorded-replay'], (m) => { const r = lean(path.join('observed', 'src', 'headers.ts'), 'readContentLength', null, m), t = proposed(r), o = r.certificate?.lanes?.B?.bound?.observed; return { ok: !!t && reachedOf(t) === 12 && o?.calls === 1, got: t ? `reached ${reachedOf(t)} of ${t.statements.listed}, observed ${JSON.stringify(o ?? null)}` : `no proposed test (${r.verdict})` }; }],
   ['pair', ['recorded-replay', 'recorded-calls'], (m) => { const r = pair(m), b = r.certificate?.lanes?.B ?? {}, w = (b.witnesses ?? [])[0]; return { ok: r.verdict === 'WITNESS' && w?.input === 30 && b.bound?.observed?.found?.recorded === 1 && b.bound?.observed?.inputs?.[0]?.file === 'through.test.ts', got: `${r.verdict}, witness input ${w?.input ?? null}, recorded ${b.bound?.observed?.found?.recorded ?? null}, file ${b.bound?.observed?.inputs?.[0]?.file ?? null}` }; }],
 ];
 for (const [name, breaks, run] of CHECKS) {
