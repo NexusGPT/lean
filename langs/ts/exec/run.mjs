@@ -1909,7 +1909,12 @@ let unitsRan = 0;
 const afterRunErrors = [];
 export const takeAfterRunErrors = () => afterRunErrors.splice(0);
 let runsInFlight = 0; // unit runs in this process (runPairInProcess): an error that escapes one of them is the unit's
-const lateHook = (kind) => (e) => { if (runsInFlight > 0) { lateErrors.push(String(e && e.message || e)); return; } if (unitsRan > 0 && !broken('late-after-run')) { const m = `${kind} after the unit's run: ${e && e.stack ? String(e.stack).split('\n').slice(0, 3).join(' | ') : String(e)}`.slice(0, 400); afterRunErrors.push(m); process.stderr.write(`lean: ${m} (kept as the unit's late error)\n`); return; } process.stderr.write(`lean: ${kind} outside a unit run: ${e && e.stack ? e.stack : String(e)}\n`); process.exit(1); }; // outside a run the error is the importing script's own: printed, exit 1, never swallowed
+// (lane r3-ledger-late, design/late-after-run.md "Between units") a process that hosts a pull request's unit tasks (pr.mjs's
+// ledger worker): an error that escapes outside every unit run is kept for the row the worker saves next, never the
+// worker's death (its death turned every row not yet saved into failed:crash). LEAN_BREAK=ledger-late: exit 1, as before
+export const hostTasks = { on: false, errors: [] };
+export const takeTaskErrors = () => hostTasks.errors.splice(0);
+const lateHook = (kind) => (e) => { if (runsInFlight > 0) { lateErrors.push(String(e && e.message || e)); return; } if (hostTasks.on && !broken('ledger-late')) { const m = `${kind} while the worker held the pull request's units: ${e && e.stack ? String(e.stack).split('\n').slice(0, 3).join(' | ') : String(e)}`.slice(0, 400); hostTasks.errors.push(m); process.stderr.write(`lean: ${m} (kept for the next row)\n`); return; } if (unitsRan > 0 && !broken('late-after-run')) { const m = `${kind} after the unit's run: ${e && e.stack ? String(e.stack).split('\n').slice(0, 3).join(' | ') : String(e)}`.slice(0, 400); afterRunErrors.push(m); process.stderr.write(`lean: ${m} (kept as the unit's late error)\n`); return; } process.stderr.write(`lean: ${kind} outside a unit run: ${e && e.stack ? e.stack : String(e)}\n`); process.exit(1); }; // outside a run the error is the importing script's own: printed, exit 1, never swallowed
 if (!globalThis.__leanLateHooks) { globalThis.__leanLateHooks = true; process.on('unhandledRejection', lateHook('unhandled rejection')); process.on('uncaughtException', lateHook('uncaught exception')); }
 export async function observe(side, spec, args, ms) {
   try { return await observeWindow(side, spec, args, ms); }

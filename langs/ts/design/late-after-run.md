@@ -45,3 +45,21 @@ The lead decided (2026-11-16) to give that test a real death as its crash vehicl
 is a rejection before the worker has run any unit. That is lean's own failure, which no rule keeps. The test's rule and
 its expected words are unchanged. The vehicle keeps the old error text ("a rejection after the run"), as the words are
 the test's.
+
+## Between units (lane r3-ledger-late, 2026-11-16)
+
+On a fresh, unseen pull request, lean 6ab6e349e4 ended 55 rows as failed:crash. The first line of its stderr was "lean:
+unhandled rejection outside a unit run: TypeError: Cannot set properties of undefined (setting 'value')". The 447's stored
+tails hold no such line.
+
+That shape is pr.mjs's ledger worker dying. The ledger worker holds a pull request's unit tasks and runs no unit in
+process: lane B runs in its own worker. So any rejection that escapes there outside a unit run exited it 1, and the
+supervisor wrote every row not yet saved as failed:crash.
+
+The rule: in the ledger worker (`hostTasks.on`), such an error is kept and the worker goes on. The next row it saves
+carries it in `taskLate`, with its verdict kept, and the summary's note shows it. The row says that lean cannot tell
+which unit's work the error came from, nor whether it changed what a run observed.
+
+Switch: `LEAN_BREAK=ledger-late`, which exits 1 as before. Test: `tests/ledger-late.mjs`. With
+`LEAN_WORKER_CRASH_TEST=ledger-rejection`, that TypeError is rejected after the first row is saved. With the rule, both
+rows are WITNESS and one of them names the error. Under `--break`, the second row is failed:crash.
