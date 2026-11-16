@@ -126,3 +126,6 @@ user, NEW, 1 case `toEqual({ defaults: {...}, schema: settingsSchema })`, 24 of 
 
 An import inside a workspace source resolves from that source's own package folder (the nearest package.json above the
 importing file, as Node resolves it) and passes the same admission (installedReal). tests/new-unit-workspace.mjs check 5.
+
+A test whose pair installs the package it expects mocked (tests/mocks-first.mjs: fmt-kit) reads that expectation with
+the switch off and states the new one (no mock of the installed package) with it on.
