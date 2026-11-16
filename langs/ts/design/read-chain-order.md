@@ -1,0 +1,32 @@
+# read-chain-order: a start's changes at the frontier guard's read chain first
+
+Lane m-hard-survivors, 16 Nov. Switch `LEAN_BREAK=read-chain-order`. Test `tests/reach-order.mjs` (part 1).
+
+## The gap
+
+On the inputs the search starts from, most tries go to places the next unreached guard does not read (the reach
+tables: about half of the tries change a place the unit's own text never names). The changes that opened a path were
+at the exact chain the next guard reads: the list a call answers that the unit loops over, the input list whose
+elements the guard tests, the member chain the guard compares. The search's order (tiers, then each leaf's turn) does
+not know the guard.
+
+## The rule
+
+`guardChains` (exec/search.mjs, once per plan): for each target condition, every member, element or call chain it
+reads, its root followed through the unit's locals (a const bound to a chain, a for-of variable over one), closures of
+the unit included, to a parameter (`param:i`), the receiver (`this`) or a module name. Stored per target tag
+(GUARD_CHAINS). In searchInputs, when an entry's changes are ordered: the guards at the entry's frontier (targets not
+reached whose other outcome the entry's run took) give their chains; a change whose whole place is the start of such a
+chain (it sets the place the guard reads, or a container the guard reads through) goes before every other change,
+then the tiers as before, then the length of the match. `placeSteps` reads a change's place: an input path as
+`param:i` and its keys, a world path as its dotted steps (a call's answer count dropped).
+
+Syntax only: no repository, bug, unit name or member name is read.
+
+## Limits
+
+A computed key is a `[]` step: `source[kState].state` matches any element read of `source` and then `state`. The
+placement part (a change set at a symbol-keyed member of an input, `arg0[kState].state`) is not built: a recipe's path
+is JSON and holds no symbol, so lean cannot write a symbol-keyed member of a plain input today; a world answer at a
+symbol-keyed member of a handle is written (`world arg0[Symbol(kState)] = ...` in the logs). A guard that waits on a
+same-file function's result (the singleton case) has no chain to an input or an answer and is not helped.
