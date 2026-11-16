@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import { isBuiltin } from 'node:module';
 import path from 'node:path';
 import { broken } from '../break.mjs';
+import { realGraph } from './fakes/lib/installed.mjs'; // (lane m-hard-ask) the real graph's attempt (design/new-unit-installed.md)
 import { memberStub, HOST_ROWS, freeNameAnswered } from './world.mjs'; // (lane w9cs) a member of a host global read or called: the member stub (design/w9cs-world-model.md); (lane w9es) the rows' stub kinds
 import { platformMember } from './fakes/web/platform.mjs'; // (lane hs-world-globals) a platform object's member typed a primitive
 import { runTests, ofRunner, TEST_MODULES } from './new-tests.mjs'; // (lane w9dj) ofRunner: the runner's own surface, shared with the loader's readers
@@ -1885,7 +1886,7 @@ export function testText({ unit, binding, defaultExport, importFrom, dialect, ca
       } else if (d.style === 'expect') {
         stated.push(threw ? null : ['outcome']);
         if (threw) body.push(...(awaits ? started(`    await expect(${call}).rejects.toThrow(${thrownMatcher(err, c).expect});`) : [`    expect(() => ${call}).toThrow(${thrownMatcher(err, c).expect});`]));
-        else { const m = madeSymbol(c.outcome.returned) || (!broken('new-unit-installed') && typeof c.outcome.returned?.$fake === 'string' && (c.realBound ?? []).some((b) => b.key === c.outcome.returned.$fake)) ? 'toBe' /* (lane w9em) a symbol, by identity; (m-hard-ask) the outcome is a repository binding itself */ : holdsUndefined(c.outcome.returned) && !redrawnAt(c, ['outcome']) ? 'toStrictEqual' : 'toEqual'; body.push(...started(awaits ? `    await expect(${call}).resolves.${m}(${toSource(c.outcome.returned, c.shared)});` : `    expect(${call}).${m}(${toSource(c.outcome.returned, c.shared)});`)); }
+        else { const m = madeSymbol(c.outcome.returned) || (realGraph() && typeof c.outcome.returned?.$fake === 'string' && (c.realBound ?? []).some((b) => b.key === c.outcome.returned.$fake)) ? 'toBe' /* (lane w9em) a symbol, by identity; (m-hard-ask) the outcome is a repository binding itself */ : holdsUndefined(c.outcome.returned) && !redrawnAt(c, ['outcome']) ? 'toStrictEqual' : 'toEqual'; body.push(...started(awaits ? `    await expect(${call}).resolves.${m}(${toSource(c.outcome.returned, c.shared)});` : `    expect(${call}).${m}(${toSource(c.outcome.returned, c.shared)});`)); }
       } else {
         stated.push(threw ? null : ['outcome']);
         if (threw) body.push(awaits ? `    await assert.rejects(${call}, ${thrownMatcher(err, c).assert});` : `    assert.throws(() => ${call}, ${thrownMatcher(err, c).assert});`);
@@ -2095,7 +2096,7 @@ export function handedBody(c, { binding, dialect, isAsync, handedParams = null, 
     // (an input's, the receiver's, one the world made: lean drew it from the unit's pools, the same handle as the unit's), by its literal
     // (lane m-hard-ask, design/new-unit-installed.md) a function of the unit's own a repository binding of the outcome holds
     // (a callback the unit handed the package): reached through the binding's import (new-unit.mjs caseRecord boundFns)
-    if (!broken('new-unit-installed')) for (const bf of c.boundFns ?? []) { const bb = c.bound?.get(bf.key); if (bb && !where.has(bf.fn)) where.set(bf.fn, { expr: access(bb.expr, bf.at), route: bf.route ?? null }); } // route: from the outcome, as the unit's declared type reads it
+    if (realGraph()) for (const bf of c.boundFns ?? []) { const bb = c.bound?.get(bf.key); if (bb && !where.has(bf.fn)) where.set(bf.fn, { expr: access(bb.expr, bf.at), route: bf.route ?? null }); } // route: from the outcome, as the unit's declared type reads it
     let r = 0; const driven = broken('hs-drive-args') ? [] : [...new Set([...driveArgHandles(c.drives), ...(c.handles ?? inputHandles([...c.args, ...(c.receiver?.args ?? [])], new Set(callbacks.map((x) => x.path))) ?? []), ...(c.made ?? [])])];
     for (const [di, dv] of c.drives.entries()) {
       if (dv.undriven || dv.constructed !== undefined || dv.methods || dv.steps || dv.slots || (dv.again ?? []).some((x) => x.steps) || (dv.omitted ?? []).some((x) => x.steps)) throw refuse('driveShape', `drive ${dv.$fn}: ${dv.undriven ?? 'a class, an iterator or a hook'}`);
@@ -2365,7 +2366,7 @@ async function killsOf({ candidate, unit, spec, cases, seed, ms, load, project, 
   // packages read from the install and the repository's workspace sources included: that is load time, not the mutant's
   // own run, so the loop's bound counts the CPU time outside those loads. The unit's share (batch 7) still bounds the
   // unit as a whole, loads included. LEAN_BREAK=new-unit-installed: the loads count, as before
-  const loop = mutantLoopClock(clock, bound, { loadsApart: !broken('new-unit-installed'), share: unitShare });
+  const loop = mutantLoopClock(clock, bound, { loadsApart: realGraph(), share: unitShare });
   const timedLoad = loop.timedLoad(load), overOf = loop.over;
   let budget = null;
   for (const k of order.slice(0, MUTANTS)) {
@@ -3005,7 +3006,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     const loads = loadsOf(c, dialect, mocks); c.loads = loads; c.bound = boundOf(c, loads, opts.binding);
     // (lane m-hard-ask, design/new-unit-installed.md) an outcome value the run found identical to a binding a module of the
     // repository exports (new-unit.mjs boundOutcome) is stated by importing that binding. LEAN_BREAK=new-unit-installed: none
-    if (!broken('new-unit-installed')) for (const b of c.realBound ?? []) c.bound.set(b.key, { held: { file: b.file, name: b.name }, expr: b.name === opts.binding || RESERVED.test(b.name) ? `${b.name}_held` : b.name });
+    if (realGraph()) for (const b of c.realBound ?? []) c.bound.set(b.key, { held: { file: b.file, name: b.name }, expr: b.name === opts.binding || RESERVED.test(b.name) ? `${b.name}_held` : b.name });
     // (lane hs-thrown-class) a throw of the unit's own construction of a package class: asserted by the class, no value stated
     const made = thrownConstruction(c, dialect); c.thrownMade = made && !made.refused ? made : null;
     if (made?.refused && holdsWorld(c.outcome.threw)) return no('thrownMade', made.refused);
@@ -3118,7 +3119,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
       const isAsync = cs.some((c) => c.thenable) || !!spec?.isAsync;
       const names = [], asserts = [], title = callers ? `${unit} (through ${callers.map((c) => c.name).join(', ')})` : unit; // (lane hs-writer-route-fallback) each case's test name, the self-check's outcomes read by it
       // (lane m-hard-ask, design/new-unit-installed.md) the evidence names each environment variable the cases read unset
-      const unsetNames = broken('new-unit-installed') ? [] : [...new Set(cs.flatMap((c) => c.envUnset ?? []))].sort();
+      const unsetNames = broken('env-unset-at-load') ? [] : [...new Set(cs.flatMap((c) => c.envUnset ?? []))].sort();
       const unsetLines = unsetNames.map((n) => `// ran with ${n} unset, as the repository's test configuration leaves it\n`).join('');
       const text = untypedText((header ? `${header.line}\n` : '') + unsetLines + testText({ unit, binding, defaultExport: exported === 'default', importFrom: place.importFrom, dialect, cases: cs, isAsync, stubs, script: scripted, title, own, fresh, names, asserts }), place.file, dialect === 'jest' && tsJestAt(candidate)); // (lane hs-test-environment) the environment's docblock first; (lane p-runner-fail) untypedText
       return { text, stubs, respec, callers, isAsync, names: names.map((n) => `${title} > ${n}`), asserts, cases: cs, location: scope && (scope.restated || scope.unplaced.length) ? { restated: scope.restated, ...(scope.unplaced.length ? { unplaced: scope.unplaced } : {}) } : null };
@@ -3393,7 +3394,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
       ...(kept.some((c) => c.unstable) ? { unstable: kept.filter((c) => c.unstable).map((c) => ({ case: c.i, values: c.unstable })) } : {}), // (lane hs-stable-assertions) the leaves two runs of a case disagreed on, asserted by type
       ...(kept.some((c) => c.literal) ? { redrawn: kept.filter((c) => c.literal).map((c) => ({ case: c.i, ...(c.via ? { via: c.via.name } : {}), values: c.redrawn })) } : {}), // (lane hs-literal-redraw) the cases re-drawn on their literals: each value replaced, its first difference
       ...(own || kept.some((c) => c.receiver) ? { receiver: receiverRecord(kept, own, receivers, ownReach ? unreached.map((t) => ({ line: at(t), reads: readsAt(candidate, reading, unit, at(t)) })) : null) } : {}),
-      ...(header ? { environment: { kind: header.kind, from: header.from, docblock: true } } : {}), ...((() => { const u = broken('new-unit-installed') ? [] : [...new Set(kept.flatMap((c) => c.envUnset ?? []))].sort(); return u.length ? { envUnset: u } : {}; })()), // (m-hard-ask) the variables read unset // (lane hs-test-environment) the kind the test states for itself, and where lean read it
+      ...(header ? { environment: { kind: header.kind, from: header.from, docblock: true } } : {}), ...((() => { const u = broken('env-unset-at-load') ? [] : [...new Set(kept.flatMap((c) => c.envUnset ?? []))].sort(); return u.length ? { envUnset: u } : {}; })()), // (m-hard-ask) the variables read unset // (lane hs-test-environment) the kind the test states for itself, and where lean read it
       ...(kept.some((c) => c.unreadBindings?.length) ? { unreadBindings: [...new Map(kept.flatMap((c) => c.unreadBindings ?? []).map((b) => [`${b.entry}\u0000${b.at}`, b])).values()] } : {}), /* (lane m-speed, design/load-binding-readers.md) each load-time binding a world read set that a kept case's admission rests on: none of its readers ran in that case */
       ...(location ? { location } : {}), /* (lane hs-own-location) the values printed as a place under the runner, and those under lean's run folder no place of the repository holds */ text };
     // (lane m-speed, design/verdict-first.md) a unit whose share cut its mutant loop or its survivor search keeps its verdict

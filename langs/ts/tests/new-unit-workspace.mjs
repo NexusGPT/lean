@@ -21,7 +21,7 @@ spawnSync('git', ['init', '-q'], { cwd: root, encoding: 'utf8' }); // the checko
 fs.mkdirSync(path.join(root, 'node_modules/@ws'), { recursive: true });
 fs.symlinkSync(path.join(root, 'packages/shared'), path.join(root, 'node_modules/@ws/shared'));
 const out = path.join(root, 'v.json');
-const env = { ...process.env, LEAN_BREAK: [process.env.LEAN_BREAK, BREAK ? 'new-unit-installed' : null].filter(Boolean).join(',') };
+const env = { ...process.env, LEAN_REAL_ATTEMPT: '1', LEAN_BREAK: [process.env.LEAN_BREAK, BREAK ? 'new-unit-installed' : null].filter(Boolean).join(',') }; // the real graph's attempt (pr.mjs gives it as a second attempt)
 const r = spawnSync('node', [path.join(here, '..', 'check.mjs'), '--parent', path.join(root, 'packages/app/src/parent.ts'), '--candidate', path.join(root, 'packages/app/src/levels.ts'), '--unit', 'firstLevel', '--n', '10', '--seed', '1', '--dafny-seconds', '5', '--out', out], { env, cwd: root, encoding: 'utf8', timeout: 400000, maxBuffer: 1 << 26 });
 let v = null; try { v = JSON.parse(fs.readFileSync(out, 'utf8')); } catch { v = null; }
 const recs = v?.certificate?.newUnit?.records ?? [];

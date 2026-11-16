@@ -15,6 +15,7 @@
 //   NEW          a candidate-only unit loaded and ran; no equality claim
 //   REFUSE       a repository-owned local source link failed (kind: load)
 //   ASK          a side could not be loaded or run (the reason), or the unit is not found
+import { realGraph } from './fakes/lib/installed.mjs'; // (lane m-hard-ask) the real graph's attempt
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -2409,9 +2410,9 @@ function workerReads(opts) {
   const files = broken('hs-typed-world-reads') ? [] : [opts.parent, opts.candidate].filter(Boolean).map((f) => path.dirname(path.resolve(f)));
   for (const p of [...read, ...files]) {
     if (p === leanSources) continue;
-    for (let d = p; ; d = path.dirname(d)) { const nm = path.join(d, 'node_modules'); if (fs.existsSync(nm)) { read.add(nm); if (!broken('new-unit-installed')) for (const hop of linkHops(nm)) read.add(hop); } if (path.dirname(d) === d) break; }
+    for (let d = p; ; d = path.dirname(d)) { const nm = path.join(d, 'node_modules'); if (fs.existsSync(nm)) { read.add(nm); if (realGraph()) for (const hop of linkHops(nm)) read.add(hop); } if (path.dirname(d) === d) break; }
   }
-  if (!broken('new-unit-installed')) for (const f of [opts.parent, opts.candidate]) if (f) for (const p of treeInstalls(f)) read.add(p);
+  if (realGraph()) for (const f of [opts.parent, opts.candidate]) if (f) for (const p of treeInstalls(f)) read.add(p);
   const out = new Set();
   for (const p of read) { out.add(p); try { out.add(fs.realpathSync(p)); } catch { /* a path that does not exist reads nothing */ } }
   return [...out];

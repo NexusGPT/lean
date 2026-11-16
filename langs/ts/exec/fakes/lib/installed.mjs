@@ -17,6 +17,11 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { createRequire, isBuiltin } from 'node:module';
 import { broken } from '../../../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
+// (lane m-hard-ask, design/new-unit-installed.md, real on demand) whether this run is a unit's second attempt with the real
+// graph: installed packages, workspace sources and ES packages loaded for real. A unit's first attempt never is; pr.mjs
+// gives a second attempt, after every unit of the pull request had its first, to a unit left undecided for a reason real
+// code can change (LEAN_REAL_ATTEMPT=1 in the attempt's environment). LEAN_BREAK=new-unit-installed: never
+export const realGraph = () => !broken('new-unit-installed') && process.env.LEAN_REAL_ATTEMPT === '1';
 
 export const INSTALLED_FILES = 1500, INSTALLED_BYTES = 24 * 1024 * 1024;
 // (measured 2026-11-14, four forms: design/installed-packages.md "Measured") OFF unless LEAN_INSTALLED_PACKAGES=1: with real
@@ -71,7 +76,7 @@ function load(env, state, file, fresh) {
   const mod = { exports: {}, id: file, filename: file, loaded: false };
   state.modules.set(file, mod); fresh.push(file);
   if (file.endsWith('.json')) { mod.exports = JSON.parse(text); mod.loaded = true; return mod; }
-  const viewed = !broken('new-unit-installed'), key = viewed ? `${file}\0global` : file;
+  const viewed = realGraph(), key = viewed ? `${file}\0global` : file;
   const fn = vm.compileFunction(text.replace(/^#!.*/, ''), ['exports', 'require', 'module', '__filename', '__dirname', ...(viewed ? ['globalThis', 'global'] : [])], { parsingContext: env.ctx, filename: file, cachedData: cachedData.get(key), produceCachedData: !cachedData.has(key) });
   if (fn.cachedDataProduced && fn.cachedData) cachedData.set(key, fn.cachedData);
   const near = createRequire(file);
@@ -79,7 +84,7 @@ function load(env, state, file, fresh) {
     if (typeof spec !== 'string') throw new Refused('a computed require');
     if (isBuiltin(spec)) {
       const name = spec.startsWith('node:') ? spec.slice(5) : spec;
-      if ((COMPUTING.has(name) || (!broken('new-unit-installed') && COMPUTING_MORE.has(name))) && !broken('installed-computing-core')) return hostRequire(`node:${name}`);
+      if ((COMPUTING.has(name) || (realGraph() && COMPUTING_MORE.has(name))) && !broken('installed-computing-core')) return hostRequire(`node:${name}`);
       return env.module(name); // the world's: lean's model or its recording proxy
     }
     if (RENDERING.test(spec)) throw new Refused(`it requires ${spec}: a package of the rendering protocol`);

@@ -42,7 +42,7 @@ try {
   // the new expectation, with new-unit-installed on: the installed package is no mock, the unit is required as written
   if (!BREAK && !String(process.env.LEAN_BREAK ?? '').split(/[,+]/).includes('new-unit-installed')) { // with the switch off by the caller, only the old expectation holds
     const tmp2 = path.join(tmp, 'installed'); fs.mkdirSync(tmp2);
-    await prPair(pair, { tmp: tmp2, env: { LEAN_W1F_KEEP: '1', ...(process.env.LEAN_BREAK ? { LEAN_BREAK: process.env.LEAN_BREAK } : {}) } }); // its own checks hold the old expectation: read for the text only
+    await prPair(pair, { tmp: tmp2, env: { LEAN_W1F_KEEP: '1', LEAN_REAL_ATTEMPT: '1', ...(process.env.LEAN_BREAK ? { LEAN_BREAK: process.env.LEAN_BREAK } : {}) } }); // its own checks hold the old expectation: read for the text only
     const work2 = fs.readdirSync(tmp2).map((d) => path.join(tmp2, d)).find((d) => fs.existsSync(path.join(d, 'report.json')));
     let text2 = null; const walk2 = (v) => { if (!v || typeof v !== 'object' || text2) return; if (v.kind === 'new:proposed-test' && v.unit === 'label' && typeof v.text === 'string') { text2 = v.text; return; } for (const x of Array.isArray(v) ? v : Object.values(v)) walk2(x); };
     try { walk2(JSON.parse(fs.readFileSync(path.join(work2, 'report.json'), 'utf8'))); } catch { /* no report */ }

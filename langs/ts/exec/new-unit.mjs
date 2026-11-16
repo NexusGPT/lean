@@ -15,7 +15,7 @@ import { Environment, BudgetError, render, programBuilt, escapeEntry, BEHAVIOURA
 import { platformAnswered, platformMember } from './fakes/web/platform.mjs';
 import { memberStub, isWorldGlobal, trapAnswered, freeNameAnswered, globalKind, lackingKind, lackingAnswered, installedAt, moduleKind, quietModule, LOADER_NAMES, BUILTIN_MODELLED, wrapperPrelude, noteWorld, worldRows, mergeWorldRows, registerSandbox, pathKind, assetModule, ignoredOutput, generatedOutput, installedPath, realmMember } from './world.mjs'; // (lane w9cs) one model of a value from the outside world (design/w9cs-world-model.md)
 import { linkPure, linkedItself, pureMember, ownNames } from './fakes/pure.mjs'; // (lane hs-builtin-class) the builtins of Node that touch no world, member by member
-import { installedModule } from './fakes/lib/installed.mjs'; // (lane m-hard-ask, design/new-unit-installed.md) the install's own reading of a package
+import { installedModule, realGraph } from './fakes/lib/installed.mjs'; // (lane m-hard-ask, design/new-unit-installed.md) the install's own reading of a package
 import { projectRootOf } from './fakes/fs.mjs'; // (lane hs-load-files) the repository a load reads its own files from
 import { bootstrapGlobal, definingFile } from './repo-map.mjs'; // (lane w9cp) a global the repository declares and one pure file of it defines
 import { admitted, member, mismatch, declaration, declaredThrow, edgePlan, edgeInput, refusalAt, freshInput, standInShape } from './declared.mjs';
@@ -276,7 +276,7 @@ function resolveModule(specifier, from, options) {
   // install (a node_modules) and the source: the package manager's link, so the runner loads the same source. The compiler
   // marks such a link external when it reads it through node_modules, and the nearest project folder of a workspace
   // member holds no node_modules of its own: the rule below misses both. LEAN_BREAK=new-unit-installed: as before
-  if (!broken('new-unit-installed') && found && !specifier.startsWith('.') && !path.isAbsolute(specifier) && !/[\\/]node_modules[\\/]/.test(found.resolvedFileName) && !/\.d\.[mc]?ts$/.test(found.resolvedFileName) && fs.existsSync(found.resolvedFileName) && !linkedRefused.has(specifier) && linkedSource(from, found.resolvedFileName)) { linkedUsed.set(specifier, packageDirOf(found.resolvedFileName)); return { file: found.resolvedFileName }; }
+  if (realGraph() && found && !specifier.startsWith('.') && !path.isAbsolute(specifier) && !/[\\/]node_modules[\\/]/.test(found.resolvedFileName) && !/\.d\.[mc]?ts$/.test(found.resolvedFileName) && fs.existsSync(found.resolvedFileName) && !linkedRefused.has(specifier) && linkedSource(from, found.resolvedFileName)) { linkedUsed.set(specifier, packageDirOf(found.resolvedFileName)); return { file: found.resolvedFileName }; }
   if (!broken('lead-workspace-run') && found && !found.isExternalLibraryImport && !specifier.startsWith('.') && !path.isAbsolute(specifier)
     && !/[\\/]node_modules[\\/]/.test(found.resolvedFileName) && !/\.d\.[mc]?ts$/.test(found.resolvedFileName) && fs.existsSync(found.resolvedFileName)) {
     // the file the project's own resolution names (a workspace entry, a tsconfig path onto a package's source: n8n-workflow -> packages/workflow/src/index.ts,
@@ -812,8 +812,8 @@ export function compiledGraph(candidate, options) {
 }
 export async function loadCandidate(file, env, options, ms, sources = new Map(), extra = {}) {
   const host = sandbox(env, path.dirname(file));
-  if (!broken('new-unit-installed')) computingGlobals(host.ctx); // (m-hard-ask) the runtime's own computing globals
-  if (!broken('new-unit-installed')) env.envUnsetAbsent = true; // (m-hard-ask) a variable no test configuration defines is unset (fakes/process.mjs)
+  if (realGraph()) computingGlobals(host.ctx); // (m-hard-ask) the runtime's own computing globals
+  if (!broken('env-unset-at-load')) env.envUnsetAbsent = true; // (m-hard-ask) a variable no test configuration defines is unset (fakes/process.mjs)
   activeSide = sideOf(path.resolve(file)); // (lane w9g11) the entry's side, for every link of this load
   env.projectRoot ??= projectRootOf(file); // (lane hs-load-files, design/hs-load-files.md) the repository whose files a load reads as they are (fakes/fs.mjs)
   // (lane w9cy) the environment of the unit's package, set up before its module links: the kind's host objects, the
@@ -853,7 +853,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
   // package's source finds that package's dependencies, not only the unit's package's
   const ownRoot = (from) => { if (!from || typeof from !== 'string' || !path.isAbsolute(from)) return env.packageRoot; for (let dir = path.dirname(path.resolve(from)); ; dir = path.dirname(dir)) { if (fs.existsSync(path.join(dir, 'package.json'))) return dir; if (path.dirname(dir) === dir) return env.packageRoot; } };
   function installedReal(specifier, names, from = null) {
-    if (broken('new-unit-installed') || loaderModel(specifier) || !env.ctx || !env.packageRoot) return null;
+    if (!realGraph() || loaderModel(specifier) || !env.ctx || !env.packageRoot) return null;
     const missKey = `${specifier}\0${ownRoot(from)}`; if (installedMisses.has(missKey)) return null; // asked once per package folder in the run
     const was = process.env.LEAN_INSTALLED_PACKAGES, rootWas = env.packageRoot;
     let value = null;
@@ -951,7 +951,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
   }
   const installedEsmRefused = new Map();
   function installedEsmEntry(specifier, from) {
-    if (broken('new-unit-installed') || loaderModel(specifier) || !env.ctx || !from || linkedRefused.has(specifier)) return null;
+    if (!realGraph() || loaderModel(specifier) || !env.ctx || !from || linkedRefused.has(specifier)) return null;
     const f = resolveInstalled(specifier, from);
     if (!f || !esmFile(f)) return null;
     // the package's whole static graph is resolved now: one module of it that refuses keeps this package a fake, and
@@ -1644,7 +1644,7 @@ function withDriveReach(env, newProbes, c) {
 // load, a frozen table, a class. Read through plain objects and arrays, 4 levels, as the record's render reads them.
 // LEAN_BREAK=new-unit-installed: none
 function boundOutcome(env, raw, rendered) {
-  if (broken('new-unit-installed') || !env.lastLoad?.repoModules || !rendered || typeof rendered !== 'object') return null;
+  if (!realGraph() || !env.lastLoad?.repoModules || !rendered || typeof rendered !== 'object') return null;
   const byValue = new Map();
   for (const [file, m] of env.lastLoad.repoModules()) {
     let ns = null; try { ns = m.status === 'evaluated' ? m.namespace : null; } catch { ns = null; }
@@ -1679,7 +1679,7 @@ function boundOutcome(env, raw, rendered) {
 function caseRecord(call) {
   const rec0 = caseRecordOf(call);
   // (lane m-hard-ask) the variables this case read unset, as the repository's test configuration leaves them (fakes/process.mjs)
-  const rec = rec0 && call.env?.envUnset?.size && !broken('new-unit-installed') ? { ...rec0, envUnset: [...call.env.envUnset].sort() } : rec0;
+  const rec = rec0 && call.env?.envUnset?.size && !broken('env-unset-at-load') ? { ...rec0, envUnset: [...call.env.envUnset].sort() } : rec0;
   const { env, observation, threw } = call;
   if (threw || !rec?.outcome || !Object.hasOwn(rec.outcome, 'returned')) return rec;
   const b = boundOutcome(env, observation.raw?.returned, rec.outcome.returned);
@@ -2593,7 +2593,7 @@ const instanceOfRight = (n, p) => !broken('hs-newunit-world3-instanceof') && ts.
 // over, no request; each call or construction of it is trapped where it happens, as a direct call is.
 // LEAN_BREAK=new-unit-installed: a value read without a trap, as before
 const handedFunction = (n, checker) => {
-  if (broken('new-unit-installed') || !checker) return false;
+  if (broken('handed-function-binding') || !checker) return false;
   try {
     const t = checker.getTypeAtLocation(n);
     if (t.getCallSignatures().length > 0 || t.getConstructSignatures().length > 0) return true;
@@ -2773,7 +2773,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
   if (!start) return null;
   const checker = reading.checker;
   const faked = new Set(loaded.fakes);
-  const realLoaded = new Set(broken('new-unit-installed') ? [] : loaded.real ?? []); // (design/new-unit-installed.md) packages the run read from the install
+  const realLoaded = new Set(!realGraph() ? [] : loaded.real ?? []); // (design/new-unit-installed.md) packages the run read from the install
   const asked = loadReads(loaded, faked);
   // (lane w9cq) each entry with the packages a test stubs at load to answer it (null: no module stub answers it): what
   // loading asked is answered by every package loading asked, when each is a package the run linked by name; a package

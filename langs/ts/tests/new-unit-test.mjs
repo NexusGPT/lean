@@ -164,9 +164,9 @@ const urlCallees = path.join(fixtures, 'url-callees.ts'), pattern = path.join(fi
 const members = path.join(fixtures, 'members.ts'), membersTimer = path.join(fixtures, 'members-timer.ts'); // (lane w9bj)
 const cache = new Map();
 // (lane m-hard-ask, design/new-unit-installed.md) rows whose script or module constants read environment variables at load
-// and restate lean's drawn values: under new-unit-installed a variable no test configuration defines reads unset at load,
+// and restate lean's drawn values: under env-unset-at-load a variable no test configuration defines reads unset at load,
 // as in the runner (tests/new-unit-env.mjs states that expectation); these rows keep theirs with that switch off
-const envDrawn = (m) => [m, 'new-unit-installed'].filter(Boolean).join(',');
+const envDrawn = (m) => [m, 'env-unset-at-load'].filter(Boolean).join(',');
 const run = (unit, file = calc, m = null, n = 24, project = null) => { const k = `${file}|${unit}|${m}|${n}|${project}`; if (!cache.has(k)) cache.set(k, lean(['--candidate', file, '--unit', unit, '--n', String(n)], m, project)); return cache.get(k); };
 // (lane w9au) the workspace fixture, read with the app package's own tsconfig
 const app = path.join(fixtures, 'imports', 'packages', 'app'), units = path.join(app, 'src', 'units.ts'), address = path.join(app, 'src', 'address.ts');

@@ -118,11 +118,11 @@ export function typeofGlobals(env, g, src, file) {
 // (lane m-hard-ask, design/new-unit-installed.md) a property of the global object that the program's own code assigns
 // (`<expr>.NAME = …` or `<expr>['NAME'] = …` in a program file the run loaded) and the runtime does not define is program
 // state, not the host's: it reads undefined until the program writes it, then what was written (the object holds it), on
-// both paths. Read off the loaded program texts (called.mjs), once per text. LEAN_BREAK=new-unit-installed: a bridge
+// both paths. Read off the loaded program texts (called.mjs), once per text. LEAN_BREAK=global-program-state: a bridge
 // name, as before
 const writesMemo = new Map();
 function programWrites(name) {
-  if (broken('new-unit-installed')) return false;
+  if (broken('global-program-state')) return false;
   for (const [abs, src] of programSources()) {
     let names = writesMemo.get(abs);
     if (!names || names.src !== src) { const set = new Set(); for (const m of String(src).matchAll(/\.\s*([A-Za-z_$][\w$]*)\s*=(?![=>])|\[\s*['"]([A-Za-z_$][\w$]*)['"]\s*\]\s*=(?![=>])/g)) set.add(m[1] ?? m[2]); names = { src, set }; writesMemo.set(abs, names); }

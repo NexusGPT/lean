@@ -36,7 +36,7 @@ const installed = copy('installed', true), bare = copy('bare', false);
 // (lane m-hard-ask, design/new-unit-installed.md) these rows read the premise that the loader answers every package with
 // lean's handle: they run with new-unit-installed off (tree-kit is an installed ES module the switch now reads for real);
 // the row `installed-read` states the new expectation with the switch on
-const envOf = (m, real = false) => { const env = { ...process.env }; const off = [m, real ? null : 'new-unit-installed'].filter(Boolean); if (off.length) env.LEAN_BREAK = off.join(','); else delete env.LEAN_BREAK; return env; };
+const envOf = (m, real = false) => { const env = { ...process.env, ...(real ? { LEAN_REAL_ATTEMPT: '1' } : {}) }; const off = [m, real ? null : 'new-unit-installed'].filter(Boolean); if (off.length) env.LEAN_BREAK = off.join(','); else delete env.LEAN_BREAK; return env; };
 // the unit through check.mjs with no parent (pr.mjs's path for a new unit): its new-unit records
 const newUnit = (dir, unit, m, real = false) => {
   const out = path.join(tmp, `${path.basename(dir)}-${unit}-${m ?? 'on'}${real ? '-real' : ''}.json`);

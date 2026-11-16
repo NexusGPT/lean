@@ -28,6 +28,47 @@ import { createRun, registerTask, startTask, commitArtifact, atomicJSON, supervi
 import { budgetClock, groupOf } from './ci/group-clock.mjs';
 import { buildChangeManifest, routeChanges, ledgerRows, ledgerMarkdown, sensitivePath, binaryBytes, DEFERRED_UNIT, ownHunksText } from './ci/ledger.mjs';
 import { broken } from './break.mjs';
+import { createRequire as createRequireForReal } from 'node:module';
+// (lane m-hard-ask, real on demand) the reasons a unit's first attempt stopped on that real code can change, read off its
+// record: a fake answered at module evaluation, an absent export, the load asked a package, a package binding read without
+// a trap, the written test refused by lean's runner model. A unit with any other stop (no admitted input, a member the
+// runner cannot call, a handed-out function with no path, a world call no stub answers, the budget) does not qualify, nor
+// one whose named packages none resolves from the unit's file (the install lacks them: a second attempt reads them as
+// fakes again), asked once per package and folder
+const REAL_REASONS = [
+  ['fake answering at module evaluation', /fake answering at module evaluation/],
+  ['absent export', /does not provide an export named/],
+  ['load asked a package', /loading: (?:get|call|new|keys|has) module:(?!node:|process\b)/],
+  ['package binding read without a trap', /(?:package|installed module|undeclared module) binding `[^`]+` is read without a trap/],
+  ['written test refused by the runner model', /does not pass under lean's runner model/],
+];
+const REAL_OTHER = /no drawn input is one|cannot call it by name|handed-out function|asks the world where no stub answers|not exported and no exported caller|time-budget|stop at unit|worker-timeout/;
+const realResolves = new Map();
+const realStopOf = (row) => [row?.reason, ...(row?.records ?? []).filter((x) => x && ['new:coverage', 'new:test', 'new:fault'].includes(x.kind)).map((x) => x.reason)].filter(Boolean).join(' | ');
+function realQualifies(row, dir) {
+  if (!row || !['NEW', 'ASK'].includes(row.verdict) || row.coverage === 'skipped:budget') return null;
+  const text = realStopOf(row);
+  const hits = REAL_REASONS.filter(([, p]) => p.test(text)).map(([name]) => name);
+  if (!hits.length || REAL_OTHER.test(text)) return null;
+  const pkgs = [...new Set([...text.matchAll(/module:((?:@[^./ ;)]+\/)?[^./ ;)(]+)/g)].map((m) => m[1]).filter((x) => x !== 'process' && !x.startsWith('node:')))];
+  if (pkgs.length && dir && hits.every((h) => h === 'load asked a package' || h === 'package binding read without a trap')) {
+    const ok = pkgs.some((pkg) => { const k = `${pkg}\0${dir}`; if (!realResolves.has(k)) { let r = false; try { createRequireForReal(path.join(dir, 'x.js')).resolve(pkg); r = true; } catch { r = false; } realResolves.set(k, r); } return realResolves.get(k); });
+    if (!ok) return null;
+  }
+  return hits;
+}
+const realProposed = (row) => (row?.records ?? []).find((x) => x && x.kind === 'new:proposed-test') ?? null;
+// a stop of the reading (`new:coverage`): the unit's inputs reached the world, or no input was one; the row reads less
+const realStops = (row) => (row?.records ?? []).filter((x) => x && x.kind === 'new:coverage').length;
+function realDecidesMore(first, second) {
+  if (!second) return false;
+  const a = realProposed(first), b = realProposed(second);
+  const passes = (t) => !!t && (t.check?.passed ?? 0) > 0 && (t.check?.failed ?? 0) === 0;
+  if (passes(b) && !passes(a)) return true;
+  if (passes(b) && realStops(second) < realStops(first)) return true; // the same written test's standing, read with fewer stops
+  if (first.verdict === 'ASK' && second.verdict && second.verdict !== 'ASK') return true;
+  return false;
+}
 import { mapRow, componentLines, compileComponent } from './components.mjs'; // (lane hs-components) a component's rows on its own lines
 import { reachOf, reachRule } from './reach-row.mjs'; // (lane hs-reach-honest) the changed statements a bounded PASS reached
 import path from 'node:path';
@@ -1310,6 +1351,7 @@ async function prWorker(opts) {
     // order's place, below), so the rows do not depend on which worker ended first. LEAN_BREAK=da-speed-unit-pool: one
     // unit after another, as before
     const callerRows = new Map();
+    let realPhase = false, realSecond = null; const firstCost = new Map(), realHeld = new Map(); // (m-hard-ask, real on demand) the second-attempt phase, and each task's first-attempt CPU seconds
     // (lane hs-worker-memory) a measuring aid: LEAN_MEM_TRACE=<file>, one JSON line every 20 saved rows (LEAN_MEM_TRACE_EVERY): the worker's memory and
     // the sizes of what it keeps between units (the parse registry, the readings, the rows)
     let saved = 0;
@@ -1354,10 +1396,14 @@ async function prWorker(opts) {
         const named = (text) => checkoutNamed(text, rel);
         row.reason = named(row.reason);
         if (Array.isArray(row.records)) row.records = row.records.map((r) => (r && typeof r.reason === 'string' ? { ...r, reason: named(r.reason) } : r));
-        commitArtifact(opts._runDir, attempt, row);
+        // (m-hard-ask, real on demand) a first row that qualifies for a second attempt is held, as a hunk pass holds its
+        // rows, and committed once its second attempt ends; a second attempt's row is kept aside for the choice
+        if (realPhase) realSecond = row;
+        else if (!caller && !broken('new-unit-installed') && realQualifies(row, path.dirname(path.join(opts.filesRoot ?? repo, rel)))) realHeld.set(index, { attempt, dir: path.dirname(path.join(opts.filesRoot ?? repo, rel)) });
+        else commitArtifact(opts._runDir, attempt, row);
         memTrace();
         if (caller) callerRows.set(task, row); else { rows[index] = row; commitNested(false); }
-        if (key && row.coverage === 'checked' && row.certificate) writeCache(cacheFile, { key, context, row });
+        if (key && row.coverage === 'checked' && row.certificate && !realPhase) writeCache(cacheFile, { key, context, row }); // (m-hard-ask) a second attempt's row is never cached under the first's key
       };
       // (lane hs-hunk-witness) a WITNESS row of lane B (the lint's refused units and the checked ones alike) whose run left
       // a hunk with no witness waits for the hunk pass (hunkPass, below); any other row is saved now
@@ -1417,7 +1463,7 @@ async function prWorker(opts) {
           cacheFile = path.join(cacheDir, key + '.json');
         }); } catch (e) { console.error('Cache key unavailable: ' + (e.code ?? e.name)); }
       }
-      const cached = key && opts.reuse !== false && !opts.fresh ? readCache(cacheFile, key, context) : null;
+      const cached = key && opts.reuse !== false && !opts.fresh && !realPhase ? readCache(cacheFile, key, context) : null;
       if (cached) {
         if (caller) callersChecked++;
         save({ ...cached, lines: [u.start, u.end], coverage: 'reused', verdict: cached.certificate.verdict, note: `reused from ${key.slice(0, 12)}` });
@@ -1520,7 +1566,8 @@ async function prWorker(opts) {
     };
     const timedTask = async (task) => {
       const lap = process.env.LEAN_PHASE_CLOCK ? { name: `${task.entry.file}::${task.u.name}${task.caller ? ' (caller)' : ''}`, t: performance.now(), cpu: clock?.spent().cpuSeconds ?? null } : null;
-      try { await runTask(task); } finally { endLap(lap); if (lap && clock) console.error(`lean unit-cpu ${lap.cpu} ${clock.spent().cpuSeconds} ${lap.name}`); } // (lane hs-budget-units) a measuring aid: the run's group CPU seconds at the unit's start and end (one unit at a time: its own CPU)
+      const c0 = clock?.spent().cpuSeconds ?? null;
+      try { await runTask(task); } finally { endLap(lap); if (lap && clock) console.error(`lean unit-cpu ${lap.cpu} ${clock.spent().cpuSeconds} ${lap.name}`); if (c0 !== null && !realPhase) firstCost.set(task, (clock.spent().cpuSeconds ?? c0) - c0); } // (lane hs-budget-units) a measuring aid: the run's group CPU seconds at the unit's start and end (one unit at a time: its own CPU)
     };
     if (!slot) for (const task of order) await timedTask(task);
     else {
@@ -1531,6 +1578,34 @@ async function prWorker(opts) {
       if (process.env.LEAN_PHASE_CLOCK) console.error(`lean pool jobs ${jobs} most ${slot.most}`); // the most lane B workers out at once (tests/da-speed.mjs)
     }
     await hunkPass();
+    // (lane m-hard-ask, design/new-unit-installed.md, real on demand) after every unit had its first attempt (fakes, as
+    // before), a unit left undecided for a reason real code can change, and for no other, gets a second attempt with the
+    // real graph (LEAN_REAL_ATTEMPT=1: installed packages, workspace sources, ES packages), cheapest first, from the time
+    // the run's budget leaves. The second row replaces the first only when it decides more (a written test the runner
+    // model passes where the first had none, or a verdict where the first asked); otherwise the first stands and names
+    // the attempt (`realAttempt`). A unit that does not qualify keeps its first row unchanged. LEAN_BREAK=new-unit-installed: no second attempt
+    const realPass = async () => {
+      const picks = [];
+      for (const task of order) { if (task.caller || !realHeld.has(task.index)) continue; const held = realHeld.get(task.index); picks.push({ task, held, q: realQualifies(rows[task.index], held.dir), cost: firstCost.get(task) ?? 0 }); }
+      picks.sort((a, b) => a.cost - b.cost);
+      const room = () => (timeBudget !== null ? !clock.over(timeBudget) : true);
+      let replaced = 0;
+      for (const pk of picks) {
+        const first = rows[pk.task.index];
+        let chosen = first;
+        try {
+          if (!room()) { first.realAttempt = { reasons: pk.q, skipped: 'the run\'s budget left no room' }; continue; }
+          const reached = rows.stop.reached; realPhase = true; realSecond = null; process.env.LEAN_REAL_ATTEMPT = '1';
+          try { await runTask(pk.task); } catch { realSecond = null; } finally { delete process.env.LEAN_REAL_ATTEMPT; realPhase = false; rows.stop.reached = reached; }
+          const second = realSecond;
+          chosen = second && realDecidesMore(first, second) ? second : first;
+          chosen.realAttempt = chosen === second ? { reasons: pk.q, replaced: true } : { reasons: pk.q, verdict: second?.verdict ?? null, stop: second ? String(realStopOf(second)).slice(0, 300) : 'the second attempt ended with no row' };
+          if (chosen === second) replaced++;
+        } finally { rows[pk.task.index] = chosen; commitArtifact(opts._runDir, pk.held.attempt, chosen); realHeld.delete(pk.task.index); commitNested(false); }
+      }
+      if (picks.length) rows.stop.realAttempts = { qualified: picks.length, replaced };
+    };
+    try { await realPass(); } finally { for (const [index, held] of realHeld) commitArtifact(opts._runDir, held.attempt, rows[index]); realHeld.clear(); } // a held row is committed whatever ends the phase
     for (const task of order) if (callerRows.has(task)) rows.push(callerRows.get(task));
   } finally { for (const t of temps) { try { fs.rmSync(t, { force: true }); } catch { /* Gone. */ } } }
   // Nested rows retain their own intake/refusal record, but never run a lane or produce an independent verdict.

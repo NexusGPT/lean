@@ -2,7 +2,7 @@
 // (lane m-hard-ask, design/new-unit-installed.md) a property of the global object that the program's own code assigns is
 // program state: it reads undefined until the program writes it, on both paths. A new unit returning it gets a written
 // test that its runner model passes (undefined, not lean's bridge handle); a pair whose sides read it records no request
-// of the world for it. `node tests/global-program-state.mjs` passes; `--break` (new-unit-installed off) must fail.
+// of the world for it. `node tests/global-program-state.mjs` passes; `--break` (global-program-state off) must fail.
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 import { spawnSync } from 'node:child_process'; import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url)); const BREAK = process.argv.includes('--break');
@@ -16,7 +16,7 @@ put('src/identity.ts', holder + "export function getIdentity(): string | undefin
 put('src/identity.parent.ts', holder + "export function label(): string {\n  return holder().__appIdentity ?? 'none';\n}\n");
 put('src/identity.candidate.ts', holder + "export function label(): string {\n  return holder().__appIdentity ?? 'anonymous';\n}\n");
 spawnSync('git', ['init', '-q'], { cwd: root, encoding: 'utf8' });
-const env = { ...process.env, LEAN_BREAK: [process.env.LEAN_BREAK, BREAK ? 'new-unit-installed' : null].filter(Boolean).join(',') };
+const env = { ...process.env, LEAN_BREAK: [process.env.LEAN_BREAK, BREAK ? 'global-program-state' : null].filter(Boolean).join(',') };
 const run = (parent, candidate, unit, outName) => { const o = path.join(root, outName); spawnSync('node', [path.join(here, '..', 'check.mjs'), '--parent', path.join(root, parent), '--candidate', path.join(root, candidate), '--unit', unit, '--n', '10', '--seed', '1', '--dafny-seconds', '5', '--out', o], { env, cwd: root, encoding: 'utf8', timeout: 400000, maxBuffer: 1 << 26 }); try { return { v: JSON.parse(fs.readFileSync(o, 'utf8')), text: fs.readFileSync(o, 'utf8') }; } catch { return { v: null, text: '' }; } };
 const a = run('src/none.ts', 'src/identity.ts', 'getIdentity', 'v1.json');
 const recs = a.v?.certificate?.newUnit?.records ?? [];
