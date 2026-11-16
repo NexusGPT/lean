@@ -18,7 +18,7 @@ import { inputsFor, WORLD } from './gen.mjs';
 import { edgeInput, member } from './declared.mjs';
 import { HANDED_CALL } from './spec.mjs';
 import { pickUnit, observe, treeOf, registerSide } from './run.mjs'; // (lane w9g11) registerSide: a mutant's or a sibling's copy stands for the candidate
-import { Environment, render, enterWorld, renderedAs } from './fake.mjs';
+import { Environment, render, enterWorld, renderedAs, roundTrip } from './fake.mjs';
 import { sitesOf, mutate } from './mutate.mjs';
 import { setVirtual, callbackCalls, withDriveFns, handedDraws, requestsOf, exportKind, classExport, freshInput, resumeReach, pastLoad, loaderModel, withRunRecord } from './new-unit.mjs';
 import { ts, loadProgramOptions, pathsKeyMatches } from '../common.mjs';
@@ -170,7 +170,13 @@ export const holdsElementValue = (v, depth = 0) => depth <= 40 && (isElementValu
 const BUILTIN_ERRORS = new Set(['Error', 'TypeError', 'RangeError', 'SyntaxError', 'ReferenceError', 'EvalError', 'URIError', 'AggregateError']);
 function kindSource(v, as, shared) {
   const fields = () => Object.keys(v).map((k) => `${/^[A-Za-z_$][\w$]*$/.test(k) ? k : JSON.stringify(k)}: ${toSource(v[k], shared)}`).join(', ');
-  if (as.kind === 'typed') return `new ${as.name}([${as.values.map((x) => toSource(x, shared)).join(', ')}])`;
+  if (as.kind === 'typed') return as.from ? `${as.from}.from([${as.values.map((x) => toSource(x, shared)).join(', ')}])` : `new ${as.name}([${as.values.map((x) => toSource(x, shared)).join(', ')}])`; // (lane r3-roundtrip) a subclass (a Buffer) by its own from
+  // (lane r3-roundtrip, design/value-round-trip.md) an object of no prototype; a box by its primitive; a view by its bytes;
+  // any other object whose state is in internal slots has no source (a test would state an empty object)
+  if (as.kind === 'no-prototype') return Object.keys(v).length ? `Object.assign(Object.create(null), ${plainSource(v, shared)})` : 'Object.create(null)';
+  if (as.kind === 'box') return `new ${as.name === 'BigInt' || as.name === 'Symbol' ? 'Object' : as.name}(${toSource(as.value, shared)})`;
+  if (as.kind === 'view') return `new DataView(new Uint8Array([${as.bytes.join(', ')}]).buffer)`;
+  if (as.kind === 'slots') throw new Error(`no source for a ${as.name}: its state is in internal slots no literal restates`);
   if (as.kind === 'buffer') { if (!Array.isArray(as.bytes)) return null; return as.bytes.every((b) => b === 0) ? `new ${as.name}(${as.length})` : `((b) => (new Uint8Array(b).set([${as.bytes.join(', ')}]), b))(new ${as.name}(${as.length}))`; }
   if (as.kind === 'iterator') return shared?.fnAs === 'expect.any(Function)' ? 'expect.objectContaining({ next: expect.any(Function) })' : null;
   if (as.kind === 'instance') {
@@ -186,7 +192,7 @@ export function toSource(v, shared = null) {
   if (typeof v === 'number') return Object.is(v, -0) ? '-0' : String(v);
   if (typeof v === 'boolean') return String(v);
   if (typeof v === 'string') return stringSource(v);
-  if (Array.isArray(v)) return `[${v.map((x) => toSource(x, shared)).join(', ')}]`;
+  if (Array.isArray(v)) return `[${v.map((x) => toSource(x, shared)).join(', ')}${roundTrip() && v.length && !(v.length - 1 in v) ? ',' : ''}]`; // (lane r3-roundtrip) a hole at the end needs its own comma: `[1, ]` has length 1
   if (typeof v !== 'object') throw new Error(`no source for a ${typeof v}`);
   if (Object.hasOwn(v, '$undefined')) return 'undefined';
   if (Object.hasOwn(v, '$input')) return v.$input; // (lane w9al) an argument stubbed from lean's answers, by its name
@@ -196,7 +202,7 @@ export function toSource(v, shared = null) {
   if (Object.hasOwn(v, '$infinity')) return v.$infinity < 0 ? '-Infinity' : 'Infinity';
   if (Object.hasOwn(v, '$bigint')) return `${v.$bigint}n`;
   if (Object.hasOwn(v, '$date')) return v.$date === 'invalid' ? 'new Date(NaN)' : `new Date(${JSON.stringify(v.$date)})`;
-  if (Object.hasOwn(v, '$regex')) return String(v.$regex);
+  if (Object.hasOwn(v, '$regex')) return v.lastIndex && roundTrip() ? `Object.assign(${String(v.$regex)}, { lastIndex: ${v.lastIndex} })` : String(v.$regex); // (lane r3-roundtrip) its position too
   if (madeSymbol(v)) return v.for ? `Symbol.for(${JSON.stringify(v.$symbol)})` : symbolName(v.at); // (lane w9em) declared by the case (symbolDefs)
   if (Object.hasOwn(v, '$map')) return `new Map([${v.$map.map(([k, x]) => `[${toSource(k, shared)}, ${toSource(x, shared)}]`).join(', ')}])`;
   if (Object.hasOwn(v, '$set')) return `new Set([${v.$set.map((x) => toSource(x, shared)).join(', ')}])`;
@@ -209,6 +215,16 @@ export function toSource(v, shared = null) {
     if (located?.unnamed && !located.unnamed.includes(as.name)) located.unnamed.push(as.name);
   }
   if (as && as.kind !== 'error') { const k = kindSource(v, as, shared); if (k !== null) return k; }
+  // (lane r3-roundtrip) an error as its own built-in class (a TypeError is no Error with a name field); one the engine raised
+  // (no message in its form: its words are the engine's version's) is its class alone, `expect.any`, where the test
+  // asserts with expect, and has no source otherwise
+  if (Object.hasOwn(v, '$error') && roundTrip()) {
+    const cls = BUILTIN_ERRORS.has(v.$error) ? v.$error : 'Error';
+    if (!Object.hasOwn(v, 'message')) { if (shared?.fnAs === 'expect.any(Function)') return `expect.any(${cls})`; throw new Error(`no source for an error the engine raised (${v.$error}): its message is the engine's`); }
+    const made = `new ${cls}(${stringSource(String(v.message ?? ''))})`;
+    return cls === v.$error || !v.$error ? made : `Object.assign(${made}, { name: ${JSON.stringify(v.$error)} })`;
+  }
+  if (Object.hasOwn(v, '$url') && roundTrip() && typeof v.$url === 'string') return `new URL(${stringSource(v.$url)})`; // (lane r3-roundtrip) a URL by its href, its whole state
   if (Object.hasOwn(v, '$error')) return v.$error === 'Error' || !v.$error ? `new Error(${stringSource(String(v.message ?? ''))})` : `Object.assign(new Error(${stringSource(String(v.message ?? ''))}), { name: ${JSON.stringify(v.$error)} })`;
   if (Object.hasOwn(v, '$promise')) return `Promise.resolve(${toSource(v.settled, shared)})`;
   if (Object.hasOwn(v, '$ref')) { if (!shared) throw new Error('a shared value outside a sharing scope'); if (Object.hasOwn(v, 'value')) { shared.defs.push(`const s${v.$ref} = ${toSource(v.value, shared)};`); } return `s${v.$ref}`; }
@@ -218,8 +234,10 @@ export function toSource(v, shared = null) {
   for (const t of WORLD_TAGS) if (Object.hasOwn(v, t)) throw new Error(`no source for a value of lean's world (${t})`);
   const keys = Object.keys(v);
   if (!keys.length) return '{}';
-  return `{ ${keys.map((k) => `${/^[A-Za-z_$][\w$]*$/.test(k) ? k : JSON.stringify(k)}: ${toSource(v[k], shared)}`).join(', ')} }`;
+  return plainSource(v, shared);
 }
+// a plain object's literal; an own `__proto__` key is a computed key, which defines a field (a literal `__proto__:` sets the prototype)
+const plainSource = (v, shared) => `{ ${Object.keys(v).map((k) => `${k === '__proto__' && roundTrip() ? '["__proto__"]' : /^[A-Za-z_$][\w$]*$/.test(k) ? k : JSON.stringify(k)}: ${toSource(v[k], shared)}`).join(', ')} }`;
 
 // ----- the runner the repository uses: the nearest package.json that declares one, up to the repository root (the dialect
 // the test is written in). `dir` is the unit's own package (the nearest manifest with a name or scripts): the test's home and
