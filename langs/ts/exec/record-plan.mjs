@@ -63,6 +63,10 @@ export function wrapAll(text, file, rel) {
     lets.add(unit); bodies.push([unit, `${unit} = __o.fn(${unit}, ${q(unit)}, ${q(rel)});`]);
   }
   if (!bodies.length) return null;
+  // a CommonJS module exported its bindings before the hand-over runs: the original is kept, and the recorder puts the
+  // wrapper wherever the module exported it (module.exports itself or one of its fields); one plain statement each
+  const cjs = /\bmodule\.exports\b|(^|[^.\w])exports\.[A-Za-z_$][\w$]*\s*=/m.test(text) && !/^\s*export\s/m.test(text);
+  if (cjs) for (let i = bodies.length - 1; i >= 0; i--) { const m = /^([A-Za-z_$][\w$]*) = __o\./.exec(bodies[i][1]); if (!m) continue; const keep = `__leanKept_${m[1]}`; bodies.splice(i, 1, [bodies[i][0], `var ${keep} = ${m[1]};`], bodies[i], [bodies[i][0], `__o.exported(module, ${keep}, ${m[1]});`]); }
   for (const name of lets) for (const st of sf.statements) if (ts.isVariableStatement(st) && (st.declarationList.flags & ts.NodeFlags.Const) && st.declarationList.declarations.some((d) => ts.isIdentifier(d.name) && d.name.text === name)) { const at = st.declarationList.getStart(sf); if (out.slice(at, at + 5) === 'const') out = out.slice(0, at) + 'let  ' + out.slice(at + 5); }
   // one plain statement per unit, no function, no condition (a function or a branch would be read as the module's
   // coverage; the ignore hints take statements out of it): the coverage reading of the module's own lines is the run's without
@@ -115,7 +119,25 @@ export const RUNNERS = {
       return { configArgs: [], envAppend: { NODE_OPTIONS: `--import ${pathToFileURL(hand).href}` } };
     },
   },
-  jest: null,
+  // jest: lean's config (loaded by jest in the sandbox) loads the command's own config, keeps its rootDir, puts first a
+  // transform for the changed modules alone that serves their wrapped text and hands it to the transform the repository's
+  // config picks for that file (babel-jest when it names none), so jest's own coverage instruments it as before, and adds
+  // the setup file (the recorder; each test named by expect.getState(); the calls written after the file's tests). jest's
+  // cache is in the run's tmp. A config jest reads through its own TypeScript loader (jest.config.ts) is not loaded here
+  jest: {
+    find(dir) { const pkg = nearest(dir, (d) => { const p = path.join(d, 'node_modules', 'jest', 'package.json'); return fs.existsSync(p) ? p : null; }); return pkg ? { jest: path.dirname(pkg) } : null; },
+    configOf(dir) { return nearest(dir, (d) => { for (const c of ['jest.config.js', 'jest.config.cjs', 'jest.config.mjs', 'jest.config.json']) if (fs.existsSync(path.join(d, c))) return { file: path.join(d, c), root: d }; const pj = path.join(d, 'package.json'); if (fs.existsSync(pj)) { let j = null; try { j = JSON.parse(fs.readFileSync(pj, 'utf8')); } catch { j = null; } return { file: j && j.jest ? pj : null, root: d }; } return null; }) ?? { file: null, root: dir }; },
+    attach({ root, cwd, dir, served, baseConfig, outVar }) {
+      const cfg = baseConfig ? { file: path.resolve(root, baseConfig), root: path.dirname(path.resolve(root, baseConfig)) } : this.configOf(path.join(root, cwd));
+      const setup = path.join(dir, 'lean-record.jest-setup.cjs');
+      fs.writeFileSync(setup, `const fs = require('node:fs');\n${recorderText()}\nconst rec = globalThis[${q(SLOT)}] ?? (globalThis[${q(SLOT)}] = makeRecorder());\nrec.state.answers = ${!broken('recorded-answers')};\nbeforeEach(() => { const st = expect.getState(); rec.startTest(st.currentTestName ?? null, st.testPath ?? null); });\nafterAll(async () => { await new Promise((r) => setTimeout(r, 0)); const dir = process.env[${q(outVar)}]; if (dir) fs.writeFileSync(dir + '/' + process.pid + '-' + Math.random().toString(36).slice(2) + '.json', JSON.stringify({ calls: rec.state.calls, failures: rec.state.failures, wrapped: rec.state.wrapped })); });\n`);
+      const transformer = path.join(dir, 'lean-record.jest-transform.cjs');
+      fs.writeFileSync(transformer, `const fs = require('node:fs'), path = require('node:path'), { createRequire } = require('node:module');\nconst SERVED = new Map(${q(Object.entries(served))});\nconst made = new Map();\nconst of = (d, rootDir) => { const key = JSON.stringify(d); if (!made.has(key)) { let t = createRequire(path.join(rootDir, 'x.js'))(d.module); t = t && t.default ? t.default : t; if (t && t.createTransformer) t = t.createTransformer(d.options); made.set(key, t); } return made.get(key); };\nmodule.exports = { process(src, filename, options) { const d = (options.transformerConfig && options.transformerConfig.delegates || {})[filename] || { module: 'babel-jest', options: {} }; const w = SERVED.get(filename); return of(d, options.config.rootDir).process(w ? fs.readFileSync(w, 'utf8') : src, filename, options); } };\n`);
+      const config = path.join(dir, 'lean-record.jest.config.cjs');
+      fs.writeFileSync(config, `const path = require('node:path');\nconst FILE = ${q(cfg.file)}, ROOT = ${q(cfg.root)}, SERVED = ${q(Object.keys(served))}, TRANSFORMER = ${q(transformer)}, SETUP = ${q(setup)}, CACHE = ${q(path.join(dir, 'cache'))};\nconst esc = (s) => s.replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&');\nmodule.exports = async () => {\n  let b = {};\n  if (FILE) { const m = FILE.endsWith('package.json') ? require(FILE).jest : require(FILE); b = (m && m.default) || m || {}; if (typeof b === 'function') b = await b(); }\n  const rootDir = b.rootDir ? path.resolve(ROOT, b.rootDir.replace('<rootDir>', ROOT)) : ROOT;\n  const own = Object.entries(b.transform || { '\\\\.[jt]sx?$': 'babel-jest' });\n  const delegates = {};\n  for (const f of SERVED) { const hit = own.find(([re]) => new RegExp(re).test(f)); const v = hit ? hit[1] : 'babel-jest'; delegates[f] = Array.isArray(v) ? { module: v[0], options: v[1] || {} } : { module: v, options: {} }; }\n  const transform = { [SERVED.map(esc).join('|')]: [TRANSFORMER, { delegates }], ...Object.fromEntries(own) };\n  return { ...b, rootDir, transform, setupFilesAfterEnv: [...(b.setupFilesAfterEnv || []), SETUP], cacheDirectory: CACHE };\n};\n`);
+      return { configArgs: ['--config', config] };
+    },
+  },
 };
 // mocha runs in node (and c8 starts node again for its coverage): node:test's hand-over through NODE_OPTIONS reaches it
 // unchanged; mocha names its tests to its own reporter only, so a call's `test` is null there too

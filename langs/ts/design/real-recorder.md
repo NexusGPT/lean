@@ -95,3 +95,10 @@ Their answers go into the call's `answers` ({path, args, outcome}, at most 40, t
 methods are recorded as calls and are not watched. LEAN_BREAK=recorded-answers (the planner's setup): none is watched.
 The test is the harness's tests/test_recorder_node.py. lean's reader does not take the field yet: it is proposed to the
 replay's owner.
+
+## jest and mocha (16 Nov)
+
+RUNNERS holds four entries: vitest (a config that loads the command's own), node:test and mocha (one hand-over through
+NODE_OPTIONS --import), and jest (a config that loads the command's own, a transform for the changed modules that serves
+their wrapped text to the repository's own transform, a setup file). A CommonJS module's exports take the wrapper
+through the recorder's exported(). The checker's tests are tests/test_recorder_{node,mocha,jest}.py (harness/recorder.md).

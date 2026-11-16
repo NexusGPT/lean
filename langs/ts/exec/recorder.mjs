@@ -110,6 +110,15 @@ export function makeRecorder() {
       for (const k of Object.getOwnPropertyNames(C)) if (!['prototype', 'length', 'name', 'caller', 'arguments'].includes(k)) method(C, k, `${name}.${k}`, file);
       st.wrapped++; return wrapFn(C, `${name}.constructor`, file);
     },
+    // a CommonJS module's export of `orig` (module.exports itself, or a field of it) made `now`: the wrapper a test requires
+    exported(mod, orig, now) {
+      try {
+        if (!mod || typeof mod !== 'object' || orig === now) return;
+        if (mod.exports === orig) { mod.exports = now; return; }
+        const ex = mod.exports; if (!ex || typeof ex !== 'object') return;
+        for (const k of Object.keys(ex)) { const d = Object.getOwnPropertyDescriptor(ex, k); if (d && 'value' in d && d.value === orig && d.writable) ex[k] = now; }
+      } catch { /* an export the module froze: left as it was */ }
+    },
     member(holder, key, unit, file) { if (!method(holder, key, unit, file)) st.failures.push(`${unit}: no method ${key} on the holder`); },
     failed(unit, message) { st.failures.push(`${unit}: ${message}`); },
   };
