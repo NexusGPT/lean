@@ -77,12 +77,11 @@ line also lists the files read (`read`), for the proof.
 - `typed-reach-metadata`: set 2 off (case 10 fails).
 - `typed-reach-dynamic`: a used `import()` passes every name on (case 9 fails).
 - `typed-reach-carry`: every declaration passes a changed name on, as in this unit's first version (case 7 fails).
-- `typed-reach-surface`: a declaration's whole text is compared and followed, not its type surface. No case of the
-  test covers it.
+- `typed-reach-surface`: a declaration's whole text is compared and followed, not its type surface (case 11 fails).
 
 ## Test
 
-`tests/typed-reach-by-name.mjs`, 11 checks in 10 cases:
+`tests/typed-reach-by-name.mjs`, 12 checks in 11 cases:
 1. a by-name importer stays in;
 2. an importer of another name is out;
 3. a decorated parameter typed through an alias of a changed class-to-interface stays in (its paramtypes differ);
@@ -92,9 +91,10 @@ line also lists the files read (`read`), for the proof.
 7. and 8. the importers of a function are out, whatever the function's body or inferred type holds;
 9. a file that loads the module by a discarded `await import()` is in, and its importer is out;
 10. a decorated parameter typed by an alias in another file, over a changed type, is in, though its file never imports
-    the changed name.
+    the changed name;
+11. a change inside a function's body, under its annotation, changes no name: the function's importer is out.
 
-On the base (f623d7b359), 7 of the 11 checks fail. Under `--break`, the same 7 fail.
+On the base (f623d7b359), 8 of the 12 checks fail. Under `--break`, the same 8 fail.
 
 ## The versions measured on the way
 

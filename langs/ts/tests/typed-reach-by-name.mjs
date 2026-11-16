@@ -12,7 +12,8 @@
 // 6. an import the declarations do not show (`import()`) keeps the file in;
 // 7 and 8. an importer of a function is out whatever the function's body or inferred type holds: it stays a function;
 // 10. a decorated parameter typed by an alias in another file over a changed type is in (its file never imports the
-//     changed name).
+//     changed name);
+// 11. a change inside a function's body under its annotation changes no name: its importer is out (typed-reach-surface).
 // 9. a file that loads the module by an `await import()` whose value is discarded is read and passes no name on.
 // `node tests/typed-reach-by-name.mjs` passes; `--break` runs with the switch off and must fail.
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { fileURLToPath } from 'node:url';
@@ -71,6 +72,11 @@ const other = "import { other } from './a';\nexport const d = other + 1;\n";
   const c = "import { R } from './b';\nfunction dec(..._a: unknown[]) { return (..._b: unknown[]) => undefined; }\n@dec()\nexport class S { constructor(readonly x: R) {} }\n";
   const { r, said } = read('alias', { 'src/b.ts': "import { RV } from './a';\nexport type R = RV;\nexport const b = 1;\n", 'src/c.ts': c, 'src/d.ts': other }, litA("'x' | 'y'"), litA('1 | 2'));
   ok(r && r.equal === false && (r.differs ?? []).includes('src/c.ts') && r.files === 3, `10. c.ts never imports RV: its decorated parameter's type R is an alias in b.ts over RV, which turns from strings to numbers (design:paramtypes String, then Number): b.ts and c.ts are read, d.ts is not. 3 files (${said})`);
+}
+{ // 11
+  const bodyA = (t) => `export function f(): number { const x: ${t} = 1; return x; }\nexport const other = 0;\n`;
+  const { r, said } = read('body', { 'src/t.ts': "import { f } from './a';\nexport const t = f();\n" }, bodyA('number'), bodyA('1'));
+  ok(r && r.equal === true && r.files === 1, `11. a.ts changes a type inside f's body under f's annotation (the emit is equal): f's type is the same, so t.ts, which imports f, is not read. 1 file (${said})`);
 }
 if (failed) { console.log(`typed-reach-by-name: ${failed} of ${checks} check(s) failed`); process.exit(1); }
 console.log(`typed-reach-by-name: ${checks} checks pass`);
