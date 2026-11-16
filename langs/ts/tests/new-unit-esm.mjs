@@ -38,6 +38,16 @@ const b = runUnit('src/tla.ts', 'from', 'v2.json');
 const saidB = JSON.stringify({ verdict: b.v?.verdict ?? null, world: b.world, stops: b.stops.slice(0, 200) });
 console.log(`tla unit: ${saidB}`);
 ok(b.v && b.v.verdict === 'NEW' && !/"name":"tlapkg","at":"load","answer":"installed"/.test(b.world), `a package with top-level await keeps its fake and the unit is still read (${saidB})`);
+// an ES package that imports a core module lean does not let through (node:fs) is refused alone: the other installed
+// ES package of the same load is still read for real
+put('node_modules/fsesm/package.json', JSON.stringify({ name: 'fsesm', type: 'module', main: './index.js', types: './index.d.ts' }));
+put('node_modules/fsesm/index.js', "import { existsSync } from 'node:fs';\nexport const here = () => existsSync('.');\n");
+put('node_modules/fsesm/index.d.ts', 'export declare const here: () => boolean;\n');
+put('src/mixed.ts', "import { object } from 'tinyesm';\nimport { here } from 'fsesm';\nconst schema = object({ a: 'number' });\nexport function mixed(v: { a: number }): { ok: boolean; keys: number } {\n  return schema.parse(v);\n}\nexport const probe = here;\n");
+const c = runUnit('src/mixed.ts', 'mixed', 'v3.json');
+const saidC = JSON.stringify({ verdict: c.v?.verdict ?? null, world: c.world, test: c.test.slice(0, 300) });
+console.log(`mixed unit: ${saidC}`);
+ok(/"name":"tinyesm","at":"load","answer":"installed"/.test(c.world) && !/"name":"fsesm","at":"load","answer":"installed"/.test(c.world) && /keys: 1/.test(c.test), `a refused ES package stays a fake alone; the other is read for real (${saidC})`);
 fs.rmSync(root, { recursive: true, force: true });
 if (failed) { console.log(`new-unit-esm: ${failed} check(s) failed`); process.exit(1); }
-console.log('new-unit-esm: 3 checks pass');
+console.log('new-unit-esm: 4 checks pass');

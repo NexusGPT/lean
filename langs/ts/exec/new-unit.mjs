@@ -868,7 +868,10 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
     if (broken('new-unit-installed') || loaderModel(specifier) || !env.ctx || !from || linkedRefused.has(specifier)) return null;
     const f = resolveInstalled(specifier, from);
     if (!f || !esmFile(f)) return null;
-    try { const mod = installedEsm(f); linkedUsed.add(specifier); realNames.add(specifier); kinds.set(specifier, 'installed'); noteWorld(env, 'package', specifier, 'load', 'installed'); return mod; }
+    // the package's whole static graph is resolved now: one module of it that refuses keeps this package a fake, and
+    // nothing else (a refusal found while the loader links would fail the load and turn every linked source into a fake)
+    const prelink = (mod, seen) => { if (seen.has(mod)) return; seen.add(mod); if (!mod.leanInstalledEsm) return; for (const sp of mod.dependencySpecifiers ?? []) prelink(linkInstalled(sp, mod), seen); };
+    try { const mod = installedEsm(f); prelink(mod, new Set()); linkedUsed.add(specifier); realNames.add(specifier); kinds.set(specifier, 'installed'); noteWorld(env, 'package', specifier, 'load', 'installed'); return mod; }
     catch (e) { if (!(e instanceof EsmRefused)) throw e; installedEsmRefused.set(specifier, e.message); return null; }
   }
   // external modules keep the recording fakes and React protocol of paired execution
