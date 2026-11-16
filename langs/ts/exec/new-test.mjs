@@ -139,6 +139,29 @@ export function stringSource(s) {
 }
 
 // ----- the source: a rendered value printed as JavaScript (LEAN_BREAK=new-test-source: every value prints as null) -----
+// ----- (lane m-tail-proof, design/react-element-form.md) an outcome that holds a React element -----
+// lean's JSX runtime makes an element a plain value {$el, props, children} (run.mjs jsxValue: a host tag by its name, a
+// fragment '', a function component {$component: name}; props without children, the key a prop; children flattened by
+// React's rules: null, undefined and booleans dropped, numbers as text). The runner's React returns its own element
+// (`$$typeof`, type, key, props). The test asserts on the runner's element read into lean's form by those same rules
+// (ELEMENT_FORM), against lean's tree with the key as React holds it, a string; lean's own runner model of the test, which
+// returns lean's form, reads it with the key so too. A tree whose tag is one of lean's world
+// (a handle, a context's provider or consumer) has no such reading: it is written as before.
+// LEAN_BREAK=react-element-form: lean's form asserted on the runner's element, as before
+export const ELEMENT_FORM = "(function leanElement(v) { if (Array.isArray(v)) return v.map(leanElement); if (v && typeof v === 'object' && Object.prototype.hasOwnProperty.call(v, '$el') && v.props && Array.isArray(v.children)) return { $el: v.$el, props: Object.fromEntries(Object.entries(v.props).map(([k, x]) => [k, k === 'key' && x !== null && x !== undefined && typeof x !== 'object' ? String(x) : leanElement(x)])), children: v.children.map(leanElement) }; if (!v || typeof v !== 'object' || (v.$$typeof !== Symbol.for('react.element') && v.$$typeof !== Symbol.for('react.transitional.element'))) return v; const { children, ...props } = v.props || {}; if (v.key !== null && v.key !== undefined) props.key = v.key; const kids = []; const add = (x) => { if (x === null || x === undefined || typeof x === 'boolean') return; if (Array.isArray(x)) { x.forEach(add); return; } kids.push(typeof x === 'number' || typeof x === 'bigint' ? String(x) : leanElement(x)); }; add(children); const t = v.type; return { $el: typeof t === 'string' ? t : t === Symbol.for('react.fragment') ? '' : typeof t === 'function' ? { $component: t.name || 'anonymous' } : String(t), props: Object.fromEntries(Object.entries(props).map(([k, x]) => [k, leanElement(x)])), children: kids }; })";
+const isElementValue = (v) => !!v && typeof v === 'object' && !Array.isArray(v) && Object.hasOwn(v, '$el') && Object.hasOwn(v, 'props') && Object.hasOwn(v, 'children');
+export function elementForm(v, depth = 0) { // lean's tree with React's key, or null when a part of it has no reading in the runner
+  if (depth > 40) return null;
+  if (Array.isArray(v)) { const out = v.map((x) => elementForm(x, depth + 1)); return out.some((x) => x === null) ? null : out; }
+  if (!isElementValue(v)) return v;
+  const tag = v.$el;
+  if (!(typeof tag === 'string' || (tag && typeof tag === 'object' && Object.keys(tag).length === 1 && typeof tag.$component === 'string'))) return null;
+  const props = {};
+  for (const [k, x] of Object.entries(v.props ?? {})) { const y = elementForm(x, depth + 1); if (y === null && x !== null) return null; props[k] = k === 'key' && x !== null && x !== undefined && typeof x !== 'object' ? String(x) : y; }
+  const children = elementForm(v.children ?? [], depth + 1); if (children === null) return null;
+  return { $el: tag, props, children };
+}
+export const holdsElementValue = (v, depth = 0) => depth <= 40 && (isElementValue(v) || (Array.isArray(v) && v.some((x) => holdsElementValue(x, depth + 1))));
 export function toSource(v, shared = null) {
   if (broken('new-test-source')) return 'null';
   if (v === null) return 'null';
@@ -1951,11 +1974,16 @@ export function testText({ unit, binding, defaultExport, importFrom, dialect, ca
       } else if (d.style === 'expect') {
         stated.push(threw ? null : ['outcome']);
         if (threw) body.push(...(awaits ? started(`    await expect(${call}).rejects.toThrow(${thrownMatcher(err, c).expect});`) : [`    expect(() => ${call}).toThrow(${thrownMatcher(err, c).expect});`]));
-        else { const m = madeSymbol(c.outcome.returned) ? 'toBe' /* (lane w9em) a symbol, by identity */ : holdsUndefined(c.outcome.returned) && !redrawnAt(c, ['outcome']) ? 'toStrictEqual' : 'toEqual'; body.push(...started(awaits ? `    await expect(${call}).resolves.${m}(${toSource(c.outcome.returned, c.shared)});` : `    expect(${call}).${m}(${toSource(c.outcome.returned, c.shared)});`)); }
+        else {
+          const m = madeSymbol(c.outcome.returned) ? 'toBe' /* (lane w9em) a symbol, by identity */ : holdsUndefined(c.outcome.returned) && !redrawnAt(c, ['outcome']) ? 'toStrictEqual' : 'toEqual';
+          const ef = !broken('react-element-form') && holdsElementValue(c.outcome.returned) ? elementForm(c.outcome.returned) : null; // (lane m-tail-proof, design/react-element-form.md)
+          if (ef !== null) body.push(...started(awaits ? `    await expect(Promise.resolve(${call}).then(${ELEMENT_FORM})).resolves.${m}(${toSource(ef, c.shared)});` : `    expect(${ELEMENT_FORM}(${call})).${m}(${toSource(ef, c.shared)});`));
+          else body.push(...started(awaits ? `    await expect(${call}).resolves.${m}(${toSource(c.outcome.returned, c.shared)});` : `    expect(${call}).${m}(${toSource(c.outcome.returned, c.shared)});`));
+        }
       } else {
         stated.push(threw ? null : ['outcome']);
         if (threw) body.push(awaits ? `    await assert.rejects(${call}, ${thrownMatcher(err, c).assert});` : `    assert.throws(() => ${call}, ${thrownMatcher(err, c).assert});`);
-        else body.push(`    assert.deepStrictEqual(${awaits ? `await ${call}` : call}, ${toSource(c.outcome.returned, c.shared)});`);
+        else { const ef = !broken('react-element-form') && holdsElementValue(c.outcome.returned) ? elementForm(c.outcome.returned) : null; body.push(ef !== null ? `    assert.deepStrictEqual(${ELEMENT_FORM}(${awaits ? `await ${call}` : call}), ${toSource(ef, c.shared)});` : `    assert.deepStrictEqual(${awaits ? `await ${call}` : call}, ${toSource(c.outcome.returned, c.shared)});`); } // (lane m-tail-proof, design/react-element-form.md)
       }
       body.push(...wroteLines(c, d.style, (v) => toSource(v, c.shared)).map((l) => `    ${l}`)); // (lane w9bj) the receiver's fields after it
     }
