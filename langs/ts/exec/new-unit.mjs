@@ -23,7 +23,7 @@ import { runTests, TEST_MODULES, ofRunner, runnerBlock, collectedBy } from './ne
 import { specOf, argsFor, HANDED_CALL } from './spec.mjs';
 import { inputsFor } from './gen.mjs';
 import { branchTable, reachTable, probeKeys, branchMarks, unitBranches, changesOf, unblockChanges, applyRecipe, SEARCH_SHARE, meetTable, meetMarks, worldMeetChanges, recipeText, MEET_TIER } from './search.mjs';
-import { setProbes, unitSecondsValue, HOLDS_MARK, literalMethodsAt, literalMethodCapture } from './run.mjs'; // (lane r3-outside) literal methods captured as run.mjs captures them
+import { takeAfterRunErrors, setProbes, unitSecondsValue, HOLDS_MARK, literalMethodsAt, literalMethodCapture } from './run.mjs'; // (lane r3-outside) literal methods captured as run.mjs captures them
 import { CLOCK_EPOCH } from './record.mjs'; // (lane p-load-world) the epoch lean's clock readings start from (load-clock)
 import { writeNewTest, stubbedByName, stageClock, setUnitShare } from './new-test.mjs'; // (lane hs-newcode-load) stubbedByName: the writer's table of globals a test stubs by name, read by the reach walk (STUB_NAMES)
 import { netMode, denyNetwork, networkDenied, sandboxEntry } from './net-deny.mjs';
@@ -3303,7 +3303,16 @@ export function runNewFile(opts) {
 if (process.argv[1] && path.resolve(process.argv[1]) === here) {
   scrubEnv(); absentOutsideReads();
   const opts = JSON.parse(process.argv[2]);
-  if (!opts.batch) console.log(JSON.stringify(await inUnitRun(() => runNew(opts)))); // the run is the unit's: its late errors are records (run.mjs inUnitRun)
+  if (!opts.batch) {
+    const r = await inUnitRun(() => runNew(opts)); // the run is the unit's: its late errors are records (run.mjs inUnitRun)
+    // (lane r3-late, design/late-after-run.md) an error that escapes after the run is the unit's, named in its result; the
+    // child prints its result and ends as it would have (LEAN_WORKER_CRASH_TEST=late-rejection: one such rejection, as
+    // exec/worker.mjs makes it)
+    if (process.env.LEAN_WORKER_CRASH_TEST === 'late-rejection') Promise.reject(new Error('the worker crash test: a rejection after the run'));
+    await new Promise((res) => setImmediate(res));
+    const late = takeAfterRunErrors();
+    console.log(JSON.stringify(late.length && r && typeof r === 'object' ? { ...r, bound: { ...(r.bound ?? {}), lateAfterRun: late } } : r));
+  }
   else {
     let loaded = null; try { loaded = loadProgram(opts.candidate, { project: opts.project ?? true }); } catch { /* each unit says so */ }
     for (const unit of opts.units) { let r; try { r = await inUnitRun(() => runNew({ ...opts, unit, units: undefined, batch: undefined, ...(loaded ? { loaded } : {}) })); } catch (e) { r = { candidateOnly: true, unit, file: opts.candidate, verdict: 'ASK', reason: `harness: ${String(e?.message ?? e).slice(0, 200)}`, records: [{ kind: 'new:coverage', phase: 'harness', reason: String(e?.message ?? e).slice(0, 200) }] }; } process.stdout.write(JSON.stringify({ ...r, unit }) + '\n'); }

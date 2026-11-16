@@ -6,7 +6,7 @@
 // before it starts, so that a run the parent kills at the bound names the step, the input and the side it was in. A
 // run whose event loop drains before a verdict (a promise nobody settles) answers ASK naming what was pending, as the
 // command line's verdict guard does.
-import { runPairInProcess, crumbText, onCrumb, absentOutsideReads, scrubEnv } from './run.mjs';
+import { runPairInProcess, crumbText, onCrumb, absentOutsideReads, scrubEnv, takeAfterRunErrors } from './run.mjs';
 import { sendResult } from './reply.mjs';
 scrubEnv(); // the platform's own additions (macOS: __CF_USER_TEXT_ENCODING) leave before any unit code loads
 
@@ -21,6 +21,10 @@ process.once('message', async (m) => {
   // (design/worker-last-words.md) LEAN_WORKER_CRASH_TEST=late-rejection: a rejection nothing handles, after the run, as a
   // dangling promise of lean's own code makes one: the worker dies before its reply, for tests/worker-last-words.mjs
   if (process.env.LEAN_WORKER_CRASH_TEST === 'late-rejection') { Promise.reject(new Error('the worker crash test: a rejection after the run')); await new Promise((r) => setImmediate(r)); }
-  reply(result);
+  // (lane r3-late, design/late-after-run.md) the errors that escaped after the run surface first (one turn of the loop), and
+  // the result names them: the unit keeps its verdict, its row says what escaped
+  await new Promise((r) => setImmediate(r));
+  const late = takeAfterRunErrors();
+  reply(late.length && result && typeof result === 'object' ? { ...result, bound: { ...(result.bound ?? {}), lateAfterRun: late } } : result);
 });
 process.on('beforeExit', () => { if (!sent) { process.channel?.ref(); reply({ verdict: 'ASK', reason: `harness: the run ended before a verdict; ${crumbText()}` }, true); } });
