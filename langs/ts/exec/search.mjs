@@ -1393,7 +1393,8 @@ export const seenValue = (v) => (v === null ? 'null' : typeof v === 'object' ? (
 // a call's name. Syntax only. LEAN_BREAK=read-chain-order: none, and the search's order is the tiers' alone
 // (lane m-hard-survivors, design/throw-shape-repair.md) the shape reads of the unit: every read of a member `X.m`, call
 // `X.m(...)`, construction `new X.m(...)` and member write `X.p = v` in the unit and in the functions of its own file it
-// calls by name (one step), each with X's chain (guardChains' reading: through const locals and for-of variables to a
+// calls by name or, for a member unit, the methods of its class it calls on `this` (one step), a receiver field the
+// unit assigns from a parameter (`this.object = object`) read as that parameter, each with X's chain (guardChains' reading: through const locals and for-of variables to a
 // parameter `param:i`, the receiver `this`, or a module name). SHAPE_READS: member name -> [{ chain, kind }], per plan.
 // A run that throws a shape error (run.mjs shapeErrorOf: reading 'm' of null or undefined, `m` is not a function or
 // not a constructor, creating 'p' on a primitive) names m; shapeRepairChanges repairs the places those chains reach.
@@ -1403,8 +1404,16 @@ export function shapeReads(sf, unit) {
   const fns = topLevelFunctions(sf), u = fns.get(unit), node = u && (u.node ?? u.fn), out = new Map();
   if (!node) return out;
   const bodies = [{ n: node, fn: u.fn ?? node }];
-  const callees = (n) => { if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && fns.has(n.expression.text)) { const f = fns.get(n.expression.text); const b = f && (f.node ?? f.fn); if (b && !bodies.some((x) => x.n === b)) bodies.push({ n: b, fn: f.fn ?? b }); } ts.forEachChild(n, callees); };
+  const cls = unit.includes('.') ? unit.slice(0, unit.lastIndexOf('.')) : null; // a member unit's class: its methods called on `this` are read too
+  const callees = (n) => {
+    if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && fns.has(n.expression.text)) { const f = fns.get(n.expression.text); const b = f && (f.node ?? f.fn); if (b && !bodies.some((x) => x.n === b)) bodies.push({ n: b, fn: f.fn ?? b }); }
+    if (cls && ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.expression.expression.kind === ts.SyntaxKind.ThisKeyword && ts.isIdentifier(n.expression.name) && fns.has(`${cls}.${n.expression.name.text}`)) { const f = fns.get(`${cls}.${n.expression.name.text}`); const b = f && (f.node ?? f.fn); if (b && !bodies.some((x) => x.n === b)) bodies.push({ n: b, fn: f.fn ?? b }); }
+    ts.forEachChild(n, callees);
+  };
   callees(node);
+  // a receiver field the unit assigns from one of its parameters (`this.object = object`): a chain through `this.object` is that parameter's
+  const unitFn = u.fn ?? node, unitParams = new Map(); (unitFn.parameters ?? []).forEach((q, i) => { if (ts.isIdentifier(q.name)) unitParams.set(q.name.text, i); });
+  const fields = new Map(); const fieldsOf = (n) => { if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isPropertyAccessExpression(n.left) && n.left.expression.kind === ts.SyntaxKind.ThisKeyword && ts.isIdentifier(n.left.name)) { let r = n.right; while (r && (ts.isParenthesizedExpression(r) || ts.isAsExpression(r) || ts.isNonNullExpression(r))) r = r.expression; if (r && ts.isIdentifier(r) && unitParams.has(r.text) && !fields.has(n.left.name.text)) fields.set(n.left.name.text, unitParams.get(r.text)); } ts.forEachChild(n, fieldsOf); }; fieldsOf(node);
   for (const { n: body, fn } of bodies) {
     const params = new Map(); (fn.parameters ?? []).forEach((q, i) => { if (ts.isIdentifier(q.name)) params.set(q.name.text, i); });
     const own = body === node; // a callee's parameters are not the unit's inputs
@@ -1418,7 +1427,7 @@ export function shapeReads(sf, unit) {
     const strip = (e) => { while (e && (ts.isParenthesizedExpression(e) || ts.isNonNullExpression(e) || ts.isAsExpression(e) || ts.isAwaitExpression(e))) e = e.expression; return e; };
     const chainOf = (e, dd = 0) => {
       e = strip(e); if (!e || dd > 4) return null;
-      if (ts.isPropertyAccessExpression(e) && ts.isIdentifier(e.name)) { const c = chainOf(e.expression, dd); return c ? [...c, e.name.text] : null; }
+      if (ts.isPropertyAccessExpression(e) && ts.isIdentifier(e.name)) { if (e.expression.kind === ts.SyntaxKind.ThisKeyword && fields.has(e.name.text)) return [`param:${fields.get(e.name.text)}`]; const c = chainOf(e.expression, dd); return c ? [...c, e.name.text] : null; }
       if (ts.isElementAccessExpression(e)) { const c = chainOf(e.expression, dd); return c ? [...c, '[]'] : null; }
       if (ts.isCallExpression(e)) { const c = chainOf(e.expression, dd); return c && c.length ? [...c.slice(0, -1), `${c[c.length - 1]}()`] : null; }
       if (e.kind === ts.SyntaxKind.ThisKeyword) return ['this'];
