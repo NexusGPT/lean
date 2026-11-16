@@ -945,6 +945,8 @@ export const MECHANISMS = {
   'env-unset-at-load': 'exec/fakes/process.mjs + new-unit.mjs: a variable read at load that no test configuration defines is drawn, as before (design/program-facts.md)',
   'memory-stop': 'exec/new-unit.mjs runnerReason + pr.mjs coverageOf + ci/supervise.mjs: a runner child or a lean worker the engine stops at its heap limit reads as an exit of the code (candidate runner exited SIGABRT) and a crash, as before (lane m-speed, design/memory-stop.md; tests/memory-stop.mjs)',
   'snapshot-data': 'ci/supervise.mjs materializeSources: the snapshot holds code and configuration alone, a .json a module requires left out, as before (lane r3-snapshot; tests/snapshot-data.mjs)',
+  'runner-globals': 'exec/new-tests.mjs dialectGlobals, runnerCallee: a test file gets the names every dialect shares alone, and QUnit.module is no runner block, as before (lane r3-runner-globals; tests/runner-globals.mjs)',
+  'entry-collect': 'exec/new-tests.mjs entryCollected: a test file is collected by its name or a config include alone, an entry page or module of a test script not read, as before (lane r3-entry; tests/entry-collect.mjs)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';

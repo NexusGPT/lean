@@ -1,0 +1,1 @@
+{"name": "entry-collect-fixture", "private": true, "type": "module", "scripts": {"test": "npm run test-unit", "test-unit": "node test/run.js --testPage=Page.html --mode=headless"}}

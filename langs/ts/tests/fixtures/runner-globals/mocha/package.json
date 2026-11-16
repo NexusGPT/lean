@@ -1,0 +1,1 @@
+{"name": "mocha-globals", "private": true, "type": "module", "scripts": {"test": "mocha clamp.test.js"}, "devDependencies": {"mocha": "*"}}
