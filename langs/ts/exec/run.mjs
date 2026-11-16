@@ -805,7 +805,7 @@ function deepExpand(env, v, level, owner, counter) {
   if (type && type.__isFake) logOnce(deepLog.handles, type.__fakePath, 'outside the package: its name and props; its children are rendered in place, as if it passed them through, and it provides no context');
   return inPlace();
 }
-const cloneFrames = (m) => (m ? new Map([...m].map(([k, f]) => [k, { ...f, hookSlots: f.hookSlots.slice(), effectSlots: f.effectSlots.slice() }])) : undefined);
+const cloneFrames = (m) => (m ? new Map([...m].map(([k, f]) => [k, { ...f, hookSlots: f.hookSlots.slice(), effectSlots: f.effectSlots.slice(), ...(f.memoSlots ? { memoSlots: f.memoSlots.slice() } : {}) }])) : undefined); // (lane m-tail-proof) a frame's memo slots too (memo-slots)
 const JSX_FRAGMENT = '';
 const jsxRuntimeFor = (env) => { const j = (type, props, key) => jsxValue(type, props, key, env); return { jsx: j, jsxs: j, jsxDEV: j, Fragment: JSX_FRAGMENT, __esModule: true }; };
 
@@ -857,6 +857,18 @@ class Suspended extends Error { constructor(why) { super(`suspense: ${why}`); th
 // hooks belong to React's render protocol, rather than the generic external callback fake
 function reactRuntime(env) {
   let slot = 0;
+  // (lane m-tail-proof, design/memo-slots.md) useMemo and useCallback hold a slot of their own order (memoSlot, beside the
+  // state and effect slots, so their numbers and records are unchanged): the last deps and value. While every dep is the
+  // same by Object.is, a render gets the same value or function back, as React gives it; with no deps array it is made
+  // anew each render. Before, each render made a new one, so an effect or a memo listing it ran on every render and a
+  // component whose effect sets state from it looped. LEAN_BREAK=memo-slots: made anew on every render, as before
+  let memoSlot = 0;
+  const memoized = (make, deps) => {
+    if (broken('memo-slots')) return make();
+    const i = memoSlot++; const ms = (env.memoSlots ??= []); const prev = ms[i];
+    if (prev && Array.isArray(deps) && Array.isArray(prev.deps) && prev.deps.length === deps.length && prev.deps.every((d, k) => Object.is(d, deps[k]))) return prev.value;
+    const value = make(); ms[i] = { deps: Array.isArray(deps) ? [...deps] : null, value }; return value;
+  };
   // an effect is a slot too: its body and deps from the latest render, the deps it last ran with, its cleanup. At the
   // first render it joins the mount list (run once after the render); afterwards `settleEffects` re-runs it when a dep
   // changed by Object.is, cleanup first (React's rule)
@@ -866,8 +878,8 @@ function reactRuntime(env) {
     if (!prev) { env.pending.push({ op: key, deps: render(deps) }); (env.reactEffects ??= []).push(fn); }
   };
   const runtime = {
-    useMemo: (fn) => fn(),
-    useCallback: (fn) => fn,
+    useMemo: (fn, deps) => memoized(() => fn(), deps),
+    useCallback: (fn, deps) => memoized(() => fn, deps),
     useState: (initial) => { // slots are retained on the environment, keyed by call order, as React keys them: a second render reads the same slot
       const i = slot++; const key = `react:state:${i}`;
       const slots = (env.hookSlots ??= []);
@@ -888,9 +900,9 @@ function reactRuntime(env) {
     useReducer: (reducer, initialArg, init) => { const i = slot++; const key = `react:state:${i}`; const slots = (env.hookSlots ??= []); if (!(i in slots)) { slots[i] = init ? init(initialArg) : initialArg; env.record('hook', key, [render(slots[i])]); } const dispatch = ownFunction((action) => { const v = reducer(slots[i], action); if (!Object.is(v, slots[i])) env.stateDirty = true; slots[i] = v; }, env); return [slots[i], dispatch]; },
     useLayoutEffect: (fn, deps) => effectSlot(fn, deps, 'react:layout-effect'), // as useEffect: after the render, in registration order (layout effects run first in React; one component, one order)
   };
-  runtime.__beginRender = () => { slot = 0; env.deepSeq = 0; }; // a render starts at slot 0 (React's call-order keying); the deep children restart their order too
-  runtime.__pushFrame = (frame) => { const saved = { slot, hookSlots: env.hookSlots, effectSlots: env.effectSlots, hookFrame: env.hookFrame }; slot = 0; env.hookSlots = frame.hookSlots; env.effectSlots = frame.effectSlots; env.hookFrame = frame; return saved; }; // a child's own hook frame (its own position -> slot map too)
-  runtime.__popFrame = (saved) => { slot = saved.slot; env.hookSlots = saved.hookSlots; env.effectSlots = saved.effectSlots; env.hookFrame = saved.hookFrame; };
+  runtime.__beginRender = () => { slot = 0; memoSlot = 0; env.deepSeq = 0; }; // a render starts at slot 0 (React's call-order keying); the deep children restart their order too
+  runtime.__pushFrame = (frame) => { const saved = { slot, memoSlot, hookSlots: env.hookSlots, effectSlots: env.effectSlots, memoSlots: env.memoSlots, hookFrame: env.hookFrame }; slot = 0; memoSlot = 0; env.hookSlots = frame.hookSlots; env.effectSlots = frame.effectSlots; env.memoSlots = (frame.memoSlots ??= []); env.hookFrame = frame; return saved; }; // a child's own hook frame (its own position -> slot map too)
+  runtime.__popFrame = (saved) => { slot = saved.slot; memoSlot = saved.memoSlot; env.hookSlots = saved.hookSlots; env.effectSlots = saved.effectSlots; env.memoSlots = saved.memoSlots; env.hookFrame = saved.hookFrame; };
   const proxy = new Proxy(runtime, { get(t, p) { if (p === '__esModule') return true; if (p === 'default') return proxy; return p in t ? t[p] : env.module('react')[p]; } });
   env.react = runtime;
   return proxy;
@@ -1903,6 +1915,7 @@ async function observeWindow(side, spec, args, ms) {
   lateErrors.length = 0;
   env.worldRefused = false; // (lane hs-load-rest2) set when the world refused an answer past the deadline of the work lane B waited on (fake.mjs worldDeadline)
   try {
+    const memoBefore = (env.memoSlots ?? []).slice(); // (lane m-tail-proof, design/memo-slots.md) the purity check's second render recomputes each memo as the first did: it starts from the memo slots the first started from
     const slotsBefore = (env.hookSlots ?? []).slice(), framesBefore = cloneFrames(env.childFrames), traceBefore = env.trace.length, callsBefore = new Map(env.calls), demandBefore = env.demand; // the environment's answers are seeded by path and call index: with the same counters the second render asks the same questions and gets the same answers; the clock is held too (clockMark below); the random stream is not restored (a draw in a render is the impurity the check is for)
     const call = () => { const r = guardedCall(env, () => unit.call(args), ms); returnedPromise = promiseName(r); return r; }; // a promise the world made and the unit returned as it is: its name joins the outcome
     // each render's own pending continuations settle before its requests are read: work a render started (a promise
@@ -1914,7 +1927,7 @@ async function observeWindow(side, spec, args, ms) {
     try { v = await commitRender(env, call, ms); if (isJsxValue(v) && env.react) await settleRender(); } finally { handed1 = env.handedTake(outerHanded); outerHanded?.push(...handed1); env.clockDrawn = null; }
     outcomeSite = env.siteState?.completed ?? null;
     if (isJsxValue(v) && env.react) { // a rendered unit renders twice from the same slots (Strict Mode's rule, run by lean alone): a differing tree or request trace is an impure render, REFUSE with both renders
-      const traceAfter = env.trace.length, pendingAfter = env.pending.length, effectsAfter = (env.reactEffects ?? []).length, slotsAfter = (env.hookSlots ?? []).slice();
+      const traceAfter = env.trace.length, pendingAfter = env.pending.length, effectsAfter = (env.reactEffects ?? []).length, slotsAfter = (env.hookSlots ?? []).slice(), memoAfter = env.memoSlots; env.memoSlots = memoBefore.slice();
       const callsAfter = new Map(env.calls), demandAfter = env.demand;
       const framesAfter = env.childFrames; env.hookSlots = slotsBefore.slice(); env.childFrames = cloneFrames(framesBefore); env.calls = new Map(callsBefore); env.demand = demandBefore; // a deep child's frames start the second render as they started the first
       const first = { tree: render(v), trace: env.trace.slice(traceBefore, traceAfter) };
@@ -1924,7 +1937,7 @@ async function observeWindow(side, spec, args, ms) {
       const outer2 = env.handedMark();
       const clockAfter = clock1 ? env.clockHold(clock1) : null; // the second render renders at the first one's instant: what still differs is the component's own
       try { const v2 = await commitRender(env, call, ms); await settleRender(); second = { tree: render(v2), trace: env.trace.slice(traceAfter) }; } finally { resumeEscapes(env, paused); env.handedUndo(env.handedTake(outer2)); env.handedRedo(handed1); if (clockAfter) env.clockRelease(clockAfter); } // what the world wrote in the one render the observation keeps, the first
-      env.trace.length = traceAfter; env.pending.length = pendingAfter; if (env.reactEffects) env.reactEffects.length = effectsAfter; env.hookSlots = slotsAfter; env.childFrames = framesAfter; env.calls = callsAfter; env.demand = demandAfter; // the second render leaves nothing behind
+      env.trace.length = traceAfter; env.pending.length = pendingAfter; if (env.reactEffects) env.reactEffects.length = effectsAfter; env.hookSlots = slotsAfter; env.memoSlots = memoAfter; env.childFrames = framesAfter; env.calls = callsAfter; env.demand = demandAfter; // the second render leaves nothing behind
       if (JSON.stringify(canonHandles(first)) !== JSON.stringify(canonHandles(second))) return { impure: { first, second } }; // each render makes its own closures: a function is compared by its place (handles renamed by first sight in each render), what it does is driven
     }
     for (const effect of env.reactEffects ?? []) { // the mount's effects, once, in registration order (the pending records of their cleanups are part of the one-render observation)
