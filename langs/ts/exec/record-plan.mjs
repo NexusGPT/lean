@@ -120,7 +120,7 @@ export function plan({ tree, tmp, module: rel, unit, side, tests = null, baseCon
   return { runner: 'vitest', cwd: cfg.root, argv: R.argv({ bin: at.bin, config, root: cfg.root }), files: found.map((t) => path.relative(cfg.root, t.file)), env: { LEAN_RECORD_OUT: outDir, CI: '1' }, outDir };
 }
 
-const MAX_FILE_BYTES = 32 << 20, MAX_TOTAL_BYTES = 128 << 20, MAX_COLLECT = 4000;
+const MAX_FILE_BYTES = Number(process.env.LEAN_RECORD_MAX_FILE_BYTES) || 32 << 20, MAX_TOTAL_BYTES = 128 << 20, MAX_COLLECT = 4000; // LEAN_RECORD_MAX_FILE_BYTES: a smaller bound (tests/record-collect.mjs); 0 or absent: 32 MB
 const wellFormed = (c) => c && typeof c === 'object' && !Array.isArray(c) && typeof c.unit === 'string' && Array.isArray(c.args) && (c.seq === undefined || Number.isFinite(c.seq));
 // the checker's mode: its own related-test command runs, with `--config <lean's>` in place of the config it named
 // (`baseConfig`, from the tree; none: the default of `cwd`) and the env. Every unit of `modules` is recorded
