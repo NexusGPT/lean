@@ -86,3 +86,12 @@ check fails (PASS-bounded).
   and earlier calls; `index.json` maps `<module>::<unit>` to its file. The files the tested processes wrote are read
   as data only: `JSON.parse`, each file at most 32 MB, all at most 128 MB, a malformed file or call left out.
 - The checker's side is `harness/recorder.py` (research/open-code-review/d3), its test `tests/test_recorder.py`.
+
+## The world's answers during a call (16 Nov)
+
+exec/recorder.mjs watches, for the length of a recorded call, the functions in its receiver's and arguments' own fields
+(two levels), each replaced by a Proxy of itself, and puts back each one when the call returns or its promise settles.
+Their answers go into the call's `answers` ({path, args, outcome}, at most 40, the call's $id space). The class's own
+methods are recorded as calls and are not watched. LEAN_BREAK=recorded-answers (the planner's setup): none is watched.
+The test is the harness's tests/test_recorder_node.py. lean's reader does not take the field yet: it is proposed to the
+replay's owner.

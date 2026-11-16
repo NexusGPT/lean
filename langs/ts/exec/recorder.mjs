@@ -6,12 +6,13 @@
 // of the object it made). Each object captured by value carries `$id`, one id per object over the calls of one test, so
 // an argument and the receiver's state that hold one object hold it again after revival; a cycle inside one capture is
 // the bare `{ $id }` of the object revival already made. Nothing here names a runner, a repository or a construct.
-const NODES = 4000, DEPTH = 8, MAX_CALLS = 2000;
+const NODES = 4000, DEPTH = 8, MAX_CALLS = 2000, MAX_ANSWERS = 40, MAX_FIELDS = 32;
 const tag = (v) => Object.prototype.toString.call(v);
 const isPlain = (v) => { const p = Object.getPrototypeOf(v); if (p === null) return true; const c = p.constructor; return (!c || c.name === 'Object') && Object.getPrototypeOf(p) === null; };
 export function makeRecorder() {
   let ids = new WeakMap(), nextId = 1, seq = 0; const stack = [];
-  const st = { calls: [], failures: [], wrapped: 0, test: null, testFile: null };
+  const st = { calls: [], failures: [], wrapped: 0, test: null, testFile: null, answers: true }; // answers: watch the call's collaborators (the planner turns it off)
+  const watching = new WeakSet(); // the wrappers of watched functions: never wrapped twice
   const idOf = (v) => { let k = ids.get(v); if (k === undefined) { k = nextId++; ids.set(v, k); } return k; };
   const cap = (v, s, depth, seen) => {
     if (v === null) return null;
@@ -44,14 +45,48 @@ export function makeRecorder() {
       const name = Object.getPrototypeOf(v)?.constructor?.name; return { $instance: typeof name === 'string' && name ? name : 'anonymous', $id, fields };
     } finally { seen.delete(v); }
   };
+  // the call's collaborators: own enumerable function fields of the receiver and the arguments, and of their fields (two
+  // levels); each replaced by a Proxy of itself (a test's mock keeps its own fields and counts) for the call's length
+  const watch = (entry, thisArg, args, construct) => {
+    const roots = [...(construct || !isObj(thisArg) ? [] : [['this', thisArg]]), ...args.map((a, k) => [`arg${k}`, a])];
+    const undo = [];
+    const one = (holder, key, at) => {
+      let d; try { d = Object.getOwnPropertyDescriptor(holder, key); } catch { return; }
+      if (!d || !('value' in d) || typeof d.value !== 'function' || !d.writable || !d.configurable || watching.has(d.value)) return;
+      const f = d.value;
+      const w = new Proxy(f, { apply(t, self, as) {
+        const ans = { path: at, args: as.map(capture) };
+        if ((entry.answers ??= []).length < MAX_ANSWERS) entry.answers.push(ans);
+        let v; try { v = Reflect.apply(t, self, as); } catch (e) { ans.outcome = { threw: capture(e) }; throw e; }
+        if (v && typeof v.then === 'function') { ans.outcome = { pending: true }; ans.async = true; v.then((x) => { ans.outcome = { returned: capture(x) }; }, (e) => { ans.outcome = { threw: capture(e) }; }); return v; }
+        ans.outcome = { returned: capture(v) }; return v;
+      } });
+      watching.add(w);
+      try { Object.defineProperty(holder, key, { ...d, value: w }); undo.push(() => { try { if (Object.getOwnPropertyDescriptor(holder, key)?.value === w) Object.defineProperty(holder, key, d); } catch { /* a holder that refuses: left */ } }); } catch { /* refused: not watched */ }
+    };
+    for (const [name, root] of roots) {
+      if (!isObj(root) || Array.isArray(root)) continue;
+      let keys = []; try { keys = Object.keys(root).slice(0, MAX_FIELDS); } catch { keys = []; }
+      for (const k of keys) {
+        one(root, k, `${name}.${k}`);
+        let v; try { v = root[k]; } catch { continue; }
+        if (!isObj(v) || typeof v === 'function' || Array.isArray(v) || watching.has(v)) continue;
+        let ks = []; try { ks = Object.keys(v).slice(0, MAX_FIELDS); } catch { ks = []; }
+        for (const k2 of ks) one(v, k2, `${name}.${k}.${k2}`);
+      }
+    }
+    return undo.length ? () => { for (const u of undo.splice(0)) u(); } : null;
+  };
   const capture = (v) => { try { return cap(v, { nodes: 0 }, 0, new Set()); } catch { return { $handle: 'large' }; } };
   const isObj = (x) => x !== null && (typeof x === 'object' || typeof x === 'function');
   const record = (unit, file, thisArg, args, run, construct) => {
     const entry = { unit, file, args: args.map(capture), this: construct || !isObj(thisArg) ? null : capture(thisArg), construct, outcome: { pending: true }, test: st.test, testFile: st.testFile, seq: seq++, receiver: construct || !isObj(thisArg) ? null : idOf(thisArg), parent: stack.length ? stack[stack.length - 1] : null };
     if (st.calls.length < MAX_CALLS) st.calls.push(entry);
     stack.push(entry.seq);
-    let r;
-    try { r = run(); } catch (e) { entry.outcome = { threw: capture(e) }; throw e; } finally { stack.pop(); }
+    const restore = st.answers ? watch(entry, thisArg, args, construct) : null;
+    let r, settles = false;
+    try { r = run(); settles = !!(r && typeof r.then === 'function'); } catch (e) { entry.outcome = { threw: capture(e) }; throw e; } finally { stack.pop(); if (restore && !settles) restore(); }
+    if (restore && settles) r.then(restore, restore); // an awaited call's collaborators stay watched until it settles
     if (construct && isObj(r)) entry.receiver = idOf(r);
     if (r && typeof r.then === 'function') { r.then((v) => { entry.outcome = { returned: capture(v), async: true }; }, (e) => { entry.outcome = { threw: capture(e), async: true }; }); return r; }
     entry.outcome = { returned: capture(r) };
