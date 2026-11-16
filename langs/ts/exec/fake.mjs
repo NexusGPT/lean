@@ -1033,15 +1033,21 @@ function renderBody(v, depth, seen, share) {
   if (v instanceof Map) return { $map: [...v.entries()].map(([k, x]) => [render(k, depth + 1, seen, share), render(x, depth + 1, seen, share)]) };
   if (v instanceof Set) return { $set: [...v].map((x) => render(x, depth + 1, seen, share)) };
   if (isError(v)) { const o = { $error: v.constructor?.name ?? 'Error', ...(engineRaised(v) ? {} : { message: messageOf(v) }) }; const at = thrownAt(v); if (at) Object.defineProperty(o, '$at', { value: at, enumerable: false }); const f = ownFields(v, depth, seen, share); if (f) kindOf(o, { kind: 'error', fields: f, name: v.constructor?.name, ctor: typeof v.constructor === 'function' ? v.constructor : null }); return o; } // (lane m-hard-survivors, design/thrown-record.md) where it threw: off the observation (not enumerable), for the record only; // the class and its own fields; a program-built message is program data; an engine-made message is implementation-defined (ECMA-262) and no outcome (owner 29 Oct, row f0d879ac); the stack never (design/stack-text.md)
-  if (v instanceof RegExp) return { $regex: String(v) };
+  if (v instanceof RegExp) return { $regex: String(v), ...(roundTrip() && v.lastIndex ? { lastIndex: v.lastIndex } : {}) }; // (lane r3-roundtrip) a global or sticky expression's position is its state too
   if (typeof v.then === 'function') { const n = promiseNames.get(v); return n ? { $promise: n.label, settled: Object.hasOwn(n, 'reason') ? { rejected: render(n.reason, depth + 1, seen, share) } : render(n.value, depth + 1, seen, share) } : { $promise: true }; } // a promise the world or the input made is named by its creation; one the unit made is anonymous
   const out = {};
-  for (const k of Object.keys(v).sort()) out[k] = render(v[k], depth + 1, seen, share);
+  for (const k of Object.keys(v).sort()) { const x = render(v[k], depth + 1, seen, share); if (k === '__proto__' && roundTrip()) Object.defineProperty(out, k, { value: x, enumerable: true, writable: true, configurable: true }); else out[k] = x; } // (lane r3-roundtrip) an own `__proto__` key is a field, never the rendered object's prototype
   if (broken('value-kind-form')) return out;
   try {
-    if (ArrayBuffer.isView(v) && !/DataView/.test(tag) && v.length <= 1000) return kindOf(out, { kind: 'typed', name: tag.slice(8, -1), values: Array.from(v, (x) => render(x, depth + 1, seen, share)) });
+    if (ArrayBuffer.isView(v) && !/DataView/.test(tag) && v.length <= 1000) { const own = Object.getPrototypeOf(v)?.constructor?.name; return kindOf(out, { kind: 'typed', name: tag.slice(8, -1), values: Array.from(v, (x) => render(x, depth + 1, seen, share)), ...(roundTrip() && typeof own === 'string' && own && own !== tag.slice(8, -1) ? { from: own } : {}) }); } // (lane r3-roundtrip) `from`: a subclass of the typed array (a Buffer), made by its own `from`
     if (typeof dataAt(v, 'next') === 'function' && typeof dataAt(v, Symbol.iterator) === 'function') return kindOf(out, { kind: 'iterator' }); // read through descriptors: no getter of the program runs
     const proto = Object.getPrototypeOf(v);
+    // (lane r3-roundtrip, design/value-round-trip.md) the prototype is part of the value: an object of no prototype is
+    // restated as one; an object whose state is in internal slots (its tag is not Object's: a boxed primitive, a DataView,
+    // a WeakMap) is restated by its constructor where one call does (a box by its primitive, a view by its bytes) and has
+    // no source otherwise, never `{}`. LEAN_BREAK=value-round-trip: the plain form, as before
+    if (roundTrip() && proto === null) return kindOf(out, { kind: 'no-prototype' });
+    if (roundTrip() && tag !== '[object Object]' && tag !== '[object Arguments]') return kindOf(out, slotsKind(v, tag.slice(8, -1), depth, seen, share));
     if (proto && Object.getPrototypeOf(proto) !== null && typeof proto.constructor === 'function' && proto.constructor.name) return kindOf(out, { kind: 'instance', name: proto.constructor.name, ctor: proto.constructor });
   } catch { /* a value whose reading throws keeps its plain form */ }
   return out;
@@ -1068,6 +1074,16 @@ export function renderDrawn(args) {
   return args.map((a) => render(a, 0, new Set(), share));
 }
 
+// (lane r3-roundtrip) the form of an object whose state is in internal slots
+const BOXES = new Set(['Number', 'String', 'Boolean', 'BigInt']);
+function slotsKind(v, name, depth, seen, share) {
+  try {
+    if (BOXES.has(name)) return { kind: 'box', name, value: render(v.valueOf(), depth + 1, seen, share) };
+    if (name === 'DataView' && v.byteLength <= 4096) return { kind: 'view', bytes: Array.from(new Uint8Array(v.buffer, v.byteOffset, v.byteLength)) };
+  } catch { /* a value that refuses its reading: no source */ }
+  return { kind: 'slots', name };
+}
+export const roundTrip = () => !broken('value-round-trip') && !broken('value-kind-form');
 export function stable(v) { return JSON.stringify(render(v)); }
 
 // ----- escaped functions: a handle per side, driven, never read (design/callbacks.md) -----
