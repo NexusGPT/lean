@@ -13,18 +13,34 @@ The cases never read that binding. Its readers (gpuShaderStageLib, another such 
 functions at 81625, 84039, 88654) were marked by the writer's loader and not entered by the case's run.
 
 ## Mechanism 1: load-binding-readers (exec/new-unit.mjs unitWalk, exec/new-test.mjs loadsOf)
-A top-level variable statement whose initialisers only read (no call, `new`, tag, assignment, update, delete, await,
-yield, function or class) does nothing at load but set its bindings. A world value it read reaches a case only through
-a read of one of those bindings.
+A top-level variable statement whose initialisers only read does nothing at load but set its bindings.
+- Not "only reads": a call (optional calls included), `new`, a tag, an assignment, an update, delete, await, yield, a
+  function or class, a spread, a destructuring pattern, or a template with expressions (its toString).
+- Reads: a `typeof` and a member read of a world handle.
+
+A world value such a statement read reaches a case only through a read of one of its bindings:
 - The note's place is a token for that statement, not ''. So the entry holds the walk, as an entry inside a function
   body does (hs-newunit-world3 rule 7).
-- As the walk reads the reach, each reference to such a binding records its place (`readers`): the function body
-  holding it, another such declaration (followed through), or '' at any other load-time code.
+- As the walk reads the reach, each reference to such a binding records its place (`readers`):
+  - the function body holding it;
+  - another such declaration (followed through);
+  - '' at any other load-time code.
+- References in other modules are the walk's own resolution of an import, an `export *` or a re-export. The checker's
+  alias chain resolves each to its declaration, and a namespace member read `S.STAGE` resolves to the same. An import
+  or export clause names the binding and is no read.
+- A reference no one can resolve keeps the stop: the file's bindings read where no reference says ('' for each). This
+  covers a namespace held as a value (passed, kept, spread, a computed member) and a dynamic import whose namespace is
+  kept. A dynamic import's named reads are read at the import's place. CommonJS `module.exports = { X }` and
+  `export default X` are load-time code: ''.
 - At the end of each stretch of the walk, the token becomes those places (expandBinds). A token no reader reached stays
   a token, which neverRan never answers.
-- new-test.mjs neverRan then answers the entry per case from the case's run record, as it does for function bodies.
-- loadsOf's partial-walk path (packageFree, a walk stopped short) also counts an entry neverRan answers for the case as
-  answered. Before, such a path required that no unanswered entry be seen at all.
+
+Only on a walk read whole: loadsOf's complete path asks neverRan. The partial-walk path (packageFree) is unchanged: any
+unanswered entry seen refuses, so a walk cut short never admits through this rule. That follows the lead's ruling that
+a result existing only because the walk stopped early does not stand.
+
+A case admitted this way names on its record (`unreadBindings`) the entry, the bindings, where they are, how many
+readers the walk met, and `ran: 0`.
 
 ## Mechanism 2: case-run-record (exec/new-unit.mjs withRunRecord)
 withDriveReach keeps the case's run record (ranFunctions, reachedIn, dynamicImports) as non-enumerable properties.
@@ -38,7 +54,12 @@ withRunRecord carries the record onto each copy. Enumerable keys and their order
 - Both are off when reach-steps-once is off, so LEAN_BREAK=reach-steps-once restores the whole earlier behaviour.
 
 ## Proof
-- tests/load-binding-readers.mjs: `total` (constructs a class one member of which calls the reader, runs another) admits
-  8 of 8 inputs; `staged` (calls the reader) stays refused. Each switch turns total red (0, 2). The base tree
-  (6794285b0f) fails it by its assertion (usable 0).
+- tests/load-binding-readers.mjs, both directions:
+  - `total` admits 8 of 8 inputs and names STAGE.
+  - These keep the stop: `staged` (a reader in the binding's own module), `importedRead` (through an import in
+    another module), `viaNs` (a namespace member) and `opaqueTotal` (the namespace handed on as a value in its reach).
+    With the opaque mark removed, opaqueTotal admits 8, so the condition is what refuses it.
+  - Each switch turns total red. Batch 5 (f0263c72a3) fails the test by its assertion (usable 0).
+- On three.js#34402 the member and the planted function's whole walks do not fit their bound. So, with the walk read
+  whole only, neither get_bounces's kill nor ~h1's test returns: that is the code's defined answer under the ruling.
 - three.js#34402 units and rows before and after: see the dossier.
