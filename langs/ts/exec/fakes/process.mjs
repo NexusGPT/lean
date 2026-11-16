@@ -10,7 +10,12 @@ export class ProcessExit extends Error { constructor(code) { super(`process.exit
 
 export function processModel(env) {
   const vars = new Map(); // name -> string | undefined (absent)
-  const read = (k) => { if (!vars.has(k)) { const preset = env.environmentEnv; vars.set(k, preset && preset.has(k) ? String(preset.get(k)) : drawOf(env, `env:${k}`) < 0.4 ? undefined : drawnString(env, `env:${k}`)); } return vars.get(k); }; // (lane w9eu) a variable the environment sets (run.mjs installEnvironment) is its value; the rest drawn as before
+  // (lane m-hard-ask, design/new-unit-installed.md) on the new-unit path under new-unit-installed (env.envUnsetAbsent): a
+  // variable neither the repository's test configuration nor lean's run defines is unset in the runner, so it reads
+  // undefined (no draw), and a variable the configuration defines reads as configured; both are the runner's facts, not
+  // requests of the world (the entry is quiet). The pair path draws as before
+  const fixed = (k) => !!env.envUnsetAbsent || !!(env.environmentEnv && env.environmentEnv.has(k));
+  const read = (k) => { if (!vars.has(k)) { const preset = env.environmentEnv; if (preset && preset.has(k)) vars.set(k, String(preset.get(k))); else if (env.envUnsetAbsent) { vars.set(k, undefined); (env.envUnset ??= new Set()).add(k); } else vars.set(k, drawOf(env, `env:${k}`) < 0.4 ? undefined : drawnString(env, `env:${k}`)); } return vars.get(k); }; // (lane w9eu) a variable the environment sets (run.mjs installEnvironment) is its value; the rest drawn as before
   let argv = null;
   const argvOf = () => { if (!argv) { const n = Math.floor(drawOf(env, 'argv') * 3); argv = ['/usr/local/bin/node', `${CWD}/main.js`, ...Array.from({ length: n }, (_, i) => drawnString(env, `argv:${i}`))]; } return listOf(env, argv); };
   let dir = CWD;
@@ -27,7 +32,7 @@ export function processModel(env) {
     dynamic: (m) => {
       if (!m.startsWith('env.') || m.slice(4).includes('.')) return null;
       const k = m.slice(4);
-      return { value: () => read(k), set: (v) => { vars.set(k, String(v)); }, has: () => read(k) !== undefined, delete: () => { vars.set(k, undefined); } };
+      return { value: () => read(k), set: (v) => { vars.set(k, String(v)); }, has: () => read(k) !== undefined, delete: () => { vars.set(k, undefined); }, ...(fixed(k) ? { quiet: true, pure: true } : {}) };
     },
   });
 }

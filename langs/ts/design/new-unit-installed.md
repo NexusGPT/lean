@@ -183,3 +183,13 @@ rows on the handle premise with the switch off and states the new expectation wi
 - An admission that answers nothing is remembered per specifier and package folder for the run.
 - The mutant loop's clock (mutantLoopClock) is exported; tests/mutant-loop-clock.mjs drives it with 150 ms loads under
   a 450 ms bound: 10 of 10 run with loads apart, 3 of 10 with the switch off.
+
+## Environment variables, and a load that reaches outside
+
+- On the new-unit path under the switch, a variable neither the repository's test configuration (setup files, the
+  config's env, the test script's prefix) nor lean's run defines is unset in the runner: it reads undefined, and that
+  read is no stop. A variable the configuration defines reads as configured. The pair path draws as before
+  (exec/fakes/process.mjs). tests/new-unit-env.mjs.
+- An installed ES package whose top-level code names a global of the exclusion list that reaches outside (the network,
+  randomness and keys, a clock, the host, storage, another thread) keeps its fake; inside a function the name is a
+  request of lean's world when the unit calls it. tests/new-unit-esm.mjs check 6 (fetch at load).

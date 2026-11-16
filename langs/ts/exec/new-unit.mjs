@@ -204,6 +204,22 @@ const HOST_GLOBALS_OUT = new Map([
   ['localStorage', 'storage'], ['sessionStorage', 'storage'], ['Storage', 'storage'],
   ['require', 'the module system'], ['module', 'the module system'], ['exports', 'the module system'], ['__filename', 'the module system'], ['__dirname', 'the module system'],
 ]);
+// the excluded names a package's load would reach the outside through (the network, randomness and keys, a clock, the
+// host, storage, another thread): one named in its module's top-level code, outside any function, keeps the package a
+// fake; inside a function it is a request of lean's world when the unit calls it, as any other. Timers, process and
+// console are lean's models at load and do not refuse
+const OUTSIDE_AT_LOAD = new Set([...HOST_GLOBALS_OUT.keys()].filter((n) => !['process', 'global', 'globalThis', 'console', 'require', 'module', 'exports', '__filename', '__dirname'].includes(n) && !/^(?:set|clear)(?:Timeout|Interval|Immediate)$/.test(n)));
+function outsideAtLoad(text, file) {
+  let sf; try { sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS); } catch { return null; }
+  let hit = null;
+  const visit = (n) => {
+    if (hit || ts.isFunctionLike(n)) return;
+    if (ts.isIdentifier(n) && OUTSIDE_AT_LOAD.has(n.text)) { const p = n.parent; const named = p && ((ts.isPropertyAccessExpression(p) && p.name === n) || (ts.isPropertyAssignment(p) && p.name === n) || ((ts.isVariableDeclaration(p) || ts.isParameter(p) || ts.isImportSpecifier(p) || ts.isBindingElement(p)) && p.name === n)); if (!named) { hit = n.text; return; } }
+    ts.forEachChild(n, visit);
+  };
+  ts.forEachChild(sf, visit);
+  return hit;
+}
 let computingNames = null;
 function computingGlobals(ctx) {
   let g; try { g = vm.runInContext('globalThis', ctx); } catch { return; }
@@ -796,6 +812,7 @@ export function compiledGraph(candidate, options) {
 export async function loadCandidate(file, env, options, ms, sources = new Map(), extra = {}) {
   const host = sandbox(env, path.dirname(file));
   if (!broken('new-unit-installed')) computingGlobals(host.ctx); // (m-hard-ask) the runtime's own computing globals
+  if (!broken('new-unit-installed')) env.envUnsetAbsent = true; // (m-hard-ask) a variable no test configuration defines is unset (fakes/process.mjs)
   activeSide = sideOf(path.resolve(file)); // (lane w9g11) the entry's side, for every link of this load
   env.projectRoot ??= projectRootOf(file); // (lane hs-load-files, design/hs-load-files.md) the repository whose files a load reads as they are (fakes/fs.mjs)
   // (lane w9cy) the environment of the unit's package, set up before its module links: the kind's host objects, the
@@ -889,6 +906,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
     if (esmState.files > 1500 || esmState.bytes > 24 * 1024 * 1024) throw new EsmRefused('the ES module load reaches more than 1500 files or 24 MB');
     const mod = new vm.SourceTextModule(text.replace(/^#!.*/, ''), { context: host.ctx, identifier: file, initializeImportMeta(meta) { meta.url = pathToFileURL(file).href; }, importModuleDynamically() { throw new EsmRefused(`a dynamic import in ${path.basename(file)}`); } });
     if (typeof mod.hasTopLevelAwait === 'function' && mod.hasTopLevelAwait()) throw new EsmRefused(`top-level await in ${path.basename(file)}`);
+    { const at = outsideAtLoad(text, file); if (at) throw new EsmRefused(`it reads ${at} at load (${HOST_GLOBALS_OUT.get(at)})`); }
     mod.leanInstalledEsm = true;
     esmModules.set(file, mod);
     return mod;

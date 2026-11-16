@@ -65,6 +65,14 @@ const saidD = JSON.stringify({ verdict: d.v?.verdict ?? null, world: d.world, te
 console.log(`platform unit: ${saidD}`);
 const inst = (n) => new RegExp(`"name":"${n}","at":"load","answer":"installed"`).test(d.world);
 ok(inst('crpkg') && inst('strpkg') && inst('tspkg') && !inst('crout') && /p: "function"/.test(d.test) && /r: "object"/.test(d.test), `createRequire of a sibling, node:stream and TransformStream load; createRequire outside the install keeps the fake (${saidD})`);
+// the exclusion list's proof: an installed package that calls fetch at load keeps its fake
+esm('fetchpkg', "export const asked = fetch('http://lean.invalid/x');\nexport const kind = typeof asked;\n");
+put('node_modules/fetchpkg/index.d.ts', 'export declare const asked: unknown;\nexport declare const kind: string;\n');
+put('src/fetching.ts', "import { kind } from 'fetchpkg';\nexport function fetched(n: number): string {\n  return `${kind}:${n}`;\n}\n");
+const e = runUnit('src/fetching.ts', 'fetched', 'v5.json');
+const saidE = JSON.stringify({ verdict: e.v?.verdict ?? null, world: e.world, stops: e.stops.slice(0, 300), test: e.test.slice(0, 400) });
+console.log(`fetch unit: ${saidE}`);
+ok(e.v?.verdict === 'NEW' && !/"name":"fetchpkg","at":"load","answer":"installed"/.test(e.world), `a package that calls fetch at load keeps its fake (the network is excluded) (${saidE})`);
 fs.rmSync(root, { recursive: true, force: true });
 if (failed) { console.log(`new-unit-esm: ${failed} check(s) failed`); process.exit(1); }
-console.log('new-unit-esm: 5 checks pass');
+console.log('new-unit-esm: 6 checks pass');
