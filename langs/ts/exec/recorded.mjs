@@ -47,7 +47,7 @@ const classOf = (unit) => { const at = String(unit).lastIndexOf('.'); return at 
 // LEAN_BREAK=recorded-sequence: none
 export function sequenceOf(all, c) {
   if (broken('recorded-sequence') || c.receiver === undefined || c.receiver === null || !Number.isFinite(c.seq)) return [];
-  const sameTest = (x) => (x.testFile ?? null) === (c.testFile ?? null) && (x.test ?? null) === (c.test ?? null);
+  const sameTest = (x) => (x.testFile ?? null) === (c.testFile ?? null) && (x.test ?? null) === (c.test ?? null) && (x.side ?? null) === (c.side ?? null); // ids and seqs count per test and per side's run
   const ancestors = new Set(); for (let p = c.parent, guard = 0; p !== undefined && p !== null && guard < 64; guard++) { ancestors.add(p); p = all.find((x) => x.seq === p && sameTest(x))?.parent; }
   return all.filter((x) => x !== c && sameTest(x) && x.receiver === c.receiver && Number.isFinite(x.seq) && x.seq < c.seq && (x.parent === undefined || x.parent === null) && !ancestors.has(x.seq)).sort((a, b) => a.seq - b.seq).slice(-MAX_BEFORE);
 }
@@ -55,7 +55,11 @@ export function sequenceOf(all, c) {
 // (`before`), deduplicated by value, the top-level ones first, at most `max`. A member's calls are its class's; a
 // construction is `C.constructor`
 export function recordedOf(calls, { unit, names = [], max = MAX_CALLS }) {
-  const own = calls.filter((c) => c.unit === unit && sameModule(c.file, names));
+  // a file of both sides' runs (`side`): one side's calls, the candidate's where it recorded any, so the values are the
+  // ones the code under check met; a side's seqs and receiver ids are its own run's
+  const sides = new Set(calls.filter((c) => c.unit === unit && sameModule(c.file, names)).map((c) => c.side ?? null));
+  const side = sides.has('candidate') ? 'candidate' : sides.has(null) ? null : sides.has('parent') ? 'parent' : null;
+  const own = calls.filter((c) => c.unit === unit && sameModule(c.file, names) && (c.side ?? null) === side);
   const seen = new Set(), out = [];
   const nested = (c) => c.nested === true || (c.parent !== undefined && c.parent !== null);
   for (const c of [...own.filter((c) => !nested(c)), ...own.filter(nested)]) {
