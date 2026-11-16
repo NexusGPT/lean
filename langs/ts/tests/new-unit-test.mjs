@@ -163,6 +163,10 @@ const helpers = path.join(fixtures, 'helpers.ts'), evidence = path.join(fixtures
 const urlCallees = path.join(fixtures, 'url-callees.ts'), pattern = path.join(fixtures, 'pattern.ts'); // (lane hs-cov-newcode)
 const members = path.join(fixtures, 'members.ts'), membersTimer = path.join(fixtures, 'members-timer.ts'); // (lane w9bj)
 const cache = new Map();
+// (lane m-hard-ask, design/program-facts.md) rows whose script or module constants read environment variables at load
+// and restate lean's drawn values: under env-unset-at-load a variable no test configuration defines reads unset at load,
+// as in the runner (tests/new-unit-env.mjs states that expectation); these rows keep theirs with that switch off
+const envDrawn = (m) => [m, 'env-unset-at-load'].filter(Boolean).join(',');
 const run = (unit, file = calc, m = null, n = 24, project = null) => { const k = `${file}|${unit}|${m}|${n}|${project}`; if (!cache.has(k)) cache.set(k, lean(['--candidate', file, '--unit', unit, '--n', String(n)], m, project)); return cache.get(k); };
 // (lane w9au) the workspace fixture, read with the app package's own tsconfig
 const app = path.join(fixtures, 'imports', 'packages', 'app'), units = path.join(app, 'src', 'units.ts'), address = path.join(app, 'src', 'address.ts');
@@ -489,7 +493,7 @@ const checks = [
   }],
   // (lane w9bg) a unit of a script: the script imported under the stubs of the body's runs, its requests asserted
   ['new-test-script', 'a unit of a script gets a test that imports the script under the stubs of lean\'s answers and asserts its requests', (m) => {
-    const r = run('send', script, m); const t = proposed(r); const text = t?.text ?? '';
+    const r = run('send', script, envDrawn(m)); const t = proposed(r); const text = t?.text ?? '';
     const ok = !!t && !!t.script && /vi\.resetModules\(\);/.test(text) && /await expect\(import\('\.\/script'\)\)\.rejects\.toThrow\("STATUS_TOKEN is required"\);/.test(text) && /delete process\.env\.STATUS_TOKEN;/.test(text) && /expect\(fetchStub\)\.toHaveBeenNthCalledWith\(1, "https:\/\/status\.example\.test\/report", /.test(text) && !/import \{ send \}/.test(text) && t.check?.passed === t.cases && t.check.world === 0 && t.statements.missed.length === 0;
     return { ok, detail: t ? `cases ${t.cases}, reached ${t.statements.reached} of ${t.statements.listed}, world ${JSON.stringify(t.world)}, check ${JSON.stringify(t.check)}` : coverageTest(r)?.reason ?? 'no record' };
   }],
@@ -509,7 +513,7 @@ const checks = [
     return { ok, detail: t ? `cases ${t.cases}, surfaces ${JSON.stringify(t.world.surfaces)}, check ${JSON.stringify(t.check)}` : coverageTest(r)?.reason ?? 'no record' };
   }],
   ['new-test-output', 'a console line the script prints is let through: the run that completes is a case', (m) => {
-    const r = run('send', script, m); const t = proposed(r); const text = t?.text ?? '';
+    const r = run('send', script, envDrawn(m)); const t = proposed(r); const text = t?.text ?? '';
     const ok = !!t && /it\("the script completes", async \(\) => \{/.test(text) && t.check?.passed === t.cases;
     return { ok, detail: t ? `cases ${t.cases}: ${[...text.matchAll(/it\("([^"]*)"/g)].map((x) => x[1]).join('; ').slice(0, 140)}` : coverageTest(r)?.reason ?? 'no record' };
   }],
@@ -538,7 +542,7 @@ const checks = [
     return { ok, detail: t ? `callbacks ${JSON.stringify(t.callbacks)}, world ${JSON.stringify(t.world)}, check ${JSON.stringify(t.check)}` : coverageTest(r)?.reason ?? 'no record' };
   }],
   ['new-test-through-order', 'a unit of a script takes the script\'s runs, not the callers it cannot have (script.ts send: a script test, no `through`)', (m) => {
-    const r = run('send', script, m); const t = proposed(r);
+    const r = run('send', script, envDrawn(m)); const t = proposed(r);
     const ok = !!t && !!t.script && !t.through && /import\('\.\/script'\)/.test(t.text);
     return { ok, detail: t ? `script ${JSON.stringify(t.script)}, through ${JSON.stringify(t.through ?? null)}` : coverageTest(r)?.reason ?? 'no record' };
   }],
@@ -694,7 +698,7 @@ const checks = [
   }],
   // (lane w9do, design/w9do-load-answers.md) a behavioural model's answer at load, restated; the requests that closed the load stubs, named
   ['w9do-load-answers', 'module constants process.env set at load, beside a package enum member read at load: each variable is set as lean answered it before a dynamic import in the first hook, the test passes (endpoint.ts endpoint)', (m) => {
-    const r = onAnswers('endpoint', 'endpoint.ts', m); const t = proposed(r); const text = t?.text ?? '';
+    const r = onAnswers('endpoint', 'endpoint.ts', envDrawn(m)); const t = proposed(r); const text = t?.text ?? '';
     const ok = loadOk(t, '@acme/flags') && /^  beforeAll\(async \(\) => \{$/m.test(text) && /\(\{ endpoint \} = await import\('\.\/endpoint'\)\);/.test(text) && !/^import \{ endpoint \}/m.test(text) && /process\.env\.ACME_PORT/.test(text) && t.world.surfaces.includes('load:env:ACME_PORT') && t.world.surfaces.includes('load:env:ACME_HOST');
     return { ok, detail: t ? `cases ${t.cases}, check ${JSON.stringify(t.check)}, surfaces ${JSON.stringify(t.world.surfaces)}` : coverageTest(r)?.reason ?? reachReason(r) ?? 'no record' };
   }],
@@ -726,7 +730,7 @@ const checks = [
     return { ok, detail: a && b ? `record ${JSON.stringify(a) === JSON.stringify(b) ? 'equal' : 'differs'}` : 'no record' };
   }],
   [null, 'two runs of the writer on a script are byte-equal', () => {
-    const a = proposed(lean(['--candidate', script, '--unit', 'send', '--n', '24'], null)), b = proposed(run('send', script));
+    const a = proposed(lean(['--candidate', script, '--unit', 'send', '--n', '24'], envDrawn(null))), b = proposed(run('send', script, envDrawn(null)));
     const ok = !!a && !!b && a.text === b.text && JSON.stringify(a) === JSON.stringify(b);
     return { ok, detail: a && b ? `text ${a.text.length} bytes, ${a.text === b.text ? 'equal' : 'differs'}; record ${JSON.stringify(a) === JSON.stringify(b) ? 'equal' : 'differs'}` : 'no record' };
   }],

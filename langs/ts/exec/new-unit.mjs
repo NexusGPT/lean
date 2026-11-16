@@ -738,6 +738,7 @@ export function compiledGraph(candidate, options) {
 }
 export async function loadCandidate(file, env, options, ms, sources = new Map(), extra = {}) {
   const host = sandbox(env, path.dirname(file));
+  if (!broken('env-unset-at-load')) env.envUnsetAbsent = true; // (design/program-facts.md) a variable no test configuration defines is unset at load (fakes/process.mjs)
   activeSide = sideOf(path.resolve(file)); // (lane w9g11) the entry's side, for every link of this load
   env.projectRoot ??= projectRootOf(file); // (lane hs-load-files, design/hs-load-files.md) the repository whose files a load reads as they are (fakes/fs.mjs)
   // (lane w9cy) the environment of the unit's package, set up before its module links: the kind's host objects, the
@@ -1486,7 +1487,7 @@ function caseRecord({ i, step, shown, env, observation, decl, threw, thenable, s
   // (lane w9do) what this input's own load answered that a test restates at load, and what closed its load stubs: each
   // input loads the module afresh, under its own draws (new-test.mjs loadsOf, stubsOf)
   const ask = graph?.load && env.lastLoad ? env.lastLoad.ask : null;
-  return withDriveReach(env, newProbes, { i, step, ...(ask && (ask.answers.length || ask.closed.length || ask.made?.length || ask.globals?.length || ask.coerced?.length) ? { load: { answers: ask.answers, closed: ask.closed, ...(ask.coerced?.length ? { coerced: ask.coerced } : {}), ...(ask.made?.length ? { made: ask.made } : {}), ...(ask.globals?.length ? { globals: ask.globals } : {}) } } : {}), args: shown, reached: newProbes ? newProbes.statements.filter((t) => env.siteState.hits?.has(t)) : null, taken: newProbes && env.siteState.hits ? [...env.siteState.hits].filter((h) => !newProbes.statements.includes(h)) : null, outcome: threw ? { threw: render(observation.raw?.threw), declared: !!declaredThrow(decl, observation.raw?.threw) } : { returned: observation.drives?.length ? observation.outcome.returned : render(observation.raw?.returned) }, drives: drivesOf(observation.drives, env), ...(callbacks?.length ? { callbacks } : {}), thenable, sync,
+  return withDriveReach(env, newProbes, { i, step, ...(env.envUnset?.size && !broken('env-unset-at-load') ? { envUnset: [...env.envUnset].sort() } : {}), /* (design/program-facts.md) the variables read unset at load */ ...(ask && (ask.answers.length || ask.closed.length || ask.made?.length || ask.globals?.length || ask.coerced?.length) ? { load: { answers: ask.answers, closed: ask.closed, ...(ask.coerced?.length ? { coerced: ask.coerced } : {}), ...(ask.made?.length ? { made: ask.made } : {}), ...(ask.globals?.length ? { globals: ask.globals } : {}) } } : {}), args: shown, reached: newProbes ? newProbes.statements.filter((t) => env.siteState.hits?.has(t)) : null, taken: newProbes && env.siteState.hits ? [...env.siteState.hits].filter((h) => !newProbes.statements.includes(h)) : null, outcome: threw ? { threw: render(observation.raw?.threw), declared: !!declaredThrow(decl, observation.raw?.threw) } : { returned: observation.drives?.length ? observation.outcome.returned : render(observation.raw?.returned) }, drives: drivesOf(observation.drives, env), ...(callbacks?.length ? { callbacks } : {}), thenable, sync,
     ...(world.length || answers.length || requests.length ? { world: { answers, trace: requests.map(({ op, path: p, args }) => ({ op, path: p, args })), pending: [...observation.pending.map((x) => x.op), ...(observation.drives ?? []).flatMap((d) => (Array.isArray(d.pending) ? d.pending.map((x) => x?.op ?? 'pending') : d.pending ? ['pending'] : []))], graph, ...((t) => (t ? { timers: t } : {}))(timersOf(env, observation, requests)), ...(observation.drives?.length && !broken('hs-world-callbacks') ? { driveSpans: observation.drives.map((d) => ({ fn: d.$fn, n: requestsOf({ drives: [d] }).length, pending: Array.isArray(d.pending) ? d.pending.length : d.pending ? 1 : 0 })) } : {}) } } : {}) }); // (lane hs-newcode-callbacks) each drive's requests and armed work, in requestsOf's order: a drive set aside takes them with it
 }
 // the case of an admitted call, or null when the call asked the world and is no case. A call that asked the world is a
@@ -2515,6 +2516,20 @@ const jsxTag = (n, p) => !broken('w9g9-jsx-tag') && (ts.isJsxOpeningElement(p) |
 // `get <binding>.prototype`), so the read is a request the run records, as a callee's is. LEAN_BREAK=hs-newunit-world3-instanceof:
 // a value read without a trap, as before
 const instanceOfRight = (n, p) => !broken('hs-newunit-world3-instanceof') && ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword && p.right === n;
+// (design/program-facts.md, the handed-function rule) a module binding whose value is a function or a class, read as a
+// value (put into an object, passed as an argument: `randomId: randomUUID`): the read hands the module's own callable
+// over, no request; each call or construction of it is trapped where it happens, as a direct call is. Its declared type
+// decides; for a core module whose type the program does not read, the runtime's own value. LEAN_BREAK=handed-function-binding
+const handedFunction = (n, checker) => {
+  if (broken('handed-function-binding') || !checker) return false;
+  try {
+    const t = checker.getTypeAtLocation(n);
+    if (t.getCallSignatures().length > 0 || t.getConstructSignatures().length > 0) return true;
+    const sym = checker.getSymbolAtLocation(n), d = sym?.declarations?.[0];
+    if (d && ts.isImportSpecifier(d)) { let imp = d; while (imp && !ts.isImportDeclaration(imp)) imp = imp.parent; const spec = imp && ts.isStringLiteralLike(imp.moduleSpecifier) ? imp.moduleSpecifier.text : null; if (spec && isBuiltin(spec)) { const v = createRequire(import.meta.url)(spec.startsWith('node:') ? spec : `node:${spec}`)[(d.propertyName ?? d.name).text]; return typeof v === 'function'; } }
+    return false;
+  } catch { return false; }
+};
 const trapUse = (n) => { const p = n.parent; return !!p && (instanceOfRight(n, p) || (ts.isCallExpression(p) && p.expression === n) || (ts.isPropertyAccessExpression(p) && p.expression === n) || (ts.isElementAccessExpression(p) && p.expression === n) || (ts.isNewExpression(p) && p.expression === n) || (ts.isTaggedTemplateExpression(p) && p.tag === n) || jsxTag(n, p)); };
 // an identifier that names a member or a declaration, not a value the code reads
 const memberName = (n) => { const p = n.parent; return !!p && ((ts.isPropertyAccessExpression(p) && p.name === n) || (ts.isPropertyAssignment(p) && p.name === n) || ts.isPropertyDeclaration(p) || ts.isMethodDeclaration(p) || ts.isPropertySignature(p) || ts.isMethodSignature(p) || ts.isImportSpecifier(p) || ts.isImportClause(p) || ts.isNamespaceImport(p) || ts.isExportSpecifier(p) || ts.isQualifiedName(p) || ts.isJsxAttribute(p) || ts.isBindingElement(p) && p.propertyName === n || ts.isLabeledStatement(p) || ts.isBreakOrContinueStatement(p)); };
@@ -2898,17 +2913,17 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
             const targets = (target?.declarations ?? []);
             const surface = spec !== null && !faked.has(spec) && !targets.length ? surfaceOf(spec, f) : null;
             if (spec !== null && builtinItself(spec) && pureMember(spec, importedName(imp))) { /* (lane hs-builtin-class) Node's own value, linked as itself: no world read */ }
-            else if (spec !== null && (faked.has(spec) || surface?.package)) { const kind = loaded.kinds?.get(spec) ?? surface?.kind ?? 'package'; if (!member && !trapUse(n) && !quietModule(spec)) note(`${/^[aeiou]/.test(kindText(kind)) ? 'an' : 'a'} ${kindText(kind)} binding \`${n.text}\` is read without a trap (${at(n)})`, faked.has(spec) && (kind === 'package' || kind === 'undeclared') ? [spec] : atFileLoad(spec, f)); } // (lane w9cs) a module the world answers, by its kind; a stub at load restates a package's (w9cq), not a build output's
-            else if (surface?.builtin) { if (!member && !trapUse(n)) note(`a ${surface.builtin} binding \`${n.text}\` is read without a trap (${at(n)})`, null); }
+            else if (spec !== null && (faked.has(spec) || surface?.package)) { const kind = loaded.kinds?.get(spec) ?? surface?.kind ?? 'package'; if (!member && !trapUse(n) && !handedFunction(n, checker) && !quietModule(spec)) note(`${/^[aeiou]/.test(kindText(kind)) ? 'an' : 'a'} ${kindText(kind)} binding \`${n.text}\` is read without a trap (${at(n)})`, faked.has(spec) && (kind === 'package' || kind === 'undeclared') ? [spec] : atFileLoad(spec, f)); } // (lane w9cs) a module the world answers, by its kind; a stub at load restates a package's (w9cq), not a build output's
+            else if (surface?.builtin) { if (!member && !trapUse(n) && !handedFunction(n, checker)) note(`a ${surface.builtin} binding \`${n.text}\` is read without a trap (${at(n)})`, null); }
             else if (!targets.length) { if (!member) note(`an import lean cannot follow: \`${n.text}\` (${at(n)})${surface?.why && !broken('reach-reason') ? `: ${surface.why}` : ''}`, null); }
             else for (const d of targets) {
               const df = d.getSourceFile();
               if (unlinked(df)) continue; // (lane w9eh) a declaration in a file the load never linked: none of it runs
               if (ts.isSourceFile(d)) { if (bindOn && !inExportSpecifier(n) && !(ts.isPropertyAccessExpression(n.parent) && n.parent.expression === n && ts.isIdentifier(n.parent.name))) opaque.add(df); if (sourceOf(df)) for (const s of df.statements) enqueue(s); continue; } // a namespace import: the module's statements
-              if (!sourceOf(df)) { if (!member && !trapUse(n)) note(`a package binding \`${n.text}\` is read without a trap (${at(n)})`, spec !== null && faked.has(spec) ? [spec] : atFileLoad(spec, f)); continue; }
+              if (!sourceOf(df)) { if (!member && !trapUse(n) && !handedFunction(n, checker)) note(`a package binding \`${n.text}\` is read without a trap (${at(n)})`, spec !== null && faked.has(spec) ? [spec] : atFileLoad(spec, f)); continue; }
               enqueue(rootOf(d)); readAt(n, d);
               const name = d.name && ts.isIdentifier(d.name) ? d.name.text : null;
-              if (name && taintOf(df).has(name) && !trapUse(n)) note(`${/^[aeiou]/.test(bindingKind(taintOf(df), name)) ? 'an' : 'a'} ${bindingKind(taintOf(df), name)} binding \`${n.text}\` is read without a trap (${at(n)})`, bindingKind(taintOf(df), name) === 'package' ? ownSpecs(taintOf(df), name, stubbedIn(df)) ?? importedSpecs(df) : taintOf(df).kinds?.get(name) === RESTATED ? loadSpecs : loaderConst(df, name));
+              if (name && taintOf(df).has(name) && !trapUse(n) && !handedFunction(n, checker)) note(`${/^[aeiou]/.test(bindingKind(taintOf(df), name)) ? 'an' : 'a'} ${bindingKind(taintOf(df), name)} binding \`${n.text}\` is read without a trap (${at(n)})`, bindingKind(taintOf(df), name) === 'package' ? ownSpecs(taintOf(df), name, stubbedIn(df)) ?? importedSpecs(df) : taintOf(df).kinds?.get(name) === RESTATED ? loadSpecs : loaderConst(df, name));
             }
           }
         } else {
@@ -2917,7 +2932,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
             if (unlinked(df)) continue; // (lane w9eh) a member of a class of a package lean faked, read in its source: the fake's trap answers it
             if (!sourceOf(df)) { if (!member && worldGlobal(n.text) && !envRead(n) && !platformTrap(n, trapUse(n) || aliasTrap(n, f))) note(`names ${n.text} (${at(n)})`, placeOf(n, f) ?? namedOutside(n, f)); continue; } // a global the platform declares
             readAt(n, d); if (df !== f) enqueue(rootOf(d)); // a member of another file's class, a value of another file
-            else if (!member && taintOf(df).has(n.text) && rootOf(d) && ts.isSourceFile(rootOf(d).parent) && !trapUse(n)) note(`${/^[aeiou]/.test(bindingKind(taintOf(df), n.text)) ? 'an' : 'a'} ${bindingKind(taintOf(df), n.text)} binding \`${n.text}\` is read without a trap (${at(n)})`, bindingKind(taintOf(df), n.text) === 'package' ? ownSpecs(taintOf(df), n.text, stubbedIn(df)) ?? importedSpecs(df) : taintOf(df).kinds?.get(n.text) === RESTATED ? loadSpecs : loaderConst(df, n.text));
+            else if (!member && taintOf(df).has(n.text) && rootOf(d) && ts.isSourceFile(rootOf(d).parent) && !trapUse(n) && !handedFunction(n, checker)) note(`${/^[aeiou]/.test(bindingKind(taintOf(df), n.text)) ? 'an' : 'a'} ${bindingKind(taintOf(df), n.text)} binding \`${n.text}\` is read without a trap (${at(n)})`, bindingKind(taintOf(df), n.text) === 'package' ? ownSpecs(taintOf(df), n.text, stubbedIn(df)) ?? importedSpecs(df) : taintOf(df).kinds?.get(n.text) === RESTATED ? loadSpecs : loaderConst(df, n.text));
           }
         }
       }

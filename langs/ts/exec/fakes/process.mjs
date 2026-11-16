@@ -10,7 +10,14 @@ export class ProcessExit extends Error { constructor(code) { super(`process.exit
 
 export function processModel(env) {
   const vars = new Map(); // name -> string | undefined (absent)
-  const read = (k) => { if (!vars.has(k)) { const preset = env.environmentEnv; vars.set(k, preset && preset.has(k) ? String(preset.get(k)) : drawOf(env, `env:${k}`) < 0.4 ? undefined : drawnString(env, `env:${k}`)); } return vars.get(k); }; // (lane w9eu) a variable the environment sets (run.mjs installEnvironment) is its value; the rest drawn as before
+  // (design/program-facts.md, the load-time environment rule) on the new-unit path (env.envUnsetAbsent): a variable neither
+  // the repository's test configuration nor lean's run defines, read while the module loads, is unset in the runner, so it
+  // reads undefined (no draw); one the configuration defines reads as configured; both are the runner's facts, not
+  // requests of the world (the entry is quiet). A read inside a call stays an input the test may set, drawn as before;
+  // the pair path draws as before
+  const atLoad = () => !!env.envUnsetAbsent && !!env.loading;
+  const fixed = (k) => (atLoad() && !vars.has(k)) || !!(env.environmentEnv && env.environmentEnv.has(k)) || (vars.has(k) && env.envUnset?.has(k));
+  const read = (k) => { if (!vars.has(k)) { const preset = env.environmentEnv; if (preset && preset.has(k)) vars.set(k, String(preset.get(k))); else if (atLoad()) { vars.set(k, undefined); (env.envUnset ??= new Set()).add(k); } else vars.set(k, drawOf(env, `env:${k}`) < 0.4 ? undefined : drawnString(env, `env:${k}`)); } return vars.get(k); }; // (lane w9eu) a variable the environment sets (run.mjs installEnvironment) is its value; the rest drawn as before
   let argv = null;
   const argvOf = () => { if (!argv) { const n = Math.floor(drawOf(env, 'argv') * 3); argv = ['/usr/local/bin/node', `${CWD}/main.js`, ...Array.from({ length: n }, (_, i) => drawnString(env, `argv:${i}`))]; } return listOf(env, argv); };
   let dir = CWD;
@@ -27,7 +34,7 @@ export function processModel(env) {
     dynamic: (m) => {
       if (!m.startsWith('env.') || m.slice(4).includes('.')) return null;
       const k = m.slice(4);
-      return { value: () => read(k), set: (v) => { vars.set(k, String(v)); }, has: () => read(k) !== undefined, delete: () => { vars.set(k, undefined); } };
+      return { value: () => read(k), set: (v) => { vars.set(k, String(v)); }, has: () => read(k) !== undefined, delete: () => { vars.set(k, undefined); }, ...(fixed(k) ? { quiet: true, pure: true } : {}) };
     },
   });
 }
