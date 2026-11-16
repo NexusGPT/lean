@@ -138,3 +138,7 @@ that is the admitted package's own methods and what their drives made or passed 
 function of the unit that only a bound value holds (a callback the unit passed into the package, which keeps it); a
 check for it is in progress (machine 1 out/callback-closure-wip.diff), not in this commit.
 Case count on useSettingsForm: off 2 cases, on 1 case; each kills 24 of 24 mutants, so the one case is not weaker.
+
+The sandboxed child reads every link from a node_modules folder to its install (exec/run.mjs workerReads, linkHops): a
+snapshot linked to a checkout linked to a store has a middle hop Node reads while it resolves a package.
+tests/new-unit-linked-install.mjs.

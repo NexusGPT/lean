@@ -2353,6 +2353,16 @@ export function treeOf(file) {
   for (;;) { if (fs.existsSync(path.join(d, '.git'))) return d; const up = path.dirname(d); if (up === d) break; d = up; }
   return findRoot(file);
 }
+// (lane m-hard-ask, design/new-unit-installed.md) every link on the way from a node_modules folder to its install: a
+// snapshot's `server/node_modules` links to the checkout's, which links to an install store. Node resolves a package
+// through each hop (its realpath walk reads every link), so a hop outside the read list made every package's resolution
+// ERR_ACCESS_DENIED in the child, and the installed package a fake; only the first and the last were read before.
+// LEAN_BREAK=new-unit-installed: the first and the last only, as before
+function linkHops(start) {
+  const out = []; let at = start;
+  for (let i = 0; i < 8; i++) { let to; try { to = fs.readlinkSync(at); } catch { break; } at = path.resolve(path.dirname(at), to); out.push(at); }
+  return out;
+}
 function workerReads(opts) {
   const read = new Set([leanSources]);
   for (const f of [opts.parent, opts.candidate]) if (f) read.add(treeOf(f));
@@ -2376,7 +2386,7 @@ function workerReads(opts) {
   const files = broken('hs-typed-world-reads') ? [] : [opts.parent, opts.candidate].filter(Boolean).map((f) => path.dirname(path.resolve(f)));
   for (const p of [...read, ...files]) {
     if (p === leanSources) continue;
-    for (let d = p; ; d = path.dirname(d)) { const nm = path.join(d, 'node_modules'); if (fs.existsSync(nm)) read.add(nm); if (path.dirname(d) === d) break; }
+    for (let d = p; ; d = path.dirname(d)) { const nm = path.join(d, 'node_modules'); if (fs.existsSync(nm)) { read.add(nm); if (!broken('new-unit-installed')) for (const hop of linkHops(nm)) read.add(hop); } if (path.dirname(d) === d) break; }
   }
   const out = new Set();
   for (const p of read) { out.add(p); try { out.add(fs.realpathSync(p)); } catch { /* a path that does not exist reads nothing */ } }
