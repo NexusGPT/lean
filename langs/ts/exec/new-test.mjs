@@ -471,7 +471,33 @@ function withAbsent(from, record) {
   // the test's own first line names them too: the checker's run of the file reads it there (harness/test_detect.py ABSENT_LINE)
   return specs.length ? { ...record, absent: specs, text: `// lean: absent at the checkout: ${JSON.stringify(specs)}\n${record.text}` } : record;
 }
-export function writeModuleTest({ candidate, sourceName = null, exports = [], faults = 0, inputs = 0 }) {
+// (lane m-tail-proof, design/run-held-standins.md) the module test's stand-ins are the modules lean's run held where the
+// unit's graph met them (run.mjs heldFrom: every bare specifier a loaded file imported that the environment answered),
+// none else: a module the run held and the test loads real runs code lean never ran (a workspace package's own imports,
+// its load-time work on lean's handles); one the test stands in for that the run loaded is a world lean never answered.
+// A builtin, the runner's own modules and a loader model (react) stay the runner's. The names each is imported by come
+// from the files that import it. `held` null (LEAN_BREAK=run-held-standins, or no run): the static reading, as before
+export function runHeldWorld(held, staticNames = new Map()) {
+  const out = new Map();
+  for (const [spec, files] of held ?? []) {
+    if (typeof spec !== 'string' || spec.startsWith('.') || isBuiltin(spec) || spec.startsWith('node:') || TEST_MODULES.has(spec) || TEST_MODULES.has(packageOf(spec)) || loaderModel(spec)) continue;
+    const names = new Set(staticNames.get(spec) ?? []);
+    for (const f of files ?? []) for (const n of importedNames(f, spec)) names.add(n);
+    out.set(spec, names);
+  }
+  return out;
+}
+function importedNames(file, spec) {
+  let text = null; try { text = fs.readFileSync(file, 'utf8'); } catch { return []; }
+  const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true), out = [];
+  for (const st of sf.statements) {
+    if (!ts.isImportDeclaration(st) || !ts.isStringLiteral(st.moduleSpecifier) || st.moduleSpecifier.text !== spec || st.importClause?.isTypeOnly) continue;
+    const nb = st.importClause?.namedBindings;
+    if (nb && ts.isNamedImports(nb)) for (const e of nb.elements) if (!e.isTypeOnly) out.push((e.propertyName ?? e.name).text);
+  }
+  return out;
+}
+export function writeModuleTest({ candidate, sourceName = null, exports = [], faults = 0, inputs = 0, held: runHeld = null }) {
   if (broken('hs-new-module-test')) return null;
   const cover = (reason) => ({ kind: 'new:coverage', phase: 'test', reason });
   if (!inputs || faults) return cover(`no test of the module: its evaluation threw on ${faults} of ${inputs} seeded evaluations`);
@@ -496,6 +522,7 @@ export function writeModuleTest({ candidate, sourceName = null, exports = [], fa
   const typed = /\.[cm]?tsx?$/.test(place.file), world = moduleLoadWorld(candidate), D = dialect === 'jest' ? 'jest' : 'vi';
   world.globals = [...world.globals, ...globalObjectLoads(candidate, place.file, dialect).filter((n) => !world.globals.includes(n))]; // (lane q-runner, design/global-object-names.md)
   for (const [spec, names] of world.held) if (!world.lacking.has(spec)) world.lacking.set(spec, names); // (lane q-runner, design/held-undeclared.md)
+  if (Array.isArray(runHeld) && !broken('run-held-standins')) world.lacking = runHeldWorld(runHeld, world.lacking); // (lane m-tail-proof) the run's held set
   const held = [...loadPreamble(world.globals, dialect, place.importFrom, typed), ...[...world.lacking].sort(([a], [b]) => (a < b ? -1 : 1)).map(([spec, names]) => handleStub(spec, names, new Set(), D, typed, false, [], true))];
   const text = dialect === 'jest' && !broken('hs-new-code-decide-jest-module-import')
     ? [...(header ? [header.line] : []), `import { describe, it, expect${held.length ? ', jest' : ''} } from '@jest/globals';`, ...(held.length ? ['', ...held, `const m = require('${place.importFrom}');`] : [`import * as m from '${place.importFrom}';`]), '',
