@@ -3371,6 +3371,11 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
       ...(header ? { environment: { kind: header.kind, from: header.from, docblock: true } } : {}), // (lane hs-test-environment) the kind the test states for itself, and where lean read it
       ...(kept.some((c) => c.unreadBindings?.length) ? { unreadBindings: [...new Map(kept.flatMap((c) => c.unreadBindings ?? []).map((b) => [`${b.entry}\u0000${b.at}`, b])).values()] } : {}), /* (lane m-speed, design/load-binding-readers.md) each load-time binding a world read set that a kept case's admission rests on: none of its readers ran in that case */
       ...(location ? { location } : {}), /* (lane hs-own-location) the values printed as a place under the runner, and those under lean's run folder no place of the repository holds */ text };
+    // (lane m-speed, design/verdict-first.md) a unit whose share cut its mutant loop or its survivor search keeps its verdict
+    // and test; the record names what the cut left: the statements no kill reached ('completed': no mutant run on it,
+    // 'unseparated': its mutants ran, none killed), each one only a kill would have made 'witnessed', and the cases only a
+    // kill would have kept are not in the test
+    { const cut = [kills?.budget, told?.summary?.stop].find((x) => /mutants not scored: budget/.test(String(x ?? ''))); if (cut && behaviourRecord?.statements.length) { const t = statementTable(behaviourRecord, { kept, mutants: kills?.planted ?? null }); record.budgetCut = { note: 'mutants not scored: budget', by: String(cut).slice(0, 200), statements: (Array.isArray(t) ? t : t?.statements ?? []).filter((x) => x.status === 'completed' || x.status === 'unseparated').map((x) => ({ line: x.line, status: x.status })) }; } }
     // (the lead, design/reach-gates.md "the bar") a statement some draw completed and no kept case completes (`missed`: the
     // draw's world answers are ones no test can restate) is reported beside the test, as a statement no input completes is
     // (`unreached`, lane w9et): the record's `statements.missed` names its lines. Held against the test, every answer

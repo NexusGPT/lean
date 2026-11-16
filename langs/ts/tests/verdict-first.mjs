@@ -39,6 +39,8 @@ console.log(`exit ${p.status}; stop ${JSON.stringify(rep?.stop ?? null)}; heavy 
 ok(!!heavy && heavy.verdict === 'NEW' && !String(heavy.coverage ?? '').startsWith('skipped'), `heavy, the costly first unit, has its verdict (${heavy?.verdict} ${heavy?.coverage})`);
 ok(!!light && light.verdict === 'NEW' && !String(light.coverage ?? '').startsWith('skipped'), `light, after it, has its verdict, not skipped for the budget (${light?.verdict} ${light?.coverage})`);
 ok(/mutants not scored: budget/.test(`${hm?.budget ?? ''} ${hm?.searched?.stop ?? ''}`), `heavy's record says its mutant work was cut for the budget (${JSON.stringify({ budget: hm?.budget ?? null, searched: hm?.searched?.stop ?? null })})`);
+const cut = (heavy?.records ?? []).find((x) => x.kind === 'new:proposed-test')?.budgetCut ?? null;
+ok(!!cut && cut.note === 'mutants not scored: budget' && Array.isArray(cut.statements) && cut.statements.length >= 1, `heavy's record names what the cut left: ${JSON.stringify(cut)}`);
 fs.rmSync(tmp, { recursive: true, force: true });
 if (failed) { console.log(`verdict-first: ${failed} of ${checks} check(s) failed`); process.exit(1); }
 console.log(`verdict-first: ${checks} checks pass`);

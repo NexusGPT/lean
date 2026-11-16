@@ -28,12 +28,27 @@ One pass, not two: a unit's cases live in its child only, so a second pass would
 share is recomputed at each unit's start, so a unit that ends early leaves its time to the ones after it. It is not
 smallest-cost-first: an early unit still has the larger share.
 
+## What a unit cut by its share loses, exactly
+Its verdict and its written test are kept; what the cut costs is only what kills give:
+- the cases that only a killed mutant would have kept (selectCases keeps each kill's first killer);
+- 'witnessed' on statements that only a kill shows.
+
+The row's record says so: `budgetCut` holds the note "mutants not scored: budget", what cut it (the mutant loop's share,
+or the survivor search's stop at the share), and each statement left 'completed' (no mutant ran on it) or
+'unseparated' (its mutants ran, none killed) for that reason.
+
+## What the share bounds
+Only the discretionary phases: the mutant loop and the survivor search, which spends what the loop leaves. Verdict work
+is never cut by it: the draws, the reach walk and its resume, the test's writing and its runner check. The input search,
+whose inputs become the test's cases, keeps its own bound (SEARCH_SHARE of the unit's seconds) as before.
+
 ## Switch
 LEAN_BREAK=verdict-first: no share, KILL_MS for every unit, as before.
 
 ## Proof
 - tests/verdict-first.mjs: a pull request adds a costly unit first (`heavy`: its mutants survive, the survivor search
   takes the loop's whole clock) and a cheap one (`light`) under a 60 s CPU budget.
-  - With the switch on, both get their verdict, and heavy's record says its mutant work was cut for the budget.
+  - With the switch on, both get their verdict; heavy's record says its mutant work was cut for the budget and names
+    the statements the cut left (budgetCut).
   - Under --break, light is skipped:budget.
 - three.js#34402 at 3780: see the dossier.
