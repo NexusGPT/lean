@@ -227,7 +227,8 @@ function computingGlobals(ctx) {
   computingNames ??= Object.getOwnPropertyNames(globalThis).filter((n) => !HOST_GLOBALS_OUT.has(n) && !n.startsWith('on') && !n.startsWith('__') && /^[A-Za-z_$][\w$]*$/.test(n));
   for (const n of computingNames) { if (have.has(n)) continue; let v; try { v = globalThis[n]; } catch { continue; } if (v === undefined) continue; try { g[n] = v; } catch { /* a name the context refuses */ } }
 }
-const installedMisses = new Set(); // (m-hard-ask) a package the install does not admit, per package folder: asked once per run // specifier -> the package folder its linked code lives in
+const installedMisses = new Set();
+const esmTexts = new Map(), esmCode = new Map(); // (m-hard-ask) an installed ES file's text and compiled code, per process (installedEsm) // (m-hard-ask) a package the install does not admit, per package folder: asked once per run // specifier -> the package folder its linked code lives in
 const packageDirOf = (file) => { for (let d = path.dirname(path.resolve(file)); ; d = path.dirname(d)) { if (fs.existsSync(path.join(d, 'package.json'))) return d; if (path.dirname(d) === d) return path.dirname(path.resolve(file)); } };
 // (lane m-hard-ask) the linked specifiers to refuse after a load failed: those whose package folder a frame of the error's
 // stack names, innermost first (the module that threw: an installed package reading a global the sandbox lacks); every
@@ -901,13 +902,15 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
   function installedEsm(file) {
     if (esmModules.has(file)) return esmModules.get(file);
     if (!/[\\/]node_modules[\\/]/.test(file)) throw new EsmRefused(`${file} is not installed`);
-    const text = fs.readFileSync(file, 'utf8');
+    const text = esmTexts.get(file) ?? fs.readFileSync(file, 'utf8'); esmTexts.set(file, text); // the install is a fixed input of the run: read once per process
     esmState.files++; esmState.bytes += text.length;
     if (esmState.files > 1500 || esmState.bytes > 24 * 1024 * 1024) throw new EsmRefused('the ES module load reaches more than 1500 files or 24 MB');
-    const mod = new vm.SourceTextModule(text.replace(/^#!.*/, ''), { context: host.ctx, identifier: file, initializeImportMeta(meta) { meta.url = pathToFileURL(file).href; }, importModuleDynamically() { throw new EsmRefused(`a dynamic import in ${path.basename(file)}`); } });
+    const code = esmCode.get(file); // (m-hard-ask) V8's compiled code of the file from its first load in this process: each load evaluates it in its own context, only the compile is not repeated
+    const mod = new vm.SourceTextModule(text.replace(/^#!.*/, ''), { ...(code ? { cachedData: code } : {}), context: host.ctx, identifier: file, initializeImportMeta(meta) { meta.url = pathToFileURL(file).href; }, importModuleDynamically() { throw new EsmRefused(`a dynamic import in ${path.basename(file)}`); } });
     if (typeof mod.hasTopLevelAwait === 'function' && mod.hasTopLevelAwait()) throw new EsmRefused(`top-level await in ${path.basename(file)}`);
     { const at = outsideAtLoad(text, file); if (at) throw new EsmRefused(`it reads ${at} at load (${HOST_GLOBALS_OUT.get(at)})`); }
     mod.leanInstalledEsm = true;
+    if (!code && !broken('installed-esm-code-cache')) { try { esmCode.set(file, mod.createCachedData()); } catch { /* no cache for this one */ } }
     esmModules.set(file, mod);
     return mod;
   }

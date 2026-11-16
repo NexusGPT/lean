@@ -908,6 +908,7 @@ export const MECHANISMS = {
   'literal-depth': 'common.mjs literalMethod/literalMethodPath + exec/run.mjs literalMethodCapture: a method of an object literal a call is handed (`make({ build(n) {...} })`, `createRenderer({ createFragment() {...} })`) is no unit, so its edits are the deferred unit\'s ASK `unassigned:object-literal member`, as before',
   'node-timer-handles': 'exec/run.mjs nodeTimer/timerId: the sandbox timers answer the browser\'s number under a node test environment too (lane q-world-tests, design/node-timer-handles.md)',
   'call-answers-first': 'exec/run.mjs worldListsOf and observe callEndAt: the world lists the searches move are the latest answered first, the drives\' after the call among them (lane m-hard-ask, design/call-answers-first.md)',
+  'installed-esm-code-cache': 'exec/new-unit.mjs installedEsm: an installed ES file is compiled from its text on every load, as before (lane m-hard-ask, design/new-unit-installed.md)',
   'new-unit-installed': 'exec/new-unit.mjs installedReal: every declared package is the recording fake on the new-unit path, the install never read (lane m-hard-ask, design/new-unit-installed.md)',
   // lane m-speed (design/reach-steps-once.md; tests/reach-steps-once.mjs)
   'reach-steps-once': 'reach.mjs close/onceSteps/addMember membered + stepsOff: every step of every owner\'s list applied (repeats and `carriedAt` once every class is carried included), each member\'s overrides scanned at each call and the switches read at each step, as before (lane m-speed, design/reach-steps-once.md)',

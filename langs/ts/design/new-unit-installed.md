@@ -196,3 +196,6 @@ rows on the handle premise with the switch off and states the new expectation wi
 
 The written test names each variable its cases read unset: "// ran with NAME unset, as the repository's test configuration
 leaves it", and the proposed-test record lists them (envUnset).
+
+An installed ES file's text and compiled code are kept per process (installedEsm; LEAN_BREAK=installed-esm-code-cache):
+measured on cline#13974 resolveTraceSamplingKey, 305 s user against 367 s, the row the same.
