@@ -97,3 +97,9 @@ follows too.
 
 Check: tests/new-unit-workspace.mjs (a git checkout with a workspace member linked into node_modules): 3 checks pass;
 on c1f32b1523 the written test failed under lean's runner model ("expected {} to equal "mid""); --break: 1 fails.
+
+A workspace source can meet a fake (a plugin that patches a real package's prototype, when the plugin is not
+installed): its evaluation throws. Measured on n8n#42094 assistantConfirmation.ts with 8e12ef503c: NEW became ASK
+("...optional(...).openapi is not a function"). A load whose evaluation throws, with a linked workspace source, marks
+those specifiers refused and evaluates again (one pass): the package is the recording fake, as before the rule.
+tests/new-unit-workspace.mjs check 4.

@@ -184,6 +184,10 @@ let activeSide = null;
 const sideOf = (abs) => { const real = realOfSide(abs); return real ? { real, copy: abs } : null; };
 // source paths use TypeScript resolution; Node supplies errors for unresolved runtime specifiers
 // whether a folder above `from` holds an install (node_modules) and the source file `file` (resolveModule's workspace link)
+// (lane m-hard-ask) the workspace sources this load linked (resolveModule), and the specifiers whose source a load could
+// not evaluate: one that throws at evaluation (its code meets a fake: a plugin that patches a real package's prototype)
+// is the recording fake again, as before the rule, on the next pass and for every later load of this process
+const linkedUsed = new Set(), linkedRefused = new Set();
 function linkedSource(from, file) {
   const target = path.resolve(file);
   for (let dir = path.dirname(path.resolve(from)); ; dir = path.dirname(dir)) {
@@ -217,7 +221,7 @@ function resolveModule(specifier, from, options) {
   // install (a node_modules) and the source: the package manager's link, so the runner loads the same source. The compiler
   // marks such a link external when it reads it through node_modules, and the nearest project folder of a workspace
   // member holds no node_modules of its own: the rule below misses both. LEAN_BREAK=new-unit-installed: as before
-  if (!broken('new-unit-installed') && found && !specifier.startsWith('.') && !path.isAbsolute(specifier) && !/[\\/]node_modules[\\/]/.test(found.resolvedFileName) && !/\.d\.[mc]?ts$/.test(found.resolvedFileName) && fs.existsSync(found.resolvedFileName) && linkedSource(from, found.resolvedFileName)) return { file: found.resolvedFileName };
+  if (!broken('new-unit-installed') && found && !specifier.startsWith('.') && !path.isAbsolute(specifier) && !/[\\/]node_modules[\\/]/.test(found.resolvedFileName) && !/\.d\.[mc]?ts$/.test(found.resolvedFileName) && fs.existsSync(found.resolvedFileName) && !linkedRefused.has(specifier) && linkedSource(from, found.resolvedFileName)) { linkedUsed.add(specifier); return { file: found.resolvedFileName }; }
   if (!broken('lead-workspace-run') && found && !found.isExternalLibraryImport && !specifier.startsWith('.') && !path.isAbsolute(specifier)
     && !/[\\/]node_modules[\\/]/.test(found.resolvedFileName) && !/\.d\.[mc]?ts$/.test(found.resolvedFileName) && fs.existsSync(found.resolvedFileName)) {
     // the file the project's own resolution names (a workspace entry, a tsconfig path onto a package's source: n8n-workflow -> packages/workflow/src/index.ts,
@@ -965,7 +969,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
   // a value a test restates at load (new-unit.mjs loadAsk). LEAN_BREAK=w9do-load-answers: none kept, as before
   env.loadAnswers = broken('w9do-load-answers') ? null : [];
   const retry = (name) => { g[name] = hostGlobal(name); cache.clear(); edges.length = 0; env.trace.length = traceMark; env.pending.length = pendingMark; if (env.loadAnswers) env.loadAnswers.length = 0; };
-  env.loading = true;
+  env.loading = true; linkedUsed.clear();
   let phase = 'link';
   try {
     for (let pass = 0; ; pass++) { // one pass per free name the world answers (FREE_PASSES at most), as run.mjs loadDefining
@@ -986,7 +990,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
     }
     let evaluation;
     try { evaluation = mod.evaluate({ timeout: ms }); if (!mod.leanAwaitFlag) await evaluation; }
-    catch (error) { const free = pass < FREE_PASSES ? freeNameOf(error) : null; if (free) { retry(free); continue; } throw error; }
+    catch (error) { const free = pass < FREE_PASSES ? freeNameOf(error) : null; if (free) { retry(free); continue; } if (linkedUsed.size && pass < FREE_PASSES) { for (const sp of linkedUsed) linkedRefused.add(sp); linkedUsed.clear(); cache.clear(); edges.length = 0; env.trace.length = traceMark; env.pending.length = pendingMark; if (env.loadAnswers) env.loadAnswers.length = 0; continue; } throw error; }
     let body = null; // a body that awaits at its top level: 'pending' (it waits on the world still), or the error it rejected with after its first await
     if (mod.leanAwaitFlag) {
       let state = 0, failure;
