@@ -55,7 +55,7 @@ import { changeInHanded, quietInput } from './drives.mjs'; // (lane w9bf) a chan
 import { netMode, netFlags, denyNetwork, networkDenied, deniedAttempts, sandboxEntry } from './net-deny.mjs';
 import { currentSandboxList, applyList, guardSpawn, spawnRefusals } from './sandbox-list.mjs';
 import { factMarks, factHook } from './callee-trace.mjs'; // the per-callee fact's record: every call site of the pair's files (lane w8e, callee-facts.mjs)
-import { noteSource } from './called.mjs';
+import { noteSource, testStandIns } from './called.mjs';
 import { readMarks } from './hunk-proposals.mjs';
 import { searchPlan, branchMarks, valueMarks, meetMarks, MEET_TIER, meetHeld, meetReceiver, keyedHeld, meetPairOf, absorbPairOf, flagPairsOf, boundaryPairsOf, worldMeetChanges, worldListChanges, elementOf, fieldOf, unblockChanges, guardOffChanges, classChanges, conversionChanges, seenValue, outcomeOf, searchInputs, searchWorld, worldText, applyRecipe, changesOf, recipeText, changedLines, SEARCH_SHARE, REACH_CEILING, TURNS_CEILING, shapeRepairChanges } from './search.mjs';
 import { keepDifference, WITNESS_SITES, WITNESS_SHARE } from './sites.mjs';
@@ -1343,7 +1343,7 @@ export function sandbox(env, root) {
       if (spec === 'react/jsx-runtime' || spec === 'react/jsx-dev-runtime') return jsxRuntimeFor(env); // an element is a value tree, by React's rules for children
       const mapped = repositoryModule(abs, spec, insideRoot, env.environment); // the repository's own map (a `paths` alias, a package.json `imports` entry, the test configuration's alias) to a file of the repository is code, loaded like a relative import (exec/repo-map.mjs; lanes w9cp, w9cy)
       if (mapped?.reason) (env.repositoryRows ??= new Map()).set(`module:${spec}`, { module: spec, faked: mapped.reason });
-      if (mapped?.file && mapped.via !== 'paths' && mapped.via !== 'imports') env.environmentDid?.aliased.add(spec); // (lane w9cy) an alias the test configuration declares
+      if (mapped?.file && mapped.via !== 'paths' && mapped.via !== 'imports') { env.environmentDid?.aliased.add(spec); testStandIns.set(spec, path.relative(root || path.dirname(mapped.file), mapped.file)); } // (lane m-hard-survivors) the stand-in's file, for the record // (lane w9cy) an alias the test configuration declares
       if (mapped?.file && loadOrEnvironment(spec, aliased(mapped.file), out)) return out.exports; // (lane w9g11) an alias to the side's module reads the side's copy
       return decoratedModule(env, spec) ?? env.module(spec); // packages, builtins, aliases that leave the package or resolve to nothing the tree holds: the environment (a package of the decorator table answers its listed exports by their rows)
     };

@@ -20,3 +20,12 @@ line and is left out; a package or builtin frame keeps its line.
 
 Soundness: no verdict path reads `thrownAt` or the wording (gapReason is the reason text only). No existing test's
 expected text quotes "first:" (grep of tests/ for `threw before it (first:` and `left before it (first:`: none).
+
+## A test configuration's stand-in (added 16 Nov)
+
+When the first error is a call or construction of an import the module does not export (`x_1.name is not a function`,
+`is not a constructor`) and the loader took that module from the test configuration's alias (run.mjs records the
+specifier and file in called.mjs testStandIns), the "first:" text adds "the test configuration's stand-in for <spec> has
+no export <name>: <file>". The specifier is read from the file's own import of the name. The stop is the repository's
+own: its test runner gives that stub too, so no repair is made there (a callable handle would override the stub and the
+written test would fail in the repository's runner). Test `tests/thrown-record-stand-in.mjs`; under LEAN_BREAK=thrown-record.

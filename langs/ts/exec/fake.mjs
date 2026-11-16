@@ -29,7 +29,7 @@ export function behaviouralFake(env, specifier) { return BEHAVIOURAL ? behaviour
 // every global the behavioural fakes hold, by name: the sandbox's globals take them over its own (exec/run.mjs sandbox)
 export function behaviouralGlobals(env) { return BEHAVIOURAL ? behavioural.globalsOf(env) : {}; }
 import { libraryFake, libraryTypeFake } from './fakes/lib/index.mjs';
-import { callsMember } from './called.mjs';
+import { callsMember, compiledSource, testStandIns } from './called.mjs';
 import { broken } from '../break.mjs';
 
 export class BudgetError extends Error {}
@@ -972,6 +972,19 @@ function messageOf(v) {
 // `node:` module or an engine frame with no file; `package`: under node_modules; `repository`: any other file). Never
 // enumerable on the rendered error, so no observation, comparison or written test reads it
 const LEAN_DIR = (() => { try { return path.dirname(path.dirname(fileURLToPath(import.meta.url))); } catch { return null; } })();
+// (lane m-hard-survivors, design/thrown-record.md) a call or construction of an import the module does not export, where the
+// module is the test configuration's stand-in (called.mjs testStandIns): `binding_1.name is not a function`, the binding's
+// specifier read from the file's own import of the name (called.mjs keeps the source text): "the test configuration's stand-in for <spec>
+// has no export <name>: <file>". Under LEAN_BREAK=thrown-record with the rest of the record
+const standInOf = (at) => {
+  const m = /(?:\(0 , )?([A-Za-z_$][\w$]*)\.([A-Za-z_$][\w$]*)\)? is not a (?:function|constructor)/.exec(String(at?.message ?? '')); if (!m || !at.file) return null;
+  const src = compiledSource(path.isAbsolute(at.file) ? at.file : path.resolve(at.file)); if (!src) return null;
+  let spec = null; // the import that binds the name: `import { name } from 'spec'` (or `name as x`), else a namespace import compiled to the binding
+  for (const im of src.matchAll(/import\s+(?:type\s+)?\{([^}]*)\}\s*from\s*['"]([^'"]+)['"]/g)) if (im[1].split(',').some((x) => x.trim().split(/\s+as\s+/)[0].trim() === m[2])) { spec = im[2]; break; }
+  if (!spec) for (const im of src.matchAll(/import\s+\*\s+as\s+([A-Za-z_$][\w$]*)\s+from\s*['"]([^'"]+)['"]/g)) if (m[1] === im[1] || m[1] === `${im[1]}_1`) { spec = im[2]; break; }
+  if (!spec || !testStandIns.has(spec)) return null;
+  return `the test configuration's stand-in for ${spec} has no export ${m[2]}: ${testStandIns.get(spec)}`;
+};
 function thrownAt(e) {
   let stack; try { stack = typeof e.stack === 'string' ? e.stack : null; } catch { stack = null; }
   const message = (() => { try { const m = e.message; return typeof m === 'string' ? m.slice(0, 160) : undefined; } catch { return undefined; } })();
@@ -982,7 +995,7 @@ function thrownAt(e) {
     if (LEAN_DIR && file.startsWith(LEAN_DIR + '/')) continue; // lean's own frame: the harness, not the program
     const kind = /^node:/.test(file) || !file.includes('/') ? 'builtin' : /\/node_modules\//.test(file) ? 'package' : 'repository';
     let rel = file; try { const cwd = process.cwd(); if (file.startsWith(cwd + '/')) rel = file.slice(cwd.length + 1); } catch { rel = file; }
-    return { message, file: rel, line: Number(m[2]), kind };
+    const at = { message, file: rel, line: Number(m[2]), kind }; if (!broken('thrown-record')) { const st = standInOf({ ...at, file }); if (st) at.standIn = st; } return at;
   }
   return { message };
 }
