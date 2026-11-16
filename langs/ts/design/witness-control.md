@@ -32,3 +32,19 @@ nodejs#66159~h1 and ~h3 under the per-context guard chain had the same witness a
     from itself";
   - a real change gives WITNESS with a clean control;
   - --break fails both.
+
+## Second step (2026-11-16 evening)
+- **An inconclusive replay is named, and its witness is kept.** Checkmate 3975~c1: the control read the run's own
+  earlier stop (input 9 had passed the allocation bound) as the replay's, so every replay looked inconclusive and the
+  witness was lost. Each replay now starts with no stop of its own. An inconclusive control is listed in
+  witnessControl.inconclusive (input, why), and its witness is kept with a note. Only a replay that differs drops a
+  witness. On today's lean, 3975~c1 is WITNESS with a clean control.
+- **The programs path (exec/programs.mjs).** The program that diverged, once reduced, is run twice more on fresh
+  instances of both versions. A side whose two runs differ, or a divergence at another command, makes the programs
+  stage ASK ("the same version differs from itself on program p"), and the draws then decide the unit. A replay that
+  cannot run is named inconclusive. The witness carries `control`.
+- **Tests** (tests/witness-control.mjs, now 4 checks):
+  - after an earlier input's allocation stop, the control is clean (red at 2653462a1f);
+  - a class method whose versions differ only by state the loads carry: the programs stage reads "differs from itself"
+    and there is no WITNESS (red at 2653462a1f).
+- **Still not covered:** the module unit path, races, environment programs, front-end renders.

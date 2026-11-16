@@ -3804,7 +3804,7 @@ async function runPairOnce(opts) {
     if (programRun.verdict === 'WITNESS') {
       const mine = programRun.program.some((c) => c.method === member);
       bound.programs.divergence = { method: programRun.divergence.method, commands: programRun.program.length, program: programRun.program, mine };
-      if (mine) return { verdict: 'WITNESS', unit, witnesses: [{ record: programRun.record, input: `program ${programRun.programIndex}`, program: programRun.program, args: programRun.program.map((c) => c.args), parent: programRun.divergence.parent, candidate: programRun.divergence.candidate, where: { ...programRun.divergence.where, command: programRun.divergence.command, method: programRun.divergence.method } }, ...diffs], bound, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } };
+      if (mine) return { verdict: 'WITNESS', unit, witnesses: [{ ...(programRun.control ? { control: programRun.control } : {}), record: programRun.record, input: `program ${programRun.programIndex}`, program: programRun.program, args: programRun.program.map((c) => c.args), parent: programRun.divergence.parent, candidate: programRun.divergence.candidate, where: { ...programRun.divergence.where, command: programRun.divergence.command, method: programRun.divergence.method } }, ...diffs], bound, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } };
     }
   }
   // races (design/schedules.md): an async unit called twice, the second call arriving while the first is pending, every
@@ -3833,15 +3833,19 @@ async function runPairOnce(opts) {
       if (typeof d.input !== 'number') { d.control = 'not replayable'; continue; }
       if (clean >= 3 && !noLine(d)) { d.control = 'unchecked'; continue; }
       const runs = [];
+      harnessAsk = null; // a stop an earlier input left (the run's harnessAsk) is not this replay's: each replay reads its own
       for (let k = 0; k < 2; k++) { const s = await mountSides(d.input, null, null, undefined, true); if (harnessAsk) break; runs.push(await observeBoth(s, false)); }
-      if (harnessAsk || runs.length < 2) { harnessAsk = was; d.control = 'inconclusive'; continue; }
+      if (harnessAsk || runs.length < 2) { d.controlWhy = String(harnessAsk ?? 'fewer than two replays').slice(0, 300); harnessAsk = was; d.control = 'inconclusive'; continue; }
       const differs = ['parent', 'candidate'].filter((nm, x) => JSON.stringify(runs[0][x]) !== JSON.stringify(runs[1][x]));
+      harnessAsk = was;
       if (differs.length) { d.control = 'self-differs'; d.selfDiffers = differs; self.push(d); } else { d.control = 'clean'; if (!noLine(d)) clean++; }
     }
     harnessAsk = was;
-    const held = diffs.filter((d) => d.control === 'clean' || (d.control !== 'self-differs' && !noLine(d)));
-    for (const d of held) if (noLine(d)) d.note = 'the witnessing input ran no changed statement; replayed twice on each version, neither differed from itself';
-    bound.witnessControl = { witnesses: diffs.length, held: held.length, selfDiffers: self.map((d) => ({ input: d.input, sides: d.selfDiffers })), noChangedLine: diffs.filter(noLine).length, unchecked: diffs.filter((d) => d.control === 'unchecked' || d.control === 'not replayable' || d.control === 'inconclusive').length };
+    // an inconclusive control (the replay could not run: a stop of its own) is named and the witness kept: only a replay
+    // that differs drops one
+    const held = diffs.filter((d) => d.control === 'clean' || d.control === 'inconclusive' || (d.control !== 'self-differs' && !noLine(d)));
+    for (const d of held) if (d.control === 'inconclusive') d.note = `the control could not replay this input: ${d.controlWhy}`; else if (noLine(d)) d.note = 'the witnessing input ran no changed statement; replayed twice on each version, neither differed from itself';
+    bound.witnessControl = { witnesses: diffs.length, held: held.length, selfDiffers: self.map((d) => ({ input: d.input, sides: d.selfDiffers })), noChangedLine: diffs.filter(noLine).length, unchecked: diffs.filter((d) => d.control === 'unchecked' || d.control === 'not replayable').length, inconclusive: diffs.filter((d) => d.control === 'inconclusive').map((d) => ({ input: d.input, why: d.controlWhy })) };
     if (!held.length) {
       const d = self[0];
       return { verdict: 'ASK', unit, reason: d ? `harness: the same version differs from itself on input ${d.input} (the ${d.selfDiffers.join(' and the ')}, replayed twice on fresh environments): not a witness` : 'harness: no witness held: every witnessing input ran no changed statement and could not be replayed', bound };

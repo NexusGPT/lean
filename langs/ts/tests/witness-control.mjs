@@ -23,6 +23,17 @@ const plain = (line) => `export function tally(x: number): number {\n  ${line}\n
 const real = run('real', plain('const y = x * 1;'), plain('const y = x * 2;'));
 const control = real?.certificate?.lanes?.B?.bound?.witnessControl ?? null;
 ok(real?.verdict === 'WITNESS' && control?.held >= 1 && control?.selfDiffers?.length === 0, `a real change with no carried state: WITNESS, its control clean (${real?.verdict}; held ${control?.held}, self-differs ${control?.selfDiffers?.length})`);
+// a stop an earlier input left (an allocation past the bound) is not the replay's: the control of a later witness is clean
+// (2653462a1f read the run's stop as the replay's and called the control inconclusive)
+const stopped = (k) => `export function scale(x: number, k = ${k}): number {\n  if (x > 1000) return Array.from({ length: x }).length;\n  return x * k;\n}\n`;
+const sr = (() => { fs.writeFileSync(path.join(dir, 'st-p.ts'), stopped(1)); fs.writeFileSync(path.join(dir, 'st-c.ts'), stopped(2)); const out = path.join(dir, 'st.json'); spawnSync(process.execPath, [path.join(here, '..', 'check.mjs'), '--parent', path.join(dir, 'st-p.ts'), '--candidate', path.join(dir, 'st-c.ts'), '--unit', 'scale', '--n', '30', '--seed', '1', '--dafny-seconds', '5', '--lane', 'b', '--out', out], { env, cwd: dir, encoding: 'utf8', timeout: 300000 }); try { return JSON.parse(fs.readFileSync(out, 'utf8')); } catch { return null; } })();
+const sc = sr?.certificate?.lanes?.B?.bound?.witnessControl ?? null;
+ok(sr?.verdict === 'WITNESS' && sc?.held >= 1 && sc?.unchecked === 0 && Array.isArray(sc?.inconclusive) && sc.inconclusive.length === 0, `after an earlier input's allocation stop, the witness's control is clean, not inconclusive (${sr?.verdict}; ${JSON.stringify(sc)})`);
+// the programs path: a class whose method's two versions do the same, apart from a count kept on the host's Array
+const cls = (line) => `export class Box {\n  tally(x: number): number {\n    const box = Array as unknown as { seen?: number };\n    box.seen = (box.seen ?? 0) + 1;\n    ${line}\n    return y + box.seen;\n  }\n  peek(): number { return 1; }\n}\n`;
+const pr = (() => { fs.writeFileSync(path.join(dir, 'cl-p.ts'), cls('const y = x * 1;')); fs.writeFileSync(path.join(dir, 'cl-c.ts'), cls('const y = x + 0;')); const out = path.join(dir, 'cl.json'); spawnSync(process.execPath, [path.join(here, '..', 'check.mjs'), '--parent', path.join(dir, 'cl-p.ts'), '--candidate', path.join(dir, 'cl-c.ts'), '--unit', 'Box.tally', '--n', '10', '--seed', '1', '--dafny-seconds', '5', '--lane', 'b', '--out', out], { env, cwd: dir, encoding: 'utf8', timeout: 300000 }); try { return JSON.parse(fs.readFileSync(out, 'utf8')); } catch { return null; } })();
+const pb = pr?.certificate?.lanes?.B ?? {};
+ok(pr && pr.verdict !== 'WITNESS' && /differs from itself on program/.test(String(pb.bound?.programs?.ask ?? '')), `a class method that differs only by state the loads carry: the programs stage reads "differs from itself", no WITNESS (${pr?.verdict}; programs: ${String(pb.bound?.programs?.ask ?? pb.reason ?? '').slice(0, 120)})`);
 fs.rmSync(dir, { recursive: true, force: true });
 if (failed) { console.log(`witness-control: ${failed} of ${checks} check(s) failed`); process.exit(1); }
 console.log(`witness-control: ${checks} checks pass`);
