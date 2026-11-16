@@ -194,8 +194,12 @@ export async function supervise(dir, { command, args, timeoutMs, env = process.e
     child.once('exit', (code, signal) => { clear(); resolve({ state: timedOut ? 'timeout' : code === 0 ? (broken('hs-unanswered') ? 'incomplete-artifact' : 'unanswered') : 'crash', exit: code, signal, ...(stopped ?? {}) }); });
   });
   fs.closeSync(stdout); fs.closeSync(stderr);
-  atomicJSON(path.join(dir, 'worker-exit.json'), outcome);
   const err = fs.readFileSync(path.join(dir, 'worker.stderr.log'), 'utf8');
+  // (lane m-speed, design/memory-stop.md) a worker the engine stopped at its heap limit (SIGABRT with V8's 'Allocation
+  // failed - JavaScript heap out of memory'): state `memory`, so every task it left reads failed:memory, not failed:crash.
+  // LEAN_BREAK=memory-stop: crash, as before
+  if (outcome.state === 'crash' && !broken('memory-stop') && outcome.signal === 'SIGABRT' && /Allocation failed - JavaScript heap out of memory/.test(err.slice(-20000))) { outcome.state = 'memory'; outcome.reason = `stopped on memory: the lean worker passed its heap limit (${(err.split('\n').find((l) => /FATAL ERROR/.test(l)) ?? '').trim().slice(0, 200)})`; }
+  atomicJSON(path.join(dir, 'worker-exit.json'), outcome);
   if (err) process.stderr.write(err);
   if (outcome.exit !== 0) console.error(`lean worker: ${outcome.state}; exit ${outcome.exit ?? 'none'}; signal ${outcome.signal ?? 'none'}; ${dir}`);
   return reconcileTasks(dir, outcome);

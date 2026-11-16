@@ -1044,11 +1044,18 @@ export async function scriptCases({ abs, options, ms, sources, seed, runs = SCRI
 // why the new unit's runner gave no result (lane w9bb): the bound lean stopped it at, with what that budget is made of, the
 // CPU and wall time spent and the load; else its exit and the last words of its stderr (a heap's FATAL ERROR, an uncaught
 // error), never an empty `exited 1:`. LEAN_BREAK=w9bb-runner-reason: the spawn's own message and the stdout, as before
+// (lane m-speed, design/memory-stop.md) a runner child the engine stopped at its heap limit: V8's fatal report ends
+// 'Allocation failed - JavaScript heap out of memory' (the same words on Node 20.19, 22.22 and 24.22 whatever came first:
+// reached heap limit, ineffective mark-compacts, invalid table size) and the process aborts (SIGABRT). The unit ends ASK
+// under that name, never a runner's exit of the code. LEAN_BREAK=memory-stop: the exit and its last words, as before
+export const HEAP_EXHAUSTED = /Allocation failed - JavaScript heap out of memory/;
+const memoryStopOf = (signal, status, stderr) => (!broken('memory-stop') && (signal === 'SIGABRT' || status === 134) && HEAP_EXHAUSTED.test(String(stderr ?? '')) ? String(stderr).split('\n').find((l) => /FATAL ERROR/.test(l))?.trim().slice(0, 200) ?? 'JavaScript heap out of memory' : null);
 export function runnerReason(child, { n, ms, seconds }) {
   if (broken('w9bb-runner-reason')) return child.stop ? 'spawnSync ' + process.execPath + ' ETIMEDOUT' : child.error?.message ?? `candidate runner exited ${child.status}: ${child.stdout}`;
   const s = child.stop;
   if (s) return `runner-bound: the candidate runner passed its ${s.why} bound of ${s.seconds} s (max(30 s, (n ${n} + ${TRIAL_RUNS} trial runs) x ${ms} ms + 10 s)) after ${s.wallSeconds} s of wall time and ${s.cpuSeconds} s of CPU time, one-minute load ${s.load} on ${s.cores} cores`;
   if (child.error) return `candidate runner did not start: ${child.error.message}`;
+  { const m = memoryStopOf(child.signal, child.status, child.stderr); if (m) return `stopped on memory: the runner child passed its heap limit (${m})`; }
   const cause = stderrCause(child.stderr);
   return `candidate runner exited ${child.status ?? child.signal}${cause ? `: ${cause}` : ' with no stderr'}${String(child.stdout ?? '').trim() ? `; stdout: ${String(child.stdout).trim().slice(0, 200)}` : ''}`;
 }
