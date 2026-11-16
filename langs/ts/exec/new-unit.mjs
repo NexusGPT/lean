@@ -8,7 +8,7 @@ import { createRequire, isBuiltin } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { ts, loadProgram, loadProgramOptions, parseProjectConfig, topLevelFunctions, resolveFrom } from '../common.mjs';
+import { ts, loadProgram, loadProgramOptions, parseProjectConfig, topLevelFunctions, resolveFrom, fileClassFieldsDefine } from '../common.mjs';
 import { realOfSide, sandbox, pickUnit, observe as observeRun, guardedCall, workerSandbox, workerFlagsFrom, workerEnv, absentOutsideReads, scrubEnv, boundedChild, stderrCause, inUnitRun, worldLeavesOf, holdsChanges, worldEditsOf } from './run.mjs';
 import { guardSpawn, spawnRefusals } from './sandbox-list.mjs';
 import { Environment, BudgetError, render, programBuilt, escapeEntry, BEHAVIOURAL, enterWorld, worldDeadline } from './fake.mjs';
@@ -638,7 +638,8 @@ function compileText(abs, src, options, lookup = null) {
   const cb = callbackCapture(sf, src); // (lane p-reach-load) the callback units' instances, captured as they are made
   const before = [...(cb ? [cb.marks] : []), ...(marked ? [statementMarks(ts, abs, sites, stateName)] : []), ...(probed ? [branchMarks(newProbes.entry.table, newProbes.abs, newProbes.stateName, newProbes.entry.reach), ...(newProbes.entry.meets?.length && !broken('hs-member-search-meet-marks') ? [meetMarks(newProbes.entry.meets, newProbes.abs, newProbes.stateName)] : [])] : [])]; // the unit's marks in lane B's order (run.mjs compileWithSites): the statements, its branches, then (lane hs-member-search) its meet sites, so its draws and the search record the pairs its gates did not meet (searchMeets); LEAN_BREAK=hs-member-search-meet-marks: no meet ever recorded on the writer's path, as before
   const ranKeys = []; if (marked && !broken('hs-newunit-world3-ran-functions')) before.push(ranMarks(ranKeys, stateName, path.resolve(abs))); // (lane hs-newunit-world3 rule 7) the functions the run enters, marked last (on the original nodes)
-  const emit = (module, fileName = abs) => { sites.length = 0; ranKeys.length = 0; return ts.transpileModule(src, { compilerOptions: { ...compile, module }, fileName, ...(before.length ? { transformers: { before } } : {}) }).outputText; };
+  const fieldsDefine = broken('js-class-fields') ? undefined : fileClassFieldsDefine(abs); // (lane m-tail-proof, design/js-class-fields.md) the file's own class-field mode, as lane B's loader reads it (run.mjs compileWithSites)
+  const emit = (module, fileName = abs) => { sites.length = 0; ranKeys.length = 0; return ts.transpileModule(src, { compilerOptions: { ...compile, module, ...(fieldsDefine === undefined ? {} : { useDefineForClassFields: fieldsDefine }) }, fileName, ...(before.length ? { transformers: { before } } : {}) }).outputText; };
   // (lane w9ea, design/w9ea-loader-failures.md) a file whose module format is CommonJS (moduleFormat: its extension,
   // else the nearest package.json `type`) and whose code uses the wrapper's names (`require`, `module.exports`,
   // `exports.x`) is read in its own format: TypeScript's CommonJS emit inside an ES module that links each literal
@@ -922,6 +923,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
   // (lane w9do, design/w9do-load-answers.md) what lean answered the reads the module's own load made (fake.mjs readAnswer):
   // a value a test restates at load (new-unit.mjs loadAsk). LEAN_BREAK=w9do-load-answers: none kept, as before
   env.loadAnswers = broken('w9do-load-answers') ? null : [];
+  env.loadCoercions = []; // (lane m-tail-proof, design/load-coercions.md) the handles this load coerced, with lean's primitive
   const retry = (name) => { g[name] = hostGlobal(name); cache.clear(); edges.length = 0; env.trace.length = traceMark; env.pending.length = pendingMark; if (env.loadAnswers) env.loadAnswers.length = 0; };
   env.loading = true;
   let phase = 'link';
@@ -956,11 +958,12 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
     }
     const slot = mod.namespace[mod.leanUnitSlot];
     const loadTrace = env.trace.slice(environmentMark); // (lane w9dj) the module's own load, past the environment's install
-    const out = { exports: { ...mod.namespace, __lean_units: typeof slot === 'function' ? slot() : slot }, fakes: [...fakeNames], loadTrace, decorated: env.decorated ?? null, graph: [...cache.keys()], links, kinds, environmentEntries: environmentMark, runner, held: () => heldBindings(cache), modelled: loadTrace.filter((t) => env.fakeModels?.byPath.get(t.path)).map((t) => t.path), /* (lane w9cq) read off the models' memo of the load's own lookups: env.modelOf would make a model the load never made */ loadAnswers: env.loadAnswers ?? [], heldGlobals: [...heldGlobals], ...(body ? { body } : {}) };
+    const out = { exports: { ...mod.namespace, __lean_units: typeof slot === 'function' ? slot() : slot }, fakes: [...fakeNames], loadTrace, decorated: env.decorated ?? null, graph: [...cache.keys()], links, kinds, environmentEntries: environmentMark, runner, held: () => heldBindings(cache), modelled: loadTrace.filter((t) => env.fakeModels?.byPath.get(t.path)).map((t) => t.path), /* (lane w9cq) read off the models' memo of the load's own lookups: env.modelOf would make a model the load never made */ loadAnswers: env.loadAnswers ?? [], loadCoercions: env.loadCoercions ?? [], heldGlobals: [...heldGlobals], ...(body ? { body } : {}) };
     if (mod.leanCallbacks) (env.callbackUnits ??= new Map()).set(out.exports, mod.leanCallbacks);
     // (lane hs-load-closers-2, design/hs-load-closers-2-call-links.md) every package the loader has linked by name so far,
     // read after a call: a module the call imports dynamically links its packages then (importModuleDynamically, link)
     Object.defineProperty(out, 'linked', { value: () => [...fakeNames], enumerable: false });
+    let exporters = null; Object.defineProperty(out, 'exporters', { value: () => (exporters ??= exportersOf(cache)), enumerable: false }); // (lane m-tail-proof, design/value-kind-form.md)
     // (lane w9do) the load's requests read once, by whoever asks first (unitWorld, the case's record: caseRecord)
     let ask = null; Object.defineProperty(out, 'ask', { get: () => (ask ??= loadAsk(out, new Set(out.fakes))), enumerable: false });
     env.lastLoad = out;
@@ -982,12 +985,30 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
     const link = missing && edges.find(edge => edge.specifier === missing[1]);
     if (link?.commonjs) throw new LoadFailure(error, { phase, environmentClass: 'CommonJS wrapper', link });
     throw new LoadFailure(error, { phase, ...(link ? { link: { ...link, export: missing[2] } } : { environmentClass: 'module preparation' }) });
-  } finally { env.loading = false; env.loadAnswers = null; }
+  } finally { env.loading = false; env.loadAnswers = null; env.loadCoercions = null; }
 }
 
 // (lane w9cq, design/w9cq-load-time-world-values.md) the module bindings that hold a handle of lean's world once the graph
 // has loaded (`export const schema = z.object(...)`): the handle's path -> the first source module and export name that
 // hold it, so a test states the handle as that binding (new-test.mjs boundOf)
+// (lane m-tail-proof, design/value-kind-form.md) every function an evaluated module of the load exports, by the module's file
+// and the export's name (the first export that holds it): a class a value's prototype names, as a test imports it
+function exportersOf(cache) {
+  const out = new Map();
+  for (const [abs, m] of cache) {
+    if (!(m instanceof vm.SourceTextModule) || m.status !== 'evaluated') continue;
+    let ns; try { ns = m.namespace; } catch { continue; }
+    for (const k of Object.keys(ns)) {
+      if (k.startsWith('__lean')) continue;
+      let v; try { v = ns[k]; } catch { continue; }
+      if (typeof v === 'function' && !out.has(v)) { let fake = false; try { fake = v.__isFake === true; } catch { fake = true; } if (!fake) out.set(v, { file: abs, name: k }); }
+      if (k === 'default' || typeof v !== 'object' || v === null) continue;
+    }
+    let d; try { d = ns.default; } catch { d = null; } // a CommonJS module's exports, the namespace's default
+    if (d && typeof d === 'object') { for (const k of Object.keys(d)) { let v; try { v = d[k]; } catch { continue; } if (typeof v === 'function' && !out.has(v)) { let fake = false; try { fake = v.__isFake === true; } catch { fake = true; } if (!fake) out.set(v, { file: abs, name: k }); } } }
+  }
+  return out;
+}
 function heldBindings(cache) {
   const held = new Map();
   for (const [abs, m] of cache) {
@@ -1423,7 +1444,7 @@ function callHits(env) { env.answerDrive = undefined; env.dynamicCalls = 0; retu
 // (lane m-speed, design/load-binding-readers.md) the case's run record above is not enumerable (no record holds it), so a
 // copy of the case (`{ ...c, standIn: true }`, a searched case's own record) dropped it, and new-test.mjs neverRan had no
 // record to answer an entry with: each copy takes it from the case it copies. LEAN_BREAK=case-run-record: dropped, as before
-export const RUN_RECORD = ['reachedIn', 'ranFunctions', 'dynamicImports', 'unreadBindings'];
+export const RUN_RECORD = ['reachedIn', 'ranFunctions', 'dynamicImports', 'unreadBindings', 'heldAtLoad', 'exportersAtLoad'];
 export function withRunRecord(to, from) {
   if (!to || !from || to === from || broken('case-run-record') || broken('reach-steps-once')) return to;
   for (const k of RUN_RECORD) if (from[k] !== undefined && !Object.hasOwn(to, k)) Object.defineProperty(to, k, { value: from[k], enumerable: false });
@@ -1431,6 +1452,10 @@ export function withRunRecord(to, from) {
 }
 function withDriveReach(env, newProbes, c) {
   const h = env.siteState?.hits;
+  // (lane m-tail-proof, design/run-held-standins.md) the specifiers this input's load answered with lean's handle (the
+  // loader's fakes: every module of the unit's graph that imported one), for the test's stand-ins
+  if (!broken('value-kind-form') && typeof env.lastLoad?.exporters === 'function' && !Object.hasOwn(c, 'exportersAtLoad')) Object.defineProperty(c, 'exportersAtLoad', { value: env.lastLoad.exporters, enumerable: false }); // (lane m-tail-proof, design/value-kind-form.md) where each class the load's modules export comes from
+  if (!broken('run-held-unit-standins') && Array.isArray(env.lastLoad?.fakes) && !Object.hasOwn(c, 'heldAtLoad')) Object.defineProperty(c, 'heldAtLoad', { value: [...env.lastLoad.fakes], enumerable: false });
   if (newProbes && h instanceof DriveHits && Array.isArray(c.reached)) Object.defineProperty(c, 'reachedIn', { value: new Map(c.reached.map((t) => [t, [...(h.by.get(t) ?? [''])]])) });
   if (env.siteState?.ran && env.siteState.fnKeys) Object.defineProperty(c, 'ranFunctions', { value: { ran: env.siteState.ran, keys: env.siteState.fnKeys, ...(env.siteState.linked ? { linked: env.siteState.linked } : {}) } }); // (lane hs-newunit-world3 rule 7) the functions the env's load and calls entered (a union: never fewer than the case's own)
   if (newProbes && h instanceof DriveHits) Object.defineProperty(c, 'dynamicImports', { value: { load: env.dynamicAtLoad ?? 0, call: env.dynamicCalls ?? 0 } }); // (lane hs-newunit-world3) the dynamic imports that ran: read by new-test.mjs loadsOf for a computed one of the reach
@@ -1440,7 +1465,7 @@ function caseRecord({ i, step, shown, env, observation, decl, threw, thenable, s
   // (lane w9do) what this input's own load answered that a test restates at load, and what closed its load stubs: each
   // input loads the module afresh, under its own draws (new-test.mjs loadsOf, stubsOf)
   const ask = graph?.load && env.lastLoad ? env.lastLoad.ask : null;
-  return withDriveReach(env, newProbes, { i, step, ...(ask && (ask.answers.length || ask.closed.length || ask.made?.length || ask.globals?.length) ? { load: { answers: ask.answers, closed: ask.closed, ...(ask.made?.length ? { made: ask.made } : {}), ...(ask.globals?.length ? { globals: ask.globals } : {}) } } : {}), args: shown, reached: newProbes ? newProbes.statements.filter((t) => env.siteState.hits?.has(t)) : null, taken: newProbes && env.siteState.hits ? [...env.siteState.hits].filter((h) => !newProbes.statements.includes(h)) : null, outcome: threw ? { threw: render(observation.raw?.threw), declared: !!declaredThrow(decl, observation.raw?.threw) } : { returned: observation.drives?.length ? observation.outcome.returned : render(observation.raw?.returned) }, drives: drivesOf(observation.drives, env), ...(callbacks?.length ? { callbacks } : {}), thenable, sync,
+  return withDriveReach(env, newProbes, { i, step, ...(ask && (ask.answers.length || ask.closed.length || ask.made?.length || ask.globals?.length || ask.coerced?.length) ? { load: { answers: ask.answers, closed: ask.closed, ...(ask.coerced?.length ? { coerced: ask.coerced } : {}), ...(ask.made?.length ? { made: ask.made } : {}), ...(ask.globals?.length ? { globals: ask.globals } : {}) } } : {}), args: shown, reached: newProbes ? newProbes.statements.filter((t) => env.siteState.hits?.has(t)) : null, taken: newProbes && env.siteState.hits ? [...env.siteState.hits].filter((h) => !newProbes.statements.includes(h)) : null, outcome: threw ? { threw: render(observation.raw?.threw), declared: !!declaredThrow(decl, observation.raw?.threw) } : { returned: observation.drives?.length ? observation.outcome.returned : render(observation.raw?.returned) }, drives: drivesOf(observation.drives, env), ...(callbacks?.length ? { callbacks } : {}), thenable, sync,
     ...(world.length || answers.length || requests.length ? { world: { answers, trace: requests.map(({ op, path: p, args }) => ({ op, path: p, args })), pending: [...observation.pending.map((x) => x.op), ...(observation.drives ?? []).flatMap((d) => (Array.isArray(d.pending) ? d.pending.map((x) => x?.op ?? 'pending') : d.pending ? ['pending'] : []))], graph, ...((t) => (t ? { timers: t } : {}))(timersOf(env, observation, requests)), ...(observation.drives?.length && !broken('hs-world-callbacks') ? { driveSpans: observation.drives.map((d) => ({ fn: d.$fn, n: requestsOf({ drives: [d] }).length, pending: Array.isArray(d.pending) ? d.pending.length : d.pending ? 1 : 0 })) } : {}) } } : {}) }); // (lane hs-newcode-callbacks) each drive's requests and armed work, in requestsOf's order: a drive set aside takes them with it
 }
 // the case of an admitted call, or null when the call asked the world and is no case. A call that asked the world is a
@@ -1850,7 +1875,8 @@ async function memberCall({ file, kind, spec, ctor, seed, i, step, options, ms, 
   if (meets) meets.arm(env); // the call's meet pairs, not the load's or the construction's
   env.argPool = [...(env.argPool ?? []), ...inputs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake)];
   const shown = inputs.map((x) => render(x));
-  const own = () => { const o = {}; const at = base ?? self; if (!at || kind === 'static') return o; for (const k of Object.keys(at)) { try { o[k] = JSON.stringify(render(at[k])); } catch { o[k] = '?'; } } return o; };
+  const ownRendered = new Map(); // (lane m-tail-proof, design/value-kind-form.md) the last reading's rendered fields, which keep the kind of value they stood for (fake.mjs renderedAs)
+  const own = () => { const o = {}; ownRendered.clear(); const at = base ?? self; if (!at || kind === 'static') return o; for (const k of Object.keys(at)) { try { const r = render(at[k]); ownRendered.set(k, r); o[k] = JSON.stringify(r); } catch { o[k] = '?'; } } return o; };
   const before = kind === 'object' ? {} : own();
   env.inputsNow = inputs; // (design/member-holds.md) the run's inputs, where a holds change names its object (`in:`)
   // (design/member-holds.md) the receiver's own fields as values (a collection its constructor built is real), for the search's
@@ -1869,7 +1895,7 @@ async function memberCall({ file, kind, spec, ctor, seed, i, step, options, ms, 
   if (meets && keepAs) meets.keep(keepAs, env, Object.hasOwn(observation.outcome ?? {}, 'threw'), answers, ownFieldsOf(picked) ?? ownValues()); // (design/member-holds.md) the receiver's own fields; (lane hs-member-search) what the call compared and did not meet, and the world changes that meet it
   // the receiver's own fields after the call (`left`), and whether the call changed any of them
   const after = own(), left = {};
-  for (const [k, v] of Object.entries(after)) { try { left[k] = JSON.parse(v); } catch { left[k] = { $deep: true }; } }
+  for (const [k, v] of Object.entries(after)) { try { left[k] = !broken('value-kind-form') && ownRendered.has(k) ? ownRendered.get(k) : JSON.parse(v); } catch { left[k] = { $deep: true }; } } // the rendered field itself (the same JSON), its kind kept
   const changed = making ? !!self : Object.keys(after).some((k) => before[k] !== after[k]); // (lane w3e) what a constructor builds is its outcome
   return { env, loaded, observation, inputs, shown, answers, receiver, left, changed, sync, thenable, standIn, built, methods: methods?.calls ?? [] };
 }
@@ -2884,7 +2910,8 @@ function loadAsk(loaded, faked) {
       made.push({ path: handle, spec, member, ctor: op === 'new', atLoad: trace.slice(k + 1).some((b) => BELOW_HANDLE.some((x) => b.path.startsWith(`${handle}${x}`)) && !madeWrite(b, [{ path: handle }])) });
     }
   });
-  return { specs: closed.size ? null : [...specs], closed: [...closed], answers: [...answers.values()], made, globals: [...globals] };
+  const coerced = (loaded.loadCoercions ?? []).filter((c) => [...faked].some((f) => c.path === `module:${f}` || c.path.startsWith(`module:${f}.`))); // (lane m-tail-proof, design/load-coercions.md)
+  return { specs: closed.size ? null : [...specs], closed: [...closed], answers: [...answers.values()], made, globals: [...globals], ...(coerced.length ? { coerced } : {}) };
 }
 // a value a test writes as itself: a primitive, or a list or record of them (no handle of lean's world, no function)
 const BELOW_HANDLE = ['.', '(', '#', '[', '<']; // a request on a handle or below it, by its path

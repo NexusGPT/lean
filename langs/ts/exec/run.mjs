@@ -1110,6 +1110,29 @@ function nodeTimer(env, id, clear) {
   return h;
 }
 
+// ----- (lane m-tail-proof, design/run-held-standins.md) the graph a load met: the files it loaded and what it held -----
+// Per importing file: the files of the repository it loaded (a relative import, a mapped alias) and the bare specifiers
+// the environment answered (a handle, a library fake, a decorated package), so the module test stands in for exactly the
+// modules lean's run held where the unit's graph meets them. LEAN_BREAK=run-held-standins: nothing noted
+function loadedEdge(env, from, file, exports) {
+  if (!broken('run-held-standins')) { const g = (env.loadGraph ??= { files: new Map(), held: new Map() }); const s = g.files.get(from) ?? new Set(); g.files.set(from, s.add(path.resolve(file))); }
+  return exports;
+}
+function heldEdge(env, from, spec) {
+  if (broken('run-held-standins')) return;
+  const g = (env.loadGraph ??= { files: new Map(), held: new Map() }); const s = g.held.get(from) ?? new Set(); g.held.set(from, s.add(spec));
+}
+// the held specifiers the graph from `start` meets, each with the files that import it: [[spec, [file...]]...]
+export function heldFrom(env, start) {
+  const g = env.loadGraph; if (!g) return [];
+  const seen = new Set([path.resolve(start)]), queue = [path.resolve(start)], out = new Map();
+  while (queue.length) {
+    const f = queue.shift();
+    for (const spec of g.held.get(f) ?? []) (out.get(spec) ?? out.set(spec, new Set()).get(spec)).add(f);
+    for (const t of g.files.get(f) ?? []) if (!seen.has(t)) { seen.add(t); queue.push(t); }
+  }
+  return [...out].map(([spec, files]) => [spec, [...files]]);
+}
 export function sandbox(env, root) {
   const sideAlias = new Map(); // (lane w9g11) real abs -> this side's copy, set when the side's entry loads
   const aliased = (f) => (f ? sideAlias.get(path.resolve(f)) ?? f : f);
@@ -1347,7 +1370,7 @@ export function sandbox(env, root) {
         if (r && /\.json$/i.test(r) && insideRoot(r)) { try { return JSON.parse(fs.readFileSync(r, 'utf8')); } catch { return env.module(spec); } } // a .json outside the root falls through to the fake below
         if (r && !/\.json$/i.test(r) && insideRoot(r)) {
           if (broken('relative-unloadable')) return load(r);
-          if (loadOrEnvironment(spec, r, out)) return out.exports;
+          if (loadOrEnvironment(spec, r, out)) return loadedEdge(env, abs, r, out.exports);
         }
         return env.module(spec);
       }
@@ -1356,7 +1379,8 @@ export function sandbox(env, root) {
       const mapped = repositoryModule(abs, spec, insideRoot, env.environment); // the repository's own map (a `paths` alias, a package.json `imports` entry, the test configuration's alias) to a file of the repository is code, loaded like a relative import (exec/repo-map.mjs; lanes w9cp, w9cy)
       if (mapped?.reason) (env.repositoryRows ??= new Map()).set(`module:${spec}`, { module: spec, faked: mapped.reason });
       if (mapped?.file && mapped.via !== 'paths' && mapped.via !== 'imports') { env.environmentDid?.aliased.add(spec); testStandIns.set(spec, path.relative(root || path.dirname(mapped.file), mapped.file)); } // (lane m-hard-survivors) the stand-in's file, for the record // (lane w9cy) an alias the test configuration declares
-      if (mapped?.file && loadOrEnvironment(spec, aliased(mapped.file), out)) return out.exports; // (lane w9g11) an alias to the side's module reads the side's copy
+      if (mapped?.file && loadOrEnvironment(spec, aliased(mapped.file), out)) return loadedEdge(env, abs, aliased(mapped.file), out.exports); // (lane w9g11) an alias to the side's module reads the side's copy
+      heldEdge(env, abs, spec); // (lane m-tail-proof, design/run-held-standins.md) a bare specifier the environment answers: held
       return decoratedModule(env, spec) ?? env.module(spec); // packages, builtins, aliases that leave the package or resolve to nothing the tree holds: the environment (a package of the decorator table answers its listed exports by their rows)
     };
     // CommonJS gives __filename and __dirname; a script that declares its own gets them under other names
@@ -2674,6 +2698,7 @@ function classStatics(getters, exportsObj, read) {
 async function observeModule(side, i, seed, ms, root) {
   await warmCompile(side, root); // the import graph compiled once, outside this input's bound
   const env = new Environment(seed * 7919 + i); env.wholeLoad = true; // (design/load-trace-guard.md) the observation is the load: the load's own count guard
+  env.loadCoercions = []; // (lane m-tail-proof, design/load-coercions.md) the handles the load coerced, with lean's primitive
   const box = sandbox(env, root);
   const marks = []; let bindings = null;
   env.siteState.enter = (f, index, b) => { if (f !== side.file) return; marks.push({ index, trace: env.trace.length, pending: env.pending.length }); if (b) bindings = b; };
@@ -2700,7 +2725,7 @@ async function observeModule(side, i, seed, ms, root) {
   const exported = exportsObj && (typeof exportsObj === 'object' || typeof exportsObj === 'function') ? Object.fromEntries(Object.keys(exportsObj).filter((k) => !k.startsWith('__lean')).sort().map((k) => [k, read(() => exportsObj[k])])) : null;
   const statics = classStatics(getters, exportsObj, read);
   env.trace.length = trace.length; // a getter of an export (a re-export reads the other module) is the harness's read, never the module's request
-  return Object.defineProperty({ outcome, trace, pending, bindings: values, exports: exported, ...(statics ? { statics } : {}) }, 'marks', { value: marks });
+  return Object.defineProperties({ outcome, trace, pending, bindings: values, exports: exported, ...(statics ? { statics } : {}) }, { marks: { value: marks }, held: { value: heldFrom(env, side.file) }, coerced: { value: env.loadCoercions.slice() } });
 }
 // the statement of a side for the k-th record of a list the marks count (trace, pending): the last statement entered before it
 const markedStatement = (side, obs, list, k) => { let at = null; for (const m of obs.marks ?? []) if (m[list] <= k) at = m.index; else break; return side.statements.find((s) => s.index === at) ?? null; };
@@ -2903,10 +2928,12 @@ async function newModuleUnit(opts) {
   const side = moduleSideOf(candidate);
   const bound = { n, seed, ms, observation: 'the module\'s evaluation alone: its outcome, the requests in init order, the work it armed (never fired)', inputs: 'input i seeds the environment (the clock, random); while a module loads the world answers with handles', statements: { candidate: side.statements.length } };
   const base = { candidateOnly: true, unit, file: candidate };
-  let faults = 0, exportKeys = null; const faultExamples = [], shapes = new Map();
+  let faults = 0, exportKeys = null, coerced = null; const faultExamples = [], shapes = new Map(), held = new Map();
   for (let i = 0; i < n; i++) {
     step('module', i);
     const o = await observeModule(side, i, seed, ms, root);
+    for (const [spec, files] of o.held ?? []) for (const f of files) (held.get(spec) ?? held.set(spec, new Set()).get(spec)).add(f);
+    if (coerced === null && !o.harness) coerced = o.coerced ?? []; // the first evaluation's: the test loads the module once
     if (i === 0) bound.coldLoad = { candidate: coldLoadOf(side) };
     if (!o.harness && o.exports && exportKeys === null) exportKeys = Object.keys(o.exports);
     if (o.harness) return { ...base, verdict: 'ASK', loaded: i > 0, inputs: i, faults, reason: `input ${i}: candidate ${o.harness}`, bound };
@@ -2917,7 +2944,7 @@ async function newModuleUnit(opts) {
   if (broken('hs-new-module')) return { ...base, verdict: 'NEW', loaded: true, inputs: n, seed, fakes: [], faults, faultExamples, traceShape: [...shapes.values()], bound };
   // (lane hs-new-code) the module's own test for the repository's runner (new-test.mjs writeModuleTest), or why none
   let test = null;
-  try { test = (await import('./new-test.mjs')).writeModuleTest({ candidate, sourceName: opts.sourceName ?? null, exports: exportKeys ?? [], faults, inputs: n }); }
+  try { test = (await import('./new-test.mjs')).writeModuleTest({ candidate, sourceName: opts.sourceName ?? null, exports: exportKeys ?? [], faults, inputs: n, held: broken('run-held-standins') ? null : [...held].map(([spec, files]) => [spec, [...files]]), coerced: coerced ?? [] }); }
   catch (e) { test = { kind: 'new:coverage', phase: 'test', reason: `the module test writer failed: ${String(e?.message ?? e).slice(0, 200)}` }; }
   return { ...base, verdict: 'NEW', loaded: true, inputs: n, seed, fakes: [], faults, faultExamples, traceShape: [...shapes.values()], bound, records: [moduleRecord(n, faults, faultExamples, shapes, exportKeys), ...(test ? [test] : [])] };
 }
