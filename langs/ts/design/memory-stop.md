@@ -14,14 +14,14 @@ The engine's own report decides: the process aborts (SIGABRT, exit 134), and V8'
 reached heap limit, ineffective mark-compacts near heap limit, invalid table size.
 - exec/new-unit.mjs runnerReason: the unit ends ASK "stopped on memory: the runner child passed its heap limit (<the
   engine's line>)".
+- exec/run.mjs runPair (granted by the lead): a changed unit's lane B worker the same, "stopped on memory: the lane B worker
+  passed its heap limit (...); pending: <where>", before "harness: the lane B worker exited (SIGABRT)".
 - pr.mjs coverageOf: such a row's coverage is failed:memory.
 - ci/supervise.mjs: such a worker's state is `memory`, its reason "stopped on memory: the lean worker passed its heap
   limit (...)". Every task it left reads failed:memory.
 
 ## What this does not do
 - It names the stop; it does not recover what a worker's stop voided.
-- The pair path's lane B worker exit (exec/run.mjs runPair, "harness: the lane B worker exited (SIGABRT)") is not
-  covered: that code is not this lane's.
 - The checker maps the words: harness/da/outcomes.py needs a REASON rule
   `('proof/memory', re.compile(r'^stopped on memory:'))` and FAILED_TOKEN `'memory': 'proof/memory'`.
 
@@ -31,5 +31,8 @@ LEAN_BREAK=memory-stop: the exit and its last words, and crash, as before.
 ## Proof
 tests/memory-stop.mjs:
 - a new unit whose call outgrows a 512 MB heap ends ASK "stopped on memory", coverage failed:memory;
+- a changed unit whose candidate outgrows the same heap: lane B stopped on memory, failed:memory;
 - supervise() with a worker that outgrows its heap leaves state `memory`;
-- --break fails all 3.
+- --break fails all 4.
+- The units allocate `new Array(1e6)` a step: a first version pushing small arrays reached the call's CPU bound (2 s)
+  before 512 MB at a load of about 70 and read timeout, both with and without the switch.

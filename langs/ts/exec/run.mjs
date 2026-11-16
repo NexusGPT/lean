@@ -2520,7 +2520,10 @@ export async function runPair(opts) {
     child.on('error', (e) => end({ verdict: 'ASK', unit: opts.unit, reason: `harness: the lane B worker failed to start: ${String(e && e.message).slice(0, 200)}` }));
     // (lane da-speed) settled at 'close', after the IPC channel has given up every message: a parent busy with another
     // unit's work in-process (pr.mjs's pool) read the child's exit before its verdict, and the unit was ASK 'exited before a verdict'
-    child.on(broken('da-speed-unit-pool') ? 'exit' : 'close', (code, signal) => end({ verdict: 'ASK', unit: opts.unit, reason: `harness: the lane B worker exited (${signal ?? `code ${code}`}) before a verdict; pending: ${crumbOf(last)}${lastWords(said)}` }));
+    // (lane m-speed, design/memory-stop.md) a worker the engine stopped at its heap limit (SIGABRT with V8's 'Allocation failed
+    // - JavaScript heap out of memory') is named so, never an exit before a verdict. LEAN_BREAK=memory-stop: as before
+    const memoryWords = (signal) => (!broken('memory-stop') && signal === 'SIGABRT' && /Allocation failed - JavaScript heap out of memory/.test(said) ? `stopped on memory: the lane B worker passed its heap limit (${(said.split('\n').find((l) => /FATAL ERROR/.test(l)) ?? '').trim().slice(0, 200)}); pending: ${crumbOf(last)}` : null);
+    child.on(broken('da-speed-unit-pool') ? 'exit' : 'close', (code, signal) => end({ verdict: 'ASK', unit: opts.unit, reason: memoryWords(signal) ?? `harness: the lane B worker exited (${signal ?? `code ${code}`}) before a verdict; pending: ${crumbOf(last)}${lastWords(said)}` }));
     child.send({ opts: { ...rest, unitSeconds: broken('worker-unit-seconds') ? undefined : seconds, boundSeconds: seconds, sandboxList: undefined, ...(box.spawn ? { sandboxSpawn: box.spawn } : {}) } }); // unitSeconds: the unit's seconds the shares inside the worker are taken of (the lead, 2026-11-04: before, the worker read the 120 s default whatever --unit-seconds said; LEAN_BREAK=worker-unit-seconds); boundSeconds: the unit's CPU bound this parent enforces, for the stages that take a share of it (programs.mjs maxCpuMs)
   });
   return unitSlot ? unitSlot.away(run) : run; // the worker is forked already: the slot is free while it runs
