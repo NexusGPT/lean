@@ -1,0 +1,1 @@
+{ "name": "@fx/app", "type": "module", "scripts": { "test": "vitest" }, "devDependencies": { "vitest": "*" }, "imports": { "#lib/*": "./lib/*.js", "#decl/*": "./decl/*.d.ts" } }
