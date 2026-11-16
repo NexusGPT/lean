@@ -25,6 +25,7 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sequenceOf, recordedOf, sameModule, callsOfDoc } from '../exec/recorded.mjs';
+import { revive } from '../exec/observed.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fx = path.join(here, 'fixtures', 'recorded-replay');
@@ -78,6 +79,18 @@ if (!brk) {
   say(inner === 'C.constructor:0,C.add:2,C.m:5', 'reader: a nested call\'s receiver history leaves out the call it was made inside', inner);
   const picked = recordedOf(all, { unit: 'C.m', names: ['/repo/a/m.ts'] });
   say(picked.length === 2 && picked[0].args[0] === 3 && picked[0].before.length === 2 && picked[0].before[0].construct, 'reader: the unit\'s calls, top-level first, each with its receiver\'s earlier calls', JSON.stringify(picked.map((p) => [p.args, p.before.length])));
+  // the recorder's file holds both sides' runs: one side's calls (the candidate's), ids and seqs per side; a cycle inside
+  // one capture is the bare { $id } of the object already revived
+  const both = callsOfDoc({ schema: 'lean-recorded-calls/v1', calls: [
+    { unit: 'C.constructor', file: 'a/m.ts', args: [], construct: true, seq: 0, receiver: 1, test: 't', testFile: 'm.test.ts', side: 'parent' },
+    { unit: 'C.m', file: 'a/m.ts', args: [1], seq: 1, receiver: 1, test: 't', testFile: 'm.test.ts', side: 'parent' },
+    { unit: 'C.constructor', file: 'a/m.ts', args: ['x'], construct: true, seq: 0, receiver: 1, test: 't', testFile: 'm.test.ts', side: 'candidate' },
+    { unit: 'C.m', file: 'a/m.ts', args: [2], seq: 1, receiver: 1, test: 't', testFile: 'm.test.ts', side: 'candidate' },
+  ] });
+  const sided = recordedOf(both, { unit: 'C.m', names: ['/r/a/m.ts'] });
+  say(sided.length === 1 && sided[0].args[0] === 2 && sided[0].before.length === 1 && sided[0].before[0].args[0] === 'x', 'reader: a file of both sides gives the candidate side\'s calls and its own receiver history', JSON.stringify(sided.map((p) => [p.args, p.before.map((b) => b.args)])));
+  const ids = new Map(), cyc = revive({ $id: 4, name: 'n', self: { $id: 4 } }, { fake: (x) => x }, 'x', null, 0, ids);
+  say(cyc && cyc.self === cyc && cyc.name === 'n' && !('$id' in cyc), 'reader: a cycle\'s bare { $id } is the object already revived');
   say(sameModule('a/m.ts', ['/x/repo/a/m.ts']) && !sameModule('a/m.ts', ['/x/repo/b/a-m.ts']) && sameModule(null, ['/y']), 'reader: a call\'s module by its path from the root');
 }
 console.log(bad ? `${bad} FAILED` : 'all passed');

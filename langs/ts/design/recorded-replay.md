@@ -28,6 +28,18 @@ One form, one reader, every place that draws a unit's calls.
   - `receiver` is an id of the object the call was made on (a construction names the object it made);
   - `parent` is the seq of the recorded call it was made inside.
   A captured object may carry `$id`, the same for one object over the calls of one test.
+- **The format, settled with m-hard-survivors (2026-11-16).** It is `lean-recorded-calls/v1`, one file per run, both
+  sides merged. Lean owns the format and the replay; the recorder owns the production.
+  - `seq` is given at call entry and counted per test, so a parent comes before its nested calls.
+  - `parent` is the seq of the enclosing recorded call, or null.
+  - `receiver` is the `$id` of the object the call was made on; for a construction, the object made.
+  - `side` is the run the call came from (`parent` or `candidate`). The reader takes one side's calls: the candidate's
+    where there are any. Seqs and ids count per side.
+  - Every object captured by value carries `$id`, the same for one object across the calls of one test. Arrays carry none.
+  - A cycle inside one capture is the bare `{ "$id": k }`: revive keeps an object before its children, so it returns that
+    object.
+  - For a member unit, the recorder records its class's constructor and every method under their own unit names, with the
+    same receiver ids.
 - **The reader** (`recordedOf`) gives the unit's calls in its module, top-level first and deduplicated. Each call carries
   `before`: the calls its receiver took earlier in the same test, at the top level, in order, without the calls it was
   made inside (`sequenceOf`).
