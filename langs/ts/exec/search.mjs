@@ -1710,9 +1710,74 @@ function changesRead(inputs, params, defs, lits, { maxDepth = 5, aware = true, l
     for (const r of reads) { const k = JSON.stringify(['@', r.text]); if (!proposed.has(k) || (by.get(k) ?? 0) >= READ_PLACES) continue; by.set(k, (by.get(k) ?? 0) + 1);
       for (const p of proposed.get(k)) { const x = p.value; if (x !== null && typeof x === 'object') continue; out.push({ at: ['world', r.at], op: 'world', value: x === ABSENT ? undefined : x, ...absentAlso(p), tier: p.paired ? PROPOSAL_TIER - 1 : PROPOSAL_TIER, proposal: { hunk: p.hunk, form: p.form, targets: p.targets ?? [] } }); } }
   }
+  if (!broken('operand-boundary-draws')) for (const c of memberProposals(inputs, params, defs, proposed, out)) out.push(c); // (lane m-hard-survivors, design/operand-boundary-draws.md)
   return out;
 }
 export const READ_PLACES = 2;
+// (lane m-hard-survivors, design/operand-boundary-draws.md) a hunk proposal names the values on which the two sides of
+// a changed operator answer differently (hunk-proposals.mjs formsOf: `x || d` against `x ?? d` on a present falsy x,
+// `n > k` against `n >= k` at k), at the read the operator takes. Two places of such a read had no change: (1) a read
+// at an input path whose member the drawn object does not hold, under a type that says nothing of it (an untyped or
+// `any` parameter: `data?.port`, data drawn without `port`), or whose holder is absent there (data drawn undefined);
+// (2) a read of a local's member (`pairedItemData.input`, the local bound from a loop's element or a conditional) whose
+// holder is a plain object of the inputs whose declared record names that member (`input?: number`), where the
+// compared-members route (hs-pass-bounded) sets only members a type says nothing of. Each takes the proposal's value
+// there when the member's type admits it (a primitive only), in the proposal tier, on the inputs that ran the hunk (the
+// search's ranHunk); a local's member is set on every candidate holder in one change, MEMBER_PROPOSAL_PLACES at most. Syntax and the declared types only.
+// LEAN_BREAK=operand-boundary-draws: none
+export const MEMBER_PROPOSAL_PLACES = 32;
+function memberProposals(inputs, params, defs, proposed, have) {
+  const out = [], OPAQUE = { kind: 'opaque' };
+  const prim = (x) => x === null || ['string', 'number', 'boolean'].includes(typeof x);
+  const shapeless = (s) => !s || optionsOf(s, defs).some((o) => o.kind === 'opaque' && !o.unresolved);
+  const recordOf = (v, s) => { const opts = s ? optionsOf(s, defs) : []; return opts.find((o) => o.kind === 'record' && o.fields && fits(o, v, defs)) ?? opts.find((o) => o.kind === 'record' && o.fields) ?? null; };
+  const done = (at, x) => [...have, ...out].some((c) => c.proposal && c.op === 'set' && JSON.stringify(c.at) === JSON.stringify(at) && Object.is(c.value, x));
+  const change = (p, at, value) => ({ at, op: 'set', value, tier: p.paired ? PROPOSAL_TIER - 1 : PROPOSAL_TIER, proposal: { hunk: p.hunk, form: p.form, targets: p.targets ?? [] }, placed: 'member' });
+  // (1) an input path: walk the declared spec with the drawn value; the last step a member the holder does not hold
+  for (const [k, ps] of proposed) {
+    const at = JSON.parse(k);
+    if (!Array.isArray(at) || typeof at[0] !== 'number' || at.length < 2 || at[0] >= params.length) continue;
+    let v = inputs[at[0]], s = params[at[0]].spec, ok = true;
+    for (let d = 1; d < at.length - 1 && ok; d++) { const key = at[d]; if (!isPlain(v) || !Object.hasOwn(v, key)) { ok = false; break; } const rec = recordOf(v, s); s = rec?.fields?.[key]?.spec ?? (shapeless(s) ? OPAQUE : null); v = v[key]; if (!s) ok = false; }
+    if (!ok) continue;
+    const key = at[at.length - 1], rec = isPlain(v) ? recordOf(v, s) : null, fld = rec?.fields?.[key] ?? null;
+    if (fld || (!shapeless(s) && !(rec && rec.refined))) continue; // a declared field: the walk proposes it (changesRead propose)
+    for (const p of ps) {
+      const x = p.value; if (x === ABSENT || !prim(x) || typeof key !== 'string') continue;
+      if (isPlain(v)) { if (!(Object.hasOwn(v, key) && Object.is(v[key], x)) && !done(at, x)) out.push(change(p, at, x)); }
+      else if (v === undefined || v === null) { const holder = at.slice(0, -1), o = { [key]: x }; if ((at.length > 2 || at[0] < inputs.length) && !done(holder, o)) out.push(change(p, holder, o)); }
+    }
+  }
+  // (2) a local's member: every plain object of the inputs that may be the read's holder (its declared record names the
+  // member, or its type says nothing of its shape) takes the value in ONE change: which object the local holds is the
+  // run's (a loop's element, a conditional's arm), and the value on every candidate holder reaches the read whichever it is
+  const places = [];
+  const visit = (v, s, at, d) => {
+    if (d > 6 || places.length > 256) return;
+    if (Array.isArray(v)) { const arr = s ? optionsOf(s, defs).find((o) => o.kind === 'array') : null; v.slice(0, 4).forEach((x, i) => visit(x, arr?.of ?? (shapeless(s) ? OPAQUE : null), [...at, i], d + 1)); return; }
+    if (!isPlain(v)) return;
+    const rec = recordOf(v, s), free = !rec && shapeless(s); if (rec || free) places.push({ v, rec, at });
+    for (const key of Object.keys(v).slice(0, 32)) visit(v[key], rec?.fields?.[key]?.spec ?? (free ? OPAQUE : null), [...at, key], d + 1);
+  };
+  params.forEach((p, i) => { if (i < inputs.length) visit(inputs[i], p.spec, [i], 0); });
+  for (const [k, ps] of proposed) {
+    const at = JSON.parse(k), m = at?.[0] === '@' && typeof at[1] === 'string' ? /\.([A-Za-z_$][\w$]*)$/.exec(at[1]) : null;
+    if (!m || SKIP_MEMBERS.has(m[1]) || Object.hasOwn(Object.prototype, m[1])) continue;
+    for (const p of ps) {
+      const x = p.value; if (x === ABSENT || !prim(x)) continue;
+      const to = [];
+      for (const pl of places) {
+        const fld = pl.rec ? (Object.hasOwn(pl.rec.fields, m[1]) ? pl.rec.fields[m[1]] : null) : null;
+        if (pl.rec && (!fld || !fits(fld.spec, x, defs))) continue; // a declared record that does not name the member, or whose field refuses the value
+        const cur = Object.hasOwn(pl.v, m[1]) ? pl.v[m[1]] : undefined; if ((cur !== undefined && !prim(cur)) || Object.is(cur, x)) continue;
+        to.push([...pl.at, m[1]]); if (to.length >= MEMBER_PROPOSAL_PLACES) break;
+      }
+      if (!to.length || done(to[0], x)) continue;
+      out.push({ ...change(p, to[0], x), ...(to.length > 1 ? { also: to.slice(1).map((t) => ({ at: t, op: 'set', value: x })) } : {}) });
+    }
+  }
+  return out;
+}
 // (lane hs-paired-leaves, design/hs-paired-leaves.md) the paired changes: for a relation a target condition expresses
 // between two reads (unitBranches `pairs`), a leaf under one of the receiver's keys (`a`) and one under the argument's
 // (`b`), two different leaves of the same parameter (the nearest holders first, PAIRED_LEAVES pairs at most), each set
@@ -1906,7 +1971,7 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
   // a proposal is live on an entry that ran its hunk (a goal hunk past a witness), within PROPOSAL_INPUTS entries
   const ranHunk = (e, c) => { const tg = c.proposal.targets; if (goals && !tg.some((t) => goals.has(t))) return false; return !tg.length || tg.some((t) => e.hits?.has?.(t)); }; // goals (past a witness): only a hunk with no witness yet
   const hosts = (e) => !only || (proposing && proposed.some((p) => ranHunk(e, { proposal: p }))); // past every target, an entry no proposal's hunk ran is not opened
-  const proposalKey = (c) => `${JSON.stringify(c.at)}|${c.op}|${changeText(c)}`;
+  const proposalKey = (c) => `${JSON.stringify(c.at)}|${c.op}|${broken('operand-boundary-draws') ? changeText(c) : changeTexts(c)}`; // (lane m-hard-survivors, design/operand-boundary-draws.md) a change that sets several places (`also`) is its own proposal on each set of places
   const spare = (o) => !o.c.proposal || (usedProposal.get(proposalKey(o.c)) ?? 0) < PROPOSAL_INPUTS;
   const pick = (e) => { let fallback = null; for (const o of e.ops) { if (o.done || !spare(o) || (only && !o.c.proposal)) continue; if (!e.inert.has(o.leaf) || o.c.meet || o.c.unblock || o.c.proposal) return o; fallback ??= o; } return fallback; };
   // with onDiff (design/w9i-reach.md) a leaf found inert on one input is inert on every entry (inert: twice no probe
@@ -1950,7 +2015,7 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
       kept.push({ recipe: recipeText(recipe), reached: fresh });
       if (keep) stack.push({ recipe, base: hitKey(r.hits), hits: new Set(r.hits), ops: null, root: e.root });
       if (reached.size === T.size) { if (!proposing) return summary('every target branch reached'); only ??= 'every target branch reached'; } // with proposals the kept input's go first, then the other entries' left
-      if (resumed && reached.has(resumed.target)) return summary('turn target reached');
+      if (resumed && reached.has(resumed.target)) { if (!proposing || aims().length || broken('operand-boundary-draws')) return summary('turn target reached'); only ??= 'turn target reached'; } // (lane m-hard-survivors, design/operand-boundary-draws.md) the turn reached the last changed statement or split: the hunk proposals of the inputs that ran it go first, as on every target reached, before the search stops
     }
   }
   return summary(only ?? 'no change left', proposalsOf()); };
