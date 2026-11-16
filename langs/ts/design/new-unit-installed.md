@@ -193,3 +193,6 @@ rows on the handle premise with the switch off and states the new expectation wi
 - An installed ES package whose top-level code names a global of the exclusion list that reaches outside (the network,
   randomness and keys, a clock, the host, storage, another thread) keeps its fake; inside a function the name is a
   request of lean's world when the unit calls it. tests/new-unit-esm.mjs check 6 (fetch at load).
+
+The written test names each variable its cases read unset: "// ran with NAME unset, as the repository's test configuration
+leaves it", and the proposed-test record lists them (envUnset).

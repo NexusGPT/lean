@@ -1674,7 +1674,9 @@ function boundOutcome(env, raw, rendered) {
   return realBound.length ? { returned: out, realBound } : null;
 }
 function caseRecord(call) {
-  const rec = caseRecordOf(call);
+  const rec0 = caseRecordOf(call);
+  // (lane m-hard-ask) the variables this case read unset, as the repository's test configuration leaves them (fakes/process.mjs)
+  const rec = rec0 && call.env?.envUnset?.size && !broken('new-unit-installed') ? { ...rec0, envUnset: [...call.env.envUnset].sort() } : rec0;
   const { env, observation, threw } = call;
   if (threw || !rec?.outcome || !Object.hasOwn(rec.outcome, 'returned')) return rec;
   const b = boundOutcome(env, observation.raw?.returned, rec.outcome.returned);
