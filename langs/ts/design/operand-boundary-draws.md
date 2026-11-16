@@ -22,13 +22,24 @@ operators answer differently (`differs`). The search sets a proposal only where 
 `memberProposals` (exec/search.mjs, called once at the end of changesRead): (1) for a proposal at an input path, the
 holder is reached by the drawn value and the declared spec; where the type says nothing of the member (no declared
 field, an opaque holder), the member takes each proposed primitive; an absent holder becomes `{ member: value }`.
-(2) For a proposal at a local's member, every plain object of the inputs whose declared record names the member, with
-a primitive or nothing held there, takes each proposed primitive its field's type admits, MEMBER_PROPOSAL_PLACES (4)
-objects per read at most. Each change is in the proposal tier (a paired one a tier ahead) and carries the proposal's
-hunk and targets, so the search tries it only on the inputs that ran the hunk (ranHunk), as every other proposal.
+(2) For a proposal at a local's member, every plain object of the inputs that may be the read's holder (its declared
+record names the member and its field admits the value, or its type says nothing of its shape), holding a primitive or
+nothing there, takes the value in ONE change (`also`), MEMBER_PROPOSAL_PLACES (32) places at most: which object the
+local holds is the run's, and the value on every candidate reaches the read whichever it is. Each change is in the
+proposal tier (a paired one a tier ahead) and carries the proposal's hunk and targets, so the search tries it only on
+the inputs that ran the hunk (ranHunk), as every other proposal.
+
+Two search steps go with it, under the same switch. A resume turn that reaches the last changed statement or split
+(no aim left) no longer stops at once: the proposals of the inputs that ran a hunk go first, as they already do when
+every target is reached (`only`). And a proposal's key (PROPOSAL_INPUTS, two inputs per proposal) holds every place its
+change sets, so the same value set on another input's holders is a proposal of its own.
 
 Nothing here reads a repository, a bug, a mutation kind or a unit's name: the values come from the operators of the
 pair, the places from the declared types and the drawn inputs.
+
+Measured (logs on machine 1, /root/lanes/m-hard-survivors/logs): n8n#41943~h2 lean alone, switch off: PASS-bounded,
+82 tries, no divergence, line 3104 first run at try 82; switch on: WITNESS at try 92 (the 10th proposal try after the
+reach), the change `input` = '' on the candidate holders.
 
 ## Limits
 
