@@ -99,6 +99,10 @@ const MUTATORS = new Set(['push', 'pop', 'shift', 'unshift', 'splice', 'sort', '
 // callback text; a timer whose callback arms such a timer again is a loop (run.mjs runTimers keeps its next turn pending)
 const sameTimer = (a, b) => a.kind === b.kind && (a.site && b.site ? a.site.file === b.site.file && a.site.start === b.site.start && a.site.end === b.site.end : !a.site && !b.site && String(a.fn) === String(b.fn));
 
+// (lane m-hard-survivors, design/fault-once.md) the call sites (a fake's call path, its call count dropped) whose seeded fault
+// ended a run of the unit being checked (run.mjs noteFaultEnd, on the draws' and the search's runs): a seeded fault there is
+// not drawn again in that unit's runs; a world recipe's explicit fault still stands. Cleared when a unit's runs start
+export const FAULT_ENDED = new Set();
 // the varied answer's menu (Environment.answer), by kind: what a world recipe may set a path to
 export const WORLD_KINDS = ['fake', 'null', 'undefined', 'list', 'empty', 'zero', 'false', 'true'];
 // (lane hs-state, design/hs-state-later-steps.md) the texts the platform's JSON parser admits: a unit that parses JSON
@@ -314,6 +318,7 @@ export class Environment {
   modelOf(path) { return modelAt(this, path); }
   // whether a call faults: about one call in twelve, decided by the seed and the call's path
   faultDraw(path) {
+    if (!broken('fault-once') && this.worldSet?.get(`fault:${path}`) === undefined && FAULT_ENDED.has(String(path).replace(/\(\)#\d+$/, ''))) return false; // (lane m-hard-survivors, design/fault-once.md) this call site's fault already ended a run of the unit: the fault case is observed; its other answers are drawn now
     const set = this.worldSet?.get(`fault:${path}`); // a world recipe's choice for this call (search.mjs searchWorld): 'fault' or 'ok'
     const h = set === undefined ? createHash('sha256').update(`${this.drawSeed}:fault:${path}`).digest() : null;
     if (isRendering()) return false; // (lane hs-render-requests) a render's reach into a fake never faults
