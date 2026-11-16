@@ -950,6 +950,7 @@ export const MECHANISMS = {
   'entry-collect': 'exec/new-tests.mjs entryCollected: a test file is collected by its name or a config include alone, an entry page or module of a test script not read, as before (lane r3-entry; tests/entry-collect.mjs)',
   'observed-stable': 'exec/new-test.mjs observedRecord: a drawn call that read a clock no runner fakes is observed as any other, so a coarse clock read passes by luck (lane r3-observed-stable; tests/observed-stable.mjs)',
   'ledger-late': 'exec/run.mjs lateHook, pr.mjs ledgerWorker: an error that escapes in the ledger worker outside every unit run exits it 1, as before (every row not yet saved failed:crash) (lane r3-ledger-late; tests/ledger-late.mjs)',
+  'removed-references': 'pr.mjs removedReferences: a removed row carries no references (what names the removed unit or the deleted file on either side), as before (lane r3-removed; tests/removed-references.mjs)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';
