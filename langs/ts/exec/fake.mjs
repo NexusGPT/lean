@@ -10,6 +10,18 @@
 // The trace is the oracle: two versions that ask the environment the same things in the same order, and return
 // structurally equal outcomes, agree. A candidate that asks something new, or reads a field the parent never read,
 // diverges on the trace.
+import { createRequire as createRequireForShape, isBuiltin as isBuiltinForShape } from 'node:module';
+// (lane m-hard-ask, design/real-or-fake.md) in a second attempt (the real graph: LEAN_REAL_ATTEMPT=1) a core module's own
+// shape is the runtime's while the module graph loads: listing its keys (an interop helper copying `require('process')`,
+// `Object.keys(console)`) lists the runtime module's own names, each read through the handle as before, and a member the
+// runtime's module lacks (`process.prototype`) is absent, as in Node; neither is a request of the world. The members it
+// holds keep lean's models and handles. LEAN_BREAK=core-module-shape: a key listing and every member a request, as before
+const shapeRequire = createRequireForShape(import.meta.url);
+function coreShape(env, path) {
+  if (process.env.LEAN_REAL_ATTEMPT !== '1' || broken('new-unit-installed') || broken('core-module-shape')) return null;
+  const m = /^module:(?:node:)?([a-z_][a-z0-9_/]*)$/.exec(String(path)); if (!m || !isBuiltinForShape(m[1])) return null;
+  try { return shapeRequire(`node:${m[1]}`); } catch { return null; }
+}
 import { createHash } from 'node:crypto';
 import vm from 'node:vm';
 import path from 'node:path';
@@ -549,12 +561,14 @@ export class Environment {
     // lists: nothing. LEAN_BREAK=hs-load-closers-2-handle-keys: the path an enumerable key of a callable handle, as before
     Object.defineProperty(target, '__fakePath', { value: path, enumerable: !plain && broken('hs-load-closers-2-handle-keys'), writable: true, configurable: true });
     let defined = null; // (lane w9bm) the properties the unit defined on this handle (the defineProperty trap)
+    const core = coreShape(env, path); let self = null; // (m-hard-ask) a core module's own shape, in a second attempt
     const handler = {
       get(t, prop, receiver) {
         if (prop === '__isFake') return true;
         if (prop === '__fakePath') return path;
         pastDeadline(env);
         if (defined && defined.has(prop)) return Reflect.get(t, prop, receiver); // (lane w9bm) a property the unit defined on the handle: what it defined (an accessor's getter runs on the handle)
+        if (core && env.loading && typeof prop === 'string' && !(prop in core)) { env.compute('get', `${path}.${prop}`); return undefined; } // (m-hard-ask) a member the runtime's own module lacks: absent, as in Node
         if (prop === 'then') return handedThen(receiver); // never thenable, but an answer awaited after the callbacks its call ran (settleAfterHanded)
         if (prop === 'catch' || prop === 'finally') { return (h) => { env.record('call', `${path}.${prop}`, [typeof h === 'function' ? render(h) : String(h)]); return receiver; }; } // a promise-shaped chain on a fake: the handler is recorded by its handle (and driven like every escaped function), the fake flows on
         if (plain && (prop === Symbol.toPrimitive || prop === 'valueOf' || prop === 'toString') && !typedMember(prop)) return Reflect.get(t, prop, receiver); // (lane w9ed) an object's own coercion (Object.prototype's), no seeded answer
@@ -630,10 +644,10 @@ export class Environment {
       construct(t, args, nt) { const made = env.answers && !env.loading && !env.modelOf(path)?.quiet ? answerOf(env, { op: 'new', path, args }, () => handler.made(t, args)) : handler.made(t, args); return subclassInstance(made, nt, p, args); },
       made(t, args) { const model = env.modelOf(path); env[model?.quiet ? 'compute' : 'record']('new', path, args.map((x) => render(x))); if (model?.construct) return model.construct(args); const k = (env.calls.get(path) ?? 0) + 1; env.calls.set(path, k); if (tspec && tspec.kind === 'class') return madeWith(env.typed(`new ${path}#${k}`, tspec.instance), args); return madeWith(env.fake(`new ${path}#${k}`), args); },
       getPrototypeOf() { return plain ? Object.prototype : Function.prototype; },
-      ownKeys(t) { env.record('keys', path); return Reflect.ownKeys(t); },
-      getOwnPropertyDescriptor(t, prop) { return Reflect.getOwnPropertyDescriptor(t, prop); },
+      ownKeys(t) { if (core && env.loading) { env.compute('keys', path); return [...new Set([...Reflect.ownKeys(t), ...Object.keys(core)])]; } env.record('keys', path); return Reflect.ownKeys(t); },
+      getOwnPropertyDescriptor(t, prop) { const own = Reflect.getOwnPropertyDescriptor(t, prop); if (!own && core && env.loading && typeof prop === 'string' && Object.hasOwn(core, prop)) return { configurable: true, enumerable: true, get: () => self[prop] }; return own; },
     };
-    const p = new Proxy(target, handler);
+    const p = new Proxy(target, handler); self = p;
     this.cache.set(key, p);
     return p;
   }
