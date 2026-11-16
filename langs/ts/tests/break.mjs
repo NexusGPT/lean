@@ -909,6 +909,8 @@ export const MECHANISMS = {
   // lane m-speed (design/reach-steps-once.md; tests/reach-steps-once.mjs)
   'reach-steps-once': 'reach.mjs close/onceSteps/addMember membered + stepsOff: every step of every owner\'s list applied (repeats and `carriedAt` once every class is carried included), each member\'s overrides scanned at each call and the switches read at each step, as before (lane m-speed, design/reach-steps-once.md)',
   'new-types-comments': 'exec/typed.mjs, the types unit of an added file: a difference of the emit that is only comments the runtime does not read is PASS-typed; a shebang, a comment a tool reads (TOOL_READ_COMMENTS) or design:type metadata is named and stays open; off, every such difference is ASK without words, and a tool-read comment the compiled output drops is PASS-typed, as before (lane r3-outside; design/new-types-comments.md; tests/new-types-comments.mjs --break)',
+  'load-binding-readers': 'exec/new-unit.mjs unitWalk bindToken/readAt/expandBinds + exec/new-test.mjs packageFree: an entry at a top-level declaration that only reads sits at load-time code (place \'\'), closing the load stubs for every case, and a walk stopped short refuses on any entry no stub answers, as before (lane m-speed, design/load-binding-readers.md; tests/load-binding-readers.mjs)',
+  'case-run-record': 'exec/new-unit.mjs withRunRecord (+ new-test.mjs searched cases): a copy of a case drops its run record (ranFunctions, reachedIn, dynamicImports), so neverRan has none for it, as before (lane m-speed, design/load-binding-readers.md; tests/load-binding-readers.mjs)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';

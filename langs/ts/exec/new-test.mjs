@@ -20,7 +20,7 @@ import { HANDED_CALL } from './spec.mjs';
 import { pickUnit, observe, treeOf, registerSide } from './run.mjs'; // (lane w9g11) registerSide: a mutant's or a sibling's copy stands for the candidate
 import { Environment, render, enterWorld } from './fake.mjs';
 import { sitesOf, mutate } from './mutate.mjs';
-import { setVirtual, callbackCalls, withDriveFns, handedDraws, requestsOf, exportKind, classExport, freshInput, resumeReach, pastLoad, loaderModel } from './new-unit.mjs';
+import { setVirtual, callbackCalls, withDriveFns, handedDraws, requestsOf, exportKind, classExport, freshInput, resumeReach, pastLoad, loaderModel, withRunRecord } from './new-unit.mjs';
 import { ts, loadProgramOptions, pathsKeyMatches } from '../common.mjs';
 import { CLOCK_EPOCH } from './record.mjs';
 import { flowStripped } from './flow-syntax.mjs'; // (lane w9ea) a Flow file read as the loader reads it
@@ -1066,7 +1066,10 @@ const DENSE_LIST = 64, MAX_LENGTH = 2 ** 32 - 1;
 // the surfaces of a test's stubs that restate one of lean's handles as a literal (stubsOf, inputsOf)
 const LITERAL_SURFACES = ['input', 'receiver', 'answered-handle'];
 const LOADER_PLACE = new Set(['__filename', '__dirname']); // (lane hs-newcode-load, design/hs-newcode-load-loader-place.md) the loader names a file's own place
-const packageFree = (load) => !broken('hs-world-globals-package-free') && !broken('w9ek-package-free-reach') && !load.early && !(load.fakes ?? []).length && [...load.notes.values()].every((s) => !!s);
+// (lane m-speed, design/load-binding-readers.md) an entry no stub answers that sits only where the case never ran (neverRan:
+// function bodies the case did not enter, a pure load-time declaration none of whose readers it entered) is answered
+// for that case, on a walk stopped short as on one read whole. LEAN_BREAK=load-binding-readers: any such entry refuses, as before
+const packageFree = (load, c = null) => !broken('hs-world-globals-package-free') && !broken('w9ek-package-free-reach') && !load.early && !(load.fakes ?? []).length && [...load.notes].every(([e, s]) => !!s || (c !== null && !broken('load-binding-readers') && !broken('reach-steps-once') && neverRan(c, load, e)));
 // (lane hs-newunit-world3, design/hs-newunit-world3.md rule 7) an entry of the reach every place of which is inside a function
 // the writer's loader marked and no run of the case's environment entered (new-unit.mjs ranMarks, `ranFunctions`): the read
 // it names never happened, so it closes nothing. A place at load-time code, in a file the loader did not mark, or a case
@@ -1093,7 +1096,7 @@ export function loadsOf(c, dialect, mocks = false) { // `mocks` (lane hs-runner-
   // entries it read, the rest of the reach by the case's own trace, as worldOf judges such a walk (w9ek `unbounded`): with no
   // package faked no module stub is missing, and the load's own requests are the restated answers (`c.load.answers`).
   // LEAN_BREAK=hs-world-globals-package-free: the refusal stands, as before
-  if (!resumeReach(g.load, clockBound(REACH_RESUME_MS).over) && !(packageFree(g.load) && c.load?.answers?.length)) return null;
+  if (!resumeReach(g.load, clockBound(REACH_RESUME_MS).over) && !(packageFree(g.load, c) && c.load?.answers?.length)) return null;
   // (design/unloaded-owners.md) a file the resumed walk set aside as one no load of the unit evaluates, that this case's loader
   // evaluated all the same (a dynamic import at the call; or a case with no record of what it evaluated): the walk reads the
   // deferred owners on, under the writer's bound, and the case is judged on the reach read so, or refused as not read whole.
@@ -2583,7 +2586,7 @@ async function reachSearch({ searchOwn, listed, usable, cases, admit, seed }) {
   // case completed goes on (search.mjs resume) with what is left of its own share, the unreached targets one turn each:
   // the writer's bound holds the share, and the test's text and runs after it keep theirs. LEAN_BREAK=hs-unreached-budget
   if (r.resume && searchOwn.ms - r.spentMs > 0) r = await r.resume(searchOwn.ms - r.spentMs);
-  const out = [...found.values()].map(({ c, recipe }, k) => { const o = { ...c, i: SEARCH_INDEX + k, draw: recipe.from, recipe, search: recipeText(recipe) }; for (const x of ['replay', 'builtOnStandIn']) if (c[x] !== undefined) Object.defineProperty(o, x, { value: c[x], enumerable: false }); return o; }); // a member's case keeps its replay (the same draw and changes on a receiver built again)
+  const out = [...found.values()].map(({ c, recipe }, k) => { const o = withRunRecord({ ...c, i: SEARCH_INDEX + k, draw: recipe.from, recipe, search: recipeText(recipe) }, c); for (const x of ['replay', 'builtOnStandIn']) if (c[x] !== undefined) Object.defineProperty(o, x, { value: c[x], enumerable: false }); return o; }); // a member's case keeps its replay (the same draw and changes on a receiver built again)
   const summary = { targets: plan.targets.length, statements: missed.length, completed: missed.filter((t) => done.has(t)).length, tried: r.tried, kept: out.length, replays, unsettled, refused, stop: r.stop, bound: r.bound, ...(r.turns ? { turns: r.turns } : {}), ...(r.resumed ? { resumed: r.resumed } : {}), recipes: out.map((c) => c.search) };
   return { cases: out, summary };
 }
