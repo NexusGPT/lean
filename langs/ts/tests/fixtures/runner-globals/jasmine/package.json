@@ -1,0 +1,1 @@
+{"name": "jasmine-globals", "private": true, "type": "module", "scripts": {"test": "jasmine"}, "devDependencies": {"jasmine": "*"}}

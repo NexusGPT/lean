@@ -45,6 +45,13 @@ const TEST_CALLS = new Set(['it', 'test', 'specify', 'fit', 'xit']);
 const peel = (n) => { while (n && (ts.isParenthesizedExpression(n) || ts.isAsExpression(n) || ts.isNonNullExpression(n) || ts.isSatisfiesExpression?.(n))) n = n.expression; return n; };
 // the runner binding a call's callee starts at (`describe`, `it.each(t)`, `test.skip`), with whether a table names its tests
 function runnerCallee(call) {
+  // (lane r3-runner-globals) QUnit's own registrations on its global object: `QUnit.module` a suite, `QUnit.test` (and its
+  // only, skip, todo) a test; `QUnit.test.each` a table. LEAN_BREAK=runner-globals: not a runner call, as before
+  { const pe = peel(call.expression), q = (x) => { x = peel(x); return ts.isIdentifier(x) && x.text === 'QUnit' ? x : null; };
+    if (!broken('runner-globals') && ts.isPropertyAccessExpression(pe)) {
+      const head = ts.isPropertyAccessExpression(peel(pe.expression)) && q(peel(pe.expression).expression) ? peel(pe.expression) : pe, root = q(head.expression);
+      if (root) { const k = head.name.text === 'module' ? 'suite' : ['test', 'only', 'skip', 'todo'].includes(head.name.text) ? 'test' : null; return k ? { root, kind: k, each: head !== pe && pe.name.text === 'each' } : null; }
+    } }
   let e = peel(call.expression), each = false;
   for (;;) {
     if (ts.isCallExpression(e)) { e = peel(e.expression); continue; }
@@ -857,6 +864,37 @@ function settableStatics(g, name) {
   try { g[name] = new Proxy(C, { get: (t, p, r) => (own.has(p) ? own.get(p) : Reflect.get(t, p, r)), set: (t, p, v) => { own.set(p, v); return true; } }); } catch { /* a global the context does not let us replace: as before */ }
 }
 // the registration API: describe blocks run at load, tests and hooks are collected in their scope
+// (lane r3-runner-globals, design/runner-globals.md) the globals of the test runner the file's package declares, beyond the
+// names every dialect shares (describe, it, test, expect, the hooks): QUnit's `QUnit` object; mocha's TDD and BDD
+// aliases (context, specify, suite, setup, teardown, suiteSetup, suiteTeardown, xit, xdescribe, xcontext, xspecify);
+// jasmine's (fdescribe, fit, xdescribe, xit, spyOn, fail, pending, jasmine.createSpy). A runner is declared by a
+// dependency or a script of a package.json from the file's folder up to the repository's root. A name a runner does
+// not give stays unbound, as under that runner. LEAN_BREAK=runner-globals: the shared names alone, as before
+const DIALECTS = { qunit: /^qunit$/, mocha: /^mocha$/, jasmine: /^(?:jasmine|jasmine-core|karma-jasmine)$/ };
+const SCRIPT_WORD = { qunit: /(?<![\w@/-])qunit(?![\w-])/, mocha: /(?<![\w@/-])mocha(?![\w-])/, jasmine: /(?<![\w@/-])jasmine(?![\w-])/ };
+function declaredDialects(file) {
+  const out = new Set();
+  for (let d = path.dirname(path.resolve(file)), i = 0; i < 24; i++) {
+    let pj = null; try { pj = JSON.parse(fs.readFileSync(path.join(d, 'package.json'), 'utf8')); } catch { pj = null; }
+    if (pj) {
+      const deps = Object.keys({ ...(pj.dependencies ?? {}), ...(pj.devDependencies ?? {}), ...(pj.peerDependencies ?? {}) });
+      const scripts = Object.values(pj.scripts ?? {}).filter((x) => typeof x === 'string').join(' ');
+      for (const [k, re] of Object.entries(DIALECTS)) if (deps.some((n) => re.test(n)) || SCRIPT_WORD[k].test(scripts)) out.add(k);
+    }
+    if (fs.existsSync(path.join(d, '.git'))) break;
+    const up = path.dirname(d); if (up === d) break; d = up;
+  }
+  return out;
+}
+function dialectGlobals(file, runner) {
+  if (broken('runner-globals')) return {};
+  const ds = declaredDialects(file), a = runner.api, out = {};
+  const skip = (f) => (f && typeof f.skip === 'function' ? f.skip : f), only = (f) => (f && typeof f.only === 'function' ? f.only : f);
+  if (ds.has('qunit') && runner.modules.qunit) out.QUnit = runner.modules.qunit.default;
+  if (ds.has('mocha')) Object.assign(out, { context: a.describe, specify: a.it, suite: a.describe, setup: a.beforeEach, teardown: a.afterEach, suiteSetup: a.beforeAll, suiteTeardown: a.afterAll, xit: skip(a.it), xspecify: skip(a.it), xdescribe: skip(a.describe), xcontext: skip(a.describe) });
+  if (ds.has('jasmine')) Object.assign(out, { fdescribe: only(a.describe), fit: only(a.it), xdescribe: skip(a.describe), xit: skip(a.it), spyOn: (o, m) => a.vi.spyOn(o, m), fail: (m) => { throw new Error(typeof m === 'string' ? m : 'Failed'); }, pending: () => {}, jasmine: { createSpy: (name, impl) => a.vi.fn(impl) } });
+  return out;
+}
 function makeRunner(state, mocks = false, pr = false) {
   const root = { name: null, parent: null, hooks: { beforeAll: [], beforeEach: [], afterEach: [], afterAll: [] }, ran: false };
   let scope = root;
@@ -1040,7 +1078,7 @@ export async function runTests({ candidate, aliases = [], unit, testFiles, texts
     let loaded;
     try {
       if (mocks) { state.mocked = await mockModules(file, text, runner.api.vi, !!texts?.has(file)); for (const [spec, value] of state.mocked) runner.modules[spec] = value; }
-      loaded = await load(file, env, { allow: new Set([file]), globals: observe ? { ...runner.api, [observe.slot]: observe.api } : runner.api, modules: runner.modules, unstated: runner.unstated, onContext: (g) => { state.global = g; if (mocks || pr) settableStatics(g, 'AbortSignal'); if (state.mocked?.preamble?.length) runPreamble(state.mocked.preamble, env, state, Math.max(ms * 5, 5000)); if (pm && (pm.specs.length || pm.hoisted)) installPrMocks(pm, g, runner.api.vi, state, runner.modules, env, Math.max(ms * 5, 5000)); }, onReset: (reset) => { state.resetModules = reset; } });
+      loaded = await load(file, env, { allow: new Set([file]), globals: { ...runner.api, ...dialectGlobals(file, runner), ...(observe ? { [observe.slot]: observe.api } : {}) }, modules: runner.modules, unstated: runner.unstated, onContext: (g) => { state.global = g; if (mocks || pr) settableStatics(g, 'AbortSignal'); if (state.mocked?.preamble?.length) runPreamble(state.mocked.preamble, env, state, Math.max(ms * 5, 5000)); if (pm && (pm.specs.length || pm.hoisted)) installPrMocks(pm, g, runner.api.vi, state, runner.modules, env, Math.max(ms * 5, 5000)); }, onReset: (reset) => { state.resetModules = reset; } });
     }
     catch (e) { if (e instanceof Gap) { cover(file, `not modelled: ${e.gap}`); summary.notModelled++; continue; } cover(file, `the test file did not load: ${String(e?.message ?? e).slice(0, 200)}`); continue; }
     const replaced = !pr ? [] : [...new Set([...text.matchAll(new RegExp(MOCKS.source, 'g'))].map((m) => m[0].replace(/\s+/g, '')).concat(/['"]((?:vitest|jest)-mock-extended)['"]/.exec(text)?.[1] ?? []))]; // (lane hs-pr-test-mocks) the runner API the file replaced through, the mock objects' package too

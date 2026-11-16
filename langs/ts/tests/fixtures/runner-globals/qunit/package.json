@@ -1,0 +1,1 @@
+{"name": "qunit-globals", "private": true, "type": "module", "scripts": {"test": "qunit clamp.test.js"}, "devDependencies": {"qunit": "*"}}
