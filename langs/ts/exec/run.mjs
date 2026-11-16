@@ -750,7 +750,7 @@ const logOnce = (m, k, v) => { if (!m.has(k)) m.set(k, v); };
 // and is not guarded; filling it is (fill).
 export const ALLOCATION_BOUND = 10000000;
 const ALLOCATION_GUARD = `(() => { const stop = globalThis.__leanAllocationStop, L = ${ALLOCATION_BOUND};
-  const put = (o, k, f) => Object.defineProperty(o, k, { value: f, writable: true, configurable: true, enumerable: false });
+  const mark = Symbol.for('lean.allocationGuard'); const put = (o, k, f) => { if (globalThis.__leanAllocationOnce && o[k] && o[k][mark]) return; Object.defineProperty(o, k, { value: f, writable: true, configurable: true, enumerable: false }); };
   const from = Array.from; put(Array, 'from', { from(a, ...r) { if (a != null && typeof a === 'object' && typeof a[Symbol.iterator] !== 'function' && Number(a.length) > L) stop('Array.from', Number(a.length)); return from.call(this, a, ...r); } }.from);
   const fill = Array.prototype.fill; put(Array.prototype, 'fill', { fill(...a) { if (this != null && Number(this.length) > L) stop('Array.prototype.fill', Number(this.length)); return fill.apply(this, a); } }.fill);
   const repeat = String.prototype.repeat; put(String.prototype, 'repeat', { repeat(c) { const n = String(this).length * Number(c); if (n > L) stop('String.prototype.repeat', n); return repeat.call(this, c); } }.repeat);
@@ -758,6 +758,27 @@ const ALLOCATION_GUARD = `(() => { const stop = globalThis.__leanAllocationStop,
   const AB = ArrayBuffer; globalThis.ArrayBuffer = new Proxy(AB, { construct(t, a, nt) { if (Number(a[0]) > L) stop('ArrayBuffer', Number(a[0])); return Reflect.construct(t, a, nt); } });
   for (const k of ['Int8Array', 'Uint8Array', 'Uint8ClampedArray', 'Int16Array', 'Uint16Array', 'Int32Array', 'Uint32Array', 'Float32Array', 'Float64Array', 'BigInt64Array', 'BigUint64Array']) { const C = globalThis[k]; if (typeof C !== 'function') continue; globalThis[k] = new Proxy(C, { construct(t, a, nt) { if (typeof a[0] === 'number' && a[0] > L) stop(k, a[0]); return Reflect.construct(t, a, nt); } }); }
 })()`;
+// (lane m-speed, design/allocation-guard-once.md) the context's global hands the unit the HOST's own Array and String
+// (the sandbox global's members above), so ALLOCATION_GUARD run in each new context wrapped the previous context's
+// wrapper: after N loads Array.from, Array.prototype.fill, String.prototype.repeat, padStart and padEnd were chains of N
+// closures, each holding its context alive (a runner child of 756 loads at 10 GB; sampleDirectional 653 contexts, 4.3 GB),
+// and every call walked the chain. Those five are guarded once, here, from host code: the wrapper holds no context, and
+// its stop is one host function holding no state of any run, so the throw lands in whichever run is calling (the bound
+// is the same for every run). Each context's guard leaves a method already holding the mark as it is, and still wraps
+// its own intrinsics (ArrayBuffer, the typed arrays), which die with it. LEAN_BREAK=allocation-guard-once: each context
+// wraps them again, as before
+const ALLOCATION_MARK = Symbol.for('lean.allocationGuard');
+const allocationStop = (what, n) => { throw new BudgetError(`an allocation of ${n} by ${what}, past the bound of ${ALLOCATION_BOUND}`); };
+let hostGuarded = false;
+function guardHostBuiltins() {
+  if (hostGuarded) return; hostGuarded = true; const L = ALLOCATION_BOUND;
+  const put = (o, k, f) => { if (o[k] && o[k][ALLOCATION_MARK]) return; Object.defineProperty(f, ALLOCATION_MARK, { value: true }); Object.defineProperty(o, k, { value: f, writable: true, configurable: true, enumerable: false }); };
+  const from = Array.from; put(Array, 'from', { from(a, ...r) { if (a != null && typeof a === 'object' && typeof a[Symbol.iterator] !== 'function' && Number(a.length) > L) allocationStop('Array.from', Number(a.length)); return from.call(this, a, ...r); } }.from);
+  const fill = Array.prototype.fill; put(Array.prototype, 'fill', { fill(...a) { if (this != null && Number(this.length) > L) allocationStop('Array.prototype.fill', Number(this.length)); return fill.apply(this, a); } }.fill);
+  const repeat = String.prototype.repeat; put(String.prototype, 'repeat', { repeat(c) { const n = String(this).length * Number(c); if (n > L) allocationStop('String.prototype.repeat', n); return repeat.call(this, c); } }.repeat);
+  for (const k of ['padStart', 'padEnd']) { const f = String.prototype[k]; put(String.prototype, k, { [k](n, ...r) { if (Number(n) > L) allocationStop('String.prototype.' + k, Number(n)); return f.call(this, n, ...r); } }[k]); }
+}
+export const hostGuardedForTests = () => hostGuarded; // tests/allocation-guard-once.mjs
 const BUDGET_STOP = /^budget: (?:more than \d+ environment operations|an allocation of \d+ by \S+, past the bound of \d+)$/; // (design/budget-input.md) the environment's count (fake.mjs TRACE_GUARD) as an observation's harness words
 const harnessStop = (e) => e instanceof BudgetError || isTimeout(e) || e instanceof Suspended || e instanceof RenderLoop || e instanceof CallTimeout;
 // a useContext read: the value of the nearest provider element of that context above the frame in the rendered tree;
@@ -1244,7 +1265,7 @@ export function sandbox(env, root) {
   g.__lean_s = (pos, pair, file) => { const i = Array.isArray(pair) && typeof pair[1] === 'function' ? env.setterIndex?.get(pair[1]) : undefined; if (i !== undefined) { const holder = env.hookFrame ?? env; (holder.statePos ??= new Map()).set(`${file}:${pos}`, i); } return pair; };
   const ctx = vm.createContext(g);
   env.realm = vm.runInContext('({ Array: [].constructor, Object: ({}).constructor })', ctx);
-  if (!broken('allocation-bound')) { g.__leanAllocationStop = (what, n) => { throw new BudgetError(`an allocation of ${n} by ${what}, past the bound of ${ALLOCATION_BOUND}`); }; vm.runInContext(ALLOCATION_GUARD, ctx); } // (design/allocation-bound.md)
+  if (!broken('allocation-bound')) { const once = !broken('allocation-guard-once'); if (once) guardHostBuiltins(); g.__leanAllocationOnce = once; g.__leanAllocationStop = once ? allocationStop : (what, n) => { throw new BudgetError(`an allocation of ${n} by ${what}, past the bound of ${ALLOCATION_BOUND}`); }; vm.runInContext(ALLOCATION_GUARD, ctx); } // (design/allocation-bound.md)
   bindRealm(vm.runInContext('Function.prototype', ctx), env); // a function this side's code made is this side's: its handle is numbered on this environment (fake.mjs escapeHandle) // the context's own intrinsics: an array literal in the unit uses them, not the host's Array; patched while a recording window is open
   env.ctx = ctx; // a unit call runs under this context's watchdog (guardedCall): a synchronous loop that never ends is a timeout, never a hang or a native crash
   // a module is inside the package root only when its real path is the root's real path or starts with it and a separator:

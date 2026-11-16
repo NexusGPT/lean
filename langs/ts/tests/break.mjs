@@ -937,6 +937,7 @@ export const MECHANISMS = {
   'recorded-sequence': 'exec/recorded.mjs sequenceOf: a recorded call takes none of its receiver\'s earlier calls; the receiver is its recorded own fields (lane r3-replay; fixture buffer)',
   'recorded-observe': 'exec/new-unit.mjs runNewInner: a new unit with no recorded call in the file does not run lean\'s own observation of its module\'s tests (observed.mjs observeCalls) (lane r3-replay; fixture observed)',
   'recorded-identity': 'exec/observed.mjs revive, exec/new-unit.mjs shownShared: every captured object is revived and printed afresh, the same $id two objects (lane r3-replay; fixture entries)',
+  'allocation-guard-once': 'exec/run.mjs guardHostBuiltins + ALLOCATION_GUARD put: each new context wraps the host\'s shared Array.from, fill, repeat, padStart and padEnd again over the previous context\'s wrapper, so every context stays alive, as before (lane m-speed, design/allocation-guard-once.md; tests/allocation-guard-once.mjs)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';
