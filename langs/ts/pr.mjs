@@ -452,6 +452,55 @@ function removedThroughCallers(rows, files, repo, base, head) {
   }
 }
 
+// (lane r3-removed, design/removed-references.md) what names a removed unit that no comparison holds: on every `removed`
+// row (no covered-by), the references to its name outside its own text in its file at the parent and at the head (the
+// same reading as rule R above), and the other files that name it on either side (`git grep -w -F`, any file, every
+// tracked text); for a deleted file's module unit, the files that name the file by its stem. The row says what was
+// searched and what was found (`references`), so a reader decides a removal by it: a removed unit nothing names on either
+// side changes nothing any code of the repository runs. It decides nothing itself. A unit name lean cannot read as one
+// name (a computed key, a nested unit) is `references: { unread }`. LEAN_BREAK=removed-references: no field, as before
+function removedReferences(rows, files, repo, base, head) {
+  if (broken('removed-references')) return;
+  const read = (rel, text) => ts.createSourceFile(rel, sourceText(text, rel), ts.ScriptTarget.Latest, true);
+  const idents = (sf, name) => { const out = []; const walk = (n) => { if ((ts.isIdentifier(n) || ts.isPrivateIdentifier(n) || ts.isStringLiteralLike(n)) && n.text === name) out.push(n.getStart(sf)); n.forEachChild(walk); }; walk(sf); return out; };
+  const todo = rows.filter((r) => r.decision === 'removed' && !r['covered-by'] && !r.caller);
+  if (!todo.length) return;
+  const words = new Map(); // row -> the word searched for
+  for (const r of todo) {
+    if (r.unit === MODULE_UNIT || r.unit === '(types)') { const stem = path.basename(r.file).replace(/\.[^.]+$/, '').replace(/\.(?:svelte|vue|d)$/, ''); words.set(r, { word: stem, file: true }); continue; }
+    const m = NAMED_UNIT.exec(r.unit); if (!m) { r.references = { unread: 'a unit name lean does not read as one name (a computed key or a nested unit)' }; continue; }
+    words.set(r, { word: (m[2] && m[2] !== 'constructor' ? m[2] : m[1]).replace(/^#/, ''), file: false });
+  }
+  const stemOf = (rel) => path.basename(rel).replace(/\.[^.]+$/, '').replace(/\.(?:svelte|vue|d)$/, '');
+  const deleted = (r) => !!files.find((e) => e.file === r.file)?.deleted; // a deleted file's rows: the file by its stem is searched too
+  const names = [...new Set([...[...words.values()].map((w) => w.word), ...todo.filter(deleted).map((r) => stemOf(r.file))])];
+  const found = { base: new Map(), head: new Map() }; let failed = null;
+  const grep = (rev, side) => {
+    if (!names.length) return;
+    const r = spawnSync('git', ['-C', repo, 'grep', '-I', '-o', '-w', '-F', ...names.flatMap((n) => ['-e', n]), ...(rev === 'WORKTREE' ? [] : [rev]), '--', '.'], { encoding: 'utf8', maxBuffer: 1 << 28, env: GIT_ENV });
+    if (r.status !== 0 && r.status !== 1) { failed = `git grep at ${rev} exited ${r.status}`; return; }
+    for (const line of r.stdout.split('\n')) {
+      const parts = rev === 'WORKTREE' ? line.split(':') : line.slice(rev.length + 1).split(':');
+      if (parts.length < 2) continue;
+      const word = parts.pop(), file = parts.join(':');
+      (found[side].get(word) ?? found[side].set(word, new Set()).get(word)).add(file);
+    }
+  };
+  grep(base, 'base'); grep(head, 'head');
+  for (const [r, w] of words) {
+    const entry = files.find((e) => e.file === r.file);
+    let parentFile = null, headFile = null;
+    try {
+      const parentText = entry?.baseFile ? fs.readFileSync(entry.baseFile, 'utf8') : (() => { const g = spawnSync('git', ['-C', repo, 'show', `${base}:${r.file}`], { encoding: 'utf8', maxBuffer: 1 << 28, env: GIT_ENV }); return g.status === 0 ? g.stdout : null; })(); // a deleted file's parent text from git
+      if (parentText !== null) { const ps = read(r.file, parentText), own = w.file ? null : topLevelFunctions(ps).get(r.unit); const at = idents(ps, w.word); parentFile = w.file ? 0 : own ? at.filter((p) => p < own.node.getStart(ps) || p >= own.node.end).length : null; }
+      if (entry?.headFile && !entry.deleted) headFile = idents(read(r.file, fs.readFileSync(entry.headFile, 'utf8')), w.word).length; else headFile = 0;
+    } catch { parentFile = parentFile ?? null; }
+    const others = (side) => [...(found[side].get(w.word) ?? [])].filter((f) => f !== r.file).sort();
+    const ofFile = !w.file && deleted(r) ? (() => { const st = stemOf(r.file), o = (side) => [...(found[side].get(st) ?? [])].filter((f) => f !== r.file).sort(); return { word: st, otherFiles: { base: o('base').slice(0, 20), head: o('head').slice(0, 20) }, counts: { base: o('base').length, head: o('head').length } }; })() : null;
+    r.references = failed ? { word: w.word, unread: failed } : { word: w.word, of: w.file ? 'the file, by its stem' : 'the unit, by its name', parentFile, headFile, otherFiles: { base: others('base').slice(0, 20), head: others('head').slice(0, 20) }, counts: { base: others('base').length, head: others('head').length }, ...(ofFile ? { file: ofFile } : {}), search: 'git grep -I -w -F, every tracked text of each side' };
+  }
+}
+
 // (lane hs-cov-units, design/hs-cov-units.md rule C) a callback unit of a call the module's evaluation makes, present on
 // one side only: a function written as an argument of a call at module level (`jest.mock('x', () => ...)`,
 // `app.use((req, res) => ...)`, `export const S = z.number().refine((v) => ...)`), no function, class member or field
@@ -1288,6 +1337,7 @@ async function prWorker(opts) {
       }
     } });
     phase('removed', null, () => removedThroughCallers(rows, files, repo, base, head));
+    phase('removed-references', null, () => removedReferences(rows, files, repo, base, head)); // (lane r3-removed, design/removed-references.md)
     phase('module-calls', null, () => moduleCallUnits(rows, files, changed)); // (rule C) a one-sided callback of a module-level call is the module unit's
     if (!opts.preview) phase('moved', null, () => movedUnits(rows, files, changed)); // (rule M) a moved unit's new task compares the parent's unit where it was
     for (const t of changed) unrun.add(rows[t.index]);
