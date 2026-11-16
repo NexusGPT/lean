@@ -48,3 +48,9 @@ JavaScript cannot hold. A Flow file reads the project's mode, as before. A plain
 **Checks.** tests/js-class-fields.mjs now has 4 checks, red under that switch. After the change:
 - react#36253~h1 is WITNESS again (out/r36253-on2.txt);
 - typescript-go's Emitter still names `_callbacks` and `_event` (out/prunits-vkcf3430b-on.json).
+
+**Tool knowledge this adds (for the ratchet).** This is knowledge of one dialect, Flow: its file marker (`@flow`,
+`@noflow` in the leading comment) and its type-only field form (`name: T;`). The reason is that the semantics of a
+Flow file's class field is its toolchain's, not the engine's: the field is stripped before any engine runs it. All of it
+sits in one function, `flowFile` in common.mjs, which reads only those two signs. Nothing else in lean consults it for
+class fields.
