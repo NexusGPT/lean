@@ -124,11 +124,13 @@ const MAX_FILE_BYTES = 32 << 20, MAX_TOTAL_BYTES = 128 << 20, MAX_COLLECT = 4000
 const wellFormed = (c) => c && typeof c === 'object' && !Array.isArray(c) && typeof c.unit === 'string' && Array.isArray(c.args) && (c.seq === undefined || Number.isFinite(c.seq));
 // the checker's mode: its own related-test command runs, with `--config <lean's>` in place of the config it named
 // (`baseConfig`, from the tree; none: the default of `cwd`) and the env. Every unit of `modules` is recorded
-export function attach({ tree, tmp, modules, cwd = '.', baseConfig = null, side }) {
+export function attach({ tree, tmp, modules, cwd = '.', baseConfig = null, side, runner = 'vitest' }) {
   if (broken('real-recorder')) return { runner: null, note: 'LEAN_BREAK=real-recorder' };
   const root = path.resolve(tree), dir = path.join(path.resolve(tmp), 'lean-record', side), outDir = path.join(dir, 'calls');
-  const R = RUNNERS.vitest, at = R.find(path.join(root, cwd));
-  if (!at) return { runner: null, note: 'no runner lean can record in on the way up (vitest is built; jest, node:test and mocha are not)' };
+  const R = Object.hasOwn(RUNNERS, runner) ? RUNNERS[runner] : null;
+  if (!R) return { runner: null, note: `the runner ${runner} carries no recorder yet (RUNNERS)` };
+  const at = R.find(path.join(root, cwd));
+  if (!at) return { runner: null, note: `no ${runner} install on the way up` };
   fs.mkdirSync(outDir, { recursive: true });
   const served = {}, wrappedUnits = [];
   modules.forEach((rel, i) => {
@@ -142,7 +144,7 @@ export function attach({ tree, tmp, modules, cwd = '.', baseConfig = null, side 
   const setup = path.join(dir, 'lean-record.setup.mjs'); fs.writeFileSync(setup, R.setup('LEAN_RECORD_OUT'));
   const config = path.join(dir, 'lean-record.config.mjs');
   fs.writeFileSync(config, R.config({ vite: at.vite, repoConfig: cfg.file, root: cfg.root, served, setup, cacheDir: path.join(dir, 'cache') }));
-  return { runner: 'vitest', configArgs: ['--config', config], env: { LEAN_RECORD_OUT: outDir }, outDir, modules: wrappedUnits };
+  return { runner, configArgs: ['--config', config], env: { LEAN_RECORD_OUT: outDir }, outDir, modules: wrappedUnits };
 }
 
 export function collect({ dir, side, out = null, tree = null, byUnit = null }) {
@@ -173,7 +175,9 @@ export function collect({ dir, side, out = null, tree = null, byUnit = null }) {
     const f = path.join(byUnit, name);
     let d = null; try { d = JSON.parse(fs.readFileSync(f, 'utf8')); } catch { d = null; }
     if (!d || !Array.isArray(d.calls)) d = { schema: 'lean-recorded-calls/v1', file: m, calls: [] };
-    d.calls.push(...list); fs.writeFileSync(f, JSON.stringify(d, null, 1));
+    const key = (c) => JSON.stringify([c.side, c.testFile, c.test, c.seq, c.unit, c.args, c.this]); const have = new Set(d.calls.map(key));
+    for (const c of list) { const k = key(c); if (!have.has(k)) { have.add(k); d.calls.push(c); } } // a later run of the same test (the whole-suite run after the related one) adds no copy
+    fs.writeFileSync(f, JSON.stringify(d, null, 1));
     for (const u of new Set(list.map((c) => c.unit))) { if (!idx[`${m}::${u}`]) units++; idx[`${m}::${u}`] = name; }
   }
   fs.writeFileSync(idxFile, JSON.stringify(idx, null, 1));
@@ -182,7 +186,7 @@ export function collect({ dir, side, out = null, tree = null, byUnit = null }) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const a = process.argv.slice(2), opt = (k, d = null) => (a.includes(k) ? a[a.indexOf(k) + 1] : d);
-  const r = a[0] === 'attach' ? attach({ tree: opt('--tree'), tmp: opt('--tmp'), modules: String(opt('--modules', '')).split(',').filter(Boolean), cwd: opt('--cwd', '.'), baseConfig: opt('--base-config'), side: opt('--side') })
+  const r = a[0] === 'attach' ? attach({ tree: opt('--tree'), tmp: opt('--tmp'), modules: String(opt('--modules', '')).split(',').filter(Boolean), cwd: opt('--cwd', '.'), baseConfig: opt('--base-config'), side: opt('--side'), runner: opt('--runner', 'vitest') })
     : a[0] === 'plan' ? plan({ tree: opt('--tree'), tmp: opt('--tmp'), module: opt('--module'), unit: opt('--unit'), side: opt('--side'), tests: opt('--tests') ? opt('--tests').split(',') : null, baseConfig: opt('--base-config') })
     : a[0] === 'collect' ? collect({ dir: opt('--dir'), side: opt('--side'), out: opt('--out'), tree: opt('--tree'), byUnit: opt('--by-unit') }) : { error: 'plan or collect' };
   console.log(JSON.stringify(r));
