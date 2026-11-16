@@ -34,12 +34,21 @@ Two search steps go with it, under the same switch. A resume turn that reaches t
 every target is reached (`only`). And a proposal's key (PROPOSAL_INPUTS, two inputs per proposal) holds every place its
 change sets, so the same value set on another input's holders is a proposal of its own.
 
+Why the proposals go before a resume stops at its last aim: a proposal runs only on an input that ran its hunk
+(ranHunk), and the input that first runs the last changed statement is found by that very turn. Before, the turn
+returned on the reach and no aim was left, so the search ended with that input never expanded: the hunk was reached
+and never given the values its two sides differ on. Every-target-reached already gave the proposals that turn (`only`);
+the last aim reached by a turn is the same moment for the changed statements.
+
 Nothing here reads a repository, a bug, a mutation kind or a unit's name: the values come from the operators of the
 pair, the places from the declared types and the drawn inputs.
 
 Measured (logs on machine 1, /root/lanes/m-hard-survivors/logs): n8n#41943~h2 lean alone, switch off: PASS-bounded,
 82 tries, no divergence, line 3104 first run at try 82; switch on: WITNESS at try 92 (the 10th proposal try after the
-reach), the change `input` = '' on the candidate holders.
+reach), the change `input` = '' on the candidate holders. Through pr.mjs with the bench's arguments (another start,
+the world tier on): line 3104 first runs at try 200 on c64c347770 with the switch off (first divergence 225), at 208
+with it on (divergence 209, the proposal); on batch 3 (813a562474) it first ran at try 387. The lean-alone figure (82)
+and the pr.mjs figures are two paths and are not compared with each other.
 
 ## Limits
 
