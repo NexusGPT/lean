@@ -335,7 +335,7 @@ export function typedReading({ root, changes, project = true, wanted = null, ove
         else {
           reach = new Set([c.abs]);
           const queue = [c.abs];
-          while (queue.length) for (const g of by) for (const imp of g.get(queue.shift()) ?? []) if (!reach.has(imp)) { reach.add(imp); queue.push(imp); }
+          expandReach(queue, by, reach); // (lane r3-outside, typed-reach-both-sides) each file through every side's importers
           // a changed file another change imports is read with it: its own row reads its own closure
         }
         const files = [...reach].filter((f) => all.has(f) || f === c.abs);
@@ -461,6 +461,18 @@ function ownFirst({ options, roots, list, decide = list, texts, root, cfg, out, 
   return pending;
 }
 
+// (lane r3-outside, design/typed-reach-both-sides.md) the importer closure of the queued files: each file taken off the
+// queue once and expanded through every side's importer map (`by`: the head's, the parent's). The loop before shifted a
+// new file for each map, so one file was expanded through the head's importers only and the next through the parent's
+// only: an importer that exists on one version alone (a file the pull request adds that reads the change) could be left
+// out of the reach, and a unit called erased while a file that reads it was never compiled.
+// LEAN_BREAK=typed-reach-both-sides: the loop before
+function expandReach(queue, by, reach) {
+  if (broken('typed-reach-both-sides')) { while (queue.length) for (const g of by) for (const imp of g.get(queue.shift()) ?? []) if (!reach.has(imp)) { reach.add(imp); queue.push(imp); } return reach; }
+  while (queue.length) { const f = queue.shift(); for (const g of by) for (const imp of g.get(f) ?? []) if (!reach.has(imp)) { reach.add(imp); queue.push(imp); } }
+  return reach;
+}
+
 // (lane r3-outside, design/typed-smallest-reach.md) the order a group's pending files are read in: by the size of the
 // importer closure each one's reading emits (the reach the loop below computes, computed the same way here), smallest
 // first, ties in the order they came. A file a thousand files import costs its reading minutes (n8n#42275:
@@ -473,7 +485,7 @@ function reachSizeOf(c, parent, head, by, all) {
   if ((c.parent === null ? sides.slice(1) : sides).some((sf) => !sf || declaresGlobals(sf))) return Infinity;
   const reach = new Set([c.abs]);
   const queue = [c.abs];
-  while (queue.length) for (const g of by) for (const imp of g.get(queue.shift()) ?? []) if (!reach.has(imp)) { reach.add(imp); queue.push(imp); }
+  expandReach(queue, by, reach);
   return [...reach].filter((f) => all.has(f) || f === c.abs).length;
 }
 export function smallestReachFirst(pending, sizeOf) {
