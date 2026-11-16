@@ -474,16 +474,17 @@ function removedReferences(rows, files, repo, base, head) {
   const stemOf = (rel) => path.basename(rel).replace(/\.[^.]+$/, '').replace(/\.(?:svelte|vue|d)$/, '');
   const deleted = (r) => !!files.find((e) => e.file === r.file)?.deleted; // a deleted file's rows: the file by its stem is searched too
   const names = [...new Set([...[...words.values()].map((w) => w.word), ...todo.filter(deleted).map((r) => stemOf(r.file))])];
-  const found = { base: new Map(), head: new Map() }; let failed = null;
+  const found = { base: new Map(), head: new Map() }, first = { base: new Map(), head: new Map() }; let failed = null;
   const grep = (rev, side) => {
     if (!names.length) return;
-    const r = spawnSync('git', ['-C', repo, 'grep', '-I', '-o', '-w', '-F', ...names.flatMap((n) => ['-e', n]), ...(rev === 'WORKTREE' ? [] : [rev]), '--', '.'], { encoding: 'utf8', maxBuffer: 1 << 28, env: GIT_ENV });
+    const r = spawnSync('git', ['-C', repo, 'grep', '-I', '-n', '-o', '-w', '-F', ...names.flatMap((n) => ['-e', n]), ...(rev === 'WORKTREE' ? [] : [rev]), '--', '.'], { encoding: 'utf8', maxBuffer: 1 << 28, env: GIT_ENV });
     if (r.status !== 0 && r.status !== 1) { failed = `git grep at ${rev} exited ${r.status}`; return; }
     for (const line of r.stdout.split('\n')) {
       const parts = rev === 'WORKTREE' ? line.split(':') : line.slice(rev.length + 1).split(':');
-      if (parts.length < 2) continue;
-      const word = parts.pop(), file = parts.join(':');
+      if (parts.length < 3) continue;
+      const word = parts.pop(), at = parts.pop(), file = parts.join(':');
       (found[side].get(word) ?? found[side].set(word, new Set()).get(word)).add(file);
+      if (!first[side].has(`${word}\0${file}`)) first[side].set(`${word}\0${file}`, `${file}:${at}`);
     }
   };
   grep(base, 'base'); grep(head, 'head');
@@ -496,8 +497,12 @@ function removedReferences(rows, files, repo, base, head) {
       if (entry?.headFile && !entry.deleted) headFile = idents(read(r.file, fs.readFileSync(entry.headFile, 'utf8')), w.word).length; else headFile = 0;
     } catch { parentFile = parentFile ?? null; }
     const others = (side) => [...(found[side].get(w.word) ?? [])].filter((f) => f !== r.file).sort();
+    const firstAt = (side, word) => { const f = [...(found[side].get(word) ?? [])].filter((x) => x !== r.file).sort()[0]; return f ? first[side].get(`${word}\0${f}`) ?? f : null; }; // the first place another file names it
+    // the package whose public entry the file is (its manifest's main, module, types, bin or exports names it): a consumer
+    // outside the repository may call what it exported, which no search of the repository sees
+    const entryOf = (() => { for (let d = path.dirname(r.file), i = 0; i < 40; i++) { const g = spawnSync('git', ['-C', repo, 'show', `${base}:${d === '.' ? '' : d + '/'}package.json`], { encoding: 'utf8', env: GIT_ENV }); if (g.status === 0) { let m = null; try { m = JSON.parse(g.stdout); } catch { m = null; } const rel = './' + path.relative(d, r.file).split(path.sep).join('/'); const vals = JSON.stringify([m?.main, m?.module, m?.types, m?.bin, m?.exports]); return m && (vals.includes(`"${rel}"`) || vals.includes(`"${rel.slice(2)}"`)) ? `${d === '.' ? '' : d + '/'}package.json` : null; } if (d === '.' || d === '') break; d = path.dirname(d); } return null; })();
     const ofFile = !w.file && deleted(r) ? (() => { const st = stemOf(r.file), o = (side) => [...(found[side].get(st) ?? [])].filter((f) => f !== r.file).sort(); return { word: st, otherFiles: { base: o('base').slice(0, 20), head: o('head').slice(0, 20) }, counts: { base: o('base').length, head: o('head').length } }; })() : null;
-    r.references = failed ? { word: w.word, unread: failed } : { word: w.word, of: w.file ? 'the file, by its stem' : 'the unit, by its name', parentFile, headFile, otherFiles: { base: others('base').slice(0, 20), head: others('head').slice(0, 20) }, counts: { base: others('base').length, head: others('head').length }, ...(ofFile ? { file: ofFile } : {}), search: 'git grep -I -w -F, every tracked text of each side' };
+    r.references = failed ? { word: w.word, unread: failed } : { word: w.word, of: w.file ? 'the file, by its stem' : 'the unit, by its name', parentFile, headFile, otherFiles: { base: others('base').slice(0, 20), head: others('head').slice(0, 20) }, counts: { base: others('base').length, head: others('head').length }, first: { base: firstAt('base', w.word), head: firstAt('head', w.word) }, ...(entryOf ? { publicEntry: entryOf } : {}), ...(ofFile ? { file: ofFile } : {}), limit: 'a textual search of each side: a name built at run time (a computed key, an eval) is not seen', search: 'git grep -I -w -F, every tracked text of each side' };
   }
 }
 
