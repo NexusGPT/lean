@@ -183,6 +183,14 @@ let activeReading = null, lastEnvironment = null;
 let activeSide = null;
 const sideOf = (abs) => { const real = realOfSide(abs); return real ? { real, copy: abs } : null; };
 // source paths use TypeScript resolution; Node supplies errors for unresolved runtime specifiers
+// whether a folder above `from` holds an install (node_modules) and the source file `file` (resolveModule's workspace link)
+function linkedSource(from, file) {
+  const target = path.resolve(file);
+  for (let dir = path.dirname(path.resolve(from)); ; dir = path.dirname(dir)) {
+    if (fs.existsSync(path.join(dir, 'node_modules')) && target.startsWith(dir + path.sep)) return true;
+    if (path.dirname(dir) === dir) return false;
+  }
+}
 function resolveModule(specifier, from, options) {
   const aliased = activeReading ? configAlias(activeReading, specifier) : null;
   if (aliased?.file) return { file: aliased.file };
@@ -203,6 +211,13 @@ function resolveModule(specifier, from, options) {
   // pull requests): of 693 new units with no proposed test, 310 asked a third-party package, and the packages most asked are the
   // repository's own (@n8n/utils 259 requests, @cline/shared 102, n8n-workflow 98, @n8n/di 91, @n8n/api-types 91, @n8n/errors 61).
   // The repository's runner loads the same source, so a test needs no stub of it. LEAN_BREAK=lead-workspace-run: a fake, as before
+  // (lane m-hard-ask, design/new-unit-installed.md) on the new-unit path, under the switch new-unit-installed: a bare
+  // specifier the project's resolution names a source file of the repository for (a workspace package linked into
+  // node_modules, a path alias onto a package's source) is that file, when a folder above the importing file holds both an
+  // install (a node_modules) and the source: the package manager's link, so the runner loads the same source. The compiler
+  // marks such a link external when it reads it through node_modules, and the nearest project folder of a workspace
+  // member holds no node_modules of its own: the rule below misses both. LEAN_BREAK=new-unit-installed: as before
+  if (!broken('new-unit-installed') && found && !specifier.startsWith('.') && !path.isAbsolute(specifier) && !/[\\/]node_modules[\\/]/.test(found.resolvedFileName) && !/\.d\.[mc]?ts$/.test(found.resolvedFileName) && fs.existsSync(found.resolvedFileName) && linkedSource(from, found.resolvedFileName)) return { file: found.resolvedFileName };
   if (!broken('lead-workspace-run') && found && !found.isExternalLibraryImport && !specifier.startsWith('.') && !path.isAbsolute(specifier)
     && !/[\\/]node_modules[\\/]/.test(found.resolvedFileName) && !/\.d\.[mc]?ts$/.test(found.resolvedFileName) && fs.existsSync(found.resolvedFileName)) {
     // the file the project's own resolution names (a workspace entry, a tsconfig path onto a package's source: n8n-workflow -> packages/workflow/src/index.ts,

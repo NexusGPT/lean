@@ -79,3 +79,21 @@ The rule (exec/fakes/lib/installed.mjs): the package's own code names the global
 before; a write goes to the global object. Bare names keep the sandbox's rule. Same switch.
 
 Check: tests/new-unit-installed.mjs check 5: the written test states `expect(add2(0)).toEqual(42)`; red on e12d470c15.
+
+## A workspace package of the repository is its source
+
+Count (machine 1 out/lc3-even.txt, lc3-odd.txt, grp.txt, adm2/rows.jsonl): of the new-code files whose load asked the
+world, 78 of 117 first read a package at load; 14 of those packages are not resolved under node_modules by
+installed.mjs because they are the repository's own workspace packages (@cline/shared, @n8n/api-types, ...).
+resolveModule already reads a workspace package's source (lead-workspace-run), but only under the pair path's gate
+LEAN_INSTALLED_PACKAGES=1, only when the compiler does not mark the import external, and only when the nearest project
+folder holds a node_modules. A workspace member's nearest project folder holds none, and the compiler marks a package
+linked into node_modules external.
+
+The rule (exec/new-unit.mjs resolveModule, under the switch new-unit-installed): a bare specifier the project's own
+resolution names a source file for (outside node_modules, not a declaration file) is that file when a folder above the
+importing file holds both an install (node_modules) and that source: the package manager's link, which the runner
+follows too.
+
+Check: tests/new-unit-workspace.mjs (a git checkout with a workspace member linked into node_modules): 3 checks pass;
+on c1f32b1523 the written test failed under lean's runner model ("expected {} to equal "mid""); --break: 1 fails.
