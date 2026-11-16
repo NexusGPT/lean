@@ -1,0 +1,37 @@
+# operand-boundary-draws: a hunk proposal set at a member no walk visits
+
+Lane m-hard-survivors, 16 Nov. Switch `LEAN_BREAK=operand-boundary-draws`. Test `tests/operand-boundary-draws.mjs`.
+
+## The gap
+
+A changed operator whose two sides answer alike on most values (`x || d` against `x ?? d`, `n > k` against
+`n >= k`) differs only on a class of operand values: a present falsy value that is not the default (NaN for a number
+against the default 0, '' or false), the boundary k. `exec/hunk-proposals.mjs` already reads that class from the
+pair of statements (formsOf, `FALSY`, the boundary and its neighbours) and keeps only the values on which the two
+operators answer differently (`differs`). The search sets a proposal only where its walk visits the read:
+
+- an input path whose member the drawn object does not hold, under a type that says nothing of it (an untyped or
+  `any` parameter: `data?.port`, data drawn without `port`), or whose holder the draw left absent: no leaf, no change;
+- a read of a local's member (`pairedItemData.input`, the local bound from a loop's element through a conditional):
+  the proposal is at `['@', text]`. It is placed by the run's read (run.mjs readPlace: a handle, a drive argument, a
+  world answer) or, by the member's name, on an object whose type says nothing of the member (hs-pass-bounded). A
+  plain object of the inputs whose declared record names the member (`input?: number`) gets no change.
+
+## The rule
+
+`memberProposals` (exec/search.mjs, called once at the end of changesRead): (1) for a proposal at an input path, the
+holder is reached by the drawn value and the declared spec; where the type says nothing of the member (no declared
+field, an opaque holder), the member takes each proposed primitive; an absent holder becomes `{ member: value }`.
+(2) For a proposal at a local's member, every plain object of the inputs whose declared record names the member, with
+a primitive or nothing held there, takes each proposed primitive its field's type admits, MEMBER_PROPOSAL_PLACES (4)
+objects per read at most. Each change is in the proposal tier (a paired one a tier ahead) and carries the proposal's
+hunk and targets, so the search tries it only on the inputs that ran the hunk (ranHunk), as every other proposal.
+
+Nothing here reads a repository, a bug, a mutation kind or a unit's name: the values come from the operators of the
+pair, the places from the declared types and the drawn inputs.
+
+## Limits
+
+A read whose holder is no plain object of the inputs (a value the world answered, a receiver's map: `this._activeRenders.get(scene) || 0`)
+has no place here. A read the search never reaches (no input runs the hunk) is not helped: the proposal runs only on
+an input that ran it.

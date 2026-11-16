@@ -1710,9 +1710,68 @@ function changesRead(inputs, params, defs, lits, { maxDepth = 5, aware = true, l
     for (const r of reads) { const k = JSON.stringify(['@', r.text]); if (!proposed.has(k) || (by.get(k) ?? 0) >= READ_PLACES) continue; by.set(k, (by.get(k) ?? 0) + 1);
       for (const p of proposed.get(k)) { const x = p.value; if (x !== null && typeof x === 'object') continue; out.push({ at: ['world', r.at], op: 'world', value: x === ABSENT ? undefined : x, ...absentAlso(p), tier: p.paired ? PROPOSAL_TIER - 1 : PROPOSAL_TIER, proposal: { hunk: p.hunk, form: p.form, targets: p.targets ?? [] } }); } }
   }
+  if (!broken('operand-boundary-draws')) for (const c of memberProposals(inputs, params, defs, proposed, out)) out.push(c); // (lane m-hard-survivors, design/operand-boundary-draws.md)
   return out;
 }
 export const READ_PLACES = 2;
+// (lane m-hard-survivors, design/operand-boundary-draws.md) a hunk proposal names the values on which the two sides of
+// a changed operator answer differently (hunk-proposals.mjs formsOf: `x || d` against `x ?? d` on a present falsy x,
+// `n > k` against `n >= k` at k), at the read the operator takes. Two places of such a read had no change: (1) a read
+// at an input path whose member the drawn object does not hold, under a type that says nothing of it (an untyped or
+// `any` parameter: `data?.port`, data drawn without `port`), or whose holder is absent there (data drawn undefined);
+// (2) a read of a local's member (`pairedItemData.input`, the local bound from a loop's element or a conditional) whose
+// holder is a plain object of the inputs whose declared record names that member (`input?: number`), where the
+// compared-members route (hs-pass-bounded) sets only members a type says nothing of. Each takes the proposal's value
+// there when the member's type admits it (a primitive only), in the proposal tier, on the inputs that ran the hunk (the
+// search's ranHunk), MEMBER_PROPOSAL_PLACES places per read at most. Syntax and the declared types only.
+// LEAN_BREAK=operand-boundary-draws: none
+export const MEMBER_PROPOSAL_PLACES = 4;
+function memberProposals(inputs, params, defs, proposed, have) {
+  const out = [], OPAQUE = { kind: 'opaque' };
+  const prim = (x) => x === null || ['string', 'number', 'boolean'].includes(typeof x);
+  const shapeless = (s) => !s || optionsOf(s, defs).some((o) => o.kind === 'opaque' && !o.unresolved);
+  const recordOf = (v, s) => { const opts = s ? optionsOf(s, defs) : []; return opts.find((o) => o.kind === 'record' && o.fields && fits(o, v, defs)) ?? opts.find((o) => o.kind === 'record' && o.fields) ?? null; };
+  const done = (at, x) => [...have, ...out].some((c) => c.proposal && c.op === 'set' && JSON.stringify(c.at) === JSON.stringify(at) && Object.is(c.value, x));
+  const change = (p, at, value) => ({ at, op: 'set', value, tier: p.paired ? PROPOSAL_TIER - 1 : PROPOSAL_TIER, proposal: { hunk: p.hunk, form: p.form, targets: p.targets ?? [] }, placed: 'member' });
+  // (1) an input path: walk the declared spec with the drawn value; the last step a member the holder does not hold
+  for (const [k, ps] of proposed) {
+    const at = JSON.parse(k);
+    if (!Array.isArray(at) || typeof at[0] !== 'number' || at.length < 2 || at[0] >= params.length) continue;
+    let v = inputs[at[0]], s = params[at[0]].spec, ok = true;
+    for (let d = 1; d < at.length - 1 && ok; d++) { const key = at[d]; if (!isPlain(v) || !Object.hasOwn(v, key)) { ok = false; break; } const rec = recordOf(v, s); s = rec?.fields?.[key]?.spec ?? (shapeless(s) ? OPAQUE : null); v = v[key]; if (!s) ok = false; }
+    if (!ok) continue;
+    const key = at[at.length - 1], rec = isPlain(v) ? recordOf(v, s) : null, fld = rec?.fields?.[key] ?? null;
+    if (fld || (!shapeless(s) && !(rec && rec.refined))) continue; // a declared field: the walk proposes it (changesRead propose)
+    for (const p of ps) {
+      const x = p.value; if (x === ABSENT || !prim(x) || typeof key !== 'string') continue;
+      if (isPlain(v)) { if (!(Object.hasOwn(v, key) && Object.is(v[key], x)) && !done(at, x)) out.push(change(p, at, x)); }
+      else if (v === undefined || v === null) { const holder = at.slice(0, -1), o = { [key]: x }; if ((at.length > 2 || at[0] < inputs.length) && !done(holder, o)) out.push(change(p, holder, o)); }
+    }
+  }
+  // (2) a local's member: the plain objects of the inputs whose declared record names the member
+  const places = [];
+  const visit = (v, s, at, d) => {
+    if (d > 6 || places.length > 256) return;
+    if (Array.isArray(v)) { const arr = s ? optionsOf(s, defs).find((o) => o.kind === 'array') : null; v.slice(0, 4).forEach((x, i) => visit(x, arr?.of ?? null, [...at, i], d + 1)); return; }
+    if (!isPlain(v)) return;
+    const rec = recordOf(v, s); if (rec) places.push({ v, rec, at });
+    for (const key of Object.keys(v).slice(0, 32)) visit(v[key], rec?.fields?.[key]?.spec ?? null, [...at, key], d + 1);
+  };
+  params.forEach((p, i) => { if (i < inputs.length) visit(inputs[i], p.spec, [i], 0); });
+  for (const [k, ps] of proposed) {
+    const at = JSON.parse(k), m = at?.[0] === '@' && typeof at[1] === 'string' ? /\.([A-Za-z_$][\w$]*)$/.exec(at[1]) : null;
+    if (!m || SKIP_MEMBERS.has(m[1]) || Object.hasOwn(Object.prototype, m[1])) continue;
+    let n = 0;
+    for (const pl of places) {
+      const fld = Object.hasOwn(pl.rec.fields, m[1]) ? pl.rec.fields[m[1]] : null; if (!fld || shapeless(fld.spec)) continue; // a member no type declares: the compared members' route
+      const cur = Object.hasOwn(pl.v, m[1]) ? pl.v[m[1]] : undefined; if (cur !== undefined && !prim(cur)) continue;
+      let any = false;
+      for (const p of ps) { const x = p.value; if (x === ABSENT || !prim(x) || Object.is(cur, x) || !fits(fld.spec, x, defs) || done([...pl.at, m[1]], x)) continue; out.push(change(p, [...pl.at, m[1]], x)); any = true; }
+      if (any && ++n >= MEMBER_PROPOSAL_PLACES) break;
+    }
+  }
+  return out;
+}
 // (lane hs-paired-leaves, design/hs-paired-leaves.md) the paired changes: for a relation a target condition expresses
 // between two reads (unitBranches `pairs`), a leaf under one of the receiver's keys (`a`) and one under the argument's
 // (`b`), two different leaves of the same parameter (the nearest holders first, PAIRED_LEAVES pairs at most), each set
