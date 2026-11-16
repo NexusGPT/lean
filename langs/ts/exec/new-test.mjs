@@ -468,7 +468,8 @@ export function absentAtCheckout(spec, from) {
 function withAbsent(from, record) {
   if (!record || typeof record.text !== 'string' || broken('absent-list')) return record;
   const specs = [...new Set([...record.text.matchAll(MOCKED_SPEC)].map((m) => m[2]))].filter((x) => absentAtCheckout(x, from)).sort();
-  return specs.length ? { ...record, absent: specs } : record;
+  // the test's own first line names them too: the checker's run of the file reads it there (harness/test_detect.py ABSENT_LINE)
+  return specs.length ? { ...record, absent: specs, text: `// lean: absent at the checkout: ${JSON.stringify(specs)}\n${record.text}` } : record;
 }
 export function writeModuleTest({ candidate, sourceName = null, exports = [], faults = 0, inputs = 0 }) {
   if (broken('hs-new-module-test')) return null;

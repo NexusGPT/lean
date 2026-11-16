@@ -38,6 +38,8 @@ export function requestOf(id: string): string {
   const row = rows.find((r) => r.file === 'src/identity.ts' && r.unit === 'requestOf');
   const rec = (row?.records ?? []).find((r) => r.kind === 'new:proposed-test');
   ok(rec && /\bvi\.mock\(["']@gen\/proto["']/.test(rec.text ?? ''), `lean's test mocks the module it held (record ${JSON.stringify(rec ? { file: rec.file, absent: rec.absent } : row?.reason ?? null)})`);
+  ok(!BREAK || !/lean: absent at the checkout/.test(rec.text), 'with the switch off the test names nothing');
+  ok(/^\/\/ lean: absent at the checkout: \["@gen\/proto"\]\n/.test(rec.text ?? ''), `the test's first line names it for the checker (${String(rec.text).split('\n')[0]})`);
   ok(JSON.stringify(rec.absent) === JSON.stringify(['@gen/proto']), `the record lists the absent specifier and only it (absent ${JSON.stringify(rec.absent ?? null)})`);
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 console.log(`absent-list: ${checks} checks pass`);

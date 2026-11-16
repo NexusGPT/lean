@@ -28,7 +28,7 @@ the checkout, whatever maps them (exec/new-test.mjs `absentAtCheckout`, `withAbs
 - A bare specifier is present when a config alias names a file, an install holds it (`node_modules/<package>` on the way
   up), or a tsconfig path resolves it to a file. It is absent otherwise.
 
-The test text is unchanged: the stand-in stays exactly as lean held it.
+The stand-in stays exactly as lean held it. The test's first line names the list (`// lean: absent at the checkout: [...]`): the checker reads it there, since the file is what its run of the test is given.
 
 `LEAN_BREAK=absent-list`: no list.
 
