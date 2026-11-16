@@ -139,7 +139,10 @@ export function makeRecorder() {
 // `targets`: the files the tests may resolve the unit's module to (the candidate, the parent, the checkout's own copy);
 // each that exists is loaded with the wrap. The files are run one at a time under a CPU share; the calls recorded are
 // deduplicated by value, the top-level ones first, at most `maxCalls`
-export async function observeCalls({ parent = null, candidate, unit, aliases = [], prTests = [], seed = 1, ms = 2000, project = true, maxCalls = 30, budgetMs = 30000, tests = null }) {
+// `loader` (lane r3-replay): new-unit.mjs's loadCandidate and setVirtual and new-tests.mjs's runTests, handed in by a
+// caller that is new-unit.mjs's own child: there the entry's module cycle is still evaluating (its top-level await), and a
+// dynamic import of a module of that cycle waits on it for ever
+export async function observeCalls({ parent = null, candidate, unit, aliases = [], prTests = [], seed = 1, ms = 2000, project = true, maxCalls = 30, budgetMs = 30000, tests = null, loader = null }) {
   const out = { calls: [], files: [], found: { direct: 0, transitive: 0, pr: 0, recorded: 0 }, cpuMs: 0 };
   if (broken('w9cz-observed')) return { ...out, skipped: 'LEAN_BREAK=w9cz-observed' };
   const abs = path.resolve(candidate);
@@ -150,8 +153,8 @@ export async function observeCalls({ parent = null, candidate, unit, aliases = [
   const found = tests ?? findTests({ targets, prTests, options }).tests;
   out.found.direct = found.filter((t) => t.depth === 1).length; out.found.transitive = found.filter((t) => t.depth > 1).length; out.found.pr = found.filter((t) => t.pr).length;
   if (!found.length) { out.cpuMs = Math.round(cpu()); return out; }
-  const { runTests } = await import('./new-tests.mjs');
-  const { loadCandidate, setVirtual } = await import('./new-unit.mjs');
+  const { runTests } = loader?.runTests ? loader : await import('./new-tests.mjs');
+  const { loadCandidate, setVirtual } = loader ?? await import('./new-unit.mjs');
   const recorder = makeRecorder();
   const wrapped = []; // the targets whose text took the wrap
   try {
@@ -193,9 +196,15 @@ export async function observeCalls({ parent = null, candidate, unit, aliases = [
 // `classes`: the side's classes by name (run.mjs: the classes its loader met, the module's own first); an instance of
 // a class the side holds is made on its prototype with the recorded fields; of one it does not, a plain object of the
 // fields (the data the test built, without the behaviour lean cannot see). `path` names the handles: `obs#<i>.arg<k>`
-export function revive(form, env, at, classes = null, depth = 0) {
+// (lane r3-replay, design/recorded-replay.md) `ids`: one object per `$id` over the calls revived together (a receiver's
+// earlier calls and the call itself, recorded.mjs): an argument and the receiver's state that held one object hold it
+// again. The `$id` of a form is never a field. LEAN_BREAK=recorded-identity: every form a fresh object, as before
+export function revive(form, env, at, classes = null, depth = 0, ids = null) {
   if (form === null || typeof form !== 'object') return form;
-  if (Array.isArray(form)) return form.map((x, i) => revive(x, env, `${at}[${i}]`, classes, depth + 1));
+  if (Array.isArray(form)) return form.map((x, i) => revive(x, env, `${at}[${i}]`, classes, depth + 1, ids));
+  const id = ids && !broken('recorded-identity') && Object.hasOwn(form, '$id') ? form.$id : undefined;
+  if (id !== undefined && ids.has(id)) return ids.get(id);
+  const keep = (o) => { if (id !== undefined) ids.set(id, o); return o; };
   if ('$undefined' in form) return undefined;
   if ('$nan' in form) return NaN;
   if ('$infinity' in form) return form.$infinity < 0 ? -Infinity : Infinity;
@@ -205,35 +214,35 @@ export function revive(form, env, at, classes = null, depth = 0) {
   if ('$handle' in form) return env.fake(at);
   if ('$date' in form) return form.$date === 'invalid' ? new Date(NaN) : new Date(form.$date);
   if ('$regex' in form) { const m = /^\/([\s\S]*)\/([a-z]*)$/.exec(form.$regex); return m ? new RegExp(m[1], m[2]) : env.fake(at); }
-  if ('$map' in form) return new Map(form.$map.map(([k, v], i) => [revive(k, env, `${at}.key${i}`, classes, depth + 1), revive(v, env, `${at}.get(${i})`, classes, depth + 1)]));
-  if ('$set' in form) return new Set(form.$set.map((x, i) => revive(x, env, `${at}[${i}]`, classes, depth + 1)));
-  if ('$error' in form) { const E = globalThis[form.$error] ?? Error; let e; try { e = new (typeof E === 'function' ? E : Error)(form.message); } catch { e = new Error(form.message); } for (const [k, v] of Object.entries(form.fields ?? {})) e[k] = revive(v, env, `${at}.${k}`, classes, depth + 1); return e; }
-  if ('$typed' in form) { const T = globalThis[form.$typed]; const arr = typeof T === 'function' ? (form.$typed.startsWith('Big') ? T.from(form.values.map(BigInt)) : T.from(form.values)) : Uint8Array.from(form.values); return form.buffer ? arr.buffer : arr; }
+  if ('$map' in form) { const o = keep(new Map()); for (const [i, [k, v]] of form.$map.entries()) o.set(revive(k, env, `${at}.key${i}`, classes, depth + 1, ids), revive(v, env, `${at}.get(${i})`, classes, depth + 1, ids)); return o; }
+  if ('$set' in form) { const o = keep(new Set()); for (const [i, x] of form.$set.entries()) o.add(revive(x, env, `${at}[${i}]`, classes, depth + 1, ids)); return o; }
+  if ('$error' in form) { const E = globalThis[form.$error] ?? Error; let e; try { e = new (typeof E === 'function' ? E : Error)(form.message); } catch { e = new Error(form.message); } keep(e); for (const [k, v] of Object.entries(form.fields ?? {})) e[k] = revive(v, env, `${at}.${k}`, classes, depth + 1, ids); return e; }
+  if ('$typed' in form) { const T = globalThis[form.$typed]; const arr = typeof T === 'function' ? (form.$typed.startsWith('Big') ? T.from(form.values.map(BigInt)) : T.from(form.values)) : Uint8Array.from(form.values); return keep(form.buffer ? arr.buffer : arr); }
   if ('$instance' in form) {
     const C = classes?.get(form.$instance);
-    const o = C && C.prototype ? Object.create(C.prototype) : {};
-    for (const [k, v] of Object.entries(form.fields ?? {})) o[k] = revive(v, env, `${at}.${k}`, classes, depth + 1);
+    const o = keep(C && C.prototype ? Object.create(C.prototype) : {});
+    for (const [k, v] of Object.entries(form.fields ?? {})) o[k] = revive(v, env, `${at}.${k}`, classes, depth + 1, ids);
     return o;
   }
-  const o = {}; for (const [k, v] of Object.entries(form)) o[k] = revive(v, env, `${at}.${k}`, classes, depth + 1); return o;
+  const o = keep({}); for (const [k, v] of Object.entries(form)) if (k !== '$id') o[k] = revive(v, env, `${at}.${k}`, classes, depth + 1, ids); return o;
 }
 // the receiver's recorded own fields set on the side's receiver (run.mjs pickUnit's proxy, or the instance a branded
 // class made) without a trace record: a define reaches the proxy's target
-export function fillReceiver(receiver, form, env, at, classes = null) {
+export function fillReceiver(receiver, form, env, at, classes = null, ids = null) {
   if (!receiver || !form || typeof form !== 'object' || !('$instance' in form || isPlainForm(form))) return false;
   const fields = '$instance' in form ? form.fields ?? {} : form; let n = 0;
-  for (const [k, v] of Object.entries(fields)) { try { Object.defineProperty(receiver, k, { value: revive(v, env, `${at}.this.${k}`, classes), writable: true, enumerable: true, configurable: true }); n++; } catch { /* a field the receiver refuses: left to the world */ } }
+  if (ids && !broken('recorded-identity') && Object.hasOwn(form, '$id') && !ids.has(form.$id)) ids.set(form.$id, receiver); // (lane r3-replay) the receiver is the object its id names
+  for (const [k, v] of Object.entries(fields)) { if (k === '$id') continue; try { Object.defineProperty(receiver, k, { value: revive(v, env, `${at}.this.${k}`, classes, 0, ids), writable: true, enumerable: true, configurable: true }); n++; } catch { /* a field the receiver refuses: left to the world */ } }
   return n > 0;
 }
-const isPlainForm = (f) => f && typeof f === 'object' && !Array.isArray(f) && !Object.keys(f).some((k) => k.startsWith('$'));
+const isPlainForm = (f) => f && typeof f === 'object' && !Array.isArray(f) && !Object.keys(f).some((k) => k.startsWith('$') && k !== '$id');
 // for the record alone: whether the declared type admits the recorded value (spec.mjs fits, open records); a handle is
 // a value of an opaque type and of no other. The admission decides nothing: the value is an input either way
 const STATIC = { fake: () => Symbol('handle') };
 export function admittedForm(spec, form, defs) { try { return fits(spec, revive(form, STATIC, 'x'), defs, 0, true); } catch { return false; } }
 // the input of a recorded call on one side: its arguments revived (a declared `this` parameter first, spec.thisParam)
-export function reviveCall(call, env, spec, i, classes = null) {
-  const at = `obs#${i}`;
-  const args = call.args.map((a, k) => revive(a, env, `${at}.arg${k}`, classes));
-  if (spec.thisParam && !spec.isMethod) args.unshift(call.this ? revive(call.this, env, `${at}.this`, classes) : env.fake(`${at}.this`));
+export function reviveCall(call, env, spec, i, classes = null, ids = null, at = `obs#${i}`) {
+  const args = call.args.map((a, k) => revive(a, env, `${at}.arg${k}`, classes, 0, ids));
+  if (spec.thisParam && !spec.isMethod) args.unshift(call.this ? revive(call.this, env, `${at}.this`, classes, 0, ids) : env.fake(`${at}.this`));
   return args;
 }

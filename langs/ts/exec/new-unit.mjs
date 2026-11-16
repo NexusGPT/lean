@@ -11,7 +11,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { ts, loadProgram, loadProgramOptions, parseProjectConfig, topLevelFunctions, resolveFrom, fileClassFieldsDefine } from '../common.mjs';
 import { realOfSide, sandbox, pickUnit, observe as observeRun, guardedCall, workerSandbox, workerFlagsFrom, workerEnv, absentOutsideReads, scrubEnv, boundedChild, stderrCause, inUnitRun, worldLeavesOf, holdsChanges, worldEditsOf } from './run.mjs';
 import { guardSpawn, spawnRefusals } from './sandbox-list.mjs';
-import { Environment, BudgetError, render, programBuilt, escapeEntry, BEHAVIOURAL, enterWorld } from './fake.mjs';
+import { Environment, BudgetError, render, programBuilt, escapeEntry, BEHAVIOURAL, enterWorld, worldDeadline } from './fake.mjs';
 import { platformAnswered, platformMember } from './fakes/web/platform.mjs';
 import { memberStub, isWorldGlobal, trapAnswered, freeNameAnswered, globalKind, lackingKind, lackingAnswered, installedAt, moduleKind, quietModule, LOADER_NAMES, BUILTIN_MODELLED, wrapperPrelude, noteWorld, worldRows, mergeWorldRows, registerSandbox, pathKind, assetModule, ignoredOutput, generatedOutput, installedPath, realmMember } from './world.mjs'; // (lane w9cs) one model of a value from the outside world (design/w9cs-world-model.md)
 import { linkPure, linkedItself, pureMember, ownNames } from './fakes/pure.mjs'; // (lane hs-builtin-class) the builtins of Node that touch no world, member by member
@@ -34,6 +34,8 @@ import { beginRecord, addInput, inputEntry, addStop } from './behaviour.mjs'; //
 import { projectConfigOf } from '../project-config.mjs'; // the tsconfig that covers a file (lane w9cr)
 import { boundNow, cpuMs } from './cpu-clock.mjs'; // (lane w9cx) the receiver draws' bound is CPU time of the thread
 import { FAR_GUARD } from './cpu-bounds.mjs';
+import { recordedOf, recordedSource, RECORDED_INDEX } from './recorded.mjs'; // (lane r3-replay, design/recorded-replay.md) the recorded calls of a unit, its receiver's earlier calls with each
+import { revive, reviveCall, fillReceiver, observeCalls } from './observed.mjs';
 // (lane m-speed, design/load-cpu-bound.md) a module's load is bounded by its own CPU time, as a call is (run.mjs
 // guardedCall): vm's `timeout` counts the wall, so on a loaded machine a load that needs 0.3 s of CPU and waits 2 s for a
 // core was stopped and its unit turned ASK (three.js#34402: 3 units in 3 runs at 3780). The evaluation runs on this
@@ -61,6 +63,7 @@ import { asRunnerReads, noteGuards, notedGuards, resetNoted } from './entry-guar
 import { statementMarks } from '../patch.mjs'; // (lane hs-writer-marks) the statement marks lane B's loader gives every file (run.mjs compileWithSites)
 import { noteSource } from './called.mjs';
 import { attachFixtures } from './fixtures.mjs'; // (lane hs-fixture-inputs) the literal values the package's tests and fixture files hold, as draw options (design/hs-fixture-inputs.md)
+let recordedCalls = [], recordedNames = []; // (lane r3-replay) this run's recorded calls (recorded.mjs recordedSource) and the module's names they may give
 let fixtureModules = []; // (lane hs-fixture-inputs) the unit's module by every name a test may import it by: the candidate and its source name
 import { flowStripped } from './flow-syntax.mjs'; // (lane w9ea) a JavaScript file's Flow annotations, read as TypeScript reads a JavaScript file (design/w9ea-loader-failures.md)
 
@@ -1143,6 +1146,7 @@ function unitOptions(abs, project) {
 async function runNewInner(opts) {
   const { candidate, unit, n = 200, seed = 1, ms = 2000, project = true } = opts;
   fixtureModules = [candidate, opts.sourceName ?? null];
+  recordedCalls = recordedSource(opts); recordedNames = [candidate, opts.sourceName ?? null, opts.candidateAlias ?? null];
   readsAs(candidate, opts.sourceName ?? null); // (lane hs-test-environment) the module's tests are found by its repository name
   const base = { candidateOnly: true, unit, file: candidate, assumptions: { externalPackages: 'declared packages, their aliases and resolved node_modules targets are recording fakes; declared packages need no installation', sourceImports: 'local and aliased source resolve with TypeScript; named exports link with Node', undeclaredPackages: 'Node supplies the error; missing external packages are ASK, not repository linkage refusals', dynamicImports: 'literal specifiers are resolved before inputs; computed specifiers are checked only when drawn', loadVerdicts: 'REFUSE only for local linkage; generated/build output and all evaluation failures are ASK with their environment class; test modules are excluded before loading', observation: 'bounded inputs under fakes, no equality or correctness claim' } };
   if (!candidate || !unit) return { ...base, verdict: 'ASK', reason: '--candidate and --unit are required', loaded: false, inputs: 0 };
@@ -1248,8 +1252,15 @@ async function runNewInner(opts) {
     env.callAnswers = new Map(); // what each call of a fake answered (lane w9am: a callback's spy answers the same)
     handedDraws(env, spec.handedParams, { standIns: true });
     if (!broken('new-test-world')) env.answers = []; // (lane w9al) the world's answers to this call, its drives' included, in request order (fake.mjs answerOf)
+    env.timeoutStop = null; worldDeadline.stop = null; // (lane m-speed, design/load-cpu-bound.md) which bound stops this input, if one does
     const observation = await observe({ env, unit: picked }, spec, inputs, ms);
     const answers = env.answers ?? []; env.answers = null;
+    // (lane m-speed, design/load-cpu-bound.md) a stop by the call's wall guard under its CPU bound is the harness's: no
+    // observation of the code, the input skipped and counted (as an input the load refused), the draws go on; any other
+    // timeout names the bound that stopped it (the call's CPU or the await's scaled wall). LEAN_BREAK=load-cpu-bound: as before
+    const stopBy = !broken('load-cpu-bound') && observation.harness ? env.timeoutStop ?? worldDeadline.stop ?? null : null;
+    if (stopBy?.guard) { refused.push(i); refusedReason ??= `input ${i}: harness: wall guard (the call used ${stopBy.cpuMs} ms of CPU in ${stopBy.wallMs} ms of wall, under its CPU bound of ${stopBy.ms} ms)`; if (refused.length < n) continue; }
+    if (stopBy && observation.harness === 'timeout') observation.harness = stopBy.bound === 'call' ? `timeout (the call's CPU bound of ${stopBy.ms} ms: ${stopBy.cpuMs} ms of CPU)` : `timeout (the await's wall bound of ${stopBy.wallMs} ms${stopBy.unsettled ? ' with nothing armed to settle it' : ''}, the machine's load factor ${stopBy.loadFactor})`;
     if (observation.harness) { addInput(record, inputEntry(record, { i, family: step ? 'edge' : 'seeded', step, args: shown, admitted: 'unknown', observation, hits: env.siteState?.hits ?? null, asked: true })); return stop({ inputs: i, reason: `input ${i}: ${observation.harness}` }); }
     const threw = Object.hasOwn(observation.outcome, 'threw');
     if (threw) { faults++; if (faultExamples.length < 3) faultExamples.push({ input: i, error: observation.outcome.threw }); }
@@ -1320,6 +1331,21 @@ async function runNewInner(opts) {
     if (nan !== null && finiteInputs(inputs)) { book.add({ kind: 'new:nan', ...named, returned: render(value), at: nan, claim: 'on this input, which holds no NaN and no infinite number, the unit returned NaN (or a value holding NaN at `at`)' }, `nan ${nan.replace(/\[\d+\]/g, '[]')}`); continue; }
     if (value !== undefined) bases.push({ i, step, shown, returned: rendered(value), after: inputs.map(rendered) }); // a closed call that returned a value: a candidate base of the parameter trials below
   }
+  // (lane r3-replay, design/recorded-replay.md) the recorded calls of the unit are its first cases: each revived and run as
+  // a draw is, after the draws (their seeds, numbers and clock as with none), and put before them, so the written test's
+  // first cases are the repository's own calls. A method's are its receivers' (memberCases). LEAN_BREAK=recorded-replay: none
+  // (lane r3-replay) with no recorded call of the unit handed in, lean's own observation of the repository's tests that
+  // reach its module (observed.mjs observeCalls, the pair path's late phase) is the source: the same form, the same cases.
+  // It finds the tests as the pair path does (observed.mjs findTests: a walk of the package folder, no run when none
+  // reaches the module) and runs them under a quarter of the unit's seconds (OBSERVE_SHARE). LEAN_BREAK=recorded-observe:
+  // the file alone
+  if (!broken('recorded-replay') && !broken('recorded-observe') && !recordedOf(recordedCalls, { unit, names: recordedNames }).length) {
+    stageClock.leave(); stageClock.enter('observed');
+    let seen; try { seen = await observeCalls({ parent: null, candidate, unit, aliases: opts.candidateAlias ? [opts.candidateAlias] : [], prTests: opts.tests ?? [], seed, ms, project, maxCalls: n, budgetMs: unitSecondsValue(opts.unitSeconds) * 1000 * OBSERVE_SHARE, loader: { loadCandidate, setVirtual, runTests } }); } catch (e) { seen = { calls: [], files: [], error: String(e?.message ?? e).slice(0, 160) }; }
+    bound.observed = { calls: seen.found?.recorded ?? 0, kept: seen.calls.length, files: seen.files.length, ...(seen.skipped ? { skipped: seen.skipped } : {}), ...(seen.stopped ? { stopped: seen.stopped } : {}), ...(seen.error ? { error: seen.error } : {}) };
+    recordedCalls = [...recordedCalls, ...seen.calls.map((c) => ({ unit, file: null, args: c.args, this: c.this, construct: c.construct, outcome: c.outcome, test: c.test, testFile: c.file, nested: c.nested, from: 'observed' }))];
+  }
+  if (!spec.isMethod && reach.graphWorld && !broken('recorded-replay')) { const own = await recordedCases({ file: candidate, spec, decl, unit, seed, options, ms, sources, graph: reach.graphWorld }); if (own.length && !broken('new-test-cases')) cases.unshift(...own); bound.recorded = { calls: recordedOf(recordedCalls, { unit, names: recordedNames }).length, cases: own.length }; }
   // (lane w9k) a parameter the returned value does not depend on: each base input run again, then with that parameter
   // alone replaced by a different drawn value; when every trial returns the same value and leaves the other arguments
   // as the base left them, the record names the parameter (new:unread when the body never names it, new:ignored when it
@@ -1696,6 +1722,9 @@ async function callerCases({ candidate, caller, reading, project, options, ms, s
     const c = broken('new-test-through-cases') ? { ...caseRecord({ ...call, requests: observation.trace, callbacks: null }), drives: !!observation.drives?.length } : callCase(call);
     if (c) cases.push(c);
   }
+  // (lane r3-replay) the caller's recorded calls first: the probes are the unit's, so each case's `reached` is the unit's
+  // statements its run completed through the caller (a unit no test can call is reached through its caller's real calls)
+  if (!recipe && graph && !broken('recorded-replay')) cases.unshift(...await recordedCases({ file: candidate, spec, decl, unit: caller, seed, options, ms, sources, graph }));
   return { spec, cases, admitted: admittedCalls };
 }
 
@@ -1793,6 +1822,135 @@ function constructorOf({ candidate, reading, project, cls }) {
     name = ext.text;
   }
   return { refused: 'its constructor chain loops' };
+}
+// ----- (lane r3-replay, design/recorded-replay.md) a recorded call run as a draw is -----
+// the classes a revived instance is made on: the module's own (its exports and its top-level units) by name
+function classesOfLoaded(loaded) {
+  const m = new Map();
+  for (const src of [loaded?.exports ?? {}, loaded?.exports?.__lean_units ?? {}]) { try { for (const [k, v] of Object.entries(src)) if (typeof v === 'function' && v.prototype) { m.set(k, v); if (v.name) m.set(v.name, v); } } catch { /* exports that refuse their keys */ } }
+  return m;
+}
+const OBSERVE_SHARE = 0.25; // (lane r3-replay) the share of a new unit's seconds lean's own observation of its tests may take, as the pair path's OBSERVED_SHARE
+const fakesOf = (xs) => xs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake);
+// the values of a recorded call as the test prints them, in its order (the receiver's state, its construction's and its
+// earlier calls' arguments, the call's): an object met more than once is one binding of the test (`{ $ref, value }` where
+// first printed, `{ $ref }` after: new-test.mjs toSource), so the test hands the same object where the run did.
+// LEAN_BREAK=recorded-identity: each printed by value
+const REF_BASE = 100; // past the numbers render's own shared values take
+const plainShown = (v) => { const p = Object.getPrototypeOf(v); return p === null || p === Object.prototype; };
+function shownShared(groups) {
+  if (broken('recorded-identity')) return groups.map((g) => g.map((x) => render(x)));
+  const count = new Map();
+  const walk = (v) => {
+    if (!v || typeof v !== 'object' || v.__isFake) return;
+    count.set(v, (count.get(v) ?? 0) + 1); if (count.get(v) > 1) return;
+    if (Array.isArray(v)) v.forEach(walk); else if (v instanceof Map) for (const [k, x] of v) { walk(k); walk(x); } else if (v instanceof Set) v.forEach(walk); else if (plainShown(v)) Object.values(v).forEach(walk);
+  };
+  for (const g of groups) g.forEach(walk);
+  const refs = new Map(); for (const [o, k] of count) if (k > 1) refs.set(o, REF_BASE + refs.size);
+  if (!refs.size) return groups.map((g) => g.map((x) => render(x)));
+  const done = new Set();
+  const inner = (v) => (Array.isArray(v) ? v.map(show) : v instanceof Map ? { $map: [...v].map(([k, x]) => [show(k), show(x)]) } : v instanceof Set ? { $set: [...v].map(show) } : v && typeof v === 'object' && !v.__isFake && plainShown(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, show(x)])) : render(v));
+  const show = (v) => { if (!refs.has(v)) return inner(v); const $ref = refs.get(v); if (done.has(v)) return { $ref }; done.add(v); return { $ref, value: inner(v) }; };
+  return groups.map((g) => g.map(show));
+}
+// a free function's (or a caller's) recorded call: the module loaded in an environment of its own index, the arguments
+// revived (one object per `$id`), the call observed as a draw's is
+async function recordedFnCall({ file, spec, rc, q, seed, options, ms, sources }) {
+  const env = Environment.writer(seed, RECORDED_INDEX + q); env.shapes = spec;
+  const loaded = await loadCandidate(path.resolve(file), env, options, ms, sources);
+  const picked0 = pickUnit(loaded.exports, spec, env);
+  if (!picked0) return { skip: 'not callable', loaded };
+  let sync = false, thenable = false;
+  const picked = { ...picked0, call: (args) => { let r; try { r = picked0.call(args); } catch (e) { sync = true; throw e; } try { thenable = !!r && (typeof r === 'object' || typeof r === 'function') && typeof r.then === 'function'; } catch { /* a value that refuses its members */ } return r; } };
+  await new Promise((r) => setImmediate(r));
+  env.trace.length = 0; env.pending.length = 0; pastLoad(env);
+  const inputs = reviveCall(rc, env, spec, q, classesOfLoaded(loaded), new Map(), `rec#${q}`);
+  env.argPool = fakesOf(inputs);
+  const [shown] = shownShared([inputs]);
+  if (newProbes) env.siteState.hits = callHits(env);
+  env.callAnswers = new Map(); handedDraws(env, spec.handedParams, { standIns: true });
+  if (!broken('new-test-world')) env.answers = [];
+  const observation = await observe({ env, unit: picked }, spec, inputs, ms);
+  const answers = env.answers ?? []; env.answers = null;
+  return { env, loaded, observation, inputs, shown, answers, sync, thenable, left: null };
+}
+// the cases of a free function's recorded calls (the unit's own, or a caller's whose probes are the unit's): each a case
+// as a draw's is, its index past the draws' (RECORDED_INDEX), its replay the same call on the mutant
+async function recordedCases({ file, spec, decl, unit, seed, options, ms, sources, graph }) {
+  const out = [];
+  if (spec?.isMethod) return out;
+  for (const [q, rc] of recordedOf(recordedCalls, { unit, names: recordedNames }).entries()) {
+    const args = { file, spec, rc, q, seed, options, ms, sources };
+    let r; try { r = await recordedFnCall(args); } catch { continue; }
+    if (r.skip || r.observation.harness) continue;
+    const world = broken('closed-call') ? [] : [...graph, ...r.observation.trace.map(({ op, path: p }) => `${op} ${p}`)];
+    const c = callCase({ i: RECORDED_INDEX + q, step: null, shown: r.shown, env: r.env, observation: r.observation, decl, threw: Object.hasOwn(r.observation.outcome, 'threw'), thenable: r.thenable, sync: r.sync, world, answers: r.answers, graph });
+    if (!c) continue;
+    c.draw = RECORDED_INDEX + q; c.recorded = { test: rc.test, file: rc.testFile };
+    Object.defineProperty(c, 'replay', { value: (f) => recordedFnCall({ ...args, file: f }), enumerable: false });
+    out.push(c);
+  }
+  return out;
+}
+// a member's recorded call on the receiver its test made. With the construction recorded, the receiver is built by it and
+// takes its earlier calls in order (its private fields, closures and internal slots are then the real ones); with none, an
+// object of the prototype holding the receiver's recorded own fields. The receiver's line in the written test restates
+// the same (new-test.mjs receiverLine, kind `recorded`)
+async function recordedMemberCall({ file, spec, rc, q, seed, options, ms, sources }) {
+  const env = Environment.writer(seed, RECORDED_INDEX + q); env.shapes = spec;
+  const loaded = await loadCandidate(path.resolve(file), env, options, ms, sources);
+  const Cls = (loaded.exports.__lean_units ?? {})[spec.className] ?? loaded.exports[spec.className];
+  if (typeof Cls !== 'function') return { skip: 'not callable', loaded };
+  await new Promise((r) => setImmediate(r));
+  env.trace.length = 0; env.pending.length = 0; pastLoad(env);
+  if (newProbes) env.siteState.hits = callHits(env);
+  env.callAnswers = new Map();
+  if (!broken('new-test-world')) env.answers = [];
+  const ids = new Map(), classes = classesOfLoaded(loaded), at = `rec#${q}`, name = spec.member, making = ctorUnit(spec);
+  const revived = (xs, where) => xs.map((a, k) => revive(a, env, `${at}.${where}${k}`, classes, 0, ids));
+  let self = null, ctorArgs = null, state = null; const calls = [];
+  const ctorAt = making || spec.isStatic ? -1 : rc.before.map((b) => b.construct).lastIndexOf(true);
+  if (spec.isStatic) self = Cls;
+  else if (ctorAt >= 0) {
+    ctorArgs = revived(rc.before[ctorAt].args, 'new.arg');
+    env.argPool = fakesOf(ctorArgs);
+    try { self = guardedCall(env, () => Reflect.construct(Cls, ctorArgs), ms); } catch (e) { env.answers = null; return { skip: 'ctorThrew', error: String(e?.message ?? e).slice(0, 120), loaded }; }
+    if (rc.this && typeof rc.this === 'object' && Object.hasOwn(rc.this, '$id') && !broken('recorded-identity')) ids.set(rc.this.$id, self);
+    for (const [j, b] of rc.before.entries()) {
+      if (j <= ctorAt || b.construct) continue;
+      const fn = (() => { try { return self[b.member]; } catch { return undefined; } })();
+      if (typeof fn !== 'function') { env.answers = null; return { skip: 'beforeNotCallable', error: `the receiver's earlier call ${b.member} is no method of it`, loaded }; }
+      const args = revived(b.args, `before${j}.arg`);
+      env.argPool = [...(env.argPool ?? []), ...fakesOf(args)];
+      try { const r = guardedCall(env, () => Reflect.apply(fn, self, args), ms); if (r && typeof r.then === 'function') await Promise.resolve(r).catch(() => {}); } catch { /* the call threw in the test too, or here: the receiver keeps what it did */ }
+      calls.push({ member: b.member, args });
+    }
+  } else if (!making) {
+    if (!rc.this || typeof rc.this !== 'object') { env.answers = null; return { skip: 'noReceiver', loaded }; }
+    self = Object.create(Cls.prototype); fillReceiver(self, rc.this, env, at, classes, ids);
+    try { state = {}; for (const k of Object.keys(self)) state[k] = self[k]; } catch { state = null; }
+  }
+  const inputs = revived(rc.args, 'arg');
+  const access = !broken('new-test-static-and-getter');
+  const picked = making ? { call: (args) => { self = Reflect.construct(Cls, argsFor(spec, args)); }, receiver: null }
+    : { call: (args) => (access && spec.accessor === 'get' ? self[name] : access && spec.accessor === 'set' ? ((self[name] = argsFor(spec, args)[0]), undefined) : self[name](...argsFor(spec, args))), receiver: null };
+  let sync = false, thenable = false;
+  const call = { ...picked, call: (args) => { let r; try { r = picked.call(args); } catch (e) { sync = true; throw e; } try { thenable = !!r && (typeof r === 'object' || typeof r === 'function') && typeof r.then === 'function'; } catch { /* a value that refuses its members */ } return r; } };
+  env.argPool = [...(env.argPool ?? []), ...fakesOf(inputs)];
+  const printed = shownShared([state ? [state] : [], ctorArgs ?? [], ...calls.map((x) => x.args), inputs]);
+  const shown = printed[printed.length - 1], ctorShown = ctorArgs ? printed[1] : null, stateShown = state ? printed[0][0] : null;
+  calls.forEach((x, j) => { x.args = printed[2 + j]; });
+  const own = () => { const o = {}; if (!self || spec.isStatic) return o; for (const k of Object.keys(self)) { try { o[k] = JSON.stringify(render(self[k])); } catch { o[k] = '?'; } } return o; };
+  const before = own();
+  handedDraws(env, spec.handedParams, { standIns: true });
+  const observation = await observe({ env, unit: call }, spec, inputs, ms);
+  const answers = env.answers ?? []; env.answers = null;
+  const after = own(), left = {};
+  for (const [k, v] of Object.entries(after)) { try { left[k] = JSON.parse(v); } catch { left[k] = { $deep: true }; } }
+  const changed = making ? !!self : Object.keys(after).some((k) => before[k] !== after[k]);
+  const receiver = spec.isStatic ? { kind: 'static', class: spec.className } : { kind: 'recorded', class: spec.className, ...(making ? { made: true } : {}), ...(ctorShown ? { args: ctorShown } : {}), ...(stateShown ? { state: stateShown } : {}), calls };
+  return { env, loaded, observation, inputs, shown, answers, receiver, left, changed, sync, thenable, standIn: false, methods: [] };
 }
 // one draw of a member on a receiver of the kind: the module loaded in a fresh environment seeded as the draw, the
 // receiver built, the arguments drawn and the call observed; `skip` when the draw is no call (a constructor's arguments
@@ -1984,6 +2142,29 @@ async function memberCases({ candidate, member, spec, decl, declared, reading, p
   const cases = [], receivers = {}; let admittedCalls = 0, graph = null, ctorWorld = [];
   const ctor = spec.isStatic ? null : constructorOf({ candidate, reading, project, cls: spec.className });
   const kinds = spec.isStatic ? ['static'] : making ? ['constructed'] : ['constructed', 'object'];
+  // (lane r3-replay, design/recorded-replay.md) the member's recorded calls first, each on the receiver its test made: the
+  // construction and the receiver's earlier calls replayed in their order on one object (recorded.mjs sequenceOf), or, with
+  // no construction recorded, an object of the prototype holding the fields the receiver had at the call. The drawn kinds
+  // follow as before. LEAN_BREAK=recorded-replay: none
+  const recs = broken('recorded-replay') ? [] : recordedOf(recordedCalls, { unit: member, names: recordedNames });
+  if (recs.length) {
+    const tally = receivers.recorded = { draws: 0, admitted: 0 }; let recGraph = null;
+    for (const [q, rc] of recs.entries()) {
+      const args = { file: candidate, spec, seed, options, ms, sources, rc, q };
+      let r; try { r = await recordedMemberCall(args); } catch (e) { tally.failed = (tally.failed ?? 0) + 1; tally.error ??= String(e?.message ?? e).slice(0, 120); continue; }
+      tally.draws++; for (const f of r.loaded?.fakes ?? []) fakes?.add(f);
+      if (r.skip) { tally[r.skip] = (tally[r.skip] ?? 0) + 1; if (r.error) tally.error ??= r.error; continue; }
+      if (recGraph === null) { let w = null; try { w = unitWorld(reading, member, r.loaded, options); } catch { w = null; } recGraph = w ?? graphWorld(r.loaded, sources); }
+      const { observation, env } = r; if (observation.harness) { tally.harness = observation.harness; break; }
+      tally.admitted++; admittedCalls++;
+      const world = broken('closed-call') ? [] : [...recGraph, ...observation.trace.map(({ op, path }) => `${op} ${path}`)];
+      const c = callCase({ i: RECORDED_INDEX + q, step: null, shown: [...r.shown, ...(r.receiver.args ?? [])], env, observation, decl, threw: Object.hasOwn(observation.outcome, 'threw'), thenable: r.thenable, sync: r.sync, world, answers: r.answers, graph: recGraph });
+      if (!c) continue;
+      c.args = r.shown; c.i = RECORDED_INDEX + q; c.draw = c.i; c.receiver = r.receiver; c.left = r.left; c.changed = r.changed; c.recorded = { test: rc.test, file: rc.testFile, before: rc.before.length };
+      Object.defineProperty(c, 'replay', { value: (file) => recordedMemberCall({ ...args, file }), enumerable: false });
+      cases.push(c);
+    }
+  }
   for (const kind of kinds) {
     const refused = kind === 'constructed' ? ctor.refused : kind === 'object' && spec.branded ? `${spec.className} holds a private name (#): only an instance its constructor makes carries it, and an object of its prototype does not` : null;
     const tally = receivers[kind] = { draws: 0, admitted: 0, ...(refused ? { refused } : {}) };
