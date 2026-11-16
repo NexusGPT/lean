@@ -201,13 +201,13 @@ export async function supervise(dir, { command, args, timeoutMs, env = process.e
   if (outcome.state === 'crash' && !broken('memory-stop') && outcome.signal === 'SIGABRT' && /Allocation failed - JavaScript heap out of memory/.test(err.slice(-20000))) { outcome.state = 'memory'; outcome.reason = `stopped on memory: the lean worker passed its heap limit (${(err.split('\n').find((l) => /FATAL ERROR/.test(l)) ?? '').trim().slice(0, 200)})`; }
   atomicJSON(path.join(dir, 'worker-exit.json'), outcome);
   // (lane m-speed) LEAN_UNIT_TRACE_DIR, a measuring aid off by default: with LEAN_UNIT_TRACE=1 the worker's per-unit trace
-  // lines (`lean unit-trace`, `lean new-unit-trace`, exec/run.mjs and exec/new-unit.mjs) are kept whole in
+  // lines (`lean unit-trace`, `lean new-unit-trace`, `lean unit-lap`: exec/run.mjs, exec/new-unit.mjs, pr.mjs) are kept whole in
   // <LEAN_UNIT_TRACE_DIR>/<run>.trace.jsonl, after one first line naming the run, its ledger, its start and its exit
   if (env.LEAN_UNIT_TRACE === '1' && env.LEAN_UNIT_TRACE_DIR) {
     try {
       let ledger = {}; try { ledger = Object.fromEntries(Object.entries(read(path.join(dir, 'change.json'))).filter(([, v]) => typeof v === 'string' && v.length <= 200)); } catch { ledger = {}; }
       let started = null; try { started = read(path.join(dir, 'worker.json')).started ?? null; } catch { started = null; }
-      const lines = err.split('\n').filter((l) => /^lean (new-)?unit-trace \{/.test(l)).map((l) => JSON.stringify({ kind: l.startsWith('lean new-unit-trace') ? 'new-unit' : 'pair', ...JSON.parse(l.slice(l.indexOf('{'))) }));
+      const lines = err.split('\n').filter((l) => /^lean ((new-)?unit-trace|unit-lap) \{/.test(l)).map((l) => JSON.stringify({ kind: l.startsWith('lean new-unit-trace') ? 'new-unit' : l.startsWith('lean unit-lap') ? 'lap' : 'pair', ...JSON.parse(l.slice(l.indexOf('{'))) }));
       fs.mkdirSync(env.LEAN_UNIT_TRACE_DIR, { recursive: true });
       fs.writeFileSync(path.join(env.LEAN_UNIT_TRACE_DIR, `${path.basename(dir)}.trace.jsonl`), [JSON.stringify({ run: dir, ledger, started, ended: new Date().toISOString(), exit: outcome, units: lines.length }), ...lines].join('\n') + '\n');
     } catch (e) { process.stderr.write(`lean: the unit trace was not kept: ${e.code ?? e.message}\n`); }
