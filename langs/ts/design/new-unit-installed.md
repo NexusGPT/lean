@@ -206,3 +206,7 @@ A property of the global object that the program's own code assigns (a loaded pr
 
 The unset rule holds at load only (a read inside a call stays a drawn input the test may set). tests/new-unit-test.mjs rows
 that restate drawn variables read at load run with the switch off.
+
+A module binding whose value is a function or a class (its declared type, or for a core module the runtime's own value), read
+as a value (put into an object, passed along), is no read without a trap: its calls are trapped where they happen.
+tests/handed-function-binding.mjs.
