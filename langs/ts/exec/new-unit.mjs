@@ -32,8 +32,30 @@ import { broken, breakList } from '../break.mjs'; // the one --break convention 
 import { makeReach } from '../reach.mjs'; // the code a unit's run executes (unitWorld)
 import { beginRecord, addInput, inputEntry, addStop } from './behaviour.mjs'; // (lane w9ct) the behaviour record both paths write (design/w9ct-behaviour-records.md)
 import { projectConfigOf } from '../project-config.mjs'; // the tsconfig that covers a file (lane w9cr)
-import { boundNow } from './cpu-clock.mjs'; // (lane w9cx) the receiver draws' bound is CPU time of the thread
+import { boundNow, cpuMs } from './cpu-clock.mjs'; // (lane w9cx) the receiver draws' bound is CPU time of the thread
 import { FAR_GUARD } from './cpu-bounds.mjs';
+// (lane m-speed, design/load-cpu-bound.md) a module's load is bounded by its own CPU time, as a call is (run.mjs
+// guardedCall): vm's `timeout` counts the wall, so on a loaded machine a load that needs 0.3 s of CPU and waits 2 s for a
+// core was stopped and its unit turned ASK (three.js#34402: 3 units in 3 runs at 3780). The evaluation runs on this
+// thread: its CPU is read around it. Over `ms` of its own CPU: the load budget, as before, the text naming the CPU.
+// vm's wall timeout stays only as a guard against a hang, at FAR_GUARD times `ms`: when it fires with the CPU under the
+// bound, the stop is the harness's ("harness: wall guard"), never a verdict on the code.
+// LEAN_BREAK=load-cpu-bound: vm's `timeout` of `ms` on the wall, as before
+export class HarnessWallGuard extends Error { constructor(msg) { super(msg); this.code = 'LEAN_HARNESS_WALL_GUARD'; } }
+function evaluateBounded(mod, ms) {
+  if (broken('load-cpu-bound')) return mod.evaluate({ timeout: ms });
+  const u0 = cpuMs(); let p;
+  try { p = mod.evaluate({ timeout: ms * FAR_GUARD }); }
+  catch (e) {
+    if (e?.code !== 'ERR_SCRIPT_EXECUTION_TIMEOUT') throw e;
+    const spent = cpuMs() - u0;
+    if (spent > ms) throw new BudgetError(`the load passed its CPU bound of ${ms} ms (${Math.round(spent)} ms of CPU when the wall guard of ${ms * FAR_GUARD} ms stopped it)`);
+    throw new HarnessWallGuard(`harness: wall guard (${ms * FAR_GUARD} ms of wall, ${Math.round(spent)} ms of CPU, under the load's CPU bound of ${ms} ms)`);
+  }
+  const spent = cpuMs() - u0;
+  if (spent > ms) throw new BudgetError(`the load passed its CPU bound of ${ms} ms (${Math.round(spent)} ms of CPU)`);
+  return p;
+}
 import { aliasTarget as configAlias, environmentRow, hostObjects, readsAs } from './environment.mjs'; // (lane w9cy) the environment the repository's own tests run in, read off its test configuration
 import { asRunnerReads, noteGuards, notedGuards, resetNoted } from './entry-guard.mjs'; // (lane w9dl) the run-as-main guards of a module, read as the runner reads them
 import { statementMarks } from '../patch.mjs'; // (lane hs-writer-marks) the statement marks lane B's loader gives every file (run.mjs compileWithSites)
@@ -794,7 +816,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
         // install's answered as they were then. LEAN_BREAK=hs-load-files-hook-load: evaluated as a call's, as before
         const asLoad = !!extra.modules && !env.loading && dep.status === 'linked' && !broken('hs-load-files-hook-load');
         if (asLoad) env.loading = true;
-        try { if (dep.status === 'linked') await dep.evaluate({ timeout: ms }); } finally { if (asLoad) env.loading = false; }
+        try { if (dep.status === 'linked') await evaluateBounded(dep, ms); } finally { if (asLoad) env.loading = false; }
         return dep;
       },
     });
@@ -915,13 +937,13 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
     if (extra.body) {
       env.loading = false; if (newProbes) env.siteState.hits = new Set(); // the statements the body completes
       let state = 0, failure;
-      try { mod.evaluate({ timeout: ms }).then(() => { state = 1; }, (e) => { state = 2; failure = e; }); } catch (e) { state = 2; failure = e; }
+      try { evaluateBounded(mod, ms).then(() => { state = 1; }, (e) => { state = 2; failure = e; }); } catch (e) { state = 2; failure = e; }
       for (let turn = 0; turn < BODY_TURNS * 4 && !state; turn++) await new Promise((r) => setImmediate(r));
       { const free = state === 2 && pass < FREE_PASSES ? freeNameOf(failure) : null; if (free) { env.loading = true; retry(free); continue; } }
       return { exports: {}, fakes: [...fakeNames], loadTrace: [], graph: [...cache.keys()], environmentEntries: environmentMark, runner, body: state === 1 ? { state: 'fulfilled' } : state === 2 ? { state: 'rejected', error: failure } : { state: 'pending', at: lastWorld(env) } };
     }
     let evaluation;
-    try { evaluation = mod.evaluate({ timeout: ms }); if (!mod.leanAwaitFlag) await evaluation; }
+    try { evaluation = evaluateBounded(mod, ms); if (!mod.leanAwaitFlag) await evaluation; }
     catch (error) { const free = pass < FREE_PASSES ? freeNameOf(error) : null; if (free) { retry(free); continue; } throw error; }
     let body = null; // a body that awaits at its top level: 'pending' (it waits on the world still), or the error it rejected with after its first await
     if (mod.leanAwaitFlag) {
