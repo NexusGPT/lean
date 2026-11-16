@@ -1003,6 +1003,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
     const slot = mod.namespace[mod.leanUnitSlot];
     const loadTrace = env.trace.slice(environmentMark); // (lane w9dj) the module's own load, past the environment's install
     const out = { exports: { ...mod.namespace, __lean_units: typeof slot === 'function' ? slot() : slot }, fakes: [...fakeNames], real: [...realNames], loadTrace, decorated: env.decorated ?? null, graph: [...cache.keys()], links, kinds, environmentEntries: environmentMark, runner, held: () => heldBindings(cache), modelled: loadTrace.filter((t) => env.fakeModels?.byPath.get(t.path)).map((t) => t.path), /* (lane w9cq) read off the models' memo of the load's own lookups: env.modelOf would make a model the load never made */ loadAnswers: env.loadAnswers ?? [], heldGlobals: [...heldGlobals], ...(body ? { body } : {}) };
+    Object.defineProperty(out, 'repoModules', { value: () => [...cache].filter(([f]) => path.resolve(f) !== path.resolve(file) && !/[\\/]node_modules[\\/]/.test(f)), enumerable: false }); // (lane m-hard-ask, design/new-unit-installed.md) boundOutcome
     if (mod.leanCallbacks) (env.callbackUnits ??= new Map()).set(out.exports, mod.leanCallbacks);
     // (lane hs-load-closers-2, design/hs-load-closers-2-call-links.md) every package the loader has linked by name so far,
     // read after a call: a module the call imports dynamically links its packages then (importModuleDynamically, link)
@@ -1473,7 +1474,73 @@ function withDriveReach(env, newProbes, c) {
   if (newProbes && h instanceof DriveHits) Object.defineProperty(c, 'dynamicImports', { value: { load: env.dynamicAtLoad ?? 0, call: env.dynamicCalls ?? 0 } }); // (lane hs-newunit-world3) the dynamic imports that ran: read by new-test.mjs loadsOf for a computed one of the reach
   return c;
 }
-function caseRecord({ i, step, shown, env, observation, decl, threw, thenable, sync, world, answers, graph, requests, callbacks }) {
+// (lane m-hard-ask, design/new-unit-installed.md) an outcome value that is the same object as a binding a module of the
+// repository exports (not the unit's own file: a mutant changes that one with the unit) is that binding: the record
+// replaces it by a handle `binding:<name>@<file>` and names the binding (`realBound`), and the writer states it by
+// importing the binding (new-test.mjs boundOf's held entries), whatever made the value: a real package's schema built at
+// load, a frozen table, a class. Read through plain objects and arrays, 4 levels, as the record's render reads them.
+// LEAN_BREAK=new-unit-installed: none
+function boundOutcome(env, raw, rendered) {
+  if (broken('new-unit-installed') || !env.lastLoad?.repoModules || !rendered || typeof rendered !== 'object') return null;
+  const byValue = new Map();
+  for (const [file, m] of env.lastLoad.repoModules()) {
+    let ns = null; try { ns = m.status === 'evaluated' ? m.namespace : null; } catch { ns = null; }
+    if (!ns) continue;
+    for (const name of Object.keys(ns)) { if (name === 'default' || name.startsWith('__lean')) continue; let v; try { v = ns[name]; } catch { continue; } if (v && (typeof v === 'object' || typeof v === 'function') && !byValue.has(v)) { let fake = false; try { fake = v.__isFake === true; } catch { fake = true; } if (!fake) byValue.set(v, { file, name }); } }
+  }
+  if (!byValue.size) return null;
+  const found = [];
+  const plain = (v) => { try { if (Array.isArray(v)) return true; const pr = Object.getPrototypeOf(v); return pr === null || pr === Object.prototype || (Object.getPrototypeOf(pr) === null && pr.constructor?.name === 'Object'); } catch { return false; } };
+  const walk = (v, at, depth, seen) => {
+    if (!v || (typeof v !== 'object' && typeof v !== 'function') || seen.has(v) || depth > 4) return;
+    seen.add(v);
+    const b = byValue.get(v); if (b) { found.push({ at, ...b }); return; }
+    if (typeof v !== 'object' || !plain(v)) return;
+    let keys; try { keys = Array.isArray(v) ? [...v.keys()] : Object.keys(v); } catch { return; }
+    for (const k of keys) { let d; try { d = Object.getOwnPropertyDescriptor(v, k); } catch { continue; } if (d && Object.hasOwn(d, 'value')) walk(d.value, [...at, k], depth + 1, seen); }
+  };
+  walk(raw, [], 0, new Set());
+  if (!found.length) return null;
+  const copy = (x) => (Array.isArray(x) ? x.map(copy) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, y]) => [k, copy(y)])) : x);
+  let out = copy(rendered); const realBound = [];
+  for (const f of found) {
+    const key = `binding:${f.name}@${f.file}`;
+    if (!f.at.length) { out = { $fake: key }; realBound.push({ key, file: f.file, name: f.name }); continue; }
+    let at = out; for (const k of f.at.slice(0, -1)) at = at && typeof at === 'object' ? at[k] : undefined;
+    const last = f.at[f.at.length - 1];
+    if (!at || typeof at !== 'object' || !Object.hasOwn(at, last)) continue;
+    at[last] = { $fake: key }; realBound.push({ key, file: f.file, name: f.name });
+  }
+  return realBound.length ? { returned: out, realBound } : null;
+}
+function caseRecord(call) {
+  const rec = caseRecordOf(call);
+  const { env, observation, threw } = call;
+  if (threw || !rec?.outcome || !Object.hasOwn(rec.outcome, 'returned')) return rec;
+  const b = boundOutcome(env, observation.raw?.returned, rec.outcome.returned);
+  if (!b) return rec;
+  // the drives the record keeps are those the unit's own values reach: a function the stated outcome holds, one in the
+  // unit's arguments or in what the unit itself handed the world (a request no drive made), and, from those, what their
+  // drives returned or handed the world. A function only the bound value reaches (its methods, what a drive of one of
+  // them made or passed on) is the binding's code, which the test holds by its import
+  const idOf = (d) => /^#(\d+)/.exec(d.$fn ?? '')?.[1];
+  const fnIds = (v, out, depth = 0) => { if (!v || typeof v !== 'object' || depth > 12) return out; if (typeof v.$fn === 'string' && /^#\d+$/.test(v.$fn)) out.add(v.$fn.slice(1)); for (const x of Array.isArray(v) ? v : Object.values(v)) fnIds(x, out, depth + 1); return out; };
+  const byDrive = (p) => (typeof p === 'string' ? /^drive#(\d+)/.exec(p)?.[1] ?? null : null);
+  const reqs = [...(Array.isArray(rec.world?.trace) ? rec.world.trace : []), ...(Array.isArray(rec.world?.answers) ? rec.world.answers : [])];
+  const reach = fnIds([b.returned, rec.args, rec.receiver, rec.callbacks], new Set());
+  for (const t of reqs) if (byDrive(t?.path) === null) fnIds([t.args, t.returns, t.answer], reach);
+  for (let grew = true; grew;) {
+    grew = false; const before = reach.size;
+    for (const d of rec.drives ?? []) { const k = idOf(d); if (k === undefined || !reach.has(k)) continue; for (const x of [d, ...(d.again ?? [])]) fnIds([x.returned, x.threw], reach); }
+    for (const t of reqs) { const k = byDrive(t?.path); if (k !== null && reach.has(k)) fnIds([t.args, t.returns, t.answer], reach); }
+    grew = reach.size > before;
+  }
+  const drives = (rec.drives ?? []).filter((d) => { const k = idOf(d); return k === undefined || reach.has(k); });
+  const ours = (p) => { const k = byDrive(p); return k === null || reach.has(k); };
+  const world = rec.world ? { ...rec.world, ...(Array.isArray(rec.world.trace) ? { trace: rec.world.trace.filter((t) => ours(t.path)) } : {}), ...(Array.isArray(rec.world.answers) ? { answers: rec.world.answers.filter((a) => ours(a?.path)) } : {}), ...(Array.isArray(rec.world.driveSpans) ? { driveSpans: rec.world.driveSpans.filter((x) => { const k = /^#(\d+)/.exec(x?.fn ?? '')?.[1]; return k === undefined || reach.has(k); }) } : {}) } : rec.world;
+  return { ...rec, outcome: { ...rec.outcome, returned: b.returned }, realBound: b.realBound, ...(rec.drives ? { drives } : {}), ...(rec.world ? { world } : {}) };
+}
+function caseRecordOf({ i, step, shown, env, observation, decl, threw, thenable, sync, world, answers, graph, requests, callbacks }) {
   // (lane w9do) what this input's own load answered that a test restates at load, and what closed its load stubs: each
   // input loads the module afresh, under its own draws (new-test.mjs loadsOf, stubsOf)
   const ask = graph?.load && env.lastLoad ? env.lastLoad.ask : null;
@@ -2546,7 +2613,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
   // (lane w9au) an import of a file the run did not link is what the loader would link it as (importSurface)
   const surfaces = new Map();
   const surfaceOf = (spec, f) => { const k = `${f.fileName}\0${spec}`; if (!surfaces.has(k)) surfaces.set(k, importSurface(spec, f.fileName, options)); return surfaces.get(k); };
-  const fakedIn = (f) => ({ has: (spec) => { if (faked.has(spec)) return true; if (spec.startsWith('.') || path.isAbsolute(spec)) return false; const s = surfaceOf(spec, f); return !!(s.package || s.builtin); }, kindOf: (spec) => loaded.kinds?.get(spec) ?? surfaceOf(spec, f).kind ?? (surfaceOf(spec, f).builtin ? 'builtin' : 'package') });
+  const fakedIn = (f) => ({ has: (spec) => { if (realLoaded.has(spec)) return false; /* (design/new-unit-installed.md) the install's own value taints no binding made from it */ if (faked.has(spec)) return true; if (spec.startsWith('.') || path.isAbsolute(spec)) return false; const s = surfaceOf(spec, f); return !!(s.package || s.builtin); }, kindOf: (spec) => loaded.kinds?.get(spec) ?? surfaceOf(spec, f).kind ?? (surfaceOf(spec, f).builtin ? 'builtin' : 'package') });
   const reaches = new Map(), taints = new Map();
   const reachFor = (f) => { if (!reaches.has(f)) reaches.set(f, makeReach(checker, f)); return reaches.get(f); };
   // (lane w9cs) a global named free in the file: the sandbox's host table, the platform set, a bridge name the host sets

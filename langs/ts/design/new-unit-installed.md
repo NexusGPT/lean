@@ -103,3 +103,23 @@ installed): its evaluation throws. Measured on n8n#42094 assistantConfirmation.t
 ("...optional(...).openapi is not a function"). A load whose evaluation throws, with a linked workspace source, marks
 those specifiers refused and evaluates again (one pass): the package is the recording fake, as before the rule.
 tests/new-unit-workspace.mjs check 4.
+
+## The writer states a repository binding by importing it
+
+With a real package the outcome of a unit can hold the package's own object: `useSettingsForm` returns
+`{ schema: settingsSchema, defaults }`, where `settingsSchema` is built at load by zod in another module. The
+written test had no literal for it, so it fell back to one observed case with no mutant score.
+
+The rule (exec/new-unit.mjs boundOutcome, caseRecord; exec/new-test.mjs after boundOf): an outcome value that is the
+same object as a binding a module of the repository exports (not the unit's own file, whose binding a mutant changes
+with the unit; not a file under node_modules) is recorded as a handle `binding:<name>@<file>`, and the writer states it
+by importing that binding (boundOf's held entries; `toBe` when the whole outcome is the binding, else inside the
+literal), whatever made the value. The record keeps only the drives the unit's own values reach: a function the
+stated outcome holds, one in the arguments or in what the unit itself handed the world, and from those what their
+drives returned or handed the world. A function only the bound value reaches is the binding's code.
+The no-trap note (unitWalk fakedIn) reads a package the run loaded from the install as no fake.
+
+Checks: tests/new-unit-installed.mjs checks 6 and 7 (a schema another module built at load: imported, every mutant
+killed; a schema the unit builds per call: no binding imported). Check 6 fails on 6c0dba0343.
+useSettingsForm, check.mjs n 10: off 8.05 s user, NEW, 2 cases, 24 of 24, runner 2 of 2, zod mocked; on 14.02 s
+user, NEW, 1 case `toEqual({ defaults: {...}, schema: settingsSchema })`, 24 of 24, runner 1 of 1, no mock.

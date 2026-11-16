@@ -57,6 +57,21 @@ const test3 = String((recs3.find((x) => x.kind === 'new:proposed-test') ?? {}).t
 const said3 = JSON.stringify({ verdict: v3?.verdict ?? null, stops: stops3.slice(0, 300), test: test3.slice(0, 200), stderr: String(r3.stderr ?? '').slice(-200) });
 console.log(`reg unit: ${said3}`);
 ok(v3 && v3.verdict === 'NEW' && !/asked the world|read without a trap|reached the world/.test(stops3) && /toEqual\(42\)/.test(test3) && !/global:__tinyreg/.test(test3), `a package's own global registry is the package's: the written test states what it computes (add2(0) is 42), never a world handle (${said3})`);
+// (the binding rule) a unit that returns a schema another module of the repository built at load with the installed
+// package, beside a value it computes: the written test states the schema by importing its binding (identity), the
+// computed part as a literal, mocks no module of the package, and its mutants are scored. Both directions: a schema the
+// unit builds on each call is the same as no binding, so no binding is imported for it
+put('src/forms.ts', "import { object } from 'tinyschema';\nexport const userSchema = object({ a: 'number', b: 'string' });\n");
+put('src/useForm.ts', "import { object } from 'tinyschema';\nimport { userSchema } from './forms';\nexport function useForm(data?: { a?: number }): { schema: unknown; defaults: { a: number } } {\n  return { schema: userSchema, defaults: { a: data?.a ?? 30 } };\n}\nexport function freshForm(n: number): { schema: unknown; n: number } {\n  return { schema: object({ a: 'number' }), n: n + 1 };\n}\n");
+const runUnit = (unit, outName) => { const o = path.join(root, outName); spawnSync('node', [path.join(here, '..', 'check.mjs'), '--parent', path.join(root, 'src/graph-parent.ts'), '--candidate', path.join(root, 'src/useForm.ts'), '--unit', unit, '--n', '10', '--seed', '1', '--dafny-seconds', '5', '--out', o], { env, cwd: root, encoding: 'utf8', maxBuffer: 1 << 26, timeout: 600000 }); let x = null; try { x = JSON.parse(fs.readFileSync(o, 'utf8')); } catch { x = null; } const rs = x?.certificate?.newUnit?.records ?? []; const pt = rs.find((y) => y.kind === 'new:proposed-test') ?? {}; return { v: x, test: String(pt.text ?? ''), mutants: pt.mutants ?? null, check: pt.check ?? null }; };
+const u5 = runUnit('useForm', 'v5.json');
+const said5 = JSON.stringify({ verdict: u5.v?.verdict ?? null, mutants: u5.mutants && { planted: u5.mutants.planted, killed: u5.mutants.killed }, check: u5.check, test: u5.test.slice(0, 500) });
+console.log(`binding unit: ${said5}`);
+ok(/import \{ userSchema \} from/.test(u5.test) && /schema: userSchema/.test(u5.test) && !/vi\.mock\(["']tinyschema/.test(u5.test) && u5.mutants?.planted > 0 && u5.mutants.killed === u5.mutants.planted && u5.check?.passed > 0 && u5.check.failed === 0, `an outcome value identical to a repository binding is stated by importing it, the rest as a literal, every mutant killed (${said5})`);
+const u6 = runUnit('freshForm', 'v6.json');
+const said6 = JSON.stringify({ verdict: u6.v?.verdict ?? null, test: u6.test.slice(0, 400) });
+console.log(`fresh unit: ${said6}`);
+ok(u6.v && !/import \{ userSchema \}/.test(u6.test), `a value the unit builds on each call is no binding: none is imported for it (${said6})`);
 fs.rmSync(root, { recursive: true, force: true });
 if (failed) { console.log(`new-unit-installed: ${failed} check(s) failed`); process.exit(1); }
-console.log('new-unit-installed: 5 checks pass');
+console.log('new-unit-installed: 7 checks pass');

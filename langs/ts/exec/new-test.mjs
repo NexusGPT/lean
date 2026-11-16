@@ -1885,7 +1885,7 @@ export function testText({ unit, binding, defaultExport, importFrom, dialect, ca
       } else if (d.style === 'expect') {
         stated.push(threw ? null : ['outcome']);
         if (threw) body.push(...(awaits ? started(`    await expect(${call}).rejects.toThrow(${thrownMatcher(err, c).expect});`) : [`    expect(() => ${call}).toThrow(${thrownMatcher(err, c).expect});`]));
-        else { const m = madeSymbol(c.outcome.returned) ? 'toBe' /* (lane w9em) a symbol, by identity */ : holdsUndefined(c.outcome.returned) && !redrawnAt(c, ['outcome']) ? 'toStrictEqual' : 'toEqual'; body.push(...started(awaits ? `    await expect(${call}).resolves.${m}(${toSource(c.outcome.returned, c.shared)});` : `    expect(${call}).${m}(${toSource(c.outcome.returned, c.shared)});`)); }
+        else { const m = madeSymbol(c.outcome.returned) || (!broken('new-unit-installed') && typeof c.outcome.returned?.$fake === 'string' && (c.realBound ?? []).some((b) => b.key === c.outcome.returned.$fake)) ? 'toBe' /* (lane w9em) a symbol, by identity; (m-hard-ask) the outcome is a repository binding itself */ : holdsUndefined(c.outcome.returned) && !redrawnAt(c, ['outcome']) ? 'toStrictEqual' : 'toEqual'; body.push(...started(awaits ? `    await expect(${call}).resolves.${m}(${toSource(c.outcome.returned, c.shared)});` : `    expect(${call}).${m}(${toSource(c.outcome.returned, c.shared)});`)); }
       } else {
         stated.push(threw ? null : ['outcome']);
         if (threw) body.push(awaits ? `    await assert.rejects(${call}, ${thrownMatcher(err, c).assert});` : `    assert.throws(() => ${call}, ${thrownMatcher(err, c).assert});`);
@@ -2974,6 +2974,9 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     // (lane w9cq) a reach every entry of which a stub at load answers: those packages are stubbed, and the handles they make
     // that the outcome holds are stated as the bindings that hold them (loadsOf, boundOf)
     const loads = loadsOf(c, dialect, mocks); c.loads = loads; c.bound = boundOf(c, loads, opts.binding);
+    // (lane m-hard-ask, design/new-unit-installed.md) an outcome value the run found identical to a binding a module of the
+    // repository exports (new-unit.mjs boundOutcome) is stated by importing that binding. LEAN_BREAK=new-unit-installed: none
+    if (!broken('new-unit-installed')) for (const b of c.realBound ?? []) c.bound.set(b.key, { held: { file: b.file, name: b.name }, expr: b.name === opts.binding || RESERVED.test(b.name) ? `${b.name}_held` : b.name });
     // (lane hs-thrown-class) a throw of the unit's own construction of a package class: asserted by the class, no value stated
     const made = thrownConstruction(c, dialect); c.thrownMade = made && !made.refused ? made : null;
     if (made?.refused && holdsWorld(c.outcome.threw)) return no('thrownMade', made.refused);
