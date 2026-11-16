@@ -2687,6 +2687,7 @@ function classStatics(getters, exportsObj, read) {
 async function observeModule(side, i, seed, ms, root) {
   await warmCompile(side, root); // the import graph compiled once, outside this input's bound
   const env = new Environment(seed * 7919 + i); env.wholeLoad = true; // (design/load-trace-guard.md) the observation is the load: the load's own count guard
+  env.loadCoercions = []; // (lane m-tail-proof, design/load-coercions.md) the handles the load coerced, with lean's primitive
   const box = sandbox(env, root);
   const marks = []; let bindings = null;
   env.siteState.enter = (f, index, b) => { if (f !== side.file) return; marks.push({ index, trace: env.trace.length, pending: env.pending.length }); if (b) bindings = b; };
@@ -2713,7 +2714,7 @@ async function observeModule(side, i, seed, ms, root) {
   const exported = exportsObj && (typeof exportsObj === 'object' || typeof exportsObj === 'function') ? Object.fromEntries(Object.keys(exportsObj).filter((k) => !k.startsWith('__lean')).sort().map((k) => [k, read(() => exportsObj[k])])) : null;
   const statics = classStatics(getters, exportsObj, read);
   env.trace.length = trace.length; // a getter of an export (a re-export reads the other module) is the harness's read, never the module's request
-  return Object.defineProperties({ outcome, trace, pending, bindings: values, exports: exported, ...(statics ? { statics } : {}) }, { marks: { value: marks }, held: { value: heldFrom(env, side.file) } });
+  return Object.defineProperties({ outcome, trace, pending, bindings: values, exports: exported, ...(statics ? { statics } : {}) }, { marks: { value: marks }, held: { value: heldFrom(env, side.file) }, coerced: { value: env.loadCoercions.slice() } });
 }
 // the statement of a side for the k-th record of a list the marks count (trace, pending): the last statement entered before it
 const markedStatement = (side, obs, list, k) => { let at = null; for (const m of obs.marks ?? []) if (m[list] <= k) at = m.index; else break; return side.statements.find((s) => s.index === at) ?? null; };
@@ -2916,11 +2917,12 @@ async function newModuleUnit(opts) {
   const side = moduleSideOf(candidate);
   const bound = { n, seed, ms, observation: 'the module\'s evaluation alone: its outcome, the requests in init order, the work it armed (never fired)', inputs: 'input i seeds the environment (the clock, random); while a module loads the world answers with handles', statements: { candidate: side.statements.length } };
   const base = { candidateOnly: true, unit, file: candidate };
-  let faults = 0, exportKeys = null; const faultExamples = [], shapes = new Map(), held = new Map();
+  let faults = 0, exportKeys = null, coerced = null; const faultExamples = [], shapes = new Map(), held = new Map();
   for (let i = 0; i < n; i++) {
     step('module', i);
     const o = await observeModule(side, i, seed, ms, root);
     for (const [spec, files] of o.held ?? []) for (const f of files) (held.get(spec) ?? held.set(spec, new Set()).get(spec)).add(f);
+    if (coerced === null && !o.harness) coerced = o.coerced ?? []; // the first evaluation's: the test loads the module once
     if (i === 0) bound.coldLoad = { candidate: coldLoadOf(side) };
     if (!o.harness && o.exports && exportKeys === null) exportKeys = Object.keys(o.exports);
     if (o.harness) return { ...base, verdict: 'ASK', loaded: i > 0, inputs: i, faults, reason: `input ${i}: candidate ${o.harness}`, bound };
@@ -2931,7 +2933,7 @@ async function newModuleUnit(opts) {
   if (broken('hs-new-module')) return { ...base, verdict: 'NEW', loaded: true, inputs: n, seed, fakes: [], faults, faultExamples, traceShape: [...shapes.values()], bound };
   // (lane hs-new-code) the module's own test for the repository's runner (new-test.mjs writeModuleTest), or why none
   let test = null;
-  try { test = (await import('./new-test.mjs')).writeModuleTest({ candidate, sourceName: opts.sourceName ?? null, exports: exportKeys ?? [], faults, inputs: n, held: broken('run-held-standins') ? null : [...held].map(([spec, files]) => [spec, [...files]]) }); }
+  try { test = (await import('./new-test.mjs')).writeModuleTest({ candidate, sourceName: opts.sourceName ?? null, exports: exportKeys ?? [], faults, inputs: n, held: broken('run-held-standins') ? null : [...held].map(([spec, files]) => [spec, [...files]]), coerced: coerced ?? [] }); }
   catch (e) { test = { kind: 'new:coverage', phase: 'test', reason: `the module test writer failed: ${String(e?.message ?? e).slice(0, 200)}` }; }
   return { ...base, verdict: 'NEW', loaded: true, inputs: n, seed, fakes: [], faults, faultExamples, traceShape: [...shapes.values()], bound, records: [moduleRecord(n, faults, faultExamples, shapes, exportKeys), ...(test ? [test] : [])] };
 }

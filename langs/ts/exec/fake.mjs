@@ -699,6 +699,9 @@ function listElement(env, path, v) { if (listed(env)) env.answers.push({ op: 'ge
 // LEAN_BREAK=hs-coerced-handles-record: no record, as before
 function coerced(env, path, via, v) {
   if (env.answers && !env.loading && !broken('new-test-world') && !broken('hs-coerced-handles-record')) env.answers.push({ op: 'coerce', path, via, shown: { returns: v }, ...driveTag(env) });
+  // (lane m-tail-proof, design/load-coercions.md) a handle coerced while a module loads: the primitive lean answered, by the
+  // handle's path, for the stand-in a test writes to answer the same coercion. LEAN_BREAK=load-coercions: none kept
+  else if (env.loading && env.loadCoercions && !broken('load-coercions') && env.loadCoercions.length < 200) env.loadCoercions.push({ path, via, returns: v });
   return v;
 }
 function readAnswer(env, path, v) {

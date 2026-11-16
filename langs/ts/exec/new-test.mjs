@@ -497,7 +497,7 @@ function importedNames(file, spec) {
   }
   return out;
 }
-export function writeModuleTest({ candidate, sourceName = null, exports = [], faults = 0, inputs = 0, held: runHeld = null }) {
+export function writeModuleTest({ candidate, sourceName = null, exports = [], faults = 0, inputs = 0, held: runHeld = null, coerced = [] }) {
   if (broken('hs-new-module-test')) return null;
   const cover = (reason) => ({ kind: 'new:coverage', phase: 'test', reason });
   if (!inputs || faults) return cover(`no test of the module: its evaluation threw on ${faults} of ${inputs} seeded evaluations`);
@@ -523,7 +523,7 @@ export function writeModuleTest({ candidate, sourceName = null, exports = [], fa
   world.globals = [...world.globals, ...globalObjectLoads(candidate, place.file, dialect).filter((n) => !world.globals.includes(n))]; // (lane q-runner, design/global-object-names.md)
   for (const [spec, names] of world.held) if (!world.lacking.has(spec)) world.lacking.set(spec, names); // (lane q-runner, design/held-undeclared.md)
   if (Array.isArray(runHeld) && !broken('run-held-standins')) world.lacking = runHeldWorld(runHeld, world.lacking); // (lane m-tail-proof) the run's held set
-  const held = [...loadPreamble(world.globals, dialect, place.importFrom, typed), ...[...world.lacking].sort(([a], [b]) => (a < b ? -1 : 1)).map(([spec, names]) => handleStub(spec, names, new Set(), D, typed, false, [], true))];
+  const held = [...loadPreamble(world.globals, dialect, place.importFrom, typed), ...[...world.lacking].sort(([a], [b]) => (a < b ? -1 : 1)).map(([spec, names]) => handleStub(spec, names, new Set(), D, typed, false, [], true, false, coerced))];
   const text = dialect === 'jest' && !broken('hs-new-code-decide-jest-module-import')
     ? [...(header ? [header.line] : []), `import { describe, it, expect${held.length ? ', jest' : ''} } from '@jest/globals';`, ...(held.length ? ['', ...held, `const m = require('${place.importFrom}');`] : [`import * as m from '${place.importFrom}';`]), '',
       `describe(${JSON.stringify(`${base} (module)`)}, () => {`, `  it(${JSON.stringify(title)}, () => {`, assert, '  });', '});', ''].join('\n')
@@ -1210,6 +1210,16 @@ const takenOf = (spies, bound) => (bound?.size ? { has: (p) => !!spies?.has(p) |
 // lean's handle as a test restates it: members are handles, a call or a construction answers one; the runners' own protocol
 // reads (`then`, `__esModule`, `asymmetricMatch`) find nothing, so a handle is no promise, no module wrapper and no matcher
 // to them; a decorator applied answers nothing (handleStub)
+// (lane m-tail-proof, design/load-coercions.md) a stand-in whose handles the load coerced: each handle knows lean's path for
+// it (a member `.k`, a call `()#n`, a construction `new …#n`, counted per path as lean's fake counts them, fake.mjs), and a
+// path lean coerced answers `Symbol.toPrimitive`, `valueOf` and `toString` with the primitives lean's handle gave, in order,
+// the last kept; every other handle is the plain one below. LEAN_BREAK=load-coercions: the plain handle
+const coercingHandleSource = (t, root, coerced) => {
+  const prims = {}; for (const c of coerced) (prims[c.path] ??= []).push(c.returns);
+  return `const prims${t.any} = ${JSON.stringify(prims)}; const calls = new Map${t.map}(); const nth = (p${t.any}) => { const n = (calls.get(p) ?? 0) + 1; calls.set(p, n); return n; }; `
+    + `const prim = (p${t.any}) => () => { const l = prims[p]; return l.length > 1 ? l.shift() : l[0]; }; `
+    + `const handle = (p${t.any} = ${JSON.stringify(root)})${t.any} => { const kids = new Map${t.map}(); return new Proxy(function () {}, { get: (_t, k) => (Object.hasOwn(prims, p) && (k === Symbol.toPrimitive || k === 'valueOf' || k === 'toString') ? prim(p) : k === 'then' || k === '__esModule' || k === 'asymmetricMatch' || typeof k === 'symbol' ? undefined : kids.has(k) ? kids.get(k) : kids.set(k, handle(p + '.' + String(k))).get(k)), apply: (_t, _s, args${t.args}) => ((typeof args[0] === 'function' && /^class[\\s{]/.test(Function.prototype.toString.call(args[0]))) || (args[0] && typeof args[0] === 'object' && ['string', 'symbol'].includes(typeof args[1])) ? undefined : handle(p + '()#' + nth(p))), construct: () => handle('new ' + p + '#' + nth(p)) }); };`;
+};
 const handleSource = (t) => `const handle = ()${t.any} => { const kids = new Map${t.map}(); return new Proxy(function () {}, { get: (_t, k) => (k === 'then' || k === '__esModule' || k === 'asymmetricMatch' || typeof k === 'symbol' ? undefined : kids.has(k) ? kids.get(k) : kids.set(k, handle()).get(k)), apply: (_t, _s, args${t.args}) => ((typeof args[0] === 'function' && /^class[\\s{]/.test(Function.prototype.toString.call(args[0]))) || (args[0] && typeof args[0] === 'object' && ['string', 'symbol'].includes(typeof args[1])) ? undefined : handle()), construct: () => handle() }); };`;
 // ----- (lane hs-newunit-world, design/hs-newunit-world.md) what the unit's load held of the world, stated by its test -----
 // A package the side's install lacks: a bare specifier (not builtin, not a subpath import, not a URL) that a manifest on the way up declares, whose package no
@@ -1311,12 +1321,13 @@ function jestRequire(vias, importFrom) {
   const def = vias.find((v) => v.defaultExport), named = [...new Set(vias.filter((v) => !v.defaultExport).map((v) => v.binding))];
   return `const { ${[...(def ? [`default: ${def.binding}`] : []), ...named].join(', ')} } = require('${importFrom}');`;
 }
-export function handleStub(spec, names, called, D, typed, node = false, made = [], virtual = false, again = false) { // `again` (design/fresh-load-made.md): every case loads the unit afresh, so the load-made answers start again on each load (`leanLoad`); `node` (lane hs-runner-manifest): node:test's mock.module, the stub a const the test holds; `made` (lane hs-load-closers-2): the handles its members answered at load that a case restates; `virtual` (lane hs-newunit-world): a package the install lacks, which jest mocks only as a virtual module
+export function handleStub(spec, names, called, D, typed, node = false, made = [], virtual = false, again = false, coerced = []) { // `again` (design/fresh-load-made.md): every case loads the unit afresh, so the load-made answers start again on each load (`leanLoad`); `node` (lane hs-runner-manifest): node:test's mock.module, the stub a const the test holds; `made` (lane hs-load-closers-2): the handles its members answered at load that a case restates; `virtual` (lane hs-newunit-world): a package the install lacks, which jest mocks only as a virtual module
   // the runners' own protocol reads (`then`, `__esModule`, `asymmetricMatch`) find nothing, so a handle is no promise, no
 // module wrapper and no matcher to them; a decorator applied (a class handed first, or a target with a member's key: TypeScript's own helper calls it so) answers
   // nothing, so the decorated class stays the class, as lean's loader keeps it (new-unit.mjs loadCandidate __decorate)
   const t = typed ? { any: ': any', map: '<PropertyKey, any>', args: ': any[]' } : { any: '', map: '', args: '' };
-  const handle = handleSource(t);
+  const mine = (coerced ?? []).filter((c) => c && typeof c.path === 'string' && (c.path === `module:${spec}` || c.path.startsWith(`module:${spec}.`)) && ['string', 'number', 'boolean'].includes(typeof c.returns));
+  const handle = mine.length && !broken('load-coercions') ? coercingHandleSource(t, `module:${spec}`, mine) : handleSource(t); // (lane m-tail-proof, design/load-coercions.md)
   // (lane hs-load-closers-2, design/hs-load-closers-2-load-made.md) a member whose call or construction at load made a handle a
   // case restates: a mock whose every such call, in the load's order, answers a forward (callable, as lean's handle is) to the
   // literal the running case sets in its `leanMade` (inputsOf), then a handle of lean's kind; the case's own calls take their
@@ -1592,7 +1603,7 @@ export function stubsOf(kept, dialect, imported = new Map(), { typed = false, li
     const usesAlias = modules.has(spec) || atLoad.length > 0 || kept.some((c) => [...(c.bound?.values() ?? [])].some((b) => b.spec === spec));
     if (usesAlias && !M) out.imports.push(`import * as ${aliasOf(spec)} from ${JSON.stringify(spec)};`);
     const again = fresh && !M && atLoad.length > 0 && !broken('fresh-load-made'); // (design/fresh-load-made.md)
-    out.hoisted.push(handleStub(spec, named, called, D, typed, M, atLoad, lackingSet.has(spec), again));
+    out.hoisted.push(handleStub(spec, named, called, D, typed, M, atLoad, lackingSet.has(spec), again, kept.find((c) => c.load?.coerced?.length)?.load.coerced ?? [])); // (lane m-tail-proof, design/load-coercions.md) the first case whose load coerced
     if (again) for (const x of [...new Set(atLoad.map((y) => y.member))].sort()) out.reloads.push(typed ? `(${aliasOf(spec)}.${x} as any)` : `${aliasOf(spec)}.${x}`); // the load-made answers started again before each case's load
     if (!M && !broken('hs-load-closers-2-load-made') && kept.some((c) => (c.load?.made ?? []).some((x) => x.spec === spec && (called.has(x.member) || atLoad.some((y) => y.member === x.member))))) out.loadCalls = true; // (lane hs-load-closers-2) a member the load called is one a case asserts: the load's calls are no request of the case
     if (M) mocked.push(...[...called].filter((x) => x !== '' && x !== 'default' && (ident(x) || pathMember(x))).sort().map((x) => `${aliasOf(spec)}.${x}`));
