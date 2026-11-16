@@ -966,13 +966,33 @@ function messageOf(v) {
   if (broken('hs-render-requests')) return typeof v.message === 'string' ? withoutRoots(v.message) : v.message;
   try { const m = v.message; return typeof m === 'string' ? withoutRoots(m) : m; } catch (e) { return { $unreadable: String(e && e.message || e).slice(0, 120) }; }
 }
+// (lane m-hard-survivors, design/thrown-record.md) where an error was thrown, for the behaviour record's "first:" only:
+// its own message (an engine-made one too: the record is no outcome, so the implementation's words may stand there) and
+// the first stack frame outside lean's own files, its file relative to the working directory and its kind (`builtin`: a
+// `node:` module or an engine frame with no file; `package`: under node_modules; `repository`: any other file). Never
+// enumerable on the rendered error, so no observation, comparison or written test reads it
+const LEAN_DIR = (() => { try { return path.dirname(path.dirname(fileURLToPath(import.meta.url))); } catch { return null; } })();
+function thrownAt(e) {
+  let stack; try { stack = typeof e.stack === 'string' ? e.stack : null; } catch { stack = null; }
+  const message = (() => { try { const m = e.message; return typeof m === 'string' ? m.slice(0, 160) : undefined; } catch { return undefined; } })();
+  if (!stack) return message === undefined ? null : { message };
+  for (const line of stack.split('\n').slice(1)) {
+    const m = /^\s*at (?:.*?\()?(.*?):(\d+):(\d+)\)?\s*$/.exec(line); if (!m) continue;
+    let file = m[1].replace(/^file:\/\//, '');
+    if (LEAN_DIR && file.startsWith(LEAN_DIR + '/')) continue; // lean's own frame: the harness, not the program
+    const kind = /^node:/.test(file) || !file.includes('/') ? 'builtin' : /\/node_modules\//.test(file) ? 'package' : 'repository';
+    let rel = file; try { const cwd = process.cwd(); if (file.startsWith(cwd + '/')) rel = file.slice(cwd.length + 1); } catch { rel = file; }
+    return { message, file: rel, line: Number(m[2]), kind };
+  }
+  return { message };
+}
 function renderBody(v, depth, seen, share) {
   if (Array.isArray(v)) return v.map((x) => render(x, depth + 1, seen, share));
   if (BEHAVIOURAL) for (const r of behavioural.RENDERERS) { const out = r(v, (x) => render(x, depth + 1, seen, share)); if (out !== undefined) return out; } // a platform object whose state is in internal slots (a URL, a Headers, a Response): rendered by that state, never as `{}`
   if (v instanceof Date) return { $date: Number.isNaN(v.getTime()) ? 'invalid' : v.toISOString() };
   if (v instanceof Map) return { $map: [...v.entries()].map(([k, x]) => [render(k, depth + 1, seen, share), render(x, depth + 1, seen, share)]) };
   if (v instanceof Set) return { $set: [...v].map((x) => render(x, depth + 1, seen, share)) };
-  if (isError(v)) return { $error: v.constructor?.name ?? 'Error', ...(engineRaised(v) ? {} : { message: messageOf(v) }) }; // the class and its own fields; a program-built message is program data; an engine-made message is implementation-defined (ECMA-262) and no outcome (owner 29 Oct, row f0d879ac); the stack never (design/stack-text.md)
+  if (isError(v)) { const o = { $error: v.constructor?.name ?? 'Error', ...(engineRaised(v) ? {} : { message: messageOf(v) }) }; const at = thrownAt(v); if (at) Object.defineProperty(o, '$at', { value: at, enumerable: false }); return o; } // (lane m-hard-survivors, design/thrown-record.md) where it threw: off the observation (not enumerable), for the record only; // the class and its own fields; a program-built message is program data; an engine-made message is implementation-defined (ECMA-262) and no outcome (owner 29 Oct, row f0d879ac); the stack never (design/stack-text.md)
   if (v instanceof RegExp) return { $regex: String(v) };
   if (typeof v.then === 'function') { const n = promiseNames.get(v); return n ? { $promise: n.label, settled: Object.hasOwn(n, 'reason') ? { rejected: render(n.reason, depth + 1, seen, share) } : render(n.value, depth + 1, seen, share) } : { $promise: true }; } // a promise the world or the input made is named by its creation; one the unit made is anonymous
   const out = {};
