@@ -771,12 +771,39 @@ const allocationStop = (what, n) => { throw new BudgetError(`an allocation of ${
 let hostGuarded = false;
 function guardHostBuiltins() {
   if (hostGuarded) return; hostGuarded = true; const L = ALLOCATION_BOUND;
+  if (!broken('allocation-guard-reads')) return guardHostReadOnce(L);
   const put = (o, k, f) => { if (o[k] && o[k][ALLOCATION_MARK]) return; Object.defineProperty(f, ALLOCATION_MARK, { value: true }); Object.defineProperty(o, k, { value: f, writable: true, configurable: true, enumerable: false }); };
   const from = Array.from; put(Array, 'from', { from(a, ...r) { if (a != null && typeof a === 'object' && typeof a[Symbol.iterator] !== 'function' && Number(a.length) > L) allocationStop('Array.from', Number(a.length)); return from.call(this, a, ...r); } }.from);
   const fill = Array.prototype.fill; put(Array.prototype, 'fill', { fill(...a) { if (this != null && Number(this.length) > L) allocationStop('Array.prototype.fill', Number(this.length)); return fill.apply(this, a); } }.fill);
   const repeat = String.prototype.repeat; put(String.prototype, 'repeat', { repeat(c) { const n = String(this).length * Number(c); if (n > L) allocationStop('String.prototype.repeat', n); return repeat.call(this, c); } }.repeat);
   for (const k of ['padStart', 'padEnd']) { const f = String.prototype[k]; put(String.prototype, k, { [k](n, ...r) { if (Number(n) > L) allocationStop('String.prototype.' + k, Number(n)); return f.call(this, n, ...r); } }[k]); }
 }
+// (lane m-speed, design/allocation-guard-once.md "reads") the guard must not change what the code observes: each wrapper
+// reads each argument once, in the native's order, and hands the native the value it read. A length is read from its data
+// property (never a getter, never through a proxy's traps: a lean fake is a proxy). nodejs#66159~h1/~h3: the wrapper
+// read a repeat count twice (Number(c), then the native's ToNumber), so a fake count's valueOf answered twice per call;
+// with one wrapper per context (LEAN_BREAK=allocation-guard-once) the two sides called it a different number of times
+// and differed on an input whose code was the same on both sides (a WITNESS of the harness, not of the change).
+// LEAN_BREAK=allocation-guard-reads: the wrappers read twice, as at 34b8da4cbc
+const isProxy = createRequire(import.meta.url)('node:util').types.isProxy;
+const dataLength = (o) => { // the number in o's own or inherited `length` data property, else null (an accessor, a proxy, none)
+  if (o === null || (typeof o !== 'object' && typeof o !== 'function')) return null;
+  for (let x = o; x !== null; x = Object.getPrototypeOf(x)) { if (isProxy(x)) return null; const d = Object.getOwnPropertyDescriptor(x, 'length'); if (d) return 'value' in d && typeof d.value === 'number' ? d.value : null; }
+  return null;
+};
+const plainIterable = (o) => { // whether o has an @@iterator, read as dataLength reads a length; null when it cannot be read without code
+  for (let x = o; x !== null; x = Object.getPrototypeOf(x)) { if (isProxy(x)) return null; const d = Object.getOwnPropertyDescriptor(x, Symbol.iterator); if (d) return 'value' in d ? d.value != null : null; }
+  return false;
+};
+function guardHostReadOnce(L) {
+  const put = (o, k, f) => { if (o[k] && o[k][ALLOCATION_MARK]) return; Object.defineProperty(f, ALLOCATION_MARK, { value: true }); Object.defineProperty(o, k, { value: f, writable: true, configurable: true, enumerable: false }); };
+  const from = Array.from; put(Array, 'from', { from(a, ...r) { if (a != null && typeof a === 'object' && plainIterable(a) === false) { const n = dataLength(a); if (n !== null && n > L) allocationStop('Array.from', n); } return from.call(this, a, ...r); } }.from);
+  const fill = Array.prototype.fill; put(Array.prototype, 'fill', { fill(...a) { const n = dataLength(this); if (n !== null && n > L) allocationStop('Array.prototype.fill', n); return fill.apply(this, a); } }.fill);
+  const self = (t) => (t === null || t === undefined || typeof t === 'symbol' ? null : String(t)); // the native's ToString(this), once; null: the native throws for it
+  const repeat = String.prototype.repeat; put(String.prototype, 'repeat', { repeat(c) { const t = self(this); if (t === null) return repeat.call(this, c); const k = Number(c); if (t.length * k > L) allocationStop('String.prototype.repeat', t.length * k); return repeat.call(t, k); } }.repeat);
+  for (const k of ['padStart', 'padEnd']) { const f = String.prototype[k]; put(String.prototype, k, { [k](n, ...r) { const t = self(this); if (t === null) return f.call(this, n, ...r); const m = Number(n); if (m > L) allocationStop('String.prototype.' + k, m); return f.call(t, m, ...r); } }[k]); }
+}
+export const guardHostBuiltinsForTests = () => guardHostBuiltins(); // tests/allocation-guard-reads.mjs
 export const hostGuardedForTests = () => hostGuarded; // tests/allocation-guard-once.mjs
 const BUDGET_STOP = /^budget: (?:more than \d+ environment operations|an allocation of \d+ by \S+, past the bound of \d+)$/; // (design/budget-input.md) the environment's count (fake.mjs TRACE_GUARD) as an observation's harness words
 const harnessStop = (e) => e instanceof BudgetError || isTimeout(e) || e instanceof Suspended || e instanceof RenderLoop || e instanceof CallTimeout;
