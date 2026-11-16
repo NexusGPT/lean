@@ -926,7 +926,9 @@ export function reportJSON(rows) {
 }
 
 export function stopNote(stop) {
-  return stop && stop.reason !== 'none' ? `stopped: ${stop.reason} after ${stop.reached} of ${stop.total} units` : '';
+  const read = stop?.recorded ? `the recorded calls were not read: ${stop.recorded}` : ''; // (lane r3-prrecorded)
+  const stopped = stop && stop.reason !== 'none' ? `stopped: ${stop.reason} after ${stop.reached} of ${stop.total} units` : '';
+  return [stopped, read].filter(Boolean).join('; ');
 }
 
 // the refusals of a run as records a machine reads: a WITNESS row is one `witness` record at the statement lane B named,
@@ -1304,7 +1306,7 @@ async function prWorker(opts) {
     if (toolVersions) rows.leanVersion = toolVersions.leanVersion; // the certificate names the lean it came from, 'unknown' included
     if (toolVersions) rows.identity = runIdentity({ base: git(repo, ['rev-parse', base]).trim(), head: head === 'WORKTREE' ? head : git(repo, ['rev-parse', head]).trim(),
       unitSet: [...new Map([...selected.map(({ unit }) => ({ file: unit.file, unit: unit.name })), ...order.map(({ entry, u }) => ({ file: entry.file, unit: u.name }))].map((u) => [JSON.stringify(u), u])).values()], ...toolVersions });
-    rows.stop = { reason: 'none', reached: 0, total: order.length };
+    rows.stop = { reason: 'none', reached: 0, total: order.length, ...(recordedHere.recordedError ? { recorded: recordedHere.recordedError } : {}) }; // (lane r3-prrecorded) a calls file that does not parse is named, never read as no calls
     // the parent side is read once as well: one program per tsconfig over the materialised base files the run reads
     const baseFiles = [...new Set(order.map(({ entry }) => entry.baseFile).filter(Boolean))];
     const baseReadings = order.length ? phase('base-reading', { parent: textsOf(baseFiles) }, () => sharedReadings(baseFiles, project)) : new Map();
@@ -1473,7 +1475,7 @@ async function prWorker(opts) {
       }
       if (scope.has(u.name) || scope.has(`${rel}:${u.name}`)) {
         // declared in scope: this function was meant to change; its difference is information, not a refusal
-        let result = null; try { result = await check({ parent: baseFile, candidate: headFile, unit: u.name, n, seed, deep, project, dafnySeconds: 1, identity: rows.identity, values: valuesFile, witnesses: true }); } catch { /* keep */ }
+        let result = null; try { result = await check({ parent: baseFile, candidate: headFile, unit: u.name, n, seed, deep, project, dafnySeconds: 1, identity: rows.identity, values: valuesFile, witnesses: true, ...newUnitOpts(entry) }); } catch { /* keep */ } // (lane r3-prrecorded) the recorded calls and the PR's tests, as every other run of a unit
         const b = result?.certificate?.lanes?.B ?? null;
         save({ file: rel, unit: u.name, lines: [u.start, u.end], verdict: 'IN-SCOPE', coverage: 'checked', certificate: result?.certificate ?? basicCertificate(), laneB: b?.verdict ?? null, laneA: null, witness: b?.witnesses?.[0] ?? null, ...(b?.verdict === 'WITNESS' ? { witnesses: siteWitnesses(result.witnesses ?? b.witnesses) } : {}), reason: b?.verdict === 'WITNESS' ? 'changed as asked: the two versions differ' : b?.verdict === 'PASS-bounded' ? 'declared in scope but no difference found within the bound' : (b?.reason ?? null), advice: [] });
         return;
