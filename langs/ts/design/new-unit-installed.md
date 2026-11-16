@@ -154,3 +154,6 @@ module, node, default), its relative imports files of the package, a bare one an
 CommonJS through installedReal), a computing core module itself. Top-level await, a dynamic import, #imports, another
 core module or the size caps keep the fake. A load that cannot link or evaluate with it retries with the fake.
 tests/new-unit-esm.mjs.
+
+A throw inside an install refuses the installed packages, not the workspace sources. The mutant loop counts the CPU
+time outside the module loads its replays make (killsOf); the unit's share still bounds the unit with them.

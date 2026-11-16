@@ -2351,16 +2351,24 @@ async function killsOf({ candidate, unit, spec, cases, seed, ms, load, project, 
   sites.forEach((s, k) => { if (!order.includes(k) && order.length < MUTANTS) order.push(k); });
   const ext = path.extname(candidate) || '.ts', dir = path.dirname(path.resolve(candidate));
   const planted = [], clock = clockBound(bound);
+  // (lane m-hard-ask, design/new-unit-installed.md) a mutant's fresh environment loads the module graph again, the
+  // packages read from the install and the repository's workspace sources included: that is load time, not the mutant's
+  // own run, so the loop's bound counts the CPU time outside those loads. The unit's share (batch 7) still bounds the
+  // unit as a whole, loads included. LEAN_BREAK=new-unit-installed: the loads count, as before
+  let loadMs = 0;
+  const loadsApart = !broken('new-unit-installed');
+  const timedLoad = loadsApart ? async (...a) => { const t = cpuMs(); try { return await load(...a); } finally { loadMs += cpuMs() - t; } } : load;
+  const overOf = () => { if (!loadsApart) return clock.over(); if (unitShare !== null && cpuMs() - unitShare.start > unitShare.ms) return 'bound'; if (clock.spent() - loadMs > bound) return 'bound'; const o = clock.over(); return o === 'wall guard' ? o : null; };
   let budget = null;
   for (const k of order.slice(0, MUTANTS)) {
-    const over = clock.over(); if (over) { budget = `stopped after ${planted.length} of ${Math.min(order.length, MUTANTS)} mutants at ${over === 'bound' ? (bound < KILL_MS ? `the unit's share (${Math.round(bound / 1000)} s left of ${Math.round(unitShare.ms / 1000)} s): mutants not scored: budget` : `${KILL_MS / 1000} s`) : 'the wall guard'}`; break; }
+    const over = overOf(); if (over) { budget = `stopped after ${planted.length} of ${Math.min(order.length, MUTANTS)} mutants at ${over === 'bound' ? (bound < KILL_MS ? `the unit's share (${Math.round(bound / 1000)} s left of ${Math.round(unitShare.ms / 1000)} s): mutants not scored: budget` : `${KILL_MS / 1000} s`) : 'the wall guard'}`; break; }
     const m = mutate(candidate, unit, k, { project: project ?? false, typecheck: false, hard, read }); // (lane hs-pre-unit) the sites read above, not read again per mutant (exec/mutate.mjs)
     if (!m) continue;
     const virtual = path.join(dir, `.lean_mutant_${process.pid}_${unit.replace(/[^\w$]+/g, '_')}_${k}${ext}`);
     setVirtual(virtual, m.source); registerSide(virtual, candidate); // (lane w9g11) the mutant's copy stands for the candidate within its own graph
     const entry = { k, kind: m.site.kind, lines: m.site.lines, was: String(m.site.was ?? '').slice(0, 40), killer: null };
     for (const c of cases) {
-      const r = c.literal && literal ? await literal(virtual, c) : await replayCase(virtual, c, { spec, seed, ms, load, handedParams, scripted });
+      const r = c.literal && literal ? await literal(virtual, c) : await replayCase(virtual, c, { spec, seed, ms, load: timedLoad, handedParams, scripted });
       if (r?.load) { entry.load = r.load; break; }
       if (r) { entry.killer = c.i; entry.how = r.how; break; }
     }

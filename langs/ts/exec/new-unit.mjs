@@ -195,7 +195,11 @@ const packageDirOf = (file) => { for (let d = path.dirname(path.resolve(file)); 
 function refusedBy(error) {
   const e = error && error.original ? error.original : error;
   let stack = ''; try { stack = String(e?.stack ?? ''); } catch { stack = ''; }
-  for (const line of stack.split('\n').slice(1)) for (const [sp, dir] of linkedUsed) if (dir && (line.includes(dir + path.sep) || line.includes(pathToFileURL(dir).href + '/'))) return [sp];
+  const frames = stack.split('\n').slice(1);
+  for (const line of frames) for (const [sp, dir] of linkedUsed) if (dir && (line.includes(dir + path.sep) || line.includes(pathToFileURL(dir).href + '/'))) return [sp];
+  // a frame inside an install (a package the linked one imports threw): the installed packages, not the workspace sources
+  const installed = [...linkedUsed].filter(([, dir]) => /[\\/]node_modules[\\/]/.test(dir)).map(([sp]) => sp);
+  if (installed.length && frames.some((l) => /[\\/]node_modules[\\/]/.test(l))) return installed;
   return [...linkedUsed.keys()];
 }
 function linkedSource(from, file) {
