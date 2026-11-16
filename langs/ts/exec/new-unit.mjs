@@ -804,8 +804,72 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
     realNames.add(specifier); kinds.set(specifier, 'installed'); notePackageClasses(value);
     noteWorld(env, 'package', specifier, 'load', 'installed');
     const def = value && typeof value === 'object' && value.__esModule && 'default' in value ? value.default : value;
-    const keys = [...new Set(['default', ...names])];
+    let own = []; try { own = value && (typeof value === 'object' || typeof value === 'function') ? Object.keys(value).filter((k) => /^[A-Za-z_$][\w$]*$/.test(k)) : []; } catch { own = []; }
+    const keys = [...new Set(['default', ...names, ...own])];
     return new vm.SyntheticModule(keys, function () { for (const key of keys) this.setExport(key, key === 'default' ? def : value?.[key]); }, { context: host.ctx, identifier: specifier });
+  }
+  // (lane m-hard-ask, design/new-unit-installed.md) an installed package that is an ES module: its files are linked by the
+  // loader as the repository's own ES modules are (vm.SourceTextModule in this load's context), its specifiers resolved
+  // by the package's exports map with the `import` condition (then `module`, `node`, `default`; `module`, then `main`,
+  // without a map), a CommonJS dependency through installedReal, a computing core module as itself. Admission as for
+  // CommonJS: the file under node_modules, the size caps; a module with top-level await, an import of another core
+  // module, a native addon or an `#imports` specifier refuses the package (its fake, named in `installedEsmRefused`).
+  // A load that throws with such a package linked retries with it a fake (linkedUsed, as a workspace source)
+  const ESM_CONDITIONS = ['import', 'module', 'node', 'default'];
+  const ESM_CORE = new Set(['events', 'util', 'util/types', 'querystring', 'string_decoder', 'assert', 'assert/strict', 'punycode', 'path', 'url']);
+  const esmModules = new Map();
+  const esmState = { files: 0, bytes: 0 };
+  class EsmRefused extends Error {}
+  const pickExports = (x, depth = 0) => { if (depth > 8 || x == null) return null; if (typeof x === 'string') return x; if (Array.isArray(x)) { for (const y of x) { const r = pickExports(y, depth + 1); if (r) return r; } return null; } if (typeof x === 'object') { for (const c of ESM_CONDITIONS) if (Object.hasOwn(x, c)) { const r = pickExports(x[c], depth + 1); if (r) return r; } } return null; };
+  const withExtension = (f) => { for (const c of [f, `${f}.mjs`, `${f}.js`, path.join(f, 'index.mjs'), path.join(f, 'index.js')]) { try { if (fs.statSync(c).isFile()) return c; } catch { /* not this one */ } } return null; };
+  function resolveInstalled(spec, fromFile) {
+    const m = /^((?:@[^/]+\/)?[^/]+)(?:\/(.*))?$/.exec(spec); if (!m) return null;
+    const [, name, sub] = m;
+    for (let dir = path.dirname(path.resolve(fromFile)); ; dir = path.dirname(dir)) {
+      const pdir = path.join(dir, 'node_modules', name);
+      let pkg = null; try { pkg = JSON.parse(fs.readFileSync(path.join(pdir, 'package.json'), 'utf8')); } catch { pkg = null; }
+      if (pkg) {
+        let rel = null;
+        if (pkg.exports !== undefined) { const ex = typeof pkg.exports === 'string' || Array.isArray(pkg.exports) || !Object.keys(pkg.exports).some((k) => k.startsWith('.')) ? { '.': pkg.exports } : pkg.exports; rel = pickExports(ex[sub ? `./${sub}` : '.']); if (!rel) return null; }
+        else rel = sub ? `./${sub}` : (pkg.module ?? pkg.main ?? './index.js');
+        const f = withExtension(path.resolve(pdir, rel)); if (!f) return null;
+        try { return fs.realpathSync(f); } catch { return f; }
+      }
+      if (path.dirname(dir) === dir) return null;
+    }
+  }
+  const esmFile = (f) => /\.mjs$/.test(f) || (/\.js$/.test(f) && packageType(path.dirname(f)) === 'module');
+  function installedEsm(file) {
+    if (esmModules.has(file)) return esmModules.get(file);
+    if (!/[\\/]node_modules[\\/]/.test(file)) throw new EsmRefused(`${file} is not installed`);
+    const text = fs.readFileSync(file, 'utf8');
+    esmState.files++; esmState.bytes += text.length;
+    if (esmState.files > 1500 || esmState.bytes > 24 * 1024 * 1024) throw new EsmRefused('the ES module load reaches more than 1500 files or 24 MB');
+    const mod = new vm.SourceTextModule(text.replace(/^#!.*/, ''), { context: host.ctx, identifier: file, initializeImportMeta(meta) { meta.url = pathToFileURL(file).href; }, importModuleDynamically() { throw new EsmRefused(`a dynamic import in ${path.basename(file)}`); } });
+    if (typeof mod.hasTopLevelAwait === 'function' && mod.hasTopLevelAwait()) throw new EsmRefused(`top-level await in ${path.basename(file)}`);
+    mod.leanInstalledEsm = true;
+    esmModules.set(file, mod);
+    return mod;
+  }
+  function linkInstalled(specifier, referencing) {
+    const from = referencing.identifier;
+    if (specifier.startsWith('#')) throw new EsmRefused(`an #imports specifier in ${path.basename(from)}`);
+    if (specifier.startsWith('.') || path.isAbsolute(specifier)) { const f = withExtension(path.resolve(path.dirname(from), specifier)); if (!f) throw new EsmRefused(`${specifier} from ${path.basename(from)} not found`); if (esmFile(f)) return installedEsm(f); throw new EsmRefused(`a relative CommonJS file ${path.basename(f)}`); }
+    const core = specifier.startsWith('node:') ? specifier.slice(5) : specifier;
+    if (isBuiltin(specifier)) { if (!ESM_CORE.has(core)) throw new EsmRefused(`it imports node:${core}`); const value = createRequire(import.meta.url)(`node:${core}`); const keys = [...new Set(['default', ...Object.keys(value).filter((k) => /^[A-Za-z_$][\w$]*$/.test(k))])]; return new vm.SyntheticModule(keys, function () { for (const k of keys) this.setExport(k, k === 'default' ? value : value[k]); }, { context: host.ctx, identifier: `node:${core}` }); }
+    const f = resolveInstalled(specifier, from);
+    if (f && esmFile(f)) return installedEsm(f);
+    const real = installedReal(specifier, [], from);
+    if (real) return real;
+    throw new EsmRefused(`${specifier} (from ${path.basename(from)}) is not admitted`);
+  }
+  const installedEsmRefused = new Map();
+  function installedEsmEntry(specifier, from) {
+    if (broken('new-unit-installed') || loaderModel(specifier) || !env.ctx || !from || linkedRefused.has(specifier)) return null;
+    const f = resolveInstalled(specifier, from);
+    if (!f || !esmFile(f)) return null;
+    try { const mod = installedEsm(f); linkedUsed.add(specifier); realNames.add(specifier); kinds.set(specifier, 'installed'); noteWorld(env, 'package', specifier, 'load', 'installed'); return mod; }
+    catch (e) { if (!(e instanceof EsmRefused)) throw e; installedEsmRefused.set(specifier, e.message); return null; }
   }
   // external modules keep the recording fakes and React protocol of paired execution
   function fake(specifier, names, kind = null) {
@@ -875,6 +939,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
     cache.set(abs, mod); return mod;
   }
   async function link(specifier, referencing) {
+    if (referencing?.leanInstalledEsm) { try { return linkInstalled(specifier, referencing); } catch (e) { if (e instanceof EsmRefused) throw new LoadFailure(e, { phase: 'link', environmentClass: 'installed ES module' }); throw e; } } // (m-hard-ask) an installed ES package's own imports
     if (extra.modules && Object.hasOwn(extra.modules, specifier)) {
       const value = extra.modules[specifier];
       // (lane hs-builtin-class, design/hs-builtin-class.md) a test's mock of a builtin lean links as Node's own: a pure name
@@ -937,7 +1002,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
     { const set = links.get(specifier) ?? new Set(); links.set(specifier, set); for (const n of whole ? names : names.slice(0, bound)) if (/^[A-Za-z_$][\w$]*$/.test(n) && n !== 'default') set.add(n); }
     if (dynamic?.open) names.push(...memberNames(referencing.leanSource));
     if (resolved.external && !resolved.kind && builtinItself(specifier)) return itself(specifier, names);
-    if (!resolved.kind) { const real = installedReal(specifier, names, referencing.identifier); if (real) return real; } // (design/new-unit-installed.md)
+    if (!resolved.kind) { const real = installedReal(specifier, names, referencing.identifier) ?? installedEsmEntry(specifier, referencing.identifier); if (real) return real; } // (design/new-unit-installed.md)
     return fake(specifier, names, resolved.kind ?? null);
   }
   // (lane hs-builtin-class, design/hs-builtin-class.md) a builtin of Node whose members touch no world (fakes/pure.mjs) is
@@ -982,7 +1047,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
     phase = 'link';
     const mod = moduleFor(file);
     try { await mod.link(link); } // the Node linker checks actual local exports, including re-export chains and cycles
-    catch (error) { const at = pass < ABSENT_PASSES ? absentExport(error, edges, activeReading) : null; if (!at) throw error; (absentExports.get(at.target) ?? absentExports.set(at.target, new Set()).get(at.target)).add(at.name); cache.clear(); edges.length = 0; env.trace.length = traceMark; env.pending.length = pendingMark; if (env.loadAnswers) env.loadAnswers.length = 0; continue; }
+    catch (error) { if (linkedUsed.size && pass < FREE_PASSES && !absentExport(error, edges, activeReading)) { for (const sp of linkedUsed) linkedRefused.add(sp); linkedUsed.clear(); cache.clear(); edges.length = 0; env.trace.length = traceMark; env.pending.length = pendingMark; if (env.loadAnswers) env.loadAnswers.length = 0; continue; } /* (m-hard-ask) a linked workspace source or installed ES package that cannot link: the fake again */ const at = pass < ABSENT_PASSES ? absentExport(error, edges, activeReading) : null; if (!at) throw error; (absentExports.get(at.target) ?? absentExports.set(at.target, new Set()).get(at.target)).add(at.name); cache.clear(); edges.length = 0; env.trace.length = traceMark; env.pending.length = pendingMark; if (env.loadAnswers) env.loadAnswers.length = 0; continue; }
     phase = 'evaluation';
     // (lane w9bg) a script's body observed as its unit's run (scriptCases): the world answers it as it answers a call,
     // every request entered among the answers, the body awaited until it settles or waits on work no turn runs

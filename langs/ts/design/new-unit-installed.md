@@ -145,3 +145,12 @@ tests/new-unit-linked-install.mjs.
 
 The sandboxed child also reads every node_modules of the side's repository (workerReads, treeInstalls): a workspace
 source resolves its own dependencies from its own folder, on no walk up from the unit's file. tests/new-unit-workspace.mjs check 6.
+
+## Installed ES-module packages
+
+When the CommonJS admission returns nothing, an installed package that is an ES module is linked as the repository's own ES
+modules are (vm.SourceTextModule in the load's context): its entry by the exports map with the import condition (then
+module, node, default), its relative imports files of the package, a bare one another installed package (ES, or
+CommonJS through installedReal), a computing core module itself. Top-level await, a dynamic import, #imports, another
+core module or the size caps keep the fake. A load that cannot link or evaluate with it retries with the fake.
+tests/new-unit-esm.mjs.
