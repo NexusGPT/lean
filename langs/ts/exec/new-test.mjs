@@ -693,7 +693,7 @@ const thrownEntry = (c, a) => !!c.thrownMade && a.op === 'new' && a.path === c.t
 // the surface a request reaches: a package's member (by the specifier the unit imports it under), a global by name, the clock, Math.random
 function surfaceOf(a, specifiers, kinds = null) {
   const refuse = (why) => ({ refused: `${a.op} ${a.path}: ${why}` });
-  if (a.clock !== undefined) return a.path === 'Date.now' || a.path === 'Date' ? { kind: 'clock', read: a.path === 'Date.now' && a.op === 'call' ? 'now' : a.op === 'new' ? 'new' : 'string' } : refuse('a clock no runner fakes by itself');
+  if (a.clock !== undefined) return a.path === 'Date.now' || a.path === 'Date' ? { kind: 'clock', read: a.path === 'Date.now' && a.op === 'call' ? 'now' : a.op === 'new' ? 'new' : 'string' } : { ...refuse('a clock no runner fakes by itself'), clock: true }; // `clock` (lane r3-observed-stable): a read whose value differs between two calls
   if (a.path === 'Math.random') return { kind: 'random' };
   // (lane w9bg) an environment variable the code reads (`process.env.NAME`): the test sets it to what lean's process
   // answered, or deletes it, and puts it back after. LEAN_BREAK=new-test-env: no stub restates it
@@ -3042,6 +3042,15 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   // LEAN_BREAK=observed-in-runner: the refusal, as before
   const observedRecord = (refusal) => {
     if (broken('observed-in-runner') || !binding || own || through || needsExport || (!!script && !broken('new-test-script'))) return null;
+    // (lane r3-observed-stable, design/observed-stable.md) a drawn call that read a clock no runner fakes (performance.now,
+    // process.hrtime) gives two different outcomes on two calls of the same version, or the same one by luck when the clock
+    // did not move: no observation of it is evidence. Such cases are dropped; with none left there is no observed test, and
+    // the refusal says why. LEAN_BREAK=observed-stable: every drawn case is observed, as before
+    const reads = (c) => [...(c.world?.trace ?? []), ...(c.world?.answers ?? [])];
+    const unstable = (c) => reads(c).some((a) => a && typeof a.path === 'string' && surfaceOf(a, specifiers).clock);
+    const steady = broken('observed-stable') ? drawn : drawn.filter((c) => !unstable(c));
+    if (!steady.length && drawn.length) return { ...refusal, reason: `${refusal.reason}; no observation stands: each of the ${drawn.length} drawn call(s) read a clock no runner fakes, so the same version would differ from itself between two calls (or agree by luck)`, observedDropped: drawn.length };
+    drawn = steady;
     const at = placeOf(candidate, unit, runner, broken('new-test-source-name') ? null : sourceName);
     if (!broken('w9dn-js-import') && /^\.[cm]?js$/.test(path.extname(candidate))) at.importFrom += path.extname(candidate);
     const got = observedText({ unit, binding, defaultExport: exported === 'default', importFrom: at.importFrom, dialect, cases: drawn, inRender: hookCaller(candidate, unit) && rendersAt(at.file), lacking: moduleLoadWorld(candidate).lacking, typed: /\.[cm]?tsx?$/.test(at.file), globals: globalObjectLoads(candidate, at.file, dialect) }); // (lane p-runner-fail) a hook's caller is called inside a render; the packages the runner cannot resolve mocked
