@@ -63,6 +63,27 @@ const stops3 = recs3.filter((x) => x.kind === 'new:coverage').map((x) => String(
 const said3 = JSON.stringify({ verdict: v3?.verdict ?? null, stops: stops3.slice(0, 300), test: test3.slice(0, 300) });
 console.log(`nested unit: ${said3}`);
 ok(v3 && v3.verdict === 'NEW' && !/asked the world|read without a trap|reached the world/.test(stops3) && /keys: 2/.test(test3) && !/vi\.mock\(["']tinyschema/.test(test3), `a package a workspace source imports is admitted from that source's own folder: no stop, the test states what it computes (${said3})`);
+// the same, with the workspace package's node_modules a link to an install store outside the checkout (as the passes link
+// installs): the sandboxed child reads that folder too, though it is on no walk up from the unit's file
+const store = fs.mkdtempSync(path.join(os.tmpdir(), 'new-unit-workspace-store-'));
+fs.mkdirSync(path.join(store, 'node_modules'), { recursive: true });
+fs.cpSync(path.join(root, 'packages/schemas/node_modules/tinyschema'), path.join(store, 'node_modules/tinyschema'), { recursive: true });
+put('packages/linked/package.json', JSON.stringify({ name: '@ws/linked', version: '1.0.0', main: 'src/index.ts', types: 'src/index.ts', dependencies: { tinyschema: '1' } }));
+put('packages/linked/src/index.ts', "import { object } from 'tinyschema';\nexport const pairSchema = object({ a: 'number', b: 'string' });\n");
+put('packages/linked/src/tinyschema.d.ts', "declare module 'tinyschema' { export function object(shape: Record<string, string>): { shape: Record<string, string>; parse(v: unknown): { ok: boolean; keys: number } }; }\n");
+fs.symlinkSync(path.join(store, 'node_modules'), path.join(root, 'packages/linked/node_modules'));
+fs.symlinkSync(path.join(root, 'packages/linked'), path.join(root, 'node_modules/@ws/linked'));
+put('packages/app/src/pair.ts', "import { pairSchema } from '@ws/linked';\nexport function pair(v: { a: number; b: string }): { ok: boolean; keys: number } {\n  return pairSchema.parse(v);\n}\n");
+const out4 = path.join(root, 'v4.json');
+spawnSync('node', [path.join(here, '..', 'check.mjs'), '--parent', path.join(root, 'packages/app/src/parent.ts'), '--candidate', path.join(root, 'packages/app/src/pair.ts'), '--unit', 'pair', '--n', '10', '--seed', '1', '--dafny-seconds', '5', '--out', out4], { env, cwd: root, encoding: 'utf8', timeout: 400000, maxBuffer: 1 << 26 });
+let v4 = null; try { v4 = JSON.parse(fs.readFileSync(out4, 'utf8')); } catch { v4 = null; }
+const recs4 = v4?.certificate?.newUnit?.records ?? [];
+const test4 = String((recs4.find((x) => x.kind === 'new:proposed-test') ?? {}).text ?? '');
+const stops4 = recs4.filter((x) => x.kind === 'new:coverage').map((x) => String(x.reason ?? '')).join(' | ');
+const said4 = JSON.stringify({ verdict: v4?.verdict ?? null, stops: stops4.slice(0, 300), test: test4.slice(0, 300) });
+console.log(`linked workspace unit: ${said4}`);
+ok(v4 && v4.verdict === 'NEW' && !/asked the world|read without a trap|reached the world/.test(stops4) && /keys: 2/.test(test4) && !/vi\.mock\(["']tinyschema/.test(test4), `a workspace package whose node_modules links outside the checkout still admits its package in the sandboxed child (${said4})`);
+fs.rmSync(store, { recursive: true, force: true });
 fs.rmSync(root, { recursive: true, force: true });
 if (failed) { console.log(`new-unit-workspace: ${failed} check(s) failed`); process.exit(1); }
-console.log('new-unit-workspace: 5 checks pass');
+console.log('new-unit-workspace: 6 checks pass');

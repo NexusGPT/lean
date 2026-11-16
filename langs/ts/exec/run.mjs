@@ -2363,6 +2363,28 @@ function linkHops(start) {
   for (let i = 0; i < 8; i++) { let to; try { to = fs.readlinkSync(at); } catch { break; } at = path.resolve(path.dirname(at), to); out.push(at); }
   return out;
 }
+// (lane m-hard-ask) the install folders of every package of the side's repository (its checkout's `.git` root or its
+// snapshot's `.lean-snapshot` root), each with every link hop: a workspace package's source the unit loads resolves its own
+// dependencies from its own folder, which is on no side file's walk up. A bounded walk (8 levels, 20,000 folders; no
+// node_modules, no dot folder entered), once per root per process. LEAN_BREAK=new-unit-installed: none
+const treeInstallsMemo = new Map();
+function treeInstalls(file) {
+  let root = null;
+  for (let d = path.dirname(path.resolve(file)); ; ) { if (fs.existsSync(path.join(d, '.git')) || fs.existsSync(path.join(d, '.lean-snapshot'))) { root = d; break; } const up = path.dirname(d); if (up === d) break; d = up; }
+  if (!root) return [];
+  if (treeInstallsMemo.has(root)) return treeInstallsMemo.get(root);
+  const out = [], queue = [[root, 0]]; let seen = 0;
+  for (let qi = 0; qi < queue.length && seen < 20000; qi++) {
+    const [dir, depth] = queue[qi]; seen++;
+    let entries; try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
+    for (const e of entries) {
+      if (e.name === 'node_modules') { const nm = path.join(dir, e.name); out.push(nm, ...linkHops(nm)); try { out.push(fs.realpathSync(nm)); } catch { /* a dangling link reads nothing */ } continue; }
+      if (depth < 8 && e.isDirectory() && !e.name.startsWith('.')) queue.push([path.join(dir, e.name), depth + 1]);
+    }
+  }
+  treeInstallsMemo.set(root, out);
+  return out;
+}
 function workerReads(opts) {
   const read = new Set([leanSources]);
   for (const f of [opts.parent, opts.candidate]) if (f) read.add(treeOf(f));
@@ -2388,6 +2410,7 @@ function workerReads(opts) {
     if (p === leanSources) continue;
     for (let d = p; ; d = path.dirname(d)) { const nm = path.join(d, 'node_modules'); if (fs.existsSync(nm)) { read.add(nm); if (!broken('new-unit-installed')) for (const hop of linkHops(nm)) read.add(hop); } if (path.dirname(d) === d) break; }
   }
+  if (!broken('new-unit-installed')) for (const f of [opts.parent, opts.candidate]) if (f) for (const p of treeInstalls(f)) read.add(p);
   const out = new Set();
   for (const p of read) { out.add(p); try { out.add(fs.realpathSync(p)); } catch { /* a path that does not exist reads nothing */ } }
   return [...out];

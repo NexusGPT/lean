@@ -142,3 +142,6 @@ Case count on useSettingsForm: off 2 cases, on 1 case; each kills 24 of 24 mutan
 The sandboxed child reads every link from a node_modules folder to its install (exec/run.mjs workerReads, linkHops): a
 snapshot linked to a checkout linked to a store has a middle hop Node reads while it resolves a package.
 tests/new-unit-linked-install.mjs.
+
+The sandboxed child also reads every node_modules of the side's repository (workerReads, treeInstalls): a workspace
+source resolves its own dependencies from its own folder, on no walk up from the unit's file. tests/new-unit-workspace.mjs check 6.
