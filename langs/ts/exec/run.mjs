@@ -75,7 +75,7 @@ let activeRecords = null, windowDepth = 0; // a run's record set, and the window
 const recording = async (records, fn) => { const prev = activeRecords; activeRecords = records; try { return await fn(); } finally { activeRecords = prev; } };
 const openWindow = (env) => { activeSiteState = env?.siteState ?? null; if (!activeRecords) return false; if (windowDepth++ === 0) { startRecording(activeRecords, undefined, { keep: (f) => loadedFiles.has(f), site: () => activeSiteState?.current?.site ?? null }); } if (env && env.realm) addRealm(env.realm); return true; };
 const closeWindow = (opened) => { if (!opened) return; if (--windowDepth === 0) stopRecording(); };
-const awaitUnit = async (env, p, ms) => { const w = openWindow(env); try { return await withTimeout(onClock(env, p, ms), ms); } finally { closeWindow(w); } }; // a promise the unit returned: its continuations are unit code
+const awaitUnit = async (env, p, ms) => { if (runnerDebug) debugAwait = { env, p, from: env?.trace?.length ?? 0, clock: null, at: Date.now() }; const w = openWindow(env); try { return await withTimeout(onClock(env, p, ms), ms); } finally { closeWindow(w); } }; // a promise the unit returned: its continuations are unit code
 // A promise the unit returned, awaited as the event loop awaits it (design/world-calls.md, lane w9ab): while it is
 // pending and the host's turn has drained, the world's clock moves to the next armed timer and fires what is due then
 // (runTimers), so a unit awaiting `new Promise((r) => setTimeout(r, n))`, a retry's back-off or a poll's interval
@@ -85,6 +85,42 @@ const awaitUnit = async (env, p, ms) => { const w = openWindow(env); try { retur
 // last world call. Not under the race explorer (env.scheduler holds every release itself), nor inside a firing
 // (one clock at a time). LEAN_BREAK=world-clock: the wall clock alone, as before
 const AWAIT_FIRES = 50, IDLE_TURNS = 8, IDLE_MS = 200;
+// (lane m-hard-ask) the runner's debug channel: with LEAN_RUNNER_DEBUG set (a kept LEAN_ variable, so the bounded
+// children have it too), a call that reaches its bound says on stderr what it stood on: the value awaited (its kind,
+// whether it is a promise of this realm, a then member), the clock loop's turns, fires and armed timers, the trace's
+// growth and its last entries. Unset: nothing is read or written (no behaviour change)
+const runnerDebug = !!process.env.LEAN_RUNNER_DEBUG;
+let debugAwait = null;
+const debugKind = (v) => { try { const t = v === null ? 'null' : typeof v; if (t !== 'object' && t !== 'function') return t; const tag = Object.prototype.toString.call(v); return `${t} ${tag} ctor ${String(v?.constructor?.name ?? '?').slice(0, 40)} host-promise ${v instanceof Promise} then ${typeof v?.then}`; } catch (e) { return `unreadable (${String(e?.message).slice(0, 80)})`; } };
+const debugTrace = (env, from) => { const tr = env?.trace ?? []; return `trace ${tr.length}${from !== undefined ? ` (+${tr.length - from})` : ''} last ${JSON.stringify(tr.slice(-6).map((t) => `${t.op} ${String(t.path).slice(0, 60)}`))}`; };
+const debugSay = (what) => { process.stderr.write(`lean runner debug: ${what}\n`); };
+// (runner debug) a bounded child samples its own main thread from a worker thread of its own (the inspector's
+// connectToMainThread: a main thread that never yields is still sampled and stopped); every LEAN_RUNNER_DEBUG_SECONDS
+// (default 20) the worker writes the self time of the 30 heaviest functions and the stacks of the 6 heaviest on fd 2
+const PROFILE_WORKER = `
+const { Session } = require('node:inspector'); const fs = require('node:fs'); const path = require('node:path');
+const s = new Session(); s.connectToMainThread(); let round = 0;
+const start = () => s.post('Profiler.enable', () => s.post('Profiler.setSamplingInterval', { interval: 1000 }, () => s.post('Profiler.start')));
+const dump = () => s.post('Profiler.stop', (e, r) => {
+  round++;
+  if (e || !r || !r.profile) { fs.writeSync(2, 'lean runner debug: profile failed ' + (e && e.message) + '\\n'); start(); return; }
+  const { nodes, samples, timeDeltas } = r.profile; const byId = new Map(nodes.map((n) => [n.id, n])); const parent = new Map();
+  for (const n of nodes) for (const c of n.children || []) parent.set(c, n.id);
+  const self = new Map(); samples.forEach((id, k) => self.set(id, (self.get(id) || 0) + (timeDeltas[k] || 0)));
+  const name = (n) => (n.callFrame.functionName || '(anon)') + ' ' + path.basename(n.callFrame.url || '?') + ':' + (n.callFrame.lineNumber + 1);
+  const fn = new Map(); for (const [id, us] of self) { const k = name(byId.get(id)); fn.set(k, (fn.get(k) || 0) + us); }
+  const total = [...self.values()].reduce((a, b) => a + b, 0);
+  const lines = ['lean runner debug: profile round ' + round + ' ' + Math.round(total / 1000) + ' ms sampled', ...[...fn].sort((a, b) => b[1] - a[1]).slice(0, 30).map(([k, us]) => '  self ' + Math.round(us / 1000) + ' ms ' + k)];
+  for (const [id, us] of [...self].sort((a, b) => b[1] - a[1]).slice(0, 6)) { const chain = []; for (let at = id; at !== undefined && chain.length < 30; at = parent.get(at)) chain.push(name(byId.get(at))); lines.push('  stack ' + Math.round(us / 1000) + ' ms: ' + chain.join(' < ')); }
+  fs.writeSync(2, lines.join('\\n') + '\\n'); start();
+});
+start(); setInterval(dump, (Number(process.env.LEAN_RUNNER_DEBUG_SECONDS) || 20) * 1000);
+`;
+export function runnerProfile() {
+  if (!runnerDebug) return;
+  const { Worker } = require('node:worker_threads');
+  new Worker(PROFILE_WORKER, { eval: true }).unref();
+}
 class Unsettled extends BudgetError { constructor(m) { super(m); this.name = 'Unsettled'; } } // a harness stop every catch lets through as it lets a budget through; observeWindow reads it as a timed-out input (skipped), where a budget stop is ASK
 const siteLabel = (s) => (!s ? 'an unmarked statement' : typeof s === 'object' && s.file ? `${path.basename(String(s.file))}:${s.start}${s.text ? ` \`${String(s.text).split('\n')[0].slice(0, 80)}\`` : ''}` : JSON.stringify(s).slice(0, 80)); // patch.mjs statementMarks: { file, start, end, text }
 const stoppedAt = (env) => `${siteLabel(env.siteState?.current?.site)} (last world call: ${lastWorldCall(env)})`; // where a stopped input stood
@@ -96,9 +132,10 @@ async function onClock(env, p, ms) {
   const moved = () => `${env.trace.length}/${env.pending.length}/${env.timers.queue.length}/${env.computed?.length ?? 0}`;
   env.clockDriving = true;
   try {
-    let idle = 0, idleSince = 0, fires = 0, mark = moved();
+    let idle = 0, idleSince = 0, fires = 0, mark = moved(), turns = 0;
     for (;;) {
       await new Promise((r) => setImmediate(r));
+      if (runnerDebug && debugAwait) debugAwait.clock = { turns: ++turns, fires, idle, moved: moved(), armed: env.timers.queue.filter((e) => e.fired === 0).length };
       if (state) break;
       const armed = env.timers.queue.filter((e) => e.fired === 0);
       if (armed.length) {
@@ -1558,16 +1595,16 @@ function guardedCall(env, fn, ms) {
   if (!env.ctx) return fn();
   env.ctx.__leanCall = fn;
   const w = openWindow(env);
-  const t0 = Date.now(), u0 = cpuNow();
+  const t0 = Date.now(), u0 = cpuNow(), tr0 = runnerDebug ? env.trace?.length : undefined;
   try { const r = vm.runInContext('__leanCall()', env.ctx, { timeout: Math.max(1, wallAllowance(ms)) }); if (Date.now() - t0 > ms && cpuSpentMs(u0) > ms) throw new CallTimeout(ms); return r; } // past the bound both ways: a timeout, as on an idle machine
-  catch (e) { if (e && e.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT') throw new CallTimeout(ms); throw e; }
+  catch (e) { if (e && e.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT') { if (runnerDebug) debugSay(`call bound ${ms} ms: synchronous, wall ${Date.now() - t0} ms cpu ${Math.round(cpuSpentMs(u0))} ms; at ${stoppedAt(env)}; ${debugTrace(env, tr0)}`); throw new CallTimeout(ms); } throw e; }
   finally { delete env.ctx.__leanCall; closeWindow(w); }
 }
 export { guardedCall }; // a PR-added test of a unit no parent holds runs under the same watchdog (new-tests.mjs)
 const callUnit = (env, fn) => { const w = openWindow(env); try { return fn(); } finally { closeWindow(w); } }; // an effect or a cleanup called directly: unit code, inside a window
 async function withTimeout(p, ms) {
   let timer;
-  const t = new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('__timeout__')), wallAllowance(ms)); });
+  const t = new Promise((_, rej) => { timer = setTimeout(() => { if (runnerDebug) { const d = debugAwait; debugSay(`await bound ${ms} ms: awaiting ${d ? debugKind(d.p) : 'unknown'}; clock ${JSON.stringify(d?.clock ?? null)}; at ${d ? stoppedAt(d.env) : '?'}; ${d ? debugTrace(d.env, d.from) : ''}`); } rej(new Error('__timeout__')); }, wallAllowance(ms)); });
   const outer = worldDeadline.at; worldDeadline.at = Date.now() + wallAllowance(ms); // (lane hs-load-rest2) past it the world answers nothing (fake.mjs worldDeadline): a synchronous loop in a continuation, which the timer cannot reach, ends at the world's next answer
   try { return await Promise.race([p, t]); } finally { clearTimeout(timer); worldDeadline.at = outer; }
 }
@@ -2381,7 +2418,7 @@ export function workerFlagsFrom(flags) {
   // harness's bound. An exhausted heap still aborts the process and loses the unit (ASK: the worker exited).
   const fromEnv = Number(process.env.LEAN_WORKER_HEAP_MB);
   const heapMb = fromEnv > 0 ? Math.floor(fromEnv) : Math.max(4096, Math.floor(os.totalmem() / 4 / 1048576));
-  return [...process.execArgv.filter((x) => !/^--(permission|allow-|max-old-space-size)/.test(x)), `--max-old-space-size=${heapMb}`, ...flags];
+  return [...process.execArgv.filter((x) => !/^--(permission|allow-|max-old-space-size)/.test(x)), `--max-old-space-size=${heapMb}`, ...(runnerDebug && flags.includes('--permission') ? ['--allow-inspector', '--allow-worker'] : []), ...flags]; // (runner debug) the child profiles itself (runnerProfile)
 }
 // (design/worker-last-words.md) a dead worker's last words: from the last line that names an error (lean's own `lean: ...`
 // line, Node's `FATAL ERROR`, an `Error:`), at most 4 lines and 500 characters; the last 3 lines when none names one
