@@ -194,6 +194,7 @@ function pageEntries(page) {
 }
 function entryCollected(abs) {
   if (broken('entry-collect')) return null;
+  abs = path.join(path.dirname(abs), path.basename(abs).replace(/^\.lean_(?:head|base)_\d+_/, '')); // pr.mjs reads a side from a sibling copy: its entry imports the file by its own name
   const read = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
   for (let d = path.dirname(abs), i = 0; i < 24; i++) {
     const pj = read(path.join(d, 'package.json'));
@@ -954,6 +955,10 @@ function declaredDialects(file) {
   }
   return out;
 }
+// (lane r3-entry) the globals a test file's evaluation reads, for a unit of it that is no runner block (a helper its tests
+// call): the runner model's names and the declared dialect's, over a runner whose registrations run nothing
+export function runnerGlobalsFor(file) { const runner = makeRunner({ tests: [], assertions: 0, global: null, mocked: null, waits: [], runnerKind: null }, false, false); return { ...runner.api, ...dialectGlobals(file, runner) }; }
+export function collectedByEntry(file) { return !!entryCollected(path.resolve(file)); }
 function dialectGlobals(file, runner) {
   if (broken('runner-globals')) return {};
   const ds = declaredDialects(file); for (const x of entryCollected(path.resolve(file))?.dialects ?? []) ds.add(x); // (lane r3-entry) a page that loads a runner declares its dialect

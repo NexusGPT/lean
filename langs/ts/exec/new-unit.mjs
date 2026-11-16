@@ -19,7 +19,7 @@ import { projectRootOf } from './fakes/fs.mjs'; // (lane hs-load-files) the repo
 import { bootstrapGlobal, definingFile } from './repo-map.mjs'; // (lane w9cp) a global the repository declares and one pure file of it defines
 import { admitted, member, mismatch, declaration, declaredThrow, edgePlan, edgeInput, refusalAt, freshInput, standInShape } from './declared.mjs';
 export { freshInput };
-import { runTests, TEST_MODULES, ofRunner, runnerBlock, collectedBy } from './new-tests.mjs'; // (lane w9dj) ofRunner: the runner's own surface, shared with the writer
+import { runTests, TEST_MODULES, ofRunner, runnerBlock, collectedBy, runnerGlobalsFor, collectedByEntry } from './new-tests.mjs'; // (lane w9dj) ofRunner: the runner's own surface, shared with the writer
 import { specOf, argsFor, HANDED_CALL } from './spec.mjs';
 import { inputsFor } from './gen.mjs';
 import { branchTable, reachTable, probeKeys, branchMarks, unitBranches, changesOf, unblockChanges, applyRecipe, SEARCH_SHARE, meetTable, meetMarks, worldMeetChanges, recipeText, MEET_TIER } from './search.mjs';
@@ -736,7 +736,9 @@ export function compiledGraph(candidate, options) {
     graphFiles.set(id, file); return file;
   } catch { graphFiles.set(id, null); return null; }
 }
+let fileGlobals = null; // (lane r3-entry) { file, globals }: the runner globals a collected test file's own evaluation reads
 export async function loadCandidate(file, env, options, ms, sources = new Map(), extra = {}) {
+  if (fileGlobals && !extra.globals && path.resolve(file) === fileGlobals.file) extra = { ...extra, globals: fileGlobals.globals };
   const host = sandbox(env, path.dirname(file));
   if (!broken('env-unset-at-load')) env.envUnsetAbsent = true; // (design/program-facts.md) a variable no test configuration defines is unset at load (fakes/process.mjs)
   activeSide = sideOf(path.resolve(file)); // (lane w9g11) the entry's side, for every link of this load
@@ -1163,6 +1165,10 @@ async function runNewInner(opts) {
   // model (testBlock); any other unit of a test module is out of scope, as before. LEAN_BREAK=hs-eval-units: no block
   const block = testBlock(candidate, unit);
   helperReach = !block && testHelper(candidate, opts.sourceName ?? null);
+  // (lane r3-entry, design/entry-collect.md) a unit of a test file an entry collects that is no runner block (a helper its
+  // tests call): the file's evaluation registers its tests on the runner's globals, so its loads take them, as the runner
+  // gives them. LEAN_BREAK=entry-collect: none, as before
+  fileGlobals = !block && !broken('entry-collect') && collectedByEntry(opts.sourceName ? path.join(path.dirname(path.resolve(candidate)), path.basename(opts.sourceName)) : candidate) ? { file: path.resolve(candidate), globals: runnerGlobalsFor(opts.sourceName ? path.join(path.dirname(path.resolve(candidate)), path.basename(opts.sourceName)) : candidate) } : null;
   if (testModule(candidate) && !block && !helperReach) return { ...base, verdict: 'ASK', kind: 'scope', phase: 'scope', environmentClass: 'test module', reason: `ASK(test module): ${candidate}`, loaded: false, inputs: 0 };
   if (!Number.isInteger(n) || n < 1) return { ...base, verdict: 'ASK', reason: 'n must be a positive integer', loaded: false, inputs: 0 };
   // the unit's code runs in a child of its own, under the lane B worker's sandbox (design/sandbox-boundary.md): the

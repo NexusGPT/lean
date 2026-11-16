@@ -236,11 +236,16 @@ export function materializeSources({ repo, head, dir, sensitivePath, capBytes = 
     : runGit(['ls-tree', '-r', '-z', head]).toString().split('\0').filter(Boolean).map(line => {
       const tab = line.indexOf('\t'), [mode, type, oid] = line.slice(0, tab).split(' '); return { mode, type, oid, file: line.slice(tab + 1) };
     });
+  // (lane r3-entry, design/entry-collect.md) the file names the package.json scripts write: a page a test script opens is read
+  // from the snapshot. The manifests' text from the requested tree, read once
+  const scriptWords = (() => { if (broken('entry-collect')) return new Set(); const out = new Set(); for (const e of listing) { if (!/(?:^|\/)package\.json$/.test(e.file) || e.type !== 'blob') continue; let text = null; try { text = head === 'WORKTREE' ? fs.readFileSync(path.join(repo, e.file), 'utf8') : runGit(['cat-file', 'blob', e.oid]).toString(); } catch { text = null; } let pj = null; try { pj = JSON.parse(text); } catch { pj = null; } for (const v of Object.values(pj?.scripts ?? {})) if (typeof v === 'string') for (const m of v.matchAll(/[\w./-]+\.html?\b/gi)) out.add(path.posix.basename(m[0]).toLowerCase()); } return out; })();
+  const scriptNamed = (file) => scriptWords.has(path.posix.basename(file).toLowerCase());
   const seen = new Set(); // an unmerged path has one index entry per stage; it is copied once
   const entries = listing.filter(e => !seen.has(e.file) && seen.add(e.file)).filter(e => e.type === 'blob' && /^100/.test(e.mode) && !sensitivePath(e.file)
     && (/\.[cm]?[jt]sx?$/.test(e.file) || /(?:^|\/)(?:package|tsconfig[^/]*)\.json$/.test(e.file) || /(?:^|\/)\.lean\/values\.json$/.test(e.file) // the root values file and each nearer one a unit reads (findValues)
       || (!broken('snapshot-workspace') && /(?:^|\/)pnpm-workspace\.yaml$/.test(e.file)) // (lane w9cr) the workspace a tsconfig's `extends` and the imports resolve through (common.mjs workspacePaths): without it a package's options read as TypeScript's defaults (target ES5)
-      || (!broken('hs-ignored-output') && /(?:^|\/)\.gitignore$/.test(e.file)))); // (lane hs-cov-load, design/hs-cov-load.md rule G) the paths the repository says a build writes (world.mjs ignoredOutput)
+      || (!broken('hs-ignored-output') && /(?:^|\/)\.gitignore$/.test(e.file))
+      || (!broken('entry-collect') && /\.html?$/i.test(e.file) && scriptNamed(e.file)))); // (lane hs-cov-load, design/hs-cov-load.md rule G) the paths the repository says a build writes (world.mjs ignoredOutput); (lane r3-entry) a page a package.json script names by its file name (exec/new-tests.mjs entryCollected reads it)
   // Sizes first: the cap is checked against the whole snapshot, so a refused snapshot leaves nothing half written.
   if (head === 'WORKTREE') for (const e of entries) {
     const src = path.join(repo, e.file);

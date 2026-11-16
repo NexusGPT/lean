@@ -32,3 +32,16 @@ The rule reads files and never runs any.
 - the imported file's `QUnit.module('clamp')#1` passes 2 tests;
 - the orphan stays uncollected;
 - under the switch, the imported file stops on "QUnit is not defined" again.
+
+## Two pieces the first real measure needed
+
+- **The page in lean's copy.** pr.mjs reads a version from its snapshot, which held no HTML, so the page was not found.
+  The snapshot now also takes a tracked page that a package.json script names by its file name
+  (ci/supervise.mjs, under the same switch).
+- **The side copy's name.** pr.mjs reads a side from a sibling copy (`.lean_head_<pid>_<name>`). The entry imports the
+  file by its own name, so the copy's prefix is read off.
+
+A unit of a collected test file that is no runner block (a helper its tests call) now loads with the runner model's
+globals: the file's evaluation registers its tests on them, over a runner whose registrations run nothing. Before, it
+stopped on "QUnit is not defined". Test: the fixture's `area.tests.js` helper, read as a new unit, and red under the
+switch.
