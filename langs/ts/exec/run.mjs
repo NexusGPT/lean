@@ -1564,14 +1564,15 @@ function guardedCall(env, fn, ms) {
   env.ctx.__leanCall = fn;
   const w = openWindow(env);
   const t0 = Date.now(), u0 = cpuNow();
-  // (lane m-speed, design/load-cpu-bound.md) the call's budget is the thread's CPU, decided when the call ends or at the
-  // guard: vm's wall timeout is FAR_GUARD times ms, a guard against a hang only, so a busy machine that keeps the thread
-  // from a core cannot time a call out. A stop is noted on env.timeoutStop (bound 'call', the CPU it used; `guard` when the
-  // wall guard fired under the CPU bound: the harness's stop, no observation of the code). LEAN_BREAK=load-cpu-bound: the
-  // wall allowance and the stop as before
+  // (lane m-speed, design/load-cpu-bound.md) vm's wall timeout is ms times the machine's load factor read at the call (at
+  // an idle machine ms: a call that spins stops as soon as before); when it fires, the thread's CPU decides: at 0.9 of ms
+  // or over, a timeout of the code; under it the call was starved of a core, the harness's stop (`guard`), no observation
+  // of the code: the input is skipped (new-unit.mjs), never rerun in the environment the stopped call changed. A call
+  // that ends is a timeout when its CPU passed ms. Noted on env.timeoutStop. LEAN_BREAK=load-cpu-bound: as before
   const cpuRule = !broken('load-cpu-bound'); // the stop is only ever set here, cleared by the caller before each input (new-unit.mjs)
-  try { const r = vm.runInContext('__leanCall()', env.ctx, { timeout: Math.max(1, cpuRule ? ms * FAR_GUARD : wallAllowance(ms)) }); if (cpuRule ? cpuSpentMs(u0) > ms : Date.now() - t0 > ms && cpuSpentMs(u0) > ms) { if (cpuRule) env.timeoutStop = { bound: 'call', ms, cpuMs: Math.round(cpuSpentMs(u0)) }; throw new CallTimeout(ms); } return r; } // past the bound both ways: a timeout, as on an idle machine
-  catch (e) { if (e && e.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT') { if (cpuRule) { const c = cpuSpentMs(u0); env.timeoutStop = { bound: 'call', ms, cpuMs: Math.round(c), ...(c <= ms ? { guard: true, wallMs: Date.now() - t0 } : {}) }; } throw new CallTimeout(ms); } throw e; }
+  const factor = cpuRule ? readLoadFactor() : null;
+  try { const r = vm.runInContext('__leanCall()', env.ctx, { timeout: Math.max(1, cpuRule ? Math.round(ms * factor) : wallAllowance(ms)) }); if (cpuRule ? cpuSpentMs(u0) > ms : Date.now() - t0 > ms && cpuSpentMs(u0) > ms) { if (cpuRule) env.timeoutStop = { bound: 'call', ms, cpuMs: Math.round(cpuSpentMs(u0)) }; throw new CallTimeout(ms); } return r; } // past the bound both ways: a timeout, as on an idle machine
+  catch (e) { if (e && e.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT') { if (cpuRule) { const c = cpuSpentMs(u0); env.timeoutStop = { bound: 'call', ms, cpuMs: Math.round(c), ...(c < 0.9 * ms ? { guard: true, wallMs: Date.now() - t0, loadFactor: Math.round(factor * 100) / 100 } : {}) }; } throw new CallTimeout(ms); } throw e; }
   finally { delete env.ctx.__leanCall; closeWindow(w); }
 }
 export { guardedCall }; // a PR-added test of a unit no parent holds runs under the same watchdog (new-tests.mjs)
