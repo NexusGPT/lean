@@ -1347,8 +1347,10 @@ async function runNewInner(opts) {
   // reach its module (observed.mjs observeCalls, the pair path's late phase) is the source: the same form, the same cases.
   // It finds the tests as the pair path does (observed.mjs findTests: a walk of the package folder, no run when none
   // reaches the module) and runs them under a quarter of the unit's seconds (OBSERVE_SHARE). LEAN_BREAK=recorded-observe:
-  // the file alone
-  if (!broken('recorded-replay') && !broken('recorded-observe') && !recordedOf(recordedCalls, { unit, names: recordedNames }).length) {
+  // the file alone. Opt-in, off by default (the lead, 2026-11-16): on six real new units it recorded 0 calls (the tests
+  // that ran never loaded the unit's real module: a faked workspace package, a test that starts a real binary, a runner
+  // condition), at a quarter of the unit's seconds; LEAN_NEW_UNIT_OBSERVE=1 turns it on (design/recorded-replay.md)
+  if (process.env.LEAN_NEW_UNIT_OBSERVE === '1' && !broken('recorded-replay') && !broken('recorded-observe') && !recordedOf(recordedCalls, { unit, names: recordedNames }).length) {
     stageClock.leave(); stageClock.enter('observed');
     let seen; try { seen = await observeCalls({ parent: null, candidate, unit, aliases: opts.candidateAlias ? [opts.candidateAlias] : [], prTests: opts.tests ?? [], seed, ms, project, maxCalls: n, budgetMs: unitSecondsValue(opts.unitSeconds) * 1000 * OBSERVE_SHARE, loader: { loadCandidate, setVirtual, runTests } }); } catch (e) { seen = { calls: [], files: [], error: String(e?.message ?? e).slice(0, 160) }; }
     bound.observed = { calls: seen.found?.recorded ?? 0, kept: seen.calls.length, files: seen.files.length, ...(seen.skipped ? { skipped: seen.skipped } : {}), ...(seen.stopped ? { stopped: seen.stopped } : {}), ...(seen.error ? { error: seen.error } : {}) };

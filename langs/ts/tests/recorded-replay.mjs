@@ -11,7 +11,8 @@
 //   entries   a method whose receiver's map is keyed by the object the earlier call handed in: one object per `$id`, and
 //             the written test binds it once (red under LEAN_BREAK=recorded-identity and recorded-replay)
 //   observed  no file: lean's own observation of the module's test (observed/test/headers.test.ts) gives the call, a case as
-//             a recorded one is (12 of 12; red under LEAN_BREAK=recorded-observe and recorded-replay)
+//             a recorded one is, with LEAN_NEW_UNIT_OBSERVE=1 (12 of 12; red under LEAN_BREAK=recorded-observe and
+//             recorded-replay); off by default: with no opt-in no observation runs (observed-default)
 //   pair      the pair path (a caller's row): the private helper changed, its exported caller's recorded call replayed
 //             on both versions finds the difference no draw reaches (WITNESS on input 30; red under LEAN_BREAK=
 //             recorded-replay and recorded-calls)
@@ -32,8 +33,8 @@ const fx = path.join(here, 'fixtures', 'recorded-replay');
 const brk = process.argv.includes('--break');
 let bad = 0;
 const say = (ok, what, got) => { if (!ok) bad++; console.log(`${ok ? 'PASS' : 'FAIL'} ${what}${got !== undefined ? `: ${got}` : ''}`); };
-function lean(file, unit, calls, mechanism = null) {
-  const env = { ...process.env, LC_ALL: 'en_US.UTF-8' }; delete env.LEAN_RECORDED_CALLS; if (mechanism) env.LEAN_BREAK = mechanism; else delete env.LEAN_BREAK;
+function lean(file, unit, calls, mechanism = null, extra = {}) {
+  const env = { ...process.env, LC_ALL: 'en_US.UTF-8', ...extra }; delete env.LEAN_RECORDED_CALLS; if (!('LEAN_NEW_UNIT_OBSERVE' in extra)) delete env.LEAN_NEW_UNIT_OBSERVE; if (mechanism) env.LEAN_BREAK = mechanism; else delete env.LEAN_BREAK;
   const r = spawnSync('node', [path.join(here, '..', 'check.mjs'), '--candidate', path.join(fx, file), '--unit', unit, '--n', '24', '--no-project', '--json', ...(calls ? ['--recorded', path.join(fx, calls)] : [])], { encoding: 'utf8', env, maxBuffer: 1 << 26 });
   try { return JSON.parse(r.stdout); } catch { return { verdict: `unparsed (exit ${r.status})`, stderr: String(r.stderr).slice(-300) }; }
 }
@@ -51,7 +52,7 @@ const CHECKS = [
   ['through', ['recorded-replay'], (m) => { const t = proposed(lean('through.ts', 'headerValue', 'through.calls.json', m)); return { ok: !!t && !t.needs && (t.through?.callers ?? []).includes('contentLengthOf') && lineOf(t, 6), got: t ? `callers ${JSON.stringify(t.through?.callers ?? null)}, reaches ${JSON.stringify(t.through?.reaches ?? null)}, needs ${!!t.needs}` : 'no proposed test' }; }],
   ['buffer', ['recorded-sequence', 'recorded-replay'], (m) => { const t = proposed(lean('buffer.ts', 'MessageBuffer.tryReadHeaders', 'buffer.calls.json', m)); return { ok: !!t && reachedOf(t) >= 13, got: t ? `reached ${reachedOf(t)} of ${t.statements.listed}` : 'no proposed test' }; }],
   ['entries', ['recorded-identity', 'recorded-replay'], (m) => { const t = proposed(lean('entries.ts', 'VertexArrays.release', 'entries.calls.json', m)); return { ok: !!t && (t.statements?.lines ?? []).includes(15) && reachedOf(t) >= 6 && /const s100 = /.test(t.text ?? ''), got: t ? `reached ${reachedOf(t)} of ${t.statements.listed}` : 'no proposed test' }; }],
-  ['observed', ['recorded-observe', 'recorded-replay'], (m) => { const r = lean(path.join('observed', 'src', 'headers.ts'), 'readContentLength', null, m), t = proposed(r), o = r.certificate?.lanes?.B?.bound?.observed; return { ok: !!t && reachedOf(t) === 12 && o?.calls === 1, got: t ? `reached ${reachedOf(t)} of ${t.statements.listed}, observed ${JSON.stringify(o ?? null)}` : `no proposed test (${r.verdict})` }; }],
+  ['observed', ['recorded-observe', 'recorded-replay'], (m) => { const r = lean(path.join('observed', 'src', 'headers.ts'), 'readContentLength', null, m, { LEAN_NEW_UNIT_OBSERVE: '1' }), t = proposed(r), o = r.certificate?.lanes?.B?.bound?.observed; return { ok: !!t && reachedOf(t) === 12 && o?.calls === 1, got: t ? `reached ${reachedOf(t)} of ${t.statements.listed}, observed ${JSON.stringify(o ?? null)}` : `no proposed test (${r.verdict})` }; }],
   ['pair-buffer', ['recorded-sequence', 'recorded-replay'], (m) => { const r = pair(m, 'pair-buffer', 'MessageBuffer.tryReadHeaders'), b = r.certificate?.lanes?.B ?? {}, w = (b.witnesses ?? [])[0]; return { ok: r.verdict === 'WITNESS' && w?.input === 30, got: `${r.verdict}, witness input ${w?.input ?? null}` }; }],
   ['pair', ['recorded-replay', 'recorded-calls'], (m) => { const r = pair(m), b = r.certificate?.lanes?.B ?? {}, w = (b.witnesses ?? [])[0]; return { ok: r.verdict === 'WITNESS' && w?.input === 30 && b.bound?.observed?.found?.recorded === 1 && b.bound?.observed?.inputs?.[0]?.file === 'through.test.ts', got: `${r.verdict}, witness input ${w?.input ?? null}, recorded ${b.bound?.observed?.found?.recorded ?? null}, file ${b.bound?.observed?.inputs?.[0]?.file ?? null}` }; }],
 ];
@@ -63,6 +64,9 @@ if (!brk) {
   // additive: a file with none of the unit's calls (another module's) changes nothing the proposed test holds
   const off = proposed(lean('headers.ts', 'readContentLength', null)), other = proposed(lean('headers.ts', 'readContentLength', 'through.calls.json'));
   say(!!off && !!other && JSON.stringify({ ...off, timing: undefined }) === JSON.stringify({ ...other, timing: undefined }), 'additive: another module\'s calls leave the proposed test as with no file', off && other ? `${reachedOf(off)} / ${reachedOf(other)}` : 'no proposed test');
+  // the observation is opt-in: by default a new unit runs none (bound.observed absent) and its test is the draws' alone
+  { const r = lean(path.join('observed', 'src', 'headers.ts'), 'readContentLength', null), t = proposed(r), o = r.certificate?.lanes?.B?.bound?.observed;
+    say(!!t && o === undefined && reachedOf(t) === 7, 'observed-default: off by default, no observation runs', t ? `reached ${reachedOf(t)} of ${t.statements.listed}, observed ${JSON.stringify(o ?? null)}` : `no proposed test (${r.verdict})`); }
   // the reader in process
   const all = callsOfDoc({ schema: 'lean-recorded-calls/v1', file: 'a/m.ts', calls: [
     { unit: 'C.m', args: [3], seq: 5, receiver: 1, test: 't', testFile: 'm.test.ts' },
