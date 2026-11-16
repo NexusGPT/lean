@@ -3801,6 +3801,7 @@ async function runPairOnce(opts) {
     const member = spec.member ?? unit.split('.')[1];
     bound.programs = { programs: programRun.programs, commands: programRun.commands, methods: programRun.methods, maxLen: 5, seed, ...(programRun.skipped ? { skipped: programRun.skipped } : {}), ...(programRun.stop ? { stop: programRun.stop } : {}) };
     if (programRun.verdict === 'ASK') bound.programs.ask = programRun.reason;
+    if (programRun.control) bound.programs.control = programRun.control; // (lane m-speed, design/witness-control.md) the diverging program's replay: clean, inconclusive (why) or self-differs (sides)
     if (programRun.verdict === 'WITNESS') {
       const mine = programRun.program.some((c) => c.method === member);
       bound.programs.divergence = { method: programRun.divergence.method, commands: programRun.program.length, program: programRun.program, mine };
