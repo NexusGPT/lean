@@ -16,6 +16,10 @@ let sent = false;
 const reply = (result, drained = false) => { if (sent) return; sent = true; sendResult((m) => process.send(m, () => process.exit(0)), result, drained); }; // a result the channel cannot carry whole goes in the form its readers read (reply.mjs)
 process.once('message', async (m) => {
   process.channel?.unref(); // the channel never keeps the run alive: a drained loop is the guard's case below
+  // (design/worker-last-words.md; lane r3-late) LEAN_WORKER_CRASH_TEST=rejection-before-run: a rejection nothing handles
+  // before the worker has run any unit: lean's own failure, which no rule keeps (run.mjs lateHook exits 1), so the worker
+  // dies before its verdict, for tests/worker-last-words.mjs (its words are the test's, unchanged)
+  if (process.env.LEAN_WORKER_CRASH_TEST === 'rejection-before-run') { Promise.reject(new Error('the worker crash test: a rejection after the run')); await new Promise((r) => setTimeout(r, 50)); }
   onCrumb((c) => { if (!sent) process.send({ crumb: c }); });
   const result = await runPairInProcess(m.opts).catch((e) => ({ verdict: 'ASK', reason: `harness: ${crumbText()}: ${String(e && e.message || e).slice(0, 300)}` })); // an error that escapes the harness is ASK, never a crash
   // (design/worker-last-words.md) LEAN_WORKER_CRASH_TEST=late-rejection: a rejection nothing handles, after the run, as a

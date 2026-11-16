@@ -29,8 +29,19 @@ Test: `tests/late-after-run.mjs`, using `LEAN_WORKER_CRASH_TEST=late-rejection`.
 late rejection the worker makes. On a pair the result is WITNESS, and on a new unit its record; each names the rejection.
 Under `--break` both are harness stops.
 
+## On the row
+
+pr.mjs puts the error on the unit's row (`late: { after: 'run', errors, effect }`), and the summary's note shows it. Such
+an error fired after the run's last observation, so it changed nothing the run observed, and the row says so.
+
+An error that escapes during a run is a different case: it was already a `late-error` record of the run's trace (w9bb). It
+may have fired before the run's last read. It is unchanged here, and the row does not claim either way for it.
+
 ## What it changes
 
 `tests/worker-last-words.mjs` (m-tail-proof's) uses this late rejection as its way to crash a worker, and turns red: the
 worker no longer crashes. Its rule (a worker that dies leaves its last words in the row) still holds for a real crash.
-The test needs another crash vehicle; that is its owner's decision, and the test is not edited here.
+The lead decided (2026-11-16) to give that test a real death as its crash vehicle: `LEAN_WORKER_CRASH_TEST=rejection-before-run`
+is a rejection before the worker has run any unit. That is lean's own failure, which no rule keeps. The test's rule and
+its expected words are unchanged. The vehicle keeps the old error text ("a rejection after the run"), as the words are
+the test's.
