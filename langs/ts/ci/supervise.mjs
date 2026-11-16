@@ -274,6 +274,46 @@ export function materializeSources({ repo, head, dir, sensitivePath, capBytes = 
       fs.writeFileSync(target, data); record(e, data); pos = end + size + 2;
     }
   }
+  // (lane r3-snapshot, design/snapshot-data.md) every tracked file a module of the snapshot requires or imports by a relative
+  // path that the copy above left out: a data file the loaders read (.json, read by require and by an import of JSON;
+  // `require('./x')` may be ./x.json too, as Node resolves it). Read off the copied modules' own text (string literals of
+  // require, import, export-from and import()), from the requested tree, under the same cap. Another kind a relative
+  // specifier names (a stylesheet, an image, a .wasm) is an asset the loaders answer with a fake, never a file read.
+  // LEAN_BREAK=snapshot-data: code and configuration alone, as before
+  if (!broken('snapshot-data')) {
+    const have = new Set(entries.map((e) => e.file)), byFile = new Map(listing.filter((e) => e.type === 'blob' && /^100/.test(e.mode) && !sensitivePath(e.file)).map((e) => [e.file, e]));
+    const SPEC = /(?:\brequire\s*\(\s*|\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)(['"])(\.{1,2}\/[^'"\n]+)\1/g;
+    const want = new Map();
+    for (const e of entries) {
+      if (!/\.[cm]?[jt]sx?$/.test(e.file)) continue;
+      let text; try { text = fs.readFileSync(path.join(dir, e.file), 'utf8'); } catch { continue; }
+      for (const m of text.matchAll(SPEC)) {
+        const rel = path.posix.normalize(path.posix.join(path.posix.dirname(e.file), m[2]));
+        if (rel.startsWith('..')) continue;
+        for (const c of /\.json$/i.test(rel) ? [rel] : path.posix.extname(rel) ? [] : [`${rel}.json`, `${rel}/index.json`]) {
+          const t = byFile.get(c); if (t && !have.has(c) && !want.has(c)) want.set(c, t);
+        }
+      }
+    }
+    const extra = [...want.values()];
+    if (extra.length) {
+      const sizes = head === 'WORKTREE' ? extra.map((e) => { const src = path.join(repo, e.file); return fs.existsSync(src) ? fs.statSync(src).size : 0; }) : (() => { const r = spawnSync('git', ['-C', repo, 'cat-file', '--batch-check'], { input: extra.map((e) => e.oid).join('\n') + '\n', maxBuffer: 1 << 28 }); if (r.status !== 0) throw new Error(`snapshot cat-file exit ${r.status}: ${r.stderr}`); return r.stdout.toString().trim().split('\n').map((l) => Number(l.split(' ')[2])); })();
+      const more = sizes.reduce((n, x) => n + (x || 0), 0);
+      if (bytes + more > capBytes) throw Object.assign(new Error(`source snapshot of ${bytes + more} bytes exceeds the cap of ${capBytes}`), { code: 'SNAPSHOT_CAP', bytes: bytes + more, cap: capBytes });
+      if (head === 'WORKTREE') for (const e of extra) { const src = path.join(repo, e.file); if (!fs.existsSync(src)) continue; const data = fs.readFileSync(src); const target = path.join(dir, e.file); fs.mkdirSync(path.dirname(target), { recursive: true }); fs.writeFileSync(target, data); record(e, data); }
+      else {
+        const r = spawnSync('git', ['-C', repo, 'cat-file', '--batch'], { input: extra.map((e) => e.oid).join('\n') + '\n', maxBuffer: 1 << 30 });
+        if (r.status !== 0) throw new Error(`snapshot cat-file exit ${r.status}: ${r.stderr}`);
+        let pos = 0;
+        for (const e of extra) {
+          const end = r.stdout.indexOf(10, pos), header = r.stdout.subarray(pos, end).toString().split(' '), size = Number(header[2]);
+          if (header[0] !== e.oid || header[1] !== 'blob' || !Number.isSafeInteger(size)) throw new Error('invalid snapshot blob');
+          const target = path.join(dir, e.file); fs.mkdirSync(path.dirname(target), { recursive: true });
+          const data = r.stdout.subarray(end + 1, end + 1 + size); fs.writeFileSync(target, data); record(e, data); pos = end + size + 2;
+        }
+      }
+    }
+  }
   for (const parent of new Set(['', ...entries.filter(e => /(?:^|\/)package\.json$/.test(e.file)).map(e => path.dirname(e.file))])) {
     const modules = path.join(repo, parent, 'node_modules'), target = path.join(dir, parent, 'node_modules');
     if (fs.existsSync(modules) && !fs.existsSync(target)) { fs.mkdirSync(path.dirname(target), { recursive: true }); fs.symlinkSync(modules, target, 'dir'); }
