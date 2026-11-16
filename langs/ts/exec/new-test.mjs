@@ -500,10 +500,14 @@ function withAbsent(from, record) {
 // its load-time work on lean's handles); one the test stands in for that the run loaded is a world lean never answered.
 // A builtin, the runner's own modules and a loader model (react) stay the runner's. The names each is imported by come
 // from the files that import it. `held` null (LEAN_BREAK=run-held-standins, or no run): the static reading, as before
-export function runHeldWorld(held, staticNames = new Map()) {
+// A package no install on the way up holds is the lacking world's (hs-newunit-world: moduleLoadWorld `lacking`, the unit
+// test's lacking set), kept here only where that reading named it: this rule adds the held packages an install holds
+export const installHolds = (spec, from) => { const name = packageOf(spec); for (let d = path.dirname(path.resolve(from)); ; d = path.dirname(d)) { if (fs.existsSync(path.join(d, 'node_modules', name))) return true; if (path.dirname(d) === d) return false; } };
+export function runHeldWorld(held, staticNames = new Map(), from = null) {
   const out = new Map();
   for (const [spec, files] of held ?? []) {
     if (typeof spec !== 'string' || spec.startsWith('.') || isBuiltin(spec) || spec.startsWith('node:') || TEST_MODULES.has(spec) || TEST_MODULES.has(packageOf(spec)) || loaderModel(spec)) continue;
+    if (from && !staticNames.has(spec) && !installHolds(spec, from)) continue;
     const names = new Set(staticNames.get(spec) ?? []);
     for (const f of files ?? []) for (const n of importedNames(f, spec)) names.add(n);
     out.set(spec, names);
@@ -545,7 +549,7 @@ export function writeModuleTest({ candidate, sourceName = null, exports = [], fa
   const typed = /\.[cm]?tsx?$/.test(place.file), world = moduleLoadWorld(candidate), D = dialect === 'jest' ? 'jest' : 'vi';
   world.globals = [...world.globals, ...globalObjectLoads(candidate, place.file, dialect).filter((n) => !world.globals.includes(n))]; // (lane q-runner, design/global-object-names.md)
   for (const [spec, names] of world.held) if (!world.lacking.has(spec)) world.lacking.set(spec, names); // (lane q-runner, design/held-undeclared.md)
-  if (Array.isArray(runHeld) && !broken('run-held-standins')) world.lacking = runHeldWorld(runHeld, world.lacking); // (lane m-tail-proof) the run's held set
+  if (Array.isArray(runHeld) && !broken('run-held-standins')) world.lacking = runHeldWorld(runHeld, world.lacking, candidate); // (lane m-tail-proof) the run's held set
   const held = [...loadPreamble(world.globals, dialect, place.importFrom, typed), ...[...world.lacking].sort(([a], [b]) => (a < b ? -1 : 1)).map(([spec, names]) => handleStub(spec, names, new Set(), D, typed, false, [], true, false, coerced))];
   const text = dialect === 'jest' && !broken('hs-new-code-decide-jest-module-import')
     ? [...(header ? [header.line] : []), `import { describe, it, expect${held.length ? ', jest' : ''} } from '@jest/globals';`, ...(held.length ? ['', ...held, `const m = require('${place.importFrom}');`] : [`import * as m from '${place.importFrom}';`]), '',
@@ -1693,6 +1697,7 @@ export function stubsOf(kept, dialect, imported = new Map(), { typed = false, li
   if (!broken('run-held-unit-standins') && !(plain && !M)) {
     const done = new Set([...loaded, ...modules.keys(), ...lackingSet]), firstCoerced = kept.find((c) => c.load?.coerced?.length)?.load.coerced ?? [];
     for (const spec of [...new Set(kept.flatMap((c) => c.heldAtLoad ?? []))].sort()) {
+      if (loadWorld?.from && !installHolds(spec, loadWorld.from)) continue; // a package no install holds: the lacking world's (hs-newunit-world), never this rule's
       if (done.has(spec) || typeof spec !== 'string' || spec.startsWith('.') || isBuiltin(spec) || spec.startsWith('node:') || TEST_MODULES.has(spec) || TEST_MODULES.has(packageOf(spec)) || loaderModel(spec) || kept.some((c) => ofRunner(`module:${spec}`, c.runner))) continue;
       out.hoisted.push(handleStub(spec, new Set([...(imported.get(spec) ?? []), ...boundBy(spec)]), new Set(), D, typed, M, [], lackingSet.has(spec), false, firstCoerced)); out.surfaces.add(`load:${spec}`); out.stubs++;
     }
@@ -3182,7 +3187,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   // test's folder (and, for lean's runner model, whose copy of the test sits beside the unit, from the unit's folder)
   // (lane hs-newunit-world, design/hs-newunit-world.md) what the unit's load held of the world: the globals lean answered
   // with a handle (new-unit.mjs hostGlobal), and the packages lean linked as handles that the install lacks (lacksInstall)
-  const loadWorld = { globals: [...(heldGlobals ?? []), ...globalObjectLoads(candidate, place.file, dialect).filter((n) => !(heldGlobals ?? []).includes(n))] /* (lane q-runner, design/global-object-names.md) */, lacking: specifiers.filter((x) => ['package', 'undeclared'].includes(specifierKinds?.get?.(x)) && ((declaredUp(packageOf(x), candidate) && lacksInstall(x, candidate)) || runnerLacks(x, candidate) || !!loadsLacking(x, candidate) || heldUndeclared(x, specifierKinds, candidate)) && /* (lane q-runner, design/held-undeclared.md) or a repository module lean's loader held as a handle */ /* (lane p-runner-fail) or one no manifest declares that nothing of the runner maps (runnerLacks); otherwise a module the loader linked (fake), never a handle's path; a package a manifest declares: an undeclared specifier is one the runner can only meet through its own config (a mapper, a setup's mock), which no lean mock overrides */ !TEST_MODULES.has(x) && !TEST_MODULES.has(packageOf(x)) && !loaderModel(x)).sort() }; // a runner's own module is the runner's, never a stub
+  const loadWorld = { from: candidate, globals: [...(heldGlobals ?? []), ...globalObjectLoads(candidate, place.file, dialect).filter((n) => !(heldGlobals ?? []).includes(n))] /* (lane q-runner, design/global-object-names.md) */, lacking: specifiers.filter((x) => ['package', 'undeclared'].includes(specifierKinds?.get?.(x)) && ((declaredUp(packageOf(x), candidate) && lacksInstall(x, candidate)) || runnerLacks(x, candidate) || !!loadsLacking(x, candidate) || heldUndeclared(x, specifierKinds, candidate)) && /* (lane q-runner, design/held-undeclared.md) or a repository module lean's loader held as a handle */ /* (lane p-runner-fail) or one no manifest declares that nothing of the runner maps (runnerLacks); otherwise a module the loader linked (fake), never a handle's path; a package a manifest declares: an undeclared specifier is one the runner can only meet through its own config (a mapper, a setup's mock), which no lean mock overrides */ !TEST_MODULES.has(x) && !TEST_MODULES.has(packageOf(x)) && !loaderModel(x)).sort() }; // a runner's own module is the runner's, never a stub
   const textOf = (cs, { fresh = false } = {}) => { // `fresh` (lane hs-call-time-load): each case its own load of the unit
     const callers = through && !needsExport ? [...new Map(cs.map((c) => [c.via.name, c.via])).values()] : null; // (lane w9dq) no caller when the test is the unit's own
     const links = new Map(); for (const c of cs) for (const [k, v] of c.world?.graph?.load?.links ?? []) links.set(k, new Set([...(links.get(k) ?? []), ...v]));
