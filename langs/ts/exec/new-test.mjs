@@ -1066,10 +1066,7 @@ const DENSE_LIST = 64, MAX_LENGTH = 2 ** 32 - 1;
 // the surfaces of a test's stubs that restate one of lean's handles as a literal (stubsOf, inputsOf)
 const LITERAL_SURFACES = ['input', 'receiver', 'answered-handle'];
 const LOADER_PLACE = new Set(['__filename', '__dirname']); // (lane hs-newcode-load, design/hs-newcode-load-loader-place.md) the loader names a file's own place
-// (lane m-speed, design/load-binding-readers.md) an entry no stub answers that sits only where the case never ran (neverRan:
-// function bodies the case did not enter, a pure load-time declaration none of whose readers it entered) is answered
-// for that case, on a walk stopped short as on one read whole. LEAN_BREAK=load-binding-readers: any such entry refuses, as before
-const packageFree = (load, c = null) => !broken('hs-world-globals-package-free') && !broken('w9ek-package-free-reach') && !load.early && !(load.fakes ?? []).length && [...load.notes].every(([e, s]) => !!s || (c !== null && !broken('load-binding-readers') && !broken('reach-steps-once') && neverRan(c, load, e)));
+const packageFree = (load) => !broken('hs-world-globals-package-free') && !broken('w9ek-package-free-reach') && !load.early && !(load.fakes ?? []).length && [...load.notes.values()].every((s) => !!s);
 // (lane hs-newunit-world3, design/hs-newunit-world3.md rule 7) an entry of the reach every place of which is inside a function
 // the writer's loader marked and no run of the case's environment entered (new-unit.mjs ranMarks, `ranFunctions`): the read
 // it names never happened, so it closes nothing. A place at load-time code, in a file the loader did not mark, or a case
@@ -1096,7 +1093,7 @@ export function loadsOf(c, dialect, mocks = false) { // `mocks` (lane hs-runner-
   // entries it read, the rest of the reach by the case's own trace, as worldOf judges such a walk (w9ek `unbounded`): with no
   // package faked no module stub is missing, and the load's own requests are the restated answers (`c.load.answers`).
   // LEAN_BREAK=hs-world-globals-package-free: the refusal stands, as before
-  if (!resumeReach(g.load, clockBound(REACH_RESUME_MS).over) && !(packageFree(g.load, c) && c.load?.answers?.length)) return null;
+  if (!resumeReach(g.load, clockBound(REACH_RESUME_MS).over) && !(packageFree(g.load) && c.load?.answers?.length)) return null;
   // (design/unloaded-owners.md) a file the resumed walk set aside as one no load of the unit evaluates, that this case's loader
   // evaluated all the same (a dynamic import at the call; or a case with no record of what it evaluated): the walk reads the
   // deferred owners on, under the writer's bound, and the case is judged on the reach read so, or refused as not read whole.
@@ -1106,7 +1103,7 @@ export function loadsOf(c, dialect, mocks = false) { // `mocks` (lane hs-runner-
   if (plain && c.load?.globals?.length) return null; // (lane p-load-world, design/held-global-loads.md) a held global's requests at load are the preamble's handle's, which node:test and mocha do not write
   if (plain && c.load?.answers?.some((a) => a.kind === 'clock')) return null; // (lane p-load-world, design/load-clock.md) the clock at load is restated by vitest's and jest's fake Date only
   const specs = new Set();
-  for (const [e, s] of g.load.notes) { const m = /^names ([A-Za-z_$][\w$]*) \(/.exec(e); if (m && stubbedByName(m[1])) continue; if (!s && !neverRan(c, g.load, e)) return null; if (!s) continue; if (g.load.ranOnly?.has(e) && (!c.dynamicImports || c.dynamicImports.load || c.dynamicImports.call)) return null; /* (lane hs-newunit-world3) a computed import of the reach: answered only where no dynamic import ran (new-unit.mjs unitWalk ranOnly) */ if (plain && m && LOADER_PLACE.has(m[1])) return null; /* (lane hs-newcode-load) a file's own place, which node:test's and mocha's ES modules do not name */ for (const x of s) if (!ofRunner(`module:${x}`, c.runner)) specs.add(x); } // every entry of the reach, the shown three and the rest (new-unit.mjs unitWorld); (lane w9cs3) a runner's own module is the runner's, never a stub
+  for (const [e, s] of g.load.notes) { const m = /^names ([A-Za-z_$][\w$]*) \(/.exec(e); if (m && stubbedByName(m[1])) continue; if (!s && !neverRan(c, g.load, e)) return null; if (!s) { const bs = g.load.bindsOf?.get(e); if (bs?.length) { if (!Object.hasOwn(c, 'unreadBindings')) Object.defineProperty(c, 'unreadBindings', { value: [], enumerable: false }); for (const b of bs) c.unreadBindings.push({ entry: e.slice(0, 200), ...b, ran: 0 }); } continue; } /* (lane m-speed, design/load-binding-readers.md) a walk read whole: an entry at a read-only load-time declaration none of whose readers the case ran, named on the case */ if (g.load.ranOnly?.has(e) && (!c.dynamicImports || c.dynamicImports.load || c.dynamicImports.call)) return null; /* (lane hs-newunit-world3) a computed import of the reach: answered only where no dynamic import ran (new-unit.mjs unitWalk ranOnly) */ if (plain && m && LOADER_PLACE.has(m[1])) return null; /* (lane hs-newcode-load) a file's own place, which node:test's and mocha's ES modules do not name */ for (const x of s) if (!ofRunner(`module:${x}`, c.runner)) specs.add(x); } // every entry of the reach, the shown three and the rest (new-unit.mjs unitWorld); (lane w9cs3) a runner's own module is the runner's, never a stub
   // a package's member the call read and lean answered with a handle (an enum's member, a class read as a value): the
   // package is stubbed at load too, and the stub's handle answers the read
   for (const a of c.world.answers ?? []) { const spec = heldRead(a, g.load.links); if (spec && !ofRunner(`module:${spec}`, c.runner)) specs.add(spec); }
@@ -3362,6 +3359,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
       ...(kept.some((c) => c.literal) ? { redrawn: kept.filter((c) => c.literal).map((c) => ({ case: c.i, ...(c.via ? { via: c.via.name } : {}), values: c.redrawn })) } : {}), // (lane hs-literal-redraw) the cases re-drawn on their literals: each value replaced, its first difference
       ...(own || kept.some((c) => c.receiver) ? { receiver: receiverRecord(kept, own, receivers, ownReach ? unreached.map((t) => ({ line: at(t), reads: readsAt(candidate, reading, unit, at(t)) })) : null) } : {}),
       ...(header ? { environment: { kind: header.kind, from: header.from, docblock: true } } : {}), // (lane hs-test-environment) the kind the test states for itself, and where lean read it
+      ...(kept.some((c) => c.unreadBindings?.length) ? { unreadBindings: [...new Map(kept.flatMap((c) => c.unreadBindings ?? []).map((b) => [`${b.entry}\u0000${b.at}`, b])).values()] } : {}), /* (lane m-speed, design/load-binding-readers.md) each load-time binding a world read set that a kept case's admission rests on: none of its readers ran in that case */
       ...(location ? { location } : {}), /* (lane hs-own-location) the values printed as a place under the runner, and those under lean's run folder no place of the repository holds */ text };
     // (the lead, design/reach-gates.md "the bar") a statement some draw completed and no kept case completes (`missed`: the
     // draw's world answers are ones no test can restate) is reported beside the test, as a statement no input completes is
