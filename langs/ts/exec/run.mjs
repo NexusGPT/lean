@@ -1564,17 +1564,27 @@ function guardedCall(env, fn, ms) {
   env.ctx.__leanCall = fn;
   const w = openWindow(env);
   const t0 = Date.now(), u0 = cpuNow();
-  try { const r = vm.runInContext('__leanCall()', env.ctx, { timeout: Math.max(1, wallAllowance(ms)) }); if (Date.now() - t0 > ms && cpuSpentMs(u0) > ms) throw new CallTimeout(ms); return r; } // past the bound both ways: a timeout, as on an idle machine
-  catch (e) { if (e && e.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT') throw new CallTimeout(ms); throw e; }
+  // (lane m-speed, design/load-cpu-bound.md) the call's budget is the thread's CPU, decided when the call ends or at the
+  // guard: vm's wall timeout is FAR_GUARD times ms, a guard against a hang only, so a busy machine that keeps the thread
+  // from a core cannot time a call out. A stop is noted on env.timeoutStop (bound 'call', the CPU it used; `guard` when the
+  // wall guard fired under the CPU bound: the harness's stop, no observation of the code). LEAN_BREAK=load-cpu-bound: the
+  // wall allowance and the stop as before
+  const cpuRule = !broken('load-cpu-bound'); // the stop is only ever set here, cleared by the caller before each input (new-unit.mjs)
+  try { const r = vm.runInContext('__leanCall()', env.ctx, { timeout: Math.max(1, cpuRule ? ms * FAR_GUARD : wallAllowance(ms)) }); if (cpuRule ? cpuSpentMs(u0) > ms : Date.now() - t0 > ms && cpuSpentMs(u0) > ms) { if (cpuRule) env.timeoutStop = { bound: 'call', ms, cpuMs: Math.round(cpuSpentMs(u0)) }; throw new CallTimeout(ms); } return r; } // past the bound both ways: a timeout, as on an idle machine
+  catch (e) { if (e && e.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT') { if (cpuRule) { const c = cpuSpentMs(u0); env.timeoutStop = { bound: 'call', ms, cpuMs: Math.round(c), ...(c <= ms ? { guard: true, wallMs: Date.now() - t0 } : {}) }; } throw new CallTimeout(ms); } throw e; }
   finally { delete env.ctx.__leanCall; closeWindow(w); }
 }
 export { guardedCall }; // a PR-added test of a unit no parent holds runs under the same watchdog (new-tests.mjs)
 const callUnit = (env, fn) => { const w = openWindow(env); try { return fn(); } finally { closeWindow(w); } }; // an effect or a cleanup called directly: unit code, inside a window
 async function withTimeout(p, ms) {
   let timer;
-  const t = new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('__timeout__')), wallAllowance(ms)); });
+  // (lane m-speed, design/load-cpu-bound.md) an await that never settles burns no CPU: its bound stays the wall, scaled by
+  // the machine's load read at the bound (the new-unit child never read it before), and its stop is noted on
+  // worldDeadline.stop (bound 'await', the wall and the factor). LEAN_BREAK=load-cpu-bound: the factor as last read
+  const cpuRule = !broken('load-cpu-bound'), factor = cpuRule ? readLoadFactor() : null; // the stop is only ever set here, cleared by the caller before each input
+  const t = new Promise((_, rej) => { timer = setTimeout(() => { if (cpuRule) worldDeadline.stop = { bound: 'await', ms, wallMs: wallAllowance(ms), loadFactor: Math.round(factor * 100) / 100 }; rej(new Error('__timeout__')); }, wallAllowance(ms)); });
   const outer = worldDeadline.at; worldDeadline.at = Date.now() + wallAllowance(ms); // (lane hs-load-rest2) past it the world answers nothing (fake.mjs worldDeadline): a synchronous loop in a continuation, which the timer cannot reach, ends at the world's next answer
-  try { return await Promise.race([p, t]); } finally { clearTimeout(timer); worldDeadline.at = outer; }
+  try { return await Promise.race([p, t]); } catch (e) { if (cpuRule && (isTimeout(e) || e instanceof Unsettled)) worldDeadline.stop ??= { bound: 'await', ms, wallMs: e instanceof Unsettled ? wallAllowance(IDLE_MS) : wallAllowance(ms), ...(e instanceof Unsettled ? { unsettled: true } : {}), loadFactor: Math.round(factor * 100) / 100 }; throw e; } finally { clearTimeout(timer); worldDeadline.at = outer; } // a timeout inside the await (its timer, or the world past its deadline) is the await's stop
 }
 
 // ----- escaped functions, driven (design/callbacks.md) -----
