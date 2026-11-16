@@ -123,3 +123,6 @@ Checks: tests/new-unit-installed.mjs checks 6 and 7 (a schema another module bui
 killed; a schema the unit builds per call: no binding imported). Check 6 fails on 6c0dba0343.
 useSettingsForm, check.mjs n 10: off 8.05 s user, NEW, 2 cases, 24 of 24, runner 2 of 2, zod mocked; on 14.02 s
 user, NEW, 1 case `toEqual({ defaults: {...}, schema: settingsSchema })`, 24 of 24, runner 1 of 1, no mock.
+
+An import inside a workspace source resolves from that source's own package folder (the nearest package.json above the
+importing file, as Node resolves it) and passes the same admission (installedReal). tests/new-unit-workspace.mjs check 5.

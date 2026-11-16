@@ -45,6 +45,24 @@ let v2 = null; try { v2 = JSON.parse(fs.readFileSync(out2, 'utf8')); } catch { v
 const said2 = JSON.stringify({ verdict: v2?.verdict ?? null, reason: String(v2?.reason ?? '').slice(0, 300), stderr: String(r2.stderr ?? '').slice(-200) });
 console.log(`patched unit: ${said2}`);
 ok(v2 && v2.verdict === 'NEW', `a workspace source that cannot evaluate is the fake again: the unit is read as new code, not ASK (${said2})`);
+// an import inside a workspace source is resolved and admitted from that source's own package folder: the workspace
+// package depends on an installed computing package that only its own node_modules holds
+put('packages/schemas/package.json', JSON.stringify({ name: '@ws/schemas', version: '1.0.0', main: 'src/index.ts', types: 'src/index.ts', dependencies: { tinyschema: '1' } }));
+put('packages/schemas/src/index.ts', "import { object } from 'tinyschema';\nexport const userSchema = object({ a: 'number', b: 'string' });\n");
+put('packages/schemas/src/tinyschema.d.ts', "declare module 'tinyschema' { export function object(shape: Record<string, string>): { shape: Record<string, string>; parse(v: unknown): { ok: boolean; keys: number } }; }\n");
+put('packages/schemas/node_modules/tinyschema/package.json', JSON.stringify({ name: 'tinyschema', main: 'index.js' }));
+put('packages/schemas/node_modules/tinyschema/index.js', "exports.object = (shape) => ({ shape, parse(v) { for (const k of Object.keys(shape)) { if (!v || typeof v[k] !== shape[k]) throw new TypeError('expected ' + k); } return { ok: true, keys: Object.keys(shape).length }; } });\n");
+fs.symlinkSync(path.join(root, 'packages/schemas'), path.join(root, 'node_modules/@ws/schemas'));
+put('packages/app/src/check.ts', "import { userSchema } from '@ws/schemas';\nexport function check(v: { a: number; b: string }): { ok: boolean; keys: number } {\n  return userSchema.parse(v);\n}\n");
+const out3 = path.join(root, 'v3.json');
+spawnSync('node', [path.join(here, '..', 'check.mjs'), '--parent', path.join(root, 'packages/app/src/parent.ts'), '--candidate', path.join(root, 'packages/app/src/check.ts'), '--unit', 'check', '--n', '10', '--seed', '1', '--dafny-seconds', '5', '--out', out3], { env, cwd: root, encoding: 'utf8', timeout: 400000, maxBuffer: 1 << 26 });
+let v3 = null; try { v3 = JSON.parse(fs.readFileSync(out3, 'utf8')); } catch { v3 = null; }
+const recs3 = v3?.certificate?.newUnit?.records ?? [];
+const test3 = String((recs3.find((x) => x.kind === 'new:proposed-test') ?? {}).text ?? '');
+const stops3 = recs3.filter((x) => x.kind === 'new:coverage').map((x) => String(x.reason ?? '')).join(' | ');
+const said3 = JSON.stringify({ verdict: v3?.verdict ?? null, stops: stops3.slice(0, 300), test: test3.slice(0, 300) });
+console.log(`nested unit: ${said3}`);
+ok(v3 && v3.verdict === 'NEW' && !/asked the world|read without a trap|reached the world/.test(stops3) && /keys: 2/.test(test3) && !/vi\.mock\(["']tinyschema/.test(test3), `a package a workspace source imports is admitted from that source's own folder: no stop, the test states what it computes (${said3})`);
 fs.rmSync(root, { recursive: true, force: true });
 if (failed) { console.log(`new-unit-workspace: ${failed} check(s) failed`); process.exit(1); }
-console.log('new-unit-workspace: 4 checks pass');
+console.log('new-unit-workspace: 5 checks pass');

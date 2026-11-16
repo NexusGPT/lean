@@ -791,11 +791,15 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
   // as the package's own values, and the writer stubs no module for it (the test imports the real package).
   // LEAN_BREAK=new-unit-installed: every declared package is the recording fake, as before
   const realNames = new Set();
-  function installedReal(specifier, names) {
+  // (design/new-unit-installed.md) the package is resolved from the importing file's own package folder (the nearest
+  // folder above it with a package.json), as Node resolves it: an import inside a workspace
+  // package's source finds that package's dependencies, not only the unit's package's
+  const ownRoot = (from) => { if (!from || typeof from !== 'string' || !path.isAbsolute(from)) return env.packageRoot; for (let dir = path.dirname(path.resolve(from)); ; dir = path.dirname(dir)) { if (fs.existsSync(path.join(dir, 'package.json'))) return dir; if (path.dirname(dir) === dir) return env.packageRoot; } };
+  function installedReal(specifier, names, from = null) {
     if (broken('new-unit-installed') || loaderModel(specifier) || !env.ctx || !env.packageRoot) return null;
-    const was = process.env.LEAN_INSTALLED_PACKAGES;
+    const was = process.env.LEAN_INSTALLED_PACKAGES, rootWas = env.packageRoot;
     let value = null;
-    try { process.env.LEAN_INSTALLED_PACKAGES = '1'; value = installedModule(env, specifier); } finally { if (was === undefined) delete process.env.LEAN_INSTALLED_PACKAGES; else process.env.LEAN_INSTALLED_PACKAGES = was; }
+    try { process.env.LEAN_INSTALLED_PACKAGES = '1'; env.packageRoot = ownRoot(from); value = installedModule(env, specifier); } finally { env.packageRoot = rootWas; if (was === undefined) delete process.env.LEAN_INSTALLED_PACKAGES; else process.env.LEAN_INSTALLED_PACKAGES = was; }
     if (value === null || value === undefined) return null;
     realNames.add(specifier); kinds.set(specifier, 'installed'); notePackageClasses(value);
     noteWorld(env, 'package', specifier, 'load', 'installed');
@@ -931,7 +935,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
     { const set = links.get(specifier) ?? new Set(); links.set(specifier, set); for (const n of whole ? names : names.slice(0, bound)) if (/^[A-Za-z_$][\w$]*$/.test(n) && n !== 'default') set.add(n); }
     if (dynamic?.open) names.push(...memberNames(referencing.leanSource));
     if (resolved.external && !resolved.kind && builtinItself(specifier)) return itself(specifier, names);
-    if (!resolved.kind) { const real = installedReal(specifier, names); if (real) return real; } // (design/new-unit-installed.md)
+    if (!resolved.kind) { const real = installedReal(specifier, names, referencing.identifier); if (real) return real; } // (design/new-unit-installed.md)
     return fake(specifier, names, resolved.kind ?? null);
   }
   // (lane hs-builtin-class, design/hs-builtin-class.md) a builtin of Node whose members touch no world (fakes/pure.mjs) is
