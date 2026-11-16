@@ -443,6 +443,33 @@ export function heldUndeclaredAt(spec, at) {
 // links the module's whole graph cold inside the case, under the bound it gives a call (vitest and jest: 5 s). The one
 // place of this number. LEAN_BREAK=load-bound: the runner's own bound, as before
 export const LOAD_BOUND_MS = 120000;
+// ----- (lane m-tail-proof, design/absent-at-checkout.md) the modules the written test stands in for that no file answers -----
+// A specifier the written test mocks (vi.mock / jest.mock) that resolves to no file at the checkout, whatever maps it (a
+// config alias, a tsconfig path, a generated folder, no install), was a held handle in lean's run: the test keeps that
+// stand-in as lean held it. The record lists them (`absent`), so the checker's run of the test can give the runner's
+// resolver what it needs (an exact alias to a stub, harness/test_detect.py) and the evidence names each one. A specifier
+// that resolves to a file is never listed. LEAN_BREAK=absent-list: no list, as before
+const MOCKED_SPEC = /\b(?:vi|jest)\.mock\(\s*(["'`])([^"'`]+)\1/g;
+const fileAt = (base) => EXTS.find((e) => { try { return fs.statSync(base + e).isFile(); } catch { return false; } }) !== undefined;
+export function absentAtCheckout(spec, from) {
+  if (typeof spec !== 'string' || !spec || isBuiltin(spec) || spec.startsWith('node:') || TEST_MODULES.has(spec) || TEST_MODULES.has(packageOf(spec))) return false;
+  const abs = path.resolve(from);
+  if (spec.startsWith('.') || path.isAbsolute(spec)) return !fileAt(path.resolve(path.dirname(abs), spec));
+  let reading = null; try { reading = environmentOf(abs); } catch { reading = null; }
+  const a = reading ? aliasTarget(reading, spec) : null;
+  if (a?.file) return false; // a config alias names a file
+  if (!a) { // no config alias names it: an install or a tsconfig path may
+    for (let d = path.dirname(abs); ; d = path.dirname(d)) { if (fs.existsSync(path.join(d, 'node_modules', packageOf(spec)))) return false; if (path.dirname(d) === d) break; }
+    const cfg = ts.findConfigFile(path.dirname(abs), ts.sys.fileExists, 'tsconfig.json');
+    if (cfg) { let options = null; try { options = loadProgramOptions(abs, cfg).options; } catch { options = null; } if (options) { const r = ts.resolveModuleName(spec, abs, options, ts.sys).resolvedModule; if (r) return false; } }
+  }
+  return true;
+}
+function withAbsent(from, record) {
+  if (!record || typeof record.text !== 'string' || broken('absent-list')) return record;
+  const specs = [...new Set([...record.text.matchAll(MOCKED_SPEC)].map((m) => m[2]))].filter((x) => absentAtCheckout(x, from)).sort();
+  return specs.length ? { ...record, absent: specs } : record;
+}
 export function writeModuleTest({ candidate, sourceName = null, exports = [], faults = 0, inputs = 0 }) {
   if (broken('hs-new-module-test')) return null;
   const cover = (reason) => ({ kind: 'new:coverage', phase: 'test', reason });
@@ -477,9 +504,9 @@ export function writeModuleTest({ candidate, sourceName = null, exports = [], fa
       `    ${dialect === 'jest' ? 'jest' : 'vi'}.resetModules();`, `    const m = await import('${place.importFrom}');`, assert,
       broken('load-bound') ? '  });' : `  }, ${LOAD_BOUND_MS});`, '});', ''].join('\n'); // (the lead, design/load-bound.md) the case is the module's load: it states the load's bound, not a call's
   const typedText = untypedText(text, place.file, dialect === 'jest' && tsJestAt(candidate)); // (lane p-runner-fail) no type check of lean's stand-ins
-  return { kind: 'new:proposed-test', unit: '(module)', file: path.relative(dir, place.file).split(path.sep).join('/'), runner: runner ?? 'unknown (vitest dialect)', dialect, cases: 1, module: { exports: keys.length },
+  return withAbsent(candidate, { kind: 'new:proposed-test', unit: '(module)', file: path.relative(dir, place.file).split(path.sep).join('/'), runner: runner ?? 'unknown (vitest dialect)', dialect, cases: 1, module: { exports: keys.length },
     ...(header ? { environment: { kind: header.kind, from: header.from } } : {}), ...(held.length ? { world: { globals: world.globals, packages: [...world.lacking.keys()].sort() } } : {}), text: typedText,
-    claim: `a test of the module's evaluation: imported afresh${held.length ? ', with the world its load reads stated (the globals no runner value holds set to lean\'s handle, the packages the install lacks mocked)' : ''}, it loads with no throw and exports every key lean saw` };
+    claim: `a test of the module's evaluation: imported afresh${held.length ? ', with the world its load reads stated (the globals no runner value holds set to lean\'s handle, the packages the install lacks mocked)' : ''}, it loads with no throw and exports every key lean saw` });
 }
 
 // ----- (lane w9al) the world of a case: what lean answered the unit's requests, restated as stubs -----
@@ -2885,8 +2912,8 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     if (!broken('w9dn-js-import') && /^\.[cm]?js$/.test(path.extname(candidate))) at.importFrom += path.extname(candidate);
     const got = observedText({ unit, binding, defaultExport: exported === 'default', importFrom: at.importFrom, dialect, cases: drawn, inRender: hookCaller(candidate, unit) && rendersAt(at.file), lacking: moduleLoadWorld(candidate).lacking, typed: /\.[cm]?tsx?$/.test(at.file), globals: globalObjectLoads(candidate, at.file, dialect) }); // (lane p-runner-fail) a hook's caller is called inside a render; the packages the runner cannot resolve mocked
     if (!got) return null;
-    return { kind: 'new:proposed-test', unit, file: path.relative(dir, at.file), runner: runner ?? 'unknown (vitest dialect)', dialect, cases: 1 /* the runner's count: one case holds every input */, closed: 0, usable: 0,
-      observed: { inputs: got.cases, drawn: drawn.length, instead: String(refusal?.reason ?? '').slice(0, 400), ...(got.packages ? { packages: got.packages } : {}) }, ...noteOf(), world: { asked: 0, stubs: 0, calls: 0, surfaces: [] }, text: untypedText(got.text, at.file, dialect === 'jest' && tsJestAt(candidate)) }; // (lane p-runner-fail) untypedText
+    return withAbsent(candidate, { kind: 'new:proposed-test', unit, file: path.relative(dir, at.file), runner: runner ?? 'unknown (vitest dialect)', dialect, cases: 1 /* the runner's count: one case holds every input */, closed: 0, usable: 0,
+      observed: { inputs: got.cases, drawn: drawn.length, instead: String(refusal?.reason ?? '').slice(0, 400), ...(got.packages ? { packages: got.packages } : {}) }, ...noteOf(), world: { asked: 0, stubs: 0, calls: 0, surfaces: [] }, text: untypedText(got.text, at.file, dialect === 'jest' && tsJestAt(candidate)) }); // (lane p-runner-fail) untypedText
   };
   const at = (t) => lines?.[t] ?? t;
   // (lane w9bg, design/w9bg-scripts.md) a unit of a script (a module that exports nothing, new-unit.mjs isScript): its
@@ -3360,7 +3387,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
       continue;
     }
     const { text, stubs, callers, location } = built;
-    const record = { kind: 'new:proposed-test', unit, ...(needsExport ? { needs: { export: { name: needsExport.name, edits: needsExport.edits } }, through: { callers: [], tried: needsExport.tried, refused: needsExport.refused, direct: true } } : {}), file: path.relative(dir, place.file), runner: runner ?? 'unknown (vitest dialect)', dialect, ...runRecord(run, dir, place.file, mocks), cases: kept.length, closed, usable: usable.length, drives: { cases: kept.filter((c) => c.drives?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.drives?.length ? c.handed?.calls ?? 0 : 0), 0) }, callbacks: { cases: kept.filter((c) => c.callbacks?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.handed?.callbackCalls ?? 0), 0), ...(kept.some((c) => c.callbackArgsRestated) ? { restated: kept.filter((c) => c.callbackArgsRestated).length } : {}) }, ...restatedNote(), statements: { listed: listed.length, reached: reached.size, lines: listed.map(at), missed: missed.map(at), unreached: unreached.map(at), ...named }, mutants: mutantsOf(kills, told?.summary), ...(scripted ? { script: { runs: cases.length, imported: place.importFrom } } : {}),
+    const record = withAbsent(candidate, { kind: 'new:proposed-test', unit, ...(needsExport ? { needs: { export: { name: needsExport.name, edits: needsExport.edits } }, through: { callers: [], tried: needsExport.tried, refused: needsExport.refused, direct: true } } : {}), file: path.relative(dir, place.file), runner: runner ?? 'unknown (vitest dialect)', dialect, ...runRecord(run, dir, place.file, mocks), cases: kept.length, closed, usable: usable.length, drives: { cases: kept.filter((c) => c.drives?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.drives?.length ? c.handed?.calls ?? 0 : 0), 0) }, callbacks: { cases: kept.filter((c) => c.callbacks?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.handed?.callbackCalls ?? 0), 0), ...(kept.some((c) => c.callbackArgsRestated) ? { restated: kept.filter((c) => c.callbackArgsRestated).length } : {}) }, ...restatedNote(), statements: { listed: listed.length, reached: reached.size, lines: listed.map(at), missed: missed.map(at), unreached: unreached.map(at), ...named }, mutants: mutantsOf(kills, told?.summary), ...(scripted ? { script: { runs: cases.length, imported: place.importFrom } } : {}),
       world: { asked, stubs: stubs.stubs, calls: stubs.calls ?? 0, surfaces: [...stubs.surfaces].sort(), ...(refusals.length ? { refused: [...new Set(refusals)].slice(0, 4) } : {}), ...(kept.some((c) => c.world?.graph?.load?.readOn) ? { readOn: kept.find((c) => c.world?.graph?.load?.readOn).world.graph.load.readOn } : {}), /* (lane w9dy2) a reach the draws' bound stopped before its first entries, read on by the writer */ ...(kept.some((c) => c.loads) ? { loads: [...new Set(kept.flatMap((c) => [...(c.loads ?? [])]))].sort(), bound: [...new Set(kept.flatMap((c) => [...(c.bound?.values() ?? [])].map((b) => b.expr)))].sort() } : {}) }, // (lane w9cq) the packages stubbed at load, the handles stated as bindings
       ...(callers ? { through: { callers: callers.map((c) => c.name), tried: through.tried, reaches: [...reached].map(at) } } : {}),
       ...searched, // (lane w3d) the reach search's summary: its targets, what the draws reached, the inputs tried and kept, its stop
@@ -3370,7 +3397,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
       ...(own || kept.some((c) => c.receiver) ? { receiver: receiverRecord(kept, own, receivers, ownReach ? unreached.map((t) => ({ line: at(t), reads: readsAt(candidate, reading, unit, at(t)) })) : null) } : {}),
       ...(header ? { environment: { kind: header.kind, from: header.from, docblock: true } } : {}), // (lane hs-test-environment) the kind the test states for itself, and where lean read it
       ...(kept.some((c) => c.unreadBindings?.length) ? { unreadBindings: [...new Map(kept.flatMap((c) => c.unreadBindings ?? []).map((b) => [`${b.entry}\u0000${b.at}`, b])).values()] } : {}), /* (lane m-speed, design/load-binding-readers.md) each load-time binding a world read set that a kept case's admission rests on: none of its readers ran in that case */
-      ...(location ? { location } : {}), /* (lane hs-own-location) the values printed as a place under the runner, and those under lean's run folder no place of the repository holds */ text };
+      ...(location ? { location } : {}), /* (lane hs-own-location) the values printed as a place under the runner, and those under lean's run folder no place of the repository holds */ text });
     // (lane m-speed, design/verdict-first.md) a unit whose share cut its mutant loop or its survivor search keeps its verdict
     // and test; the record names what the cut left: the statements no kill reached ('completed': no mutant run on it,
     // 'unseparated': its mutants ran, none killed), each one only a kill would have made 'witnessed', and the cases only a
