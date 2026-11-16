@@ -322,7 +322,9 @@ export function typedReading({ root, changes, project = true, wanted = null, ove
         return memo.get(abs);
       };
       const named = []; // each file's named units, read after every file's own-text units
-      for (const c of pending) {
+      const ordered = smallestReachFirst(pending, (c) => reachSizeOf(c, parent, head, by, all)); // (lane r3-outside) smallest reach first
+      memAt('order', { files: ordered.map((c) => c.rel) });
+      for (const c of ordered) {
         if (spent()) { got.set(c.rel, cutRow()); cut = true; continue; }
         if ((c.parent === null || c.head === null) && !addedReverts(c)) { got.set(c.rel, { equal: false, reason: c.parent === null ? 'added file: no parent emit' : 'deleted file: no head emit' }); continue; }
         // the files whose emit this file's change can reach
@@ -457,6 +459,28 @@ function ownFirst({ options, roots, list, decide = list, texts, root, cfg, out, 
       ...(c.units?.length || c.reverts ? { units } : {}) });
   }
   return pending;
+}
+
+// (lane r3-outside, design/typed-smallest-reach.md) the order a group's pending files are read in: by the size of the
+// importer closure each one's reading emits (the reach the loop below computes, computed the same way here), smallest
+// first, ties in the order they came. A file a thousand files import costs its reading minutes (n8n#42275:
+// data-table-proxy.service.ts, 1888 files, about 174 CPU s); read first, it spent the group's share and the files after
+// it were never read. A file whose reach cannot be told (no source file on a side, a file declaring globals: the
+// whole group) goes last. LEAN_BREAK=typed-smallest-reach: the order they came in, as before
+function reachSizeOf(c, parent, head, by, all) {
+  if (broken('w1f-closure')) return 1;
+  const sides = [parent.sourceFile(c.abs), head.sourceFile(c.abs)];
+  if ((c.parent === null ? sides.slice(1) : sides).some((sf) => !sf || declaresGlobals(sf))) return Infinity;
+  const reach = new Set([c.abs]);
+  const queue = [c.abs];
+  while (queue.length) for (const g of by) for (const imp of g.get(queue.shift()) ?? []) if (!reach.has(imp)) { reach.add(imp); queue.push(imp); }
+  return [...reach].filter((f) => all.has(f) || f === c.abs).length;
+}
+export function smallestReachFirst(pending, sizeOf) {
+  if (broken('typed-smallest-reach') || pending.length < 2) return pending;
+  const sized = pending.map((c, k) => ({ c, k, n: sizeOf(c) }));
+  sized.sort((a, b) => (a.n === b.n ? a.k - b.k : a.n < b.n ? -1 : 1));
+  return sized.map((x) => x.c);
 }
 
 // the sentence of a row the reading decided (a unit of a file whose emit differs: its own reading, `unit`)
