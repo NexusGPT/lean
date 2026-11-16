@@ -134,9 +134,9 @@ The closure, exactly: seeds are the function handles in the stated outcome (afte
 the arguments, the receiver and the callbacks, and in every request no drive made (what the unit itself handed the
 world). A drive is kept when its function is a seed, or is in what a kept drive returned or threw, or in a request a
 kept drive made. Everything else is dropped with its requests: the drives of functions only a bound value reaches,
-that is the admitted package's own methods and what their drives made or passed on. Not yet handled (open): a
-function of the unit that only a bound value holds (a callback the unit passed into the package, which keeps it); a
-check for it is in progress (machine 1 out/callback-closure-wip.diff), not in this commit.
+that is the admitted package's own methods and what their drives made or passed on. A function of the unit that
+only a bound value holds (a callback the unit passed into the package, which keeps it) is kept: its text is a piece of
+the unit's module text; the writer reaches it through the import (tests/new-unit-installed.mjs check 8).
 Case count on useSettingsForm: off 2 cases, on 1 case; each kills 24 of 24 mutants, so the one case is not weaker.
 
 The sandboxed child reads every link from a node_modules folder to its install (exec/run.mjs workerReads, linkHops): a

@@ -72,6 +72,22 @@ const u6 = runUnit('freshForm', 'v6.json');
 const said6 = JSON.stringify({ verdict: u6.v?.verdict ?? null, test: u6.test.slice(0, 400) });
 console.log(`fresh unit: ${said6}`);
 ok(u6.v && !/import \{ userSchema \}/.test(u6.test), `a value the unit builds on each call is no binding: none is imported for it (${said6})`);
+// (the record's closure) a callback the unit passes into the installed package, which keeps it inside the bound value and
+// nowhere else: the function is the unit's own code (its text is the unit's file's), so its drive stays in the record and
+// the written test reaches it through the binding's import
+put('node_modules/tinyreg2/package.json', JSON.stringify({ name: 'tinyreg2', main: 'index.js', types: 'index.d.ts' }));
+put('node_modules/tinyreg2/index.js', "exports.registry = () => { const fns = []; return { fns, add(fn) { fns.push(fn); return fns.length; }, size() { return fns.length; } }; };\n");
+put('node_modules/tinyreg2/index.d.ts', 'export declare function registry(): { fns: Array<(x: number) => number>; add(fn: (x: number) => number): number; size(): number };\n');
+put('src/regs.ts', "import { registry } from 'tinyreg2';\nexport const reg = registry();\n");
+put('src/track.ts', "import { reg } from './regs';\nexport function track(n: number): { reg: typeof reg; added: number } {\n  const scale = (x: number) => x * n + 1;\n  const added = reg.add(scale);\n  return { reg, added };\n}\n");
+const o8 = path.join(root, 'v8.json');
+spawnSync('node', [path.join(here, '..', 'check.mjs'), '--parent', path.join(root, 'src/graph-parent.ts'), '--candidate', path.join(root, 'src/track.ts'), '--unit', 'track', '--n', '10', '--seed', '1', '--dafny-seconds', '5', '--out', o8], { env, cwd: root, encoding: 'utf8', maxBuffer: 1 << 26, timeout: 600000 });
+let v8 = null; try { v8 = JSON.parse(fs.readFileSync(o8, 'utf8')); } catch { v8 = null; }
+const pt8 = (v8?.certificate?.newUnit?.records ?? []).find((y) => y.kind === 'new:proposed-test') ?? {};
+const test8 = String(pt8.text ?? '');
+const said8 = JSON.stringify({ verdict: v8?.verdict ?? null, drives: pt8.drives ?? null, mutants: pt8.mutants && { planted: pt8.mutants.planted, killed: pt8.mutants.killed }, test: test8.slice(0, 700) });
+console.log(`callback unit: ${said8}`);
+ok(/import \{ reg \} from/.test(test8) && /reg\.fns\[0\]\(/.test(test8) && pt8.mutants?.planted > 0 && pt8.mutants.killed === pt8.mutants.planted, `a callback the unit passed into the package, which only the bound value holds, is still driven: the test reaches it through the import (${said8})`);
 fs.rmSync(root, { recursive: true, force: true });
 if (failed) { console.log(`new-unit-installed: ${failed} check(s) failed`); process.exit(1); }
-console.log('new-unit-installed: 7 checks pass');
+console.log('new-unit-installed: 8 checks pass');

@@ -847,7 +847,8 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
     if (compiled.wrapper) noteWorld(env, 'loader', '__dirname', 'load', 'repository');
     noteGuards(abs, activeReading, virtualFiles.has(abs) ? null : env.environmentDid); // (lane w9dl) a compiled file's guards on this load's record
     const absent = absentExports.get(path.resolve(abs)); // (lane p-reach-load) the names its importers bind that it lacks, under a runner that links by property
-    const mod = new vm.SourceTextModule(absent ? `${compiled.js}\n${[...absent].map((n) => `export var ${n};`).join('\n')}\n` : compiled.js, {
+    const leanJs = absent ? `${compiled.js}\n${[...absent].map((n) => `export var ${n};`).join('\n')}\n` : compiled.js;
+    const mod = new vm.SourceTextModule(leanJs, {
       context: host.ctx, identifier: abs, ...(absent ? {} : codeCacheOf(compiled)), // (lane hs-pre-unit) V8's code cache of the module's text from its first load
       initializeImportMeta(meta) {
         meta.url = pathToFileURL(abs).href;
@@ -870,6 +871,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
       },
     });
     mod.leanCallbacks = callbacks; Object.defineProperty(mod, 'leanSource', { get: () => compiled.sf, configurable: true, enumerable: true }); mod.leanUnitSlot = compiled.unitSlot; mod.leanAwaitFlag = compiled.awaitFlag; mod.leanCommonJs = compiled.commonjs; if (!absent) keepCodeCache(compiled, mod);
+    mod.leanJs = leanJs; // (m-hard-ask) the module's text, as Function.prototype.toString reads its functions (caseRecord)
     cache.set(abs, mod); return mod;
   }
   async function link(specifier, referencing) {
@@ -1008,6 +1010,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
     const loadTrace = env.trace.slice(environmentMark); // (lane w9dj) the module's own load, past the environment's install
     const out = { exports: { ...mod.namespace, __lean_units: typeof slot === 'function' ? slot() : slot }, fakes: [...fakeNames], real: [...realNames], loadTrace, decorated: env.decorated ?? null, graph: [...cache.keys()], links, kinds, environmentEntries: environmentMark, runner, held: () => heldBindings(cache), modelled: loadTrace.filter((t) => env.fakeModels?.byPath.get(t.path)).map((t) => t.path), /* (lane w9cq) read off the models' memo of the load's own lookups: env.modelOf would make a model the load never made */ loadAnswers: env.loadAnswers ?? [], heldGlobals: [...heldGlobals], ...(body ? { body } : {}) };
     Object.defineProperty(out, 'repoModules', { value: () => [...cache].filter(([f]) => path.resolve(f) !== path.resolve(file) && !/[\\/]node_modules[\\/]/.test(f)), enumerable: false }); // (lane m-hard-ask, design/new-unit-installed.md) boundOutcome
+    Object.defineProperty(out, 'unitText', { value: () => { for (const [f, m] of cache) if (path.resolve(f) === path.resolve(file)) return m.leanJs ?? null; return null; }, enumerable: false });
     if (mod.leanCallbacks) (env.callbackUnits ??= new Map()).set(out.exports, mod.leanCallbacks);
     // (lane hs-load-closers-2, design/hs-load-closers-2-call-links.md) every package the loader has linked by name so far,
     // read after a call: a module the call imports dynamically links its packages then (importModuleDynamically, link)
@@ -1498,7 +1501,7 @@ function boundOutcome(env, raw, rendered) {
   const walk = (v, at, depth, seen) => {
     if (!v || (typeof v !== 'object' && typeof v !== 'function') || seen.has(v) || depth > 4) return;
     seen.add(v);
-    const b = byValue.get(v); if (b) { found.push({ at, ...b }); return; }
+    const b = byValue.get(v); if (b) { found.push({ at, ...b, value: v }); return; }
     if (typeof v !== 'object' || !plain(v)) return;
     let keys; try { keys = Array.isArray(v) ? [...v.keys()] : Object.keys(v); } catch { return; }
     for (const k of keys) { let d; try { d = Object.getOwnPropertyDescriptor(v, k); } catch { continue; } if (d && Object.hasOwn(d, 'value')) walk(d.value, [...at, k], depth + 1, seen); }
@@ -1509,11 +1512,11 @@ function boundOutcome(env, raw, rendered) {
   let out = copy(rendered); const realBound = [];
   for (const f of found) {
     const key = `binding:${f.name}@${f.file}`;
-    if (!f.at.length) { out = { $fake: key }; realBound.push({ key, file: f.file, name: f.name }); continue; }
+    if (!f.at.length) { out = { $fake: key }; realBound.push({ key, file: f.file, name: f.name, value: f.value, at: [] }); continue; }
     let at = out; for (const k of f.at.slice(0, -1)) at = at && typeof at === 'object' ? at[k] : undefined;
     const last = f.at[f.at.length - 1];
     if (!at || typeof at !== 'object' || !Object.hasOwn(at, last)) continue;
-    at[last] = { $fake: key }; realBound.push({ key, file: f.file, name: f.name });
+    at[last] = { $fake: key }; realBound.push({ key, file: f.file, name: f.name, value: f.value, at: f.at });
   }
   return realBound.length ? { returned: out, realBound } : null;
 }
@@ -1532,6 +1535,12 @@ function caseRecord(call) {
   const byDrive = (p) => (typeof p === 'string' ? /^drive#(\d+)/.exec(p)?.[1] ?? null : null);
   const reqs = [...(Array.isArray(rec.world?.trace) ? rec.world.trace : []), ...(Array.isArray(rec.world?.answers) ? rec.world.answers : [])];
   const reach = fnIds([b.returned, rec.args, rec.receiver, rec.callbacks], new Set());
+  // a function the unit's own file defines is the unit's wherever it sits (a callback the unit passed into the package,
+  // which the package keeps in the bound value): its text is a piece of the unit's module text
+  const unitText = env.lastLoad?.unitText?.() ?? null;
+  const boundFns = []; // where in a bound value such a function sits: the test reaches it through the binding's import
+  const routeIn = (root, fn) => { const seen = new Set(), queue = [[root, []]]; for (let qi = 0; qi < queue.length && seen.size < 5000; qi++) { const [v, at] = queue[qi]; if (v === fn) return at; if (!v || typeof v !== 'object' || seen.has(v) || at.length > 6) continue; seen.add(v); let keys; try { keys = Array.isArray(v) ? [...v.keys()] : Object.keys(v); } catch { continue; } for (const k of keys) { let d; try { d = Object.getOwnPropertyDescriptor(v, k); } catch { continue; } if (d && Object.hasOwn(d, 'value')) queue.push([d.value, [...at, k]]); } } return null; };
+  if (unitText) for (const d of rec.drives ?? []) { const k = idOf(d); if (k === undefined || reach.has(k)) continue; const fn = escapeEntry(env, Number(k))?.fn; let t = null; try { t = typeof fn === 'function' ? Function.prototype.toString.call(fn) : null; } catch { t = null; } if (!(t && t.length > 8 && !/\{ \[native code\] \}$/.test(t) && unitText.includes(t))) continue; reach.add(k); for (const rb of b.realBound) { const at = routeIn(rb.value, fn); if (at && at.length) { boundFns.push({ fn: `#${k}`, key: rb.key, at, route: [...rb.at, ...at] }); break; } } }
   for (const t of reqs) if (byDrive(t?.path) === null) fnIds([t.args, t.returns, t.answer], reach);
   for (let grew = true; grew;) {
     grew = false; const before = reach.size;
@@ -1542,7 +1551,7 @@ function caseRecord(call) {
   const drives = (rec.drives ?? []).filter((d) => { const k = idOf(d); return k === undefined || reach.has(k); });
   const ours = (p) => { const k = byDrive(p); return k === null || reach.has(k); };
   const world = rec.world ? { ...rec.world, ...(Array.isArray(rec.world.trace) ? { trace: rec.world.trace.filter((t) => ours(t.path)) } : {}), ...(Array.isArray(rec.world.answers) ? { answers: rec.world.answers.filter((a) => ours(a?.path)) } : {}), ...(Array.isArray(rec.world.driveSpans) ? { driveSpans: rec.world.driveSpans.filter((x) => { const k = /^#(\d+)/.exec(x?.fn ?? '')?.[1]; return k === undefined || reach.has(k); }) } : {}) } : rec.world;
-  return { ...rec, outcome: { ...rec.outcome, returned: b.returned }, realBound: b.realBound, ...(rec.drives ? { drives } : {}), ...(rec.world ? { world } : {}) };
+  return { ...rec, outcome: { ...rec.outcome, returned: b.returned }, realBound: b.realBound.map(({ value, at, ...x }) => x), ...(boundFns.length ? { boundFns } : {}), ...(rec.drives ? { drives } : {}), ...(rec.world ? { world } : {}) };
 }
 function caseRecordOf({ i, step, shown, env, observation, decl, threw, thenable, sync, world, answers, graph, requests, callbacks }) {
   // (lane w9do) what this input's own load answered that a test restates at load, and what closed its load stubs: each
