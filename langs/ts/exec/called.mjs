@@ -20,6 +20,8 @@ const tables = new Map();  // absolute file -> { src, byKey: Map(site key -> { c
 // stand-in that lacks what the unit calls
 export const compiledSource = (abs) => sources.get(abs);
 export const testStandIns = new Map();
+// the program files' texts as loaded, read-only (exec/bridge.mjs programWrites)
+export const programSources = () => sources;
 export function noteSource(abs, src) { if (sources.get(abs) !== src) { sources.set(abs, src); tables.delete(abs); } }
 
 const strip = (e) => { while (e && (ts.isParenthesizedExpression(e) || ts.isNonNullExpression(e) || ts.isAsExpression(e) || ts.isTypeAssertionExpression?.(e) || ts.isSatisfiesExpression?.(e))) e = e.expression; return e; };

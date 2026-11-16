@@ -750,7 +750,7 @@ const logOnce = (m, k, v) => { if (!m.has(k)) m.set(k, v); };
 // and is not guarded; filling it is (fill).
 export const ALLOCATION_BOUND = 10000000;
 const ALLOCATION_GUARD = `(() => { const stop = globalThis.__leanAllocationStop, L = ${ALLOCATION_BOUND};
-  const put = (o, k, f) => Object.defineProperty(o, k, { value: f, writable: true, configurable: true, enumerable: false });
+  const mark = Symbol.for('lean.allocationGuard'); const put = (o, k, f) => { if (globalThis.__leanAllocationOnce && o[k] && o[k][mark]) return; Object.defineProperty(o, k, { value: f, writable: true, configurable: true, enumerable: false }); };
   const from = Array.from; put(Array, 'from', { from(a, ...r) { if (a != null && typeof a === 'object' && typeof a[Symbol.iterator] !== 'function' && Number(a.length) > L) stop('Array.from', Number(a.length)); return from.call(this, a, ...r); } }.from);
   const fill = Array.prototype.fill; put(Array.prototype, 'fill', { fill(...a) { if (this != null && Number(this.length) > L) stop('Array.prototype.fill', Number(this.length)); return fill.apply(this, a); } }.fill);
   const repeat = String.prototype.repeat; put(String.prototype, 'repeat', { repeat(c) { const n = String(this).length * Number(c); if (n > L) stop('String.prototype.repeat', n); return repeat.call(this, c); } }.repeat);
@@ -758,6 +758,27 @@ const ALLOCATION_GUARD = `(() => { const stop = globalThis.__leanAllocationStop,
   const AB = ArrayBuffer; globalThis.ArrayBuffer = new Proxy(AB, { construct(t, a, nt) { if (Number(a[0]) > L) stop('ArrayBuffer', Number(a[0])); return Reflect.construct(t, a, nt); } });
   for (const k of ['Int8Array', 'Uint8Array', 'Uint8ClampedArray', 'Int16Array', 'Uint16Array', 'Int32Array', 'Uint32Array', 'Float32Array', 'Float64Array', 'BigInt64Array', 'BigUint64Array']) { const C = globalThis[k]; if (typeof C !== 'function') continue; globalThis[k] = new Proxy(C, { construct(t, a, nt) { if (typeof a[0] === 'number' && a[0] > L) stop(k, a[0]); return Reflect.construct(t, a, nt); } }); }
 })()`;
+// (lane m-speed, design/allocation-guard-once.md) the context's global hands the unit the HOST's own Array and String
+// (the sandbox global's members above), so ALLOCATION_GUARD run in each new context wrapped the previous context's
+// wrapper: after N loads Array.from, Array.prototype.fill, String.prototype.repeat, padStart and padEnd were chains of N
+// closures, each holding its context alive (a runner child of 756 loads at 10 GB; sampleDirectional 653 contexts, 4.3 GB),
+// and every call walked the chain. Those five are guarded once, here, from host code: the wrapper holds no context, and
+// its stop is one host function holding no state of any run, so the throw lands in whichever run is calling (the bound
+// is the same for every run). Each context's guard leaves a method already holding the mark as it is, and still wraps
+// its own intrinsics (ArrayBuffer, the typed arrays), which die with it. LEAN_BREAK=allocation-guard-once: each context
+// wraps them again, as before
+const ALLOCATION_MARK = Symbol.for('lean.allocationGuard');
+const allocationStop = (what, n) => { throw new BudgetError(`an allocation of ${n} by ${what}, past the bound of ${ALLOCATION_BOUND}`); };
+let hostGuarded = false;
+function guardHostBuiltins() {
+  if (hostGuarded) return; hostGuarded = true; const L = ALLOCATION_BOUND;
+  const put = (o, k, f) => { if (o[k] && o[k][ALLOCATION_MARK]) return; Object.defineProperty(f, ALLOCATION_MARK, { value: true }); Object.defineProperty(o, k, { value: f, writable: true, configurable: true, enumerable: false }); };
+  const from = Array.from; put(Array, 'from', { from(a, ...r) { if (a != null && typeof a === 'object' && typeof a[Symbol.iterator] !== 'function' && Number(a.length) > L) allocationStop('Array.from', Number(a.length)); return from.call(this, a, ...r); } }.from);
+  const fill = Array.prototype.fill; put(Array.prototype, 'fill', { fill(...a) { if (this != null && Number(this.length) > L) allocationStop('Array.prototype.fill', Number(this.length)); return fill.apply(this, a); } }.fill);
+  const repeat = String.prototype.repeat; put(String.prototype, 'repeat', { repeat(c) { const n = String(this).length * Number(c); if (n > L) allocationStop('String.prototype.repeat', n); return repeat.call(this, c); } }.repeat);
+  for (const k of ['padStart', 'padEnd']) { const f = String.prototype[k]; put(String.prototype, k, { [k](n, ...r) { if (Number(n) > L) allocationStop('String.prototype.' + k, Number(n)); return f.call(this, n, ...r); } }[k]); }
+}
+export const hostGuardedForTests = () => hostGuarded; // tests/allocation-guard-once.mjs
 const BUDGET_STOP = /^budget: (?:more than \d+ environment operations|an allocation of \d+ by \S+, past the bound of \d+)$/; // (design/budget-input.md) the environment's count (fake.mjs TRACE_GUARD) as an observation's harness words
 const harnessStop = (e) => e instanceof BudgetError || isTimeout(e) || e instanceof Suspended || e instanceof RenderLoop || e instanceof CallTimeout;
 // a useContext read: the value of the nearest provider element of that context above the frame in the rendered tree;
@@ -1111,6 +1132,29 @@ function nodeTimer(env, id, clear) {
   return h;
 }
 
+// ----- (lane m-tail-proof, design/run-held-standins.md) the graph a load met: the files it loaded and what it held -----
+// Per importing file: the files of the repository it loaded (a relative import, a mapped alias) and the bare specifiers
+// the environment answered (a handle, a library fake, a decorated package), so the module test stands in for exactly the
+// modules lean's run held where the unit's graph meets them. LEAN_BREAK=run-held-standins: nothing noted
+function loadedEdge(env, from, file, exports) {
+  if (!broken('run-held-standins')) { const g = (env.loadGraph ??= { files: new Map(), held: new Map() }); const s = g.files.get(from) ?? new Set(); g.files.set(from, s.add(path.resolve(file))); }
+  return exports;
+}
+function heldEdge(env, from, spec) {
+  if (broken('run-held-standins')) return;
+  const g = (env.loadGraph ??= { files: new Map(), held: new Map() }); const s = g.held.get(from) ?? new Set(); g.held.set(from, s.add(spec));
+}
+// the held specifiers the graph from `start` meets, each with the files that import it: [[spec, [file...]]...]
+export function heldFrom(env, start) {
+  const g = env.loadGraph; if (!g) return [];
+  const seen = new Set([path.resolve(start)]), queue = [path.resolve(start)], out = new Map();
+  while (queue.length) {
+    const f = queue.shift();
+    for (const spec of g.held.get(f) ?? []) (out.get(spec) ?? out.set(spec, new Set()).get(spec)).add(f);
+    for (const t of g.files.get(f) ?? []) if (!seen.has(t)) { seen.add(t); queue.push(t); }
+  }
+  return [...out].map(([spec, files]) => [spec, [...files]]);
+}
 export function sandbox(env, root) {
   const sideAlias = new Map(); // (lane w9g11) real abs -> this side's copy, set when the side's entry loads
   const aliased = (f) => (f ? sideAlias.get(path.resolve(f)) ?? f : f);
@@ -1221,7 +1265,7 @@ export function sandbox(env, root) {
   g.__lean_s = (pos, pair, file) => { const i = Array.isArray(pair) && typeof pair[1] === 'function' ? env.setterIndex?.get(pair[1]) : undefined; if (i !== undefined) { const holder = env.hookFrame ?? env; (holder.statePos ??= new Map()).set(`${file}:${pos}`, i); } return pair; };
   const ctx = vm.createContext(g);
   env.realm = vm.runInContext('({ Array: [].constructor, Object: ({}).constructor })', ctx);
-  if (!broken('allocation-bound')) { g.__leanAllocationStop = (what, n) => { throw new BudgetError(`an allocation of ${n} by ${what}, past the bound of ${ALLOCATION_BOUND}`); }; vm.runInContext(ALLOCATION_GUARD, ctx); } // (design/allocation-bound.md)
+  if (!broken('allocation-bound')) { const once = !broken('allocation-guard-once'); if (once) guardHostBuiltins(); g.__leanAllocationOnce = once; g.__leanAllocationStop = once ? allocationStop : (what, n) => { throw new BudgetError(`an allocation of ${n} by ${what}, past the bound of ${ALLOCATION_BOUND}`); }; vm.runInContext(ALLOCATION_GUARD, ctx); } // (design/allocation-bound.md)
   bindRealm(vm.runInContext('Function.prototype', ctx), env); // a function this side's code made is this side's: its handle is numbered on this environment (fake.mjs escapeHandle) // the context's own intrinsics: an array literal in the unit uses them, not the host's Array; patched while a recording window is open
   env.ctx = ctx; // a unit call runs under this context's watchdog (guardedCall): a synchronous loop that never ends is a timeout, never a hang or a native crash
   // a module is inside the package root only when its real path is the root's real path or starts with it and a separator:
@@ -1348,7 +1392,7 @@ export function sandbox(env, root) {
         if (r && /\.json$/i.test(r) && insideRoot(r)) { try { return JSON.parse(fs.readFileSync(r, 'utf8')); } catch { return env.module(spec); } } // a .json outside the root falls through to the fake below
         if (r && !/\.json$/i.test(r) && insideRoot(r)) {
           if (broken('relative-unloadable')) return load(r);
-          if (loadOrEnvironment(spec, r, out)) return out.exports;
+          if (loadOrEnvironment(spec, r, out)) return loadedEdge(env, abs, r, out.exports);
         }
         return env.module(spec);
       }
@@ -1357,7 +1401,8 @@ export function sandbox(env, root) {
       const mapped = repositoryModule(abs, spec, insideRoot, env.environment); // the repository's own map (a `paths` alias, a package.json `imports` entry, the test configuration's alias) to a file of the repository is code, loaded like a relative import (exec/repo-map.mjs; lanes w9cp, w9cy)
       if (mapped?.reason) (env.repositoryRows ??= new Map()).set(`module:${spec}`, { module: spec, faked: mapped.reason });
       if (mapped?.file && mapped.via !== 'paths' && mapped.via !== 'imports') { env.environmentDid?.aliased.add(spec); testStandIns.set(spec, path.relative(root || path.dirname(mapped.file), mapped.file)); } // (lane m-hard-survivors) the stand-in's file, for the record // (lane w9cy) an alias the test configuration declares
-      if (mapped?.file && loadOrEnvironment(spec, aliased(mapped.file), out)) return out.exports; // (lane w9g11) an alias to the side's module reads the side's copy
+      if (mapped?.file && loadOrEnvironment(spec, aliased(mapped.file), out)) return loadedEdge(env, abs, aliased(mapped.file), out.exports); // (lane w9g11) an alias to the side's module reads the side's copy
+      heldEdge(env, abs, spec); // (lane m-tail-proof, design/run-held-standins.md) a bare specifier the environment answers: held
       return decoratedModule(env, spec) ?? env.module(spec); // packages, builtins, aliases that leave the package or resolve to nothing the tree holds: the environment (a package of the decorator table answers its listed exports by their rows)
     };
     // CommonJS gives __filename and __dirname; a script that declares its own gets them under other names
@@ -1856,8 +1901,15 @@ async function warmCompile(side, root) {
   coldLoads.set(key, paid);
   return paid;
 }
+// (lane r3-late, design/late-after-run.md) a process that hosts unit runs (the lane B worker, the new-unit child) and has
+// ended one: an error that escapes after it (a dangling promise of the unit's, or of lean's own code around it) is that
+// unit's, kept and handed back with its result (takeAfterRunErrors), never the side's crash. A process that ran no unit
+// (an importer, the command's own load) exits as before. LEAN_BREAK=late-after-run: exit 1, as before
+let unitsRan = 0;
+const afterRunErrors = [];
+export const takeAfterRunErrors = () => afterRunErrors.splice(0);
 let runsInFlight = 0; // unit runs in this process (runPairInProcess): an error that escapes one of them is the unit's
-const lateHook = (kind) => (e) => { if (runsInFlight > 0) { lateErrors.push(String(e && e.message || e)); return; } process.stderr.write(`lean: ${kind} outside a unit run: ${e && e.stack ? e.stack : String(e)}\n`); process.exit(1); }; // outside a run the error is the importing script's own: printed, exit 1, never swallowed
+const lateHook = (kind) => (e) => { if (runsInFlight > 0) { lateErrors.push(String(e && e.message || e)); return; } if (unitsRan > 0 && !broken('late-after-run')) { const m = `${kind} after the unit's run: ${e && e.stack ? String(e.stack).split('\n').slice(0, 3).join(' | ') : String(e)}`.slice(0, 400); afterRunErrors.push(m); process.stderr.write(`lean: ${m} (kept as the unit's late error)\n`); return; } process.stderr.write(`lean: ${kind} outside a unit run: ${e && e.stack ? e.stack : String(e)}\n`); process.exit(1); }; // outside a run the error is the importing script's own: printed, exit 1, never swallowed
 if (!globalThis.__leanLateHooks) { globalThis.__leanLateHooks = true; process.on('unhandledRejection', lateHook('unhandled rejection')); process.on('uncaughtException', lateHook('uncaught exception')); }
 export async function observe(side, spec, args, ms) {
   try { return await observeWindow(side, spec, args, ms); }
@@ -2500,7 +2552,10 @@ export async function runPair(opts) {
     child.on('error', (e) => end({ verdict: 'ASK', unit: opts.unit, reason: `harness: the lane B worker failed to start: ${String(e && e.message).slice(0, 200)}` }));
     // (lane da-speed) settled at 'close', after the IPC channel has given up every message: a parent busy with another
     // unit's work in-process (pr.mjs's pool) read the child's exit before its verdict, and the unit was ASK 'exited before a verdict'
-    child.on(broken('da-speed-unit-pool') ? 'exit' : 'close', (code, signal) => end({ verdict: 'ASK', unit: opts.unit, reason: `harness: the lane B worker exited (${signal ?? `code ${code}`}) before a verdict; pending: ${crumbOf(last)}${lastWords(said)}` }));
+    // (lane m-speed, design/memory-stop.md) a worker the engine stopped at its heap limit (SIGABRT with V8's 'Allocation failed
+    // - JavaScript heap out of memory') is named so, never an exit before a verdict. LEAN_BREAK=memory-stop: as before
+    const memoryWords = (signal) => (!broken('memory-stop') && signal === 'SIGABRT' && /Allocation failed - JavaScript heap out of memory/.test(said) ? `stopped on memory: the lane B worker passed its heap limit (${(said.split('\n').find((l) => /FATAL ERROR/.test(l)) ?? '').trim().slice(0, 200)}); pending: ${crumbOf(last)}` : null);
+    child.on(broken('da-speed-unit-pool') ? 'exit' : 'close', (code, signal) => end({ verdict: 'ASK', unit: opts.unit, reason: memoryWords(signal) ?? `harness: the lane B worker exited (${signal ?? `code ${code}`}) before a verdict; pending: ${crumbOf(last)}${lastWords(said)}` }));
     child.send({ opts: { ...rest, unitSeconds: broken('worker-unit-seconds') ? undefined : seconds, boundSeconds: seconds, sandboxList: undefined, ...(box.spawn ? { sandboxSpawn: box.spawn } : {}) } }); // unitSeconds: the unit's seconds the shares inside the worker are taken of (the lead, 2026-11-04: before, the worker read the 120 s default whatever --unit-seconds said; LEAN_BREAK=worker-unit-seconds); boundSeconds: the unit's CPU bound this parent enforces, for the stages that take a share of it (programs.mjs maxCpuMs)
   });
   return unitSlot ? unitSlot.away(run) : run; // the worker is forked already: the slot is free while it runs
@@ -2511,8 +2566,8 @@ export async function runPair(opts) {
 // escape after it returned (a fire-and-forget promise that rejects) is the unit's, a late-error record, as in a paired run;
 // before, the child's late hooks took it for lean's own and exited 1 (`candidate runner exited 1: `, n8n#41805's
 // recover, whose swapped await left the recovery promise unawaited). LEAN_BREAK=w9bb-runner-late-errors: not counted
-export async function inUnitRun(f) { const on = !broken('w9bb-runner-late-errors'); if (on) runsInFlight++; try { return await f(); } finally { if (on) runsInFlight--; } }
-export async function runPairInProcess(opts) { runsInFlight++; let r = null; traceStart(); try { return r = await runPairInFlight(opts); } finally { runsInFlight--; traceEnd(opts.unit, r?.verdict ?? null); } } // a unit run in flight: the late hooks record what escapes it
+export async function inUnitRun(f) { const on = !broken('w9bb-runner-late-errors'); if (on) runsInFlight++; try { return await f(); } finally { if (on) runsInFlight--; unitsRan++; } }
+export async function runPairInProcess(opts) { runsInFlight++; let r = null; traceStart(); try { return r = await runPairInFlight(opts); } finally { runsInFlight--; unitsRan++; traceEnd(opts.unit, r?.verdict ?? null); } } // a unit run in flight: the late hooks record what escapes it
 async function runPairInFlight(opts) {
   readLoadFactor();
   realPaths.clear(); relatives.clear(); // (lane hs-unit-load) the loader's disk answers are one unit run's
@@ -2675,6 +2730,7 @@ function classStatics(getters, exportsObj, read) {
 async function observeModule(side, i, seed, ms, root) {
   await warmCompile(side, root); // the import graph compiled once, outside this input's bound
   const env = new Environment(seed * 7919 + i); env.wholeLoad = true; // (design/load-trace-guard.md) the observation is the load: the load's own count guard
+  env.loadCoercions = []; // (lane m-tail-proof, design/load-coercions.md) the handles the load coerced, with lean's primitive
   const box = sandbox(env, root);
   const marks = []; let bindings = null;
   env.siteState.enter = (f, index, b) => { if (f !== side.file) return; marks.push({ index, trace: env.trace.length, pending: env.pending.length }); if (b) bindings = b; };
@@ -2701,7 +2757,7 @@ async function observeModule(side, i, seed, ms, root) {
   const exported = exportsObj && (typeof exportsObj === 'object' || typeof exportsObj === 'function') ? Object.fromEntries(Object.keys(exportsObj).filter((k) => !k.startsWith('__lean')).sort().map((k) => [k, read(() => exportsObj[k])])) : null;
   const statics = classStatics(getters, exportsObj, read);
   env.trace.length = trace.length; // a getter of an export (a re-export reads the other module) is the harness's read, never the module's request
-  return Object.defineProperty({ outcome, trace, pending, bindings: values, exports: exported, ...(statics ? { statics } : {}) }, 'marks', { value: marks });
+  return Object.defineProperties({ outcome, trace, pending, bindings: values, exports: exported, ...(statics ? { statics } : {}) }, { marks: { value: marks }, held: { value: heldFrom(env, side.file) }, coerced: { value: env.loadCoercions.slice() } });
 }
 // the statement of a side for the k-th record of a list the marks count (trace, pending): the last statement entered before it
 const markedStatement = (side, obs, list, k) => { let at = null; for (const m of obs.marks ?? []) if (m[list] <= k) at = m.index; else break; return side.statements.find((s) => s.index === at) ?? null; };
@@ -2904,10 +2960,12 @@ async function newModuleUnit(opts) {
   const side = moduleSideOf(candidate);
   const bound = { n, seed, ms, observation: 'the module\'s evaluation alone: its outcome, the requests in init order, the work it armed (never fired)', inputs: 'input i seeds the environment (the clock, random); while a module loads the world answers with handles', statements: { candidate: side.statements.length } };
   const base = { candidateOnly: true, unit, file: candidate };
-  let faults = 0, exportKeys = null; const faultExamples = [], shapes = new Map();
+  let faults = 0, exportKeys = null, coerced = null; const faultExamples = [], shapes = new Map(), held = new Map();
   for (let i = 0; i < n; i++) {
     step('module', i);
     const o = await observeModule(side, i, seed, ms, root);
+    for (const [spec, files] of o.held ?? []) for (const f of files) (held.get(spec) ?? held.set(spec, new Set()).get(spec)).add(f);
+    if (coerced === null && !o.harness) coerced = o.coerced ?? []; // the first evaluation's: the test loads the module once
     if (i === 0) bound.coldLoad = { candidate: coldLoadOf(side) };
     if (!o.harness && o.exports && exportKeys === null) exportKeys = Object.keys(o.exports);
     if (o.harness) return { ...base, verdict: 'ASK', loaded: i > 0, inputs: i, faults, reason: `input ${i}: candidate ${o.harness}`, bound };
@@ -2918,7 +2976,7 @@ async function newModuleUnit(opts) {
   if (broken('hs-new-module')) return { ...base, verdict: 'NEW', loaded: true, inputs: n, seed, fakes: [], faults, faultExamples, traceShape: [...shapes.values()], bound };
   // (lane hs-new-code) the module's own test for the repository's runner (new-test.mjs writeModuleTest), or why none
   let test = null;
-  try { test = (await import('./new-test.mjs')).writeModuleTest({ candidate, sourceName: opts.sourceName ?? null, exports: exportKeys ?? [], faults, inputs: n }); }
+  try { test = (await import('./new-test.mjs')).writeModuleTest({ candidate, sourceName: opts.sourceName ?? null, exports: exportKeys ?? [], faults, inputs: n, held: broken('run-held-standins') ? null : [...held].map(([spec, files]) => [spec, [...files]]), coerced: coerced ?? [] }); }
   catch (e) { test = { kind: 'new:coverage', phase: 'test', reason: `the module test writer failed: ${String(e?.message ?? e).slice(0, 200)}` }; }
   return { ...base, verdict: 'NEW', loaded: true, inputs: n, seed, fakes: [], faults, faultExamples, traceShape: [...shapes.values()], bound, records: [moduleRecord(n, faults, faultExamples, shapes, exportKeys), ...(test ? [test] : [])] };
 }

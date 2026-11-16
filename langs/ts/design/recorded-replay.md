@@ -58,7 +58,11 @@ One form, one reader, every place that draws a unit's calls.
   receiver takes its earlier calls in order (run.mjs recordedReceiver). The unit is then called on that receiver in
   place of pickUnit's proxy.
 
-- **Lean's own observation, for new units.** With no recorded call of the unit in the file, a new unit runs lean's own
+- **Lean's own observation, for new units (opt-in since 2026-11-16, `LEAN_NEW_UNIT_OBSERVE=1`).** On six real new units
+  it recorded 0 calls. The tests that ran never loaded the unit's real module: a faked workspace package, a test that
+  starts a real binary, a runner condition. It cost a quarter of the unit's seconds, so it is off by default. It may come
+  back inside the second attempt, which loads real code.
+  Before that change: With no recorded call of the unit in the file, a new unit runs lean's own
   observation of the tests that reach its module (observed.mjs observeCalls), as the pair path's late phase does. It runs
   in a quarter of the unit's seconds, and its calls are read as recorded ones. The child hands observeCalls its loader and
   runTests: there the entry's module cycle is still evaluating, and a dynamic import of one of its modules waits for ever.
