@@ -2341,6 +2341,16 @@ function firstDifference(a, b, at = '') {
 let unitShare = null;
 export function setUnitShare(seconds) { unitShare = seconds == null || broken('verdict-first') ? null : { ms: seconds * 1000, start: cpuMs() }; }
 const killBound = () => (unitShare === null ? KILL_MS : Math.min(KILL_MS, Math.max(0, unitShare.ms - (cpuMs() - unitShare.start))));
+// (lane m-hard-ask, design/new-unit-installed.md) the mutant loop's clock: with `loadsApart` the bound counts the CPU time
+// outside the module loads the replays make (a mutant's fresh environment loads the graph again: load time, not the
+// mutant's run); the unit's share bounds the whole, loads included. Exported for tests/mutant-loop-clock.mjs, which drives
+// it with loads of a fixed CPU cost and a lowered bound
+export function mutantLoopClock(clock, bound, { loadsApart = true, share = null } = {}) {
+  let loadMs = 0;
+  const timedLoad = (load) => (loadsApart ? async (...a) => { const t = cpuMs(); try { return await load(...a); } finally { loadMs += cpuMs() - t; } } : load);
+  const over = () => { if (!loadsApart) return clock.over(); if (share !== null && cpuMs() - share.start > share.ms) return 'bound'; if (clock.spent() - loadMs > bound) return 'bound'; const o = clock.over(); return o === 'wall guard' ? o : null; };
+  return { timedLoad, over, loadMs: () => loadMs };
+}
 async function killsOf({ candidate, unit, spec, cases, seed, ms, load, project, handedParams = null, scripted = false, literal = null }) {
   if (broken('new-test-mutants') || !load) return null;
   const bound = killBound(); if (bound <= 0) return { planted: [], budget: `mutants not scored: budget (the unit's share of ${Math.round(unitShare.ms / 1000)} s CPU was spent before its mutants)` };
@@ -2355,10 +2365,8 @@ async function killsOf({ candidate, unit, spec, cases, seed, ms, load, project, 
   // packages read from the install and the repository's workspace sources included: that is load time, not the mutant's
   // own run, so the loop's bound counts the CPU time outside those loads. The unit's share (batch 7) still bounds the
   // unit as a whole, loads included. LEAN_BREAK=new-unit-installed: the loads count, as before
-  let loadMs = 0;
-  const loadsApart = !broken('new-unit-installed');
-  const timedLoad = loadsApart ? async (...a) => { const t = cpuMs(); try { return await load(...a); } finally { loadMs += cpuMs() - t; } } : load;
-  const overOf = () => { if (!loadsApart) return clock.over(); if (unitShare !== null && cpuMs() - unitShare.start > unitShare.ms) return 'bound'; if (clock.spent() - loadMs > bound) return 'bound'; const o = clock.over(); return o === 'wall guard' ? o : null; };
+  const loop = mutantLoopClock(clock, bound, { loadsApart: !broken('new-unit-installed'), share: unitShare });
+  const timedLoad = loop.timedLoad(load), overOf = loop.over;
   let budget = null;
   for (const k of order.slice(0, MUTANTS)) {
     const over = overOf(); if (over) { budget = `stopped after ${planted.length} of ${Math.min(order.length, MUTANTS)} mutants at ${over === 'bound' ? (bound < KILL_MS ? `the unit's share (${Math.round(bound / 1000)} s left of ${Math.round(unitShare.ms / 1000)} s): mutants not scored: budget` : `${KILL_MS / 1000} s`) : 'the wall guard'}`; break; }

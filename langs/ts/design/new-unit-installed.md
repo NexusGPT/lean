@@ -160,3 +160,26 @@ time outside the module loads its replays make (killsOf); the unit's share still
 
 A test whose fixture installs a package the switch now reads (tests/hs-installed.mjs: tree-kit, an ES module) runs its
 rows on the handle premise with the switch off and states the new expectation with it on (row installed-read).
+
+## The platform: computing globals, computing core modules, a modelled createRequire
+
+- The host globals that only compute are the runtime's own: the names come from globalThis of the Node release in use,
+  minus the names the sandbox's context holds and minus these, which stay as they are (lean's model or its handle):
+  fetch, WebSocket, XMLHttpRequest, EventSource, Request, Response, Headers, FormData (the network); process, global,
+  globalThis (the process and the global object); setTimeout, setInterval, setImmediate and their clear functions
+  (clocks and timers); performance and its entries (a clock); crypto, Crypto, CryptoKey, SubtleCrypto (randomness and
+  keys); navigator (the host); console (lean models it); MessageChannel, MessagePort, BroadcastChannel, Worker (another
+  thread or port); localStorage, sessionStorage, Storage (storage); require, module, exports, __filename, __dirname
+  (the module system). The list is in exec/new-unit.mjs HOST_GLOBALS_OUT.
+- Core modules that only compute are themselves for an installed package: events, util, querystring, string_decoder,
+  assert, punycode, path, url, buffer, stream, stream/web. Every other core module keeps the package a fake: fs, net,
+  http, https, http2, tls, dns, dgram (the world outside), child_process, cluster, worker_threads (other processes or
+  threads), os, process (the host), timers, perf_hooks (a clock), crypto (randomness and keys), inspector, vm, repl,
+  readline, tty, v8 (the runtime itself).
+- node:module gives a modelled createRequire: a require through it resolves as an import from that file and passes the
+  same admission (a bare installed package, from the file's own package folder); a path, require.cache, resolve with
+  options, register and Module._load are not given (a throw, named, which keeps the package a fake). The install is a
+  fixed input of the run, so reading it is no world read.
+- An admission that answers nothing is remembered per specifier and package folder for the run.
+- The mutant loop's clock (mutantLoopClock) is exported; tests/mutant-loop-clock.mjs drives it with 150 ms loads under
+  a 450 ms bound: 10 of 10 run with loads apart, 3 of 10 with the switch off.

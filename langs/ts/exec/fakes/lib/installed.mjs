@@ -32,6 +32,9 @@ const RENDERING = /^(?:react|react-dom|react-native|scheduler)(?:\/|$)/;
 // Node's own Array: `class X extends EventEmitter`, `util.inherits`, `util.inspect`, a querystring parse are the
 // package's computation, and a handle there (lean's recording proxy) breaks the class or the value built on it.
 const COMPUTING = new Set(['events', 'util', 'util/types', 'querystring', 'string_decoder', 'assert', 'assert/strict', 'punycode']);
+// (lane m-hard-ask, design/new-unit-installed.md) core modules that only compute, under new-unit-installed: a path's string
+// functions, a URL parser, a byte buffer, a stream with no source (the world enters through fs or net, which stay out)
+const COMPUTING_MORE = new Set(['path', 'path/posix', 'url', 'buffer', 'stream', 'stream/web']);
 const hostRequire = createRequire(import.meta.url);
 const texts = new Map(), cachedData = new Map(), types = new Map(); // per process: a file's text, its compiled code, a folder's module type
 // whether a .js file is CommonJS: the nearest package.json's `type`
@@ -76,7 +79,7 @@ function load(env, state, file, fresh) {
     if (typeof spec !== 'string') throw new Refused('a computed require');
     if (isBuiltin(spec)) {
       const name = spec.startsWith('node:') ? spec.slice(5) : spec;
-      if (COMPUTING.has(name) && !broken('installed-computing-core')) return hostRequire(`node:${name}`);
+      if ((COMPUTING.has(name) || (!broken('new-unit-installed') && COMPUTING_MORE.has(name))) && !broken('installed-computing-core')) return hostRequire(`node:${name}`);
       return env.module(name); // the world's: lean's model or its recording proxy
     }
     if (RENDERING.test(spec)) throw new Refused(`it requires ${spec}: a package of the rendering protocol`);

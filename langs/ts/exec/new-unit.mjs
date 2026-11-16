@@ -4,7 +4,7 @@ import os from 'node:os';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import vm from 'node:vm';
-import { createRequire, isBuiltin } from 'node:module';
+import { createRequire, createRequire as createRequire_, isBuiltin } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -187,7 +187,31 @@ const sideOf = (abs) => { const real = realOfSide(abs); return real ? { real, co
 // (lane m-hard-ask) the workspace sources this load linked (resolveModule), and the specifiers whose source a load could
 // not evaluate: one that throws at evaluation (its code meets a fake: a plugin that patches a real package's prototype)
 // is the recording fake again, as before the rule, on the next pass and for every later load of this process
-const linkedUsed = new Map(), linkedRefused = new Set(); // specifier -> the package folder its linked code lives in
+const linkedUsed = new Map(), linkedRefused = new Set();
+// (lane m-hard-ask, design/new-unit-installed.md) the host globals that only compute are the runtime's own, not world
+// handles: the names come from the Node release in use (globalThis's own names), minus those already in the sandbox's
+// context and minus the ones that reach outside or are not repeatable, which stay as they are (lean's model or its
+// handle). Each exclusion, with its reason:
+const HOST_GLOBALS_OUT = new Map([
+  ['fetch', 'the network'], ['WebSocket', 'the network'], ['XMLHttpRequest', 'the network'], ['EventSource', 'the network'],
+  ['Request', 'the network (a fetch request)'], ['Response', 'the network (a fetch response)'], ['Headers', 'the network (fetch)'], ['FormData', 'the network (fetch)'],
+  ['process', 'the process and its environment'], ['global', 'the process: Node\'s name for the global object'], ['globalThis', 'the global object itself'],
+  ['setTimeout', 'clocks and timers'], ['setInterval', 'clocks and timers'], ['setImmediate', 'clocks and timers'], ['clearTimeout', 'clocks and timers'], ['clearInterval', 'clocks and timers'], ['clearImmediate', 'clocks and timers'],
+  ['performance', 'a clock'], ['Performance', 'a clock'], ['PerformanceEntry', 'a clock'], ['PerformanceMark', 'a clock'], ['PerformanceMeasure', 'a clock'], ['PerformanceObserver', 'a clock'], ['PerformanceObserverEntryList', 'a clock'], ['PerformanceResourceTiming', 'a clock'],
+  ['crypto', 'randomness and keys'], ['Crypto', 'randomness and keys'], ['CryptoKey', 'keys'], ['SubtleCrypto', 'keys'],
+  ['navigator', 'the host'], ['Navigator', 'the host'], ['console', 'lean models it'],
+  ['MessageChannel', 'another port or thread'], ['MessagePort', 'another port or thread'], ['BroadcastChannel', 'another thread'], ['Worker', 'another thread'],
+  ['localStorage', 'storage'], ['sessionStorage', 'storage'], ['Storage', 'storage'],
+  ['require', 'the module system'], ['module', 'the module system'], ['exports', 'the module system'], ['__filename', 'the module system'], ['__dirname', 'the module system'],
+]);
+let computingNames = null;
+function computingGlobals(ctx) {
+  let g; try { g = vm.runInContext('globalThis', ctx); } catch { return; }
+  let have; try { have = new Set(vm.runInContext('Object.getOwnPropertyNames(globalThis)', ctx)); } catch { have = new Set(); }
+  computingNames ??= Object.getOwnPropertyNames(globalThis).filter((n) => !HOST_GLOBALS_OUT.has(n) && !n.startsWith('on') && !n.startsWith('__') && /^[A-Za-z_$][\w$]*$/.test(n));
+  for (const n of computingNames) { if (have.has(n)) continue; let v; try { v = globalThis[n]; } catch { continue; } if (v === undefined) continue; try { g[n] = v; } catch { /* a name the context refuses */ } }
+}
+const installedMisses = new Set(); // (m-hard-ask) a package the install does not admit, per package folder: asked once per run // specifier -> the package folder its linked code lives in
 const packageDirOf = (file) => { for (let d = path.dirname(path.resolve(file)); ; d = path.dirname(d)) { if (fs.existsSync(path.join(d, 'package.json'))) return d; if (path.dirname(d) === d) return path.dirname(path.resolve(file)); } };
 // (lane m-hard-ask) the linked specifiers to refuse after a load failed: those whose package folder a frame of the error's
 // stack names, innermost first (the module that threw: an installed package reading a global the sandbox lacks); every
@@ -771,6 +795,7 @@ export function compiledGraph(candidate, options) {
 }
 export async function loadCandidate(file, env, options, ms, sources = new Map(), extra = {}) {
   const host = sandbox(env, path.dirname(file));
+  if (!broken('new-unit-installed')) computingGlobals(host.ctx); // (m-hard-ask) the runtime's own computing globals
   activeSide = sideOf(path.resolve(file)); // (lane w9g11) the entry's side, for every link of this load
   env.projectRoot ??= projectRootOf(file); // (lane hs-load-files, design/hs-load-files.md) the repository whose files a load reads as they are (fakes/fs.mjs)
   // (lane w9cy) the environment of the unit's package, set up before its module links: the kind's host objects, the
@@ -811,16 +836,19 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
   const ownRoot = (from) => { if (!from || typeof from !== 'string' || !path.isAbsolute(from)) return env.packageRoot; for (let dir = path.dirname(path.resolve(from)); ; dir = path.dirname(dir)) { if (fs.existsSync(path.join(dir, 'package.json'))) return dir; if (path.dirname(dir) === dir) return env.packageRoot; } };
   function installedReal(specifier, names, from = null) {
     if (broken('new-unit-installed') || loaderModel(specifier) || !env.ctx || !env.packageRoot) return null;
+    const missKey = `${specifier}\0${ownRoot(from)}`; if (installedMisses.has(missKey)) return null; // asked once per package folder in the run
     const was = process.env.LEAN_INSTALLED_PACKAGES, rootWas = env.packageRoot;
     let value = null;
     try { process.env.LEAN_INSTALLED_PACKAGES = '1'; env.packageRoot = ownRoot(from); value = installedModule(env, specifier); } finally { env.packageRoot = rootWas; if (was === undefined) delete process.env.LEAN_INSTALLED_PACKAGES; else process.env.LEAN_INSTALLED_PACKAGES = was; }
-    if (value === null || value === undefined) return null;
+    if (value === null || value === undefined) { installedMisses.add(missKey); return null; }
     realNames.add(specifier); kinds.set(specifier, 'installed'); notePackageClasses(value);
     noteWorld(env, 'package', specifier, 'load', 'installed');
     const def = value && typeof value === 'object' && value.__esModule && 'default' in value ? value.default : value;
     let own = []; try { own = value && (typeof value === 'object' || typeof value === 'function') ? Object.keys(value).filter((k) => /^[A-Za-z_$][\w$]*$/.test(k)) : []; } catch { own = []; }
     const keys = [...new Set(['default', ...names, ...own])];
-    return new vm.SyntheticModule(keys, function () { for (const key of keys) this.setExport(key, key === 'default' ? def : value?.[key]); }, { context: host.ctx, identifier: specifier });
+    const syn = new vm.SyntheticModule(keys, function () { for (const key of keys) this.setExport(key, key === 'default' ? def : value?.[key]); }, { context: host.ctx, identifier: specifier });
+    syn.leanValue = value; // what a require of it answers (modelledModule)
+    return syn;
   }
   // (lane m-hard-ask, design/new-unit-installed.md) an installed package that is an ES module: its files are linked by the
   // loader as the repository's own ES modules are (vm.SourceTextModule in this load's context), its specifiers resolved
@@ -830,7 +858,7 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
   // module, a native addon or an `#imports` specifier refuses the package (its fake, named in `installedEsmRefused`).
   // A load that throws with such a package linked retries with it a fake (linkedUsed, as a workspace source)
   const ESM_CONDITIONS = ['import', 'module', 'node', 'default'];
-  const ESM_CORE = new Set(['events', 'util', 'util/types', 'querystring', 'string_decoder', 'assert', 'assert/strict', 'punycode', 'path', 'url']);
+  const ESM_CORE = new Set(['events', 'util', 'util/types', 'querystring', 'string_decoder', 'assert', 'assert/strict', 'punycode', 'path', 'path/posix', 'url', 'buffer', 'stream', 'stream/web']);
   const esmModules = new Map();
   const esmState = { files: 0, bytes: 0 };
   class EsmRefused extends Error {}
@@ -870,12 +898,35 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
     if (specifier.startsWith('#')) throw new EsmRefused(`an #imports specifier in ${path.basename(from)}`);
     if (specifier.startsWith('.') || path.isAbsolute(specifier)) { const f = withExtension(path.resolve(path.dirname(from), specifier)); if (!f) throw new EsmRefused(`${specifier} from ${path.basename(from)} not found`); if (esmFile(f)) return installedEsm(f); throw new EsmRefused(`a relative CommonJS file ${path.basename(f)}`); }
     const core = specifier.startsWith('node:') ? specifier.slice(5) : specifier;
+    if (core === 'module') return modelledModule(from);
     if (isBuiltin(specifier)) { if (!ESM_CORE.has(core)) throw new EsmRefused(`it imports node:${core}`); const value = createRequire(import.meta.url)(`node:${core}`); const keys = [...new Set(['default', ...Object.keys(value).filter((k) => /^[A-Za-z_$][\w$]*$/.test(k))])]; return new vm.SyntheticModule(keys, function () { for (const k of keys) this.setExport(k, k === 'default' ? value : value[k]); }, { context: host.ctx, identifier: `node:${core}` }); }
     const f = resolveInstalled(specifier, from);
     if (f && esmFile(f)) return installedEsm(f);
     const real = installedReal(specifier, [], from);
     if (real) return real;
     throw new EsmRefused(`${specifier} (from ${path.basename(from)}) is not admitted`);
+  }
+  // (design/new-unit-installed.md) node:module for an installed package: createRequire is modelled, not Node's. A require
+  // made through it resolves as an import from that file does and passes the same admission: a bare package through
+  // installedReal (from the file's own package folder); a path, require.cache, resolve with a paths option, register,
+  // Module._load and the rest are not given (a throw, named, which keeps the package a fake). The install is a fixed
+  // input of the run, so reading it is no world read
+  function modelledModule(from) {
+    const createRequire = (where) => {
+      let file = from; try { file = typeof where === 'string' && where.startsWith('file:') ? fileURLToPath(where) : typeof where === 'string' ? where : where?.href ? fileURLToPath(where.href) : from; } catch { file = from; }
+      if (!/[\\/]node_modules[\\/]/.test(path.resolve(file))) throw new Error(`lean: createRequire outside the install (${path.basename(String(file))})`);
+      const req = (spec) => {
+        if (typeof spec !== 'string' || spec.startsWith('.') || path.isAbsolute(spec)) throw new Error(`lean: a require of a path through createRequire (${String(spec).slice(0, 60)})`);
+        const core = spec.startsWith('node:') ? spec.slice(5) : spec;
+        if (isBuiltin(spec)) { if (!ESM_CORE.has(core)) throw new Error(`lean: a require of node:${core} through createRequire`); return createRequire_(import.meta.url)(`node:${core}`); }
+        const m = installedReal(spec, [], file); if (!m) throw new Error(`lean: ${spec} through createRequire is not admitted`);
+        return m.leanValue;
+      };
+      req.resolve = (spec, opts) => { if (opts) throw new Error('lean: require.resolve with options'); const f = resolveInstalled(spec, file); if (!f) throw new Error(`lean: ${spec} not found`); return f; };
+      return req;
+    };
+    const value = { createRequire, isBuiltin, builtinModules: [...ESM_CORE] };
+    return new vm.SyntheticModule(['default', 'createRequire', 'isBuiltin', 'builtinModules'], function () { this.setExport('default', value); this.setExport('createRequire', createRequire); this.setExport('isBuiltin', isBuiltin); this.setExport('builtinModules', value.builtinModules); }, { context: host.ctx, identifier: 'node:module' });
   }
   const installedEsmRefused = new Map();
   function installedEsmEntry(specifier, from) {

@@ -48,6 +48,23 @@ const c = runUnit('src/mixed.ts', 'mixed', 'v3.json');
 const saidC = JSON.stringify({ verdict: c.v?.verdict ?? null, world: c.world, test: c.test.slice(0, 300) });
 console.log(`mixed unit: ${saidC}`);
 ok(/"name":"tinyesm","at":"load","answer":"installed"/.test(c.world) && !/"name":"fsesm","at":"load","answer":"installed"/.test(c.world) && /keys: 1/.test(c.test), `a refused ES package stays a fake alone; the other is read for real (${saidC})`);
+// the platform rules: createRequire of a sibling installed package loads (modelled, resolved as an import); one of a
+// path outside the install keeps that package a fake; node:stream's Transform and the runtime's TransformStream compute
+const esm = (name, text) => { put(`node_modules/${name}/package.json`, JSON.stringify({ name, type: 'module', main: './index.js', types: './index.d.ts' })); put(`node_modules/${name}/index.js`, text); };
+esm('crpkg', "import { createRequire } from 'node:module';\nconst require = createRequire(import.meta.url);\nconst dep = require('cjsdep');\nexport const viaReq = (x) => dep.twice(x);\n");
+put('node_modules/crpkg/index.d.ts', 'export declare const viaReq: (x: number) => number;\n');
+esm('crout', "import { createRequire } from 'node:module';\nconst require = createRequire(import.meta.url);\nexport const host = require('/etc/hostname');\n");
+put('node_modules/crout/index.d.ts', 'export declare const host: string;\n');
+esm('strpkg', "import { Transform } from 'node:stream';\nconst t = new Transform({ transform(c, e, cb) { cb(null, c); } });\nexport const pipes = typeof t.pipe;\n");
+put('node_modules/strpkg/index.d.ts', 'export declare const pipes: string;\n');
+esm('tspkg', "const ts = new TransformStream();\nexport const readable = typeof ts.readable;\n");
+put('node_modules/tspkg/index.d.ts', 'export declare const readable: string;\n');
+put('src/platform.ts', "import { viaReq } from 'crpkg';\nimport { host } from 'crout';\nimport { pipes } from 'strpkg';\nimport { readable } from 'tspkg';\nexport function platform(n: number): { a: number; p: string; r: string } {\n  return { a: viaReq(n), p: pipes, r: readable };\n}\nexport const where = host;\n");
+const d = runUnit('src/platform.ts', 'platform', 'v4.json');
+const saidD = JSON.stringify({ verdict: d.v?.verdict ?? null, world: d.world, test: d.test.slice(0, 300) });
+console.log(`platform unit: ${saidD}`);
+const inst = (n) => new RegExp(`"name":"${n}","at":"load","answer":"installed"`).test(d.world);
+ok(inst('crpkg') && inst('strpkg') && inst('tspkg') && !inst('crout') && /p: "function"/.test(d.test) && /r: "object"/.test(d.test), `createRequire of a sibling, node:stream and TransformStream load; createRequire outside the install keeps the fake (${saidD})`);
 fs.rmSync(root, { recursive: true, force: true });
 if (failed) { console.log(`new-unit-esm: ${failed} check(s) failed`); process.exit(1); }
-console.log('new-unit-esm: 4 checks pass');
+console.log('new-unit-esm: 5 checks pass');
