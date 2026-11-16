@@ -7,4 +7,18 @@ export const BREAK_ENV = 'LEAN_BREAK';
 // (lane hs-planted-reach) `+` separates names too: a pair's `bUnder` key is itself a comma list of variables, so a pair
 // that states its verdict with two mechanisms off writes `LEAN_BREAK=a+b`
 export const breakList = () => String(process.env[BREAK_ENV] ?? '').split(/[,+]/).map((x) => x.trim()).filter(Boolean);
-export const broken = (name) => breakList().includes(name);
+// (lane r3-attrib) LEAN_BREAK_TRACE=<file>, off by default: each mechanism whose switch was consulted and answered "not
+// broken" is appended to <file>, once per process (one name a line), so an attribution run knows which of today's
+// mechanisms a unit's run met. Unset: nothing is written and broken() answers as before.
+import { appendFileSync } from 'node:fs';
+export const TRACE_ENV = 'LEAN_BREAK_TRACE';
+const traced = new Set();
+export const broken = (name) => {
+  const off = breakList().includes(name);
+  const trace = process.env[TRACE_ENV];
+  if (trace && !off && !traced.has(name)) {
+    traced.add(name);
+    try { appendFileSync(trace, name + '\n'); } catch { /* a process that cannot write the trace keeps its answer */ }
+  }
+  return off;
+};
