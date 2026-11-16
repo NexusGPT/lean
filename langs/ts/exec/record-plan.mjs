@@ -1,12 +1,17 @@
 #!/usr/bin/env node
 // What a run of the repository's own tests needs to record a unit's calls (lane m-hard-survivors, design/real-recorder.md).
 // lean never starts the runner: the checker's sandboxed test command runs it (the tests are code a pull request chose).
-//   plan     node record-plan.mjs plan --tree <side tree> --tmp <run tmp> --module <path from the tree> --unit <C.m|f> --side <parent|candidate> [--tests a,b]
+//   plan     node record-plan.mjs plan --tree <side tree> --tmp <run tmp> --module <path from the tree> --unit <C.m|f> --side <parent|candidate> [--tests a,b] [--base-config <file>]
+//            It executes nothing of the tree: it reads the module and the test files as text (TypeScript's parser, the
+//            import graph) and names the config by its path; the config and the setup are loaded only by the runner, in the sandbox
 //            writes under <tmp>/lean-record/<side>/: the module's text with the unit's class or function wrapped, the
 //            runner's setup file (exec/recorder.mjs inlined) and, for vitest, a config that loads the repository's own;
 //            prints one JSON line: { runner, cwd, argv, files, env, outDir } (argv: the runner's own words, after the node
 //            binary; files: the test files that reach the module, from cwd)
-//   collect  node record-plan.mjs collect --dir <outDir> --side <side> --tree <side tree> --out <calls.json>
+//   attach   node record-plan.mjs attach --tree <side tree> --tmp <run tmp> --modules a.ts,b.ts [--cwd <dir>] [--base-config <file>] --side <side>
+//            the checker's mode: { runner, configArgs, env, outDir }; its own related-test command takes configArgs in place
+//            of its --config and the env; every top-level unit of the modules is recorded
+//   collect  node record-plan.mjs collect --dir <outDir> --side <side> --tree <side tree> (--out <calls.json> | --by-unit <dir>)
 //            appends the calls the test processes wrote to <calls.json> (lean-recorded-calls/v1, exec/recorded.mjs)
 // The runner's own part is the RUNNERS table below (how a setup file and the module's text reach it); everything else
 // names no runner.
@@ -46,6 +51,23 @@ export function wrapModule(text, file, unit, rel) {
   return `${out}\n;(function () { var __o = globalThis[${q(SLOT)}]; if (!__o) return; try { ${body} } catch (e) { __o.failed(${q(unit)}, String(e && e.message || e)); } })();\n`;
 }
 
+// every unit of a module at its top level: each class once (its construction and methods), each function, each member
+// of a module-level object; one guarded statement each, so a binding that cannot be wrapped leaves the others
+export function wrapAll(text, file, rel) {
+  const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, /x$/.test(file) ? ts.ScriptKind.TSX : /\.[cm]?js$/.test(file) ? ts.ScriptKind.JS : ts.ScriptKind.TS);
+  let out = text; const lets = new Set(), bodies = [], classes = new Set();
+  for (const [unit, u] of topLevelFunctions(sf)) {
+    if (u.cls || u.className) { const cls = u.className ?? u.cls?.name?.text; if (!cls || cls === 'default' || classes.has(cls)) continue; classes.add(cls); lets.add(cls); bodies.push([`${cls}.constructor`, `${cls} = __o.cls(${cls}, ${q(cls)}, ${q(rel)});`]); continue; }
+    if (unit.includes('.')) { const at = unit.lastIndexOf('.'), holder = unit.slice(0, at), key = unit.slice(at + 1), root = holder.split('.')[0]; if (root === 'exports' || root === 'default' || !/^[A-Za-z_$][\w$]*$/.test(root)) continue; bodies.push([unit, `__o.member(${holder}, ${q(key)}, ${q(unit)}, ${q(rel)});`]); continue; }
+    if (unit === 'default' || !/^[A-Za-z_$][\w$]*$/.test(unit)) continue;
+    lets.add(unit); bodies.push([unit, `${unit} = __o.fn(${unit}, ${q(unit)}, ${q(rel)});`]);
+  }
+  if (!bodies.length) return null;
+  for (const name of lets) for (const st of sf.statements) if (ts.isVariableStatement(st) && (st.declarationList.flags & ts.NodeFlags.Const) && st.declarationList.declarations.some((d) => ts.isIdentifier(d.name) && d.name.text === name)) { const at = st.declarationList.getStart(sf); if (out.slice(at, at + 5) === 'const') out = out.slice(0, at) + 'let  ' + out.slice(at + 5); }
+  const guard = ([unit, body]) => `try { ${body} } catch (e) { __o.failed(${q(unit)}, String(e && e.message || e)); }`;
+  return `${out}\n;(function () { var __o = globalThis[${q(SLOT)}]; if (!__o) return; ${bodies.map(guard).join(' ')} })();\n`;
+}
+
 // ---- the runners: how each takes a setup file and the module's wrapped text. One entry per runner; vitest is built
 const recorderText = () => fs.readFileSync(path.join(HERE, 'recorder.mjs'), 'utf8').replace(/^export /gm, '');
 function nearest(dir, test) { for (let d = path.resolve(dir); ; d = path.dirname(d)) { const r = test(d); if (r) return r; if (isRoot(d)) return null; } }
@@ -65,7 +87,7 @@ export const RUNNERS = {
     configOf(dir) { return nearest(dir, (d) => { for (const c of CONFIGS) if (fs.existsSync(path.join(d, c))) return { file: path.join(d, c), root: d }; return fs.existsSync(path.join(d, 'package.json')) ? { file: null, root: d } : null; }) ?? { file: null, root: dir }; },
     setup: (outVar) => `import fs from 'node:fs';\nimport { beforeEach, afterAll } from 'vitest';\n${recorderText()}\nconst rec = globalThis[${q(SLOT)}] ?? (globalThis[${q(SLOT)}] = makeRecorder());\nbeforeEach((ctx) => { rec.startTest(ctx.task?.name ?? null, ctx.task?.file?.filepath ?? null); });\nafterAll(async () => { await new Promise((r) => setTimeout(r, 0)); const dir = process.env[${q(outVar)}]; if (dir) fs.writeFileSync(dir + '/' + process.pid + '-' + Math.random().toString(36).slice(2) + '.json', JSON.stringify({ calls: rec.state.calls, failures: rec.state.failures, wrapped: rec.state.wrapped })); });\n`,
     // the repository's config loaded by vite as vitest loads it, the module's wrapped text served for its paths, the setup appended
-    config: ({ vite, repoConfig, root, served, wrapped, setup, cacheDir }) => `import fs from 'node:fs';\nconst { loadConfigFromFile } = await import(${q(vite)});\n${repoConfig ? `const loaded = await loadConfigFromFile({ command: 'serve', mode: 'test' }, ${q(repoConfig)}, ${q(root)});\nconst b = loaded?.config ?? {};\n` : 'const b = {};\n'}const SERVED = new Set(${q(served)});\nconst t = b.test ?? {};\nexport default { ...b, root: ${q(root)}, cacheDir: ${q(cacheDir)}, plugins: [...(b.plugins ?? []), { name: 'lean-record', enforce: 'pre', load(id) { return SERVED.has(id.split('?')[0]) ? fs.readFileSync(${q(wrapped)}, 'utf8') : null; } }], test: { ...t, setupFiles: [...[].concat(t.setupFiles ?? []), ${q(setup)}], watch: false } };\n`,
+    config: ({ vite, repoConfig, root, served, setup, cacheDir }) => `import fs from 'node:fs';\nconst { loadConfigFromFile } = await import(${q(vite)});\n${repoConfig ? `const loaded = await loadConfigFromFile({ command: 'serve', mode: 'test' }, ${q(repoConfig)}, ${q(root)});\nconst b = loaded?.config ?? {};\n` : 'const b = {};\n'}const SERVED = new Map(${q(Object.entries(served))});\nconst t = b.test ?? {};\nexport default { ...b, root: ${q(root)}, cacheDir: ${q(cacheDir)}, plugins: [...(b.plugins ?? []), { name: 'lean-record', enforce: 'pre', load(id) { const w = SERVED.get(id.split('?')[0]); return w ? fs.readFileSync(w, 'utf8') : null; } }], test: { ...t, setupFiles: [...[].concat(t.setupFiles ?? []), ${q(setup)}], watch: false } };\n`, // SERVED: a module's path (and real path) to its wrapped text
     argv: ({ bin, config, root }) => [bin, 'run', '--config', config, '--root', root, '--coverage.enabled=false', '--reporter=dot'],
   },
   // jest: --setupFilesAfterEnv <setup>, the module through a transformer that wraps it; node:test and mocha: --import
@@ -73,7 +95,7 @@ export const RUNNERS = {
   jest: null, 'node:test': null, mocha: null,
 };
 
-export function plan({ tree, tmp, module: rel, unit, side, tests = null }) {
+export function plan({ tree, tmp, module: rel, unit, side, tests = null, baseConfig = null }) {
   if (broken('real-recorder')) return { runner: null, note: 'LEAN_BREAK=real-recorder' };
   const root = path.resolve(tree), file = path.join(root, rel);
   const dir = path.join(path.resolve(tmp), 'lean-record', side), outDir = path.join(dir, 'calls');
@@ -89,34 +111,80 @@ export function plan({ tree, tmp, module: rel, unit, side, tests = null }) {
   if (!found.length) return { runner: null, note: 'no test file reaches the module' };
   const R = RUNNERS.vitest, at = R.find(path.dirname(found[0].file));
   if (!at) return { runner: null, note: 'the test files reaching the module have no runner lean can record in (vitest is built; jest, node:test and mocha are not)' };
-  const cfg = R.configOf(path.dirname(found[0].file));
+  const cfg = baseConfig ? { file: path.resolve(root, baseConfig), root: path.dirname(path.resolve(root, baseConfig)) } : R.configOf(path.dirname(found[0].file)); // the config the checker's own command names (--base-config), else the folder's default
   const wrapped = path.join(dir, `module${path.extname(file)}`); fs.writeFileSync(wrapped, wrappedText);
   const setup = path.join(dir, 'lean-record.setup.mjs'); fs.writeFileSync(setup, R.setup('LEAN_RECORD_OUT'));
   const config = path.join(dir, 'lean-record.config.mjs');
-  const served = [...new Set([file, fs.realpathSync(file)])];
-  fs.writeFileSync(config, R.config({ vite: at.vite, repoConfig: cfg.file, root: cfg.root, served, wrapped, setup, cacheDir: path.join(dir, 'cache') }));
+  const served = Object.fromEntries([...new Set([file, fs.realpathSync(file)])].map((f) => [f, wrapped]));
+  fs.writeFileSync(config, R.config({ vite: at.vite, repoConfig: cfg.file, root: cfg.root, served, setup, cacheDir: path.join(dir, 'cache') }));
   return { runner: 'vitest', cwd: cfg.root, argv: R.argv({ bin: at.bin, config, root: cfg.root }), files: found.map((t) => path.relative(cfg.root, t.file)), env: { LEAN_RECORD_OUT: outDir, CI: '1' }, outDir };
 }
 
-export function collect({ dir, side, out, tree = null }) {
+const MAX_FILE_BYTES = 32 << 20, MAX_TOTAL_BYTES = 128 << 20, MAX_COLLECT = 4000;
+const wellFormed = (c) => c && typeof c === 'object' && !Array.isArray(c) && typeof c.unit === 'string' && Array.isArray(c.args) && (c.seq === undefined || Number.isFinite(c.seq));
+// the checker's mode: its own related-test command runs, with `--config <lean's>` in place of the config it named
+// (`baseConfig`, from the tree; none: the default of `cwd`) and the env. Every unit of `modules` is recorded
+export function attach({ tree, tmp, modules, cwd = '.', baseConfig = null, side }) {
+  if (broken('real-recorder')) return { runner: null, note: 'LEAN_BREAK=real-recorder' };
+  const root = path.resolve(tree), dir = path.join(path.resolve(tmp), 'lean-record', side), outDir = path.join(dir, 'calls');
+  const R = RUNNERS.vitest, at = R.find(path.join(root, cwd));
+  if (!at) return { runner: null, note: 'no runner lean can record in on the way up (vitest is built; jest, node:test and mocha are not)' };
+  fs.mkdirSync(outDir, { recursive: true });
+  const served = {}, wrappedUnits = [];
+  modules.forEach((rel, i) => {
+    const file = path.join(root, rel); let text; try { text = fs.readFileSync(file, 'utf8'); } catch { return; }
+    const w = wrapAll(text, file, rel); if (!w) return;
+    const wf = path.join(dir, `module-${i}${path.extname(file)}`); fs.writeFileSync(wf, w); wrappedUnits.push(rel);
+    for (const f of new Set([file, fs.realpathSync(file)])) served[f] = wf;
+  });
+  if (!wrappedUnits.length) return { runner: null, note: 'no unit of the changed modules can be wrapped from its top level' };
+  const cfg = baseConfig ? { file: path.resolve(root, baseConfig), root: path.dirname(path.resolve(root, baseConfig)) } : R.configOf(path.join(root, cwd));
+  const setup = path.join(dir, 'lean-record.setup.mjs'); fs.writeFileSync(setup, R.setup('LEAN_RECORD_OUT'));
+  const config = path.join(dir, 'lean-record.config.mjs');
+  fs.writeFileSync(config, R.config({ vite: at.vite, repoConfig: cfg.file, root: cfg.root, served, setup, cacheDir: path.join(dir, 'cache') }));
+  return { runner: 'vitest', configArgs: ['--config', config], env: { LEAN_RECORD_OUT: outDir }, outDir, modules: wrappedUnits };
+}
+
+export function collect({ dir, side, out = null, tree = null, byUnit = null }) {
   const base = tree ? fs.realpathSync(tree) : process.cwd(); // test files named from the side's tree
   let doc = { schema: 'lean-recorded-calls/v1', calls: [] };
-  try { const d = JSON.parse(fs.readFileSync(out, 'utf8')); if (d && Array.isArray(d.calls)) doc = d; } catch { /* a new file */ }
-  const runs = []; let n = 0;
-  for (const f of fs.existsSync(dir) ? fs.readdirSync(dir).sort() : []) {
-    let j; try { j = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')); } catch { runs.push({ file: f, unreadable: true }); continue; }
-    for (const c of j.calls ?? []) { doc.calls.push({ ...c, side, testFile: c.testFile ? path.relative(base, c.testFile) : null }); n++; }
+  if (out) try { const d = JSON.parse(fs.readFileSync(out, 'utf8')); if (d && Array.isArray(d.calls)) doc = d; } catch { /* a new file */ }
+  const runs = []; let n = 0, total = 0;
+  for (const f of (fs.existsSync(dir) ? fs.readdirSync(dir).sort() : []).filter((x) => x.endsWith('.json'))) {
+    // data the tested process wrote: JSON.parse only, each file and the whole bounded, a malformed file or call is missing
+    const fp = path.join(dir, f); let st; try { st = fs.lstatSync(fp); } catch { continue; }
+    if (!st.isFile() || st.size > MAX_FILE_BYTES || (total += st.size) > MAX_TOTAL_BYTES) { runs.push({ file: f, skipped: !st.isFile() ? 'not a file' : 'over the size bound' }); continue; }
+    let j; try { j = JSON.parse(fs.readFileSync(fp, 'utf8')); } catch { runs.push({ file: f, unreadable: true }); continue; }
+    const list = j && typeof j === 'object' && Array.isArray(j.calls) ? j.calls : [];
+    for (const c of list.slice(0, MAX_COLLECT)) { if (!wellFormed(c)) continue; doc.calls.push({ ...c, side, testFile: typeof c.testFile === 'string' ? path.relative(base, c.testFile) : null }); n++; }
     runs.push({ file: f, calls: (j.calls ?? []).length, wrapped: j.wrapped ?? 0, failures: (j.failures ?? []).slice(0, 3) });
   }
   (doc.runs ??= []).push({ side, processes: runs });
-  fs.writeFileSync(out, JSON.stringify(doc, null, 1));
-  return { side, calls: n, processes: runs.length, out };
+  if (!byUnit) { fs.writeFileSync(out, JSON.stringify(doc, null, 1)); return { side, calls: n, processes: runs.length, out }; }
+  // one file per module, both sides appended to it: a unit's calls and the calls its receivers took before them (their
+  // construction, their other methods) are replayed together (exec/recorded.mjs sequenceOf); index.json names, for each
+  // unit (`<module>::<unit>`), the file that holds its calls
+  fs.mkdirSync(byUnit, { recursive: true });
+  const idxFile = path.join(byUnit, 'index.json'); let idx = {}; try { idx = JSON.parse(fs.readFileSync(idxFile, 'utf8')) ?? {}; } catch { idx = {}; }
+  const modules = new Map(); for (const c of doc.calls) { const m = c.file ?? ''; if (!modules.has(m)) modules.set(m, []); modules.get(m).push(c); }
+  const files = new Set(Object.values(idx)); let units = 0;
+  for (const [m, list] of modules) {
+    const name = Object.entries(idx).find(([k]) => k.startsWith(`${m}::`))?.[1] ?? `${files.size}.calls.json`; files.add(name);
+    const f = path.join(byUnit, name);
+    let d = null; try { d = JSON.parse(fs.readFileSync(f, 'utf8')); } catch { d = null; }
+    if (!d || !Array.isArray(d.calls)) d = { schema: 'lean-recorded-calls/v1', file: m, calls: [] };
+    d.calls.push(...list); fs.writeFileSync(f, JSON.stringify(d, null, 1));
+    for (const u of new Set(list.map((c) => c.unit))) { if (!idx[`${m}::${u}`]) units++; idx[`${m}::${u}`] = name; }
+  }
+  fs.writeFileSync(idxFile, JSON.stringify(idx, null, 1));
+  return { side, calls: n, processes: runs.length, units: Object.keys(idx).length, modules: modules.size, dir: byUnit };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const a = process.argv.slice(2), opt = (k, d = null) => (a.includes(k) ? a[a.indexOf(k) + 1] : d);
-  const r = a[0] === 'plan' ? plan({ tree: opt('--tree'), tmp: opt('--tmp'), module: opt('--module'), unit: opt('--unit'), side: opt('--side'), tests: opt('--tests') ? opt('--tests').split(',') : null })
-    : a[0] === 'collect' ? collect({ dir: opt('--dir'), side: opt('--side'), out: opt('--out'), tree: opt('--tree') }) : { error: 'plan or collect' };
+  const r = a[0] === 'attach' ? attach({ tree: opt('--tree'), tmp: opt('--tmp'), modules: String(opt('--modules', '')).split(',').filter(Boolean), cwd: opt('--cwd', '.'), baseConfig: opt('--base-config'), side: opt('--side') })
+    : a[0] === 'plan' ? plan({ tree: opt('--tree'), tmp: opt('--tmp'), module: opt('--module'), unit: opt('--unit'), side: opt('--side'), tests: opt('--tests') ? opt('--tests').split(',') : null, baseConfig: opt('--base-config') })
+    : a[0] === 'collect' ? collect({ dir: opt('--dir'), side: opt('--side'), out: opt('--out'), tree: opt('--tree'), byUnit: opt('--by-unit') }) : { error: 'plan or collect' };
   console.log(JSON.stringify(r));
   process.exit(r.error ? 2 : 0);
 }

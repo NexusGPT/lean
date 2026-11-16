@@ -74,3 +74,15 @@ check fails (PASS-bounded).
 - The checker's hand-over: oracles.py's related-test run does not carry the plan yet (with m-merge-da).
 - The cline units: the kept checkouts lack the workspace builds that oracles.py makes (see design/real-recorded.md's
   measure, on lane/real-recorded). They are to be run on a tree oracles.py prepares.
+
+## The checker's mode (16 Nov, after the hand-over with m-merge-da)
+
+- `record-plan.mjs attach --tree --tmp --modules a.ts,b.ts [--cwd] [--base-config] --side`: the checker's own related
+  coverage command runs, with `--config <lean's>` in place of the config it named (`--base-config`, else the default of
+  `--cwd`) and `LEAN_RECORD_OUT` in its env. Every top-level class and function of the changed modules is wrapped
+  (`wrapAll`). The planner executes nothing of the tree: it reads the modules as text and names the config by its path. The
+  config and the setup are loaded only by the runner, in the sandbox.
+- `collect --by-unit <dir>`: one file per module (both sides), so a unit's calls travel with its receivers' construction
+  and earlier calls; `index.json` maps `<module>::<unit>` to its file. The files the tested processes wrote are read
+  as data only: `JSON.parse`, each file at most 32 MB, all at most 128 MB, a malformed file or call left out.
+- The checker's side is `harness/recorder.py` (research/open-code-review/d3), its test `tests/test_recorder.py`.
