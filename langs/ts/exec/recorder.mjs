@@ -56,7 +56,7 @@ export function makeRecorder() {
       const f = d.value;
       const w = new Proxy(f, { apply(t, self, as) {
         const ans = { path: at, args: as.map(capture) };
-        if ((entry.answers ??= []).length < MAX_ANSWERS) entry.answers.push(ans);
+        if ((entry.answers ??= []).length < MAX_ANSWERS) entry.answers.push(ans); else entry.truncated = true; // past the cap: the call says its answers are cut, never read as not called
         let v; try { v = Reflect.apply(t, self, as); } catch (e) { ans.outcome = { threw: capture(e) }; throw e; }
         if (v && typeof v.then === 'function') { ans.outcome = { pending: true }; ans.async = true; v.then((x) => { ans.outcome = { returned: capture(x) }; }, (e) => { ans.outcome = { threw: capture(e) }; }); return v; }
         ans.outcome = { returned: capture(v) }; return v;
