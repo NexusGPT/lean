@@ -147,6 +147,10 @@ export const classFieldsDefine = (options) => !!ts.getUseDefineForClassFields(op
 const fieldModes = new Map();
 export function fileClassFieldsDefine(file, project = true) {
   const abs = path.resolve(file);
+  // (lane m-tail-proof, design/js-class-fields.md) a JavaScript file runs as written: the engine defines each declared
+  // field on the instance (`_event;` is an own key holding undefined), whatever a project's TypeScript options say for
+  // its emit. LEAN_BREAK=js-class-fields: the project's mode, as before
+  if (/\.[cm]?jsx?$/i.test(abs) && !broken('js-class-fields')) return true;
   let configFile = null;
   if (typeof project === 'string') configFile = projectConfigOf(abs, project);
   else if (project) configFile = projectConfigOf(abs);
