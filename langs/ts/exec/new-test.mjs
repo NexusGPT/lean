@@ -24,7 +24,7 @@ import { setVirtual, callbackCalls, withDriveFns, handedDraws, requestsOf, expor
 import { ts, loadProgramOptions, pathsKeyMatches } from '../common.mjs';
 import { CLOCK_EPOCH } from './record.mjs';
 import { flowStripped } from './flow-syntax.mjs'; // (lane w9ea) a Flow file read as the loader reads it
-import { clockBound } from './cpu-clock.mjs'; // (lane w9cx) the mutant loop's bound is CPU time of the thread
+import { clockBound, cpuMs } from './cpu-clock.mjs'; // (lane w9cx) the mutant loop's bound is CPU time of the thread
 import { addInput, statementTable, summaryOf } from './behaviour.mjs'; // (lane w9ct) the behaviour record the writer prints (design/w9ct-behaviour-records.md)
 import { searchInputs, applyRecipe, recipeText, MEET_TIER } from './search.mjs'; // (lane w3d) the reach search of the pair path, on the unit's own statements (design/w3d-writer-reach.md)
 
@@ -2330,18 +2330,27 @@ function firstDifference(a, b, at = '') {
 // bench's planted mutants are type-checked at their making). LEAN_BREAK=new-test-mutants: no mutant planted
 // (lane hs-literal-redraw) `literal`: a literal case's mutant judged by its test's run against the mutant (writeRoute
 // literalRun), never by a replay on lean's handles, whose outcome the case no longer asserts
+// (lane m-speed, design/verdict-first.md) the unit's CPU share of the run's budget (pr.mjs: what is left over the units not
+// begun), from the unit's start: the mutant loop takes at most what the verdict's work (the draws, the reach, the test and
+// its runner check) left of it, never more than KILL_MS. A unit with nothing left keeps its verdict and its test, its
+// mutants not scored. The survivor search spends what the loop leaves (its clock). No share (a unit run alone, a run
+// with no CPU budget, LEAN_BREAK=verdict-first): KILL_MS, as before
+let unitShare = null;
+export function setUnitShare(seconds) { unitShare = seconds == null || broken('verdict-first') ? null : { ms: seconds * 1000, start: cpuMs() }; }
+const killBound = () => (unitShare === null ? KILL_MS : Math.min(KILL_MS, Math.max(0, unitShare.ms - (cpuMs() - unitShare.start))));
 async function killsOf({ candidate, unit, spec, cases, seed, ms, load, project, handedParams = null, scripted = false, literal = null }) {
   if (broken('new-test-mutants') || !load) return null;
+  const bound = killBound(); if (bound <= 0) return { planted: [], budget: `mutants not scored: budget (the unit's share of ${Math.round(unitShare.ms / 1000)} s CPU was spent before its mutants)` };
   const hard = !broken('hs-hard-new-tests-kinds'); // (lane hs-hard-new-tests) every operator lean has: a bound, a conversion, an order of effects, a dropped cleanup
   let sites, read; try { read = sitesOf(candidate, unit, { project: project ?? false, hard }); sites = read.sites; } catch (e) { return { error: `the mutation sites could not be read: ${String(e?.message ?? e).slice(0, 160)}` }; }
   const order = [], seenKind = new Set();
   sites.forEach((s, k) => { if (!seenKind.has(s.kind)) { seenKind.add(s.kind); order.push(k); } });
   sites.forEach((s, k) => { if (!order.includes(k) && order.length < MUTANTS) order.push(k); });
   const ext = path.extname(candidate) || '.ts', dir = path.dirname(path.resolve(candidate));
-  const planted = [], clock = clockBound(KILL_MS);
+  const planted = [], clock = clockBound(bound);
   let budget = null;
   for (const k of order.slice(0, MUTANTS)) {
-    const over = clock.over(); if (over) { budget = `stopped after ${planted.length} of ${Math.min(order.length, MUTANTS)} mutants at ${over === 'bound' ? `${KILL_MS / 1000} s` : 'the wall guard'}`; break; }
+    const over = clock.over(); if (over) { budget = `stopped after ${planted.length} of ${Math.min(order.length, MUTANTS)} mutants at ${over === 'bound' ? (bound < KILL_MS ? `the unit's share (${Math.round(bound / 1000)} s left of ${Math.round(unitShare.ms / 1000)} s): mutants not scored: budget` : `${KILL_MS / 1000} s`) : 'the wall guard'}`; break; }
     const m = mutate(candidate, unit, k, { project: project ?? false, typecheck: false, hard, read }); // (lane hs-pre-unit) the sites read above, not read again per mutant (exec/mutate.mjs)
     if (!m) continue;
     const virtual = path.join(dir, `.lean_mutant_${process.pid}_${unit.replace(/[^\w$]+/g, '_')}_${k}${ext}`);
@@ -2355,7 +2364,7 @@ async function killsOf({ candidate, unit, spec, cases, seed, ms, load, project, 
     Object.defineProperty(entry, 'virtual', { value: virtual, enumerable: false }); // (lane hs-survivor-search) a survivor's text, searched against
     planted.push(entry);
   }
-  const out = { planted, ...(budget ? { budget } : {}) }; Object.defineProperty(out, 'clock', { value: clock, enumerable: false }); // (lane hs-survivor-search) the loop's bound, the survivor search spends what it leaves
+  const out = { planted, ...(budget ? { budget } : {}) }; Object.defineProperty(out, 'clock', { value: clock, enumerable: false }); if (bound < KILL_MS) Object.defineProperty(out, 'shareMs', { value: unitShare.ms, enumerable: false }); // (verdict-first) the loop's clock was the unit's share // (lane hs-survivor-search) the loop's bound, the survivor search spends what it leaves
   return out;
 }
 
@@ -2659,6 +2668,7 @@ async function survivorSearch({ kills, usable, rerun, admit, prepare, sameLoad, 
       }
     }
   }
+  if (stop && kills.shareMs) stop = `the unit's share of ${Math.round(kills.shareMs / 1000)} s CPU: mutants not scored: budget`; // (lane m-speed, design/verdict-first.md)
   return { cases: found, summary: { survivors: alive.length, told: told.length, tried, kept: found.length, refused, unsettled, ...(stop ? { stop } : {}), sites: told } };
 }
 

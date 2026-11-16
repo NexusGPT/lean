@@ -25,7 +25,7 @@ import { inputsFor } from './gen.mjs';
 import { branchTable, reachTable, probeKeys, branchMarks, unitBranches, changesOf, unblockChanges, applyRecipe, SEARCH_SHARE, meetTable, meetMarks, worldMeetChanges, recipeText, MEET_TIER } from './search.mjs';
 import { setProbes, unitSecondsValue, HOLDS_MARK, literalMethodsAt, literalMethodCapture } from './run.mjs'; // (lane r3-outside) literal methods captured as run.mjs captures them
 import { CLOCK_EPOCH } from './record.mjs'; // (lane p-load-world) the epoch lean's clock readings start from (load-clock)
-import { writeNewTest, stubbedByName, stageClock } from './new-test.mjs'; // (lane hs-newcode-load) stubbedByName: the writer's table of globals a test stubs by name, read by the reach walk (STUB_NAMES)
+import { writeNewTest, stubbedByName, stageClock, setUnitShare } from './new-test.mjs'; // (lane hs-newcode-load) stubbedByName: the writer's table of globals a test stubs by name, read by the reach walk (STUB_NAMES)
 import { netMode, denyNetwork, networkDenied, sandboxEntry } from './net-deny.mjs';
 import { artifactClass } from '../ci/ledger.mjs'; // (lane p-reach-load) a file is a test only when its module scope registers cases
 import { broken, breakList } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
@@ -1050,6 +1050,7 @@ function loadFailure(base, failure, inputs, bound) {
 export const newUnitSeconds = ({ n, ms, unitSeconds }) => Math.max(30, ((n + TRIAL_RUNS) * ms + 10000) / 1000) + (broken('new-test-search') ? 0 : unitSecondsValue(unitSeconds) * SEARCH_SHARE);
 export async function runNew(opts) {
   lastEnvironment = null; resetNoted();
+  setUnitShare(opts.shareSeconds ?? null); // (lane m-speed, design/verdict-first.md) the unit's CPU share, its mutants bounded by what is left of it
   if (stageClock.on) { stageClock.take(); stageClock.enter('start'); }
   const r = await runNewInner(opts);
   if (stageClock.on && vm.SourceTextModule && process.permission) console.error(`lean new-unit-trace ${JSON.stringify({ unit: opts.unit, verdict: r?.verdict ?? null, phases: stageClock.take(), ...(graphStore ? { graph: { ...graphStats } } : {}) })}`); // (lane m-speed) the measuring aid (new-test.mjs stageClock): the child's stages

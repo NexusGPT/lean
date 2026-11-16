@@ -1182,7 +1182,11 @@ async function prWorker(opts) {
     // the file's repository name and imports it by that name, the file the repository's runner sees.
     // (exec/new-test.mjs placeOf; LEAN_BREAK=new-test-source-name there: the test is named after the temporary copy, as before)
     const sourceName = (entry) => (entry.headFile && path.basename(entry.headFile) !== path.basename(entry.file) ? { sourceName: path.basename(entry.file) } : {});
-    const newUnitOpts = (entry) => ({ ...(prTests.length ? { tests: prTests, testsRoot: opts.filesRoot ?? repo, candidateAlias: atCheckout(entry) } : {}), ...sourceName(entry) });
+    // (lane m-speed, design/verdict-first.md) the CPU share of the unit about to start (what is left of the run's CPU budget
+    // over the units not begun): a new unit's mutant scoring spends at most what its verdict work left of it, so every unit
+    // gets its verdict before any unit's mutants take the budget. LEAN_BREAK=verdict-first: no share, as before
+    let unitShareNow = null;
+    const newUnitOpts = (entry) => ({ ...(prTests.length ? { tests: prTests, testsRoot: opts.filesRoot ?? repo, candidateAlias: atCheckout(entry) } : {}), ...sourceName(entry), ...(unitShareNow !== null ? { shareSeconds: unitShareNow } : {}) });
     // the typed reading (typed.mjs): per changed file read on both sides, whether every file its types can reach emits
     // byte-equal JavaScript; such a file's rows are PASS-typed before any lane runs. A preview runs no reading.
     const unitRoutes = rows.ledger.edits.filter(e => e.primary.kind === 'unit');
@@ -1371,6 +1375,7 @@ async function prWorker(opts) {
           const sp = clock.spent(), cpu = clock.kind === 'cpu' && sp.cpuSeconds !== null;
           const fair = fairUnitSeconds({ left: timeBudget - (cpu ? sp.cpuSeconds : sp.wallSeconds), unitsLeft: rows.stop.total - rows.stop.reached, bound: fairBound, cpu, jobs: unitJobs(opts.unitJobs) });
           setUnitSeconds(fair); if (fair < fairBound) rows.stop.fairUnitSeconds = Math.min(rows.stop.fairUnitSeconds ?? fairBound, Math.round(fair));
+          if (cpu && !broken('verdict-first')) unitShareNow = Math.max(0, timeBudget - sp.cpuSeconds) / Math.max(1, rows.stop.total - rows.stop.reached); // (verdict-first) CPU seconds
         }
         else if (timeBudget !== null && clock.over(timeBudget)) rows.stop.reason = clock.stopReason('time-budget', timeBudget);
       }
