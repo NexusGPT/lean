@@ -32,7 +32,7 @@ import { noteWorld, worldRows, mergeWorldRows, pathKind, globalKind, assetModule
 import { asRunnerReads } from './entry-guard.mjs'; // (lane w9dl) the run-as-main guards of a module, read as the runner reads them (design/w9dl-entry-guard.md)
 import { flowStripped, holdsJsx } from './flow-syntax.mjs'; // (lane w9ea) a JavaScript file's Flow annotations, read as TypeScript reads a JavaScript file (design/w9ea-loader-failures.md)
 import { ts, loadProgram, onProgramReading, programReadings, topLevelFunctions, unitNamed, aliasTarget, literalMemberUnits, enclosingUnitName, MODULE_UNIT, moduleStatements, fileClassFieldsDefine, literalMethod } from '../common.mjs';
-import { classAnswer, makeRng, Environment, JSON_TEXTS, render, renderTree, renderDrawn, programConstructor, programBuilt, BudgetError, promiseName, withSite, rememberFunctionSource, setRoots, bindRealm, ownFunction, resetEscapes, openEscapes, closeEscapes, escapeEntry, escapeKey, undecidedDrives, undrivenOf, pauseEscapes, resumeEscapes, canonHandles, sharedFirst, enterWorld, behaviouralGlobals, isTimeout, worldDeadline } from './fake.mjs';
+import { classAnswer, makeRng, Environment, JSON_TEXTS, render, renderTree, renderDrawn, programConstructor, programBuilt, BudgetError, promiseName, withSite, rememberFunctionSource, setRoots, bindRealm, ownFunction, resetEscapes, openEscapes, closeEscapes, escapeEntry, escapeKey, undecidedDrives, undrivenOf, pauseEscapes, resumeEscapes, canonHandles, sharedFirst, enterWorld, behaviouralGlobals, isTimeout, worldDeadline, FAULT_ENDED, FAULT_RATION } from './fake.mjs';
 import { specOf, findValues, readValues, argsFor, fits } from './spec.mjs';
 import { inputsFor, aliasInputs, knownInput, knownLength, walkLength, applyCallTemplate, signatureMap, parentDraws, mappedArgs } from './gen.mjs';
 import { standInShape } from './declared.mjs'; // (lane hs-search-depth) a handle change's shape, as gen.mjs draws a service
@@ -50,15 +50,16 @@ import { stylesLayer, projectConfig } from './styles.mjs';
 import { contextRow } from '../hooks.mjs';
 import { bridgeGlobal, bridgeCounts, isBridgeName, libGlobalNames, typeofGlobals } from './bridge.mjs';
 import { classShim, moduleClasses, standIns, instanceTestsOf, giveInstances, instanceInput } from './instances.mjs'; // the instance draws (design/w9bf-reach-limits.md)
-import { observeCalls, reviveCall, fillReceiver, admittedForm } from './observed.mjs'; // (lane w9cz) observed calls: the repository's tests' calls of the unit as its first inputs (design/w9cz-inputs-from-observation.md)
+import { recordedOf, recordedSource } from './recorded.mjs'; // (lane r3-replay, design/recorded-replay.md) the calls the repository's runner recorded, handed by the checker
+import { observeCalls, reviveCall, fillReceiver, admittedForm, revive } from './observed.mjs'; // (lane w9cz) observed calls: the repository's tests' calls of the unit as its first inputs (design/w9cz-inputs-from-observation.md)
 const OBSERVED_SHARE = 0.25; // the share of the unit's CPU bound the observation of its tests may take (observed.mjs)
 import { changeInHanded, quietInput } from './drives.mjs'; // (lane w9bf) a change inside a function the unit hands out
 import { netMode, netFlags, denyNetwork, networkDenied, deniedAttempts, sandboxEntry } from './net-deny.mjs';
 import { currentSandboxList, applyList, guardSpawn, spawnRefusals } from './sandbox-list.mjs';
 import { factMarks, factHook } from './callee-trace.mjs'; // the per-callee fact's record: every call site of the pair's files (lane w8e, callee-facts.mjs)
-import { noteSource } from './called.mjs';
+import { noteSource, testStandIns } from './called.mjs';
 import { readMarks } from './hunk-proposals.mjs';
-import { searchPlan, branchMarks, valueMarks, meetMarks, MEET_TIER, meetHeld, meetReceiver, keyedHeld, meetPairOf, absorbPairOf, flagPairsOf, boundaryPairsOf, worldMeetChanges, worldListChanges, elementOf, fieldOf, unblockChanges, guardOffChanges, classChanges, conversionChanges, seenValue, outcomeOf, searchInputs, searchWorld, worldText, applyRecipe, changesOf, recipeText, changedLines, SEARCH_SHARE, REACH_CEILING, TURNS_CEILING } from './search.mjs';
+import { searchPlan, branchMarks, valueMarks, meetMarks, MEET_TIER, meetHeld, meetReceiver, keyedHeld, meetPairOf, absorbPairOf, flagPairsOf, boundaryPairsOf, worldMeetChanges, worldListChanges, elementOf, fieldOf, unblockChanges, guardOffChanges, classChanges, conversionChanges, seenValue, outcomeOf, searchInputs, searchWorld, worldText, applyRecipe, changesOf, recipeText, changedLines, SEARCH_SHARE, REACH_CEILING, TURNS_CEILING, shapeRepairChanges } from './search.mjs';
 import { keepDifference, WITNESS_SITES, WITNESS_SHARE } from './sites.mjs';
 import { clockBound, boundNow } from './cpu-clock.mjs'; // (lane w9cx) every bound inside a unit's run reads CPU time of the thread
 import { pairRecords, recordDraw, compareRecords, agreementReason } from './behaviour.mjs'; // (lane w9ct) one behaviour record per side, compared (design/w9ct-behaviour-records.md)
@@ -843,7 +844,7 @@ function deepExpand(env, v, level, owner, counter) {
   if (type && type.__isFake) logOnce(deepLog.handles, type.__fakePath, 'outside the package: its name and props; its children are rendered in place, as if it passed them through, and it provides no context');
   return inPlace();
 }
-const cloneFrames = (m) => (m ? new Map([...m].map(([k, f]) => [k, { ...f, hookSlots: f.hookSlots.slice(), effectSlots: f.effectSlots.slice() }])) : undefined);
+const cloneFrames = (m) => (m ? new Map([...m].map(([k, f]) => [k, { ...f, hookSlots: f.hookSlots.slice(), effectSlots: f.effectSlots.slice(), ...(f.memoSlots ? { memoSlots: f.memoSlots.slice() } : {}) }])) : undefined); // (lane m-tail-proof) a frame's memo slots too (memo-slots)
 const JSX_FRAGMENT = '';
 const jsxRuntimeFor = (env) => { const j = (type, props, key) => jsxValue(type, props, key, env); return { jsx: j, jsxs: j, jsxDEV: j, Fragment: JSX_FRAGMENT, __esModule: true }; };
 
@@ -895,6 +896,18 @@ class Suspended extends Error { constructor(why) { super(`suspense: ${why}`); th
 // hooks belong to React's render protocol, rather than the generic external callback fake
 function reactRuntime(env) {
   let slot = 0;
+  // (lane m-tail-proof, design/memo-slots.md) useMemo and useCallback hold a slot of their own order (memoSlot, beside the
+  // state and effect slots, so their numbers and records are unchanged): the last deps and value. While every dep is the
+  // same by Object.is, a render gets the same value or function back, as React gives it; with no deps array it is made
+  // anew each render. Before, each render made a new one, so an effect or a memo listing it ran on every render and a
+  // component whose effect sets state from it looped. LEAN_BREAK=memo-slots: made anew on every render, as before
+  let memoSlot = 0;
+  const memoized = (make, deps) => {
+    if (broken('memo-slots')) return make();
+    const i = memoSlot++; const ms = (env.memoSlots ??= []); const prev = ms[i];
+    if (prev && Array.isArray(deps) && Array.isArray(prev.deps) && prev.deps.length === deps.length && prev.deps.every((d, k) => Object.is(d, deps[k]))) return prev.value;
+    const value = make(); ms[i] = { deps: Array.isArray(deps) ? [...deps] : null, value }; return value;
+  };
   // an effect is a slot too: its body and deps from the latest render, the deps it last ran with, its cleanup. At the
   // first render it joins the mount list (run once after the render); afterwards `settleEffects` re-runs it when a dep
   // changed by Object.is, cleanup first (React's rule)
@@ -904,8 +917,8 @@ function reactRuntime(env) {
     if (!prev) { env.pending.push({ op: key, deps: render(deps) }); (env.reactEffects ??= []).push(fn); }
   };
   const runtime = {
-    useMemo: (fn) => fn(),
-    useCallback: (fn) => fn,
+    useMemo: (fn, deps) => memoized(() => fn(), deps),
+    useCallback: (fn, deps) => memoized(() => fn, deps),
     useState: (initial) => { // slots are retained on the environment, keyed by call order, as React keys them: a second render reads the same slot
       const i = slot++; const key = `react:state:${i}`;
       const slots = (env.hookSlots ??= []);
@@ -926,9 +939,9 @@ function reactRuntime(env) {
     useReducer: (reducer, initialArg, init) => { const i = slot++; const key = `react:state:${i}`; const slots = (env.hookSlots ??= []); if (!(i in slots)) { slots[i] = init ? init(initialArg) : initialArg; env.record('hook', key, [render(slots[i])]); } const dispatch = ownFunction((action) => { const v = reducer(slots[i], action); if (!Object.is(v, slots[i])) env.stateDirty = true; slots[i] = v; }, env); return [slots[i], dispatch]; },
     useLayoutEffect: (fn, deps) => effectSlot(fn, deps, 'react:layout-effect'), // as useEffect: after the render, in registration order (layout effects run first in React; one component, one order)
   };
-  runtime.__beginRender = () => { slot = 0; env.deepSeq = 0; }; // a render starts at slot 0 (React's call-order keying); the deep children restart their order too
-  runtime.__pushFrame = (frame) => { const saved = { slot, hookSlots: env.hookSlots, effectSlots: env.effectSlots, hookFrame: env.hookFrame }; slot = 0; env.hookSlots = frame.hookSlots; env.effectSlots = frame.effectSlots; env.hookFrame = frame; return saved; }; // a child's own hook frame (its own position -> slot map too)
-  runtime.__popFrame = (saved) => { slot = saved.slot; env.hookSlots = saved.hookSlots; env.effectSlots = saved.effectSlots; env.hookFrame = saved.hookFrame; };
+  runtime.__beginRender = () => { slot = 0; memoSlot = 0; env.deepSeq = 0; }; // a render starts at slot 0 (React's call-order keying); the deep children restart their order too
+  runtime.__pushFrame = (frame) => { const saved = { slot, memoSlot, hookSlots: env.hookSlots, effectSlots: env.effectSlots, memoSlots: env.memoSlots, hookFrame: env.hookFrame }; slot = 0; memoSlot = 0; env.hookSlots = frame.hookSlots; env.effectSlots = frame.effectSlots; env.memoSlots = (frame.memoSlots ??= []); env.hookFrame = frame; return saved; }; // a child's own hook frame (its own position -> slot map too)
+  runtime.__popFrame = (saved) => { slot = saved.slot; memoSlot = saved.memoSlot; env.hookSlots = saved.hookSlots; env.effectSlots = saved.effectSlots; env.memoSlots = saved.memoSlots; env.hookFrame = saved.hookFrame; };
   const proxy = new Proxy(runtime, { get(t, p) { if (p === '__esModule') return true; if (p === 'default') return proxy; return p in t ? t[p] : env.module('react')[p]; } });
   env.react = runtime;
   return proxy;
@@ -1136,6 +1149,29 @@ function nodeTimer(env, id, clear) {
   return h;
 }
 
+// ----- (lane m-tail-proof, design/run-held-standins.md) the graph a load met: the files it loaded and what it held -----
+// Per importing file: the files of the repository it loaded (a relative import, a mapped alias) and the bare specifiers
+// the environment answered (a handle, a library fake, a decorated package), so the module test stands in for exactly the
+// modules lean's run held where the unit's graph meets them. LEAN_BREAK=run-held-standins: nothing noted
+function loadedEdge(env, from, file, exports) {
+  if (!broken('run-held-standins')) { const g = (env.loadGraph ??= { files: new Map(), held: new Map() }); const s = g.files.get(from) ?? new Set(); g.files.set(from, s.add(path.resolve(file))); }
+  return exports;
+}
+function heldEdge(env, from, spec) {
+  if (broken('run-held-standins')) return;
+  const g = (env.loadGraph ??= { files: new Map(), held: new Map() }); const s = g.held.get(from) ?? new Set(); g.held.set(from, s.add(spec));
+}
+// the held specifiers the graph from `start` meets, each with the files that import it: [[spec, [file...]]...]
+export function heldFrom(env, start) {
+  const g = env.loadGraph; if (!g) return [];
+  const seen = new Set([path.resolve(start)]), queue = [path.resolve(start)], out = new Map();
+  while (queue.length) {
+    const f = queue.shift();
+    for (const spec of g.held.get(f) ?? []) (out.get(spec) ?? out.set(spec, new Set()).get(spec)).add(f);
+    for (const t of g.files.get(f) ?? []) if (!seen.has(t)) { seen.add(t); queue.push(t); }
+  }
+  return [...out].map(([spec, files]) => [spec, [...files]]);
+}
 export function sandbox(env, root) {
   const sideAlias = new Map(); // (lane w9g11) real abs -> this side's copy, set when the side's entry loads
   const aliased = (f) => (f ? sideAlias.get(path.resolve(f)) ?? f : f);
@@ -1373,7 +1409,7 @@ export function sandbox(env, root) {
         if (r && /\.json$/i.test(r) && insideRoot(r)) { try { return JSON.parse(fs.readFileSync(r, 'utf8')); } catch { return env.module(spec); } } // a .json outside the root falls through to the fake below
         if (r && !/\.json$/i.test(r) && insideRoot(r)) {
           if (broken('relative-unloadable')) return load(r);
-          if (loadOrEnvironment(spec, r, out)) return out.exports;
+          if (loadOrEnvironment(spec, r, out)) return loadedEdge(env, abs, r, out.exports);
         }
         return env.module(spec);
       }
@@ -1381,8 +1417,9 @@ export function sandbox(env, root) {
       if (spec === 'react/jsx-runtime' || spec === 'react/jsx-dev-runtime') return jsxRuntimeFor(env); // an element is a value tree, by React's rules for children
       const mapped = repositoryModule(abs, spec, insideRoot, env.environment); // the repository's own map (a `paths` alias, a package.json `imports` entry, the test configuration's alias) to a file of the repository is code, loaded like a relative import (exec/repo-map.mjs; lanes w9cp, w9cy)
       if (mapped?.reason) (env.repositoryRows ??= new Map()).set(`module:${spec}`, { module: spec, faked: mapped.reason });
-      if (mapped?.file && mapped.via !== 'paths' && mapped.via !== 'imports') env.environmentDid?.aliased.add(spec); // (lane w9cy) an alias the test configuration declares
-      if (mapped?.file && loadOrEnvironment(spec, aliased(mapped.file), out)) return out.exports; // (lane w9g11) an alias to the side's module reads the side's copy
+      if (mapped?.file && mapped.via !== 'paths' && mapped.via !== 'imports') { env.environmentDid?.aliased.add(spec); testStandIns.set(spec, path.relative(root || path.dirname(mapped.file), mapped.file)); } // (lane m-hard-survivors) the stand-in's file, for the record // (lane w9cy) an alias the test configuration declares
+      if (mapped?.file && loadOrEnvironment(spec, aliased(mapped.file), out)) return loadedEdge(env, abs, aliased(mapped.file), out.exports); // (lane w9g11) an alias to the side's module reads the side's copy
+      heldEdge(env, abs, spec); // (lane m-tail-proof, design/run-held-standins.md) a bare specifier the environment answers: held
       return decoratedModule(env, spec) ?? env.module(spec); // packages, builtins, aliases that leave the package or resolve to nothing the tree holds: the environment (a package of the decorator table answers its listed exports by their rows)
     };
     // CommonJS gives __filename and __dirname; a script that declares its own gets them under other names
@@ -1602,17 +1639,28 @@ function guardedCall(env, fn, ms) {
   env.ctx.__leanCall = fn;
   const w = openWindow(env);
   const t0 = Date.now(), u0 = cpuNow(), tr0 = runnerDebug ? env.trace?.length : undefined;
-  try { const r = vm.runInContext('__leanCall()', env.ctx, { timeout: Math.max(1, wallAllowance(ms)) }); if (Date.now() - t0 > ms && cpuSpentMs(u0) > ms) throw new CallTimeout(ms); return r; } // past the bound both ways: a timeout, as on an idle machine
-  catch (e) { if (e && e.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT') { if (runnerDebug) debugSay(`call bound ${ms} ms: synchronous, wall ${Date.now() - t0} ms cpu ${Math.round(cpuSpentMs(u0))} ms; at ${stoppedAt(env)}; ${debugTrace(env, tr0)}`); throw new CallTimeout(ms); } throw e; }
+  // (lane m-speed, design/load-cpu-bound.md) vm's wall timeout is ms times the machine's load factor read at the call (at
+  // an idle machine ms: a call that spins stops as soon as before); when it fires, the thread's CPU decides: at 0.9 of ms
+  // or over, a timeout of the code; under it the call was starved of a core, the harness's stop (`guard`), no observation
+  // of the code: the input is skipped (new-unit.mjs), never rerun in the environment the stopped call changed. A call
+  // that ends is a timeout when its CPU passed ms. Noted on env.timeoutStop. LEAN_BREAK=load-cpu-bound: as before
+  const cpuRule = !broken('load-cpu-bound'); // the stop is only ever set here, cleared by the caller before each input (new-unit.mjs)
+  const factor = cpuRule ? readLoadFactor() : null;
+  try { const r = vm.runInContext('__leanCall()', env.ctx, { timeout: Math.max(1, cpuRule ? Math.round(ms * factor) : wallAllowance(ms)) }); if (cpuRule ? cpuSpentMs(u0) > ms : Date.now() - t0 > ms && cpuSpentMs(u0) > ms) { if (cpuRule) env.timeoutStop = { bound: 'call', ms, cpuMs: Math.round(cpuSpentMs(u0)) }; throw new CallTimeout(ms); } return r; } // past the bound both ways: a timeout, as on an idle machine
+  catch (e) { if (e && e.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT') { if (cpuRule) { const c = cpuSpentMs(u0); env.timeoutStop = { bound: 'call', ms, cpuMs: Math.round(c), ...(c < 0.9 * ms ? { guard: true, wallMs: Date.now() - t0, loadFactor: Math.round(factor * 100) / 100 } : {}) }; } if (runnerDebug) debugSay(`call bound ${ms} ms: synchronous, wall ${Date.now() - t0} ms cpu ${Math.round(cpuSpentMs(u0))} ms; at ${stoppedAt(env)}; ${debugTrace(env, tr0)}`); throw new CallTimeout(ms); } throw e; }
   finally { delete env.ctx.__leanCall; closeWindow(w); }
 }
 export { guardedCall }; // a PR-added test of a unit no parent holds runs under the same watchdog (new-tests.mjs)
 const callUnit = (env, fn) => { const w = openWindow(env); try { return fn(); } finally { closeWindow(w); } }; // an effect or a cleanup called directly: unit code, inside a window
 async function withTimeout(p, ms) {
   let timer;
-  const t = new Promise((_, rej) => { timer = setTimeout(() => { if (runnerDebug) { const d = debugAwait; debugSay(`await bound ${ms} ms: awaiting ${d ? debugKind(d.p) : 'unknown'}; clock ${JSON.stringify(d?.clock ?? null)}; at ${d ? stoppedAt(d.env) : '?'}; ${d ? debugTrace(d.env, d.from) : ''}`); } rej(new Error('__timeout__')); }, wallAllowance(ms)); });
+  // (lane m-speed, design/load-cpu-bound.md) an await that never settles burns no CPU: its bound stays the wall, scaled by
+  // the machine's load read at the bound (the new-unit child never read it before), and its stop is noted on
+  // worldDeadline.stop (bound 'await', the wall and the factor). LEAN_BREAK=load-cpu-bound: the factor as last read
+  const cpuRule = !broken('load-cpu-bound'), factor = cpuRule ? readLoadFactor() : null; // the stop is only ever set here, cleared by the caller before each input
+  const t = new Promise((_, rej) => { timer = setTimeout(() => { if (runnerDebug) { const d = debugAwait; debugSay(`await bound ${ms} ms: awaiting ${d ? debugKind(d.p) : 'unknown'}; clock ${JSON.stringify(d?.clock ?? null)}; at ${d ? stoppedAt(d.env) : '?'}; ${d ? debugTrace(d.env, d.from) : ''}`); } if (cpuRule) worldDeadline.stop = { bound: 'await', ms, wallMs: wallAllowance(ms), loadFactor: Math.round(factor * 100) / 100 }; rej(new Error('__timeout__')); }, wallAllowance(ms)); });
   const outer = worldDeadline.at; worldDeadline.at = Date.now() + wallAllowance(ms); // (lane hs-load-rest2) past it the world answers nothing (fake.mjs worldDeadline): a synchronous loop in a continuation, which the timer cannot reach, ends at the world's next answer
-  try { return await Promise.race([p, t]); } finally { clearTimeout(timer); worldDeadline.at = outer; }
+  try { return await Promise.race([p, t]); } catch (e) { if (cpuRule && (isTimeout(e) || e instanceof Unsettled)) worldDeadline.stop ??= { bound: 'await', ms, wallMs: e instanceof Unsettled ? wallAllowance(IDLE_MS) : wallAllowance(ms), ...(e instanceof Unsettled ? { unsettled: true } : {}), loadFactor: Math.round(factor * 100) / 100 }; throw e; } finally { clearTimeout(timer); worldDeadline.at = outer; } // a timeout inside the await (its timer, or the world past its deadline) is the await's stop
 }
 
 // ----- escaped functions, driven (design/callbacks.md) -----
@@ -1870,8 +1918,15 @@ async function warmCompile(side, root) {
   coldLoads.set(key, paid);
   return paid;
 }
+// (lane r3-late, design/late-after-run.md) a process that hosts unit runs (the lane B worker, the new-unit child) and has
+// ended one: an error that escapes after it (a dangling promise of the unit's, or of lean's own code around it) is that
+// unit's, kept and handed back with its result (takeAfterRunErrors), never the side's crash. A process that ran no unit
+// (an importer, the command's own load) exits as before. LEAN_BREAK=late-after-run: exit 1, as before
+let unitsRan = 0;
+const afterRunErrors = [];
+export const takeAfterRunErrors = () => afterRunErrors.splice(0);
 let runsInFlight = 0; // unit runs in this process (runPairInProcess): an error that escapes one of them is the unit's
-const lateHook = (kind) => (e) => { if (runsInFlight > 0) { lateErrors.push(String(e && e.message || e)); return; } process.stderr.write(`lean: ${kind} outside a unit run: ${e && e.stack ? e.stack : String(e)}\n`); process.exit(1); }; // outside a run the error is the importing script's own: printed, exit 1, never swallowed
+const lateHook = (kind) => (e) => { if (runsInFlight > 0) { lateErrors.push(String(e && e.message || e)); return; } if (unitsRan > 0 && !broken('late-after-run')) { const m = `${kind} after the unit's run: ${e && e.stack ? String(e.stack).split('\n').slice(0, 3).join(' | ') : String(e)}`.slice(0, 400); afterRunErrors.push(m); process.stderr.write(`lean: ${m} (kept as the unit's late error)\n`); return; } process.stderr.write(`lean: ${kind} outside a unit run: ${e && e.stack ? e.stack : String(e)}\n`); process.exit(1); }; // outside a run the error is the importing script's own: printed, exit 1, never swallowed
 if (!globalThis.__leanLateHooks) { globalThis.__leanLateHooks = true; process.on('unhandledRejection', lateHook('unhandled rejection')); process.on('uncaughtException', lateHook('uncaught exception')); }
 export async function observe(side, spec, args, ms) {
   try { return await observeWindow(side, spec, args, ms); }
@@ -1941,6 +1996,7 @@ async function observeWindow(side, spec, args, ms) {
   lateErrors.length = 0;
   env.worldRefused = false; // (lane hs-load-rest2) set when the world refused an answer past the deadline of the work lane B waited on (fake.mjs worldDeadline)
   try {
+    const memoBefore = (env.memoSlots ?? []).slice(); // (lane m-tail-proof, design/memo-slots.md) the purity check's second render recomputes each memo as the first did: it starts from the memo slots the first started from
     const slotsBefore = (env.hookSlots ?? []).slice(), framesBefore = cloneFrames(env.childFrames), traceBefore = env.trace.length, callsBefore = new Map(env.calls), demandBefore = env.demand; // the environment's answers are seeded by path and call index: with the same counters the second render asks the same questions and gets the same answers; the clock is held too (clockMark below); the random stream is not restored (a draw in a render is the impurity the check is for)
     const call = () => { const r = guardedCall(env, () => unit.call(args), ms); returnedPromise = promiseName(r); return r; }; // a promise the world made and the unit returned as it is: its name joins the outcome
     // each render's own pending continuations settle before its requests are read: work a render started (a promise
@@ -1952,7 +2008,7 @@ async function observeWindow(side, spec, args, ms) {
     try { v = await commitRender(env, call, ms); if (isJsxValue(v) && env.react) await settleRender(); } finally { handed1 = env.handedTake(outerHanded); outerHanded?.push(...handed1); env.clockDrawn = null; }
     outcomeSite = env.siteState?.completed ?? null;
     if (isJsxValue(v) && env.react) { // a rendered unit renders twice from the same slots (Strict Mode's rule, run by lean alone): a differing tree or request trace is an impure render, REFUSE with both renders
-      const traceAfter = env.trace.length, pendingAfter = env.pending.length, effectsAfter = (env.reactEffects ?? []).length, slotsAfter = (env.hookSlots ?? []).slice();
+      const traceAfter = env.trace.length, pendingAfter = env.pending.length, effectsAfter = (env.reactEffects ?? []).length, slotsAfter = (env.hookSlots ?? []).slice(), memoAfter = env.memoSlots; env.memoSlots = memoBefore.slice();
       const callsAfter = new Map(env.calls), demandAfter = env.demand;
       const framesAfter = env.childFrames; env.hookSlots = slotsBefore.slice(); env.childFrames = cloneFrames(framesBefore); env.calls = new Map(callsBefore); env.demand = demandBefore; // a deep child's frames start the second render as they started the first
       const first = { tree: render(v), trace: env.trace.slice(traceBefore, traceAfter) };
@@ -1962,7 +2018,7 @@ async function observeWindow(side, spec, args, ms) {
       const outer2 = env.handedMark();
       const clockAfter = clock1 ? env.clockHold(clock1) : null; // the second render renders at the first one's instant: what still differs is the component's own
       try { const v2 = await commitRender(env, call, ms); await settleRender(); second = { tree: render(v2), trace: env.trace.slice(traceAfter) }; } finally { resumeEscapes(env, paused); env.handedUndo(env.handedTake(outer2)); env.handedRedo(handed1); if (clockAfter) env.clockRelease(clockAfter); } // what the world wrote in the one render the observation keeps, the first
-      env.trace.length = traceAfter; env.pending.length = pendingAfter; if (env.reactEffects) env.reactEffects.length = effectsAfter; env.hookSlots = slotsAfter; env.childFrames = framesAfter; env.calls = callsAfter; env.demand = demandAfter; // the second render leaves nothing behind
+      env.trace.length = traceAfter; env.pending.length = pendingAfter; if (env.reactEffects) env.reactEffects.length = effectsAfter; env.hookSlots = slotsAfter; env.memoSlots = memoAfter; env.childFrames = framesAfter; env.calls = callsAfter; env.demand = demandAfter; // the second render leaves nothing behind
       if (JSON.stringify(canonHandles(first)) !== JSON.stringify(canonHandles(second))) return { impure: { first, second } }; // each render makes its own closures: a function is compared by its place (handles renamed by first sight in each render), what it does is driven
     }
     for (const effect of env.reactEffects ?? []) { // the mount's effects, once, in registration order (the pending records of their cleanups are part of the one-render observation)
@@ -2557,8 +2613,8 @@ export async function runPair(opts) {
 // escape after it returned (a fire-and-forget promise that rejects) is the unit's, a late-error record, as in a paired run;
 // before, the child's late hooks took it for lean's own and exited 1 (`candidate runner exited 1: `, n8n#41805's
 // recover, whose swapped await left the recovery promise unawaited). LEAN_BREAK=w9bb-runner-late-errors: not counted
-export async function inUnitRun(f) { const on = !broken('w9bb-runner-late-errors'); if (on) runsInFlight++; try { return await f(); } finally { if (on) runsInFlight--; } }
-export async function runPairInProcess(opts) { runsInFlight++; let r = null; traceStart(); try { return r = await runPairInFlight(opts); } finally { runsInFlight--; traceEnd(opts.unit, r?.verdict ?? null); } } // a unit run in flight: the late hooks record what escapes it
+export async function inUnitRun(f) { const on = !broken('w9bb-runner-late-errors'); if (on) runsInFlight++; try { return await f(); } finally { if (on) runsInFlight--; unitsRan++; } }
+export async function runPairInProcess(opts) { runsInFlight++; let r = null; traceStart(); try { return r = await runPairInFlight(opts); } finally { runsInFlight--; unitsRan++; traceEnd(opts.unit, r?.verdict ?? null); } } // a unit run in flight: the late hooks record what escapes it
 async function runPairInFlight(opts) {
   readLoadFactor();
   realPaths.clear(); relatives.clear(); // (lane hs-unit-load) the loader's disk answers are one unit run's
@@ -2721,6 +2777,7 @@ function classStatics(getters, exportsObj, read) {
 async function observeModule(side, i, seed, ms, root) {
   await warmCompile(side, root); // the import graph compiled once, outside this input's bound
   const env = new Environment(seed * 7919 + i); env.wholeLoad = true; // (design/load-trace-guard.md) the observation is the load: the load's own count guard
+  env.loadCoercions = []; // (lane m-tail-proof, design/load-coercions.md) the handles the load coerced, with lean's primitive
   const box = sandbox(env, root);
   const marks = []; let bindings = null;
   env.siteState.enter = (f, index, b) => { if (f !== side.file) return; marks.push({ index, trace: env.trace.length, pending: env.pending.length }); if (b) bindings = b; };
@@ -2747,7 +2804,7 @@ async function observeModule(side, i, seed, ms, root) {
   const exported = exportsObj && (typeof exportsObj === 'object' || typeof exportsObj === 'function') ? Object.fromEntries(Object.keys(exportsObj).filter((k) => !k.startsWith('__lean')).sort().map((k) => [k, read(() => exportsObj[k])])) : null;
   const statics = classStatics(getters, exportsObj, read);
   env.trace.length = trace.length; // a getter of an export (a re-export reads the other module) is the harness's read, never the module's request
-  return Object.defineProperty({ outcome, trace, pending, bindings: values, exports: exported, ...(statics ? { statics } : {}) }, 'marks', { value: marks });
+  return Object.defineProperties({ outcome, trace, pending, bindings: values, exports: exported, ...(statics ? { statics } : {}) }, { marks: { value: marks }, held: { value: heldFrom(env, side.file) }, coerced: { value: env.loadCoercions.slice() } });
 }
 // the statement of a side for the k-th record of a list the marks count (trace, pending): the last statement entered before it
 const markedStatement = (side, obs, list, k) => { let at = null; for (const m of obs.marks ?? []) if (m[list] <= k) at = m.index; else break; return side.statements.find((s) => s.index === at) ?? null; };
@@ -2950,10 +3007,12 @@ async function newModuleUnit(opts) {
   const side = moduleSideOf(candidate);
   const bound = { n, seed, ms, observation: 'the module\'s evaluation alone: its outcome, the requests in init order, the work it armed (never fired)', inputs: 'input i seeds the environment (the clock, random); while a module loads the world answers with handles', statements: { candidate: side.statements.length } };
   const base = { candidateOnly: true, unit, file: candidate };
-  let faults = 0, exportKeys = null; const faultExamples = [], shapes = new Map();
+  let faults = 0, exportKeys = null, coerced = null; const faultExamples = [], shapes = new Map(), held = new Map();
   for (let i = 0; i < n; i++) {
     step('module', i);
     const o = await observeModule(side, i, seed, ms, root);
+    for (const [spec, files] of o.held ?? []) for (const f of files) (held.get(spec) ?? held.set(spec, new Set()).get(spec)).add(f);
+    if (coerced === null && !o.harness) coerced = o.coerced ?? []; // the first evaluation's: the test loads the module once
     if (i === 0) bound.coldLoad = { candidate: coldLoadOf(side) };
     if (!o.harness && o.exports && exportKeys === null) exportKeys = Object.keys(o.exports);
     if (o.harness) return { ...base, verdict: 'ASK', loaded: i > 0, inputs: i, faults, reason: `input ${i}: candidate ${o.harness}`, bound };
@@ -2964,7 +3023,7 @@ async function newModuleUnit(opts) {
   if (broken('hs-new-module')) return { ...base, verdict: 'NEW', loaded: true, inputs: n, seed, fakes: [], faults, faultExamples, traceShape: [...shapes.values()], bound };
   // (lane hs-new-code) the module's own test for the repository's runner (new-test.mjs writeModuleTest), or why none
   let test = null;
-  try { test = (await import('./new-test.mjs')).writeModuleTest({ candidate, sourceName: opts.sourceName ?? null, exports: exportKeys ?? [], faults, inputs: n }); }
+  try { test = (await import('./new-test.mjs')).writeModuleTest({ candidate, sourceName: opts.sourceName ?? null, exports: exportKeys ?? [], faults, inputs: n, held: broken('run-held-standins') ? null : [...held].map(([spec, files]) => [spec, [...files]]), coerced: coerced ?? [] }); }
   catch (e) { test = { kind: 'new:coverage', phase: 'test', reason: `the module test writer failed: ${String(e?.message ?? e).slice(0, 200)}` }; }
   return { ...base, verdict: 'NEW', loaded: true, inputs: n, seed, fakes: [], faults, faultExamples, traceShape: [...shapes.values()], bound, records: [moduleRecord(n, faults, faultExamples, shapes, exportKeys), ...(test ? [test] : [])] };
 }
@@ -3009,6 +3068,16 @@ async function runPairOnce(opts) {
   let observed = { calls: [], files: [], found: { direct: 0, transitive: 0, pr: 0, recorded: 0 }, cpuMs: 0 }, ownFiles = null;
   const observePhase = async (budgetMs) => {
     step('observed');
+    // (lane r3-replay, design/recorded-replay.md) the calls the repository's own runner recorded of this unit (the checker's
+    // file, recorded.mjs) take the observation's place: the same form, replayed as its calls are (bound.observed.recorded).
+    // A caller's row (pr.mjs) reads its own calls so: both versions run the caller on them, the callee's lines its targets.
+    // LEAN_BREAK=recorded-replay: lean's own observation, as before
+    const rec = broken('recorded-replay') ? [] : recordedOf(recordedSource(opts), { unit, names: [candidate, parent, opts.sourceName ?? null, opts.candidateAlias ?? null] });
+    if (rec.length) {
+      const holds = (f) => (f && typeof f === 'object' ? ('$handle' in f || '$fake' in f || Object.values(f).some(holds)) : false);
+      observed = { calls: rec.slice(0, n).map((c) => ({ file: c.testFile, test: c.test, args: c.args, this: c.this, construct: c.construct, before: c.before, nested: false, outcome: c.outcome ?? { pending: true }, requests: [], handles: c.args.some(holds) || holds(c.this) })), files: [], found: { direct: 0, transitive: 0, pr: 0, recorded: rec.length }, cpuMs: 0, recorded: rec.length };
+      ownFiles = []; return;
+    }
     try { observed = await observeCalls({ parent, candidate, unit, aliases: opts.candidateAlias ? [opts.candidateAlias] : [], prTests: opts.tests ?? [], seed, ms, project, maxCalls: n, budgetMs }); }
     catch (e) { observed = { ...observed, error: String(e && e.message).slice(0, 200) }; }
     ownFiles = observed.files; // (lane hs-inputs-additive) the files lean's own observation recorded calls from: the templates' filter, whatever source later takes the observation's place
@@ -3037,7 +3106,7 @@ async function runPairOnce(opts) {
   const lateBase = additive ? n + k : 0; // the input number of the first observed call
   const lateAt = (calls) => (calls.length && lateCalls.includes(calls[0]) ? lateCalls.indexOf(calls[0]) : 0), lateRan = (calls) => Math.max(0, Math.min(calls.length, lateInputs.ran - lateAt(calls))); // where a late source's calls begin among the late inputs, and how many of them ran
   const seedOf = (i) => (additive && i >= lateBase ? i - lateBase : i); // (lane hs-inputs-additive) the q-th observed call is seeded n + q, as when it was input q: its world answers are the ones it had
-  const observedFile = (f) => (f ? path.relative(findRoot(candidate), f) : null);
+  const observedFile = (f) => (f ? (path.isAbsolute(f) ? path.relative(findRoot(candidate), f) : f) : null); // (lane r3-replay) a recorded call's test file is already the repository's path
   const classesOf = (env) => { const m = new Map(env.loadedClasses ?? []); for (const [name, C] of Object.entries(env.instanceClasses ?? {})) if (typeof C === 'function') m.set(name, C); return m; }; // the side's classes by name: the loader's (loadInner), the module's own instanceof operands first
   // the input search (search.mjs): on unless LEAN_SEARCH=0 or --no-search; with it lane B reaches for the unit's changed
   // statements (design/w9i-reach.md). LEAN_BREAK=w9i-reach restores the earlier rule: the w3c search behind its flag only
@@ -3057,6 +3126,8 @@ async function runPairOnce(opts) {
   // (p-reach-guards, design/deref-unblock.md) the kind a side's TypeError read a member of (`Cannot read properties of
   // null (reading 'k')`, `of undefined`): the thrown value itself (observe: raw), the engine's message; search.mjs unblockChanges
   const derefMember = (oP, oC) => { for (const o of [oP, oC]) { const e = o?.raw && Object.hasOwn(o.raw, 'threw') ? o.raw.threw : null, m = e && e.name === 'TypeError' && /^Cannot read properties of (?:null|undefined) \(reading '([^']+)'\)/.exec(String(e.message)); if (m) return m[1]; } return null; }; // (p-reach-guards, design/own-deref-unblock.md) the member the TypeError read
+  // (lane m-hard-survivors, design/throw-shape-repair.md) the shape error a run threw, either side: the member a read of null or undefined, a call or a construction of a non-function, or a write on a primitive named; null otherwise
+  const shapeErrorOf = (oP, oC) => { if (broken('throw-shape-repair')) return null; for (const o of [oP, oC]) { const e = o?.raw && Object.hasOwn(o.raw, 'threw') ? o.raw.threw : null; if (!e || e.name !== 'TypeError') continue; const msg = String(e.message); let m = /^Cannot read properties of (?:null|undefined) \(reading '([^']+)'\)/.exec(msg); if (m) return { member: m[1], kind: 'read' }; m = /^Cannot create property '([^']+)' on /.exec(msg); if (m) return { member: m[1], kind: 'write' }; m = /(?:^|[.\s)])([A-Za-z_$][\w$]*)\)? is not a (function|constructor)\b/.exec(msg); if (m) return { member: m[1], kind: m[2] === 'function' ? 'call' : 'construct' }; } return null; };
   const derefOf = (oP, oC) => { for (const o of [oP, oC]) { const e = o?.raw && Object.hasOwn(o.raw, 'threw') ? o.raw.threw : null, m = e && e.name === 'TypeError' && /^Cannot (?:read|set) properties of (null|undefined)\b/.exec(String(e.message)); if (m) return m[1]; } return null; };
   const threwOf = (oP, oC) => !!(oP.outcome && Object.hasOwn(oP.outcome, 'threw')) || !!(oC.outcome && Object.hasOwn(oC.outcome, 'threw'));
   const ranOf = (sides) => (sides.parent.env.siteState.ran?.() ?? 0) + (sides.candidate.env.siteState.ran?.() ?? 0);
@@ -3218,6 +3289,7 @@ async function runPairOnce(opts) {
   const searchLeft = () => !diffs.length || !hunkPlan || broken('hs-unit-cost-witnessed') || unwitnessedHunks().length > 0;
   let hunkRuns = 0; const hunkRan = new Map(); // the runs that ran on both sides, and per hunk how many ran it (the record's `inputs`)
   const noteRun = (sides) => { hunkRuns++; for (const h of ranHunksOf(sides)) hunkRan.set(h, (hunkRan.get(h) ?? 0) + 1); };
+  FAULT_ENDED.clear(); FAULT_RATION.active = false; const faultReached = new Set(); let faultDiffered = false; // (lane m-hard-survivors, design/fault-once.md) a unit's runs start with no fault observed; rationing starts when a target is known unreached
   const drawHits = []; // per input that ran on both sides: the target branches it reached (the search's start)
   const behaviourRecords = pairRecords({ unit, parent, candidate, leanHead: opts.recordHead ?? 'unknown', seed, plan: sPlan }); // (lane w9ct) the two records the draws fill, one per side
   // (lane w9bm, design/w9bm-world-decided.md) per recipe that ran on both sides: the pairs its meet probes recorded that
@@ -3228,7 +3300,9 @@ async function runPairOnce(opts) {
   // changes of its entry, search.mjs unblockChanges); a recipe one change further went further when it consumed more
   // of the world or no longer threw
   const blockBy = new Map();
-  const keepBlock = (recipe, sides, oP, oC) => { if (!sPlan || sPlan.error || broken('w9bm-unblock')) return null; const now = { threw: threwOf(oP, oC), answered: answeredOf(sides), ran: ranOf(sides), hits: hitsOf(sides), deref: derefOf(oP, oC) }; { const k = derefMember(oP, oC); if (k && !broken('own-deref-unblock')) now.ownNull = ownDerefFields(ownOf(sides.parent), k, sPlan.ownReads, sides.parent.env.cache); } blockBy.set(meetKey(recipe), now); const prev = recipe.changes.length ? blockBy.get(meetKey({ from: recipe.from, changes: recipe.changes.slice(0, -1) })) : null; return !!prev && prev.threw && (!now.threw || now.answered.length > prev.answered.length); };
+  const faultEnds = { draws: 0, search: 0, sites: new Set() }; // (lane m-hard-survivors, design/fault-once.md) the runs that ended on a seeded fault, for the record (bound.faultEnded)
+  const noteFaultEnd = (oP, oC, recipe = null) => { let site = null; for (const o of [oP, oC]) { const e = o?.raw && Object.hasOwn(o.raw, 'threw') ? o.raw.threw : null; const m = e && /^fault: (\S+)$/.exec(String(e.message ?? '')); if (m) { site = m[1]; break; } } if (!site) return; if (recipe && recipe.changes?.length) faultEnds.search++; else faultEnds.draws++; faultEnds.sites.add(site); if (!broken('fault-once')) FAULT_ENDED.add(site); }; // (lane m-hard-survivors, design/fault-once.md) a run that ended on a seeded fault: that call site faults no more
+  const keepBlock = (recipe, sides, oP, oC) => { noteFaultEnd(oP, oC, recipe); if (!broken('fault-once') && sPlan && !sPlan.error && sPlan.targets?.length) { for (const h of hitsOf(sides) ?? []) faultReached.add(h); if (JSON.stringify(oP) !== JSON.stringify(oC)) faultDiffered = true; FAULT_RATION.active = !faultDiffered || sPlan.targets.some((x) => !faultReached.has(x)); } else FAULT_RATION.active = false; /* (fault-once) rationing only while a target is unreached */ if (!sPlan || sPlan.error || broken('w9bm-unblock')) return null; const now = { threw: threwOf(oP, oC), answered: answeredOf(sides), ran: ranOf(sides), hits: hitsOf(sides), deref: derefOf(oP, oC), shape: shapeErrorOf(oP, oC) }; { const k = derefMember(oP, oC); if (k && !broken('own-deref-unblock')) now.ownNull = ownDerefFields(ownOf(sides.parent), k, sPlan.ownReads, sides.parent.env.cache); } blockBy.set(meetKey(recipe), now); const prev = recipe.changes.length ? blockBy.get(meetKey({ from: recipe.from, changes: recipe.changes.slice(0, -1) })) : null; return !!prev && prev.threw && (!now.threw || now.answered.length > prev.answered.length); };
   // (lane hs-meet-callees) a recipe one change further ran more statements than the recipe it extends (either side)
   const deeperOf = (recipe) => { if (!recipe.changes.length || broken('hs-meet-callees')) return false; const now = blockBy.get(meetKey(recipe)), prev = blockBy.get(meetKey({ from: recipe.from, changes: recipe.changes.slice(0, -1) })); return !!now && !!prev && now.ran > prev.ran; };
   // (lane hs-proposal-reach) the places the run's read sites took (siteState.pr), by the site's text: changesOf `reads`
@@ -3305,6 +3379,26 @@ async function runPairOnce(opts) {
     return { sides, oP, oC };
   };
   const mountedEnvs = {};
+  // (lane r3-replay, design/recorded-replay.md) a method's recorded call whose receiver's construction is recorded: on each
+  // side the side's class builds the receiver on the recorded arguments and it takes its earlier calls in their order, so
+  // its private fields, closures and internal slots are the ones the test made; the unit is then called on it. Null for
+  // any other call (the receiver's recorded fields, fillReceiver, as before). LEAN_BREAK=recorded-sequence: always null
+  const recordedReceiver = async (exportsObj, call, env, i, classes, ids) => {
+    if (!spec.isMethod || spec.isStatic || broken('recorded-sequence') || !Array.isArray(call.before)) return null;
+    const at = call.before.map((b) => b.construct).lastIndexOf(true); if (at < 0) return null;
+    const Cls = (exportsObj?.__lean_units ?? {})[spec.className] ?? exportsObj?.[spec.className]; if (typeof Cls !== 'function') return null;
+    const args = (xs, where) => xs.map((a, k) => revive(a, env, `obs#${i}.${where}${k}`, classes, 0, ids));
+    let self; try { self = guardedCall(env, () => Reflect.construct(Cls, args(call.before[at].args, 'new.arg')), ms); } catch { return null; }
+    if (call.this && typeof call.this === 'object' && Object.hasOwn(call.this, '$id')) ids.set(call.this.$id, self);
+    for (const [k, b] of call.before.entries()) {
+      if (k <= at || b.construct) continue;
+      let fn; try { fn = self[b.member]; } catch { fn = undefined; }
+      if (typeof fn !== 'function') return null;
+      try { const r = guardedCall(env, () => Reflect.apply(fn, self, args(b.args, `before${k}.arg`)), ms); if (r && typeof r.then === 'function') await Promise.resolve(r).catch(() => {}); } catch { /* it threw in the test too, or here: the receiver keeps what it did */ }
+    }
+    const member = spec.member ?? spec.unit.split('.')[1];
+    return { self, call: (drawn) => (spec.accessor === 'get' ? self[member] : spec.accessor === 'set' ? ((self[member] = argsFor(spec, drawn)[0]), undefined) : self[member](...argsFor(spec, drawn))) };
+  };
   const mountSides = async (i, recipe = null, world = null, files = [['parent', parent], ['candidate', candidate]], aside = false) => { // files, aside (design/w9cw-hunk-witnesses.md): a side mounted aside (the candidate with one hunk reverted) records no fact // a fresh environment per side for input i, the unit picked, the inputs drawn; a search recipe's changes applied to the drawn input (search.mjs)
     const sides = {};
     const j = drawnIndex(i); // (lane w9cz) the drawn index; an observed input (j < 0) is seeded past the drawn ones
@@ -3322,7 +3416,7 @@ async function runPairOnce(opts) {
       let exportsObj;
       mountedEnvs[name] = env; // (lane w9cp) the bound names what each side's loader took from the repository
       try { exportsObj = sandbox(env, roots[name]).load(file); } catch (e) { harnessAsk = `${name}: load failed: ${String(e && e.message).slice(0, 200)}`; if (!aside) console.error(`lean: ${name}: load failed (input ${i}): ${String(e && e.stack || e).split('\n').slice(0, 6).join(' | ').slice(0, 900)}`); break; } // (lane w9g34) the stack's head on stderr, where the record keeps its tail: a load that failed once in six runs of one tree (typescript-go#4030~h1, `Unexpected token '.'`) left only its message
-      const u = pickUnit(exportsObj, spec, env);
+      let u = pickUnit(exportsObj, spec, env);
       if (!u) { harnessAsk = env.callbackRefusal ?? `${name}: unit ${unit} not exported`; break; }
       env.instanceClasses = moduleClasses(exportsObj); standIns(env, env.ctx, env.instanceClasses, libGlobalNames(), (code) => vm.runInContext(code, env.ctx)); // the classes the unit's file tests against, and a stand-in for a host class the sandbox lacks (instances.mjs)
       await new Promise((r) => setImmediate(r)); // let load-time continuations settle
@@ -3342,8 +3436,11 @@ async function runPairOnce(opts) {
           const call = callOf(i), classes = classesOf(env);
           if (call.template) inputs = applyCallTemplate(plan.draw(call.draw, env), spec, call.template, makeRng(seed * 7919 + n + seedOf(i))); // (lane hs-fixture-inputs) a test's call written in its file: a draw with its literal arguments
           else {
-          inputs = reviveCall(call, env, spec, i, classes);
-          if (spec.isMethod && call.this && u.receiver) fillReceiver(u.receiver, call.this, env, `obs#${i}`, classes);
+          const ids = new Map(); // (lane r3-replay) one object per `$id` over the call's arguments and its receiver's fields
+          const made = await recordedReceiver(exportsObj, call, env, i, classes, ids); // (lane r3-replay) the receiver its recorded construction and earlier calls make
+          if (made) u = { ...u, receiver: made.self, call: made.call };
+          inputs = reviveCall(call, env, spec, i, classes, ids);
+          if (!made && spec.isMethod && call.this && u.receiver) fillReceiver(u.receiver, call.this, env, `obs#${i}`, classes, ids);
           enterWorld(env, spec, n + seedOf(i), inputs);
           }
         }
@@ -3486,7 +3583,7 @@ async function runPairOnce(opts) {
       if (!b || JSON.stringify(b.oP) !== JSON.stringify(a.oP) || JSON.stringify(b.oC) !== JSON.stringify(a.oC)) { unconfirmed++; return { status: 'skip', hits }; }
       return { status, hits, ...a };
     };
-    const changes = async (recipe) => { const sides = await mountSides(recipe.from, recipe); if (harnessAsk) { harnessAsk = null; return null; } const mt = meetsBy.get(meetKey(recipe)), bl = blockBy.get(meetKey(recipe)), ls = listsBy.get(meetKey(recipe)); const out = [...unblockChanges(bl?.answered ?? [], !!bl?.threw, bl?.deref ?? null), ...ownDerefChanges(bl?.ownNull), ...guardOffChanges(sPlan.guardsOff, bl?.hits, !!bl?.threw, spec.params, spec.defs ?? {}), ...classChanges(bl?.answered ?? [], sPlan.literals.near?.classes), ...conversionChanges(bl?.answered ?? [], sPlan.conversions), ...(mt?.absent ?? []), ...(mt?.world ?? []), ...(ls ? worldListChanges(ls, mt?.pairs ?? [], metPool, spec.defs ?? {}) : []), ...changesOf(sides.parent.inputs, spec.params, spec.defs, sPlan.literals, { aware: !/\bvalues\b/.test(process.env.LEAN_SEARCH_BREAK ?? ''), lists: reach, meets: mt?.pairs ?? null, grows: mt?.grows ?? null, handles: true, reads: readsBy.get(meetKey(recipe)) ?? null })]; return out; }; // (lane w9bm) a recipe's meets first: the world changes, then each input leaf's // LEAN_SEARCH_BREAK: tests/search-inputs.mjs --break removes a mechanism (values: the literal and boundary values; keep: the kept inputs)
+    const changes = async (recipe) => { const sides = await mountSides(recipe.from, recipe); if (harnessAsk) { harnessAsk = null; return null; } const mt = meetsBy.get(meetKey(recipe)), bl = blockBy.get(meetKey(recipe)), ls = listsBy.get(meetKey(recipe)); const out = [...unblockChanges(bl?.answered ?? [], !!bl?.threw, bl?.deref ?? null), ...ownDerefChanges(bl?.ownNull), ...guardOffChanges(sPlan.guardsOff, bl?.hits, !!bl?.threw, spec.params, spec.defs ?? {}), ...classChanges(bl?.answered ?? [], sPlan.literals.near?.classes), ...conversionChanges(bl?.answered ?? [], sPlan.conversions), ...shapeRepairChanges(sides.parent.inputs, bl?.shape ?? null), ...(mt?.absent ?? []), ...(mt?.world ?? []), ...(ls ? worldListChanges(ls, mt?.pairs ?? [], metPool, spec.defs ?? {}) : []), ...changesOf(sides.parent.inputs, spec.params, spec.defs, sPlan.literals, { aware: !/\bvalues\b/.test(process.env.LEAN_SEARCH_BREAK ?? ''), lists: reach, meets: mt?.pairs ?? null, grows: mt?.grows ?? null, handles: true, reads: readsBy.get(meetKey(recipe)) ?? null })]; return out; }; // (lane w9bm) a recipe's meets first: the world changes, then each input leaf's // LEAN_SEARCH_BREAK: tests/search-inputs.mjs --break removes a mechanism (values: the literal and boundary values; keep: the kept inputs)
     const onDiff = reach ? async (r, recipe) => { // a divergence the search found: a site per differing field, as a draw's (keepDifference)
       const base = { input: { source: 'search', ...recipeText(recipe) }, ...drawnOf(r.sides), parent: r.oP, candidate: r.oC, source: 'search', replayed: true, reached: reachedOf(r.hits) };
       if (base.record) base.record.search = recipeText(recipe); // the record's input is draw `from` with these changes, not the plain draw
@@ -3589,7 +3686,7 @@ async function runPairOnce(opts) {
   // file the harvest found, or a recording), they leave its share free: lateReserve, in the turns' own clock. A unit with
   // no test file keeps the turns as before
   let turnsCut = false; // the reserve below cut the turns: they go on past the late phase
-  const lateReserve = additive && !broken('w9cz-observed') && process.env.LEAN_ADDED_SOURCES !== '0' && ((spec.fixtures?.files?.tests ?? 0) > 0 || opts.recorded) ? unitMsAll * OBSERVED_SHARE : 0;
+  const lateReserve = additive && !broken('w9cz-observed') && process.env.LEAN_ADDED_SOURCES !== '0' && ((spec.fixtures?.files?.tests ?? 0) > 0 || opts.recorded || (opts.recordedCalls?.length > 0 && !broken('recorded-replay'))) ? unitMsAll * OBSERVED_SHARE : 0;
   const latePhase = async () => {
     if (!additive || broken('w9cz-observed') || process.env.LEAN_ADDED_SOURCES === '0' || extra.full) return null; // LEAN_ADDED_SOURCES=0: a measuring arm, the run with no added source (the draws as they are, the fixture harvest in them)
     // (lane m-speed, design/late-witnessed.md) opt-in, off by default: LEAN_LATE_SKIP=witnessed skips the phase on a unit
@@ -3738,6 +3835,7 @@ async function runPairOnce(opts) {
   bound.observed = { calls: observed.found.recorded, replayed: additive ? lateRan(replayed) : replayed.length, files: observed.files.map((f) => ({ file: observedFile(f.file), depth: f.depth, pr: f.pr, tests: f.tests, calls: f.calls, ...(f.note ? { note: f.note } : {}) })), found: observed.found, ...(observed.skipped ? { skipped: observed.skipped } : {}), ...(observed.stopped ? { stopped: observed.stopped } : {}), ...(observed.wrapFailures ? { wrapFailures: observed.wrapFailures } : {}), ...(observed.error ? { error: observed.error } : {}), ...(broken('w9cz-observed-replay') && observed.calls.length ? { notReplayed: 'LEAN_BREAK=w9cz-observed-replay' } : {}), ...(additive && !broken('w9cz-observed') ? { late: { ...lateInputs, ...(process.env.LEAN_RECORD_CPU === '1' ? {} : { share: undefined, observedMs: undefined, cpuMs: undefined }), ...(lateInputs.searches ? { searches: lateInputs.searches.map((x) => ({ source: x.source, stop: x.stop, tried: x.tried, targets: x.targets, reached: x.reached })) } : {}) } } : {}), inputs: replayed.slice(0, additive ? lateRan(replayed) : replayed.length).map((c, i) => ({ input: lateBase + lateAt(replayed) + i, ...observedTag(lateBase + lateAt(replayed) + i), admitted: spec.params.every((p, q) => (q >= c.args.length ? !!p.optional : admittedForm(p.spec, c.args[q], spec.defs))) })) };
   if (bound.fixtures) bound.fixtures.inputs = [...templateCalls.map((c, t) => ({ input: additive ? lateBase + lateAt(templateCalls) + t : replayed.length + t, file: c.from, draw: c.draw })), ...moreTemplates.map((c, t) => ({ input: lateBase + lateAt(moreTemplates) + t, file: c.from, draw: c.draw, observedFile: true }))].filter((x) => !additive || x.input < lateBase + lateInputs.ran);
   if (searchSummary) bound.search = searchSummary;
+  if (faultEnds.draws || faultEnds.search) bound.faultEnded = { draws: faultEnds.draws, search: faultEnds.search, sites: [...faultEnds.sites].slice(0, 8) }; // (lane m-hard-survivors, design/fault-once.md) the runs of lane B's draws and search that ended on a seeded fault
   if (process.env.LEAN_RECORD_CPU === '1') bound.seconds = { unit: unitMsAll / 1000, ceiling: unitMsAll * REACH_CEILING / 1000, used: Math.round(boundNow() / 100) / 10, process: (() => { const u = process.cpuUsage(); return Math.round((u.user + u.system) / 1e5) / 10; })() }; // (lane hs-unreached-budget) a measuring aid: the worker's CPU at the records against the unit's seconds, the thread's (the ceiling's clock) and the process's (what the parent's bound counts); off by default, a record carries no CPU reading its time did not stop
   if (hunkSequences.ran) bound.hunkSequences = hunkSequences; // (lane hs-host2) the sequences past the draws' witnesses: per input the paths walked and the hunks witnessed
   if (behaviourRecords) bound.behaviour = compareRecords(behaviourRecords, { searched: !!searchSummary && searchSummary.tried > 0, unreached: searchSummary?.unreached ?? null, exit: bound.unreached?.exit ?? null }); // (lane w9ct) the changed statements' status (agree, witnessed, unreached) and the gaps named
@@ -3834,6 +3932,7 @@ async function runPairOnce(opts) {
   }
   if (harnessAsk) return { verdict: 'ASK', reason: harnessAsk, unit, bound, ran: diffs.length };
   if (sawJsx) { // the one-render check found no difference: a finite component is decided over every click order (rung 2); the rest runs re-render sequences (rung 3)
+    FAULT_ENDED.clear(); FAULT_RATION.active = false; // (fault-once) the decided exploration draws every fault: no withheld fault under a decided pass
     const { finiteDomain, exploreFinite } = await import('./finite.mjs'); step('finite'); const rt = { traceWithSites, sandbox, pickUnit, commitRender, commitEffects, treeHandlers, runTimers, RenderLoop, guardedCall, awaitUnit };
     let domain = null; try { domain = finiteDomain(candidate, unit, { project }); } catch (e) { domain = { why: `finiteness: ${String(e && e.message).slice(0, 120)}` }; }
     if (domain && !domain.why) {

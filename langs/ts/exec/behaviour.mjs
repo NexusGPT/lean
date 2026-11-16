@@ -52,8 +52,11 @@ function innerLines(file, statements, changed) {
   return out;
 }
 // the outcome as the record keeps it: what the call returned or threw (rendered), or the harness stop that ended it
-const outcomeOf = (observation) => (!observation ? { harness: 'not run' } : observation.harness ? { harness: observation.harness } : Object.hasOwn(observation.outcome ?? {}, 'threw') ? { threw: observation.outcome.threw } : { returned: observation.outcome?.returned });
+const outcomeOf = (observation) => (!observation ? { harness: 'not run' } : observation.harness ? { harness: observation.harness } : Object.hasOwn(observation.outcome ?? {}, 'threw') ? { threw: observation.outcome.threw, ...(observation.outcome.threw && typeof observation.outcome.threw === 'object' && observation.outcome.threw.$at ? { thrownAt: observation.outcome.threw.$at } : {}) } : { returned: observation.outcome?.returned }); // (lane m-hard-survivors, design/thrown-record.md) thrownAt: where it threw, the record's only
 const errorText = (e) => (e && typeof e === 'object' ? `${e.$error ?? 'Error'}${e.message ? ': ' + String(e.message).slice(0, 80) : ''}` : String(e ?? '').slice(0, 80));
+// (lane m-hard-survivors, design/thrown-record.md) the first thrown error of an entry, with where it threw when the record holds it: `TypeError: Cannot read properties of null (reading 'width') at src/x.js:12 (repository)`
+// LEAN_BREAK=thrown-record: the class alone, as before
+const firstThrown = (entry) => { const e = entry.outcome.threw, at = broken('thrown-record') ? null : entry.outcome.thrownAt; if (!at) return errorText(e); const msg = e && typeof e === 'object' && !e.message && at.message ? `${e.$error ?? 'Error'}: ${String(at.message).slice(0, 80)}` : errorText(e); const stand = at.standIn ?? null; return (at.file ? `${msg} at ${at.file}${at.kind === 'repository' ? '' : ':' + at.line} (${at.kind})` : msg) + (stand ? `; ${stand}` : ''); }; // a repository file runs as lean compiles it (no source map), so its frame line is no source line and is left out
 // one input of a record: `hits` is the side's probe hits after the call (env.siteState.hits), `admitted` the declared
 // types' verdict on the input ('yes', 'no', 'stand-in', 'unknown'), `asked` whether the call reached the world
 export function inputEntry(record, { i, family = null, step = null, args = null, receiver = null, admitted = 'unknown', observation = null, hits = null, asked = false, via = null, differs = null }) {
@@ -126,18 +129,18 @@ export function gapReason(record, s, { exit = null, reads = null } = {}) {
     else if (guard && guard.takenBy.length) {
       const left = guard.takenBy.filter((e) => e.outcome.threw !== undefined || e.outcome.harness);
       why.push(left.length === guard.takenBy.length ? `every input that took its guard (line ${guard.line}) left before it (first: ${leftText(left[0])})` : `${guard.takenBy.length} input(s) took its guard (line ${guard.line}) and none completed it`);
-    } else if (ran.length && ran.every((e) => e.outcome.threw !== undefined)) why.push(`every input threw before it (first: ${errorText(ran[0].outcome.threw)})`);
+    } else if (ran.length && ran.every((e) => e.outcome.threw !== undefined)) why.push(`every input threw before it (first: ${firstThrown(ran[0])})`);
     else if (ran.length && ran.every((e) => e.outcome.harness)) why.push(`every input stopped before it (first: ${ran[0].outcome.harness})`);
     else if (exit) why.push(`every input left at ${exit.file ?? '?'}:${exit.line ?? '?'}${exit.world ? ` on ${exit.world}` : ''}`);
     else if (ran.length) { // no probed condition guards it: the inputs left before it, each by its outcome
       const threw = ran.filter((e) => e.outcome.threw !== undefined), stopped = ran.filter((e) => e.outcome.harness), returned = ran.length - threw.length - stopped.length;
-      why.push([threw.length ? `${threw.length} input(s) threw before it (first: ${errorText(threw[0].outcome.threw)})` : null, returned ? `${returned} returned before it` : null, stopped.length ? `${stopped.length} stopped before it (first: ${stopped[0].outcome.harness})` : null].filter(Boolean).join(', '));
+      why.push([threw.length ? `${threw.length} input(s) threw before it (first: ${firstThrown(threw[0])})` : null, returned ? `${returned} returned before it` : null, stopped.length ? `${stopped.length} stopped before it (first: ${stopped[0].outcome.harness})` : null].filter(Boolean).join(', '));
     } else why.push('no probe tells why');
   }
   if (reads?.length) why.push(`it reads ${reads.join(', ')}`);
   return `${head}: ${why.join('; ')}`;
 }
-const leftText = (e) => (e.outcome.threw !== undefined ? `threw ${errorText(e.outcome.threw)}` : e.outcome.harness ?? 'left');
+const leftText = (e) => (e.outcome.threw !== undefined ? `threw ${firstThrown(e)}` : e.outcome.harness ?? 'left');
 // the innermost probed branch whose arm holds the statement's line, with the outcome that leads to it and the inputs
 // that took that outcome
 function guardOf(record, s) {

@@ -1,0 +1,130 @@
+{
+ "schema": "lean-recorded-calls/v1",
+ "file": "candidate.ts",
+ "calls": [
+  {
+   "unit": "MessageBuffer.constructor",
+   "args": [
+    "ascii"
+   ],
+   "this": null,
+   "construct": true,
+   "outcome": {
+    "returned": {
+     "$instance": "MessageBuffer",
+     "fields": {
+      "encoding": "ascii"
+     }
+    }
+   },
+   "test": "reads headers",
+   "testFile": "buffer.test.ts",
+   "seq": 0,
+   "receiver": 1
+  },
+  {
+   "unit": "MessageBuffer.append",
+   "args": [
+    [
+     67,
+     111,
+     110,
+     116,
+     101,
+     110,
+     116,
+     45,
+     76,
+     101
+    ]
+   ],
+   "this": {
+    "$instance": "MessageBuffer",
+    "$id": 1,
+    "fields": {
+     "encoding": "ascii"
+    }
+   },
+   "construct": false,
+   "outcome": {
+    "returned": {
+     "$undefined": true
+    }
+   },
+   "test": "reads headers",
+   "testFile": "buffer.test.ts",
+   "seq": 1,
+   "receiver": 1
+  },
+  {
+   "unit": "MessageBuffer.append",
+   "args": [
+    [
+     110,
+     103,
+     116,
+     104,
+     58,
+     32,
+     49,
+     50,
+     13,
+     10,
+     13,
+     10,
+     123,
+     34,
+     105,
+     100,
+     34,
+     58,
+     49,
+     125
+    ]
+   ],
+   "this": {
+    "$instance": "MessageBuffer",
+    "$id": 1,
+    "fields": {
+     "encoding": "ascii"
+    }
+   },
+   "construct": false,
+   "outcome": {
+    "returned": {
+     "$undefined": true
+    }
+   },
+   "test": "reads headers",
+   "testFile": "buffer.test.ts",
+   "seq": 2,
+   "receiver": 1
+  },
+  {
+   "unit": "MessageBuffer.tryReadHeaders",
+   "args": [],
+   "this": {
+    "$instance": "MessageBuffer",
+    "$id": 1,
+    "fields": {
+     "encoding": "ascii"
+    }
+   },
+   "construct": false,
+   "outcome": {
+    "returned": {
+     "$map": [
+      [
+       "content-length",
+       "12"
+      ]
+     ]
+    }
+   },
+   "test": "reads headers",
+   "testFile": "buffer.test.ts",
+   "seq": 3,
+   "receiver": 1
+  }
+ ]
+}

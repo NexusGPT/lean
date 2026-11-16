@@ -29,7 +29,7 @@ export function behaviouralFake(env, specifier) { return BEHAVIOURAL ? behaviour
 // every global the behavioural fakes hold, by name: the sandbox's globals take them over its own (exec/run.mjs sandbox)
 export function behaviouralGlobals(env) { return BEHAVIOURAL ? behavioural.globalsOf(env) : {}; }
 import { libraryFake, libraryTypeFake } from './fakes/lib/index.mjs';
-import { callsMember } from './called.mjs';
+import { callsMember, compiledSource, testStandIns } from './called.mjs';
 import { broken } from '../break.mjs';
 
 export class BudgetError extends Error {}
@@ -99,6 +99,18 @@ const MUTATORS = new Set(['push', 'pop', 'shift', 'unshift', 'splice', 'sort', '
 // callback text; a timer whose callback arms such a timer again is a loop (run.mjs runTimers keeps its next turn pending)
 const sameTimer = (a, b) => a.kind === b.kind && (a.site && b.site ? a.site.file === b.site.file && a.site.start === b.site.start && a.site.end === b.site.end : !a.site && !b.site && String(a.fn) === String(b.fn));
 
+// (lane m-hard-survivors, design/fault-once.md) the call sites (a fake's call path, its call count dropped) whose seeded fault
+// ended a run of the unit being checked (run.mjs noteFaultEnd, on the draws' and the search's runs): a seeded fault there is
+// not drawn again in that unit's runs; a world recipe's explicit fault still stands. Cleared when a unit's runs start
+export const FAULT_ENDED = new Set();
+// (16 Nov fix) the rationing holds only while a target of the unit is still unreached (FAULT_RATION.active, set by run.mjs
+// from the runs' hits; false for a unit with no target and once every target is reached: faults are drawn as before), and
+// even then a rationed site keeps its seeded fault on one input in FAULT_SHARE: a witness may need that fault later, with
+// other draws and answers around it (one fault run per site is not the fault's whole space). 8: a rationed site faults on
+// one input in 96 (the draw's one in twelve, kept on one seed in eight): a few times over a unit's runs of a few hundred,
+// not on every other input (measured: 4 lost gemini-cli#27971~h1, which needs the site's ordinary answer; 8 keeps it). The finite (decided) exploration clears
+// the record first (run.mjs), so a decided pass never rests on runs from which a fault was withheld
+export const FAULT_RATION = { active: false }; export const FAULT_SHARE = 8;
 // the varied answer's menu (Environment.answer), by kind: what a world recipe may set a path to
 export const WORLD_KINDS = ['fake', 'null', 'undefined', 'list', 'empty', 'zero', 'false', 'true'];
 // (lane hs-state, design/hs-state-later-steps.md) the texts the platform's JSON parser admits: a unit that parses JSON
@@ -314,6 +326,7 @@ export class Environment {
   modelOf(path) { return modelAt(this, path); }
   // whether a call faults: about one call in twelve, decided by the seed and the call's path
   faultDraw(path) {
+    if (!broken('fault-once') && FAULT_RATION.active && this.worldSet?.get(`fault:${path}`) === undefined && FAULT_ENDED.has(String(path).replace(/\(\)#\d+$/, '')) && createHash('sha256').update(`${this.drawSeed}:fault-share:${path}`).digest().readUInt32BE(0) % FAULT_SHARE !== 0) return false; // (lane m-hard-survivors, design/fault-once.md) this call site's fault already ended a run of the unit: the fault case is observed; its other answers are drawn now
     const set = this.worldSet?.get(`fault:${path}`); // a world recipe's choice for this call (search.mjs searchWorld): 'fault' or 'ok'
     const h = set === undefined ? createHash('sha256').update(`${this.drawSeed}:fault:${path}`).digest() : null;
     if (isRendering()) return false; // (lane hs-render-requests) a render's reach into a fake never faults
@@ -699,6 +712,9 @@ function listElement(env, path, v) { if (listed(env)) env.answers.push({ op: 'ge
 // LEAN_BREAK=hs-coerced-handles-record: no record, as before
 function coerced(env, path, via, v) {
   if (env.answers && !env.loading && !broken('new-test-world') && !broken('hs-coerced-handles-record')) env.answers.push({ op: 'coerce', path, via, shown: { returns: v }, ...driveTag(env) });
+  // (lane m-tail-proof, design/load-coercions.md) a handle coerced while a module loads: the primitive lean answered, by the
+  // handle's path, for the stand-in a test writes to answer the same coercion. LEAN_BREAK=load-coercions: none kept
+  else if (env.loading && env.loadCoercions && !broken('load-coercions') && env.loadCoercions.length < 200) env.loadCoercions.push({ path, via, returns: v });
   return v;
 }
 function readAnswer(env, path, v) {
@@ -966,17 +982,74 @@ function messageOf(v) {
   if (broken('hs-render-requests')) return typeof v.message === 'string' ? withoutRoots(v.message) : v.message;
   try { const m = v.message; return typeof m === 'string' ? withoutRoots(m) : m; } catch (e) { return { $unreadable: String(e && e.message || e).slice(0, 120) }; }
 }
+// (lane m-hard-survivors, design/thrown-record.md) where an error was thrown, for the behaviour record's "first:" only:
+// its own message (an engine-made one too: the record is no outcome, so the implementation's words may stand there) and
+// the first stack frame outside lean's own files, its file relative to the working directory and its kind (`builtin`: a
+// `node:` module or an engine frame with no file; `package`: under node_modules; `repository`: any other file). Never
+// enumerable on the rendered error, so no observation, comparison or written test reads it
+const LEAN_DIR = (() => { try { return path.dirname(path.dirname(fileURLToPath(import.meta.url))); } catch { return null; } })();
+// (lane m-hard-survivors, design/thrown-record.md) a call or construction of an import the module does not export, where the
+// module is the test configuration's stand-in (called.mjs testStandIns): `binding_1.name is not a function`, the binding's
+// specifier read from the file's own import of the name (called.mjs keeps the source text): "the test configuration's stand-in for <spec>
+// has no export <name>: <file>". Under LEAN_BREAK=thrown-record with the rest of the record
+const standInOf = (at) => {
+  const m = /(?:\(0 , )?([A-Za-z_$][\w$]*)\.([A-Za-z_$][\w$]*)\)? is not a (?:function|constructor)/.exec(String(at?.message ?? '')); if (!m || !at.file) return null;
+  const src = compiledSource(path.isAbsolute(at.file) ? at.file : path.resolve(at.file)); if (!src) return null;
+  let spec = null; // the import that binds the name: `import { name } from 'spec'` (or `name as x`), else a namespace import compiled to the binding
+  for (const im of src.matchAll(/import\s+(?:type\s+)?\{([^}]*)\}\s*from\s*['"]([^'"]+)['"]/g)) if (im[1].split(',').some((x) => x.trim().split(/\s+as\s+/)[0].trim() === m[2])) { spec = im[2]; break; }
+  if (!spec) for (const im of src.matchAll(/import\s+\*\s+as\s+([A-Za-z_$][\w$]*)\s+from\s*['"]([^'"]+)['"]/g)) if (m[1] === im[1] || m[1] === `${im[1]}_1`) { spec = im[2]; break; }
+  if (!spec || !testStandIns.has(spec)) return null;
+  return `the test configuration's stand-in for ${spec} has no export ${m[2]}: ${testStandIns.get(spec)}`;
+};
+function thrownAt(e) {
+  let stack; try { stack = typeof e.stack === 'string' ? e.stack : null; } catch { stack = null; }
+  const message = (() => { try { const m = e.message; return typeof m === 'string' ? m.slice(0, 160) : undefined; } catch { return undefined; } })();
+  if (!stack) return message === undefined ? null : { message };
+  for (const line of stack.split('\n').slice(1)) {
+    const m = /^\s*at (?:.*?\()?(.*?):(\d+):(\d+)\)?\s*$/.exec(line); if (!m) continue;
+    let file = m[1].replace(/^file:\/\//, '');
+    if (LEAN_DIR && file.startsWith(LEAN_DIR + '/')) continue; // lean's own frame: the harness, not the program
+    const kind = /^node:/.test(file) || !file.includes('/') ? 'builtin' : /\/node_modules\//.test(file) ? 'package' : 'repository';
+    let rel = file; try { const cwd = process.cwd(); if (file.startsWith(cwd + '/')) rel = file.slice(cwd.length + 1); } catch { rel = file; }
+    const at = { message, file: rel, line: Number(m[2]), kind }; if (!broken('thrown-record')) { const st = standInOf({ ...at, file }); if (st) at.standIn = st; } return at;
+  }
+  return { message };
+}
+// (lane m-tail-proof, design/value-kind-form.md) the kind of value a rendered object stood for, beside the rendered form
+// and never in it (no comparison, record or text of lean reads it): a typed array and its elements, an ArrayBuffer or a
+// SharedArrayBuffer and its bytes, an error's own fields, an instance's class (its constructor, its name), an iterator.
+// The test writer reads it to state the value as the code's own API shows it (new-test.mjs toSource).
+// LEAN_BREAK=value-kind-form: nothing kept
+export const renderedAs = new WeakMap();
+const dataAt = (o, k) => { for (let p = o, i = 0; p && i < 32; p = Object.getPrototypeOf(p), i++) { const d = Object.getOwnPropertyDescriptor(p, k); if (d) return 'value' in d ? d.value : undefined; } return undefined; };
+const kindOf = (out, as) => { if (!broken('value-kind-form')) renderedAs.set(out, as); return out; };
+const ownFields = (v, depth, seen, share) => { const o = {}; try { for (const k of Object.keys(v).sort()) if (!['message', 'stack', 'name'].includes(k)) o[k] = render(v[k], depth + 1, seen, share); } catch { return null; } return o; };
 function renderBody(v, depth, seen, share) {
   if (Array.isArray(v)) return v.map((x) => render(x, depth + 1, seen, share));
+  const tag = (() => { try { return Object.prototype.toString.call(v); } catch { return ''; } })();
+  if (tag === '[object ArrayBuffer]' || tag === '[object SharedArrayBuffer]') { let bytes = null; try { bytes = v.byteLength <= 4096 ? Array.from(new Uint8Array(v)) : null; } catch { bytes = null; } return kindOf({}, { kind: 'buffer', name: tag.slice(8, -1), length: v.byteLength, bytes }); }
   if (BEHAVIOURAL) for (const r of behavioural.RENDERERS) { const out = r(v, (x) => render(x, depth + 1, seen, share)); if (out !== undefined) return out; } // a platform object whose state is in internal slots (a URL, a Headers, a Response): rendered by that state, never as `{}`
   if (v instanceof Date) return { $date: Number.isNaN(v.getTime()) ? 'invalid' : v.toISOString() };
   if (v instanceof Map) return { $map: [...v.entries()].map(([k, x]) => [render(k, depth + 1, seen, share), render(x, depth + 1, seen, share)]) };
   if (v instanceof Set) return { $set: [...v].map((x) => render(x, depth + 1, seen, share)) };
-  if (isError(v)) return { $error: v.constructor?.name ?? 'Error', ...(engineRaised(v) ? {} : { message: messageOf(v) }) }; // the class and its own fields; a program-built message is program data; an engine-made message is implementation-defined (ECMA-262) and no outcome (owner 29 Oct, row f0d879ac); the stack never (design/stack-text.md)
-  if (v instanceof RegExp) return { $regex: String(v) };
+  if (isError(v)) { const o = { $error: v.constructor?.name ?? 'Error', ...(engineRaised(v) ? {} : { message: messageOf(v) }) }; const at = thrownAt(v); if (at) Object.defineProperty(o, '$at', { value: at, enumerable: false }); const f = ownFields(v, depth, seen, share); if (f) kindOf(o, { kind: 'error', fields: f, name: v.constructor?.name, ctor: typeof v.constructor === 'function' ? v.constructor : null }); return o; } // (lane m-hard-survivors, design/thrown-record.md) where it threw: off the observation (not enumerable), for the record only; // the class and its own fields; a program-built message is program data; an engine-made message is implementation-defined (ECMA-262) and no outcome (owner 29 Oct, row f0d879ac); the stack never (design/stack-text.md)
+  if (v instanceof RegExp) return { $regex: String(v), ...(roundTrip() && v.lastIndex ? { lastIndex: v.lastIndex } : {}) }; // (lane r3-roundtrip) a global or sticky expression's position is its state too
   if (typeof v.then === 'function') { const n = promiseNames.get(v); return n ? { $promise: n.label, settled: Object.hasOwn(n, 'reason') ? { rejected: render(n.reason, depth + 1, seen, share) } : render(n.value, depth + 1, seen, share) } : { $promise: true }; } // a promise the world or the input made is named by its creation; one the unit made is anonymous
   const out = {};
-  for (const k of Object.keys(v).sort()) out[k] = render(v[k], depth + 1, seen, share);
+  for (const k of Object.keys(v).sort()) { const x = render(v[k], depth + 1, seen, share); if (k === '__proto__' && roundTrip()) Object.defineProperty(out, k, { value: x, enumerable: true, writable: true, configurable: true }); else out[k] = x; } // (lane r3-roundtrip) an own `__proto__` key is a field, never the rendered object's prototype
+  if (broken('value-kind-form')) return out;
+  try {
+    if (ArrayBuffer.isView(v) && !/DataView/.test(tag) && v.length <= 1000) { const own = Object.getPrototypeOf(v)?.constructor?.name; return kindOf(out, { kind: 'typed', name: tag.slice(8, -1), values: Array.from(v, (x) => render(x, depth + 1, seen, share)), ...(roundTrip() && typeof own === 'string' && own && own !== tag.slice(8, -1) ? { from: own } : {}) }); } // (lane r3-roundtrip) `from`: a subclass of the typed array (a Buffer), made by its own `from`
+    if (typeof dataAt(v, 'next') === 'function' && typeof dataAt(v, Symbol.iterator) === 'function') return kindOf(out, { kind: 'iterator' }); // read through descriptors: no getter of the program runs
+    const proto = Object.getPrototypeOf(v);
+    // (lane r3-roundtrip, design/value-round-trip.md) the prototype is part of the value: an object of no prototype is
+    // restated as one; an object whose state is in internal slots (its tag is not Object's: a boxed primitive, a DataView,
+    // a WeakMap) is restated by its constructor where one call does (a box by its primitive, a view by its bytes) and has
+    // no source otherwise, never `{}`. LEAN_BREAK=value-round-trip: the plain form, as before
+    if (roundTrip() && proto === null) return kindOf(out, { kind: 'no-prototype' });
+    if (roundTrip() && tag !== '[object Object]' && tag !== '[object Arguments]') return kindOf(out, slotsKind(v, tag.slice(8, -1), depth, seen, share));
+    if (proto && Object.getPrototypeOf(proto) !== null && typeof proto.constructor === 'function' && proto.constructor.name) return kindOf(out, { kind: 'instance', name: proto.constructor.name, ctor: proto.constructor });
+  } catch { /* a value whose reading throws keeps its plain form */ }
   return out;
 }
 
@@ -1001,6 +1074,16 @@ export function renderDrawn(args) {
   return args.map((a) => render(a, 0, new Set(), share));
 }
 
+// (lane r3-roundtrip) the form of an object whose state is in internal slots
+const BOXES = new Set(['Number', 'String', 'Boolean', 'BigInt']);
+function slotsKind(v, name, depth, seen, share) {
+  try {
+    if (BOXES.has(name)) return { kind: 'box', name, value: render(v.valueOf(), depth + 1, seen, share) };
+    if (name === 'DataView' && v.byteLength <= 4096) return { kind: 'view', bytes: Array.from(new Uint8Array(v.buffer, v.byteOffset, v.byteLength)) };
+  } catch { /* a value that refuses its reading: no source */ }
+  return { kind: 'slots', name };
+}
+export const roundTrip = () => !broken('value-round-trip') && !broken('value-kind-form');
 export function stable(v) { return JSON.stringify(render(v)); }
 
 // ----- escaped functions: a handle per side, driven, never read (design/callbacks.md) -----

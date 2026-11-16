@@ -17,6 +17,11 @@ const sources = new Map(); // absolute file -> its source text, as the loader co
 const tables = new Map();  // absolute file -> { src, byKey: Map(site key -> { calls, reads }) }
 // (lane m-hard-ask) the program files' texts as loaded, read-only (exec/bridge.mjs programWrites)
 export const programSources = () => sources;
+// (lane m-hard-survivors, design/thrown-record.md) the compiled text of a file, and the modules the loader took from the
+// test configuration's aliases (specifier -> the file it loaded, relative to the root): the behaviour record names a
+// stand-in that lacks what the unit calls
+export const compiledSource = (abs) => sources.get(abs);
+export const testStandIns = new Map();
 export function noteSource(abs, src) { if (sources.get(abs) !== src) { sources.set(abs, src); tables.delete(abs); } }
 
 const strip = (e) => { while (e && (ts.isParenthesizedExpression(e) || ts.isNonNullExpression(e) || ts.isAsExpression(e) || ts.isTypeAssertionExpression?.(e) || ts.isSatisfiesExpression?.(e))) e = e.expression; return e; };

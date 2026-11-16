@@ -1,0 +1,1 @@
+{ "name": "own-js-code-fixture", "private": true, "workspaces": ["packages/*"] }
