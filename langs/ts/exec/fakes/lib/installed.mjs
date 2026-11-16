@@ -44,6 +44,20 @@ function commonJs(file) {
     if (path.dirname(dir) === dir || path.basename(dir) === 'node_modules') return true;
   }
 }
+// (lane m-hard-ask, design/new-unit-installed.md) a global the package's own code names through `globalThis` or `global`
+// and the sandbox does not hold is absent, as under Node: a package that keeps its own registry on the global object
+// (`globalThis.__x ?? (globalThis.__x = make())`) makes it, where the sandbox's bridge answered the read with the world's
+// handle and the unit's load "asked the world". What the sandbox holds reads as before; a write goes to the global
+// object. Bare names keep the sandbox's rule. LEAN_BREAK=new-unit-installed: the global object itself, as before
+const globalViews = new WeakMap();
+function packageGlobal(env) {
+  const g = vm.runInContext('globalThis', env.ctx);
+  if (globalViews.has(g)) return globalViews.get(g);
+  const own = (k) => typeof k !== 'string' || Object.prototype.hasOwnProperty.call(g, k);
+  const view = new Proxy(g, { get: (t, k) => (own(k) ? Reflect.get(t, k) : undefined), has: (t, k) => own(k) && Reflect.has(t, k), set: (t, k, v) => Reflect.set(t, k, v) });
+  globalViews.set(g, view);
+  return view;
+}
 function load(env, state, file, fresh) {
   if (state.modules.has(file)) return state.modules.get(file);
   if (!commonJs(file)) throw new Refused(`${path.basename(file)} is not CommonJS`);
@@ -54,8 +68,9 @@ function load(env, state, file, fresh) {
   const mod = { exports: {}, id: file, filename: file, loaded: false };
   state.modules.set(file, mod); fresh.push(file);
   if (file.endsWith('.json')) { mod.exports = JSON.parse(text); mod.loaded = true; return mod; }
-  const fn = vm.compileFunction(text.replace(/^#!.*/, ''), ['exports', 'require', 'module', '__filename', '__dirname'], { parsingContext: env.ctx, filename: file, cachedData: cachedData.get(file), produceCachedData: !cachedData.has(file) });
-  if (fn.cachedDataProduced && fn.cachedData) cachedData.set(file, fn.cachedData);
+  const viewed = !broken('new-unit-installed'), key = viewed ? `${file}\0global` : file;
+  const fn = vm.compileFunction(text.replace(/^#!.*/, ''), ['exports', 'require', 'module', '__filename', '__dirname', ...(viewed ? ['globalThis', 'global'] : [])], { parsingContext: env.ctx, filename: file, cachedData: cachedData.get(key), produceCachedData: !cachedData.has(key) });
+  if (fn.cachedDataProduced && fn.cachedData) cachedData.set(key, fn.cachedData);
   const near = createRequire(file);
   const req = (spec) => {
     if (typeof spec !== 'string') throw new Refused('a computed require');
@@ -69,7 +84,7 @@ function load(env, state, file, fresh) {
     return load(env, state, to, fresh).exports;
   };
   req.resolve = (spec) => near.resolve(spec);
-  fn.call(mod.exports, mod.exports, req, mod, file, path.dirname(file));
+  fn.call(mod.exports, mod.exports, req, mod, file, path.dirname(file), ...(viewed ? [packageGlobal(env), packageGlobal(env)] : []));
   mod.loaded = true;
   return mod;
 }

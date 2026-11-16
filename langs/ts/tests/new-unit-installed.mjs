@@ -42,6 +42,21 @@ let v2 = null; try { v2 = JSON.parse(fs.readFileSync(out2, 'utf8')); } catch { v
 const said2 = JSON.stringify({ verdict: v2?.verdict ?? null, reason: String(v2?.reason ?? '').slice(0, 200), seconds: Math.round((Date.now() - t0) / 1000), stderr: String(r2.stderr ?? '').slice(-200) });
 ok(v2 && v2.verdict === 'NEW' && !/runner-bound/.test(String(v2.reason ?? '')), `a unit that returns an installed package's value with per-instance methods is decided within its bound (${said2})`);
 console.log(`graph unit: ${said2}`);
+// a package that keeps its registry on the global object (`globalThis.__x ?? (globalThis.__x = …)`): the absent global
+// is absent for the package's own code, so its load asks the world nothing
+put('node_modules/tinyreg/package.json', JSON.stringify({ name: 'tinyreg', main: 'index.js', types: 'index.d.ts' }));
+put('node_modules/tinyreg/index.js', "var _a;\n(_a = globalThis).__tinyreg ?? (_a.__tinyreg = { base: 40 });\nexports.reg = globalThis.__tinyreg;\nexports.plus = (x) => x + exports.reg.base;\n");
+put('node_modules/tinyreg/index.d.ts', 'export declare const reg: { base: number };\nexport declare function plus(x: number): number;\n');
+put('src/reg.ts', "import { plus } from 'tinyreg';\nexport function add2(x: number): number {\n  return plus(x) + 2;\n}\n");
+const out3 = path.join(root, 'v3.json');
+const r3 = spawnSync('node', [path.join(here, '..', 'check.mjs'), '--parent', path.join(root, 'src/graph-parent.ts'), '--candidate', path.join(root, 'src/reg.ts'), '--unit', 'add2', '--n', '10', '--seed', '1', '--dafny-seconds', '5', '--out', out3], { env, cwd: root, encoding: 'utf8', maxBuffer: 1 << 26, timeout: 600000 });
+let v3 = null; try { v3 = JSON.parse(fs.readFileSync(out3, 'utf8')); } catch { v3 = null; }
+const recs3 = v3?.certificate?.newUnit?.records ?? [];
+const stops3 = recs3.filter((x) => x.kind === 'new:coverage').map((x) => String(x.reason ?? '')).join(' | ');
+const test3 = String((recs3.find((x) => x.kind === 'new:proposed-test') ?? {}).text ?? '');
+const said3 = JSON.stringify({ verdict: v3?.verdict ?? null, stops: stops3.slice(0, 300), test: test3.slice(0, 200), stderr: String(r3.stderr ?? '').slice(-200) });
+console.log(`reg unit: ${said3}`);
+ok(v3 && v3.verdict === 'NEW' && !/asked the world|read without a trap|reached the world/.test(stops3) && /toEqual\(42\)/.test(test3) && !/global:__tinyreg/.test(test3), `a package's own global registry is the package's: the written test states what it computes (add2(0) is 42), never a world handle (${said3})`);
 fs.rmSync(root, { recursive: true, force: true });
 if (failed) { console.log(`new-unit-installed: ${failed} check(s) failed`); process.exit(1); }
-console.log('new-unit-installed: 4 checks pass');
+console.log('new-unit-installed: 5 checks pass');

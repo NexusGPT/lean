@@ -65,3 +65,17 @@ instance with 2,000 objects): NEW in 14 s; on b0b415061b ASK runner-bound after 
 
 Open: render and the escapes (exec/fake.mjs) still walk such a value to its depth bound; the record of a package value
 by its provenance (package, export or call, ordinal) needs that file.
+
+## A package's own globals
+
+An admitted package that keeps a registry on the global object (`globalThis.__x ?? (globalThis.__x = make())`) read
+the sandbox's bridge, which answers an absent name with the world's handle `global:__x`: the `??` kept the handle, the
+load "asked the world", and a value the package computed from it was the handle's text. Measured: the fixture's
+written test asserted `add2(0)` is `"0global:__tinyreg.base2"` on e12d470c15; on Checkmate#3288 useSettingsForm the
+stop named `get global:__zod_globalRegistry.prototype`.
+
+The rule (exec/fakes/lib/installed.mjs): the package's own code names the global object through `globalThis` and
+`global` as a view where a name the sandbox does not hold is absent, as under Node; what the sandbox holds reads as
+before; a write goes to the global object. Bare names keep the sandbox's rule. Same switch.
+
+Check: tests/new-unit-installed.mjs check 5: the written test states `expect(add2(0)).toEqual(42)`; red on e12d470c15.
