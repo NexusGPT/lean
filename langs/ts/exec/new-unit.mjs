@@ -1417,7 +1417,7 @@ function callHits(env) { env.answerDrive = undefined; env.dynamicCalls = 0; retu
 // (lane m-speed, design/load-binding-readers.md) the case's run record above is not enumerable (no record holds it), so a
 // copy of the case (`{ ...c, standIn: true }`, a searched case's own record) dropped it, and new-test.mjs neverRan had no
 // record to answer an entry with: each copy takes it from the case it copies. LEAN_BREAK=case-run-record: dropped, as before
-export const RUN_RECORD = ['reachedIn', 'ranFunctions', 'dynamicImports', 'unreadBindings'];
+export const RUN_RECORD = ['reachedIn', 'ranFunctions', 'dynamicImports', 'unreadBindings', 'heldAtLoad'];
 export function withRunRecord(to, from) {
   if (!to || !from || to === from || broken('case-run-record') || broken('reach-steps-once')) return to;
   for (const k of RUN_RECORD) if (from[k] !== undefined && !Object.hasOwn(to, k)) Object.defineProperty(to, k, { value: from[k], enumerable: false });
@@ -1425,6 +1425,9 @@ export function withRunRecord(to, from) {
 }
 function withDriveReach(env, newProbes, c) {
   const h = env.siteState?.hits;
+  // (lane m-tail-proof, design/run-held-standins.md) the specifiers this input's load answered with lean's handle (the
+  // loader's fakes: every module of the unit's graph that imported one), for the test's stand-ins
+  if (!broken('run-held-unit-standins') && Array.isArray(env.lastLoad?.fakes) && !Object.hasOwn(c, 'heldAtLoad')) Object.defineProperty(c, 'heldAtLoad', { value: [...env.lastLoad.fakes], enumerable: false });
   if (newProbes && h instanceof DriveHits && Array.isArray(c.reached)) Object.defineProperty(c, 'reachedIn', { value: new Map(c.reached.map((t) => [t, [...(h.by.get(t) ?? [''])]])) });
   if (env.siteState?.ran && env.siteState.fnKeys) Object.defineProperty(c, 'ranFunctions', { value: { ran: env.siteState.ran, keys: env.siteState.fnKeys, ...(env.siteState.linked ? { linked: env.siteState.linked } : {}) } }); // (lane hs-newunit-world3 rule 7) the functions the env's load and calls entered (a union: never fewer than the case's own)
   if (newProbes && h instanceof DriveHits) Object.defineProperty(c, 'dynamicImports', { value: { load: env.dynamicAtLoad ?? 0, call: env.dynamicCalls ?? 0 } }); // (lane hs-newunit-world3) the dynamic imports that ran: read by new-test.mjs loadsOf for a computed one of the reach

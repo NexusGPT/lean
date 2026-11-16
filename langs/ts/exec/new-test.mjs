@@ -1687,6 +1687,16 @@ export function stubsOf(kept, dialect, imported = new Map(), { typed = false, li
   // bind, as lean's loader linked it; the runner would fail the import of the unit otherwise. The load's held globals are
   // the preamble testText writes (loadPreamble), where it knows the unit's place
   { const done = new Set([...loaded, ...modules.keys()]); for (const spec of [...lackingSet].sort()) { if (done.has(spec) || (plain && !M)) continue; out.hoisted.push(handleStub(spec, new Set([...(imported.get(spec) ?? []), ...boundBy(spec)]), new Set(), D, typed, M, [], true)); out.surfaces.add(`load:${spec}`); out.stubs++; out.lackingMocked = true; } }
+  // (lane m-tail-proof, design/run-held-standins.md) every other module lean's load held where the unit's graph met it (a
+  // case that asks nothing of it still loaded it as lean's handle, and its outcome came from that handle): stood in as the
+  // run held it, a builtin, the runner's own modules and a loader model left the runner's. LEAN_BREAK=run-held-unit-standins
+  if (!broken('run-held-unit-standins') && !(plain && !M)) {
+    const done = new Set([...loaded, ...modules.keys(), ...lackingSet]), firstCoerced = kept.find((c) => c.load?.coerced?.length)?.load.coerced ?? [];
+    for (const spec of [...new Set(kept.flatMap((c) => c.heldAtLoad ?? []))].sort()) {
+      if (done.has(spec) || typeof spec !== 'string' || spec.startsWith('.') || isBuiltin(spec) || spec.startsWith('node:') || TEST_MODULES.has(spec) || TEST_MODULES.has(packageOf(spec)) || loaderModel(spec) || kept.some((c) => ofRunner(`module:${spec}`, c.runner))) continue;
+      out.hoisted.push(handleStub(spec, new Set([...(imported.get(spec) ?? []), ...boundBy(spec)]), new Set(), D, typed, M, [], lackingSet.has(spec), false, firstCoerced)); out.surfaces.add(`load:${spec}`); out.stubs++;
+    }
+  }
   out.preamble = [...(loadWorld?.globals ?? [])];
   for (const c of kept) {
     const before = [], targets = [], restore = [], groups = new Map(), receiver = []; // (lane w9eq) `receiver`: lines once the receiver is built

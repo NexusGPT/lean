@@ -40,3 +40,20 @@ runner, that coercion threw "Cannot convert object to primitive value" before an
 Expected results:
 - with the switch on, the test stands in for `deep` and `wpkg` only, with the names imported;
 - with the switch off, it stands in for none, and the test is red.
+
+## The unit test (the lead: same rule as the module test)
+
+The load of a unit (new-unit.mjs loader) names the specifiers it answered with lean's handle (`fakes`). Each case keeps
+them as a run record, `heldAtLoad` (withDriveReach; RUN_RECORD, so a copy of the case keeps them too).
+
+stubsOf already stands in for the packages a case asks of (loadsOf) and the ones the install lacks. It now stands in for
+every other held specifier as well. It leaves the same ones to the runner as the module test does: a builtin, the
+runner's own modules and a loader model. The stand-in carries the load's coercions (design/load-coercions.md).
+
+Why: a case whose call asks nothing of a held package still loaded it as lean's handle. Its outcome came from that
+handle. For example, `label(3) -> 14` used a key built at load from `${store.version}`. In the runner the real package
+would answer instead (11).
+
+**Switch.** `LEAN_BREAK=run-held-unit-standins`.
+
+**Test.** tests/run-held-unit-standins.mjs: 3 checks; red under --break.
