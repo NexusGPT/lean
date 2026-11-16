@@ -1391,6 +1391,93 @@ export const seenValue = (v) => (v === null ? 'null' : typeof v === 'object' ? (
 // closures of the unit included, to a parameter (`param:<index>`), the receiver (`this`) or a module name (an import:
 // `NodeHelpers.getConnectionTypes()`). A chain is a list of steps: a member name, `[]` for an element read, `()` after
 // a call's name. Syntax only. LEAN_BREAK=read-chain-order: none, and the search's order is the tiers' alone
+// (lane m-hard-survivors, design/throw-shape-repair.md) the shape reads of the unit: every read of a member `X.m`, call
+// `X.m(...)`, construction `new X.m(...)` and member write `X.p = v` in the unit and in the functions of its own file it
+// calls by name (one step), each with X's chain (guardChains' reading: through const locals and for-of variables to a
+// parameter `param:i`, the receiver `this`, or a module name). SHAPE_READS: member name -> [{ chain, kind }], per plan.
+// A run that throws a shape error (run.mjs shapeErrorOf: reading 'm' of null or undefined, `m` is not a function or
+// not a constructor, creating 'p' on a primitive) names m; shapeRepairChanges repairs the places those chains reach.
+// LEAN_BREAK=throw-shape-repair: none
+export const SHAPE_READS = new Map(); export const SHAPE_REPAIRS_PER_RUN = 6;
+export function shapeReads(sf, unit) {
+  const fns = topLevelFunctions(sf), u = fns.get(unit), node = u && (u.node ?? u.fn), out = new Map();
+  if (!node) return out;
+  const bodies = [{ n: node, fn: u.fn ?? node }];
+  const callees = (n) => { if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && fns.has(n.expression.text)) { const f = fns.get(n.expression.text); const b = f && (f.node ?? f.fn); if (b && !bodies.some((x) => x.n === b)) bodies.push({ n: b, fn: f.fn ?? b }); } ts.forEachChild(n, callees); };
+  callees(node);
+  for (const { n: body, fn } of bodies) {
+    const params = new Map(); (fn.parameters ?? []).forEach((q, i) => { if (ts.isIdentifier(q.name)) params.set(q.name.text, i); });
+    const own = body === node; // a callee's parameters are not the unit's inputs
+    const binds = new Map();
+    const bind = (n) => {
+      if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer && n.parent && (n.parent.flags & ts.NodeFlags.Const) && !binds.has(n.name.text)) binds.set(n.name.text, { e: n.initializer, elem: false });
+      if (ts.isForOfStatement(n) && ts.isVariableDeclarationList(n.initializer) && n.initializer.declarations.length === 1 && ts.isIdentifier(n.initializer.declarations[0].name) && !binds.has(n.initializer.declarations[0].name.text)) binds.set(n.initializer.declarations[0].name.text, { e: n.expression, elem: true });
+      ts.forEachChild(n, bind);
+    };
+    bind(body);
+    const strip = (e) => { while (e && (ts.isParenthesizedExpression(e) || ts.isNonNullExpression(e) || ts.isAsExpression(e) || ts.isAwaitExpression(e))) e = e.expression; return e; };
+    const chainOf = (e, dd = 0) => {
+      e = strip(e); if (!e || dd > 4) return null;
+      if (ts.isPropertyAccessExpression(e) && ts.isIdentifier(e.name)) { const c = chainOf(e.expression, dd); return c ? [...c, e.name.text] : null; }
+      if (ts.isElementAccessExpression(e)) { const c = chainOf(e.expression, dd); return c ? [...c, '[]'] : null; }
+      if (ts.isCallExpression(e)) { const c = chainOf(e.expression, dd); return c && c.length ? [...c.slice(0, -1), `${c[c.length - 1]}()`] : null; }
+      if (e.kind === ts.SyntaxKind.ThisKeyword) return ['this'];
+      if (ts.isIdentifier(e)) {
+        if (params.has(e.text)) return own ? [`param:${params.get(e.text)}`] : null;
+        const b = binds.get(e.text); if (b) { const c = chainOf(b.e, dd + 1); return c ? (b.elem ? [...c, '[]'] : c) : null; }
+        return [e.text];
+      }
+      return null;
+    };
+    const add = (m, chain, kind) => { if (!chain) return; if (!out.has(m)) out.set(m, []); const xs = out.get(m); if (xs.length < 16 && !xs.some((x) => x.chain.join('.') === chain.join('.') && x.kind === kind)) xs.push({ chain, kind }); };
+    const visit = (n) => {
+      if (ts.isPropertyAccessExpression(n) && ts.isIdentifier(n.name)) {
+        let q = n.parent; while (q && ts.isParenthesizedExpression(q)) q = q.parent;
+        const kind = q && ts.isCallExpression(q) && strip(q.expression) === n ? 'call' : q && ts.isNewExpression(q) && strip(q.expression) === n ? 'construct' : q && ts.isBinaryExpression(q) && q.left === n && q.operatorToken.kind === ts.SyntaxKind.EqualsToken ? 'write' : 'read';
+        add(n.name.text, chainOf(n.expression), kind);
+      }
+      ts.forEachChild(n, visit);
+    };
+    visit(body);
+  }
+  return out;
+}
+// the repairs of a run that threw a shape error on member m: for each chain that reads m (or calls it, constructs it,
+// writes it), the place the chain reaches. An input chain (`param:i` and its members; an element step as index 0) is
+// walked on the run's inputs: where the walk meets null or undefined (a member drawn so, or absent) that place becomes a
+// handle of no declared type (search.mjs applyChange `handle`, a fake with no spec: every member there, callable and
+// constructible), where it meets a primitive
+// a member is written on, a plain object; where the chain ends on a plain object that lacks the member it calls or
+// constructs, that member becomes a handle. A receiver chain (`this.k...`) becomes the world's handle at that path
+// (`world-kind` fake), as unblockChanges makes a stopped answer one. In the meets' tier, marked `unblock` (a repair that
+// takes the run further is climbed, so the next shape error repairs the next read), SHAPE_REPAIRS_PER_RUN at most
+export function shapeRepairChanges(inputs, shape) {
+  if (!shape || !SHAPE_READS.size || broken('throw-shape-repair')) return [];
+  const out = [], seen = new Set();
+  const push = (c) => { const k = JSON.stringify([c.at, c.op, c.value ?? null]); if (seen.has(k) || out.length >= SHAPE_REPAIRS_PER_RUN) return; seen.add(k); out.push({ ...c, tier: MEET_TIER, unblock: true, repair: shape.member }); };
+  for (const { chain, kind } of SHAPE_READS.get(shape.member) ?? []) {
+    if (shape.kind === 'write' && kind !== 'write') continue;
+    if (/^param:\d+$/.test(chain[0])) {
+      const at = [Number(chain[0].slice(6))]; let v = inputs?.[at[0]], ok = true;
+      if (at[0] >= (inputs?.length ?? 0)) continue;
+      for (const step of chain.slice(1)) {
+        if (v === null || v === undefined) break;
+        if (typeof v !== 'object') break;
+        if (v.__isFake) { ok = false; break; } // a handle answers every member: no shape error comes from it
+        if (step === '[]') { if (!Array.isArray(v) || !v.length) { ok = false; break; } at.push(0); v = v[0]; continue; }
+        if (step.endsWith('()')) { ok = false; break; } // a call's result is the world's, not the input's
+        at.push(step); v = Object.hasOwn(v, step) ? v[step] : undefined;
+      }
+      if (!ok) continue;
+      if (v === null || v === undefined) push({ at, op: 'handle', spec: null });
+      else if (typeof v === 'object' && !Array.isArray(v) && (shape.kind === 'call' || shape.kind === 'construct') && (kind === 'call' || kind === 'construct') && (v[shape.member] === null || v[shape.member] === undefined)) push({ at: [...at, shape.member], op: 'handle', spec: null }); // the object is there and lacks the function it is called for
+      else if (typeof v !== 'object' && (shape.kind === 'write' || shape.kind === 'read')) push({ at, op: 'set', value: {} });
+    } else if (chain[0] === 'this' && chain.length > 1 && !chain.slice(1).some((x) => x === '[]' || x.endsWith('()'))) {
+      push({ at: ['world', chain.join('.')], op: 'world-kind', value: 'fake' });
+    }
+  }
+  return out;
+}
 export const GUARD_CHAINS = new Map();
 const CHAIN_DEPTH = 4;
 export function guardChains(sf, unit, table, targets) {
@@ -1496,6 +1583,7 @@ export function searchPlan(parent, candidate, unit, readText, { reach = false, r
   }
   const withSplits = (hits) => { for (const x of splits) if ((hits.has(`P:${x.p}T`) && hits.has(`C:${x.c}F`)) || (hits.has(`P:${x.p}F`) && hits.has(`C:${x.c}T`))) hits.add(x.tag); return hits; };
   const targets = [...bP.targets.map((t) => `P:${t}`), ...bC.targets.map((t) => `C:${t}`), ...statements, ...splits.map((x) => x.tag)];
+  SHAPE_READS.clear(); if (!broken('throw-shape-repair')) for (const sf of [sfC, sfP]) for (const [m, xs] of shapeReads(sf, unit)) { if (!SHAPE_READS.has(m)) SHAPE_READS.set(m, []); for (const x of xs) if (!SHAPE_READS.get(m).some((y) => y.chain.join('.') === x.chain.join('.') && y.kind === x.kind)) SHAPE_READS.get(m).push(x); } // (lane m-hard-survivors, design/throw-shape-repair.md)
   if (!broken('read-chain-order')) { GUARD_CHAINS.clear(); for (const [side, sf, table, b] of [['P', sfP, tables.P, bP], ['C', sfC, tables.C, bC]]) for (const [k, cs] of guardChains(sf, unit, table, b.targets)) GUARD_CHAINS.set(`${side}:${k}`, cs); } // (lane m-hard-survivors, design/read-chain-order.md)
   const strings = [...new Set([...bC.literals.strings, ...bP.literals.strings])], numbers = [...new Set([...bC.literals.numbers, ...bP.literals.numbers])];
   const loops = [...bC.loops, ...bP.loops.filter((l) => !bC.loops.some((x) => JSON.stringify(x.at) === JSON.stringify(l.at)))]; // (lane w9bf) the loops a changed line sits in, either version
