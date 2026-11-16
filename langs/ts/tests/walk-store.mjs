@@ -44,6 +44,12 @@ console.log(`first ${first.r?.verdict} walks ${JSON.stringify(first.walks)}; sto
 ok(first.r?.verdict === 'NEW' && kept >= 1, `the first member's child keeps its finished walks in the store (${kept} kept)`);
 ok((second.walks?.taken ?? 0) >= 1, `the second member's child takes its constructor's walk from the store (taken ${second.walks?.taken ?? 0})`);
 ok(second.r && alone.r && strip(second.r) === strip(alone.r), `the second member's result is the one it has with no store (${strip(second.r).length} and ${strip(alone.r).length} characters)`);
+// a file the stored walk read changes its text: the stored entry is not read, the child walks again, and its result is
+// the one it has with no store on the changed text
+fs.appendFileSync(path.join(dir, 'src', 'lib.ts'), 'export const LATER = 1;\n');
+const changed = run('Box.name', { withStore: true, off: side }), changedAlone = run('Box.name', { withStore: false });
+ok(changed.r?.verdict === 'NEW' && (changed.walks === null || (changed.walks.taken ?? 0) === 0), `after lib.ts changed, no stored walk is taken (walks ${JSON.stringify(changed.walks)})`);
+ok(changed.r && changedAlone.r && strip(changed.r) === strip(changedAlone.r), `and the result is the one with no store on the changed text (${strip(changed.r).length} and ${strip(changedAlone.r).length} characters)`);
 fs.rmSync(dir, { recursive: true, force: true });
 if (failed) { console.log(`walk-store: ${failed} of ${checks} check(s) failed`); process.exit(1); }
 console.log(`walk-store: ${checks} checks pass`);
