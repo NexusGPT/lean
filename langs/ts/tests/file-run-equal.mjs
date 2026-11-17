@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // (lane m-hard-survivors, design/file-run-equal.md, design/unparsed-data.md) through pr.mjs on one change of four files:
-// (1) a type-only edit (an interface field, a comment in an annotation): every unit of the file is PASS-typed "no executable
-// change at file level" before any unit runs (no lane ran it); (2) a real edit in another file of the same change is run as
+// (1) a type-only edit (an interface field, a comment in an annotation): every unit of the file but its types unit is
+// PASS-typed "no executable change at file level" before any unit runs (no lane ran it); the types unit stays the typed
+// reading's (a type edit may change another file's emit), which decides it as before; (2) a real edit in another file of the same change is run as
 // before (WITNESS); (3) a file where only an enum member's value changes is NOT decided at file level (an enum is runtime);
 // (4) a .js file that parses on neither side (a multi-file test baseline): every edit is a parse failure naming the first
 // parse error, and none of it is a unit (so no test is written for it).
@@ -42,7 +43,9 @@ const all = (file) => (rep?.rows ?? []).filter((r) => r.file === file);
 const show = (rs) => rs.map((r) => `${r.unit}: ${r.verdict} ${r.coverage} laneB ${r.laneB ?? null} | ${String(r.reason ?? '').slice(0, 70)}`).join('; ');
 ok(!!rep, `pr.mjs wrote a report (exit ${p.status}${rep ? '' : `; ${String(p.stderr).slice(-300)}`})`);
 const t = rows('types.ts');
-ok(t.length > 0 && t.every((r) => r.verdict === 'PASS-typed' && /no executable change at file level/.test(r.reason ?? '') && !r.laneB), `a type-only edit: every unit PASS-typed at file level, none run (${show(t)})`);
+const tFile = t.filter((r) => r.unit !== '(types)'), tTypes = t.filter((r) => r.unit === '(types)');
+ok(tFile.length > 0 && tFile.every((r) => r.verdict === 'PASS-typed' && /no executable change at file level/.test(r.reason ?? '') && !r.laneB), `a type-only edit: every unit but the types unit PASS-typed at file level, none run (${show(t)})`);
+ok(tTypes.every((r) => r.verdict === 'PASS-typed' && !/file level/.test(r.reason ?? '')), `its types unit is the typed reading's, which still decides it (${show(tTypes)})`);
 const r = rows('real.ts');
 ok(r.some((x) => x.unit === 'inc' && x.verdict === 'WITNESS'), `a real edit of the same change still runs: inc WITNESS (${show(r)})`);
 const e = rows('enums.ts');
@@ -51,4 +54,4 @@ const b = all('baseline.js');
 ok(b.length > 0 && b.every((x) => x.coverage === 'unassigned:parse-failure' && /does not parse as JavaScript/.test(x.reason ?? '')), `a .js file that parses on neither side: every edit a parse failure naming its error, no unit (${show(b)})`);
 fs.rmSync(tmp, { recursive: true, force: true });
 if (failed) { console.log(`file-run-equal: ${failed} check(s) failed${BREAK ? ' (as the break must)' : ''}`); process.exit(1); }
-console.log('file-run-equal: 5 checks pass');
+console.log('file-run-equal: 6 checks pass');

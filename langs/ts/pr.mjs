@@ -280,6 +280,7 @@ export function siteWitnesses(witnesses) {
 // The caller supplies file metadata, units and lint findings.
 // This function performs no IO and never runs a lane.
 export function selectUnits(changedFiles, opts = {}) {
+  if (opts.decidedUnits?.size) { const d = opts.decidedUnits; return selectUnits(changedFiles, { ...opts, decidedUnits: null }).filter((x) => !d.has(`${x.unit.file}\n${x.unit.name}`)); } // (design/file-run-equal.md)
   const listed = unitFilter(opts.units);
   return changedFiles.flatMap((file) => {
     if (opts.paths && !opts.paths(file.file)) return [];
@@ -1079,10 +1080,15 @@ export async function prReport(opts) {
   // (react#37778: 11 such files, skipped:budget). LEAN_BREAK=file-run-equal: none decided so
   const fileDecided = new Map();
   for (const f of ledger.files ?? []) { const why = fileRunEqual(f, ledger.sources?.get(f.id)); if (why) fileDecided.set(f.file, why); }
-  for (const task of taskMap.values()) { const why = fileDecided.get(task.file); if (why && task.lanes.length && !(selectedPaths && !selectedPaths.includes(task.file))) commitArtifact(dir, task.id, { file: task.file, unit: task.unit, lines: task.lines, editIds: task.editIds, verdict: 'PASS-typed', coverage: 'checked', decision: 'no-executable-change', laneA: null, laneB: null, reason: why, advice: [] }); }
+  // a TypeScript file's types unit stays the typed reading's: a type edit may change another file's emit (decorator
+  // metadata naming a class through an alias this file declares), which only that reading (every reachable emit) sees
+  const leftToTyped = (task) => task.unit === TYPES_UNIT && /\.[cm]?tsx?$/i.test(task.file);
+  const decidedUnits = [];
+  for (const task of taskMap.values()) { const why = fileDecided.get(task.file); if (why && task.lanes.length && !leftToTyped(task) && !(selectedPaths && !selectedPaths.includes(task.file))) { commitArtifact(dir, task.id, { file: task.file, unit: task.unit, lines: task.lines, editIds: task.editIds, verdict: 'PASS-typed', coverage: 'checked', decision: 'no-executable-change', laneA: null, laneB: null, reason: why, advice: [] }); decidedUnits.push(`${task.file}\n${task.unit}`); } }
+  for (const task of taskMap.values()) if (fileDecided.has(task.file) && task.lanes.length && leftToTyped(task)) fileDecided.delete(task.file); // the worker reads that file's types unit
   const workerOpts = { ...opts, repo: path.resolve(opts.repo), base: ledger.base, head: ledger.head,
     runsDir: dir, cacheDir: path.resolve(opts.cacheDir ?? path.join(repoRunRoot(opts.repo), '.lean/cache')),
-    scope: [...(opts.scope ?? [])], paths: undefined, selectedPaths, decidedFiles: [...fileDecided.keys()], expectedLedgerId: ledger.id, _runDir: dir,
+    scope: [...(opts.scope ?? [])], paths: undefined, selectedPaths, decidedFiles: [...fileDecided.keys()], decidedUnits, expectedLedgerId: ledger.id, _runDir: dir,
     // the whole-run budgets' group (ci/group-clock.mjs): this process's session or process group, and its start instant
     _budget: { group: groupOf(), startedMs: Math.round(performance.timeOrigin) } };
   atomicJSON(path.join(dir, 'options.json'), workerOpts);
@@ -1153,6 +1159,7 @@ async function ledgerWorker(optionsFile) {
   const opts = JSON.parse(fs.readFileSync(optionsFile, 'utf8'));
   opts.scope = new Set(opts.scope);
   const decidedFiles = new Set(opts.decidedFiles ?? []); // (design/file-run-equal.md) files the supervisor decided: no unit of them runs
+  opts.decidedUnits = new Set(opts.decidedUnits ?? []); // and the units it decided in a file whose types unit the worker still reads
   opts.paths = opts.selectedPaths || decidedFiles.size ? f => (!opts.selectedPaths || opts.selectedPaths.includes(f)) && !decidedFiles.has(f) : null;
   try { opts.filesRoot = phase('sources', { head: opts.head }, () => materializeSources({ repo: opts.repo, head: opts.head, dir: path.join(opts._runDir, 'sources'), sensitivePath, ...(opts.snapshotCapBytes ? { capBytes: opts.snapshotCapBytes } : {}) })); }
   catch (e) {
