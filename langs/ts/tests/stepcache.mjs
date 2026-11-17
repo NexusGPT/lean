@@ -51,6 +51,14 @@ let dafnyVersion = null;
 export const dafnyVersionString = () => dafnyVersion ??= (spawnSync('dafny', ['--version'], { encoding: 'utf8', timeout: dafnyWallCapMs([]), killSignal: 'SIGKILL' }).stdout ?? '').trim() || 'dafny version unknown';
 // `wall cap <N> s exceeded`: a child or a check's own Dafny killed at its wall cap (exec/capped.mjs), tried again next run
 const UNSTABLE = /timed out|out of resource|spin-bound|__timeout__|harness timeout|ASK:harness|"harness":|killed \(|wall cap [\d.]+ s exceeded|ENOSPC|EAGAIN/i;
+// (lane m-speed, design/witness-control.md) a verdict that rests on a witness nobody showed stable is not stored either: a
+// witness the control could not replay or did not run (control "not replayable", "inconclusive", "unchecked", "not run"),
+// one whose input ran no changed statement (its note), a result held past a stop of the unit's bound
+// (stoppedPastWitness, held.before) and a memory stop. platform_extends' label WITNESS (a parent that could not construct
+// its class in one process, its input running no changed line) was stored once and served to every rerun.
+// LEAN_STEP_CACHE_WITNESS=off: stored as before (tests/step-cache-witness.mjs --break)
+const UNCHECKED = /"control":\s*"(?:not replayable|inconclusive|unchecked|not run[^"]*)"|"note":\s*"the witnessing input ran no changed statement|"stoppedPastWitness":|"held":\s*\{\s*"before"|stopped on memory/;
+const unstable = (t) => UNSTABLE.test(t) || (process.env.LEAN_STEP_CACHE_WITNESS !== 'off' && UNCHECKED.test(t));
 // the files a command reads, a Dafny file's includes added after it, transitively (a path relative to the including
 // file's folder, as Dafny and theorem.py resolve it): the text a .dfy means is its own and its includes' (a translation's
 // .pre.dfy prelude), so a changed prelude is a changed input
@@ -104,7 +112,7 @@ function store({ norm, keyObj, key, file, outs }, r) {
   const text = (r.stdout ?? '') + (r.stderr ?? '');
   const outContents = {}; let complete = true;
   for (const o of outs) { try { outContents[norm(o)] = norm(fs.readFileSync(o, 'utf8')); } catch { complete = false; } }
-  const stable = complete && !r.signal && !r.error && r.status !== null && !UNSTABLE.test(text) && Object.values(outContents).every((c) => !UNSTABLE.test(c));
+  const stable = complete && !r.signal && !r.error && r.status !== null && !unstable(text) && Object.values(outContents).every((c) => !unstable(c));
   if (stable) {
     try {
       fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
