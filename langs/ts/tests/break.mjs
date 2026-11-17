@@ -903,6 +903,7 @@ export const MECHANISMS = {
   'bit-tests': 'exec/search.mjs bitTests and changesRead bitMoves: no flag test of a target condition is read and no leaf takes every bit',
   'head-entry': 'exec/search.mjs headChanges and reachTable headKeys: a changed declaration head that runs at the call adds no changed statement (targets 0)',
   'no-run-change': 'reach-row.mjs reachRule and check.mjs unitRunEqual: a PASS-bounded row with no changed statement is ASK even when the unit\'s own text, comments, whitespace and export word dropped, is equal on both sides',
+  'implicit-ctor-plan': 'exec/search.mjs unit lookups and unitBranches: a class implicit constructor is looked up by topLevelFunctions alone (none found, no target) (lane m-hard-survivors, tests/implicit-ctor-plan.mjs)',
   'search-reading': 'exec/search.mjs readingOf: the search plan parses every file as TypeScript from its raw text, not as the loader reads it (script kind of its extension, the Flow reading); a .js unit holding JSX or a Flow cast loses the changed statements after it (lane m-hard-survivors, tests/search-reading.mjs)',
   'runner-faults': 'exec/environment.mjs runnerSurface, read by fake.mjs faultDraw: a call of a test runner own API (describe, it, test.extend) faults as any call of the world (lane m-hard-survivors, tests/runner-faults.mjs)',
   // lane q-bindings (design/joined-places.md; tests/joined-places.mjs)
