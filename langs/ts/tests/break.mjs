@@ -1005,6 +1005,7 @@ export const MECHANISMS = {
   'ledger-last-words': 'ci/supervise.mjs: a ledger worker that dies keeps no last words (worker-exit.json without lastWords and tail; a crash row reads crash), as before (lane m-speed, design/memory-stop.md; tests/ledger-last-words.mjs)',
   'vitest-throw-message': 'exec/new-tests.mjs makeExpect toThrow: under vitest a toThrow(string | RegExp) reads the message as jest does, String(value), not as chai reads it (a falsy thrown value passes, a value with no string message makes the matcher throw), as before',
   'default-member-expr': 'exec/new-test.mjs boundOf: under jest a value bound from a stubbed module is asserted as <alias>.<name>, a name the stand-in that says __esModule holds on its default only, as before',
+  'observed-members': 'exec/new-unit.mjs (after the draws) and exec/new-test.mjs observedText: an observed-in-runner test asserts no member of the outcome (no second run with the world answers varied), as before',
   'readings-released': 'pr.mjs (before the units): the pull request\'s head and base readings are kept through the units, each unit computing its key and lint advice from them, as before (lane m-speed, design/readings-released.md; tests/readings-released.mjs)',
   'head-released-first': 'pr.mjs: the head readings are let go after the base reading builds (both alive together), as at d604e12310 (lane m-speed, design/readings-released.md; tests/readings-released.mjs)',
 };

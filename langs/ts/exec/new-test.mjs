@@ -3152,15 +3152,45 @@ const OBSERVED_RENDER = "const rendered = async (f) => { const { createElement }
 // resolve (moduleLoadWorld: the install lacks them, or nothing of the runner maps an undeclared one): no import of the
 // repository's own stands there, so each is mocked as the module test mocks it (handleStub, jest's virtual module) and
 // jest requires the unit after the mocks (jestRequire). LEAN_BREAK=runner-lacks: none, as before
+// (design/observed-members.md) the members of an observed case's outcome a test may state: a member whose value lean
+// observed is plain at every depth (no handle of the world inside, nothing the observed form's shape writes otherwise),
+// equal on the case's two other runs with the world's answers drawn again (new-unit.mjs `varied`), and no object handed back
+// unchanged from an input. Every other member is named with why it is not stated. LEAN_BREAK=observed-members: none stated
+export const OBSERVED_MEMBERS = 24; // at most this many member assertions in one observed test
+const plainOutcome = (v, depth = 0) => v === null || typeof v === 'boolean' || typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v) && !Object.is(v, -0))
+  || (depth < 8 && Array.isArray(v) && v.every((x) => plainOutcome(x, depth + 1)))
+  || (depth < 8 && !!v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).every((k) => !k.startsWith('$')) && Object.values(v).every((x) => plainOutcome(x, depth + 1)));
+const memberHoldsWorld = (v, depth = 0) => !!v && typeof v === "object" && depth < 12 && (typeof v.$fake === "string" || Object.values(v).some((x) => memberHoldsWorld(x, depth + 1)));
+export function observedMembers(c) {
+  const out = { asserted: [], left: [] };
+  if (!c?.outcome || !Object.hasOwn(c.outcome, 'returned')) return out;
+  const runs = Array.isArray(c.varied) ? c.varied : [], varied = runs.length > 0 && runs.every((o) => Object.hasOwn(o ?? {}, 'returned')), w0 = varied ? runs.map((o) => o.returned) : [];
+  const given = new Set(), prims = new Set();
+  const walk = (x, d = 0) => { if (x && typeof x === 'object' && d < 8) { given.add(JSON.stringify(x)); for (const y of Object.values(x)) walk(y, d + 1); } };
+  for (const a of c.args ?? []) { walk(a); if (a === null || typeof a !== 'object') prims.add(JSON.stringify(a)); }
+  const visit = (x, y, at) => {
+    if (plainOutcome(x)) {
+      const k = JSON.stringify(x);
+      if ((x && typeof x === 'object' && given.has(k)) || (!at.length && prims.has(k))) { out.left.push({ path: at, why: 'returned unchanged from an input' }); return; }
+      if (!varied) { out.left.push({ path: at, why: 'no second run with the world answers varied' }); return; }
+      if (y.some((z) => k !== JSON.stringify(z))) { out.left.push({ path: at, why: 'moved when the world answers were varied' }); return; }
+      out.asserted.push({ path: at, value: x }); return;
+    }
+    if (x && typeof x === 'object' && !Array.isArray(x) && !Object.keys(x).some((k) => k.startsWith('$'))) { for (const k of Object.keys(x).sort()) visit(x[k], y.map((z) => (z && typeof z === 'object' ? z[k] : undefined)), [...at, k]); return; }
+    out.left.push({ path: at, why: memberHoldsWorld(x) ? "holds a world value" : 'a value the observed form does not restate' });
+  };
+  visit(c.outcome.returned, w0, []);
+  return out;
+}
 export function observedText({ unit, binding, defaultExport = false, importFrom, dialect, cases, inRender = false, lacking = null, typed = false, globals = [] }) { // `inRender` (lane p-runner-fail): each call made inside a render (hookCaller)
   const d = DIALECT[dialect] ?? null;
   if (!d || !binding || broken('observed-in-runner')) return null;
-  const texts = new Map();
+  const texts = new Map(), caseAt = new Map();
   for (const c of [...cases].sort((a, b) => Number(Object.hasOwn(b.outcome ?? {}, 'returned')) - Number(Object.hasOwn(a.outcome ?? {}, 'returned')))) {
     if (texts.size >= OBSERVED_INPUTS) break;
     if (c.via || c.receiver || !Array.isArray(c.args) || !c.args.every((x) => plainData(x))) continue;
     let t; try { t = `[${c.args.map((x) => toSource(x)).join(', ')}]`; } catch { continue; }
-    if (!texts.has(t)) texts.set(t, c.i ?? null);
+    if (!texts.has(t)) { texts.set(t, c.i ?? null); caseAt.set(t, c); }
   }
   if (!texts.size) return null;
   const expectStyle = d.style === 'expect';
@@ -3168,6 +3198,19 @@ export function observedText({ unit, binding, defaultExport = false, importFrom,
   const some = expectStyle ? "expect(first.some((o) => 'returned' in o)).toBe(true);" : "assert.ok(first.some((o) => 'returned' in o));";
   const held = [...loadPreamble(globals, dialect, importFrom, typed), ...((dialect === 'vitest' || dialect === 'jest') && !broken('runner-lacks') ? [...(lacking ?? new Map())].sort(([a], [b]) => (a < b ? -1 : 1)).map(([spec, names]) => handleStub(spec, names, new Set(), dialect === 'jest' ? 'jest' : 'vi', typed, false, [], true)) : [])]; // (lane q-runner, design/global-object-names.md) `globals`: the global object's browser names the load reads, set first
   const vias = [{ binding, defaultExport }], head = held.length ? d.head.replace(SPY[dialect].from, SPY[dialect].to) : d.head;
+  // (design/observed-members.md) the members no world value shaped, asserted on the runner's first observation of each input
+  const members = { asserted: 0, left: [] }, memberLines = [];
+  if (!broken('observed-members')) [...texts.keys()].forEach((key, k) => {
+    const m = observedMembers(caseAt.get(key));
+    for (const x of m.left) if (members.left.length < 40) members.left.push({ input: k, path: x.path, why: x.why });
+    for (const x of m.asserted) {
+      if (memberLines.length >= OBSERVED_MEMBERS) { if (members.left.length < 40) members.left.push({ input: k, path: x.path, why: 'past the bound of stated members' }); continue; }
+      let src; try { src = toSource(x.value); } catch { if (members.left.length < 40) members.left.push({ input: k, path: x.path, why: 'a value the observed form does not restate' }); continue; }
+      const got = `first[${k}].returned${x.path.map((p) => `?.[${JSON.stringify(p)}]`).join('')}`;
+      memberLines.push(`    if ('returned' in first[${k}]) ${expectStyle ? `expect(${got}).toEqual(${src});` : `assert.deepStrictEqual(${got}, ${src});`}`);
+      members.asserted++;
+    }
+  });
   // (lane r3-no-observation, the lead's wording) when every observed call throws in the repository's runner, there is no
   // observation: the case is skipped and says why, with the first thrown value (the next thing to read: why the real
   // setting refuses what lean's world accepted), never a failed test, so the checker counts no evidence and decides no
@@ -3190,8 +3233,8 @@ export function observedText({ unit, binding, defaultExport = false, importFrom,
     `    for (const make of INPUTS) first.push(await seen(() => ${inRender ? `rendered(() => ${binding}(...make()))` : `${binding}(...make())`}));`,
     ...(noObs ? noObs.lines : []),
     `    for (const make of INPUTS) again.push(await seen(() => ${inRender ? `rendered(() => ${binding}(...make()))` : `${binding}(...make())`}));`,
-    `    ${same}`, `    ${some}`, '  });', '});', ''].join('\n');
-  return { text, cases: texts.size, inputs: [...texts.values()], ...(held.length ? { packages: [...lacking.keys()].sort() } : {}) };
+    `    ${same}`, `    ${some}`, ...memberLines, '  });', '});', ''].join('\n');
+  return { text, cases: texts.size, inputs: [...texts.values()], ...(held.length ? { packages: [...lacking.keys()].sort() } : {}), ...(broken('observed-members') ? {} : { members }) };
 }
 
 async function writeRoute({ candidate, sourceName = null, unit, spec, declared = null, handedParams = null, nullable = false, cases: drawn = [], script = null, statements = null, lines = null, seed = 1, ms = 2000, options, load, project, specifiers = [], specifierKinds = null, heldGlobals = [], reading = null, drawCaller = null, drawMember = null, searchOwn = null, record: behaviourRecord = null }, pick = { route: null, through: null, other: null, attempt: 0 }) {
@@ -3253,7 +3296,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     const got = observedText({ unit, binding, defaultExport: exported === 'default', importFrom: at.importFrom, dialect, cases: drawn, inRender: hookCaller(candidate, unit) && rendersAt(at.file), lacking: lackingOrHeld(candidate), typed: /\.[cm]?tsx?$/.test(at.file), globals: globalObjectLoads(candidate, at.file, dialect) }); // (lane p-runner-fail) a hook's caller is called inside a render; the packages the runner cannot resolve mocked
     if (!got) return null;
     return withAbsent(candidate, { kind: 'new:proposed-test', unit, file: path.relative(dir, at.file), runner: runner ?? 'unknown (vitest dialect)', dialect, cases: 1 /* the runner's count: one case holds every input */, closed: 0, usable: 0,
-      observed: { inputs: got.cases, drawn: drawn.length, ...clockNote, instead: String(refusal?.reason ?? '').slice(0, 400), ...(got.packages ? { packages: got.packages } : {}) }, ...noteOf(), world: { asked: 0, stubs: 0, calls: 0, surfaces: [] }, text: untypedText(got.text, at.file, dialect === 'jest' && tsJestAt(candidate)) }); // (lane p-runner-fail) untypedText
+      observed: { inputs: got.cases, drawn: drawn.length, ...clockNote, instead: String(refusal?.reason ?? '').slice(0, 400), ...(got.packages ? { packages: got.packages } : {}), ...(got.members ? { members: got.members } : {}) }, ...noteOf(), world: { asked: 0, stubs: 0, calls: 0, surfaces: [] }, text: untypedText(got.text, at.file, dialect === 'jest' && tsJestAt(candidate)) }); // (lane p-runner-fail) untypedText
   };
   const at = (t) => lines?.[t] ?? t;
   // (lane w9bg, design/w9bg-scripts.md) a unit of a script (a module that exports nothing, new-unit.mjs isScript): its
