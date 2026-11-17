@@ -7,6 +7,7 @@
 // case must pass and the run must ask nothing of the world.
 import fs from 'node:fs';
 import { isBuiltin } from 'node:module';
+import { importsTarget } from './repo-map.mjs'; // (lane r3-hash-imports) a package.json imports specifier, as Node resolves it
 import path from 'node:path';
 import { broken } from '../break.mjs';
 import { memberStub, HOST_ROWS, freeNameAnswered } from './world.mjs'; // (lane w9cs) a member of a host global read or called: the member stub (design/w9cs-world-model.md); (lane w9es) the rows' stub kinds
@@ -363,6 +364,11 @@ function declaredUp(name, from) {
     if (path.dirname(d) === d) return false;
   }
 }
+// (lane r3-hash-imports) the modules the observed test mocks: those no install holds, and those the load held because
+// nothing resolves them (heldUndeclaredAt: no file, no install, no manifest names them, as `$app/env/public` at the end of
+// a page's chain), whose load fails in the runner; a module that loads and is asked nothing stays real.
+// LEAN_BREAK=hash-imports: the lacking ones alone, as before
+function lackingOrHeld(candidate) { const w = moduleLoadWorld(candidate); return broken('hash-imports') ? w.lacking : new Map([...w.lacking, ...w.held]); }
 export function moduleLoadWorld(candidate) {
   const out = { globals: [], lacking: new Map(), held: new Map() };
   if (broken('hs-newunit-world-load-globals') && broken('hs-newunit-world-absent-packages')) return out;
@@ -394,6 +400,9 @@ export function moduleLoadWorld(candidate) {
     for (const st of sf.statements) {
       const spec = (ts.isImportDeclaration(st) || ts.isExportDeclaration(st)) && st.moduleSpecifier && ts.isStringLiteral(st.moduleSpecifier) ? st.moduleSpecifier.text : null;
       if (!spec || (ts.isImportDeclaration(st) && st.importClause?.isTypeOnly) || (ts.isExportDeclaration(st) && st.isTypeOnly)) continue;
+      // (lane r3-hash-imports) a package.json "imports" specifier names the package's own file: walked as a relative one is
+      // (repo-map.mjs importsTarget), so a module the chain reaches past it is seen. LEAN_BREAK=hash-imports: not walked
+      if (spec.startsWith('#') && !broken('hash-imports')) { const t = importsTarget(at, spec); if (t?.file) { if (!seen.has(t.file) && seen.size < MODULE_WALK && !/node_modules/.test(t.file)) { seen.add(t.file); queue.push(t.file); } continue; } }
       if (spec.startsWith('.')) {
         const base = path.resolve(path.dirname(at), spec), tries = [...EXTS.map((e) => base + e), ...(/\.[cm]?js$/.test(base) ? ['.ts', '.tsx', '.mts', '.cts'].map((e) => base.replace(/\.[cm]?js$/, e)) : [])];
         const f = tries.find((x) => { try { return fs.statSync(x).isFile(); } catch { return false; } });
@@ -3082,7 +3091,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     drawn = steady;
     const at = placeOf(candidate, unit, runner, broken('new-test-source-name') ? null : sourceName);
     if (!broken('w9dn-js-import') && /^\.[cm]?js$/.test(path.extname(candidate))) at.importFrom += path.extname(candidate);
-    const got = observedText({ unit, binding, defaultExport: exported === 'default', importFrom: at.importFrom, dialect, cases: drawn, inRender: hookCaller(candidate, unit) && rendersAt(at.file), lacking: moduleLoadWorld(candidate).lacking, typed: /\.[cm]?tsx?$/.test(at.file), globals: globalObjectLoads(candidate, at.file, dialect) }); // (lane p-runner-fail) a hook's caller is called inside a render; the packages the runner cannot resolve mocked
+    const got = observedText({ unit, binding, defaultExport: exported === 'default', importFrom: at.importFrom, dialect, cases: drawn, inRender: hookCaller(candidate, unit) && rendersAt(at.file), lacking: lackingOrHeld(candidate), typed: /\.[cm]?tsx?$/.test(at.file), globals: globalObjectLoads(candidate, at.file, dialect) }); // (lane p-runner-fail) a hook's caller is called inside a render; the packages the runner cannot resolve mocked
     if (!got) return null;
     return withAbsent(candidate, { kind: 'new:proposed-test', unit, file: path.relative(dir, at.file), runner: runner ?? 'unknown (vitest dialect)', dialect, cases: 1 /* the runner's count: one case holds every input */, closed: 0, usable: 0,
       observed: { inputs: got.cases, drawn: drawn.length, ...clockNote, instead: String(refusal?.reason ?? '').slice(0, 400), ...(got.packages ? { packages: got.packages } : {}) }, ...noteOf(), world: { asked: 0, stubs: 0, calls: 0, surfaces: [] }, text: untypedText(got.text, at.file, dialect === 'jest' && tsJestAt(candidate)) }); // (lane p-runner-fail) untypedText
