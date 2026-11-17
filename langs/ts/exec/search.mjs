@@ -10,7 +10,7 @@
 // left, or at its bounds (inputs tried, wall time). A divergence counts only after a second run on fresh environments
 // gives the same two observations.
 import path from 'node:path';
-import { ts, topLevelFunctions, sourceText } from '../common.mjs';
+import { ts, topLevelFunctions, sourceText, unitNamed } from '../common.mjs';
 import { makeRng, reading, objectMeetOf, OWN_INSTANCES } from './fake.mjs';
 import { elementDraw } from './gen.mjs';
 import { sampleRegex } from './regex-sample.mjs';
@@ -270,23 +270,30 @@ export function changedLines(aText, bText, maxD = 4000) {
 const touches = (r, lines) => { if (!r) return false; for (let L = r[0]; L <= r[1]; L++) if (lines.has(L)) return true; return false; };
 export const NEAR_CALLEE_HOPS = 2, NEAR_CALLEES = 6; // (the lead, design/deciding-values.md) the same-file functions a target condition calls, read for the values that decide it
 export function unitBranches(sf, unit, table, changed, reach = [], guards = false) {
-  const u = topLevelFunctions(sf).get(unit);
+  const u = (broken('implicit-ctor-plan') ? topLevelFunctions(sf).get(unit) : unitNamed(sf, unit));
   const node = u && (u.node ?? u.fn);
   if (!node) return { targets: [], owned: [], statements: [], loops: [], literals: { strings: [], numbers: [], near: { strings: [], numbers: [] } } };
   const from = node.getStart(sf), to = node.end;
+  // (lane m-hard-survivors, design/implicit-ctor-plan.md) an implicit constructor (common.mjs implicitConstructorUnit, the
+  // ledger's unit of an instance field's edit): its code is the class's instance field initializers, not the class's
+  // methods (units of their own). Before, search.mjs looked the unit up by topLevelFunctions alone, found none, and the
+  // unit counted no target (Checkmate#3963: "the change holds no statement lane B marks"). LEAN_BREAK=implicit-ctor-plan
+  const hasMod = (m, k) => !!m.modifiers?.some((x) => x.kind === k);
+  const codeSpans = u.implicit && u.cls ? u.cls.members.filter((m) => ts.isPropertyDeclaration(m) && m.initializer && !hasMod(m, ts.SyntaxKind.StaticKeyword) && !hasMod(m, ts.SyntaxKind.DeclareKeyword) && !hasMod(m, ts.SyntaxKind.AbstractKeyword)).map((m) => [m.initializer.getStart(sf), m.initializer.end]) : [[from, to]];
+  const inUnit = (a, b) => codeSpans.some(([x, y]) => a >= x && b <= y);
   const targets = [], owned = []; // owned: the two-outcome conditions whose own text changed (searchPlan's split targets)
   const armTargets = []; // (lane m-speed, design/witness-control.md) an outcome whose arm holds a changed line, with that line: running it runs changed code
   for (const e of table) {
-    if (e.start < from || e.end > to) continue;
+    if (!inUnit(e.start, e.end)) continue;
     const own = touches(e.cond, changed);
     if (own && e.mode !== 'enter') owned.push(e.k);
     for (const [o, arms] of Object.entries(e.arms)) { if (own || arms.some((r) => touches(r, changed))) targets.push(`${e.k}${o}`); const hit = arms.find((r) => touches(r, changed)); if (hit) { let L = hit[0]; while (L <= hit[1] && !changed.has(L)) L++; armTargets.push([`${e.k}${o}`, L]); } }
   }
   if (guards) { // the conditions inside a target's condition (an operand of its && or ||, a ?? in it) are targets too: the steps toward it (design/w9i-reach.md)
     const conds = table.filter((e) => targets.some((t) => t.startsWith(`${e.k}`) && Number(t.slice(0, -1)) === e.k)).map((e) => [e.cs, e.ce]);
-    for (const e of table) if (e.start >= from && e.end <= to && conds.some(([a, b]) => e.start >= a && e.end <= b)) for (const o of Object.keys(e.arms)) if (!targets.includes(`${e.k}${o}`)) targets.push(`${e.k}${o}`);
+    for (const e of table) if (inUnit(e.start, e.end) && conds.some(([a, b]) => e.start >= a && e.end <= b)) for (const o of Object.keys(e.arms)) if (!targets.includes(`${e.k}${o}`)) targets.push(`${e.k}${o}`);
   }
-  const statements = reach.filter((r) => r.start >= from && r.end <= to).map((r) => `s${r.id}`); // the unit's changed statements (reachTable)
+  const statements = reach.filter((r) => inUnit(r.start, r.end)).map((r) => `s${r.id}`); // the unit's changed statements (reachTable)
   const strings = new Set(), numbers = new Set();
   const near = { strings: new Set(), numbers: new Set() }; // the literals inside a target condition: the values that decide it come first
   const conds = table.filter((e) => targets.some((t) => Number(t.slice(0, -1)) === e.k)).map((e) => [e.cs, e.ce]);
@@ -698,7 +705,7 @@ export function decidingTests(conds, unitNode) {
 // whose targets are `targets` (`<k>T` / `<k>F`, unitBranches), joined to the side's own entries: a key the side holds
 // gains the new values, MEMBER_VALUES at most; MEMBER_KEYS entries at most
 function decidedMembers(sf, unit, table, targets, own, near) {
-  const u = topLevelFunctions(sf).get(unit), node = u && (u.node ?? u.fn);
+  const u = (broken('implicit-ctor-plan') ? topLevelFunctions(sf).get(unit) : unitNamed(sf, unit)), node = u && (u.node ?? u.fn);
   if (!node || broken('hs-pass-bounded-deciding')) return own;
   const ks = new Set(targets.map((t) => Number(t.slice(0, -1))));
   const conds = table.filter((e) => ks.has(e.k)).map((e) => conditionAt(node, e.cs, e.ce)).filter(Boolean);
@@ -906,7 +913,7 @@ export function ownDerefReads(sides) {
   const fieldOfThis = (e) => { e = stripRead(e); return e && ts.isPropertyAccessExpression(e) && isThis(e.expression) ? e.name.text : null; };
   const add = (k, f) => { const fs = (out[k] ??= []); if (!fs.includes(f) && fs.length < 4) fs.push(f); };
   for (const [sf, unit] of sides) {
-    const u = topLevelFunctions(sf).get(unit), node = u && (u.node ?? u.fn);
+    const u = (broken('implicit-ctor-plan') ? topLevelFunctions(sf).get(unit) : unitNamed(sf, unit)), node = u && (u.node ?? u.fn);
     if (!node?.body) continue;
     const alias = new Map(); // a local of the unit -> the receiver's field it holds
     const bind = (n) => {
@@ -1222,7 +1229,7 @@ export const UNBLOCK_PER_RUN = 3;
 // F for `!x`). Each as { k, at, into, start, defaulted }: `at` the leaf (the parameter's index, then the keys),
 // `defaulted` when the parameter has an initializer (an absent value takes it). Syntax only
 export function paramGuards(sf, unit, table) {
-  const u = topLevelFunctions(sf).get(unit), node = u && (u.node ?? u.fn);
+  const u = (broken('implicit-ctor-plan') ? topLevelFunctions(sf).get(unit) : unitNamed(sf, unit)), node = u && (u.node ?? u.fn);
   if (!node || !node.parameters) return [];
   const names = new Map(); node.parameters.forEach((p, i) => { if (ts.isIdentifier(p.name)) names.set(p.name.text, { i, defaulted: !!p.initializer }); });
   if (!names.size) return [];
@@ -1344,7 +1351,7 @@ export const meetReceiver = (v) => (typeof v === 'string' && !broken('w9di-text-
 const valueKey = (n) => `${n.pos}:${n.end}:${n.kind}`;
 const namesItself = (n) => { let e = n; while (ts.isParenthesizedExpression(e)) e = e.expression; return ts.isFunctionExpression(e) || ts.isArrowFunction(e) || ts.isClassExpression(e); };
 export function valueSites(sf, unit, changed) {
-  const u = topLevelFunctions(sf).get(unit);
+  const u = (broken('implicit-ctor-plan') ? topLevelFunctions(sf).get(unit) : unitNamed(sf, unit));
   const node = u && (u.node ?? u.fn);
   if (!node) return [];
   const lineOf = (pos) => sf.getLineAndCharacterOfPosition(pos).line + 1;
@@ -1507,7 +1514,7 @@ export function shapeRepairChanges(inputs, shape) {
 export const GUARD_CHAINS = new Map();
 const CHAIN_DEPTH = 4;
 export function guardChains(sf, unit, table, targets) {
-  const u = topLevelFunctions(sf).get(unit), node = u && (u.node ?? u.fn), out = new Map();
+  const u = (broken('implicit-ctor-plan') ? topLevelFunctions(sf).get(unit) : unitNamed(sf, unit)), node = u && (u.node ?? u.fn), out = new Map();
   if (!node) return out;
   const params = new Map(); const fnOf = u.fn ?? node; (fnOf.parameters ?? []).forEach((p, i) => { if (ts.isIdentifier(p.name)) params.set(p.name.text, i); });
   const binds = new Map(); // a local's name -> the expression it is bound to (`[]` appended for a for-of variable)
@@ -1627,7 +1634,7 @@ export function searchPlan(parent, candidate, unit, readText, { reach = false, r
   const valueHunks = { P: values.P.map((v) => index.ofLines('parent', v.lines)), C: values.C.map((v) => index.ofLines('candidate', v.lines)) };
   const planFiles = { [path.resolve(parent)]: { ...P, values: values.P, valueHunks: valueHunks.P }, [path.resolve(candidate)]: { ...C, values: values.C, valueHunks: valueHunks.C } };
   // a hunk is the unit's (`unit`) when it holds a line of the unit's span on either side, or sits inside it (a deletion)
-  const spanOf = (sf) => { const u = topLevelFunctions(sf).get(unit), node = u && (u.node ?? u.fn); return node ? [sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1, sf.getLineAndCharacterOfPosition(node.end).line + 1] : null; };
+  const spanOf = (sf) => { const u = (broken('implicit-ctor-plan') ? topLevelFunctions(sf).get(unit) : unitNamed(sf, unit)), node = u && (u.node ?? u.fn); return node ? [sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1, sf.getLineAndCharacterOfPosition(node.end).line + 1] : null; };
   const spans = { parent: spanOf(sfP), candidate: spanOf(sfC) };
   const inUnit = (h) => ['parent', 'candidate'].some((side) => { const s = spans[side]; if (!s) return false; const r = h[side]; return r ? r[0] <= s[1] && r[1] >= s[0] : h.before[side] !== null && s[0] < h.before[side] && h.before[side] <= s[1]; });
   const hunks = ch.hunks.map((h, id) => ({ id, lines: { parent: h.parent, candidate: h.candidate }, before: h.before, unit: inUnit(h) }));
@@ -1640,7 +1647,7 @@ export function searchPlan(parent, candidate, unit, readText, { reach = false, r
   // the hunk proposals (design/w9dk-hunk-proposals.md): per hunk of the unit, the values its changed expressions'
   // two sides disagree on, on the input paths they read; each with the targets of its hunk (the inputs that ran it)
   let proposals = [];
-  if (!broken('w9dk-hunk-proposals')) { try { const uP = topLevelFunctions(sfP).get(unit), uC = topLevelFunctions(sfC).get(unit), hp = hunkProposals({ parent: { sf: sfP, unit: uP }, candidate: { sf: sfC, unit: uC } }, ch.hunks, (h, id) => hunks[id].unit); proposals = hp.map((p) => ({ ...p, targets: targets.filter((t) => hunksOfTarget(t).includes(p.hunk)) })); planFiles[path.resolve(parent)].reads = hp.reads.parent; planFiles[path.resolve(candidate)].reads = hp.reads.candidate; } catch { proposals = []; } } // (lane hs-proposal-reach) the read sites each side's file probes (run.mjs compileWithSites, readMarks)
+  if (!broken('w9dk-hunk-proposals')) { try { const uP = broken('implicit-ctor-plan') ? topLevelFunctions(sfP).get(unit) : unitNamed(sfP, unit), uC = broken('implicit-ctor-plan') ? topLevelFunctions(sfC).get(unit) : unitNamed(sfC, unit), hp = hunkProposals({ parent: { sf: sfP, unit: uP }, candidate: { sf: sfC, unit: uC } }, ch.hunks, (h, id) => hunks[id].unit); proposals = hp.map((p) => ({ ...p, targets: targets.filter((t) => hunksOfTarget(t).includes(p.hunk)) })); planFiles[path.resolve(parent)].reads = hp.reads.parent; planFiles[path.resolve(candidate)].reads = hp.reads.candidate; } catch { proposals = []; } } // (lane hs-proposal-reach) the read sites each side's file probes (run.mjs compileWithSites, readMarks)
   // (lane hs-pass-bounded, design/hs-pass-bounded.md) a hunk proposal at a read site of a local's member (`['@',
   // 'pairedItemData.input']`: the read's holder is no parameter path hunkProposals could name) reaches an input only
   // where the run's read took a world answer or a drive argument (changesOf `reads`, run.mjs readPlace); a member of a

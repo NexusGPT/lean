@@ -914,6 +914,7 @@ export const MECHANISMS = {
   'no-run-change': 'reach-row.mjs reachRule and check.mjs unitRunEqual: a PASS-bounded row with no changed statement is ASK even when the unit\'s own text, comments, whitespace and export word dropped, is equal on both sides',
   'file-run-equal': 'exec/file-run-equal.mjs and pr.mjs prReport: a file whose runtime text is equal on both sides is not decided before its units run; they wait for the worker as any other (lane m-hard-survivors, tests/file-run-equal.mjs)',
   'unparsed-data': 'ci/ledger.mjs: a code file that parses on no side is read as code, its edits routed to units or parse-failure (lane m-hard-survivors, tests/file-run-equal.mjs)',
+  'implicit-ctor-plan': 'exec/search.mjs unit lookups and unitBranches: a class implicit constructor is looked up by topLevelFunctions alone (none found, no target) (lane m-hard-survivors, tests/implicit-ctor-plan.mjs)',
   'search-reading': 'exec/search.mjs readingOf: the search plan parses every file as TypeScript from its raw text, not as the loader reads it (script kind of its extension, the Flow reading); a .js unit holding JSX or a Flow cast loses the changed statements after it (lane m-hard-survivors, tests/search-reading.mjs)',
   'runner-faults': 'exec/environment.mjs runnerSurface, read by fake.mjs faultDraw: a call of a test runner own API (describe, it, test.extend) faults as any call of the world (lane m-hard-survivors, tests/runner-faults.mjs)',
   // lane q-bindings (design/joined-places.md; tests/joined-places.mjs)
