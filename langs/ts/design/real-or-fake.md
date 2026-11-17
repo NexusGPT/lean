@@ -87,3 +87,16 @@ reason. LEAN_BREAK=real-code: no edge is real.
   unit a mocked test already decides, and a unit with no package, both keep the same row with the switch on and off.
 - tests/real-held-rows.mjs: the worker dies in the second phase (LEAN_LEDGER_TEST_FAULT=worker-crash-real-phase). The
   held unit's row equals its row with the switch off, and the decided units keep theirs.
+
+### The runtime's shape and identity in a second attempt (exec/fake.mjs coreShape, exec/fakes/process.mjs)
+
+While the graph loads in a second attempt:
+
+- A core module's key listing is the runtime module's own names. A member Node's module lacks is absent. A member lean's
+  model holds, or a function member read before any call, asks nothing; a call is a request as before.
+  LEAN_BREAK=core-module-shape. tests/core-module-shape.mjs.
+- The runtime's identity is the runtime's own: process.version, versions and arch, a short member list of values fixed
+  for the life of the process, as the platform is lean's. Members that change while the process runs or between runs
+  (pid, ppid, uptime, hrtime, memoryUsage, moduleLoadList) stay out. The checker pins a Node release per repository, so
+  no written test may state these values: a unit whose run read one gets no test, and the row says so ("the run read the
+  runtime's process.version …"). LEAN_BREAK=runtime-identity. tests/runtime-identity.mjs.

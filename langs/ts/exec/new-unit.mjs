@@ -16,6 +16,7 @@ import { platformAnswered, platformMember } from './fakes/web/platform.mjs';
 import { memberStub, isWorldGlobal, trapAnswered, freeNameAnswered, globalKind, lackingKind, lackingAnswered, installedAt, moduleKind, quietModule, LOADER_NAMES, BUILTIN_MODELLED, wrapperPrelude, noteWorld, worldRows, mergeWorldRows, registerSandbox, pathKind, assetModule, ignoredOutput, generatedOutput, installedPath, realmMember } from './world.mjs'; // (lane w9cs) one model of a value from the outside world (design/w9cs-world-model.md)
 import { linkPure, linkedItself, pureMember, ownNames } from './fakes/pure.mjs'; // (lane hs-builtin-class) the builtins of Node that touch no world, member by member
 import { realCodeOf } from './real-code.mjs'; // (lane m-hard-ask, design/real-or-fake.md) the real code of an edge, in a second attempt
+import { identityReads, resetIdentityReads } from './fakes/process.mjs';
 import { installedModule, realGraph } from './fakes/lib/installed.mjs'; // (lane m-hard-ask, design/new-unit-installed.md) the install's own reading of a package
 import { projectRootOf } from './fakes/fs.mjs'; // (lane hs-load-files) the repository a load reads its own files from
 import { bootstrapGlobal, definingFile } from './repo-map.mjs'; // (lane w9cp) a global the repository declares and one pure file of it defines
@@ -1448,6 +1449,7 @@ async function runNewInner(opts) {
   let faults = 0;
   const shapes = new Map(), fakes = new Set(), faultExamples = [];
   const book = recordBook();
+  resetIdentityReads(); // (m-hard-ask) the runtime's identity this unit's run reads (fakes/process.mjs)
   const worldAll = [], heldGlobals = new Set(); let lastKinds = null; // (lane w9cs) the world rows of every input's environment (new:world); the faked modules' kinds
   // (lane w9cl, design/w9cl-untyped-js-parameter.md) a JavaScript parameter declared with no type is checked against the
   // type its uses propose (exec/proposed.mjs): the record states it, so a comment can name the type its facts rest on
@@ -1635,6 +1637,9 @@ async function runNewInner(opts) {
       const searchOwn = broken('new-test-search') ? null : (exported || (exported === false && !script && !broken('hs-writer-reach-unexported'))) && !spec.isMethod ? ownSearch({ abs, spec, decl, declared, edgeSteps: plan.slice(0, edges), seed, n, ms, options, sources, nullable, exactOptional, graph: reach.graphWorld ?? [], unitSeconds: opts.unitSeconds }) : spec.isMethod && declared && drawMember ? memberSearch({ candidate, spec, decl, declared, reading, project, options, ms, sources, seed, n, nullable, exactOptional, unitSeconds: opts.unitSeconds }) : null;
       proposed = await writeNewTest({ candidate: abs, sourceName: opts.sourceName ?? null, unit, spec: Object.defineProperty({ ...spec, exported }, 'fixtures', { value: spec.fixtures, enumerable: false }), script, decl, declared, handedParams: spec.handedParams ?? null, nullable, cases, record, specifiers: [...fakes].filter((f) => !/^(?:module|global):/.test(f)), specifierKinds: lastKinds, heldGlobals: [...heldGlobals].sort(), statements: newProbes?.statements ?? null, lines: newProbes?.lines ?? null, seed, n, ms, options, sources, load: (file, env, extra) => loadCandidate(file, env, options, ms, sources, extra), reading, project, drawCaller, drawMember, searchOwn }); }
     catch (e) { proposed = { kind: 'new:coverage', phase: 'test', reason: `the test writer failed: ${String(e?.message ?? e).slice(0, 200)}` }; }
+    // (m-hard-ask, design/real-or-fake.md) a run that read the runtime's identity: an expected value may state the runner's
+    // Node release, which the checker pins per repository, so no test is written and the row names the reads
+    if (proposed?.kind === 'new:proposed-test' && identityReads().length) proposed = { kind: 'new:coverage', phase: 'test', reason: `the run read the runtime's ${identityReads().map((n) => `process.${n}`).join(', ')}: a test would state the Node release of this machine, which the checker pins per repository` };
     if (proposed) book.add(proposed, `${proposed.kind} proposed`);
   }
   // (lane hs-new-code, design/hs-new-code.md) what the draws did, as the row carries it to DA: a unit that threw on every

@@ -14,12 +14,11 @@ import { createRequire as createRequireForShape, isBuiltin as isBuiltinForShape 
 // (lane m-hard-ask, design/real-or-fake.md) in a second attempt (the real graph: LEAN_REAL_ATTEMPT=1) a core module's own
 // shape is the runtime's while the module graph loads: listing its keys (an interop helper copying `require('process')`,
 // `Object.keys(console)`) lists the runtime module's own names, each read through the handle as before; a member the
-// runtime's module lacks (`process.prototype`) is absent, as in Node; a data member lean does not model (`process.version`,
-// `process.release`) is the runtime's own value; a field lean's model holds (`process.platform`) is the model's answer.
+// runtime's module lacks (`process.prototype`) is absent, as in Node; a field lean's model holds (`process.platform`, and
+// in a second attempt the runtime's identity, exec/fakes/process.mjs) is the model's answer.
 // None is a request of the world. A function member keeps lean's model or handle: reading it asks nothing, a call is a
 // request as before. LEAN_BREAK=core-module-shape: a key listing and every member a request, as before
 const shapeRequire = createRequireForShape(import.meta.url);
-const isFunctionLike = (v) => typeof v === 'function';
 function coreShape(env, path) {
   if (process.env.LEAN_REAL_ATTEMPT !== '1' || broken('new-unit-installed') || broken('core-module-shape')) return null;
   const m = /^module:(?:node:)?([a-z_][a-z0-9_/]*)$/.exec(String(path)); if (!m || !isBuiltinForShape(m[1])) return null;
@@ -582,7 +581,6 @@ export class Environment {
         if (!plain && prop === Symbol.iterator) return function* () { const n = env.listSize(path); listShape(env, path, n); for (let i = 0; i < n; i++) yield listElement(env, `${path}[${i}]`, env.answer(`${path}[${i}]`)); }; // a fake tree is finite: deep levels are empty; (lane w9ec) the shape and each element the writer's record
         if (prop === Symbol.asyncIterator) return undefined;
         if (typeof prop === 'string') { const m = env.modelOf(`${path}.${prop}`); if (m) { const own = !m.quiet && core && env.loading; env[m.quiet || own ? 'compute' : 'record']('get', `${path}.${prop}`); const v = m.value ? m.value() : env.fake(`${path}.${prop}`); if (!m.quiet && !own) readAnswer(env, `${path}.${prop}`, v); return v; } } // a member a behavioural fake holds: its field's value, or a fake whose call the model answers; (m-hard-ask) in a second attempt a member it holds read at load (a field, or a function before any call) asks nothing
-        if (core && env.loading && typeof prop === 'string' && Object.hasOwn(core, prop) && typeof core[prop] !== 'function' && !isFunctionLike(core[prop])) { env.compute('get', `${path}.${prop}`); return core[prop]; } // (m-hard-ask) a data member lean does not model: the runtime's own value
         if (core && env.loading && typeof prop === 'string' && Object.hasOwn(core, prop) && typeof core[prop] === 'function') { env.compute('get', `${path}.${prop}`); return env.answer(`${path}.${prop}`); } // (m-hard-ask) a function member read at load: the read asks nothing (a call of it is a request, as before) // a member a behavioural fake holds: its field's value, or a fake whose call the model answers
         if (typeof prop === 'string' && typedMember(prop)) { env.record('get', `${path}.${prop}`); return readAnswer(env, `${path}.${prop}`, env.member(path, prop, tspec)); }
         if (declares && typeof prop === 'string' && !declares.has(prop)) { env.record('get', `${path}.${prop}`); return readAnswer(env, `${path}.${prop}`, broken('hs-planted-reach-handle-members') ? undefined : env.edited(`${path}.${prop}`, undefined)); } // (lane w9ed) a member the type does not declare; (lane hs-planted-reach) unless the search set it (a compared member's value)
