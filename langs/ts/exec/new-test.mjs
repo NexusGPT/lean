@@ -3471,11 +3471,19 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
       if (!r.s.selected) continue; // nothing ran: the round trip says nothing of the case
       roundTrip.tried++;
       if (r.s.passed === r.s.selected) continue;
+      // a difference is the marks' only when lean's own run, loaded afresh with its marks, gives the recorded outcome again:
+      // a load that asks the world (a file's mtime, the clock, the environment) draws a new answer on every load, so both
+      // runs differ from the record for the world's reason, and the round trip says nothing of the case (`inconclusive`).
+      // The plain run replaces nothing lean recorded (new_unit_test_load_files stampOf). LEAN_BREAK=round-trip-load: any
+      // difference drops, as before
+      if (!broken('round-trip-load')) { let m = null; try { m = await checkOf(built); } catch { m = null; } if (!m || !m.s.selected || m.s.passed !== m.s.selected) { roundTrip.inconclusive = (roundTrip.inconclusive ?? 0) + 1; continue; } }
       roundTrip.dropped++; out.push(c); whys.set('roundTrip', (whys.get('roundTrip') ?? 0) + 1);
       roundTrip.first ??= `case ${c.i}: lean's run ${Object.hasOwn(c.outcome ?? {}, 'threw') ? `threw ${JSON.stringify(c.outcome.threw)}` : `returned ${JSON.stringify(c.outcome?.returned)}`}; the printed input alone, on the unit's code as written: ${String(r.outcomes?.find((o) => o.outcome !== 'passed')?.why ?? r.why?.[0] ?? 'the case did not pass').slice(0, 200)}`.slice(0, 400);
     }
     if (out.length) usable = usable.filter((c) => !out.includes(c));
-    if (!usable.length) { const refusal = noneLeft(); return observedRecord({ ...refusal, roundTrip }) ?? { ...refusal, roundTrip }; }
+    // the round trip only removes cases: with none left the refusal stands as it is, and no observed test replaces it
+    // (the guard never writes a test lean would not have written). LEAN_BREAK=round-trip-load: the observed fallback, as before
+    if (!usable.length) { const refusal = { ...noneLeft(), roundTrip }; return broken('round-trip-load') ? observedRecord(refusal) ?? refusal : refusal; }
   }
   let kills = await timedStage('mutants', () => killsOf({ candidate, unit, spec, cases: usable, seed, ms, load, project, handedParams, scripted, literal: literalRun }));
   // (lane hs-survivor-search) each surviving mutant searched for a case that tells it apart (survivorSearch): the case

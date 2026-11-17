@@ -25,3 +25,20 @@ outcome lean recorded. "As written" means the plain emit: none of lean's marks, 
   dropped;
 - with the marks as they are, `hit` and a plain `clamp` round-trip 30 of 30 cases and drop none;
 - with meet-chain and round-trip both off, the throw case is written again.
+
+## A load that asks the world (2026-11-17, the first merge)
+
+At the merge, new_unit_test_load_files `stampOf` gained a proposed test where the check wants none. stamp.ts returns a
+file's mtime read at load, an answer of the world. The plain run loads the module again and draws a new mtime, so all 30
+cases differed from the record and were dropped. With none left, the observed form wrote a test the unit never had.
+
+Two rules now:
+
+- A difference drops a case only when lean's own run, loaded afresh with its marks, gives the recorded outcome again.
+  A load that asks the world gives a new answer to both runs, so the round trip says nothing of the case
+  (`roundTrip.inconclusive`).
+- The round trip only removes cases. With none left, the refusal stands as it is, and no observed test replaces it.
+
+On whether to round-trip a unit whose load asks the world at all: it still runs, but it cannot drop a case on the
+world's account. The plain run asks the world again in its own load; it replaces nothing lean recorded, because the
+sources cache keys the plain emit apart. Switch: `LEAN_BREAK=round-trip-load` restores both behaviours.
