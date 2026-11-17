@@ -37,3 +37,11 @@ tests/readings-released.mjs:
 1. during the units no shared reading's program is held (programs 0, against 2 with the switch off);
 2. the rows are the same with and without.
 --break fails 1.
+
+## The head readings let go before the base reading (2026-11-17)
+- The head side's keys and lint advice are computed as soon as the units' order exists, and the head readings are let
+  go before the base reading builds, so the two are never alive together.
+- n8n#42112, the ledger worker's peak heap over every phase: 10.9 GB at the release point (d604e12310), now 7.2 GB at
+  the head release. The base reading then builds on 5.8 GB, and the saves stay under 6.1 GB.
+- At the base reading's start, 0 head readings are held.
+- LEAN_BREAK=head-released-first: released after the base reading, as before. tests/readings-released.mjs, check 3.
