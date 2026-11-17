@@ -21,6 +21,13 @@ Three reads differed (exec/fake.mjs against exec/new-test.mjs handleSource):
   `new X()` threw "X.default is not a constructor", where lean's loader bound the default handle. The jest factory's
   module (the plain and the virtual form) now says `__esModule: true`. vitest reads `default` itself: no change.
 
+- A name of a mocked package no case calls (design/uncalled-name-handle.md) is a mock function whose implementation is
+  lean's handle. A function coerces to a string, but it is not iterable, so a constant list the load spreads threw
+  "function is not iterable" where lean's handle iterated. That mock now iterates and ends at once too.
+
+The per-handle string is a count kept on `handle` itself, so the stand-in's text keeps its head
+(`const handle = () => {`), and the jest mark follows the module's names (`{ ...m, default: d, __esModule: true }`).
+
 Every other symbol, `then`, `__esModule` on a handle and `asymmetricMatch` still find nothing: a handle is no promise,
 no module wrapper and no matcher.
 

@@ -52,6 +52,20 @@ for (const [D, virtual] of [['vi', false], ['jest', false], ['jest', true]]) {
   ok(typeof b.v === 'string' && b.v !== 'v7', `load-coercions: another member coerces to a string of its own (${b.e ?? b.v})`);
   ok(Array.isArray(c.v), `load-coercions: another member iterates (${c.e ?? 'ok'})`);
 }
+// the mock of a name no case calls (exec/new-test.mjs stubsOf, uncalled-name-handle: its implementation is lean's handle):
+// a constant list the load spreads is one of these too ("function is not iterable" where lean's handle iterated)
+{
+  const { stubsOf } = await import('../exec/new-test.mjs');
+  for (const dialect of ['vitest', 'jest']) {
+    const D = dialect === 'jest' ? 'jest' : 'vi';
+    const out = stubsOf([{ worldAnswers: [{ kind: 'module', spec: 'some-pkg', member: 'helper', shown: { returns: 1 } }] }], dialect, new Map([['some-pkg', new Set(['helper', 'NAMES'])]]), { links: new Map() });
+    const body = /\(\) => \{ ([\s\S]*?const m = \{[\s\S]*?\};)/.exec(out.hoisted.join('\n'))?.[1];
+    const m = attempt(() => new Function(D, `${body} return m;`)({ fn: (impl) => impl ?? (() => undefined) }));
+    const it = attempt(() => [...m.v.NAMES].length), s = attempt(() => new Set(m.v.NAMES).size), str = attempt(() => `${m.v.NAMES}`);
+    ok(it.v === 0 && s.v === 0 && typeof str.v === 'string', `${dialect}: a name no case calls spreads, makes a Set and coerces (${m.e ?? it.e ?? it.v}, ${s.e ?? s.v}, ${str.e ?? typeof str.v})`);
+    ok(typeof m.v?.NAMES === 'function' && m.v.helper() === undefined, `${dialect}: it is still callable; a called name stays the bare mock`);
+  }
+}
 // the typed form parses (a stand-in text that does not parse runs no case either)
 for (const D of ['vi', 'jest']) for (const virtual of D === 'jest' ? [false, true] : [false]) {
   const text = handleStub('pkg', names, new Set(), D, true, false, [], virtual);
