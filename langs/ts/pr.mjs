@@ -43,6 +43,7 @@ const REAL_REASONS = [
   ['package binding read without a trap', /(?:package|installed module|undeclared module) binding `[^`]+` is read without a trap/],
   ['written test refused by the runner model', /does not pass under lean's runner model/],
 ];
+const LOAD_STOP = /loading: (?:get|call|new|keys|has) |fake answering at module evaluation|set at load, and loading asked the world|binding `[^`]+` is read without a trap/; // (m-hard-ask, the probe per load group) a stop at the module's load
 const REAL_OTHER = /no drawn input is one|cannot call it by name|handed-out function|not exported and no exported caller|time-budget|stop at unit|worker-timeout/;
 const realResolves = new Map();
 const realStopOf = (row) => [row?.reason, ...(row?.records ?? []).filter((x) => x && ['new:coverage', 'new:test', 'new:fault'].includes(x.kind)).map((x) => x.reason)].filter(Boolean).join(' | ');
@@ -1732,7 +1733,7 @@ async function prWorker(opts) {
       const firstCpu = clock?.spent().cpuSeconds ?? [...firstCost.values()].reduce((a, b) => a + b, 0), // the run's CPU so far, the first attempts: per-task deltas of the group clock overlap when units run in parallel (4 jobs summed to 3.9 times the CPU)
         capS = broken('real-cpu-cap') ? Infinity : process.env.LEAN_REAL_CPU_SECONDS !== undefined ? Number(process.env.LEAN_REAL_CPU_SECONDS) : Math.max(60, Math.round(firstCpu * REAL_CPU_SHARE)); // LEAN_REAL_CPU_SECONDS: the cap given (tests/real-cost.mjs)
       const c0 = clock?.spent().cpuSeconds ?? null, spentS = () => (c0 === null ? 0 : (clock.spent().cpuSeconds ?? c0) - c0);
-      let replaced = 0, cut = 0, next = 0;
+      let replaced = 0, cut = 0, next = 0, probed = 0; const probeGroups = [];
       const reached = rows.stop.reached;
       // (the lead's quiet by confirmation, design/real-or-fake.md) a second row that holds provisional members (members a
       // copy of a core object read at load, answered by a stand-in of their real kind) is run once more with each such
@@ -1760,6 +1761,7 @@ async function prWorker(opts) {
         const first = firsts.get(pk); let chosen = first;
         const f = finals.get(pk), second = seconds.get(pk) ?? null;
         if (f?.skipped) first.realAttempt = { reasons: pk.q, skipped: f.skipped };
+        else if (f?.probed) first.realAttempt = { reasons: pk.q, probedBy: f.probed, stop: f.stop }; // (the probe per load group) the first row kept at no cost
         else if (f?.moved) first.realAttempt = { reasons: pk.q, verdict: second?.verdict ?? null, stop: f.moved };
         else {
           chosen = second && realDecidesMore(first, second) ? second : first;
@@ -1771,7 +1773,27 @@ async function prWorker(opts) {
       };
       realPhase = true; process.env.LEAN_REAL_ATTEMPT = '1';
       try {
-        await pool(picks, async (pk) => { const second = await attempt(pk); if (second !== undefined) seconds.set(pk, second); });
+        // (the lead, design/real-or-fake.md, the probe per load group) units of one module whose first attempts stopped on
+        // the same load (the same file, the same reasons, the same load requests) ask one question in a second attempt: the
+        // module's load with the real graph. The cheapest runs first as the probe. When its second attempt decides no more
+        // and its stop is again at the load, the others keep their first row at no cost, each naming the probe, and the
+        // run names the stop once on the group; otherwise they run. A unit whose stop is not at a load runs alone.
+        // LEAN_BREAK=real-probe: every unit runs its own second attempt, as before
+        const loadKey = (pk) => { const first = firsts.get(pk), text = realStopOf(first); if (!LOAD_STOP.test(text)) return null; const loads = [...new Set([...text.matchAll(/loading: (?:get|call|new|keys|has) [^;|]+/g)].map((m) => m[0].trim()))].sort(); return `${first.file}\0${[...(pk.q ?? [])].sort().join(',')}\0${loads.join(';')}`; };
+        const byLoad = new Map(); if (!broken('real-probe')) for (const pk of picks) { const k = loadKey(pk); if (k === null) continue; if (!byLoad.has(k)) byLoad.set(k, []); byLoad.get(k).push(pk); }
+        const probeOf = new Map(); for (const g of byLoad.values()) for (const pk of g.slice(1)) probeOf.set(pk, g[0]);
+        const run1 = async (pk) => { const second = await attempt(pk); if (second !== undefined) seconds.set(pk, second); };
+        await pool(picks.filter((pk) => !probeOf.has(pk)), run1);
+        const rest = [];
+        for (const pk of picks.filter((x) => probeOf.has(x))) {
+          const probe = probeOf.get(pk), second = seconds.get(probe);
+          if (!finals.has(probe) && second && !realDecidesMore(firsts.get(probe), second) && LOAD_STOP.test(realStopOf(second))) {
+            const stop = String(realStopOf(second)).slice(0, 300), unit = firsts.get(probe).unit;
+            finals.set(pk, { probed: unit, stop });
+            const g = probeGroups.find((x) => x.probe === unit && x.file === firsts.get(probe).file) ?? (probeGroups.push({ file: firsts.get(probe).file, probe: unit, kept: 0, stop }), probeGroups[probeGroups.length - 1]); g.kept++; probed++;
+          } else rest.push(pk);
+        }
+        await pool(rest, run1);
         const vary = broken('provisional-variation') ? [] : picks.filter((pk) => !finals.has(pk) && seconds.get(pk) && realDecidesMore(firsts.get(pk), seconds.get(pk)) && provisionalOf(seconds.get(pk)));
         if (vary.length) {
           process.env.LEAN_PROVISIONAL_VARIANT = '1';
@@ -1788,7 +1810,7 @@ async function prWorker(opts) {
         }
         for (const pk of picks) { try { finish(pk); } catch { /* the held row is committed below, whatever ends the phase */ } }
       } finally { delete process.env.LEAN_REAL_ATTEMPT; realPhase = false; rows.stop.reached = reached; }
-      rows.stop.realAttempts = { qualified: picks.length, replaced, cut, capSeconds: Number.isFinite(capS) ? capS : null, cpuSeconds: c0 === null ? null : Math.round(spentS()), ...(c0 === null && Number.isFinite(capS) ? { capNote: 'the cap could not read CPU: the run has no clock (no time budget), so no second attempt was cut' } : {}) };
+      rows.stop.realAttempts = { qualified: picks.length, replaced, cut, probed, ...(probeGroups.length ? { groups: probeGroups } : {}), capSeconds: Number.isFinite(capS) ? capS : null, cpuSeconds: c0 === null ? null : Math.round(spentS()), ...(c0 === null && Number.isFinite(capS) ? { capNote: 'the cap could not read CPU: the run has no clock (no time budget), so no second attempt was cut' } : {}) };
     };
     try { await realPass(); } finally { for (const [index, held] of realHeld) commitArtifact(opts._runDir, held.attempt, rows[index]); realHeld.clear(); } // a held row is committed whatever ends the phase
     for (const task of order) if (callerRows.has(task)) rows.push(callerRows.get(task));
