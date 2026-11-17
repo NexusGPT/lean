@@ -3074,8 +3074,18 @@ export function hookCaller(candidate, unit) {
   }
   return hookIn(candidate, unit, new Set());
 }
+// (lane r3-hook-import) The render needs react-dom where the repository's runner runs, not where lean reads: the checker
+// installs the lockfile before the runner runs (harness oracles.py), and lean reads a checkout that may hold no install.
+// So a render is possible when the install on the way up holds react and react-dom, or when the nearest package.json on the
+// way up declares both (dependencies, devDependencies or peerDependencies). LEAN_BREAK=render-declared: the install alone
 export function rendersAt(file) {
-  for (let d = path.dirname(path.resolve(file)); ; d = path.dirname(d)) { const nm = path.join(d, 'node_modules'); if (fs.existsSync(path.join(nm, 'react-dom', 'package.json')) && fs.existsSync(path.join(nm, 'react', 'package.json'))) return true; if (path.dirname(d) === d) return false; }
+  for (let d = path.dirname(path.resolve(file)); ; d = path.dirname(d)) { const nm = path.join(d, 'node_modules'); if (fs.existsSync(path.join(nm, 'react-dom', 'package.json')) && fs.existsSync(path.join(nm, 'react', 'package.json'))) return true; if (path.dirname(d) === d) break; }
+  if (broken('render-declared')) return false;
+  for (let d = path.dirname(path.resolve(file)); ; d = path.dirname(d)) {
+    const pj = readJson(path.join(d, 'package.json'));
+    if (pj) { const has = (n) => ['dependencies', 'devDependencies', 'peerDependencies'].some((k) => pj[k] && Object.hasOwn(pj[k], n)); return has('react') && has('react-dom'); }
+    if (path.dirname(d) === d) return false;
+  }
 }
 const OBSERVED_RENDER = "const rendered = async (f) => { const { createElement } = await import('react'); const { renderToStaticMarkup } = await import('react-dom/server'); let out; const Probe = () => { out = f(); return null; }; renderToStaticMarkup(createElement(Probe)); return out; };";
 // (lane p-runner-fail, design/runner-lacks.md) `lacking`: the packages the unit's load imports that the runner cannot
@@ -3375,7 +3385,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   // of null (reading 'useMemo')"), whatever lean's world answered. A stated case calls it plainly, so none is written: the
   // observed form calls it inside a render (OBSERVED_RENDER) where the install on the way up holds react-dom; without one
   // the refusal says so. LEAN_BREAK=hooks-stated: the plain stated call, as before
-  if (!broken('hooks-stated') && binding && hookCaller(candidate, unit)) { const refusal = cover(`the unit ${unit} calls a React hook in its own body: a plain call of it throws outside a render in the repository's runner, so no stated case calls it${rendersAt(placeOf(candidate, unit, runner, broken('new-test-source-name') ? null : sourceName).file) ? '' : '; no react-dom on the way up from the unit, so no render can call it either'}`); return observedRecord(refusal) ?? refusal; }
+  if (!broken('hooks-stated') && binding && hookCaller(candidate, unit)) { const refusal = cover(`the unit ${unit} calls a React hook in its own body: a plain call of it throws outside a render in the repository's runner, so no stated case calls it${rendersAt(placeOf(candidate, unit, runner, broken('new-test-source-name') ? null : sourceName).file) ? '' : '; no react-dom on the way up from the unit, installed or declared by the nearest package.json, so no render can call it either'}`); return observedRecord(refusal) ?? refusal; }
   if (!binding) return cover(`the unit ${unit} is a member (a class method or a property): the runner cannot call it by name (needs a stub)`);
   const place = placeOf(candidate, unit, runner, broken('new-test-source-name') ? null : sourceName); // LEAN_BREAK=new-test-source-name: named after the file lean read
   // (lane w9bg) a JavaScript script is imported by its file name with its extension (Node's ESM resolves no other); a

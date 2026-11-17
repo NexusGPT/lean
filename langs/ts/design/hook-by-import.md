@@ -30,3 +30,10 @@ react. Anything else is not a hook, whatever its name.
 - the writer gives the Vue composable no React-hook refusal.
 
 It passes 6 on the change. On bb81b72f11 3 fail, and under the switch 3 fail.
+
+**Where a render can run (render-declared).**
+- rendersAt also accepts the nearest package.json on the way up when it declares react and react-dom. The checker
+  installs the lockfile before the runner runs, and lean may read a checkout with no install.
+- So the hard set's Checkmate#3288~h1 useSettingsForm (useMemo, react-dom declared, no install read) is observed through
+  a render instead of refused.
+- LEAN_BREAK=render-declared: the install alone, as before.
