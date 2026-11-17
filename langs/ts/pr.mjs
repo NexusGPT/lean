@@ -1417,6 +1417,28 @@ async function prWorker(opts) {
         process.exit(0);
       });
     };
+    // (lane m-speed, design/readings-released.md) the pull request's readings keep their facts, not their programs: n8n#42112's
+    // ledger worker held 10.2 GB before its first unit, 5.8 GB of it the head readings and 4.0 GB the base readings and keys
+    // (16 programs, 53,943 source files; LEAN_MEM_PROBE), kept only so that each unit could compute its key and its lint
+    // advice later. Both are computed here, from the programs already read, for every unit of a file a shared reading
+    // holds; then the readings are let go. A unit whose key or advice is not here (a file read alone) reads as before.
+    // LEAN_BREAK=readings-released: the readings are kept through the units, as before
+    const keyMemo = new Map(), adviceMemo = new Map();
+    if (!broken('readings-released')) phase('readings-released', null, () => {
+      const byHead = new Map();
+      for (const task of order) {
+        const { entry, u } = task; const hR = entry.keyReading, bR = entry.baseFile ? baseReadings.get(path.resolve(entry.baseFile)) : undefined;
+        try { if (entry.baseFile && bR && !bR.error) keyMemo.set(`${entry.baseFile}\0${u.name}`, keySide(entry.baseFile, u.name, loadedKeys, project, opts.filesRoot ?? repo, bR)); } catch { /* read later, as before */ }
+        try { if (!entry.deleted && entry.headFile && hR && !hR.error) keyMemo.set(`${entry.headFile}\0${u.name}`, keySide(entry.headFile, u.name, loadedKeys, project, opts.filesRoot ?? repo, hR)); } catch { /* read later, as before */ }
+        if (hR?.checker && entry.headFile && !entry.deleted) { if (!byHead.has(entry.headFile)) byHead.set(entry.headFile, { hR, ranges: [] }); byHead.get(entry.headFile).ranges.push([u.start, u.end]); }
+      }
+      for (const [file, { hR, ranges }] of byHead) {
+        let found = null; try { found = lintFile(file, ranges, { loaded: hR }); } catch { found = null; }
+        if (found) for (const [a, b] of ranges) adviceMemo.set(`${file}\0${a}\0${b}`, found.filter((x) => x.line >= a && x.line <= b));
+      }
+      for (const e of files) delete e.keyReading;
+      baseReadings.clear(); loadedKeys.clear();
+    });
     const jobs = broken('da-speed-unit-pool') ? 1 : unitJobs(opts.unitJobs);
     const slot = jobs > 1 ? unitSlotOf() : null;
     const runTask = async (task) => {
@@ -1495,8 +1517,8 @@ async function prWorker(opts) {
       }
       if (!u.findings?.length) {
         try { phase('unit-key', null, () => {
-          const parent = keySide(baseFile, u.name, loadedKeys, project, opts.filesRoot ?? repo, baseFile ? baseReadings.get(path.resolve(baseFile)) : undefined);
-          const candidate = keySide(entry.deleted ? null : headFile, u.name, loadedKeys, project, opts.filesRoot ?? repo, entry.keyReading);
+          const parent = (baseFile && keyMemo.get(`${baseFile}\0${u.name}`)) || keySide(baseFile, u.name, loadedKeys, project, opts.filesRoot ?? repo, baseFile ? baseReadings.get(path.resolve(baseFile)) : undefined);
+          const candidate = (!entry.deleted && headFile && keyMemo.get(`${headFile}\0${u.name}`)) || keySide(entry.deleted ? null : headFile, u.name, loadedKeys, project, opts.filesRoot ?? repo, entry.keyReading);
           key = unitKey({ parentText: parent.text, candidateText: candidate.text,
             calleeSummaries: { parent: parent.callees, candidate: candidate.callees },
             fileContext: { parent: parent.fileContext, candidate: candidate.fileContext },
@@ -1567,7 +1589,7 @@ async function prWorker(opts) {
       const lanes = res.certificate?.lanes ?? {};
       const row = { file: rel, unit: u.name, lines: [u.start, u.end], verdict: res.verdict, coverage: coverageOf(res), certificate: res.certificate, laneB: lanes.B?.verdict ?? null, laneA: lanes.A?.verdict ?? null, witness: res.witness ? { ...(res.witness.record ? { record: res.witness.record } : {}), input: res.witness.input, args: res.witness.args, where: res.witness.where, ...(res.witness.through ? { through: res.witness.through } : {}), ...(Array.isArray(res.witness.patch) ? { patch: res.witness.patch, patchSummary: res.witness.patchSummary } : {}) } : null, ...(lanes.B?.verdict === 'WITNESS' ? { witnesses: siteWitnesses(res.witnesses ?? lanes.B.witnesses) } : {}), reason: res.verdict === 'PASS-bounded' && lanes.B?.reason ? [lanes.B.reason, lanes.A?.detail].filter(Boolean).join('; ') : askReason(lanes) ?? checkReason(res), advice: [], ...(lanes.B?.bound?.unreached ? { unreached: lanes.B.bound.unreached } : {}), ...(lanes.A?.adapter ? { adapter: lanes.A.adapter.theorem } : {}), ...(lanes.A?.restsOn?.length ? { restsOn: lanes.A.restsOn.map((x) => `${x.callee} ${x.verdict}`) } : {}), ...(res.certificate?.newUnit ? { records: res.certificate.newUnit.records } : {}), ...(lanes.A?.opaque?.steps?.length ? { opaque: lanes.A.opaque.steps.length } : {}) }; // opaque: the unit's opaque steps (design/w1a-opaque-mutation.md)
       if (res.verdict !== 'PASS-proved' && res.verdict !== 'WITNESS') {
-        try { const f = lintFile(headFile, [[u.start, u.end]], entry.keyReading?.checker ? { loaded: entry.keyReading } : { project }); row.advice = f.slice(0, 8).map((x) => ({ line: x.line, rule: x.rule, msg: x.msg, do: x.advice })); } catch { /* none */ }
+        try { const f = adviceMemo.get(`${headFile}\0${u.start}\0${u.end}`) ?? lintFile(headFile, [[u.start, u.end]], entry.keyReading?.checker ? { loaded: entry.keyReading } : { project }); row.advice = f.slice(0, 8).map((x) => ({ line: x.line, rule: x.rule, msg: x.msg, do: x.advice })); } catch { /* none */ }
       }
       saveOrHold(row);
     };
@@ -1612,7 +1634,7 @@ async function prWorker(opts) {
       // (lane m-speed, design/files-order.md) LEAN_UNIT_TRACE=1, a measuring aid: one stderr line per unit with its file, its
       // place in the order, and its start and end on the worker's own clock (ms since the worker started) and the group's CPU
       const unitLap = process.env.LEAN_UNIT_TRACE === '1' ? { file: task.entry.file, unit: task.u.name, caller: !!task.caller, at: order.indexOf(task), startMs: Math.round(performance.now()), groupCpuStart: clock?.spent().cpuSeconds ?? null } : null;
-      try { await runTask(task); } finally { endLap(lap); if (lap && clock) console.error(`lean unit-cpu ${lap.cpu} ${clock.spent().cpuSeconds} ${lap.name}`); if (unitLap) console.error(`lean unit-lap ${JSON.stringify({ ...unitLap, endMs: Math.round(performance.now()), groupCpuEnd: clock?.spent().cpuSeconds ?? null })}`); } // (lane hs-budget-units) a measuring aid: the run's group CPU seconds at the unit's start and end (one unit at a time: its own CPU)
+      try { await runTask(task); } finally { endLap(lap); if (lap && clock) console.error(`lean unit-cpu ${lap.cpu} ${clock.spent().cpuSeconds} ${lap.name}`); if (unitLap) { const mu = process.memoryUsage(); console.error(`lean unit-lap ${JSON.stringify({ ...unitLap, endMs: Math.round(performance.now()), groupCpuEnd: clock?.spent().cpuSeconds ?? null, heapUsedMb: Math.round(mu.heapUsed / 1048576), rssMb: Math.round(mu.rss / 1048576) })}`); } } // (lane hs-budget-units) a measuring aid: the run's group CPU seconds at the unit's start and end (one unit at a time: its own CPU)
     };
     if (!slot) for (const task of order) await timedTask(task);
     else {
