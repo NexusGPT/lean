@@ -415,6 +415,19 @@ function makeExpect(state) {
         toHaveProperty: (p, ...v) => { const keys = Array.isArray(p) ? p : String(p).split('.'); let cur = actual, has = true; for (const k of keys) { if (cur == null || !(k in Object(cur))) { has = false; break; } cur = cur[k]; } assert(has && (!v.length || equals(cur, v[0], false)), `to have property ${keys.join('.')}${v.length ? ' equal to ' + show(v[0]) : ''}`); },
         toThrow: (e) => {
           const r = thrownBy(actual); const err = r.error; const msg = madeMessage(err) ?? (err && typeof err === 'object' ? String(err.message) : String(err));
+          const textual = typeof e === 'string' || e instanceof RegExp || tagOf(e) === '[object RegExp]';
+          // (design/vitest-throw-message.md) vitest reads toThrow(string | RegExp) as chai's assertThrows: a falsy thrown
+          // value passes any message, a string thrown is its own message, any other value's own `message` is read as it
+          // is; a string matcher on a message that is no string makes the matcher itself throw. jest reads String(value).
+          // LEAN_BREAK=vitest-throw-message: jest's reading under vitest too, as before
+          if (r.threw && textual && state.runnerKind === 'vitest' && !broken('vitest-throw-message')) {
+            const re = typeof e === 'string' ? (e === '' ? /^$/ : null) : e;
+            const cmp = !err ? null : typeof err === 'string' ? err : (madeMessage(err) ?? err.message);
+            if (err && !re && typeof cmp !== 'string') { state.assertions++; throw new Failure(`the runner's toThrow(${show(e)}) itself throws a TypeError: vitest reads the message of the thrown ${show(err)}, and it has no string message`, { index: state.assertions - 1 }); }
+            const ok = !err || (re ? re.test(cmp) : cmp.includes(e));
+            state.assertions++; if (ok === negate) throw new Failure(`expected the function ${negate ? 'not ' : ''}to throw ${expectedShown(e)}; it threw ${show(err)}`, { index: state.assertions - 1 });
+            return;
+          }
           const ok = r.threw && (e === undefined || (typeof e === 'string' ? (e === '' && state.runnerKind === 'vitest' ? msg === '' : msg.includes(e)) : e instanceof RegExp || tagOf(e) === '[object RegExp]' ? e.test(msg) : typeof e === 'function' ? isA(err, e) : e && typeof e === 'object' ? msg === e.message : false));
           state.assertions++; if (ok === negate) throw new Failure(`expected the function ${negate ? 'not ' : ''}to throw${e === undefined ? '' : ' ' + expectedShown(e)}${r.threw ? `; it threw ${show(err)}` : '; it returned'}`, { index: state.assertions - 1 });
         },
@@ -957,6 +970,8 @@ function declaredDialects(file) {
 }
 // (lane r3-entry) the globals a test file's evaluation reads, for a unit of it that is no runner block (a helper its tests
 // call): the runner model's names and the declared dialect's, over a runner whose registrations run nothing
+// (design/vitest-throw-message.md) the runner model's expect under a runner's reading, for the model's own tests
+export function expectUnder(runnerKind) { return makeExpect({ tests: [], assertions: 0, global: null, mocked: null, waits: [], runnerKind }); }
 export function runnerGlobalsFor(file) { const runner = makeRunner({ tests: [], assertions: 0, global: null, mocked: null, waits: [], runnerKind: null }, false, false); return { ...runner.api, ...dialectGlobals(file, runner) }; }
 export function collectedByEntry(file) { return !!entryCollected(path.resolve(file)); }
 function dialectGlobals(file, runner) {
