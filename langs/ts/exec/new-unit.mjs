@@ -11,7 +11,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { ts, loadProgram, loadProgramOptions, parseProjectConfig, topLevelFunctions, resolveFrom, fileClassFieldsDefine } from '../common.mjs';
 import { realOfSide, sandbox, pickUnit, observe as observeRun, guardedCall, workerSandbox, workerFlagsFrom, workerEnv, absentOutsideReads, scrubEnv, boundedChild, stderrCause, inUnitRun, worldLeavesOf, holdsChanges, worldEditsOf, askedAtLoad, runnerProfile } from './run.mjs';
 import { guardSpawn, spawnRefusals } from './sandbox-list.mjs';
-import { Environment, BudgetError, render, programBuilt, escapeEntry, BEHAVIOURAL, enterWorld, worldDeadline, quietCoreReads, resetQuietCoreReads, quietCoreUsed } from './fake.mjs';
+import { Environment, BudgetError, render, programBuilt, escapeEntry, BEHAVIOURAL, enterWorld, worldDeadline, quietCoreReads, quietCoreKinds, resetQuietCoreReads, quietCoreUsed } from './fake.mjs';
 import { platformAnswered, platformMember } from './fakes/web/platform.mjs';
 import { memberStub, isWorldGlobal, trapAnswered, freeNameAnswered, globalKind, lackingKind, lackingAnswered, installedAt, moduleKind, quietModule, LOADER_NAMES, BUILTIN_MODELLED, wrapperPrelude, noteWorld, worldRows, mergeWorldRows, registerSandbox, pathKind, assetModule, ignoredOutput, generatedOutput, installedPath, realmMember } from './world.mjs'; // (lane w9cs) one model of a value from the outside world (design/w9cs-world-model.md)
 import { linkPure, linkedItself, pureMember, ownNames } from './fakes/pure.mjs'; // (lane hs-builtin-class) the builtins of Node that touch no world, member by member
@@ -215,6 +215,10 @@ const sideOf = (abs) => { const real = realOfSide(abs); return real ? { real, co
 // not evaluate: one that throws at evaluation (its code meets a fake: a plugin that patches a real package's prototype)
 // is the recording fake again, as before the rule, on the next pass and for every later load of this process
 const linkedUsed = new Map(), linkedRefused = new Set();
+// (m-hard-ask) a load retried after a real module refused (refusedBy): the trace goes back to the mark, but a process act the
+// refused load asked (process.exit, kill, a child started) stays on it, so the act rule still reads it in the load record
+const ACT_ON_TRACE = /^(?:module|global):(?:node:)?process\.(?:kill|exit|reallyExit|abort)$|^module:(?:node:)?child_process\.(?:spawn|spawnSync|exec|execSync|execFile|execFileSync|fork)$/;
+function keepActs(env, mark) { const acts = broken('real-act-recorded') ? [] : env.trace.slice(mark).filter((t) => t && typeof t.path === 'string' && ACT_ON_TRACE.test(t.path)); env.trace.length = mark; env.trace.push(...acts); }
 // (lane m-hard-ask, design/real-or-fake.md, the keep) why a linked specifier was kept lean's handle, and the realCodeOf
 // route of each real edge taken
 const linkedKept = new Map(), realVia = new Map();
@@ -983,7 +987,7 @@ async function loadCandidateMarked(file, env, options, ms, sources = new Map(), 
   // Module._load and the rest are not given (a throw, named, which keeps the package a fake). The install is a fixed
   // input of the run, so reading it is no world read
   function modelledModule(from) {
-    const createRequire = (where) => {
+    const modelCreateRequire = (where) => {
       let file = from; try { file = typeof where === 'string' && where.startsWith('file:') ? fileURLToPath(where) : typeof where === 'string' ? where : where?.href ? fileURLToPath(where.href) : from; } catch { file = from; }
       if (!/[\\/]node_modules[\\/]/.test(path.resolve(file))) throw new Error(`lean: createRequire outside the install (${path.basename(String(file))})`);
       const req = (spec) => {
@@ -996,8 +1000,8 @@ async function loadCandidateMarked(file, env, options, ms, sources = new Map(), 
       req.resolve = (spec, opts) => { if (opts) throw new Error('lean: require.resolve with options'); const f = resolveInstalled(spec, file); if (!f) throw new Error(`lean: ${spec} not found`); return f; };
       return req;
     };
-    const value = { createRequire, isBuiltin, builtinModules: [...ESM_CORE] };
-    return new vm.SyntheticModule(['default', 'createRequire', 'isBuiltin', 'builtinModules'], function () { this.setExport('default', value); this.setExport('createRequire', createRequire); this.setExport('isBuiltin', isBuiltin); this.setExport('builtinModules', value.builtinModules); }, { context: host.ctx, identifier: 'node:module' });
+    const value = { createRequire: modelCreateRequire, isBuiltin, builtinModules: [...ESM_CORE] };
+    return new vm.SyntheticModule(['default', 'createRequire', 'isBuiltin', 'builtinModules'], function () { this.setExport('default', value); this.setExport('createRequire', modelCreateRequire); this.setExport('isBuiltin', isBuiltin); this.setExport('builtinModules', value.builtinModules); }, { context: host.ctx, identifier: 'node:module' });
   }
   const installedEsmRefused = new Map();
   function installedEsmEntry(specifier, from) {
@@ -1188,7 +1192,7 @@ async function loadCandidateMarked(file, env, options, ms, sources = new Map(), 
     phase = 'link';
     const mod = moduleFor(file);
     try { await mod.link(link); } // the Node linker checks actual local exports, including re-export chains and cycles
-    catch (error) { if (linkedUsed.size && pass < FREE_PASSES && !absentExport(error, edges, activeReading)) { for (const sp of refusedBy(error)) linkedRefused.add(sp); linkedUsed.clear(); cache.clear(); edges.length = 0; env.trace.length = traceMark; env.pending.length = pendingMark; if (env.loadAnswers) env.loadAnswers.length = 0; continue; } /* (m-hard-ask) a linked workspace source or installed ES package that cannot link: the fake again */ const at = pass < ABSENT_PASSES ? absentExport(error, edges, activeReading) : null; if (!at) throw error; (absentExports.get(at.target) ?? absentExports.set(at.target, new Set()).get(at.target)).add(at.name); cache.clear(); edges.length = 0; env.trace.length = traceMark; env.pending.length = pendingMark; if (env.loadAnswers) env.loadAnswers.length = 0; continue; }
+    catch (error) { if (linkedUsed.size && pass < FREE_PASSES && !absentExport(error, edges, activeReading)) { for (const sp of refusedBy(error)) linkedRefused.add(sp); linkedUsed.clear(); cache.clear(); edges.length = 0; keepActs(env, traceMark); env.pending.length = pendingMark; if (env.loadAnswers) env.loadAnswers.length = 0; continue; } /* (m-hard-ask) a linked workspace source or installed ES package that cannot link: the fake again */ const at = pass < ABSENT_PASSES ? absentExport(error, edges, activeReading) : null; if (!at) throw error; (absentExports.get(at.target) ?? absentExports.set(at.target, new Set()).get(at.target)).add(at.name); cache.clear(); edges.length = 0; keepActs(env, traceMark); env.pending.length = pendingMark; if (env.loadAnswers) env.loadAnswers.length = 0; continue; }
     phase = 'evaluation';
     // (lane w9bg) a script's body observed as its unit's run (scriptCases): the world answers it as it answers a call,
     // every request entered among the answers, the body awaited until it settles or waits on work no turn runs
@@ -1202,7 +1206,7 @@ async function loadCandidateMarked(file, env, options, ms, sources = new Map(), 
     }
     let evaluation;
     try { evaluation = evaluateBounded(mod, ms); if (!mod.leanAwaitFlag) await evaluation; }
-    catch (error) { const free = pass < FREE_PASSES ? freeNameOf(error) : null; if (free) { retry(free); continue; } if (linkedUsed.size && pass < FREE_PASSES) { for (const sp of refusedBy(error)) { linkedRefused.add(sp); if (!linkedKept.has(sp)) linkedKept.set(sp, keptReason(error, sp)); } linkedUsed.clear(); cache.clear(); edges.length = 0; env.trace.length = traceMark; env.pending.length = pendingMark; if (env.loadAnswers) env.loadAnswers.length = 0; continue; } throw error; }
+    catch (error) { const free = pass < FREE_PASSES ? freeNameOf(error) : null; if (free) { retry(free); continue; } if (linkedUsed.size && pass < FREE_PASSES) { for (const sp of refusedBy(error)) { linkedRefused.add(sp); if (!linkedKept.has(sp)) linkedKept.set(sp, keptReason(error, sp)); } linkedUsed.clear(); cache.clear(); edges.length = 0; keepActs(env, traceMark); env.pending.length = pendingMark; if (env.loadAnswers) env.loadAnswers.length = 0; continue; } throw error; }
     let body = null; // a body that awaits at its top level: 'pending' (it waits on the world still), or the error it rejected with after its first await
     if (mod.leanAwaitFlag) {
       let state = 0, failure;
@@ -1671,7 +1675,7 @@ async function runNewInner(opts) {
     { const seen = JSON.stringify([book.list(), worldAll]), used = [...new Set([...quietCoreUsed(), ...quietCoreReads().filter((m) => new RegExp(`(?:module:(?:node:)?|\b)${m.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[.(\\[#]`).test(seen))])].sort(); // the uses the cases' requests name (they run in the runner's child)
       if (proposed?.kind === 'new:proposed-test' && used.length) proposed = { kind: 'new:coverage', phase: 'test', reason: `the run used ${used.join(', ')}, which its load read as lean's handle: a test would state that handle's answer, not the runner's value` }; }
     if (proposed) book.add(proposed, `${proposed.kind} proposed`);
-    if (quietCoreReads().length) book.add({ kind: 'new:quiet', members: quietCoreReads(), claim: 'core-object members the load read as lean\'s handle and never used: the test does not exercise them' }, 'new:quiet'); // (m-hard-ask, the lead's (iii))
+    if (quietCoreReads().length) book.add({ kind: 'new:quiet', members: quietCoreKinds(), claim: 'core-object members the load read as lean\'s handle and never used: the test does not exercise them' }, 'new:quiet'); // (m-hard-ask, the lead's (iii))
   }
   // (lane hs-new-code, design/hs-new-code.md) what the draws did, as the row carries it to DA: a unit that threw on every
   // input it ran is never decided by a test of it (harness/da/outcomes.py). LEAN_BREAK=hs-new-draws: no record

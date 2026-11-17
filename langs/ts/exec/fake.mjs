@@ -20,8 +20,12 @@ import { createRequire as createRequireForShape, isBuiltin as isBuiltinForShape 
 // request as before. LEAN_BREAK=core-module-shape: a key listing and every member a request, as before
 const shapeRequire = createRequireForShape(import.meta.url);
 // the core-object members a second attempt read quietly at load (the lead's (iii)): reset per unit by new-unit.mjs
-const QUIET_CORE = new Set(), QUIET_PATHS = new Set(), QUIET_USED = new Set(); // the members, and the handle paths, read quietly
-export const quietCoreReads = () => [...QUIET_CORE].sort();
+const ACT_PATH = /^(?:module|global):(?:node:)?process\.(?:kill|exit|reallyExit|abort)$|^module:(?:node:)?child_process\.(?:spawn|spawnSync|exec|execSync|execFile|execFileSync|fork)$/; // the act rule's acts (new-test.mjs PROCESS_ACT)
+const QUIET_CORE = new Map(), QUIET_PATHS = new Set(), QUIET_USED = new Set(); // member -> its real kind; the handle paths; the members used
+const CORE_KINDS = new Map(); // path -> Map(member -> its real kind), read once from the real core object (typeof only, never its value)
+function coreKind(path, core, prop) { let m = CORE_KINDS.get(path); if (!m) { m = new Map(); CORE_KINDS.set(path, m); } if (!m.has(prop)) { let v; try { v = core[prop]; } catch { v = undefined; } m.set(prop, v !== null && typeof v === 'object' ? (v.toString === Object.prototype.toString && v.valueOf === Object.prototype.valueOf && v[Symbol.toPrimitive] === undefined ? 'object' : 'object-own-coercion') : typeof v); } return m.get(prop); } // the members, and the handle paths, read quietly
+export const quietCoreReads = () => [...QUIET_CORE.keys()].sort();
+export const quietCoreKinds = () => [...QUIET_CORE].sort(([a], [b]) => (a < b ? -1 : 1)).map(([m, k]) => `${m} (${k})`);
 export const resetQuietCoreReads = () => { QUIET_CORE.clear(); QUIET_PATHS.clear(); QUIET_USED.clear(); };
 export const quietCoreUsed = () => [...QUIET_USED].sort();
 function coreShape(env, path) {
@@ -390,7 +394,10 @@ export class Environment {
     pastDeadline(this);
     if (QUIET_PATHS.size && typeof path === 'string') for (const q of QUIET_PATHS) if (path === q || path.startsWith(`${q}.`) || path.startsWith(`${q}(`) || path.startsWith(`${q}[`) || path.startsWith(`${q}#`)) { QUIET_USED.add(q.replace(/^module:(?:node:)?/, '')); break; } // (m-hard-ask, the lead's (iii)) a use of a member read quietly
     if (isRendering()) return; // (lane hs-render-requests) a render's own reach into a fake is no request
-    const entry = withSite({ op, path, args: args ?? [], ...(this.linking ? { link: true } : {}), ...(this.loadDrive ? { drive: true } : {}) }, this.siteState?.current?.site); this.trace.push(entry); // (lane p-load-world) `drive`: a request of a function lean's fake ran while the module loaded // (lane w9dj) `link`: the linker's read (new-unit.mjs fake: a synthetic module's exports read at link), never the program's
+    // (m-hard-ask) a request that starts, signals or ends a process is never the linker's quiet read, even inside an
+    // installed package's own load: the act rule (new-test.mjs PROCESS_ACT) reads it in the load record
+    const act = typeof path === 'string' && ACT_PATH.test(path) && !broken('real-act-recorded');
+    const entry = withSite({ op, path, args: args ?? [], ...(this.linking && !act ? { link: true } : {}), ...(this.loadDrive ? { drive: true } : {}) }, this.siteState?.current?.site); this.trace.push(entry); // (lane p-load-world) `drive`: a request of a function lean's fake ran while the module loaded // (lane w9dj) `link`: the linker's read (new-unit.mjs fake: a synthetic module's exports read at link), never the program's
     if (this.loading && this.wholeLoad) loadEntries.add(entry);
     if (this.trace.length > TRACE_GUARD) this.traceGuard();
   }
@@ -592,12 +599,15 @@ export class Environment {
         // that lean does not model (process.release, moduleLoadList, _events: a package copying process) is lean's handle, read
         // quietly; only a use of it is a request (a deeper read, a call, a coercion to a primitive, code lean does not hold
         // reading it): the handle's own traps. The row names each member read so (quietCoreReads). LEAN_BREAK=core-quiet-members
-        // a member read by a copy (the names a key listing gave, each once after it), the runtime's identity included: the
-        // copy holds lean's handle, so a value it never uses is no request and none is stated
-        const copied = core && env.loading && typeof prop === 'string' && env.coreCopies?.get(path)?.delete(prop);
-        if (core && env.loading && typeof prop === 'string' && Object.hasOwn(core, prop) && typeof core[prop] !== 'function' && (copied || !env.modelOf(`${path}.${prop}`)) && !(copied === false && env.modelOf(`${path}.${prop}`)) && !broken('core-quiet-members') && (copied || !env.modelOf(`${path}.${prop}`))) { if (copied && env.modelOf(`${path}.${prop}`)?.object) { /* a namespace the model holds (process.env): the model's, below */ } else { QUIET_CORE.add(`${path.replace(/^module:(?:node:)?/, '')}.${prop}`); QUIET_PATHS.add(`${path}.${prop}`); env.compute('get', `${path}.${prop}`); return env.fake(`${path}.${prop}`); } }
+        // (the lead: right by construction) only a member whose real kind is an object is quiet, read once from the real core
+        // object at its first read (typeof only): its handle is one stable plain object, so === and typeof agree with the runner
+        const kind = core && env.loading && typeof prop === 'string' && Object.hasOwn(core, prop) ? coreKind(path, core, prop) : null; // a primitive (title, pid, version) is never quiet: its read stays as before
+        // any other member lean does not model (a primitive, an object with its own coercion) is a request even inside an
+        // installed package's own load, never the linker's quiet read: its answer is lean's, not the runner's
+        if (kind && kind !== 'object' && kind !== 'function' && !env.modelOf(`${path}.${prop}`) && !broken('core-quiet-members')) { const was = env.linking; env.linking = false; try { env.record('get', `${path}.${prop}`); } finally { env.linking = was; } return readAnswer(env, `${path}.${prop}`, env.answer(`${path}.${prop}`)); }
+        if (kind === 'object' && !env.modelOf(`${path}.${prop}`) && !broken('core-quiet-members')) { QUIET_CORE.set(`${path.replace(/^module:(?:node:)?/, '')}.${prop}`, kind); QUIET_PATHS.add(`${path}.${prop}`); env.compute('get', `${path}.${prop}`); return env.fake(`${path}.${prop}`, null, 'object'); }
         if (typeof prop === 'string') { const m = env.modelOf(`${path}.${prop}`); if (m) { const own = !m.quiet && core && env.loading; env[m.quiet || own ? 'compute' : 'record']('get', `${path}.${prop}`); const v = m.value ? m.value() : env.fake(`${path}.${prop}`); if (!m.quiet && !own) readAnswer(env, `${path}.${prop}`, v); return v; } } // a member a behavioural fake holds: its field's value, or a fake whose call the model answers; (m-hard-ask) in a second attempt a member it holds read at load (a field, or a function before any call) asks nothing
-        if (core && env.loading && typeof prop === 'string' && Object.hasOwn(core, prop) && typeof core[prop] === 'function') { env.compute('get', `${path}.${prop}`); return env.answer(`${path}.${prop}`); } // (m-hard-ask) a function member read at load: the read asks nothing (a call of it is a request, as before) // a member a behavioural fake holds: its field's value, or a fake whose call the model answers
+        if (core && env.loading && typeof prop === 'string' && Object.hasOwn(core, prop) && typeof core[prop] === 'function') { env.compute('get', `${path}.${prop}`); return env.fake(`${path}.${prop}`); } // (m-hard-ask) a function member read at load: the read asks nothing (a call of it is a request, as before) // a member a behavioural fake holds: its field's value, or a fake whose call the model answers
         if (typeof prop === 'string' && typedMember(prop)) { env.record('get', `${path}.${prop}`); return readAnswer(env, `${path}.${prop}`, env.member(path, prop, tspec)); }
         if (declares && typeof prop === 'string' && !declares.has(prop)) { env.record('get', `${path}.${prop}`); return readAnswer(env, `${path}.${prop}`, broken('hs-planted-reach-handle-members') ? undefined : env.edited(`${path}.${prop}`, undefined)); } // (lane w9ed) a member the type does not declare; (lane hs-planted-reach) unless the search set it (a compared member's value)
         if (!plain && typeof prop === 'string' && Object.hasOwn(ITERATION, prop) && !env.loading) return iterationMethod(env, receiver, path, prop); // an iteration method: the fake is read as an array when the call hands it a callback
