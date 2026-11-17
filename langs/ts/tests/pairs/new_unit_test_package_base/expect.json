@@ -1,0 +1,7 @@
+{
+ "why": "(lane m-world-restate, design/m-world-own-look.md) a repository class extending a class of a package the checkout lacks: its methods call members inherited from the package's class (`this.find`, `this.findOne`). On 47bbd31611 countActive got no test: the writer's plain-object receiver tested `find in receiver`, the `in` walked into the package class's prototype and its trap recorded `has module:store-kit.Repository.prototype.find`, a request of lean's own refused as 'a request no stub answers by itself'; latest got no test: its constructed receiver is the instance the package's class made, which no literal restates ('self.latest is not a function'), and it closed the need for the plain object. Now lean's own look asks nothing, a world-made receiver leaves the need open, and each unit's test stubs the inherited member on the object it builds with lean's answers. LEAN_BREAK=m-world-own-look: both refused again; LEAN_BREAK=m-world-made-receiver: latest refused again.",
+ "candidateOnly": [
+  { "file": "candidate.ts", "unit": "EntryRepository.countActive", "verdict": "NEW", "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "find: vi.fn()", "statements": { "missed": [] }, "check": { "failed": 0, "world": 0 } }] },
+  { "file": "candidate.ts", "unit": "LogRepository.latest", "verdict": "NEW", "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "findOne: vi.fn()", "statements": { "missed": [] }, "check": { "failed": 0, "world": 0 } }] }
+ ]
+}

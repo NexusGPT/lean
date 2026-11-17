@@ -11,7 +11,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { ts, loadProgram, loadProgramOptions, parseProjectConfig, topLevelFunctions, resolveFrom, fileClassFieldsDefine } from '../common.mjs';
 import { realOfSide, sandbox, pickUnit, observe as observeRun, guardedCall, workerSandbox, workerFlagsFrom, workerEnv, absentOutsideReads, scrubEnv, boundedChild, stderrCause, inUnitRun, worldLeavesOf, holdsChanges, worldEditsOf, askedAtLoad, runnerProfile } from './run.mjs';
 import { guardSpawn, spawnRefusals } from './sandbox-list.mjs';
-import { Environment, BudgetError, render, programBuilt, escapeEntry, BEHAVIOURAL, enterWorld, worldDeadline, quietCoreReads, quietCoreKinds, resetQuietCoreReads, quietCoreUsed, provisionalReads } from './fake.mjs';
+import { Environment, BudgetError, render, ownLook, programBuilt, escapeEntry, BEHAVIOURAL, enterWorld, worldDeadline, quietCoreReads, quietCoreKinds, resetQuietCoreReads, quietCoreUsed, provisionalReads } from './fake.mjs';
 import { platformAnswered, platformMember } from './fakes/web/platform.mjs';
 import { memberStub, isWorldGlobal, trapAnswered, freeNameAnswered, globalKind, lackingKind, lackingAnswered, installedAt, moduleKind, quietModule, LOADER_NAMES, BUILTIN_MODELLED, wrapperPrelude, noteWorld, worldRows, mergeWorldRows, registerSandbox, pathKind, assetModule, ignoredOutput, generatedOutput, installedPath, realmMember } from './world.mjs'; // (lane w9cs) one model of a value from the outside world (design/w9cs-world-model.md)
 import { linkPure, linkedItself, pureMember, ownNames } from './fakes/pure.mjs'; // (lane hs-builtin-class) the builtins of Node that touch no world, member by member
@@ -2397,7 +2397,7 @@ async function memberCall({ file, kind, spec, ctor, seed, i, step, options, ms, 
     self = new Proxy(base, {
       get(t, p) {
         if (p === '__isFake') return false;
-        if (typeof p === 'symbol' || Object.hasOwn(t, p) || p in t) return Reflect.get(t, p, self);
+        if (typeof p === 'symbol' || Object.hasOwn(t, p) || ownLook(() => p in t)) return Reflect.get(t, p, self); // (lane m-world-restate) lean's own test, no request
         env.record('get', `this.${p}`);
         const v = env.member('this', p, spec.receiver);
         if (!fields.includes(p)) fields.push(p);
@@ -2442,7 +2442,11 @@ async function memberCall({ file, kind, spec, ctor, seed, i, step, options, ms, 
   const after = own(), left = {};
   for (const [k, v] of Object.entries(after)) { try { left[k] = !broken('value-kind-form') && ownRendered.has(k) ? ownRendered.get(k) : JSON.parse(v); } catch { left[k] = { $deep: true }; } } // the rendered field itself (the same JSON), its kind kept
   const changed = making ? !!self : Object.keys(after).some((k) => before[k] !== after[k]); // (lane w3e) what a constructor builds is its outcome
-  return { env, loaded, observation, inputs, shown, answers, receiver, left, changed, sync, thenable, standIn, built, methods: methods?.calls ?? [] };
+  // (lane m-world-restate) a receiver constructed from a class that extends a class of the world: the instance is the one
+  // the world's class made (fake.mjs subclassInstance), lean's handle with the class's own members on it, which no literal
+  // of a test restates (the test's object of its fields lacks the class's methods)
+  const worldMade = kind === 'constructed' && !broken('m-world-made-receiver') && isFake(self);
+  return { env, loaded, observation, inputs, shown, answers, receiver, left, changed, sync, thenable, standIn, built, methods: methods?.calls ?? [], ...(worldMade ? { worldMade } : {}) };
 }
 // ----- (lane w9eq, design/w9eq-receiver-method-stub.md) the receiver's own methods the call ran -----
 // A member's call may call a method of its own receiver (`this.m(...)`: the class's, or a base class's, a method of the
@@ -2481,12 +2485,15 @@ const ownCallScope = new AsyncLocalStorage(); // the receiver method's call a ru
 function ownCalls(env, Cls, at, unitName) {
   if (broken('w9eq-method-calls') || !at) return null;
   const names = new Map();
-  for (let p = Cls.prototype; p && p !== Object.prototype; p = Object.getPrototypeOf(p)) {
+  // (lane m-world-restate) the walk is lean's own look: a prototype of the world on the chain (a package class the class
+  // extends) ends the walk and lists nothing as a request: its members are the world's, recorded by its own traps when
+  // the unit calls them, never a method of the receiver's own class
+  ownLook(() => { for (let p = Cls.prototype; p && p !== Object.prototype && (broken('m-world-own-look') || !isFake(p)); p = Object.getPrototypeOf(p)) {
     for (const k of Object.getOwnPropertyNames(p)) {
       if (k === 'constructor' || k === unitName || names.has(k)) continue;
       const d = Object.getOwnPropertyDescriptor(p, k); if (d && typeof d.value === 'function') names.set(k, d.value);
     }
-  }
+  } });
   const calls = [], installed = [];
   const mark = () => [env.trace.length, env.answers?.length ?? 0];
   for (const [k, fn] of names) {
@@ -2571,7 +2578,9 @@ async function memberCases({ candidate, member, spec, decl, declared, reading, p
       // stand-in in its outcome (a getter of a constructor argument), which no literal restates, so it leaves the need open
       // (a stand-in among the member's own arguments does not: the plain object is called on the same ones).
       // LEAN_BREAK=w9ed-stand-in-need: it counts as any other
-      const done = new Set(cases.filter((c) => !c.builtOnStandIn || broken('w9ed-stand-in-need')).flatMap((c) => c.reached ?? [])), probed = newProbes?.statements ?? [];
+      // (lane m-world-restate) a receiver the world's class made leaves the need open as well: the plain object of the class's
+      // prototype is the receiver a test builds. LEAN_BREAK=m-world-made-receiver: it counts as any other
+      const done = new Set(cases.filter((c) => (!c.builtOnStandIn || broken('w9ed-stand-in-need')) && !c.builtOnWorld).flatMap((c) => c.reached ?? [])), probed = newProbes?.statements ?? [];
       const why = !receivers.constructed.admitted ? null : probed.some((t) => !done.has(t)) ? null : ctorWorld.length ? null : 'not needed';
       if (why) { tally.skipped = 'every probed statement completed on a constructed receiver'; continue; }
     }
@@ -2620,6 +2629,7 @@ async function memberCases({ candidate, member, spec, decl, declared, reading, p
       if (r.methods.length) c.methods = r.methods; // (lane w9eq) the receiver's own methods the call ran
       if (own) Object.defineProperty(c, 'meets', { value: own.of({ from, changes: [] }), enumerable: false }); // (lane hs-member-search) the start's first changes
       if (r.standIn) Object.defineProperty(c, 'builtOnStandIn', { value: true }); // (lane w9ed) the receiver's constructor took a stand-in
+      if (r.worldMade) Object.defineProperty(c, 'builtOnWorld', { value: true }); // (lane m-world-restate) the receiver is the world's made instance
       Object.defineProperty(c, 'replay', { value: (file) => memberCall({ ...args, file }), enumerable: false });
       cases.push(c);
     }

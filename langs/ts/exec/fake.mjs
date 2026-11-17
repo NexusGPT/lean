@@ -997,8 +997,13 @@ export function withoutFrames(s) {
 // neither recorded, nor drawn from the world's demand, nor faulted. A fault thrown inside render ended the run (the worker's
 // loop drained at `fault: drive#k.arg1.path[1].toJSON`, or the runner exited 1 from a ZodError's message getter) and the
 // unit was lost as ASK. LEAN_BREAK=hs-render-requests: the traps answer a render's call as a unit's, as before
-let rendering = 0;
-export const isRendering = () => rendering > 0 && !broken('hs-render-requests');
+let rendering = 0, looking = 0;
+// (lane m-world-restate, design/m-world-own-look.md) lean's own look into a value of the world: the writer's receiver asks
+// whether a name is the class's (`name in receiver`, which walks the prototype chain into a package class lean's world
+// answers) and lists the class's methods to record their calls. Neither is a request of the unit's: as a render's reach,
+// it is not recorded, not faulted and draws nothing of the unit's demand. LEAN_BREAK=m-world-own-look: recorded, as before
+export const ownLook = (fn) => { looking++; try { return fn(); } finally { looking--; } };
+export const isRendering = () => (rendering > 0 && !broken('hs-render-requests')) || (looking > 0 && !broken('m-world-own-look'));
 export function render(v, depth = 0, seen = new Set(), share = null) {
   rendering++;
   try { return renderValue(v, depth, seen, share); } finally { rendering--; }
