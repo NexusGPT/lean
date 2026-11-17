@@ -148,11 +148,12 @@ export function stringSource(s) {
 // returns lean's form, reads it with the key so too. A tree whose tag is one of lean's world
 // (a handle, a context's provider or consumer) has no such reading: it is written as before.
 // LEAN_BREAK=react-element-form: lean's form asserted on the runner's element, as before
-export const ELEMENT_FORM = "(function leanElement(v) { if (Array.isArray(v)) return v.map(leanElement); if (v && typeof v === 'object' && Object.prototype.hasOwnProperty.call(v, '$el') && v.props && Array.isArray(v.children)) return { $el: v.$el, props: Object.fromEntries(Object.entries(v.props).map(([k, x]) => [k, k === 'key' && x !== null && x !== undefined && typeof x !== 'object' ? String(x) : leanElement(x)])), children: v.children.map(leanElement) }; if (!v || typeof v !== 'object' || (v.$$typeof !== Symbol.for('react.element') && v.$$typeof !== Symbol.for('react.transitional.element'))) return v; const { children, ...props } = v.props || {}; if (v.key !== null && v.key !== undefined) props.key = v.key; const kids = []; const add = (x) => { if (x === null || x === undefined || typeof x === 'boolean') return; if (Array.isArray(x)) { x.forEach(add); return; } kids.push(typeof x === 'number' || typeof x === 'bigint' ? String(x) : leanElement(x)); }; add(children); const t = v.type; return { $el: typeof t === 'string' ? t : t === Symbol.for('react.fragment') ? '' : typeof t === 'function' ? { $component: t.name || 'anonymous' } : String(t), props: Object.fromEntries(Object.entries(props).map(([k, x]) => [k, leanElement(x)])), children: kids }; })";
+export const ELEMENT_FORM = "(function leanElement(v) { if (Array.isArray(v)) return v.map(leanElement); if (v && typeof v === 'object' && Object.prototype.hasOwnProperty.call(v, '$el') && v.props && Array.isArray(v.children)) return { $el: v.$el, props: Object.fromEntries(Object.entries(v.props).map(([k, x]) => [k, k === 'key' && x !== null && x !== undefined && typeof x !== 'object' ? String(x) : leanElement(x)])), children: v.children.map(leanElement) }; if (!v || typeof v !== 'object') return v; if (v.$$typeof !== Symbol.for('react.element') && v.$$typeof !== Symbol.for('react.transitional.element')) return Object.getPrototypeOf(v) === Object.prototype ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, leanElement(x)])) : v; const { children, ...props } = v.props || {}; if (v.key !== null && v.key !== undefined) props.key = v.key; const kids = []; const add = (x) => { if (x === null || x === undefined || typeof x === 'boolean') return; if (Array.isArray(x)) { x.forEach(add); return; } kids.push(typeof x === 'number' || typeof x === 'bigint' ? String(x) : leanElement(x)); }; add(children); const t = v.type; return { $el: typeof t === 'string' ? t : t === Symbol.for('react.fragment') ? '' : typeof t === 'function' ? { $component: t.name || 'anonymous' } : String(t), props: Object.fromEntries(Object.entries(props).map(([k, x]) => [k, leanElement(x)])), children: kids }; })";
 const isElementValue = (v) => !!v && typeof v === 'object' && !Array.isArray(v) && Object.hasOwn(v, '$el') && Object.hasOwn(v, 'props') && Object.hasOwn(v, 'children');
 export function elementForm(v, depth = 0) { // lean's tree with React's key, or null when a part of it has no reading in the runner
   if (depth > 40) return null;
   if (Array.isArray(v)) { const out = v.map((x) => elementForm(x, depth + 1)); return out.some((x) => x === null) ? null : out; }
+  if (plainRecord(v) && !broken('element-in-record')) { const out = {}; for (const [k, x] of Object.entries(v)) { const y = elementForm(x, depth + 1); if (y === null && x !== null) return null; out[k] = y; } return out; }
   if (!isElementValue(v)) return v;
   const tag = v.$el;
   if (!(typeof tag === 'string' || (tag && typeof tag === 'object' && Object.keys(tag).length === 1 && typeof tag.$component === 'string'))) return null;
@@ -161,7 +162,10 @@ export function elementForm(v, depth = 0) { // lean's tree with React's key, or 
   const children = elementForm(v.children ?? [], depth + 1); if (children === null) return null;
   return { $el: tag, props, children };
 }
-export const holdsElementValue = (v, depth = 0) => depth <= 40 && (isElementValue(v) || (Array.isArray(v) && v.some((x) => holdsElementValue(x, depth + 1))));
+// (lane r3-react-reader) a plain record of lean's rendered form (no element, no marker key such as $fake, $input, $class): its fields
+// are read as they stand, so an element it holds (`{ title, icon: <Icon /> }`) is read too. LEAN_BREAK=element-in-record: as before
+const plainRecord = (v) => !!v && typeof v === 'object' && !Array.isArray(v) && !isElementValue(v) && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null) && !Object.keys(v).some((k) => k.startsWith('$'));
+export const holdsElementValue = (v, depth = 0) => depth <= 40 && (isElementValue(v) || (Array.isArray(v) && v.some((x) => holdsElementValue(x, depth + 1))) || (plainRecord(v) && !broken('element-in-record') && Object.values(v).some((x) => holdsElementValue(x, depth + 1))));
 // (lane m-tail-proof, design/value-kind-form.md) a rendered object stated as the code's own API shows it (fake.mjs renderedAs):
 // a typed array and a buffer as a literal of its own kind with its contents; an instance as its class (imported from
 // where the unit's module gets it: located.classOf) with its own fields, so the test still separates a value of another
@@ -3042,6 +3046,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   // LEAN_BREAK=observed-in-runner: the refusal, as before
   const observedRecord = (refusal) => {
     if (broken('observed-in-runner') || !binding || own || through || needsExport || (!!script && !broken('new-test-script'))) return null;
+    if (!broken('hooks-stated') && hookCaller(candidate, unit) && !rendersAt(placeOf(candidate, unit, runner, broken('new-test-source-name') ? null : sourceName).file)) return null; // (lane r3-react-reader) a hook's caller called plainly throws in the runner: no observation stands without a render
     // (lane r3-observed-stable, design/observed-stable.md) a drawn call that read a clock no runner fakes (performance.now,
     // process.hrtime) gives two different outcomes on two calls of the same version, or the same one by luck when the clock
     // did not move: no observation of it is evidence. Such cases are dropped; with none left there is no observed test, and
@@ -3237,6 +3242,12 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   const reobserved = { tried: 0, dropped: 0, unverified: 0, redrawn: 0, untyped: 0, untypedFirst: null, first: null };
   const reobservedNote = () => ({ tried: reobserved.tried, dropped: reobserved.dropped, unverified: reobserved.unverified, ...(reobserved.redrawn ? { redrawn: reobserved.redrawn } : {}), ...(reobserved.untyped ? { untyped: reobserved.untyped, untypedFirst: reobserved.untypedFirst } : {}), ...(reobserved.first ? { first: reobserved.first } : {}) });
   if (!usable.length) { const refusal = noneLeft(); return observedRecord(refusal) ?? refusal; }
+  // (lane r3-react-reader, design/hooks-in-render.md) a unit whose own body calls a React hook (hookCaller: a component, a
+  // custom hook) throws on a plain call in the runner, outside a render (React's dispatcher is null: "Cannot read properties
+  // of null (reading 'useMemo')"), whatever lean's world answered. A stated case calls it plainly, so none is written: the
+  // observed form calls it inside a render (OBSERVED_RENDER) where the install on the way up holds react-dom; without one
+  // the refusal says so. LEAN_BREAK=hooks-stated: the plain stated call, as before
+  if (!broken('hooks-stated') && binding && hookCaller(candidate, unit)) { const refusal = cover(`the unit ${unit} calls a React hook in its own body: a plain call of it throws outside a render in the repository's runner, so no stated case calls it${rendersAt(placeOf(candidate, unit, runner, broken('new-test-source-name') ? null : sourceName).file) ? '' : '; no react-dom on the way up from the unit, so no render can call it either'}`); return observedRecord(refusal) ?? refusal; }
   if (!binding) return cover(`the unit ${unit} is a member (a class method or a property): the runner cannot call it by name (needs a stub)`);
   const place = placeOf(candidate, unit, runner, broken('new-test-source-name') ? null : sourceName); // LEAN_BREAK=new-test-source-name: named after the file lean read
   // (lane w9bg) a JavaScript script is imported by its file name with its extension (Node's ESM resolves no other); a

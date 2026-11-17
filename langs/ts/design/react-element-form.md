@@ -35,3 +35,26 @@ With the switch off, the test is red.
 
 **Not proven here.** The reading is checked on objects of React's element shape: lean's repository holds no React. The
 proof in the runner is the targeted pass on the pull requests whose cases failed so.
+
+## A record that holds an element, and a unit that calls a hook (lane r3-react-reader, 2026-11-17)
+
+The cp11-a pass ran the written tests in the repositories' own runners. Two more ways met React there:
+
+- **An element inside a returned record** (`{ title, body: <p/> }`). The reader saw only a value that is an element or a
+  list of them, so the record was asserted in lean's form. Now `holdsElementValue`, `elementForm` and the runtime
+  reader walk a plain record field by field. A plain record has no marker key (`$fake`, `$input`, `$class` and so on).
+  Switch: `LEAN_BREAK=element-in-record`.
+- **A unit whose own body calls a React hook** (`hookCaller`, design/hooks-in-render.md). A stated case called it
+  plainly. In the runner that throws outside a render ("Cannot read properties of null (reading 'useMemo')",
+  Checkmate's useSettingsForm). Now no stated case is written. The refusal says the unit calls a React hook, and it adds
+  when no react-dom is installed on the way up. The observed form renders the call (OBSERVED_RENDER) where react-dom is
+  installed. Without one, no observed test is written either. Switch: `LEAN_BREAK=hooks-stated`.
+
+Why refuse instead of rendering the stated case: lean's own runner model of a written test has no React renderer, so a
+stated case inside a render could not be checked in lean's model before it is proposed. The observed form needs no such
+check, because it compares two runs in the runner.
+
+Test: tests/react-reader.mjs, 9 checks.
+- The reading of a record that holds React's element.
+- In vitest and jest: card's record is read and its test passes in lean's model, and useDouble gets no plain stated call.
+- It is red on 313363a619 and red under both switches.
