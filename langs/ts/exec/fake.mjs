@@ -841,7 +841,14 @@ const handedSettles = new WeakMap();
 function settleAfterHanded(answer, runs) {
   if (broken('handed-callback-settles')) return answer;
   if (isFakeHandle(answer)) { handedSettles.set(answer, Promise.allSettled(runs)); return answer; }
-  if (answer instanceof Promise || (answer && typeof answer === 'object' && Object.prototype.toString.call(answer) === '[object Promise]')) { const p = answer.constructor.resolve(Promise.allSettled(runs)).then(() => answer); p.catch(() => {}); return p; } // a declared Promise (typed answer): the same promise, after the callbacks
+  if (answer instanceof Promise || (answer && typeof answer === 'object' && Object.prototype.toString.call(answer) === '[object Promise]')) {
+    const p = answer.constructor.resolve(Promise.allSettled(runs)).then(() => answer); p.catch(() => {});
+    // (lane m-world-restate, design/m-world-handed-settles.md) the chained promise settles as the world's promise did: it keeps
+    // that promise's name and value, so the writer reads the answer (`resolves`) where it read an unnamed promise, a value no
+    // test restates. LEAN_BREAK=m-world-handed-settles: unnamed, as before
+    if (promiseNames.has(answer) && !broken('m-world-handed-settles')) promiseNames.set(p, promiseNames.get(answer));
+    return p;
+  } // a declared Promise (typed answer): the same promise, after the callbacks
   return answer;
 }
 function handedThen(receiver) {

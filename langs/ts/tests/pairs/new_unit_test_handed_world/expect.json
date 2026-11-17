@@ -1,0 +1,6 @@
+{
+ "why": "(lane m-world-restate, design/m-world-handed-settles.md) a repository member runs its work in a transaction its class inherits from a package's class (`this.runInTransaction(ctx, async (manager, inner) => ...)`), declared to answer a promise. lean's fake runs the work and settles its typed promise after it (fake.mjs settleAfterHanded), but the chained promise had no name, so the writer read the answer as an unnamed promise, 'the world answered a value no test restates ({\"returns\":{\"$promise\":...', and the member got no test (on b892f8721c). Now the chained promise keeps the world's promise's name and value, and the test's stub runs the work and answers once the promises it returned settled, as lean's fake did. LEAN_BREAK=m-world-handed-settles: refused again.",
+ "candidateOnly": [
+  { "file": "candidate.ts", "unit": "SourceRepository.addSources", "verdict": "NEW", "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "Promise.allSettled(ran)", "statements": { "missed": [] }, "check": { "failed": 0, "world": 0 } }] }
+ ]
+}

@@ -999,7 +999,12 @@ export function driveArgHandles(drives) {
 export function ranOnce(a, answer, names, typed) {
   // (lane hs-http-server) `later`: a function the model ran after the current job (a server's listen callback, as Node
   // emits 'listening' on the next tick), which the stub runs so too
-  const runs = a.ran.map((r) => { const run = `try { const r = args[${r.at}]${r.key !== undefined ? `[${JSON.stringify(r.key)}]` : ''}(${r.handles.map(names).join(', ')}); if (r && typeof r.then === 'function') r.catch(() => {}); } catch {}`; return r.later ? `Promise.resolve().then(() => { ${run} });` : run; });
+  // (lane m-world-restate, design/m-world-handed-settles.md) a promise the call answered settles after the promises the
+  // functions it ran returned, as lean's fake settled it (fake.mjs settleAfterHanded): a transaction resolves once its work
+  // did. LEAN_BREAK=m-world-handed-settles: answered at once, as before
+  const settles = !broken('m-world-handed-settles') && a.shown && (Object.hasOwn(a.shown, 'resolves') || Object.hasOwn(a.shown, 'rejects')) && a.ran.some((r) => !r.later);
+  const runs = a.ran.map((r) => { const run = `try { const r = args[${r.at}]${r.key !== undefined ? `[${JSON.stringify(r.key)}]` : ''}(${r.handles.map(names).join(', ')}); if (r && typeof r.then === 'function') { r.catch(() => {});${settles && !r.later ? ' ran.push(r);' : ''} } } catch {}`; return r.later ? `Promise.resolve().then(() => { ${run} });` : run; });
+  if (settles) return `(...args${typed ? ': any[]' : ''}) => { const ran${typed ? ': any[]' : ''} = []; ${runs.join(' ')} return Promise.allSettled(ran).then(() => (${answer})()); }`;
   return `(...args${typed ? ': any[]' : ''}) => { ${runs.join(' ')} return (${answer})(); }`;
 }
 // ----- (lane hs-writer-timers, design/hs-writer-timers.md) the timers lean's clock fired, fired by the runner's fake timers -----
@@ -3422,6 +3427,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
       const v = stubRunView(c), seen = v ? { ...c, world: v.world, drives: v.drives } : c;
       const r = worldOf(seen, { specifiers: specs, dialect, mocks, handles, spied, loads, kinds: specifierKinds, runs: true });
       if (!r.refused) { if (v) { c.world = v.world; c.drives = v.drives; c.reached = ownReach(c, v.aside); } c.made = seen.made; c.stubRuns = true; w = r; } // the mutant replay is judged through the same view (killsOf)
+      else if (r.refused !== w.refused && !broken('m-world-runs-said')) w = { ...w, refused: `${w.refused}; with the stubs running the functions it hands: ${r.refused}` }; // (lane m-world-restate) the second judgement's own stop, named
     }
     if (w.refused) return no(drivesAsk(c, spied) ? 'driveWorld' : 'stub', w.refused); // a drive that asked the world: the drive's reason first (lane w9am)
     if (heldMade) { const bound = new Map(c.bound ?? []); for (const h of c.made ?? []) if (fakesIn(outcome).has(h)) bound.set(h, { expr: inputName(h) }); if (outcomeWorld(bound)) return outcomeNo(); c.bound = bound; } // (lane hs-http-server) the outcome's handles the stubs made
