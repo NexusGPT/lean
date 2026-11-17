@@ -275,11 +275,12 @@ export function unitBranches(sf, unit, table, changed, reach = [], guards = fals
   if (!node) return { targets: [], owned: [], statements: [], loops: [], literals: { strings: [], numbers: [], near: { strings: [], numbers: [] } } };
   const from = node.getStart(sf), to = node.end;
   const targets = [], owned = []; // owned: the two-outcome conditions whose own text changed (searchPlan's split targets)
+  const armTargets = []; // (lane m-speed, design/witness-control.md) an outcome whose arm holds a changed line, with that line: running it runs changed code
   for (const e of table) {
     if (e.start < from || e.end > to) continue;
     const own = touches(e.cond, changed);
     if (own && e.mode !== 'enter') owned.push(e.k);
-    for (const [o, arms] of Object.entries(e.arms)) if (own || arms.some((r) => touches(r, changed))) targets.push(`${e.k}${o}`);
+    for (const [o, arms] of Object.entries(e.arms)) { if (own || arms.some((r) => touches(r, changed))) targets.push(`${e.k}${o}`); const hit = arms.find((r) => touches(r, changed)); if (hit) { let L = hit[0]; while (L <= hit[1] && !changed.has(L)) L++; armTargets.push([`${e.k}${o}`, L]); } }
   }
   if (guards) { // the conditions inside a target's condition (an operand of its && or ||, a ?? in it) are targets too: the steps toward it (design/w9i-reach.md)
     const conds = table.filter((e) => targets.some((t) => t.startsWith(`${e.k}`) && Number(t.slice(0, -1)) === e.k)).map((e) => [e.cs, e.ce]);
@@ -355,7 +356,7 @@ export function unitBranches(sf, unit, table, changed, reach = [], guards = fals
     seek(node);
   }
   const testNodes = [...condNodes, ...valueNodes];
-  return { targets, owned, statements, loops: loopsOf(sf, node, changed), literals: { strings: [...strings], numbers: [...numbers], near: { strings: [...near.strings], numbers: [...near.numbers], inner: [...inner], truths: truthKeys(testNodes), owns: ownKeys(testNodes), members: comparedMembers(testNodes, node, sf, { strings: [...near.strings], numbers: [...near.numbers] }), classes: classTests(condNodes, node), pairs: readRelations(condNodes, node, sf), bits: bitTests(condNodes, node) } } };
+  return { targets, owned, statements, armTargets, loops: loopsOf(sf, node, changed), literals: { strings: [...strings], numbers: [...numbers], near: { strings: [...near.strings], numbers: [...near.numbers], inner: [...inner], truths: truthKeys(testNodes), owns: ownKeys(testNodes), members: comparedMembers(testNodes, node, sf, { strings: [...near.strings], numbers: [...near.numbers] }), classes: classTests(condNodes, node), pairs: readRelations(condNodes, node, sf), bits: bitTests(condNodes, node) } } };
 }
 // (lane hs-guard-shapes, design/hs-guard-shapes-class-answers.md) the class tests of the target conditions: `x
 // instanceof C`, `x.constructor === C` (`!==`, `==`, `!=`), C a name or a chain of names. Each as { key, cls }: `key`
@@ -1647,7 +1648,11 @@ export function searchPlan(parent, candidate, unit, readText, { reach = false, r
     if (en.values.length < MEMBER_VALUES && !en.values.some((y) => Object.is(y, x))) en.values.push(x);
   }
   const guardsOff = [...paramGuards(sfP, unit, tables.P).map((g) => ({ ...g, tag: `P:${g.k}` })), ...paramGuards(sfC, unit, tables.C).map((g) => ({ ...g, tag: `C:${g.k}` }))]; // (lane hs-search-depth) the guards on a parameter, either side
-  return { files: planFiles, callees, targets, statements, guardsOff, ownReads: ownDerefReads([[sfP, unit], [sfC, unit]]), literals: { strings, numbers, near, loops, proposals }, conversions, changed: { parent: ch.parent.size, candidate: ch.candidate.size }, changedLines: ch, splits: splits.map((x) => x.tag), withSplits, values: { parent: values.P.length, candidate: values.C.length }, describe, statementOf, hunks, hunkOf, hunksOfTarget };
+  // (lane m-speed, design/witness-control.md) the changed code a run executes beyond the changed statements: an outcome
+  // whose arm holds a changed line (a changed expression in a concise arrow body or a conditional's arm, a handed-out
+  // callback a drive runs). LEAN_BREAK=reach-changed-arms: the changed statements alone, as before
+  const changedArms = broken('reach-changed-arms') ? [] : [...(bP.armTargets ?? []).map(([t, line]) => ({ tag: `P:${t}`, side: 'parent', line })), ...(bC.armTargets ?? []).map(([t, line]) => ({ tag: `C:${t}`, side: 'candidate', line }))];
+  return { files: planFiles, callees, targets, statements, changedArms, guardsOff, ownReads: ownDerefReads([[sfP, unit], [sfC, unit]]), literals: { strings, numbers, near, loops, proposals }, conversions, changed: { parent: ch.parent.size, candidate: ch.candidate.size }, changedLines: ch, splits: splits.map((x) => x.tag), withSplits, values: { parent: values.P.length, candidate: values.C.length }, describe, statementOf, hunks, hunkOf, hunksOfTarget };
 }
 
 // ----- the changes of one input: leaves walked with their declared types -----

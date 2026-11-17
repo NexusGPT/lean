@@ -3358,7 +3358,7 @@ async function runPairOnce(opts) {
   };
   // the unit's changed statements an input completed (either side), as `<side> <line>`: a witness carries them, and one
   // that completes a statement no kept witness completed is its own site (exec/sites.mjs keepDifference)
-  const reachedOf = (hits) => (reach && sPlan?.statements && hits ? [...new Set(sPlan.statements.filter((t) => hits.has(t)).map((t) => { const d = sPlan.statementOf(t); return `${d.side} ${d.line}`; }))] : null);
+  const reachedOf = (hits) => (reach && sPlan?.statements && hits ? [...new Set([...sPlan.statements.filter((t) => hits.has(t)).map((t) => { const d = sPlan.statementOf(t); return `${d.side} ${d.line}`; }), ...(sPlan.changedArms ?? []).filter((x) => hits.has(x.tag)).map((x) => `${x.side} ${x.line}`)])] : null); // the changed statements a run completed, and (reach-changed-arms) the outcomes whose arm holds a changed line
   const unitRecord = opts.unitRecord;
   unitRecord.drawDomain = { status: 'recorded', parameters: spec.params.map(p => ({ name: p.name, spec: p.spec, optional: !!p.optional, count: 0, families: {} })), requested: n, seed, heaps: heaps.builders.length, known: knownLength(spec), boundaryWalk: spec.shaped ? walkLength(spec) : 0 };
   const roots = { parent: findRoot(parent), candidate: findRoot(candidate) };
@@ -3957,7 +3957,11 @@ async function runPairOnce(opts) {
     harnessAsk = was;
     // an inconclusive control (the replay could not run: a stop of its own) is named and the witness kept: only a replay
     // that differs drops one
-    const held = diffs.filter((d) => d.control === 'clean' || d.control === 'inconclusive' || (d.control !== 'self-differs' && !noLine(d)));
+    // (lane m-speed) only a replay that differs drops a witness: one that cannot be replayed (a search or world input) is
+    // kept and marked unchecked, whatever its reached record (reach_instanceof: a drive ran the changed arm, its reached
+    // read []). LEAN_BREAK=witness-keep-unreplayable: such a witness that ran no changed line was dropped, as before
+    const held = broken('witness-keep-unreplayable') ? diffs.filter((d) => d.control === 'clean' || d.control === 'inconclusive' || (d.control !== 'self-differs' && !noLine(d))) : diffs.filter((d) => d.control !== 'self-differs');
+    for (const d of held) if (d.control === 'not replayable' && noLine(d)) d.note = 'unchecked: a search or world input, not replayed; its reached record names no changed line';
     for (const d of held) if (d.control === 'inconclusive') d.note = `the control could not replay this input: ${d.controlWhy}`; else if (noLine(d)) d.note = 'the witnessing input ran no changed statement; replayed twice on each version, neither differed from itself';
     bound.witnessControl = { witnesses: diffs.length, held: held.length, selfDiffers: self.map((d) => ({ input: d.input, sides: d.selfDiffers })), noChangedLine: diffs.filter(noLine).length, unchecked: diffs.filter((d) => d.control === 'unchecked' || d.control === 'not replayable').length, inconclusive: diffs.filter((d) => d.control === 'inconclusive').map((d) => ({ input: d.input, why: d.controlWhy })) };
     if (!held.length) {

@@ -54,3 +54,19 @@ nodejs#66159~h1 and ~h3 under the per-context guard chain had the same witness a
   inconclusive and its witness kept. tests/witness-control.mjs check 5: a module whose versions differ only by state the
   loads carry gives ASK "differs from itself" (WITNESS before; red first). Still not covered: races, environment programs,
   front-end renders.
+
+## Third step: a witness found through a drive (2026-11-17, batch 14)
+- reach_instanceof keyActions was ASK on batch 13 ("harness: no witness held: every witnessing input ran no changed
+  statement and could not be replayed"). Its one witness is a search input. The changed line, in the handed-out
+  callback's concise body, ran inside the drive, but the reached record counted changed STATEMENTS only, and a concise
+  arrow body holds none. The control then dropped the witness, which could not be replayed.
+- **reach-changed-arms** (exec/search.mjs searchPlan changedArms, exec/run.mjs reachedOf): an outcome whose arm holds a
+  changed line counts as reached at that line. This covers a concise arrow body, a conditional's arm, or a driven
+  callback.
+- **witness-keep-unreplayable** (exec/run.mjs, the control): only a replay that differs drops a witness. One that cannot
+  be replayed is kept and marked unchecked, whatever its reached record.
+- tests/witness-drive.mjs, 3 checks:
+  - keyActions WITNESS;
+  - its reached record names line 13;
+  - with reach-changed-arms off the witness is still kept.
+  --break (both switches off) fails all 3.

@@ -962,6 +962,8 @@ export const MECHANISMS = {
   'witness-control': 'exec/run.mjs (the drawn path, before WITNESS) exec/programs.mjs (the diverging program) and runModuleUnit (the module unit): every difference is a witness; no replay on the same versions (lane m-speed, design/witness-control.md; tests/witness-control.mjs)',
   'held-witness': 'exec/run.mjs holdNow/onHeld + runPair killAt + exec/worker.mjs: no result is handed to the parent before an optional stage past a witness; a kill at lane B\'s bound reads ASK, as before (lane m-speed, design/held-witness.md; tests/held-witness.mjs)',
   'gate-costliest': 'exec/run.mjs fits + the witness control: the stage past a witness needs two MEAN draws and the control always replays, as before (lane m-speed, design/held-witness.md; tests/held-witness.mjs)',
+  'reach-changed-arms': 'exec/search.mjs searchPlan + exec/run.mjs reachedOf: a run that executes an outcome whose arm holds a changed line (a concise arrow body, a conditional arm, a driven callback) does not count it as reached; the changed statements alone, as before (lane m-speed, design/witness-control.md; tests/witness-drive.mjs)',
+  'witness-keep-unreplayable': 'exec/run.mjs (the witness control): a witness that cannot be replayed and whose reached record names no changed line is dropped, as before (lane m-speed, design/witness-control.md; tests/witness-drive.mjs)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';
