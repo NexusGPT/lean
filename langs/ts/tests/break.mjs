@@ -883,6 +883,8 @@ export const MECHANISMS = {
   'round-trip': 'exec/new-test.mjs writeRoute: a stated case is written without its round trip (its printed input run alone on the unit\'s code as written, none of lean\'s marks), so a mark that changes what the code does writes a case JavaScript does not give, as before',
   // lane r3-hash-imports (tests/hash-imports.mjs)
   'hash-imports': 'exec/new-test.mjs moduleLoadWorld and lackingOrHeld: the walk of the unit\'s load graph does not follow a package.json imports specifier (`#lib/x`), and the observed test mocks only the packages no install holds, not a module the load held because nothing resolves it, as before',
+  // lane r3-no-real-act (tests/no-real-act.mjs)
+  'no-real-act': 'exec/fake.mjs noteAct (the fs tree, process.exit, listen and fetch models, and a call into a builtin module no model answers) and new-test.mjs: a unit whose drawn case changed the machine outside a folder the run made with mkdtemp (a file written, removed, renamed, a mode changed, a connection opened, a program started) gets an observed or module test that does it for real, as before',
   // lane r3-no-real-kill (tests/no-real-kill.mjs)
   'no-real-kill': 'exec/new-test.mjs observedRecord, writeRoute and writeModuleTest (run.mjs passes the module\'s acts): a unit whose run or module load asked to start, signal or end a process (process.kill, exit, abort, child_process spawn, a child\'s kill) gets an observed or module test that calls the act for real, as before',
   'react-element-form': 'exec/new-test.mjs ELEMENT_FORM/elementForm: a case whose outcome holds an element asserts lean\'s {$el, props, children} form on the runner\'s React element, which never equals it (lane m-tail-proof, design/react-element-form.md)',
@@ -990,6 +992,7 @@ export const MECHANISMS = {
   'reach-changed-arms': 'exec/search.mjs searchPlan + exec/run.mjs reachedOf: a run that executes an outcome whose arm holds a changed line (a concise arrow body, a conditional arm, a driven callback) does not count it as reached; the changed statements alone, as before (lane m-speed, design/witness-control.md; tests/witness-drive.mjs)',
   'witness-replay-search': 'exec/run.mjs (the witness control): a search or world witness is not replayed (not replayable), as before (lane m-speed, design/witness-control.md; tests/witness-replay-search.mjs)',
   'lean-throw-harness': 'exec/run.mjs leanRaised + observe: an exception raised in lean\'s own code (vendor/typescript, or a line of lean\'s holding no throw) while lean answers the unit is the unit\'s outcome, as before (lane m-speed, design/lean-throw.md; tests/lean-throw.mjs)',
+  'ledger-last-words': 'ci/supervise.mjs: a ledger worker that dies keeps no last words (worker-exit.json without lastWords and tail; a crash row reads crash), as before (lane m-speed, design/memory-stop.md; tests/ledger-last-words.mjs)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';

@@ -821,13 +821,14 @@ const frameOf = (e) => { const m = /(?:^|[\s(,])((?:file:\/\/)?\/[^():,\s]+):(\d
 export function leanRaised(e) {
   if (broken('lean-throw-harness') || !e || typeof e !== 'object' || !(e instanceof Error || Object.prototype.toString.call(e) === '[object Error]') || programBuilt.has(e)) return null;
   const f = frameOf(e); if (!f || !f.file.startsWith(LEAN_TS_DIR) || f.file.startsWith(LEAN_TS_DIR + 'tests' + path.sep)) return null;
-  if (!f.file.startsWith(LEAN_TS_DIR + 'vendor' + path.sep)) {
-    let lines = leanLines.get(f.file); if (!lines) { try { lines = fs.readFileSync(f.file, 'utf8').split('\n'); } catch { lines = []; } leanLines.set(f.file, lines); }
-    if (/\bthrow\b/.test(String(lines[f.line - 1] ?? 'throw').replace(/\/\/.*$/, ''))) return null; // a stand-in's throw by design (the line's code, its comment left out)
-  }
+  // (lane m-speed, 17 Nov, the 345 run on 550179b4fe) only vendored code: lean's own exec code emulates the platform, and an
+  // engine error raised on its line with the unit's value is the platform's answer (Buffer's 'Unknown encoding', URL's
+  // 'Failed to parse URL', a callback the unit handed that is not a function, String.repeat(-1) behind the allocation
+  // guard): 13 verdicts of batch 9 turned ASK under the wider rule. lean's checker over lib.dom.d.ts lives in vendor/
+  if (!f.file.startsWith(LEAN_TS_DIR + 'vendor' + path.sep)) return null;
   return `lean's own code threw ${e.name}: ${String(e.message).slice(0, 160)} (${f.text.slice(0, 160)})`;
 }
-export const leanCrashForTests = (o) => o.flags; // the engine raises here: a property of undefined
+export const leanCrashForTests = (o) => ts.getTokenPosOfNode(o); // the engine raises inside vendor/typescript: a node of undefined
 export const leanThrowForTests = () => { throw new TypeError('a stand-in throws on purpose'); };
 const ALLOCATION_MARK = Symbol.for('lean.allocationGuard');
 const allocationStop = (what, n) => { throw new BudgetError(`an allocation of ${n} by ${what}, past the bound of ${ALLOCATION_BOUND}`); };
@@ -2899,7 +2900,7 @@ async function observeModule(side, i, seed, ms, root) {
   const exported = exportsObj && (typeof exportsObj === 'object' || typeof exportsObj === 'function') ? Object.fromEntries(Object.keys(exportsObj).filter((k) => !k.startsWith('__lean')).sort().map((k) => [k, read(() => exportsObj[k])])) : null;
   const statics = classStatics(getters, exportsObj, read);
   env.trace.length = trace.length; // a getter of an export (a re-export reads the other module) is the harness's read, never the module's request
-  return Object.defineProperties({ outcome, trace, pending, bindings: values, exports: exported, ...(statics ? { statics } : {}) }, { marks: { value: marks }, held: { value: heldFrom(env, side.file).filter(([spec]) => askedAtLoad(trace, spec)) }, coerced: { value: env.loadCoercions.slice() } });
+  return Object.defineProperties({ outcome, trace, pending, bindings: values, exports: exported, ...(statics ? { statics } : {}) }, { acts: { value: (env.machineActs ?? []).slice() }, marks: { value: marks }, held: { value: heldFrom(env, side.file).filter(([spec]) => askedAtLoad(trace, spec)) }, coerced: { value: env.loadCoercions.slice() } });
 }
 // the statement of a side for the k-th record of a list the marks count (trace, pending): the last statement entered before it
 const markedStatement = (side, obs, list, k) => { let at = null; for (const m of obs.marks ?? []) if (m[list] <= k) at = m.index; else break; return side.statements.find((s) => s.index === at) ?? null; };
@@ -3123,9 +3124,11 @@ async function newModuleUnit(opts) {
   const bound = { n, seed, ms, observation: 'the module\'s evaluation alone: its outcome, the requests in init order, the work it armed (never fired)', inputs: 'input i seeds the environment (the clock, random); while a module loads the world answers with handles', statements: { candidate: side.statements.length } };
   const base = { candidateOnly: true, unit, file: candidate };
   let faults = 0, exportKeys = null, coerced = null; const faultExamples = [], shapes = new Map(), held = new Map();
+  const moduleActs = []; // (lane r3-no-real-act)
   for (let i = 0; i < n; i++) {
     step('module', i);
     const o = await observeModule(side, i, seed, ms, root);
+    for (const a of o.acts ?? []) moduleActs.push(`${a.path}: ${a.act}`);
     for (const [spec, files] of o.held ?? []) for (const f of files) (held.get(spec) ?? held.set(spec, new Set()).get(spec)).add(f);
     if (coerced === null && !o.harness) coerced = o.coerced ?? []; // the first evaluation's: the test loads the module once
     if (i === 0) bound.coldLoad = { candidate: coldLoadOf(side) };
@@ -3138,7 +3141,7 @@ async function newModuleUnit(opts) {
   if (broken('hs-new-module')) return { ...base, verdict: 'NEW', loaded: true, inputs: n, seed, fakes: [], faults, faultExamples, traceShape: [...shapes.values()], bound };
   // (lane hs-new-code) the module's own test for the repository's runner (new-test.mjs writeModuleTest), or why none
   let test = null;
-  try { const nt = await import('./new-test.mjs'); const processActs = [...new Set([...shapes.values()].flatMap((s) => s.trace).filter((t) => typeof t.path === 'string' && nt.PROCESS_ACT.test(t.path)).map((t) => `${t.op} ${t.path}`))]; test = nt.writeModuleTest({ candidate, sourceName: opts.sourceName ?? null, processActs, exports: exportKeys ?? [], faults, inputs: n, held: broken('run-held-standins') ? null : [...held].map(([spec, files]) => [spec, [...files]]), coerced: coerced ?? [] }); }
+  try { const nt = await import('./new-test.mjs'); const processActs = [...new Set(moduleActs)]; /* (lane r3-no-real-act) what the evaluations noted (fake.mjs noteAct) */ test = nt.writeModuleTest({ candidate, sourceName: opts.sourceName ?? null, processActs, exports: exportKeys ?? [], faults, inputs: n, held: broken('run-held-standins') ? null : [...held].map(([spec, files]) => [spec, [...files]]), coerced: coerced ?? [] }); }
   catch (e) { test = { kind: 'new:coverage', phase: 'test', reason: `the module test writer failed: ${String(e?.message ?? e).slice(0, 200)}` }; }
   return { ...base, verdict: 'NEW', loaded: true, inputs: n, seed, fakes: [], faults, faultExamples, traceShape: [...shapes.values()], bound, records: [moduleRecord(n, faults, faultExamples, shapes, exportKeys), ...(test ? [test] : [])] };
 }

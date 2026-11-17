@@ -210,6 +210,17 @@ export async function supervise(dir, { command, args, timeoutMs, env = process.e
   // failed - JavaScript heap out of memory'): state `memory`, so every task it left reads failed:memory, not failed:crash.
   // LEAN_BREAK=memory-stop: crash, as before
   if (outcome.state === 'crash' && !broken('memory-stop') && outcome.signal === 'SIGABRT' && /Allocation failed - JavaScript heap out of memory/.test(err.slice(-20000))) { outcome.state = 'memory'; outcome.reason = `stopped on memory: the lean worker passed its heap limit (${(err.split('\n').find((l) => /FATAL ERROR/.test(l)) ?? '').trim().slice(0, 200)})`; }
+  // (lane m-speed, design/memory-stop.md) the ledger worker's last words are kept: its last line naming an error (V8's
+  // FATAL ERROR, an Error, lean's own `lean: ` line) and the last 4,000 characters of its stderr go into worker-exit.json,
+  // and a crash's rows say the line (`crash: <line>`). The checker keeps only the last 600 characters of lean's stderr,
+  // which lost the heap report of n8n#41845, #41881, #42251 and #42505 (157 rows, 12 files).
+  // LEAN_BREAK=ledger-last-words: a crash's rows read `crash`, as before
+  if (outcome.exit !== 0 && !broken('ledger-last-words')) {
+    const lines = err.split('\n').map((l) => l.trim()).filter(Boolean);
+    const report = [...lines].reverse().find((l) => /FATAL ERROR|^lean: |\b\w*Error\b[:\s]/.test(l)) ?? null;
+    outcome.lastWords = report ? report.slice(0, 300) : null; outcome.tail = err.slice(-4000);
+    if (outcome.state === 'crash' && report && !outcome.reason) outcome.reason = `crash: ${report.slice(0, 300)}`;
+  }
   atomicJSON(path.join(dir, 'worker-exit.json'), outcome);
   // (lane m-speed) LEAN_UNIT_TRACE_DIR, a measuring aid off by default: with LEAN_UNIT_TRACE=1 the worker's per-unit trace
   // lines (`lean unit-trace`, `lean new-unit-trace`, `lean unit-lap`: exec/run.mjs, exec/new-unit.mjs, pr.mjs) are kept whole in

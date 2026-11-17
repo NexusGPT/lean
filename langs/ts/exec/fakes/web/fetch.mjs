@@ -102,6 +102,7 @@ export function fetchFake(env) {
   const reject = (e, at) => { const p = Promise.reject(e); return namePromise(env, env.scheduler ? env.scheduler.hold(p, at) : p, at, { reason: e }); };
   return function fetch(input, init) { return answerOf(env, { op: 'call', path: 'global:fetch', args: init === undefined ? [input] : [input, init] }, (entry) => request(input, init, entry)); }; // (lane w9al) the response entered among the world's answers, its body as text
   function request(input, init, entry) {
+    env.noteAct?.('global:fetch', 'opens a network request'); // (lane r3-no-real-act)
     let req;
     try { req = new Request(input, init); } catch (e) { env.record('call', 'global:fetch', [render(input), render(init)]); if (entry) entry.shown = { rejects: render(e) }; return Promise.reject(e); } // not a request: the standard's TypeError, the arguments as given
     const key = requestKey(req);
