@@ -68,6 +68,7 @@
   {
    "file": "cwd.ts",
    "unit": "cwdLimit",
+   "orObserved": true,
    "verdict": "NEW",
    "project": true,
    "records": [
