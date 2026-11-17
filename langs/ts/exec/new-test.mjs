@@ -3490,7 +3490,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   // counted (`roundTrip`: tried, dropped, the first difference), so neither a printer that misstates the input lean ran
   // nor a mark that changes what the code does (an optional chain cut, d83aa6b905) can write a case JavaScript does not
   // give. Within REOBSERVE_MS of CPU time with reobserve. LEAN_BREAK=round-trip: no case is round-tripped, as before
-  const roundTrip = { tried: 0, dropped: 0, first: null };
+  const tripCount = { tried: 0, dropped: 0, first: null };
   if (checking && !broken('round-trip') && !needsExport && !scripted) {
     const plainCase = (c) => !c.standIn && !c.receiver && !c.via && !(c.worldAnswers ?? []).length && !(c.drives ?? []).length && !(c.callbacks ?? []).length && !c.handed && Array.isArray(c.args) && c.args.every((x) => plainData(x));
     const out = [];
@@ -3499,21 +3499,21 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
       let built; try { built = textOf([c]); } catch { continue; }
       let r; try { r = await checkOf(built, { plain: true }); } catch { continue; }
       if (!r.s.selected) continue; // nothing ran: the round trip says nothing of the case
-      roundTrip.tried++;
+      tripCount.tried++;
       if (r.s.passed === r.s.selected) continue;
       // a difference is the marks' only when lean's own run, loaded afresh with its marks, gives the recorded outcome again:
       // a load that asks the world (a file's mtime, the clock, the environment) draws a new answer on every load, so both
       // runs differ from the record for the world's reason, and the round trip says nothing of the case (`inconclusive`).
       // The plain run replaces nothing lean recorded (new_unit_test_load_files stampOf). LEAN_BREAK=round-trip-load: any
       // difference drops, as before
-      if (!broken('round-trip-load')) { let m = null; try { m = await checkOf(built); } catch { m = null; } if (!m || !m.s.selected || m.s.passed !== m.s.selected) { roundTrip.inconclusive = (roundTrip.inconclusive ?? 0) + 1; continue; } }
-      roundTrip.dropped++; out.push(c); whys.set('roundTrip', (whys.get('roundTrip') ?? 0) + 1);
-      roundTrip.first ??= `case ${c.i}: lean's run ${Object.hasOwn(c.outcome ?? {}, 'threw') ? `threw ${JSON.stringify(c.outcome.threw)}` : `returned ${JSON.stringify(c.outcome?.returned)}`}; the printed input alone, on the unit's code as written: ${String(r.outcomes?.find((o) => o.outcome !== 'passed')?.why ?? r.why?.[0] ?? 'the case did not pass').slice(0, 200)}`.slice(0, 400);
+      if (!broken('round-trip-load')) { let m = null; try { m = await checkOf(built); } catch { m = null; } if (!m || !m.s.selected || m.s.passed !== m.s.selected) { tripCount.inconclusive = (tripCount.inconclusive ?? 0) + 1; continue; } }
+      tripCount.dropped++; out.push(c); whys.set('roundTrip', (whys.get('roundTrip') ?? 0) + 1);
+      tripCount.first ??= `case ${c.i}: lean's run ${Object.hasOwn(c.outcome ?? {}, 'threw') ? `threw ${JSON.stringify(c.outcome.threw)}` : `returned ${JSON.stringify(c.outcome?.returned)}`}; the printed input alone, on the unit's code as written: ${String(r.outcomes?.find((o) => o.outcome !== 'passed')?.why ?? r.why?.[0] ?? 'the case did not pass').slice(0, 200)}`.slice(0, 400);
     }
     if (out.length) usable = usable.filter((c) => !out.includes(c));
     // the round trip only removes cases: with none left the refusal stands as it is, and no observed test replaces it
     // (the guard never writes a test lean would not have written). LEAN_BREAK=round-trip-load: the observed fallback, as before
-    if (!usable.length) { const refusal = { ...noneLeft(), roundTrip }; return broken('round-trip-load') ? observedRecord(refusal) ?? refusal : refusal; }
+    if (!usable.length) { const refusal = { ...noneLeft(), roundTrip: tripCount }; return broken('round-trip-load') ? observedRecord(refusal) ?? refusal : refusal; }
   }
   let kills = await timedStage('mutants', () => killsOf({ candidate, unit, spec, cases: usable, seed, ms, load, project, handedParams, scripted, literal: literalRun }));
   // (lane hs-survivor-search) each surviving mutant searched for a case that tells it apart (survivorSearch): the case
@@ -3656,7 +3656,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
       world: { asked, stubs: stubs.stubs, calls: stubs.calls ?? 0, surfaces: [...stubs.surfaces].sort(), ...(refusals.length ? { refused: [...new Set(refusals)].slice(0, 4) } : {}), ...(kept.some((c) => c.world?.graph?.load?.readOn) ? { readOn: kept.find((c) => c.world?.graph?.load?.readOn).world.graph.load.readOn } : {}), /* (lane w9dy2) a reach the draws' bound stopped before its first entries, read on by the writer */ ...(kept.some((c) => c.loads) ? { loads: [...new Set(kept.flatMap((c) => [...(c.loads ?? [])]))].sort(), bound: [...new Set(kept.flatMap((c) => [...(c.bound?.values() ?? [])].map((b) => b.expr)))].sort() } : {}) }, // (lane w9cq) the packages stubbed at load, the handles stated as bindings
       ...(callers ? { through: { callers: callers.map((c) => c.name), tried: through.tried, reaches: [...reached].map(at) } } : {}),
       ...searched, // (lane w3d) the reach search's summary: its targets, what the draws reached, the inputs tried and kept, its stop
-      ...(reobserved.tried || reobserved.unverified ? { reobserved: reobservedNote() } : {}), ...(roundTrip.tried ? { roundTrip } : {}), // (lane r3-round-trip) // (lane w9eb) the cases run alone on their literal inputs, those dropped, the first difference
+      ...(reobserved.tried || reobserved.unverified ? { reobserved: reobservedNote() } : {}), ...(tripCount.tried ? { roundTrip: tripCount } : {}), // (lane r3-round-trip) // (lane w9eb) the cases run alone on their literal inputs, those dropped, the first difference
       ...(kept.some((c) => c.unstable) ? { unstable: kept.filter((c) => c.unstable).map((c) => ({ case: c.i, values: c.unstable })) } : {}), // (lane hs-stable-assertions) the leaves two runs of a case disagreed on, asserted by type
       ...(kept.some((c) => c.literal) ? { redrawn: kept.filter((c) => c.literal).map((c) => ({ case: c.i, ...(c.via ? { via: c.via.name } : {}), values: c.redrawn })) } : {}), // (lane hs-literal-redraw) the cases re-drawn on their literals: each value replaced, its first difference
       ...(own || kept.some((c) => c.receiver) ? { receiver: receiverRecord(kept, own, receivers, ownReach ? unreached.map((t) => ({ line: at(t), reads: readsAt(candidate, reading, unit, at(t)) })) : null) } : {}),
