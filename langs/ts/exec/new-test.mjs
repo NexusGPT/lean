@@ -2119,6 +2119,7 @@ const WHY = {
   driveShape: 'a handed-out function lean could not drive to the end, a class, an iterator or a hook',
   unreached: 'a handed-out function the test reaches by no path from what the unit returned',
   thrownHandle: 'a thrown value that holds a function',
+  roundTrip: 'a case whose printed input, run alone on the unit\'s code as written (none of lean\'s marks), does not give the outcome lean recorded', // (lane r3-round-trip)
   runnerThrow: 'a throw after lean\'s handle answered a test runner\'s own module, which the repository\'s runner answers itself: the throw is lean\'s world\'s, not the unit\'s', // (lane r3-fake-throws)
   thrownMade: 'a throw of what the unit constructed of a package\'s class, which the test cannot assert by the class', // (lane hs-thrown-class)
   driveOff: 'a call that hands out a function (LEAN_BREAK=new-test-drives: the writer keeps none)',
@@ -3317,7 +3318,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   let runs = 0;
   // `against` (lane hs-literal-redraw): the file the test runs against in place of the candidate (a mutant's virtual text);
   // on the candidate itself each outcome names the statements its test completed (runTests `reach`)
-  const checkOf = async ({ text, respec, callers }, { against = null } = {}) => {
+  const checkOf = async ({ text, respec, callers }, { against = null, plain = false } = {}) => {
     const virtual = path.join(path.dirname(path.resolve(candidate)), `.lean_test_${process.pid}_${unit.replace(/[^\w$]+/g, '_')}${pick.attempt ? `_r${pick.attempt}` : ''}${runs++ ? `_${runs}` : ''}.test${path.extname(candidate) || '.ts'}`); // (lane hs-writer-route-fallback) the second route's runs their own files
     readsAs(virtual, place.file); // (lane hs-test-environment) the copy runs under the environment of the test's place
     // (lane w9dq) the test imports the unit under the export the proposal adds: the self-check runs against a virtual sibling
@@ -3327,7 +3328,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     for (const [at, here] of respec) textAt = textAt.replaceAll(`'${at}'`, `'${here}'`); // (lane w9cq) a bound binding's module, from the unit's folder
     const s = { files: 0, selected: 0, passed: 0, failed: 0, world: 0, notModelled: 0, unsettled: 0 }, bad = [], outcomes = [];
     for (const name of callers ? [...new Set(callers.map((c) => c.binding))] : [own ? binding : unit]) { // (lane w9bj) a member's tests name its class
-      const r = await timedStage('test-check', () => runTests({ candidate: path.resolve(checked), unit: name, testFiles: [virtual], texts: new Map([[virtual, textAt]]), ms, seed, load, graphWorld: () => [], options, mocks: true, runnerKind: dialect, reach: checked === candidate ? listed : null })); // (lane w9al) the test's own stubs run as the runner runs them; (lane w9cs3) its matchers as that runner reads them
+      const r = await timedStage('test-check', () => runTests({ candidate: path.resolve(checked), unit: name, testFiles: [virtual], texts: new Map([[virtual, textAt]]), ms, seed, load: plain ? (f, e, x) => load(f, e, { ...(x ?? {}), plain: true }) : load, graphWorld: () => [], options, mocks: true, runnerKind: dialect, reach: checked === candidate && !plain ? listed : null })); // (lane w9al) the test's own stubs run as the runner runs them; (lane w9cs3) its matchers as that runner reads them
       for (const k of Object.keys(s)) s[k] += r.summary[k] ?? 0;
       outcomes.push(...(r.outcomes ?? []));
       bad.push(...r.records.filter((x) => x.kind !== 'new:coverage' || x.phase !== 'test' || !/does not import/.test(String(x.reason))));
@@ -3435,6 +3436,30 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   const replayOf = (virtual, c) => (c.literal && literalRun ? literalRun(virtual ?? candidate, c) : replayCase(virtual ?? candidate, c, { spec, seed, ms, load, handedParams, scripted }));
   const reobserving = checking && !broken('w9eb-reobserve');
   if (reobserving) { while (usable.length && await reobserve(selectCases(usable, listed, null))); if (!usable.length) { const refusal = noneLeft(); return observedRecord(refusal) ?? refusal; } }
+  // (lane r3-round-trip, design/round-trip.md) a stated case is written only when its printed input, run alone on the
+  // unit's code as written (the plain emit: none of lean's marks, probes or captures) in a fresh context, gives the
+  // outcome lean recorded. For the cases that ask no world (no answer, no stand-in, no receiver, no drive, no callback):
+  // their test run under lean's runner model is the unit on the printed input alone. A case that fails is dropped and
+  // counted (`roundTrip`: tried, dropped, the first difference), so neither a printer that misstates the input lean ran
+  // nor a mark that changes what the code does (an optional chain cut, d83aa6b905) can write a case JavaScript does not
+  // give. Within REOBSERVE_MS of CPU time with reobserve. LEAN_BREAK=round-trip: no case is round-tripped, as before
+  const roundTrip = { tried: 0, dropped: 0, first: null };
+  if (checking && !broken('round-trip') && !needsExport && !scripted) {
+    const plainCase = (c) => !c.standIn && !c.receiver && !c.via && !(c.worldAnswers ?? []).length && !(c.drives ?? []).length && !(c.callbacks ?? []).length && !c.handed && Array.isArray(c.args) && c.args.every((x) => plainData(x));
+    const out = [];
+    for (const c of usable.filter(plainCase)) {
+      if (clock.over()) break;
+      let built; try { built = textOf([c]); } catch { continue; }
+      let r; try { r = await checkOf(built, { plain: true }); } catch { continue; }
+      if (!r.s.selected) continue; // nothing ran: the round trip says nothing of the case
+      roundTrip.tried++;
+      if (r.s.passed === r.s.selected) continue;
+      roundTrip.dropped++; out.push(c); whys.set('roundTrip', (whys.get('roundTrip') ?? 0) + 1);
+      roundTrip.first ??= `case ${c.i}: lean's run ${Object.hasOwn(c.outcome ?? {}, 'threw') ? `threw ${JSON.stringify(c.outcome.threw)}` : `returned ${JSON.stringify(c.outcome?.returned)}`}; the printed input alone, on the unit's code as written: ${String(r.outcomes?.find((o) => o.outcome !== 'passed')?.why ?? r.why?.[0] ?? 'the case did not pass').slice(0, 200)}`.slice(0, 400);
+    }
+    if (out.length) usable = usable.filter((c) => !out.includes(c));
+    if (!usable.length) { const refusal = noneLeft(); return observedRecord({ ...refusal, roundTrip }) ?? { ...refusal, roundTrip }; }
+  }
   let kills = await timedStage('mutants', () => killsOf({ candidate, unit, spec, cases: usable, seed, ms, load, project, handedParams, scripted, literal: literalRun }));
   // (lane hs-survivor-search) each surviving mutant searched for a case that tells it apart (survivorSearch): the case
   // drawn again with a move, through the caller it came by or the unit's own run; joined to the usable cases
@@ -3576,7 +3601,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
       world: { asked, stubs: stubs.stubs, calls: stubs.calls ?? 0, surfaces: [...stubs.surfaces].sort(), ...(refusals.length ? { refused: [...new Set(refusals)].slice(0, 4) } : {}), ...(kept.some((c) => c.world?.graph?.load?.readOn) ? { readOn: kept.find((c) => c.world?.graph?.load?.readOn).world.graph.load.readOn } : {}), /* (lane w9dy2) a reach the draws' bound stopped before its first entries, read on by the writer */ ...(kept.some((c) => c.loads) ? { loads: [...new Set(kept.flatMap((c) => [...(c.loads ?? [])]))].sort(), bound: [...new Set(kept.flatMap((c) => [...(c.bound?.values() ?? [])].map((b) => b.expr)))].sort() } : {}) }, // (lane w9cq) the packages stubbed at load, the handles stated as bindings
       ...(callers ? { through: { callers: callers.map((c) => c.name), tried: through.tried, reaches: [...reached].map(at) } } : {}),
       ...searched, // (lane w3d) the reach search's summary: its targets, what the draws reached, the inputs tried and kept, its stop
-      ...(reobserved.tried || reobserved.unverified ? { reobserved: reobservedNote() } : {}), // (lane w9eb) the cases run alone on their literal inputs, those dropped, the first difference
+      ...(reobserved.tried || reobserved.unverified ? { reobserved: reobservedNote() } : {}), ...(roundTrip.tried ? { roundTrip } : {}), // (lane r3-round-trip) // (lane w9eb) the cases run alone on their literal inputs, those dropped, the first difference
       ...(kept.some((c) => c.unstable) ? { unstable: kept.filter((c) => c.unstable).map((c) => ({ case: c.i, values: c.unstable })) } : {}), // (lane hs-stable-assertions) the leaves two runs of a case disagreed on, asserted by type
       ...(kept.some((c) => c.literal) ? { redrawn: kept.filter((c) => c.literal).map((c) => ({ case: c.i, ...(c.via ? { via: c.via.name } : {}), values: c.redrawn })) } : {}), // (lane hs-literal-redraw) the cases re-drawn on their literals: each value replaced, its first difference
       ...(own || kept.some((c) => c.receiver) ? { receiver: receiverRecord(kept, own, receivers, ownReach ? unreached.map((t) => ({ line: at(t), reads: readsAt(candidate, reading, unit, at(t)) })) : null) } : {}),
