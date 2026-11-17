@@ -78,3 +78,14 @@ nodejs#66159~h1 and ~h3 under the per-context guard chain had the same witness a
   960afe602e. reach-changed-arms stays, and keeps reach_instanceof green alone.
 - The keep comes back as the rule only once search and world witnesses can be replayed. Until then it is opt-in:
   LEAN_WITNESS_KEEP_UNREPLAYABLE=1.
+
+## Fourth step: search and world witnesses are replayed (2026-11-17)
+- A search or world witness keeps what a replay needs in replayOf: the recipe from its draw, and for a world witness
+  the world's answers as given. The control runs it again twice on each version (mountSides with that recipe and
+  world, aside) and reads the same three outcomes as for a drawn input: clean, self-differs or inconclusive.
+- "not replayable" remains only for a witness with no recipe kept.
+- LEAN_BREAK=witness-replay-search: none is replayed, as before.
+- tests/witness-replay-search.mjs: reach_instanceof's search witness reads clean (it read "not replayable" before).
+- tests/witness-drive.mjs check 3: with reach-changed-arms off, the search witness is replayed, reads clean and is kept.
+- Not built: a red-first fixture for a search witness whose world answer varies between two runs of the same version.
+  Two attempts gave a drawn witness or no witness (logs 1702-1703).

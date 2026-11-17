@@ -805,6 +805,30 @@ const ALLOCATION_GUARD = `(() => { const stop = globalThis.__leanAllocationStop,
 // is the same for every run). Each context's guard leaves a method already holding the mark as it is, and still wraps
 // its own intrinsics (ArrayBuffer, the typed arrays), which die with it. LEAN_BREAK=allocation-guard-once: each context
 // wraps them again, as before
+// (lane m-speed, design/lean-throw.md) an exception born in lean's own code, shown as the unit's behaviour, is a false
+// difference: lean's TypeScript checker crashed inside vendor/typescript while it typed a platform class's members
+// (platform_extends' label: "Cannot read properties of undefined (reading 'flags')" at getSymbolLinks, 4 of 100 runs),
+// and the sandbox handed the crash to the parent as its outcome. leanRaised(e): e was not built by the program
+// (programBuilt: the unit's own Error constructors and lean's seeded faults are), and the frame where it was raised
+// is lean's own source (langs/ts, not its tests' pairs) and is either vendored code (vendor/: no stand-in of lean's
+// lives there) or a line of lean's that holds no `throw`: the engine raised it (a property of undefined, a call of a
+// non-function) where lean's code meant none. A stand-in that throws by design does so with a `throw` on that line
+// (platform.mjs 'Illegal constructor', fetch.mjs 'Body has already been consumed') and stays the unit's outcome.
+// LEAN_BREAK=lean-throw-harness: every such exception is the unit's outcome, as before
+const LEAN_TS_DIR = path.resolve(decodeURIComponent(new URL('.', import.meta.url).pathname), '..') + path.sep;
+const leanLines = new Map();
+const frameOf = (e) => { const m = /(?:^|[\s(,])((?:file:\/\/)?\/[^():,\s]+):(\d+):(\d+)/m.exec(String(e?.stack ?? '')); return m ? { file: decodeURIComponent(m[1].replace(/^file:\/\//, '')), line: Number(m[2]), text: `${m[1].split('/').slice(-3).join('/')}:${m[2]}:${m[3]}` } : null; }; // the first located frame, in V8's form (one frame a line) or lean's rewritten one (frames joined by commas)
+export function leanRaised(e) {
+  if (broken('lean-throw-harness') || !e || typeof e !== 'object' || !(e instanceof Error || Object.prototype.toString.call(e) === '[object Error]') || programBuilt.has(e)) return null;
+  const f = frameOf(e); if (!f || !f.file.startsWith(LEAN_TS_DIR) || f.file.startsWith(LEAN_TS_DIR + 'tests' + path.sep)) return null;
+  if (!f.file.startsWith(LEAN_TS_DIR + 'vendor' + path.sep)) {
+    let lines = leanLines.get(f.file); if (!lines) { try { lines = fs.readFileSync(f.file, 'utf8').split('\n'); } catch { lines = []; } leanLines.set(f.file, lines); }
+    if (/\bthrow\b/.test(String(lines[f.line - 1] ?? 'throw').replace(/\/\/.*$/, ''))) return null; // a stand-in's throw by design (the line's code, its comment left out)
+  }
+  return `lean's own code threw ${e.name}: ${String(e.message).slice(0, 160)} (${f.text.slice(0, 160)})`;
+}
+export const leanCrashForTests = (o) => o.flags; // the engine raises here: a property of undefined
+export const leanThrowForTests = () => { throw new TypeError('a stand-in throws on purpose'); };
 const ALLOCATION_MARK = Symbol.for('lean.allocationGuard');
 const allocationStop = (what, n) => { throw new BudgetError(`an allocation of ${n} by ${what}, past the bound of ${ALLOCATION_BOUND}`); };
 let hostGuarded = false;
@@ -2107,6 +2131,7 @@ async function observeWindow(side, spec, args, ms) {
     if (e instanceof RenderLoop) return { harness: e.message }; // ASK:render-loop: React would throw or never settle
     if (e instanceof CallTimeout) { callTimedOut(); return { harness: 'timeout', at: `timed out at ${stoppedAt(env)}` }; }
     if (e && (e instanceof RangeError || e.name === 'RangeError') && /call stack/i.test(String(e.message))) return { harness: 'stack overflow' }; // whichever realm threw it: the host's (a fake, a patched intrinsic) or the sandbox's (the unit's own recursion)
+    { const lean = leanRaised(e); if (lean) return { harness: lean }; } // (lane m-speed, design/lean-throw.md) lean's own crash is never the unit's outcome
     outcomeSite = env.siteState?.completed ?? env.siteState?.current?.site ?? null;
     outcome = { threw: render(e) }; thrownValue = e;
     if (returnedPromise) outcome.promise = returnedPromise;
@@ -3113,7 +3138,7 @@ async function newModuleUnit(opts) {
   if (broken('hs-new-module')) return { ...base, verdict: 'NEW', loaded: true, inputs: n, seed, fakes: [], faults, faultExamples, traceShape: [...shapes.values()], bound };
   // (lane hs-new-code) the module's own test for the repository's runner (new-test.mjs writeModuleTest), or why none
   let test = null;
-  try { test = (await import('./new-test.mjs')).writeModuleTest({ candidate, sourceName: opts.sourceName ?? null, exports: exportKeys ?? [], faults, inputs: n, held: broken('run-held-standins') ? null : [...held].map(([spec, files]) => [spec, [...files]]), coerced: coerced ?? [] }); }
+  try { const nt = await import('./new-test.mjs'); const processActs = [...new Set([...shapes.values()].flatMap((s) => s.trace).filter((t) => typeof t.path === 'string' && nt.PROCESS_ACT.test(t.path)).map((t) => `${t.op} ${t.path}`))]; test = nt.writeModuleTest({ candidate, sourceName: opts.sourceName ?? null, processActs, exports: exportKeys ?? [], faults, inputs: n, held: broken('run-held-standins') ? null : [...held].map(([spec, files]) => [spec, [...files]]), coerced: coerced ?? [] }); }
   catch (e) { test = { kind: 'new:coverage', phase: 'test', reason: `the module test writer failed: ${String(e?.message ?? e).slice(0, 200)}` }; }
   return { ...base, verdict: 'NEW', loaded: true, inputs: n, seed, fakes: [], faults, faultExamples, traceShape: [...shapes.values()], bound, records: [moduleRecord(n, faults, faultExamples, shapes, exportKeys), ...(test ? [test] : [])] };
 }
@@ -3442,6 +3467,7 @@ async function runPairOnce(opts) {
   setRoots(sideLocations(parent, candidate, roots)); // the directories lean loaded the two copies from render as one token (fake.mjs setRoots)
   factFiles = new Set([path.resolve(parent), path.resolve(candidate)]); // the callee facts' record: each side's own file (callee-trace.mjs)
   const factSides = { parent: {}, candidate: {} }; // per side, per call site of its file: what lane B saw the calls do (bound.calleeFacts)
+  const replayOf = new Map(); // (lane m-speed, design/witness-control.md) a search or world witness's input text -> what a replay needs: the recipe (and the world's answers), so the control can run it again
   const diffs = [], records = []; // records: the unit's built-in calls of the library table, checked against it at the end
   const bridgeSeen = { calls: new Set(), callbacks: new Set() }; // the bridge calls the fake for an unset global answered on the parent's mounts, and the callbacks it fired, by path (exec/bridge.mjs)
   const states = []; // every state lane B reached: the input as drawn and, for a rendered unit, the tree it rendered (bound.states)
@@ -3679,6 +3705,7 @@ async function runPairOnce(opts) {
     const changes = async (recipe) => { const sides = await mountSides(recipe.from, recipe); if (harnessAsk) { harnessAsk = null; return null; } const mt = meetsBy.get(meetKey(recipe)), bl = blockBy.get(meetKey(recipe)), ls = listsBy.get(meetKey(recipe)); const out = [...unblockChanges(bl?.answered ?? [], !!bl?.threw, bl?.deref ?? null), ...ownDerefChanges(bl?.ownNull), ...guardOffChanges(sPlan.guardsOff, bl?.hits, !!bl?.threw, spec.params, spec.defs ?? {}), ...classChanges(bl?.answered ?? [], sPlan.literals.near?.classes), ...conversionChanges(bl?.answered ?? [], sPlan.conversions), ...shapeRepairChanges(sides.parent.inputs, bl?.shape ?? null), ...(mt?.absent ?? []), ...(mt?.world ?? []), ...(ls ? worldListChanges(ls, mt?.pairs ?? [], metPool, spec.defs ?? {}) : []), ...changesOf(sides.parent.inputs, spec.params, spec.defs, sPlan.literals, { aware: !/\bvalues\b/.test(process.env.LEAN_SEARCH_BREAK ?? ''), lists: reach, meets: mt?.pairs ?? null, grows: mt?.grows ?? null, handles: true, reads: readsBy.get(meetKey(recipe)) ?? null })]; return out; }; // (lane w9bm) a recipe's meets first: the world changes, then each input leaf's // LEAN_SEARCH_BREAK: tests/search-inputs.mjs --break removes a mechanism (values: the literal and boundary values; keep: the kept inputs)
     const onDiff = reach ? async (r, recipe) => { // a divergence the search found: a site per differing field, as a draw's (keepDifference)
       const base = { input: { source: 'search', ...recipeText(recipe) }, ...drawnOf(r.sides), parent: r.oP, candidate: r.oC, source: 'search', replayed: true, reached: reachedOf(r.hits) };
+      replayOf.set(JSON.stringify(base.input), { recipe, world: null });
       if (base.record) base.record.search = recipeText(recipe); // the record's input is draw `from` with these changes, not the plain draw
       const wheres = fieldDifferences(r.oP, r.oC), at = await attributionFor(r.sides, { i: recipe.from, recipe, oC: r.oC }, wheres);
       if (wheres.some((where, j) => keepSite(at({ ...base, where: { ...where, source: 'search' } }), j > 0))) { extra.full = true; return true; }
@@ -3700,6 +3727,7 @@ async function runPairOnce(opts) {
       if (witness) {
         const w = { input: { source: 'search', ...recipeText(recipe) }, ...drawnOf(witness.sides), parent: witness.oP, candidate: witness.oC, where: { ...firstDifference(witness.oP, witness.oC), source: 'search' }, source: 'search', replayed: true };
         if (w.record) w.record.search = recipeText(recipe); // the record's input is draw `from` with these changes, not the plain draw
+        replayOf.set(JSON.stringify(w.input), { recipe, world: null });
         diffs.push((await attributionFor(witness.sides, { i: recipe.from, recipe, oC: witness.oC }, [w.where]))(w));
       }
     };
@@ -3747,7 +3775,7 @@ async function runPairOnce(opts) {
     const onDiff = goalHunks ? async (r, recipe, world) => { // a divergence past a witness: a site per differing field, as a draw's; it ends the search when a goal hunk is witnessed and no goal is left, or when the run holds enough sites
       // only a difference at a goal hunk is a site to hold here: a hunk with a witness has it, and its further sites would
       // spend the sites' cap (WITNESS_SITES) the search past a witness must not end on
-      const base = witnessOf(r, recipe, world), wheres = fieldDifferences(r.oP, r.oC), at = await attributionFor(r.sides, { i: recipe.from, recipe, world, oC: r.oC }, wheres);
+      const base = witnessOf(r, recipe, world); replayOf.set(JSON.stringify(base.input), { recipe, world }); const wheres = fieldDifferences(r.oP, r.oC), at = await attributionFor(r.sides, { i: recipe.from, recipe, world, oC: r.oC }, wheres);
       const marked = wheres.map((where) => at({ ...base, where: { ...where, source: 'world' } })), goal = marked.filter((w) => goalHunks.has(w.where.hunk?.id));
       if (goal.some((w, j) => keepSite(w, j > 0))) { extra.full = true; return true; }
       for (const h of witnessedHunks()) goalHunks.delete(h);
@@ -3757,7 +3785,7 @@ async function runPairOnce(opts) {
     const { witness, recipe, world, ...rest } = r;
     worldSummary = { ...rest, unconfirmed, values: wPlan.values, ...(goalHunks ? { goals: hunks.length - witnessedHunks().size } : {}) };
     if (witness && !onDiff) { // with onDiff the divergence was kept there
-      const w = witnessOf(witness, recipe, world); w.where = { ...firstDifference(witness.oP, witness.oC), source: 'world' };
+      const w = witnessOf(witness, recipe, world); w.where = { ...firstDifference(witness.oP, witness.oC), source: 'world' }; replayOf.set(JSON.stringify(w.input), { recipe, world });
       diffs.push((await attributionFor(witness.sides, { i: recipe.from, recipe, world, oC: witness.oC }, [w.where]))(w));
     }
   }
@@ -4018,14 +4046,18 @@ async function runPairOnce(opts) {
     const was = harnessAsk, noLine = (d) => Array.isArray(d.reached) && d.reached.length === 0, self = [];
     let clean = 0;
     for (const d of diffs) {
-      if (typeof d.input !== 'number') { d.control = 'not replayable'; continue; }
+      // (lane m-speed) a search or world witness is replayed through what it was run with: the recipe from its draw and the
+      // world's answers as they were given (replayOf); without them it stays not replayable. LEAN_BREAK=witness-replay-search: none is replayed, as before
+      const rp = typeof d.input === 'number' ? null : !broken('witness-replay-search') && replayOf.get(JSON.stringify(d.input));
+      if (typeof d.input !== 'number' && !rp) { d.control = 'not replayable'; continue; }
+      const from = rp ? rp.recipe.from : d.input;
       if (clean >= 3 && !noLine(d)) { d.control = 'unchecked'; continue; }
       const runs = [];
       // the replays run only when the unit's bound leaves two runs of this input (its draw's CPU): a control the bound would
       // cut is named, not run (n8n#42349~h2: input 5 costs 56 s of a 120 s unit). LEAN_BREAK=gate-costliest: always run
-      if (!broken('gate-costliest') && unitMsAll - boundNow() < 2 * (drawCost.get(d.input) ?? drawMax)) { d.control = 'inconclusive'; d.controlWhy = `the unit's bound leaves no time for two replays of this input (${Math.round((drawCost.get(d.input) ?? drawMax) / 1000)} s of CPU each)`; continue; }
+      if (!broken('gate-costliest') && unitMsAll - boundNow() < 2 * (drawCost.get(from) ?? drawMax)) { d.control = 'inconclusive'; d.controlWhy = `the unit's bound leaves no time for two replays of this input (${Math.round((drawCost.get(from) ?? drawMax) / 1000)} s of CPU each)`; continue; }
       harnessAsk = null; // a stop an earlier input left (the run's harnessAsk) is not this replay's: each replay reads its own
-      for (let k = 0; k < 2; k++) { const s = await mountSides(d.input, null, null, undefined, true); if (harnessAsk) break; runs.push(await observeBoth(s, false)); }
+      for (let k = 0; k < 2; k++) { const s = await mountSides(from, rp ? rp.recipe : null, rp ? rp.world : null, undefined, true); if (harnessAsk) break; runs.push(await observeBoth(s, false)); }
       if (harnessAsk || runs.length < 2) { d.controlWhy = String(harnessAsk ?? 'fewer than two replays').slice(0, 300); harnessAsk = was; d.control = 'inconclusive'; continue; }
       const differs = ['parent', 'candidate'].filter((nm, x) => JSON.stringify(runs[0][x]) !== JSON.stringify(runs[1][x]));
       harnessAsk = was;

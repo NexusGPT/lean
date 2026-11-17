@@ -207,9 +207,11 @@ function classTraps(env) {
   });
   return { classOf, handles, members, statics };
 }
+let platformSets = 0; // LEAN_TEST_INJECT=platform-crash-parent (tests/lean-throw.mjs): every platform construction in the environments built first of each pair (the parent's: mountSides builds the parent's environment before the candidate's) crashes inside lean's code, as lean's checker did in one process (design/lean-throw.md)
 function platformClass(env, traps, name, constructible) {
   const c = classRecord(name), at = c.at;
   const C = function (...args) {
+    if (env.__leanInjectCrash) { const gone = undefined; gone.flags; }
     if (!new.target) throw new TypeError(`Failed to construct '${name}': Please use the 'new' operator, this DOM object constructor cannot be called as a function.`);
     if (!constructible) throw new TypeError('Illegal constructor');
     env.record('new', at, args.map((x) => render(x)));
@@ -227,6 +229,7 @@ function platformClass(env, traps, name, constructible) {
 export function platformGlobals(env) {
   if (broken('w9co-platform-globals')) return {};
   const out = {}, traps = classTraps(env);
+  if (process.env.LEAN_TEST_INJECT === 'platform-crash-parent') env.__leanInjectCrash = (platformSets++ % 2) === 0;
   for (const [name, d] of platformNames()) out[name] = d.kind === 'class' ? platformClass(env, traps, name, d.constructible) : env.fake(`global:${name}`, lazySpec(name, 'value'));
   return out;
 }

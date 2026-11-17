@@ -3,8 +3,8 @@
 //   1. lane B is WITNESS;
 //   2. the witness's reached record names the changed line the drive ran (reach-changed-arms: an outcome whose arm holds a
 //      changed line counts as reached);
-//   3. with reach-changed-arms off, the search witness, which cannot be replayed and names no changed line, is dropped
-//      (its stability is untested; LEAN_WITNESS_KEEP_UNREPLAYABLE=1 keeps it, marked unchecked).
+//   3. with reach-changed-arms off, the search witness, which names no changed line, is replayed through its recipe
+//      (witness-replay-search), reads clean and is kept (a witness not replayed and naming no changed line is dropped).
 // `node tests/witness-drive.mjs` passes; `--break` (reach-changed-arms off) must fail.
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { spawnSync } from 'node:child_process'; import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url)), pair = path.join(here, 'pairs', 'reach_instanceof');
@@ -22,7 +22,7 @@ ok(B.verdict === 'WITNESS', `keyActions: lane B WITNESS (${B.verdict}: ${String(
 const wr = (a?.certificate?.lanes?.B?.witnesses ?? [])[0]; const rec = JSON.stringify(a?.witness?.reached ?? wr?.reached ?? null);
 ok(/candidate 13|parent 13/.test(rec), `its witness's reached record names the changed line 13 the drive ran (${rec})`);
 const b = run('arms-off', ['reach-changed-arms']), Bb = b?.certificate?.lanes?.B ?? {};
-ok(Bb.verdict === 'ASK' && /no witness held/.test(String(Bb.reason ?? '')), `with reach-changed-arms off, the unreplayable witness that names no changed line is dropped (${Bb.verdict}: ${String(Bb.reason ?? '').slice(0, 100)})`);
+ok(Bb.verdict === 'WITNESS' && b?.witness?.control === 'clean', `with reach-changed-arms off, the search witness that names no changed line is replayed (witness-replay-search), reads clean and is kept (${Bb.verdict}; control ${b?.witness?.control})`);
 fs.rmSync(dir, { recursive: true, force: true });
 if (failed) { console.log(`witness-drive: ${failed} of ${checks} check(s) failed`); process.exit(1); }
 console.log(`witness-drive: ${checks} checks pass`);

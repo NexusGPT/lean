@@ -879,9 +879,12 @@ export const MECHANISMS = {
   // lane r3-no-observation (tests/no-observation.mjs)
   'no-observation': 'exec/new-test.mjs observedText: an observed-in-runner test whose every call throws in the runner fails on "returns on one at least", as before, instead of being skipped with its note (vitest, node:test, mocha) or failing with the note as its message (jest)',
   // lane r3-round-trip (tests/round-trip.mjs)
+  'round-trip-load': 'exec/new-test.mjs writeRoute round trip: any difference of the plain run drops the case, though a load that asks the world (a file\'s mtime) draws a new answer on every load; and with every case dropped the observed test replaces the refusal, as before (new_unit_test_load_files stampOf)',
   'round-trip': 'exec/new-test.mjs writeRoute: a stated case is written without its round trip (its printed input run alone on the unit\'s code as written, none of lean\'s marks), so a mark that changes what the code does writes a case JavaScript does not give, as before',
   // lane r3-hash-imports (tests/hash-imports.mjs)
   'hash-imports': 'exec/new-test.mjs moduleLoadWorld and lackingOrHeld: the walk of the unit\'s load graph does not follow a package.json imports specifier (`#lib/x`), and the observed test mocks only the packages no install holds, not a module the load held because nothing resolves it, as before',
+  // lane r3-no-real-kill (tests/no-real-kill.mjs)
+  'no-real-kill': 'exec/new-test.mjs observedRecord, writeRoute and writeModuleTest (run.mjs passes the module\'s acts): a unit whose run or module load asked to start, signal or end a process (process.kill, exit, abort, child_process spawn, a child\'s kill) gets an observed or module test that calls the act for real, as before',
   'react-element-form': 'exec/new-test.mjs ELEMENT_FORM/elementForm: a case whose outcome holds an element asserts lean\'s {$el, props, children} form on the runner\'s React element, which never equals it (lane m-tail-proof, design/react-element-form.md)',
   'value-kind-form': 'exec/fake.mjs renderedAs, exec/new-test.mjs kindSource: the written expectation prints a class instance, a typed array, a buffer, an error subclass or an iterator as the plain object of its own keys, which the runner\'s toEqual/toStrictEqual tells apart from the real value (lane m-tail-proof, design/value-kind-form.md)',
   'js-class-fields': 'common.mjs fileClassFieldsDefine, exec/new-unit.mjs emit: a JavaScript class\'s declared fields (`_event;`) are dropped by TypeScript\'s ES2020 emit, so lean\'s instance lacks own keys the engine defines and the runner sees (lane m-tail-proof, design/js-class-fields.md)',
@@ -984,6 +987,8 @@ export const MECHANISMS = {
   'held-witness': 'exec/run.mjs holdNow/onHeld + runPair killAt + exec/worker.mjs: no result is handed to the parent before an optional stage past a witness; a kill at lane B\'s bound reads ASK, as before (lane m-speed, design/held-witness.md; tests/held-witness.mjs)',
   'gate-costliest': 'exec/run.mjs fits + the witness control: the stage past a witness needs two MEAN draws and the control always replays, as before (lane m-speed, design/held-witness.md; tests/held-witness.mjs)',
   'reach-changed-arms': 'exec/search.mjs searchPlan + exec/run.mjs reachedOf: a run that executes an outcome whose arm holds a changed line (a concise arrow body, a conditional arm, a driven callback) does not count it as reached; the changed statements alone, as before (lane m-speed, design/witness-control.md; tests/witness-drive.mjs)',
+  'witness-replay-search': 'exec/run.mjs (the witness control): a search or world witness is not replayed (not replayable), as before (lane m-speed, design/witness-control.md; tests/witness-replay-search.mjs)',
+  'lean-throw-harness': 'exec/run.mjs leanRaised + observe: an exception raised in lean\'s own code (vendor/typescript, or a line of lean\'s holding no throw) while lean answers the unit is the unit\'s outcome, as before (lane m-speed, design/lean-throw.md; tests/lean-throw.mjs)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';

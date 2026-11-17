@@ -583,9 +583,12 @@ function importedNames(file, spec) {
   }
   return out;
 }
-export function writeModuleTest({ candidate, sourceName = null, exports = [], faults = 0, inputs = 0, held: runHeld = null, coerced = [] }) {
+export function writeModuleTest({ candidate, sourceName = null, exports = [], faults = 0, inputs = 0, held: runHeld = null, coerced = [], processActs = [] }) {
   if (broken('hs-new-module-test')) return null;
   const cover = (reason) => ({ kind: 'new:coverage', phase: 'test', reason });
+  // (lane r3-no-real-kill) the module test imports the module with no stub: a load that starts, signals or ends a process
+  // would do it in the runner. LEAN_BREAK=no-real-kill: written as before
+  if (processActs.length && !broken('no-real-kill')) return { ...cover(`no test of the module: its evaluation asked the world to start, signal or end a process (${processActs[0]}), which a written test never does for real`), processAct: processActs[0] };
   if (!inputs || faults) return cover(`no test of the module: its evaluation threw on ${faults} of ${inputs} seeded evaluations`);
   const keys = exports.filter((k) => typeof k === 'string' && !k.startsWith('__')).sort();
   if (!keys.length) return cover('no test of the module: it exports nothing (a script: its import runs its work)');
@@ -707,6 +710,10 @@ export function thrownConstruction(c, dialect = 'vitest') {
   }
   return { path: a.path, shown: JSON.stringify(a.shown) };
 }
+// (lane r3-no-real-kill) a request that starts, signals or ends a process: process.kill / exit / reallyExit / abort, a
+// child_process call that starts one, and the kill of a child (any `.kill` the unit called)
+export const PROCESS_ACT_TEXT = /\bmodule:(?:node:)?process\.(?:kill|exit|reallyExit|abort)\b|\bmodule:(?:node:)?child_process\.(?:spawn|spawnSync|exec|execSync|execFile|execFileSync|fork)\b/; // the same acts, in a load record's text
+export const PROCESS_ACT = /^(?:module|global):(?:node:)?process\.(?:kill|exit|reallyExit|abort)$|^module:(?:node:)?child_process\.(?:spawn|spawnSync|exec|execSync|execFile|execFileSync|fork)$|\.kill$/; // starting one too (child_process): a drawn command run for real
 const thrownEntry = (c, a) => !!c.thrownMade && a.op === 'new' && a.path === c.thrownMade.path && JSON.stringify(a.shown) === c.thrownMade.shown;
 // the surface a request reaches: a package's member (by the specifier the unit imports it under), a global by name, the clock, Math.random
 function surfaceOf(a, specifiers, kinds = null) {
@@ -3090,6 +3097,10 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   // (lane hs-writer-stops) the drawn cases whose spied callbacks' calls name a restated handle by its literal (handedBody)
   const restatedNote = () => { const n = [...drawn, ...(pick.through?.cases ?? [])].filter((c) => c.callbackArgsRestated).length; return n ? { callbackArgsRestated: n } : {}; };
   const cover = (reason, extra = {}) => ({ kind: 'new:coverage', phase: 'test', reason, ...noteOf(), ...extra, ...restatedNote() });
+  // (lane r3-no-real-kill) a written test imports the unit's module before any stub is set: a load that starts, signals or
+  // ends a process (`process.kill(pid)` at a module's top level) would do it in the runner, whatever the test stubs
+  // later. No test of such a unit is written. LEAN_BREAK=no-real-kill: as before
+  if (!broken('no-real-kill')) { const m = drawn.map((c) => JSON.stringify(c.load ?? null).match(PROCESS_ACT_TEXT)).find(Boolean); if (m) return { ...cover(`no test: the unit's module, while it loads, asks the world to start, signal or end a process (${m[0]}), which a written test never does for real`), processAct: m[0] }; }
   // (the lead, design/observed-in-runner.md) no case the writer can restate: the unit is observed in the repository's
   // runner on its drawn plain inputs. A function the module exports by name, called directly (a member, a script, a
   // unit reached through its callers or needing an export keep the refusal: observed/no-stated-input).
@@ -3104,6 +3115,16 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     const reads = (c) => [...(c.world?.trace ?? []), ...(c.world?.answers ?? [])];
     const unstable = (c) => reads(c).some((a) => a && typeof a.path === 'string' && surfaceOf(a, specifiers).clock);
     const steady = broken('observed-stable') ? drawn : drawn.filter((c) => !unstable(c));
+    // (lane r3-no-real-kill) a test never runs an act that signals or ends a process for real: the observed form calls the
+    // unit with no stub, so a drawn case that asked the world to kill a process (process.kill, a child's kill), to end
+    // this one (process.exit, process.reallyExit, process.abort) would do it in the repository's runner, on a drawn number
+    // (`process.kill(0)` signals the whole process group). Such a unit gets no observed test; the refusal says which act.
+    // The stated form keeps its stub of the act. LEAN_BREAK=no-real-kill: observed as before
+    if (!broken('no-real-kill')) {
+      const act = drawn.flatMap(reads).find((a) => a && typeof a.path === 'string' && (a.op === 'call' || a.op === 'get') && PROCESS_ACT.test(a.path))
+        ?? (() => { const m = [...drawn.map((c) => JSON.stringify(c.load ?? null)), String(refusal?.reason ?? '')].map((t) => t.match(PROCESS_ACT_TEXT)).find(Boolean); return m ? { op: 'at load', path: m[0] } : null; })(); // the module's load too (its record, or the refusal naming what loading asked): the observed test imports it
+      if (act) return { ...refusal, reason: `${refusal.reason}; no observed test: a drawn call asked the world to start, signal or end a process (${act.op} ${act.path}), which a written test never does for real`, processAct: act.path };
+    }
     if (!steady.length && drawn.length) return { ...refusal, reason: `${refusal.reason}; no observation stands: each of the ${drawn.length} drawn call(s) read a clock no runner fakes, so the same version would differ from itself between two calls (or agree by luck)`, observedDropped: drawn.length };
     // the record says it in a field, not only in words (the checker reads the field first): `clockDropped` the drawn cases
     // dropped for such a read (0: none read one); under LEAN_BREAK=observed-stable `clockRead`, whether any case read one
@@ -3492,7 +3513,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   // counted (`roundTrip`: tried, dropped, the first difference), so neither a printer that misstates the input lean ran
   // nor a mark that changes what the code does (an optional chain cut, d83aa6b905) can write a case JavaScript does not
   // give. Within REOBSERVE_MS of CPU time with reobserve. LEAN_BREAK=round-trip: no case is round-tripped, as before
-  const roundTrip = { tried: 0, dropped: 0, first: null };
+  const tripCount = { tried: 0, dropped: 0, first: null };
   if (checking && !broken('round-trip') && !needsExport && !scripted) {
     const plainCase = (c) => !c.standIn && !c.receiver && !c.via && !(c.worldAnswers ?? []).length && !(c.drives ?? []).length && !(c.callbacks ?? []).length && !c.handed && Array.isArray(c.args) && c.args.every((x) => plainData(x));
     const out = [];
@@ -3501,13 +3522,21 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
       let built; try { built = textOf([c]); } catch { continue; }
       let r; try { r = await checkOf(built, { plain: true }); } catch { continue; }
       if (!r.s.selected) continue; // nothing ran: the round trip says nothing of the case
-      roundTrip.tried++;
+      tripCount.tried++;
       if (r.s.passed === r.s.selected) continue;
-      roundTrip.dropped++; out.push(c); whys.set('roundTrip', (whys.get('roundTrip') ?? 0) + 1);
-      roundTrip.first ??= `case ${c.i}: lean's run ${Object.hasOwn(c.outcome ?? {}, 'threw') ? `threw ${JSON.stringify(c.outcome.threw)}` : `returned ${JSON.stringify(c.outcome?.returned)}`}; the printed input alone, on the unit's code as written: ${String(r.outcomes?.find((o) => o.outcome !== 'passed')?.why ?? r.why?.[0] ?? 'the case did not pass').slice(0, 200)}`.slice(0, 400);
+      // a difference is the marks' only when lean's own run, loaded afresh with its marks, gives the recorded outcome again:
+      // a load that asks the world (a file's mtime, the clock, the environment) draws a new answer on every load, so both
+      // runs differ from the record for the world's reason, and the round trip says nothing of the case (`inconclusive`).
+      // The plain run replaces nothing lean recorded (new_unit_test_load_files stampOf). LEAN_BREAK=round-trip-load: any
+      // difference drops, as before
+      if (!broken('round-trip-load')) { let m = null; try { m = await checkOf(built); } catch { m = null; } if (!m || !m.s.selected || m.s.passed !== m.s.selected) { tripCount.inconclusive = (tripCount.inconclusive ?? 0) + 1; continue; } }
+      tripCount.dropped++; out.push(c); whys.set('roundTrip', (whys.get('roundTrip') ?? 0) + 1);
+      tripCount.first ??= `case ${c.i}: lean's run ${Object.hasOwn(c.outcome ?? {}, 'threw') ? `threw ${JSON.stringify(c.outcome.threw)}` : `returned ${JSON.stringify(c.outcome?.returned)}`}; the printed input alone, on the unit's code as written: ${String(r.outcomes?.find((o) => o.outcome !== 'passed')?.why ?? r.why?.[0] ?? 'the case did not pass').slice(0, 200)}`.slice(0, 400);
     }
     if (out.length) usable = usable.filter((c) => !out.includes(c));
-    if (!usable.length) { const refusal = noneLeft(); return observedRecord({ ...refusal, roundTrip }) ?? { ...refusal, roundTrip }; }
+    // the round trip only removes cases: with none left the refusal stands as it is, and no observed test replaces it
+    // (the guard never writes a test lean would not have written). LEAN_BREAK=round-trip-load: the observed fallback, as before
+    if (!usable.length) { const refusal = { ...noneLeft(), roundTrip: tripCount }; return broken('round-trip-load') ? observedRecord(refusal) ?? refusal : refusal; }
   }
   let kills = await timedStage('mutants', () => killsOf({ candidate, unit, spec, cases: usable, seed, ms, load, project, handedParams, scripted, literal: literalRun }));
   // (lane hs-survivor-search) each surviving mutant searched for a case that tells it apart (survivorSearch): the case
@@ -3650,7 +3679,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
       world: { asked, stubs: stubs.stubs, calls: stubs.calls ?? 0, surfaces: [...stubs.surfaces].sort(), ...(refusals.length ? { refused: [...new Set(refusals)].slice(0, 4) } : {}), ...(kept.some((c) => c.world?.graph?.load?.readOn) ? { readOn: kept.find((c) => c.world?.graph?.load?.readOn).world.graph.load.readOn } : {}), /* (lane w9dy2) a reach the draws' bound stopped before its first entries, read on by the writer */ ...(kept.some((c) => c.loads) ? { loads: [...new Set(kept.flatMap((c) => [...(c.loads ?? [])]))].sort(), bound: [...new Set(kept.flatMap((c) => [...(c.bound?.values() ?? [])].map((b) => b.expr)))].sort() } : {}) }, // (lane w9cq) the packages stubbed at load, the handles stated as bindings
       ...(callers ? { through: { callers: callers.map((c) => c.name), tried: through.tried, reaches: [...reached].map(at) } } : {}),
       ...searched, // (lane w3d) the reach search's summary: its targets, what the draws reached, the inputs tried and kept, its stop
-      ...(reobserved.tried || reobserved.unverified ? { reobserved: reobservedNote() } : {}), ...(roundTrip.tried ? { roundTrip } : {}), // (lane r3-round-trip) // (lane w9eb) the cases run alone on their literal inputs, those dropped, the first difference
+      ...(reobserved.tried || reobserved.unverified ? { reobserved: reobservedNote() } : {}), ...(tripCount.tried ? { roundTrip: tripCount } : {}), // (lane r3-round-trip) // (lane w9eb) the cases run alone on their literal inputs, those dropped, the first difference
       ...(kept.some((c) => c.unstable) ? { unstable: kept.filter((c) => c.unstable).map((c) => ({ case: c.i, values: c.unstable })) } : {}), // (lane hs-stable-assertions) the leaves two runs of a case disagreed on, asserted by type
       ...(kept.some((c) => c.literal) ? { redrawn: kept.filter((c) => c.literal).map((c) => ({ case: c.i, ...(c.via ? { via: c.via.name } : {}), values: c.redrawn })) } : {}), // (lane hs-literal-redraw) the cases re-drawn on their literals: each value replaced, its first difference
       ...(own || kept.some((c) => c.receiver) ? { receiver: receiverRecord(kept, own, receivers, ownReach ? unreached.map((t) => ({ line: at(t), reads: readsAt(candidate, reading, unit, at(t)) })) : null) } : {}),
