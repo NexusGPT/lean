@@ -527,7 +527,7 @@ function removedReferences(rows, files, repo, base, head) {
   const stemOf = (rel) => path.basename(rel).replace(/\.[^.]+$/, '').replace(/\.(?:svelte|vue|d)$/, '');
   const deleted = (r) => !!files.find((e) => e.file === r.file)?.deleted; // a deleted file's rows: the file by its stem is searched too
   const names = [...new Set([...[...words.values()].map((w) => w.word), ...todo.filter(deleted).map((r) => stemOf(r.file))])];
-  const found = { base: new Map(), head: new Map() }, first = { base: new Map(), head: new Map() }; let failed = null;
+  const found = { base: new Map(), head: new Map() }, first = { base: new Map(), head: new Map() }; let failed = null, changedFiles;
   const grep = (rev, side) => {
     if (!names.length) return;
     const r = spawnSync('git', ['-C', repo, 'grep', '-I', '-n', '-o', '-w', '-F', ...names.flatMap((n) => ['-e', n]), ...(rev === 'WORKTREE' ? [] : [rev]), '--', '.'], { encoding: 'utf8', maxBuffer: 1 << 28, env: GIT_ENV });
@@ -556,7 +556,112 @@ function removedReferences(rows, files, repo, base, head) {
     const entryOf = (() => { for (let d = path.dirname(r.file), i = 0; i < 40; i++) { const g = spawnSync('git', ['-C', repo, 'show', `${base}:${d === '.' ? '' : d + '/'}package.json`], { encoding: 'utf8', env: GIT_ENV }); if (g.status === 0) { let m = null; try { m = JSON.parse(g.stdout); } catch { m = null; } const rel = './' + path.relative(d, r.file).split(path.sep).join('/'); const vals = JSON.stringify([m?.main, m?.module, m?.types, m?.bin, m?.exports]); return m && (vals.includes(`"${rel}"`) || vals.includes(`"${rel.slice(2)}"`)) ? `${d === '.' ? '' : d + '/'}package.json` : null; } if (d === '.' || d === '') break; d = path.dirname(d); } return null; })();
     const ofFile = !w.file && deleted(r) ? (() => { const st = stemOf(r.file), o = (side) => [...(found[side].get(st) ?? [])].filter((f) => f !== r.file).sort(); return { word: st, otherFiles: { base: o('base').slice(0, 20), head: o('head').slice(0, 20) }, counts: { base: o('base').length, head: o('head').length } }; })() : null;
     r.references = failed ? { word: w.word, unread: failed } : { word: w.word, of: w.file ? 'the file, by its stem' : 'the unit, by its name', parentFile, headFile, otherFiles: { base: others('base').slice(0, 20), head: others('head').slice(0, 20) }, counts: { base: others('base').length, head: others('head').length }, first: { base: firstAt('base', w.word), head: firstAt('head', w.word) }, ...(entryOf ? { publicEntry: entryOf } : {}), ...(ofFile ? { file: ofFile } : {}), limit: 'a textual search of each side: a name built at run time (a computed key, an eval) is not seen', search: 'git grep -I -w -F, every tracked text of each side' };
+    if (!failed && !broken('removed-imports')) r.references.imports = importEdges(r, w, found, repo, base, head, changedFiles ??= changedSet(repo, base, head));
   }
+}
+
+// (lane r3-checks, design/removed-imports.md) The import edges of a removed unit, on each side: every file the search found
+// naming it (its word; for a deleted file's units also the file's stem) is read as code (TypeScript's parse of that side's
+// text) and put in one class: `importers` (an import, export-from, require or dynamic import whose specifier resolves to
+// the unit's file and binds its name, or binds the whole module: a namespace, a default, a require; for a module or types
+// unit any import of the file), `declares` (no such edge; the file declares the name itself: another binding, a moved
+// copy or a committed bundle), `importsOther` (it imports the name from another module), `other` (it names it in code with
+// none of these: reached through an object or a global, which no import shows) and `text` (a file that is not code). Each
+// entry is {file, changed}: whether the change adds, modifies or deletes that file. The unit's own file at the head is
+// classed too (`own`). A specifier resolves by its relative path (with the code extensions and an index), else by its
+// last two path parts and more (an alias such as `$lib/...`). A member unit (Class.m) is reached through its object, never
+// an import: `unread`. It decides nothing itself. LEAN_BREAK=removed-imports: no field, as before
+const IMPORT_CODE = /\.(?:[cm]?[jt]sx?|svelte|vue)$/;
+const IMPORT_MAX = 200;
+function changedSet(repo, base, head) {
+  const g = spawnSync('git', ['-C', repo, 'diff', '--name-only', '--no-renames', base, head], { encoding: 'utf8', maxBuffer: 1 << 26, env: GIT_ENV });
+  return g.status === 0 ? new Set(g.stdout.split('\n').filter(Boolean)) : null;
+}
+function importEdges(r, w, found, repo, base, head, changed) {
+  const m = NAMED_UNIT.exec(r.unit);
+  if (!w.file && m && m[2]) return { unread: 'a member is reached through its object: no import edge names it' };
+  if (!changed) return { unread: 'git diff of the two commits failed' };
+  const stem = path.basename(r.file).replace(/\.[^.]+$/, '').replace(/\.(?:svelte|vue|d)$/, '');
+  const noExt = r.file.replace(/\.[cm]?[jt]sx?$/, '').replace(/\/index$/, '');
+  const resolves = (from, spec) => {
+    if (typeof spec !== 'string' || !spec) return false;
+    const bare = spec.replace(/[?#].*$/, '').replace(/\.[cm]?[jt]sx?$/, '');
+    if (spec.startsWith('.')) {
+      const p = path.posix.normalize(path.posix.join(path.posix.dirname(from), bare)).replace(/\/index$/, '');
+      return p === noExt || p === r.file || p + '/index' === noExt;
+    }
+    const parts = bare.split('/').filter((x) => x && !x.startsWith('$') && !x.startsWith('@') && x !== '~');
+    return parts.length >= 2 && (noExt === parts.join('/') || noExt.endsWith('/' + parts.join('/')));
+  };
+  const read = (rel, text) => ts.createSourceFile(rel, sourceText(text, rel), ts.ScriptTarget.Latest, true);
+  const classify = (rel, text) => {
+    if (!IMPORT_CODE.test(rel)) return 'text';
+    let sf; try { sf = read(rel, text); } catch { return 'other'; }
+    let edge = false, otherImport = false, declares = false, named = false;
+    const binds = (clause) => { // an import clause binds the unit's name, or the whole module
+      if (!clause) return true; // a side-effect import of the file: the module, whole
+      if (w.file || clause.name) return true; // a module unit: any import; a default import: the module's default
+      const nb = clause.namedBindings;
+      if (!nb || ts.isNamespaceImport(nb)) return true;
+      return nb.elements.some((e) => (e.propertyName ?? e.name).text === w.word);
+    };
+    const visit = (n) => {
+      if (ts.isImportDeclaration(n) && ts.isStringLiteralLike(n.moduleSpecifier)) {
+        if (resolves(rel, n.moduleSpecifier.text)) { if (binds(n.importClause)) edge = true; }
+        else if (n.importClause?.namedBindings && ts.isNamedImports(n.importClause.namedBindings) && n.importClause.namedBindings.elements.some((e) => (e.propertyName ?? e.name).text === w.word)) otherImport = true;
+      } else if (ts.isExportDeclaration(n) && n.moduleSpecifier && ts.isStringLiteralLike(n.moduleSpecifier)) {
+        const all = !n.exportClause || ts.isNamespaceExport(n.exportClause);
+        const mine = all || w.file || n.exportClause.elements.some((e) => (e.propertyName ?? e.name).text === w.word);
+        if (resolves(rel, n.moduleSpecifier.text)) { if (mine) edge = true; } else if (!all && mine) otherImport = true;
+      } else if (ts.isCallExpression(n) && n.arguments.length && ts.isStringLiteralLike(n.arguments[0]) &&
+                 (n.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(n.expression) && n.expression.text === 'require'))) {
+        if (resolves(rel, n.arguments[0].text)) edge = true;
+      } else if (ts.isImportEqualsDeclaration(n) && ts.isExternalModuleReference(n.moduleReference) && ts.isStringLiteralLike(n.moduleReference.expression)) {
+        if (resolves(rel, n.moduleReference.expression.text)) edge = true;
+      }
+      if ((ts.isIdentifier(n) || ts.isStringLiteralLike(n)) && n.text === w.word) {
+        named = true;
+        const p = n.parent;
+        if (p && p.name === n && (ts.isFunctionDeclaration(p) || ts.isClassDeclaration(p) || ts.isVariableDeclaration(p) || ts.isMethodDeclaration(p) || ts.isPropertyDeclaration(p) || ts.isPropertyAssignment(p) || ts.isInterfaceDeclaration(p) || ts.isTypeAliasDeclaration(p) || ts.isEnumDeclaration(p))) declares = true;
+      }
+      n.forEachChild(visit);
+    };
+    visit(sf);
+    return edge ? 'importers' : declares ? 'declares' : otherImport ? 'importsOther' : named ? 'other' : 'text';
+  };
+  const out = { read: 'TypeScript parse of each file of the side the search found naming it; a specifier resolves by its relative path, else by its last path parts', limit: 'a name built at run time, or reached through a re-export chain of an unchanged file, is not seen' };
+  for (const [side, rev] of [['parent', base], ['head', head]]) {
+    const key = side === 'parent' ? 'base' : 'head';
+    const files = new Set([...(found[key].get(w.word) ?? []), ...(w.file || !r.file ? [] : found[key].get(stem) ?? [])].filter((f) => f !== r.file));
+    if (files.size > IMPORT_MAX) { out[side] = { unread: `${files.size} files name it, at most ${IMPORT_MAX} are read` }; continue; }
+    const got = { importers: [], declares: [], importsOther: [], other: [], text: [] };
+    for (const f of [...files].sort()) {
+      const g = spawnSync('git', ['-C', repo, 'show', `${rev}:${f}`], { encoding: 'utf8', maxBuffer: 1 << 28, env: GIT_ENV });
+      const k = g.status === 0 ? classify(f, g.stdout) : 'other';
+      got[k].push({ file: f, changed: changed.has(f) });
+    }
+    out[side] = got;
+  }
+  if (head && !files_deleted(r, repo, head)) {
+    const g = spawnSync('git', ['-C', repo, 'show', `${head}:${r.file}`], { encoding: 'utf8', maxBuffer: 1 << 28, env: GIT_ENV });
+    out.own = g.status === 0 ? classifyOwn(g.stdout) : 'other';
+  } else out.own = 'deleted';
+  return out;
+  function classifyOwn(text) { // the unit's own file at the head: still naming the word only through an import of another module (a move), or not at all
+    if (!IMPORT_CODE.test(r.file)) return 'text';
+    let sf; try { sf = read(r.file, text); } catch { return 'other'; }
+    let imported = false, named = 0;
+    const visit = (n) => {
+      if (ts.isImportDeclaration(n) && n.importClause?.namedBindings && ts.isNamedImports(n.importClause.namedBindings) && n.importClause.namedBindings.elements.some((e) => (e.propertyName ?? e.name).text === w.word)) imported = true;
+      if ((ts.isIdentifier(n) || ts.isStringLiteralLike(n)) && n.text === w.word) named++;
+      n.forEachChild(visit);
+    };
+    visit(sf);
+    return !named ? 'none' : imported ? 'importsOther' : 'other';
+  }
+}
+function files_deleted(r, repo, head) {
+  return spawnSync('git', ['-C', repo, 'cat-file', '-e', `${head}:${r.file}`], { env: GIT_ENV }).status !== 0;
 }
 
 // (lane hs-cov-units, design/hs-cov-units.md rule C) a callback unit of a call the module's evaluation makes, present on
