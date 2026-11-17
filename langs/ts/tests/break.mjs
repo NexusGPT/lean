@@ -970,6 +970,7 @@ export const MECHANISMS = {
   'held-witness': 'exec/run.mjs holdNow/onHeld + runPair killAt + exec/worker.mjs: no result is handed to the parent before an optional stage past a witness; a kill at lane B\'s bound reads ASK, as before (lane m-speed, design/held-witness.md; tests/held-witness.mjs)',
   'gate-costliest': 'exec/run.mjs fits + the witness control: the stage past a witness needs two MEAN draws and the control always replays, as before (lane m-speed, design/held-witness.md; tests/held-witness.mjs)',
   'reach-changed-arms': 'exec/search.mjs searchPlan + exec/run.mjs reachedOf: a run that executes an outcome whose arm holds a changed line (a concise arrow body, a conditional arm, a driven callback) does not count it as reached; the changed statements alone, as before (lane m-speed, design/witness-control.md; tests/witness-drive.mjs)',
+  'witness-replay-search': 'exec/run.mjs (the witness control): a search or world witness is not replayed (not replayable), as before (lane m-speed, design/witness-control.md; tests/witness-replay-search.mjs)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';

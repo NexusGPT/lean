@@ -3371,6 +3371,7 @@ async function runPairOnce(opts) {
   setRoots(sideLocations(parent, candidate, roots)); // the directories lean loaded the two copies from render as one token (fake.mjs setRoots)
   factFiles = new Set([path.resolve(parent), path.resolve(candidate)]); // the callee facts' record: each side's own file (callee-trace.mjs)
   const factSides = { parent: {}, candidate: {} }; // per side, per call site of its file: what lane B saw the calls do (bound.calleeFacts)
+  const replayOf = new Map(); // (lane m-speed, design/witness-control.md) a search or world witness's input text -> what a replay needs: the recipe (and the world's answers), so the control can run it again
   const diffs = [], records = []; // records: the unit's built-in calls of the library table, checked against it at the end
   const bridgeSeen = { calls: new Set(), callbacks: new Set() }; // the bridge calls the fake for an unset global answered on the parent's mounts, and the callbacks it fired, by path (exec/bridge.mjs)
   const states = []; // every state lane B reached: the input as drawn and, for a rendered unit, the tree it rendered (bound.states)
@@ -3608,6 +3609,7 @@ async function runPairOnce(opts) {
     const changes = async (recipe) => { const sides = await mountSides(recipe.from, recipe); if (harnessAsk) { harnessAsk = null; return null; } const mt = meetsBy.get(meetKey(recipe)), bl = blockBy.get(meetKey(recipe)), ls = listsBy.get(meetKey(recipe)); const out = [...unblockChanges(bl?.answered ?? [], !!bl?.threw, bl?.deref ?? null), ...ownDerefChanges(bl?.ownNull), ...guardOffChanges(sPlan.guardsOff, bl?.hits, !!bl?.threw, spec.params, spec.defs ?? {}), ...classChanges(bl?.answered ?? [], sPlan.literals.near?.classes), ...conversionChanges(bl?.answered ?? [], sPlan.conversions), ...shapeRepairChanges(sides.parent.inputs, bl?.shape ?? null), ...(mt?.absent ?? []), ...(mt?.world ?? []), ...(ls ? worldListChanges(ls, mt?.pairs ?? [], metPool, spec.defs ?? {}) : []), ...changesOf(sides.parent.inputs, spec.params, spec.defs, sPlan.literals, { aware: !/\bvalues\b/.test(process.env.LEAN_SEARCH_BREAK ?? ''), lists: reach, meets: mt?.pairs ?? null, grows: mt?.grows ?? null, handles: true, reads: readsBy.get(meetKey(recipe)) ?? null })]; return out; }; // (lane w9bm) a recipe's meets first: the world changes, then each input leaf's // LEAN_SEARCH_BREAK: tests/search-inputs.mjs --break removes a mechanism (values: the literal and boundary values; keep: the kept inputs)
     const onDiff = reach ? async (r, recipe) => { // a divergence the search found: a site per differing field, as a draw's (keepDifference)
       const base = { input: { source: 'search', ...recipeText(recipe) }, ...drawnOf(r.sides), parent: r.oP, candidate: r.oC, source: 'search', replayed: true, reached: reachedOf(r.hits) };
+      replayOf.set(JSON.stringify(base.input), { recipe, world: null });
       if (base.record) base.record.search = recipeText(recipe); // the record's input is draw `from` with these changes, not the plain draw
       const wheres = fieldDifferences(r.oP, r.oC), at = await attributionFor(r.sides, { i: recipe.from, recipe, oC: r.oC }, wheres);
       if (wheres.some((where, j) => keepSite(at({ ...base, where: { ...where, source: 'search' } }), j > 0))) { extra.full = true; return true; }
@@ -3629,6 +3631,7 @@ async function runPairOnce(opts) {
       if (witness) {
         const w = { input: { source: 'search', ...recipeText(recipe) }, ...drawnOf(witness.sides), parent: witness.oP, candidate: witness.oC, where: { ...firstDifference(witness.oP, witness.oC), source: 'search' }, source: 'search', replayed: true };
         if (w.record) w.record.search = recipeText(recipe); // the record's input is draw `from` with these changes, not the plain draw
+        replayOf.set(JSON.stringify(w.input), { recipe, world: null });
         diffs.push((await attributionFor(witness.sides, { i: recipe.from, recipe, oC: witness.oC }, [w.where]))(w));
       }
     };
@@ -3676,7 +3679,7 @@ async function runPairOnce(opts) {
     const onDiff = goalHunks ? async (r, recipe, world) => { // a divergence past a witness: a site per differing field, as a draw's; it ends the search when a goal hunk is witnessed and no goal is left, or when the run holds enough sites
       // only a difference at a goal hunk is a site to hold here: a hunk with a witness has it, and its further sites would
       // spend the sites' cap (WITNESS_SITES) the search past a witness must not end on
-      const base = witnessOf(r, recipe, world), wheres = fieldDifferences(r.oP, r.oC), at = await attributionFor(r.sides, { i: recipe.from, recipe, world, oC: r.oC }, wheres);
+      const base = witnessOf(r, recipe, world); replayOf.set(JSON.stringify(base.input), { recipe, world }); const wheres = fieldDifferences(r.oP, r.oC), at = await attributionFor(r.sides, { i: recipe.from, recipe, world, oC: r.oC }, wheres);
       const marked = wheres.map((where) => at({ ...base, where: { ...where, source: 'world' } })), goal = marked.filter((w) => goalHunks.has(w.where.hunk?.id));
       if (goal.some((w, j) => keepSite(w, j > 0))) { extra.full = true; return true; }
       for (const h of witnessedHunks()) goalHunks.delete(h);
@@ -3686,7 +3689,7 @@ async function runPairOnce(opts) {
     const { witness, recipe, world, ...rest } = r;
     worldSummary = { ...rest, unconfirmed, values: wPlan.values, ...(goalHunks ? { goals: hunks.length - witnessedHunks().size } : {}) };
     if (witness && !onDiff) { // with onDiff the divergence was kept there
-      const w = witnessOf(witness, recipe, world); w.where = { ...firstDifference(witness.oP, witness.oC), source: 'world' };
+      const w = witnessOf(witness, recipe, world); w.where = { ...firstDifference(witness.oP, witness.oC), source: 'world' }; replayOf.set(JSON.stringify(w.input), { recipe, world });
       diffs.push((await attributionFor(witness.sides, { i: recipe.from, recipe, world, oC: witness.oC }, [w.where]))(w));
     }
   }
@@ -3947,14 +3950,18 @@ async function runPairOnce(opts) {
     const was = harnessAsk, noLine = (d) => Array.isArray(d.reached) && d.reached.length === 0, self = [];
     let clean = 0;
     for (const d of diffs) {
-      if (typeof d.input !== 'number') { d.control = 'not replayable'; continue; }
+      // (lane m-speed) a search or world witness is replayed through what it was run with: the recipe from its draw and the
+      // world's answers as they were given (replayOf); without them it stays not replayable. LEAN_BREAK=witness-replay-search: none is replayed, as before
+      const rp = typeof d.input === 'number' ? null : !broken('witness-replay-search') && replayOf.get(JSON.stringify(d.input));
+      if (typeof d.input !== 'number' && !rp) { d.control = 'not replayable'; continue; }
+      const from = rp ? rp.recipe.from : d.input;
       if (clean >= 3 && !noLine(d)) { d.control = 'unchecked'; continue; }
       const runs = [];
       // the replays run only when the unit's bound leaves two runs of this input (its draw's CPU): a control the bound would
       // cut is named, not run (n8n#42349~h2: input 5 costs 56 s of a 120 s unit). LEAN_BREAK=gate-costliest: always run
-      if (!broken('gate-costliest') && unitMsAll - boundNow() < 2 * (drawCost.get(d.input) ?? drawMax)) { d.control = 'inconclusive'; d.controlWhy = `the unit's bound leaves no time for two replays of this input (${Math.round((drawCost.get(d.input) ?? drawMax) / 1000)} s of CPU each)`; continue; }
+      if (!broken('gate-costliest') && unitMsAll - boundNow() < 2 * (drawCost.get(from) ?? drawMax)) { d.control = 'inconclusive'; d.controlWhy = `the unit's bound leaves no time for two replays of this input (${Math.round((drawCost.get(from) ?? drawMax) / 1000)} s of CPU each)`; continue; }
       harnessAsk = null; // a stop an earlier input left (the run's harnessAsk) is not this replay's: each replay reads its own
-      for (let k = 0; k < 2; k++) { const s = await mountSides(d.input, null, null, undefined, true); if (harnessAsk) break; runs.push(await observeBoth(s, false)); }
+      for (let k = 0; k < 2; k++) { const s = await mountSides(from, rp ? rp.recipe : null, rp ? rp.world : null, undefined, true); if (harnessAsk) break; runs.push(await observeBoth(s, false)); }
       if (harnessAsk || runs.length < 2) { d.controlWhy = String(harnessAsk ?? 'fewer than two replays').slice(0, 300); harnessAsk = was; d.control = 'inconclusive'; continue; }
       const differs = ['parent', 'candidate'].filter((nm, x) => JSON.stringify(runs[0][x]) !== JSON.stringify(runs[1][x]));
       harnessAsk = was;
