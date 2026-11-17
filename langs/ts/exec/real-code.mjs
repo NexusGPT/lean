@@ -57,15 +57,15 @@ function declaredAbove(fromAbs, name) {
 function workspaceCode(pdir, sub) {
   const m = readJson(path.join(pdir, 'package.json')); if (!m) return null;
   const ex = m.exports;
-  let ts = null;
+  let picks = null; // the manifest targets tried in order (not common.mjs ts, which this module imports)
   if (ex !== undefined && ex !== null) {
-    if (typeof ex === 'string' || Array.isArray(ex)) ts = sub === '.' ? targets(ex) : null;
-    else if (Object.keys(ex).some((k) => k.startsWith('.'))) ts = Object.hasOwn(ex, sub) ? targets(ex[sub]) : null;
-    else ts = sub === '.' ? targets(ex) : null;
-    if (!ts) return null; // an exports map that does not name the subpath: Node refuses it
-  } else if (sub === '.') ts = [m.source, m.types, m.typings, m.module, m.main, 'index.js'].filter((x) => typeof x === 'string');
+    if (typeof ex === 'string' || Array.isArray(ex)) picks = sub === '.' ? targets(ex) : null;
+    else if (Object.keys(ex).some((k) => k.startsWith('.'))) picks = Object.hasOwn(ex, sub) ? targets(ex[sub]) : null;
+    else picks = sub === '.' ? targets(ex) : null;
+    if (!picks) return null; // an exports map that does not name the subpath: Node refuses it
+  } else if (sub === '.') picks = [m.source, m.types, m.typings, m.module, m.main, 'index.js'].filter((x) => typeof x === 'string');
   else { const c = codeOf(path.resolve(pdir, sub)); return c && within(pdir, c.file) && !installed(c.file) ? { file: c.file, via: 'subpath' } : null; }
-  for (const t of ts) {
+  for (const t of picks) {
     const abs = path.resolve(pdir, t); if (!within(pdir, abs) || installed(abs)) continue;
     const c = codeOf(abs); if (c) return { file: c.file, via: 'manifest' };
   }
