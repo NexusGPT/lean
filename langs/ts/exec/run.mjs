@@ -767,6 +767,30 @@ const ALLOCATION_GUARD = `(() => { const stop = globalThis.__leanAllocationStop,
 // is the same for every run). Each context's guard leaves a method already holding the mark as it is, and still wraps
 // its own intrinsics (ArrayBuffer, the typed arrays), which die with it. LEAN_BREAK=allocation-guard-once: each context
 // wraps them again, as before
+// (lane m-speed, design/lean-throw.md) an exception born in lean's own code, shown as the unit's behaviour, is a false
+// difference: lean's TypeScript checker crashed inside vendor/typescript while it typed a platform class's members
+// (platform_extends' label: "Cannot read properties of undefined (reading 'flags')" at getSymbolLinks, 4 of 100 runs),
+// and the sandbox handed the crash to the parent as its outcome. leanRaised(e): e was not built by the program
+// (programBuilt: the unit's own Error constructors and lean's seeded faults are), and the frame where it was raised
+// is lean's own source (langs/ts, not its tests' pairs) and is either vendored code (vendor/: no stand-in of lean's
+// lives there) or a line of lean's that holds no `throw`: the engine raised it (a property of undefined, a call of a
+// non-function) where lean's code meant none. A stand-in that throws by design does so with a `throw` on that line
+// (platform.mjs 'Illegal constructor', fetch.mjs 'Body has already been consumed') and stays the unit's outcome.
+// LEAN_BREAK=lean-throw-harness: every such exception is the unit's outcome, as before
+const LEAN_TS_DIR = path.resolve(decodeURIComponent(new URL('.', import.meta.url).pathname), '..') + path.sep;
+const leanLines = new Map();
+const frameOf = (e) => { const m = /(?:^|[\s(,])((?:file:\/\/)?\/[^():,\s]+):(\d+):(\d+)/m.exec(String(e?.stack ?? '')); return m ? { file: decodeURIComponent(m[1].replace(/^file:\/\//, '')), line: Number(m[2]), text: `${m[1].split('/').slice(-3).join('/')}:${m[2]}:${m[3]}` } : null; }; // the first located frame, in V8's form (one frame a line) or lean's rewritten one (frames joined by commas)
+export function leanRaised(e) {
+  if (broken('lean-throw-harness') || !e || typeof e !== 'object' || !(e instanceof Error || Object.prototype.toString.call(e) === '[object Error]') || programBuilt.has(e)) return null;
+  const f = frameOf(e); if (!f || !f.file.startsWith(LEAN_TS_DIR) || f.file.startsWith(LEAN_TS_DIR + 'tests' + path.sep)) return null;
+  if (!f.file.startsWith(LEAN_TS_DIR + 'vendor' + path.sep)) {
+    let lines = leanLines.get(f.file); if (!lines) { try { lines = fs.readFileSync(f.file, 'utf8').split('\n'); } catch { lines = []; } leanLines.set(f.file, lines); }
+    if (/\bthrow\b/.test(String(lines[f.line - 1] ?? 'throw').replace(/\/\/.*$/, ''))) return null; // a stand-in's throw by design (the line's code, its comment left out)
+  }
+  return `lean's own code threw ${e.name}: ${String(e.message).slice(0, 160)} (${f.text.slice(0, 160)})`;
+}
+export const leanCrashForTests = (o) => o.flags; // the engine raises here: a property of undefined
+export const leanThrowForTests = () => { throw new TypeError('a stand-in throws on purpose'); };
 const ALLOCATION_MARK = Symbol.for('lean.allocationGuard');
 const allocationStop = (what, n) => { throw new BudgetError(`an allocation of ${n} by ${what}, past the bound of ${ALLOCATION_BOUND}`); };
 let hostGuarded = false;
@@ -2069,6 +2093,7 @@ async function observeWindow(side, spec, args, ms) {
     if (e instanceof RenderLoop) return { harness: e.message }; // ASK:render-loop: React would throw or never settle
     if (e instanceof CallTimeout) { callTimedOut(); return { harness: 'timeout', at: `timed out at ${stoppedAt(env)}` }; }
     if (e && (e instanceof RangeError || e.name === 'RangeError') && /call stack/i.test(String(e.message))) return { harness: 'stack overflow' }; // whichever realm threw it: the host's (a fake, a patched intrinsic) or the sandbox's (the unit's own recursion)
+    { const lean = leanRaised(e); if (lean) return { harness: lean }; } // (lane m-speed, design/lean-throw.md) lean's own crash is never the unit's outcome
     outcomeSite = env.siteState?.completed ?? env.siteState?.current?.site ?? null;
     outcome = { threw: render(e) }; thrownValue = e;
     if (returnedPromise) outcome.promise = returnedPromise;
