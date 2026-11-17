@@ -3,6 +3,6 @@
  "candidateOnly": [
   { "file": "candidate.ts", "unit": "selectOf", "verdict": "NEW", "project": true, "records": [ { "kind": "new:proposed-test", "dialect": "vitest", "check": { "failed": 0, "world": 0 } } ] },
   { "file": "candidate.ts", "unit": "limitOf", "verdict": "NEW", "project": true, "records": [ { "kind": "new:proposed-test", "dialect": "vitest", "check": { "failed": 0, "world": 0 } } ] },
-  { "file": "stamps.ts", "unit": "stampsWith", "verdict": "NEW", "project": true, "records": [ { "kind": "new:coverage", "reason": "a host global binding `STAMPS` is read without a trap" } ], "absent": [ "new:proposed-test" ] }
+  { "file": "stamps.ts", "unit": "stampsWith", "orObserved": true, "verdict": "NEW", "project": true, "records": [ { "kind": "new:coverage", "reason": "a host global binding `STAMPS` is read without a trap" } ], "absent": [ "new:proposed-test" ] }
  ]
 }

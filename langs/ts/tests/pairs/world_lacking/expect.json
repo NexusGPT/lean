@@ -3,7 +3,7 @@
  "candidateOnly": [
   { "file": "candidate.ts", "unit": "label", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "check": { "failed": 0, "world": 0 } }, { "kind": "new:world" }] },
   { "file": "candidate.ts", "unit": "width", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "vi.mock(\"measure-kit\"", "check": { "failed": 0, "world": 0 } }] },
-  { "file": "candidate.ts", "unit": "buildTag", "verdict": "NEW", "project": true, "records": [{ "kind": "new:coverage", "phase": "test", "reason": "a generated module binding `BUILD_ID` is read without a trap" }], "absent": ["new:proposed-test"] },
-  { "file": "candidate.ts", "unit": "bannerFor", "verdict": "NEW", "project": true, "records": [{ "kind": "new:coverage", "phase": "draw", "reason": "an asset module binding `banner` is read without a trap" }], "absent": ["new:proposed-test"] }
+  { "file": "candidate.ts", "unit": "buildTag", "orObserved": true, "verdict": "NEW", "project": true, "records": [{ "kind": "new:coverage", "phase": "test", "reason": "a generated module binding `BUILD_ID` is read without a trap" }], "absent": ["new:proposed-test"] },
+  { "file": "candidate.ts", "unit": "bannerFor", "orObserved": true, "verdict": "NEW", "project": true, "records": [{ "kind": "new:coverage", "phase": "draw", "reason": "an asset module binding `banner` is read without a trap" }], "absent": ["new:proposed-test"] }
  ]
 }

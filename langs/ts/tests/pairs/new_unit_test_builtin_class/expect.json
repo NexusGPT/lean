@@ -59,7 +59,7 @@
   },
   {
    "file": "debug.ts",
-   "unit": "traced",
+   "unit": "traced", "orObserved": true,
    "verdict": "NEW",
    "project": true,
    "records": [

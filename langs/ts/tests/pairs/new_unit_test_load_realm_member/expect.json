@@ -2,6 +2,6 @@
  "why": "A member of a host global the sandbox hands on from the realm untouched is no value of the world (design/w9dr-realm-members.md): the sandbox's Math answers `random` alone and its Date answers the clock (`now`, a construction, a call), so Math.PI, Math.floor and Date.UTC are the language's own. A module constant made from them at load (table.js `steps`, `epochDay`, a JavaScript file read whole because its node is a Proxy, read by top-level loops at load) is the program's own value: the unit reaching it (scaled) is proposed a test, with no `host global` binding in any reason. A constant drawn from Math.random at load (jitter.js `seeds`) holds the world's answer and keeps its refusal (seeded), named as a host global binding. The record's own checks are tests/new-unit-test.mjs.",
  "candidateOnly": [
   { "file": "candidate.ts", "unit": "scaled", "verdict": "NEW", "project": true, "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "check": { "failed": 0, "world": 0 } }], "absent": ["new:coverage"] },
-  { "file": "candidate.ts", "unit": "seeded", "verdict": "NEW", "project": true, "records": [{ "kind": "new:coverage", "phase": "draw", "reason": "a host global binding `seeds` is read without a trap (jitter.js:6)" }], "absent": ["new:proposed-test"] }
+  { "file": "candidate.ts", "unit": "seeded", "orObserved": true, "verdict": "NEW", "project": true, "records": [{ "kind": "new:coverage", "phase": "draw", "reason": "a host global binding `seeds` is read without a trap (jitter.js:6)" }], "absent": ["new:proposed-test"] }
  ]
 }
