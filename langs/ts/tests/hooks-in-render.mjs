@@ -5,7 +5,8 @@
 // 2. observedText with inRender calls the unit through `rendered` (a probe component, react-dom/server).
 // 3. the text runs under node --test against a real react + react-dom (LEAN_REACT_MODULES: a node_modules holding both;
 //    the check is skipped, and says so, when none is given or found): the component and the hook return inside the render;
-//    the plain call throws on every input, so the test without the render fails.
+//    the plain call throws on every input, so the test without the render is no observation: the case is skipped with
+//    the note `lean: no observation:` (the lead, 17 Nov), never passed.
 //   node tests/hooks-in-render.mjs           passes
 //   node tests/hooks-in-render.mjs --break   LEAN_BREAK=hooks-in-render: parts 1 and 3 fail, exit 1
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { spawnSync } from 'node:child_process';
@@ -49,11 +50,11 @@ else {
     const t = observedText({ unit, binding: unit, importFrom: './unit.mjs', dialect: 'node:test', cases: [{ i: 0, args: unit === 'Banner' ? [{ label: 'a' }] : ['ab'], outcome: { threw: { $error: 'TypeError' } } }], inRender: inRender && hookCaller(path.join(dir, 'unit.jsx'), unit) });
     fs.writeFileSync(path.join(dir, 'x.test.mjs'), t.text);
     const r = spawnSync(process.execPath, ['--test', 'x.test.mjs'], { cwd: dir, encoding: 'utf8', timeout: 60000 });
-    return r.status;
+    return { status: r.status, out: r.stdout + r.stderr };
   };
-  ok(run('Banner', true) === 0, 'a component observed inside a render: the test passes in node --test');
-  ok(run('useLabel', true) === 0, 'a custom hook observed inside a render: the test passes in node --test');
-  ok(run('Banner', false) !== 0, 'the plain call of the component: the test fails (it throws on every input)');
+  ok(run('Banner', true).status === 0, 'a component observed inside a render: the test passes in node --test');
+  ok(run('useLabel', true).status === 0, 'a custom hook observed inside a render: the test passes in node --test');
+  { const r = run('Banner', false); ok(r.status === 0 && /# (?:SKIP )?lean: no observation:/.test(r.out) && /(?:ℹ|#) pass 0/.test(r.out) && /(?:ℹ|#) skipped 1/.test(r.out), `the plain call of the component throws on every input: no observation, the case skipped with the note, none passed (exit ${r.status})`); }
 }
 fs.rmSync(dir, { recursive: true, force: true });
 if (failed) { console.log(`hooks-in-render: ${failed} of ${checks} check(s) failed`); process.exit(1); }

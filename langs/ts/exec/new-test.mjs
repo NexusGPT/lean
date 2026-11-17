@@ -3013,14 +3013,27 @@ export function observedText({ unit, binding, defaultExport = false, importFrom,
   const some = expectStyle ? "expect(first.some((o) => 'returned' in o)).toBe(true);" : "assert.ok(first.some((o) => 'returned' in o));";
   const held = [...loadPreamble(globals, dialect, importFrom, typed), ...((dialect === 'vitest' || dialect === 'jest') && !broken('runner-lacks') ? [...(lacking ?? new Map())].sort(([a], [b]) => (a < b ? -1 : 1)).map(([spec, names]) => handleStub(spec, names, new Set(), dialect === 'jest' ? 'jest' : 'vi', typed, false, [], true)) : [])]; // (lane q-runner, design/global-object-names.md) `globals`: the global object's browser names the load reads, set first
   const vias = [{ binding, defaultExport }], head = held.length ? d.head.replace(SPY[dialect].from, SPY[dialect].to) : d.head;
+  // (lane r3-no-observation, the lead's wording) when every observed call throws in the repository's runner, there is no
+  // observation: the case is skipped and says why, with the first thrown value (the next thing to read: why the real
+  // setting refuses what lean's world accepted), never a failed test, so the checker counts no evidence and decides no
+  // file. vitest: the test context's skip with its note; node:test: the context's skip; mocha: this.skip(). jest has no
+  // skip at run time: the case FAILS with the note as its message, so it never counts as a passed test (the lead: lean's
+  // side is safe alone). The note's first words are fixed: `lean: no observation:`. LEAN_BREAK=no-observation: the case fails on "returns on one at least"
+  const noObs = broken('no-observation') ? null : (() => {
+    const note = `\`lean: no observation: every one of the \${first.length} input(s) threw in this runner; the first threw \${JSON.stringify(first[0].threw).slice(0, 300)}\``;
+    const skip = dialect === 'vitest' ? `ctx.skip(${note})` : dialect === 'node:test' ? `t.skip(${note})` : dialect === 'mocha' ? 'this.skip()' : null;
+    return { fn: dialect === 'vitest' ? 'async (ctx) => {' : dialect === 'node:test' ? 'async (t) => {' : dialect === 'mocha' ? 'async function () {' : 'async () => {',
+      lines: [skip ? `    if (!first.some((o) => 'returned' in o)) { console.warn(${note}); ${skip}; return; }` : `    if (!first.some((o) => 'returned' in o)) throw new Error(${note});`] };
+  })();
   const text = [head, ...(held.length ? ['', ...held, dialect === 'jest' ? jestRequire(vias, importFrom) : importLine(vias, importFrom)] : [importLine(vias, importFrom)]), '',
     "// lean chose these inputs; the outcome is the one this repository's runner gives (lean design/observed-in-runner.md)",
     ...OBSERVED_SHAPE, ...(inRender ? [OBSERVED_RENDER] : []),
     'const INPUTS = [', ...[...texts.keys()].map((t) => `  () => ${t},`), '];', '',
     `describe(${JSON.stringify(`${unit}, observed in the repository's runner`)}, () => {`,
-    `  it(${JSON.stringify(`gives the same outcome twice on each of ${texts.size} input(s), and returns on one at least`)}, async () => {`,
+    `  it(${JSON.stringify(`gives the same outcome twice on each of ${texts.size} input(s), and returns on one at least`)}, ${noObs ? noObs.fn : 'async () => {'}`,
     '    const first = [], again = [];',
     `    for (const make of INPUTS) first.push(await seen(() => ${inRender ? `rendered(() => ${binding}(...make()))` : `${binding}(...make())`}));`,
+    ...(noObs ? noObs.lines : []),
     `    for (const make of INPUTS) again.push(await seen(() => ${inRender ? `rendered(() => ${binding}(...make()))` : `${binding}(...make())`}));`,
     `    ${same}`, `    ${some}`, '  });', '});', ''].join('\n');
   return { text, cases: texts.size, inputs: [...texts.values()], ...(held.length ? { packages: [...lacking.keys()].sort() } : {}) };
