@@ -4,17 +4,20 @@ import os from 'node:os';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import vm from 'node:vm';
-import { createRequire, isBuiltin } from 'node:module';
+import { createRequire, createRequire as createRequire_, isBuiltin } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { ts, loadProgram, loadProgramOptions, parseProjectConfig, topLevelFunctions, resolveFrom, fileClassFieldsDefine } from '../common.mjs';
-import { realOfSide, sandbox, pickUnit, observe as observeRun, guardedCall, workerSandbox, workerFlagsFrom, workerEnv, absentOutsideReads, scrubEnv, boundedChild, stderrCause, inUnitRun, worldLeavesOf, holdsChanges, worldEditsOf, askedAtLoad } from './run.mjs';
+import { realOfSide, sandbox, pickUnit, observe as observeRun, guardedCall, workerSandbox, workerFlagsFrom, workerEnv, absentOutsideReads, scrubEnv, boundedChild, stderrCause, inUnitRun, worldLeavesOf, holdsChanges, worldEditsOf, askedAtLoad, runnerProfile } from './run.mjs';
 import { guardSpawn, spawnRefusals } from './sandbox-list.mjs';
 import { Environment, BudgetError, render, programBuilt, escapeEntry, BEHAVIOURAL, enterWorld, worldDeadline } from './fake.mjs';
 import { platformAnswered, platformMember } from './fakes/web/platform.mjs';
 import { memberStub, isWorldGlobal, trapAnswered, freeNameAnswered, globalKind, lackingKind, lackingAnswered, installedAt, moduleKind, quietModule, LOADER_NAMES, BUILTIN_MODELLED, wrapperPrelude, noteWorld, worldRows, mergeWorldRows, registerSandbox, pathKind, assetModule, ignoredOutput, generatedOutput, installedPath, realmMember } from './world.mjs'; // (lane w9cs) one model of a value from the outside world (design/w9cs-world-model.md)
 import { linkPure, linkedItself, pureMember, ownNames } from './fakes/pure.mjs'; // (lane hs-builtin-class) the builtins of Node that touch no world, member by member
+import { realCodeOf } from './real-code.mjs'; // (lane m-hard-ask, design/real-or-fake.md) the real code of an edge, in a second attempt
+import { identityReads, resetIdentityReads } from './fakes/process.mjs';
+import { installedModule, realGraph } from './fakes/lib/installed.mjs'; // (lane m-hard-ask, design/new-unit-installed.md) the install's own reading of a package
 import { projectRootOf } from './fakes/fs.mjs'; // (lane hs-load-files) the repository a load reads its own files from
 import { bootstrapGlobal, definingFile } from './repo-map.mjs'; // (lane w9cp) a global the repository declares and one pure file of it defines
 import { admitted, member, mismatch, declaration, declaredThrow, edgePlan, edgeInput, refusalAt, freshInput, standInShape } from './declared.mjs';
@@ -207,6 +210,77 @@ let activeReading = null, lastEnvironment = null;
 let activeSide = null;
 const sideOf = (abs) => { const real = realOfSide(abs); return real ? { real, copy: abs } : null; };
 // source paths use TypeScript resolution; Node supplies errors for unresolved runtime specifiers
+// whether a folder above `from` holds an install (node_modules) and the source file `file` (resolveModule's workspace link)
+// (lane m-hard-ask) the workspace sources this load linked (resolveModule), and the specifiers whose source a load could
+// not evaluate: one that throws at evaluation (its code meets a fake: a plugin that patches a real package's prototype)
+// is the recording fake again, as before the rule, on the next pass and for every later load of this process
+const linkedUsed = new Map(), linkedRefused = new Set();
+// (lane m-hard-ask, design/real-or-fake.md, the keep) why a linked specifier was kept lean's handle, and the realCodeOf
+// route of each real edge taken
+const linkedKept = new Map(), realVia = new Map();
+const keptReason = (error, sp) => { const e = error && error.original ? error.original : error; let first = ''; try { first = String(e?.message ?? e).split('\n')[0].slice(0, 200); } catch { first = 'an error'; } const dir = linkedUsed.get(sp) ?? ''; return /[\\/]node_modules[\\/]/.test(dir) ? `the installed package throws at load: ${first}` : `the repository's own code throws at load: ${first}`; };
+// (lane m-hard-ask, design/new-unit-installed.md) the host globals that only compute are the runtime's own, not world
+// handles: the names come from the Node release in use (globalThis's own names), minus those already in the sandbox's
+// context and minus the ones that reach outside or are not repeatable, which stay as they are (lean's model or its
+// handle). Each exclusion, with its reason:
+const HOST_GLOBALS_OUT = new Map([
+  ['fetch', 'the network'], ['WebSocket', 'the network'], ['XMLHttpRequest', 'the network'], ['EventSource', 'the network'],
+  ['Request', 'the network (a fetch request)'], ['Response', 'the network (a fetch response)'], ['Headers', 'the network (fetch)'], ['FormData', 'the network (fetch)'],
+  ['process', 'the process and its environment'], ['global', 'the process: Node\'s name for the global object'], ['globalThis', 'the global object itself'],
+  ['setTimeout', 'clocks and timers'], ['setInterval', 'clocks and timers'], ['setImmediate', 'clocks and timers'], ['clearTimeout', 'clocks and timers'], ['clearInterval', 'clocks and timers'], ['clearImmediate', 'clocks and timers'],
+  ['performance', 'a clock'], ['Performance', 'a clock'], ['PerformanceEntry', 'a clock'], ['PerformanceMark', 'a clock'], ['PerformanceMeasure', 'a clock'], ['PerformanceObserver', 'a clock'], ['PerformanceObserverEntryList', 'a clock'], ['PerformanceResourceTiming', 'a clock'],
+  ['crypto', 'randomness and keys'], ['Crypto', 'randomness and keys'], ['CryptoKey', 'keys'], ['SubtleCrypto', 'keys'],
+  ['navigator', 'the host'], ['Navigator', 'the host'], ['console', 'lean models it'],
+  ['MessageChannel', 'another port or thread'], ['MessagePort', 'another port or thread'], ['BroadcastChannel', 'another thread'], ['Worker', 'another thread'],
+  ['localStorage', 'storage'], ['sessionStorage', 'storage'], ['Storage', 'storage'],
+  ['require', 'the module system'], ['module', 'the module system'], ['exports', 'the module system'], ['__filename', 'the module system'], ['__dirname', 'the module system'],
+]);
+// the excluded names a package's load would reach the outside through (the network, randomness and keys, a clock, the
+// host, storage, another thread): one named in its module's top-level code, outside any function, keeps the package a
+// fake; inside a function it is a request of lean's world when the unit calls it, as any other. Timers, process and
+// console are lean's models at load and do not refuse
+const OUTSIDE_AT_LOAD = new Set([...HOST_GLOBALS_OUT.keys()].filter((n) => !['process', 'global', 'globalThis', 'console', 'require', 'module', 'exports', '__filename', '__dirname'].includes(n) && !/^(?:set|clear)(?:Timeout|Interval|Immediate)$/.test(n)));
+function outsideAtLoad(text, file) {
+  let sf; try { sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS); } catch { return null; }
+  let hit = null;
+  const visit = (n) => {
+    if (hit || ts.isFunctionLike(n)) return;
+    if (ts.isIdentifier(n) && OUTSIDE_AT_LOAD.has(n.text)) { const p = n.parent; const named = p && ((ts.isPropertyAccessExpression(p) && p.name === n) || (ts.isPropertyAssignment(p) && p.name === n) || ((ts.isVariableDeclaration(p) || ts.isParameter(p) || ts.isImportSpecifier(p) || ts.isBindingElement(p)) && p.name === n)); if (!named) { hit = n.text; return; } }
+    ts.forEachChild(n, visit);
+  };
+  ts.forEachChild(sf, visit);
+  return hit;
+}
+let computingNames = null;
+function computingGlobals(ctx) {
+  let g; try { g = vm.runInContext('globalThis', ctx); } catch { return; }
+  let have; try { have = new Set(vm.runInContext('Object.getOwnPropertyNames(globalThis)', ctx)); } catch { have = new Set(); }
+  computingNames ??= Object.getOwnPropertyNames(globalThis).filter((n) => !HOST_GLOBALS_OUT.has(n) && !n.startsWith('on') && !n.startsWith('__') && /^[A-Za-z_$][\w$]*$/.test(n));
+  for (const n of computingNames) { if (have.has(n)) continue; let v; try { v = globalThis[n]; } catch { continue; } if (v === undefined) continue; try { g[n] = v; } catch { /* a name the context refuses */ } }
+}
+const installedMisses = new Set();
+const esmTexts = new Map(), esmCode = new Map(); // (m-hard-ask) an installed ES file's text and compiled code, per process (installedEsm) // (m-hard-ask) a package the install does not admit, per package folder: asked once per run // specifier -> the package folder its linked code lives in
+const packageDirOf = (file) => { for (let d = path.dirname(path.resolve(file)); ; d = path.dirname(d)) { if (fs.existsSync(path.join(d, 'package.json'))) return d; if (path.dirname(d) === d) return path.dirname(path.resolve(file)); } };
+// (lane m-hard-ask) the linked specifiers to refuse after a load failed: those whose package folder a frame of the error's
+// stack names, innermost first (the module that threw: an installed package reading a global the sandbox lacks); every
+// one when no frame names any, as before
+function refusedBy(error) {
+  const e = error && error.original ? error.original : error;
+  let stack = ''; try { stack = String(e?.stack ?? ''); } catch { stack = ''; }
+  const frames = stack.split('\n').slice(1);
+  for (const line of frames) for (const [sp, dir] of linkedUsed) if (dir && (line.includes(dir + path.sep) || line.includes(pathToFileURL(dir).href + '/'))) return [sp];
+  // a frame inside an install (a package the linked one imports threw): the installed packages, not the workspace sources
+  const installed = [...linkedUsed].filter(([, dir]) => /[\\/]node_modules[\\/]/.test(dir)).map(([sp]) => sp);
+  if (installed.length && frames.some((l) => /[\\/]node_modules[\\/]/.test(l))) return installed;
+  return [...linkedUsed.keys()];
+}
+function linkedSource(from, file) {
+  const target = path.resolve(file);
+  for (let dir = path.dirname(path.resolve(from)); ; dir = path.dirname(dir)) {
+    if (fs.existsSync(path.join(dir, 'node_modules')) && target.startsWith(dir + path.sep)) return true;
+    if (path.dirname(dir) === dir) return false;
+  }
+}
 function resolveModule(specifier, from, options) {
   const aliased = activeReading ? configAlias(activeReading, specifier) : null;
   if (aliased?.file) return { file: aliased.file };
@@ -227,6 +301,21 @@ function resolveModule(specifier, from, options) {
   // pull requests): of 693 new units with no proposed test, 310 asked a third-party package, and the packages most asked are the
   // repository's own (@n8n/utils 259 requests, @cline/shared 102, n8n-workflow 98, @n8n/di 91, @n8n/api-types 91, @n8n/errors 61).
   // The repository's runner loads the same source, so a test needs no stub of it. LEAN_BREAK=lead-workspace-run: a fake, as before
+  // (lane m-hard-ask, design/new-unit-installed.md) on the new-unit path, under the switch new-unit-installed: a bare
+  // specifier the project's resolution names a source file of the repository for (a workspace package linked into
+  // node_modules, a path alias onto a package's source) is that file, when a folder above the importing file holds both an
+  // install (a node_modules) and the source: the package manager's link, so the runner loads the same source. The compiler
+  // marks such a link external when it reads it through node_modules, and the nearest project folder of a workspace
+  // member holds no node_modules of its own: the rule below misses both. LEAN_BREAK=new-unit-installed: as before
+  // (lane m-hard-ask, design/real-or-fake.md) in a second attempt each bare edge takes the repository's real code where
+  // realCodeOf names a file of it (the runner's own map first, then the manifest, a subpath, a declaration's JavaScript):
+  // a linked module, so a throw at its load keeps it lean's handle (refusedBy), its reason named on the record (new:kept)
+  if (realGraph() && !specifier.startsWith('.') && !path.isAbsolute(specifier) && !isBuiltin(specifier) && linkedRefused.has(specifier)) return { external: specifier }; // the keep: it stays lean's handle
+  if (realGraph() && !specifier.startsWith('.') && !path.isAbsolute(specifier) && !isBuiltin(specifier) && !linkedRefused.has(specifier)) {
+    let rc = null; try { rc = realCodeOf(specifier, from, { ...(activeReading ? { reading: activeReading } : {}), root: projectRootOf(from) ?? null }); } catch { rc = null; }
+    if (rc?.file && !/[\\/]node_modules[\\/]/.test(rc.file) && fs.existsSync(rc.file) && path.resolve(rc.file) !== path.resolve(from)) { linkedUsed.set(specifier, packageDirOf(rc.file)); realVia.set(specifier, rc.via); return { file: rc.file }; }
+  }
+  if (realGraph() && found && !specifier.startsWith('.') && !path.isAbsolute(specifier) && !/[\\/]node_modules[\\/]/.test(found.resolvedFileName) && !/\.d\.[mc]?ts$/.test(found.resolvedFileName) && fs.existsSync(found.resolvedFileName) && !linkedRefused.has(specifier) && linkedSource(from, found.resolvedFileName)) { linkedUsed.set(specifier, packageDirOf(found.resolvedFileName)); return { file: found.resolvedFileName }; }
   if (!broken('lead-workspace-run') && found && !found.isExternalLibraryImport && !specifier.startsWith('.') && !path.isAbsolute(specifier)
     && !/[\\/]node_modules[\\/]/.test(found.resolvedFileName) && !/\.d\.[mc]?ts$/.test(found.resolvedFileName) && fs.existsSync(found.resolvedFileName)) {
     // the file the project's own resolution names (a workspace entry, a tsconfig path onto a package's source: n8n-workflow -> packages/workflow/src/index.ts,
@@ -517,7 +606,7 @@ export function handedDraws(env, handedParams, { standIns = false } = {}) {
     while (queue.length) {
       const [v, at, holder] = queue.shift();
       if (v === fn) return { route: at, holder };
-      if (!v || typeof v !== 'object' || v.__isFake || seen.has(v) || at.length - base.length > 6 || seen.size > 2000) continue;
+      if (!v || typeof v !== 'object' || v.__isFake || seen.has(v) || packageValue(v) || at.length - base.length > 6 || seen.size > 2000) continue;
       seen.add(v);
       if (Array.isArray(v)) { v.forEach((x, i) => queue.push([x, [...at, i], v])); continue; }
       let keys; try { keys = Object.keys(v); } catch { continue; }
@@ -530,6 +619,31 @@ export function handedDraws(env, handedParams, { standIns = false } = {}) {
   env.handedAt = (fn) => { const r = locate(fn); return r ? { params: handedParams(r.route, fn), holder: r.holder } : null; }; // (lane hs-fn-drive) the function itself: a route typed Function or any reads its declaration by it
   env.driveResults = new Map(); // (lane hs-builder-callbacks) per driven function, whether each call's value holds a class instance (drivesOf `instances`)
   env.handedResult = (fn, value) => { const list = env.driveResults.get(fn) ?? []; list.push(holdsInstance(value)); env.driveResults.set(fn, list); const r = routes.get(fn); if (r && value && (typeof value === 'object' || typeof value === 'function')) results.push({ value, route: [...r.route, HANDED_CALL] }); };
+}
+// (lane m-hard-ask, design/new-unit-installed.md, the record rule) an admitted package's value is the package's: the
+// route search of a handed-out function (handedDraws `find`) does not walk into it. A value is the package's when its
+// prototype chain holds the prototype of a function the package exported (its own export, or a member of an exported
+// object, two levels deep, read as a consumer reads it: a re-export's getter included): a class's instance, a builder's product. A package that gives each instance its own bound
+// methods made every drive's route search walk the whole graph of the outcome and of every earlier drive's result
+// (drives x results x nodes: 1.06 billion queue steps on one unit). A plain object the package returns is not marked
+// and is walked as before. LEAN_BREAK=new-unit-installed: no package is admitted, so nothing is marked
+const packageProtos = new WeakSet(); let packageMarked = false;
+function notePackageClasses(value) {
+  const seen = new Set();
+  const visit = (v, depth) => {
+    if (!v || (typeof v !== 'object' && typeof v !== 'function') || seen.has(v) || depth > 2 || seen.size > 5000) return;
+    seen.add(v);
+    if (typeof v === 'function') { let p = null; try { p = Object.hasOwn(v, 'prototype') ? v.prototype : null; } catch { p = null; } if (p && typeof p === 'object') { packageProtos.add(p); packageMarked = true; } }
+    let keys; try { keys = Object.keys(v); } catch { return; }
+    for (const k of keys) { let x; try { x = v[k]; } catch { continue; } visit(x, depth + 1); } // an export's own enumerable members, a re-export's getter included (a compiled `export *` is one)
+  };
+  visit(value, 0);
+}
+function packageValue(v) {
+  if (!packageMarked) return false;
+  let p; try { p = Object.getPrototypeOf(v); } catch { return false; }
+  for (let i = 0; p && i < 16; i++) { if (packageProtos.has(p)) return true; try { p = Object.getPrototypeOf(p); } catch { return false; } }
+  return false;
 }
 const STAND_IN_PROBE = Object.freeze({ __isFake: true });
 const standInOnly = (sp) => !!sp && member(sp, STAND_IN_PROBE, {}, { side: 'input', standIn: true }) === 'yes' && member(sp, STAND_IN_PROBE, {}, { side: 'input' }) !== 'yes';
@@ -748,7 +862,8 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
 async function loadCandidateMarked(file, env, options, ms, sources = new Map(), extra = {}) {
   if (fileGlobals && !extra.globals && path.resolve(file) === fileGlobals.file) extra = { ...extra, globals: fileGlobals.globals };
   const host = sandbox(env, path.dirname(file));
-  if (!broken('env-unset-at-load')) env.envUnsetAbsent = true; // (design/program-facts.md) a variable no test configuration defines is unset at load (fakes/process.mjs)
+  if (realGraph()) computingGlobals(host.ctx); // (m-hard-ask) the runtime's own computing globals
+  if (!broken('env-unset-at-load')) env.envUnsetAbsent = true; // (m-hard-ask) a variable no test configuration defines is unset (fakes/process.mjs)
   activeSide = sideOf(path.resolve(file)); // (lane w9g11) the entry's side, for every link of this load
   env.projectRoot ??= projectRootOf(file); // (lane hs-load-files, design/hs-load-files.md) the repository whose files a load reads as they are (fakes/fs.mjs)
   // (lane w9cy) the environment of the unit's package, set up before its module links: the kind's host objects, the
@@ -773,6 +888,128 @@ async function loadCandidateMarked(file, env, options, ms, sources = new Map(), 
   const links = new Map(); // (lane w9cq) each package lean linked: the names its importers bind from it (a module stub exports them)
   const kinds = new Map(); // (lane w9cs) each module lean faked: its provenance kind (world.mjs moduleKind, lackingKind)
   extra.onReset?.(() => { for (const k of [...cache.keys()]) if (k !== path.resolve(file)) cache.delete(k); }); // (lane w9bg) a test's `vi.resetModules()`: every module but the test's own evaluates afresh when next imported
+  // (lane m-hard-ask, design/new-unit-installed.md) a declared package the repository installed is its own code on the
+  // new-unit path: fakes/lib/installed.mjs installedModule, under its own admission (the install resolves from the unit's
+  // package to a file under node_modules, every file the load reaches is CommonJS, no native addon, no package of the
+  // rendering protocol, within its caps, a load that does not throw; every core module the package requires is lean's
+  // world but those that only compute). The pair path keeps that reading behind LEAN_INSTALLED_PACKAGES (a package call
+  // there leaves the compared trace); a new unit has no parent to compare, so its run reads the install whenever the
+  // install admits the package. A package so loaded is no fake (realNames, never fakeNames): the reach reads its bindings
+  // as the package's own values, and the writer stubs no module for it (the test imports the real package).
+  // LEAN_BREAK=new-unit-installed: every declared package is the recording fake, as before
+  const realNames = new Set();
+  // (design/new-unit-installed.md) the package is resolved from the importing file's own package folder (the nearest
+  // folder above it with a package.json), as Node resolves it: an import inside a workspace
+  // package's source finds that package's dependencies, not only the unit's package's
+  const ownRoot = (from) => { if (!from || typeof from !== 'string' || !path.isAbsolute(from)) return env.packageRoot; for (let dir = path.dirname(path.resolve(from)); ; dir = path.dirname(dir)) { if (fs.existsSync(path.join(dir, 'package.json'))) return dir; if (path.dirname(dir) === dir) return env.packageRoot; } };
+  function installedReal(specifier, names, from = null) {
+    if (!realGraph() || loaderModel(specifier) || !env.ctx || !env.packageRoot) return null;
+    const missKey = `${specifier}\0${ownRoot(from)}`; if (installedMisses.has(missKey)) return null; // asked once per package folder in the run
+    const was = process.env.LEAN_INSTALLED_PACKAGES, rootWas = env.packageRoot;
+    let value = null;
+    try { process.env.LEAN_INSTALLED_PACKAGES = '1'; env.packageRoot = ownRoot(from); value = installedModule(env, specifier); } finally { env.packageRoot = rootWas; if (was === undefined) delete process.env.LEAN_INSTALLED_PACKAGES; else process.env.LEAN_INSTALLED_PACKAGES = was; }
+    if (value === null || value === undefined) { installedMisses.add(missKey); return null; }
+    realNames.add(specifier); kinds.set(specifier, 'installed'); notePackageClasses(value);
+    noteWorld(env, 'package', specifier, 'load', 'installed');
+    const def = value && typeof value === 'object' && value.__esModule && 'default' in value ? value.default : value;
+    let own = []; try { own = value && (typeof value === 'object' || typeof value === 'function') ? Object.keys(value).filter((k) => /^[A-Za-z_$][\w$]*$/.test(k)) : []; } catch { own = []; }
+    const keys = [...new Set(['default', ...names, ...own])];
+    const syn = new vm.SyntheticModule(keys, function () { for (const key of keys) this.setExport(key, key === 'default' ? def : value?.[key]); }, { context: host.ctx, identifier: specifier });
+    syn.leanValue = value; // what a require of it answers (modelledModule)
+    return syn;
+  }
+  // (lane m-hard-ask, design/new-unit-installed.md) an installed package that is an ES module: its files are linked by the
+  // loader as the repository's own ES modules are (vm.SourceTextModule in this load's context), its specifiers resolved
+  // by the package's exports map with the `import` condition (then `module`, `node`, `default`; `module`, then `main`,
+  // without a map), a CommonJS dependency through installedReal, a computing core module as itself. Admission as for
+  // CommonJS: the file under node_modules, the size caps; a module with top-level await, an import of another core
+  // module, a native addon or an `#imports` specifier refuses the package (its fake, named in `installedEsmRefused`).
+  // A load that throws with such a package linked retries with it a fake (linkedUsed, as a workspace source)
+  const ESM_CONDITIONS = ['import', 'module', 'node', 'default'];
+  const ESM_CORE = new Set(['events', 'util', 'util/types', 'querystring', 'string_decoder', 'assert', 'assert/strict', 'punycode', 'path', 'path/posix', 'url', 'buffer', 'stream', 'stream/web']);
+  const esmModules = new Map();
+  const esmState = { files: 0, bytes: 0 };
+  class EsmRefused extends Error {}
+  const pickExports = (x, depth = 0) => { if (depth > 8 || x == null) return null; if (typeof x === 'string') return x; if (Array.isArray(x)) { for (const y of x) { const r = pickExports(y, depth + 1); if (r) return r; } return null; } if (typeof x === 'object') { for (const c of ESM_CONDITIONS) if (Object.hasOwn(x, c)) { const r = pickExports(x[c], depth + 1); if (r) return r; } } return null; };
+  const withExtension = (f) => { for (const c of [f, `${f}.mjs`, `${f}.js`, path.join(f, 'index.mjs'), path.join(f, 'index.js')]) { try { if (fs.statSync(c).isFile()) return c; } catch { /* not this one */ } } return null; };
+  function resolveInstalled(spec, fromFile) {
+    const m = /^((?:@[^/]+\/)?[^/]+)(?:\/(.*))?$/.exec(spec); if (!m) return null;
+    const [, name, sub] = m;
+    for (let dir = path.dirname(path.resolve(fromFile)); ; dir = path.dirname(dir)) {
+      const pdir = path.join(dir, 'node_modules', name);
+      let pkg = null; try { pkg = JSON.parse(fs.readFileSync(path.join(pdir, 'package.json'), 'utf8')); } catch { pkg = null; }
+      if (pkg) {
+        let rel = null;
+        if (pkg.exports !== undefined) { const ex = typeof pkg.exports === 'string' || Array.isArray(pkg.exports) || !Object.keys(pkg.exports).some((k) => k.startsWith('.')) ? { '.': pkg.exports } : pkg.exports; rel = pickExports(ex[sub ? `./${sub}` : '.']); if (!rel) return null; }
+        else rel = sub ? `./${sub}` : (pkg.module ?? pkg.main ?? './index.js');
+        const f = withExtension(path.resolve(pdir, rel)); if (!f) return null;
+        try { return fs.realpathSync(f); } catch { return f; }
+      }
+      if (path.dirname(dir) === dir) return null;
+    }
+  }
+  const esmFile = (f) => /\.mjs$/.test(f) || (/\.js$/.test(f) && packageType(path.dirname(f)) === 'module');
+  function installedEsm(file) {
+    if (esmModules.has(file)) return esmModules.get(file);
+    if (!/[\\/]node_modules[\\/]/.test(file)) throw new EsmRefused(`${file} is not installed`);
+    const text = esmTexts.get(file) ?? fs.readFileSync(file, 'utf8'); esmTexts.set(file, text); // the install is a fixed input of the run: read once per process
+    esmState.files++; esmState.bytes += text.length;
+    if (esmState.files > 1500 || esmState.bytes > 24 * 1024 * 1024) throw new EsmRefused('the ES module load reaches more than 1500 files or 24 MB');
+    const code = esmCode.get(file); // (m-hard-ask) V8's compiled code of the file from its first load in this process: each load evaluates it in its own context, only the compile is not repeated
+    const mod = new vm.SourceTextModule(text.replace(/^#!.*/, ''), { ...(code ? { cachedData: code } : {}), context: host.ctx, identifier: file, initializeImportMeta(meta) { meta.url = pathToFileURL(file).href; }, importModuleDynamically() { throw new EsmRefused(`a dynamic import in ${path.basename(file)}`); } });
+    if (typeof mod.hasTopLevelAwait === 'function' && mod.hasTopLevelAwait()) throw new EsmRefused(`top-level await in ${path.basename(file)}`);
+    { const at = outsideAtLoad(text, file); if (at) throw new EsmRefused(`it reads ${at} at load (${HOST_GLOBALS_OUT.get(at)})`); }
+    mod.leanInstalledEsm = true;
+    if (!code && !broken('installed-esm-code-cache')) { try { esmCode.set(file, mod.createCachedData()); } catch { /* no cache for this one */ } }
+    esmModules.set(file, mod);
+    return mod;
+  }
+  function linkInstalled(specifier, referencing) {
+    const from = referencing.identifier;
+    if (specifier.startsWith('#')) throw new EsmRefused(`an #imports specifier in ${path.basename(from)}`);
+    if (specifier.startsWith('.') || path.isAbsolute(specifier)) { const f = withExtension(path.resolve(path.dirname(from), specifier)); if (!f) throw new EsmRefused(`${specifier} from ${path.basename(from)} not found`); if (esmFile(f)) return installedEsm(f); throw new EsmRefused(`a relative CommonJS file ${path.basename(f)}`); }
+    const core = specifier.startsWith('node:') ? specifier.slice(5) : specifier;
+    if (core === 'module') return modelledModule(from);
+    if (isBuiltin(specifier)) { if (!ESM_CORE.has(core)) throw new EsmRefused(`it imports node:${core}`); const value = createRequire(import.meta.url)(`node:${core}`); const keys = [...new Set(['default', ...Object.keys(value).filter((k) => /^[A-Za-z_$][\w$]*$/.test(k))])]; return new vm.SyntheticModule(keys, function () { for (const k of keys) this.setExport(k, k === 'default' ? value : value[k]); }, { context: host.ctx, identifier: `node:${core}` }); }
+    const f = resolveInstalled(specifier, from);
+    if (f && esmFile(f)) return installedEsm(f);
+    const real = installedReal(specifier, [], from);
+    if (real) return real;
+    throw new EsmRefused(`${specifier} (from ${path.basename(from)}) is not admitted`);
+  }
+  // (design/new-unit-installed.md) node:module for an installed package: createRequire is modelled, not Node's. A require
+  // made through it resolves as an import from that file does and passes the same admission: a bare package through
+  // installedReal (from the file's own package folder); a path, require.cache, resolve with a paths option, register,
+  // Module._load and the rest are not given (a throw, named, which keeps the package a fake). The install is a fixed
+  // input of the run, so reading it is no world read
+  function modelledModule(from) {
+    const createRequire = (where) => {
+      let file = from; try { file = typeof where === 'string' && where.startsWith('file:') ? fileURLToPath(where) : typeof where === 'string' ? where : where?.href ? fileURLToPath(where.href) : from; } catch { file = from; }
+      if (!/[\\/]node_modules[\\/]/.test(path.resolve(file))) throw new Error(`lean: createRequire outside the install (${path.basename(String(file))})`);
+      const req = (spec) => {
+        if (typeof spec !== 'string' || spec.startsWith('.') || path.isAbsolute(spec)) throw new Error(`lean: a require of a path through createRequire (${String(spec).slice(0, 60)})`);
+        const core = spec.startsWith('node:') ? spec.slice(5) : spec;
+        if (isBuiltin(spec)) { if (!ESM_CORE.has(core)) throw new Error(`lean: a require of node:${core} through createRequire`); return createRequire_(import.meta.url)(`node:${core}`); }
+        const m = installedReal(spec, [], file); if (!m) throw new Error(`lean: ${spec} through createRequire is not admitted`);
+        return m.leanValue;
+      };
+      req.resolve = (spec, opts) => { if (opts) throw new Error('lean: require.resolve with options'); const f = resolveInstalled(spec, file); if (!f) throw new Error(`lean: ${spec} not found`); return f; };
+      return req;
+    };
+    const value = { createRequire, isBuiltin, builtinModules: [...ESM_CORE] };
+    return new vm.SyntheticModule(['default', 'createRequire', 'isBuiltin', 'builtinModules'], function () { this.setExport('default', value); this.setExport('createRequire', createRequire); this.setExport('isBuiltin', isBuiltin); this.setExport('builtinModules', value.builtinModules); }, { context: host.ctx, identifier: 'node:module' });
+  }
+  const installedEsmRefused = new Map();
+  function installedEsmEntry(specifier, from) {
+    if (!realGraph() || loaderModel(specifier) || !env.ctx || !from || linkedRefused.has(specifier)) return null;
+    const f = resolveInstalled(specifier, from);
+    if (!f || !esmFile(f)) return null;
+    // the package's whole static graph is resolved now: one module of it that refuses keeps this package a fake, and
+    // nothing else (a refusal found while the loader links would fail the load and turn every linked source into a fake)
+    const prelink = (mod, seen) => { if (seen.has(mod)) return; seen.add(mod); if (!mod.leanInstalledEsm) return; for (const sp of mod.dependencySpecifiers ?? []) prelink(linkInstalled(sp, mod), seen); };
+    try { const mod = installedEsm(f); prelink(mod, new Set()); linkedUsed.set(specifier, packageDirOf(f)); realNames.add(specifier); kinds.set(specifier, 'installed'); noteWorld(env, 'package', specifier, 'load', 'installed'); return mod; }
+    catch (e) { if (!(e instanceof EsmRefused)) throw e; installedEsmRefused.set(specifier, e.message); return null; }
+  }
   // external modules keep the recording fakes and React protocol of paired execution
   function fake(specifier, names, kind = null) {
     fakeNames.add(specifier);
@@ -814,7 +1051,8 @@ async function loadCandidateMarked(file, env, options, ms, sources = new Map(), 
     if (compiled.wrapper) noteWorld(env, 'loader', '__dirname', 'load', 'repository');
     noteGuards(abs, activeReading, virtualFiles.has(abs) ? null : env.environmentDid); // (lane w9dl) a compiled file's guards on this load's record
     const absent = absentExports.get(path.resolve(abs)); // (lane p-reach-load) the names its importers bind that it lacks, under a runner that links by property
-    const mod = new vm.SourceTextModule(absent ? `${compiled.js}\n${[...absent].map((n) => `export var ${n};`).join('\n')}\n` : compiled.js, {
+    const leanJs = absent ? `${compiled.js}\n${[...absent].map((n) => `export var ${n};`).join('\n')}\n` : compiled.js;
+    const mod = new vm.SourceTextModule(leanJs, {
       context: host.ctx, identifier: abs, ...(absent ? {} : codeCacheOf(compiled)), // (lane hs-pre-unit) V8's code cache of the module's text from its first load
       initializeImportMeta(meta) {
         meta.url = pathToFileURL(abs).href;
@@ -837,9 +1075,11 @@ async function loadCandidateMarked(file, env, options, ms, sources = new Map(), 
       },
     });
     mod.leanCallbacks = callbacks; Object.defineProperty(mod, 'leanSource', { get: () => compiled.sf, configurable: true, enumerable: true }); mod.leanUnitSlot = compiled.unitSlot; mod.leanAwaitFlag = compiled.awaitFlag; mod.leanCommonJs = compiled.commonjs; if (!absent) keepCodeCache(compiled, mod);
+    mod.leanJs = leanJs; // (m-hard-ask) the module's text, as Function.prototype.toString reads its functions (caseRecord)
     cache.set(abs, mod); return mod;
   }
   async function link(specifier, referencing) {
+    if (referencing?.leanInstalledEsm) { try { return linkInstalled(specifier, referencing); } catch (e) { if (e instanceof EsmRefused) throw new LoadFailure(e, { phase: 'link', environmentClass: 'installed ES module' }); throw e; } } // (m-hard-ask) an installed ES package's own imports
     if (extra.modules && Object.hasOwn(extra.modules, specifier)) {
       const value = extra.modules[specifier];
       // (lane hs-builtin-class, design/hs-builtin-class.md) a test's mock of a builtin lean links as Node's own: a pure name
@@ -902,6 +1142,7 @@ async function loadCandidateMarked(file, env, options, ms, sources = new Map(), 
     { const set = links.get(specifier) ?? new Set(); links.set(specifier, set); for (const n of whole ? names : names.slice(0, bound)) if (/^[A-Za-z_$][\w$]*$/.test(n) && n !== 'default') set.add(n); }
     if (dynamic?.open) names.push(...memberNames(referencing.leanSource));
     if (resolved.external && !resolved.kind && builtinItself(specifier)) return itself(specifier, names);
+    if (!resolved.kind) { const real = installedReal(specifier, names, referencing.identifier) ?? installedEsmEntry(specifier, referencing.identifier); if (real) return real; } // (design/new-unit-installed.md)
     return fake(specifier, names, resolved.kind ?? null);
   }
   // (lane hs-builtin-class, design/hs-builtin-class.md) a builtin of Node whose members touch no world (fakes/pure.mjs) is
@@ -940,14 +1181,14 @@ async function loadCandidateMarked(file, env, options, ms, sources = new Map(), 
   env.loadAnswers = broken('w9do-load-answers') ? null : [];
   env.loadCoercions = []; // (lane m-tail-proof, design/load-coercions.md) the handles this load coerced, with lean's primitive
   const retry = (name) => { g[name] = hostGlobal(name); cache.clear(); edges.length = 0; env.trace.length = traceMark; env.pending.length = pendingMark; if (env.loadAnswers) env.loadAnswers.length = 0; };
-  env.loading = true;
+  env.loading = true; linkedUsed.clear();
   let phase = 'link';
   try {
     for (let pass = 0; ; pass++) { // one pass per free name the world answers (FREE_PASSES at most), as run.mjs loadDefining
     phase = 'link';
     const mod = moduleFor(file);
     try { await mod.link(link); } // the Node linker checks actual local exports, including re-export chains and cycles
-    catch (error) { const at = pass < ABSENT_PASSES ? absentExport(error, edges, activeReading) : null; if (!at) throw error; (absentExports.get(at.target) ?? absentExports.set(at.target, new Set()).get(at.target)).add(at.name); cache.clear(); edges.length = 0; env.trace.length = traceMark; env.pending.length = pendingMark; if (env.loadAnswers) env.loadAnswers.length = 0; continue; }
+    catch (error) { if (linkedUsed.size && pass < FREE_PASSES && !absentExport(error, edges, activeReading)) { for (const sp of refusedBy(error)) linkedRefused.add(sp); linkedUsed.clear(); cache.clear(); edges.length = 0; env.trace.length = traceMark; env.pending.length = pendingMark; if (env.loadAnswers) env.loadAnswers.length = 0; continue; } /* (m-hard-ask) a linked workspace source or installed ES package that cannot link: the fake again */ const at = pass < ABSENT_PASSES ? absentExport(error, edges, activeReading) : null; if (!at) throw error; (absentExports.get(at.target) ?? absentExports.set(at.target, new Set()).get(at.target)).add(at.name); cache.clear(); edges.length = 0; env.trace.length = traceMark; env.pending.length = pendingMark; if (env.loadAnswers) env.loadAnswers.length = 0; continue; }
     phase = 'evaluation';
     // (lane w9bg) a script's body observed as its unit's run (scriptCases): the world answers it as it answers a call,
     // every request entered among the answers, the body awaited until it settles or waits on work no turn runs
@@ -957,11 +1198,11 @@ async function loadCandidateMarked(file, env, options, ms, sources = new Map(), 
       try { evaluateBounded(mod, ms).then(() => { state = 1; }, (e) => { state = 2; failure = e; }); } catch (e) { state = 2; failure = e; }
       for (let turn = 0; turn < BODY_TURNS * 4 && !state; turn++) await new Promise((r) => setImmediate(r));
       { const free = state === 2 && pass < FREE_PASSES ? freeNameOf(failure) : null; if (free) { env.loading = true; retry(free); continue; } }
-      return { exports: {}, fakes: [...fakeNames], loadTrace: [], graph: [...cache.keys()], environmentEntries: environmentMark, runner, body: state === 1 ? { state: 'fulfilled' } : state === 2 ? { state: 'rejected', error: failure } : { state: 'pending', at: lastWorld(env) } };
+      return { exports: {}, fakes: [...fakeNames], real: [...realNames], loadTrace: [], graph: [...cache.keys()], environmentEntries: environmentMark, runner, body: state === 1 ? { state: 'fulfilled' } : state === 2 ? { state: 'rejected', error: failure } : { state: 'pending', at: lastWorld(env) } };
     }
     let evaluation;
     try { evaluation = evaluateBounded(mod, ms); if (!mod.leanAwaitFlag) await evaluation; }
-    catch (error) { const free = pass < FREE_PASSES ? freeNameOf(error) : null; if (free) { retry(free); continue; } throw error; }
+    catch (error) { const free = pass < FREE_PASSES ? freeNameOf(error) : null; if (free) { retry(free); continue; } if (linkedUsed.size && pass < FREE_PASSES) { for (const sp of refusedBy(error)) { linkedRefused.add(sp); if (!linkedKept.has(sp)) linkedKept.set(sp, keptReason(error, sp)); } linkedUsed.clear(); cache.clear(); edges.length = 0; env.trace.length = traceMark; env.pending.length = pendingMark; if (env.loadAnswers) env.loadAnswers.length = 0; continue; } throw error; }
     let body = null; // a body that awaits at its top level: 'pending' (it waits on the world still), or the error it rejected with after its first await
     if (mod.leanAwaitFlag) {
       let state = 0, failure;
@@ -973,7 +1214,9 @@ async function loadCandidateMarked(file, env, options, ms, sources = new Map(), 
     }
     const slot = mod.namespace[mod.leanUnitSlot];
     const loadTrace = env.trace.slice(environmentMark); // (lane w9dj) the module's own load, past the environment's install
-    const out = { exports: { ...mod.namespace, __lean_units: typeof slot === 'function' ? slot() : slot }, fakes: [...fakeNames], loadTrace, decorated: env.decorated ?? null, graph: [...cache.keys()], links, kinds, environmentEntries: environmentMark, runner, held: () => heldBindings(cache), modelled: loadTrace.filter((t) => env.fakeModels?.byPath.get(t.path)).map((t) => t.path), /* (lane w9cq) read off the models' memo of the load's own lookups: env.modelOf would make a model the load never made */ loadAnswers: env.loadAnswers ?? [], loadCoercions: env.loadCoercions ?? [], heldGlobals: [...heldGlobals], ...(body ? { body } : {}) };
+    const out = { exports: { ...mod.namespace, __lean_units: typeof slot === 'function' ? slot() : slot }, fakes: [...fakeNames], real: [...realNames], loadTrace, decorated: env.decorated ?? null, graph: [...cache.keys()], links, kinds, environmentEntries: environmentMark, runner, held: () => heldBindings(cache), modelled: loadTrace.filter((t) => env.fakeModels?.byPath.get(t.path)).map((t) => t.path), /* (lane w9cq) read off the models' memo of the load's own lookups: env.modelOf would make a model the load never made */ loadAnswers: env.loadAnswers ?? [], loadCoercions: env.loadCoercions ?? [], heldGlobals: [...heldGlobals], ...(body ? { body } : {}) };
+    Object.defineProperty(out, 'repoModules', { value: () => [...cache].filter(([f]) => path.resolve(f) !== path.resolve(file) && !/[\\/]node_modules[\\/]/.test(f)), enumerable: false }); // (lane m-hard-ask, design/new-unit-installed.md) boundOutcome
+    Object.defineProperty(out, 'unitText', { value: () => { for (const [f, m] of cache) if (path.resolve(f) === path.resolve(file)) return m.leanJs ?? null; return null; }, enumerable: false });
     if (mod.leanCallbacks) (env.callbackUnits ??= new Map()).set(out.exports, mod.leanCallbacks);
     // (lane hs-load-closers-2, design/hs-load-closers-2-call-links.md) every package the loader has linked by name so far,
     // read after a call: a module the call imports dynamically links its packages then (importModuleDynamically, link)
@@ -1228,6 +1471,7 @@ async function runNewInner(opts) {
   let faults = 0;
   const shapes = new Map(), fakes = new Set(), faultExamples = [];
   const book = recordBook();
+  resetIdentityReads(); // (m-hard-ask) the runtime's identity this unit's run reads (fakes/process.mjs)
   const worldAll = [], heldGlobals = new Set(); let lastKinds = null; // (lane w9cs) the world rows of every input's environment (new:world); the faked modules' kinds
   // (lane w9cl, design/w9cl-untyped-js-parameter.md) a JavaScript parameter declared with no type is checked against the
   // type its uses propose (exec/proposed.mjs): the record states it, so a comment can name the type its facts rest on
@@ -1418,6 +1662,9 @@ async function runNewInner(opts) {
       const searchOwn = broken('new-test-search') ? null : (exported || (exported === false && !script && !broken('hs-writer-reach-unexported'))) && !spec.isMethod ? ownSearch({ abs, spec, decl, declared, edgeSteps: plan.slice(0, edges), seed, n, ms, options, sources, nullable, exactOptional, graph: reach.graphWorld ?? [], unitSeconds: opts.unitSeconds }) : spec.isMethod && declared && drawMember ? memberSearch({ candidate, spec, decl, declared, reading, project, options, ms, sources, seed, n, nullable, exactOptional, unitSeconds: opts.unitSeconds }) : null;
       proposed = await writeNewTest({ candidate: abs, sourceName: opts.sourceName ?? null, unit, spec: Object.defineProperty({ ...spec, exported }, 'fixtures', { value: spec.fixtures, enumerable: false }), script, decl, declared, handedParams: spec.handedParams ?? null, nullable, cases, record, specifiers: [...fakes].filter((f) => !/^(?:module|global):/.test(f)), specifierKinds: lastKinds, heldGlobals: [...heldGlobals].sort(), statements: newProbes?.statements ?? null, lines: newProbes?.lines ?? null, seed, n, ms, options, sources, load: (file, env, extra) => loadCandidate(file, env, options, ms, sources, extra), reading, project, drawCaller, drawMember, searchOwn }); }
     catch (e) { proposed = { kind: 'new:coverage', phase: 'test', reason: `the test writer failed: ${String(e?.message ?? e).slice(0, 200)}` }; }
+    // (m-hard-ask, design/real-or-fake.md) a run that read the runtime's identity: an expected value may state the runner's
+    // Node release, which the checker pins per repository, so no test is written and the row names the reads
+    if (proposed?.kind === 'new:proposed-test' && identityReads().length) proposed = { kind: 'new:coverage', phase: 'test', reason: `the run read the runtime's ${identityReads().map((n) => `process.${n}`).join(', ')}: a test would state the Node release of this machine, which the checker pins per repository` };
     if (proposed) book.add(proposed, `${proposed.kind} proposed`);
   }
   // (lane hs-new-code, design/hs-new-code.md) what the draws did, as the row carries it to DA: a unit that threw on every
@@ -1426,6 +1673,7 @@ async function runNewInner(opts) {
   if (harnessStops) { bound.harnessStops = { inputs: harnessStops, first: harnessFirst }; book.add(coverage('draw', `${harnessStops} of ${n} inputs stopped by the harness's wall guard (the machine kept the call from a core, under its CPU bound): no observation (first, ${harnessFirst})`)); }
   if (refused.length) { bound.refusedWorlds = { inputs: refused.length, first: refused[0], reason: refusedReason }; book.add(coverage('load', `${refused.length} of ${n} inputs skipped: the module's evaluation refused their drawn world (first, input ${refused[0]}: ${refusedReason})`)); }
   { const rows = mergeWorldRows(worldAll); if (rows) book.add({ kind: 'new:world', rows: rows.sort((a, b) => b.n - a.n).slice(0, 48), claim: 'the world values this unit\'s inputs met, by provenance kind, name, when (load, run) and what lean answered; no claim about the unit' }, 'world'); } // (lane w9cs, design/w9cs-world-model.md rule 5)
+  if (realGraph() && [...linkedKept.keys()].some((m) => fakes.has(m))) book.add({ kind: 'new:kept', modules: [...linkedKept].filter(([m]) => fakes.has(m)).map(([module, reason]) => ({ module, reason })).sort((x, y) => x.module.localeCompare(y.module)), claim: 'the modules this second attempt kept as lean\'s handles: a real module that throws at load stays a handle, and so does every importer that reads it at load' }); // (m-hard-ask, design/real-or-fake.md) the keep
   if (!reach.closed) book.add({ ...coverage('draw', decl?.overloaded ? 'the unit is overloaded: its callers are admitted by its overload signatures, which this reading does not take one by one' : !declared ? 'the declaration was not read' : reach.admitted === 0 ? `no drawn input is one the declared types say they admit (${reach.notAdmitted} of ${reach.inputs}: a parameter type lean reads as opaque, a type parameter, or a draw wider than the declaration)${standInText(reach)}` : `every admitted input reached the world (${reach.world} of ${reach.admitted}): ${[...reach.worldOps.keys()].slice(0, 4).join('; ')}`), ...(reach.params ? { params: refusedSummary(reach.params) } : {}) }, 'coverage draw');
   return { ...base, verdict: 'NEW', loaded: true, inputs: n, seed, fakes: [...fakes].sort(), faults, faultExamples, traceShape: [...shapes.values()], bound, records: book.list(), declaration: declarationRecord(decl, reach, nullable, edges), ...(record ? { behaviour: record.summary ?? null } : {}), ...(tests ? { tests: tests.summary } : {}), ...(networkDenied() ? { sandbox: sandboxEntry() } : {}), ...(opts.sandboxSpawn ? { sandboxSpawned: spawnRefusals() } : {}) };
 }
@@ -1507,7 +1755,81 @@ function withDriveReach(env, newProbes, c) {
   if (newProbes && h instanceof DriveHits) Object.defineProperty(c, 'dynamicImports', { value: { load: env.dynamicAtLoad ?? 0, call: env.dynamicCalls ?? 0 } }); // (lane hs-newunit-world3) the dynamic imports that ran: read by new-test.mjs loadsOf for a computed one of the reach
   return c;
 }
-function caseRecord({ i, step, shown, env, observation, decl, threw, thenable, sync, world, answers, graph, requests, callbacks }) {
+// (lane m-hard-ask, design/new-unit-installed.md) an outcome value that is the same object as a binding a module of the
+// repository exports (not the unit's own file: a mutant changes that one with the unit) is that binding: the record
+// replaces it by a handle `binding:<name>@<file>` and names the binding (`realBound`), and the writer states it by
+// importing the binding (new-test.mjs boundOf's held entries), whatever made the value: a real package's schema built at
+// load, a frozen table, a class. Read through plain objects and arrays, 4 levels, as the record's render reads them.
+// LEAN_BREAK=new-unit-installed: none
+function boundOutcome(env, raw, rendered) {
+  if (!realGraph() || !env.lastLoad?.repoModules || !rendered || typeof rendered !== 'object') return null;
+  const byValue = new Map();
+  for (const [file, m] of env.lastLoad.repoModules()) {
+    let ns = null; try { ns = m.status === 'evaluated' ? m.namespace : null; } catch { ns = null; }
+    if (!ns) continue;
+    for (const name of Object.keys(ns)) { if (name === 'default' || name.startsWith('__lean')) continue; let v; try { v = ns[name]; } catch { continue; } if (v && (typeof v === 'object' || typeof v === 'function') && !byValue.has(v)) { let fake = false; try { fake = v.__isFake === true; } catch { fake = true; } if (!fake) byValue.set(v, { file, name }); } }
+  }
+  if (!byValue.size) return null;
+  const found = [];
+  const plain = (v) => { try { if (Array.isArray(v)) return true; const pr = Object.getPrototypeOf(v); return pr === null || pr === Object.prototype || (Object.getPrototypeOf(pr) === null && pr.constructor?.name === 'Object'); } catch { return false; } };
+  const walk = (v, at, depth, seen) => {
+    if (!v || (typeof v !== 'object' && typeof v !== 'function') || seen.has(v) || depth > 4) return;
+    seen.add(v);
+    const b = byValue.get(v); if (b) { found.push({ at, ...b, value: v }); return; }
+    if (typeof v !== 'object' || !plain(v)) return;
+    let keys; try { keys = Array.isArray(v) ? [...v.keys()] : Object.keys(v); } catch { return; }
+    for (const k of keys) { let d; try { d = Object.getOwnPropertyDescriptor(v, k); } catch { continue; } if (d && Object.hasOwn(d, 'value')) walk(d.value, [...at, k], depth + 1, seen); }
+  };
+  walk(raw, [], 0, new Set());
+  if (!found.length) return null;
+  const copy = (x) => (Array.isArray(x) ? x.map(copy) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, y]) => [k, copy(y)])) : x);
+  let out = copy(rendered); const realBound = [];
+  for (const f of found) {
+    const key = `binding:${f.name}@${f.file}`;
+    if (!f.at.length) { out = { $fake: key }; realBound.push({ key, file: f.file, name: f.name, value: f.value, at: [] }); continue; }
+    let at = out; for (const k of f.at.slice(0, -1)) at = at && typeof at === 'object' ? at[k] : undefined;
+    const last = f.at[f.at.length - 1];
+    if (!at || typeof at !== 'object' || !Object.hasOwn(at, last)) continue;
+    at[last] = { $fake: key }; realBound.push({ key, file: f.file, name: f.name, value: f.value, at: f.at });
+  }
+  return realBound.length ? { returned: out, realBound } : null;
+}
+function caseRecord(call) {
+  const rec0 = caseRecordOf(call);
+  // (lane m-hard-ask) the variables this case read unset, as the repository's test configuration leaves them (fakes/process.mjs)
+  const rec = rec0 && call.env?.envUnset?.size && !broken('env-unset-at-load') ? { ...rec0, envUnset: [...call.env.envUnset].sort() } : rec0;
+  const { env, observation, threw } = call;
+  if (threw || !rec?.outcome || !Object.hasOwn(rec.outcome, 'returned')) return rec;
+  const b = boundOutcome(env, observation.raw?.returned, rec.outcome.returned);
+  if (!b) return rec;
+  // the drives the record keeps are those the unit's own values reach: a function the stated outcome holds, one in the
+  // unit's arguments or in what the unit itself handed the world (a request no drive made), and, from those, what their
+  // drives returned or handed the world. A function only the bound value reaches (its methods, what a drive of one of
+  // them made or passed on) is the binding's code, which the test holds by its import
+  const idOf = (d) => /^#(\d+)/.exec(d.$fn ?? '')?.[1];
+  const fnIds = (v, out, depth = 0) => { if (!v || typeof v !== 'object' || depth > 12) return out; if (typeof v.$fn === 'string' && /^#\d+$/.test(v.$fn)) out.add(v.$fn.slice(1)); for (const x of Array.isArray(v) ? v : Object.values(v)) fnIds(x, out, depth + 1); return out; };
+  const byDrive = (p) => (typeof p === 'string' ? /^drive#(\d+)/.exec(p)?.[1] ?? null : null);
+  const reqs = [...(Array.isArray(rec.world?.trace) ? rec.world.trace : []), ...(Array.isArray(rec.world?.answers) ? rec.world.answers : [])];
+  const reach = fnIds([b.returned, rec.args, rec.receiver, rec.callbacks], new Set());
+  // a function the unit's own file defines is the unit's wherever it sits (a callback the unit passed into the package,
+  // which the package keeps in the bound value): its text is a piece of the unit's module text
+  const unitText = env.lastLoad?.unitText?.() ?? null;
+  const boundFns = []; // where in a bound value such a function sits: the test reaches it through the binding's import
+  const routeIn = (root, fn) => { const seen = new Set(), queue = [[root, []]]; for (let qi = 0; qi < queue.length && seen.size < 5000; qi++) { const [v, at] = queue[qi]; if (v === fn) return at; if (!v || typeof v !== 'object' || seen.has(v) || at.length > 6) continue; seen.add(v); let keys; try { keys = Array.isArray(v) ? [...v.keys()] : Object.keys(v); } catch { continue; } for (const k of keys) { let d; try { d = Object.getOwnPropertyDescriptor(v, k); } catch { continue; } if (d && Object.hasOwn(d, 'value')) queue.push([d.value, [...at, k]]); } } return null; };
+  if (unitText) for (const d of rec.drives ?? []) { const k = idOf(d); if (k === undefined || reach.has(k)) continue; const fn = escapeEntry(env, Number(k))?.fn; let t = null; try { t = typeof fn === 'function' ? Function.prototype.toString.call(fn) : null; } catch { t = null; } if (!(t && t.length > 8 && !/\{ \[native code\] \}$/.test(t) && unitText.includes(t))) continue; reach.add(k); for (const rb of b.realBound) { const at = routeIn(rb.value, fn); if (at && at.length) { boundFns.push({ fn: `#${k}`, key: rb.key, at, route: [...rb.at, ...at] }); break; } } }
+  for (const t of reqs) if (byDrive(t?.path) === null) fnIds([t.args, t.returns, t.answer], reach);
+  for (let grew = true; grew;) {
+    grew = false; const before = reach.size;
+    for (const d of rec.drives ?? []) { const k = idOf(d); if (k === undefined || !reach.has(k)) continue; for (const x of [d, ...(d.again ?? [])]) fnIds([x.returned, x.threw], reach); }
+    for (const t of reqs) { const k = byDrive(t?.path); if (k !== null && reach.has(k)) fnIds([t.args, t.returns, t.answer], reach); }
+    grew = reach.size > before;
+  }
+  const drives = (rec.drives ?? []).filter((d) => { const k = idOf(d); return k === undefined || reach.has(k); });
+  const ours = (p) => { const k = byDrive(p); return k === null || reach.has(k); };
+  const world = rec.world ? { ...rec.world, ...(Array.isArray(rec.world.trace) ? { trace: rec.world.trace.filter((t) => ours(t.path)) } : {}), ...(Array.isArray(rec.world.answers) ? { answers: rec.world.answers.filter((a) => ours(a?.path)) } : {}), ...(Array.isArray(rec.world.driveSpans) ? { driveSpans: rec.world.driveSpans.filter((x) => { const k = /^#(\d+)/.exec(x?.fn ?? '')?.[1]; return k === undefined || reach.has(k); }) } : {}) } : rec.world;
+  return { ...rec, outcome: { ...rec.outcome, returned: b.returned }, realBound: b.realBound.map(({ value, at, ...x }) => x), ...(boundFns.length ? { boundFns } : {}), ...(rec.drives ? { drives } : {}), ...(rec.world ? { world } : {}) };
+}
+function caseRecordOf({ i, step, shown, env, observation, decl, threw, thenable, sync, world, answers, graph, requests, callbacks }) {
   // (lane w9do) what this input's own load answered that a test restates at load, and what closed its load stubs: each
   // input loads the module afresh, under its own draws (new-test.mjs loadsOf, stubsOf)
   const ask = graph?.load && env.lastLoad ? env.lastLoad.ask : null;
@@ -2724,6 +3046,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
   if (!start) return null;
   const checker = reading.checker;
   const faked = new Set(loaded.fakes);
+  const realLoaded = new Set(!realGraph() ? [] : loaded.real ?? []); // (design/new-unit-installed.md) packages the run read from the install
   const asked = loadReads(loaded, faked);
   // (lane w9cq) each entry with the packages a test stubs at load to answer it (null: no module stub answers it): what
   // loading asked is answered by every package loading asked, when each is a package the run linked by name; a package
@@ -2770,7 +3093,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
   // (lane w9au) an import of a file the run did not link is what the loader would link it as (importSurface)
   const surfaces = new Map();
   const surfaceOf = (spec, f) => { const k = `${f.fileName}\0${spec}`; if (!surfaces.has(k)) surfaces.set(k, importSurface(spec, f.fileName, options)); return surfaces.get(k); };
-  const fakedIn = (f) => ({ has: (spec) => { if (faked.has(spec)) return true; if (spec.startsWith('.') || path.isAbsolute(spec)) return false; const s = surfaceOf(spec, f); return !!(s.package || s.builtin); }, kindOf: (spec) => loaded.kinds?.get(spec) ?? surfaceOf(spec, f).kind ?? (surfaceOf(spec, f).builtin ? 'builtin' : 'package') });
+  const fakedIn = (f) => ({ has: (spec) => { if (realLoaded.has(spec)) return false; /* (design/new-unit-installed.md) the install's own value taints no binding made from it */ if (faked.has(spec)) return true; if (spec.startsWith('.') || path.isAbsolute(spec)) return false; const s = surfaceOf(spec, f); return !!(s.package || s.builtin); }, kindOf: (spec) => loaded.kinds?.get(spec) ?? surfaceOf(spec, f).kind ?? (surfaceOf(spec, f).builtin ? 'builtin' : 'package') });
   const reaches = new Map(), taints = new Map();
   const reachFor = (f) => { if (!reaches.has(f)) reaches.set(f, makeReach(checker, f)); return reaches.get(f); };
   // (lane w9cs) a global named free in the file: the sandbox's host table, the platform set, a bridge name the host sets
@@ -2936,7 +3259,8 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
             let target = null; try { target = checker.getAliasedSymbol(sym); } catch { target = null; }
             const targets = (target?.declarations ?? []);
             const surface = spec !== null && !faked.has(spec) && !targets.length ? surfaceOf(spec, f) : null;
-            if (spec !== null && builtinItself(spec) && pureMember(spec, importedName(imp))) { /* (lane hs-builtin-class) Node's own value, linked as itself: no world read */ }
+            if (spec !== null && realLoaded.has(spec)) { /* (design/new-unit-installed.md) the install's own value, loaded in the run: no world read */ }
+            else if (spec !== null && builtinItself(spec) && pureMember(spec, importedName(imp))) { /* (lane hs-builtin-class) Node's own value, linked as itself: no world read */ }
             else if (spec !== null && (faked.has(spec) || surface?.package)) { const kind = loaded.kinds?.get(spec) ?? surface?.kind ?? 'package'; if (!member && !trapUse(n) && !handedFunction(n, checker) && !quietModule(spec)) note(`${/^[aeiou]/.test(kindText(kind)) ? 'an' : 'a'} ${kindText(kind)} binding \`${n.text}\` is read without a trap (${at(n)})`, faked.has(spec) && (kind === 'package' || kind === 'undeclared') ? [spec] : atFileLoad(spec, f)); } // (lane w9cs) a module the world answers, by its kind; a stub at load restates a package's (w9cq), not a build output's
             else if (surface?.builtin) { if (!member && !trapUse(n) && !handedFunction(n, checker)) note(`a ${surface.builtin} binding \`${n.text}\` is read without a trap (${at(n)})`, null); }
             else if (!targets.length) { if (!member) note(`an import lean cannot follow: \`${n.text}\` (${at(n)})${surface?.why && !broken('reach-reason') ? `: ${surface.why}` : ''}`, null); }
@@ -3342,7 +3666,7 @@ export function runNewFile(opts) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === here) {
-  scrubEnv(); absentOutsideReads();
+  scrubEnv(); absentOutsideReads(); runnerProfile();
   const opts = JSON.parse(process.argv[2]);
   if (!opts.batch) {
     const r = await inUnitRun(() => runNew(opts)); // the run is the unit's: its late errors are records (run.mjs inUnitRun)

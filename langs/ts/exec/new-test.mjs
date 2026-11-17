@@ -10,6 +10,7 @@ import { isBuiltin } from 'node:module';
 import { importsTarget } from './repo-map.mjs'; // (lane r3-hash-imports) a package.json imports specifier, as Node resolves it
 import path from 'node:path';
 import { broken } from '../break.mjs';
+import { realGraph } from './fakes/lib/installed.mjs'; // (lane m-hard-ask) the real graph's attempt (design/new-unit-installed.md)
 import { memberStub, HOST_ROWS, freeNameAnswered } from './world.mjs'; // (lane w9cs) a member of a host global read or called: the member stub (design/w9cs-world-model.md); (lane w9es) the rows' stub kinds
 import { platformMember } from './fakes/web/platform.mjs'; // (lane hs-world-globals) a platform object's member typed a primitive
 import { runTests, ofRunner, TEST_MODULES } from './new-tests.mjs'; // (lane w9dj) ofRunner: the runner's own surface, shared with the loader's readers
@@ -2061,7 +2062,7 @@ export function testText({ unit, binding, defaultExport, importFrom, dialect, ca
         stated.push(threw ? null : ['outcome']);
         if (threw) body.push(...(awaits ? started(`    await expect(${call}).rejects.toThrow(${thrownMatcher(err, c).expect});`) : [`    expect(() => ${call}).toThrow(${thrownMatcher(err, c).expect});`]));
         else {
-          const m = madeSymbol(c.outcome.returned) ? 'toBe' /* (lane w9em) a symbol, by identity */ : holdsUndefined(c.outcome.returned) && !redrawnAt(c, ['outcome']) ? 'toStrictEqual' : 'toEqual';
+          const m = madeSymbol(c.outcome.returned) || (realGraph() && typeof c.outcome.returned?.$fake === 'string' && (c.realBound ?? []).some((b) => b.key === c.outcome.returned.$fake)) ? 'toBe' /* (lane w9em) a symbol, by identity; (m-hard-ask) the outcome is a repository binding itself */ : holdsUndefined(c.outcome.returned) && !redrawnAt(c, ['outcome']) ? 'toStrictEqual' : 'toEqual';
           const ef = !broken('react-element-form') && holdsElementValue(c.outcome.returned) ? elementForm(c.outcome.returned) : null; // (lane m-tail-proof, design/react-element-form.md)
           if (ef !== null) body.push(...started(awaits ? `    await expect(Promise.resolve(${call}).then(${ELEMENT_FORM})).resolves.${m}(${toSource(ef, c.shared)});` : `    expect(${ELEMENT_FORM}(${call})).${m}(${toSource(ef, c.shared)});`));
           else body.push(...started(awaits ? `    await expect(${call}).resolves.${m}(${toSource(c.outcome.returned, c.shared)});` : `    expect(${call}).${m}(${toSource(c.outcome.returned, c.shared)});`));
@@ -2275,13 +2276,16 @@ export function handedBody(c, { binding, dialect, isAsync, handedParams = null, 
     if (!broken('hs-http-server')) for (const [h, at] of fakeRoutes(c.outcome.returned)) for (const t of c.world?.trace ?? []) if (t.op === 'set' && t.path.startsWith(`${h}.`) && handled(t.args?.[0]) && !where.has(t.args[0].$fn)) { const k = t.path.slice(h.length + 1); if (ident(k)) where.set(t.args[0].$fn, { expr: access('out', [...at, k]), route: [...at, k] }); }
     // (lane hs-drive-args) a drive's argument the case restates: its own (driveArgHandles), or a handle the case restates already
     // (an input's, the receiver's, one the world made: lean drew it from the unit's pools, the same handle as the unit's), by its literal
+    // (lane m-hard-ask, design/new-unit-installed.md) a function of the unit's own a repository binding of the outcome holds
+    // (a callback the unit handed the package): reached through the binding's import (new-unit.mjs caseRecord boundFns)
+    if (realGraph()) for (const bf of c.boundFns ?? []) { const bb = c.bound?.get(bf.key); if (bb && !where.has(bf.fn)) where.set(bf.fn, { expr: access(bb.expr, bf.at), route: bf.route ?? null }); } // route: from the outcome, as the unit's declared type reads it
     let r = 0; const driven = broken('hs-drive-args') ? [] : [...new Set([...driveArgHandles(c.drives), ...(c.handles ?? inputHandles([...c.args, ...(c.receiver?.args ?? [])], new Set(callbacks.map((x) => x.path))) ?? []), ...(c.made ?? [])])];
     for (const [di, dv] of c.drives.entries()) {
       if (dv.undriven || dv.constructed !== undefined || dv.methods || dv.steps || dv.slots || (dv.again ?? []).some((x) => x.steps) || (dv.omitted ?? []).some((x) => x.steps)) throw refuse('driveShape', `drive ${dv.$fn}: ${dv.undriven ?? 'a class, an iterator or a hook'}`);
       const spiedOnly = (tr) => (tr ?? []).every((t) => t.op === 'call' && shared.spies.has(t.path)); // a call of a callback the test spies on is the spy's (asserted after)
       if (!stubbed && (!spiedOnly(dv.trace) || dv.pending || (dv.omitted ?? []).some((x) => !spiedOnly(x.trace)))) throw refuse('driveWorld', `drive ${dv.$fn} asked the world`); // (lane w9as) stubbed: the case's stubs answer it
       const at = where.get(dv.$fn); if (!at) throw refuse('unreached', `drive ${dv.$fn}`);
-      const callee = at.expr, params = broken('new-test-drive-types') ? 'any' : handedParams ? handedParams(at.route, dv.declared ?? null) : null; // (lane hs-fn-drive) the declaration its draws were read from
+      const callee = at.expr, params = broken('new-test-drive-types') ? 'any' : handedParams && at.route ? handedParams(at.route, dv.declared ?? null) : null; // (lane hs-fn-drive) the declaration its draws were read from
       if (Array.isArray(params)) { if (!Object.hasOwn(c, 'drivePlaces')) Object.defineProperty(c, 'drivePlaces', { value: new Map(), configurable: true, writable: true }); c.drivePlaces.set(dv.$fn, { params, defs }); } // (lane hs-coerced-handles) the declared parameters a drive's arguments stand at (literalPlaceRefused)
       const cut = (a) => (dv.formals === null || dv.formals === undefined ? a : a.slice(0, dv.formals));
       const forms = [{ args: cut(dv.args), out: dv, route: ['drive', di, 'first', 0] }, ...(dv.again ?? []).map((x, j) => ({ args: cut(x.args), out: x, route: ['drive', di, 'again', j] })), ...(dv.omitted ?? []).map((x, j) => ({ args: x.undefinedAt !== undefined ? [...dv.args.slice(0, x.undefinedAt), { $undefined: true }] : dv.args.slice(0, x.args), out: x, route: ['drive', di, 'omitted', j] }))] // (lane hs-literal-redraw) each form by its route
@@ -2520,6 +2524,16 @@ function firstDifference(a, b, at = '') {
 let unitShare = null;
 export function setUnitShare(seconds) { unitShare = seconds == null || broken('verdict-first') ? null : { ms: seconds * 1000, start: cpuMs() }; }
 const killBound = () => (unitShare === null ? KILL_MS : Math.min(KILL_MS, Math.max(0, unitShare.ms - (cpuMs() - unitShare.start))));
+// (lane m-hard-ask, design/new-unit-installed.md) the mutant loop's clock: with `loadsApart` the bound counts the CPU time
+// outside the module loads the replays make (a mutant's fresh environment loads the graph again: load time, not the
+// mutant's run); the unit's share bounds the whole, loads included. Exported for tests/mutant-loop-clock.mjs, which drives
+// it with loads of a fixed CPU cost and a lowered bound
+export function mutantLoopClock(clock, bound, { loadsApart = true, share = null } = {}) {
+  let loadMs = 0;
+  const timedLoad = (load) => (loadsApart ? async (...a) => { const t = cpuMs(); try { return await load(...a); } finally { loadMs += cpuMs() - t; } } : load);
+  const over = () => { if (!loadsApart) return clock.over(); if (share !== null && cpuMs() - share.start > share.ms) return 'bound'; if (clock.spent() - loadMs > bound) return 'bound'; const o = clock.over(); return o === 'wall guard' ? o : null; };
+  return { timedLoad, over, loadMs: () => loadMs };
+}
 async function killsOf({ candidate, unit, spec, cases, seed, ms, load, project, handedParams = null, scripted = false, literal = null }) {
   if (broken('new-test-mutants') || !load) return null;
   const bound = killBound(); if (bound <= 0) return { planted: [], budget: `mutants not scored: budget (the unit's share of ${Math.round(unitShare.ms / 1000)} s CPU was spent before its mutants)` };
@@ -2530,16 +2544,22 @@ async function killsOf({ candidate, unit, spec, cases, seed, ms, load, project, 
   sites.forEach((s, k) => { if (!order.includes(k) && order.length < MUTANTS) order.push(k); });
   const ext = path.extname(candidate) || '.ts', dir = path.dirname(path.resolve(candidate));
   const planted = [], clock = clockBound(bound);
+  // (lane m-hard-ask, design/new-unit-installed.md) a mutant's fresh environment loads the module graph again, the
+  // packages read from the install and the repository's workspace sources included: that is load time, not the mutant's
+  // own run, so the loop's bound counts the CPU time outside those loads. The unit's share (batch 7) still bounds the
+  // unit as a whole, loads included. LEAN_BREAK=new-unit-installed: the loads count, as before
+  const loop = mutantLoopClock(clock, bound, { loadsApart: realGraph(), share: unitShare });
+  const timedLoad = loop.timedLoad(load), overOf = loop.over;
   let budget = null;
   for (const k of order.slice(0, MUTANTS)) {
-    const over = clock.over(); if (over) { budget = `stopped after ${planted.length} of ${Math.min(order.length, MUTANTS)} mutants at ${over === 'bound' ? (bound < KILL_MS ? `the unit's share (${Math.round(bound / 1000)} s left of ${Math.round(unitShare.ms / 1000)} s): mutants not scored: budget` : `${KILL_MS / 1000} s`) : 'the wall guard'}`; break; }
+    const over = overOf(); if (over) { budget = `stopped after ${planted.length} of ${Math.min(order.length, MUTANTS)} mutants at ${over === 'bound' ? (bound < KILL_MS ? `the unit's share (${Math.round(bound / 1000)} s left of ${Math.round(unitShare.ms / 1000)} s): mutants not scored: budget` : `${KILL_MS / 1000} s`) : 'the wall guard'}`; break; }
     const m = mutate(candidate, unit, k, { project: project ?? false, typecheck: false, hard, read }); // (lane hs-pre-unit) the sites read above, not read again per mutant (exec/mutate.mjs)
     if (!m) continue;
     const virtual = path.join(dir, `.lean_mutant_${process.pid}_${unit.replace(/[^\w$]+/g, '_')}_${k}${ext}`);
     setVirtual(virtual, m.source); registerSide(virtual, candidate); // (lane w9g11) the mutant's copy stands for the candidate within its own graph
     const entry = { k, kind: m.site.kind, lines: m.site.lines, was: String(m.site.was ?? '').slice(0, 40), killer: null };
     for (const c of cases) {
-      const r = c.literal && literal ? await literal(virtual, c) : await replayCase(virtual, c, { spec, seed, ms, load, handedParams, scripted });
+      const r = c.literal && literal ? await literal(virtual, c) : await replayCase(virtual, c, { spec, seed, ms, load: timedLoad, handedParams, scripted });
       if (r?.load) { entry.load = r.load; break; }
       if (r) { entry.killer = c.i; entry.how = r.how; break; }
     }
@@ -3192,6 +3212,9 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     // (lane w9cq) a reach every entry of which a stub at load answers: those packages are stubbed, and the handles they make
     // that the outcome holds are stated as the bindings that hold them (loadsOf, boundOf)
     const loads = loadsOf(c, dialect, mocks); c.loads = loads; c.bound = boundOf(c, loads, opts.binding);
+    // (lane m-hard-ask, design/new-unit-installed.md) an outcome value the run found identical to a binding a module of the
+    // repository exports (new-unit.mjs boundOutcome) is stated by importing that binding. LEAN_BREAK=new-unit-installed: none
+    if (realGraph()) for (const b of c.realBound ?? []) c.bound.set(b.key, { held: { file: b.file, name: b.name }, expr: b.name === opts.binding || RESERVED.test(b.name) ? `${b.name}_held` : b.name });
     // (lane hs-thrown-class) a throw of the unit's own construction of a package class: asserted by the class, no value stated
     const made = thrownConstruction(c, dialect); c.thrownMade = made && !made.refused ? made : null;
     if (made?.refused && holdsWorld(c.outcome.threw)) return no('thrownMade', made.refused);

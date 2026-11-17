@@ -42,9 +42,61 @@ up 3 to 5 times on several units with the same WITNESS.
 
 ## The edges, the keep and the trigger (m-hard-ask)
 
-- **Edges.** A module loads for real only if every edge it needs at load also loads for real, each edge resolved by
-  realCodeOf. If one edge falls back to a fake, the module falls back, and so do its load-time importers. The deciding
-  evidence goes in the record.
-- **The keep.** A real file that throws at evaluation stays a stand-in, with the reason "the repository's own code
-  throws at load: <first line>".
-- **The trigger.** (m-hard-ask writes this section.)
+### The edge rule
+
+A module loads for real only when every edge it needs at load (each import its evaluation runs, and each require its
+top-level code reaches) also loads for real. If any of those edges is lean's fake, the module stays lean's handle as a
+whole, and so does every importer that reads it at load; the record names the edge that kept it a handle.
+
+In a second attempt the loader (exec/new-unit.mjs resolveModule) asks realCodeOf for each bare edge, after the test
+configuration's alias, which it already reads first. When realCodeOf names a file of the repository, outside any
+install, that file is loaded as a linked module.
+
+### The keep
+
+A real module that throws at evaluation stays a stand-in. The failed load adds the specifiers named by the error's frames
+to linkedRefused (refusedBy). On the next pass such a specifier is lean's handle (`{ external }`), and so is every
+importer that reads it at load. The record has one `new:kept` entry per module kept this way. Its reason is "the
+repository's own code throws at load: <first line>", or "the installed package throws at load: <first line>" for a
+module inside an install. tests/real-keep.mjs: a declared workspace package that a first attempt reads as a handle is
+real in a second attempt (its test states 41, with no mock), and one whose source throws at load is kept, with that
+reason. LEAN_BREAK=real-code: no edge is real.
+
+### The trigger (pr.mjs realPass)
+
+- Every first attempt runs with lean's stand-ins. The real graph runs only when `LEAN_REAL_ATTEMPT=1` is in the
+  attempt's environment (exec/fakes/lib/installed.mjs realGraph). pr.mjs sets it only for a unit's second attempt.
+  `LEAN_BREAK=new-unit-installed` gives no real graph and no second attempt.
+- Second attempts are the pull request's last phase: after every unit's first attempt and after the hunk pass, cheapest
+  first by the first attempt's CPU seconds, while the run's budget leaves time.
+- A decided unit never changes. A first row that decides its unit is committed at once, never held, and gets no second
+  attempt. That covers a verdict other than NEW or ASK, and a NEW row whose written test passes lean's runner model.
+- An undecided row qualifies when it names only stops real code can change: a fake answering at module evaluation, an
+  absent export, a load that asked a package, a package binding read without a trap, or a written test the runner model
+  refused. Any other stop disqualifies it: no admitted input, a member the runner cannot call, a handed-out function with
+  no path, a world call no stub answers, or the budget. When all its stops name packages, one named package must resolve
+  from the unit's folder; that answer is cached per package and folder.
+- A qualifying row is held, and at the same time written to its task's folder in the pass (ci/supervise.mjs
+  holdArtifact: held-row.json). If the worker is gone before the second attempt ends, reconcileTasks commits that file:
+  the row is the first attempt's (undecided, its own stops), with `realAttempt.stop` "the worker ended before the second
+  attempt did", never a failed task. LEAN_BREAK=real-held-rows: no file, a failed task as before.
+- The second row replaces the first only when it decides more: its written test passes the runner model, or it gives a
+  verdict where the first asked. Otherwise the first row stands. Either way the row records `realAttempt`. A second row
+  is never cached.
+- tests/real-on-demand.mjs: a unit left ASK by a fake at module evaluation is replaced by a test of the real package. A
+  unit a mocked test already decides, and a unit with no package, both keep the same row with the switch on and off.
+- tests/real-held-rows.mjs: the worker dies in the second phase (LEAN_LEDGER_TEST_FAULT=worker-crash-real-phase). The
+  held unit's row equals its row with the switch off, and the decided units keep theirs.
+
+### The runtime's shape and identity in a second attempt (exec/fake.mjs coreShape, exec/fakes/process.mjs)
+
+While the graph loads in a second attempt:
+
+- A core module's key listing is the runtime module's own names. A member Node's module lacks is absent. A member lean's
+  model holds, or a function member read before any call, asks nothing; a call is a request as before.
+  LEAN_BREAK=core-module-shape. tests/core-module-shape.mjs.
+- The runtime's identity is the runtime's own: process.version, versions and arch, a short member list of values fixed
+  for the life of the process, as the platform is lean's. Members that change while the process runs or between runs
+  (pid, ppid, uptime, hrtime, memoryUsage, moduleLoadList) stay out. The checker pins a Node release per repository, so
+  no written test may state these values: a unit whose run read one gets no test, and the row says so ("the run read the
+  runtime's process.version …"). LEAN_BREAK=runtime-identity. tests/runtime-identity.mjs.

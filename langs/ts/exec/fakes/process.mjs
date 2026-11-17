@@ -3,11 +3,16 @@
 // write stored as Node stores it (as a string), a delete removing it; `argv` is `node`, the script and up to two drawn
 // arguments; `cwd()` is `/app` (the fake file tree's working directory); `platform` is `linux`; `exit(code)` is a
 // fault: the call is on the trace, and it throws ProcessExit with the code, so the rest of the unit does not run.
+import { broken } from '../../break.mjs';
 import { drawOf, drawnString, entries, listOf, worldError } from './common.mjs';
 import { CWD } from './path.mjs';
 
 export class ProcessExit extends Error { constructor(code) { super(`process.exit(${code === undefined ? '' : code})`); this.name = 'ProcessExit'; this.code = code; } }
 
+// the runtime's identity members a run read (a second attempt): reset per unit by new-unit.mjs
+const IDENTITY_READS = new Set();
+export const identityReads = () => [...IDENTITY_READS].sort();
+export const resetIdentityReads = () => IDENTITY_READS.clear();
 export function processModel(env) {
   const vars = new Map(); // name -> string | undefined (absent)
   // (design/program-facts.md, the load-time environment rule) on the new-unit path (env.envUnsetAbsent): a variable neither
@@ -30,7 +35,14 @@ export function processModel(env) {
     // the env record read as a whole: what the run has read or written and holds present
     'env.toJSON': () => Object.fromEntries([...vars].filter(([, v]) => v !== undefined)),
   };
-  const values = { argv: argvOf, platform: () => 'linux', execPath: () => '/usr/local/bin/node' }; // exitCode is no model field: the unit's write stays a recorded write (pair process-write)
+  // (lane m-hard-ask, design/real-or-fake.md) in a second attempt (LEAN_REAL_ATTEMPT=1) the runtime's identity is the
+  // runtime's own: its version, versions and arch, values fixed for the life of the process, as the platform is lean's.
+  // Members that change while it runs or between runs (pid, ppid, uptime, hrtime, memoryUsage, moduleLoadList) stay as
+  // before. The checker pins a Node release per repository, so no written test may state these values: each read is noted
+  // (identityReads), and a unit whose run read one gets no test (new-unit.mjs). LEAN_BREAK=runtime-identity: as before
+  const ownRuntime = process.env.LEAN_REAL_ATTEMPT === '1' && !broken('new-unit-installed') && !broken('runtime-identity');
+  const identity = (name, v) => () => { IDENTITY_READS.add(name); return v(); };
+  const values = { argv: argvOf, platform: () => 'linux', execPath: () => '/usr/local/bin/node', ...(ownRuntime ? { version: identity('version', () => process.version), versions: identity('versions', () => ({ ...process.versions })), arch: identity('arch', () => process.arch) } : {}) }; // exitCode is no model field: the unit's write stays a recorded write (pair process-write)
   return entries({
     // (design/program-facts.md) under the rule, the read of the env object itself is no request: what the unit reads of
     // it is (each variable, a fact of the runner or a drawn input, as above), so `const e = process.env` before `e.MODE`

@@ -33,11 +33,14 @@ const copy = (name, installed) => {
 };
 const installed = copy('installed', true), bare = copy('bare', false);
 
-const envOf = (m) => { const env = { ...process.env }; if (m) env.LEAN_BREAK = m; else delete env.LEAN_BREAK; return env; };
+// (lane m-hard-ask, design/new-unit-installed.md) these rows read the premise that the loader answers every package with
+// lean's handle: they run with new-unit-installed off (tree-kit is an installed ES module the switch now reads for real);
+// the row `installed-read` states the new expectation with the switch on
+const envOf = (m, real = false) => { const env = { ...process.env, ...(real ? { LEAN_REAL_ATTEMPT: '1' } : {}) }; const off = [m, real ? null : 'new-unit-installed'].filter(Boolean); if (off.length) env.LEAN_BREAK = off.join(','); else delete env.LEAN_BREAK; return env; };
 // the unit through check.mjs with no parent (pr.mjs's path for a new unit): its new-unit records
-const newUnit = (dir, unit, m) => {
-  const out = path.join(tmp, `${path.basename(dir)}-${unit}-${m ?? 'on'}.json`);
-  const r = spawnSync(process.execPath, [path.join(lean, 'check.mjs'), '--parent', path.join(dir, 'unit.ts.no-parent'), '--candidate', path.join(dir, 'unit.ts'), '--unit', unit, '--n', '30', '--seed', '1', '--dafny-seconds', '30', '--out', out], { cwd: dir, env: envOf(m), encoding: 'utf8', maxBuffer: 1 << 26 });
+const newUnit = (dir, unit, m, real = false) => {
+  const out = path.join(tmp, `${path.basename(dir)}-${unit}-${m ?? 'on'}${real ? '-real' : ''}.json`);
+  const r = spawnSync(process.execPath, [path.join(lean, 'check.mjs'), '--parent', path.join(dir, 'unit.ts.no-parent'), '--candidate', path.join(dir, 'unit.ts'), '--unit', unit, '--n', '30', '--seed', '1', '--dafny-seconds', '30', '--out', out], { cwd: dir, env: envOf(m, real), encoding: 'utf8', maxBuffer: 1 << 26 });
   let v; try { v = JSON.parse(fs.readFileSync(out, 'utf8')); } catch { return { error: `no result (exit ${r.status}): ${String(r.stderr).trim().split('\n').slice(-2).join(' | ')}`, records: [] }; }
   return { verdict: v.verdict, records: v.certificate?.newUnit?.records ?? [] };
 };
@@ -61,6 +64,15 @@ const checks = [
       const ra = drawReason(a), rb = drawReason(b);
       const ok = !!ra && ra === rb && /admitted only through a stand-in/.test(ra);
       return { ok, detail: `installed: ${a.error ?? ra}; bare: ${b.error ?? rb}` };
+    },
+  },
+  {
+    name: 'installed-read', mechanism: null,
+    run: () => {
+      const a = newUnit(installed, 'collectLeaves', null, true);
+      const w = JSON.stringify(a.records.find((r) => r.kind === 'new:world')?.rows ?? []);
+      const ok = a.verdict === 'NEW' && /"name":"tree-kit","at":"load","answer":"installed"/.test(w);
+      return { ok, detail: a.error ?? `verdict ${a.verdict}; world ${w.slice(0, 200)}` };
     },
   },
   {
