@@ -1281,7 +1281,7 @@ function heldRead(a, links) {
 // LEAN_BREAK=w9cq-held-bindings: no handle is bound
 const fakesIn = (v, out = new Set(), depth = 0) => { if (!v || typeof v !== 'object' || depth > 12) return out; if (typeof v.$fake === 'string') { out.add(v.$fake); return out; } for (const x of Array.isArray(v) ? v : Object.values(v)) fakesIn(x, out, depth + 1); return out; };
 const RESERVED = /^(?:self|out|r\d+|s\d+|input_\w*|stub_\w*|envBefore|\w+Stub|\w+Calls)$/;
-export function boundOf(c, loads, binding) {
+export function boundOf(c, loads, binding, dialect = null) {
   const out = new Map();
   if (!loads || broken('w9cq-held-bindings')) return out;
   const paths = new Set();
@@ -1299,7 +1299,13 @@ export function boundOf(c, loads, binding) {
     const rest = p.slice(`module:${spec}`.length);
     if (!/^(?:\.[A-Za-z_$][\w$]*)*$/.test(rest)) continue;
     const segs = rest.split('.').filter(Boolean); if (segs[0] === 'default') segs.shift();
-    out.set(p, { spec, expr: `${aliasOf(spec)}.${segs.length ? segs.join('.') : 'default'}` });
+    // (design/default-member-expr.md) a jest stand-in says __esModule (handle-protocols): jest's interop binds a default
+    // import to the stand-in's `default`, and a name the stand-in does not list is on its default alone (lean's handle).
+    // Every listed name reads the same through the default (its proxy answers the listed names first), and in lean's
+    // runner model a require answers the module's own names only: the value is read as <alias>.default.<name>.
+    // LEAN_BREAK=default-member-expr: <alias>.<name>, as before
+    const viaDefault = dialect === 'jest' && !broken('handle-protocols') && !broken('default-member-expr');
+    out.set(p, { spec, expr: viaDefault ? `${aliasOf(spec)}.default${segs.length ? `.${segs.join('.')}` : ''}` : `${aliasOf(spec)}.${segs.length ? segs.join('.') : 'default'}` });
   }
   return out;
 }
@@ -3344,7 +3350,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     if (handles && c.receiver) c.handles = handles;
     // (lane w9cq) a reach every entry of which a stub at load answers: those packages are stubbed, and the handles they make
     // that the outcome holds are stated as the bindings that hold them (loadsOf, boundOf)
-    const loads = loadsOf(c, dialect, mocks); c.loads = loads; c.bound = boundOf(c, loads, opts.binding);
+    const loads = loadsOf(c, dialect, mocks); c.loads = loads; c.bound = boundOf(c, loads, opts.binding, dialect);
     // (lane m-hard-ask, design/new-unit-installed.md) an outcome value the run found identical to a binding a module of the
     // repository exports (new-unit.mjs boundOutcome) is stated by importing that binding. LEAN_BREAK=new-unit-installed: none
     if (realGraph()) for (const b of c.realBound ?? []) c.bound.set(b.key, { held: { file: b.file, name: b.name }, expr: b.name === opts.binding || RESERVED.test(b.name) ? `${b.name}_held` : b.name });
