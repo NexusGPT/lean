@@ -627,10 +627,10 @@ function compileText(abs, src, options, lookup = null) {
   // `env.siteState.current` on the writer's draws too, so every rule keyed on it applies there (fake.mjs calledHere: a
   // member the statement calls is callable; the site of a request, of a thrown value).
   // LEAN_BREAK=hs-writer-marks: the branch probes alone, as before
-  const marked = !broken('hs-writer-marks') && !testModule(abs);
+  const marked = !plainEmit && !broken('hs-writer-marks') && !testModule(abs);
   // (lane hs-new-code) a file of the unit's bytes the PR's tests import in its place (the checkout's own file, aliases)
   // carries the unit's probes too, so a test's run names the unit's statements it completed
-  const probed = !!newProbes && (newProbes.abs === abs || !!newProbes.aliases?.has(abs));
+  const probed = !plainEmit && !!newProbes && (newProbes.abs === abs || !!newProbes.aliases?.has(abs));
   let stateName = probed ? newProbes.stateName : '__lean_site'; while (!probed && src.includes(stateName)) stateName += '_';
   // (lane m-speed, design/compiled-graph.md) the parent's compile of this file, when every input of the compile is the child's own
   const graphKey = !probed ? compileKey(abs, src, marked, stateName) : null;
@@ -638,7 +638,7 @@ function compileText(abs, src, options, lookup = null) {
   if (stored) return stored;
   const names = [...new Set([...topLevelFunctions(sf).values()].map(u => u.className ?? u.name))].filter((name) => /^[A-Za-z_$][\w$]*$/.test(name)); // the module's own bindings: a callback or a literal member (`describe()#1`, `ops.add`) is reached through its holder, never by name
   const sites = [];
-  const cb = callbackCapture(sf, src); // (lane p-reach-load) the callback units' instances, captured as they are made
+  const cb = plainEmit ? null : callbackCapture(sf, src); // (lane p-reach-load) the callback units' instances, captured as they are made
   const before = [...(cb ? [cb.marks] : []), ...(marked ? [statementMarks(ts, abs, sites, stateName)] : []), ...(probed ? [branchMarks(newProbes.entry.table, newProbes.abs, newProbes.stateName, newProbes.entry.reach), ...(newProbes.entry.meets?.length && !broken('hs-member-search-meet-marks') ? [meetMarks(newProbes.entry.meets, newProbes.abs, newProbes.stateName)] : [])] : [])]; // the unit's marks in lane B's order (run.mjs compileWithSites): the statements, its branches, then (lane hs-member-search) its meet sites, so its draws and the search record the pairs its gates did not meet (searchMeets); LEAN_BREAK=hs-member-search-meet-marks: no meet ever recorded on the writer's path, as before
   const ranKeys = []; if (marked && !broken('hs-newunit-world3-ran-functions')) before.push(ranMarks(ranKeys, stateName, path.resolve(abs))); // (lane hs-newunit-world3 rule 7) the functions the run enters, marked last (on the original nodes)
   const fieldsDefine = broken('js-class-fields') ? undefined : fileClassFieldsDefine(abs); // (lane m-tail-proof, design/js-class-fields.md) the file's own class-field mode, as lane B's loader reads it (run.mjs compileWithSites)
@@ -737,7 +737,15 @@ export function compiledGraph(candidate, options) {
   } catch { graphFiles.set(id, null); return null; }
 }
 let fileGlobals = null; // (lane r3-entry) { file, globals }: the runner globals a collected test file's own evaluation reads
+// (lane r3-round-trip) `extra.plain`: the files this load compiles are emitted as written, with none of lean's marks,
+// probes or captures, so a written case can be run on the program alone (the writer's round trip)
+let plainEmit = false;
 export async function loadCandidate(file, env, options, ms, sources = new Map(), extra = {}) {
+  if (!extra?.plain) return loadCandidateMarked(file, env, options, ms, sources, extra);
+  const was = plainEmit; plainEmit = true;
+  try { return await loadCandidateMarked(file, env, options, ms, sources, extra); } finally { plainEmit = was; }
+}
+async function loadCandidateMarked(file, env, options, ms, sources = new Map(), extra = {}) {
   if (fileGlobals && !extra.globals && path.resolve(file) === fileGlobals.file) extra = { ...extra, globals: fileGlobals.globals };
   const host = sandbox(env, path.dirname(file));
   if (!broken('env-unset-at-load')) env.envUnsetAbsent = true; // (design/program-facts.md) a variable no test configuration defines is unset at load (fakes/process.mjs)
@@ -792,11 +800,12 @@ export async function loadCandidate(file, env, options, ms, sources = new Map(),
       const mod = new vm.SyntheticModule(['default', ...named], function () { this.setExport('default', value); for (const k of named) this.setExport(k, value[k]); }, { context: host.ctx, identifier: abs });
       cache.set(abs, mod); return mod;
     }
-    let compiled = sources.get(abs);
+    const sourceKey = plainEmit ? `plain:${abs}` : abs; // (lane r3-round-trip) the plain emit is cached apart from the marked one
+    let compiled = sources.get(sourceKey);
     if (!compiled) {
       const src = asRunnerReads(flowStripped(virtualFiles.get(abs) ?? fs.readFileSync(abs, 'utf8'), abs), abs, activeReading, virtualFiles.has(abs) ? null : env.environmentDid); // (lane w9dl) a run-as-main guard is false under the runner the environment states (exec/entry-guard.mjs); (lane w9ea) a Flow file's annotations TypeScript rejects are blanked (exec/flow-syntax.mjs)
       compiled = compileText(abs, src, options, virtualFiles.has(abs) || broken('compiled-graph') ? null : graphLookup);
-      sources.set(abs, compiled);
+      sources.set(sourceKey, compiled);
     }
     const callbacks = compiled.callbacks ? { units: new Map(compiled.callbacks.units.map((u) => [u.name, { inBody: u.inBody, instances: [] }])), capture(name, fn) { callbacks.units.get(name)?.instances.push(fn); return fn; } } : null;
     if (callbacks) { callbackRegistry[path.resolve(abs)] = callbacks; ctxGlobal[compiled.callbacks.name] = callbackRegistry; } // assigned, never read first: the sandbox answers a name it lacks with a handle
