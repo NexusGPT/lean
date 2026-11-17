@@ -853,6 +853,7 @@ async function adviceLabels(add) {
     // every behavioural fake of Node core against the real module on its stated protocol, and red under --break (design/w2b-node-fakes.md)
     ['fake-protocols', scriptRow('runtime', 'fake-protocols', 'each Node core fake agrees with the real module on its protocol; each goes red with the recording proxy alone', [path.join(here, '../exec/fakes/protocols.mjs')], lastLine)],
     // the module rows: path.join on strings is one pure function for the lint and the translator; a non-string argument and path.resolve stay transitions
+    ['no-hidden-imports', scriptRow('runtime', 'no-hidden-imports', 'no name inside a function of exec/*.mjs hides a binding its module imports, unless a builtin read only as the local or listed with its reason (the dead w9l-typed guard, d4d23765b9)', [path.join(here, 'no-hidden-imports.mjs')], lastLine)], // (lane r3-hidden-imports)
     ['module-rows', scriptRow('runtime', 'module-rows', 'node:path rows read as pure functions by the lint and the translator; the rest of the module stays transitions', [path.join(here, 'module-rows.mjs')], lastLine)],
     // the opacity ladder's shared helper (translate/opaque.mjs): the key is the construct's tokens, the step's shape, the
     // column, the reference test; with its mechanism removed (--break, LEAN_BREAK=opaque-drop-read) the test must go red
