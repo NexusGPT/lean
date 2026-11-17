@@ -1729,7 +1729,8 @@ async function prWorker(opts) {
       if (!picks.length) return;
       picks.sort((a, b) => a.cost - b.cost);
       const room = () => (timeBudget !== null ? !clock.over(timeBudget) : true);
-      const firstCpu = [...firstCost.values()].reduce((a, b) => a + b, 0), capS = broken('real-cpu-cap') ? Infinity : process.env.LEAN_REAL_CPU_SECONDS !== undefined ? Number(process.env.LEAN_REAL_CPU_SECONDS) : Math.max(60, Math.round(firstCpu * REAL_CPU_SHARE)); // LEAN_REAL_CPU_SECONDS: the cap given (tests/real-cost.mjs)
+      const firstCpu = clock?.spent().cpuSeconds ?? [...firstCost.values()].reduce((a, b) => a + b, 0), // the run's CPU so far, the first attempts: per-task deltas of the group clock overlap when units run in parallel (4 jobs summed to 3.9 times the CPU)
+        capS = broken('real-cpu-cap') ? Infinity : process.env.LEAN_REAL_CPU_SECONDS !== undefined ? Number(process.env.LEAN_REAL_CPU_SECONDS) : Math.max(60, Math.round(firstCpu * REAL_CPU_SHARE)); // LEAN_REAL_CPU_SECONDS: the cap given (tests/real-cost.mjs)
       const c0 = clock?.spent().cpuSeconds ?? null, spentS = () => (c0 === null ? 0 : (clock.spent().cpuSeconds ?? c0) - c0);
       let replaced = 0, cut = 0, next = 0;
       const reached = rows.stop.reached;
