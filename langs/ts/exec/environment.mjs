@@ -937,6 +937,7 @@ function readPackage(pkg, named) {
     if (c.moduleNameMapper && typeof c.moduleNameMapper === 'object' && !isUnread(c.moduleNameMapper)) for (const [k, v] of Object.entries(c.moduleNameMapper)) { if (k.startsWith('$')) continue; const t = typeof v === 'string' ? v.replace(/<rootDir>/g, rootDir) : Array.isArray(v) && typeof v[0] === 'string' ? v[0].replace(/<rootDir>/g, rootDir) : null; out.aliases.push(t ? { key: k, target: t.startsWith('.') ? path.resolve(rootDir, t) : t, from: 'moduleNameMapper', regex: true } : { key: k, target: null, from: 'moduleNameMapper', unread: isUnread(v) ? v.$unread : 'not a path' }); }
     if (c.testEnvironmentOptions && typeof c.testEnvironmentOptions === 'object' && !isUnread(c.testEnvironmentOptions)) out.environmentOptions = c.testEnvironmentOptions;
     if (c.transform && typeof c.transform === 'object' && !isUnread(c.transform)) out.transform = Object.keys(c.transform).filter((k) => !k.startsWith('$'));
+    if (Array.isArray(c.extensionsToTreatAsEsm)) out.esmExtensions = c.extensionsToTreatAsEsm.filter((x) => typeof x === 'string'); // (m-hard-ask, design/jest-module-kind.md)
   } else if (runner === 'mocha') {
     const c = cfg && typeof cfg === 'object' && !isUnread(cfg) ? cfg : {};
     out.unread = ev.unreads.slice();
@@ -1048,4 +1049,23 @@ export function environmentRows(envs) {
   const rows = new Map();
   for (const env of envs) { const r = env?.environment; if (!r) continue; const k = JSON.stringify([r.runner, r.config, r.kind]); if (!rows.has(k)) { const row = environmentRow(r, env.environmentDid); if (row) rows.set(k, row); } else { const o = rows.get(k); for (const a of env.environmentDid?.aliased ?? []) { o.aliased ??= []; if (!o.aliased.includes(a)) o.aliased.push(a); } for (const g of env.environmentDid?.globalsRead ?? []) { o.globalsRead ??= []; if (!o.globalsRead.includes(g)) o.globalsRead.push(g); } for (const g of entryGuardRows(env.environmentDid?.entryGuards ?? new Map(), r.dir ?? '/')) { o.entryGuards ??= []; if (!o.entryGuards.some((x) => x.file === g.file && x.line === g.line)) o.entryGuards.push(g); } } }
   return rows.size ? [...rows.values()] : null;
+}
+
+// (m-hard-ask, design/jest-module-kind.md) the module kind jest gives a test file, by jest's own rule: a file is an ES module
+// only when the run hands node --experimental-vm-modules (the first jest command of the nearest manifest that holds one,
+// NODE_OPTIONS' words included) and the file is .mjs, or its extension is one the config's extensionsToTreatAsEsm lists, or
+// it is .js under a nearest package.json whose type is module; a .cjs file never is. Every other file is CommonJS (the
+// transform's output). { kind: 'esm' | 'commonjs', why }. LEAN_BREAK=jest-module-kind: always commonjs, as before
+export function jestModuleKind(file) {
+  if (broken('jest-module-kind')) return { kind: 'commonjs', why: 'not read (jest-module-kind off)' };
+  let vm = null;
+  for (const d of ancestors(file)) { const m = path.join(d, 'package.json'); if (!isFile(m)) continue; const cs = commandsAt(m).filter((c) => c.runner === 'jest'); if (cs.length) { vm = cs[0].flags.includes('--experimental-vm-modules') ? m : false; break; } if (WORKSPACE_ROOT(d)) break; }
+  if (!vm) return { kind: 'commonjs', why: vm === false ? 'the jest command runs no --experimental-vm-modules' : 'no jest command found' };
+  const ext = path.extname(file);
+  if (ext === '.cjs') return { kind: 'commonjs', why: '.cjs' };
+  if (ext === '.mjs') return { kind: 'esm', why: `.mjs under --experimental-vm-modules (${vm})` };
+  let reading = null; try { reading = environmentOf(path.resolve(file), { text: '' }); } catch { reading = null; }
+  if ((reading?.esmExtensions ?? []).includes(ext)) return { kind: 'esm', why: `extensionsToTreatAsEsm holds ${ext}, under --experimental-vm-modules (${vm})` };
+  if (ext === '.js') for (const d of ancestors(file)) { const m = path.join(d, 'package.json'); if (!isFile(m)) continue; let t = null; try { t = JSON.parse(fs.readFileSync(m, 'utf8')).type; } catch { t = null; } return t === 'module' ? { kind: 'esm', why: `.js under "type": "module" (${m}), --experimental-vm-modules` } : { kind: 'commonjs', why: `.js under ${m}, no "type": "module"` }; }
+  return { kind: 'commonjs', why: `${ext || 'no extension'}: not an ES module extension of the config` };
 }

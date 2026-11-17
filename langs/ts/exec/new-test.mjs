@@ -24,6 +24,7 @@ import { Environment, render, enterWorld, renderedAs, roundTrip } from './fake.m
 import { sitesOf, mutate } from './mutate.mjs';
 import { setVirtual, callbackCalls, withDriveFns, handedDraws, requestsOf, exportKind, classExport, freshInput, resumeReach, pastLoad, loaderModel, withRunRecord } from './new-unit.mjs';
 import { ts, loadProgramOptions, pathsKeyMatches } from '../common.mjs';
+import { jestModuleKind } from './environment.mjs'; // (m-hard-ask, design/jest-module-kind.md)
 import { CLOCK_EPOCH } from './record.mjs';
 import { flowStripped } from './flow-syntax.mjs'; // (lane w9ea) a Flow file read as the loader reads it
 import { clockBound, cpuMs } from './cpu-clock.mjs'; // (lane w9cx) the mutant loop's bound is CPU time of the thread
@@ -624,7 +625,9 @@ export function writeModuleTest({ candidate, sourceName = null, exports = [], fa
       `describe(${JSON.stringify(`${base} (module)`)}, () => {`, `  it(${JSON.stringify(title)}, async () => {`,
       `    ${dialect === 'jest' ? 'jest' : 'vi'}.resetModules();`, `    const m = await import('${place.importFrom}');`, assert,
       broken('load-bound') ? '  });' : `  }, ${LOAD_BOUND_MS});`, '});', ''].join('\n'); // (the lead, design/load-bound.md) the case is the module's load: it states the load's bound, not a call's
-  const typedText = untypedText(text, place.file, dialect === 'jest' && tsJestAt(candidate)); // (lane p-runner-fail) no type check of lean's stand-ins
+  const esmText = dialect === 'jest' ? esmJestText(text, place.file) : text; // (m-hard-ask, design/jest-module-kind.md)
+  if (esmText === null) return null;
+  const typedText = untypedText(esmText, place.file, dialect === 'jest' && tsJestAt(candidate)); // (lane p-runner-fail) no type check of lean's stand-ins
   return withAbsent(candidate, { kind: 'new:proposed-test', unit: '(module)', file: path.relative(dir, place.file).split(path.sep).join('/'), runner: runner ?? 'unknown (vitest dialect)', dialect, cases: 1, module: { exports: keys.length },
     ...(header ? { environment: { kind: header.kind, from: header.from } } : {}), ...(held.length ? { world: { globals: world.globals, packages: [...world.lacking.keys()].sort() } } : {}), text: typedText,
     claim: `a test of the module's evaluation: imported afresh${held.length ? ', with the world its load reads stated (the globals no runner value holds set to lean\'s handle, the packages the install lacks mocked)' : ''}, it loads with no throw and exports every key lean saw` });
@@ -2007,6 +2010,33 @@ const mocksFirst = (stubs) => !broken('mocks-first') && !!stubs && !stubs.mocks 
 // assertion by the route of the value it states (['outcome'], or ['drive', k, form, j]: handedBody), null for another (a
 // throw, a part of a value that holds functions); the spies', the requests' and the receiver fields' assertions come after
 // and are not listed. The k-th assertion the test's run counts (the runner model's `index`) is the k-th of the list
+// (m-hard-ask, design/jest-module-kind.md) a jest test file jest runs as an ES module (environment.mjs jestModuleKind) has no
+// `require`, and `jest.mock` replaces no module an ES import loads: the module mocks are `jest.unstable_mockModule`, the
+// mocked modules and the unit are read by `await import()` after every mock (an import statement would load them first),
+// and `jest` comes from '@jest/globals'. A text that still calls `require` after that has no ES form: null, no test (its
+// reason is the caller's). A CommonJS file keeps its text. LEAN_BREAK=jest-module-kind: the text as before
+const STATIC_IMPORT = /^import (?:\* as ([A-Za-z_$][\w$]*)|([A-Za-z_$][\w$]*)|\{ ([^}]*) \}|([A-Za-z_$][\w$]*), \{ ([^}]*) \}) from ("[^"]*"|'[^']*');$/;
+const RUNNER_SPECS = new Set(['"@jest/globals"', "'@jest/globals'"]);
+export function esmJestText(text, testFile) {
+  if (broken('jest-module-kind') || jestModuleKind(testFile).kind !== 'esm') return text;
+  const lines = text.split('\n'), out = [], late = [];
+  const named = (list) => list.split(',').map((x) => x.trim()).filter(Boolean).map((x) => x.replace(/^([\w$]+) as ([\w$]+)$/, '$1: $2'));
+  for (const l of lines) {
+    const m = STATIC_IMPORT.exec(l);
+    if (m && !RUNNER_SPECS.has(m[6])) { late.push(m[1] ? `const ${m[1]} = await import(${m[6]});` : `const { ${[...(m[2] || m[4] ? [`default: ${m[2] || m[4]}`] : []), ...named(m[3] ?? m[5] ?? '')].join(', ')} } = await import(${m[6]});`); continue; }
+    const r = /^const (.+) = require\(("[^"]*"|'[^']*')\);$/.exec(l);
+    if (r) { late.push(`const ${r[1]} = await import(${r[2]});`); continue; }
+    out.push(l.startsWith('jest.mock(') ? `jest.unstable_mockModule(${l.slice('jest.mock('.length)}` : l);
+  }
+  // the reads go after the last module mock (the mocks register first), or where the first import stood
+  let at = -1; out.forEach((l, i) => { if (l.startsWith('jest.unstable_mockModule(') || /^\(\(\) => \{ .*\}\)\(\);$/.test(l)) at = i; });
+  if (at < 0) at = out.findIndex((l) => /^import .* from ['"]@jest\/globals['"];$/.test(l));
+  out.splice(at + 1, 0, ...late);
+  let t = out.join('\n');
+  if (/\bjest\./.test(t)) t = t.replace(/^import \{ ([^}]*) \} from (['"])@jest\/globals\2;$/m, (all, names, q) => (/\bjest\b/.test(names) ? all : `import { ${names}, jest } from ${q}@jest/globals${q};`));
+  if (/(?<![\w$.])require\s*\(/.test(t) || /^jest\.unstable_mockModule\(.*\{ virtual: true \}\);$/m.test(t)) return null; // a virtual module: jest resolves an ES import before any mock
+  return t;
+}
 export function testText({ unit, binding, defaultExport, importFrom, dialect, cases, isAsync, stubs = null, script = false, title = unit, own = null, fresh = false, names = null, asserts = null }) { // `names` (lane hs-writer-route-fallback): each case's test name, in case order
   const d = DIALECT[dialect] ?? DIALECT.vitest;
   // (lane hs-newunit-world) the load's held globals set before the unit's module evaluates, first of the hoisted lines
@@ -3452,7 +3482,9 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
       let body = testText({ unit, binding, defaultExport: exported === 'default', importFrom: place.importFrom, dialect, cases: cs, isAsync, stubs, script: scripted, title, own, fresh, names, asserts });
       if (classImports.size) { const ls = body.split('\n'); ls.splice(1, 0, ...[...classImports].map(([at, m]) => `import { ${[...m].map(([local, name]) => `${name} as ${local}`).join(', ')} } from '${at}';`)); body = ls.join('\n'); } // (lane m-tail-proof) the classes the expectations name
       const unsetLines = broken('env-unset-at-load') ? '' : [...new Set(cs.flatMap((c) => c.envUnset ?? []))].sort().map((n) => `// ran with ${n} unset, as the repository's test configuration leaves it\n`).join(''); // (design/program-facts.md) the evidence names each variable read unset
-      const text = untypedText((header ? `${header.line}\n` : '') + unsetLines + body, place.file, dialect === 'jest' && tsJestAt(candidate)); // (lane hs-test-environment) the environment's docblock first; (lane p-runner-fail) untypedText
+      const whole = (header ? `${header.line}\n` : '') + unsetLines + body, esm = dialect === 'jest' ? esmJestText(whole, place.file) : whole; // (m-hard-ask, design/jest-module-kind.md)
+      if (esm === null) throw new Error(`no ES module form of the jest test: jest runs ${path.basename(place.file)} as an ES module (${jestModuleKind(place.file).why}) and the text needs require or a virtual module mock`); // (m-hard-ask, design/jest-module-kind.md)
+      const text = untypedText(esm, place.file, dialect === 'jest' && tsJestAt(candidate)); // (lane hs-test-environment) the environment's docblock first; (lane p-runner-fail) untypedText
       return { text, stubs, respec, callers, isAsync, names: names.map((n) => `${title} > ${n}`), asserts, cases: cs, ...(() => { const got = new Set([...classImports.values()].flatMap((m) => [...m.values()])), unnamed = (scope?.unnamed ?? []).filter((n) => !got.has(n)).sort(); return unnamed.length || classImports.size ? { valueKinds: { imported: [...classImports].flatMap(([at, m]) => [...m.values()].map((n) => `${n} from ${at}`)).sort(), ...(unnamed.length ? { unnamed, why: "value's class not nameable from the test" } : {}) } } : {}; })(), /* a class named in one case and imported in another counts as imported */ location: scope && (scope.restated || scope.unplaced.length) ? { restated: scope.restated, ...(scope.unplaced.length ? { unplaced: scope.unplaced } : {}) } : null };
     });
   };

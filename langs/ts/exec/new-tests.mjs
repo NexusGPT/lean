@@ -557,6 +557,7 @@ function makeMocks(state, pr = false) {
   const vi = {
     fn, spyOn, mocked: (x) => x, isMockFunction: spied,
     mock: (spec) => { if (!state.mocked?.has(spec)) throw new Gap(`a module mock the file does not hoist (${spec})`); }, // made before the load (mockModules)
+    unstable_mockModule: (spec) => { if (!state.mocked?.has(spec)) throw new Gap(`a module mock the file does not hoist (${spec})`); }, // (m-hard-ask) jest's ES module mock, made before the load as well
     clearAllMocks: () => { for (const f of all) f.mockClear(); },
     resetAllMocks: () => { for (const f of all) f.mockReset(); },
     restoreAllMocks: () => { for (const f of spies.splice(0)) f.restore(); },
@@ -647,7 +648,7 @@ async function mockModules(file, text, vi, own = false) {
   for (const st of sf.statements) {
     const e = ts.isExpressionStatement(st) ? st.expression : null;
     { const p = own && e ? preambleOf(e, sf) : null; if (p) { out.preamble.push(...p.statements); continue; } }
-    if (!e || !ts.isCallExpression(e) || !ts.isPropertyAccessExpression(e.expression) || !ts.isIdentifier(e.expression.expression) || !['vi', 'jest'].includes(e.expression.expression.text) || e.expression.name.text !== 'mock') continue;
+    if (!e || !ts.isCallExpression(e) || !ts.isPropertyAccessExpression(e.expression) || !ts.isIdentifier(e.expression.expression) || !['vi', 'jest'].includes(e.expression.expression.text) || !(e.expression.name.text === 'mock' || (e.expression.name.text === 'unstable_mockModule' && e.expression.expression.text === 'jest' && !broken('jest-module-kind')))) continue; // (m-hard-ask) jest's ES module mock is a module mock too
     const [spec, factory] = e.arguments;
     if (!spec || !ts.isStringLiteral(spec) || !factory || !(ts.isArrowFunction(factory) || ts.isFunctionExpression(factory))) throw new Gap('a module mock without a factory');
     if (factory.parameters.length) throw new Gap('a module mock whose factory takes the original module'); // (lane w9cz) `vi.mock(x, async (importOriginal) => …)`: the original is the loader's, which this reader runs before
