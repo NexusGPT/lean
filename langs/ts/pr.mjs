@@ -1432,6 +1432,26 @@ async function prWorker(opts) {
     rows.stop = { reason: 'none', reached: 0, total: order.length, ...(recordedHere.recordedError ? { recorded: recordedHere.recordedError } : {}) }; // (lane r3-prrecorded) a calls file that does not parse is named, never read as no calls
     // the parent side is read once as well: one program per tsconfig over the materialised base files the run reads
     const baseFiles = [...new Set(order.map(({ entry }) => entry.baseFile).filter(Boolean))];
+    // (lane m-speed, design/readings-released.md) the head readings are let go before the base reading builds: their keys and
+    // lint advice are computed first, so the two readings are never alive together (n8n#42112: 10.9 GB at the release point,
+    // the head's 5.4 GB beside the base's 3.5 GB). LEAN_BREAK=head-released-first: both are released after the base reading
+    const keyMemo = new Map(), adviceMemo = new Map();
+    const releaseHead = () => {
+      const byHead = new Map();
+      for (const task of order) {
+        const { entry, u } = task; const hR = entry.keyReading;
+        try { if (!entry.deleted && entry.headFile && hR && !hR.error) keyMemo.set(`${entry.headFile}\0${u.name}`, keySide(entry.headFile, u.name, loadedKeys, project, opts.filesRoot ?? repo, hR)); } catch { /* read later, as before */ }
+        if (hR?.checker && entry.headFile && !entry.deleted) { if (!byHead.has(entry.headFile)) byHead.set(entry.headFile, { hR, ranges: [] }); byHead.get(entry.headFile).ranges.push([u.start, u.end]); }
+      }
+      for (const [file, { hR, ranges }] of byHead) {
+        let found = null; try { found = lintFile(file, ranges, { loaded: hR }); } catch { found = null; }
+        if (found) for (const [a, b] of ranges) adviceMemo.set(`${file}\0${a}\0${b}`, found.filter((x) => x.line >= a && x.line <= b));
+      }
+      for (const e of files) delete e.keyReading;
+      loadedKeys.clear();
+    };
+    if (!broken('readings-released') && !broken('head-released-first')) phase('head-released', null, releaseHead);
+    if (process.env.LEAN_MEM_TRACE) fs.appendFileSync(process.env.LEAN_MEM_TRACE, JSON.stringify({ phase: 'before-base-reading', headReadingsHeld: files.filter((e) => e.keyReading).length, heapUsed: process.memoryUsage().heapUsed }) + '\n'); // (lane m-speed) what the base reading builds beside
     const baseReadings = order.length ? phase('base-reading', { parent: textsOf(baseFiles) }, () => sharedReadings(baseFiles, project)) : new Map();
     // LEAN_PHASE_CLOCK: each unit's whole task (key, lanes, save) is one lap, from its start to its end
     const endLap = (lap) => { if (lap) console.error(`lean phase unit ${Math.round(performance.now() - lap.t)} ms ${lap.name}`); };
@@ -1474,20 +1494,12 @@ async function prWorker(opts) {
     // advice later. Both are computed here, from the programs already read, for every unit of a file a shared reading
     // holds; then the readings are let go. A unit whose key or advice is not here (a file read alone) reads as before.
     // LEAN_BREAK=readings-released: the readings are kept through the units, as before
-    const keyMemo = new Map(), adviceMemo = new Map();
     if (!broken('readings-released')) phase('readings-released', null, () => {
-      const byHead = new Map();
+      if (broken('head-released-first')) releaseHead();
       for (const task of order) {
-        const { entry, u } = task; const hR = entry.keyReading, bR = entry.baseFile ? baseReadings.get(path.resolve(entry.baseFile)) : undefined;
+        const { entry, u } = task; const bR = entry.baseFile ? baseReadings.get(path.resolve(entry.baseFile)) : undefined;
         try { if (entry.baseFile && bR && !bR.error) keyMemo.set(`${entry.baseFile}\0${u.name}`, keySide(entry.baseFile, u.name, loadedKeys, project, opts.filesRoot ?? repo, bR)); } catch { /* read later, as before */ }
-        try { if (!entry.deleted && entry.headFile && hR && !hR.error) keyMemo.set(`${entry.headFile}\0${u.name}`, keySide(entry.headFile, u.name, loadedKeys, project, opts.filesRoot ?? repo, hR)); } catch { /* read later, as before */ }
-        if (hR?.checker && entry.headFile && !entry.deleted) { if (!byHead.has(entry.headFile)) byHead.set(entry.headFile, { hR, ranges: [] }); byHead.get(entry.headFile).ranges.push([u.start, u.end]); }
       }
-      for (const [file, { hR, ranges }] of byHead) {
-        let found = null; try { found = lintFile(file, ranges, { loaded: hR }); } catch { found = null; }
-        if (found) for (const [a, b] of ranges) adviceMemo.set(`${file}\0${a}\0${b}`, found.filter((x) => x.line >= a && x.line <= b));
-      }
-      for (const e of files) delete e.keyReading;
       baseReadings.clear(); loadedKeys.clear();
     });
     const jobs = broken('da-speed-unit-pool') ? 1 : unitJobs(opts.unitJobs);
