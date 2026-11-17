@@ -28,7 +28,7 @@ import { inputsFor } from './gen.mjs';
 import { branchTable, reachTable, probeKeys, branchMarks, unitBranches, changesOf, unblockChanges, applyRecipe, SEARCH_SHARE, meetTable, meetMarks, worldMeetChanges, recipeText, MEET_TIER } from './search.mjs';
 import { takeAfterRunErrors, setProbes, unitSecondsValue, HOLDS_MARK, literalMethodsAt, literalMethodCapture } from './run.mjs'; // (lane r3-outside) literal methods captured as run.mjs captures them
 import { CLOCK_EPOCH } from './record.mjs'; // (lane p-load-world) the epoch lean's clock readings start from (load-clock)
-import { writeNewTest, stubbedByName, stageClock, setUnitShare } from './new-test.mjs'; // (lane hs-newcode-load) stubbedByName: the writer's table of globals a test stubs by name, read by the reach walk (STUB_NAMES)
+import { writeNewTest, stubbedByName, stageClock, setUnitShare, OBSERVED_INPUTS } from './new-test.mjs'; // (lane hs-newcode-load) stubbedByName: the writer's table of globals a test stubs by name, read by the reach walk (STUB_NAMES)
 import { netMode, denyNetwork, networkDenied, sandboxEntry } from './net-deny.mjs';
 import { artifactClass } from '../ci/ledger.mjs'; // (lane p-reach-load) a file is a test only when its module scope registers cases
 import { broken, breakList } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
@@ -1604,6 +1604,36 @@ async function runNewInner(opts) {
     if (nan !== null && finiteInputs(inputs)) { book.add({ kind: 'new:nan', ...named, returned: render(value), at: nan, claim: 'on this input, which holds no NaN and no infinite number, the unit returned NaN (or a value holding NaN at `at`)' }, `nan ${nan.replace(/\[\d+\]/g, '[]')}`); continue; }
     if (value !== undefined) bases.push({ i, step, shown, returned: rendered(value), after: inputs.map(rendered) }); // a closed call that returned a value: a candidate base of the parameter trials below
   }
+  // (design/observed-members.md) a case an observed-in-runner test may hold (inputs it states, an outcome it returned) is
+  // run twice more on the same inputs, the world's answers drawn again (other environment seeds): its outcomes there are
+  // `varied`, and the writer asserts only the members equal on the three runs (new-test.mjs observedMembers), so a plain value
+  // computed from a world answer is never stated. At most OBSERVED_INPUTS cases, the writer's own count.
+  // LEAN_BREAK=observed-members: no second run
+  if (!broken('observed-members')) {
+    let left = OBSERVED_INPUTS;
+    for (const c of cases) {
+      if (left <= 0) break;
+      if (c.via || c.receiver || c.standIn || !Array.isArray(c.args) || !Object.hasOwn(c.outcome ?? {}, 'returned') || typeof c.i !== 'number') continue;
+      left--;
+      const outs = [];
+      for (const vs of VARIED_SEEDS) try {
+        const i = c.i, env = Environment.writer(seed + vs, i); env.shapes = spec; if (vs === VARIED_SEEDS[VARIED_SEEDS.length - 1]) env.handlesOnly = true;
+        const loaded = await loadCandidate(path.resolve(candidate), env, options, ms, sources);
+        const picked = pickUnit(loaded.exports, spec, env); if (!picked) continue;
+        await new Promise((r) => setImmediate(r));
+        env.trace.length = 0; env.pending.length = 0; pastLoad(env);
+        const step = i < edges ? plan[i] : null, drawn = inputsFor(spec, seed, i, env), inputs = step ? edgeInput(drawn, step) : drawn;
+        env.argPool = inputs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake);
+        if (newProbes) env.siteState.hits = callHits(env);
+        env.callAnswers = new Map(); handedDraws(env, spec.handedParams, { standIns: true });
+        if (!broken('new-test-world')) env.answers = [];
+        env.timeoutStop = null; worldDeadline.stop = null;
+        const o = await observe({ env, unit: picked }, spec, inputs, ms);
+        if (!o.harness && o.outcome) outs.push(o.outcome);
+      } catch { /* a run that failed: the writer asserts no member of this case */ }
+      if (outs.length === VARIED_SEEDS.length) c.varied = outs;
+    }
+  }
   // (lane r3-replay, design/recorded-replay.md) the recorded calls of the unit are its first cases: each revived and run as
   // a draw is, after the draws (their seeds, numbers and clock as with none), and put before them, so the written test's
   // first cases are the repository's own calls. A method's are its receivers' (memberCases). LEAN_BREAK=recorded-replay: none
@@ -1887,6 +1917,7 @@ function callCase(call) {
 // unblock move is set, in the meets' tier.
 // LEAN_BREAK=hs-newcode-tests-empty-list: no such change
 const EMPTY_LISTS_PER_RUN = 3;
+const VARIED_SEEDS = [1000003, 2000006]; // (design/observed-members.md) the second runs' environment seeds: the same inputs, the world's answers drawn again twice (the last answering every request a handle, so a falsy answer two draws gave alike by chance moves there)
 const listedPaths = (answers) => { if (broken('hs-newcode-tests-empty-list')) return []; const out = []; for (const a of answers ?? []) if (a.op === 'list' && a.size > 0 && !a.drive && typeof a.path === 'string' && !a.path.startsWith('drive#') && /[.[]/.test(a.path) && !out.includes(a.path) && out.length < EMPTY_LISTS_PER_RUN) out.push(a.path); return out; };
 const emptyListChanges = (paths) => paths.map((p) => ({ at: ['world', p], op: 'world-kind', value: 'list', tier: MEET_TIER, emptyList: true }));
 const ownFieldsOf = (picked) => { try { const r = picked?.receiver; return typeof r?.__own === 'function' ? r.__own() : null; } catch { return null; } }; // (the lead, design/collection-holds.md)

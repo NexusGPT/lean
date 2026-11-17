@@ -466,7 +466,9 @@ export class Environment {
     const set = d === 0 ? undefined : this.worldSet?.get(path); // a world recipe's answer: one of the same menu, on both sides alike
     if (set !== undefined) v = set === 'fake' ? this.fake(path) : set.startsWith('ref:') ? this.held(set.slice(4)) : set.startsWith('lit:') ? JSON.parse(set.slice(4)) : set.startsWith('num:') ? Number(set.slice(4)) : set.startsWith('cls:') ? classAnswer(this, set.slice(4)) : WORLD_VALUES[set](); // `lit:<json>`: a literal a guard compares the read against (exec/compared.mjs), outside the menu; `num:<text>` a number JSON cannot hold (NaN, -0; exec/conversions.mjs)
     else if (leaf) v = null;
-    else if (d === 0 || u < 0.55 || this.calledHere(path)) v = this.fake(path); // a member the running statement calls: a function (calledHere)
+    // (design/observed-members.md) a run made to vary the world (`handlesOnly`, new-unit.mjs's last varied run) answers
+    // every request a handle: a concrete falsy answer that two draws gave alike by chance is a drawn handle there
+    else if (d === 0 || u < 0.55 || this.calledHere(path) || this.handlesOnly) v = this.fake(path); // a member the running statement calls: a function (calledHere)
     else if (u < 0.65) v = null;
     else if (u < 0.72) v = undefined;
     else if (u < 0.79) v = [];
