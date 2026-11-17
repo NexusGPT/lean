@@ -70,3 +70,11 @@ nodejs#66159~h1 and ~h3 under the per-context guard chain had the same witness a
   - its reached record names line 13;
   - with reach-changed-arms off the witness is still kept.
   --break (both switches off) fails all 3.
+
+## The keep taken back (2026-11-17, the lead)
+- platform_extends' label row gave a WITNESS born of load. The witness could not be replayed, so the control kept it,
+  and the step cache served it to later runs.
+- A witness that cannot be replayed AND whose reached record names no changed line is dropped again, as before
+  960afe602e. reach-changed-arms stays, and keeps reach_instanceof green alone.
+- The keep comes back as the rule only once search and world witnesses can be replayed. Until then it is opt-in:
+  LEAN_WITNESS_KEEP_UNREPLAYABLE=1.

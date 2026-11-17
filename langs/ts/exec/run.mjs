@@ -3963,11 +3963,13 @@ async function runPairOnce(opts) {
     harnessAsk = was;
     // an inconclusive control (the replay could not run: a stop of its own) is named and the witness kept: only a replay
     // that differs drops one
-    // (lane m-speed) only a replay that differs drops a witness: one that cannot be replayed (a search or world input) is
-    // kept and marked unchecked, whatever its reached record (reach_instanceof: a drive ran the changed arm, its reached
-    // read []). LEAN_BREAK=witness-keep-unreplayable: such a witness that ran no changed line was dropped, as before
-    const held = broken('witness-keep-unreplayable') ? diffs.filter((d) => d.control === 'clean' || d.control === 'inconclusive' || (d.control !== 'self-differs' && !noLine(d))) : diffs.filter((d) => d.control !== 'self-differs');
-    for (const d of held) if (d.control === 'not replayable' && noLine(d)) d.note = 'unchecked: a search or world input, not replayed; its reached record names no changed line';
+    // (lane m-speed, design/witness-control.md) a witness that cannot be replayed AND whose reached record names no changed
+    // line is dropped: its stability is untested (the lead, 17 Nov: platform_extends' label WITNESS born of load and kept).
+    // It is kept, marked unchecked, only with LEAN_WITNESS_KEEP_UNREPLAYABLE=1, until search and world witnesses can be
+    // replayed (then self-differs drops the unstable ones and the keep becomes the rule)
+    const keepUnreplayable = process.env.LEAN_WITNESS_KEEP_UNREPLAYABLE === '1';
+    const held = keepUnreplayable ? diffs.filter((d) => d.control !== 'self-differs') : diffs.filter((d) => d.control === 'clean' || d.control === 'inconclusive' || (d.control !== 'self-differs' && !noLine(d)));
+    if (keepUnreplayable) for (const d of held) if (d.control === 'not replayable' && noLine(d)) d.note = 'unchecked: a search or world input, not replayed; its reached record names no changed line';
     for (const d of held) if (d.control === 'inconclusive') d.note = `the control could not replay this input: ${d.controlWhy}`; else if (noLine(d)) d.note = 'the witnessing input ran no changed statement; replayed twice on each version, neither differed from itself';
     bound.witnessControl = { witnesses: diffs.length, held: held.length, selfDiffers: self.map((d) => ({ input: d.input, sides: d.selfDiffers })), noChangedLine: diffs.filter(noLine).length, unchecked: diffs.filter((d) => d.control === 'unchecked' || d.control === 'not replayable').length, inconclusive: diffs.filter((d) => d.control === 'inconclusive').map((d) => ({ input: d.input, why: d.controlWhy })) };
     if (!held.length) {
