@@ -1001,6 +1001,7 @@ export const MECHANISMS = {
   'ledger-last-words': 'ci/supervise.mjs: a ledger worker that dies keeps no last words (worker-exit.json without lastWords and tail; a crash row reads crash), as before (lane m-speed, design/memory-stop.md; tests/ledger-last-words.mjs)',
   'readings-released': 'pr.mjs (before the units): the pull request\'s head and base readings are kept through the units, each unit computing its key and lint advice from them, as before (lane m-speed, design/readings-released.md; tests/readings-released.mjs)',
   'm-reach-false-state': 'exec/run.mjs stateCellsOf + sandbox load: an imported module\'s exported `let` that starts `false` and that a function of its module assigns (a flag the program\'s start-up raises) is read at its load value at every call, never answered by the world, as before (lane m-reach, design/m-reach-flags.md; tests/m-reach-flags.mjs, pair world_false_flag)',
+  'm-reach-class-meets': 'exec/search.mjs meetTable + classPairOf + classMeetChanges, exec/fake.mjs protoAt: a class test the run evaluates false on a handle records nothing, and no change makes a handle an object of the class, as before (lane m-reach, design/m-reach-class-meets.md; tests/m-reach-class-meets.mjs, pair world_class_meet)',
   'head-released-first': 'pr.mjs: the head readings are let go after the base reading builds (both alive together), as at d604e12310 (lane m-speed, design/readings-released.md; tests/readings-released.mjs)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/

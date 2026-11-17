@@ -858,6 +858,10 @@ export function meetTable(sf, spans) {
         for (const [side, sign] of [[n.left, 1], [n.right, -1]]) { const e = unparen(side); if (ts.isBinaryExpression(e) && [ts.SyntaxKind.PlusToken, ts.SyntaxKind.MinusToken].includes(e.operatorToken.kind)) { ops.push({ node: e.left, sign }); ops.push({ node: e.right, sign: e.operatorToken.kind === ts.SyntaxKind.MinusToken ? -sign : sign }); } else ops.push({ node: side, sign }); }
         out.push({ k: out.length, key: keyOf(n), kind: 'bound', operands: ops.map((o) => ({ key: keyOf(o.node), sign: o.sign })) });
       }
+      // (lane m-reach, design/m-reach-class-meets.md) a class test `x instanceof C`: the left is held (`state.mi`) and the
+      // class recorded against it (`state.mj`, run.mjs): a handle that is no object of the class meets it (classPairOf).
+      // LEAN_BREAK=m-reach-class-meets: none
+      if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword && !broken('m-reach-class-meets')) out.push({ k: out.length, key: keyOf(n), kind: 'class' });
       if ((ts.isCallExpression(n) || ts.isNewExpression(n)) && !broken('hs-meet-callees')) for (const a0 of n.arguments ?? []) { const a = unparen(a0); if (ts.isPropertyAccessExpression(a) && !a.questionDotToken && ts.isIdentifier(a.name) && (ts.isIdentifier(a.expression) || ts.isPropertyAccessExpression(a.expression)) && !out.some((x) => x.key === keyOf(a.expression))) out.push({ k: out.length, key: keyOf(a.expression), kind: 'held', name: a.name.text }); } // (lane hs-meet-callees) an argument `o.k`: its receiver held (`state.mk`), so a list it lacks or holds empty is found among the inputs (run.mjs inputPathsOf)
       // (lane hs-planted-reach, design/hs-planted-reach.md) a switch: each case is a strict compare of the discriminant with
       // the case's value, and a case's value is often a name (`case RGBAFormat:`, `case Kind.Text:`) whose value only the
@@ -1067,6 +1071,7 @@ export function meetMarks(sites, abs, stateName) {
       if (e.kind === 'lookup' && ts.isCallExpression(o) && ts.isPropertyAccessExpression(o.expression) && inChain(o.expression.expression)) return n;
       if (e.kind === 'bound' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('rl', e.k, n.left), n.operatorToken, call('rr', e.k, n.right));
       if (e.kind === 'compare' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('ml', e.k, n.left), n.operatorToken, call('m', e.k, n.right));
+      if (e.kind === 'class' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('mi', e.k, n.left), n.operatorToken, call('mj', e.k, n.right)); // (lane m-reach) a class test: the left, then the class
       if (e.kind === 'absorb' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('mz', e.k, n.left), n.operatorToken, call('mz', e.k, n.right));
       if (e.kind === 'flag' && ts.isBinaryExpression(n)) return call('fe', e.k, f.updateBinaryExpression(n, call('fl', e.k, n.left), n.operatorToken, call('fr', e.k, n.right))); // (p-reach-guards, design/flag-meets.md) a flag test: its operands, then its result
       if (e.kind === 'switch' && ts.isSwitchStatement(n)) { let c = 0; const clauses = n.caseBlock.clauses.map((cl) => (ts.isCaseClause(cl) && c++ < SWITCH_CASES ? f.updateCaseClause(cl, call('mc', e.k, cl.expression), cl.statements) : cl)); return f.updateSwitchStatement(n, call('ms', e.k, n.expression), f.updateCaseBlock(n.caseBlock, clauses)); } // (lane hs-planted-reach) a switch's discriminant held, each case's value recorded against it
@@ -1144,6 +1149,21 @@ export function boundaryPairsOf(l, r, ops) {
   return out;
 }
 export const MEET_TIER = -1;
+// (lane m-reach, design/m-reach-class-meets.md) a class test the run evaluated false on a handle of the world (an input the
+// draw made a handle, or an answer): the handle may be an object of that class, as the program's own test asks. The pair
+// names the handle's path and the class by its name; classMeetChanges makes the change `proto:<name>` at that path
+// (fake.mjs: the handle's prototype is the class's, every member it reads stays the world's answer)
+export function classPairOf(held, C) {
+  if (broken('m-reach-class-meets') || !isHandle(held) || typeof C !== 'function' || C.__isFake || !C.name || !/^[A-Za-z_$][\w$]*$/.test(C.name) || !C.prototype || typeof C.prototype !== 'object') return null;
+  let is = false; try { is = held instanceof C; } catch { return null; }
+  return is ? null : { a: undefined, at: String(held.__fakePath), bs: [], cls: C.name };
+}
+export function classMeetChanges(pairs) {
+  if (broken('m-reach-class-meets') || !pairs?.length) return [];
+  const out = [];
+  for (const m of pairs) if (m.cls && typeof m.at === 'string' && out.length < CLASS_PER_RUN && !out.some((c) => c.at[1] === m.at && c.value === `proto:${m.cls}`)) out.push({ at: ['world', m.at], op: 'world-kind', value: `proto:${m.cls}`, tier: MEET_TIER, meet: true });
+  return out;
+}
 export const SWITCH_CASES = 16; // (lane hs-planted-reach) a switch's cases recorded as meets at most
 const MEET_PER_LEAF = 4;
 export function meetValues(meets, v, world = false) { // world: a leaf of the world's answers, where a key of a lookup may also take the argument

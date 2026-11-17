@@ -1,0 +1,22 @@
+{
+ "why": "A class test in a callee of another file (exec/search.mjs meetTable `class`, classPairOf, classMeetChanges; exec/fake.mjs protoAt; design/m-reach-class-meets.md). typeOf hands its node to nodeId (node.ts), which throws unless the node is a RemoteNode; the parent tells the cache, the candidate drops the touch. The node's declared type is an interface, so lane B draws it as a handle and every input throws at nodeId's guard on both sides: ASK (no input reached the body) on 47bbd31611 and under LEAN_BREAK=m-reach-class-meets. With the mechanism the class test records the handle against RemoteNode, and the search's change `arg0 := proto:RemoteNode` makes the handle an object of the class (its prototype the class's, its members the world's): WITNESS.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "typeOf": "WITNESS"
+ },
+ "bUnder": {
+  "LEAN_BREAK=m-reach-class-meets": {
+   "typeOf": "ASK"
+  }
+ },
+ "break": [
+  {
+   "mechanism": "m-reach-class-meets",
+   "b": {
+    "typeOf": "ASK"
+   }
+  }
+ ]
+}
