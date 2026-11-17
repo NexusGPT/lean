@@ -64,6 +64,8 @@ for (const [D, virtual] of [['vi', false], ['jest', false], ['jest', true]]) {
     const it = attempt(() => [...m.v.NAMES].length), s = attempt(() => new Set(m.v.NAMES).size), str = attempt(() => `${m.v.NAMES}`);
     ok(it.v === 0 && s.v === 0 && typeof str.v === 'string', `${dialect}: a name no case calls spreads, makes a Set and coerces (${m.e ?? it.e ?? it.v}, ${s.e ?? s.v}, ${str.e ?? typeof str.v})`);
     ok(typeof m.v?.NAMES === 'function' && m.v.helper() === undefined, `${dialect}: it is still callable; a called name stays the bare mock`);
+    const mem = attempt(() => typeof m.v.NAMES.optional().describe);
+    ok(mem.v === 'function', `${dialect}: a member of it reads as lean's handle does (a schema's .optional()) (${mem.e ?? mem.v})`);
   }
 }
 // the typed form parses (a stand-in text that does not parse runs no case either)

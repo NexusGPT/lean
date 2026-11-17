@@ -23,7 +23,9 @@ Three reads differed (exec/fake.mjs against exec/new-test.mjs handleSource):
 
 - A name of a mocked package no case calls (design/uncalled-name-handle.md) is a mock function whose implementation is
   lean's handle. A function coerces to a string, but it is not iterable, so a constant list the load spreads threw
-  "function is not iterable" where lean's handle iterated. That mock now iterates and ends at once too.
+  "function is not iterable" where lean's handle iterated, and a member read on it (`Schema.optional()`) found
+  nothing where lean's handle gave a handle. That mock now reads every name its mock function does not hold through
+  lean's handle of that name: a member, the iteration, the coercion.
 
 The per-handle string is a count kept on `handle` itself, so the stand-in's text keeps its head
 (`const handle = () => {`), and the jest mark follows the module's names (`{ ...m, default: d, __esModule: true }`).
