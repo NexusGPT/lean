@@ -30,3 +30,18 @@ LEAN_BREAK=lean-throw-harness: every such exception is the unit's outcome, as be
 
 ## Not done here
 The cause itself: the program a checker came from, released while the checker answers (step (b)).
+
+## Narrowed to vendored code (2026-11-17, the 345 run on 550179b4fe)
+The wider rule (a line of lean's holding no `throw`) took 14 rows of the 345, and turned 13 of batch 9's verdicts ASK.
+Every one of them was lean's emulation of the platform answering the unit's value:
+- String.repeat(-1) behind the allocation guard (node#66159, 6 rows);
+- a callback the unit handed that is not a function (Checkmate, 3 rows);
+- Object.keys of undefined in the callee trace (three.js#35113, 2 rows);
+- a proxy construct trap (Checkmate#3979);
+- URL's "Failed to parse URL" in the fetch fake (cline#13799~m3);
+- Buffer's "Unknown encoding" (n8n#42038~m2).
+None had a frame in vendor/. The rule now takes vendored code only, where lean's TypeScript checker lives. lean's own
+exec code emulates the platform, and an engine error on its line with the unit's value is the platform's answer.
+- The 14 rerun on the narrowed rule: 12 back to batch 9's verdict. nodejs#66159~h1 and ~h3 read PASS-bounded, the
+  known false hits of batch 9.
+- The test's injected crash is now a call into the checker with an undefined symbol, inside vendor/typescript.

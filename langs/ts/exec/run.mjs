@@ -783,13 +783,14 @@ const frameOf = (e) => { const m = /(?:^|[\s(,])((?:file:\/\/)?\/[^():,\s]+):(\d
 export function leanRaised(e) {
   if (broken('lean-throw-harness') || !e || typeof e !== 'object' || !(e instanceof Error || Object.prototype.toString.call(e) === '[object Error]') || programBuilt.has(e)) return null;
   const f = frameOf(e); if (!f || !f.file.startsWith(LEAN_TS_DIR) || f.file.startsWith(LEAN_TS_DIR + 'tests' + path.sep)) return null;
-  if (!f.file.startsWith(LEAN_TS_DIR + 'vendor' + path.sep)) {
-    let lines = leanLines.get(f.file); if (!lines) { try { lines = fs.readFileSync(f.file, 'utf8').split('\n'); } catch { lines = []; } leanLines.set(f.file, lines); }
-    if (/\bthrow\b/.test(String(lines[f.line - 1] ?? 'throw').replace(/\/\/.*$/, ''))) return null; // a stand-in's throw by design (the line's code, its comment left out)
-  }
+  // (lane m-speed, 17 Nov, the 345 run on 550179b4fe) only vendored code: lean's own exec code emulates the platform, and an
+  // engine error raised on its line with the unit's value is the platform's answer (Buffer's 'Unknown encoding', URL's
+  // 'Failed to parse URL', a callback the unit handed that is not a function, String.repeat(-1) behind the allocation
+  // guard): 13 verdicts of batch 9 turned ASK under the wider rule. lean's checker over lib.dom.d.ts lives in vendor/
+  if (!f.file.startsWith(LEAN_TS_DIR + 'vendor' + path.sep)) return null;
   return `lean's own code threw ${e.name}: ${String(e.message).slice(0, 160)} (${f.text.slice(0, 160)})`;
 }
-export const leanCrashForTests = (o) => o.flags; // the engine raises here: a property of undefined
+export const leanCrashForTests = (o) => ts.getTokenPosOfNode(o); // the engine raises inside vendor/typescript: a node of undefined
 export const leanThrowForTests = () => { throw new TypeError('a stand-in throws on purpose'); };
 const ALLOCATION_MARK = Symbol.for('lean.allocationGuard');
 const allocationStop = (what, n) => { throw new BudgetError(`an allocation of ${n} by ${what}, past the bound of ${ALLOCATION_BOUND}`); };

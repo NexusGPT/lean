@@ -211,7 +211,7 @@ let platformSets = 0; // LEAN_TEST_INJECT=platform-crash-parent (tests/lean-thro
 function platformClass(env, traps, name, constructible) {
   const c = classRecord(name), at = c.at;
   const C = function (...args) {
-    if (env.__leanInjectCrash) { const gone = undefined; gone.flags; }
+    if (env.__leanInjectCrash) libChecker().checker.getDeclaredTypeOfSymbol(undefined); // the crash lean's checker had: inside vendor/typescript
     if (!new.target) throw new TypeError(`Failed to construct '${name}': Please use the 'new' operator, this DOM object constructor cannot be called as a function.`);
     if (!constructible) throw new TypeError('Illegal constructor');
     env.record('new', at, args.map((x) => render(x)));
