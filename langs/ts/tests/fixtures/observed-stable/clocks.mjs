@@ -12,3 +12,8 @@ export function epoch(offset) {
 export function twice(x) {
   return x * 2;
 }
+// half its calls read the unfaked clock, the other half the environment's key list, which no test restates: the observed
+// test keeps the second half only, and the record counts the first (observed.clockDropped)
+export function drift(x) {
+  return x > 0 ? performance.now() - x : Object.keys(process.env).length * 0 + x;
+}

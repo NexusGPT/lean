@@ -36,8 +36,26 @@ a mock), so they never reach the observed form; the fixture's twins of them got 
 
 - sinceStart, hr and epoch get no observed test, and the refusal says why;
 - twice, a stable unit in the same file, keeps its test;
+- drift keeps an observed test of its steady calls, with `observed.clockDropped` > 0;
 - under `--break` the observed tests come back, and each is run for real under Node: epoch's passes by luck, the other
   two fail.
+
+## The record's field (2026-11-17)
+
+The checker's guard must not rest on the sentence alone, so the observed test's record says it in a field too. The
+sentence stays as it is.
+
+- `observed.clockDropped`: the number of drawn cases dropped because they read such a clock. 0 means none of them read
+  one. It is written on every observed test while the rule is on.
+- `observed.clockRead`: written only under `LEAN_BREAK=observed-stable`. It is true when any drawn case read such a clock
+  (the old writer kept those cases).
+- When every drawn case read one, no observed test is written. The refusal record keeps `observedDropped: N` and the
+  sentence.
+
+The fixture's unit `drift` reads the clock on half its inputs, and the other half asks the environment's key list, which
+no test restates. Its observed test keeps the second half, and `observed.clockDropped` counts the first half.
+`tests/observed-stable.mjs` asserts both fields: clockDropped > 0 on drift, and under `--break` clockRead true on drift,
+sinceStart and hr.
 
 ## What the checker should prove on its side
 
