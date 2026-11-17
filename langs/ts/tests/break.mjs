@@ -900,6 +900,7 @@ export const MECHANISMS = {
   'bit-tests': 'exec/search.mjs bitTests and changesRead bitMoves: no flag test of a target condition is read and no leaf takes every bit',
   'head-entry': 'exec/search.mjs headChanges and reachTable headKeys: a changed declaration head that runs at the call adds no changed statement (targets 0)',
   'no-run-change': 'reach-row.mjs reachRule and check.mjs unitRunEqual: a PASS-bounded row with no changed statement is ASK even when the unit\'s own text, comments, whitespace and export word dropped, is equal on both sides',
+  'runner-faults': 'exec/environment.mjs runnerSurface, read by fake.mjs faultDraw: a call of a test runner own API (describe, it, test.extend) faults as any call of the world (lane m-hard-survivors, tests/runner-faults.mjs)',
   // lane q-bindings (design/joined-places.md; tests/joined-places.mjs)
   'joined-places': 'exec/new-unit.mjs joinWorld: a member\'s reach joined with its constructor\'s keeps no places of its entries (fnOf), so new-test.mjs neverRan never answers an entry of a member unit and every such entry closes the load stubs, as before (pair new_unit_test_joined_places)',
   // lane q-bindings (design/unloaded-bodies.md; tests/unloaded-bodies.mjs)

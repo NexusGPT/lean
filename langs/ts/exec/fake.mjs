@@ -31,6 +31,7 @@ export function behaviouralGlobals(env) { return BEHAVIOURAL ? behavioural.globa
 import { libraryFake, libraryTypeFake } from './fakes/lib/index.mjs';
 import { callsMember, compiledSource, testStandIns } from './called.mjs';
 import { broken } from '../break.mjs';
+import { runnerSurface } from './environment.mjs'; // (lane m-hard-survivors, design/runner-faults.md) a runner's own API never faults
 
 export class BudgetError extends Error {}
 // (lane m-tail-proof, design/load-trace-guard.md) the count guard of the environment's trace: TRACE_GUARD operations of a
@@ -326,6 +327,7 @@ export class Environment {
   modelOf(path) { return modelAt(this, path); }
   // whether a call faults: about one call in twelve, decided by the seed and the call's path
   faultDraw(path) {
+    if (runnerSurface(String(path))) return false; // (lane m-hard-survivors, design/runner-faults.md) a call of a test runner's own API is the harness, not the world: no seeded fault
     if (!broken('fault-once') && FAULT_RATION.active && this.worldSet?.get(`fault:${path}`) === undefined && FAULT_ENDED.has(String(path).replace(/\(\)#\d+$/, '')) && createHash('sha256').update(`${this.drawSeed}:fault-share:${path}`).digest().readUInt32BE(0) % FAULT_SHARE !== 0) return false; // (lane m-hard-survivors, design/fault-once.md) this call site's fault already ended a run of the unit: the fault case is observed; its other answers are drawn now
     const set = this.worldSet?.get(`fault:${path}`); // a world recipe's choice for this call (search.mjs searchWorld): 'fault' or 'ok'
     const h = set === undefined ? createHash('sha256').update(`${this.drawSeed}:fault:${path}`).digest() : null;
