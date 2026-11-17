@@ -1178,6 +1178,12 @@ function heldEdge(env, from, spec) {
   const g = (env.loadGraph ??= { files: new Map(), held: new Map() }); const s = g.held.get(from) ?? new Set(); g.held.set(from, s.add(spec));
 }
 // the held specifiers the graph from `start` meets, each with the files that import it: [[spec, [file...]]...]
+// (lane m-hard-ask, design/run-held-standins.md, the lead's rule) a held module a written test stands in for: one the load
+// asked something of (a request on the load's trace past the linker's own reads: a call, a read of a member, a key listing).
+// A module the load held and asked nothing of stays real in the runner, as the runner loads it; a stand-in's answer there
+// is not the program's. (One whose load fails, or that a case asks of, is stood in for by its own rule.)
+// LEAN_BREAK=held-asked-only: every held module, as before
+export const askedAtLoad = (trace, spec) => broken('held-asked-only') || (trace ?? []).some((t) => t && !t.link && typeof t.path === 'string' && (t.path === `module:${spec}` || ['.', '(', '#', '['].some((c) => t.path.startsWith(`module:${spec}${c}`))));
 export function heldFrom(env, start) {
   const g = env.loadGraph; if (!g) return [];
   const seen = new Set([path.resolve(start)]), queue = [path.resolve(start)], out = new Map();
@@ -2797,7 +2803,7 @@ async function observeModule(side, i, seed, ms, root) {
   const exported = exportsObj && (typeof exportsObj === 'object' || typeof exportsObj === 'function') ? Object.fromEntries(Object.keys(exportsObj).filter((k) => !k.startsWith('__lean')).sort().map((k) => [k, read(() => exportsObj[k])])) : null;
   const statics = classStatics(getters, exportsObj, read);
   env.trace.length = trace.length; // a getter of an export (a re-export reads the other module) is the harness's read, never the module's request
-  return Object.defineProperties({ outcome, trace, pending, bindings: values, exports: exported, ...(statics ? { statics } : {}) }, { marks: { value: marks }, held: { value: heldFrom(env, side.file) }, coerced: { value: env.loadCoercions.slice() } });
+  return Object.defineProperties({ outcome, trace, pending, bindings: values, exports: exported, ...(statics ? { statics } : {}) }, { marks: { value: marks }, held: { value: heldFrom(env, side.file).filter(([spec]) => askedAtLoad(trace, spec)) }, coerced: { value: env.loadCoercions.slice() } });
 }
 // the statement of a side for the k-th record of a list the marks count (trace, pending): the last statement entered before it
 const markedStatement = (side, obs, list, k) => { let at = null; for (const m of obs.marks ?? []) if (m[list] <= k) at = m.index; else break; return side.statements.find((s) => s.index === at) ?? null; };
