@@ -57,7 +57,9 @@ const r = Object.fromEntries(Object.keys(units).map((u) => [u, run(`src/${u}.ts`
 r.title = run('src/title.ts', 'titleIs');
 for (const [u, x] of Object.entries(r)) console.log(`${u}: ${x.said}`);
 ok(r.noUse.passes && r.noUse.quiet.includes('process.release (object)'), `members never used ask nothing: a test passing the model, the row naming process.release (object) (${r.noUse.said})`);
-for (const u of ['deeper', 'foreign']) ok(!r[u].pt && /the run used [^"]*process\.(?:release|moduleLoadList)/.test(r[u].text), `a use (${u}) is a request: no written test, the row naming the member (${r[u].said})`);
+// the row names the member used: lean's own words for the use ("the run used process.release"), or, where an earlier rule
+// already refuses the call (a call no stub answers), that refusal naming the member's request (module:process.release.toJSON)
+for (const u of ['deeper', 'foreign']) ok(!r[u].pt && /the run used [^"]*process\.release|module:process\.release\.\w+/.test(r[u].text), `a use (${u}) is a request: no written test, the row naming the member (${r[u].said})`);
 ok(r.call.passes && /toEqual\(15\)/.test(r.call.t), `Object.prototype's toString on a plain member is Node's own: the test states 15 (${r.call.said})`);
 ok(!r.loads.passes && /process\.moduleLoadList/.test(r.loads.text), `an array member is never quiet: its read at load is a request, no written test passing the model (${r.loads.said})`);
 ok(r.coerce.passes && /toEqual\(15\)/.test(r.coerce.t), `a coercion of a plain object member is Object.prototype's, as in the runner: the test states 15 (${r.coerce.said})`);
