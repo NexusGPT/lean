@@ -45,3 +45,8 @@ exec code emulates the platform, and an engine error on its line with the unit's
 - The 14 rerun on the narrowed rule: 12 back to batch 9's verdict. nodejs#66159~h1 and ~h3 read PASS-bounded, the
   known false hits of batch 9.
 - The test's injected crash is now a call into the checker with an undefined symbol, inside vendor/typescript.
+
+## Open, and named
+- The narrow rule covers only a crash of lean's type checker in vendored code.
+- A crash in lean's own exec code that is NOT the platform's answer (a bug of lean's) still reads as the unit's
+  outcome, and the witness control replays it clean. No mechanism for it yet.
