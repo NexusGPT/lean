@@ -1612,7 +1612,7 @@ async function prWorker(opts) {
       // (lane m-speed, design/files-order.md) LEAN_UNIT_TRACE=1, a measuring aid: one stderr line per unit with its file, its
       // place in the order, and its start and end on the worker's own clock (ms since the worker started) and the group's CPU
       const unitLap = process.env.LEAN_UNIT_TRACE === '1' ? { file: task.entry.file, unit: task.u.name, caller: !!task.caller, at: order.indexOf(task), startMs: Math.round(performance.now()), groupCpuStart: clock?.spent().cpuSeconds ?? null } : null;
-      try { await runTask(task); } finally { endLap(lap); if (lap && clock) console.error(`lean unit-cpu ${lap.cpu} ${clock.spent().cpuSeconds} ${lap.name}`); if (unitLap) console.error(`lean unit-lap ${JSON.stringify({ ...unitLap, endMs: Math.round(performance.now()), groupCpuEnd: clock?.spent().cpuSeconds ?? null })}`); } // (lane hs-budget-units) a measuring aid: the run's group CPU seconds at the unit's start and end (one unit at a time: its own CPU)
+      try { await runTask(task); } finally { endLap(lap); if (lap && clock) console.error(`lean unit-cpu ${lap.cpu} ${clock.spent().cpuSeconds} ${lap.name}`); if (unitLap) { const mu = process.memoryUsage(); console.error(`lean unit-lap ${JSON.stringify({ ...unitLap, endMs: Math.round(performance.now()), groupCpuEnd: clock?.spent().cpuSeconds ?? null, heapUsedMb: Math.round(mu.heapUsed / 1048576), rssMb: Math.round(mu.rss / 1048576) })}`); } } // (lane hs-budget-units) a measuring aid: the run's group CPU seconds at the unit's start and end (one unit at a time: its own CPU)
     };
     if (!slot) for (const task of order) await timedTask(task);
     else {
