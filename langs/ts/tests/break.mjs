@@ -980,6 +980,7 @@ export const MECHANISMS = {
   'reach-changed-arms': 'exec/search.mjs searchPlan + exec/run.mjs reachedOf: a run that executes an outcome whose arm holds a changed line (a concise arrow body, a conditional arm, a driven callback) does not count it as reached; the changed statements alone, as before (lane m-speed, design/witness-control.md; tests/witness-drive.mjs)',
   'witness-replay-search': 'exec/run.mjs (the witness control): a search or world witness is not replayed (not replayable), as before (lane m-speed, design/witness-control.md; tests/witness-replay-search.mjs)',
   'lean-throw-harness': 'exec/run.mjs leanRaised + observe: an exception raised in lean\'s own code (vendor/typescript, or a line of lean\'s holding no throw) while lean answers the unit is the unit\'s outcome, as before (lane m-speed, design/lean-throw.md; tests/lean-throw.mjs)',
+  'ledger-last-words': 'ci/supervise.mjs: a ledger worker that dies keeps no last words (worker-exit.json without lastWords and tail; a crash row reads crash), as before (lane m-speed, design/memory-stop.md; tests/ledger-last-words.mjs)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';

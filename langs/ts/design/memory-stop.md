@@ -36,3 +36,10 @@ tests/memory-stop.mjs:
 - --break fails all 4.
 - The units allocate `new Array(1e6)` a step: a first version pushing small arrays reached the call's CPU bound (2 s)
   before 512 MB at a load of about 70 and read timeout, both with and without the switch.
+
+## The ledger worker's last words (2026-11-17)
+- ci/supervise.mjs keeps a dead ledger worker's last line naming an error (FATAL ERROR, an Error, lean's own `lean: `
+  line) and the last 4,000 characters of its stderr in worker-exit.json (lastWords, tail).
+- A crash's rows read `crash: <line>`.
+- The checker keeps only 600 characters, which lost the reports of 12 odd-half files.
+- LEAN_BREAK=ledger-last-words: as before. Test: tests/ledger-last-words.mjs.
