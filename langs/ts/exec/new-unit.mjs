@@ -11,7 +11,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { ts, loadProgram, loadProgramOptions, parseProjectConfig, topLevelFunctions, resolveFrom, fileClassFieldsDefine } from '../common.mjs';
 import { realOfSide, sandbox, pickUnit, observe as observeRun, guardedCall, workerSandbox, workerFlagsFrom, workerEnv, absentOutsideReads, scrubEnv, boundedChild, stderrCause, inUnitRun, worldLeavesOf, holdsChanges, worldEditsOf, askedAtLoad, runnerProfile } from './run.mjs';
 import { guardSpawn, spawnRefusals } from './sandbox-list.mjs';
-import { Environment, BudgetError, render, programBuilt, escapeEntry, BEHAVIOURAL, enterWorld, worldDeadline, quietCoreReads, quietCoreKinds, resetQuietCoreReads, quietCoreUsed } from './fake.mjs';
+import { Environment, BudgetError, render, programBuilt, escapeEntry, BEHAVIOURAL, enterWorld, worldDeadline, quietCoreReads, quietCoreKinds, resetQuietCoreReads, quietCoreUsed, provisionalReads } from './fake.mjs';
 import { platformAnswered, platformMember } from './fakes/web/platform.mjs';
 import { memberStub, isWorldGlobal, trapAnswered, freeNameAnswered, globalKind, lackingKind, lackingAnswered, installedAt, moduleKind, quietModule, LOADER_NAMES, BUILTIN_MODELLED, wrapperPrelude, noteWorld, worldRows, mergeWorldRows, registerSandbox, pathKind, assetModule, ignoredOutput, generatedOutput, installedPath, realmMember } from './world.mjs'; // (lane w9cs) one model of a value from the outside world (design/w9cs-world-model.md)
 import { linkPure, linkedItself, pureMember, ownNames } from './fakes/pure.mjs'; // (lane hs-builtin-class) the builtins of Node that touch no world, member by member
@@ -1675,6 +1675,7 @@ async function runNewInner(opts) {
     { const seen = JSON.stringify([book.list(), worldAll]), used = [...new Set([...quietCoreUsed(), ...quietCoreReads().filter((m) => new RegExp(`(?:module:(?:node:)?|\b)${m.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[.(\\[#]`).test(seen))])].sort(); // the uses the cases' requests name (they run in the runner's child)
       if (proposed?.kind === 'new:proposed-test' && used.length) proposed = { kind: 'new:coverage', phase: 'test', reason: `the run used ${used.join(', ')}, which its load read as lean's handle: a test would state that handle's answer, not the runner's value` }; }
     if (proposed) book.add(proposed, `${proposed.kind} proposed`);
+    if (provisionalReads().length) book.add({ kind: 'new:provisional', members: provisionalReads(), claim: 'members a copy of a core object read at load, answered by a stand-in of their real kind: a written test counts only if a second value of each moves nothing and the repository\'s runner passes it' }, 'new:provisional'); // (the lead's quiet by confirmation)
     if (quietCoreReads().length) book.add({ kind: 'new:quiet', members: quietCoreKinds(), claim: 'core-object members the load read as lean\'s handle and never used: the test does not exercise them' }, 'new:quiet'); // (m-hard-ask, the lead's (iii))
   }
   // (lane hs-new-code, design/hs-new-code.md) what the draws did, as the row carries it to DA: a unit that threw on every
