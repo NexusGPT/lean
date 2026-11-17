@@ -3016,19 +3016,63 @@ const OBSERVED_SHAPE = [
 // render: a probe component calls it and keeps what it returns, rendered once per call by react-dom/server's
 // renderToStaticMarkup (no DOM: any test environment), from the react the unit's own folder resolves. Only where the
 // install on the way up holds react-dom (`rendersAt`). LEAN_BREAK=hooks-in-render: the plain call, as before
-const HOOK_NAME = /^use(?:[A-Z0-9_]\w*)?$/;
-export function hookCaller(candidate, unit) {
-  if (broken('hooks-in-render') || typeof unit !== 'string' || !/^[A-Za-z_$][\w$]*$/.test(unit)) return false;
-  let src; try { src = fs.readFileSync(candidate, 'utf8'); } catch { return false; }
-  const sf = ts.createSourceFile(candidate, /\.[cm]?jsx?$/.test(candidate) ? flowStripped(src, candidate) : src, ts.ScriptTarget.Latest, true, /x$/.test(candidate) ? ts.ScriptKind.TSX : /\.[cm]?js$/.test(candidate) ? ts.ScriptKind.JSX : ts.ScriptKind.TS);
+// (lane r3-hook-import) A React hook is decided by where the call goes, not by its name: a member React exports (`use`,
+// `useState`, `React.useMemo`, imported from 'react' or 'preact/hooks'), or a function of the repository (the same file,
+// or a module it imports by a relative path) whose own body calls one, or a `use…` export of a package that itself
+// depends on react (its package.json's dependencies or peerDependencies). A Vue composable (`useRoute` of vue-router,
+// a store's `useRootStore`) and any function merely named use… are not hooks. A package the checkout does not hold is a
+// hook only when the nearest package.json of the unit's file declares react. LEAN_BREAK=hook-by-import: by the name, as before
+const REACT_SPECS = new Set(['react', 'preact/hooks', 'preact/compat']);
+const parsedOf = (file) => { let src; try { src = fs.readFileSync(file, 'utf8'); } catch { return null; } return ts.createSourceFile(file, /\.[cm]?jsx?$/.test(file) ? flowStripped(src, file) : src, ts.ScriptTarget.Latest, true, /x$/.test(file) ? ts.ScriptKind.TSX : /\.[cm]?js$/.test(file) ? ts.ScriptKind.JSX : ts.ScriptKind.TS); };
+const functionNamed = (sf, unit) => {
   let fn = null;
   const find = (n) => { if (fn) return; if (ts.isFunctionDeclaration(n) && n.name?.text === unit && n.body) fn = n; else if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === unit && n.initializer) { let i = n.initializer; while (ts.isCallExpression(i) && i.arguments.length && !fn) { const a = i.arguments.find((x) => ts.isArrowFunction(x) || ts.isFunctionExpression(x)); if (!a) break; i = a; } if (ts.isArrowFunction(i) || ts.isFunctionExpression(i)) fn = i; } if (!ts.isFunctionLike(n) || n === sf) ts.forEachChild(n, find); };
   ts.forEachChild(sf, find); // a top-level declaration of the name (a wrapper's argument too: memo(), forwardRef())
-  if (!fn?.body) return false;
+  return fn?.body ? fn : null;
+};
+const hookImportsOf = (sf) => { const m = new Map(); for (const st of sf.statements) { if (!ts.isImportDeclaration(st) || !ts.isStringLiteral(st.moduleSpecifier) || !st.importClause || st.importClause.isTypeOnly) continue; const spec = st.moduleSpecifier.text, ic = st.importClause; if (ic.name) m.set(ic.name.text, { spec, name: 'default' }); const nb = ic.namedBindings; if (nb && ts.isNamespaceImport(nb)) m.set(nb.name.text, { spec, name: '*' }); if (nb && ts.isNamedImports(nb)) for (const e of nb.elements) if (!e.isTypeOnly) m.set(e.name.text, { spec, name: (e.propertyName ?? e.name).text }); } return m; };
+const relFile = (from, spec) => { const b = path.resolve(path.dirname(from), spec); for (const x of ['', '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '/index.ts', '/index.tsx', '/index.js', '/index.jsx']) { try { if (fs.statSync(b + x).isFile()) return b + x; } catch { /* next */ } } return null; };
+const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
+const declaresReact = (pj) => !!pj && ['dependencies', 'peerDependencies'].some((k) => pj[k] && Object.hasOwn(pj[k], 'react'));
+const nearestManifest = (file) => { for (let d = path.dirname(path.resolve(file)); ; d = path.dirname(d)) { const pj = readJson(path.join(d, 'package.json')); if (pj) return pj; const up = path.dirname(d); if (up === d) return null; } };
+const hookPackageOf = (file, spec) => { const name = spec.startsWith('@') ? spec.split('/').slice(0, 2).join('/') : spec.split('/')[0]; for (let d = path.dirname(path.resolve(file)); ; d = path.dirname(d)) { const pj = readJson(path.join(d, 'node_modules', name, 'package.json')); if (pj) return pj; const up = path.dirname(d); if (up === d) return null; } };
+const USE_NAME = /^use(?:[A-Z0-9_]\w*)?$/;
+function callsHook(file, sf, fn, seen) {
+  const imports = hookImportsOf(sf);
   let hit = false;
-  const walk = (n) => { if (hit) return; if (n !== fn.body && ts.isFunctionLike(n)) return; if (ts.isCallExpression(n)) { const e = n.expression; if ((ts.isIdentifier(e) && HOOK_NAME.test(e.text)) || (ts.isPropertyAccessExpression(e) && HOOK_NAME.test(e.name.text))) { hit = true; return; } } ts.forEachChild(n, walk); };
+  const isHook = (local, prop) => {
+    const im = imports.get(local);
+    if (im) {
+      if (REACT_SPECS.has(im.spec)) return im.name === '*' || im.name === 'default' ? !!prop && USE_NAME.test(prop) : USE_NAME.test(im.name);
+      if (prop) return false; // a member of another module's namespace: not followed
+      if (im.spec.startsWith('.')) { const f = relFile(file, im.spec); return !!f && hookIn(f, im.name === 'default' ? null : im.name, seen); }
+      if (!USE_NAME.test(im.name === 'default' ? local : im.name)) return false;
+      const pj = hookPackageOf(file, im.spec);
+      return pj ? declaresReact(pj) : declaresReact(nearestManifest(file));
+    }
+    if (member) return false;
+    const local2 = functionNamed(sf, local); // a function of the same file
+    return !!local2 && local2 !== fn && hookIn(file, local, seen, sf);
+  };
+  const walk = (n) => { if (hit) return; if (n !== fn.body && ts.isFunctionLike(n)) return; if (ts.isCallExpression(n)) { const e = n.expression; if (ts.isIdentifier(e) ? isHook(e.text, null) : ts.isPropertyAccessExpression(e) && ts.isIdentifier(e.expression) && isHook(e.expression.text, e.name.text)) { hit = true; return; } } ts.forEachChild(n, walk); };
   walk(fn.body);
   return hit;
+}
+function hookIn(file, unit, seen, sfKnown = null) {
+  const key = file + '#' + unit; if (!unit || seen.has(key) || seen.size > 40) return false; seen.add(key);
+  const sf = sfKnown ?? parsedOf(file); if (!sf) return false;
+  const fn = functionNamed(sf, unit); if (!fn) return false;
+  return callsHook(file, sf, fn, seen);
+}
+export function hookCaller(candidate, unit) {
+  if (broken('hooks-in-render') || typeof unit !== 'string' || !/^[A-Za-z_$][\w$]*$/.test(unit)) return false;
+  if (broken('hook-by-import')) { // as before: by the name alone
+    const sf = parsedOf(candidate); if (!sf) return false; const fn = functionNamed(sf, unit); if (!fn) return false;
+    let hit = false;
+    const walk = (n) => { if (hit) return; if (n !== fn.body && ts.isFunctionLike(n)) return; if (ts.isCallExpression(n)) { const e = n.expression; if ((ts.isIdentifier(e) && USE_NAME.test(e.text)) || (ts.isPropertyAccessExpression(e) && USE_NAME.test(e.name.text))) { hit = true; return; } } ts.forEachChild(n, walk); };
+    walk(fn.body); return hit;
+  }
+  return hookIn(candidate, unit, new Set());
 }
 export function rendersAt(file) {
   for (let d = path.dirname(path.resolve(file)); ; d = path.dirname(d)) { const nm = path.join(d, 'node_modules'); if (fs.existsSync(path.join(nm, 'react-dom', 'package.json')) && fs.existsSync(path.join(nm, 'react', 'package.json'))) return true; if (path.dirname(d) === d) return false; }
