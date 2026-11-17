@@ -55,6 +55,7 @@
     }
    ]
   },
+  {"file": "mode.ts", "unit": "modeLimit", "verdict": "NEW", "project": true, "records": [{"kind": "new:proposed-test", "dialect": "vitest", "text": "expect(modeLimit(0)).toEqual(\"dev:0\");", "envUnset": ["ACME_MODE"], "check": {"failed": 0, "world": 0}}], "recordsWhy": "(m-hard-ask, design/program-facts.md env-unset-at-load) the same unit with the rule on: no test configuration defines ACME_MODE, so the runner leaves it unset at load; the written test names each variable it ran with unset and states the value the module computes from its own fallbacks (modeLimit(0) is \"dev:0\"), with no variable set and none drawn. Red under LEAN_BREAK=env-unset-at-load"},
   {
    "file": "stamp.ts",
    "unit": "stampOf",
