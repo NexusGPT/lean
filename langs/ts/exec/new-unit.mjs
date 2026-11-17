@@ -11,7 +11,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { ts, loadProgram, loadProgramOptions, parseProjectConfig, topLevelFunctions, resolveFrom, fileClassFieldsDefine } from '../common.mjs';
 import { realOfSide, sandbox, pickUnit, observe as observeRun, guardedCall, workerSandbox, workerFlagsFrom, workerEnv, absentOutsideReads, scrubEnv, boundedChild, stderrCause, inUnitRun, worldLeavesOf, holdsChanges, worldEditsOf, askedAtLoad, runnerProfile } from './run.mjs';
 import { guardSpawn, spawnRefusals } from './sandbox-list.mjs';
-import { Environment, BudgetError, render, programBuilt, escapeEntry, BEHAVIOURAL, enterWorld, worldDeadline } from './fake.mjs';
+import { Environment, BudgetError, render, programBuilt, escapeEntry, BEHAVIOURAL, enterWorld, worldDeadline, quietCoreReads, resetQuietCoreReads, quietCoreUsed } from './fake.mjs';
 import { platformAnswered, platformMember } from './fakes/web/platform.mjs';
 import { memberStub, isWorldGlobal, trapAnswered, freeNameAnswered, globalKind, lackingKind, lackingAnswered, installedAt, moduleKind, quietModule, LOADER_NAMES, BUILTIN_MODELLED, wrapperPrelude, noteWorld, worldRows, mergeWorldRows, registerSandbox, pathKind, assetModule, ignoredOutput, generatedOutput, installedPath, realmMember } from './world.mjs'; // (lane w9cs) one model of a value from the outside world (design/w9cs-world-model.md)
 import { linkPure, linkedItself, pureMember, ownNames } from './fakes/pure.mjs'; // (lane hs-builtin-class) the builtins of Node that touch no world, member by member
@@ -1472,6 +1472,7 @@ async function runNewInner(opts) {
   const shapes = new Map(), fakes = new Set(), faultExamples = [];
   const book = recordBook();
   resetIdentityReads(); // (m-hard-ask) the runtime's identity this unit's run reads (fakes/process.mjs)
+  resetQuietCoreReads(); // (m-hard-ask) the core-object members its load reads quietly (fake.mjs)
   const worldAll = [], heldGlobals = new Set(); let lastKinds = null; // (lane w9cs) the world rows of every input's environment (new:world); the faked modules' kinds
   // (lane w9cl, design/w9cl-untyped-js-parameter.md) a JavaScript parameter declared with no type is checked against the
   // type its uses propose (exec/proposed.mjs): the record states it, so a comment can name the type its facts rest on
@@ -1665,7 +1666,12 @@ async function runNewInner(opts) {
     // (m-hard-ask, design/real-or-fake.md) a run that read the runtime's identity: an expected value may state the runner's
     // Node release, which the checker pins per repository, so no test is written and the row names the reads
     if (proposed?.kind === 'new:proposed-test' && identityReads().length) proposed = { kind: 'new:coverage', phase: 'test', reason: `the run read the runtime's ${identityReads().map((n) => `process.${n}`).join(', ')}: a test would state the Node release of this machine, which the checker pins per repository` };
+    // (m-hard-ask, the lead's (iii)) a unit that used a member its load read quietly: an expected value would state lean's
+    // handle, not the runner's value, so no test is written and the row names the members used
+    { const seen = JSON.stringify([book.list(), worldAll]), used = [...new Set([...quietCoreUsed(), ...quietCoreReads().filter((m) => new RegExp(`(?:module:(?:node:)?|\b)${m.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[.(\\[#]`).test(seen))])].sort(); // the uses the cases' requests name (they run in the runner's child)
+      if (proposed?.kind === 'new:proposed-test' && used.length) proposed = { kind: 'new:coverage', phase: 'test', reason: `the run used ${used.join(', ')}, which its load read as lean's handle: a test would state that handle's answer, not the runner's value` }; }
     if (proposed) book.add(proposed, `${proposed.kind} proposed`);
+    if (quietCoreReads().length) book.add({ kind: 'new:quiet', members: quietCoreReads(), claim: 'core-object members the load read as lean\'s handle and never used: the test does not exercise them' }, 'new:quiet'); // (m-hard-ask, the lead's (iii))
   }
   // (lane hs-new-code, design/hs-new-code.md) what the draws did, as the row carries it to DA: a unit that threw on every
   // input it ran is never decided by a test of it (harness/da/outcomes.py). LEAN_BREAK=hs-new-draws: no record

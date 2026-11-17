@@ -19,6 +19,11 @@ import { createRequire as createRequireForShape, isBuiltin as isBuiltinForShape 
 // None is a request of the world. A function member keeps lean's model or handle: reading it asks nothing, a call is a
 // request as before. LEAN_BREAK=core-module-shape: a key listing and every member a request, as before
 const shapeRequire = createRequireForShape(import.meta.url);
+// the core-object members a second attempt read quietly at load (the lead's (iii)): reset per unit by new-unit.mjs
+const QUIET_CORE = new Set(), QUIET_PATHS = new Set(), QUIET_USED = new Set(); // the members, and the handle paths, read quietly
+export const quietCoreReads = () => [...QUIET_CORE].sort();
+export const resetQuietCoreReads = () => { QUIET_CORE.clear(); QUIET_PATHS.clear(); QUIET_USED.clear(); };
+export const quietCoreUsed = () => [...QUIET_USED].sort();
 function coreShape(env, path) {
   if (process.env.LEAN_REAL_ATTEMPT !== '1' || broken('new-unit-installed') || broken('core-module-shape')) return null;
   const m = /^module:(?:node:)?([a-z_][a-z0-9_/]*)$/.exec(String(path)); if (!m || !isBuiltinForShape(m[1])) return null;
@@ -383,6 +388,7 @@ export class Environment {
   }
   record(op, path, args) {
     pastDeadline(this);
+    if (QUIET_PATHS.size && typeof path === 'string') for (const q of QUIET_PATHS) if (path === q || path.startsWith(`${q}.`) || path.startsWith(`${q}(`) || path.startsWith(`${q}[`) || path.startsWith(`${q}#`)) { QUIET_USED.add(q.replace(/^module:(?:node:)?/, '')); break; } // (m-hard-ask, the lead's (iii)) a use of a member read quietly
     if (isRendering()) return; // (lane hs-render-requests) a render's own reach into a fake is no request
     const entry = withSite({ op, path, args: args ?? [], ...(this.linking ? { link: true } : {}), ...(this.loadDrive ? { drive: true } : {}) }, this.siteState?.current?.site); this.trace.push(entry); // (lane p-load-world) `drive`: a request of a function lean's fake ran while the module loaded // (lane w9dj) `link`: the linker's read (new-unit.mjs fake: a synthetic module's exports read at link), never the program's
     if (this.loading && this.wholeLoad) loadEntries.add(entry);
@@ -582,6 +588,14 @@ export class Environment {
         if (!plain && prop === 'toString') return fakeMember(`${path}.toString`, () => coerced(env, path, 'toString', env.primitive('string', path)));
         if (!plain && prop === Symbol.iterator) return function* () { const n = env.listSize(path); listShape(env, path, n); for (let i = 0; i < n; i++) yield listElement(env, `${path}[${i}]`, env.answer(`${path}[${i}]`)); }; // a fake tree is finite: deep levels are empty; (lane w9ec) the shape and each element the writer's record
         if (prop === Symbol.asyncIterator) return undefined;
+        // (lane m-hard-ask, design/real-or-fake.md, the lead's (iii)) in a second attempt at load, a data member of a core object
+        // that lean does not model (process.release, moduleLoadList, _events: a package copying process) is lean's handle, read
+        // quietly; only a use of it is a request (a deeper read, a call, a coercion to a primitive, code lean does not hold
+        // reading it): the handle's own traps. The row names each member read so (quietCoreReads). LEAN_BREAK=core-quiet-members
+        // a member read by a copy (the names a key listing gave, each once after it), the runtime's identity included: the
+        // copy holds lean's handle, so a value it never uses is no request and none is stated
+        const copied = core && env.loading && typeof prop === 'string' && env.coreCopies?.get(path)?.delete(prop);
+        if (core && env.loading && typeof prop === 'string' && Object.hasOwn(core, prop) && typeof core[prop] !== 'function' && (copied || !env.modelOf(`${path}.${prop}`)) && !(copied === false && env.modelOf(`${path}.${prop}`)) && !broken('core-quiet-members') && (copied || !env.modelOf(`${path}.${prop}`))) { if (copied && env.modelOf(`${path}.${prop}`)?.object) { /* a namespace the model holds (process.env): the model's, below */ } else { QUIET_CORE.add(`${path.replace(/^module:(?:node:)?/, '')}.${prop}`); QUIET_PATHS.add(`${path}.${prop}`); env.compute('get', `${path}.${prop}`); return env.fake(`${path}.${prop}`); } }
         if (typeof prop === 'string') { const m = env.modelOf(`${path}.${prop}`); if (m) { const own = !m.quiet && core && env.loading; env[m.quiet || own ? 'compute' : 'record']('get', `${path}.${prop}`); const v = m.value ? m.value() : env.fake(`${path}.${prop}`); if (!m.quiet && !own) readAnswer(env, `${path}.${prop}`, v); return v; } } // a member a behavioural fake holds: its field's value, or a fake whose call the model answers; (m-hard-ask) in a second attempt a member it holds read at load (a field, or a function before any call) asks nothing
         if (core && env.loading && typeof prop === 'string' && Object.hasOwn(core, prop) && typeof core[prop] === 'function') { env.compute('get', `${path}.${prop}`); return env.answer(`${path}.${prop}`); } // (m-hard-ask) a function member read at load: the read asks nothing (a call of it is a request, as before) // a member a behavioural fake holds: its field's value, or a fake whose call the model answers
         if (typeof prop === 'string' && typedMember(prop)) { env.record('get', `${path}.${prop}`); return readAnswer(env, `${path}.${prop}`, env.member(path, prop, tspec)); }
@@ -649,7 +663,7 @@ export class Environment {
       construct(t, args, nt) { const made = env.answers && !env.loading && !env.modelOf(path)?.quiet ? answerOf(env, { op: 'new', path, args }, () => handler.made(t, args)) : handler.made(t, args); return subclassInstance(made, nt, p, args); },
       made(t, args) { const model = env.modelOf(path); env[model?.quiet ? 'compute' : 'record']('new', path, args.map((x) => render(x))); if (model?.construct) return model.construct(args); const k = (env.calls.get(path) ?? 0) + 1; env.calls.set(path, k); if (tspec && tspec.kind === 'class') return madeWith(env.typed(`new ${path}#${k}`, tspec.instance), args); return madeWith(env.fake(`new ${path}#${k}`), args); },
       getPrototypeOf() { return plain ? Object.prototype : Function.prototype; },
-      ownKeys(t) { if (core && env.loading) { env.compute('keys', path); return [...new Set([...Reflect.ownKeys(t), ...Object.keys(core)])]; } env.record('keys', path); return Reflect.ownKeys(t); },
+      ownKeys(t) { if (core && env.loading) { env.compute('keys', path); if (!broken('core-quiet-members')) (env.coreCopies ??= new Map()).set(path, new Set(Object.keys(core))); return [...new Set([...Reflect.ownKeys(t), ...Object.keys(core)])]; } env.record('keys', path); return Reflect.ownKeys(t); },
       getOwnPropertyDescriptor(t, prop) { const own = Reflect.getOwnPropertyDescriptor(t, prop); if (!own && core && env.loading && typeof prop === 'string' && Object.hasOwn(core, prop)) return { configurable: true, enumerable: true, get: () => self[prop] }; return own; },
     };
     const p = new Proxy(target, handler); self = p;
@@ -730,6 +744,7 @@ function listElement(env, path, v) { if (listed(env)) env.answers.push({ op: 'ge
 // the two sides are compared by. The writer restates the handle as that primitive (new-test.mjs inputsOf `$coerce`).
 // LEAN_BREAK=hs-coerced-handles-record: no record, as before
 function coerced(env, path, via, v) {
+  if (QUIET_PATHS.size && [...QUIET_PATHS].some((q) => path === q || path.startsWith(`${q}.`) || path.startsWith(`${q}(`) || path.startsWith(`${q}[`))) env.record('get', `${path}[Symbol.${via === 'toPrimitive' ? 'toPrimitive' : via}]`); // (m-hard-ask, the lead's (iii)) a coercion of a member read quietly is a use
   if (env.answers && !env.loading && !broken('new-test-world') && !broken('hs-coerced-handles-record')) env.answers.push({ op: 'coerce', path, via, shown: { returns: v }, ...driveTag(env) });
   // (lane m-tail-proof, design/load-coercions.md) a handle coerced while a module loads: the primitive lean answered, by the
   // handle's path, for the stand-in a test writes to answer the same coercion. LEAN_BREAK=load-coercions: none kept
