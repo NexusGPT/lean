@@ -879,6 +879,7 @@ export const MECHANISMS = {
   // lane r3-no-observation (tests/no-observation.mjs)
   'no-observation': 'exec/new-test.mjs observedText: an observed-in-runner test whose every call throws in the runner fails on "returns on one at least", as before, instead of being skipped with its note (vitest, node:test, mocha) or failing with the note as its message (jest)',
   // lane r3-round-trip (tests/round-trip.mjs)
+  'round-trip-load': 'exec/new-test.mjs writeRoute round trip: any difference of the plain run drops the case, though a load that asks the world (a file\'s mtime) draws a new answer on every load; and with every case dropped the observed test replaces the refusal, as before (new_unit_test_load_files stampOf)',
   'round-trip': 'exec/new-test.mjs writeRoute: a stated case is written without its round trip (its printed input run alone on the unit\'s code as written, none of lean\'s marks), so a mark that changes what the code does writes a case JavaScript does not give, as before',
   // lane r3-hash-imports (tests/hash-imports.mjs)
   'hash-imports': 'exec/new-test.mjs moduleLoadWorld and lackingOrHeld: the walk of the unit\'s load graph does not follow a package.json imports specifier (`#lib/x`), and the observed test mocks only the packages no install holds, not a module the load held because nothing resolves it, as before',
