@@ -11,11 +11,13 @@
 // structurally equal outcomes, agree. A candidate that asks something new, or reads a field the parent never read,
 // diverges on the trace.
 import { createHash } from 'node:crypto';
+import { isBuiltin } from 'node:module';
 import vm from 'node:vm';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { generator, worldTurn } from './gen.mjs';
 import { modelAt } from './fakes/index.mjs';
+import { pureMember } from './fakes/pure.mjs'; // (lane r3-no-real-act) a builtin's member that touches no world
 import * as behavioural from './fakes/web/index.mjs';
 import { platformMember } from './fakes/web/platform.mjs'; // (lane hs-world-globals) a platform object's member typed a primitive
 
@@ -158,12 +160,22 @@ const HOLDS_MARK = '\u0000holds:'; // (the lead, design/collection-holds.md) run
 const OWN_HANDLE_MARK = '\u0000own-handle'; // (p-reach-guards, design/own-deref-unblock.md) run.mjs ownDerefChanges writes it
 const entryKey = (k) => !!k && typeof k === 'object' && Object.hasOwn(k, 'map'); // (lane hs-member-search) a Map's entry among an edit's keys
 const isMap = (h) => { try { return Object.prototype.toString.call(h) === '[object Map]'; } catch { return false; } };
+// a member of a builtin whose own work touches no world (fakes/pure.mjs: promisify, EventEmitter, format) is answered by
+// lean only because it was handed a value of lean's world (`promisify(exec)`): it does nothing to the machine itself, and
+// what it wraps is noted when it is called
+const standIn = (env, where) => { const m = /^module:((?:node:)?[A-Za-z_][\w/]*)((?:\.default)?)\.?([A-Za-z_$][\w$]*)?/.exec(where); if (m && isBuiltin(m[1]) && !(m[3] && /^module:[^()#]*$/.test(where) && pureMember(m[1], m[3]))) env.noteAct(where, 'a call into a builtin module that lean answered with a stand-in'); }; // (lane r3-no-real-act)
 export class Environment {
   // (lane w9ff) the seed an answer draws from: the load's own while modules load, when one is set
   get drawSeed() { return this.loading && this.loadSeed !== null ? this.loadSeed : this.seed; }
   // (lane w9ff) an environment of the test writer's draws: input i's seed for the call, the unit's for the load
   // (LEAN_BREAK=w9ff-load-seed: the input's for both, as before)
   static writer(seed, i) { const env = new Environment(seed * 7919 + i); if (!(process.env.LEAN_BREAK ?? '').split(',').includes('w9ff-load-seed')) env.loadSeed = seed * 7919; env.writerDraws = true; return env; } // writerDraws (lane hs-writer-meets): the test writer's, where a compared read meets its value (meetOf)
+  // (lane r3-no-real-act, design/no-real-act.md) an act on the machine outside the test's own folder that lean's world
+  // answered while it drew the case: a model says so where it holds the state (fs: its tree changed outside a folder the
+  // run made with mkdtemp; process.exit; a server's listen; fetch), and a call into a builtin module that no model answers
+  // (lean's stand-in: child_process, process.kill, net.connect, fs.chmod) is one, as nothing says it is a read. `at`: the
+  // load or the call. LEAN_BREAK=no-real-act (or no-real-kill): none noted
+  noteAct(where, act) { if (isRendering() || broken('no-real-act') || broken('no-real-kill')) return; (this.machineActs ??= []).push({ path: where, act, at: this.loading ? 'load' : 'run' }); if (this.machineActs.length > 50) this.machineActs.splice(25, this.machineActs.length - 50); }
   constructor(seed = 1) {
     this.seed = seed;
     this.trace = [];       // [{op, path, args}]
@@ -600,6 +612,7 @@ export class Environment {
           if (!model.pure && !env.loading && env.cbDepth === 0 && env.faultDraw(`${path}()#${k}`)) { env.record('fault', path, []); const error = new Error(`fault: ${path}`); programBuilt.add(error); if (model.onFault) return model.onFault(error, args, k, path); throw error; }
           return model.call(declaredArgs(model.params, args), thisArg, k, path, entry); // `entry` (lane hs-http-server): the writer's record, where a model names the functions it ran
         }
+        if (!model?.quiet) standIn(env, path); // (lane r3-no-real-act) no model answers it: the stand-in is lean's, the act is unknown
         // called with a real function first (a class or member decorator, a wrapper): the callee keeps what it was
         // given, so the result is undefined and the decorated class stays the class
         if (env.loading && args.length && typeof args[0] === 'function' && !args[0].__isFake) { // a wrapper or a decorator run while the module loads
@@ -630,7 +643,7 @@ export class Environment {
         return settled;
       },
       construct(t, args, nt) { const made = env.answers && !env.loading && !env.modelOf(path)?.quiet ? answerOf(env, { op: 'new', path, args }, () => handler.made(t, args)) : handler.made(t, args); return subclassInstance(made, nt, p, args); },
-      made(t, args) { const model = env.modelOf(path); env[model?.quiet ? 'compute' : 'record']('new', path, args.map((x) => render(x))); if (model?.construct) return model.construct(args); const k = (env.calls.get(path) ?? 0) + 1; env.calls.set(path, k); if (tspec && tspec.kind === 'class') return madeWith(env.typed(`new ${path}#${k}`, tspec.instance), args); return madeWith(env.fake(`new ${path}#${k}`), args); },
+      made(t, args) { const model = env.modelOf(path); env[model?.quiet ? 'compute' : 'record']('new', path, args.map((x) => render(x))); if (!model?.construct && !model?.quiet) standIn(env, path); if (model?.construct) return model.construct(args); const k = (env.calls.get(path) ?? 0) + 1; env.calls.set(path, k); if (tspec && tspec.kind === 'class') return madeWith(env.typed(`new ${path}#${k}`, tspec.instance), args); return madeWith(env.fake(`new ${path}#${k}`), args); },
       getPrototypeOf() { return plain ? Object.prototype : Function.prototype; },
       ownKeys(t) { env.record('keys', path); return Reflect.ownKeys(t); },
       getOwnPropertyDescriptor(t, prop) { return Reflect.getOwnPropertyDescriptor(t, prop); },

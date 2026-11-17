@@ -60,6 +60,7 @@ function serverModel(env, mod, hpath) {
   const off = (args) => { const [ev, fn] = args; const ls = listeners(String(ev)); const i = ls.findIndex((l) => l.fn === fn); if (i >= 0) ls.splice(i, 1); return self(); };
   const calls = {
     listen: (args, _self, k, path, entry) => {
+      env.noteAct?.(path, 'listens on a port'); // (lane r3-no-real-act)
       if (listeners('error').length && !env.loading && env.cbDepth === 0 && env.faultDraw(`${path}()#${k}`)) { env.record('fault', path, []); return portInUse(args, k, path); }
       const cb = fnLast(args);
       const b = bindOf(env, k, path, args);

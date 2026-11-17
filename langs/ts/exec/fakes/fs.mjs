@@ -71,6 +71,7 @@ const OWN_READS = new Set(['readFile', 'exists', 'access', 'stat', 'lstat', 'rea
 function tree(env) {
   const nodes = new Map(); // absolute path -> { kind: 'file', data: Buffer, mtime } | { kind: 'dir', mtime } | { kind: 'absent' }
   let tick = 0;
+  const drawSet = (p, n) => Map.prototype.set.call(nodes, p, n); // (lane r3-no-real-act) a draw of what the world holds: no change of it
   const now = () => 1700000000000 + (++tick);
   for (const r of ROOTS) nodes.set(r, { kind: 'dir', mtime: 1700000000000 });
   // an undecided folder on the way to a path the unit asks about is a folder (something is asked for inside it), unless
@@ -79,7 +80,7 @@ function tree(env) {
     const parent = P.dirname(p);
     const up = parent === p ? { kind: 'dir' } : nodes.has(parent) ? nodes.get(parent) : folder(parent);
     const n = up.kind === 'dir' && !up.made ? { kind: 'dir', mtime: 1700000000000 } : { kind: 'absent' };
-    nodes.set(p, n); return n;
+    drawSet(p, n); return n;
   };
   // what the world holds at a path the run never touched: drawn once, by the seed and the path, then kept. (lane w9ep,
   // design/w9ep-fake-fidelity.md) While modules load, the path holds what the operation asks for (`want`: a file to read,
@@ -90,11 +91,11 @@ function tree(env) {
     if (nodes.has(p)) return nodes.get(p);
     const parent = P.dirname(p);
     const up = parent === p ? { kind: 'dir' } : nodes.has(parent) ? nodes.get(parent) : folder(parent);
-    if (up.kind !== 'dir' || up.made) { const n = { kind: 'absent' }; nodes.set(p, n); return n; } // inside a file, an absent folder, or a folder this run made (it began empty): nothing
-    if (env.loading && want === 'file') { const own = projectFile(env, p); if (own) { nodes.set(p, own); return own; } } // (lane hs-load-files) a file of the project, or one the install provides
+    if (up.kind !== 'dir' || up.made) { const n = { kind: 'absent' }; drawSet(p, n); return n; } // inside a file, an absent folder, or a folder this run made (it began empty): nothing
+    if (env.loading && want === 'file') { const own = projectFile(env, p); if (own) { drawSet(p, own); return own; } } // (lane hs-load-files) a file of the project, or one the install provides
     const u = env.loading && !broken('w9ep-load-present') ? (want === 'dir' ? 0.9 : 0.5) : drawOf(env, `fs:${p}`);
     const n = u < 0.45 ? { kind: 'absent' } : u < 0.85 ? { kind: 'file', data: Buffer.from(drawnString(env, `fs:${p}`), 'utf8'), mtime: 1700000000000 } : { kind: 'dir', mtime: 1700000000000 };
-    nodes.set(p, n); return n;
+    drawSet(p, n); return n;
   };
   // the path walk: null when every folder on the way to p is a folder, else the error of the first that is not
   const walk = (p) => {
@@ -121,6 +122,15 @@ const shown = (x) => (typeof x === 'string' ? x : Buffer.isBuffer(x) ? x.toStrin
 
 export function fsModel(env) {
   const t = tree(env);
+  // (lane r3-no-real-act) an operation that changes the tree (writes, removes, renames, makes a node) changes the
+  // machine in the repository's runner, unless the path is inside a folder this run made with mkdtemp (the test's own)
+  let actor = null;
+  const temps = new Set(); // the folders mkdtemp made: the test's own, removing one included
+  const tempAt = (p) => { for (let q = p; ; q = P.dirname(q)) { if (temps.has(q)) return true; if (P.dirname(q) === q) return false; } };
+  const changed = (k) => { if (actor && !tempAt(k)) env.noteAct?.(actor, `changes ${k}`); };
+  t.nodes.set = function (k, v) { if (v?.temp) temps.add(k); Map.prototype.set.call(this, k, v); changed(k); return this; };
+  t.nodes.delete = function (k) { changed(k); return Map.prototype.delete.call(this, k); };
+  const acting = (path, f) => { const was = actor; actor = path; try { return f(); } finally { actor = was; } };
   const stats = (n) => {
     const file = n.kind === 'file';
     const s = { size: file ? n.data.length : 4096, mode: file ? 0o100644 : 0o40755, mtimeMs: n.mtime, mtime: new Date(n.mtime), ctimeMs: n.mtime, birthtimeMs: n.mtime, isFile: methodOf('Stats.isFile', () => file), isDirectory: methodOf('Stats.isDirectory', () => !file), isSymbolicLink: methodOf('Stats.isSymbolicLink', () => false) };
@@ -236,7 +246,7 @@ export function fsModel(env) {
         const name = prefix + tail, p = pathArg(name), e = t.walk(p);
         if (e) throw nodeError(e, 'mkdtemp', `${prefix}XXXXXX`);
         if (t.nodes.has(p) && t.nodes.get(p).kind !== 'absent' && k < 8) continue; // a path the run holds: libuv draws again (an untouched one is no draw: the name is new)
-        t.nodes.set(p, { kind: 'dir', made: true, mtime: t.now() });
+        t.nodes.set(p, { kind: 'dir', made: true, temp: true, mtime: t.now() }); // (lane r3-no-real-act) the test's own folder
         return name;
       }
     } }),
@@ -263,15 +273,15 @@ export function fsModel(env) {
   };
   const calls = {};
   for (const [name, op] of Object.entries(ops)) {
-    calls[`${name}Sync`] = (args, self, k, path) => { const entry = callEntry(path); const v = op(args, 'sync'); ownRead(name, args, entry); return v; };
-    calls[`promises.${name}`] = (args, self, k, path) => { const entry = callEntry(path); return worldPromise(env, path, k, () => { const v = op(args, 'promise'); ownRead(name, args, entry); return v; }); };
+    calls[`${name}Sync`] = (args, self, k, path) => { const entry = callEntry(path); const v = acting(path, () => op(args, 'sync')); ownRead(name, args, entry); return v; };
+    calls[`promises.${name}`] = (args, self, k, path) => { const entry = callEntry(path); return worldPromise(env, path, k, () => { const v = acting(path, () => op(args, 'promise')); ownRead(name, args, entry); return v; }); };
     // the callback form: the last argument is the callback; existsSync's callback form takes (exists) alone
     calls[name] = (args, self, k, path) => {
       const cb = args.length && typeof args[args.length - 1] === 'function' ? args[args.length - 1] : null;
       const rest = cb ? args.slice(0, -1) : args;
       if (!cb) throw worldError(TypeError, 'The "cb" argument must be of type function. Received undefined', { code: 'ERR_INVALID_ARG_TYPE' });
       if (name === 'exists') { const v = op(rest); Promise.resolve().then(() => { try { cb(v); } catch (e) { env.record('callback-throw', path, [String(e && e.message)]); } }); return undefined; }
-      nodeCallback(env, path, cb, () => op(rest, 'callback'));
+      nodeCallback(env, path, cb, () => acting(path, () => op(rest, 'callback')));
       return undefined;
     };
   }

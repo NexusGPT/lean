@@ -587,7 +587,7 @@ export function writeModuleTest({ candidate, sourceName = null, exports = [], fa
   const cover = (reason) => ({ kind: 'new:coverage', phase: 'test', reason });
   // (lane r3-no-real-kill) the module test imports the module with no stub: a load that starts, signals or ends a process
   // would do it in the runner. LEAN_BREAK=no-real-kill: written as before
-  if (processActs.length && !broken('no-real-kill')) return { ...cover(`no test of the module: its evaluation asked the world to start, signal or end a process (${processActs[0]}), which a written test never does for real`), processAct: processActs[0] };
+  if (processActs.length && !broken('no-real-kill')) return { ...cover(`no test of the module: its evaluation asked the world to change the machine outside the test's own folder (start, signal or end a process, change a file, open a connection) (${processActs[0]}), which a written test never does for real`), processAct: processActs[0] };
   if (!inputs || faults) return cover(`no test of the module: its evaluation threw on ${faults} of ${inputs} seeded evaluations`);
   const keys = exports.filter((k) => typeof k === 'string' && !k.startsWith('__')).sort();
   if (!keys.length) return cover('no test of the module: it exports nothing (a script: its import runs its work)');
@@ -3081,6 +3081,9 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   // ends a process (`process.kill(pid)` at a module's top level) would do it in the runner, whatever the test stubs
   // later. No test of such a unit is written. LEAN_BREAK=no-real-kill: as before
   if (!broken('no-real-kill')) { const m = drawn.map((c) => JSON.stringify(c.load ?? null).match(PROCESS_ACT_TEXT)).find(Boolean); if (m) return { ...cover(`no test: the unit's module, while it loads, asks the world to start, signal or end a process (${m[0]}), which a written test never does for real`), processAct: m[0] }; }
+  // (lane r3-no-real-act) a stated test keeps the module's other load acts out: it mocks each module the load asked
+  // (vi.mock, hoisted above the import) and a script's test imports it under its stubs; the observed form and the module
+  // test, which stub nothing, refuse on the acts the load noted (observedRecord, writeModuleTest)
   // (the lead, design/observed-in-runner.md) no case the writer can restate: the unit is observed in the repository's
   // runner on its drawn plain inputs. A function the module exports by name, called directly (a member, a script, a
   // unit reached through its callers or needing an export keep the refusal: observed/no-stated-input).
@@ -3101,9 +3104,10 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     // (`process.kill(0)` signals the whole process group). Such a unit gets no observed test; the refusal says which act.
     // The stated form keeps its stub of the act. LEAN_BREAK=no-real-kill: observed as before
     if (!broken('no-real-kill')) {
-      const act = drawn.flatMap(reads).find((a) => a && typeof a.path === 'string' && (a.op === 'call' || a.op === 'get') && PROCESS_ACT.test(a.path))
+      const noted = broken('no-real-act') ? null : drawn.flatMap((c) => c.acts ?? [])[0]; // (lane r3-no-real-act) what the world noted, first
+      const act = (noted ? { op: noted.at === 'load' ? 'at load' : 'call', path: `${noted.path}: ${noted.act}` } : null) ?? drawn.flatMap(reads).find((a) => a && typeof a.path === 'string' && (a.op === 'call' || a.op === 'get') && PROCESS_ACT.test(a.path))
         ?? (() => { const m = [...drawn.map((c) => JSON.stringify(c.load ?? null)), String(refusal?.reason ?? '')].map((t) => t.match(PROCESS_ACT_TEXT)).find(Boolean); return m ? { op: 'at load', path: m[0] } : null; })(); // the module's load too (its record, or the refusal naming what loading asked): the observed test imports it
-      if (act) return { ...refusal, reason: `${refusal.reason}; no observed test: a drawn call asked the world to start, signal or end a process (${act.op} ${act.path}), which a written test never does for real`, processAct: act.path };
+      if (act) return { ...refusal, reason: `${refusal.reason}; no observed test: a drawn call asked the world to change the machine outside the test's own folder (start, signal or end a process, change a file, open a connection) (${act.op} ${act.path}), which a written test never does for real`, processAct: act.path };
     }
     if (!steady.length && drawn.length) return { ...refusal, reason: `${refusal.reason}; no observation stands: each of the ${drawn.length} drawn call(s) read a clock no runner fakes, so the same version would differ from itself between two calls (or agree by luck)`, observedDropped: drawn.length };
     // the record says it in a field, not only in words (the checker reads the field first): `clockDropped` the drawn cases

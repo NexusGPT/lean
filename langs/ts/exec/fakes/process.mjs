@@ -26,7 +26,7 @@ export function processModel(env) {
   const calls = {
     cwd: () => dir,
     chdir: ([d]) => { dir = String(d).startsWith('/') ? String(d) : `${dir}/${d}`; return undefined; },
-    exit: ([code]) => { throw worldError(ProcessExit, code); },
+    exit: ([code]) => { env.noteAct?.('module:process.exit', 'ends the process'); throw worldError(ProcessExit, code); }, // (lane r3-no-real-act)
     // the env record read as a whole: what the run has read or written and holds present
     'env.toJSON': () => Object.fromEntries([...vars].filter(([, v]) => v !== undefined)),
   };
