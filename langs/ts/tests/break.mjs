@@ -953,6 +953,8 @@ export const MECHANISMS = {
   'real-cpu-cap': 'pr.mjs realPass: the second attempts have no CPU cap per pull request, as before (design/real-or-fake.md)',
   'core-quiet-members': 'exec/fake.mjs: in a second attempt a core-object member lean does not model, read at load, is a request, as before (design/real-or-fake.md)',
   'real-act-recorded': 'exec/fake.mjs record: a process act an installed package asks while it loads is the linker\'s quiet read, as before (design/real-or-fake.md)',
+  'provisional-members': 'exec/fake.mjs: a member a copy of a core object reads at load that is not a plain object is a request, as before (design/real-or-fake.md)',
+  'provisional-variation': 'pr.mjs realPass: a second row with provisional members is kept without the variation, as before (design/real-or-fake.md)',
   'real-held-rows': 'ci/supervise.mjs holdArtifact + reconcileTasks: a row held for a second attempt is not written, so a worker that dies in the second phase leaves a failed task, as before (design/real-or-fake.md)',
   'global-program-state': 'exec/bridge.mjs bridgeGlobal programWrites: a global-object property the program itself assigns is a bridge name, as before (design/program-facts.md)',
   'handed-function-binding': 'exec/new-unit.mjs handedFunction: a function or class binding read as a value is a read without a trap, as before (design/program-facts.md)',

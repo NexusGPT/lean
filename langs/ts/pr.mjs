@@ -1729,32 +1729,64 @@ async function prWorker(opts) {
       if (!picks.length) return;
       picks.sort((a, b) => a.cost - b.cost);
       const room = () => (timeBudget !== null ? !clock.over(timeBudget) : true);
-      const firstCpu = [...firstCost.values()].reduce((a, b) => a + b, 0), capS = broken('real-cpu-cap') ? Infinity : process.env.LEAN_REAL_CPU_SECONDS !== undefined ? Number(process.env.LEAN_REAL_CPU_SECONDS) : Math.max(60, Math.round(firstCpu * REAL_CPU_SHARE)); // LEAN_REAL_CPU_SECONDS: the cap given (tests/real-cost.mjs)
+      const firstCpu = clock?.spent().cpuSeconds ?? [...firstCost.values()].reduce((a, b) => a + b, 0), // the run's CPU so far, the first attempts: per-task deltas of the group clock overlap when units run in parallel (4 jobs summed to 3.9 times the CPU)
+        capS = broken('real-cpu-cap') ? Infinity : process.env.LEAN_REAL_CPU_SECONDS !== undefined ? Number(process.env.LEAN_REAL_CPU_SECONDS) : Math.max(60, Math.round(firstCpu * REAL_CPU_SHARE)); // LEAN_REAL_CPU_SECONDS: the cap given (tests/real-cost.mjs)
       const c0 = clock?.spent().cpuSeconds ?? null, spentS = () => (c0 === null ? 0 : (clock.spent().cpuSeconds ?? c0) - c0);
       let replaced = 0, cut = 0, next = 0;
       const reached = rows.stop.reached;
-      const one = async (pk) => {
-        const first = rows[pk.task.index];
-        let chosen = first;
-        try {
-          if (!room()) { first.realAttempt = { reasons: pk.q, skipped: 'the run\'s budget left no room' }; cut++; return; }
-          if (spentS() >= capS) { first.realAttempt = { reasons: pk.q, skipped: `the second attempts' CPU cap (${capS} s, the first attempts' CPU) was spent` }; cut++; return; }
-          if (process.env.LEAN_LEDGER_TEST_FAULT === 'worker-crash-real-phase') process.exit(73); // the injected stop of tests/real-held-rows.mjs: the worker dies in the second phase
-          realSeconds.delete(pk.task.index);
-          try { await runTask(pk.task); } catch { realSeconds.delete(pk.task.index); }
-          const second = realSeconds.get(pk.task.index) ?? null;
+      // (the lead's quiet by confirmation, design/real-or-fake.md) a second row that holds provisional members (members a
+      // copy of a core object read at load, answered by a stand-in of their real kind) is run once more with each such
+      // member at a second value of its kind (LEAN_PROVISIONAL_VARIANT=1). If the written test, its outcomes or its
+      // requests move, a member is used: the first row stands, naming the members and the first line that moved.
+      // Otherwise the test is kept marked for confirmation: it counts only once the repository's runner passes it (the
+      // checker's proposed step). LEAN_BREAK=provisional-variation: no variation, as before
+      const seconds = new Map(), finals = new Map(), firsts = new Map(picks.map((pk) => [pk, rows[pk.task.index]])); // each first row, before a second attempt's save writes over it
+      const attempt = async (pk) => {
+        if (!room()) { finals.set(pk, { skipped: 'the run\'s budget left no room' }); cut++; return; }
+        if (spentS() >= capS) { finals.set(pk, { skipped: `the second attempts' CPU cap (${capS} s, the first attempts' CPU) was spent` }); cut++; return; }
+        if (process.env.LEAN_LEDGER_TEST_FAULT === 'worker-crash-real-phase') process.exit(73); // the injected stop of tests/real-held-rows.mjs: the worker dies in the second phase
+        realSeconds.delete(pk.task.index);
+        try { await runTask(pk.task); } catch { realSeconds.delete(pk.task.index); }
+        return realSeconds.get(pk.task.index) ?? null;
+      };
+      const provisionalOf = (row) => (row?.records ?? []).find((x) => x && x.kind === 'new:provisional') ?? null;
+      const testText = (row) => String(realProposed(row)?.text ?? '');
+      const pool = async (list, fn) => {
+        let k = 0;
+        if (slot && !broken('real-parallel')) { useUnitSlot(slot); const runner = async () => { while (k < list.length) { const pk = list[k++]; await slot.take(); try { await fn(pk); } finally { slot.give(); } } }; try { await Promise.all(Array.from({ length: Math.min(jobs, list.length) }, runner)); } finally { useUnitSlot(null); } }
+        else for (const pk of list) await fn(pk);
+      };
+      const finish = (pk) => {
+        const first = firsts.get(pk); let chosen = first;
+        const f = finals.get(pk), second = seconds.get(pk) ?? null;
+        if (f?.skipped) first.realAttempt = { reasons: pk.q, skipped: f.skipped };
+        else if (f?.moved) first.realAttempt = { reasons: pk.q, verdict: second?.verdict ?? null, stop: f.moved };
+        else {
           chosen = second && realDecidesMore(first, second) ? second : first;
-          chosen.realAttempt = chosen === second ? { reasons: pk.q, replaced: true } : { reasons: pk.q, verdict: second?.verdict ?? null, stop: second ? String(realStopOf(second)).slice(0, 300) : 'the second attempt ended with no row' };
+          chosen.realAttempt = chosen === second ? { reasons: pk.q, replaced: true, ...(f?.provisional ? { provisional: f.provisional } : {}) } : { reasons: pk.q, verdict: second?.verdict ?? null, stop: second ? String(realStopOf(second)).slice(0, 300) : 'the second attempt ended with no row' };
+          if (chosen === second && f?.provisional) { const t = realProposed(second); if (t) t.confirm = { by: "the repository's runner", provisional: f.provisional, rule: 'kept only if it passes there; where no runner can be started, no test' }; }
           if (chosen === second) replaced++;
-        } finally { rows[pk.task.index] = chosen; commitArtifact(opts._runDir, pk.held.attempt, chosen); realHeld.delete(pk.task.index); commitNested(false); }
+        }
+        rows[pk.task.index] = chosen; commitArtifact(opts._runDir, pk.held.attempt, chosen); realHeld.delete(pk.task.index); commitNested(false);
       };
       realPhase = true; process.env.LEAN_REAL_ATTEMPT = '1';
       try {
-        if (slot && !broken('real-parallel')) {
-          useUnitSlot(slot);
-          const runner = async () => { while (next < picks.length) { const pk = picks[next++]; await slot.take(); try { await one(pk); } finally { slot.give(); } } };
-          try { await Promise.all(Array.from({ length: Math.min(jobs, picks.length) }, runner)); } finally { useUnitSlot(null); }
-        } else for (const pk of picks) await one(pk);
+        await pool(picks, async (pk) => { const second = await attempt(pk); if (second !== undefined) seconds.set(pk, second); });
+        const vary = broken('provisional-variation') ? [] : picks.filter((pk) => !finals.has(pk) && seconds.get(pk) && realDecidesMore(firsts.get(pk), seconds.get(pk)) && provisionalOf(seconds.get(pk)));
+        if (vary.length) {
+          process.env.LEAN_PROVISIONAL_VARIANT = '1';
+          try {
+            await pool(vary, async (pk) => {
+              const second = seconds.get(pk), p = provisionalOf(second), third = await attempt(pk);
+              if (third === undefined) return; // the budget or the cap: finals holds the cut
+              const a = testText(second).split('\n'), b = testText(third ?? null).split('\n');
+              const at = a.findIndex((l, n) => l !== b[n]);
+              const moved = !third || at >= 0 || a.length !== b.length || second.verdict !== third.verdict;
+              finals.set(pk, moved ? { moved: `the run used ${p.members.map((m) => m.member).join(', ')}: with each at a second value of its kind (${p.members.map((m) => `${m.member} ${JSON.stringify(m.second)}`).join(', ')}) the written test moved${at >= 0 ? ` at line ${at + 1}: ${String(a[at]).trim().slice(0, 160)}` : ''}` } : { provisional: p.members });
+            });
+          } finally { delete process.env.LEAN_PROVISIONAL_VARIANT; }
+        }
+        for (const pk of picks) { try { finish(pk); } catch { /* the held row is committed below, whatever ends the phase */ } }
       } finally { delete process.env.LEAN_REAL_ATTEMPT; realPhase = false; rows.stop.reached = reached; }
       rows.stop.realAttempts = { qualified: picks.length, replaced, cut, capSeconds: Number.isFinite(capS) ? capS : null, cpuSeconds: c0 === null ? null : Math.round(spentS()), ...(c0 === null && Number.isFinite(capS) ? { capNote: 'the cap could not read CPU: the run has no clock (no time budget), so no second attempt was cut' } : {}) };
     };

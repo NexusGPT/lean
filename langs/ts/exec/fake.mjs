@@ -22,11 +22,23 @@ const shapeRequire = createRequireForShape(import.meta.url);
 // the core-object members a second attempt read quietly at load (the lead's (iii)): reset per unit by new-unit.mjs
 const ACT_PATH = /^(?:module|global):(?:node:)?process\.(?:kill|exit|reallyExit|abort)$|^module:(?:node:)?child_process\.(?:spawn|spawnSync|exec|execSync|execFile|execFileSync|fork)$/; // the act rule's acts (new-test.mjs PROCESS_ACT)
 const QUIET_CORE = new Map(), QUIET_PATHS = new Set(), QUIET_USED = new Set(); // member -> its real kind; the handle paths; the members used
-const CORE_KINDS = new Map(); // path -> Map(member -> its real kind), read once from the real core object (typeof only, never its value)
+const CORE_KINDS = new Map();
+const PROVISIONAL = new Map(); // member -> { member, kind, first, second }: the stand-ins of a copy's members (the lead's quiet by confirmation)
+export const provisionalReads = () => [...PROVISIONAL.values()].sort((a, b) => (a.member < b.member ? -1 : 1));
+// a stand-in of a value's kind, two values of it: read by kind only (typeof, an array's first element's typeof), never by value
+function provisionalOf(v) {
+  const t = typeof v;
+  if (t === 'number') return { kind: 'number', make: (i) => i, show: (i) => i };
+  if (t === 'string') return { kind: 'string', make: (i) => (i ? 'b' : 'a'), show: (i) => (i ? 'b' : 'a') };
+  if (t === 'boolean') return { kind: 'boolean', make: (i) => !!i, show: (i) => !!i };
+  if (Array.isArray(v)) { const e = typeof v[0]; const el = e === 'number' ? (i) => i : e === 'string' ? (i) => (i ? 'b' : 'a') : (i) => ({ lean: i }); return { kind: `array of ${v.length ? e : 'unknown'}`, make: (i) => (i ? [el(1)] : []), show: (i) => (i ? `[${JSON.stringify(el(1))}]` : '[]') }; }
+  if (v && t === 'object') return { kind: 'object (own prototype)', make: (i) => (i ? Object.assign(Object.create(null), { lean: 1 }) : Object.create(null)), show: (i) => (i ? '{ lean: 1 }' : '{}') };
+  return null; // undefined, a bigint, a symbol: no stand-in; the read stays as below
+} // path -> Map(member -> its real kind), read once from the real core object (typeof only, never its value)
 function coreKind(path, core, prop) { let m = CORE_KINDS.get(path); if (!m) { m = new Map(); CORE_KINDS.set(path, m); } if (!m.has(prop)) { let v; try { v = core[prop]; } catch { v = undefined; } m.set(prop, v !== null && typeof v === 'object' ? (v.toString === Object.prototype.toString && v.valueOf === Object.prototype.valueOf && v[Symbol.toPrimitive] === undefined ? 'object' : 'object-own-coercion') : typeof v); } return m.get(prop); } // the members, and the handle paths, read quietly
 export const quietCoreReads = () => [...QUIET_CORE.keys()].sort();
 export const quietCoreKinds = () => [...QUIET_CORE].sort(([a], [b]) => (a < b ? -1 : 1)).map(([m, k]) => `${m} (${k})`);
-export const resetQuietCoreReads = () => { QUIET_CORE.clear(); QUIET_PATHS.clear(); QUIET_USED.clear(); };
+export const resetQuietCoreReads = () => { QUIET_CORE.clear(); QUIET_PATHS.clear(); QUIET_USED.clear(); PROVISIONAL.clear(); };
 export const quietCoreUsed = () => [...QUIET_USED].sort();
 function coreShape(env, path) {
   if (process.env.LEAN_REAL_ATTEMPT !== '1' || broken('new-unit-installed') || broken('core-module-shape')) return null;
@@ -616,8 +628,14 @@ export class Environment {
         const kind = core && env.loading && typeof prop === 'string' && Object.hasOwn(core, prop) ? coreKind(path, core, prop) : null; // a primitive (title, pid, version) is never quiet: its read stays as before
         // any other member lean does not model (a primitive, an object with its own coercion) is a request even inside an
         // installed package's own load, never the linker's quiet read: its answer is lean's, not the runner's
+        // (the lead's quiet by confirmation) a member a copy of the core object reads (the names a key listing gave, each once
+        // after it) that is not a plain object: a stand-in of its real kind (read once from the real object, by kind only),
+        // provisional: pr.mjs gives it a second value of the same kind and keeps a written test only if nothing moved, and
+        // then only once the repository's runner passes it. A member lean's model answers (the platform, the runtime's
+        // identity) is provisional too when a copy reads it: the copy holds no stated value. LEAN_BREAK=provisional-members
+        if (kind && kind !== 'object' && kind !== 'function' && !(env.modelOf(`${path}.${prop}`)?.object) && env.coreCopies?.get(path)?.delete(prop) && !broken('core-quiet-members') && !broken('provisional-members')) { if (kind === 'undefined') { env.compute('get', `${path}.${prop}`); return undefined; } /* the real kind is undefined: exact by kind */ const pv = provisionalOf(core[prop]); if (pv) { const member = `${path.replace(/^module:(?:node:)?/, '')}.${prop}`; PROVISIONAL.set(member, { member, kind: pv.kind, first: pv.show(0), second: pv.show(1) }); env.compute('get', `${path}.${prop}`); return pv.make(process.env.LEAN_PROVISIONAL_VARIANT === '1' ? 1 : 0); } }
         if (kind && kind !== 'object' && kind !== 'function' && !env.modelOf(`${path}.${prop}`) && !broken('core-quiet-members')) { const was = env.linking; env.linking = false; try { env.record('get', `${path}.${prop}`); } finally { env.linking = was; } return readAnswer(env, `${path}.${prop}`, env.answer(`${path}.${prop}`)); }
-        if (kind === 'object' && !env.modelOf(`${path}.${prop}`) && !broken('core-quiet-members')) { QUIET_CORE.set(`${path.replace(/^module:(?:node:)?/, '')}.${prop}`, kind); QUIET_PATHS.add(`${path}.${prop}`); env.compute('get', `${path}.${prop}`); return env.fake(`${path}.${prop}`, null, 'object'); }
+        if (kind === 'object' && (!env.modelOf(`${path}.${prop}`) || (!env.modelOf(`${path}.${prop}`).object && env.coreCopies?.get(path)?.delete(prop))) && !broken('core-quiet-members')) { /* a copy reads a modelled plain object too (process.versions): quiet, so the copy states nothing */ QUIET_CORE.set(`${path.replace(/^module:(?:node:)?/, '')}.${prop}`, kind); QUIET_PATHS.add(`${path}.${prop}`); env.compute('get', `${path}.${prop}`); return env.fake(`${path}.${prop}`, null, 'object'); }
         if (typeof prop === 'string') { const m = env.modelOf(`${path}.${prop}`); if (m) { const own = !m.quiet && core && env.loading; env[m.quiet || own ? 'compute' : 'record']('get', `${path}.${prop}`); const v = m.value ? m.value() : env.fake(`${path}.${prop}`); if (!m.quiet && !own) readAnswer(env, `${path}.${prop}`, v); return v; } } // a member a behavioural fake holds: its field's value, or a fake whose call the model answers; (m-hard-ask) in a second attempt a member it holds read at load (a field, or a function before any call) asks nothing
         if (core && env.loading && typeof prop === 'string' && Object.hasOwn(core, prop) && typeof core[prop] === 'function') { env.compute('get', `${path}.${prop}`); return env.fake(`${path}.${prop}`); } // (m-hard-ask) a function member read at load: the read asks nothing (a call of it is a request, as before) // a member a behavioural fake holds: its field's value, or a fake whose call the model answers
         if (typeof prop === 'string' && typedMember(prop)) { env.record('get', `${path}.${prop}`); return readAnswer(env, `${path}.${prop}`, env.member(path, prop, tspec)); }
