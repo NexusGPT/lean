@@ -1051,6 +1051,13 @@ export function meetMarks(sites, abs, stateName) {
       const o = ts.getOriginalNode(node);
       const e = byKey.get(keyOf(o));
       if (!e || n.kind !== o.kind) return n;
+      // (lane r3-optional-chain) a mark never cuts an optional chain: wrapping a link that lies inside the chain
+      // (`a?.b()` in `a?.b().includes(q)`, `a?.m` in `a?.m[k]`) ends the chain at the wrapper, so where `a` is undefined
+      // the rest runs on undefined and throws, which JavaScript never does (`a?.b().includes(q)` is undefined). Such a
+      // site keeps its code and records no meet. LEAN_BREAK=meet-chain: the link wrapped, as before
+      const inChain = (x) => !!x && !broken('meet-chain') && !!(x.flags & ts.NodeFlags.OptionalChain);
+      if (e.kind === 'keyed' && ts.isElementAccessExpression(o) && inChain(o.expression)) return n;
+      if (e.kind === 'lookup' && ts.isCallExpression(o) && ts.isPropertyAccessExpression(o.expression) && inChain(o.expression.expression)) return n;
       if (e.kind === 'bound' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('rl', e.k, n.left), n.operatorToken, call('rr', e.k, n.right));
       if (e.kind === 'compare' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('ml', e.k, n.left), n.operatorToken, call('m', e.k, n.right));
       if (e.kind === 'absorb' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('mz', e.k, n.left), n.operatorToken, call('mz', e.k, n.right));
