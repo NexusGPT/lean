@@ -883,6 +883,9 @@ export const MECHANISMS = {
   'round-trip': 'exec/new-test.mjs writeRoute: a stated case is written without its round trip (its printed input run alone on the unit\'s code as written, none of lean\'s marks), so a mark that changes what the code does writes a case JavaScript does not give, as before',
   // lane r3-hash-imports (tests/hash-imports.mjs)
   'hash-imports': 'exec/new-test.mjs moduleLoadWorld and lackingOrHeld: the walk of the unit\'s load graph does not follow a package.json imports specifier (`#lib/x`), and the observed test mocks only the packages no install holds, not a module the load held because nothing resolves it, as before',
+  // lane r3-hook-import (tests/hook-by-import.mjs)
+  'render-declared': 'exec/new-test.mjs rendersAt: a render needs react-dom installed on the way up from the unit, as before; a package that declares react-dom in a checkout with no install gets the refusal',
+  'hook-by-import': 'exec/new-test.mjs hookCaller: a call is a React hook\'s by its name alone (use, useX, x.useX), as before: a Vue composable named use… is refused as a React hook\'s caller',
   // lane r3-no-real-act (tests/no-real-act.mjs)
   'no-real-act': 'exec/fake.mjs noteAct (the fs tree, process.exit, listen and fetch models, and a call into a builtin module no model answers) and new-test.mjs: a unit whose drawn case changed the machine outside a folder the run made with mkdtemp (a file written, removed, renamed, a mode changed, a connection opened, a program started) gets an observed or module test that does it for real, as before',
   // lane r3-no-real-kill (tests/no-real-kill.mjs)
