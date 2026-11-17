@@ -52,6 +52,21 @@ export const RUNNER_GLOBALS = {
   mocha: ['describe', 'it', 'test', 'context', 'specify', 'suite', 'before', 'after', 'beforeEach', 'afterEach', 'setup', 'teardown', 'suiteSetup', 'suiteTeardown', 'xit', 'xdescribe', 'xcontext', 'xspecify', 'run'],
   'node:test': [],
 };
+// (lane m-hard-survivors, design/runner-faults.md) the runners' own surface by name, whatever a configuration says: a
+// global that RUNNER_GLOBALS names for some runner, or a member of a runner's package (RUNNER_PACKAGES). Lean's world
+// seeds faults on the calls a unit asks of its world (fake.mjs faultDraw); a call of a runner's API (`describe`, `it`,
+// playwright's `test.extend`) is the harness the test file is written against, never that world, so it never faults
+// (n8n#41937: `fault: global:describe` before the test's own lines). The list lives here, beside the runners' globals.
+// LEAN_BREAK=runner-faults: they fault as any call
+export const RUNNER_PACKAGES = ['vitest', '@jest/globals', 'bun:test', 'node:test', 'qunit', 'mocha', '@playwright/test'];
+const RUNNER_NAMES = new Set(Object.values(RUNNER_GLOBALS).flat());
+export function runnerSurface(p) {
+  if (broken('runner-faults')) return false;
+  const g = /^global:([A-Za-z_$][\w$]*)(?:$|[.#(])/.exec(p);
+  if (g) return RUNNER_NAMES.has(g[1]);
+  const m = /^module:(.+)$/.exec(p);
+  return !!m && RUNNER_PACKAGES.some((s) => m[1] === s || m[1].startsWith(`${s}.`) || m[1].startsWith(`${s}#`) || m[1].startsWith(`${s}(`));
+}
 const DOM_KINDS = new Set(['jsdom', 'happy-dom', 'browser']); // 'browser': vitest's browser mode (`test.browser.enabled`), a real browser
 // (lane w9co2, design/w9co2-platform-by-environment.md) whether the environment holds the browser's objects (lane w9co's
 // platform set, exec/fakes/web/index.mjs): under a browser kind the configuration states, never under node, a kind lean
