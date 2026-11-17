@@ -3429,6 +3429,9 @@ async function runPairOnce(opts) {
   const noteFaultEnd = (oP, oC, recipe = null) => { let site = null; for (const o of [oP, oC]) { const e = o?.raw && Object.hasOwn(o.raw, 'threw') ? o.raw.threw : null; const m = e && /^fault: (\S+)$/.exec(String(e.message ?? '')); if (m) { site = m[1]; break; } } if (!site) return; if (recipe && recipe.changes?.length) faultEnds.search++; else faultEnds.draws++; faultEnds.sites.add(site); if (!broken('fault-once')) FAULT_ENDED.add(site); }; // (lane m-hard-survivors, design/fault-once.md) a run that ended on a seeded fault: that call site faults no more
   const keepBlock = (recipe, sides, oP, oC) => { noteFaultEnd(oP, oC, recipe); if (!broken('fault-once') && sPlan && !sPlan.error && sPlan.targets?.length) { for (const h of hitsOf(sides) ?? []) faultReached.add(h); if (JSON.stringify(oP) !== JSON.stringify(oC)) faultDiffered = true; FAULT_RATION.active = !faultDiffered || sPlan.targets.some((x) => !faultReached.has(x)); } else FAULT_RATION.active = false; /* (fault-once) rationing only while a target is unreached */ if (!sPlan || sPlan.error || broken('w9bm-unblock')) return null; const now = { threw: threwOf(oP, oC), answered: answeredOf(sides), ran: ranOf(sides), hits: hitsOf(sides), deref: derefOf(oP, oC), shape: shapeErrorOf(oP, oC) }; { const k = derefMember(oP, oC); if (k && !broken('own-deref-unblock')) now.ownNull = ownDerefFields(ownOf(sides.parent), k, sPlan.ownReads, sides.parent.env.cache); } blockBy.set(meetKey(recipe), now); const prev = recipe.changes.length ? blockBy.get(meetKey({ from: recipe.from, changes: recipe.changes.slice(0, -1) })) : null; return !!prev && prev.threw && (!now.threw || now.answered.length > prev.answered.length); };
   // (lane hs-meet-callees) a recipe one change further ran more statements than the recipe it extends (either side)
+  // (lane m-reach, design/m-reach-repeat.md) the places a run reached: the probe outcomes it hit and where each function call
+  // it made last stood, per side. The search reads a climb's novelty from them (search.mjs REPEAT_CLIMBS)
+  const placesOf = (sides) => { const out = new Set(hitsOf(sides) ?? []); for (const [tag, s] of [['P', sides.parent], ['C', sides.candidate]]) for (const f of s.env.siteState.frames?.() ?? []) { const x = f?.site; if (x && x.file) out.add(`${tag}|${x.file}:${x.start}:${x.end}`); } return out; };
   const deeperOf = (recipe) => { if (!recipe.changes.length || broken('hs-meet-callees')) return false; const now = blockBy.get(meetKey(recipe)), prev = blockBy.get(meetKey({ from: recipe.from, changes: recipe.changes.slice(0, -1) })); return !!now && !!prev && now.ran > prev.ran; };
   // (lane hs-proposal-reach) the places the run's read sites took (siteState.pr), by the site's text: changesOf `reads`
   const readsBy = new Map();
@@ -3706,8 +3709,8 @@ async function runPairOnce(opts) {
       const a = await pairOf(recipe); if (!a) return { status: 'skip' };
       ran0(a.sides); noteRun(a.sides);
       const status = statusOf(a), hits = hitsOf(a.sides); if (unitTrace) traceRun(searchResume ? 't' : 's', hits, a.oP, a.oC, status);
-      keepMeets(recipe, a.sides); keepReads(recipe, a.sides); const further = keepBlock(recipe, a.sides, a.oP, a.oC), deeper = deeperOf(recipe);
-      if (status !== 'diff') return { status, hits, further, deeper };
+      keepMeets(recipe, a.sides); keepReads(recipe, a.sides); const further = keepBlock(recipe, a.sides, a.oP, a.oC), deeper = deeperOf(recipe), places = broken('m-reach-repeat') ? null : placesOf(a.sides);
+      if (status !== 'diff') return { status, hits, further, deeper, places };
       const b = await pairOf(recipe); // the replay: the same recipe on fresh environments must give the same two observations
       if (!b || JSON.stringify(b.oP) !== JSON.stringify(a.oP) || JSON.stringify(b.oC) !== JSON.stringify(a.oC)) { unconfirmed++; return { status: 'skip', hits }; }
       return { status, hits, ...a };

@@ -1153,6 +1153,11 @@ export function boundaryPairsOf(l, r, ops) {
   return out;
 }
 export const MEET_TIER = -1;
+// (lane m-reach, design/m-reach-repeat.md) the climbs in a row a search makes that reach no place their entry did not (run.mjs
+// placesOf): a loop's next turn, a recursion's next level, a text one occurrence longer. A world list holds at most three
+// elements, so two repetitions let a climb answer each; past them the tries go to the other changes and entries.
+// LEAN_BREAK=m-reach-repeat: every such climb is made, as before
+export const REPEAT_CLIMBS = 2;
 // (lane m-reach, design/m-reach-class-meets.md) a class test the run evaluated false on a handle of the world (an input the
 // draw made a handle, or an answer): the handle may be an object of that class, as the program's own test asks. The pair
 // names the handle's path and the class by its name; classMeetChanges makes the change `proto:<name>` at that path
@@ -2231,11 +2236,11 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
     if (shared) for (const h of r.hits ?? []) shared.seen.add(h);
     if (!moved) { const n = (e.still.get(o.leaf) ?? 0) + 1; e.still.set(o.leaf, n); if (n >= 2) e.inert.add(o.leaf); }
     const fresh = [...r.hits].filter((h) => T.has(h) && !reached.has(h));
-    if (!fresh.length && (o.c.unblock ? r.further : o.c.climb || (o.c.meet && r.deeper)) && keep) { stack.push({ recipe, base: hitKey(r.hits), hits: new Set(r.hits), ops: null, root: e.root }); continue; } // (lane hs-reach-joint) a change marked `climb` (an own-methods instance: its methods' answers are leaves its own run first consumed) is climbed once, whatever it reached; (lane w9bm) an unblock change that took the run further is climbed: the gates past the answer that stopped it come next; (lane hs-meet-callees) so is a meet change that ran more statements than its entry (a gate past which the run had thrown, met: what is past it comes next; never a meet that returns early)
+    if (!fresh.length && (o.c.unblock ? r.further : o.c.climb || (o.c.meet && r.deeper)) && keep) { const idle = r.places && e.places && ![...r.places].some((p) => !e.places.has(p)) && !broken('m-reach-repeat') ? (e.idle ?? 0) + 1 : 0; if (idle <= REPEAT_CLIMBS) stack.push({ recipe, base: hitKey(r.hits), hits: new Set(r.hits), ops: null, root: e.root, idle, places: r.places }); continue; } // (lane hs-reach-joint) a change marked `climb` (an own-methods instance: its methods' answers are leaves its own run first consumed) is climbed once, whatever it reached; (lane w9bm) an unblock change that took the run further is climbed: the gates past the answer that stopped it come next; (lane hs-meet-callees) so is a meet change that ran more statements than its entry (a gate past which the run had thrown, met: what is past it comes next; never a meet that returns early)
     if (fresh.length) {
       fresh.forEach((h) => reached.add(h)); gainedAt = tried; if (resumed) resumed.gainedAt = tried; if (turn) { turn.tries = 0; turn.t0 = clock.spent(); } // a start that completes new targets keeps its turn
       kept.push({ recipe: recipeText(recipe), reached: fresh });
-      if (keep) stack.push({ recipe, base: hitKey(r.hits), hits: new Set(r.hits), ops: null, root: e.root });
+      if (keep) stack.push({ recipe, base: hitKey(r.hits), hits: new Set(r.hits), ops: null, root: e.root, places: r.places });
       if (reached.size === T.size) { if (!proposing) return summary('every target branch reached'); only ??= 'every target branch reached'; } // with proposals the kept input's go first, then the other entries' left
       if (resumed && reached.has(resumed.target)) { if (!proposing || aims().length || broken('operand-boundary-draws')) return summary('turn target reached'); only ??= 'turn target reached'; } // (lane m-hard-survivors, design/operand-boundary-draws.md) the turn reached the last changed statement or split: the hunk proposals of the inputs that ran it go first, as on every target reached, before the search stops
     }
