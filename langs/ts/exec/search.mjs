@@ -10,7 +10,7 @@
 // left, or at its bounds (inputs tried, wall time). A divergence counts only after a second run on fresh environments
 // gives the same two observations.
 import path from 'node:path';
-import { ts, topLevelFunctions } from '../common.mjs';
+import { ts, topLevelFunctions, sourceText } from '../common.mjs';
 import { makeRng, reading, objectMeetOf, OWN_INSTANCES } from './fake.mjs';
 import { elementDraw } from './gen.mjs';
 import { sampleRegex } from './regex-sample.mjs';
@@ -79,6 +79,15 @@ export function headChanges(sfP, sfC) {
 // with a condition: its condition's branch probe (either outcome). Other statements (break, continue, a block, a try)
 // have no point and are never a target. The key is the original node's, as for the branches
 const keyOf = (n) => `${n.pos}:${n.end}:${n.kind}`;
+// (lane m-hard-survivors, design/search-reading.md) a file of the plan read as the loader reads it: the script kind of
+// its extension (a .js, .mjs, .cjs or .jsx file as JavaScript, where JSX parses) and its text through common.mjs
+// sourceText (the Flow reading, exec/flow-syntax.mjs, which keeps every position). The plan's keys (`pos:end:kind`) are
+// then those of the tree the marks meet (run.mjs transforms the loaded file). Before, every file was parsed as TypeScript
+// from its raw text: in a .js file a multi-line JSX element or a Flow cast made the parser's recovery end an enclosing
+// callback early (`describe('ReactFlight')#1` spanning 152 of its 3,848 lines), so its changed statements were no target.
+// LEAN_BREAK=search-reading: TypeScript from the raw text, as before
+const kindOf = (f) => (/\.tsx$/i.test(f) ? ts.ScriptKind.TSX : /\.[cm]?ts$/i.test(f) ? ts.ScriptKind.TS : /\.jsx$/i.test(f) ? ts.ScriptKind.JSX : /\.[cm]?js$/i.test(f) ? ts.ScriptKind.JS : /x$/.test(f) ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+export const readingOf = (file, text) => (broken('search-reading') ? ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, /x$/.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS) : ts.createSourceFile(file, sourceText(text, file) ?? text, ts.ScriptTarget.Latest, true, kindOf(file)));
 const transparent = (n) => ts.isBlock(n) || ts.isFunctionDeclaration(n) || ts.isClassDeclaration(n) || ts.isModuleBlock(n);
 export function reachTable(sf, changed, table = branchTable(sf), headKeys = null) { // headKeys (design/head-entry.md): the functions whose runtime head changed
   const text = sf.text, lineOf = (pos) => sf.getLineAndCharacterOfPosition(pos).line + 1;
@@ -998,7 +1007,7 @@ export function calleeSpans(file, sf, roots, { resolve, read } = {}) {
   const files = new Map(), fileOf = (abs) => {
     if (!files.has(abs)) {
       let f = null;
-      try { const text = abs === file ? null : read(abs); const s = abs === file ? sf : ts.createSourceFile(abs, text, ts.ScriptTarget.Latest, true, /x$/.test(abs) ? ts.ScriptKind.TSX : ts.ScriptKind.TS); f = { sf: s, units: topLevelFunctions(s), binds: moduleBindings(s) }; } catch { f = null; }
+      try { const text = abs === file ? null : read(abs); const s = abs === file ? sf : readingOf(abs, text); f = { sf: s, units: topLevelFunctions(s), binds: moduleBindings(s) }; } catch { f = null; }
       files.set(abs, f);
     }
     return files.get(abs);
@@ -1554,8 +1563,8 @@ export function searchPlan(parent, candidate, unit, readText, { reach = false, r
   const pairKey = `${path.resolve(parent)}\n${path.resolve(candidate)}\n${reach}`;
   let pair = sideFiles.get(pairKey);
   if (!pair || pair.tP !== tP || pair.tC !== tC) {
-    const sfP = ts.createSourceFile(parent, tP, ts.ScriptTarget.Latest, true, parent.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
-    const sfC = ts.createSourceFile(candidate, tC, ts.ScriptTarget.Latest, true, candidate.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+    const sfP = readingOf(parent, tP);
+    const sfC = readingOf(candidate, tC);
     const ch = changedLines(tP, tC);
     const index = hunkIndex(ch.hunks);
     // (lane hs-meet-callees) the callees of each side's changed functions: those of its own file join its meet spans,
@@ -1570,7 +1579,7 @@ export function searchPlan(parent, candidate, unit, readText, { reach = false, r
       }
     }
     const callees = {};
-    for (const [to, spans] of other) { try { const sf = ts.createSourceFile(to, readText(to), ts.ScriptTarget.Latest, true, /x$/.test(to) ? ts.ScriptKind.TSX : ts.ScriptKind.TS), meets = meetTable(sf, spans); if (meets.length) callees[to] = { tag: 'callee', meets }; } catch { /* a file lean cannot read is no probe */ } }
+    for (const [to, spans] of other) { try { const sf = readingOf(to, readText(to)), meets = meetTable(sf, spans); if (meets.length) callees[to] = { tag: 'callee', meets }; } catch { /* a file lean cannot read is no probe */ } }
     pair = { tP, tC, sfP, sfC, ch, index, callees, files: (() => { const hk = reach ? headChanges(sfP, sfC) : null; return { [absP]: sideProbes(parent, 'P', sfP, ch.parent, reach, index, own[absP], hk?.P), [absC]: sideProbes(candidate, 'C', sfC, ch.candidate, reach, index, own[absC], hk?.C) }; })() }; // (design/head-entry.md) the heads that changed, read across both versions
     sideFiles.clear(); sideFiles.set(pairKey, pair); // one pair at a time: a worker checks the units of one pair in a row
   }

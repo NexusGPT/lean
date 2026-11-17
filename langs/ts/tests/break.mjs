@@ -900,6 +900,7 @@ export const MECHANISMS = {
   'bit-tests': 'exec/search.mjs bitTests and changesRead bitMoves: no flag test of a target condition is read and no leaf takes every bit',
   'head-entry': 'exec/search.mjs headChanges and reachTable headKeys: a changed declaration head that runs at the call adds no changed statement (targets 0)',
   'no-run-change': 'reach-row.mjs reachRule and check.mjs unitRunEqual: a PASS-bounded row with no changed statement is ASK even when the unit\'s own text, comments, whitespace and export word dropped, is equal on both sides',
+  'search-reading': 'exec/search.mjs readingOf: the search plan parses every file as TypeScript from its raw text, not as the loader reads it (script kind of its extension, the Flow reading); a .js unit holding JSX or a Flow cast loses the changed statements after it (lane m-hard-survivors, tests/search-reading.mjs)',
   // lane q-bindings (design/joined-places.md; tests/joined-places.mjs)
   'joined-places': 'exec/new-unit.mjs joinWorld: a member\'s reach joined with its constructor\'s keeps no places of its entries (fnOf), so new-test.mjs neverRan never answers an entry of a member unit and every such entry closes the load stubs, as before (pair new_unit_test_joined_places)',
   // lane q-bindings (design/unloaded-bodies.md; tests/unloaded-bodies.mjs)
