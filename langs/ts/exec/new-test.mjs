@@ -1304,6 +1304,8 @@ const handleSource = (t) => `const handle = ()${t.any} => { const kids = new Map
 // calling it or not. A side with no install on the way up (lean's checkout read bare, the runner's install elsewhere) tells
 // nothing of what the runner holds: no package of it is lacking. LEAN_BREAK=hs-newunit-world-absent-packages: none is, as before
 const packageOf = (spec) => { const p = spec.split('/'); return spec.startsWith('@') ? p.slice(0, 2).join('/') : p[0]; };
+// (lane r3-fake-throws) a request path `module:<spec>.<member>` whose specifier is a test runner's own module (TEST_MODULES)
+const runnerModulePath = (p) => { const rest = p.slice('module:'.length); for (let k = rest.length; k > 0; k = rest.lastIndexOf('.', k - 1)) { const spec = rest.slice(0, k); if ((TEST_MODULES.has(spec) || TEST_MODULES.has(packageOf(spec))) && !isBuiltin(spec) && !spec.includes(':')) return spec; } return null; }; // a builtin (node:assert, node:test) runs as itself in lean's draws: its throw is the code's
 export function lacksInstall(spec, fromFile) {
   if (broken('hs-newunit-world-absent-packages') || typeof spec !== 'string' || !/^(?:@[\w.-]+\/)?[\w.-]+(?:\/.*)?$/.test(spec) || spec.startsWith('.') || isBuiltin(spec)) return false;
   const name = packageOf(spec); let installed = false;
@@ -2117,6 +2119,7 @@ const WHY = {
   driveShape: 'a handed-out function lean could not drive to the end, a class, an iterator or a hook',
   unreached: 'a handed-out function the test reaches by no path from what the unit returned',
   thrownHandle: 'a thrown value that holds a function',
+  runnerThrow: 'a throw after lean\'s handle answered a test runner\'s own module, which the repository\'s runner answers itself: the throw is lean\'s world\'s, not the unit\'s', // (lane r3-fake-throws)
   thrownMade: 'a throw of what the unit constructed of a package\'s class, which the test cannot assert by the class', // (lane hs-thrown-class)
   driveOff: 'a call that hands out a function (LEAN_BREAK=new-test-drives: the writer keeps none)',
   driveType: 'a handed-out function lean drove on arguments its declared parameter types do not admit',
@@ -3192,6 +3195,12 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     if (heldMade) { const bound = new Map(c.bound ?? []); for (const h of c.made ?? []) if (fakesIn(outcome).has(h)) bound.set(h, { expr: inputName(h) }); if (outcomeWorld(bound)) return outcomeNo(); c.bound = bound; } // (lane hs-http-server) the outcome's handles the stubs made
     c.worldAnswers = w.answers; c.timers = w.timers ?? null; // (lane hs-writer-timers) the fake timers' plan of the case
     if (handles.length) { c.argsShown = inputArgs(c.args, handles); if (c.receiver?.args) c.receiver.argsShown = inputArgs(c.receiver.args, handles); }
+    // (lane r3-fake-throws) a case that threw after its run read a test runner's own module (vitest, @jest/globals, …) is
+    // no stated case: the draw answered that module with lean's handle (`jest.fn()` a handle, its `.mockReturnValue` then
+    // no function: TypeError), while the repository's runner gives its own module, which the test does not stub. So the
+    // throw is lean's world's, not the unit's (Checkmate's createMockLogger: "Received function did not throw" in jest).
+    // A returned case keeps its rules. LEAN_BREAK=fake-throws: kept, as before
+    if (!broken('fake-throws') && Object.hasOwn(c.outcome ?? {}, 'threw') && !c.thrownMade) { const r = (c.world?.trace ?? []).find((a) => typeof a?.path === 'string' && a.path.startsWith('module:') && runnerModulePath(a.path)); if (r) return no('runnerThrow', `${r.op} ${r.path}: the case threw after lean's handle answered the runner's own module`); }
     const u = usableCase(c, { ...optsOf(c), stubbed: !broken('new-test-drive-stubs') });
     return u.ok || no(u.why);
   };
