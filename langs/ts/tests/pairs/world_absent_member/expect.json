@@ -1,0 +1,22 @@
+{
+ "why": "A member a compare reads that the drawn object lacks (exec/search.mjs meetTable `held` on a compare's or a switch's member read; exec/run.mjs absentMeetChanges; design/m-reach-absent-members.md). visit hands its node to isLeaf (kinds.ts), which compares `n.kind` with the module constant LEAF; the node's declared type names only `name`, so every drawn node lacks `kind` and every input returns at the guard on both sides: PASS-bounded, the changed line never reached, on 47bbd31611 and under LEAN_BREAK=m-reach-absent-members. With the mechanism the compare's receiver is held, and the search's change sets the absent member to the value it met (`arg0.kind set 7`): the parent pushes the name, the candidate the name with a slash: WITNESS.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "visit": "WITNESS"
+ },
+ "bUnder": {
+  "LEAN_BREAK=m-reach-absent-members": {
+   "visit": "PASS-bounded"
+  }
+ },
+ "break": [
+  {
+   "mechanism": "m-reach-absent-members",
+   "b": {
+    "visit": "PASS-bounded"
+   }
+  }
+ ]
+}
