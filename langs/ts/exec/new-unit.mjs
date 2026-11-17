@@ -245,7 +245,10 @@ const HOST_GLOBALS_OUT = new Map([
 // console are lean's models at load and do not refuse
 const OUTSIDE_AT_LOAD = new Set([...HOST_GLOBALS_OUT.keys()].filter((n) => !['process', 'global', 'globalThis', 'console', 'require', 'module', 'exports', '__filename', '__dirname'].includes(n) && !/^(?:set|clear)(?:Timeout|Interval|Immediate)$/.test(n)));
 function outsideAtLoad(text, file) {
-  let sf; try { sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS); } catch { return null; }
+  // (m-hard-ask, tests/outside-at-load-parents.mjs) parsed with its parents: the rule below reads each name's parent (a
+  // declaration's own name is no read); parsed without them every parent was undefined and `let crypto;` refused the package.
+  // LEAN_BREAK=outside-at-load-parents: no parents, as before
+  let sf; try { sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, !broken('outside-at-load-parents'), ts.ScriptKind.JS); } catch { return null; }
   let hit = null;
   const visit = (n) => {
     if (hit || ts.isFunctionLike(n)) return;
