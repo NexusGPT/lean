@@ -40,7 +40,7 @@
   },
   {
    "file": "mode.ts",
-   "unit": "modeLimit",
+   "unit": "modeLimit", "breaks": ["env-unset-at-load"], "breaksWhy": "the expectation restates a variable lean drew at load (loadEnvBefore); under env-unset-at-load a variable no test configuration defines is unset at load and is not drawn (design/program-facts.md), as tests/new-unit-test.mjs envDrawn rows run",
    "verdict": "NEW",
    "project": true,
    "records": [
