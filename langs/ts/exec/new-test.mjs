@@ -597,8 +597,12 @@ export function writeModuleTest({ candidate, sourceName = null, exports = [], fa
   // its held globals (loadPreamble), a mock of each package the install lacks (handleStub; jest's virtual module)
   const typed = /\.[cm]?tsx?$/.test(place.file), world = moduleLoadWorld(candidate), D = dialect === 'jest' ? 'jest' : 'vi';
   world.globals = [...world.globals, ...globalObjectLoads(candidate, place.file, dialect).filter((n) => !world.globals.includes(n))]; // (lane q-runner, design/global-object-names.md)
+  const lacksLoad = new Map(world.lacking); // (m-hard-ask) the modules whose load fails in the runner (the install lacks them, or their own load does)
   for (const [spec, names] of world.held) if (!world.lacking.has(spec)) world.lacking.set(spec, names); // (lane q-runner, design/held-undeclared.md)
   if (Array.isArray(runHeld) && !broken('run-held-standins')) world.lacking = runHeldWorld(runHeld, world.lacking, candidate); // (lane m-tail-proof) the run's held set
+  // (m-hard-ask, design/run-held-standins.md) the run's held set holds the modules its load asked something of (run.mjs
+  // askedAtLoad); a module whose load fails in the runner is stood in for too, asked or not. LEAN_BREAK=held-asked-only
+  if (Array.isArray(runHeld) && !broken('run-held-standins') && !broken('held-asked-only')) for (const [spec, names] of lacksLoad) if (!world.lacking.has(spec)) world.lacking.set(spec, names);
   const held = [...loadPreamble(world.globals, dialect, place.importFrom, typed), ...[...world.lacking].sort(([a], [b]) => (a < b ? -1 : 1)).map(([spec, names]) => handleStub(spec, names, new Set(), D, typed, false, [], true, false, coerced))];
   const text = dialect === 'jest' && !broken('hs-new-code-decide-jest-module-import')
     ? [...(header ? [header.line] : []), `import { describe, it, expect${held.length ? ', jest' : ''} } from '@jest/globals';`, ...(held.length ? ['', ...held, `const m = require('${place.importFrom}');`] : [`import * as m from '${place.importFrom}';`]), '',
