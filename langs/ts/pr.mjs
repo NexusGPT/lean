@@ -42,15 +42,24 @@ const REAL_REASONS = [
   ['package binding read without a trap', /(?:package|installed module|undeclared module) binding `[^`]+` is read without a trap/],
   ['written test refused by the runner model', /does not pass under lean's runner model/],
 ];
-const REAL_OTHER = /no drawn input is one|cannot call it by name|handed-out function|asks the world where no stub answers|not exported and no exported caller|time-budget|stop at unit|worker-timeout/;
+const REAL_OTHER = /no drawn input is one|cannot call it by name|handed-out function|not exported and no exported caller|time-budget|stop at unit|worker-timeout/;
 const realResolves = new Map();
 const realStopOf = (row) => [row?.reason, ...(row?.records ?? []).filter((x) => x && ['new:coverage', 'new:test', 'new:fault'].includes(x.kind)).map((x) => x.reason)].filter(Boolean).join(' | ');
-function realQualifies(row, dir) {
+export function realQualifies(row, dir) {
   if (!row || !['NEW', 'ASK'].includes(row.verdict) || row.coverage === 'skipped:budget') return null;
   // a decided unit never changes: a NEW row whose written test passes lean's runner model is the unit's, held by no one
   { const t = realProposed(row); if (t && (t.check?.passed ?? 0) > 0 && (t.check?.failed ?? 0) === 0) return null; }
   const text = realStopOf(row);
   const hits = REAL_REASONS.filter(([, p]) => p.test(text)).map(([name]) => name);
+  // a world call no stub answers keeps the unit out, unless every surface its stops name is the unit's load asking a
+  // package (`the unit's reach: … loading asked the world (…; loading: get module:<a package>…`): the real graph loads
+  // that package. A load that asked only the host (a core module, the process) keeps it out. LEAN_BREAK=real-load-surface:
+  // any such call keeps it out, as before
+  if (/asks the world where no stub answers/.test(text)) {
+    const surfaces = [...text.matchAll(/needs a stub of a surface no test stubs: (.*?)(?:\)\)|$)/g)].map((m) => m[1]);
+    const ofLoad = (sf) => /^the unit's reach: [^(]*loading asked the world/.test(sf) && /loading: (?:get|call|new|keys|has) module:(?!node:|process\b)/.test(sf.split('the load stubs are closed by')[0]);
+    if (broken('real-load-surface') || !surfaces.length || !surfaces.every(ofLoad)) return null;
+  }
   if (!hits.length || REAL_OTHER.test(text)) return null;
   const pkgs = [...new Set([...text.matchAll(/module:((?:@[^./ ;)]+\/)?[^./ ;)(]+)/g)].map((m) => m[1]).filter((x) => x !== 'process' && !x.startsWith('node:')))];
   if (pkgs.length && dir && hits.every((h) => h === 'load asked a package' || h === 'package binding read without a trap')) {

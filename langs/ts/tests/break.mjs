@@ -921,6 +921,7 @@ export const MECHANISMS = {
   'node-timer-handles': 'exec/run.mjs nodeTimer/timerId: the sandbox timers answer the browser\'s number under a node test environment too (lane q-world-tests, design/node-timer-handles.md)',
   'call-answers-first': 'exec/run.mjs worldListsOf and observe callEndAt: the world lists the searches move are the latest answered first, the drives\' after the call among them (lane m-hard-ask, design/call-answers-first.md)',
   'core-module-shape': 'exec/fake.mjs coreShape: in a second attempt a key listing of a core module, and a member Node\'s module lacks, are requests of the world at load, as before (design/real-or-fake.md)',
+  'real-load-surface': 'pr.mjs realQualifies: a world call no stub answers keeps a unit out of its second attempt even when the surface it names is its load asking a package, as before (design/real-or-fake.md)',
   'real-held-rows': 'ci/supervise.mjs holdArtifact + reconcileTasks: a row held for a second attempt is not written, so a worker that dies in the second phase leaves a failed task, as before (design/real-or-fake.md)',
   'global-program-state': 'exec/bridge.mjs bridgeGlobal programWrites: a global-object property the program itself assigns is a bridge name, as before (design/program-facts.md)',
   'handed-function-binding': 'exec/new-unit.mjs handedFunction: a function or class binding read as a value is a read without a trap, as before (design/program-facts.md)',
