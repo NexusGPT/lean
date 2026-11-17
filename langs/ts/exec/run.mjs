@@ -391,8 +391,11 @@ let factFiles = new Set();
 // absent (no initialiser, null, undefined, void 0) and that a function of the module assigns: the current effect, the
 // active batch, the context a setter installs while the program runs. Syntax only. At a call the cell holds what the
 // program set before it, which lane B does not know: the world answers it (sandbox load, below)
+// (lane m-reach, design/m-reach-flags.md) `false` joins the absent starts: an exported flag a function of its module raises
+// (`export let async_mode = false; export function enable() { async_mode = true }`) is what the program's start-up set, as
+// a static field that starts false is (hs-hard-reach). LEAN_BREAK=m-reach-false-state: a flag that starts false stays as loaded
 export function stateCellsOf(sf) {
-  const absent = (e) => !e || e.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(e) && e.text === 'undefined') || ts.isVoidExpression(e);
+  const absent = (e) => !e || e.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(e) && e.text === 'undefined') || ts.isVoidExpression(e) || (e.kind === ts.SyntaxKind.FalseKeyword && !broken('m-reach-false-state'));
   const cells = new Set();
   for (const st of sf.statements) {
     if (!ts.isVariableStatement(st) || !st.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) || (st.declarationList.flags & ts.NodeFlags.Const)) continue;
@@ -1555,9 +1558,10 @@ export function sandbox(env, root) {
       const rel = path.relative(root || path.dirname(abs), nameOf(abs));
       for (const name of compiled.stateCells) {
         const d = Object.getOwnPropertyDescriptor(mod.exports, name);
-        if (!d || !('value' in d) || !d.configurable || (d.value !== null && d.value !== undefined)) continue;
+        const unset = (v) => v === null || v === undefined || (v === false && !broken('m-reach-false-state')); // (lane m-reach, design/m-reach-flags.md) a flag that starts false: stateCellsOf
+        if (!d || !('value' in d) || !d.configurable || !unset(d.value)) continue;
         let value = d.value, written = false;
-        Object.defineProperty(mod.exports, name, { enumerable: d.enumerable, configurable: true, get() { if (!written && !env.loading && (value === null || value === undefined)) return env.answer(`state:${rel}.${name}`); return value; }, set(v) { written = true; value = v; } });
+        Object.defineProperty(mod.exports, name, { enumerable: d.enumerable, configurable: true, get() { if (!written && !env.loading && unset(value)) return env.answer(`state:${rel}.${name}`); return value; }, set(v) { written = true; value = v; } });
       }
     }
     // (lane hs-hard-reach, design/hs-hard-reach.md) an imported module's class state cells (staticCellsOf), on the classes
