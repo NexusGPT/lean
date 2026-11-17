@@ -21,9 +21,13 @@ of another file, and its leaf is an interface type.
 
 ## The rule
 
-1. **The site.** search.mjs meetTable: `x instanceof C` is a meet site of kind `class`, in the unit's spans and in the
-   callee files' spans (lane hs-meet-callees already probes the functions the changed functions call, across files).
-   meetMarks probes it: the left is held (`state.mi`), then the class is recorded against it (`state.mj`, run.mjs).
+1. **The site.** search.mjs meetTable: `x instanceof C` whose two sides are names is a meet site of kind `class`, in the
+   unit's spans and in the callee files' spans (lane hs-meet-callees already probes the functions the changed functions
+   call, across files). meetMarks probes it with a comma before the test, `(state.mr(file, k, x, C), x instanceof C)`
+   (run.mjs `mr`): the test's own text stays whole, because lane w9bf (exec/instances.mjs) reads the emitted text for a
+   parameter tested against a class and draws instances of it; a first form that wrapped the test's left and right in
+   probes hid the test from it, and type_tests' `subclassTest` lost its WITNESS (fixed in the next commit). Names only,
+   because each side is read twice.
 2. **The pair.** search.mjs classPairOf: when the left is a handle of the world (an input the draw made a handle, or an
    answer) and is no object of the class, the pair `{ at: <the handle's path>, cls: <the class's name> }`. A plain
    object, a right that is no class, an object of the class: none.

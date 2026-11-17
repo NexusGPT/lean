@@ -858,10 +858,10 @@ export function meetTable(sf, spans) {
         for (const [side, sign] of [[n.left, 1], [n.right, -1]]) { const e = unparen(side); if (ts.isBinaryExpression(e) && [ts.SyntaxKind.PlusToken, ts.SyntaxKind.MinusToken].includes(e.operatorToken.kind)) { ops.push({ node: e.left, sign }); ops.push({ node: e.right, sign: e.operatorToken.kind === ts.SyntaxKind.MinusToken ? -sign : sign }); } else ops.push({ node: side, sign }); }
         out.push({ k: out.length, key: keyOf(n), kind: 'bound', operands: ops.map((o) => ({ key: keyOf(o.node), sign: o.sign })) });
       }
-      // (lane m-reach, design/m-reach-class-meets.md) a class test `x instanceof C`: the left is held (`state.mi`) and the
-      // class recorded against it (`state.mj`, run.mjs): a handle that is no object of the class meets it (classPairOf).
-      // LEAN_BREAK=m-reach-class-meets: none
-      if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword && !broken('m-reach-class-meets')) out.push({ k: out.length, key: keyOf(n), kind: 'class' });
+      // (lane m-reach, design/m-reach-class-meets.md) a class test `x instanceof C` whose two sides are names: the probe
+      // `state.mr` (run.mjs) is handed both before the test runs, and a handle that is no object of the class meets it
+      // (classPairOf). The test's own text stays whole (instances.mjs reads it). LEAN_BREAK=m-reach-class-meets: none
+      if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword && ts.isIdentifier(unparen(n.left)) && ts.isIdentifier(unparen(n.right)) && !broken('m-reach-class-meets')) out.push({ k: out.length, key: keyOf(n), kind: 'class' });
       // (lane m-reach, design/m-reach-absent-members.md) a member a compare or a switch reads (`o.k === X`, `switch (o.k)`):
       // its receiver held as an argument's is (`state.mk`), so a plain input object that lacks the member takes the value the
       // compare met (run.mjs absentMeetChanges). LEAN_BREAK=m-reach-absent-members: none
@@ -1075,7 +1075,7 @@ export function meetMarks(sites, abs, stateName) {
       if (e.kind === 'lookup' && ts.isCallExpression(o) && ts.isPropertyAccessExpression(o.expression) && inChain(o.expression.expression)) return n;
       if (e.kind === 'bound' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('rl', e.k, n.left), n.operatorToken, call('rr', e.k, n.right));
       if (e.kind === 'compare' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('ml', e.k, n.left), n.operatorToken, call('m', e.k, n.right));
-      if (e.kind === 'class' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('mi', e.k, n.left), n.operatorToken, call('mj', e.k, n.right)); // (lane m-reach) a class test: the left, then the class
+      if (e.kind === 'class' && ts.isBinaryExpression(n)) return f.createParenthesizedExpression(f.createCommaListExpression([f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(stateName), 'mr'), undefined, [f.createStringLiteral(abs), f.createNumericLiteral(e.k), n.left, n.right]), n])); // (lane m-reach) a class test: its two names to the probe, then the test, whole
       if (e.kind === 'absorb' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('mz', e.k, n.left), n.operatorToken, call('mz', e.k, n.right));
       if (e.kind === 'flag' && ts.isBinaryExpression(n)) return call('fe', e.k, f.updateBinaryExpression(n, call('fl', e.k, n.left), n.operatorToken, call('fr', e.k, n.right))); // (p-reach-guards, design/flag-meets.md) a flag test: its operands, then its result
       if (e.kind === 'switch' && ts.isSwitchStatement(n)) { let c = 0; const clauses = n.caseBlock.clauses.map((cl) => (ts.isCaseClause(cl) && c++ < SWITCH_CASES ? f.updateCaseClause(cl, call('mc', e.k, cl.expression), cl.statements) : cl)); return f.updateSwitchStatement(n, call('ms', e.k, n.expression), f.updateCaseBlock(n.caseBlock, clauses)); } // (lane hs-planted-reach) a switch's discriminant held, each case's value recorded against it
