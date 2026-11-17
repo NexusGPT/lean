@@ -61,7 +61,7 @@ export const methodOf = (name, fn) => worldFunction(name, fn); // called at run 
 // the world handed at a position of a primitive kind is a value of that kind (fake.mjs declaredArgs)
 export function entries({ name, calls = {}, pure = [], values = {}, objects = [], classes = {}, faults = {}, quiet = false, dynamic = null, params = {} }) {
   const pureSet = new Set(pure);
-  const isQuiet = (m) => (quiet === true ? true : Array.isArray(quiet) ? quiet.includes(m) : false);
+  const isQuiet = (m) => (quiet === true ? true : Array.isArray(quiet) ? quiet.includes(m) : typeof quiet === 'function' ? !!quiet(m) : false);
   const q = (m, e) => (e && isQuiet(m) ? { ...e, quiet: true, pure: true } : e);
   return {
     name,
