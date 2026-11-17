@@ -199,7 +199,7 @@
     },
     {
       "file": "commonjs.ts",
-      "unit": "f",
+      "unit": "f", "orObserved": true,
       "verdict": "NEW",
       "inputs": 30,
       "records": [
@@ -258,7 +258,7 @@
     },
     {
       "file": "generated.ts",
-      "unit": "f",
+      "unit": "f", "orObserved": true,
       "verdict": "NEW",
       "inputs": 30,
       "records": [
@@ -285,7 +285,7 @@
     },
     {
       "file": "bundle.ts",
-      "unit": "f",
+      "unit": "f", "orObserved": true,
       "verdict": "NEW",
       "inputs": 30,
       "records": [

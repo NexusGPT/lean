@@ -21,6 +21,7 @@ import { solveUnit } from '../solve/fp.mjs';
 import { dafnyVerifyArgs } from '../exec/dafny-args.mjs'; // the one bound and the one Z3 (solve/z3.mjs) of every `dafny verify`: the Z3 the certificate names is the one the suite's Dafny runs
 import { topLevelFunctions as unitsOfFile, loadProgram as loadForUnits } from '../common.mjs';
 import { breakRows } from './break.mjs';
+import { recordsMatch } from './records-match.mjs'; // (lane r3-observed-two-form) a new unit's records, either form
 import { opaqueGrade } from '../lint/lint.mjs'; import { opaqueCallsForm } from '../lint/opaque-calls.mjs'; // the opaque column: a graded rule's escape is named with its grade // the one --break convention (amendment A6)
 import { opaqueLines } from '../translate/opaque.mjs'; // the opaque steps a translation lists (design/w1a-opaque-mutation.md)
 
@@ -131,10 +132,10 @@ async function runPairStep(name, add = addChildRow) { // add: where its rows go 
       // of the certificate's newUnit (every key listed, by value), `absent` names kinds no record may have
       if (want.records || want.absent) {
         const recs = got.certificate?.newUnit?.records ?? [];
-        const like = (w, r) => Object.entries(w).every(([k, v]) => JSON.stringify(r[k]) === JSON.stringify(v) || (typeof v === 'string' && typeof r[k] === 'string' && r[k].includes(v)) || (v && typeof v === 'object' && !Array.isArray(v) && r[k] && typeof r[k] === 'object' && like(v, r[k])));
-        const missing = (want.records ?? []).filter((w) => !recs.some((r) => like(w, r)));
-        const present = (want.absent ?? []).filter((k) => recs.some((r) => r.kind === k));
-        add('pair', name, `${want.file} ${want.unit} records${(want.records ?? []).map((w) => ' ' + w.kind).join('')}${(want.absent ?? []).map((k) => ' no ' + k).join('')}`, !!got.certificate?.newUnit && !missing.length && !present.length, JSON.stringify({ missing, present, records: recs.map((r) => ({ kind: r.kind, input: r.input, edge: r.edge, test: r.test, reason: r.reason })) }).slice(0, 600));
+        // (lane r3-observed-two-form) tests/records-match.mjs: the same matching; an entry marked `orObserved` also takes the
+        // observed-in-runner form, which names the same surface (strict under LEAN_BREAK=observed-in-runner)
+        const { ok: matched, missing, present, form } = recordsMatch(want, recs, { strict: (process.env.LEAN_BREAK ?? '').split(',').includes('observed-in-runner') });
+        add('pair', name, `${want.file} ${want.unit} records${(want.records ?? []).map((w) => ' ' + w.kind).join('')}${(want.absent ?? []).map((k) => ' no ' + k).join('')}`, !!got.certificate?.newUnit && matched, JSON.stringify({ missing, present, ...(form === 'observed' ? { form } : {}), records: recs.map((r) => ({ kind: r.kind, input: r.input, edge: r.edge, test: r.test, reason: r.reason })) }).slice(0, 600));
       }
     }
     return;
