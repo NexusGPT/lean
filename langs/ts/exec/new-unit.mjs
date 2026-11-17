@@ -17,6 +17,7 @@ import { memberStub, isWorldGlobal, trapAnswered, freeNameAnswered, globalKind, 
 import { linkPure, linkedItself, pureMember, ownNames } from './fakes/pure.mjs'; // (lane hs-builtin-class) the builtins of Node that touch no world, member by member
 import { realCodeOf } from './real-code.mjs'; // (lane m-hard-ask, design/real-or-fake.md) the real code of an edge, in a second attempt
 import { identityReads, resetIdentityReads } from './fakes/process.mjs';
+import { COMPONENT_IMPORTS, componentImportsOf } from '../components.mjs'; // (m-hard-ask, design/component-source.md)
 import { installedModule, realGraph } from './fakes/lib/installed.mjs'; // (lane m-hard-ask, design/new-unit-installed.md) the install's own reading of a package
 import { projectRootOf } from './fakes/fs.mjs'; // (lane hs-load-files) the repository a load reads its own files from
 import { bootstrapGlobal, definingFile } from './repo-map.mjs'; // (lane w9cp) a global the repository declares and one pure file of it defines
@@ -124,6 +125,17 @@ function packageType(dir) {
   else { const up = path.dirname(dir); type = up === dir ? 'commonjs' : packageType(up); }
   packageTypes.set(dir, type);
   return type;
+}
+// (m-hard-ask, design/component-source.md) a specifier a component's emitted module imports that the component's own source
+// does not name is the compiler's runtime (its output's helpers), not the program's world: the importing module's text
+// ends with the component's own imports (components.mjs componentImportsLine, appended at compile) and this specifier is
+// not among them. Such a module is linked from the install as the repository's runner links it, in every
+// attempt, never a stand-in, so no case states its calls and no test stubs it. LEAN_BREAK=component-source: as before
+export function compilerOnly(specifier, text) {
+  if (broken('component-source') || typeof text !== 'string' || specifier.startsWith('.')) return false;
+  const m = [...text.matchAll(COMPONENT_IMPORTS)].pop(); if (!m) return false;
+  const own = componentImportsOf(m[1]);
+  return Array.isArray(own) && !own.includes(specifier);
 }
 export function moduleFormat(file) {
   if (/\.m[jt]sx?$/.test(file)) return 'module';
@@ -909,8 +921,8 @@ async function loadCandidateMarked(file, env, options, ms, sources = new Map(), 
   // folder above it with a package.json), as Node resolves it: an import inside a workspace
   // package's source finds that package's dependencies, not only the unit's package's
   const ownRoot = (from) => { if (!from || typeof from !== 'string' || !path.isAbsolute(from)) return env.packageRoot; for (let dir = path.dirname(path.resolve(from)); ; dir = path.dirname(dir)) { if (fs.existsSync(path.join(dir, 'package.json'))) return dir; if (path.dirname(dir) === dir) return env.packageRoot; } };
-  function installedReal(specifier, names, from = null) {
-    if (!realGraph() || loaderModel(specifier) || !env.ctx || !env.packageRoot) return null;
+  function installedReal(specifier, names, from = null, runtime = false) {
+    if ((!realGraph() && !runtime) || loaderModel(specifier) || !env.ctx || !env.packageRoot) return null;
     const missKey = `${specifier}\0${ownRoot(from)}`; if (installedMisses.has(missKey)) return null; // asked once per package folder in the run
     const was = process.env.LEAN_INSTALLED_PACKAGES, rootWas = env.packageRoot;
     let value = null;
@@ -939,6 +951,22 @@ async function loadCandidateMarked(file, env, options, ms, sources = new Map(), 
   class EsmRefused extends Error {}
   const pickExports = (x, depth = 0) => { if (depth > 8 || x == null) return null; if (typeof x === 'string') return x; if (Array.isArray(x)) { for (const y of x) { const r = pickExports(y, depth + 1); if (r) return r; } return null; } if (typeof x === 'object') { for (const c of ESM_CONDITIONS) if (Object.hasOwn(x, c)) { const r = pickExports(x[c], depth + 1); if (r) return r; } } return null; };
   const withExtension = (f) => { for (const c of [f, `${f}.mjs`, `${f}.js`, path.join(f, 'index.mjs'), path.join(f, 'index.js')]) { try { if (fs.statSync(c).isFile()) return c; } catch { /* not this one */ } } return null; };
+  // (m-hard-ask, design/component-source.md) `#x` from a file of an installed package: the nearest package.json above the
+  // file is its package; its `imports` key equal to the specifier, or a key with one `*` that matches it, names the target
+  function installedSubpath(spec, fromFile) {
+    for (let dir = path.dirname(path.resolve(fromFile)); ; dir = path.dirname(dir)) {
+      let pkg = null; try { pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')); } catch { pkg = null; }
+      if (pkg) {
+        const map = pkg.imports && typeof pkg.imports === 'object' ? pkg.imports : null; if (!map) return null;
+        let target = Object.hasOwn(map, spec) ? map[spec] : null;
+        if (target === null) for (const [k, v] of Object.entries(map)) { const i = k.indexOf('*'); if (i < 0 || k.indexOf('*', i + 1) >= 0) continue; const pre = k.slice(0, i), post = k.slice(i + 1); if (spec.startsWith(pre) && spec.endsWith(post) && spec.length >= k.length - 1) { const star = spec.slice(pre.length, spec.length - post.length); const t = pickExports(v); target = typeof t === 'string' ? t.replace('*', star) : null; break; } }
+        const rel = typeof target === 'string' ? target : pickExports(target);
+        if (typeof rel !== 'string' || !rel.startsWith('./')) return null;
+        return withExtension(path.resolve(dir, rel));
+      }
+      if (path.dirname(dir) === dir) return null;
+    }
+  }
   function resolveInstalled(spec, fromFile) {
     const m = /^((?:@[^/]+\/)?[^/]+)(?:\/(.*))?$/.exec(spec); if (!m) return null;
     const [, name, sub] = m;
@@ -972,15 +1000,21 @@ async function loadCandidateMarked(file, env, options, ms, sources = new Map(), 
     return mod;
   }
   function linkInstalled(specifier, referencing) {
-    const from = referencing.identifier;
-    if (specifier.startsWith('#')) throw new EsmRefused(`an #imports specifier in ${path.basename(from)}`);
+    // (m-hard-ask, design/component-source.md) resolved from the module's real path, as Node resolves it (a package of a
+    // store reaches its dependencies beside it). LEAN_BREAK=component-source: from the path it was reached by, as before
+    const from = broken('component-source') ? referencing.identifier : (() => { try { return fs.realpathSync(referencing.identifier); } catch { return referencing.identifier; } })();
+    if (specifier.startsWith('#')) { // (m-hard-ask, design/component-source.md) the package's own imports map, as Node reads it; LEAN_BREAK=component-source: refused, as before
+      const f = broken('component-source') ? null : installedSubpath(specifier, from);
+      if (f && esmFile(f)) return installedEsm(f);
+      throw new EsmRefused(`an #imports specifier in ${path.basename(from)}`);
+    }
     if (specifier.startsWith('.') || path.isAbsolute(specifier)) { const f = withExtension(path.resolve(path.dirname(from), specifier)); if (!f) throw new EsmRefused(`${specifier} from ${path.basename(from)} not found`); if (esmFile(f)) return installedEsm(f); throw new EsmRefused(`a relative CommonJS file ${path.basename(f)}`); }
     const core = specifier.startsWith('node:') ? specifier.slice(5) : specifier;
     if (core === 'module') return modelledModule(from);
     if (isBuiltin(specifier)) { if (!ESM_CORE.has(core)) throw new EsmRefused(`it imports node:${core}`); const value = createRequire(import.meta.url)(`node:${core}`); const keys = [...new Set(['default', ...Object.keys(value).filter((k) => /^[A-Za-z_$][\w$]*$/.test(k))])]; return new vm.SyntheticModule(keys, function () { for (const k of keys) this.setExport(k, k === 'default' ? value : value[k]); }, { context: host.ctx, identifier: `node:${core}` }); }
     const f = resolveInstalled(specifier, from);
     if (f && esmFile(f)) return installedEsm(f);
-    const real = installedReal(specifier, [], from);
+    const real = installedReal(specifier, [], from, true); // (m-hard-ask, design/component-source.md) a package linked real links its own dependencies real
     if (real) return real;
     throw new EsmRefused(`${specifier} (from ${path.basename(from)}) is not admitted`);
   }
@@ -997,7 +1031,7 @@ async function loadCandidateMarked(file, env, options, ms, sources = new Map(), 
         if (typeof spec !== 'string' || spec.startsWith('.') || path.isAbsolute(spec)) throw new Error(`lean: a require of a path through createRequire (${String(spec).slice(0, 60)})`);
         const core = spec.startsWith('node:') ? spec.slice(5) : spec;
         if (isBuiltin(spec)) { if (!ESM_CORE.has(core)) throw new Error(`lean: a require of node:${core} through createRequire`); return createRequire_(import.meta.url)(`node:${core}`); }
-        const m = installedReal(spec, [], file); if (!m) throw new Error(`lean: ${spec} through createRequire is not admitted`);
+        const m = installedReal(spec, [], file, true); if (!m) throw new Error(`lean: ${spec} through createRequire is not admitted`);
         return m.leanValue;
       };
       req.resolve = (spec, opts) => { if (opts) throw new Error('lean: require.resolve with options'); const f = resolveInstalled(spec, file); if (!f) throw new Error(`lean: ${spec} not found`); return f; };
@@ -1007,8 +1041,8 @@ async function loadCandidateMarked(file, env, options, ms, sources = new Map(), 
     return new vm.SyntheticModule(['default', 'createRequire', 'isBuiltin', 'builtinModules'], function () { this.setExport('default', value); this.setExport('createRequire', modelCreateRequire); this.setExport('isBuiltin', isBuiltin); this.setExport('builtinModules', value.builtinModules); }, { context: host.ctx, identifier: 'node:module' });
   }
   const installedEsmRefused = new Map();
-  function installedEsmEntry(specifier, from) {
-    if (!realGraph() || loaderModel(specifier) || !env.ctx || !from || linkedRefused.has(specifier)) return null;
+  function installedEsmEntry(specifier, from, runtime = false) {
+    if ((!realGraph() && !runtime) || loaderModel(specifier) || !env.ctx || !from || linkedRefused.has(specifier)) return null;
     const f = resolveInstalled(specifier, from);
     if (!f || !esmFile(f)) return null;
     // the package's whole static graph is resolved now: one module of it that refuses keeps this package a fake, and
@@ -1149,7 +1183,7 @@ async function loadCandidateMarked(file, env, options, ms, sources = new Map(), 
     { const set = links.get(specifier) ?? new Set(); links.set(specifier, set); for (const n of whole ? names : names.slice(0, bound)) if (/^[A-Za-z_$][\w$]*$/.test(n) && n !== 'default') set.add(n); }
     if (dynamic?.open) names.push(...memberNames(referencing.leanSource));
     if (resolved.external && !resolved.kind && builtinItself(specifier)) return itself(specifier, names);
-    if (!resolved.kind) { const real = installedReal(specifier, names, referencing.identifier) ?? installedEsmEntry(specifier, referencing.identifier); if (real) return real; } // (design/new-unit-installed.md)
+    if (!resolved.kind) { const runtime = compilerOnly(specifier, referencing.leanSource?.text ?? null); const real = installedReal(specifier, names, referencing.identifier, runtime) ?? installedEsmEntry(specifier, referencing.identifier, runtime); if (real) return real; } // (m-hard-ask, design/component-source.md) runtime: the compiler's runtime, real in every attempt // (design/new-unit-installed.md)
     return fake(specifier, names, resolved.kind ?? null);
   }
   // (lane hs-builtin-class, design/hs-builtin-class.md) a builtin of Node whose members touch no world (fakes/pure.mjs) is

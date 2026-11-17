@@ -82,9 +82,16 @@ export function compileComponent(root, rel, text, read) {
   let out;
   try { out = { ...c.entry.compile(c, root, rel, text, read), compiler: { name: c.entry.name, version: c.version, own: c.own } }; }
   catch (e) { out = { reason: `component compile failed (${c.entry.name}${c.version ? ' ' + c.version : ''}): ${String(e.message).split('\n')[0].slice(0, 200)}` }; }
+  // (m-hard-ask, design/component-source.md) the component's own imports, as a last statement of its emitted module (a
+  // regular expression literal: a no-op; the loader drops comments): the loader reads them where it meets an import
+  // (exec/new-unit.mjs compilerOnly), in every copy of the module lean makes, a mutant's too
+  if (!broken('component-source') && typeof out.code === 'string') out = { ...out, code: `${out.code}${out.code.endsWith('\n') ? '' : '\n'}${componentImportsLine(text)}\n` };
   compiled.set(key, out);
   return out;
 }
+export const COMPONENT_IMPORTS = /\/lean-component-imports-([A-Za-z0-9_-]*)\//g;
+export const componentImportsLine = (text) => `/lean-component-imports-${Buffer.from(JSON.stringify([...new Set([...String(text).matchAll(/\b(?:from|import)\s*\(?\s*['"]([^'"\n]+)['"]/g)].map((x) => x[1]))])).toString('base64url')}/;`;
+export const componentImportsOf = (b64) => { try { const v = JSON.parse(Buffer.from(b64, 'base64url').toString('utf8')); return Array.isArray(v) ? v : null; } catch { return null; } };
 
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 // a source map's `mappings` (v3) as, per emitted line, [column, source line (1-based)] in column order

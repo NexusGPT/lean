@@ -10,6 +10,7 @@ import { isBuiltin } from 'node:module';
 import { importsTarget } from './repo-map.mjs'; // (lane r3-hash-imports) a package.json imports specifier, as Node resolves it
 import path from 'node:path';
 import { broken } from '../break.mjs';
+import { isComponent } from '../components.mjs'; // (m-hard-ask, design/component-source.md)
 import { realGraph } from './fakes/lib/installed.mjs'; // (lane m-hard-ask) the real graph's attempt (design/new-unit-installed.md)
 import { memberStub, HOST_ROWS, freeNameAnswered } from './world.mjs'; // (lane w9cs) a member of a host global read or called: the member stub (design/w9cs-world-model.md); (lane w9es) the rows' stub kinds
 import { platformMember } from './fakes/web/platform.mjs'; // (lane hs-world-globals) a platform object's member typed a primitive
@@ -3497,7 +3498,11 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   // resolution names the file, and lean's own loader and the runner model resolve no extensionless `.mjs`; a TypeScript
   // unit keeps the bare name the runners resolve (bindingSpec rel does the same for a bound handle's module).
   // LEAN_BREAK=w9dn-js-import: a script alone keeps its extension, as before
-  if ((scripted || !broken('w9dn-js-import')) && /^\.[cm]?js$/.test(path.extname(candidate))) place.importFrom += path.extname(candidate);
+  // (m-hard-ask, design/component-source.md) a component's test imports the component by the file the repository holds
+  // (`./X.svelte`), which the runner's own plugin compiles; lean's emitted module (`./X.svelte.js`) is lean's file alone.
+  // LEAN_BREAK=component-source: the emitted module's name, as before
+  const componentSource = !broken('component-source') && !!sourceName && isComponent(String(sourceName).replace(/\.[cm]?[jt]sx?$/, ''));
+  if (!componentSource && (scripted || !broken('w9dn-js-import')) && /^\.[cm]?js$/.test(path.extname(candidate))) place.importFrom += path.extname(candidate);
   const header = environmentHeader(candidate, place.file, dialect); // (lane hs-test-environment) the kind lean read the unit under, when the runner would not apply it at the test's place
   // the test's text for a set of cases: its stubs, (lane w9cq) the module bindings a bound handle names, imported from the
   // test's folder (and, for lean's runner model, whose copy of the test sits beside the unit, from the unit's folder)
