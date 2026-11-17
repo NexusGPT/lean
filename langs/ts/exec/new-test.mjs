@@ -3050,13 +3050,16 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     const unstable = (c) => reads(c).some((a) => a && typeof a.path === 'string' && surfaceOf(a, specifiers).clock);
     const steady = broken('observed-stable') ? drawn : drawn.filter((c) => !unstable(c));
     if (!steady.length && drawn.length) return { ...refusal, reason: `${refusal.reason}; no observation stands: each of the ${drawn.length} drawn call(s) read a clock no runner fakes, so the same version would differ from itself between two calls (or agree by luck)`, observedDropped: drawn.length };
+    // the record says it in a field, not only in words (the checker reads the field first): `clockDropped` the drawn cases
+    // dropped for such a read (0: none read one); under LEAN_BREAK=observed-stable `clockRead`, whether any case read one
+    const clockNote = broken('observed-stable') ? { clockRead: drawn.some(unstable) } : { clockDropped: drawn.length - steady.length };
     drawn = steady;
     const at = placeOf(candidate, unit, runner, broken('new-test-source-name') ? null : sourceName);
     if (!broken('w9dn-js-import') && /^\.[cm]?js$/.test(path.extname(candidate))) at.importFrom += path.extname(candidate);
     const got = observedText({ unit, binding, defaultExport: exported === 'default', importFrom: at.importFrom, dialect, cases: drawn, inRender: hookCaller(candidate, unit) && rendersAt(at.file), lacking: moduleLoadWorld(candidate).lacking, typed: /\.[cm]?tsx?$/.test(at.file), globals: globalObjectLoads(candidate, at.file, dialect) }); // (lane p-runner-fail) a hook's caller is called inside a render; the packages the runner cannot resolve mocked
     if (!got) return null;
     return withAbsent(candidate, { kind: 'new:proposed-test', unit, file: path.relative(dir, at.file), runner: runner ?? 'unknown (vitest dialect)', dialect, cases: 1 /* the runner's count: one case holds every input */, closed: 0, usable: 0,
-      observed: { inputs: got.cases, drawn: drawn.length, instead: String(refusal?.reason ?? '').slice(0, 400), ...(got.packages ? { packages: got.packages } : {}) }, ...noteOf(), world: { asked: 0, stubs: 0, calls: 0, surfaces: [] }, text: untypedText(got.text, at.file, dialect === 'jest' && tsJestAt(candidate)) }); // (lane p-runner-fail) untypedText
+      observed: { inputs: got.cases, drawn: drawn.length, ...clockNote, instead: String(refusal?.reason ?? '').slice(0, 400), ...(got.packages ? { packages: got.packages } : {}) }, ...noteOf(), world: { asked: 0, stubs: 0, calls: 0, surfaces: [] }, text: untypedText(got.text, at.file, dialect === 'jest' && tsJestAt(candidate)) }); // (lane p-runner-fail) untypedText
   };
   const at = (t) => lines?.[t] ?? t;
   // (lane w9bg, design/w9bg-scripts.md) a unit of a script (a module that exports nothing, new-unit.mjs isScript): its
