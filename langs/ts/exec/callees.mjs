@@ -16,6 +16,7 @@
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import { ts, loadProgram, topLevelFunctions, originOf } from '../common.mjs';
+import { broken } from '../break.mjs';
 
 const printer = ts.createPrinter({ removeComments: true, newLine: ts.NewLineKind.LineFeed });
 
@@ -105,6 +106,14 @@ export function unitRunEqual(parent, candidate, unit) {
   const textOf = (file) => { if (!file || !fs.existsSync(file)) return null; const sf = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, /x$/.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS); const t = unitText(sf, unit); return t ? t.text.replace(/^export (default )?/, '') : null; };
   const a = textOf(parent), b = textOf(candidate);
   return a === null || b === null ? null : a === b;
+}
+// (lane m-hard-survivors, design/no-run-change.md) the certificate field the no-run-change rule reads (reach-row.mjs
+// reachRule): for a bounded PASS of lane B whose change holds no statement lane B marks, `{ unitRunEqual }`; else nothing.
+// One place for every certificate that can carry such a row: check.mjs's, and pr.mjs's row for a unit the lint refused,
+// which before built its certificate without it, so the rule never fired there. LEAN_BREAK=no-run-change: nothing
+export function runEqualOf(b, parent, candidate, unit) {
+  if (broken('no-run-change') || b?.verdict !== 'PASS-bounded' || (b.bound?.search?.statements ?? b.bound?.reach)?.targets > 0) return {};
+  try { return { unitRunEqual: unitRunEqual(parent, candidate, unit) }; } catch { return { unitRunEqual: null }; }
 }
 // the unit's own text on both sides, equal or not (a parse only, no checker): null when a side lacks the file or the unit
 export function unitTextEqual(parent, candidate, unit) {
