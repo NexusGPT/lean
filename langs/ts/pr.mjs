@@ -35,6 +35,7 @@ import { createRequire as createRequireForReal } from 'node:module';
 // runner cannot call, a handed-out function with no path, a world call no stub answers, the budget) does not qualify, nor
 // one whose named packages none resolves from the unit's file (the install lacks them: a second attempt reads them as
 // fakes again), asked once per package and folder
+const REAL_CPU_SHARE = 1; // (m-hard-ask) the second attempts' CPU, as a share of the first attempts' CPU of the pull request
 const REAL_REASONS = [
   ['fake answering at module evaluation', /fake answering at module evaluation/],
   ['absent export', /does not provide an export named/],
@@ -1359,7 +1360,7 @@ async function prWorker(opts) {
     // order's place, below), so the rows do not depend on which worker ended first. LEAN_BREAK=da-speed-unit-pool: one
     // unit after another, as before
     const callerRows = new Map();
-    let realPhase = false, realSecond = null; const firstCost = new Map(), realHeld = new Map(); // (m-hard-ask, real on demand) the second-attempt phase, and each task's first-attempt CPU seconds
+    let realPhase = false; const realSeconds = new Map(); const firstCost = new Map(), realHeld = new Map(); // (m-hard-ask, real on demand) the second-attempt phase, and each task's first-attempt CPU seconds
     // (lane hs-worker-memory) a measuring aid: LEAN_MEM_TRACE=<file>, one JSON line every 20 saved rows (LEAN_MEM_TRACE_EVERY): the worker's memory and
     // the sizes of what it keeps between units (the parse registry, the readings, the rows)
     let saved = 0;
@@ -1409,7 +1410,7 @@ async function prWorker(opts) {
         if (Array.isArray(row.records)) row.records = row.records.map((r) => (r && typeof r.reason === 'string' ? { ...r, reason: named(r.reason) } : r));
         // (m-hard-ask, real on demand) a first row that qualifies for a second attempt is held, as a hunk pass holds its
         // rows, and committed once its second attempt ends; a second attempt's row is kept aside for the choice
-        if (realPhase) realSecond = row;
+        if (realPhase) realSeconds.set(index, row);
         else if (!caller && !broken('new-unit-installed') && realQualifies(row, path.dirname(path.join(opts.filesRoot ?? repo, rel)))) { const dir = path.dirname(path.join(opts.filesRoot ?? repo, rel)); realHeld.set(index, { attempt, dir }); holdArtifact(opts._runDir, attempt, { ...row, realAttempt: { reasons: realQualifies(row, dir), stop: 'the worker ended before the second attempt did' } }); }
         else commitArtifact(opts._runDir, attempt, row);
         memTrace();
@@ -1595,27 +1596,44 @@ async function prWorker(opts) {
     // the run's budget leaves. The second row replaces the first only when it decides more (a written test the runner
     // model passes where the first had none, or a verdict where the first asked); otherwise the first stands and names
     // the attempt (`realAttempt`). A unit that does not qualify keeps its first row unchanged. LEAN_BREAK=new-unit-installed: no second attempt
+    // (lane m-hard-ask, design/real-or-fake.md, cost) the second attempts run in the unit pool, as the first attempts do
+    // (jobs at once under the slot's bound; LEAN_BREAK=real-parallel: one at a time, as before), and their CPU is capped
+    // per pull request at the first attempts' CPU (REAL_CPU_SHARE of it, 60 s at least; LEAN_BREAK=real-cpu-cap: no cap):
+    // a unit not started when the cap is spent keeps its first row and names the cut
     const realPass = async () => {
       const picks = [];
       for (const task of order) { if (task.caller || !realHeld.has(task.index)) continue; const held = realHeld.get(task.index); picks.push({ task, held, q: realQualifies(rows[task.index], held.dir), cost: firstCost.get(task) ?? 0 }); }
+      if (!picks.length) return;
       picks.sort((a, b) => a.cost - b.cost);
       const room = () => (timeBudget !== null ? !clock.over(timeBudget) : true);
-      let replaced = 0;
-      for (const pk of picks) {
+      const firstCpu = [...firstCost.values()].reduce((a, b) => a + b, 0), capS = broken('real-cpu-cap') ? Infinity : process.env.LEAN_REAL_CPU_SECONDS !== undefined ? Number(process.env.LEAN_REAL_CPU_SECONDS) : Math.max(60, Math.round(firstCpu * REAL_CPU_SHARE)); // LEAN_REAL_CPU_SECONDS: the cap given (tests/real-cost.mjs)
+      const c0 = clock?.spent().cpuSeconds ?? null, spentS = () => (c0 === null ? 0 : (clock.spent().cpuSeconds ?? c0) - c0);
+      let replaced = 0, cut = 0, next = 0;
+      const reached = rows.stop.reached;
+      const one = async (pk) => {
         const first = rows[pk.task.index];
         let chosen = first;
         try {
-          if (!room()) { first.realAttempt = { reasons: pk.q, skipped: 'the run\'s budget left no room' }; continue; }
-          if (process.env.LEAN_LEDGER_TEST_FAULT === 'worker-crash-real-phase') process.exit(73); // the injected stop of tests/real-on-demand.mjs: the worker dies in the second phase
-          const reached = rows.stop.reached; realPhase = true; realSecond = null; process.env.LEAN_REAL_ATTEMPT = '1';
-          try { await runTask(pk.task); } catch { realSecond = null; } finally { delete process.env.LEAN_REAL_ATTEMPT; realPhase = false; rows.stop.reached = reached; }
-          const second = realSecond;
+          if (!room()) { first.realAttempt = { reasons: pk.q, skipped: 'the run\'s budget left no room' }; cut++; return; }
+          if (spentS() >= capS) { first.realAttempt = { reasons: pk.q, skipped: `the second attempts' CPU cap (${capS} s, the first attempts' CPU) was spent` }; cut++; return; }
+          if (process.env.LEAN_LEDGER_TEST_FAULT === 'worker-crash-real-phase') process.exit(73); // the injected stop of tests/real-held-rows.mjs: the worker dies in the second phase
+          realSeconds.delete(pk.task.index);
+          try { await runTask(pk.task); } catch { realSeconds.delete(pk.task.index); }
+          const second = realSeconds.get(pk.task.index) ?? null;
           chosen = second && realDecidesMore(first, second) ? second : first;
           chosen.realAttempt = chosen === second ? { reasons: pk.q, replaced: true } : { reasons: pk.q, verdict: second?.verdict ?? null, stop: second ? String(realStopOf(second)).slice(0, 300) : 'the second attempt ended with no row' };
           if (chosen === second) replaced++;
         } finally { rows[pk.task.index] = chosen; commitArtifact(opts._runDir, pk.held.attempt, chosen); realHeld.delete(pk.task.index); commitNested(false); }
-      }
-      if (picks.length) rows.stop.realAttempts = { qualified: picks.length, replaced };
+      };
+      realPhase = true; process.env.LEAN_REAL_ATTEMPT = '1';
+      try {
+        if (slot && !broken('real-parallel')) {
+          useUnitSlot(slot);
+          const runner = async () => { while (next < picks.length) { const pk = picks[next++]; await slot.take(); try { await one(pk); } finally { slot.give(); } } };
+          try { await Promise.all(Array.from({ length: Math.min(jobs, picks.length) }, runner)); } finally { useUnitSlot(null); }
+        } else for (const pk of picks) await one(pk);
+      } finally { delete process.env.LEAN_REAL_ATTEMPT; realPhase = false; rows.stop.reached = reached; }
+      rows.stop.realAttempts = { qualified: picks.length, replaced, cut, capSeconds: Number.isFinite(capS) ? capS : null, cpuSeconds: Math.round(spentS()) };
     };
     try { await realPass(); } finally { for (const [index, held] of realHeld) commitArtifact(opts._runDir, held.attempt, rows[index]); realHeld.clear(); } // a held row is committed whatever ends the phase
     for (const task of order) if (callerRows.has(task)) rows.push(callerRows.get(task));
