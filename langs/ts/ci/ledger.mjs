@@ -334,6 +334,21 @@ export function routeChanges(manifest) {
       // on their own: a diagnostic elsewhere in the file must not hide a changed function the checker can still read.
       if (diagnostics.length) (file.parseDiagnostics ??= {})[side] = diagnostics;
     }
+    // (lane m-hard-survivors, design/unparsed-data.md) a code file that parses on no side it has (multi-file test baselines
+    // named .js, a fixture of invalid syntax) is no code unit: its edits are data, each naming the first parse error, and
+    // no unit of it is listed for a run or a test: every edit is a parse failure naming that error, a unit it touches included
+    // (before, an edit outside the diagnostics went to a unit the recovered tree listed, and lean wrote a test that imports
+    // the file: typescript-go#4712 baselines). A file that parses on one side keeps the rule above. LEAN_BREAK=unparsed-data
+    if (!manifest.components?.get(file.id) && /\.[cm]?[jt]sx?$/.test(file.file) && !broken('unparsed-data')) {
+      // structural: the parser had to invent or skip a token ("';' expected", "Expression expected", an unexpected token or
+      // character); a recoverable check of a token it read whole (a legacy octal, a strict-mode word) is no such failure
+      const structural = (sf) => (sf?.parseDiagnostics ?? []).filter((d) => /expected|Unexpected|Invalid character|Unterminated/.test(ts.flattenDiagnosticMessageText(d.messageText, ' ')));
+      const sides = ['old', 'new'].filter((s) => manifest.sources.get(file.id)?.[s] != null), bad = sides.filter((s) => structural(readings[s]).length);
+      if (sides.length && bad.length === sides.length) {
+        const sf = readings[bad[bad.length - 1]], d = structural(sf)[0];
+        file.unparsed = `does not parse as ${/\.[cm]?tsx?$/.test(file.file) ? 'TypeScript' : 'JavaScript'} (line ${sf.getLineAndCharacterOfPosition(d.start).line + 1}: ${ts.flattenDiagnosticMessageText(d.messageText, ' ').slice(0, 100)})`;
+      }
+    }
     // Split an edited line at unit and top-level statement boundaries. A line containing both
     // a function and a module-level mutation must retain both obligations.
     const expanded = [];
@@ -406,6 +421,7 @@ export function routeChanges(manifest) {
         continue;
       }
       const side = edit.side, span = edit[side], sf = readings[side];
+      if (file.unparsed && !edit.component) { edit.primary = { kind: 'unassigned', reason: 'parse-failure', detail: file.unparsed, side: edit.side }; continue; } // (design/unparsed-data.md) every edit, a unit it touches included
       // (lane hs-components) a component line the emitted module holds no code for: a style block (how the page looks:
       // no JavaScript changes, and no instrument reads it, so never "the same"); code only the browser's module carries
       // (an event handler or an effect the server render drops); a compiler that is missing or failed (its reason); else
