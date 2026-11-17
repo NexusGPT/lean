@@ -23,6 +23,8 @@ put('package.json', JSON.stringify({ name: 'component-root', private: true, work
 put('web/package.json', JSON.stringify({ name: 'component-app', type: 'module', scripts: { test: 'vitest run' }, dependencies: { svelte: '5' }, devDependencies: { vitest: '3' } }));
 put('.gitignore', 'node_modules\n');
 put('web/src/keep.js', 'export const keep = 1;\n');
+// the package's own tests run in a DOM environment (as the repositories' component tests do)
+put('web/vitest.config.js', "export default { test: { environment: 'happy-dom' } };\n");
 git('init', '-q'); git('add', '-A'); git('commit', '-q', '-m', 'base');
 const base = git('rev-parse', 'HEAD').stdout.trim();
 fs.symlinkSync(path.join(svelte, 'node_modules'), path.join(repo, 'node_modules')); fs.symlinkSync(path.join(svelte, 'web', 'node_modules'), path.join(repo, 'web', 'node_modules')); // each install folder linked whole, as a checkout's are
@@ -43,6 +45,12 @@ ok(tests.length > 0, 'lean writes a test for the component');
 ok(tests.every(({ t }) => /from ['"]\.\/Badge\.svelte['"]|import\(['"]\.\/Badge\.svelte['"]\)/.test(String(t.text)) && !/Badge\.svelte\.js/.test(String(t.text))), 'the test imports the component by the file the repository holds');
 ok(tests.every(({ t }) => !/svelte\/internal/.test(String(t.text))), 'the test names no module only the compiler output names');
 ok(tests.some(({ t }) => (t.check?.passed ?? 0) > 0 && (t.check?.failed ?? 0) === 0), "lean's runner model passes it");
+// (design/component-render.md) the component is driven through the compiler's public server entry, in a file pinned to node,
+// and a case states the rendered text; no test calls the compiled function itself
+const rendered = tests.filter(({ t }) => /from ['"]svelte\/server['"]/.test(String(t.text)));
+ok(rendered.length > 0 && rendered.every(({ t }) => /^\s*\*?\s*@vitest-environment node\b/m.test(String(t.text).split('import ')[0])), 'the rendering is tested through svelte/server in a file pinned to node');
+ok(rendered.some(({ t }) => /<span class=\\?"badge\\?">/.test(String(t.text)) && (t.check?.passed ?? 0) > 0), 'a case states the rendered text and passes lean\'s runner model');
+ok(!tests.some(({ t }) => /\bBadge\(\[/.test(String(t.text)) || /\bBadge\([^)]*,\s*\{/.test(String(t.text))), 'no test calls the compiled function with a renderer');
 if (process.env.REAL_KEEP) console.log(`kept ${root}`); else fs.rmSync(root, { recursive: true, force: true });
 if (failed) { console.log(`component-source: ${failed} of ${all} check(s) failed`); process.exit(1); }
 console.log(`component-source: ${all} checks pass`);

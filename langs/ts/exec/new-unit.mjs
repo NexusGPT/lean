@@ -17,7 +17,7 @@ import { memberStub, isWorldGlobal, trapAnswered, freeNameAnswered, globalKind, 
 import { linkPure, linkedItself, pureMember, ownNames } from './fakes/pure.mjs'; // (lane hs-builtin-class) the builtins of Node that touch no world, member by member
 import { realCodeOf } from './real-code.mjs'; // (lane m-hard-ask, design/real-or-fake.md) the real code of an edge, in a second attempt
 import { identityReads, resetIdentityReads } from './fakes/process.mjs';
-import { COMPONENT_IMPORTS, componentImportsOf } from '../components.mjs'; // (m-hard-ask, design/component-source.md)
+import { COMPONENT_IMPORTS, componentImportsOf, RENDER_MODULES } from '../components.mjs'; // (m-hard-ask, design/component-source.md)
 import { installedModule, realGraph } from './fakes/lib/installed.mjs'; // (lane m-hard-ask, design/new-unit-installed.md) the install's own reading of a package
 import { projectRootOf } from './fakes/fs.mjs'; // (lane hs-load-files) the repository a load reads its own files from
 import { bootstrapGlobal, definingFile } from './repo-map.mjs'; // (lane w9cp) a global the repository declares and one pure file of it defines
@@ -133,6 +133,7 @@ function packageType(dir) {
 // attempt, never a stand-in, so no case states its calls and no test stubs it. LEAN_BREAK=component-source: as before
 export function compilerOnly(specifier, text) {
   if (broken('component-source') || typeof text !== 'string' || specifier.startsWith('.')) return false;
+  if (!broken('component-render') && RENDER_MODULES.has(specifier)) return true; // (m-hard-ask, design/component-render.md) the public render entry
   const m = [...text.matchAll(COMPONENT_IMPORTS)].pop(); if (!m) return false;
   const own = componentImportsOf(m[1]);
   return Array.isArray(own) && !own.includes(specifier);

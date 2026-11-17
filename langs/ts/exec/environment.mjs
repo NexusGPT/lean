@@ -37,6 +37,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ts, workspaceEntry } from '../common.mjs';
 import { broken } from '../break.mjs';
+import { RENDERED } from '../components.mjs'; // (m-hard-ask, design/component-render.md)
 import { findTests, optionsFor, walk } from './import-graph.mjs'; // (lane hs-env-kind) the import graph the observation reads: the test files that load a module
 
 // ----- the runners (harness/test_detect.py RUNNERS, RUNNER_SCRIPT, RUNNER_CONFIG) -----
@@ -709,6 +710,10 @@ export function environmentOf(file, { named = null, text: ownText = null, as: si
   // the file's own docblock overrides the kind (vitest, jest), then a glob of vitest's environmentMatchGlobs that holds it
   const own = perFile ? docblockKind(abs, ownText) : null;
   if (own) return as(own, `docblock of ${path.basename(abs)}`);
+  // (m-hard-ask, design/component-render.md) a component's emitted module that holds its rendering (components.mjs RENDERED)
+  // is tested through the compiler's server entry in a file pinned to node: lean reads it under node too.
+  // LEAN_BREAK=component-render: the package's kind, as before
+  if (!broken('component-render') && /\.[cm]?js$/.test(abs)) { let t = ownText; if (t == null) { try { t = fs.readFileSync(abs, 'utf8'); } catch { t = ''; } } if (t.includes(`export function ${RENDERED}(`)) return as('node', `a component tested through its server render entry, in a file pinned to node`); }
   const moduleKind = perFile ? testsKind(abs, base) : null;
   if (moduleKind) return as(moduleKind.kind, moduleKind.from);
   const loadedKind = perFile ? importersKind(abs, base, pkg.dir, ownText) : null;
