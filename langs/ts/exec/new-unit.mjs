@@ -1876,7 +1876,11 @@ function boundOutcome(env, raw, rendered) {
 function caseRecord(call) {
   const rec0 = caseRecordOf(call);
   // (lane m-hard-ask) the variables this case read unset, as the repository's test configuration leaves them (fakes/process.mjs)
-  const rec = rec0 && call.env?.envUnset?.size && !broken('env-unset-at-load') ? { ...rec0, envUnset: [...call.env.envUnset].sort() } : rec0;
+  // (lane m-merge-lean) the copies below keep the case's run record (withRunRecord): a spread drops it (it is not enumerable),
+  // and new-test.mjs neverRan then had no record to answer a load binding's entry with: since env-unset-at-load (72f510bdb2)
+  // a case that read a variable unset was such a copy, so a binding set at load whose readers never ran no longer admitted
+  // the unit unless the load also asked the world something (tests/load-binding-readers.mjs). LEAN_BREAK=case-run-record: dropped
+  const rec = rec0 && call.env?.envUnset?.size && !broken('env-unset-at-load') ? withRunRecord({ ...rec0, envUnset: [...call.env.envUnset].sort() }, rec0) : rec0;
   const { env, observation, threw } = call;
   if (threw || !rec?.outcome || !Object.hasOwn(rec.outcome, 'returned')) return rec;
   const b = boundOutcome(env, observation.raw?.returned, rec.outcome.returned);
@@ -1906,7 +1910,7 @@ function caseRecord(call) {
   const drives = (rec.drives ?? []).filter((d) => { const k = idOf(d); return k === undefined || reach.has(k); });
   const ours = (p) => { const k = byDrive(p); return k === null || reach.has(k); };
   const world = rec.world ? { ...rec.world, ...(Array.isArray(rec.world.trace) ? { trace: rec.world.trace.filter((t) => ours(t.path)) } : {}), ...(Array.isArray(rec.world.answers) ? { answers: rec.world.answers.filter((a) => ours(a?.path)) } : {}), ...(Array.isArray(rec.world.driveSpans) ? { driveSpans: rec.world.driveSpans.filter((x) => { const k = /^#(\d+)/.exec(x?.fn ?? '')?.[1]; return k === undefined || reach.has(k); }) } : {}) } : rec.world;
-  return { ...rec, outcome: { ...rec.outcome, returned: b.returned }, realBound: b.realBound.map(({ value, at, ...x }) => x), ...(boundFns.length ? { boundFns } : {}), ...(rec.drives ? { drives } : {}), ...(rec.world ? { world } : {}) };
+  return withRunRecord({ ...rec, outcome: { ...rec.outcome, returned: b.returned }, realBound: b.realBound.map(({ value, at, ...x }) => x), ...(boundFns.length ? { boundFns } : {}), ...(rec.drives ? { drives } : {}), ...(rec.world ? { world } : {}) }, rec);
 }
 function caseRecordOf({ i, step, shown, env, observation, decl, threw, thenable, sync, world, answers, graph, requests, callbacks }) {
   // (lane w9do) what this input's own load answered that a test restates at load, and what closed its load stubs: each
