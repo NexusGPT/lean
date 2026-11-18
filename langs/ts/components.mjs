@@ -28,7 +28,7 @@ export const COMPILERS = [
   // rendered text at `out`, from the major version `min` on; a component is tested through it, never by its compiled function
   { ext: '.svelte', name: 'svelte', modules: ['svelte/compiler'], packageNames: ['svelte'], compile: compileSvelte, render: { module: 'svelte/server', name: 'render', out: 'body', min: 5 } },
 ];
-export const COMPONENT_FILE = new RegExp(`(?:${COMPILERS.map((c) => c.ext.replace('.', '\\.')).join('|')})$`, 'i');
+export const COMPONENT_FILE = new RegExp(`(?:${COMPILERS.map((c) => c.ext.replace('.', '\\.')).join('|')})$`, 'i'); export const COMPONENT_INFIX = new RegExp(`\\.(?:${[...COMPILERS.map((c) => c.ext.slice(1)), 'd'].join('|')})$`), COMPONENT_EXTS = COMPILERS.map((c) => c.ext.slice(1)); // (lane m-reach) a stem's component or declaration infix (`Foo.svelte.ts`, `x.d.ts`), and the component extensions, for pr.mjs
 export const isComponent = (file) => !broken('hs-components') && COMPONENT_FILE.test(String(file ?? ''));
 const entryOf = (file) => COMPILERS.find((c) => String(file).toLowerCase().endsWith(c.ext));
 

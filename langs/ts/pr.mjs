@@ -79,7 +79,7 @@ function realDecidesMore(first, second) {
   if (first.verdict === 'ASK' && second.verdict && second.verdict !== 'ASK') return true;
   return false;
 }
-import { mapRow, componentLines, compileComponent } from './components.mjs'; // (lane hs-components) a component's rows on its own lines
+import { mapRow, componentLines, compileComponent, COMPONENT_INFIX, COMPONENT_EXTS } from './components.mjs'; // (lane hs-components) a component's rows on its own lines
 import { reachOf, reachRule } from './reach-row.mjs'; // (lane hs-reach-honest) the changed statements a bounded PASS reached
 import path from 'node:path';
 import os from 'node:os';
@@ -520,11 +520,11 @@ function removedReferences(rows, files, repo, base, head) {
   if (!todo.length) return;
   const words = new Map(); // row -> the word searched for
   for (const r of todo) {
-    if (r.unit === MODULE_UNIT || r.unit === '(types)') { const stem = path.basename(r.file).replace(/\.[^.]+$/, '').replace(/\.(?:svelte|vue|d)$/, ''); words.set(r, { word: stem, file: true }); continue; }
+    if (r.unit === MODULE_UNIT || r.unit === '(types)') { const stem = path.basename(r.file).replace(/\.[^.]+$/, '').replace(COMPONENT_INFIX, ''); words.set(r, { word: stem, file: true }); continue; }
     const m = NAMED_UNIT.exec(r.unit); if (!m) { r.references = { unread: 'a unit name lean does not read as one name (a computed key or a nested unit)' }; continue; }
     words.set(r, { word: (m[2] && m[2] !== 'constructor' ? m[2] : m[1]).replace(/^#/, ''), file: false });
   }
-  const stemOf = (rel) => path.basename(rel).replace(/\.[^.]+$/, '').replace(/\.(?:svelte|vue|d)$/, '');
+  const stemOf = (rel) => path.basename(rel).replace(/\.[^.]+$/, '').replace(COMPONENT_INFIX, '');
   const deleted = (r) => !!files.find((e) => e.file === r.file)?.deleted; // a deleted file's rows: the file by its stem is searched too
   const names = [...new Set([...[...words.values()].map((w) => w.word), ...todo.filter(deleted).map((r) => stemOf(r.file))])];
   const found = { base: new Map(), head: new Map() }, first = { base: new Map(), head: new Map() }; let failed = null, changedFiles;
@@ -571,8 +571,8 @@ function removedReferences(rows, files, repo, base, head) {
 // classed too (`own`). A specifier resolves by its relative path (with the code extensions and an index), else by its
 // last two path parts and more (an alias such as `$lib/...`). A member unit (Class.m) is reached through its object, never
 // an import: `unread`. It decides nothing itself. LEAN_BREAK=removed-imports: no field, as before
-const IMPORT_CODE = /\.(?:[cm]?[jt]sx?|svelte|vue)$/;
-const IMPORT_MAX = 200;
+const IMPORT_CODE = new RegExp(`\\.(?:[cm]?[jt]sx?|${COMPONENT_EXTS.join('|')})$`); // (lane m-reach) code files: the code extensions and the component compilers' (COMPILERS)
+const IMPORT_MAX = 200; const ALIAS_HEADS = { starts: ['$', '@'], whole: ['~'] }; // (lane m-reach) the path parts an alias begins with (`$lib/x`, `@/x`, a scope, `~/x`): not a part of the file's own path
 function changedSet(repo, base, head) {
   const g = spawnSync('git', ['-C', repo, 'diff', '--name-only', '--no-renames', base, head], { encoding: 'utf8', maxBuffer: 1 << 26, env: GIT_ENV });
   return g.status === 0 ? new Set(g.stdout.split('\n').filter(Boolean)) : null;
@@ -581,7 +581,7 @@ function importEdges(r, w, found, repo, base, head, changed) {
   const m = NAMED_UNIT.exec(r.unit);
   if (!w.file && m && m[2]) return { unread: 'a member is reached through its object: no import edge names it' };
   if (!changed) return { unread: 'git diff of the two commits failed' };
-  const stem = path.basename(r.file).replace(/\.[^.]+$/, '').replace(/\.(?:svelte|vue|d)$/, '');
+  const stem = path.basename(r.file).replace(/\.[^.]+$/, '').replace(COMPONENT_INFIX, '');
   const noExt = r.file.replace(/\.[cm]?[jt]sx?$/, '').replace(/\/index$/, '');
   const resolves = (from, spec) => {
     if (typeof spec !== 'string' || !spec) return false;
@@ -590,7 +590,7 @@ function importEdges(r, w, found, repo, base, head, changed) {
       const p = path.posix.normalize(path.posix.join(path.posix.dirname(from), bare)).replace(/\/index$/, '');
       return p === noExt || p === r.file || p + '/index' === noExt;
     }
-    const parts = bare.split('/').filter((x) => x && !x.startsWith('$') && !x.startsWith('@') && x !== '~');
+    const parts = bare.split('/').filter((x) => x && !ALIAS_HEADS.starts.some((h) => x.startsWith(h)) && !ALIAS_HEADS.whole.includes(x));
     return parts.length >= 2 && (noExt === parts.join('/') || noExt.endsWith('/' + parts.join('/')));
   };
   const read = (rel, text) => ts.createSourceFile(rel, sourceText(text, rel), ts.ScriptTarget.Latest, true);

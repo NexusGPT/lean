@@ -20,11 +20,11 @@
   "pnpm": 4,
   "qunit": 5,
   "react": 22,
-  "svelte": 2,
+  "svelte": 1,
   "v8 messages": 2,
   "vite/webpack/esbuild/rollup": 7,
   "vitest": 23,
-  "vue": 2,
+  "vue": 1,
   "yarn": 3
  },
  "inline": {
