@@ -5,6 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { broken } from '../break.mjs'; import { PARSER_STRUCTURAL_CODES } from '../exec/runtime-messages.mjs'; import { SCHEMA_EXT } from '../exec/conventions.mjs'; // the one --break convention (A6; names in tests/break.mjs); (lane m-reach) the parser's structural codes
+import { builtOutput, sameButWhitespace } from './built-output.mjs'; // (lane m-built-output, design/built-output.md)
 import { spawnSync } from 'node:child_process';
 import { isComponent, compileComponent, partOf, spansOfLine, componentLines, componentStyles, compareStyles } from '../components.mjs'; // (lane hs-components) a file a compiler of the repository turns into a module
 
@@ -26,10 +27,12 @@ export const sensitivePath = file => file.split(/[\\/]/).some(p => /^(?:\.env(?:
 // generated marker, a JSON lock (lockfileVersion), a JSON Schema document ($schema of json-schema.org), a JSON settings
 // file (compilerOptions, or a $schema naming another schema it obeys), else the extension's kind.
 // LEAN_BREAK=da-file-kind-path (tests/da-file-kind.mjs): the kind read from words in the path, as before this lane.
+// (lane m-built-output, design/built-output.md) a JavaScript or TypeScript file whose text a build wrote (ci/built-output.mjs:
+// the one table of content signals) is `built-output`: an artefact, whatever its name or folder. LEAN_BREAK=built-output
 export function artifactClass(file, text = '') {
   if (broken('da-file-kind-path')) return pathClass(file, text);
   const name = file.split(/[\\/]/).pop(), low = name.toLowerCase(), ext = path.extname(low), stem = low.split('.')[0];
-  if (/\.[cm]?[jt]sx?$/.test(low)) return registersCases(name, text) ? 'test' : 'source';
+  if (/\.[cm]?[jt]sx?$/.test(low)) return builtOutput(text) ? 'built-output' : registersCases(name, text) ? 'test' : 'source';
   if (LOCK_NAMES.has(low) || ext === '.lock' || ext === '.lockb') return 'lockfile';
   if (/(?:@generated|code generated .*do not edit)/i.test(text.slice(0, 2048))) return 'generated';
   if (/^\.(?:json5?|jsonc)$/.test(ext)) return jsonKind(name, text);
@@ -217,6 +220,9 @@ export function buildChangeManifest({ repo, base, head = 'WORKTREE' }) {
       const oldText = oldBytes?.toString('utf8') ?? null, newText = newBytes?.toString('utf8') ?? null;
       sources.set(file.id, { old: oldText, new: newText });
       file.class = artifactClass(newName, newText ?? oldText ?? '');
+      // (lane m-built-output) built output on either side; an edit of whitespace alone keeps the route every file gets
+      if (file.class !== 'built-output' && /\.[cm]?[jt]sx?$/i.test(newName) && oldText != null && newText != null && builtOutput(oldText)) file.class = 'built-output';
+      if (file.class === 'built-output' && sameButWhitespace(oldText, newText)) file.class = 'source';
       // (lane hs-components, components.mjs) a component: each side compiled by the repository's own compiler, the emitted
       // module its unit source. Code when every side compiles; test data when the compiler is the repository's own source
       // (it builds that compiler, the components are its tests' input); else the named reason on every edit of the file
@@ -314,6 +320,7 @@ export function routeChanges(manifest) {
       const comp = manifest.components?.get(file.id)?.[side]; // (lane hs-components) a component's side: its emitted module is read
       const text = comp ? comp.code : manifest.sources.get(file.id)?.[side];
       if (text == null || (!comp && !/\.[cm]?[jt]sx?$/.test(file.file))) continue;
+      if (file.class === 'built-output') continue; // (lane m-built-output) built output is not parsed: it has no units
       // A parser or lister exception (e.g. stack exhaustion on deep nesting) is a record on this side, never a lost change.
       let sf;
       try {
@@ -421,6 +428,7 @@ export function routeChanges(manifest) {
         continue;
       }
       const side = edit.side, span = edit[side], sf = readings[side];
+      if (file.class === 'built-output') { edit.primary = { kind: 'artifact', reason: 'built-output', class: file.class }; continue; } // (lane m-built-output) one artifact row for the file
       if (file.unparsed && !edit.component) { edit.primary = { kind: 'unassigned', reason: 'parse-failure', detail: file.unparsed, side: edit.side }; continue; } // (design/unparsed-data.md) every edit, a unit it touches included
       // (lane hs-components) a component line the emitted module holds no code for: a style block (how the page looks:
       // no JavaScript changes, and no instrument reads it, so never "the same"); code only the browser's module carries
@@ -779,7 +787,7 @@ export function ledgerRows(manifest) {
   const groups = new Map();
   for (const e of manifest.edits) {
     if (e.primary.kind === 'unit') continue;
-    const key = JSON.stringify([e.file, e.hunkId ?? e.id, e.primary.kind, e.primary.reason, e.primary.context ?? null]);
+    const key = JSON.stringify([e.file, e.primary.reason === 'built-output' && !broken('built-output') ? 'file' : e.hunkId ?? e.id, e.primary.kind, e.primary.reason, e.primary.context ?? null]); // (lane m-built-output) a built file's edits: one row
     const line = Math.max(1, e[e.side ?? 'new']?.start ?? 1);
     const g = groups.get(key);
     if (g) { g.editIds.push(e.id); g.lines = [Math.min(g.lines[0], line), Math.max(g.lines[1], line)]; continue; }

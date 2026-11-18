@@ -1031,6 +1031,7 @@ export const MECHANISMS = {
   'm-reach-absent-members': 'exec/search.mjs meetTable: the receiver of a member a compare or a switch reads is not held, so a plain input object that lacks the member never takes the value the compare met (run.mjs absentMeetChanges), as before (lane m-reach, design/m-reach-absent-members.md; tests/m-reach-absent-members.mjs, pair world_absent_member)',
   'm-reach-repeat': 'exec/search.mjs searchInputs + exec/run.mjs placesOf: a climb that reaches no probe outcome and no function end its entry did not is climbed again without bound, as before (lane m-reach, design/m-reach-repeat.md; tests/m-reach-repeat.mjs)',
   'head-released-first': 'pr.mjs: the head readings are let go after the base reading builds (both alive together), as at d604e12310 (lane m-speed, design/readings-released.md; tests/readings-released.mjs)',
+  'built-output': 'ci/built-output.mjs builtOutput (ci/ledger.mjs artifactClass, routeChanges, ledgerRows; pr.mjs changedFiles): no file is built output, so a bundle or a minified asset is read as source: its thousands of units are listed, linted and tasked, and the intake spends the run (lane m-built-output, design/built-output.md; tests/built-output.mjs)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
 export { BREAK_ENV, broken } from '../break.mjs';

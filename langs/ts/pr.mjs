@@ -796,6 +796,7 @@ function changedFiles(opts, temps, ledger) {
     const frame = ledger.files.find(f => f.file === rel);
     const entry = { file: rel, binary: frame.kind === 'binary' || (binary.has(rel) && !frame.nulText) }; // nulText: a source file git only guessed binary (ci/ledger.mjs)
     if (['submodule', 'symlink'].includes(frame.kind)) return entry;
+    if (frame.class === 'built-output') return { ...entry, built: true }; // (lane m-built-output) an artefact: not read, no units
     // (lane hs-components) a component the ledger compiled: its sides are the modules the repository's compiler emitted
     // (components.mjs), written beside the component as `<name><ext>`; a component the ledger could not compile, or one
     // that is test data, has no unit source
