@@ -21,7 +21,7 @@
   "qunit": 5,
   "react": 22,
   "svelte": 1,
-  "v8 messages": 2,
+  "v8 messages": 7,
   "vite/webpack/esbuild/rollup": 7,
   "vitest": 24,
   "vue": 1,
