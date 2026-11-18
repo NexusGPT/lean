@@ -93,6 +93,13 @@
    "verdict": "NEW",
    "absent": [
     "new:proposed-test"
+   ],
+   "records": [
+    {
+     "kind": "new:coverage",
+     "phase": "test",
+     "reason": "a module binding the call reads was set at load, and loading asked the world (chars.ts:"
+    }
    ]
   }
  ]
