@@ -1,7 +1,7 @@
 // Shared helpers for lean-ts: load the vendored TypeScript compiler, build a program (project-aware when a
 // tsconfig is found above the file, strict single-file otherwise), and read the proof hints (@decreases,
 // @invariant) that a source may carry in comments.
-import { broken } from './break.mjs'; import { stripsTypeOnlyFields } from './exec/type-dialects.mjs'; // (lane m-reach) the type-dialect table
+import { broken } from './break.mjs'; import { stripsTypeOnlyFields, typeDialectReading } from './exec/type-dialects.mjs'; // (lane m-reach) the type-dialect table
 import { lowerVarScopes } from './var-scope.mjs'; // `var` read with its own scope (lane w9cn): normaliseApplyCalls lowers it first // the one --break convention (A6; the switch beside the product, tests/break.mjs registers its names)
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -38,7 +38,7 @@ if (!ts.sys.leanFlow) { const read = ts.sys.readFile; ts.sys.readFile = (file, e
 // the units the worker lists. The raw text of a Flow file parses with errors whose recovery closes a function early and
 // lists its nested functions as units of their own (react#35945: 40 tasks no row ever answered, failed:incomplete-artifact).
 // LEAN_BREAK=hs-one-reading: the raw text
-export const sourceText = (text, file) => (text == null || broken('hs-one-reading') ? text : flowStripped(text, file));
+export const sourceText = (text, file) => (text == null || broken('hs-one-reading') ? text : typeDialectReading(text, file)); // (lane m-reach) the type-dialect table's readings
 export const here = path.dirname(fileURLToPath(import.meta.url));
 
 export const COMPILER_OPTIONS = {
