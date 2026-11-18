@@ -24,7 +24,7 @@ import vm from 'node:vm';
 import { guard as libGuard } from './guard-state.mjs'; // (design/lib-outside-call.md)
 import { buildPlatformLib } from './fakes/web/platform.mjs';
 import crypto from 'node:crypto';
-import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
+import { broken } from '../break.mjs'; import { RUNTIME_MESSAGES } from './runtime-messages.mjs'; // the one --break convention (A6; names in tests/break.mjs); (lane m-reach) the runtime-message table
 import { cellsOf, cellMarks } from './cells.mjs'; // (lane hs-planted-reach) the program-set state of the unit's own module
 import { createRequire } from 'node:module';
 import { fork, spawn, spawnSync, execFile } from 'node:child_process';
@@ -2723,7 +2723,7 @@ export async function runPair(opts) {
     // unit's work in-process (pr.mjs's pool) read the child's exit before its verdict, and the unit was ASK 'exited before a verdict'
     // (lane m-speed, design/memory-stop.md) a worker the engine stopped at its heap limit (SIGABRT with V8's 'Allocation failed
     // - JavaScript heap out of memory') is named so, never an exit before a verdict. LEAN_BREAK=memory-stop: as before
-    const memoryWords = (signal) => (!broken('memory-stop') && signal === 'SIGABRT' && /Allocation failed - JavaScript heap out of memory/.test(said) ? `stopped on memory: the lane B worker passed its heap limit (${(said.split('\n').find((l) => /FATAL ERROR/.test(l)) ?? '').trim().slice(0, 200)}); pending: ${crumbOf(last)}` : null);
+    const memoryWords = (signal) => (!broken('memory-stop') && signal === 'SIGABRT' && RUNTIME_MESSAGES.heapExhausted.test(said) ? `stopped on memory: the lane B worker passed its heap limit (${(said.split('\n').find((l) => RUNTIME_MESSAGES.fatalLine.test(l)) ?? '').trim().slice(0, 200)}); pending: ${crumbOf(last)}` : null);
     child.on(broken('da-speed-unit-pool') ? 'exit' : 'close', (code, signal) => end({ verdict: 'ASK', unit: opts.unit, reason: memoryWords(signal) ?? `harness: the lane B worker exited (${signal ?? `code ${code}`}) before a verdict; pending: ${crumbOf(last)}${lastWords(said)}` }));
     child.send({ opts: { ...rest, unitSeconds: broken('worker-unit-seconds') ? undefined : seconds, boundSeconds: seconds, sandboxList: undefined, ...(box.spawn ? { sandboxSpawn: box.spawn } : {}) } }); // unitSeconds: the unit's seconds the shares inside the worker are taken of (the lead, 2026-11-04: before, the worker read the 120 s default whatever --unit-seconds said; LEAN_BREAK=worker-unit-seconds); boundSeconds: the unit's CPU bound this parent enforces, for the stages that take a share of it (programs.mjs maxCpuMs)
   });
@@ -3269,9 +3269,9 @@ async function runPairOnce(opts) {
   const worldStarts = []; // per input that ran on both sides: its draw, the world answers it consumed, whether the change infected it (the world search's start)
   // (p-reach-guards, design/deref-unblock.md) the kind a side's TypeError read a member of (`Cannot read properties of
   // null (reading 'k')`, `of undefined`): the thrown value itself (observe: raw), the engine's message; search.mjs unblockChanges
-  const derefMember = (oP, oC) => { for (const o of [oP, oC]) { const e = o?.raw && Object.hasOwn(o.raw, 'threw') ? o.raw.threw : null, m = e && e.name === 'TypeError' && /^Cannot read properties of (?:null|undefined) \(reading '([^']+)'\)/.exec(String(e.message)); if (m) return m[1]; } return null; }; // (p-reach-guards, design/own-deref-unblock.md) the member the TypeError read
+  const derefMember = (oP, oC) => { for (const o of [oP, oC]) { const e = o?.raw && Object.hasOwn(o.raw, 'threw') ? o.raw.threw : null, m = e && e.name === 'TypeError' && RUNTIME_MESSAGES.derefRead.exec(String(e.message)); if (m) return m[1]; } return null; }; // (p-reach-guards, design/own-deref-unblock.md) the member the TypeError read
   // (lane m-hard-survivors, design/throw-shape-repair.md) the shape error a run threw, either side: the member a read of null or undefined, a call or a construction of a non-function, or a write on a primitive named; null otherwise
-  const shapeErrorOf = (oP, oC) => { if (broken('throw-shape-repair')) return null; for (const o of [oP, oC]) { const e = o?.raw && Object.hasOwn(o.raw, 'threw') ? o.raw.threw : null; if (!e || e.name !== 'TypeError') continue; const msg = String(e.message); let m = /^Cannot read properties of (?:null|undefined) \(reading '([^']+)'\)/.exec(msg); if (m) return { member: m[1], kind: 'read' }; m = /^Cannot create property '([^']+)' on /.exec(msg); if (m) return { member: m[1], kind: 'write' }; m = /(?:^|[.\s)])([A-Za-z_$][\w$]*)\)? is not a (function|constructor)\b/.exec(msg); if (m) return { member: m[1], kind: m[2] === 'function' ? 'call' : 'construct' }; } return null; };
+  const shapeErrorOf = (oP, oC) => { if (broken('throw-shape-repair')) return null; for (const o of [oP, oC]) { const e = o?.raw && Object.hasOwn(o.raw, 'threw') ? o.raw.threw : null; if (!e || e.name !== 'TypeError') continue; const msg = String(e.message); let m = RUNTIME_MESSAGES.derefRead.exec(msg); if (m) return { member: m[1], kind: 'read' }; m = RUNTIME_MESSAGES.createProperty.exec(msg); if (m) return { member: m[1], kind: 'write' }; m = RUNTIME_MESSAGES.notCallable.exec(msg); if (m) return { member: m[1], kind: m[2] === 'function' ? 'call' : 'construct' }; } return null; };
   const derefOf = (oP, oC) => { for (const o of [oP, oC]) { const e = o?.raw && Object.hasOwn(o.raw, 'threw') ? o.raw.threw : null, m = e && e.name === 'TypeError' && /^Cannot (?:read|set) properties of (null|undefined)\b/.exec(String(e.message)); if (m) return m[1]; } return null; };
   const threwOf = (oP, oC) => !!(oP.outcome && Object.hasOwn(oP.outcome, 'threw')) || !!(oC.outcome && Object.hasOwn(oC.outcome, 'threw'));
   const ranOf = (sides) => (sides.parent.env.siteState.ran?.() ?? 0) + (sides.candidate.env.siteState.ran?.() ?? 0);

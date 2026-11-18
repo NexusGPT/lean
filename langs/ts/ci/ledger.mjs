@@ -4,7 +4,7 @@ import { ts, topLevelFunctions, MODULE_UNIT, TYPES_UNIT, sourceText, implicitCon
 import path from 'node:path';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
-import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
+import { broken } from '../break.mjs'; import { PARSER_STRUCTURAL_CODES } from '../exec/runtime-messages.mjs'; import { SCHEMA_EXT } from '../exec/conventions.mjs'; // the one --break convention (A6; names in tests/break.mjs); (lane m-reach) the parser's structural codes
 import { spawnSync } from 'node:child_process';
 import { isComponent, compileComponent, partOf, spansOfLine, componentLines, componentStyles, compareStyles } from '../components.mjs'; // (lane hs-components) a file a compiler of the repository turns into a module
 
@@ -33,7 +33,7 @@ export function artifactClass(file, text = '') {
   if (LOCK_NAMES.has(low) || ext === '.lock' || ext === '.lockb') return 'lockfile';
   if (/(?:@generated|code generated .*do not edit)/i.test(text.slice(0, 2048))) return 'generated';
   if (/^\.(?:json5?|jsonc)$/.test(ext)) return jsonKind(name, text);
-  if (/^\.(?:graphqls?|gql|proto|avsc|avdl|xsd|prisma|thrift)$/.test(ext)) return 'schema';
+  if (SCHEMA_EXT.test(ext)) return 'schema'; // (lane m-reach) the conventions table
   if (BUILD_NAMES.has(stem) || /^\.(?:sh|bash|zsh|bat|cmd|ps1|mk|dockerfile)$/.test(ext) || (!ext && text.startsWith('#!'))) return 'build';
   if ((!ext && DOC_NAMES.has(low)) || /^\.(?:md|mdx|markdown|rst|txt|adoc)$/.test(ext)) return 'doc';
   if (low.startsWith('.') || /^\.(?:ya?ml|toml|ini|cfg|conf|properties)$/.test(ext)) return 'config';
@@ -342,7 +342,7 @@ export function routeChanges(manifest) {
     if (!manifest.components?.get(file.id) && /\.[cm]?[jt]sx?$/.test(file.file) && !broken('unparsed-data')) {
       // structural: the parser had to invent or skip a token ("';' expected", "Expression expected", an unexpected token or
       // character); a recoverable check of a token it read whole (a legacy octal, a strict-mode word) is no such failure
-      const structural = (sf) => (sf?.parseDiagnostics ?? []).filter((d) => /expected|Unexpected|Invalid character|Unterminated/.test(ts.flattenDiagnosticMessageText(d.messageText, ' ')));
+      const structural = (sf) => (sf?.parseDiagnostics ?? []).filter((d) => PARSER_STRUCTURAL_CODES.has(d.code)); // (lane m-reach, design/runtime-message-table.md) by the parser's codes, not its English words
       const sides = ['old', 'new'].filter((s) => manifest.sources.get(file.id)?.[s] != null), bad = sides.filter((s) => structural(readings[s]).length);
       if (sides.length && bad.length === sides.length) {
         const sf = readings[bad[bad.length - 1]], d = structural(sf)[0];
@@ -533,19 +533,6 @@ export function routeChanges(manifest) {
         edit.links = [link];
         edit.primary = { kind: 'unit', id: link.id, file: file.file, unit: DEFERRED_UNIT, side, start: 1, end: lines, deferred: syntax.reason };
       } else edit.primary = { kind: 'unassigned', reason: syntax.reason, parent: syntax.parent, side };
-    }
-    // (lane p-components, design/component-types-text.md) the emitted diff's hunks by class, for pr.mjs to read a
-    // component's types unit by its own text, as a TypeScript file's: `types` when a side's change is the types unit's
-    // (routed there by the emitted diff, or met by an edit routed there by its own emitted spans) and holds a token,
-    // `comment` when every side holds none, else `code`. Every types hunk is put back: one that holds a unit's code too
-    // makes the reading differ (ASK), never erased
-    if (comps?.old && comps?.new && !broken('component-types-text')) {
-      const t = emittedTargets();
-      if (!t.equal) file.componentHunks = (t.hunks ?? []).map((h) => {
-        const sides = Object.entries(h.sides);
-        const met = sides.some(([side, x]) => x.kind !== 'comment' && expanded.some((e) => e.side === side && e.primary?.unit === TYPES_UNIT && e.offsets && e.offsets.start < x.at[1] && x.at[0] < e.offsets.end));
-        return { old: h.old, new: h.new, kind: met || sides.some(([, x]) => x.kind === 'types') ? 'types' : sides.every(([, x]) => x.kind === 'comment') ? 'comment' : 'code' };
-      });
     }
   }
   manifest.reconciliation = reconcileEdits(manifest);

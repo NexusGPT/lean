@@ -23,12 +23,12 @@ const require = createRequire(import.meta.url);
 const hash = (v) => createHash('sha256').update(v).digest('hex');
 
 export const COMPILERS = [
-  { ext: '.vue', name: 'vue', modules: ['vue/compiler-sfc', '@vue/compiler-sfc'], packageNames: ['vue', '@vue/compiler-sfc'], compile: compileVue },
+  { ext: '.vue', name: 'vue', modules: ['vue/compiler-sfc', '@vue/compiler-sfc'], packageNames: ['vue', '@vue/compiler-sfc'], compile: compileVue, styles: (c, root, rel, text, read) => vueStyles(c, root, rel, text, read) },
   // (m-hard-ask, design/component-render.md) render: the compiler's public server entry, (component, { props }) -> the
   // rendered text at `out`, from the major version `min` on; a component is tested through it, never by its compiled function
-  { ext: '.svelte', name: 'svelte', modules: ['svelte/compiler'], packageNames: ['svelte'], compile: compileSvelte, render: { module: 'svelte/server', name: 'render', out: 'body', min: 5 } },
+  { ext: '.svelte', name: 'svelte', modules: ['svelte/compiler'], packageNames: ['svelte'], compile: compileSvelte, render: { module: 'svelte/server', name: 'render', out: 'body', min: 5 }, styles: (c, root, rel, text) => svelteStyles(c, rel, text), browserNodes: ['OnDirective', 'UseDirective', 'TransitionDirective', 'AnimateDirective', 'AttachTag', 'EventHandler', 'Action', 'Transition', 'Animation'], componentTags: ['Component', 'SvelteComponent', 'SvelteSelf', 'InlineComponent'], browserRune: '$effect' }, // (lane m-reach) styles: its stylesheet reading; browserNodes, componentTags, browserRune: its syntax tree's code only the browser runs, its component tags, the rune of an effect
 ];
-export const COMPONENT_FILE = new RegExp(`(?:${COMPILERS.map((c) => c.ext.replace('.', '\\.')).join('|')})$`, 'i');
+export const COMPONENT_FILE = new RegExp(`(?:${COMPILERS.map((c) => c.ext.replace('.', '\\.')).join('|')})$`, 'i'); export const COMPONENT_INFIX = new RegExp(`\\.(?:${[...COMPILERS.map((c) => c.ext.slice(1)), 'd'].join('|')})$`), COMPONENT_EXTS = COMPILERS.map((c) => c.ext.slice(1)), STYLE_PACKAGE_PREFIX = /^~/; // STYLE_PACKAGE_PREFIX: a stylesheet's load of a package (`@use '~pkg/x'`, the webpack sass-loader form) // (lane m-reach) a stem's component or declaration infix (`Foo.svelte.ts`, `x.d.ts`), and the component extensions, for pr.mjs
 export const isComponent = (file) => !broken('hs-components') && COMPONENT_FILE.test(String(file ?? ''));
 const entryOf = (file) => COMPILERS.find((c) => String(file).toLowerCase().endsWith(c.ext));
 
@@ -179,14 +179,14 @@ function compileSvelte(c, root, rel, text) {
   // an event, action, transition, animation or attachment directive, `bind:this`, an `$effect` rune; the server form
   // drops them. An edit whose changed columns meet one of these ranges is code only the browser runs
   const browserRanges = [];
-  const BROWSER = new Set(['OnDirective', 'UseDirective', 'TransitionDirective', 'AnimateDirective', 'AttachTag', 'EventHandler', 'Action', 'Transition', 'Animation']);
-  const COMPONENT_TAGS = new Set(['Component', 'SvelteComponent', 'SvelteSelf', 'InlineComponent']), props = new Set();
+  const BROWSER = new Set(c.entry.browserNodes); // (lane m-reach) the compiler's row (COMPILERS)
+  const COMPONENT_TAGS = new Set(c.entry.componentTags), props = new Set();
   const seen = new Set();
   const visit = (n) => {
     if (!n || typeof n !== 'object' || seen.has(n)) return;
     seen.add(n);
     if (Array.isArray(n)) { n.forEach(visit); return; }
-    const t = n.type, named = (x) => x && ((x.type === 'Identifier' && x.name.startsWith('$effect')) || (x.type === 'MemberExpression' && named(x.object)));
+    const t = n.type, named = (x) => x && ((x.type === 'Identifier' && x.name.startsWith(c.entry.browserRune)) || (x.type === 'MemberExpression' && named(x.object)));
     // (lane p-components, design/component-handler-props.md) an `on...` attribute of a component tag is a prop: the
     // server form hands it to the child as any other prop (`Button($$renderer, { onclick: previous })`), so the importer's
     // run reads it; only a DOM element's `on...` attribute is a listener the server drops. LEAN_BREAK=component-handler-props
@@ -293,7 +293,7 @@ export function componentStyles(root, rel, text, read) {
   const key = hash(JSON.stringify([c.file, rel, text, read.side ?? null]));
   if (styleCache.has(key)) return styleCache.get(key);
   let out;
-  try { out = { css: c.entry.name === 'vue' ? vueStyles(c, root, rel, text, read) : svelteStyles(c, rel, text), compiler: `${c.entry.name}${c.version ? ' ' + c.version : ''}` }; }
+  try { out = { css: c.entry.styles(c, root, rel, text, read), compiler: `${c.entry.name}${c.version ? ' ' + c.version : ''}` }; }
   catch (e) { const at = e.span?.text ?? e.cause?.span?.text; out = { reason: e.styleReason ?? `component style compile failed (${c.entry.name}${c.version ? ' ' + c.version : ''}): ${String(e.message).split('\n')[0].slice(0, 200)}${at ? ` at \`${String(at).slice(0, 120)}\`` : ''}` }; }
   styleCache.set(key, out);
   return out;
@@ -374,7 +374,7 @@ function sideImporter(root, read) {
       if (!at || /^[a-z]+:/i.test(url)) return null;
       // relative to the loading file first (sass hands `./x` on as `x`), then a bare load as a package
       if (/^\.{0,2}\//.test(url)) return found(path.resolve(path.dirname(at), url));
-      return found(path.resolve(path.dirname(at), url)) ?? found(packagePath(base, path.dirname(at), url.replace(/^~/, ''))) ?? (broken('component-stylesheet-paths') ? null : projectPaths(path.dirname(at), url).map(found).find(Boolean) ?? null);
+      return found(path.resolve(path.dirname(at), url)) ?? found(packagePath(base, path.dirname(at), url.replace(STYLE_PACKAGE_PREFIX, ''))) ?? (broken('component-stylesheet-paths') ? null : projectPaths(path.dirname(at), url).map(found).find(Boolean) ?? null);
     },
     load(u) { const f = fileURLToPath(u), t = text(f); return t == null ? null : { contents: t, syntax: f.endsWith('.sass') ? 'indented' : f.endsWith('.css') ? 'css' : 'scss' }; },
   };

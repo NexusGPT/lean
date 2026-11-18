@@ -5,7 +5,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { clockKind, GroupClock, spentWords, loadNow, FAR_GUARD, CPU_POLL_MS, STALL_S, STALL_CPU_S } from './group-clock.mjs';
 import { killTree } from '../exec/capped.mjs';
-import { broken } from '../break.mjs'; // the one --break convention (A6)
+import { broken } from '../break.mjs'; import { RUNTIME_MESSAGES } from '../exec/runtime-messages.mjs'; // the one --break convention (A6); (lane m-reach) the runtime-message table
 const hash = text => createHash('sha256').update(text).digest('hex');
 export const taskId = (file, unit, caller = false) => hash(JSON.stringify([file, unit, caller]));
 // (lane hs-speed-units, design/hs-speed-units.md) the text JSON.stringify(value, null, 1) gives, a piece at a time: the
@@ -209,7 +209,7 @@ export async function supervise(dir, { command, args, timeoutMs, env = process.e
   // (lane m-speed, design/memory-stop.md) a worker the engine stopped at its heap limit (SIGABRT with V8's 'Allocation
   // failed - JavaScript heap out of memory'): state `memory`, so every task it left reads failed:memory, not failed:crash.
   // LEAN_BREAK=memory-stop: crash, as before
-  if (outcome.state === 'crash' && !broken('memory-stop') && outcome.signal === 'SIGABRT' && /Allocation failed - JavaScript heap out of memory/.test(err.slice(-20000))) { outcome.state = 'memory'; outcome.reason = `stopped on memory: the lean worker passed its heap limit (${(err.split('\n').find((l) => /FATAL ERROR/.test(l)) ?? '').trim().slice(0, 200)})`; }
+  if (outcome.state === 'crash' && !broken('memory-stop') && outcome.signal === 'SIGABRT' && RUNTIME_MESSAGES.heapExhausted.test(err.slice(-20000))) { outcome.state = 'memory'; outcome.reason = `stopped on memory: the lean worker passed its heap limit (${(err.split('\n').find((l) => RUNTIME_MESSAGES.fatalLine.test(l)) ?? '').trim().slice(0, 200)})`; }
   // (lane m-speed, design/memory-stop.md) the ledger worker's last words are kept: its last line naming an error (V8's
   // FATAL ERROR, an Error, lean's own `lean: ` line) and the last 4,000 characters of its stderr go into worker-exit.json,
   // and a crash's rows say the line (`crash: <line>`). The checker keeps only the last 600 characters of lean's stderr,

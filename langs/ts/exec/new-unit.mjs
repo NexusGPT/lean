@@ -32,7 +32,7 @@ import { CLOCK_EPOCH } from './record.mjs'; // (lane p-load-world) the epoch lea
 import { writeNewTest, stubbedByName, stageClock, setUnitShare, OBSERVED_INPUTS } from './new-test.mjs'; // (lane hs-newcode-load) stubbedByName: the writer's table of globals a test stubs by name, read by the reach walk (STUB_NAMES)
 import { netMode, denyNetwork, networkDenied, sandboxEntry } from './net-deny.mjs';
 import { artifactClass } from '../ci/ledger.mjs'; // (lane p-reach-load) a file is a test only when its module scope registers cases
-import { broken, breakList } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
+import { broken, breakList } from '../break.mjs'; import { RUNTIME_MESSAGES } from './runtime-messages.mjs'; import { runnerRow, linksByProperty, ASSERT_API } from './runner-table.mjs'; import { TEST_FILE_NAMES, EMIT_HELPERS } from './conventions.mjs'; // the one --break convention (A6; names in tests/break.mjs); (lane m-reach) the runtime-message table
 import { makeReach } from '../reach.mjs'; // the code a unit's run executes (unitWorld)
 import { beginRecord, addInput, inputEntry, addStop } from './behaviour.mjs'; // (lane w9ct) the behaviour record both paths write (design/w9ct-behaviour-records.md)
 import { projectConfigOf } from '../project-config.mjs'; // the tsconfig that covers a file (lane w9cr)
@@ -78,7 +78,7 @@ const compile = { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020, 
 class LoadFailure extends Error {
   constructor(error, details) { super(error?.message ?? String(error)); this.original = error; Object.assign(this, details); }
 }
-const testModule = file => /(?:^|[/\\])__tests__(?:[/\\]|$)|\.(?:spec|test)\./.test(file);
+const testModule = file => TEST_FILE_NAMES.folder.test(file) || TEST_FILE_NAMES.infix.test(file); // (lane m-reach) the conventions table
 // (lane w9ea, design/w9ea-loader-failures.md) a file the runner collects by its name: its top level registers cases. A
 // module under a test folder that no such name marks is a helper of the tests, loaded as any module a test imports
 const testFile = file => /\.(?:spec|test)\.[^/\\]*$/.test(file);
@@ -446,8 +446,8 @@ const FREE_PASSES = 12; // (lane w9cs) the free names one load may be answered, 
 // stubs by its value), so the unit runs where it threw on every input. Any other runner, or none: build-injected, ASK as
 // before. LEAN_BREAK=meta-env-runner: build-injected under vitest too
 function metaEnvOf(reading, g) {
-  if (broken('meta-env-runner') || reading?.runner !== 'vitest') return null;
-  const fixed = { MODE: 'test', DEV: true, PROD: false, SSR: reading.kind !== 'browser', BASE_URL: '/' };
+  if (broken('meta-env-runner') || !runnerRow(reading?.runner)?.metaEnv) return null;
+  const fixed = runnerRow(reading.runner).metaEnv(reading); // (lane m-reach) the runner's own import.meta.env keys
   const env = () => { try { return g.process?.env; } catch { return undefined; } };
   return new Proxy({}, {
     get: (t, k) => (typeof k !== 'string' ? undefined : Object.hasOwn(fixed, k) ? fixed[k] : env()?.[k]),
@@ -490,9 +490,9 @@ function callbackCapture(sf, src) {
 const ABSENT_PASSES = 24;
 function absentExport(error, edges, reading) {
   if (broken('absent-export')) return null;
-  const m = String(error?.message ?? '').match(/requested module ['"](.+?)['"] does not provide an export named ['"](.+?)['"]/);
+  const m = String(error?.message ?? '').match(RUNTIME_MESSAGES.absentExport);
   if (!m || !/^[A-Za-z_$][\w$]*$/.test(m[2]) || m[2] === 'default') return null;
-  const byProperty = reading?.runner === 'vitest' || (reading?.runner === 'jest' && !/experimental-vm-modules/.test(String(reading?.env?.NODE_OPTIONS ?? '')));
+  const byProperty = linksByProperty(reading?.runner, reading?.env?.NODE_OPTIONS); // (lane m-reach) the runner table's `linksByProperty`
   if (!byProperty) return null;
   const targets = new Set(edges.filter((e) => e.specifier === m[1] && e.local && !e.commonjs).map((e) => path.resolve(e.target)));
   return targets.size === 1 ? { target: [...targets][0], name: m[2] } : null;
@@ -1288,7 +1288,7 @@ async function loadCandidateMarked(file, env, options, ms, sources = new Map(), 
       throw new LoadFailure(original, { phase, environmentClass });
     }
     if (error instanceof LoadFailure) throw error;
-    const missing = error?.message?.match(/requested module ['"](.+?)['"] does not provide an export named ['"](.+?)['"]/);
+    const missing = error?.message?.match(RUNTIME_MESSAGES.absentExport);
     const link = missing && edges.find(edge => edge.specifier === missing[1]);
     if (link?.commonjs) throw new LoadFailure(error, { phase, environmentClass: 'CommonJS wrapper', link });
     throw new LoadFailure(error, { phase, ...(link ? { link: { ...link, export: missing[2] } } : { environmentClass: 'module preparation' }) });
@@ -1376,8 +1376,8 @@ export async function scriptCases({ abs, options, ms, sources, seed, runs = SCRI
 // 'Allocation failed - JavaScript heap out of memory' (the same words on Node 20.19, 22.22 and 24.22 whatever came first:
 // reached heap limit, ineffective mark-compacts, invalid table size) and the process aborts (SIGABRT). The unit ends ASK
 // under that name, never a runner's exit of the code. LEAN_BREAK=memory-stop: the exit and its last words, as before
-export const HEAP_EXHAUSTED = /Allocation failed - JavaScript heap out of memory/;
-const memoryStopOf = (signal, status, stderr) => (!broken('memory-stop') && (signal === 'SIGABRT' || status === 134) && HEAP_EXHAUSTED.test(String(stderr ?? '')) ? String(stderr).split('\n').find((l) => /FATAL ERROR/.test(l))?.trim().slice(0, 200) ?? 'JavaScript heap out of memory' : null);
+export const HEAP_EXHAUSTED = RUNTIME_MESSAGES.heapExhausted; // (lane m-reach) the runtime-message table
+const memoryStopOf = (signal, status, stderr) => (!broken('memory-stop') && (signal === 'SIGABRT' || status === 134) && HEAP_EXHAUSTED.test(String(stderr ?? '')) ? String(stderr).split('\n').find((l) => RUNTIME_MESSAGES.fatalLine.test(l))?.trim().slice(0, 200) ?? 'JavaScript heap out of memory' : null);
 export function runnerReason(child, { n, ms, seconds }) {
   if (broken('w9bb-runner-reason')) return child.stop ? 'spawnSync ' + process.execPath + ' ETIMEDOUT' : child.error?.message ?? `candidate runner exited ${child.status}: ${child.stdout}`;
   const s = child.stop;
@@ -3626,15 +3626,15 @@ export function joinWorld(a, b) {
 // (lane hs-newunit-world4) the decorators of an emitted `__decorate([d1, d2], target, ...)` call: lean's __decorate applies
 // them and keeps what the program wrote (loadReads decoratorEntry), so a package binding among them names no world value
 // the program holds. LEAN_BREAK=hs-newunit-world4-decorators: a mention as any other
-const decoratorList = (n) => decoratorList.on && ts.isArrayLiteralExpression(n) && !!n.parent && ts.isCallExpression(n.parent) && n.parent.arguments[0] === n && ts.isIdentifier(n.parent.expression) && n.parent.expression.text === '__decorate';
+const decoratorList = (n) => decoratorList.on && ts.isArrayLiteralExpression(n) && !!n.parent && ts.isCallExpression(n.parent) && n.parent.arguments[0] === n && ts.isIdentifier(n.parent.expression) && n.parent.expression.text === EMIT_HELPERS.decorate;
 Object.defineProperty(decoratorList, 'on', { get: () => !broken('hs-newunit-world4-decorators') });
 const CLASS_MATCHERS = new Set(['toThrow', 'toThrowError', 'toBeInstanceOf']);
 const classOperand = (n) => {
   if (broken('hs-newunit-world4-class-operand')) return false;
   const p = n.parent; if (!p || !ts.isCallExpression(p) || !ts.isPropertyAccessExpression(p.expression)) return false;
   const m = p.expression.name.text, at = p.arguments.indexOf(n);
-  if (CLASS_MATCHERS.has(m) || (m === 'any' && ts.isIdentifier(p.expression.expression) && p.expression.expression.text === 'expect')) return at === 0 && p.arguments.length === 1;
-  return (m === 'throws' || m === 'rejects') && at === 1;
+  if (CLASS_MATCHERS.has(m) || (m === ASSERT_API.classAny && ts.isIdentifier(p.expression.expression) && p.expression.expression.text === ASSERT_API.expectGlobal)) return at === 0 && p.arguments.length === 1;
+  return ASSERT_API.classSecond.includes(m) && at === 1;
 };
 // (lane hs-newunit-world4, design/hs-newunit-world4.md) the fake classes a class of the graph extends (`class E extends
 // UserError`, `extends pkg_1.Base` in emitted CommonJS), by their paths (`module:<pkg>.<Class>`): the engine reads the

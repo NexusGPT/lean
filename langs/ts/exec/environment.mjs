@@ -38,8 +38,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url'; // (lane m-world-restat
 import fs from 'node:fs';
 import path from 'node:path';
 import { ts, workspaceEntry } from '../common.mjs';
-import { broken } from '../break.mjs';
-import { RENDERED } from '../components.mjs'; // (m-hard-ask, design/component-render.md)
+import { broken } from '../break.mjs'; import { runnersWith } from './runner-table.mjs'; // (lane m-reach) the runner dialect table
+import { RENDERED } from '../components.mjs'; import { TEST_FILE_NAMES } from './conventions.mjs'; // (m-hard-ask, design/component-render.md); (lane m-reach) the conventions table
 import { findTests, optionsFor, walk } from './import-graph.mjs'; // (lane hs-env-kind) the import graph the observation reads: the test files that load a module
 
 // ----- the runners (harness/test_detect.py RUNNERS, RUNNER_SCRIPT, RUNNER_CONFIG) -----
@@ -770,7 +770,7 @@ const fileGlob = (base, abs) => base.matchGlobs?.find((r) => globRegex(r.glob).t
 function testsKind(abs, base) {
   if (broken('hs-test-environment-sibling')) return null;
   const name = repositoryNames.get(abs) ?? abs;
-  if (/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(name) || /(?:^|[\/])__tests__[\/]/.test(name)) return null; // a test file is read by its own rules
+  if (TEST_FILE_NAMES.suffix.test(name) || TEST_FILE_NAMES.folderInRel.test(name)) return null; // a test file is read by its own rules
   const kinds = siblingTests(abs, name).map((f) => { const d = docblockKind(f); if (d) return { kind: d, from: `docblock of ${path.basename(f)}, the module's test` }; const g = fileGlob(base, f); return g ? { kind: g.kind, from: `environmentMatchGlobs ${g.glob}, which holds ${path.basename(f)}, the module's test` } : null; });
   if (!kinds.length || kinds.some((k) => !k) || new Set(kinds.map((k) => k.kind)).size !== 1) return null;
   return kinds[0];
@@ -785,14 +785,14 @@ function testsKind(abs, base) {
 // use (ties by the kind's name): those tests are the ones that run its reads. A kind lean does not know (a custom
 // environment) is not one to choose between. The file walk is once per package folder and the search once per module
 // name in a process. LEAN_BREAK=hs-env-kind-importers: no importer is read
-const TEST_STEM = /(?:^|[._-])(?:test|tests|spec|specs)(?:[._-]|$)/i;
+const TEST_STEM = TEST_FILE_NAMES.stem; // (lane m-reach) the conventions table
 const stemTest = (rel) => TEST_STEM.test(path.basename(rel).replace(/\.(?:[cm]?[jt]sx?)$/, ''));
 const walks = new Map(), loadedKinds = new Map();
 export const importerCounts = { walks: 0, searches: 0 }; // the walks and searches made in this process
 function importersKind(abs, base, root, ownText) {
   if (broken('hs-env-kind-importers')) return null;
   const name = repositoryNames.get(abs) ?? abs;
-  if (/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(name) || /(?:^|[\/])__tests__[\/]/.test(name) || stemTest(name)) return null; // a test file is read by its own rules
+  if (TEST_FILE_NAMES.suffix.test(name) || TEST_FILE_NAMES.folderInRel.test(name) || stemTest(name)) return null; // a test file is read by its own rules
   const key = `${base.dir ?? ''}\0${base.kind}\0${name}`;
   if (loadedKinds.has(key)) return loadedKinds.get(key);
   let out = null;
@@ -1102,7 +1102,7 @@ export function environmentRows(envs) {
 export function jestModuleKind(file) {
   if (broken('jest-module-kind')) return { kind: 'commonjs', why: 'not read (jest-module-kind off)' };
   let vm = null;
-  for (const d of ancestors(file)) { const m = path.join(d, 'package.json'); if (!isFile(m)) continue; const cs = commandsAt(m).filter((c) => c.runner === 'jest'); if (cs.length) { vm = cs[0].flags.includes('--experimental-vm-modules') ? m : false; break; } if (WORKSPACE_ROOT(d)) break; }
+  for (const d of ancestors(file)) { const m = path.join(d, 'package.json'); if (!isFile(m)) continue; const [er, erow] = runnersWith('esmFlag')[0]; const cs = commandsAt(m).filter((c) => c.runner === er); if (cs.length) { vm = cs[0].flags.includes(erow.esmFlag) ? m : false; break; } if (WORKSPACE_ROOT(d)) break; }
   if (!vm) return { kind: 'commonjs', why: vm === false ? 'the jest command runs no --experimental-vm-modules' : 'no jest command found' };
   const ext = path.extname(file);
   if (ext === '.cjs') return { kind: 'commonjs', why: '.cjs' };

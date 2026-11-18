@@ -18,7 +18,7 @@ import realFs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { drawOf, drawnString, nodeError, worldPromise, nodeCallback, listOf, methodOf, entries, worldError, bytesOf } from './common.mjs';
 import { resolveIn } from './path.mjs';
-import { broken } from '../../break.mjs';
+import { broken } from '../../break.mjs'; import { ROOT_MARKERS } from '../conventions.mjs';
 
 const P = nodePath.posix;
 const ROOTS = ['/', '/app', '/tmp', '/home', '/home/lean'];
@@ -40,8 +40,8 @@ const OWN_BYTES = 4 * 1024 * 1024;
 export function projectRootOf(file) {
   let top = null;
   for (let d = nodePath.dirname(nodePath.resolve(file)); ; ) {
-    if (realFs.existsSync(nodePath.join(d, '.git'))) return d; // the repository's checkout
-    if (realFs.existsSync(nodePath.join(d, 'package.json'))) top = d; // else the outermost manifest's folder (a copy without .git)
+    if (realFs.existsSync(nodePath.join(d, ROOT_MARKERS.checkout))) return d; // the repository's checkout
+    if (realFs.existsSync(nodePath.join(d, ROOT_MARKERS.manifest))) top = d; // else the outermost manifest's folder (a copy without .git)
     const up = nodePath.dirname(d); if (up === d) break; d = up;
   }
   return top;
@@ -52,8 +52,8 @@ function projectFile(env, p) {
   const rel = nodePath.relative(root, p);
   if (!rel || rel.startsWith('..') || nodePath.isAbsolute(rel)) return null;
   const parts = rel.split(nodePath.sep);
-  if (parts.includes('.git')) return null;
-  const installed = parts.includes('node_modules');
+  if (parts.includes(ROOT_MARKERS.checkout)) return null;
+  const installed = parts.includes(ROOT_MARKERS.install);
   const mtime = 1700000000000 + Math.floor(drawOf(env, `fs:${p}:mtime`) * 1e9); // the checkout's clock, which no tree states
   try {
     const real = realFs.realpathSync(p), up = nodePath.relative(realOf(root), real);

@@ -35,6 +35,9 @@ export const TOOLS = [
   ['browser globals', /^(?:window|document|navigator|localStorage|sessionStorage|HTMLElement|customElements|location)$/],
   ['node globals', /^(?:process|Buffer|__dirname|__filename|global|globalThis|require|module)$/],
   ['go', /\bgo (?:test|build|mod)\b|go\.mod\b/], ['cargo/rust', /\bcargo\b|\brustc\b/i], ['git', /\bgit\b/i],
+  // (lane m-reach, 18 Nov: the g5 audit's four tools the counter did not see) the runners qunit and jasmine, the Flow type
+  // dialect, and the V8 engine's own stop words
+  ['qunit', /\bqunit\b/i], ['jasmine', /\bjasmine\b/i], ['flow', /@(?:\(\?:no\)\?)?flow\b|^flow$/], ['v8 messages', /heap out of memory|FATAL ERROR|Cannot read properties of|Cannot create property|is not a \(function\|constructor\)|does not provide an export named/],
 ];
 
 export function sources(root = here) {
