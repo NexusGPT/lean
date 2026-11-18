@@ -1,4 +1,4 @@
-# built-output: a file a build wrote is an artefact (lane m-built-output, 18 Nov)
+# built-output: a file a build wrote is an artefact, and a run always leaves its rows (lane m-built-output, 18 Nov)
 
 ## What was missing
 Reading set R (design/…, lane m-host-module out/set-r) showed one cause new to the 447: a pull request that commits its
@@ -26,6 +26,14 @@ assets. lean read each as source.
 2. **One row, no units** (ci/ledger.mjs routeChanges, ledgerRows; pr.mjs changedFiles). A built file is not parsed for
    units, not read into a program and not linted. Every edit of it routes to `artifact`, reason `built-output`, and the
    ledger groups them into one row per file.
+3. **The run leaves its rows** (pr.mjs `--kill-at <s>`, ci/supervise.mjs). The caller names the second, on the budget's
+   clock, at which it kills the run. The worker's deadline then falls a reserve before it: 30 s, plus 30 ms per task to
+   reconcile (6,000 tasks took 100 s). So the supervisor stops the worker and writes every row and the report, whatever
+   phase the worker is in.
+4. **The rows say where the intake stood** (pr.mjs noteProgress, ci/supervise.mjs reconcileTasks). The worker writes
+   its phase and the file it reads to the run's progress.json. The rows of tasks it never began read "not started: the
+   worker was stopped (…); the worker was in its lint phase, reading <file>".
+
 ## What the checker reads (its reader ships in the same batch)
 - **A new class word on the ledger's files and edits:** `built-output`. A new row kind from lean:
   `decision: 'artifact'`, `coverage: 'artifact:built-output'`, `reason: 'built-output'`, one row per built file, `unit`
@@ -35,11 +43,24 @@ assets. lean read each as source.
   - A Relation rule for built output (for example: the file is the build's output of sources the pull request also
     changes) is the checker's to write. Without one the file reads "no relation rule for this file kind", as other
     artefacts do. It no longer stops the run.
+- **A new pr.mjs option,** `--kill-at <seconds>`. The harness (instruments_lean.py pr_command) should pass its kill:
+  `--kill-at <timeout>`, the same number it hands common.run_bounded. Without it, nothing changes.
+- **New reason words** on the rows of a run its supervisor stopped: "; the worker was in its <phase> phase[, reading
+  <file>]".
+- **A new file** in the run folder: progress.json.
+
 ## Switches and test
-- Switch: `LEAN_BREAK=built-output`.
-- Test: `node tests/built-output.mjs`: (a) a small source change beside a bundle of 6,000 functions: one artifact row for the bundle, the source unit runs, the run reports; (b) a minified asset; (c) a long hand-written file keeps its unit rows. On a3b6ff497c the run is killed with no report.
+- Switches: `LEAN_BREAK=built-output`, `LEAN_BREAK=kill-at`, `LEAN_BREAK=intake-named`.
+- Test: `node tests/built-output.mjs`, 7 checks:
+  - (a) a small source change beside a bundle of 6,000 functions: one artifact row for the bundle; the source unit runs;
+    the run reports;
+  - (b) a minified asset;
+  - (c) a long hand-written file (1,500 functions, one long string line) keeps its unit rows;
+  - (d) a run its caller kills at 240 s during the intake writes its report, and its rows name the phase.
+- On a3b6ff497c all 7 fail: the runs are killed with no report.
 
 ## Limits
-- A single file's lint is not cut in its middle, and a run its caller kills in the intake still writes no report (the next commit).
+- A single file's lint is not cut in its middle. A hand-written file whose own lint passes the kill leaves the rows of a
+  stopped worker, which --kill-at now writes, but its units do not run.
 - A bundle that is not minified (one function per line, as some builds write) is not taken. It is read as source, as
   before; on the 447, three.js's committed build is one such file.

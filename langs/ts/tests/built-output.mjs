@@ -1,15 +1,17 @@
 #!/usr/bin/env node
-// (lane m-built-output, design/built-output.md) built output is an artefact.
+// (lane m-built-output, design/built-output.md) built output is an artefact, and a run always leaves its rows.
 //   node tests/built-output.mjs            the checks pass
-//   node tests/built-output.mjs --break    LEAN_BREAK=built-output: red, exit 1
+//   node tests/built-output.mjs --break    LEAN_BREAK=built-output,kill-at,intake-named: red, exit 1
 // A pull request (a repository of two commits written here) changes one small source function, a bundle of thousands of
 // functions on long lines, a minified asset and a long hand-written file:
 //   (a) the bundle is one artifact row (artifact:built-output) and no unit row; the source unit runs and the run reports;
 //   (b) the minified asset likewise;
 //   (c) the long hand-written file (thousands of lines, some long string lines) keeps its unit rows;
+//   (d) a run whose caller kills it during the intake (--kill-at; the bundle read as source under LEAN_BREAK=built-output,
+//       so the intake runs past the kill) still leaves its report, and its rows name where the intake stood.
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { spawnSync } from 'node:child_process'; import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url)); const BREAK = process.argv.includes('--break');
-const breaks = BREAK ? ['built-output'] : [];
+const breaks = BREAK ? ['built-output', 'kill-at', 'intake-named'] : [];
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-built-output-'));
 let failed = 0, all = 0;
 const ok = (c, m) => { all++; if (!c) { failed++; console.log(`FAIL ${m}`); } };
@@ -43,6 +45,12 @@ try {
   ok(!!appRow && !/^skipped|^failed/.test(appRow.coverage ?? '') && !!appRow.verdict, `(a) the source unit clampTo runs and has a verdict (${appRow?.verdict} ${appRow?.coverage})`);
   ok(assetRows.length === 1 && assetRows[0].coverage === 'artifact:built-output', `(b) the minified asset is one artifact:built-output row (rows ${assetRows.length})`);
   ok(longRows.some((x) => x.unit === 'g7') && !longRows.some((x) => /built-output/.test(x.coverage ?? '')), `(c) the long hand-written file keeps its unit rows (g7: ${longRows.find((x) => x.unit === 'g7')?.coverage})`);
+  // (d): the bundle read as source (LEAN_BREAK=built-output): its intake (the ledger, then the lint of 6,000 functions on
+  // long lines) runs past the caller's kill at 420 s of wall; with --kill-at the run stops its worker before, and reports
+  const d = pr('killed', ['--kill-at', '420'], { LEAN_BREAK: 'built-output' }, 420000);
+  ok(!!d.report, `(d) a run its caller kills at 420 s during the intake still writes its report (exit ${d.r.status}, signal ${d.r.signal}, ${d.s} s)`);
+  const named = (d.report?.rows ?? []).filter((x) => /the worker was in its [\w-]+ phase/.test(x.reason ?? ''));
+  ok(named.length > 0, `(d) its rows name where the intake stood (${named.length} rows; e.g. ${String(named[0]?.reason ?? (d.report?.rows ?? [])[0]?.reason).slice(0, 160)})`);
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 if (failed) { console.log(`built-output: ${failed} of ${all} check(s) failed`); process.exit(1); }
 console.log(`built-output: ${all} checks pass`);
