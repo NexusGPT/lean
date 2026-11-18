@@ -1,11 +1,11 @@
 {
- "why": "lane q-runner (design/held-undeclared.md). An added module imports `host-fork`, a specifier no manifest declares and no install holds, which the runner maps to a repository file through a plugin's alias (lean reads no plugin's call): lean's loader links it as a handle (kind undeclared), so the cases' outcomes are those with the handle in place, and the runner loads the real file, which throws at evaluation (react's renderer forks: 'This module must be shimmed by a specific renderer'; immich's `$lib/` alias: a load that calls a bare mock). The writer's test and the module test now mock it as lean held it (vi.mock with lean's handle); the config text names it, so runner-lacks does not. LEAN_BREAK=held-undeclared: unmocked.",
+ "why": "lane q-runner (design/held-undeclared.md). An added module imports `host-fork`, a specifier no manifest declares and no install holds, which the runner maps to a repository file through a plugin's alias (lean reads no plugin's call): lean's loader links it as a handle (kind undeclared), so the cases' outcomes are those with the handle in place, and the runner loads the real file, which throws at evaluation (react's renderer forks: 'This module must be shimmed by a specific renderer'; immich's `$lib/` alias: a load that calls a bare mock). The writer's test and the module test now mock it as lean held it (vi.mock with lean's handle); the config text names it, so runner-lacks does not. LEAN_BREAK=held-undeclared: unmocked. The module row (m-merge-lean, 18 Nov): since 1d04a0e5e2 (design/run-held-standins.md, LEAN_BREAK=held-asked-only) a written test stands in for a held module only when its load fails in the runner or the load asked something of it; the module test's load asks nothing of host-fork and the pair holds no install that shows it lacking, so its text holds no mock of it (before that rule it held one).",
  "prOnly": true,
  "pr": {
   "project": "tsconfig.json",
   "rows": [
    { "file": "price.ts", "unit": "price", "verdict": "NEW", "records": [ { "kind": "new:proposed-test", "dialect": "vitest", "textHas": [ "vi.mock(\"host-fork\", () => {", "import { price } from './price';" ] } ] },
-   { "file": "price.ts", "unit": "(module)", "verdict": "NEW", "records": [ { "kind": "new:proposed-test", "dialect": "vitest", "textHas": [ "vi.mock(\"host-fork\", () => {" ] } ] }
+   { "file": "price.ts", "unit": "(module)", "verdict": "NEW", "records": [ { "kind": "new:proposed-test", "dialect": "vitest", "textLacks": [ "vi.mock(\"host-fork\"" ] } ] }
   ]
  }
 }
