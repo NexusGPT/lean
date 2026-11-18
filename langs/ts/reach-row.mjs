@@ -16,7 +16,10 @@ export function reachOf(row, mapLine = null) {
   const st = bound.search?.statements ?? bound.reach; // the search's count, or the module unit's (exec/run.mjs runModuleUnit)
   if (!st) return { measured: false, why: bound.search ? `the search ran with no statement targets (${bound.search.stop ?? 'no stop named'})` : 'lane B made no search record' };
   const all = (st.notReached ?? []).map((x) => ({ ...x, line: mapLine ? mapLine(x.side, x.line) : x.line }));
-  return { targets: Number(st.targets) || 0, reached: Number(st.reached) || 0, ...(st.notReached ? { notReached: all.slice(0, LISTED) } : {}), ...(all.length > LISTED ? { moreNotReached: all.length - LISTED } : {}), ...(bound.unreached ? { noRun: true } : {}) };
+  // (m-hard-ask) the statements an input completed, named as the ones not reached are (side, line through mapLine), capped
+  // alike with a count of the rest. LEAN_BREAK=reach-completed: counts alone, as before
+  const done = broken('reach-completed') || !Array.isArray(st.completed) ? null : st.completed.map((x) => ({ side: x.side, line: mapLine ? mapLine(x.side, x.line) : x.line }));
+  return { targets: Number(st.targets) || 0, reached: Number(st.reached) || 0, ...(done ? { completed: done.slice(0, LISTED) } : {}), ...(done && done.length > LISTED ? { moreCompleted: done.length - LISTED } : {}), ...(st.notReached ? { notReached: all.slice(0, LISTED) } : {}), ...(all.length > LISTED ? { moreNotReached: all.length - LISTED } : {}), ...(bound.unreached ? { noRun: true } : {}) };
 }
 
 // reachRule(row, { component }): a PASS-bounded row whose reach record does not cover every changed statement is ASK
@@ -35,6 +38,7 @@ export function reachRule(row, { component = false } = {}) {
   // unit (a changed line outside its text, a separator after it, the export word), so no run is owed. The row is decided
   // by that syntax comparison, as an emit byte-equal on both sides is: PASS-typed. LEAN_BREAK=no-run-change: ASK, as before
   if (!(r.targets > 0) && r.measured !== false && row.certificate?.unitRunEqual === true && !broken('no-run-change')) {
+    if (!broken('reach-completed')) { row.before = row.verdict; row.reachCase = 'no-run-change'; } // (m-hard-ask) the verdict before, and the case
     row.verdict = 'PASS-typed';
     row.reason = 'no executable change: the unit\'s own text, comments, whitespace and its export word dropped, is equal on both sides' + (row.reason ? `; ${row.reason}` : '');
     return row;
@@ -45,6 +49,10 @@ export function reachRule(row, { component = false } = {}) {
     : r.reached < r.targets ? `${r.reached} of ${r.targets} changed statement(s) completed on an input${lines ? `; not reached: ${lines}` : ''}`
     : null;
   if (!why) return row;
+  // (m-hard-ask) the verdict before reachRule and which of its cases applied: `unmeasured` (lane B made no count),
+  // `no-targets` (the change holds no statement lane B marks), `not-all-reached` (some target no input completed).
+  // LEAN_BREAK=reach-completed: neither field, as before
+  if (!broken('reach-completed')) { row.before = row.verdict; row.reachCase = r.measured === false ? 'unmeasured' : !(r.targets > 0) ? 'no-targets' : 'not-all-reached'; }
   row.verdict = 'ASK';
   row.reason = `changed code the runs never reached: ${why}${component ? ' (the server render and the render run no browser path)' : ''}` + (row.reason ? `; ${row.reason}` : '');
   return row;

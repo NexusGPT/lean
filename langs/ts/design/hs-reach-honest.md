@@ -56,3 +56,19 @@ throwIfInfiniteUpdateLoopDetected 0 of 10, n8n#42766 unwrapSentinels 0 of 6, thr
 react#35945 createReactNoop's module 9 of 209). `targets 0`: 0 rows. No count made: 0 rows. So decision 5's two cases
 have no instance on this set: both are held as ASK as built, and the checker's detail (`no statement`, `not counted`)
 names any later one. 19 of 53 (36 %) of the set's "same" results say nothing of the change.
+
+## The completed statements, the verdict before, and what a target is not (m-hard-ask, 18 Nov)
+
+- The reach cell (reach-row.mjs reachOf) names the changed statements an input completed, `completed: [{side, line}]`,
+  beside the ones not reached. The lines are the same kind as `notReached` (through mapLine for a component), capped alike
+  (24), and the rest counted (`moreCompleted`). Lane B records them where it records the ones not reached
+  (exec/run.mjs: the search's statements, the draws', the late phase's, a module unit's marks).
+- A row reachRule changes keeps its verdict before (`before: 'PASS-bounded'`) and the case that applied (`reachCase`):
+  `no-run-change` (made PASS-typed: the unit's runtime text is equal on both sides), `unmeasured` (lane B made no count),
+  `no-targets` (the change holds no statement lane B marks), `not-all-reached` (some target no input completed).
+  No verdict changes.
+- What a target is NOT: lane B marks statements. A parameter default, a class field's initializer and a concise arrow
+  body are expressions, not statements, so no input "completes" them, and a change made only of them has no target
+  (`no-targets`). A statement in neither `completed` nor `notReached` was never a target.
+- LEAN_BREAK=reach-completed: counts alone and no `before` or `reachCase`, as before. Test: tests/reach-completed.mjs.
+
