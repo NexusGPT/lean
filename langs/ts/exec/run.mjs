@@ -1984,6 +1984,15 @@ function outerUse(sf) {
 
 // an error raised after the unit returned (a fire-and-forget promise, a timer): recorded as an observation, never a crash
 const lateErrors = [];
+// (lane m-merge-lean, design/late-errors-kept.md) how many late errors a run keeps: the first LATE_ERRORS_KEPT in their order,
+// each in full as before, and one line counting the rest ("and N more late errors of this run, not kept"); the same for the
+// errors after a unit's run and for those between a pull request's units. A unit that fires many promises it never awaits
+// (30,000 failing fetches) kept every one, wrote each to stderr (17 MB), and its caller's buffer never held the verdict.
+// The first few name the kind of failure; the count says how many there were. LEAN_BREAK=late-errors-kept: every one, as before
+export const LATE_ERRORS_KEPT = 8;
+const lateKeep = { during: 0, after: 0, tasks: 0 }; // the late errors counted past the bound, per bucket
+const keepLate = (list, bucket) => { if (broken('late-errors-kept') || list.length < LATE_ERRORS_KEPT) return true; lateKeep[bucket]++; return false; };
+const notKept = (bucket) => { const n = lateKeep[bucket]; lateKeep[bucket] = 0; return n ? [`and ${n} more late error${n === 1 ? '' : 's'} of this run, not kept`] : []; };
 // A side's import graph is compiled once, outside any input's bound (the lead, 2026-11-04; tests/lead-cold-load.mjs). The
 // first load of a file pays compileWithSites for every module it imports (siteCompiles memoises them): 4 to 6 s on a
 // large graph, which input 0's bound (ms) charged to the module's own evaluation and reported as a timeout no later
@@ -2004,7 +2013,7 @@ async function warmCompile(side, root) {
   try { box.load(side.file); } catch { /* the timed load reports what the module does; the warm load only compiles */ }
   await new Promise((r) => setImmediate(r));
   await new Promise((r) => setImmediate(r));
-  lateErrors.length = 0;
+  lateErrors.length = 0; lateKeep.during = 0;
   const paid = { ms: Date.now() - t0, files: siteCompiles.size - before };
   coldLoads.set(key, paid);
   return paid;
@@ -2015,14 +2024,14 @@ async function warmCompile(side, root) {
 // (an importer, the command's own load) exits as before. LEAN_BREAK=late-after-run: exit 1, as before
 let unitsRan = 0;
 const afterRunErrors = [];
-export const takeAfterRunErrors = () => afterRunErrors.splice(0);
+export const takeAfterRunErrors = () => [...afterRunErrors.splice(0), ...notKept('after')];
 let runsInFlight = 0; // unit runs in this process (runPairInProcess): an error that escapes one of them is the unit's
 // (lane r3-ledger-late, design/late-after-run.md "Between units") a process that hosts a pull request's unit tasks (pr.mjs's
 // ledger worker): an error that escapes outside every unit run is kept for the row the worker saves next, never the
 // worker's death (its death turned every row not yet saved into failed:crash). LEAN_BREAK=ledger-late: exit 1, as before
 export const hostTasks = { on: false, errors: [] };
-export const takeTaskErrors = () => hostTasks.errors.splice(0);
-const lateHook = (kind) => (e) => { if (runsInFlight > 0) { lateErrors.push(String(e && e.message || e)); return; } if (hostTasks.on && !broken('ledger-late')) { const m = `${kind} while the worker held the pull request's units: ${e && e.stack ? String(e.stack).split('\n').slice(0, 3).join(' | ') : String(e)}`.slice(0, 400); hostTasks.errors.push(m); process.stderr.write(`lean: ${m} (kept for the next row)\n`); return; } if (unitsRan > 0 && !broken('late-after-run')) { const m = `${kind} after the unit's run: ${e && e.stack ? String(e.stack).split('\n').slice(0, 3).join(' | ') : String(e)}`.slice(0, 400); afterRunErrors.push(m); process.stderr.write(`lean: ${m} (kept as the unit's late error)\n`); return; } process.stderr.write(`lean: ${kind} outside a unit run: ${e && e.stack ? e.stack : String(e)}\n`); process.exit(1); }; // outside a run the error is the importing script's own: printed, exit 1, never swallowed
+export const takeTaskErrors = () => [...hostTasks.errors.splice(0), ...notKept('tasks')];
+const lateHook = (kind) => (e) => { if (runsInFlight > 0) { if (keepLate(lateErrors, 'during')) lateErrors.push(String(e && e.message || e)); return; } if (hostTasks.on && !broken('ledger-late')) { const m = `${kind} while the worker held the pull request's units: ${e && e.stack ? String(e.stack).split('\n').slice(0, 3).join(' | ') : String(e)}`.slice(0, 400); if (keepLate(hostTasks.errors, 'tasks')) { hostTasks.errors.push(m); process.stderr.write(`lean: ${m} (kept for the next row)\n`); } return; } if (unitsRan > 0 && !broken('late-after-run')) { const m = `${kind} after the unit's run: ${e && e.stack ? String(e.stack).split('\n').slice(0, 3).join(' | ') : String(e)}`.slice(0, 400); if (keepLate(afterRunErrors, 'after')) { afterRunErrors.push(m); process.stderr.write(`lean: ${m} (kept as the unit's late error)\n`); } return; } process.stderr.write(`lean: ${kind} outside a unit run: ${e && e.stack ? e.stack : String(e)}\n`); process.exit(1); }; // outside a run the error is the importing script's own: printed, exit 1, never swallowed
 if (!globalThis.__leanLateHooks) { globalThis.__leanLateHooks = true; process.on('unhandledRejection', lateHook('unhandled rejection')); process.on('uncaughtException', lateHook('uncaught exception')); }
 export async function observe(side, spec, args, ms) {
   try { return await observeWindow(side, spec, args, ms); }
@@ -2089,7 +2098,7 @@ async function observeWindow(side, spec, args, ms) {
   if (env.siteState) { env.siteState.completed = null; env.siteState.fault = null; }
   openEscapes(env); // every function first rendered from here to the drives is driven at the end (driveWindow)
   let outcome, outcomeValue, hasOutcome = false, returnedPromise = null, thrownValue;
-  lateErrors.length = 0;
+  lateErrors.length = 0; lateKeep.during = 0;
   env.worldRefused = false; // (lane hs-load-rest2) set when the world refused an answer past the deadline of the work lane B waited on (fake.mjs worldDeadline)
   try {
     const memoBefore = (env.memoSlots ?? []).slice(); // (lane m-tail-proof, design/memo-slots.md) the purity check's second render recomputes each memo as the first did: it starts from the memo slots the first started from
@@ -2147,7 +2156,7 @@ async function observeWindow(side, spec, args, ms) {
   // drain microtasks so pending work settles
   await new Promise((r) => setImmediate(r));
   await new Promise((r) => setImmediate(r)); // let a fire-and-forget continuation fail now rather than during the next side
-  for (const m of lateErrors.splice(0)) env.record('late-error', 'process', [m.slice(0, 200)]);
+  for (const m of [...lateErrors.splice(0), ...notKept('during')]) env.record('late-error', 'process', [m.slice(0, 200)]);
   // the receiver's own state after the call: every field of `this` the run touched, rendered (a typed field such as a
   // Map or a counter is a real value, so a change to it is seen here, not on the trace)
   const receiver = {};
@@ -2888,7 +2897,7 @@ async function observeModule(side, i, seed, ms, root) {
   const marks = []; let bindings = null;
   env.siteState.enter = (f, index, b) => { if (f !== side.file) return; marks.push({ index, trace: env.trace.length, pending: env.pending.length }); if (b) bindings = b; };
   let outcome, exportsObj = null;
-  lateErrors.length = 0;
+  lateErrors.length = 0; lateKeep.during = 0;
   // (lane hs-new-code, design/hs-new-code.md) the load keeps a top-level throw of the unit's own module on the environment
   // (env.loadThrew, lane w9ep keepThrow) and returns the bindings it reached: the evaluation's outcome is that throw.
   // LEAN_BREAK=hs-module-throw: the kept throw unread, every such evaluation 'evaluated'
@@ -2902,7 +2911,7 @@ async function observeModule(side, i, seed, ms, root) {
   }
   await new Promise((r) => setImmediate(r));
   await new Promise((r) => setImmediate(r)); // a load-time continuation settles (or fails) now, inside this side
-  for (const m of lateErrors.splice(0)) env.record('late-error', 'process', [m.slice(0, 200)]);
+  for (const m of [...lateErrors.splice(0), ...notKept('during')]) env.record('late-error', 'process', [m.slice(0, 200)]);
   const trace = env.trace.slice(), pending = env.pending.map(({ id, ...rest }) => rest); // a timer id is an arm counter, not an observation
   const read = (get) => { try { return render(get()); } catch { return { $uninitialized: true }; } };
   const getters = bindings ? bindings() : {};
