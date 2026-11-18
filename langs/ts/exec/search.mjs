@@ -858,6 +858,14 @@ export function meetTable(sf, spans) {
         for (const [side, sign] of [[n.left, 1], [n.right, -1]]) { const e = unparen(side); if (ts.isBinaryExpression(e) && [ts.SyntaxKind.PlusToken, ts.SyntaxKind.MinusToken].includes(e.operatorToken.kind)) { ops.push({ node: e.left, sign }); ops.push({ node: e.right, sign: e.operatorToken.kind === ts.SyntaxKind.MinusToken ? -sign : sign }); } else ops.push({ node: side, sign }); }
         out.push({ k: out.length, key: keyOf(n), kind: 'bound', operands: ops.map((o) => ({ key: keyOf(o.node), sign: o.sign })) });
       }
+      // (lane m-reach, design/m-reach-class-meets.md) a class test `x instanceof C` whose two sides are names: the probe
+      // `state.mr` (run.mjs) is handed both before the test runs, and a handle that is no object of the class meets it
+      // (classPairOf). The test's own text stays whole (instances.mjs reads it). LEAN_BREAK=m-reach-class-meets: none
+      if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword && ts.isIdentifier(unparen(n.left)) && ts.isIdentifier(unparen(n.right)) && !broken('m-reach-class-meets')) out.push({ k: out.length, key: keyOf(n), kind: 'class' });
+      // (lane m-reach, design/m-reach-absent-members.md) a member a compare or a switch reads (`o.k === X`, `switch (o.k)`):
+      // its receiver held as an argument's is (`state.mk`), so a plain input object that lacks the member takes the value the
+      // compare met (run.mjs absentMeetChanges). LEAN_BREAK=m-reach-absent-members: none
+      if (!broken('m-reach-absent-members') && !broken('hs-meet-callees')) { const sides = ts.isBinaryExpression(n) && MEET_OPS.has(n.operatorToken.kind) ? [n.left, n.right] : ts.isSwitchStatement(n) ? [n.expression] : []; for (const x of sides) { const a = unparen(x); if (ts.isPropertyAccessExpression(a) && !a.questionDotToken && ts.isIdentifier(a.name) && (ts.isIdentifier(a.expression) || ts.isPropertyAccessExpression(a.expression)) && !out.some((y) => y.key === keyOf(a.expression))) out.push({ k: out.length, key: keyOf(a.expression), kind: 'held', name: a.name.text }); } }
       if ((ts.isCallExpression(n) || ts.isNewExpression(n)) && !broken('hs-meet-callees')) for (const a0 of n.arguments ?? []) { const a = unparen(a0); if (ts.isPropertyAccessExpression(a) && !a.questionDotToken && ts.isIdentifier(a.name) && (ts.isIdentifier(a.expression) || ts.isPropertyAccessExpression(a.expression)) && !out.some((x) => x.key === keyOf(a.expression))) out.push({ k: out.length, key: keyOf(a.expression), kind: 'held', name: a.name.text }); } // (lane hs-meet-callees) an argument `o.k`: its receiver held (`state.mk`), so a list it lacks or holds empty is found among the inputs (run.mjs inputPathsOf)
       // (lane hs-planted-reach, design/hs-planted-reach.md) a switch: each case is a strict compare of the discriminant with
       // the case's value, and a case's value is often a name (`case RGBAFormat:`, `case Kind.Text:`) whose value only the
@@ -1067,6 +1075,7 @@ export function meetMarks(sites, abs, stateName) {
       if (e.kind === 'lookup' && ts.isCallExpression(o) && ts.isPropertyAccessExpression(o.expression) && inChain(o.expression.expression)) return n;
       if (e.kind === 'bound' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('rl', e.k, n.left), n.operatorToken, call('rr', e.k, n.right));
       if (e.kind === 'compare' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('ml', e.k, n.left), n.operatorToken, call('m', e.k, n.right));
+      if (e.kind === 'class' && ts.isBinaryExpression(n)) return f.createParenthesizedExpression(f.createCommaListExpression([f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(stateName), 'mr'), undefined, [f.createStringLiteral(abs), f.createNumericLiteral(e.k), n.left, n.right]), n])); // (lane m-reach) a class test: its two names to the probe, then the test, whole
       if (e.kind === 'absorb' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('mz', e.k, n.left), n.operatorToken, call('mz', e.k, n.right));
       if (e.kind === 'flag' && ts.isBinaryExpression(n)) return call('fe', e.k, f.updateBinaryExpression(n, call('fl', e.k, n.left), n.operatorToken, call('fr', e.k, n.right))); // (p-reach-guards, design/flag-meets.md) a flag test: its operands, then its result
       if (e.kind === 'switch' && ts.isSwitchStatement(n)) { let c = 0; const clauses = n.caseBlock.clauses.map((cl) => (ts.isCaseClause(cl) && c++ < SWITCH_CASES ? f.updateCaseClause(cl, call('mc', e.k, cl.expression), cl.statements) : cl)); return f.updateSwitchStatement(n, call('ms', e.k, n.expression), f.updateCaseBlock(n.caseBlock, clauses)); } // (lane hs-planted-reach) a switch's discriminant held, each case's value recorded against it
@@ -1144,6 +1153,26 @@ export function boundaryPairsOf(l, r, ops) {
   return out;
 }
 export const MEET_TIER = -1;
+// (lane m-reach, design/m-reach-repeat.md) the climbs in a row a search makes that reach no place their entry did not (run.mjs
+// placesOf): a loop's next turn, a recursion's next level, a text one occurrence longer. A world list holds at most three
+// elements, so two repetitions let a climb answer each; past them the tries go to the other changes and entries.
+// LEAN_BREAK=m-reach-repeat: every such climb is made, as before
+export const REPEAT_CLIMBS = 2;
+// (lane m-reach, design/m-reach-class-meets.md) a class test the run evaluated false on a handle of the world (an input the
+// draw made a handle, or an answer): the handle may be an object of that class, as the program's own test asks. The pair
+// names the handle's path and the class by its name; classMeetChanges makes the change `proto:<name>` at that path
+// (fake.mjs: the handle's prototype is the class's, every member it reads stays the world's answer)
+export function classPairOf(held, C) {
+  if (broken('m-reach-class-meets') || !isHandle(held) || typeof C !== 'function' || C.__isFake || !C.name || !/^[A-Za-z_$][\w$]*$/.test(C.name) || !C.prototype || typeof C.prototype !== 'object') return null;
+  let is = false; try { is = held instanceof C; } catch { return null; }
+  return is ? null : { a: undefined, at: String(held.__fakePath), bs: [], cls: C.name };
+}
+export function classMeetChanges(pairs) {
+  if (broken('m-reach-class-meets') || !pairs?.length) return [];
+  const out = [];
+  for (const m of pairs) if (m.cls && typeof m.at === 'string' && out.length < CLASS_PER_RUN && !out.some((c) => c.at[1] === m.at && c.value === `proto:${m.cls}`)) out.push({ at: ['world', m.at], op: 'world-kind', value: `proto:${m.cls}`, tier: MEET_TIER, meet: true });
+  return out;
+}
 export const SWITCH_CASES = 16; // (lane hs-planted-reach) a switch's cases recorded as meets at most
 const MEET_PER_LEAF = 4;
 export function meetValues(meets, v, world = false) { // world: a leaf of the world's answers, where a key of a lookup may also take the argument
@@ -2207,11 +2236,11 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
     if (shared) for (const h of r.hits ?? []) shared.seen.add(h);
     if (!moved) { const n = (e.still.get(o.leaf) ?? 0) + 1; e.still.set(o.leaf, n); if (n >= 2) e.inert.add(o.leaf); }
     const fresh = [...r.hits].filter((h) => T.has(h) && !reached.has(h));
-    if (!fresh.length && (o.c.unblock ? r.further : o.c.climb || (o.c.meet && r.deeper)) && keep) { stack.push({ recipe, base: hitKey(r.hits), hits: new Set(r.hits), ops: null, root: e.root }); continue; } // (lane hs-reach-joint) a change marked `climb` (an own-methods instance: its methods' answers are leaves its own run first consumed) is climbed once, whatever it reached; (lane w9bm) an unblock change that took the run further is climbed: the gates past the answer that stopped it come next; (lane hs-meet-callees) so is a meet change that ran more statements than its entry (a gate past which the run had thrown, met: what is past it comes next; never a meet that returns early)
+    if (!fresh.length && (o.c.unblock ? r.further : o.c.climb || (o.c.meet && r.deeper)) && keep) { const idle = r.places && e.places && ![...r.places].some((p) => !e.places.has(p)) && !broken('m-reach-repeat') ? (e.idle ?? 0) + 1 : 0; if (idle <= REPEAT_CLIMBS) stack.push({ recipe, base: hitKey(r.hits), hits: new Set(r.hits), ops: null, root: e.root, idle, places: r.places }); continue; } // (lane hs-reach-joint) a change marked `climb` (an own-methods instance: its methods' answers are leaves its own run first consumed) is climbed once, whatever it reached; (lane w9bm) an unblock change that took the run further is climbed: the gates past the answer that stopped it come next; (lane hs-meet-callees) so is a meet change that ran more statements than its entry (a gate past which the run had thrown, met: what is past it comes next; never a meet that returns early)
     if (fresh.length) {
       fresh.forEach((h) => reached.add(h)); gainedAt = tried; if (resumed) resumed.gainedAt = tried; if (turn) { turn.tries = 0; turn.t0 = clock.spent(); } // a start that completes new targets keeps its turn
       kept.push({ recipe: recipeText(recipe), reached: fresh });
-      if (keep) stack.push({ recipe, base: hitKey(r.hits), hits: new Set(r.hits), ops: null, root: e.root });
+      if (keep) stack.push({ recipe, base: hitKey(r.hits), hits: new Set(r.hits), ops: null, root: e.root, places: r.places });
       if (reached.size === T.size) { if (!proposing) return summary('every target branch reached'); only ??= 'every target branch reached'; } // with proposals the kept input's go first, then the other entries' left
       if (resumed && reached.has(resumed.target)) { if (!proposing || aims().length || broken('operand-boundary-draws')) return summary('turn target reached'); only ??= 'turn target reached'; } // (lane m-hard-survivors, design/operand-boundary-draws.md) the turn reached the last changed statement or split: the hunk proposals of the inputs that ran it go first, as on every target reached, before the search stops
     }

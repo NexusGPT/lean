@@ -182,6 +182,18 @@ const ownInstance = (env, x, name) => {
   OWN_INSTANCES.add(x);
   return x;
 };
+// (lane m-reach, design/m-reach-class-meets.md) the prototype a recipe gives a handle (`proto:<name>` at its path, search.mjs
+// classMeetChanges): the class of that name in the side's realm (the unit file's instanceof operands, the classes the
+// loader met, a global). The handle stays the world's: only its prototype is the class's, so `instanceof` holds and every
+// member the program reads is answered as before. LEAN_BREAK=m-reach-class-meets: none
+const protoAt = (env, path) => {
+  const set = env.worldSet?.get(path);
+  if (typeof set !== 'string' || !set.startsWith('proto:') || broken('m-reach-class-meets')) return null;
+  const name = set.slice(6);
+  let C = env.instanceClasses?.[name] ?? env.loadedClasses?.get(name);
+  if (typeof C !== 'function' && env.ctx && /^[A-Za-z_$][\w$]*$/.test(name)) { try { C = vm.runInContext(`typeof ${name} === 'function' ? ${name} : undefined`, env.ctx); } catch { C = undefined; } }
+  return typeof C === 'function' && !C.__isFake && C.prototype && typeof C.prototype === 'object' ? C.prototype : null;
+};
 export function classAnswer(env, name) {
   if (typeof name === 'string' && name.endsWith('~own')) { const x = classAnswer(env, name.slice(0, -4)); return x && typeof x === 'object' ? ownInstance(env, x, name.slice(0, -4)) : null; }
   let C = env.instanceClasses?.[name];
@@ -464,7 +476,7 @@ export class Environment {
     const d = depthOf(path);
     let v;
     const set = d === 0 ? undefined : this.worldSet?.get(path); // a world recipe's answer: one of the same menu, on both sides alike
-    if (set !== undefined) v = set === 'fake' ? this.fake(path) : set.startsWith('ref:') ? this.held(set.slice(4)) : set.startsWith('lit:') ? JSON.parse(set.slice(4)) : set.startsWith('num:') ? Number(set.slice(4)) : set.startsWith('cls:') ? classAnswer(this, set.slice(4)) : WORLD_VALUES[set](); // `lit:<json>`: a literal a guard compares the read against (exec/compared.mjs), outside the menu; `num:<text>` a number JSON cannot hold (NaN, -0; exec/conversions.mjs)
+    if (set !== undefined) v = set === 'fake' || set.startsWith('proto:') ? this.fake(path) : set.startsWith('ref:') ? this.held(set.slice(4)) : set.startsWith('lit:') ? JSON.parse(set.slice(4)) : set.startsWith('num:') ? Number(set.slice(4)) : set.startsWith('cls:') ? classAnswer(this, set.slice(4)) : WORLD_VALUES[set](); // `lit:<json>`: a literal a guard compares the read against (exec/compared.mjs), outside the menu; `num:<text>` a number JSON cannot hold (NaN, -0; exec/conversions.mjs)
     else if (leaf) v = null;
     // (design/observed-members.md) a run made to vary the world (`handlesOnly`, new-unit.mjs's last varied run) answers
     // every request a handle: a concrete falsy answer that two draws gave alike by chance is a drawn handle there
@@ -495,7 +507,7 @@ export class Environment {
     let v = this.fake(path);
     if (this.calledHere(path)) return v;
     const set = this.worldSet?.get(path);
-    if (set !== undefined) v = set === 'fake' ? v : set.startsWith('ref:') ? this.held(set.slice(4)) : set.startsWith('lit:') ? JSON.parse(set.slice(4)) : set.startsWith('num:') ? Number(set.slice(4)) : set.startsWith('cls:') ? classAnswer(this, set.slice(4)) : (WORLD_VALUES[set] ?? (() => v))();
+    if (set !== undefined) v = set === 'fake' || set.startsWith('proto:') ? v : set.startsWith('ref:') ? this.held(set.slice(4)) : set.startsWith('lit:') ? JSON.parse(set.slice(4)) : set.startsWith('num:') ? Number(set.slice(4)) : set.startsWith('cls:') ? classAnswer(this, set.slice(4)) : (WORLD_VALUES[set] ?? (() => v))();
     v = this.edited(path, v);
     this.cache.set(path, v);
     if (!isReading()) this.answered.push({ path, kind: worldKind(v) });
@@ -530,7 +542,7 @@ export class Environment {
     const kind = v === null || v === undefined ? null : typeof v, keeps = (x) => !kind || (x !== null && x !== undefined && typeof x === kind);
     const set = this.worldSet?.get(path);
     let x = v;
-    if (set !== undefined) { const y = set === 'fake' ? this.fake(path) : set.startsWith('lit:') ? JSON.parse(set.slice(4)) : set.startsWith('num:') ? Number(set.slice(4)) : set.startsWith('cls:') ? classAnswer(this, set.slice(4)) : WORLD_VALUES[set](); if (keeps(y)) x = y; }
+    if (set !== undefined) { const y = set === 'fake' || set.startsWith('proto:') ? this.fake(path) : set.startsWith('lit:') ? JSON.parse(set.slice(4)) : set.startsWith('num:') ? Number(set.slice(4)) : set.startsWith('cls:') ? classAnswer(this, set.slice(4)) : WORLD_VALUES[set](); if (keeps(y)) x = y; }
     const e = this.edited(path, x); if (keeps(e)) x = e;
     this.cache.set(path, x);
     if (!isReading()) this.answered.push({ path, kind: worldKind(x) });
@@ -705,7 +717,7 @@ export class Environment {
       },
       construct(t, args, nt) { const made = env.answers && !env.loading && !env.modelOf(path)?.quiet ? answerOf(env, { op: 'new', path, args }, () => handler.made(t, args)) : handler.made(t, args); return subclassInstance(made, nt, p, args); },
       made(t, args) { const model = env.modelOf(path); env[model?.quiet ? 'compute' : 'record']('new', path, args.map((x) => render(x))); if (!model?.construct && !model?.quiet) standIn(env, path); if (model?.construct) return model.construct(args); const k = (env.calls.get(path) ?? 0) + 1; env.calls.set(path, k); if (tspec && tspec.kind === 'class') return madeWith(env.typed(`new ${path}#${k}`, tspec.instance), args); return madeWith(env.fake(`new ${path}#${k}`), args); },
-      getPrototypeOf() { return plain ? Object.prototype : Function.prototype; },
+      getPrototypeOf() { const pr = protoAt(env, path); if (pr) return pr; return plain ? Object.prototype : Function.prototype; }, // (lane m-reach, design/m-reach-class-meets.md) an object of the class a class test asked for
       ownKeys(t) { if (core && env.loading) { env.compute('keys', path); if (!broken('core-quiet-members')) (env.coreCopies ??= new Map()).set(path, new Set(Object.keys(core))); return [...new Set([...Reflect.ownKeys(t), ...Object.keys(core)])]; } env.record('keys', path); return Reflect.ownKeys(t); },
       getOwnPropertyDescriptor(t, prop) { const own = Reflect.getOwnPropertyDescriptor(t, prop); if (!own && core && env.loading && typeof prop === 'string' && Object.hasOwn(core, prop)) return { configurable: true, enumerable: true, get: () => self[prop] }; return own; },
     };

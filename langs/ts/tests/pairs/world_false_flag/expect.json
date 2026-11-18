@@ -1,0 +1,22 @@
+{
+ "why": "A module flag that starts false (exec/run.mjs stateCellsOf and the sandbox load; design/m-reach-flags.md). publish runs only when the program's start-up raised `liveMode` (`export let liveMode = false`, raised by enableLive); the parent sends the count to the sink, the candidate drops the send. Lane B read the flag at its load value, so every input returned at the guard on both sides: PASS-bounded, the changed line never reached, on 47bbd31611 and under LEAN_BREAK=m-reach-false-state. With the mechanism the flag, read at run time while the program has written none, is a world answer (`state:flags.ts.liveMode`, the untyped menu): WITNESS.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "publish": "WITNESS"
+ },
+ "bUnder": {
+  "LEAN_BREAK=m-reach-false-state": {
+   "publish": "PASS-bounded"
+  }
+ },
+ "break": [
+  {
+   "mechanism": "m-reach-false-state",
+   "b": {
+    "publish": "PASS-bounded"
+   }
+  }
+ ]
+}
