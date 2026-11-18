@@ -1381,9 +1381,15 @@ const coercingHandleSource = (t, root, coerced) => {
 // member's key and, at most, a property descriptor or undefined (TypeScript's __decorate). A tagged template (an array of
 // strings and a value) and a factory handed an options object and a string are calls, answered by a handle as lean's
 // handle answers them. LEAN_BREAK=decorator-call-shape: any object followed by a string or a symbol, as before
+// (m-hard-ask, design/decorator-call-shape.md) a static member's decorator target is the class: a function whose own source
+// is a class, or whose own prototype's constructor is itself (a class a compiler lowered). Any other function first (lean's
+// handle above all: a callable Proxy whose `prototype` is another handle) is a call's argument, as in
+// `Timed(Container.get(Logger), 'Slow database query')`, and the call answers a handle. LEAN_BREAK=decorator-class-target:
+// any function, as 8447ec8909 had it
+const classTarget = () => (broken('decorator-class-target') ? "typeof args[0] === 'function'" : "(typeof args[0] === 'function' && (/^class[\\s{]/.test(Function.prototype.toString.call(args[0])) || (Object.prototype.hasOwnProperty.call(args[0], 'prototype') && !!args[0].prototype && args[0].prototype.constructor === args[0])))");
 const memberDecoratorCall = () => (broken('decorator-call-shape')
   ? "(args[0] && typeof args[0] === 'object' && ['string', 'symbol'].includes(typeof args[1]))"
-  : "((typeof args[0] === 'function' || (!!args[0] && typeof args[0] === 'object' && Object.prototype.hasOwnProperty.call(args[0], 'constructor') && typeof args[0].constructor === 'function' && args[0].constructor.prototype === args[0])) && ['string', 'symbol'].includes(typeof args[1]) && args.length <= 3 && (args[2] === undefined || (!!args[2] && typeof args[2] === 'object' && ['value', 'get', 'set', 'writable', 'enumerable', 'configurable'].some((d) => d in args[2]))))");
+  : `((${classTarget()} || (!!args[0] && typeof args[0] === 'object' && Object.prototype.hasOwnProperty.call(args[0], 'constructor') && typeof args[0].constructor === 'function' && args[0].constructor.prototype === args[0])) && ['string', 'symbol'].includes(typeof args[1]) && args.length <= 3 && (args[2] === undefined || (!!args[2] && typeof args[2] === 'object' && ['value', 'get', 'set', 'writable', 'enumerable', 'configurable'].some((d) => d in args[2]))))`);
 // (lane m-merge-lean, design/decorator-receiver.md) a class decorator is called by the decorate helper as a plain function: no
 // receiver (TypeScript's __decorate, the bundlers' and Babel's helpers, Reflect.decorate all call `d(target, ...)`). A call
 // the program makes on a member of the stand-in (`Container.get(Service)`, `z.string().regex(re, 'msg')`) has the stand-in
