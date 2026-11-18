@@ -2,7 +2,7 @@
 // (design/m-world-load-closed.md, lane m-world-restate). The pair is run by tests/run.mjs --pair; with the mechanism removed
 // it goes red.
 //
-//   node tests/m-world-load-closed.mjs     the pair, then the break (it must turn the pair red)
+//   node tests/m-world-load-closed.mjs     the pair, then each break (each must turn the pair red)
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,8 +19,10 @@ const out = []; let failed = false;
 const g = run([]);
 if (!g.green) { failed = true; console.log(`FAIL ${PAIR}: ${g.total} ${g.failed.join('; ')}`); }
 out.push(`${PAIR} ${g.green ? 'green' : 'RED'}`);
-const b = run(['m-world-load-closed']);
-if (b.green) { failed = true; console.log(`FAIL --break m-world-load-closed: ${PAIR} stayed green`); }
-out.push(`--break m-world-load-closed: ${b.green ? 'green' : `red (${b.failed.join('; ')})`}`);
+for (const m of ['m-world-load-closed', 'm-world-load-closed-writes']) {
+  const b = run([m]);
+  if (b.green) { failed = true; console.log(`FAIL --break ${m}: ${PAIR} stayed green`); }
+  out.push(`--break ${m}: ${b.green ? 'green' : `red (${b.failed.join('; ')})`}`);
+}
 console.log(`m-world-load-closed: ${out.join('; ')}${failed ? ' — FAILED' : ''}`);
 process.exit(failed ? 1 : 0);

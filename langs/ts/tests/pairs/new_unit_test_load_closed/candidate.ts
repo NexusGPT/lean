@@ -1,8 +1,9 @@
 // (lane m-world-restate) a unit whose reach reads constants set at load from literals alone, in a graph whose load asks
 // the world elsewhere (logger.ts); and a unit that reads a constant set at load from the clock
-import { CODES, DOT, EMPTY, LOADED_AT, isSeparator, scratch } from './chars';
+import { CODES, DOT, EMPTY, LOADED_AT, TABLE, isSeparator, scratch } from './chars';
 import { since } from './clock';
 import { log } from './logger';
+import './register';
 
 export function lastSegment(path: string): string {
   let end = path.length;
@@ -35,4 +36,8 @@ export function codeOf(text: string): number {
 
 export function elapsed(now: number): number {
   return since(now);
+}
+
+export function firstEntry(): string {
+  return TABLE[0] ?? '';
 }

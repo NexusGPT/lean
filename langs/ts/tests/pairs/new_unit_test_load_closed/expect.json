@@ -1,12 +1,99 @@
 {
- "why": "(lane m-world-restate, design/m-world-load-closed.md) a unit whose reach reads module constants set at load from literals and the language's own values, in a graph whose load asks the world elsewhere (logger.ts draws a session id and registers a process listener). On 5dfb682d05 every one was refused: 'a module binding the call reads was set at load, and loading asked the world' (chars.ts:4 `new Set([...])`, chars.ts:5 `new Uint8Array(0)`, logger.ts:4 `new Set()`), and the listener's statement 'a top-level statement ... runs at load'. Now a constant (a `let` no load-time code assigns, an instance of a program class) whose initialiser reads only such values holds no world value, and a process listener registered with such arguments asks nothing. A constant from the clock (LOADED_AT) and a `let` the top level sets from the clock (started) stay the world's. LEAN_BREAK=m-world-load-closed: all refused again.",
+ "why": "(lane m-world-restate, design/m-world-load-closed.md) a unit whose reach reads module constants set at load from literals and the language's own values, in a graph whose load asks the world elsewhere (logger.ts draws a session id and registers a process listener). On 5dfb682d05 every one was refused: 'a module binding the call reads was set at load, and loading asked the world' (chars.ts:4 `new Set([...])`, chars.ts:5 `new Uint8Array(0)`, logger.ts:4 `new Set()`), and the listener's statement 'a top-level statement ... runs at load'. Now a constant (a `let` no load-time code assigns, an instance of a program class) whose initialiser reads only such values holds no world value, and a process listener registered with such arguments asks nothing. A constant from the clock (LOADED_AT) and a `let` the top level sets from the clock (started) stay the world's. A list another module's load fills from the clock (TABLE, register.ts) stays the world's: load-time code writes it. LEAN_BREAK=m-world-load-closed: all refused again; LEAN_BREAK=m-world-load-closed-writes: firstEntry gets a test that states lean's clock.",
  "candidateOnly": [
-  { "file": "candidate.ts", "unit": "lastSegment", "verdict": "NEW", "records": [{ "kind": "new:proposed-test", "check": { "failed": 0, "world": 0 } }] },
-  { "file": "candidate.ts", "unit": "emptyBytes", "verdict": "NEW", "records": [{ "kind": "new:proposed-test", "check": { "failed": 0, "world": 0 } }] },
-  { "file": "candidate.ts", "unit": "shout", "verdict": "NEW", "records": [{ "kind": "new:proposed-test", "check": { "failed": 0, "world": 0 } }] },
-  { "file": "candidate.ts", "unit": "scratchSize", "verdict": "NEW", "records": [{ "kind": "new:proposed-test", "check": { "failed": 0, "world": 0 } }] },
-  { "file": "candidate.ts", "unit": "codeOf", "verdict": "NEW", "records": [{ "kind": "new:proposed-test", "check": { "failed": 0, "world": 0 } }] },
-  { "file": "candidate.ts", "unit": "age", "verdict": "NEW", "absent": ["new:proposed-test"] },
-  { "file": "candidate.ts", "unit": "elapsed", "verdict": "NEW", "absent": ["new:proposed-test"] }
+  {
+   "file": "candidate.ts",
+   "unit": "lastSegment",
+   "verdict": "NEW",
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  },
+  {
+   "file": "candidate.ts",
+   "unit": "emptyBytes",
+   "verdict": "NEW",
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  },
+  {
+   "file": "candidate.ts",
+   "unit": "shout",
+   "verdict": "NEW",
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  },
+  {
+   "file": "candidate.ts",
+   "unit": "scratchSize",
+   "verdict": "NEW",
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  },
+  {
+   "file": "candidate.ts",
+   "unit": "codeOf",
+   "verdict": "NEW",
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  },
+  {
+   "file": "candidate.ts",
+   "unit": "age",
+   "verdict": "NEW",
+   "absent": [
+    "new:proposed-test"
+   ]
+  },
+  {
+   "file": "candidate.ts",
+   "unit": "elapsed",
+   "verdict": "NEW",
+   "absent": [
+    "new:proposed-test"
+   ]
+  },
+  {
+   "file": "candidate.ts",
+   "unit": "firstEntry",
+   "verdict": "NEW",
+   "absent": [
+    "new:proposed-test"
+   ]
+  }
  ]
 }

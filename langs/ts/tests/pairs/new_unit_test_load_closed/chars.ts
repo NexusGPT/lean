@@ -19,3 +19,5 @@ class Codes {
   }
 }
 export const CODES = new Codes();
+// a list made empty at load, which another module's load fills from the clock (register.ts): a value of the world
+export const TABLE: string[] = new Array<string>();
