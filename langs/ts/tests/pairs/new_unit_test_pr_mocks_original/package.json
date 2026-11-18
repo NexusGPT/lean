@@ -1,0 +1,1 @@
+{ "name": "lean-pr-mocks-original", "scripts": { "test": "vitest run" }, "devDependencies": { "vitest": "^3.0.0" } }

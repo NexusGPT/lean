@@ -22,6 +22,11 @@ export const TEST_MODULES = new Set(['vitest', '@jest/globals', 'bun:test', 'nod
 // (lane w9cs3) of them, the runners' own: the modules makeRunner answers with the runner's API (registration, hooks, the
 // mock API), whose requests a proposed test leaves to the runner (new-test.mjs ofRunner); the assertion modules are Node's
 export const RUNNER_MODULES = new Set(['vitest', '@jest/globals', 'bun:test', 'node:test', 'qunit']);
+// (lane m-mock-factory, design/mock-original.md) the runners' words by which a module mock's factory reads the module it
+// replaces, the one place they are written: the factory's own first parameter (vitest's `importOriginal`: a function
+// whose call is a promise of the original), and a call of the mock API naming a specifier (vitest's `vi.importActual`,
+// a promise; jest's `jest.requireActual`, the module itself)
+export const MOCK_ORIGINAL = { parameter: { promise: true }, calls: { importActual: { promise: true }, requireActual: { promise: false } } };
 // (lane w9cs3; here since lane w9dj, read by the loader's readers and the writer alike) whether a trace path is the runner's
 // own surface: one of its modules (`module:vitest.beforeEach`), or a global the test configuration declares for it
 // (`surface.globals`: environment.mjs globals.runner; `global:vi.mock`); false with no surface
@@ -623,6 +628,9 @@ function makeMocks(state, pr = false) {
     unstubAllEnvs: () => { const at = state.envOf?.trace.length ?? 0; for (const name of envStubbed) (state.envEvents ??= []).push({ at, forget: name }); envStubbed.clear(); return vi; },
     waitFor: (cb, o) => waitLoop(cb, o, false), waitUntil: (cb, o) => waitLoop(cb, o, true),
   });
+  // (lane m-mock-factory) MOCK_ORIGINAL's calls: the originals runPrFactories loaded (a specifier a factory names), a
+  // promise or the module as the runner's word gives it. LEAN_BREAK=mock-original: not modelled, as before
+  if (pr && !broken('mock-original')) for (const [name, { promise }] of Object.entries(MOCK_ORIGINAL.calls)) vi[name] = (s) => { if (!state.actual) throw new Gap(`vi.${name} outside a module mock factory`); const v = state.actual(s); return promise ? Promise.resolve(v) : v; };
   async function waitLoop(cb, o, truthy) {
     if (typeof cb !== 'function') throw new Failure('vi.waitFor: the callback is no function');
     const timeout = typeof o === 'number' ? o : Number(o?.timeout ?? 1000), interval = Math.max(1, Number(o?.interval ?? 50));
@@ -773,14 +781,23 @@ export function prMocks(file, text, candidates, options) {
   if (hoisted.length && broken('hs-pr-test-mocks-hoisted')) throw new Gap('vi.hoisted');
   const own = topBindings(sf); for (const n of held) own.delete(n);
   for (const { cb } of hoisted) { if (!cb || !(ts.isArrowFunction(cb) || ts.isFunctionExpression(cb))) throw new Gap('a vi.hoisted whose callback is no function literal'); const free = namesOf(cb, own); if (free.length) throw new Gap(`a vi.hoisted callback naming the file's own \`${free[0]}\``); }
-  const specs = [];
+  const specs = [], reads = new Map(); // (lane m-mock-factory) each mocked specifier -> the specifiers its factory reads the original of
   for (const e of mocks) {
     const [spec, factory] = e.arguments;
     if (!spec || !ts.isStringLiteralLike(spec)) throw new Gap('a module mock of a specifier that is no string');
     if (!factory) throw new Gap(`a module mock without a factory (${spec.text}: the runner's automock)`);
     if (!(ts.isArrowFunction(factory) || ts.isFunctionExpression(factory))) throw new Gap(`a module mock whose factory is no function literal (${spec.text})`);
-    if (factory.parameters.length) throw new Gap(`a module mock whose factory takes the original module (${spec.text})`);
-    if (factory.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword)) throw new Gap(`an async module mock factory (${spec.text})`);
+    // (lane m-mock-factory, design/mock-original.md) a factory may read the module it replaces (MOCK_ORIGINAL) and may be
+    // async: the specifiers it reads are kept, their originals loaded before the factories run (runPrFactories), the
+    // factory awaited. LEAN_BREAK=mock-original: both refused, as before
+    if (broken('mock-original')) {
+      if (factory.parameters.length) throw new Gap(`a module mock whose factory takes the original module (${spec.text})`);
+      if (factory.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword)) throw new Gap(`an async module mock factory (${spec.text})`);
+    } else {
+      if (factory.parameters.length > 1) throw new Gap(`a module mock factory with ${factory.parameters.length} parameters (${spec.text})`);
+      reads.set(spec.text, originalsRead(factory, spec.text));
+      if (factory.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword)) reads.async = true;
+    }
     if (holdsJsxNode(factory)) throw new Gap(`a module mock factory holding JSX (${spec.text})`);
     const free = namesOf(factory, own); if (free.length) throw new Gap(`a module mock factory naming the file's own \`${free[0]}\` (${spec.text})`);
     specs.push(spec.text);
@@ -817,7 +834,23 @@ export function prMocks(file, text, candidates, options) {
   if (new Set(specs).size !== specs.length) throw new Gap('two module mocks of one specifier');
   const body = `(function (vi, jest) {\n${hoisted.map(({ st }) => st.getText(sf)).join('\n')}\nreturn [${mocks.map((e) => e.arguments[1].getText(sf)).join(',\n')}];\n})`;
   const js = ts.transpileModule(body, { fileName: 'lean-hoisted.ts', compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText.trim().replace(/;$/, '');
-  return { js, specs, targets, hoisted: hoisted.length };
+  // (lane m-mock-factory) only a file with a factory that reads an original or is async runs its factories the new way
+  return { js, specs, targets, hoisted: hoisted.length, reads: reads.async || [...reads.values()].some((x) => x.size) ? reads : null };
+}
+// (lane m-mock-factory) the specifiers whose original a factory reads: its own (by the factory's parameter) and each
+// literal of a MOCK_ORIGINAL call (`vi.importActual('<s>')`, `jest.requireActual('<s>')`); a computed one is not modelled
+function originalsRead(factory, own) {
+  const out = new Set(factory.parameters.length && MOCK_ORIGINAL.parameter ? [own] : []);
+  const w = (n) => {
+    if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && ts.isIdentifier(n.expression.expression) && ['vi', 'jest'].includes(n.expression.expression.text) && Object.hasOwn(MOCK_ORIGINAL.calls, n.expression.name.text)) {
+      const [a] = n.arguments;
+      if (!a || !ts.isStringLiteralLike(a)) throw new Gap(`a module mock factory reading an original by a computed specifier (${own})`);
+      out.add(a.text);
+    }
+    ts.forEachChild(n, w);
+  };
+  w(factory.body);
+  return out;
 }
 // (lane hs-newunit-world) lean's preamble run in the unit's realm before its module loads, bounded as a test's call is
 function runPreamble(statements, env, state, ms) {
@@ -836,6 +869,7 @@ function installPrMocks(pm, g, vi, state, modules, env, ms) {
   catch (e) { if (e instanceof Gap) throw e; throw new Gap(`the file's hoisted code threw before its load (${String(e?.message ?? e).slice(0, 120)})`); }
   finally { state.hoisted.collect = false; }
   state.mocked = new Map();
+  if (pm.reads) { state.prFactories = factories; return; } // (lane m-mock-factory) the factories run later, before the file links (runPrFactories)
   pm.specs.forEach((spec, i) => {
     let value; try { value = guardedCall(env, () => factories[i](), ms); } catch (e) { if (e instanceof Gap) throw e; throw new Gap(`a module mock factory that throws (${spec}: ${String(e?.message ?? e).slice(0, 120)})`); }
     if (value && typeof value.then === 'function') { value.then(() => {}, () => {}); throw new Gap(`an async module mock factory (${spec})`); }
@@ -844,6 +878,43 @@ function installPrMocks(pm, g, vi, state, modules, env, ms) {
     for (const k of pm.targets.get(spec).keys) modules[k] = value;
   });
 }
+// (lane m-mock-factory, design/mock-original.md) the runner calls a module mock's factory at the mocked module's first
+// import, hands it the module that import loads with no mock, awaits it and links its value for every importer. Here:
+// each original a factory reads (pm.reads) is loaded first by the loader (`original`: what this load links for the
+// specifier with no mock), then each factory runs in the unit's realm under the test's bound, its promise awaited within
+// the same bound. Not trusted, so the file's tests are not modelled: a factory that throws, one that does not settle, one
+// that asks the world itself (a request on the trace while it ran: the originals' own loads came before). A factory's
+// value that holds every name of the original it read keeps the original's other names too (originalMember: a name an
+// importer binds that the value lacks), as a spread of the real module would hold them
+async function runPrFactories(pm, state, modules, env, ms, original) {
+  const got = new Map();
+  for (const s of new Set([...pm.reads.values()].flatMap((x) => [...x]))) {
+    try { got.set(s, await original(s)); }
+    catch (e) { if (e instanceof Gap) throw e; throw new Gap(`the original of a mocked module did not load (${s}: ${String(e?.message ?? e).slice(0, 120)})`); }
+  }
+  state.actual = (s) => { if (!got.has(s)) throw new Gap(`an original no factory names (${s})`); return got.get(s).value; };
+  state.originalMembers = new Map();
+  for (const [i, spec] of pm.specs.entries()) {
+    const at = env.trace.length;
+    let value;
+    try { value = guardedCall(env, () => state.prFactories[i](() => Promise.resolve(state.actual(spec))), ms); }
+    catch (e) { if (e instanceof Gap) throw e; throw new Gap(`a module mock factory that throws (${spec}: ${String(e?.message ?? e).slice(0, 120)})`); }
+    if (value && typeof value.then === 'function') {
+      let timer; const p = value; p.then(() => {}, () => {});
+      const late = new Promise((_, rej) => { timer = setTimeout(() => rej(UNSETTLED), ms); });
+      try { value = await Promise.race([p, late]); }
+      catch (e) { if (e === UNSETTLED) throw new Gap(`a module mock factory that does not settle (${spec})`); if (e instanceof Gap) throw e; throw new Gap(`a module mock factory that throws (${spec}: ${String(e?.message ?? e).slice(0, 120)})`); }
+      finally { clearTimeout(timer); }
+    }
+    if (env.trace.length > at) { const r = env.trace[at]; throw new Gap(`a module mock factory that asks the world (${spec}: ${r?.op ?? '?'} ${r?.path ?? '?'})`); }
+    if (value === null || (typeof value !== 'object' && typeof value !== 'function')) throw new Gap(`a module mock factory returning no module object (${spec})`);
+    state.mocked.set(spec, value);
+    const o = got.get(spec);
+    const whole = o && Object.keys(o.value).every((k) => k in value);
+    for (const k of pm.targets.get(spec).keys) { modules[k] = value; if (whole) state.originalMembers.set(k, o.member); }
+  }
+}
+const UNSETTLED = Symbol('lean.unsettled');
 
 // (lane hs-pr-test-mocks) the runners' mock objects, `vitest-mock-extended` and `jest-mock-extended` (one API; restated from
 // vitest-mock-extended 3.1.0 lib/index.cjs): `mock(impl = {}, opts)` is a proxy over `impl` whose member read the object
@@ -1168,11 +1239,11 @@ export async function runTests({ candidate, aliases = [], unit, testFiles, texts
     let loaded;
     try {
       if (mocks) { state.mocked = await mockModules(file, text, runner.api.vi, !!texts?.has(file)); for (const [spec, value] of state.mocked) runner.modules[spec] = value; }
-      loaded = await load(file, env, { allow: new Set([file]), globals: { ...runner.api, ...dialectGlobals(file, runner), ...(observe ? { [observe.slot]: observe.api } : {}) }, modules: runner.modules, unstated: runner.unstated, onContext: (g) => { state.global = g; if (mocks || pr) settableStatics(g, 'AbortSignal'); if (state.mocked?.preamble?.length) runPreamble(state.mocked.preamble, env, state, Math.max(ms * 5, 5000)); if (pm && (pm.specs.length || pm.hoisted)) installPrMocks(pm, g, runner.api.vi, state, runner.modules, env, Math.max(ms * 5, 5000)); }, onReset: (reset) => { state.resetModules = reset; } });
+      loaded = await load(file, env, { allow: new Set([file]), globals: { ...runner.api, ...dialectGlobals(file, runner), ...(observe ? { [observe.slot]: observe.api } : {}) }, modules: runner.modules, unstated: runner.unstated, ...(pm?.reads ? { beforeLink: ({ original }) => runPrFactories(pm, state, runner.modules, env, Math.max(ms * 5, 5000), original), originalMember: (spec) => state.originalMembers?.get(spec) ?? null } : {}), onContext: (g) => { state.global = g; if (mocks || pr) settableStatics(g, 'AbortSignal'); if (state.mocked?.preamble?.length) runPreamble(state.mocked.preamble, env, state, Math.max(ms * 5, 5000)); if (pm && (pm.specs.length || pm.hoisted)) installPrMocks(pm, g, runner.api.vi, state, runner.modules, env, Math.max(ms * 5, 5000)); }, onReset: (reset) => { state.resetModules = reset; } });
     }
     catch (e) { if (e instanceof Gap) { cover(file, `not modelled: ${e.gap}`); summary.notModelled++; continue; } cover(file, `the test file did not load: ${String(e?.message ?? e).slice(0, 200)}`); continue; }
     const replaced = !pr ? [] : [...new Set([...text.matchAll(new RegExp(MOCKS.source, 'g'))].map((m) => m[0].replace(/\s+/g, '')).concat(/['"]((?:vitest|jest)-mock-extended)['"]/.exec(text)?.[1] ?? []))]; // (lane hs-pr-test-mocks) the runner API the file replaced through, the mock objects' package too
-    if (pm) { const missed = [...pm.targets].find(([, t]) => t.file && loaded.graph?.includes(t.file)); if (missed) { cover(file, `not modelled: a module mock of ${missed[0]} that an importer of the graph does not meet (the module loaded as itself)`); summary.notModelled++; continue; } }
+    if (pm) { const missed = [...pm.targets].find(([, t]) => t.file && loaded.graph?.includes(t.file) && (!loaded.originals?.includes(t.file) || loaded.metUnmocked?.includes(t.file))); if (missed) { cover(file, `not modelled: a module mock of ${missed[0]} that an importer of the graph does not meet (the module loaded as itself)`); summary.notModelled++; continue; } }
     // (lane hs-pr-test-mocks) the trace read as the runner's process holds it: a variable of `process.env` the run wrote
     // itself (the test's `vi.stubEnv` or assignment, the unit's own write, a hoisted callback's), or the test configuration
     // sets, is that value: its later read asks the world nothing; so does reading the env object itself (each member read is
