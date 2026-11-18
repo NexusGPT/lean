@@ -6,6 +6,13 @@
 export const RUNTIME_MESSAGES = {
   heapExhausted: /Allocation failed - JavaScript heap out of memory/,
   fatalLine: /FATAL ERROR/,
+  // V8's TypeError and SyntaxError texts the search and the loader read a member or a name from (run.mjs derefMember and
+  // shapeErrorOf, design/deref-unblock.md and throw-shape-repair; new-unit.mjs and pr.mjs: a named import a module lacks)
+  derefRead: /^Cannot read properties of (?:null|undefined) \(reading '([^']+)'\)/,
+  createProperty: /^Cannot create property '([^']+)' on /,
+  notCallable: /(?:^|[.\s)])([A-Za-z_$][\w$]*)\)? is not a (function|constructor)\b/,
+  absentExport: /requested module ['"](.+?)['"] does not provide an export named ['"](.+?)['"]/,
+  absentExportWords: /does not provide an export named/,
 };
 // The TypeScript parser's diagnostics where it had to invent or skip a token (`';' expected`, `Expression expected`, an
 // unexpected token or character, an unterminated literal): a file whose every side holds one does not parse

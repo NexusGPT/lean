@@ -14,3 +14,12 @@ exec/runtime-messages.mjs holds both:
   /root/lanes/m-reach/scripts/codes.mjs). A TypeScript release that adds such a message adds its code to the set.
 
 Tests: memory-stop (4), ledger-last-words (2), file-run-equal (6, unparsed-data's test): the same checks before and after.
+
+## The engine's own error texts (second half)
+
+Three mechanisms read a member or a name from V8's own error texts: deref-unblock (run.mjs derefMember: `Cannot read
+properties of null (reading 'k')`), throw-shape-repair (run.mjs shapeErrorOf: the same, `Cannot create property 'k' on`,
+`x is not a function|constructor`) and absent-export (new-unit.mjs, and pr.mjs's second-attempt reasons: `The requested
+module 'm' does not provide an export named 'x'`). Their regular expressions are now rows of RUNTIME_MESSAGES
+(`derefRead`, `createProperty`, `notCallable`, `absentExport`, `absentExportWords`), the same texts. The `is not defined`
+reads (a free name: run.mjs, new-unit.mjs, new-tests.mjs) are not moved here: no audited TOOL-BOUND row names them.

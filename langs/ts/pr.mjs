@@ -27,7 +27,7 @@ import fs from 'node:fs';
 import { createRun, registerTask, startTask, commitArtifact, holdArtifact, atomicJSON, supervise, reconcileTasks, taskId, materializeSources } from './ci/supervise.mjs';
 import { budgetClock, groupOf } from './ci/group-clock.mjs';
 import { buildChangeManifest, routeChanges, ledgerRows, ledgerMarkdown, sensitivePath, binaryBytes, DEFERRED_UNIT, ownHunksText } from './ci/ledger.mjs';
-import { broken } from './break.mjs';
+import { broken } from './break.mjs'; import { RUNTIME_MESSAGES } from './exec/runtime-messages.mjs'; // (lane m-reach) the engine's own texts
 import { createRequire as createRequireForReal } from 'node:module';
 // (lane m-hard-ask, real on demand) the reasons a unit's first attempt stopped on that real code can change, read off its
 // record: a fake answered at module evaluation, an absent export, the load asked a package, a package binding read without
@@ -38,7 +38,7 @@ import { createRequire as createRequireForReal } from 'node:module';
 const REAL_CPU_SHARE = 1; // (m-hard-ask) the second attempts' CPU, as a share of the first attempts' CPU of the pull request
 const REAL_REASONS = [
   ['fake answering at module evaluation', /fake answering at module evaluation/],
-  ['absent export', /does not provide an export named/],
+  ['absent export', RUNTIME_MESSAGES.absentExportWords],
   ['load asked a package', /loading: (?:get|call|new|keys|has) module:(?!node:|process\b)/],
   ['package binding read without a trap', /(?:package|installed module|undeclared module) binding `[^`]+` is read without a trap/],
   ['written test refused by the runner model', /does not pass under lean's runner model/],

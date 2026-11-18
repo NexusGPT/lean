@@ -485,7 +485,7 @@ function callbackCapture(sf, src) {
 const ABSENT_PASSES = 24;
 function absentExport(error, edges, reading) {
   if (broken('absent-export')) return null;
-  const m = String(error?.message ?? '').match(/requested module ['"](.+?)['"] does not provide an export named ['"](.+?)['"]/);
+  const m = String(error?.message ?? '').match(RUNTIME_MESSAGES.absentExport);
   if (!m || !/^[A-Za-z_$][\w$]*$/.test(m[2]) || m[2] === 'default') return null;
   const byProperty = linksByProperty(reading?.runner, reading?.env?.NODE_OPTIONS); // (lane m-reach) the runner table's `linksByProperty`
   if (!byProperty) return null;
@@ -1281,7 +1281,7 @@ async function loadCandidateMarked(file, env, options, ms, sources = new Map(), 
       throw new LoadFailure(original, { phase, environmentClass });
     }
     if (error instanceof LoadFailure) throw error;
-    const missing = error?.message?.match(/requested module ['"](.+?)['"] does not provide an export named ['"](.+?)['"]/);
+    const missing = error?.message?.match(RUNTIME_MESSAGES.absentExport);
     const link = missing && edges.find(edge => edge.specifier === missing[1]);
     if (link?.commonjs) throw new LoadFailure(error, { phase, environmentClass: 'CommonJS wrapper', link });
     throw new LoadFailure(error, { phase, ...(link ? { link: { ...link, export: missing[2] } } : { environmentClass: 'module preparation' }) });
