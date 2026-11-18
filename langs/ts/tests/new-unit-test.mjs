@@ -186,6 +186,7 @@ const onLoad = (unit, m = null, file = loadFile) => run(unit, file, m, 24, path.
 const surfacePair = path.join(here, 'pairs', 'new_unit_test_runner_surface'), stubsPair = path.join(here, 'pairs', 'new_unit_test_world_stubs'); // (lane w9cs3)
 const linkPair = path.join(here, 'pairs', 'new_unit_test_link_reads'), setupPair = path.join(here, 'pairs', 'new_unit_test_setup_unit'); // (lane w9dj)
 const plainMjs = path.join(fixtures, 'plain.mjs'); // (lane w9dn)
+const nodeEsm = path.join(fixtures, 'node-esm', 'scale.ts'), nodeEsmMoved = path.join(fixtures, 'node-esm-moved', 'src', 'scale.ts'), nodeBare = path.join(fixtures, 'node-bare', 'scale.ts'); // (m-reach, node-import-form)
 const answersPair = path.join(here, 'pairs', 'new_unit_test_load_answers'); // (lane w9do)
 const onAnswers = (unit, file, m = null) => run(unit, path.join(answersPair, file), m, 24, path.join(answersPair, 'tsconfig.json'));
 const onSurface = (unit, file, m = null) => run(unit, path.join(surfacePair, file), m, 24, path.join(surfacePair, 'tsconfig.json'));
@@ -721,6 +722,31 @@ const checks = [
     const r = run('clamp', plainMjs, m, 24, null); const t = proposed(r);
     const ok = !!t && /from '\.\/plain\.mjs'/.test(t.text) && t.check?.passed === t.cases && t.check.world === 0;
     return { ok, detail: t ? `import ${(t.text.match(/from '[^']+'/) ?? ['none'])[0]}, check ${JSON.stringify(t.check)}` : coverageTest(r)?.reason ?? 'no record' };
+  }],
+  // (m-reach, node-import-form) a TypeScript unit run by node's own runner: node's loader resolves a relative specifier
+  // only by the file's whole name (with type stripping, its `.ts`), so the written test names it so, and lean's self-check
+  // loads the test as node does (an extensionless specifier of a source does not load); where the package's own tests
+  // import their sources by the bare name (a loader of the package resolves it), the test follows them
+  ['node-import-form', 'a TS unit of an ES module package run by node --test: the test imports ./scale.ts and passes the self-check (node-esm/scale.ts)', (m) => {
+    const r = run('scale', nodeEsm, m); const t = proposed(r);
+    const ok = !!t && t.dialect === 'node:test' && /from '\.\/scale\.ts'/.test(t.text) && !/from '\.\/scale'/.test(t.text) && t.check?.passed === t.cases && t.check.world === 0;
+    return { ok, detail: t ? `import ${(t.text.match(/from '\.[^']+'/) ?? ['none'])[0]}, check ${JSON.stringify(t.check)}` : coverageTest(r)?.reason ?? 'no record' };
+  }],
+  ['node-import-load', 'the self-check loads the test as node does: written by the bare name (LEAN_BREAK=node-import-form), it does not load and no test is proposed (node-esm/scale.ts)', (m) => {
+    const r = run('scale', nodeEsm, ['node-import-form', m].filter(Boolean).join(',')); const t = proposed(r), c = coverageTest(r);
+    const why = JSON.stringify(records(r).filter((x) => x.kind === 'new:coverage'));
+    const ok = !t && /Cannot find module '[^']*\/node-esm\/scale'/.test(why) && /ERR_MODULE_NOT_FOUND/.test(why);
+    return { ok, detail: t ? `a test was proposed: import ${(t.text.match(/from '\.[^']+'/) ?? ['none'])[0]}, check ${JSON.stringify(t.check)}` : (c?.reason ?? why).slice(0, 300) };
+  }],
+  ['node-import-form', 'the test moved to the folder the package\'s node --test run selects imports ../src/scale.ts (node-esm-moved/src/scale.ts)', (m) => {
+    const r = run('scale', nodeEsmMoved, m); const t = proposed(r);
+    const ok = !!t && t.file === path.join('test', 'scale.scale.lean.test.ts') && !!t.placement?.moved && /from '\.\.\/src\/scale\.ts'/.test(t.text) && t.check?.passed === t.cases && t.check.world === 0;
+    return { ok, detail: t ? `file ${t.file}, import ${(t.text.match(/from '\.[^']+'/) ?? ['none'])[0]}, check ${JSON.stringify(t.check)}` : coverageTest(r)?.reason ?? 'no record' };
+  }],
+  [null, 'a package whose own tests import their sources by the bare name: the test follows them, ./scale, and passes the self-check (node-bare/scale.ts)', () => {
+    const r = run('scale', nodeBare); const t = proposed(r);
+    const ok = !!t && t.dialect === 'node:test' && /from '\.\/scale'/.test(t.text) && t.check?.passed === t.cases && t.check.world === 0;
+    return { ok, detail: t ? `import ${(t.text.match(/from '\.[^']+'/) ?? ['none'])[0]}, check ${JSON.stringify(t.check)}` : coverageTest(r)?.reason ?? 'no record' };
   }],
   // (lane w3d) the reach search: the draws complete 4 of 6 statements of route; the searched input completes lines 8 and 9
   ['new-test-search', 'a statement only a changed input completes is reached by the searched input: the test reaches all (route)', (m) => {
