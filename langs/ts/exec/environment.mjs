@@ -36,7 +36,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ts, workspaceEntry } from '../common.mjs';
-import { broken } from '../break.mjs';
+import { broken } from '../break.mjs'; import { runnersWith } from './runner-table.mjs'; // (lane m-reach) the runner dialect table
 import { RENDERED } from '../components.mjs'; // (m-hard-ask, design/component-render.md)
 import { findTests, optionsFor, walk } from './import-graph.mjs'; // (lane hs-env-kind) the import graph the observation reads: the test files that load a module
 
@@ -1064,7 +1064,7 @@ export function environmentRows(envs) {
 export function jestModuleKind(file) {
   if (broken('jest-module-kind')) return { kind: 'commonjs', why: 'not read (jest-module-kind off)' };
   let vm = null;
-  for (const d of ancestors(file)) { const m = path.join(d, 'package.json'); if (!isFile(m)) continue; const cs = commandsAt(m).filter((c) => c.runner === 'jest'); if (cs.length) { vm = cs[0].flags.includes('--experimental-vm-modules') ? m : false; break; } if (WORKSPACE_ROOT(d)) break; }
+  for (const d of ancestors(file)) { const m = path.join(d, 'package.json'); if (!isFile(m)) continue; const [er, erow] = runnersWith('esmFlag')[0]; const cs = commandsAt(m).filter((c) => c.runner === er); if (cs.length) { vm = cs[0].flags.includes(erow.esmFlag) ? m : false; break; } if (WORKSPACE_ROOT(d)) break; }
   if (!vm) return { kind: 'commonjs', why: vm === false ? 'the jest command runs no --experimental-vm-modules' : 'no jest command found' };
   const ext = path.extname(file);
   if (ext === '.cjs') return { kind: 'commonjs', why: '.cjs' };

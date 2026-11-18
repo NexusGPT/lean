@@ -13,7 +13,7 @@ import { ts } from '../common.mjs';
 import { Environment, BudgetError, render, isTimeout, constructedWith } from './fake.mjs';
 import { guardedCall } from './run.mjs';
 import { setVirtual } from './new-unit.mjs';
-import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
+import { broken } from '../break.mjs'; import { RUNNER_TABLE, runnerRow, runnersWith, scriptRun } from './runner-table.mjs'; // the one --break convention (A6; names in tests/break.mjs); (lane m-reach) the runner dialect table
 import fs from 'node:fs';
 import { commandOf, readConfig } from './environment.mjs';
 
@@ -47,10 +47,10 @@ const peel = (n) => { while (n && (ts.isParenthesizedExpression(n) || ts.isAsExp
 function runnerCallee(call) {
   // (lane r3-runner-globals) QUnit's own registrations on its global object: `QUnit.module` a suite, `QUnit.test` (and its
   // only, skip, todo) a test; `QUnit.test.each` a table. LEAN_BREAK=runner-globals: not a runner call, as before
-  { const pe = peel(call.expression), q = (x) => { x = peel(x); return ts.isIdentifier(x) && x.text === 'QUnit' ? x : null; };
+  { const pe = peel(call.expression), q = (x) => { x = peel(x); return ts.isIdentifier(x) && runnersWith('global').some(([, r]) => r.global === x.text) ? x : null; };
     if (!broken('runner-globals') && ts.isPropertyAccessExpression(pe)) {
       const head = ts.isPropertyAccessExpression(peel(pe.expression)) && q(peel(pe.expression).expression) ? peel(pe.expression) : pe, root = q(head.expression);
-      if (root) { const k = head.name.text === 'module' ? 'suite' : ['test', 'only', 'skip', 'todo'].includes(head.name.text) ? 'test' : null; return k ? { root, kind: k, each: head !== pe && pe.name.text === 'each' } : null; }
+      if (root) { const bl = runnersWith('global').find(([, r]) => r.global === root.text)[1].blocks; const k = Object.hasOwn(bl, head.name.text) ? bl[head.name.text] : null; return k ? { root, kind: k, each: head !== pe && pe.name.text === 'each' } : null; }
     } }
   let e = peel(call.expression), each = false;
   for (;;) {
@@ -186,7 +186,7 @@ function pageEntries(page) {
   const entries = [], dialects = new Set(), dir = path.dirname(page);
   for (const m of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
     const src = /\bsrc\s*=\s*["']([^"']+)["']/i.exec(m[1])?.[1];
-    if (src && /^(?:https?:)?\/\//i.test(src)) { for (const d of ['qunit', 'mocha', 'jasmine']) if (new RegExp(`(?:^|[/@.-])${d}(?:[/@.-]|$)`, 'i').test(src)) dialects.add(d); continue; }
+    if (src && /^(?:https?:)?\/\//i.test(src)) { for (const [d] of runnersWith('pageScript')) if (new RegExp(`(?:^|[/@.-])${d}(?:[/@.-]|$)`, 'i').test(src)) dialects.add(d); continue; }
     if (src) { const f = path.resolve(dir, src.replace(/[?#].*$/, '')); if (CODE_FILE.test(f) && fs.existsSync(f)) entries.push(f); continue; }
     if (/\btype\s*=\s*["']module["']/i.test(m[1])) for (const im of m[2].matchAll(IMPORT_SPEC)) { const f = path.resolve(dir, im[2]); if (fs.existsSync(f)) entries.push(f); }
   }
@@ -201,7 +201,7 @@ function entryCollected(abs) {
     if (pj && pj.scripts && typeof pj.scripts === 'object') {
       if (!ENTRY_CACHE.has(d)) {
         const scripts = pj.scripts, names = Object.keys(scripts).filter((n) => /^test(?:$|[:_-])/.test(n)), seen = new Set(), list = [];
-        const expand = (n, depth) => { if (seen.has(n) || typeof scripts[n] !== 'string') return; seen.add(n); for (const part of scripts[n].split(/&&|\|\||;/)) { const ws = part.trim().split(/\s+/); const run = /^(?:npm|pnpm)$/.test(ws[0]) && ws[1] === 'run' ? ws[2] : ws[0] === 'yarn' && ws[1] && !ws[1].startsWith('-') ? ws[1] : null; if (run && depth < 1) { expand(run, depth + 1); continue; } list.push({ script: n, words: ws }); } };
+        const expand = (n, depth) => { if (seen.has(n) || typeof scripts[n] !== 'string') return; seen.add(n); for (const part of scripts[n].split(/&&|\|\||;/)) { const ws = part.trim().split(/\s+/); const run = scriptRun(ws); if (run && depth < 1) { expand(run, depth + 1); continue; } list.push({ script: n, words: ws }); } };
         for (const n of names) expand(n, 0);
         const groups = [];
         for (const { script, words } of list) {
@@ -420,7 +420,7 @@ function makeExpect(state) {
           // value passes any message, a string thrown is its own message, any other value's own `message` is read as it
           // is; a string matcher on a message that is no string makes the matcher itself throw. jest reads String(value).
           // LEAN_BREAK=vitest-throw-message: jest's reading under vitest too, as before
-          if (r.threw && textual && state.runnerKind === 'vitest' && !broken('vitest-throw-message')) {
+          if (r.threw && textual && runnerRow(state.runnerKind)?.throwMessage === 'chai' && !broken('vitest-throw-message')) {
             const re = typeof e === 'string' ? (e === '' ? /^$/ : null) : e;
             const cmp = !err ? null : typeof err === 'string' ? err : (madeMessage(err) ?? err.message);
             if (err && !re && typeof cmp !== 'string') { state.assertions++; throw new Failure(`the runner's toThrow(${show(e)}) itself throws a TypeError: vitest reads the message of the thrown ${show(err)}, and it has no string message`, { index: state.assertions - 1 }); }
@@ -428,7 +428,7 @@ function makeExpect(state) {
             state.assertions++; if (ok === negate) throw new Failure(`expected the function ${negate ? 'not ' : ''}to throw ${expectedShown(e)}; it threw ${show(err)}`, { index: state.assertions - 1 });
             return;
           }
-          const ok = r.threw && (e === undefined || (typeof e === 'string' ? (e === '' && state.runnerKind === 'vitest' ? msg === '' : msg.includes(e)) : e instanceof RegExp || tagOf(e) === '[object RegExp]' ? e.test(msg) : typeof e === 'function' ? isA(err, e) : e && typeof e === 'object' ? msg === e.message : false));
+          const ok = r.threw && (e === undefined || (typeof e === 'string' ? (e === '' && runnerRow(state.runnerKind)?.throwMessage === 'chai' ? msg === '' : msg.includes(e)) : e instanceof RegExp || tagOf(e) === '[object RegExp]' ? e.test(msg) : typeof e === 'function' ? isA(err, e) : e && typeof e === 'object' ? msg === e.message : false));
           state.assertions++; if (ok === negate) throw new Failure(`expected the function ${negate ? 'not ' : ''}to throw${e === undefined ? '' : ' ' + expectedShown(e)}${r.threw ? `; it threw ${show(err)}` : '; it returned'}`, { index: state.assertions - 1 });
         },
       };
@@ -953,8 +953,8 @@ function settableStatics(g, name) {
 // jasmine's (fdescribe, fit, xdescribe, xit, spyOn, fail, pending, jasmine.createSpy). A runner is declared by a
 // dependency or a script of a package.json from the file's folder up to the repository's root. A name a runner does
 // not give stays unbound, as under that runner. LEAN_BREAK=runner-globals: the shared names alone, as before
-const DIALECTS = { qunit: /^qunit$/, mocha: /^mocha$/, jasmine: /^(?:jasmine|jasmine-core|karma-jasmine)$/ };
-const SCRIPT_WORD = { qunit: /(?<![\w@/-])qunit(?![\w-])/, mocha: /(?<![\w@/-])mocha(?![\w-])/, jasmine: /(?<![\w@/-])jasmine(?![\w-])/ };
+// (lane m-reach) a runner is declared by its row's `packages` and `scriptWord` (exec/runner-table.mjs)
+const declaredBy = () => runnersWith('packages');
 function declaredDialects(file) {
   const out = new Set();
   for (let d = path.dirname(path.resolve(file)), i = 0; i < 24; i++) {
@@ -962,7 +962,7 @@ function declaredDialects(file) {
     if (pj) {
       const deps = Object.keys({ ...(pj.dependencies ?? {}), ...(pj.devDependencies ?? {}), ...(pj.peerDependencies ?? {}) });
       const scripts = Object.values(pj.scripts ?? {}).filter((x) => typeof x === 'string').join(' ');
-      for (const [k, re] of Object.entries(DIALECTS)) if (deps.some((n) => re.test(n)) || SCRIPT_WORD[k].test(scripts)) out.add(k);
+      for (const [k, row] of declaredBy()) if (deps.some((n) => row.packages.test(n)) || row.scriptWord.test(scripts)) out.add(k);
     }
     if (fs.existsSync(path.join(d, '.git'))) break;
     const up = path.dirname(d); if (up === d) break; d = up;
@@ -980,9 +980,9 @@ function dialectGlobals(file, runner) {
   const ds = declaredDialects(file); for (const x of entryCollected(path.resolve(file))?.dialects ?? []) ds.add(x); // (lane r3-entry) a page that loads a runner declares its dialect
   const a = runner.api, out = {};
   const skip = (f) => (f && typeof f.skip === 'function' ? f.skip : f), only = (f) => (f && typeof f.only === 'function' ? f.only : f);
-  if (ds.has('qunit') && runner.modules.qunit) out.QUnit = runner.modules.qunit.default;
-  if (ds.has('mocha')) Object.assign(out, { context: a.describe, specify: a.it, suite: a.describe, setup: a.beforeEach, teardown: a.afterEach, suiteSetup: a.beforeAll, suiteTeardown: a.afterAll, xit: skip(a.it), xspecify: skip(a.it), xdescribe: skip(a.describe), xcontext: skip(a.describe) });
-  if (ds.has('jasmine')) Object.assign(out, { fdescribe: only(a.describe), fit: only(a.it), xdescribe: skip(a.describe), xit: skip(a.it), spyOn: (o, m) => a.vi.spyOn(o, m), fail: (m) => { throw new Error(typeof m === 'string' ? m : 'Failed'); }, pending: () => {}, jasmine: { createSpy: (name, impl) => a.vi.fn(impl) } });
+  for (const [k, row] of runnersWith('globals')) if (ds.has(k)) Object.assign(out, row.globals(a, runner, { skip, only })); // (lane m-reach) each declared runner's row, in the table's order
+
+
   return out;
 }
 function makeRunner(state, mocks = false, pr = false) {

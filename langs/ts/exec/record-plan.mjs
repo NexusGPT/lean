@@ -22,7 +22,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ts, topLevelFunctions } from '../common.mjs';
 import { findTests, optionsFor } from './import-graph.mjs';
-import { broken } from '../break.mjs';
+import { broken } from '../break.mjs'; import { runnersWith } from './runner-table.mjs'; // (lane m-reach) the runner dialect table: which runner's plan lean builds
 
 export const SLOT = '__leanRecord';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -159,7 +159,7 @@ export function plan({ tree, tmp, module: rel, unit, side, tests = null, baseCon
   const rank = (t) => (t.pr ? 0 : (() => { try { return word.test(fs.readFileSync(t.file, 'utf8')) ? 1 : 2; } catch { return 2; } })()) * 100 + (t.depth ?? 9);
   found = [...found].sort((x, y) => rank(x) - rank(y)).slice(0, MAX_FILES);
   if (!found.length) return { runner: null, note: 'no test file reaches the module' };
-  const R = RUNNERS.vitest, at = R.find(path.dirname(found[0].file));
+  const PLAN = runnersWith('recordPlan')[0][0], R = RUNNERS[PLAN], at = R.find(path.dirname(found[0].file));
   if (!at) return { runner: null, note: 'the test files reaching the module have no runner lean can record in (vitest is built; jest, node:test and mocha are not)' };
   const cfg = baseConfig ? { file: path.resolve(root, baseConfig), root: path.dirname(path.resolve(root, baseConfig)) } : R.configOf(path.dirname(found[0].file)); // the config the checker's own command names (--base-config), else the folder's default
   const wrapped = path.join(dir, `module${path.extname(file)}`); fs.writeFileSync(wrapped, wrappedText);
@@ -167,7 +167,7 @@ export function plan({ tree, tmp, module: rel, unit, side, tests = null, baseCon
   const config = path.join(dir, 'lean-record.config.mjs');
   const served = Object.fromEntries([...new Set([file, fs.realpathSync(file)])].map((f) => [f, wrapped]));
   fs.writeFileSync(config, R.config({ vite: at.vite, repoConfig: cfg.file, root: cfg.root, served, setup, cacheDir: path.join(dir, 'cache') }));
-  return { runner: 'vitest', cwd: cfg.root, argv: R.argv({ bin: at.bin, config, root: cfg.root }), files: found.map((t) => path.relative(cfg.root, t.file)), env: { LEAN_RECORD_OUT: outDir, CI: '1' }, outDir };
+  return { runner: PLAN, cwd: cfg.root, argv: R.argv({ bin: at.bin, config, root: cfg.root }), files: found.map((t) => path.relative(cfg.root, t.file)), env: { LEAN_RECORD_OUT: outDir, CI: '1' }, outDir };
 }
 
 const MAX_FILE_BYTES = Number(process.env.LEAN_RECORD_MAX_FILE_BYTES) || 32 << 20, MAX_TOTAL_BYTES = 128 << 20, MAX_COLLECT = 4000; // LEAN_RECORD_MAX_FILE_BYTES: a smaller bound (tests/record-collect.mjs); 0 or absent: 32 MB

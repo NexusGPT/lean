@@ -25,7 +25,7 @@ import { Environment, render, enterWorld, renderedAs, roundTrip } from './fake.m
 import { sitesOf, mutate } from './mutate.mjs';
 import { setVirtual, callbackCalls, withDriveFns, handedDraws, requestsOf, exportKind, classExport, freshInput, resumeReach, pastLoad, loaderModel, withRunRecord } from './new-unit.mjs';
 import { ts, loadProgramOptions, pathsKeyMatches } from '../common.mjs';
-import { jestModuleKind, testSelection } from './environment.mjs'; // (m-hard-ask, design/jest-module-kind.md)
+import { jestModuleKind, testSelection } from './environment.mjs'; import { runnerRow, runnersWith } from './runner-table.mjs'; // (m-hard-ask, design/jest-module-kind.md); (lane m-reach) the runner dialect table
 import { CLOCK_EPOCH } from './record.mjs';
 import { flowStripped } from './flow-syntax.mjs'; // (lane w9ea) a Flow file read as the loader reads it
 import { clockBound, cpuMs } from './cpu-clock.mjs'; // (lane w9cx) the mutant loop's bound is CPU time of the thread
@@ -1351,7 +1351,7 @@ export function boundOf(c, loads, binding, dialect = null) {
     // Every listed name reads the same through the default (its proxy answers the listed names first), and in lean's
     // runner model a require answers the module's own names only: the value is read as <alias>.default.<name>.
     // LEAN_BREAK=default-member-expr: <alias>.<name>, as before
-    const viaDefault = dialect === 'jest' && !broken('handle-protocols') && !broken('default-member-expr');
+    const viaDefault = runnerRow(dialect)?.interop === true && !broken('handle-protocols') && !broken('default-member-expr');
     out.set(p, { spec, expr: viaDefault ? `${aliasOf(spec)}.default${segs.length ? `.${segs.join('.')}` : ''}` : `${aliasOf(spec)}.${segs.length ? segs.join('.') : 'default'}` });
   }
   return out;
@@ -1565,7 +1565,7 @@ export function handleStub(spec, names, called, D, typed, node = false, made = [
   // LEAN_BREAK=handle-protocols: no mark, as before
   const esMark = broken('handle-protocols') ? '' : ', __esModule: true';
   if (D === 'jest' && virtual && !broken('lacking-every-name')) return `jest.mock(${JSON.stringify(spec)}, () => { ${handle}${forward ? ` ${forward}` : ''} const h = handle(); const m = ${m}; return new Proxy({ ...m, default: ${dflt}${esMark} }, { has: (t, k) => typeof k === 'string' || k in t, get: (t${t.any}, k) => (k in t ? t[k] : typeof k === 'string' && k !== '__esModule' ? ${typed ? '(h as any)' : 'h'}[k] : undefined) }); }, { virtual: true });`;
-  if (D === 'jest' || broken('hs-proposed-runs')) return `${D}.mock(${JSON.stringify(spec)}, () => { ${handle}${forward ? ` ${forward}` : ''} const h = handle(); const m = ${m}; return { ...m, default: ${dflt}${D === 'jest' ? esMark : ''} }; }${virtual && D === 'jest' ? ', { virtual: true }' : ''});`;
+  if (D === 'jest' || broken('hs-proposed-runs')) return `${D}.mock(${JSON.stringify(spec)}, () => { ${handle}${forward ? ` ${forward}` : ''} const h = handle(); const m = ${m}; return { ...m, default: ${dflt}${runnerRow(D)?.interop ? esMark : ''} }; }${virtual && D === 'jest' ? ', { virtual: true }' : ''});`;
   // (lane hs-proposed-runs) every other name of the package is the original's, and lean's handle where the original holds none
   // (the package not installed, not built): `in` answers every name, as vitest's own check of a mock's names reads it
   const rest = `new Proxy({ ...real, ...m, default: ${dfltOf('real')} }, { has: (t, k) => typeof k === 'string' || k in t, get: (t${t.any}, k) => (k in t ? t[k] : typeof k === 'string' ? ${typed ? '(h as any)' : 'h'}[k] : undefined) })`;
@@ -2093,7 +2093,7 @@ const mocksFirst = (stubs) => !broken('mocks-first') && !!stubs && !stubs.mocks 
 // and `jest` comes from '@jest/globals'. A text that still calls `require` after that has no ES form: null, no test (its
 // reason is the caller's). A CommonJS file keeps its text. LEAN_BREAK=jest-module-kind: the text as before
 const STATIC_IMPORT = /^import (?:\* as ([A-Za-z_$][\w$]*)|([A-Za-z_$][\w$]*)|\{ ([^}]*) \}|([A-Za-z_$][\w$]*), \{ ([^}]*) \}) from ("[^"]*"|'[^']*');$/;
-const RUNNER_SPECS = new Set(['"@jest/globals"', "'@jest/globals'"]);
+const RUNNER_SPECS = new Set(['"@jest/globals"', "'@jest/globals'"]); const ESM_ROW = runnersWith('esmFlag')[0][1], ESM_VIRTUAL = new RegExp('^' + ESM_ROW.esmMockCall.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '.*\\{ virtual: true \\}\\);$', 'm'); // (lane m-reach) the row whose runner runs a file as an ES module under a flag; its virtual ES mock
 export function esmJestText(text, testFile) {
   if (broken('jest-module-kind') || jestModuleKind(testFile).kind !== 'esm') return text;
   const lines = text.split('\n'), out = [], late = [];
@@ -2103,15 +2103,15 @@ export function esmJestText(text, testFile) {
     if (m && !RUNNER_SPECS.has(m[6])) { late.push(m[1] ? `const ${m[1]} = await import(${m[6]});` : `const { ${[...(m[2] || m[4] ? [`default: ${m[2] || m[4]}`] : []), ...named(m[3] ?? m[5] ?? '')].join(', ')} } = await import(${m[6]});`); continue; }
     const r = /^const (.+) = require\(("[^"]*"|'[^']*')\);$/.exec(l);
     if (r) { late.push(`const ${r[1]} = await import(${r[2]});`); continue; }
-    out.push(l.startsWith('jest.mock(') ? `jest.unstable_mockModule(${l.slice('jest.mock('.length)}` : l);
+    out.push(l.startsWith(ESM_ROW.mockCall) ? `${ESM_ROW.esmMockCall}${l.slice(ESM_ROW.mockCall.length)}` : l);
   }
   // the reads go after the last module mock (the mocks register first), or where the first import stood
-  let at = -1; out.forEach((l, i) => { if (l.startsWith('jest.unstable_mockModule(') || /^\(\(\) => \{ .*\}\)\(\);$/.test(l)) at = i; });
+  let at = -1; out.forEach((l, i) => { if (l.startsWith(ESM_ROW.esmMockCall) || /^\(\(\) => \{ .*\}\)\(\);$/.test(l)) at = i; });
   if (at < 0) at = out.findIndex((l) => /^import .* from ['"]@jest\/globals['"];$/.test(l));
   out.splice(at + 1, 0, ...late);
   let t = out.join('\n');
   if (/\bjest\./.test(t)) t = t.replace(/^import \{ ([^}]*) \} from (['"])@jest\/globals\2;$/m, (all, names, q) => (/\bjest\b/.test(names) ? all : `import { ${names}, jest } from ${q}@jest/globals${q};`));
-  if (/(?<![\w$.])require\s*\(/.test(t) || /^jest\.unstable_mockModule\(.*\{ virtual: true \}\);$/m.test(t)) return null; // a virtual module: jest resolves an ES import before any mock
+  if (/(?<![\w$.])require\s*\(/.test(t) || ESM_VIRTUAL.test(t)) return null; // a virtual module: jest resolves an ES import before any mock
   return t;
 }
 // (m-hard-ask, design/component-render.md) the test of a component's rendering: the component imported by its source, the
@@ -3299,8 +3299,8 @@ export function observedText({ unit, binding, defaultExport = false, importFrom,
   // side is safe alone). The note's first words are fixed: `lean: no observation:`. LEAN_BREAK=no-observation: the case fails on "returns on one at least"
   const noObs = broken('no-observation') ? null : (() => {
     const note = `\`lean: no observation: every one of the \${first.length} input(s) threw in this runner; the first threw \${JSON.stringify(first[0].threw).slice(0, 300)}\``;
-    const skip = dialect === 'vitest' ? `ctx.skip(${note})` : dialect === 'node:test' ? `t.skip(${note})` : dialect === 'mocha' ? 'this.skip()' : null;
-    return { fn: dialect === 'vitest' ? 'async (ctx) => {' : dialect === 'node:test' ? 'async (t) => {' : dialect === 'mocha' ? 'async function () {' : 'async () => {',
+    const skip = runnerRow(dialect)?.skip?.(note) ?? null; // (lane m-reach) the runner's row: its skip at run time and its case head
+    return { fn: runnerRow(dialect)?.skipFn ?? 'async () => {',
       lines: [skip ? `    if (!first.some((o) => 'returned' in o)) { console.warn(${note}); ${skip}; return; }` : `    if (!first.some((o) => 'returned' in o)) throw new Error(${note});`] };
   })();
   const text = [head, ...(held.length ? ['', ...held, dialect === 'jest' ? jestRequire(vias, importFrom) : importLine(vias, importFrom)] : [importLine(vias, importFrom)]), '',
