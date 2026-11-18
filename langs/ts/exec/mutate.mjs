@@ -29,6 +29,7 @@
 // --list prints the sites. The mutation is a text edit; the rest of the file is untouched.
 // --hard (opts.hard): the hard kinds of exec/mutate-hard.mjs are listed too, after every site above, so the sites above
 // keep their indices; without it the list is the one above, unchanged.
+import { selfPath } from './file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import fs from 'node:fs';
 import path from 'node:path';
 import { ts, loadProgram, topLevelFunctions } from '../common.mjs';
@@ -193,7 +194,7 @@ export function mutate(file, unitName, index, opts = {}) {
   return null;
 }
 
-if (process.argv[1] && new URL(import.meta.url).pathname === path.resolve(process.argv[1])) {
+if (process.argv[1] && selfPath(import.meta.url) === path.resolve(process.argv[1])) {
   const a = process.argv.slice(2);
   const opt = (k, d) => (a.includes(k) ? a[a.indexOf(k) + 1] : d);
   const file = a[0], unit = opt('--unit'), index = Number(opt('--index', 0));

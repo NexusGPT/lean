@@ -1,6 +1,7 @@
 // The library rows of stage 5 (design/library-rows.md): built-ins the ordinary lane reads from the rows of
 // translate/library.json whose `lane` is `ordinary`. The lint and the translator share these predicates, so the lint
 // admits exactly the calls the translator reads.
+import { selfPath } from './exec/file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,7 +15,7 @@ import { broken } from './break.mjs'; // the one --break convention (A6; names i
 // row whose reading is a world read included, stays the transition it was. The table is LEAN_LIBRARY_TABLE when set.
 const tables = new Map();
 const moduleRows = () => {
-  const file = process.env.LEAN_LIBRARY_TABLE || path.join(path.dirname(new URL(import.meta.url).pathname), 'translate/library.json');
+  const file = process.env.LEAN_LIBRARY_TABLE || path.join(path.dirname(selfPath(import.meta.url)), 'translate/library.json');
   if (!tables.has(file)) tables.set(file, JSON.parse(fs.readFileSync(file, 'utf8')).operations.filter((o) => o.receiver === 'module' && o.reading === 'uninterpreted' && Array.isArray(o.module) && typeof o.member === 'string'));
   return tables.get(file);
 };

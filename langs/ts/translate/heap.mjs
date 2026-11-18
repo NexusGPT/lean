@@ -24,6 +24,7 @@
 // spread array or record literal, `.slice()`). A unit is in the core when its own syntax fits and every same-file
 // unit it calls, and every same-file unit that calls it, is in the core. Everything else keeps the existing
 // translation. Element access `a[i]` stays out of the core in this stage.
+import { selfPath } from '../exec/file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -44,7 +45,7 @@ import { rawTag, templateRaws, templateHoles } from '../common.mjs'; // String.r
 // the library transition table: one verified Dafny form per built-in (translate/library.json, forms checked in
 // design/library-ops.dfy and against the engine by exec/transitions.mjs on Test262); the prelude instantiates a row's
 // form per shape by substituting <K> (the shape key) and <E> (its element type)
-const LIBRARY = JSON.parse(fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), 'library.json'), 'utf8'));
+const LIBRARY = JSON.parse(fs.readFileSync(path.join(path.dirname(selfPath(import.meta.url)), 'library.json'), 'utf8'));
 const LIB_ROW = Object.fromEntries(LIBRARY.operations.map((o) => [o.op, o]));
 const ARRAY_ROWS = { push: 'Array.prototype.push', unshift: 'Array.prototype.unshift', pop: 'Array.prototype.pop', shift: 'Array.prototype.shift', splice: 'Array.prototype.splice', reverse: 'Array.prototype.reverse', slice: 'Array.prototype.slice', concat: 'Array.prototype.concat' };
 const instantiate = (form, k, E, KT = null, k2 = null, E2 = null) => form.replace(/<K2>/g, k2 ?? '').replace(/<E2>/g, E2 ?? '').replace(/<KT>/g, KT ?? '').replace(/<K>/g, k).replace(/<E>/g, E).replace(/\.items\b/g, `.items_${k}`).replace(/\.keys\b/g, `.keys_${k}`).replace(/\.m\b/g, `.m_${k}`); // the table writes `.items`, `.keys`, `.m`; the prelude suffixes them with the shape and `.entries`; each shape has its own destructor

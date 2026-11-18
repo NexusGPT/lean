@@ -17,6 +17,7 @@
 // and names the state of the package where one applies: installed (its folder is on the node_modules chain from the
 // file), installed-incomplete (the folder is there, the entry its package.json names is not), or not installed. A
 // governing tsconfig whose `extends` cannot be read is named on every finding under it: its options were lost.
+import { selfPath } from './exec/file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import fs from 'node:fs';
 import path from 'node:path';
 import { builtinModules } from 'node:module';
@@ -330,7 +331,7 @@ export function diffMarkdown(label, d) {
   return L.join('\n');
 }
 
-if (process.argv[1] && new URL(import.meta.url).pathname === path.resolve(process.argv[1])) {
+if (process.argv[1] && selfPath(import.meta.url) === path.resolve(process.argv[1])) {
   const a = process.argv.slice(2);
   const opt = (k, d) => (a.includes(k) ? a[a.indexOf(k) + 1] : d);
   if (a[0] === 'group') {

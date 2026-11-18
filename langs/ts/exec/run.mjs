@@ -15,6 +15,7 @@
 //   NEW          a candidate-only unit loaded and ran; no equality claim
 //   REFUSE       a repository-owned local source link failed (kind: load)
 //   ASK          a side could not be loaded or run (the reason), or the unit is not found
+import { selfPath, pathOfFrame, urlOfPath, pathOfUrl } from './file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import { realGraph } from './fakes/lib/installed.mjs'; // (lane m-hard-ask) the real graph's attempt
 import fs from 'node:fs';
 import os from 'node:os';
@@ -74,7 +75,7 @@ const require = createRequire(import.meta.url);
 // check); LEAN_LIBRARY_CASES names a directory where each defect is written as a case.
 const loadedFiles = new Set(); // every file a sandbox loaded: a built-in call is the unit's when its caller's file is one of them
 let libraryTable = null;
-const libraryTableOf = () => libraryTable ??= JSON.parse(fs.readFileSync(process.env.LEAN_LIBRARY_TABLE || path.join(path.dirname(new URL(import.meta.url).pathname), '../translate/library.json'), 'utf8'));
+const libraryTableOf = () => libraryTable ??= JSON.parse(fs.readFileSync(process.env.LEAN_LIBRARY_TABLE || path.join(path.dirname(selfPath(import.meta.url)), '../translate/library.json'), 'utf8'));
 let activeSiteState = null;
 let activeRecords = null, windowDepth = 0; // a run's record set, and the window: the prototypes are patched only while unit code runs (guardedCall, an effect, a cleanup, the await of a promise the unit returned), so the harness's own work between calls costs nothing
 const recording = async (records, fn) => { const prev = activeRecords; activeRecords = records; try { return await fn(); } finally { activeRecords = prev; } };
@@ -485,7 +486,7 @@ const initMarks = (file, stateName, errName) => (context) => {
 // its folder, as Node (20.11 on) and the test runners give a file module: a module that builds a path from them at load
 // (`dirname(import.meta.filename)`) read undefined, and its load threw (`The "path" argument must be of type string`).
 // LEAN_BREAK=hs-meta-paths: an empty object's members, as before
-const metaPaths = (metaUrl) => { const file = metaUrl.replace(/^file:\/\//, ''); return { filename: file, dirname: path.dirname(file) }; };
+const metaPaths = (metaUrl) => { const file = broken('file-url-meta') ? metaUrl.replace(/^file:\/\//, '') : pathOfUrl(metaUrl); return { filename: file, dirname: path.dirname(file) }; };
 const metaMarks = (metaUrl) => (context) => {
   const f = context.factory;
   const isMeta = (n) => ts.isMetaProperty(n) && n.keywordToken === ts.SyntaxKind.ImportKeyword && n.name.text === 'meta';
@@ -821,9 +822,9 @@ const ALLOCATION_GUARD = `(() => { const stop = globalThis.__leanAllocationStop,
 // non-function) where lean's code meant none. A stand-in that throws by design does so with a `throw` on that line
 // (platform.mjs 'Illegal constructor', fetch.mjs 'Body has already been consumed') and stays the unit's outcome.
 // LEAN_BREAK=lean-throw-harness: every such exception is the unit's outcome, as before
-const LEAN_TS_DIR = path.resolve(decodeURIComponent(new URL('.', import.meta.url).pathname), '..') + path.sep;
+const LEAN_TS_DIR = path.resolve(selfPath(new URL('.', import.meta.url)), '..') + path.sep;
 const leanLines = new Map();
-const frameOf = (e) => { const m = /(?:^|[\s(,])((?:file:\/\/)?\/[^():,\s]+):(\d+):(\d+)/m.exec(String(e?.stack ?? '')); return m ? { file: decodeURIComponent(m[1].replace(/^file:\/\//, '')), line: Number(m[2]), text: `${m[1].split('/').slice(-3).join('/')}:${m[2]}:${m[3]}` } : null; }; // the first located frame, in V8's form (one frame a line) or lean's rewritten one (frames joined by commas)
+const frameOf = (e) => { const m = /(?:^|[\s(,])((?:file:\/\/)?\/[^():,\s]+):(\d+):(\d+)/m.exec(String(e?.stack ?? '')); return m ? { file: broken('file-url-frames') ? decodeURIComponent(m[1].replace(/^file:\/\//, '')) : pathOfFrame(m[1]), line: Number(m[2]), text: `${m[1].split('/').slice(-3).join('/')}:${m[2]}:${m[3]}` } : null; }; // the first located frame, in V8's form (one frame a line) or lean's rewritten one (frames joined by commas)
 export function leanRaised(e) {
   if (broken('lean-throw-harness') || !e || typeof e !== 'object' || !(e instanceof Error || Object.prototype.toString.call(e) === '[object Error]') || programBuilt.has(e)) return null;
   const f = frameOf(e); if (!f || !f.file.startsWith(LEAN_TS_DIR) || f.file.startsWith(LEAN_TS_DIR + 'tests' + path.sep)) return null;
@@ -1460,8 +1461,11 @@ export function sandbox(env, root) {
     const tsName = scriptExt.test(abs) ? abs.replace(scriptExt, !broken('w9ea-js-jsx') && holdsJsx(src) ? '.tsx' : '.ts') : abs;
     // a script's import.meta under CommonJS: a transform of the tree (metaMarks), the text compiled as the file has it
     const metaText = broken('meta-as-node');
-    const src2 = metaText ? src.replace(/\bimport\.meta\.url\b/g, JSON.stringify('file://' + nameOf(abs))).replace(/\bimport\.meta\b/g, '({})') : src;
-    const compiled = compileWithSites(src2, tsName, abs, metaText ? null : 'file://' + nameOf(abs));
+    // (lane m-world-restate, design/file-url.md) the module's URL as Node gives it: encoded, so a folder whose name holds `#`
+    // or a space reads back as itself (fileURLToPath). LEAN_BREAK=file-url-meta: 'file://' + the path, as before
+    const metaUrl = broken('file-url-meta') ? 'file://' + nameOf(abs) : urlOfPath(nameOf(abs));
+    const src2 = metaText ? src.replace(/\bimport\.meta\.url\b/g, JSON.stringify(metaUrl)).replace(/\bimport\.meta\b/g, '({})') : src;
+    const compiled = compileWithSites(src2, tsName, abs, metaText ? null : metaUrl);
     if (env.classFieldsDefine === undefined) env.classFieldsDefine = compiled.define; // the unit's file loads first: its emit mode is the record's
     env.siteState.files[abs] = compiled.sites;
     let js = compiled.js;
@@ -2502,8 +2506,8 @@ export function unitSecondsValue(s) {
   if (String(s).trim() === '' || !Number.isFinite(n) || n <= 0) throw new Error('--unit-seconds must be a positive number');
   return n;
 }
-const workerFile = path.join(path.dirname(new URL(import.meta.url).pathname), 'worker.mjs');
-const leanSources = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..'); // langs/ts: the code, the vendored compiler, the tables
+const workerFile = path.join(path.dirname(selfPath(import.meta.url)), 'worker.mjs');
+const leanSources = path.resolve(path.dirname(selfPath(import.meta.url)), '..'); // langs/ts: the code, the vendored compiler, the tables
 // the tree a unit's file is given: the nearest folder above it holding .git (the checkout), else its package root
 export function treeOf(file) {
   let d = path.dirname(path.resolve(file));
@@ -2632,7 +2636,7 @@ let recordHeadCache = null;
 // inside some other repository (a harness's temp folder under its own checkout) must not name that repository's head
 const leanHeadForRecords = () => {
   if (recordHeadCache) return recordHeadCache;
-  const here = path.dirname(new URL(import.meta.url).pathname);
+  const here = path.dirname(selfPath(import.meta.url));
   const tracked = spawnSync('git', ['-C', here, 'ls-files', '--error-unmatch', 'run.mjs'], { encoding: 'utf8' });
   const head = tracked.status === 0 ? spawnSync('git', ['-C', here, 'rev-parse', 'HEAD'], { encoding: 'utf8' }) : null;
   if (!head || head.status !== 0) console.error(`witness record head unavailable (${head ? `exit ${head.status}: ${head.stderr ?? head.error?.message}` : 'this copy of lean has no git history of its own'})`);
@@ -4379,7 +4383,7 @@ export function findRoot(file) {
   return path.dirname(path.resolve(file));
 }
 
-if (process.argv[1] && new URL(import.meta.url).pathname === path.resolve(process.argv[1])) {
+if (process.argv[1] && selfPath(import.meta.url) === path.resolve(process.argv[1])) {
   const a = process.argv.slice(2);
   const opt = (k, d) => (a.includes(k) ? a[a.indexOf(k) + 1] : d);
   const guard = verdictGuard(opt('--out', null));

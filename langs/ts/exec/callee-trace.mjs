@@ -15,6 +15,7 @@
 //   async       calls that answered a promise or a thenable (the callee's work goes on after it answered)
 // The comparison reads own data properties only (Reflect, never a getter, never a patched prototype method), so the record
 // asks nothing of the unit or the world: the run is the same with or without it.
+import { selfPath } from './file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import { types } from 'node:util';
 import { ts } from '../common.mjs';
 import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
@@ -93,7 +94,7 @@ export function factCall(env, pos, receiver, fn, args) {
 // the hook the sandbox hands the compiled file as `__lean_site.f` (exec/run.mjs sandbox): defined here so that a built-in
 // called through it still names the unit's file as its caller (transitions.mjs callerFile skips this file's frames)
 export const factHook = (env) => (pos, receiver, fn, ...args) => factCall(env, pos, receiver, fn, args);
-export const TRACE_FILE = new URL(import.meta.url).pathname;
+export const TRACE_FILE = selfPath(import.meta.url);
 
 // The loader's mark of the unit's file (exec/run.mjs compileWithSites): `f(a)` becomes
 // `typeof f === "function" ? S.f(pos, void 0, f, a) : f(a)` and `o.m(a)` becomes

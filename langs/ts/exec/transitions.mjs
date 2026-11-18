@@ -4,6 +4,7 @@
 // table is the claim. The recorder patches the HOST prototypes, which the sandbox shares (run.mjs passes the host's
 // Array, Map, Set and Object into the vm context), and restores them in `finally`; it never calls a patched method
 // itself, so the harness's own arrays are unaffected while the window is open.
+import { selfPath, pathOfFrame } from './file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import { broken } from '../break.mjs';
 const ORIGINALS = [];
 let inside = false; // the recorder's own bookkeeping (the keep filter, the snapshots) may call a patched method: such a call passes through, never recorded, never recursed into
@@ -39,7 +40,7 @@ const isSetLike = (x) => tag(x) === '[object Set]';
 // The caller's file: the nearest stack frame that has one (a native builtin such as `new Map(iterable)` calling `set` has
 // none and is skipped). Lane B keeps a record only when that file is one the sandbox loaded, so the harness's own
 // arrays (the fakes, the renderer, the graph) never enter the record set while the window is open.
-const TRACE_FILE = new URL('./callee-trace.mjs', import.meta.url).pathname; // the call-site recorder of the callee facts (callee-trace.mjs): a built-in called through it is still the unit's call
+const TRACE_FILE = selfPath(new URL('./callee-trace.mjs', import.meta.url)); // the call-site recorder of the callee facts (callee-trace.mjs): a built-in called through it is still the unit's call
 const FRAME = /\((.*?):\d+:\d+\)\s*$|at (\S+?):\d+:\d+\s*$/; // `at fn (file:line:col)` or `at file:line:col`; a native builtin prints `(<anonymous>)` and has no file
 // (lane hs-unit-load, design/hs-unit-load.md) the trace is read as call sites and each line is formatted only when the
 // search reaches it: node's default formatting writes every frame `    at ${callsite}` after the error's own line, and
@@ -50,7 +51,7 @@ const FRAME = /\((.*?):\d+:\d+\)\s*$|at (\S+?):\d+:\d+\s*$/; // `at fn (file:lin
 // Formatting every frame of every trace was a sixth of a lane B worker's CPU (every built-in call of the harness's while
 // a window is open). LEAN_BREAK=hs-unit-short-trace: the whole trace formatted at every call, as before
 export const traceCounts = { sites: 0, text: 0 }; // the traces read, by form (tests/hs-unit-load.mjs)
-const fileOfLine = (line) => { const m = FRAME.exec(line); if (!m) return null; const f = m[1] ?? m[2]; const file = f && f.startsWith('file://') ? f.slice(7) : f; return file && file !== '<anonymous>' && !file.startsWith('node:') && file !== TRACE_FILE ? file : null; };
+const fileOfLine = (line) => { const m = FRAME.exec(line); if (!m) return null; const f = m[1] ?? m[2]; const file = f && f.startsWith('file://') ? (broken('file-url-frames') ? f.slice(7) : pathOfFrame(f)) : f; return file && file !== '<anonymous>' && !file.startsWith('node:') && file !== TRACE_FILE ? file : null; };
 const asSites = (_, sites) => sites;
 const NODE_PREPARE = Error.prepareStackTrace; // node's own formatter, set before any code of lean's runs
 let sitesOn = true; // read off the break list once per window (startRecording), never per call

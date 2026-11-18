@@ -14,6 +14,7 @@
 // turns every third holds every family the unit's spec admits (applicableFamilies) at once, and the others one family
 // alone, cycling through them in the order below, so a family that another one masks still meets the unit by itself.
 // A minimised witness (minimizeWitness below) names the fewest families it needs.
+import { selfPath } from './file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import path from 'node:path';
 import { makeRng, worldFunction } from './fake.mjs';
 
@@ -245,7 +246,7 @@ export async function minimizeWitness({ parent, candidate, unit, input, project 
 // --minimize prints { input, before, after, runs, complete, seconds }: the families of the input's turn and the fewest
 // that still give a witness on that input
 // the CLI runs after this module has loaded (no top-level await): run.mjs, which minimisation loads, imports this module
-if (process.argv[1] && new URL(import.meta.url).pathname === path.resolve(process.argv[1])) (async () => {
+if (process.argv[1] && selfPath(import.meta.url) === path.resolve(process.argv[1])) (async () => {
   const a = process.argv.slice(2); const opt = (k, d) => (a.includes(k) ? a[a.indexOf(k) + 1] : d);
   if (a.includes('--list')) { for (const f of FAMILIES) console.log(`${f.name} (${f.on}): ${f.why}`); process.exit(0); }
   if (a.includes('--minimize')) {

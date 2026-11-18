@@ -10,6 +10,7 @@
 // The trace is the oracle: two versions that ask the environment the same things in the same order, and return
 // structurally equal outcomes, agree. A candidate that asks something new, or reads a field the parent never read,
 // diverges on the trace.
+import { pathOfFrame } from './file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import { createRequire as createRequireForShape, isBuiltin as isBuiltinForShape } from 'node:module';
 // (lane m-hard-ask, design/real-or-fake.md) in a second attempt (the real graph: LEAN_REAL_ATTEMPT=1) a core module's own
 // shape is the runtime's while the module graph loads: listing its keys (an interop helper copying `require('process')`,
@@ -1108,7 +1109,7 @@ function thrownAt(e) {
   if (!stack) return message === undefined ? null : { message };
   for (const line of stack.split('\n').slice(1)) {
     const m = /^\s*at (?:.*?\()?(.*?):(\d+):(\d+)\)?\s*$/.exec(line); if (!m) continue;
-    let file = m[1].replace(/^file:\/\//, '');
+    let file = broken('file-url-frames') ? m[1].replace(/^file:\/\//, '') : pathOfFrame(m[1]); // (lane m-world-restate) a module's frame is its encoded URL
     if (LEAN_DIR && file.startsWith(LEAN_DIR + '/')) continue; // lean's own frame: the harness, not the program
     const kind = /^node:/.test(file) || !file.includes('/') ? 'builtin' : /\/node_modules\//.test(file) ? 'package' : 'repository';
     let rel = file; try { const cwd = process.cwd(); if (file.startsWith(cwd + '/')) rel = file.slice(cwd.length + 1); } catch { rel = file; }
