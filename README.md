@@ -31,10 +31,10 @@ jq -c '.witness | {input, floor: .args[3], parent: .parent.outcome.returned.post
 ```
 
 ```
-{"input":17,"floor":-1,"parent":1,"candidate":0}
+{"input":11,"floor":{"$infinity":-1},"parent":4,"candidate":3}
 ```
 
-That is a ledger function whose candidate rejects an event that lands exactly on the floor (`<=` where the parent had `<`). lean drew the input itself: a floor of -1 and a debit of 1 from a new account, which lands exactly on it. The parent posts it and notifies the port once; the candidate posts nothing. The whole example, with the five other functions of the file, is [below](#1-one-function-in-a-service-the-back-end).
+That is a ledger function whose candidate rejects an event that lands exactly on the floor (`<=` where the parent had `<`). lean drew the input itself: a floor of minus infinity (`{"$infinity":-1}`, lean's encoding of `-Infinity`), and five events among which a debit of `Infinity` from account `x`, which brings its balance from 10 to `-Infinity`, exactly on the floor. The parent posts that debit (4 events posted); the candidate rejects it as below the floor (3 posted). The whole example, with the five other functions of the file, is [below](#1-one-function-in-a-service-the-back-end).
 
 **A refactor proved for every input.** In the same file, `statement` turned a loop with `continue` into a `filter` and a `map`. Lane A proves the two equal for every input and every world: `Equal_statement: true`, `5 verified, 0 errors`. The six functions of that file, with the one slip, the one changed contract and the three refactors a real commit mixes, are [below](#1-one-function-in-a-service-the-back-end).
 
@@ -131,7 +131,7 @@ Beside it: `statement`, `rollback` (throws on an unknown account) and a class `L
 
 | function | verdict | what the certificate says |
 |---|---|---|
-| `applyAll` | **WITNESS** | input 17: `posted: 1` against `posted: 0`; the parent calls `notify` once, the candidate never |
+| `applyAll` | **WITNESS** | input 11: `posted: 4` against `posted: 3`; a debit of `Infinity` lands exactly on the floor of `-Infinity`: the parent posts it and calls `notify` for it, the candidate rejects it |
 | `statement` | **PASS-proved** | the loop with `continue` became a `filter` and a `map`: `Equal_statement: true`, `5 verified, 0 errors` |
 | `rollback` | **WITNESS** | input 0: the parent `threw: Error "unknown account "`, the candidate `returned: 994` |
 | `Ledger.post` | **WITNESS** | its own text is a refactor, but it calls the changed `applyAll`: program 10, `posted: 3` against `posted: 2`, and the receiver's `count` differs (3 against 2) |
