@@ -43,7 +43,7 @@
   "qunit": 0,
   "react": 13,
   "vitest": 15,
-  "vue": 1,
+  "vue": 0,
   "yarn": 4
  }
 }
