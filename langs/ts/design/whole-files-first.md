@@ -2,7 +2,7 @@
 
 ## What was missing
 DA decides a file only when every unit of it is decided. pr.mjs ran the changed units in the ledger's order of their
-files (the typed reading's free units first, edits-typed-first). A pull request whose budget cannot hold every unit
+files (the typed reading's free units first, by a separate sort since removed: this rule runs them first). A pull request whose budget cannot hold every unit
 stops inside the files that come first: a large added file early in the order takes the budget, and the small files
 after it are never begun (`skipped:budget`, DA's proof/not-reached "budget"). cline#14116: the 60-unit
 `remote-environments.ts` ran before the 2-unit `remote-helper-entry.ts` and the 9-unit `remote-helper.ts`; the budget
@@ -16,7 +16,7 @@ one assumption): files with no unit skipped 66 -> 90 (even), 29 -> 42 (odd). A w
 units may still be ASK): this is the ceiling, not the gain.
 
 ## The rule
-`wholeFilesFirst(tasks, free)` (pr.mjs), after the typed-first sort: a file's cost is the count of its changed units
+`wholeFilesFirst(tasks, free)` (pr.mjs): a file's cost is the count of its changed units
 that need a lane (a unit the typed reading decides is free); the free units keep their place first, then the files by
 cost, ascending. Stable: files of one cost keep the ledger's order, units keep their order in their file. Callers and the
 heap group are not touched. With a budget that holds every unit nothing changes but the order of the rows' runs (each

@@ -1,5 +1,5 @@
 {
- "why": "A row the typed reading already decides goes first (design/hs-edits-outside.md, the order). index.ts adds an interface member (the types unit, erased by its own hunks) and changes scale. The run's unit budget is one unit: the types unit, decided by the typed reading before any lane runs, is that unit and is PASS-typed; scale, which needs lane B, is the one the budget stops (--break edits-typed-first: the order as before, scale first, the types unit skipped:budget with no verdict).",
+ "why": "A row the typed reading already decides goes first (design/hs-edits-outside.md, the order). index.ts adds an interface member (the types unit, erased by its own hunks) and changes scale. The run's unit budget is one unit: the types unit, decided by the typed reading before any lane runs, is that unit and is PASS-typed; scale, which needs lane B, is the one the budget stops (--break whole-files-first: the order as before, scale first, the types unit skipped:budget with no verdict; the separate typed-first sort, edits-typed-first, is removed: whole-files-first runs the free units first).",
  "prOnly": true,
  "pr": {
   "project": "tsconfig.json",
