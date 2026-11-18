@@ -57,7 +57,11 @@ const read = ['literal', 'constLocal', 'madeByClass', 'ownSpread', 'condSpread',
 // answering no record on it (attached; listed's slice answers records: refused), one handing its parameter back
 // (passThrough as itself, passThroughBuilt with the caller's literal's order). Each lever switched off turns its rows
 // (LEAN_BREAK=<lever>, tests/break.mjs): checked below on every run but --break
-const LEVERS = { 'param-pattern-order': ['destructured'], 'param-container-order': ['attached'], 'callee-return-order': ['passThrough', 'passThroughBuilt'] };
+// (m-merge-lean, 18 Nov) a same-file call's result is read by two levers: this lane's callee-return-order (calleeReturnOrder)
+// and callee-result-order (84a0860831, calleeKeyOrder, translate.mjs 2536 and 2537), merged side by side in 63fa2fce04 with
+// no line dropped. With one off, the other answers the same shapes, so passThrough and passThroughBuilt turn only with both
+// off: the row switches both (each alone left them green since that merge)
+const LEVERS = { 'param-pattern-order': ['destructured'], 'param-container-order': ['attached'], 'callee-return-order,callee-result-order': ['passThrough', 'passThroughBuilt'] };
 let bad = 0, rows = 0;
 const row = (ok, text) => { rows++; if (!ok) bad++; console.log(`| ${ok ? 'PASS' : 'FAIL'} | ${text}`); };
 for (const fn of [...refused, ...read]) {
