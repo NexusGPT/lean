@@ -32,7 +32,7 @@ import { CLOCK_EPOCH } from './record.mjs'; // (lane p-load-world) the epoch lea
 import { writeNewTest, stubbedByName, stageClock, setUnitShare, OBSERVED_INPUTS } from './new-test.mjs'; // (lane hs-newcode-load) stubbedByName: the writer's table of globals a test stubs by name, read by the reach walk (STUB_NAMES)
 import { netMode, denyNetwork, networkDenied, sandboxEntry } from './net-deny.mjs';
 import { artifactClass } from '../ci/ledger.mjs'; // (lane p-reach-load) a file is a test only when its module scope registers cases
-import { broken, breakList } from '../break.mjs'; import { RUNTIME_MESSAGES } from './runtime-messages.mjs'; import { runnerRow, linksByProperty, ASSERT_API } from './runner-table.mjs'; // the one --break convention (A6; names in tests/break.mjs); (lane m-reach) the runtime-message table
+import { broken, breakList } from '../break.mjs'; import { RUNTIME_MESSAGES } from './runtime-messages.mjs'; import { runnerRow, linksByProperty, ASSERT_API } from './runner-table.mjs'; import { TEST_FILE_NAMES, EMIT_HELPERS } from './conventions.mjs'; // the one --break convention (A6; names in tests/break.mjs); (lane m-reach) the runtime-message table
 import { makeReach } from '../reach.mjs'; // the code a unit's run executes (unitWorld)
 import { beginRecord, addInput, inputEntry, addStop } from './behaviour.mjs'; // (lane w9ct) the behaviour record both paths write (design/w9ct-behaviour-records.md)
 import { projectConfigOf } from '../project-config.mjs'; // the tsconfig that covers a file (lane w9cr)
@@ -78,7 +78,7 @@ const compile = { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020, 
 class LoadFailure extends Error {
   constructor(error, details) { super(error?.message ?? String(error)); this.original = error; Object.assign(this, details); }
 }
-const testModule = file => /(?:^|[/\\])__tests__(?:[/\\]|$)|\.(?:spec|test)\./.test(file);
+const testModule = file => TEST_FILE_NAMES.folder.test(file) || TEST_FILE_NAMES.infix.test(file); // (lane m-reach) the conventions table
 // (lane w9ea, design/w9ea-loader-failures.md) a file the runner collects by its name: its top level registers cases. A
 // module under a test folder that no such name marks is a helper of the tests, loaded as any module a test imports
 const testFile = file => /\.(?:spec|test)\.[^/\\]*$/.test(file);
@@ -3612,7 +3612,7 @@ export function joinWorld(a, b) {
 // (lane hs-newunit-world4) the decorators of an emitted `__decorate([d1, d2], target, ...)` call: lean's __decorate applies
 // them and keeps what the program wrote (loadReads decoratorEntry), so a package binding among them names no world value
 // the program holds. LEAN_BREAK=hs-newunit-world4-decorators: a mention as any other
-const decoratorList = (n) => decoratorList.on && ts.isArrayLiteralExpression(n) && !!n.parent && ts.isCallExpression(n.parent) && n.parent.arguments[0] === n && ts.isIdentifier(n.parent.expression) && n.parent.expression.text === '__decorate';
+const decoratorList = (n) => decoratorList.on && ts.isArrayLiteralExpression(n) && !!n.parent && ts.isCallExpression(n.parent) && n.parent.arguments[0] === n && ts.isIdentifier(n.parent.expression) && n.parent.expression.text === EMIT_HELPERS.decorate;
 Object.defineProperty(decoratorList, 'on', { get: () => !broken('hs-newunit-world4-decorators') });
 const CLASS_MATCHERS = new Set(['toThrow', 'toThrowError', 'toBeInstanceOf']);
 const classOperand = (n) => {

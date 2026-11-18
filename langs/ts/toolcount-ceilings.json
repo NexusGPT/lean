@@ -8,7 +8,7 @@
   "eslint": 4,
   "express/fastify/nest": 7,
   "flow": 2,
-  "git": 14,
+  "git": 15,
   "jasmine": 1,
   "jest": 23,
   "jsdom/happy-dom": 4,

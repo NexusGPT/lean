@@ -4,7 +4,7 @@ import { ts, topLevelFunctions, MODULE_UNIT, TYPES_UNIT, sourceText, implicitCon
 import path from 'node:path';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
-import { broken } from '../break.mjs'; import { PARSER_STRUCTURAL_CODES } from '../exec/runtime-messages.mjs'; // the one --break convention (A6; names in tests/break.mjs); (lane m-reach) the parser's structural codes
+import { broken } from '../break.mjs'; import { PARSER_STRUCTURAL_CODES } from '../exec/runtime-messages.mjs'; import { SCHEMA_EXT } from '../exec/conventions.mjs'; // the one --break convention (A6; names in tests/break.mjs); (lane m-reach) the parser's structural codes
 import { spawnSync } from 'node:child_process';
 import { isComponent, compileComponent, partOf, spansOfLine, componentLines, componentStyles, compareStyles } from '../components.mjs'; // (lane hs-components) a file a compiler of the repository turns into a module
 
@@ -33,7 +33,7 @@ export function artifactClass(file, text = '') {
   if (LOCK_NAMES.has(low) || ext === '.lock' || ext === '.lockb') return 'lockfile';
   if (/(?:@generated|code generated .*do not edit)/i.test(text.slice(0, 2048))) return 'generated';
   if (/^\.(?:json5?|jsonc)$/.test(ext)) return jsonKind(name, text);
-  if (/^\.(?:graphqls?|gql|proto|avsc|avdl|xsd|prisma|thrift)$/.test(ext)) return 'schema';
+  if (SCHEMA_EXT.test(ext)) return 'schema'; // (lane m-reach) the conventions table
   if (BUILD_NAMES.has(stem) || /^\.(?:sh|bash|zsh|bat|cmd|ps1|mk|dockerfile)$/.test(ext) || (!ext && text.startsWith('#!'))) return 'build';
   if ((!ext && DOC_NAMES.has(low)) || /^\.(?:md|mdx|markdown|rst|txt|adoc)$/.test(ext)) return 'doc';
   if (low.startsWith('.') || /^\.(?:ya?ml|toml|ini|cfg|conf|properties)$/.test(ext)) return 'config';
