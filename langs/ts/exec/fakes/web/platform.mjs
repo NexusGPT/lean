@@ -38,6 +38,7 @@ import { ts } from '../../../common.mjs';
 import { broken } from '../../../break.mjs';
 import { render } from '../../fake.mjs';
 import { HOST_ROWS } from '../../world.mjs';
+import { guard } from '../../guard-state.mjs';
 
 const LIB_DIR = path.dirname(ts.sys.getExecutingFilePath());
 const DOM = path.join(LIB_DIR, 'lib.dom.d.ts');
@@ -80,8 +81,20 @@ function engineObject(name, head) {
 
 // ----- the declared types, read lazily -----
 let lib = null; // { checker, decls: name -> the declaration node of the global }
+// (lane m-merge-lean, design/lib-outside-call.md) the build (a TypeScript program over two declaration files, about two
+// seconds) never runs under a unit's guarded call: there the vm's watchdog, at the call's bound, could stop it half done,
+// and the next build in the process met TypeScript's state as that stop left it ("lean's own code threw TypeError:
+// Cannot read properties of undefined (reading 'flags')", about 1 % of runs of a pair alone). A call that needs it first,
+// where its input can be run again, ends at once (LibOutsideCall), the input runs again on fresh environments after the
+// build (run.mjs runInput, buildPlatformLib). Elsewhere it builds in place, as before. LEAN_BREAK=lib-outside-call: in
+// place always, as before
+export class LibOutsideCall extends Error { constructor() { super("lean's lib checker is built outside a unit's call: the input runs again"); this.name = 'LibOutsideCall'; } }
+export const libBuiltUnderGuard = () => lib?.underGuard ?? null;
+export function buildPlatformLib() { guard.libWanted = false; return libChecker(); }
 function libChecker() {
   if (lib) return lib;
+  if (guard.depth > 0 && guard.restartable > 0 && !broken('lib-outside-call')) { guard.libWanted = true; throw new LibOutsideCall(); }
+  const underGuard = guard.depth > 0;
   // the two declaration files as the program's roots (a program with no root reads no lib; lib.dom.d.ts alone is a
   // no-default-lib file): about two seconds, once per process, on the first member a unit reads
   const program = ts.createProgram({ rootNames: [path.join(LIB_DIR, ES), DOM], options: { noEmit: true, types: [], skipLibCheck: true, target: ts.ScriptTarget.ES2022 } });
@@ -89,7 +102,7 @@ function libChecker() {
   const decls = new Map();
   const sf = program.getSourceFile(DOM) ?? program.getSourceFiles().find((f) => path.basename(f.fileName) === 'lib.dom.d.ts');
   for (const st of sf?.statements ?? []) if (ts.isVariableStatement(st)) for (const d of st.declarationList.declarations) if (ts.isIdentifier(d.name)) decls.set(d.name.text, d);
-  lib = { checker, decls };
+  lib = { checker, decls, underGuard };
   return lib;
 }
 const TF = ts.TypeFlags;
