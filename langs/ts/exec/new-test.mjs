@@ -343,9 +343,13 @@ function placeOf(file, unit, runner, sourceName = null) {
   const tests = path.join(dir, '__tests__');
   const useFolder = fs.existsSync(tests) && fs.statSync(tests).isDirectory();
   const place = { file: useFolder ? path.join(tests, name) : path.join(dir, name), importFrom: `${useFolder ? '../' : './'}${base}` };
-  return (placing = selectedPlace(place, dir, base, unit));
+  const chosen = selectedPlace(place, dir, base, unit);
+  placings.set(`${dir}\0${path.basename(chosen.file)}`, chosen);
+  return chosen;
 }
-let placing = null; // (m-hard-ask) the place placeOf gave last: the record's (withAbsent)
+// (m-hard-ask, design/test-placement.md) each place by the unit's folder (its candidate's) and the test's name: the record
+// (withAbsent, handed that candidate and the record's file) finds its own place, whatever other unit placeOf served since
+const placings = new Map();
 // (m-hard-ask, design/test-placement.md) a test the runner runs only where its own selection names it (environment.mjs
 // testSelection, one reading per runner row). The place above, when selected, stays; else the nearest folder that holds a test the
 // projects select, the test named as that test is (its extension, the first of lean's names the projects select there),
@@ -585,7 +589,7 @@ export function absentAtCheckout(spec, from) {
   return true;
 }
 function withAbsent(from, record) {
-  const placed = (r) => (placing && r && typeof r.file === 'string' && path.basename(r.file) === path.basename(placing.file) ? placedRecord(r, placing) : r); // (m-hard-ask, design/test-placement.md)
+  const placed = (r) => { const pl = r && typeof r.file === 'string' ? placings.get(`${path.dirname(path.resolve(from))}\0${path.basename(r.file)}`) : null; return pl ? placedRecord(r, pl) : r; }; // (m-hard-ask, design/test-placement.md)
   if (!record || typeof record.text !== 'string' || broken('absent-list')) return placed(record);
   const specs = [...new Set([...record.text.matchAll(MOCKED_SPEC)].map((m) => m[2]))].filter((x) => absentAtCheckout(x, from)).sort();
   // the test's own first line names them too: the checker's run of the file reads it there (harness/test_detect.py ABSENT_LINE)
@@ -631,7 +635,7 @@ export function writeModuleTest({ candidate, sourceName = null, exports = [], fa
   const keys = exports.filter((k) => typeof k === 'string' && !k.startsWith('__')).sort();
   if (!keys.length) return cover('no test of the module: it exports nothing (a script: its import runs its work)');
   const place = placeOf(candidate, 'module', null, sourceName);
-  if (place.refused) return null; // (m-hard-ask, design/test-placement.md) no place the package's runner selects
+  if (place.refused) return { kind: 'new:coverage', phase: 'test', reason: place.refused }; // (m-hard-ask, design/test-placement.md) no place the package's runner selects: the reason named, as writeRoute names it
   const { runner, dir } = runnerOf(candidate, { testFile: place.file, sourceName });
   const dialect = runner ?? 'vitest';
   if (dialect !== 'vitest' && dialect !== 'jest') return cover(`no test of the module: its runner ${dialect} is not one the module test is written for (vitest, jest)`);

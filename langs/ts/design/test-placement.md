@@ -38,3 +38,8 @@ and node:test placed beside the unit, and the real runners ran 1 of the 4 cases.
 
 The tool count's new entries (the four SELECTION rows, the .git folder of vitest's default exclude) are declared in
 toolcount-declared.json.
+
+Follow-up (the lead's read): the module test names a refused place in the unit's coverage, as the unit writer does,
+instead of writing nothing. A record finds its place by the unit's folder (its candidate's) and the test's file name
+(`placings`), set by placeOf and read by withAbsent, so another unit placed in between cannot lend it its place.
+
