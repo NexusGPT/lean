@@ -25,7 +25,7 @@ import { Environment, render, enterWorld, renderedAs, roundTrip } from './fake.m
 import { sitesOf, mutate } from './mutate.mjs';
 import { setVirtual, callbackCalls, withDriveFns, handedDraws, requestsOf, exportKind, classExport, freshInput, resumeReach, pastLoad, loaderModel, withRunRecord } from './new-unit.mjs';
 import { ts, loadProgramOptions, pathsKeyMatches } from '../common.mjs';
-import { jestModuleKind, testSelection } from './environment.mjs'; import { runnerRow, runnersWith } from './runner-table.mjs'; // (m-hard-ask, design/jest-module-kind.md); (lane m-reach) the runner dialect table
+import { jestModuleKind, testSelection } from './environment.mjs'; import { runnerRow, runnersWith, mockRow } from './runner-table.mjs'; // (m-hard-ask, design/jest-module-kind.md); (lane m-reach) the runner dialect table
 import { CLOCK_EPOCH } from './record.mjs';
 import { flowStripped } from './flow-syntax.mjs'; // (lane w9ea) a Flow file read as the loader reads it
 import { clockBound, cpuMs } from './cpu-clock.mjs'; // (lane w9cx) the mutant loop's bound is CPU time of the thread
@@ -473,7 +473,7 @@ export function moduleLoadWorld(candidate) {
 export const GLOBAL_OBJECT_NAMES = new Set(['window', 'self']);
 const globalObjectSeen = new Map();
 export function globalObjectLoads(candidate, testFile, dialect) {
-  if (broken('global-object-names') || (dialect !== 'vitest' && dialect !== 'jest')) return [];
+  if (broken('global-object-names') || !runnerRow(dialect)?.globalObjectNames) return [];
   let kind = null; try { kind = environmentHeader(candidate, testFile, dialect)?.kind ?? environmentOf(testFile, { text: '' })?.kind ?? null; } catch { kind = null; }
   if (kind !== 'node') return [];
   const abs = path.resolve(candidate);
@@ -638,7 +638,7 @@ export function writeModuleTest({ candidate, sourceName = null, exports = [], fa
   if (place.refused) return { kind: 'new:coverage', phase: 'test', reason: place.refused }; // (m-hard-ask, design/test-placement.md) no place the package's runner selects: the reason named, as writeRoute names it
   const { runner, dir } = runnerOf(candidate, { testFile: place.file, sourceName });
   const dialect = runner ?? 'vitest';
-  if (dialect !== 'vitest' && dialect !== 'jest') return cover(`no test of the module: its runner ${dialect} is not one the module test is written for (vitest, jest)`);
+  if (!runnerRow(dialect)?.mockApi) return cover(`no test of the module: its runner ${dialect} is not one the module test is written for (${runnersWith('mockApi').map(([n]) => n).join(', ')})`);
   const base = path.basename(sourceName ?? candidate, path.extname(candidate));
   const header = environmentHeader(candidate, place.file, dialect);
   const title = `evaluates and exports ${keys.length > 6 ? `${keys.slice(0, 6).join(', ')} and ${keys.length - 6} more` : keys.join(', ')}`;
@@ -660,10 +660,10 @@ export function writeModuleTest({ candidate, sourceName = null, exports = [], fa
   // askedAtLoad); a module whose load fails in the runner is stood in for too, asked or not. LEAN_BREAK=held-asked-only
   if (Array.isArray(runHeld) && !broken('run-held-standins') && !broken('held-asked-only')) for (const [spec, names] of lacksLoad) if (!world.lacking.has(spec)) world.lacking.set(spec, names);
   const held = [...loadPreamble(world.globals, dialect, place.importFrom, typed), ...[...world.lacking].sort(([a], [b]) => (a < b ? -1 : 1)).map(([spec, names]) => handleStub(spec, names, new Set(), D, typed, false, [], true, false, coerced))];
-  const text = dialect === 'jest' && !broken('hs-new-code-decide-jest-module-import')
-    ? [...(header ? [header.line] : []), `import { describe, it, expect${held.length ? ', jest' : ''} } from '@jest/globals';`, ...(held.length ? ['', ...held, `const m = require('${place.importFrom}');`] : [`import * as m from '${place.importFrom}';`]), '',
+  const text = runnerRow(dialect)?.requireAfterMocks && !broken('hs-new-code-decide-jest-module-import')
+    ? [...(header ? [header.line] : []), `import { describe, it, expect${held.length ? `, ${runnerRow(dialect).mockObject}` : ''} } from '${runnerRow(dialect).globalsModule}';`, ...(held.length ? ['', ...held, `const m = require('${place.importFrom}');`] : [`import * as m from '${place.importFrom}';`]), '',
       `describe(${JSON.stringify(`${base} (module)`)}, () => {`, `  it(${JSON.stringify(title)}, () => {`, assert, '  });', '});', ''].join('\n')
-    : [...(header ? [header.line] : []), `import { describe, it, expect, ${dialect === 'jest' ? 'jest' : 'vi'} } from '${dialect === 'jest' ? '@jest/globals' : 'vitest'}';`, ...(held.length ? ['', ...held] : []), '',
+    : [...(header ? [header.line] : []), `import { describe, it, expect, ${runnerRow(dialect).mockObject} } from '${runnerRow(dialect).globalsModule}';`, ...(held.length ? ['', ...held] : []), '',
       `describe(${JSON.stringify(`${base} (module)`)}, () => {`, `  it(${JSON.stringify(title)}, async () => {`,
       `    ${dialect === 'jest' ? 'jest' : 'vi'}.resetModules();`, `    const m = await import('${place.importFrom}');`, assert,
       broken('load-bound') ? '  });' : `  }, ${LOAD_BOUND_MS});`, '});', ''].join('\n'); // (the lead, design/load-bound.md) the case is the module's load: it states the load's bound, not a call's
@@ -1154,7 +1154,7 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
     // that literal, the same object in the test as in lean's run (fake.mjs keeps one handle per path).
     // LEAN_BREAK=hs-http-server: a value no test restates, as before
     let lazy = false; // (lane hs-http-server) the answer names a literal that may be the one this mock is built into (namesLiteral)
-    if (!madeNow && !broken('hs-http-server') && shown) { const spy = (p) => spied.has(p) && (dialect === 'vitest' || dialect === 'jest') && !broken('held-spies'); const held = [...fakesIn(shown)].filter((p) => handles.includes(p) || made.includes(p) || spy(p)); for (const p of held) if (spy(p)) (c.heldSpies ??= new Set()).add(p); if (held.length) { shown = inputArgs(shown, held); lazy = true; } } // (design/held-spies.md) a callback the test spies, held in an answer: the spy, by its name
+    if (!madeNow && !broken('hs-http-server') && shown) { const spy = (p) => spied.has(p) && !!runnerRow(dialect)?.mockApi && !broken('held-spies'); const held = [...fakesIn(shown)].filter((p) => handles.includes(p) || made.includes(p) || spy(p)); for (const p of held) if (spy(p)) (c.heldSpies ??= new Set()).add(p); if (held.length) { shown = inputArgs(shown, held); lazy = true; } } // (design/held-spies.md) a callback the test spies, held in an answer: the spy, by its name
     if (!shown || !stubPrintable(shown)) return { refused: `${a.op} ${a.path}: the world answered a value no test restates (${JSON.stringify(shown ?? null).slice(0, 80)})`, entry: a };
     answers.push({ ...surface, op: a.op, path: a.path, args: a.args ?? [], shown, ...(a.callback ? { ran: a.ran } : {}), ...(lazy ? { lazy } : {}) });
   }
@@ -1301,7 +1301,7 @@ export function loadsOf(c, dialect, mocks = false) { // `mocks` (lane hs-runner-
   // deferred owners on, under the writer's bound, and the case is judged on the reach read so, or refused as not read whole.
   // LEAN_BREAK=unloaded-owners: nothing set aside, nothing to read
   if (!broken('unloaded-owners') && g.load.deferred?.length && (!c.ranFunctions?.linked || g.load.deferred.some((f) => c.ranFunctions.linked.has(f))) && !(g.load.readDeferred?.(clockBound(REACH_RESUME_MS).over) ?? false)) return null;
-  const plain = dialect === 'node:test' || dialect === 'mocha';
+  const plain = !!runnerRow(dialect)?.plainRunner; // (lane m-reach) a runner with no mock API (exec/runner-table.mjs)
   if (plain && c.load?.globals?.length) return null; // (lane p-load-world, design/held-global-loads.md) a held global's requests at load are the preamble's handle's, which node:test and mocha do not write
   if (plain && c.load?.answers?.some((a) => a.kind === 'clock')) return null; // (lane p-load-world, design/load-clock.md) the clock at load is restated by vitest's and jest's fake Date only
   const specs = new Set();
@@ -1499,7 +1499,7 @@ export function runnerLacks(spec, fromFile) {
 // `require` in order is the one form both keep. No other dialect is written one. LEAN_BREAK=hs-newunit-world-load-globals
 export function loadPreamble(globals, dialect, importFrom, typed) {
   const names = (globals ?? []).filter((n) => typeof n === 'string' && /^[A-Za-z_$][\w$]*$/.test(n));
-  if (!names.length || broken('hs-newunit-world-load-globals') || (dialect !== 'vitest' && dialect !== 'jest')) return [];
+  if (!names.length || broken('hs-newunit-world-load-globals') || !runnerRow(dialect)?.mockApi) return [];
   const t = typed ? { any: ': any', map: '<PropertyKey, any>', args: ': any[]' } : { any: '', map: '', args: '' };
   const sets = names.map((n) => `if (!(${JSON.stringify(n)} in globalThis)) ${typed ? '(globalThis as any)' : 'globalThis'}[${JSON.stringify(n)}] = ${GLOBAL_OBJECT_NAMES.has(n) && !broken('global-object-names') ? 'globalThis' : 'handle()'};`).join(' '); // (lane q-runner, design/global-object-names.md) a browser's name of the global object is the global object, as in lean's sandbox
   return [dialect === 'jest' ? `(() => { ${handleSource(t)} ${sets} })();` : `vi.hoisted(() => { ${handleSource(t)} ${sets} });`];
@@ -1535,10 +1535,10 @@ export function handleStub(spec, names, called, D, typed, node = false, made = [
   // that no case calls is the module's own value in the stub too, as it was in lean's run: the original's (vitest's factory
   // starts from it), jest's requireActual, node:test's getBuiltinModule. LEAN_BREAK=hs-builtin-class: lean's handle, as before
   const own = (x) => !called.has(x) && !madeBy.has(x) && ownMember(spec, x);
-  const actual = (x) => (D === 'jest' ? `jest.requireActual(${JSON.stringify(spec)}).${x}` : `(process.getBuiltinModule?.(${JSON.stringify(spec)}) ?? h).${x}`);
+  const actual = (x) => (mockRow(D)?.actualModule ? `${mockRow(D).actualModule(JSON.stringify(spec))}.${x}` : `(process.getBuiltinModule?.(${JSON.stringify(spec)}) ?? h).${x}`);
   const fromOriginal = !node && D !== 'jest' && !broken('hs-proposed-runs'); // vitest's factory lays lean's names over the original (overOriginal)
-  const nested = nestedMembers(called, node ? 'mock.fn()' : `${D}.fn()`, (x) => `h.${x}`, typed); // (lane hs-newunit-world3) a called member below an export
-  const m = `{ ${[...new Set([...members, ...nested.keys()])].sort().filter((x) => nested.has(x) || !(own(x) && fromOriginal)).map((x) => `${x}: ${nested.has(x) ? nested.get(x) : madeBy.has(x) ? madeMock(x) : called.has(x) ? (node ? 'mock.fn()' : `${D}.fn()`) : own(x) ? actual(x) : `h.${x}`}`).join(', ')} }`.replace('{  }', '{}');
+  const fnText = node ? runnersWith('builtinMock')[0][1].mockFn : `${D}.fn()`; const nested = nestedMembers(called, fnText, (x) => `h.${x}`, typed); // (lane m-reach) the runner's mock function // (lane hs-newunit-world3) a called member below an export
+  const m = `{ ${[...new Set([...members, ...nested.keys()])].sort().filter((x) => nested.has(x) || !(own(x) && fromOriginal)).map((x) => `${x}: ${nested.has(x) ? nested.get(x) : madeBy.has(x) ? madeMock(x) : called.has(x) ? fnText : own(x) ? actual(x) : `h.${x}`}`).join(', ')} }`.replace('{  }', '{}');
   // (lane hs-http-server) the default a unit imports (`import http from 'node:http'`, then `http.createServer(...)`) is the
   // module itself, as an interop default is (fakes/index.mjs memberOf): a member a case calls is the same mock through it,
   // every other name the handle's. LEAN_BREAK=hs-http-server: the handle alone, so a call through the default met no mock
@@ -1550,7 +1550,7 @@ export function handleStub(spec, names, called, D, typed, node = false, made = [
   // getBuiltinModule; lean's runner model links the same members as Node's own through the mock's default (new-unit.mjs link)
   const viaDefault = (other, actual) => (pures.length ? `(${JSON.stringify(pures)}.includes(k${typed ? ' as string' : ''}) ? (${actual}${typed ? ' as any' : ''})[k] : ${other})` : other);
   const dfltOf = (actual) => (broken('hs-http-server') ? 'h' : `new Proxy(h, { get: (t${t.any}, k) => (typeof k === 'string' && Object.hasOwn(m, k) ? (${typed ? 'm as any' : 'm'})[k] : ${viaDefault('Reflect.get(t, k)', actual)}) })`);
-  const dflt = dfltOf(`jest.requireActual(${JSON.stringify(spec)})`);
+  const dflt = dfltOf(runnersWith('actualModule')[0][1].actualModule(JSON.stringify(spec)));
   // (lane hs-runner-manifest) node:test defines a CommonJS module's named exports (a builtin's) onto its default, which must then
   // be an object: the default is an object whose members are the mocks, every other name the handle's
   if (node) return `const ${aliasOf(spec)}${t.any} = (() => { ${handle}${forward ? ` ${forward}` : ''} const h = handle(); const m = ${m}; return { ...m, default: new Proxy({}, { get: (_t, k) => (typeof k === 'string' && Object.hasOwn(m, k) ? (${typed ? 'm as any' : 'm'})[k] : ${viaDefault('(h as any)[k]', `process.getBuiltinModule(${JSON.stringify(spec)})`)}) }) }; })();\n${nodeModule(spec)}`.replace('(h as any)', typed ? '(h as any)' : 'h');
@@ -1564,7 +1564,7 @@ export function handleStub(spec, names, called, D, typed, node = false, made = [
   // handle (\`new X()\`: "X.default is not a constructor"), where lean's loader bound the default handle. The factory's module says it.
   // LEAN_BREAK=handle-protocols: no mark, as before
   const esMark = broken('handle-protocols') ? '' : ', __esModule: true';
-  if (D === 'jest' && virtual && !broken('lacking-every-name')) return `jest.mock(${JSON.stringify(spec)}, () => { ${handle}${forward ? ` ${forward}` : ''} const h = handle(); const m = ${m}; return new Proxy({ ...m, default: ${dflt}${esMark} }, { has: (t, k) => typeof k === 'string' || k in t, get: (t${t.any}, k) => (k in t ? t[k] : typeof k === 'string' && k !== '__esModule' ? ${typed ? '(h as any)' : 'h'}[k] : undefined) }); }, { virtual: true });`;
+  if (mockRow(D)?.virtualMocks && virtual && !broken('lacking-every-name')) return `${D}.mock(${JSON.stringify(spec)}, () => { ${handle}${forward ? ` ${forward}` : ''} const h = handle(); const m = ${m}; return new Proxy({ ...m, default: ${dflt}${esMark} }, { has: (t, k) => typeof k === 'string' || k in t, get: (t${t.any}, k) => (k in t ? t[k] : typeof k === 'string' && k !== '__esModule' ? ${typed ? '(h as any)' : 'h'}[k] : undefined) }); }, { virtual: true });`;
   if (D === 'jest' || broken('hs-proposed-runs')) return `${D}.mock(${JSON.stringify(spec)}, () => { ${handle}${forward ? ` ${forward}` : ''} const h = handle(); const m = ${m}; return { ...m, default: ${dflt}${runnerRow(D)?.interop ? esMark : ''} }; }${virtual && D === 'jest' ? ', { virtual: true }' : ''});`;
   // (lane hs-proposed-runs) every other name of the package is the original's, and lean's handle where the original holds none
   // (the package not installed, not built): `in` answers every name, as vitest's own check of a mock's names reads it
@@ -1833,7 +1833,7 @@ export function stubsOf(kept, dialect, imported = new Map(), { typed = false, li
     // no case calls is the module's own value in the mock too, as in lean's run: vitest's factory keeps the original's,
     // jest's requireActual and node:test's getBuiltinModule state it. LEAN_BREAK=hs-builtin-class: a mock, as before
     const calledHere = new Set(kept.flatMap((c) => (c.worldAnswers ?? []).filter((a) => a.kind === 'module' && a.spec === spec).map((a) => a.member)));
-    const own = (x) => !calledHere.has(x) && ownMember(spec, x), keep = (x) => (D === 'jest' ? `jest.requireActual(${JSON.stringify(spec)}).${x}` : `(process.getBuiltinModule?.(${JSON.stringify(spec)}) ?? {}).${x}`);
+    const own = (x) => !calledHere.has(x) && ownMember(spec, x), keep = (x) => (mockRow(D)?.actualModule ? `${mockRow(D).actualModule(JSON.stringify(spec))}.${x}` : `(process.getBuiltinModule?.(${JSON.stringify(spec)}) ?? {}).${x}`);
     const alias = aliasOf(spec), named = [...members].filter((m) => m !== '' && m !== 'default' && !(own(m) && !M && D !== 'jest' && !broken('hs-proposed-runs'))).sort();
     if (M) {
       const nestedM = nestedMembers(members, 'mock.fn()', null, typed); // (lane hs-newunit-world3) a called member below an export

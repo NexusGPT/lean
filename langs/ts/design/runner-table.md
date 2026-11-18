@@ -28,3 +28,17 @@ in it any more:
 
 Nothing a rule decides moves: every row holds the values the code held, and the rows are met in the order the code met
 them. The tests that name these switches give the same checks before and after (lean's lane m-reach report).
+
+## Second half (the g5 audit of 10 to 16 Nov, rows 6 to 208): read by capability
+
+The table gains capability columns (listed at the top of exec/runner-table.mjs) and the code that named a runner reads
+them: `mockApi` (rows 6 hs-new-module-test, 7 hs-newunit-world-load-globals, 83 held-spies; and the runner calls of
+154 hs-pr-test-mocks), `globalsModule`, `requireAfterMocks`, `mockObject` (10 hs-new-code-decide-jest-module-import),
+`hoistedCall` (9 hs-newunit-world-preamble-model, 156 hs-pr-test-mocks-hoisted through the runner calls),
+`actualModule` (117 hs-builtin-class, 133 hs-newunit-world2-default), `mockFn` and `builtinMock` (131
+hs-newunit-world3-nested), `virtualMocks` (199 lacking-every-name), `globalObjectNames` (197 global-object-names),
+`linksByProperty` (201 absent-export, with the ES flag of the row), `metaEnv` (205 meta-env-runner: vite's five keys),
+`plainRunner` (207 load-clock, 208 held-global-loads). `ASSERT_API` holds the assertion APIs' own names a class matcher
+is read by (120 hs-newunit-world4-class-operand); `PACKAGE_MODELS` the packages lean models by a model of its own (158
+hs-pr-test-mocks-extended: the two mock-object packages). Same values, same order, same decisions; every file keeps its
+line count. A message that names a runner for the reader (`new Gap('vi.hoisted')`) is not a decision and stays.

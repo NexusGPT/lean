@@ -13,7 +13,7 @@ import { ts } from '../common.mjs';
 import { Environment, BudgetError, render, isTimeout, constructedWith } from './fake.mjs';
 import { guardedCall } from './run.mjs';
 import { setVirtual } from './new-unit.mjs';
-import { broken } from '../break.mjs'; import { RUNNER_TABLE, runnerRow, runnersWith, scriptRun } from './runner-table.mjs'; // the one --break convention (A6; names in tests/break.mjs); (lane m-reach) the runner dialect table
+import { broken } from '../break.mjs'; import { RUNNER_TABLE, runnerRow, runnersWith, scriptRun, mockRow, PACKAGE_MODELS } from './runner-table.mjs'; // the one --break convention (A6; names in tests/break.mjs); (lane m-reach) the runner dialect table
 import fs from 'node:fs';
 import { commandOf, readConfig } from './environment.mjs';
 
@@ -651,7 +651,7 @@ function preambleOf(e, sf) {
   if (broken('hs-newunit-world-preamble-model') || !ts.isCallExpression(e) || !ts.isPropertyAccessExpression(e.expression) || !ts.isIdentifier(e.expression.expression)) return null;
   const who = e.expression.expression.text, what = e.expression.name.text, [a0] = e.arguments;
   const bodyOf = (f) => (f && (ts.isArrowFunction(f) || ts.isFunctionExpression(f)) && !f.parameters.length && ts.isBlock(f.body) ? f.body.statements : null);
-  if (who === 'vi' && what === 'hoisted' && e.arguments.length === 1) { const b = bodyOf(a0); return b ? { statements: b.map((x) => x.getText(sf)) } : null; }
+  if (mockRow(who)?.hoistedCall === what && e.arguments.length === 1) { const b = bodyOf(a0); return b ? { statements: b.map((x) => x.getText(sf)) } : null; }
   return null;
 }
 async function mockModules(file, text, vi, own = false) {
@@ -695,7 +695,7 @@ async function mockModules(file, text, vi, own = false) {
 // linked under the test's own specifier alone, so an importer that names the module otherwise loads the real one (and the
 // post-load check says so); LEAN_BREAK=hs-pr-test-mocks-hoisted: a hoisted callback is not modelled
 class OwnModule extends Error { constructor(spec) { super(`the unit's own module (${spec})`); this.spec = spec; } }
-const viCall = (e, name) => !!e && ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && ts.isIdentifier(e.expression.expression) && (e.expression.expression.text === 'vi' || e.expression.expression.text === 'jest') && e.expression.name.text === name;
+const viCall = (e, name) => !!e && ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && ts.isIdentifier(e.expression.expression) && !!mockRow(e.expression.expression.text)?.mockApi && e.expression.name.text === name;
 const unAwait = (e) => (e && ts.isAwaitExpression(e) ? e.expression : e);
 const boundNames = (name, out) => { if (ts.isIdentifier(name)) out.add(name.text); else if (ts.isObjectBindingPattern(name) || ts.isArrayBindingPattern(name)) for (const el of name.elements) if (!ts.isOmittedExpression(el)) boundNames(el.name, out); return out; };
 // the value bindings of the file's top level, but the runner's own names imported under their own name (`vi`): the
@@ -1042,7 +1042,7 @@ function makeRunner(state, mocks = false, pr = false) {
   modules['node:test'] = { ...api, default: test, ...(mocks && !broken('hs-runner-manifest-mocks') ? { mock: nodeMock(vi, modules) } : {}) };
   for (const m of ['node:assert', 'assert', 'node:assert/strict', 'assert/strict']) modules[m] = { ...assert, default: assert };
   modules.qunit = { ...QUnit, default: QUnit };
-  if (pr && !broken('hs-pr-test-mocks-extended')) { const x = mockExtended(vi); for (const m of ['vitest-mock-extended', 'jest-mock-extended']) modules[m] = x; } // (lane hs-pr-test-mocks) the runners' mock objects
+  if (pr && !broken('hs-pr-test-mocks-extended')) { const x = mockExtended(vi); for (const m of PACKAGE_MODELS.mockExtended) modules[m] = x; } // (lane hs-pr-test-mocks) the runners' mock objects
   return { api, modules, root, unstated };
 }
 

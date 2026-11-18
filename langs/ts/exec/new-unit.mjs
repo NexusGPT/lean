@@ -32,7 +32,7 @@ import { CLOCK_EPOCH } from './record.mjs'; // (lane p-load-world) the epoch lea
 import { writeNewTest, stubbedByName, stageClock, setUnitShare, OBSERVED_INPUTS } from './new-test.mjs'; // (lane hs-newcode-load) stubbedByName: the writer's table of globals a test stubs by name, read by the reach walk (STUB_NAMES)
 import { netMode, denyNetwork, networkDenied, sandboxEntry } from './net-deny.mjs';
 import { artifactClass } from '../ci/ledger.mjs'; // (lane p-reach-load) a file is a test only when its module scope registers cases
-import { broken, breakList } from '../break.mjs'; import { RUNTIME_MESSAGES } from './runtime-messages.mjs'; // the one --break convention (A6; names in tests/break.mjs); (lane m-reach) the runtime-message table
+import { broken, breakList } from '../break.mjs'; import { RUNTIME_MESSAGES } from './runtime-messages.mjs'; import { runnerRow, linksByProperty, ASSERT_API } from './runner-table.mjs'; // the one --break convention (A6; names in tests/break.mjs); (lane m-reach) the runtime-message table
 import { makeReach } from '../reach.mjs'; // the code a unit's run executes (unitWorld)
 import { beginRecord, addInput, inputEntry, addStop } from './behaviour.mjs'; // (lane w9ct) the behaviour record both paths write (design/w9ct-behaviour-records.md)
 import { projectConfigOf } from '../project-config.mjs'; // the tsconfig that covers a file (lane w9cr)
@@ -441,8 +441,8 @@ const FREE_PASSES = 12; // (lane w9cs) the free names one load may be answered, 
 // stubs by its value), so the unit runs where it threw on every input. Any other runner, or none: build-injected, ASK as
 // before. LEAN_BREAK=meta-env-runner: build-injected under vitest too
 function metaEnvOf(reading, g) {
-  if (broken('meta-env-runner') || reading?.runner !== 'vitest') return null;
-  const fixed = { MODE: 'test', DEV: true, PROD: false, SSR: reading.kind !== 'browser', BASE_URL: '/' };
+  if (broken('meta-env-runner') || !runnerRow(reading?.runner)?.metaEnv) return null;
+  const fixed = runnerRow(reading.runner).metaEnv(reading); // (lane m-reach) the runner's own import.meta.env keys
   const env = () => { try { return g.process?.env; } catch { return undefined; } };
   return new Proxy({}, {
     get: (t, k) => (typeof k !== 'string' ? undefined : Object.hasOwn(fixed, k) ? fixed[k] : env()?.[k]),
@@ -487,7 +487,7 @@ function absentExport(error, edges, reading) {
   if (broken('absent-export')) return null;
   const m = String(error?.message ?? '').match(/requested module ['"](.+?)['"] does not provide an export named ['"](.+?)['"]/);
   if (!m || !/^[A-Za-z_$][\w$]*$/.test(m[2]) || m[2] === 'default') return null;
-  const byProperty = reading?.runner === 'vitest' || (reading?.runner === 'jest' && !/experimental-vm-modules/.test(String(reading?.env?.NODE_OPTIONS ?? '')));
+  const byProperty = linksByProperty(reading?.runner, reading?.env?.NODE_OPTIONS); // (lane m-reach) the runner table's `linksByProperty`
   if (!byProperty) return null;
   const targets = new Set(edges.filter((e) => e.specifier === m[1] && e.local && !e.commonjs).map((e) => path.resolve(e.target)));
   return targets.size === 1 ? { target: [...targets][0], name: m[2] } : null;
@@ -3619,8 +3619,8 @@ const classOperand = (n) => {
   if (broken('hs-newunit-world4-class-operand')) return false;
   const p = n.parent; if (!p || !ts.isCallExpression(p) || !ts.isPropertyAccessExpression(p.expression)) return false;
   const m = p.expression.name.text, at = p.arguments.indexOf(n);
-  if (CLASS_MATCHERS.has(m) || (m === 'any' && ts.isIdentifier(p.expression.expression) && p.expression.expression.text === 'expect')) return at === 0 && p.arguments.length === 1;
-  return (m === 'throws' || m === 'rejects') && at === 1;
+  if (CLASS_MATCHERS.has(m) || (m === ASSERT_API.classAny && ts.isIdentifier(p.expression.expression) && p.expression.expression.text === ASSERT_API.expectGlobal)) return at === 0 && p.arguments.length === 1;
+  return ASSERT_API.classSecond.includes(m) && at === 1;
 };
 // (lane hs-newunit-world4, design/hs-newunit-world4.md) the fake classes a class of the graph extends (`class E extends
 // UserError`, `extends pkg_1.Base` in emitted CommonJS), by their paths (`module:<pkg>.<Class>`): the engine reads the

@@ -11,18 +11,39 @@
 //   pageScript   a remote <script src> naming the runner declares its dialect on the page (new-tests.mjs pageEntries)
 //   global, blocks   the runner's own global object and its registrations (`QUnit.module` a suite, `QUnit.test` a test)
 //   globals      the globals the runner gives a test file beyond the shared ones (new-tests.mjs dialectGlobals)
+//   mockObject   the runner's mock API object (`vi`, `jest`): its calls (`.mock`, `.fn`, `.hoisted`) are the runner's own
+//   mockApi      the runner has module mocks, spies and a load preamble lean writes (exec/new-test.mjs: the module test,
+//                the held globals' preamble, held spies)
+//   globalsModule  the module a written test imports the runner's API from
+//   requireAfterMocks  the module test loads the module by `require` after its mocks (a static import would load it first)
+//   actualModule the expression of a module's own value inside a mock (`jest.requireActual(spec)`)
+//   virtualMocks a mock of a module the runner cannot resolve is a virtual module
+//   mockFn       a mock function's expression; builtinMock: the runner's mocks come from its own module (`mock.fn()`)
+//   hoistedCall  the mock API's call that runs before the file's imports (`vi.hoisted`)
+//   globalObjectNames  `window` and `self` read at load are the global object (a node environment of the runner)
+//   linksByProperty  a named import is read as a property of the module at use (vitest; jest unless the ES flag runs)
+//   metaEnv      the runner's own `import.meta.env` keys (vite's: MODE, DEV, PROD, SSR, BASE_URL)
+//   plainRunner  no mock API: no fake clock, no preamble a written test could restate at load (new-test.mjs)
 // The order of the rows is the order the code meets them (a later row's globals override an earlier one's).
 export const RUNNER_TABLE = {
-  vitest: { recordPlan: true, skipFn: 'async (ctx) => {', skip: (note) => `ctx.skip(${note})`, throwMessage: 'chai' },
-  jest: { interop: true, esmFlag: '--experimental-vm-modules', mockCall: 'jest.mock(', esmMockCall: 'jest.unstable_mockModule(' },
-  'node:test': { skipFn: 'async (t) => {', skip: (note) => `t.skip(${note})` },
+  vitest: {
+    recordPlan: true, skipFn: 'async (ctx) => {', skip: (note) => `ctx.skip(${note})`, throwMessage: 'chai',
+    mockObject: 'vi', mockApi: true, globalsModule: 'vitest', mockFn: 'vi.fn()', hoistedCall: 'hoisted', globalObjectNames: true, linksByProperty: true,
+    metaEnv: (reading) => ({ MODE: 'test', DEV: true, PROD: false, SSR: reading.kind !== 'browser', BASE_URL: '/' }),
+  },
+  jest: {
+    interop: true, esmFlag: '--experimental-vm-modules', mockCall: 'jest.mock(', esmMockCall: 'jest.unstable_mockModule(',
+    mockObject: 'jest', mockApi: true, globalsModule: '@jest/globals', requireAfterMocks: true, mockFn: 'jest.fn()',
+    actualModule: (spec) => `jest.requireActual(${spec})`, virtualMocks: true, globalObjectNames: true, linksByProperty: 'unless-esm-flag',
+  },
+  'node:test': { skipFn: 'async (t) => {', skip: (note) => `t.skip(${note})`, builtinMock: true, mockFn: 'mock.fn()', plainRunner: true },
   qunit: {
     packages: /^qunit$/, scriptWord: /(?<![\w@/-])qunit(?![\w-])/, pageScript: true,
     global: 'QUnit', blocks: { module: 'suite', test: 'test', only: 'test', skip: 'test', todo: 'test' },
     globals: (a, runner) => (runner.modules.qunit ? { QUnit: runner.modules.qunit.default } : {}),
   },
   mocha: {
-    packages: /^mocha$/, scriptWord: /(?<![\w@/-])mocha(?![\w-])/, pageScript: true, skipFn: 'async function () {', skip: () => 'this.skip()',
+    packages: /^mocha$/, scriptWord: /(?<![\w@/-])mocha(?![\w-])/, pageScript: true, skipFn: 'async function () {', skip: () => 'this.skip()', plainRunner: true,
     globals: (a, runner, { skip }) => ({ context: a.describe, specify: a.it, suite: a.describe, setup: a.beforeEach, teardown: a.afterEach, suiteSetup: a.beforeAll, suiteTeardown: a.afterAll, xit: skip(a.it), xspecify: skip(a.it), xdescribe: skip(a.describe), xcontext: skip(a.describe) }),
   },
   jasmine: {
@@ -34,6 +55,16 @@ export const RUNNER_TABLE = {
 export const runnerRow = (name) => (typeof name === 'string' && Object.hasOwn(RUNNER_TABLE, name) ? RUNNER_TABLE[name] : null);
 // the rows that have a column, [name, row] in the table's order
 export const runnersWith = (col) => Object.entries(RUNNER_TABLE).filter(([, r]) => r[col] !== undefined);
+// the row whose mock API object is `name` (`vi`, `jest`), or null
+export const mockRow = (name) => Object.values(RUNNER_TABLE).find((r) => r.mockObject === name && typeof name === 'string') ?? null;
+// whether a runner reads a named import as a property of the module at use, under the run's NODE_OPTIONS
+export const linksByProperty = (name, nodeOptions) => { const r = runnerRow(name); if (!r || !r.linksByProperty) return false; return r.linksByProperty === true || !String(nodeOptions ?? '').includes(r.esmFlag.replace(/^--/, '')); };
+// The assertion APIs' own names a matcher of a class is read by: `expect.any(C)` (the runners' expect), and node:assert's
+// `throws(fn, C)` / `rejects(p, C)` (the class at the second place)
+export const ASSERT_API = { expectGlobal: 'expect', classAny: 'any', classSecond: ['throws', 'rejects'] };
+// The packages lean models by a model of its own, one row per model (exec/new-tests.mjs makeRunner's PR modules):
+//   mockExtended  the runners' mock-object packages, one API (restated from vitest-mock-extended 3.1.0 lib/index.cjs)
+export const PACKAGE_MODELS = { mockExtended: ['vitest-mock-extended', 'jest-mock-extended'] };
 // The package managers' own script words: a test script that runs another script (`npm run x`, `pnpm run x`, `yarn x`)
 //   runWord      the word before the script's name; bareScript: the script's name right after the manager's name
 export const PACKAGE_RUN = { npm: { runWord: 'run' }, pnpm: { runWord: 'run' }, yarn: { bareScript: true } };
