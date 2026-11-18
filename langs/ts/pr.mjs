@@ -1874,6 +1874,10 @@ async function prWorker(opts) {
           if (chosen === second && f?.provisional) { const t = realProposed(second); if (t) t.confirm = { by: "the repository's runner", provisional: f.provisional, rule: 'kept only if it passes there; where no runner can be started, no test' }; }
           if (chosen === second) replaced++;
         }
+        // (m-hard-ask, design/real-or-fake.md, why a package stays a stand-in) the first row that stands names, in its
+        // realAttempt, the packages the second attempt still answered with lean's handle and why (the second row's
+        // new:real-held). LEAN_BREAK=real-held-why: not named
+        if (chosen === first && first.realAttempt && !broken('real-held-why')) { const held = (second?.records ?? []).find((x) => x?.kind === 'new:real-held'); if (held) first.realAttempt = { ...first.realAttempt, held: held.modules, ...(held.more ? { moreHeld: held.more } : {}) }; }
         rows[pk.task.index] = chosen; commitArtifact(opts._runDir, pk.held.attempt, chosen); realHeld.delete(pk.task.index); commitNested(false);
       };
       realPhase = true; process.env.LEAN_REAL_ATTEMPT = '1';

@@ -107,11 +107,14 @@ export function computingModule(spec) {
 // the module a bare specifier names in the install of the unit's package, or null (the recording proxy answers)
 export function installedModule(env, spec) {
   if (!installedOn() || !env.ctx || !env.packageRoot || typeof spec !== 'string') return null;
-  if (spec.startsWith('.') || spec.startsWith('#') || path.isAbsolute(spec) || isBuiltin(spec) || /^[a-z][\w-]*:/.test(spec) || RENDERING.test(spec)) return null;
+  // (m-hard-ask, design/real-or-fake.md, why a package stays a stand-in) each package this gives no value names why
+  const why = (w) => { (env.installedWhy ??= new Map()).set(spec, w); return null; };
+  if (RENDERING.test(spec)) return why('lean\'s own renderer answers it');
+  if (spec.startsWith('.') || spec.startsWith('#') || path.isAbsolute(spec) || isBuiltin(spec) || /^[a-z][\w-]*:/.test(spec)) return null;
   const state = (env.installedState ??= { modules: new Map(), files: 0, bytes: 0, loaded: [], refused: [] });
   let entry;
-  try { entry = createRequire(path.join(env.packageRoot, 'package.json')).resolve(spec); } catch { return null; }
-  if (!INSTALLED.test(entry)) return null; // a workspace package's source is the loader's own reading, never this
+  try { entry = createRequire(path.join(env.packageRoot, 'package.json')).resolve(spec); } catch { return why('it does not resolve from its importer\'s package folder'); }
+  if (!INSTALLED.test(entry)) return why('it resolves outside node_modules (a workspace source, which the loader reads itself)'); // a workspace package's source is the loader's own reading, never this
   const fresh = [], before = [state.files, state.bytes];
   // what the package asks of the world while it loads (a version read, a debug flag, a class of a core module it
   // extends) is its own start-up, the same in the repository's runner, where the package loads for real: marked `link`
@@ -130,6 +133,6 @@ export function installedModule(env, spec) {
     for (const f of fresh) state.modules.delete(f);
     [state.files, state.bytes] = before;
     state.refused.push({ spec, why: String(e?.message ?? e).slice(0, 160) });
-    return null;
+    return why(`the install refused it: ${String(e?.message ?? e).split('\n')[0].slice(0, 160)}`);
   } finally { env.linking = was; env.quietFaults = quiet; }
 }

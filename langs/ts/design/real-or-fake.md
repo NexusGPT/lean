@@ -100,3 +100,31 @@ While the graph loads in a second attempt:
   (pid, ppid, uptime, hrtime, memoryUsage, moduleLoadList) stay out. The checker pins a Node release per repository, so
   no written test may state these values: a unit whose run read one gets no test, and the row says so ("the run read the
   runtime's process.version …"). LEAN_BREAK=runtime-identity. tests/runtime-identity.mjs.
+
+## Why a package stays a stand-in (m-hard-ask, 18 Nov)
+
+A second attempt with the real graph can still answer a package with lean's handle. On gemini-cli#26338 the second
+attempt of getAllowedMemoryPatchRoots ran 185 CPU-s and stopped on the same words ("loading: get module:ajv.default").
+No record said why. Now the record does. It decides nothing.
+- installed.mjs installedModule names why it gives no value for a package (env.installedWhy):
+  - lean's own renderer answers it (react and its kin);
+  - it does not resolve from its importer's package folder;
+  - it resolves outside node_modules (a workspace source, which the loader reads itself);
+  - the install refused it, with the first line of the refusal (a throw at its load, a size cap, a native addon).
+- new-unit.mjs keeps, per process, why each package got no real value (realHeldWhy). This includes an ES package whose
+  graph was refused, and lean's own model of the renderer's protocol. A package kept after a throw at load keeps its
+  reason from the keep (linkedKept).
+- runNew puts on a second attempt's row the record `new:real-held`. It holds each package (not a core module) that the
+  run answered with lean's handle, with its kind and why, at most 24, then a count. A package the loader never asked
+  the install for says so.
+- pr.mjs finish: when the first row stands, its `realAttempt` gets `held`: the second row's held packages, with
+  `moreHeld` when there are more. It is not a record of its own: tests/real-probe.mjs holds a row equal to the row
+  with the probe off, except for realAttempt. The checker's instance file drops realAttempt (instruments_lean.py
+  ROW_KEYS), so the checker sees `held` only once ROW_KEYS keeps realAttempt. That is a finding for the checker side.
+
+Switch: `LEAN_BREAK=real-held-why`. No new:real-held record and no `held`, as before.
+
+Test: tests/real-held-why.mjs, 5 checks. The fixture is an installed package whose file throws at load, called at the
+load of a module whose evaluation checks its answer. The first row stands, and its realAttempt.held names the package with
+the install's refusal. Apart from `held`, the row equals the row with the switch off. With the switch off, `held` is absent.
+Red on a3b6ff497c (1 of 5: the name and refusal) and under `--break` (1 of 5).

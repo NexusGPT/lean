@@ -279,6 +279,11 @@ function computingGlobals(ctx) {
   for (const n of computingNames) { if (have.has(n)) continue; let v; try { v = globalThis[n]; } catch { continue; } if (v === undefined) continue; try { g[n] = v; } catch { /* a name the context refuses */ } }
 }
 const installedMisses = new Set();
+// (lane m-hard-ask, design/real-or-fake.md, why a package stays a stand-in) in a second attempt with the real graph, why
+// each package was answered by lean's handle all the same (per process, as installedMisses: a package refused once stays
+// refused), and the packages a run answered so (per run). runNew puts them on the row: `new:real-held`, a record that
+// decides nothing. LEAN_BREAK=real-held-why: no record
+const realHeldWhy = new Map(), realHeldSeen = new Map();
 const esmTexts = new Map(), esmCode = new Map(); // (m-hard-ask) an installed ES file's text and compiled code, per process (installedEsm) // (m-hard-ask) a package the install does not admit, per package folder: asked once per run // specifier -> the package folder its linked code lives in
 const packageDirOf = (file) => { for (let d = path.dirname(path.resolve(file)); ; d = path.dirname(d)) { if (fs.existsSync(path.join(d, 'package.json'))) return d; if (path.dirname(d) === d) return path.dirname(path.resolve(file)); } };
 // (lane m-hard-ask) the linked specifiers to refuse after a load failed: those whose package folder a frame of the error's
@@ -923,12 +928,13 @@ async function loadCandidateMarked(file, env, options, ms, sources = new Map(), 
   // package's source finds that package's dependencies, not only the unit's package's
   const ownRoot = (from) => { if (!from || typeof from !== 'string' || !path.isAbsolute(from)) return env.packageRoot; for (let dir = path.dirname(path.resolve(from)); ; dir = path.dirname(dir)) { if (fs.existsSync(path.join(dir, 'package.json'))) return dir; if (path.dirname(dir) === dir) return env.packageRoot; } };
   function installedReal(specifier, names, from = null, runtime = false) {
+    if (realGraph() && loaderModel(specifier)) realHeldWhy.set(specifier, 'lean\'s own model answers it (the rendering protocol)');
     if ((!realGraph() && !runtime) || loaderModel(specifier) || !env.ctx || !env.packageRoot) return null;
     const missKey = `${specifier}\0${ownRoot(from)}`; if (installedMisses.has(missKey)) return null; // asked once per package folder in the run
     const was = process.env.LEAN_INSTALLED_PACKAGES, rootWas = env.packageRoot;
     let value = null;
     try { process.env.LEAN_INSTALLED_PACKAGES = '1'; env.packageRoot = ownRoot(from); value = installedModule(env, specifier); } finally { env.packageRoot = rootWas; if (was === undefined) delete process.env.LEAN_INSTALLED_PACKAGES; else process.env.LEAN_INSTALLED_PACKAGES = was; }
-    if (value === null || value === undefined) { installedMisses.add(missKey); return null; }
+    if (value === null || value === undefined) { realHeldWhy.set(specifier, env.installedWhy?.get(specifier) ?? 'the install gave no value for it'); installedMisses.add(missKey); return null; }
     realNames.add(specifier); kinds.set(specifier, 'installed'); notePackageClasses(value);
     noteWorld(env, 'package', specifier, 'load', 'installed');
     const def = value && typeof value === 'object' && value.__esModule && 'default' in value ? value.default : value;
@@ -1050,12 +1056,13 @@ async function loadCandidateMarked(file, env, options, ms, sources = new Map(), 
     // nothing else (a refusal found while the loader links would fail the load and turn every linked source into a fake)
     const prelink = (mod, seen) => { if (seen.has(mod)) return; seen.add(mod); if (!mod.leanInstalledEsm) return; for (const sp of mod.dependencySpecifiers ?? []) prelink(linkInstalled(sp, mod), seen); };
     try { const mod = installedEsm(f); prelink(mod, new Set()); linkedUsed.set(specifier, packageDirOf(f)); realNames.add(specifier); kinds.set(specifier, 'installed'); noteWorld(env, 'package', specifier, 'load', 'installed'); return mod; }
-    catch (e) { if (!(e instanceof EsmRefused)) throw e; installedEsmRefused.set(specifier, e.message); return null; }
+    catch (e) { if (!(e instanceof EsmRefused)) throw e; installedEsmRefused.set(specifier, e.message); realHeldWhy.set(specifier, `its ES module graph was refused: ${e.message}`); return null; }
   }
   // external modules keep the recording fakes and React protocol of paired execution
   function fake(specifier, names, kind = null) {
     fakeNames.add(specifier);
     kind ??= moduleKind(specifier, { declared: true }); kinds.set(specifier, kind);
+    if (realGraph() && kind !== 'builtin') realHeldSeen.set(specifier, kind); // (why a package stays a stand-in)
     noteWorld(env, kind, specifier, 'load', kind === 'builtin' && BUILTIN_MODELLED.has(specifier.startsWith('node:') ? specifier : `node:${specifier}`) ? 'model' : 'handle'); // (lane w9cs) the record's row
     const value = loaderModel(specifier) ? (specifier === 'react' ? host.react : host.jsxRuntime) : env.module(specifier);
     const keys = [...new Set(['default', ...names])];
@@ -1398,8 +1405,14 @@ function loadFailure(base, failure, inputs, bound) {
 // search's share of the unit's seconds on top (lane w3d). One formula for both paths: the unit's own child (runNew) and
 // the file's child that runs every unit of a file (runNewFile), which gets it once per unit
 export const newUnitSeconds = ({ n, ms, unitSeconds }) => Math.max(30, ((n + TRIAL_RUNS) * ms + 10000) / 1000) + (broken('new-test-search') ? 0 : unitSecondsValue(unitSeconds) * SEARCH_SHARE);
+// (why a package stays a stand-in) the record: each package of this second attempt lean's handle answered, with why
+const REAL_HELD_MAX = 24;
+function realHeldRecord() {
+  const all = [...realHeldSeen].map(([module, kind]) => ({ module, kind, reason: linkedKept.get(module) ?? realHeldWhy.get(module) ?? 'the loader did not ask the install for it' })).sort((x, y) => x.module.localeCompare(y.module));
+  return { kind: 'new:real-held', modules: all.slice(0, REAL_HELD_MAX), ...(all.length > REAL_HELD_MAX ? { more: all.length - REAL_HELD_MAX } : {}), claim: 'the packages this second attempt with the real graph still answered with lean\'s handle, each with why; no claim about the unit' };
+}
 export async function runNew(opts) {
-  lastEnvironment = null; resetNoted();
+  lastEnvironment = null; resetNoted(); realHeldSeen.clear();
   setUnitShare(opts.shareSeconds ?? null); walkStoreDir = walkStoreOn() && typeof opts.walkStore === 'string' ? opts.walkStore : null; walkRegistry.length = 0; walkStats = { taken: 0, kept: 0 }; // (lane m-speed, design/verdict-first.md) the unit's CPU share, its mutants bounded by what is left of it
   if (stageClock.on) { stageClock.take(); stageClock.enter('start'); }
   const r = await runNewInner(opts);
@@ -1407,6 +1420,7 @@ export async function runNew(opts) {
   if (stageClock.on && vm.SourceTextModule && process.permission) console.error(`lean new-unit-trace ${JSON.stringify({ unit: opts.unit, verdict: r?.verdict ?? null, phases: stageClock.take(), ...(graphStore ? { graph: { ...graphStats } } : {}), ...(walkStoreDir ? { walks: { ...walkStats, kept: walkRegistry.length } } : {}) })}`); // (lane m-speed) the measuring aid (new-test.mjs stageClock): the child's stages
   // (lane w9cy) the row names the environment the unit ran under (exec/environment.mjs environmentRow): the runner, its
   // config, the kind, the setup files loaded, the globals and aliases taken from it; a child's row carries its own
+  if (realGraph() && !broken('real-held-why') && realHeldSeen.size && r && typeof r === 'object') r.records = [...(r.records ?? []), realHeldRecord()];
   if (lastEnvironment && r && typeof r === 'object' && !r.records?.some((x) => x?.kind === 'new:environment')) { const row = environmentRow(lastEnvironment.reading, { ...lastEnvironment.did, entryGuards: notedGuards() }); /* (lane w9dl) the guards of every load of the run */ if (row) { r.records = [...(r.records ?? []), { kind: 'new:environment', environment: row }]; if (r.bound && typeof r.bound === 'object') r.bound.environment = row; } }
   return r;
 }

@@ -971,6 +971,7 @@ export const MECHANISMS = {
   'real-load-surface': 'pr.mjs realQualifies: a world call no stub answers keeps a unit out of its second attempt even when the surface it names is its load asking a package, as before (design/real-or-fake.md)',
   'runtime-identity': 'exec/fakes/process.mjs: in a second attempt process.version, versions and arch are requests of the world, as before (design/real-or-fake.md)',
   'real-parallel': 'pr.mjs realPass: the second attempts run one at a time, as before (design/real-or-fake.md)',
+  'real-held-why': 'exec/new-unit.mjs realHeldRecord, pr.mjs finish: a second attempt that still answers a package with lean\'s handle says nothing of why, and the row that stands names none in its realAttempt, as before (design/real-or-fake.md)',
   'real-cpu-cap': 'pr.mjs realPass: the second attempts have no CPU cap per pull request, as before (design/real-or-fake.md)',
   'core-quiet-members': 'exec/fake.mjs: in a second attempt a core-object member lean does not model, read at load, is a request, as before (design/real-or-fake.md)',
   'real-act-recorded': 'exec/fake.mjs record: a process act an installed package asks while it loads is the linker\'s quiet read, as before (design/real-or-fake.md)',
