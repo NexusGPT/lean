@@ -54,8 +54,12 @@ function prove(repo) {
 // a nested callback the rewrite removed is covered by its enclosing unit's verdict, as convert.mjs prove() reads it
 const covered = (rows) => { const out = rows.map((r) => ({ ...r })); for (const r of out) if (r.decision === 'removed' && r['covered-by']) r.verdict = out.find((x) => x.unit === r['covered-by'] && x.verdict !== null)?.verdict ?? null; return out; };
 const count = (rs) => Object.entries(rs.reduce((c, r) => ({ ...c, [r.verdict ?? 'none']: (c[r.verdict ?? 'none'] ?? 0) + 1 }), {})).map(([k, v]) => `${v} ${k}`).join(', ');
-// the strict family's edits are proved by erasure in convert.mjs; pr.mjs answers PASS for an unchanged emit as well
-const passed = (v) => v === 'PASS-proved' || v === 'PASS-bounded' || v === 'PASS-erased';
+// the strict family's edits are proved by erasure in convert.mjs; pr.mjs answers PASS for an unchanged emit as well.
+// PASS-typed (typed.mjs: every file the change's types reach emits byte-equal JavaScript) is a proof too: explicit-return
+// adds only a return type, so its after.ts has been PASS-typed since the w1f merge 57b893b172. That merge's own run crashes
+// on a duplicate import; the row is first red at bd48de0be5, which mends it (out/n19/bis). Before, at 419c4d9212, it was
+// PASS-bounded. The earlier report named dd9ec28314, the first red commit the first bisect ran; it changes no verdict here
+const passed = (v) => v === 'PASS-proved' || v === 'PASS-bounded' || v === 'PASS-erased' || v === 'PASS-typed';
 
 // part 0: the advice table names, for each entry a transform rewrites, the file whose rules hold that entry
 {
