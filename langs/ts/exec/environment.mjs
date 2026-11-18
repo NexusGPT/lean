@@ -1284,8 +1284,8 @@ export function testSelection(file) {
   // the folders holding a test the selection names, nearest the file first (the longest shared path, then the shallower)
   const nearest = (abs) => {
     const found = new Map(); let seen = 0;
-    const walk = (d) => { if (seen > SELECT_WALK) return; let es; try { es = fs.readdirSync(d, { withFileTypes: true }); } catch { return; } for (const e of es) { if (++seen > SELECT_WALK) return; const f = path.join(d, e.name); if (e.isDirectory()) { if (e.name !== 'node_modules' && !e.name.startsWith('.')) walk(f); } else if (/\.[cm]?[jt]sx?$/.test(e.name) && sel.selects(f) && !found.has(d)) found.set(d, f); } };
-    for (const r of sel.roots) walk(r);
+    const walkDir = (d) => { if (seen > SELECT_WALK) return; let es; try { es = fs.readdirSync(d, { withFileTypes: true }); } catch { return; } for (const e of es) { if (++seen > SELECT_WALK) return; const f = path.join(d, e.name); if (e.isDirectory()) { if (e.name !== 'node_modules' && !e.name.startsWith('.')) walkDir(f); } else if (/\.[cm]?[jt]sx?$/.test(e.name) && sel.selects(f) && !found.has(d)) found.set(d, f); } };
+    for (const r of sel.roots) walkDir(r);
     const from = path.dirname(path.resolve(abs)).split(path.sep);
     const shared = (d) => { const p = d.split(path.sep); let k = 0; while (k < p.length && k < from.length && p[k] === from[k]) k++; return k; };
     return [...found].sort(([a], [b]) => shared(b) - shared(a) || a.split(path.sep).length - b.split(path.sep).length || (a < b ? -1 : 1)).map(([dir, example]) => ({ dir, example }));
