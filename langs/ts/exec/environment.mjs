@@ -1074,3 +1074,79 @@ export function jestModuleKind(file) {
   if (ext === '.js') for (const d of ancestors(file)) { const m = path.join(d, 'package.json'); if (!isFile(m)) continue; let t = null; try { t = JSON.parse(fs.readFileSync(m, 'utf8')).type; } catch { t = null; } return t === 'module' ? { kind: 'esm', why: `.js under "type": "module" (${m}), --experimental-vm-modules` } : { kind: 'commonjs', why: `.js under ${m}, no "type": "module"` }; }
   return { kind: 'commonjs', why: `${ext || 'no extension'}: not an ES module extension of the config` };
 }
+
+// ----- (m-hard-ask, design/test-placement.md) where the package's own jest projects select a test -----
+// jest runs a file only when one of its projects selects it: inside the project's roots (default its rootDir), matching
+// its testMatch globs or its testRegex, and matching none of its testPathIgnorePatterns (default /node_modules/), each
+// read against the file's absolute path. A config is a module of the repository read as a value (readConfig's static
+// evaluation); `projects` names config files, folders or inline objects. A part lean cannot read (a function, a value
+// computed at run time) leaves the selection unread: { unread: reason }, and the writer keeps its place.
+// LEAN_BREAK=test-placement: no selection is read
+const JEST_TEST_MATCH = ['**/__tests__/**/*.[jt]s?(x)', '**/?(*.)+(spec|test).[jt]s?(x)'];
+// a jest glob (micromatch: `**`, `*`, `?`, `[..]`, `{a,b}`, and the extglobs `?(..)`, `+(..)`, `*(..)`, `@(..)`) as a regular
+// expression over an absolute path
+export function jestGlob(g) {
+  let re = '', i = 0;
+  const alt = (end) => { let depth = 0, j = i; for (; j < g.length; j++) { if (g[j] === '(') depth++; else if (g[j] === ')') { if (!depth) break; depth--; } } return j; };
+  while (i < g.length) {
+    const c = g[i];
+    if ('?+*@!'.includes(c) && g[i + 1] === '(') { const j = alt(); const inner = jestGlob(g.slice(i + 2, j)).source.slice(1, -1).split('\\|').join('|'); re += c === '!' ? `(?!(?:${inner}))[^/]*` : `(?:${inner})${c === '?' ? '?' : c === '+' ? '+' : c === '*' ? '*' : ''}`; i = j + 1; continue; }
+    if (c === '*' && g[i + 1] === '*') { if (g[i + 2] === '/') { re += '(?:[^/]*/)*'; i += 3; } else { re += '.*'; i += 2; } continue; }
+    if (c === '*') { re += '[^/]*'; i++; continue; }
+    if (c === '?') { re += '[^/]'; i++; continue; }
+    if (c === '[') { const j = g.indexOf(']', i); if (j > i) { re += g.slice(i, j + 1); i = j + 1; continue; } }
+    if (c === '{') { const j = g.indexOf('}', i); if (j > i) { re += `(?:${g.slice(i + 1, j).split(',').map((x) => jestGlob(x).source.slice(1, -1)).join('|')})`; i = j + 1; continue; } }
+    if (c === '|') { re += '|'; i++; continue; }
+    re += c.replace(/[.+^$()\\]/g, '\\$&'); i++;
+  }
+  return new RegExp(`^${re}$`);
+}
+const SELECT_WALK = 20000;
+export function jestSelection(file) {
+  if (broken('test-placement')) return null;
+  const pkg = packageOf(file); if (!pkg || pkg.runner !== 'jest') return null;
+  const ev = new Evaluator();
+  let configFile = null; try { configFile = configFileFor(pkg.dir, 'jest', scriptConfig(pkg.dir, 'jest').config); } catch { configFile = null; }
+  let cfg = null, cfile = configFile;
+  if (configFile) { try { cfg = ev.module(configFile).default; } catch (e) { return { unread: `the jest config ${path.basename(configFile)} does not read (${String(e?.message ?? e).slice(0, 80)})` }; } }
+  else { const pj = readJson(path.join(pkg.dir, 'package.json')) ?? {}; if (pj.jest && typeof pj.jest === 'object') { cfg = pj.jest; cfile = path.join(pkg.dir, 'package.json'); } }
+  if (typeof cfg === 'function' || isUnread(cfg)) return { unread: `the jest config of ${pkg.dir} is not a value lean reads (${isUnread(cfg) ? cfg.$unread : 'a function'})` };
+  cfg = cfg && typeof cfg === 'object' && !Array.isArray(cfg) ? cfg : {};
+  const cdir = cfile ? path.dirname(cfile) : pkg.dir;
+  const projects = [];
+  const one = (c, base) => {
+    if (!c || typeof c !== 'object' || isUnread(c)) return { unread: 'a project that is not a value lean reads' };
+    for (const k of ['rootDir', 'roots', 'testMatch', 'testRegex', 'testPathIgnorePatterns']) if (isUnread(c[k]) || (Array.isArray(c[k]) && c[k].some(isUnread))) return { unread: `${k}: ${(isUnread(c[k]) ? c[k] : c[k].find(isUnread)).$unread}` };
+    const rootDir = typeof c.rootDir === 'string' ? path.resolve(base, c.rootDir) : base;
+    const sub = (x) => String(x).replace(/<rootDir>/g, rootDir);
+    const roots = (Array.isArray(c.roots) ? c.roots : ['<rootDir>']).map((r) => path.resolve(rootDir, sub(r)));
+    const regexes = c.testRegex == null ? null : (Array.isArray(c.testRegex) ? c.testRegex : [c.testRegex]).map((r) => new RegExp(sub(r)));
+    const globs = regexes ? null : (Array.isArray(c.testMatch) ? c.testMatch : JEST_TEST_MATCH).map((g) => jestGlob(sub(g)));
+    const ignore = (Array.isArray(c.testPathIgnorePatterns) ? c.testPathIgnorePatterns : ['/node_modules/']).map((r) => new RegExp(sub(r)));
+    return { rootDir, roots, regexes, globs, ignore };
+  };
+  if (Array.isArray(cfg.projects)) {
+    for (const p of cfg.projects) {
+      if (typeof p === 'string') {
+        for (const f of globFiles(cdir, p.replace(/<rootDir>/g, typeof cfg.rootDir === 'string' ? path.resolve(cdir, cfg.rootDir) : cdir))) {
+          if (isDir(f)) { const cf = configFileFor(f, 'jest', null); let pc = null; try { pc = cf ? ev.module(cf).default : (readJson(path.join(f, 'package.json')) ?? {}).jest ?? {}; } catch { pc = null; } projects.push(one(pc, cf ? path.dirname(cf) : f)); }
+          else { let pc = null; try { pc = ev.module(f).default; } catch { pc = null; } projects.push(one(pc, path.dirname(f))); }
+        }
+      } else projects.push(one(p, cdir));
+    }
+  } else projects.push(one(cfg, cdir));
+  const bad = projects.find((x) => x.unread);
+  if (bad) return { unread: `the jest project selection does not read: ${bad.unread}` };
+  if (!projects.length) return { unread: 'the jest projects list names no project lean finds' };
+  const selects = (abs) => projects.some((pr) => pr.roots.some((r) => abs.startsWith(r + path.sep)) && (pr.regexes ? pr.regexes.some((re) => re.test(abs)) : pr.globs.some((re) => re.test(abs))) && !pr.ignore.some((re) => re.test(abs)));
+  // the folders holding a test the projects select, nearest the file first (the longest shared path, then the shallower)
+  const nearest = (abs) => {
+    const found = new Map(); let seen = 0;
+    const walk = (d) => { if (seen > SELECT_WALK) return; let es; try { es = fs.readdirSync(d, { withFileTypes: true }); } catch { return; } for (const e of es) { if (++seen > SELECT_WALK) return; const f = path.join(d, e.name); if (e.isDirectory()) { if (e.name !== 'node_modules' && !e.name.startsWith('.')) walk(f); } else if (/\.[cm]?[jt]sx?$/.test(e.name) && selects(f) && !found.has(d)) found.set(d, f); } };
+    for (const r of new Set(projects.flatMap((pr) => pr.roots))) walk(r);
+    const from = path.dirname(path.resolve(abs)).split(path.sep);
+    const shared = (d) => { const p = d.split(path.sep); let k = 0; while (k < p.length && k < from.length && p[k] === from[k]) k++; return k; };
+    return [...found].sort(([a], [b]) => shared(b) - shared(a) || a.split(path.sep).length - b.split(path.sep).length || (a < b ? -1 : 1)).map(([dir, example]) => ({ dir, example }));
+  };
+  return { projects: projects.length, config: cfile, selects, nearest };
+}

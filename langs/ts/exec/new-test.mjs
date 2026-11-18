@@ -25,7 +25,7 @@ import { Environment, render, enterWorld, renderedAs, roundTrip } from './fake.m
 import { sitesOf, mutate } from './mutate.mjs';
 import { setVirtual, callbackCalls, withDriveFns, handedDraws, requestsOf, exportKind, classExport, freshInput, resumeReach, pastLoad, loaderModel, withRunRecord } from './new-unit.mjs';
 import { ts, loadProgramOptions, pathsKeyMatches } from '../common.mjs';
-import { jestModuleKind } from './environment.mjs'; // (m-hard-ask, design/jest-module-kind.md)
+import { jestModuleKind, jestSelection } from './environment.mjs'; // (m-hard-ask, design/jest-module-kind.md)
 import { CLOCK_EPOCH } from './record.mjs';
 import { flowStripped } from './flow-syntax.mjs'; // (lane w9ea) a Flow file read as the loader reads it
 import { clockBound, cpuMs } from './cpu-clock.mjs'; // (lane w9cx) the mutant loop's bound is CPU time of the thread
@@ -342,7 +342,41 @@ function placeOf(file, unit, runner, sourceName = null) {
   const base = path.basename(sourceName ?? file, ext), name = `${base}.${unit.replace(/[^\w$]+/g, '_')}.lean.test${ext}`;
   const tests = path.join(dir, '__tests__');
   const useFolder = fs.existsSync(tests) && fs.statSync(tests).isDirectory();
-  return { file: useFolder ? path.join(tests, name) : path.join(dir, name), importFrom: `${useFolder ? '../' : './'}${base}` };
+  const place = { file: useFolder ? path.join(tests, name) : path.join(dir, name), importFrom: `${useFolder ? '../' : './'}${base}` };
+  return (placing = selectedPlace(place, dir, base, unit));
+}
+let placing = null; // (m-hard-ask) the place placeOf gave last: the record's (withAbsent)
+// (m-hard-ask, design/test-placement.md) a test jest runs only where one of the package's jest projects selects it
+// (environment.mjs jestSelection). The place above, when selected, stays; else the nearest folder that holds a test the
+// projects select, the test named as that test is (its extension, the first of lean's names the projects select there),
+// its import of the unit from there; with no such folder, no test, the reason named (`refused`). A selection lean cannot
+// read keeps the place, the reason kept (`placement.kept`). `moved`: the folder the test left (its relative specifiers
+// other than the unit's are rebased at the record, placedRecord). LEAN_BREAK=test-placement: the place above, as before
+const LEAN_NAMES = ['.lean.test', '.lean-test', '.lean.spec', '.lean-spec', '-lean.test', '-lean-test'];
+function selectedPlace(place, dir, base, unit) {
+  if (broken('test-placement')) return place;
+  let sel = null; try { sel = jestSelection(place.file); } catch { sel = null; }
+  if (!sel) return place;
+  if (sel.unread) return { ...place, placement: { kept: sel.unread } };
+  if (sel.selects(place.file)) return place;
+  const u = unit.replace(/[^\w$]+/g, '_'), at = path.relative(dir, place.file);
+  for (const { dir: d, example } of sel.nearest(place.file)) {
+    const tx = /(\.[cm]?[jt]sx?)$/.exec(example)?.[1] ?? path.extname(place.file);
+    const f = LEAN_NAMES.map((n) => path.join(d, `${base}.${u}${n}${tx}`)).find((x) => sel.selects(x));
+    if (!f) continue;
+    let imp = path.relative(d, path.join(dir, base)).split(path.sep).join('/'); if (!imp.startsWith('.')) imp = `./${imp}`;
+    return { file: f, importFrom: imp, moved: dir, placement: { moved: { from: at, to: path.relative(dir, f), why: `the package's jest projects (${path.basename(sel.config ?? 'package.json')}) select no test at ${at}` } } };
+  }
+  return { ...place, refused: `the package's jest projects (${path.basename(sel.config ?? 'package.json')}) select no test at ${at}, and none of their selected test folders takes a lean test (or there is none): the repository's runner would find no test` };
+}
+// the record's text at its moved place: each relative specifier but the unit's, written from the unit's folder, is
+// rebased to the test's folder (lean's runner model ran it beside the unit, its imports as written there)
+function placedRecord(rec, place) {
+  if (!rec || !place?.moved || typeof rec.text !== 'string') return rec;
+  const to = path.dirname(place.file);
+  const rebase = (spec) => { if (!spec.startsWith('.') || spec === place.importFrom || spec.startsWith(`${place.importFrom}.`)) return spec; let r = path.relative(to, path.resolve(place.moved, spec)).split(path.sep).join('/'); if (!r.startsWith('.')) r = `./${r}`; return r; };
+  const text = rec.text.replace(/((?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|\b(?:jest|vi)\.(?:mock|unstable_mockModule|doMock|requireActual|importActual)\s*\(\s*))(['"])(\.{1,2}\/[^'"\n]*)\2/g, (all, pre, q, spec) => `${pre}${q}${rebase(spec)}${q}`);
+  return { ...rec, text, placement: place.placement };
 }
 
 // (lane hs-new-code, design/hs-new-code.md) a test of an added module's evaluation, for the repository's runner: one case
@@ -550,10 +584,11 @@ export function absentAtCheckout(spec, from) {
   return true;
 }
 function withAbsent(from, record) {
-  if (!record || typeof record.text !== 'string' || broken('absent-list')) return record;
+  const placed = (r) => (placing && r && typeof r.file === 'string' && path.basename(r.file) === path.basename(placing.file) ? placedRecord(r, placing) : r); // (m-hard-ask, design/test-placement.md)
+  if (!record || typeof record.text !== 'string' || broken('absent-list')) return placed(record);
   const specs = [...new Set([...record.text.matchAll(MOCKED_SPEC)].map((m) => m[2]))].filter((x) => absentAtCheckout(x, from)).sort();
   // the test's own first line names them too: the checker's run of the file reads it there (harness/test_detect.py ABSENT_LINE)
-  return specs.length ? { ...record, absent: specs, text: `// lean: absent at the checkout: ${JSON.stringify(specs)}\n${record.text}` } : record;
+  return placed(specs.length ? { ...record, absent: specs, text: `// lean: absent at the checkout: ${JSON.stringify(specs)}\n${record.text}` } : record);
 }
 // (lane m-tail-proof, design/run-held-standins.md) the module test's stand-ins are the modules lean's run held where the
 // unit's graph met them (run.mjs heldFrom: every bare specifier a loaded file imported that the environment answered),
@@ -595,6 +630,7 @@ export function writeModuleTest({ candidate, sourceName = null, exports = [], fa
   const keys = exports.filter((k) => typeof k === 'string' && !k.startsWith('__')).sort();
   if (!keys.length) return cover('no test of the module: it exports nothing (a script: its import runs its work)');
   const place = placeOf(candidate, 'module', null, sourceName);
+  if (place.refused) return null; // (m-hard-ask, design/test-placement.md) no place the package's jest projects select
   const { runner, dir } = runnerOf(candidate, { testFile: place.file, sourceName });
   const dialect = runner ?? 'vitest';
   if (dialect !== 'vitest' && dialect !== 'jest') return cover(`no test of the module: its runner ${dialect} is not one the module test is written for (vitest, jest)`);
@@ -3520,6 +3556,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   if (!broken('hooks-stated') && binding && hookCaller(candidate, unit)) { const refusal = cover(`the unit ${unit} calls a React hook in its own body: a plain call of it throws outside a render in the repository's runner, so no stated case calls it${rendersAt(placeOf(candidate, unit, runner, broken('new-test-source-name') ? null : sourceName).file) ? '' : '; no react-dom on the way up from the unit, installed or declared by the nearest package.json, so no render can call it either'}`); return observedRecord(refusal) ?? refusal; }
   if (!binding) return cover(`the unit ${unit} is a member (a class method or a property): the runner cannot call it by name (needs a stub)`);
   const place = placeOf(candidate, unit, runner, broken('new-test-source-name') ? null : sourceName); // LEAN_BREAK=new-test-source-name: named after the file lean read
+  if (place.refused) return cover(place.refused); // (m-hard-ask, design/test-placement.md)
   // (lane w9bg) a JavaScript script is imported by its file name with its extension (Node's ESM resolves no other); a
   // TypeScript one without, as the unit's own binding is
   // (lane w9dn) a JavaScript unit is imported with its extension whatever its kind (a script, a function, a member): an ESM
