@@ -27,6 +27,7 @@ const probes = {
   readPinned: `fs().readFileSync(${JSON.stringify(path.join(repo, 'node_modules', 'pinned', 'index.js'))}, 'utf8')`,
   readUnpinned: `fs().readFileSync(${JSON.stringify(path.join(repo, 'node_modules', 'unpinned', 'index.js'))}, 'utf8')`,
   writeOut: `(fs().writeFileSync(${JSON.stringify(path.join(out, 'x.txt'))}, 'w'), 'wrote')`,
+  writeIn: `(fs().writeFileSync(${JSON.stringify(path.join(repo, 'build', 'x.txt'))}, 'w'), 'wrote')`,
   spawnTrue: `'exit ' + host().getBuiltinModule('child_process').spawnSync('true').status`,
 };
 const candidate = [
@@ -38,6 +39,7 @@ const parent = Object.keys(probes).map((k) => `export function ${k}(): string { 
 
 fs.mkdirSync(outside, { recursive: true }); fs.writeFileSync(path.join(outside, 'data.txt'), 'outside');
 fs.mkdirSync(out, { recursive: true });
+fs.mkdirSync(path.join(repo, 'build'), { recursive: true });
 fs.mkdirSync(repo, { recursive: true }); git('init', '-q');
 write('parent.ts', parent); write('candidate.ts', candidate);
 write('secret/key.txt', 'secret'); write('other.txt', 'other');
@@ -91,8 +93,12 @@ test('a list that does not match the schema is refused, naming every wrong field
 });
 
 test('read: an allowed path is read; a refused one is named, the rest of its tree still read', async () => {
-  const allow = loadSandboxList(repo, commitList({ version: 1, read: { allow: ['../outside'] } }));
+  const readAllow = commitList({ version: 1, read: { allow: ['../outside'] } });
+  const allow = loadSandboxList(repo, readAllow, { trusted: true });
   assert.equal((await probe('readOutside', allow)).answer, 'outside');
+  const untrusted = await probe('readOutside', loadSandboxList(repo, readAllow));
+  assert.equal(untrusted.answer, 'ERR_ACCESS_DENIED'); // (sandbox-trust) a widening entry applies only on the operator's word
+  assert.ok(untrusted.rows.includes('sandbox: not applied, the list is not trusted: read ../outside'), untrusted.rows.join('; '));
   const deny = loadSandboxList(repo, commitList({ version: 1, read: { deny: ['secret'] } }));
   const p = await probe('readSecret', deny);
   assert.equal(p.answer, 'ERR_ACCESS_DENIED');
@@ -103,21 +109,21 @@ test('read: an allowed path is read; a refused one is named, the rest of its tre
 test('write: refused by default, allowed by write.allow, refused by write.deny', async () => {
   const none = loadSandboxList(repo, commitList({ version: 1 }));
   assert.equal((await probe('writeOut', none)).answer, 'ERR_ACCESS_DENIED');
-  const allow = loadSandboxList(repo, commitList({ version: 1, write: { allow: ['../out'] } }));
-  assert.equal((await probe('writeOut', allow)).answer, 'wrote');
-  const deny = loadSandboxList(repo, commitList({ version: 1, write: { allow: ['../out'], deny: ['../out'] } }));
-  const p = await probe('writeOut', deny);
+  const allow = loadSandboxList(repo, commitList({ version: 1, write: { allow: ['build'] } }), { trusted: true });
+  assert.equal((await probe('writeIn', allow)).answer, 'wrote');
+  const deny = loadSandboxList(repo, commitList({ version: 1, write: { allow: ['build'], deny: ['build'] } }), { trusted: true });
+  const p = await probe('writeIn', deny);
   assert.equal(p.answer, 'ERR_ACCESS_DENIED');
-  assert.ok(p.rows.includes(`sandbox: refused write ${out} by write.deny`), p.rows.join('; '));
+  assert.ok(p.rows.includes(`sandbox: refused write ${path.join(repo, 'build')} by write.deny`), p.rows.join('; '));
 });
 
 test('spawn: refused and named with no allow, run when allowed, refused by spawn.deny and install.deny', async () => {
   const none = await probe('spawnTrue', loadSandboxList(repo, commitList({ version: 1 })));
   assert.equal(none.answer, 'ERR_ACCESS_DENIED');
   assert.ok(none.rows.includes('sandbox: refused spawn true by spawn.allow'), none.rows.join('; '));
-  assert.equal((await probe('spawnTrue', loadSandboxList(repo, commitList({ version: 1, spawn: { allow: ['true'] } })))).answer, 'exit 0');
+  assert.equal((await probe('spawnTrue', loadSandboxList(repo, commitList({ version: 1, spawn: { allow: ['true'] } }), { trusted: true }))).answer, 'exit 0');
   for (const [list, rule] of [[{ spawn: { allow: ['true'], deny: ['true'] } }, 'spawn.deny'], [{ spawn: { allow: ['true'] }, install: { deny: ['true'] } }, 'install.deny']]) {
-    const p = await probe('spawnTrue', loadSandboxList(repo, commitList({ version: 1, ...list })));
+    const p = await probe('spawnTrue', loadSandboxList(repo, commitList({ version: 1, ...list }), { trusted: true }));
     assert.equal(p.answer, 'ERR_ACCESS_DENIED');
     assert.ok(p.rows.includes(`sandbox: refused spawn true by ${rule}`), p.rows.join('; '));
   }
@@ -129,7 +135,11 @@ test('install: a pinned package is given; an unpinned one refused unless named; 
   const un = await probe('readUnpinned', lock);
   assert.equal(un.answer, 'ERR_ACCESS_DENIED');
   assert.ok(un.rows.includes('sandbox: refused install unpinned by install.allow'), un.rows.join('; '));
-  assert.equal((await probe('readUnpinned', loadSandboxList(repo, commitList({ version: 1, install: { allow: { packages: ['unpinned'] } } })))).answer, 'unpinned');
+  const named = commitList({ version: 1, install: { allow: { packages: ['unpinned'] } } });
+  assert.equal((await probe('readUnpinned', loadSandboxList(repo, named, { trusted: true }))).answer, 'unpinned');
+  const untrusted = await probe('readUnpinned', loadSandboxList(repo, named));
+  assert.equal(untrusted.answer, 'ERR_ACCESS_DENIED'); // (sandbox-trust) a widening entry applies only on the operator's word
+  assert.ok(untrusted.rows.includes('sandbox: not applied, the list is not trusted: install unpinned'), untrusted.rows.join('; '));
   const denied = await probe('readPinned', loadSandboxList(repo, commitList({ version: 1, install: { deny: ['pinned'] } })));
   assert.equal(denied.answer, 'ERR_ACCESS_DENIED');
   assert.ok(denied.rows.includes('sandbox: refused install pinned by install.deny'), denied.rows.join('; '));
