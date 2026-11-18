@@ -24,6 +24,11 @@
 //   linksByProperty  a named import is read as a property of the module at use (vitest; jest unless the ES flag runs)
 //   metaEnv      the runner's own `import.meta.env` keys (vite's: MODE, DEV, PROD, SSR, BASE_URL)
 //   plainRunner  no mock API: no fake clock, no preamble a written test could restate at load (new-test.mjs)
+//   loader       how the runner's loader finds a relative source a test names (m-reach, node-import-form): `bare`, whether
+//                it finds one named without its extension; `ts`, the name it wants for a TypeScript source (`own`: its own
+//                extension, as node's type stripping resolves no other). node:test and mocha load through node's own
+//                resolver (ERR_MODULE_NOT_FOUND on `./x`); a row without it (vitest, jest) resolves either form
+//                (environment.mjs wholeNames; the package's own tests decide over the row)
 // The order of the rows is the order the code meets them (a later row's globals override an earlier one's).
 export const RUNNER_TABLE = {
   vitest: {
@@ -36,14 +41,14 @@ export const RUNNER_TABLE = {
     mockObject: 'jest', mockApi: true, globalsModule: '@jest/globals', requireAfterMocks: true, mockFn: 'jest.fn()',
     actualModule: (spec) => `jest.requireActual(${spec})`, virtualMocks: true, globalObjectNames: true, linksByProperty: 'unless-esm-flag',
   },
-  'node:test': { skipFn: 'async (t) => {', skip: (note) => `t.skip(${note})`, builtinMock: true, mockFn: 'mock.fn()', plainRunner: true },
+  'node:test': { skipFn: 'async (t) => {', skip: (note) => `t.skip(${note})`, builtinMock: true, mockFn: 'mock.fn()', plainRunner: true, loader: { bare: false, ts: 'own' } },
   qunit: {
     packages: /^qunit$/, scriptWord: /(?<![\w@/-])qunit(?![\w-])/, pageScript: true,
     global: 'QUnit', blocks: { module: 'suite', test: 'test', only: 'test', skip: 'test', todo: 'test' },
     globals: (a, runner) => (runner.modules.qunit ? { QUnit: runner.modules.qunit.default } : {}),
   },
   mocha: {
-    packages: /^mocha$/, scriptWord: /(?<![\w@/-])mocha(?![\w-])/, pageScript: true, skipFn: 'async function () {', skip: () => 'this.skip()', plainRunner: true,
+    packages: /^mocha$/, scriptWord: /(?<![\w@/-])mocha(?![\w-])/, pageScript: true, skipFn: 'async function () {', skip: () => 'this.skip()', plainRunner: true, loader: { bare: false, ts: 'own' },
     globals: (a, runner, { skip }) => ({ context: a.describe, specify: a.it, suite: a.describe, setup: a.beforeEach, teardown: a.afterEach, suiteSetup: a.beforeAll, suiteTeardown: a.afterAll, xit: skip(a.it), xspecify: skip(a.it), xdescribe: skip(a.describe), xcontext: skip(a.describe) }),
   },
   jasmine: {

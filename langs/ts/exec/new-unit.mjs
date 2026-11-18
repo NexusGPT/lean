@@ -512,6 +512,7 @@ let newProbes = null;
 // a file given by its text, under a path that holds no file: a proposed test (new-test.mjs), compiled as a module beside the unit
 const virtualFiles = new Map();
 export const setVirtual = (abs, text) => { virtualFiles.set(path.resolve(abs), text); };
+export const hasVirtual = (abs) => virtualFiles.has(path.resolve(abs)); // (m-reach, node-import-form) new-tests.mjs unwrittenSpec
 // (lane hs-new-code, design/hs-new-code.md) the PR's own test files lean ran for the unit, each with its tests that named the
 // unit, those that completed a statement of the unit (reached it, under lean's model) and those that passed there: DA
 // decides the unit by such a file when the repository's runner passed it (harness/da/outcomes.py). Paths relative to the

@@ -12,7 +12,7 @@ import { isBuiltin } from 'node:module';
 import { ts } from '../common.mjs';
 import { Environment, BudgetError, render, isTimeout, constructedWith } from './fake.mjs';
 import { guardedCall } from './run.mjs';
-import { setVirtual } from './new-unit.mjs';
+import { setVirtual, hasVirtual } from './new-unit.mjs';
 import { broken } from '../break.mjs'; import { RUNNER_TABLE, runnerRow, runnersWith, scriptRun, mockRow, PACKAGE_MODELS } from './runner-table.mjs'; // the one --break convention (A6; names in tests/break.mjs); (lane m-reach) the runner dialect table
 import fs from 'node:fs';
 import { commandOf, readConfig } from './environment.mjs';
@@ -732,6 +732,12 @@ function namesOf(node, of) {
 const holdsJsxNode = (node) => { let hit = false; const w = (n) => { if (hit) return; if (ts.isJsxElement(n) || ts.isJsxSelfClosingElement(n) || ts.isJsxFragment(n)) hit = true; else ts.forEachChild(n, w); }; w(node); return hit; };
 const SOURCE_EXT = /\.[cm]?[jt]sx?$/;
 const isFileAt = (p) => { try { return fs.statSync(p).isFile(); } catch { return false; } };
+// (m-reach, node-import-form) the first relative specifier of a test's text that names no file as written (nor a virtual
+// file lean holds), as an absolute path; null when each does
+export function unwrittenSpec(file, text) {
+  for (const m of String(text).matchAll(IMPORT_SPEC)) { const at = path.resolve(path.dirname(file), m[2]); if (!isFileAt(at) && !hasVirtual(at)) return at; }
+  return null;
+}
 // a specifier as the repository resolves it: a source file of the repository (TypeScript's resolution with the project's
 // options, then a relative path with a source extension), else null (a package, a builtin, nothing)
 function sourceResolver(options) {
@@ -1127,7 +1133,7 @@ const quietPrFaults = (env, pr) => { if (pr && !broken('pr-quiet-faults')) env.q
 // `reach` (lane hs-literal-redraw): the unit's statement keys (new-unit.mjs newUnitProbes): each outcome then names the
 // statements the test's run completed (`reached`), read from the candidate's probes, which record into the run's
 // `env.siteState.hits` while it is a Set: one set per test, from its hooks to its end
-export async function runTests({ candidate, aliases = [], unit, testFiles, texts = null, ms = 2000, seed = 1, load, graphWorld, options, mocks = false, observe = null, runnerKind = null, block = null, named = null, reach = null, stop = null }) { // (lane m-speed, design/observed-share.md) stop: read before each test case, a reason ends the file there
+export async function runTests({ candidate, aliases = [], unit, testFiles, texts = null, ms = 2000, seed = 1, load, graphWorld, options, mocks = false, observe = null, runnerKind = null, block = null, named = null, reach = null, stop = null, exact = false }) { // (lane m-speed, design/observed-share.md) stop: read before each test case, a reason ends the file there
   const records = [], summary = { files: 0, selected: 0, passed: 0, failed: 0, notModelled: 0, world: 0, unsettled: 0, skipped: 0, tests: 0 };
   const ran = []; // (lane hs-eval-units) the block's tests, each with its outcome, in the order the runner ran them
   // (lane hs-writer-route-fallback) every selected test with its outcome, in run order: the writer's self-check drops the
@@ -1143,6 +1149,10 @@ export async function runTests({ candidate, aliases = [], unit, testFiles, texts
     if (!sel) continue; // the file does not import the unit
     if (observe) sel.all = true; // an observation: every test of the file
     summary.files++;
+    // (m-reach, node-import-form) a runner that loads the test through node's own resolver (`exact`: new-test.mjs, from
+    // environment.mjs wholeNames) finds a relative module only by the name written: a test lean wrote whose relative
+    // specifier names no file as written does not load there, nor here. LEAN_BREAK=node-import-load: it loads, as before
+    if (exact && texts?.has(file) && !broken('node-import-load')) { const miss = unwrittenSpec(file, text); if (miss) { cover(file, `the test file did not load: Error [ERR_MODULE_NOT_FOUND]: Cannot find module '${miss}' imported from ${file} (the runner's loader resolves a relative specifier only by the name written)`); summary.failed++; continue; } } // node reports a file that does not load as a failed test
     // (lane hs-pr-test-mocks, design/hs-pr-test-mocks.md) a PR's own test file runs under the runner's mock API too (`pr`):
     // what it replaces is restated (makeMocks, prMocks) or its tests are not modelled, named; the unit's own module mocked
     // stays refused. LEAN_BREAK=hs-pr-test-mocks: every PR test file that names the mock API is refused before it loads
