@@ -699,7 +699,7 @@ export class Environment {
           for (const [a, tag, at, key] of cbs) if (a.length <= 2 && !/^class\s/.test(Function.prototype.toString.call(a))) { const r = runHanded(env, path, a, tag, at, key, entry); if (r) (handedRuns ??= []).push(r); }
         }
         const answer = tspec && tspec.kind === 'method' ? env.typed(`${path}()#${k}`, siteReturns(tspec, args)) : env.answer(`${path}()#${k}`); // the declared return type answers, else the varied answer
-        const settled = handedRuns ? settleAfterHanded(answer, handedRuns) : answer;
+        const settled = handedRuns ? settleAfterHanded(answer, handedRuns, !!env.answers) : answer; // (lane m-world-restate) named only on the writer's runs (env.answers)
         env.callAnswers?.set(`${path}()#${k}`, { value: answer, wrote });
         return settled;
       },
@@ -838,7 +838,7 @@ function subclassInstance(made, nt, cls, args) {
 // answer) is chained after them, so the unit reads what its own callback wrote; a handle never awaited is unchanged. The
 // callback's outcome is not the answer's (a rejection inside it is the callback's, recorded as before). LEAN_BREAK=handed-callback-settles: the handle settles at once, as before
 const handedSettles = new WeakMap();
-function settleAfterHanded(answer, runs) {
+function settleAfterHanded(answer, runs, writer = false) {
   if (broken('handed-callback-settles')) return answer;
   if (isFakeHandle(answer)) { handedSettles.set(answer, Promise.allSettled(runs)); return answer; }
   if (answer instanceof Promise || (answer && typeof answer === 'object' && Object.prototype.toString.call(answer) === '[object Promise]')) {
@@ -846,7 +846,7 @@ function settleAfterHanded(answer, runs) {
     // (lane m-world-restate, design/m-world-handed-settles.md) the chained promise settles as the world's promise did: it keeps
     // that promise's name and value, so the writer reads the answer (`resolves`) where it read an unnamed promise, a value no
     // test restates. LEAN_BREAK=m-world-handed-settles: unnamed, as before
-    if (promiseNames.has(answer) && !broken('m-world-handed-settles')) promiseNames.set(p, promiseNames.get(answer));
+    if (writer && promiseNames.has(answer) && !broken('m-world-handed-settles')) promiseNames.set(p, promiseNames.get(answer)); // the writer's runs only: lane B's pair runs compare a named promise by its label, and keep theirs
     return p;
   } // a declared Promise (typed answer): the same promise, after the callbacks
   return answer;
