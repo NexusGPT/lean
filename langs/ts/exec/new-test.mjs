@@ -10,6 +10,7 @@ import { isBuiltin } from 'node:module';
 import { importsTarget } from './repo-map.mjs'; // (lane r3-hash-imports) a package.json imports specifier, as Node resolves it
 import path from 'node:path';
 import { broken } from '../break.mjs';
+import { kidsOf } from '../patch.mjs'; // (m-hard-ask) an element's children read one way (tests/children-shapes.mjs)
 import { isComponent, RENDERED, renderEntryOf } from '../components.mjs'; // (m-hard-ask, design/component-source.md)
 import { realGraph } from './fakes/lib/installed.mjs'; // (lane m-hard-ask) the real graph's attempt (design/new-unit-installed.md)
 import { memberStub, HOST_ROWS, freeNameAnswered } from './world.mjs'; // (lane w9cs) a member of a host global read or called: the member stub (design/w9cs-world-model.md); (lane w9es) the rows' stub kinds
@@ -152,7 +153,9 @@ export function stringSource(s) {
 // returns lean's form, reads it with the key so too. A tree whose tag is one of lean's world
 // (a handle, a context's provider or consumer) has no such reading: it is written as before.
 // LEAN_BREAK=react-element-form: lean's form asserted on the runner's element, as before
-export const ELEMENT_FORM = "(function leanElement(v) { if (Array.isArray(v)) return v.map(leanElement); if (v && typeof v === 'object' && Object.prototype.hasOwnProperty.call(v, '$el') && v.props && Array.isArray(v.children)) return { $el: v.$el, props: Object.fromEntries(Object.entries(v.props).map(([k, x]) => [k, k === 'key' && x !== null && x !== undefined && typeof x !== 'object' ? String(x) : leanElement(x)])), children: v.children.map(leanElement) }; if (!v || typeof v !== 'object') return v; if (v.$$typeof !== Symbol.for('react.element') && v.$$typeof !== Symbol.for('react.transitional.element')) return Object.getPrototypeOf(v) === Object.prototype ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, leanElement(x)])) : v; const { children, ...props } = v.props || {}; if (v.key !== null && v.key !== undefined) props.key = v.key; const kids = []; const add = (x) => { if (x === null || x === undefined || typeof x === 'boolean') return; if (Array.isArray(x)) { x.forEach(add); return; } kids.push(typeof x === 'number' || typeof x === 'bigint' ? String(x) : leanElement(x)); }; add(children); const t = v.type; return { $el: typeof t === 'string' ? t : t === Symbol.for('react.fragment') ? '' : typeof t === 'function' ? { $component: t.name || 'anonymous' } : String(t), props: Object.fromEntries(Object.entries(props).map(([k, x]) => [k, leanElement(x)])), children: kids }; })";
+// (m-hard-ask) both readings read lean's children as kidsOf (patch.mjs) does: none is [], one that is no list is [it];
+// ELEMENT_FORM carries kidsOf's own source, since it runs in the runner, where lean's modules are not loaded
+export const ELEMENT_FORM = "(function leanElement(v) { const kidsOf = " + String(kidsOf) + "; if (Array.isArray(v)) return v.map(leanElement); if (v && typeof v === 'object' && Object.prototype.hasOwnProperty.call(v, '$el') && v.props && Object.prototype.hasOwnProperty.call(v, 'children')) return { $el: v.$el, props: Object.fromEntries(Object.entries(v.props).map(([k, x]) => [k, k === 'key' && x !== null && x !== undefined && typeof x !== 'object' ? String(x) : leanElement(x)])), children: kidsOf(v.children).map(leanElement) }; if (!v || typeof v !== 'object') return v; if (v.$$typeof !== Symbol.for('react.element') && v.$$typeof !== Symbol.for('react.transitional.element')) return Object.getPrototypeOf(v) === Object.prototype ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, leanElement(x)])) : v; const { children, ...props } = v.props || {}; if (v.key !== null && v.key !== undefined) props.key = v.key; const kids = []; const add = (x) => { if (x === null || x === undefined || typeof x === 'boolean') return; if (Array.isArray(x)) { x.forEach(add); return; } kids.push(typeof x === 'number' || typeof x === 'bigint' ? String(x) : leanElement(x)); }; add(children); const t = v.type; return { $el: typeof t === 'string' ? t : t === Symbol.for('react.fragment') ? '' : typeof t === 'function' ? { $component: t.name || 'anonymous' } : String(t), props: Object.fromEntries(Object.entries(props).map(([k, x]) => [k, leanElement(x)])), children: kids }; })";
 const isElementValue = (v) => !!v && typeof v === 'object' && !Array.isArray(v) && Object.hasOwn(v, '$el') && Object.hasOwn(v, 'props') && Object.hasOwn(v, 'children');
 export function elementForm(v, depth = 0) { // lean's tree with React's key, or null when a part of it has no reading in the runner
   if (depth > 40) return null;
@@ -163,7 +166,7 @@ export function elementForm(v, depth = 0) { // lean's tree with React's key, or 
   if (!(typeof tag === 'string' || (tag && typeof tag === 'object' && Object.keys(tag).length === 1 && typeof tag.$component === 'string'))) return null;
   const props = {};
   for (const [k, x] of Object.entries(v.props ?? {})) { const y = elementForm(x, depth + 1); if (y === null && x !== null) return null; props[k] = k === 'key' && x !== null && x !== undefined && typeof x !== 'object' ? String(x) : y; }
-  const children = elementForm(v.children ?? [], depth + 1); if (children === null) return null;
+  const children = elementForm(kidsOf(v.children), depth + 1); if (children === null) return null;
   return { $el: tag, props, children };
 }
 // (lane r3-react-reader) a plain record of lean's rendered form (no element, no marker key such as $fake, $input, $class): its fields

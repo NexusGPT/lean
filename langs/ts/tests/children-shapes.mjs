@@ -69,6 +69,15 @@ const OUT = [/^tests\//, /^design\//, /^vendor\//, /^translate\//, /^lint\//, /^
 const EXCEPT = {
   'exec/run.mjs': [10, 'deepExpand, observeJsx, eraseHandlers, treeHandlers read the sandbox jsxValue output, an array by jsxChildren; run.mjs is lane callback-behaviour\'s (a finding for the lead)'],
 };
+// (m-hard-ask) lines whose `.children` is no children of a rendered element, each named by its file, the code it holds
+// (one line each) and why; such a line is not counted, and a name whose line is gone fails here, so the list stays true.
+// The count of EXCEPT above is not changed by these: they are read off the source.
+const NOT_ELEMENT = [
+  { file: 'exec/run.mjs', has: 'for (const n of nodes) for (const c of n.children || []) parent.set(c, n.id);', why: 'the runner\'s debug profile (line 111): a V8 CPU profile node lists its child node ids' },
+  { file: 'exec/run.mjs', has: 'if (ts.isJsxElement(n) && n.children.some(', why: 'a TypeScript JsxElement (line 183): its children are syntax nodes of the source, not a rendered element' },
+  { file: 'exec/run.mjs', has: 'if (ts.isJsxFragment(n) && n.children.some(', why: 'a TypeScript JsxFragment (line 184): its children are syntax nodes of the source, not a rendered element' },
+  { file: 'pr.mjs', has: 'typedApart.children++;', why: 'a counter of the typed reading\'s child processes (line 145), no element at all' },
+];
 const files = [];
 const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name), r = path.relative(root, p); if (OUT.some((x) => x.test(r))) continue; if (e.isDirectory()) walk(p); else if (r.endsWith('.mjs')) files.push(r); } };
 walk(root);
@@ -77,6 +86,7 @@ for (const r of files) {
   const lines = fs.readFileSync(path.join(root, r), 'utf8').split('\n');
   lines.forEach((ln, i) => {
     if (/^\s*\/\//.test(ln)) return; // a comment line
+    const named = NOT_ELEMENT.find((x) => x.file === r && ln.includes(x.has)); if (named) { named.seen = (named.seen ?? 0) + 1; return; }
     const code = ln.replace(/kidsOf\([^()]*\.children\)/g, ''); // a read through kidsOf
     const n = (code.match(/[\w)\]]\.children\b/g) ?? []).length;
     if (n) (raw[r] ??= []).push(`${r}:${i + 1} (${n})`);
@@ -88,6 +98,7 @@ for (const [r, hits] of Object.entries(raw)) {
   if (!EXCEPT[r]) problems.push(`raw children reader outside kidsOf: ${hits.join(', ')}`);
   else if (EXCEPT[r][0] !== n) problems.push(`${r}: ${n} raw children reads, ${EXCEPT[r][0]} named (${hits.join(', ')})`);
 }
+for (const x of NOT_ELEMENT) if (x.seen !== 1) problems.push(`${x.file}: the named line "${x.has}" is found ${x.seen ?? 0} times, not once (${x.why}); fix the name or remove it`);
 for (const r of Object.keys(EXCEPT)) if (!raw[r]) problems.push(`${r}: named exception with no raw read left; remove it from EXCEPT`);
 assert.deepEqual(problems, [], problems.join('\n'));
 console.log(`children shapes: ${Object.keys(SHAPES).length} shapes read one way by formatOp, patch, witnessPatch, styledElements; ${files.length} files, every element-tree children read through kidsOf or named PASS`);
