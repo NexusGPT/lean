@@ -58,7 +58,15 @@ const UNSTABLE = /timed out|out of resource|spin-bound|__timeout__|harness timeo
 // its class in one process, its input running no changed line) was stored once and served to every rerun.
 // LEAN_STEP_CACHE_WITNESS=off: stored as before (tests/step-cache-witness.mjs --break)
 const UNCHECKED = /"control":\s*"(?:not replayable|inconclusive|unchecked|not run[^"]*)"|"note":\s*"the witnessing input ran no changed statement|"stoppedPastWitness":|"held":\s*\{\s*"before"|stopped on memory/;
-const unstable = (t) => UNSTABLE.test(t) || (process.env.LEAN_STEP_CACHE_WITNESS !== 'off' && UNCHECKED.test(t));
+// a result that rests on lean's OWN failure says nothing of the program under check: lane B's ASK "lean's own code
+// threw ..." (exec/run.mjs: an error raised inside the runner, not by the program) is not stored, so one process's
+// fault is not served to every rerun. LEAN_STEP_CACHE_OWN_FAULT=off: stored as before (tests/step-cache-own-fault.mjs
+// --break)
+const OWN_FAULT = /lean's own code threw/;
+const unstable = (t) => UNSTABLE.test(t) || (process.env.LEAN_STEP_CACHE_WITNESS !== 'off' && UNCHECKED.test(t)) || (process.env.LEAN_STEP_CACHE_OWN_FAULT !== 'off' && OWN_FAULT.test(t));
+// an entry stored before one of these rules held is read by today's rules: one they would not store is a miss, the
+// step runs again and its fresh result takes the entry's place when it is stable
+const servable = (e) => !unstable(String(e.stdout ?? '') + String(e.stderr ?? '')) && Object.values(e.outs ?? {}).every((c) => !unstable(String(c)));
 // the files a command reads, a Dafny file's includes added after it, transitively (a path relative to the including
 // file's folder, as Dafny and theorem.py resolve it): the text a .dfy means is its own and its includes' (a translation's
 // .pre.dfy prelude), so a changed prelude is a changed input
@@ -99,7 +107,7 @@ function lookup(cmd, args, { root, files = [], outs = [], env = null, normalise 
   const step = { norm, denorm, keyObj, key, file, outs };
   try {
     const e = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (e.key === key && e.digest === sha(JSON.stringify(e.outs))) {
+    if (e.key === key && e.digest === sha(JSON.stringify(e.outs)) && servable(e)) {
       for (const [rel, content] of Object.entries(e.outs)) { const p = outs.find((o) => norm(o) === rel); if (p) { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, denorm(content)); } }
       hits++; return { step, hit: { status: e.status, stdout: denorm(e.stdout), stderr: denorm(e.stderr), signal: null, cached: true } };
     }
