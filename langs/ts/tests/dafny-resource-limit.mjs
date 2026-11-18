@@ -73,15 +73,23 @@ assert.ok(small.includes('DAFNY_RESOURCE_LIMIT = 2_000;'), 'the copy\'s limit wa
 fs.writeFileSync(path.join(cts, 'exec/dafny-args.mjs'), small);
 fs.writeFileSync(path.join(copy, 'parent.ts'), 'export function f(a: boolean, b: boolean, c: string): string { if (a && b) { return c; } return "no"; }\n');
 fs.writeFileSync(path.join(copy, 'candidate.ts'), 'export function f(a: boolean, b: boolean, c: string): string { if (b && a) { return c; } return "no"; }\n');
-const checkWith = async (leanTs, out) => {
-  const r = await spawnCollect(process.execPath, [path.join(leanTs, 'check.mjs'), '--parent', path.join(copy, 'parent.ts'), '--candidate', path.join(copy, 'candidate.ts'), '--unit', 'f', '--n', '3', '--no-project', '--dafny-seconds', '30', '--out', path.join(copy, out)], { cwd: copy, dir: copy, maxBuffer: 1 << 26, wallCapMs: 1200 * 1000 });
+const checkWith = async (leanTs, out, env = null) => {
+  const r = await spawnCollect(process.execPath, [path.join(leanTs, 'check.mjs'), '--parent', path.join(copy, 'parent.ts'), '--candidate', path.join(copy, 'candidate.ts'), '--unit', 'f', '--n', '3', '--no-project', '--dafny-seconds', '30', '--out', path.join(copy, out)], { cwd: copy, dir: copy, maxBuffer: 1 << 26, ...(env ? { env: { ...process.env, ...env } } : {}), wallCapMs: 1200 * 1000 });
   assert.equal(r.status, 0, (r.stdout + r.stderr).trim().split('\n').slice(-3).join('\n'));
   return JSON.parse(fs.readFileSync(path.join(copy, out), 'utf8'));
 };
-const [out, real] = await Promise.all([checkWith(cts, 'small.json'), checkWith(ts, 'real.json')]);
+// (m-merge-lean, 18 Nov) since 247212933b (design/hs-local-equal.md) a unit lane A does not prove is proved, where it can be, by
+// the second and independent route, local congruence (check.mjs localProof): `a && b` against `b && a` here. So the small
+// limit's verdict word is read with that route off (LEAN_BREAK=hs-local-equal), and the run with it on must keep Dafny's
+// answer as refused and name the route that proved the pair (the lead's reading of check.mjs 347 to 361)
+const breaks = [process.env.LEAN_BREAK, 'hs-local-equal'].filter(Boolean).join(',');
+const [out, real, local] = await Promise.all([checkWith(cts, 'small.json', { LEAN_BREAK: breaks }), checkWith(ts, 'real.json'), checkWith(cts, 'local.json')]);
 fs.rmSync(copy, { recursive: true, force: true });
 assert.equal(real.certificate.lanes.A.verdict, 'PASS-proved', `the real limit proves the pair: ${real.certificate.lanes.A.dafny}`);
 assert.equal(out.certificate?.lanes?.A?.verdict, 'ASK:resource-limit', `lane A under 2,000 resources: ${out.certificate?.lanes?.A?.verdict} (${out.certificate?.lanes?.A?.dafny ?? out.reason})`);
 assert.equal(out.certificate.lanes.A.resourceLimit, 2000);
 assert.match(out.reason ?? '', /^not proved: the proof needs more than 2000 resources\b/, `the reason names the limit: ${out.reason}`);
+assert.equal(local.certificate?.lanes?.A?.verdict, 'PASS-proved', `under 2,000 resources with local congruence on: ${local.certificate?.lanes?.A?.verdict} (${local.reason})`);
+assert.equal(local.certificate.lanes.A.provedBy, 'local-equal', `the route that proved it: ${local.certificate.lanes.A.provedBy}`);
+assert.equal(local.certificate.lanes.A.refused, 'ASK:resource-limit', `Dafny's own answer kept as refused: ${local.certificate.lanes.A.refused}`);
 console.log(`${sites} dafny verify call sites pass the resource limit ${DAFNY_RESOURCE_LIMIT}; CheckReplace's verdict and resource count the same alone and eleven at once; a proof past the limit reads ASK:resource-limit (${out.certificate.lanes.A.dafny.replace(/^Dafny program verifier /, '')})`);

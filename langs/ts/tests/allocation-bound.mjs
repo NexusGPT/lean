@@ -34,7 +34,10 @@ try {
   off = run('allocation-bound');
 } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 ok(on.verdict === 'PASS-bounded' && on.bound?.budgetSkipped?.inputs >= 1, `the input that draws a huge count is stopped and skipped, the others agree (lane B ${on.verdict}: ${String(on.reason ?? '').slice(0, 200)}; budgetSkipped ${JSON.stringify(on.bound?.budgetSkipped ?? null)})`);
-ok(off.verdict === 'ASK' && /worker exited \(SIGABRT\)/.test(off.reason ?? ''), `with the switch off the worker dies on the heap (lane B ${off.verdict}: ${String(off.reason ?? '').slice(0, 200)})`);
+// (m-merge-lean, 18 Nov) since 5d8d315cec (design/memory-stop.md, LEAN_BREAK=memory-stop) a lane B worker the engine stops at
+// its heap limit is named so: "stopped on memory: the lane B worker passed its heap limit (<the engine's line>)", the
+// engine's own report (V8's "JavaScript heap out of memory") inside (under that switch the old words return: the exit, SIGABRT, and this check fails)
+ok(off.verdict === 'ASK' && /^stopped on memory: the lane B worker passed its heap limit \(.*JavaScript heap out of memory/.test(off.reason ?? ''), `with the switch off the worker dies on the heap (lane B ${off.verdict}: ${String(off.reason ?? '').slice(0, 200)})`);
 // a typed array sized by the drawn count: the same stop (the second step of the rule)
 const unit2 = (ret) => `export interface Opts { size?: number }
 export class Sink {
