@@ -74,7 +74,9 @@ pseudo-units come last in their file's units, so their rows were `skipped:budget
 typed reading had decided them before any lane ran. pr.mjs now puts a changed unit the typed reading already decides (its
 file's or its own change erased, or the types or deferred unit: no other reading) first in the run order, stably. Its
 row costs no lane time. Pair `edits_typed_first` (`pr.args: --unit-budget 1`): the types unit PASS-typed, scale the one
-the budget stops; `--break edits-typed-first` (the order as before) red.
+the budget stops; `--break whole-files-first` (the order as before) red. (18 Nov) The typed-first sort itself
+(`edits-typed-first`) is removed: whole-files-first already runs these units first, and on the stored records
+(/root/fast/l17rec/b, 139 pull requests with such a unit) the sort moved them in 0.
 
 ## What no rule here decides, and why
 
@@ -93,5 +95,5 @@ the budget stops; `--break edits-typed-first` (the order as before) red.
   module units ASK / run by lane B), `edits_deferred` (ASK), `edits_field_ctor` (Counts.constructor: lane B's theorem refused) and `js_unit` (counter.js's JSDoc-only types unit ASK) red.
 - `edits-deferred`: the deferred unit's route removed, the edits unassigned as before: `edits_deferred` red.
 - `edits-field-ctor`: an instance field's edit is the deferred unit's, as before Rule 3: `edits_field_ctor` red.
-- `edits-typed-first`: the order as before: `edits_typed_first` red.
+- `whole-files-first`: the order as before: `edits_typed_first` red (edits-typed-first is removed).
 - `w1f-closure` on `edits_own_hunks`: the false PASS-typed above.

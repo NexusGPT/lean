@@ -20,11 +20,11 @@ const PAIRS = ['edits_own_hunks', 'edits_deferred', 'edits_field_ctor', 'edits_t
 //   "export const Gauge = class { level = 1; }" on each), so its (deferred) unit is decided at file level, PASS-typed checked,
 //   before the deferred reading runs. edits_deferred is read with file-run-equal off, so the deferred reading stays the
 //   one tested; the head's reading of the same row is checked below as its own row.
-// - whole-files-first (lane q-time-file, pr.mjs wholeFilesFirst) also puts a unit the typed reading decides first, so
-//   edits-typed-first alone no longer turns edits_typed_first; with both off it does (out/heo/probe2.log)
+// - whole-files-first (lane q-time-file, pr.mjs wholeFilesFirst) puts a unit the typed reading decides first; it is the
+//   one lever of that order since edits-typed-first was removed, so it alone turns edits_typed_first
 const OFF = { edits_deferred: 'file-run-equal' };
 const envOf = (p, m) => { const b = [OFF[p], m].filter(Boolean).join(','); return b ? { LEAN_BREAK: b } : {}; };
-const BREAKS = { 'edits-own-hunks': ['edits_own_hunks', 'edits_deferred', 'edits_field_ctor', 'js_unit'], 'edits-deferred': ['edits_deferred'], 'edits-field-ctor': ['edits_field_ctor'], 'edits-field-inner': ['edits_field_inner'], 'edits-erased-forms': ['edits_erased_forms'], 'edits-iife-load': ['edits_iife_load'], 'hs-flow-declare': ['edits_flow_declare'], 'edits-private-readers': ['edits_private_readers'], 'edits-decorated-load': ['edits_decorated_load'], 'edits-wrapped-fn': ['edits_wrapped_fn'], 'edits-typed-first,whole-files-first': ['edits_typed_first'], 'w1f-closure': ['edits_own_hunks'] };
+const BREAKS = { 'edits-own-hunks': ['edits_own_hunks', 'edits_deferred', 'edits_field_ctor', 'js_unit'], 'edits-deferred': ['edits_deferred'], 'edits-field-ctor': ['edits_field_ctor'], 'edits-field-inner': ['edits_field_inner'], 'edits-erased-forms': ['edits_erased_forms'], 'edits-iife-load': ['edits_iife_load'], 'hs-flow-declare': ['edits_flow_declare'], 'edits-private-readers': ['edits_private_readers'], 'edits-decorated-load': ['edits_decorated_load'], 'edits-wrapped-fn': ['edits_wrapped_fn'], 'whole-files-first': ['edits_typed_first'], 'w1f-closure': ['edits_own_hunks'] };
 const argAt = (k) => { const i = process.argv.indexOf(k); return i >= 0 ? process.argv[i + 1] : null; };
 const only = argAt('--break');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-hs-edits-'));

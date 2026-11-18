@@ -1523,10 +1523,10 @@ async function prWorker(opts) {
     for (const row of rows) if (!changed.some(t => rows[t.index] === row) && !(row['covered-by'] && row.decision !== 'removed')) commitArtifact(opts._runDir, taskId(row.file, row.unit), { ...row, coverage: row.coverage === 'pending' ? 'skipped:preview' : row.coverage });
     for (const t of callers) registerTask(opts._runDir, { id: taskId(t.entry.file, t.u.name, true), file: t.entry.file, unit: t.u.name, lines: [t.u.start, t.u.end], caller: true, lanes: ['B'], editIds: [] });
     // (lane hs-edits-outside) a changed unit the typed reading already decides (its file's or its own change erased, or
-    // the types or deferred unit, which have no other reading) goes first: its row costs no lane, so a budget stop or a
-    // killed worker never takes a verdict already in hand. Stable: the others keep their order. LEAN_BREAK=edits-typed-first
+    // the types or deferred unit, which have no other reading) is free: wholeFilesFirst runs the free units first, so a
+    // budget stop or a killed worker never takes a verdict already in hand. (m-merge-lean, 18 Nov) the separate typed-first
+    // sort (edits-typed-first) is removed: on the stored records it moved the free units in 0 of 139 pull requests
     const typedNow = ({ entry, u }) => u.name === TYPES_UNIT || u.name === DEFERRED_UNIT || !!(typed.get(entry.file)?.equal || typed.get(entry.file)?.units?.[u.name]?.equal);
-    if (!broken('edits-typed-first')) changed.sort((a, b) => Number(typedNow(b)) - Number(typedNow(a)));
     wholeFilesFirst(changed, typedNow); // (lane q-time-file, design/whole-files-first.md) the files with the fewest lane units first
     // The heap group stays empty until discovery supplies extra units.
     const groups = [{ group: 'changed', units: changed }, { group: 'callers', units: callers }, { group: 'heap', units: heap }];
