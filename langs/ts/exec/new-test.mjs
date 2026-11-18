@@ -25,7 +25,7 @@ import { Environment, render, enterWorld, renderedAs, roundTrip } from './fake.m
 import { sitesOf, mutate } from './mutate.mjs';
 import { setVirtual, callbackCalls, withDriveFns, handedDraws, requestsOf, exportKind, classExport, freshInput, resumeReach, pastLoad, loaderModel, withRunRecord } from './new-unit.mjs';
 import { ts, loadProgramOptions, pathsKeyMatches } from '../common.mjs';
-import { jestModuleKind, jestSelection } from './environment.mjs'; // (m-hard-ask, design/jest-module-kind.md)
+import { jestModuleKind, testSelection } from './environment.mjs'; // (m-hard-ask, design/jest-module-kind.md)
 import { CLOCK_EPOCH } from './record.mjs';
 import { flowStripped } from './flow-syntax.mjs'; // (lane w9ea) a Flow file read as the loader reads it
 import { clockBound, cpuMs } from './cpu-clock.mjs'; // (lane w9cx) the mutant loop's bound is CPU time of the thread
@@ -346,8 +346,8 @@ function placeOf(file, unit, runner, sourceName = null) {
   return (placing = selectedPlace(place, dir, base, unit));
 }
 let placing = null; // (m-hard-ask) the place placeOf gave last: the record's (withAbsent)
-// (m-hard-ask, design/test-placement.md) a test jest runs only where one of the package's jest projects selects it
-// (environment.mjs jestSelection). The place above, when selected, stays; else the nearest folder that holds a test the
+// (m-hard-ask, design/test-placement.md) a test the runner runs only where its own selection names it (environment.mjs
+// testSelection, one reading per runner row). The place above, when selected, stays; else the nearest folder that holds a test the
 // projects select, the test named as that test is (its extension, the first of lean's names the projects select there),
 // its import of the unit from there; with no such folder, no test, the reason named (`refused`). A selection lean cannot
 // read keeps the place, the reason kept (`placement.kept`). `moved`: the folder the test left (its relative specifiers
@@ -355,7 +355,7 @@ let placing = null; // (m-hard-ask) the place placeOf gave last: the record's (w
 const LEAN_NAMES = ['.lean.test', '.lean-test', '.lean.spec', '.lean-spec', '-lean.test', '-lean-test'];
 function selectedPlace(place, dir, base, unit) {
   if (broken('test-placement')) return place;
-  let sel = null; try { sel = jestSelection(place.file); } catch { sel = null; }
+  let sel = null; try { sel = testSelection(place.file); } catch { sel = null; }
   if (!sel) return place;
   if (sel.unread) return { ...place, placement: { kept: sel.unread } };
   if (sel.selects(place.file)) return place;
@@ -365,13 +365,14 @@ function selectedPlace(place, dir, base, unit) {
     const f = LEAN_NAMES.map((n) => path.join(d, `${base}.${u}${n}${tx}`)).find((x) => sel.selects(x));
     if (!f) continue;
     let imp = path.relative(d, path.join(dir, base)).split(path.sep).join('/'); if (!imp.startsWith('.')) imp = `./${imp}`;
-    return { file: f, importFrom: imp, moved: dir, placement: { moved: { from: at, to: path.relative(dir, f), why: `the package's jest projects (${path.basename(sel.config ?? 'package.json')}) select no test at ${at}` } } };
+    return { file: f, importFrom: imp, moved: dir, placement: { moved: { from: at, to: path.relative(dir, f), why: `the package's ${sel.runner} selection (${path.basename(sel.config ?? 'package.json')}) names no test at ${at}` } } };
   }
-  return { ...place, refused: `the package's jest projects (${path.basename(sel.config ?? 'package.json')}) select no test at ${at}, and none of their selected test folders takes a lean test (or there is none): the repository's runner would find no test` };
+  return { ...place, refused: `the package's ${sel.runner} selection (${path.basename(sel.config ?? 'package.json')}) names no test at ${at}, and none of its selected test folders takes a lean test (or there is none): the repository's runner would find no test` };
 }
 // the record's text at its moved place: each relative specifier but the unit's, written from the unit's folder, is
 // rebased to the test's folder (lean's runner model ran it beside the unit, its imports as written there)
 function placedRecord(rec, place) {
+  if (rec && place?.placement && !place.moved) return { ...rec, placement: place.placement }; // the place kept, and why
   if (!rec || !place?.moved || typeof rec.text !== 'string') return rec;
   const to = path.dirname(place.file);
   const rebase = (spec) => { if (!spec.startsWith('.') || spec === place.importFrom || spec.startsWith(`${place.importFrom}.`)) return spec; let r = path.relative(to, path.resolve(place.moved, spec)).split(path.sep).join('/'); if (!r.startsWith('.')) r = `./${r}`; return r; };
@@ -630,7 +631,7 @@ export function writeModuleTest({ candidate, sourceName = null, exports = [], fa
   const keys = exports.filter((k) => typeof k === 'string' && !k.startsWith('__')).sort();
   if (!keys.length) return cover('no test of the module: it exports nothing (a script: its import runs its work)');
   const place = placeOf(candidate, 'module', null, sourceName);
-  if (place.refused) return null; // (m-hard-ask, design/test-placement.md) no place the package's jest projects select
+  if (place.refused) return null; // (m-hard-ask, design/test-placement.md) no place the package's runner selects
   const { runner, dir } = runnerOf(candidate, { testFile: place.file, sourceName });
   const dialect = runner ?? 'vitest';
   if (dialect !== 'vitest' && dialect !== 'jest') return cover(`no test of the module: its runner ${dialect} is not one the module test is written for (vitest, jest)`);

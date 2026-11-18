@@ -1,29 +1,40 @@
-# A written jest test is placed where the package's own jest projects select a test (m-hard-ask, 18 Nov)
+# A written test is placed where the package's own runner selects a test (m-hard-ask, 18 Nov)
 
-Why: 14 written tests in 3 pull requests ran no case: jest said "No tests found, exiting with code 1" (m-merge-lean's
-families2-cmp.tsv). lean put each test beside its unit, under a folder every jest project of the package ignores (react's
-compiler package: `testPathIgnorePatterns: ['fixtures', ...]`).
+Why: a runner runs a test file only when its own selection names it. lean put each test beside its unit. Where the
+package's runner selects tests elsewhere, the runner found none. 14 written react tests in 3 pull requests
+(facebook__react#35204, #35214, #36921) ended "No tests found, exiting with code 1": their package's jest projects ignore
+`fixtures`. The cause is general: the same failure comes from a vitest include that selects only `tests/**`, a mocha
+spec pattern, or node:test's file names.
 
-The rule (exec/environment.mjs jestSelection, exec/new-test.mjs placeOf):
+The rule: one selection reading per runner row (exec/environment.mjs SELECTION, testSelection), each from the
+repository's own config and test command:
 
-- jest runs a file only when one of its projects selects it: inside the project's roots (default its rootDir), matching
-  its testMatch globs (default jest's two) or its testRegex, and matching none of its testPathIgnorePatterns (default
-  `/node_modules/`), each read against the file's absolute path. `projects` names config files, folders or inline
-  objects; each config is read as a value (the environment reader's static evaluation).
-- The place lean took (beside the unit, or its `__tests__`) stays when it is selected.
-- Else the test goes to the nearest folder that holds a test the projects select (the longest shared path with the unit,
-  then the shallower), with that test's extension and the first of lean's names the projects select there
-  (`<file>.<unit>.lean.test`, `.lean-test`, `.lean.spec`, ...). Its import of the unit is written from there. Its other
-  relative specifiers (module mocks, helper imports), written from the unit's folder, are rebased at the record.
-  lean's runner model runs the test under the environment of that place (readsAs).
-- With no such folder, no test: the unit's coverage names the reason.
-- A selection lean cannot read (a config function, a value computed at run time) keeps the place; the record names why
-  (`placement.kept`). A moved test names its move (`placement.moved`).
+| runner | a file is selected when |
+|---|---|
+| jest | it is inside a project's roots (default rootDir), matches its testMatch globs (default jest's two, extglobs read) or its testRegex, and none of its testPathIgnorePatterns (default /node_modules/); `projects` names config files, folders or inline objects |
+| vitest | it is under `dir` (default the root), matches an include glob (default `**/*.{test,spec}.?(c|m)[jt]s?(x)`) and no exclude glob, and contains a filter the test command hands vitest; a workspace or `projects` list: the project that holds the file |
+| mocha | its spec names it (the `.mocharc.*` config's, found in mocha's own order, else the test command's operands, else `./test`): a glob's match, or a folder's file of its extensions (that folder only unless recursive), and no ignore glob names it |
+| node:test | the test command's file or glob operands name it, else Node's default names (`*.test.*`, `*-test.*`, `*_test.*`, `test-*.*`, `test.*`, a `test/` folder's files) outside node_modules; a package with no node:test command has no row |
 
-Only jest for now. Its selection is explicit in its config and the measured family is jest's. vitest's
-include/exclude and mocha's spec pattern are read the same way in principle, but no written test of theirs was measured
-ending in "No tests found".
+The same three outcomes for every runner (exec/new-test.mjs placeOf, placedRecord):
 
-Switch: LEAN_BREAK=test-placement. Test: tests/test-placement.mjs. It runs pr.mjs on a fixture whose jest config
-ignores `fixtures`, with an added unit under src/fixtures/. On 706a917933 a real jest says "No tests found" (3 of 4 checks
-fail); with this change the test is placed in src/__tests__/, and a real jest runs it and passes 3 of 3.
+- the place lean took (beside the unit, or its `__tests__`) stays when the selection names it;
+- else the test goes to the nearest folder that holds a test the selection names (the longest shared path, then the
+  shallower), with that test's extension and the first of lean's names the selection names there (`.lean.test`,
+  `.lean-test`, `.lean.spec`, ...); its import of the unit is written from there and its other relative specifiers are
+  rebased at the record; lean's runner model checks it under the environment of that place;
+- with no such folder, no test, and the unit's coverage names the reason.
+
+A selection lean cannot read (a config function, a value computed at run time, a YAML mocharc) keeps the place, and the
+record names why (`placement.kept`). A moved test names its move (`placement.moved`). A runner with no row keeps
+today's place. The run's snapshot holds the runners' data configs the reading needs (`.mocharc.json`/`.jsonc`/`.yaml`/
+`.yml`, `jest.config.json`; ci/supervise.mjs).
+
+Switch: LEAN_BREAK=test-placement. Test: tests/test-placement.mjs, one fixture per row, each with an added unit outside
+its runner's selection. The real runner then runs the package's own selection: jest and vitest from stored installs,
+node:test as node itself. No mocha install is stored on machine 1, so mocha's real run is not done. A fifth fixture holds a
+vitest config written as a function: its place is kept, with the reason. Red on 827054ee53 (jest only): vitest, mocha
+and node:test placed beside the unit, and the real runners ran 1 of the 4 cases. Green: each runner runs 4 of 4.
+
+The tool count's new entries (the four SELECTION rows, the .git folder of vitest's default exclude) are declared in
+toolcount-declared.json.
