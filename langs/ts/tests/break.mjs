@@ -21,6 +21,7 @@
 //
 // Mechanisms registered here, one line each, by the lane that owns them:
 export const MECHANISMS = {
+  'selection-every-script': 'exec/environment.mjs testSelection, runsFor, anyRun: a package with several test scripts of one runner reads only the first script as its selection, as before; tests/selection-every-script.mjs (lane m-merge-lean)',
   'late-errors-kept': 'exec/run.mjs lateHook, takeAfterRunErrors, takeTaskErrors: every late error of a run is kept and written to stderr, however many, as before; tests/late-errors-kept.mjs (lane m-merge-lean)',
   'lib-outside-call': 'exec/fakes/web/platform.mjs libChecker, exec/run.mjs guardedCall and runInput: lean\'s lib checker is built in place when a unit\'s guarded call first needs it, under the vm\'s watchdog, as before; tests/lib-outside-call.mjs (lane m-merge-lean)',
   'opaque-drop-read': 'translate/opaque.mjs opaqueForm: the first scalar read of an opaque step is dropped (lane w1a; lane w1b: a statement site\'s step is the same opaqueForm, its read-only values first)',

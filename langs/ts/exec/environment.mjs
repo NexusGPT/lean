@@ -1141,6 +1141,8 @@ const SELECT_WALK = 20000;
 const posixOf = (abs) => path.resolve(abs).split(path.sep).join('/');
 const unreadIn = (o, keys) => { for (const k of keys) { const v = o?.[k]; if (isUnread(v)) return `${k}: ${v.$unread}`; if (Array.isArray(v)) { const u = v.find(isUnread); if (u) return `${k}: ${u.$unread}`; } } return null; };
 // the package's test command for the runner (its manifest's, else the manifest that declares the runner)
+// (lane m-merge-lean, design/test-placement.md "Every script") every test command of the manifest that runs the runner
+const runsFor = (pkg, runner) => { for (const d of [...new Set([pkg.dir, pkg.declaredAt])]) { const m = path.join(d, 'package.json'); if (!isFile(m)) continue; const cs = commandsAt(m).filter((x) => x.runner === runner); if (cs.length) return cs; } return []; };
 const runFor = (pkg, runner) => { for (const d of [...new Set([pkg.dir, pkg.declaredAt])]) { const m = path.join(d, 'package.json'); if (!isFile(m)) continue; const c = commandsAt(m).find((x) => x.runner === runner); if (c) return c; } return null; };
 const configOf = (pkg, runner, ev) => { let f = null; try { f = configFileFor(pkg.dir, runner, scriptConfig(pkg.dir, runner).config); } catch { f = null; } return f; };
 // (m-go-kinds, wrapper-selection) a test script that runs `node <wrapper>` (scriptConfig's wrapper: a file whose text names
@@ -1158,13 +1160,13 @@ function wrapperReading(pkg, runner) {
   return { unread: `selection not read: the test command runs ${w}, a wrapper that hands ${runner} its own selection, and its text names ${named.size ? `${named.size} config files` : 'no config file lean finds'}` };
 }
 // jest: inside a project's roots, its testMatch or testRegex, none of its testPathIgnorePatterns (each project of `projects`)
-function jestSelectionOf(file, pkg) {
+function jestSelectionOf(file, pkg, run = undefined) {
   const ev = new Evaluator();
   const wr = wrapperReading(pkg, 'jest'); if (wr?.unread) return { unread: wr.unread };
   const configFile = wr?.config ?? configOf(pkg, 'jest', ev);
   let cfg = null, cfile = configFile;
   // (runner-launchers) a launcher's base config, which the manifest's key extends
-  const launched = !configFile ? LAUNCHERS.find((x) => x.word === runFor(pkg, 'jest')?.launcher && x.base) : null;
+  const launched = !configFile ? LAUNCHERS.find((x) => x.word === (run ?? runFor(pkg, 'jest'))?.launcher && x.base) : null;
   if (configFile) cfg = ev.module(configFile).default;
   else if (launched) { const pj = readJson(path.join(pkg.dir, 'package.json')) ?? {}; cfg = { ...launched.base, ...(pj.jest && typeof pj.jest === 'object' ? pj.jest : {}) }; cfile = path.join(pkg.dir, 'package.json'); }
   else { const pj = readJson(path.join(pkg.dir, 'package.json')) ?? {}; if (pj.jest && typeof pj.jest === 'object') { cfg = pj.jest; cfile = path.join(pkg.dir, 'package.json'); } }
@@ -1204,7 +1206,7 @@ function jestSelectionOf(file, pkg) {
 // project that holds the file, its test block over the root's
 const VITEST_INCLUDE = ['**/*.{test,spec}.?(c|m)[jt]s?(x)'];
 const VITEST_EXCLUDE = ['**/node_modules/**', '**/dist/**', '**/.{idea,git,cache,output,temp}/**'];
-function vitestSelectionOf(file, pkg) {
+function vitestSelectionOf(file, pkg, run = undefined) {
   const ev = new Evaluator();
   const wr = wrapperReading(pkg, 'vitest'); if (wr?.unread) return { unread: wr.unread };
   const cf = wr?.config ?? configOf(pkg, pkg.runner, ev);
@@ -1213,7 +1215,7 @@ function vitestSelectionOf(file, pkg) {
   const cdir = cf ? path.dirname(cf) : pkg.dir;
   // (m-go-kinds, selection-root) vitest's `root` defaults to the folder the command runs in (process.cwd()), not the
   // config file's; a project's, to its own config's folder (below). LEAN_BREAK=selection-root: the config's folder, as before
-  let { test, root, projects } = vitestBlock(cfg, file, ev, cdir), base = broken('selection-root') ? cdir : (runFor(pkg, pkg.runner)?.cwd ?? pkg.dir);
+  let { test, root, projects } = vitestBlock(cfg, file, ev, cdir), base = broken('selection-root') ? cdir : ((run ?? runFor(pkg, pkg.runner))?.cwd ?? pkg.dir);
   if (projects) {
     const p = projectFor(projects, path.resolve(file), cdir, ev);
     if (p) { const pc = p.inline ?? (p.config ? ev.module(p.config).default : null); if (typeof pc === 'function' || isUnread(pc)) return { unread: 'a vitest project that is not a value lean reads' }; const pb = vitestBlock(pc, file, ev, p.config ? path.dirname(p.config) : p.dir); test = { ...test, ...pb.test }; root = pb.root ?? root; base = p.config ? path.dirname(p.config) : p.dir; }
@@ -1227,16 +1229,16 @@ function vitestSelectionOf(file, pkg) {
   const dir = typeof test.dir === 'string' ? path.resolve(rootDir, test.dir) : rootDir;
   const include = (Array.isArray(test.include) ? test.include : VITEST_INCLUDE).map((g) => jestGlob(String(g).replace(/^\.\//, '')));
   const exclude = (Array.isArray(test.exclude) ? test.exclude : VITEST_EXCLUDE).map((g) => jestGlob(String(g).replace(/^\.\//, '')));
-  const filters = (runFor(pkg, pkg.runner)?.operands ?? []).map((f) => f.replace(/^\.\//, '')).filter(Boolean);
+  const filters = ((run ?? runFor(pkg, pkg.runner))?.operands ?? []).map((f) => f.replace(/^\.\//, '')).filter(Boolean);
   const selects = (abs) => { if (!abs.startsWith(dir + path.sep)) return false; const rel = path.relative(dir, abs).split(path.sep).join('/'); return include.some((re) => re.test(rel)) && !exclude.some((re) => re.test(rel)) && (!filters.length || filters.some((f) => posixOf(abs).includes(f))); };
   return { config: cf, selects, roots: [dir], byPath: true }; // (selection-by-path) a run may name one file: include set to it, the config kept
 }
 // mocha: its spec (the config's, else the test command's operands, else ./test), a folder's files of its extensions (the
 // folder's own unless recursive), a glob's matches, none of its ignore globs; read from where the command runs
-function mochaSelectionOf(file, pkg) {
+function mochaSelectionOf(file, pkg, run1 = undefined) {
   const ev = new Evaluator();
   const wr = wrapperReading(pkg, 'mocha'); if (wr?.unread) return { unread: wr.unread };
-  const run0 = runFor(pkg, 'mocha'), at = run0?.cwd ?? pkg.dir;
+  const run0 = run1 ?? runFor(pkg, 'mocha'), at = run0?.cwd ?? pkg.dir;
   const cf = ['.mocharc.js', '.mocharc.cjs', '.mocharc.yaml', '.mocharc.yml', '.mocharc.jsonc', '.mocharc.json'].map((n) => path.join(at, n)).find(isFile) ?? null; // mocha's own lookup order
   let cfg = null;
   if (cf && /\.ya?ml$/.test(cf)) return { unread: `the mocha config ${path.basename(cf)} is YAML, which lean does not read` };
@@ -1247,7 +1249,7 @@ function mochaSelectionOf(file, pkg) {
   if (typeof cfg === 'function' || isUnread(cfg)) return { unread: `the mocha config of ${pkg.dir} is not a value lean reads` };
   cfg = cfg && typeof cfg === 'object' ? cfg : {};
   const u = unreadIn(cfg, ['spec', 'extension', 'ignore', 'recursive']); if (u) return { unread: `the mocha selection does not read: ${u}` };
-  const run = runFor(pkg, 'mocha'), cwd = run?.cwd ?? pkg.dir, flags = run?.flags ?? [];
+  const run = run1 ?? runFor(pkg, 'mocha'), cwd = run?.cwd ?? pkg.dir, flags = run?.flags ?? [];
   const flag = (n) => { const i = flags.indexOf(n); return i >= 0 ? flags[i + 1] : null; };
   const specs = run?.operands?.length ? run.operands : cfg.spec != null ? [].concat(cfg.spec) : ['./test'];
   const exts = [].concat(cfg.extension ?? flag('--extension') ?? ['js', 'cjs', 'mjs']).map((e) => `.${String(e).replace(/^\./, '')}`);
@@ -1263,8 +1265,8 @@ function mochaSelectionOf(file, pkg) {
 }
 // node:test: the test command's file or glob operands, else Node's own default names (DEFAULT_TEST: *.test.*, *-test.*,
 // *_test.*, test-*.*, test.*, a test/ folder's files), outside node_modules, from where the command runs. No command: no row
-function nodeTestSelectionOf(file, pkg) {
-  const run = runFor(pkg, 'node:test'); if (!run) return null;
+function nodeTestSelectionOf(file, pkg, run1 = undefined) {
+  const run = run1 ?? runFor(pkg, 'node:test'); if (!run) return null;
   if (run.launcher && !(run.operands ?? []).length) return { unread: `selection not read: ${run.launcher} names no pattern, and its default is its own` }; // (runner-launchers)
   const cwd = run.cwd, ops = run.operands ?? [];
   const selects = ops.length ? (abs) => ops.some((op) => namesFile(op, cwd, 'node:test', abs)) : (abs) => { const rel = path.relative(cwd, abs); return !rel.startsWith('..') && !path.isAbsolute(rel) && !rel.split(path.sep).includes('node_modules') && DEFAULT_TEST['node:test'](rel.split(path.sep).join('/')); };
@@ -1275,11 +1277,23 @@ function nodeTestSelectionOf(file, pkg) {
 // own config (vitest: include set to the file; mocha and node:test: a file operand); jest's cannot (its run by path
 // keeps only the paths its selection names), so its reading says nothing of it
 export const SELECTION = { jest: jestSelectionOf, vitest: vitestSelectionOf, mocha: mochaSelectionOf, 'node:test': nodeTestSelectionOf };
+// the selection of several runs: unread when one is (or null when none reads), else a test any run selects, from every run's roots
+function anyRun(sels) {
+  const unread = sels.find((x) => x?.unread); if (unread) return unread;
+  const read = sels.filter(Boolean); if (!read.length) return null;
+  return { ...read[0], selects: (abs) => read.some((x) => x.selects(abs)), roots: [...new Set(read.flatMap((x) => x.roots ?? []))], byPath: read.every((x) => x.byPath) };
+}
 export function testSelection(file) {
   if (broken('test-placement')) return null;
   const pkg = packageOf(file); const read = pkg && Object.hasOwn(SELECTION, pkg.runner) ? SELECTION[pkg.runner] : null;
   if (!read) return null;
-  let sel; try { sel = read(file, pkg); } catch (e) { return { unread: `the ${pkg.runner} selection does not read (${String(e?.message ?? e).slice(0, 80)})` }; }
+  // (lane m-merge-lean, design/test-placement.md "Every script") a manifest with several test scripts of the runner, each
+  // handing it its own folders or files: the package selects a test when any of them does (each read as its own run).
+  // Before, the first script's reading was the package's: a unit only a later script runs had its test moved into the
+  // first script's folders. A script lean cannot read leaves the selection unread (the place kept), as one script's does.
+  // LEAN_BREAK=selection-every-script: the first script's reading alone, as before
+  const runs = broken('selection-every-script') ? [] : runsFor(pkg, pkg.runner);
+  let sel; try { sel = runs.length > 1 ? anyRun(runs.map((r) => read(file, pkg, r))) : read(file, pkg); } catch (e) { return { unread: `the ${pkg.runner} selection does not read (${String(e?.message ?? e).slice(0, 80)})` }; }
   if (!sel || sel.unread) return sel;
   // the folders holding a test the selection names, nearest the file first (the longest shared path, then the shallower)
   const nearest = (abs) => {
