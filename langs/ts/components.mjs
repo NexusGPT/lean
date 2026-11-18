@@ -87,7 +87,7 @@ export function compileComponent(root, rel, text, read) {
   // (m-hard-ask, design/component-source.md) the component's own imports, as a last statement of its emitted module (a
   // regular expression literal: a no-op; the loader drops comments): the loader reads them where it meets an import
   // (exec/new-unit.mjs compilerOnly), in every copy of the module lean makes, a mutant's too
-  if (!broken('component-source') && typeof out.code === 'string') out = { ...out, code: `${out.code}${out.code.endsWith('\n') ? '' : '\n'}${componentImportsLine(text)}\n` };
+  if (!broken('component-source') && c.entry.render && typeof out.code === 'string') out = { ...out, code: `${out.code}${out.code.endsWith('\n') ? '' : '\n'}${componentImportsLine(text)}\n` }; // (m-hard-ask) a compiler with a render entry only
   // (m-hard-ask, design/component-render.md) the component rendered from its props through the row's public entry: an exported
   // function of the emitted module (`__lean_rendered(props)`), lean's unit for the component's rendering. Appended after the
   // last line, so no line of the emitted module moves. LEAN_BREAK=component-render: none
