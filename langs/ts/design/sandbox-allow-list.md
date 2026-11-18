@@ -95,3 +95,29 @@ each row into a record `{ check: 'sandbox', kind: 'refuse' }` of the report. Not
   a manager's arguments.
 - A unit run in lean's own process (`--in-process`, the tests' runs) has no permission model and the list is not
   applied there.
+
+## Trust (m-go-kinds, 19 Nov)
+
+The list is the repository's own file at the parent commit. For a project the operator trusts that is the point; for a
+repository nobody vouched for (DA's unseen repositories) its author would decide what lane B's process may read, write
+and start, outside DA's build sandbox. So a list NARROWS on its own word (every deny, install.allow.lockfile false,
+process_list hidden) and WIDENS only when the operator says it is trusted:
+
+- the widening fields: read.allow, write.allow, spawn.allow, install.allow.packages, install.allow.tools,
+  process_list real. Untrusted, each entry is not applied and is one row of the certificate:
+  `sandbox: not applied, the list is not trusted: <kind> <name>`;
+- trust is the command option `--trust-sandbox-list` of pr.mjs (main: prReport, prWorker's opts.trustSandboxList) and of
+  check.mjs (the single-unit entry, beside --sandbox-base); default off. It is never read from the environment (a run's
+  children could set a variable for a later process) nor from the repository; there is no LEAN_BREAK switch for it;
+- even trusted, a write.allow path that is, holds or lies inside the checkout's git directories (git rev-parse
+  --absolute-git-dir --git-common-dir) is refused (`the checkout's git directory`), and so is any write path outside the
+  checkout and the operator's own folders (the LEAN_LIBRARY_CASES folder): the checker's folders and the home lie outside
+  the checkout and are never granted.
+
+Lean's own git in a checkout (pr.mjs, convert.mjs, exec/run.mjs, exec/sandbox-list.mjs) runs through
+exec/closed-git.mjs closedSpawn: no global or system configuration, an empty HOME, fsmonitor off, an empty hooks folder, no
+credential helper, no prompt, https only, no signature verified (the checker's harness/sidegit.py settings).
+
+Test: exec/sandbox-trust.test.mjs (a list with spawn.allow sh and write.allow of an absolute folder and of .git; units
+through runPair). Not yet reconciled: exec/sandbox-list.test.mjs's read, write, spawn and install cases test widening with
+no trust (left for the lead's decision).
