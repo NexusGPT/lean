@@ -21,7 +21,7 @@ import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import crypto from 'node:crypto';
-import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
+import { broken } from '../break.mjs'; import { RUNTIME_MESSAGES } from './runtime-messages.mjs'; // the one --break convention (A6; names in tests/break.mjs); (lane m-reach) the runtime-message table
 import { cellsOf, cellMarks } from './cells.mjs'; // (lane hs-planted-reach) the program-set state of the unit's own module
 import { createRequire } from 'node:module';
 import { fork, spawn, spawnSync, execFile } from 'node:child_process';
@@ -2707,7 +2707,7 @@ export async function runPair(opts) {
     // unit's work in-process (pr.mjs's pool) read the child's exit before its verdict, and the unit was ASK 'exited before a verdict'
     // (lane m-speed, design/memory-stop.md) a worker the engine stopped at its heap limit (SIGABRT with V8's 'Allocation failed
     // - JavaScript heap out of memory') is named so, never an exit before a verdict. LEAN_BREAK=memory-stop: as before
-    const memoryWords = (signal) => (!broken('memory-stop') && signal === 'SIGABRT' && /Allocation failed - JavaScript heap out of memory/.test(said) ? `stopped on memory: the lane B worker passed its heap limit (${(said.split('\n').find((l) => /FATAL ERROR/.test(l)) ?? '').trim().slice(0, 200)}); pending: ${crumbOf(last)}` : null);
+    const memoryWords = (signal) => (!broken('memory-stop') && signal === 'SIGABRT' && RUNTIME_MESSAGES.heapExhausted.test(said) ? `stopped on memory: the lane B worker passed its heap limit (${(said.split('\n').find((l) => RUNTIME_MESSAGES.fatalLine.test(l)) ?? '').trim().slice(0, 200)}); pending: ${crumbOf(last)}` : null);
     child.on(broken('da-speed-unit-pool') ? 'exit' : 'close', (code, signal) => end({ verdict: 'ASK', unit: opts.unit, reason: memoryWords(signal) ?? `harness: the lane B worker exited (${signal ?? `code ${code}`}) before a verdict; pending: ${crumbOf(last)}${lastWords(said)}` }));
     child.send({ opts: { ...rest, unitSeconds: broken('worker-unit-seconds') ? undefined : seconds, boundSeconds: seconds, sandboxList: undefined, ...(box.spawn ? { sandboxSpawn: box.spawn } : {}) } }); // unitSeconds: the unit's seconds the shares inside the worker are taken of (the lead, 2026-11-04: before, the worker read the 120 s default whatever --unit-seconds said; LEAN_BREAK=worker-unit-seconds); boundSeconds: the unit's CPU bound this parent enforces, for the stages that take a share of it (programs.mjs maxCpuMs)
   });

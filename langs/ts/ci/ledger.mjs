@@ -4,7 +4,7 @@ import { ts, topLevelFunctions, MODULE_UNIT, TYPES_UNIT, sourceText, implicitCon
 import path from 'node:path';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
-import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
+import { broken } from '../break.mjs'; import { PARSER_STRUCTURAL_CODES } from '../exec/runtime-messages.mjs'; // the one --break convention (A6; names in tests/break.mjs); (lane m-reach) the parser's structural codes
 import { spawnSync } from 'node:child_process';
 import { isComponent, compileComponent, partOf, spansOfLine, componentLines, componentStyles, compareStyles } from '../components.mjs'; // (lane hs-components) a file a compiler of the repository turns into a module
 
@@ -342,7 +342,7 @@ export function routeChanges(manifest) {
     if (!manifest.components?.get(file.id) && /\.[cm]?[jt]sx?$/.test(file.file) && !broken('unparsed-data')) {
       // structural: the parser had to invent or skip a token ("';' expected", "Expression expected", an unexpected token or
       // character); a recoverable check of a token it read whole (a legacy octal, a strict-mode word) is no such failure
-      const structural = (sf) => (sf?.parseDiagnostics ?? []).filter((d) => /expected|Unexpected|Invalid character|Unterminated/.test(ts.flattenDiagnosticMessageText(d.messageText, ' ')));
+      const structural = (sf) => (sf?.parseDiagnostics ?? []).filter((d) => PARSER_STRUCTURAL_CODES.has(d.code)); // (lane m-reach, design/runtime-message-table.md) by the parser's codes, not its English words
       const sides = ['old', 'new'].filter((s) => manifest.sources.get(file.id)?.[s] != null), bad = sides.filter((s) => structural(readings[s]).length);
       if (sides.length && bad.length === sides.length) {
         const sf = readings[bad[bad.length - 1]], d = structural(sf)[0];

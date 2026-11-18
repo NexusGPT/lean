@@ -32,7 +32,7 @@ import { CLOCK_EPOCH } from './record.mjs'; // (lane p-load-world) the epoch lea
 import { writeNewTest, stubbedByName, stageClock, setUnitShare, OBSERVED_INPUTS } from './new-test.mjs'; // (lane hs-newcode-load) stubbedByName: the writer's table of globals a test stubs by name, read by the reach walk (STUB_NAMES)
 import { netMode, denyNetwork, networkDenied, sandboxEntry } from './net-deny.mjs';
 import { artifactClass } from '../ci/ledger.mjs'; // (lane p-reach-load) a file is a test only when its module scope registers cases
-import { broken, breakList } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
+import { broken, breakList } from '../break.mjs'; import { RUNTIME_MESSAGES } from './runtime-messages.mjs'; // the one --break convention (A6; names in tests/break.mjs); (lane m-reach) the runtime-message table
 import { makeReach } from '../reach.mjs'; // the code a unit's run executes (unitWorld)
 import { beginRecord, addInput, inputEntry, addStop } from './behaviour.mjs'; // (lane w9ct) the behaviour record both paths write (design/w9ct-behaviour-records.md)
 import { projectConfigOf } from '../project-config.mjs'; // the tsconfig that covers a file (lane w9cr)
@@ -1369,8 +1369,8 @@ export async function scriptCases({ abs, options, ms, sources, seed, runs = SCRI
 // 'Allocation failed - JavaScript heap out of memory' (the same words on Node 20.19, 22.22 and 24.22 whatever came first:
 // reached heap limit, ineffective mark-compacts, invalid table size) and the process aborts (SIGABRT). The unit ends ASK
 // under that name, never a runner's exit of the code. LEAN_BREAK=memory-stop: the exit and its last words, as before
-export const HEAP_EXHAUSTED = /Allocation failed - JavaScript heap out of memory/;
-const memoryStopOf = (signal, status, stderr) => (!broken('memory-stop') && (signal === 'SIGABRT' || status === 134) && HEAP_EXHAUSTED.test(String(stderr ?? '')) ? String(stderr).split('\n').find((l) => /FATAL ERROR/.test(l))?.trim().slice(0, 200) ?? 'JavaScript heap out of memory' : null);
+export const HEAP_EXHAUSTED = RUNTIME_MESSAGES.heapExhausted; // (lane m-reach) the runtime-message table
+const memoryStopOf = (signal, status, stderr) => (!broken('memory-stop') && (signal === 'SIGABRT' || status === 134) && HEAP_EXHAUSTED.test(String(stderr ?? '')) ? String(stderr).split('\n').find((l) => RUNTIME_MESSAGES.fatalLine.test(l))?.trim().slice(0, 200) ?? 'JavaScript heap out of memory' : null);
 export function runnerReason(child, { n, ms, seconds }) {
   if (broken('w9bb-runner-reason')) return child.stop ? 'spawnSync ' + process.execPath + ' ETIMEDOUT' : child.error?.message ?? `candidate runner exited ${child.status}: ${child.stdout}`;
   const s = child.stop;
