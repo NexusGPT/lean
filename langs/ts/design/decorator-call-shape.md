@@ -20,3 +20,19 @@ other call answers a handle. The mock of a name no case calls answers through th
 Switch: LEAN_BREAK=decorator-call-shape (the shape rule as before). Test: tests/decorator-call-shape.mjs, which runs the
 written factory texts: red on 47bbd31611 (9 of 12) with the two messages above. The rule is untested in the repository's
 runner until a pass: the two tests that showed it (immich#32523, immich#32194) did not reach the runner on machine 1.
+
+## A static member's target is a class (m-hard-ask, 18 Nov)
+
+8447ec8909 read any function first as a static member's decorator target (`(Class, key, descriptor?)`). lean's handle is a
+callable Proxy, so a factory handed lean's handle and a string also matched:
+`Timed(Container.get(Logger), 'Slow database query')`, a decorator factory n8n builds at load (utils/timed-query.ts).
+That call answered nothing, the module's `TimedQuery` was undefined, and the written test file did not load in lean's
+runner model ("TimedQuery is not a function"). n8n#41862's WorkflowRepository.findInFoldersForTransfer lost its test on
+batch 16 (45 reobserved calls dropped).
+
+The target must now be a class: a function whose own source is a class, or whose own prototype's constructor is itself
+(a class a compiler lowered). lean's handle is neither (its `prototype` is another handle). Switch:
+LEAN_BREAK=decorator-class-target (any function, as before). Test: tests/decorator-class-target.mjs. It checks the stand-in
+text, and runs pr.mjs on a class whose method carries a decorator built at load by a package's factory: red on
+bee51cc988 (3 of 5), green.
+
