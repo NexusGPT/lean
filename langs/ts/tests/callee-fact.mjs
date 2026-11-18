@@ -74,7 +74,15 @@ const laneAOnly = (unit, cert) => {
   const finished = /finished with \d+ verified/.test(v.out);
   return { assumed: fs.readFileSync(path.join(dir, 'parent.dfy'), 'utf8').split('\n').filter((ln) => /^\/\/ ASSUME .*keep\.ts hold/.test(ln)).length, ran: finished && a > 0 && b >= a, proved: finished && a > 0 && b >= a && !errs.some((L) => a <= L && L <= b), why: finished ? `${errs.length} error line(s), lemma ${a ? "present" : "absent"} in ${dir}` : v.out.trim().slice(-200) };
 };
+// (m-merge-lean, 18 Nov) since 0998828367 (design/hs-budget-units.md, LEAN_BREAK=hs-budget-witness-interface) lane A does not
+// run after lane B's WITNESS where the declarations agree, so the pass reads no callee fact for keptWrite: asserted here.
+// The facts and lane A's reading under them, which this test is about, are read with lane A run after the WITNESS (the
+// switch, as before that rule)
+const kw0 = await run('keptWrite');
+say(kw0.verdict === 'WITNESS' && !kw0.certificate?.lanes?.A && !kw0.certificate?.lanes?.B?.calleeFacts, 'keptWrite is WITNESS with no lane A after it (the declarations agree): no callee fact read', `${kw0.verdict}; lane A ${JSON.stringify(kw0.certificate?.lanes?.A?.verdict ?? null)}; facts ${kw0.certificate?.lanes?.B?.calleeFacts ? 'read' : 'none'}`);
+const was = process.env.LEAN_BREAK; process.env.LEAN_BREAK = [was, 'hs-budget-witness-interface'].filter(Boolean).join(',');
 const kw2 = await run('keptWrite');
+if (was === undefined) delete process.env.LEAN_BREAK; else process.env.LEAN_BREAK = was;
 say(kw2.verdict === 'WITNESS', 'keptWrite (another value written through what hold kept, heldN reads it) is WITNESS', kw2.verdict);
 say(!!facts(kw2, 'parent')['keep.ts hold'] && !!facts(kw2, 'candidate')['keep.ts hold'], 'lane B confirms hold (it keeps b, writes none of it)', JSON.stringify(kw2.certificate?.lanes?.B?.calleeFacts ?? null));
 const kwa = laneAOnly('keptWrite', kw2.certificate);
