@@ -33,6 +33,7 @@
 //      package `imports` map). LEAN_BREAK=w9cy-environment-alias: the config's aliases are not read.
 //   4. every pair row and NEW row names the reading (`bound.environment`). LEAN_BREAK=w9cy-environment-record: none.
 // A file with no test configuration above it gets `{ runner: null, kind: 'node' }`: the sandbox's defaults as before.
+import { fileURLToPath, pathToFileURL } from 'node:url'; // (lane m-world-restate) configUrl, configPath
 import fs from 'node:fs';
 import path from 'node:path';
 import { ts, workspaceEntry } from '../common.mjs';
@@ -375,6 +376,12 @@ const MAX_CALLS = 8; // nested calls of a config factory function the evaluation
 export const unread = (why) => ({ [UNREAD]: true, $unread: why });
 export const isUnread = (v) => !!v && typeof v === 'object' && v[UNREAD] === true;
 const MAX_FILES = 12;
+// (lane m-world-restate, design/m-world-test-root.md) a config's own URL as Node gives it (`import.meta.url`: the path
+// percent-encoded, a space `%20`, a `#` `%23`) and a file URL read back as Node's fileURLToPath does (decoded): a
+// checkout under a folder whose name holds such a character had its root read wrong (a `#` cut the URL at its fragment).
+// LEAN_BREAK=m-world-config-url: the text joined and the URL's raw pathname, as before
+const configUrl = (abs) => (broken('m-world-config-url') ? 'file://' + abs : pathToFileURL(abs).href);
+const configPath = (v) => (broken('m-world-config-url') ? path.resolve(new URL(v).pathname) : path.resolve(fileURLToPath(new URL(v))));
 class Evaluator {
   constructor() { this.files = new Map(); this.unreads = []; }
   note(why) { if (this.unreads.length < 40 && !this.unreads.includes(why)) this.unreads.push(why); return unread(why); }
@@ -465,7 +472,7 @@ class Evaluator {
       }
       if (ts.isPropertyAccessExpression(n) || (ts.isElementAccessExpression(n) && ts.isStringLiteralLike(n.argumentExpression))) {
         const name = ts.isPropertyAccessExpression(n) ? n.name.text : n.argumentExpression.text;
-        if (ts.isMetaProperty(n.expression) && n.expression.name.text === 'meta') return name === 'dirname' ? dir : name === 'filename' ? abs : name === 'url' ? 'file://' + abs : this.note(`import.meta.${name}`);
+        if (ts.isMetaProperty(n.expression) && n.expression.name.text === 'meta') return name === 'dirname' ? dir : name === 'filename' ? abs : name === 'url' ? configUrl(abs) : this.note(`import.meta.${name}`);
         if (ts.isIdentifier(n.expression) && n.expression.text === 'process' && name === 'env') return this.note('process.env');
         const o = evalNode(n.expression);
         if (isUnread(o)) return o;
@@ -508,7 +515,7 @@ class Evaluator {
       // resolve and join are: `resolve(dirname(fileURLToPath(import.meta.url)), '..')`, a config's own folder's parent.
       // LEAN_BREAK=m-world-test-root: a call lean does not read, as before
       if (c && /^(?:path\.)?(?:dirname|normalize)$/.test(c) && !broken('m-world-test-root') && (c.startsWith('path.') || (imports.get(c)?.spec === 'path' || imports.get(c)?.spec === 'node:path'))) { const v = argv(); const u = v.find(isUnread); if (u) return u; return (c.endsWith('dirname') ? path.dirname : path.normalize)(String(v[0])); }
-      if (c === 'fileURLToPath' || c === 'url.fileURLToPath') { const v = evalNode(args[0]); if (isUnread(v)) return v; try { return path.resolve(new URL(String(v)).pathname); } catch { return this.note(`fileURLToPath(${String(v).slice(0, 40)})`); } }
+      if (c === 'fileURLToPath' || c === 'url.fileURLToPath') { const v = evalNode(args[0]); if (isUnread(v)) return v; try { return configPath(String(v)); } catch { return this.note(`fileURLToPath(${String(v).slice(0, 40)})`); } }
       if (c === 'JSON.stringify' && args.length >= 1) { const v = evalNode(args[0]); return isUnread(v) ? v : JSON.stringify(v); }
       if (c === 'JSON.parse' && args.length === 1) { const v = evalNode(args[0]); if (isUnread(v)) return v; try { return JSON.parse(String(v)); } catch { return this.note('JSON.parse of a text that is not JSON'); } }
       if (c === 'Object.assign' || c === 'Object.freeze') { const v = argv(); const out = {}; for (const x of v) { if (x && typeof x === 'object' && !isUnread(x)) Object.assign(out, x); else if (c === 'Object.assign') out[`$spread:${v.indexOf(x)}`] = isUnread(x) ? x : this.note('Object.assign of a non-object'); } return c === 'Object.freeze' ? (v[0] ?? out) : out; }
