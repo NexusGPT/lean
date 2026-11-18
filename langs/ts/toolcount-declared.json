@@ -29,6 +29,36 @@
    "tool": "git",
    "name": "exec/environment.mjs VITEST_EXCLUDE",
    "reason": "test-placement: vitest's default exclude names the .git folder, as vitest's own default does"
+  },
+  {
+   "kind": "constants",
+   "tool": "jest",
+   "name": "exec/environment.mjs LAUNCHERS",
+   "reason": "runner-launchers: one row per launcher the 447's manifests name (react-scripts test: jest with its base config; borp: node:test over its patterns; ts-mocha: mocha), the runner it starts and where its selection comes from"
+  },
+  {
+   "kind": "constants",
+   "tool": "node:test",
+   "name": "exec/environment.mjs LAUNCHERS",
+   "reason": "runner-launchers: one row per launcher the 447's manifests name (react-scripts test: jest with its base config; borp: node:test over its patterns; ts-mocha: mocha), the runner it starts and where its selection comes from"
+  },
+  {
+   "kind": "constants",
+   "tool": "mocha",
+   "name": "exec/environment.mjs LAUNCHERS",
+   "reason": "runner-launchers: one row per launcher the 447's manifests name (react-scripts test: jest with its base config; borp: node:test over its patterns; ts-mocha: mocha), the runner it starts and where its selection comes from"
+  },
+  {
+   "kind": "constants",
+   "tool": "react",
+   "name": "exec/environment.mjs LAUNCHERS",
+   "reason": "runner-launchers: one row per launcher the 447's manifests name (react-scripts test: jest with its base config; borp: node:test over its patterns; ts-mocha: mocha), the runner it starts and where its selection comes from"
+  },
+  {
+   "kind": "constants",
+   "tool": "babel/ts-node/tsx",
+   "name": "exec/environment.mjs LAUNCHERS",
+   "reason": "runner-launchers: one row per launcher the 447's manifests name (react-scripts test: jest with its base config; borp: node:test over its patterns; ts-mocha: mocha), the runner it starts and where its selection comes from"
   }
  ]
 }

@@ -26,7 +26,7 @@ import { Environment, render, enterWorld, renderedAs, roundTrip } from './fake.m
 import { sitesOf, mutate } from './mutate.mjs';
 import { setVirtual, callbackCalls, withDriveFns, handedDraws, requestsOf, exportKind, classExport, freshInput, resumeReach, pastLoad, loaderModel, withRunRecord } from './new-unit.mjs';
 import { ts, loadProgramOptions, pathsKeyMatches } from '../common.mjs';
-import { jestModuleKind, testSelection } from './environment.mjs'; // (m-hard-ask, design/jest-module-kind.md)
+import { jestModuleKind, testSelection, launcherOf } from './environment.mjs'; // (m-hard-ask, design/jest-module-kind.md)
 import { CLOCK_EPOCH } from './record.mjs';
 import { flowStripped } from './flow-syntax.mjs'; // (lane w9ea) a Flow file read as the loader reads it
 import { clockBound, cpuMs } from './cpu-clock.mjs'; // (lane w9cx) the mutant loop's bound is CPU time of the thread
@@ -275,6 +275,8 @@ export function runnerOf(file, { testFile = null, sourceName = null } = {}) {
       if (/\bjest\b/.test(test) || deps.jest) return { runner: 'jest', dir: home, run: null };
       if (/\bmocha\b/.test(test) || deps.mocha) return { runner: 'mocha', dir: home, run: null };
       if (/\bnode\b.*--test\b/.test(test)) return at('node:test', dir, home);
+      const launched = launcherOf(test); // (m-go-kinds, runner-launchers) a launcher names the runner it starts
+      if (launched) return at(launched.runner, dir, home);
       if ((pkg.name || pkg.scripts) && own === null) { own = dir; if (broken('w9dx-runner-root')) return { runner: null, dir, run: null }; }
     }
     if (path.dirname(dir) === dir || fs.existsSync(path.join(dir, '.git'))) {
