@@ -10,7 +10,7 @@ import { isBuiltin } from 'node:module';
 import { importsTarget } from './repo-map.mjs'; // (lane r3-hash-imports) a package.json imports specifier, as Node resolves it
 import path from 'node:path';
 import { broken } from '../break.mjs';
-import { isComponent, RENDERED, renderEntryOf } from '../components.mjs'; // (m-hard-ask, design/component-source.md)
+import { isComponent, RENDERED, renderEntryOf } from '../components.mjs'; import { RENDER_RUNTIMES, HOOK_MODULES, hookNamed } from './render-runtimes.mjs'; // (m-hard-ask, design/component-source.md); (lane m-reach) the render-runtime table
 import { realGraph } from './fakes/lib/installed.mjs'; // (lane m-hard-ask) the real graph's attempt (design/new-unit-installed.md)
 import { memberStub, HOST_ROWS, freeNameAnswered } from './world.mjs'; // (lane w9cs) a member of a host global read or called: the member stub (design/w9cs-world-model.md); (lane w9es) the rows' stub kinds
 import { platformMember } from './fakes/web/platform.mjs'; // (lane hs-world-globals) a platform object's member typed a primitive
@@ -3162,7 +3162,7 @@ const OBSERVED_SHAPE = [
 // depends on react (its package.json's dependencies or peerDependencies). A Vue composable (`useRoute` of vue-router,
 // a store's `useRootStore`) and any function merely named use… are not hooks. A package the checkout does not hold is a
 // hook only when the nearest package.json of the unit's file declares react. LEAN_BREAK=hook-by-import: by the name, as before
-const REACT_SPECS = new Set(['react', 'preact/hooks', 'preact/compat']);
+const REACT_SPECS = HOOK_MODULES; // (lane m-reach) the render-runtime table's hook modules (exec/render-runtimes.mjs)
 const parsedOf = (file) => { let src; try { src = fs.readFileSync(file, 'utf8'); } catch { return null; } return ts.createSourceFile(file, /\.[cm]?jsx?$/.test(file) ? flowStripped(src, file) : src, ts.ScriptTarget.Latest, true, /x$/.test(file) ? ts.ScriptKind.TSX : /\.[cm]?js$/.test(file) ? ts.ScriptKind.JSX : ts.ScriptKind.TS); };
 const functionNamed = (sf, unit) => {
   let fn = null;
@@ -3173,10 +3173,10 @@ const functionNamed = (sf, unit) => {
 const hookImportsOf = (sf) => { const m = new Map(); for (const st of sf.statements) { if (!ts.isImportDeclaration(st) || !ts.isStringLiteral(st.moduleSpecifier) || !st.importClause || st.importClause.isTypeOnly) continue; const spec = st.moduleSpecifier.text, ic = st.importClause; if (ic.name) m.set(ic.name.text, { spec, name: 'default' }); const nb = ic.namedBindings; if (nb && ts.isNamespaceImport(nb)) m.set(nb.name.text, { spec, name: '*' }); if (nb && ts.isNamedImports(nb)) for (const e of nb.elements) if (!e.isTypeOnly) m.set(e.name.text, { spec, name: (e.propertyName ?? e.name).text }); } return m; };
 const relFile = (from, spec) => { const b = path.resolve(path.dirname(from), spec); for (const x of ['', '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '/index.ts', '/index.tsx', '/index.js', '/index.jsx']) { try { if (fs.statSync(b + x).isFile()) return b + x; } catch { /* next */ } } return null; };
 const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
-const declaresReact = (pj) => !!pj && ['dependencies', 'peerDependencies'].some((k) => pj[k] && Object.hasOwn(pj[k], 'react'));
+const declaresReact = (pj) => !!pj && RENDER_RUNTIMES.some((r) => ['dependencies', 'peerDependencies'].some((k) => pj[k] && Object.hasOwn(pj[k], r.declares)));
 const nearestManifest = (file) => { for (let d = path.dirname(path.resolve(file)); ; d = path.dirname(d)) { const pj = readJson(path.join(d, 'package.json')); if (pj) return pj; const up = path.dirname(d); if (up === d) return null; } };
 const hookPackageOf = (file, spec) => { const name = spec.startsWith('@') ? spec.split('/').slice(0, 2).join('/') : spec.split('/')[0]; for (let d = path.dirname(path.resolve(file)); ; d = path.dirname(d)) { const pj = readJson(path.join(d, 'node_modules', name, 'package.json')); if (pj) return pj; const up = path.dirname(d); if (up === d) return null; } };
-const USE_NAME = /^use(?:[A-Z0-9_]\w*)?$/;
+const USE_NAME = { test: hookNamed }; // (lane m-reach) the runtimes' own rule for a hook's name
 function callsHook(file, sf, fn, seen) {
   const imports = hookImportsOf(sf);
   let hit = false;
@@ -3219,15 +3219,15 @@ export function hookCaller(candidate, unit) {
 // So a render is possible when the install on the way up holds react and react-dom, or when the nearest package.json on the
 // way up declares both (dependencies, devDependencies or peerDependencies). LEAN_BREAK=render-declared: the install alone
 export function rendersAt(file) {
-  for (let d = path.dirname(path.resolve(file)); ; d = path.dirname(d)) { const nm = path.join(d, 'node_modules'); if (fs.existsSync(path.join(nm, 'react-dom', 'package.json')) && fs.existsSync(path.join(nm, 'react', 'package.json'))) return true; if (path.dirname(d) === d) break; }
+  for (let d = path.dirname(path.resolve(file)); ; d = path.dirname(d)) { const nm = path.join(d, 'node_modules'); if (RENDER_RUNTIMES.some((r) => r.renderNeeds.every((n) => fs.existsSync(path.join(nm, n, 'package.json'))))) return true; if (path.dirname(d) === d) break; }
   if (broken('render-declared')) return false;
   for (let d = path.dirname(path.resolve(file)); ; d = path.dirname(d)) {
     const pj = readJson(path.join(d, 'package.json'));
-    if (pj) { const has = (n) => ['dependencies', 'devDependencies', 'peerDependencies'].some((k) => pj[k] && Object.hasOwn(pj[k], n)); return has('react') && has('react-dom'); }
+    if (pj) { const has = (n) => ['dependencies', 'devDependencies', 'peerDependencies'].some((k) => pj[k] && Object.hasOwn(pj[k], n)); return RENDER_RUNTIMES.some((r) => r.renderNeeds.every(has)); }
     if (path.dirname(d) === d) return false;
   }
 }
-const OBSERVED_RENDER = "const rendered = async (f) => { const { createElement } = await import('react'); const { renderToStaticMarkup } = await import('react-dom/server'); let out; const Probe = () => { out = f(); return null; }; renderToStaticMarkup(createElement(Probe)); return out; };";
+const OBSERVED_RENDER = RENDER_RUNTIMES[0].render; // (lane m-reach) the render-runtime table's render (one runtime row)
 // (lane p-runner-fail, design/runner-lacks.md) `lacking`: the packages the unit's load imports that the runner cannot
 // resolve (moduleLoadWorld: the install lacks them, or nothing of the runner maps an undeclared one): no import of the
 // repository's own stands there, so each is mocked as the module test mocks it (handleStub, jest's virtual module) and

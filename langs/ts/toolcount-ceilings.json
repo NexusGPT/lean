@@ -19,7 +19,7 @@
   "playwright/puppeteer": 9,
   "pnpm": 4,
   "qunit": 5,
-  "react": 23,
+  "react": 22,
   "svelte": 2,
   "v8 messages": 1,
   "vite/webpack/esbuild/rollup": 7,
