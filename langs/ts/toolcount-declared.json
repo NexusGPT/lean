@@ -1,3 +1,34 @@
 {
- "entries": []
+ "entries": [
+  {
+   "kind": "constants",
+   "tool": "jest",
+   "name": "exec/environment.mjs SELECTION.jest",
+   "reason": "test-placement: one selection reading per runner row (exec/environment.mjs SELECTION), so a written test sits where the package's own runner selects tests"
+  },
+  {
+   "kind": "constants",
+   "tool": "vitest",
+   "name": "exec/environment.mjs SELECTION.vitest",
+   "reason": "test-placement: one selection reading per runner row (exec/environment.mjs SELECTION), so a written test sits where the package's own runner selects tests"
+  },
+  {
+   "kind": "constants",
+   "tool": "mocha",
+   "name": "exec/environment.mjs SELECTION.mocha",
+   "reason": "test-placement: one selection reading per runner row (exec/environment.mjs SELECTION), so a written test sits where the package's own runner selects tests"
+  },
+  {
+   "kind": "constants",
+   "tool": "node:test",
+   "name": "exec/environment.mjs SELECTION['node:test']",
+   "reason": "test-placement: one selection reading per runner row (exec/environment.mjs SELECTION), so a written test sits where the package's own runner selects tests"
+  },
+  {
+   "kind": "constants",
+   "tool": "git",
+   "name": "exec/environment.mjs VITEST_EXCLUDE",
+   "reason": "test-placement: vitest's default exclude names the .git folder, as vitest's own default does"
+  }
+ ]
 }

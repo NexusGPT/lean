@@ -267,6 +267,7 @@ export function materializeSources({ repo, head, dir, sensitivePath, capBytes = 
     && (/\.[cm]?[jt]sx?$/.test(e.file) || /(?:^|\/)(?:package|tsconfig[^/]*)\.json$/.test(e.file) || /(?:^|\/)\.lean\/values\.json$/.test(e.file) // the root values file and each nearer one a unit reads (findValues)
       || (!broken('snapshot-workspace') && /(?:^|\/)pnpm-workspace\.yaml$/.test(e.file)) // (lane w9cr) the workspace a tsconfig's `extends` and the imports resolve through (common.mjs workspacePaths): without it a package's options read as TypeScript's defaults (target ES5)
       || (!broken('hs-ignored-output') && /(?:^|\/)\.gitignore$/.test(e.file))
+      || (!broken('test-placement') && /(?:^|\/)(?:\.mocharc\.(?:jsonc?|ya?ml)|jest\.config\.json)$/.test(e.file)) // (m-hard-ask, design/test-placement.md) a runner's data config: the selection the writer reads
       || (!broken('entry-collect') && /\.html?$/i.test(e.file) && scriptNamed(e.file)))); // (lane hs-cov-load, design/hs-cov-load.md rule G) the paths the repository says a build writes (world.mjs ignoredOutput); (lane r3-entry) a page a package.json script names by its file name (exec/new-tests.mjs entryCollected reads it)
   // Sizes first: the cap is checked against the whole snapshot, so a refused snapshot leaves nothing half written.
   if (head === 'WORKTREE') for (const e of entries) {

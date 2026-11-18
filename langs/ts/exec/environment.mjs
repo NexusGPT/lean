@@ -1074,3 +1074,153 @@ export function jestModuleKind(file) {
   if (ext === '.js') for (const d of ancestors(file)) { const m = path.join(d, 'package.json'); if (!isFile(m)) continue; let t = null; try { t = JSON.parse(fs.readFileSync(m, 'utf8')).type; } catch { t = null; } return t === 'module' ? { kind: 'esm', why: `.js under "type": "module" (${m}), --experimental-vm-modules` } : { kind: 'commonjs', why: `.js under ${m}, no "type": "module"` }; }
   return { kind: 'commonjs', why: `${ext || 'no extension'}: not an ES module extension of the config` };
 }
+
+// ----- (m-hard-ask, design/test-placement.md) where the package's own runner selects a test -----
+// A runner runs a test file only when its own selection names it. One reading per runner row (SELECTION), each from the
+// repository's own config and test command, each answering { runner, config, selects(abs), roots } or { unread: why }
+// (a part lean cannot read: a config function, a value computed at run time): the writer then keeps its place.
+// A runner with no row has no selection read: the writer keeps its place. LEAN_BREAK=test-placement: no selection is read
+const JEST_TEST_MATCH = ['**/__tests__/**/*.[jt]s?(x)', '**/?(*.)+(spec|test).[jt]s?(x)'];
+// a jest glob (micromatch: `**`, `*`, `?`, `[..]`, `{a,b}`, and the extglobs `?(..)`, `+(..)`, `*(..)`, `@(..)`) as a regular
+// expression over an absolute path
+export function jestGlob(g) {
+  let re = '', i = 0;
+  const alt = () => { let depth = 0, j = i + 2; for (; j < g.length; j++) { if (g[j] === '(') depth++; else if (g[j] === ')') { if (!depth) break; depth--; } } return j; };
+  while (i < g.length) {
+    const c = g[i];
+    if ('?+*@!'.includes(c) && g[i + 1] === '(') { const j = alt(); const inner = jestGlob(g.slice(i + 2, j)).source.slice(1, -1).split('\\|').join('|'); re += c === '!' ? `(?!(?:${inner}))[^/]*` : `(?:${inner})${c === '?' ? '?' : c === '+' ? '+' : c === '*' ? '*' : ''}`; i = j + 1; continue; }
+    if (c === '*' && g[i + 1] === '*') { if (g[i + 2] === '/') { re += '(?:[^/]*/)*'; i += 3; } else { re += '.*'; i += 2; } continue; }
+    if (c === '*') { re += '[^/]*'; i++; continue; }
+    if (c === '?') { re += '[^/]'; i++; continue; }
+    if (c === '[') { const j = g.indexOf(']', i); if (j > i) { re += g.slice(i, j + 1); i = j + 1; continue; } }
+    if (c === '{') { const j = g.indexOf('}', i); if (j > i) { re += `(?:${g.slice(i + 1, j).split(',').map((x) => jestGlob(x).source.slice(1, -1)).join('|')})`; i = j + 1; continue; } }
+    if (c === '|') { re += '|'; i++; continue; }
+    re += c.replace(/[.+^$()\\]/g, '\\$&'); i++;
+  }
+  return new RegExp(`^${re}$`);
+}
+const SELECT_WALK = 20000;
+const posixOf = (abs) => path.resolve(abs).split(path.sep).join('/');
+const unreadIn = (o, keys) => { for (const k of keys) { const v = o?.[k]; if (isUnread(v)) return `${k}: ${v.$unread}`; if (Array.isArray(v)) { const u = v.find(isUnread); if (u) return `${k}: ${u.$unread}`; } } return null; };
+// the package's test command for the runner (its manifest's, else the manifest that declares the runner)
+const runFor = (pkg, runner) => { for (const d of [...new Set([pkg.dir, pkg.declaredAt])]) { const m = path.join(d, 'package.json'); if (!isFile(m)) continue; const c = commandsAt(m).find((x) => x.runner === runner); if (c) return c; } return null; };
+const configOf = (pkg, runner, ev) => { let f = null; try { f = configFileFor(pkg.dir, runner, scriptConfig(pkg.dir, runner).config); } catch { f = null; } return f; };
+// jest: inside a project's roots, its testMatch or testRegex, none of its testPathIgnorePatterns (each project of `projects`)
+function jestSelectionOf(file, pkg) {
+  const ev = new Evaluator();
+  const configFile = configOf(pkg, 'jest', ev);
+  let cfg = null, cfile = configFile;
+  if (configFile) cfg = ev.module(configFile).default;
+  else { const pj = readJson(path.join(pkg.dir, 'package.json')) ?? {}; if (pj.jest && typeof pj.jest === 'object') { cfg = pj.jest; cfile = path.join(pkg.dir, 'package.json'); } }
+  if (typeof cfg === 'function' || isUnread(cfg)) return { unread: `the jest config of ${pkg.dir} is not a value lean reads (${isUnread(cfg) ? cfg.$unread : 'a function'})` };
+  cfg = cfg && typeof cfg === 'object' && !Array.isArray(cfg) ? cfg : {};
+  const cdir = cfile ? path.dirname(cfile) : pkg.dir;
+  const projects = [];
+  const one = (c, base) => {
+    if (!c || typeof c !== 'object' || isUnread(c)) return { unread: 'a project that is not a value lean reads' };
+    const u = unreadIn(c, ['rootDir', 'roots', 'testMatch', 'testRegex', 'testPathIgnorePatterns']); if (u) return { unread: u };
+    const rootDir = typeof c.rootDir === 'string' ? path.resolve(base, c.rootDir) : base;
+    const sub = (x) => String(x).replace(/<rootDir>/g, rootDir);
+    const roots = (Array.isArray(c.roots) ? c.roots : ['<rootDir>']).map((r) => path.resolve(rootDir, sub(r)));
+    const regexes = c.testRegex == null ? null : (Array.isArray(c.testRegex) ? c.testRegex : [c.testRegex]).map((r) => new RegExp(sub(r)));
+    const globs = regexes ? null : (Array.isArray(c.testMatch) ? c.testMatch : JEST_TEST_MATCH).map((g) => jestGlob(sub(g)));
+    const ignore = (Array.isArray(c.testPathIgnorePatterns) ? c.testPathIgnorePatterns : ['/node_modules/']).map((r) => new RegExp(sub(r)));
+    return { roots, regexes, globs, ignore };
+  };
+  if (Array.isArray(cfg.projects)) {
+    for (const p of cfg.projects) {
+      if (typeof p === 'string') {
+        for (const f of globFiles(cdir, p.replace(/<rootDir>/g, typeof cfg.rootDir === 'string' ? path.resolve(cdir, cfg.rootDir) : cdir))) {
+          if (isDir(f)) { const cf = configFileFor(f, pkg.runner, null); let pc = null; try { pc = cf ? ev.module(cf).default : (readJson(path.join(f, 'package.json')) ?? {})[pkg.runner] ?? {}; } catch { pc = null; } projects.push(one(pc, cf ? path.dirname(cf) : f)); }
+          else { let pc = null; try { pc = ev.module(f).default; } catch { pc = null; } projects.push(one(pc, path.dirname(f))); }
+        }
+      } else projects.push(one(p, cdir));
+    }
+  } else projects.push(one(cfg, cdir));
+  const bad = projects.find((x) => x.unread);
+  if (bad) return { unread: `the jest project selection does not read: ${bad.unread}` };
+  if (!projects.length) return { unread: 'the jest projects list names no project lean finds' };
+  const selects = (abs) => projects.some((pr) => pr.roots.some((r) => abs.startsWith(r + path.sep)) && (pr.regexes ? pr.regexes.some((re) => re.test(abs)) : pr.globs.some((re) => re.test(abs))) && !pr.ignore.some((re) => re.test(abs)));
+  return { config: cfile, selects, roots: [...new Set(projects.flatMap((pr) => pr.roots))] };
+}
+// vitest: under the project's `dir` (default its root), its include globs (relative to it), none of its exclude globs, and
+// a filter the test command hands vitest (`vitest run src/`) as part of the path; a workspace or `projects` list: the
+// project that holds the file, its test block over the root's
+const VITEST_INCLUDE = ['**/*.{test,spec}.?(c|m)[jt]s?(x)'];
+const VITEST_EXCLUDE = ['**/node_modules/**', '**/dist/**', '**/.{idea,git,cache,output,temp}/**'];
+function vitestSelectionOf(file, pkg) {
+  const ev = new Evaluator();
+  const cf = configOf(pkg, pkg.runner, ev);
+  let cfg = cf ? ev.module(cf).default : null;
+  if (typeof cfg === 'function' || isUnread(cfg)) return { unread: `the vitest config of ${pkg.dir} is not a value lean reads (${isUnread(cfg) ? cfg.$unread : 'a function'})` };
+  const cdir = cf ? path.dirname(cf) : pkg.dir;
+  let { test, root, projects } = vitestBlock(cfg, file, ev, cdir), base = cdir;
+  if (projects) {
+    const p = projectFor(projects, path.resolve(file), cdir, ev);
+    if (p) { const pc = p.inline ?? (p.config ? ev.module(p.config).default : null); if (typeof pc === 'function' || isUnread(pc)) return { unread: 'a vitest project that is not a value lean reads' }; const pb = vitestBlock(pc, file, ev, p.config ? path.dirname(p.config) : p.dir); test = { ...test, ...pb.test }; root = pb.root ?? root; base = p.config ? path.dirname(p.config) : p.dir; }
+  }
+  const u = unreadIn(test, ['include', 'exclude', 'dir']) ?? unreadIn(root, ['root']); if (u) return { unread: `the vitest selection does not read: ${u}` };
+  const rootDir = typeof root?.root === 'string' ? path.resolve(base, root.root) : base;
+  const dir = typeof test.dir === 'string' ? path.resolve(rootDir, test.dir) : rootDir;
+  const include = (Array.isArray(test.include) ? test.include : VITEST_INCLUDE).map((g) => jestGlob(String(g).replace(/^\.\//, '')));
+  const exclude = (Array.isArray(test.exclude) ? test.exclude : VITEST_EXCLUDE).map((g) => jestGlob(String(g).replace(/^\.\//, '')));
+  const filters = (runFor(pkg, pkg.runner)?.operands ?? []).map((f) => f.replace(/^\.\//, '')).filter(Boolean);
+  const selects = (abs) => { if (!abs.startsWith(dir + path.sep)) return false; const rel = path.relative(dir, abs).split(path.sep).join('/'); return include.some((re) => re.test(rel)) && !exclude.some((re) => re.test(rel)) && (!filters.length || filters.some((f) => posixOf(abs).includes(f))); };
+  return { config: cf, selects, roots: [dir] };
+}
+// mocha: its spec (the config's, else the test command's operands, else ./test), a folder's files of its extensions (the
+// folder's own unless recursive), a glob's matches, none of its ignore globs; read from where the command runs
+function mochaSelectionOf(file, pkg) {
+  const ev = new Evaluator();
+  const run0 = runFor(pkg, 'mocha'), at = run0?.cwd ?? pkg.dir;
+  const cf = ['.mocharc.js', '.mocharc.cjs', '.mocharc.yaml', '.mocharc.yml', '.mocharc.jsonc', '.mocharc.json'].map((n) => path.join(at, n)).find(isFile) ?? null; // mocha's own lookup order
+  let cfg = null;
+  if (cf && /\.ya?ml$/.test(cf)) return { unread: `the mocha config ${path.basename(cf)} is YAML, which lean does not read` };
+  if (cf && /\.jsonc?$|\.mocharc$/.test(cf)) cfg = readJson(cf);
+  else if (cf && path.basename(cf) === 'package.json') cfg = (readJson(cf) ?? {}).mocha ?? {};
+  else if (cf) cfg = ev.module(cf).default;
+  else cfg = (readJson(path.join(pkg.dir, 'package.json')) ?? {}).mocha ?? {};
+  if (typeof cfg === 'function' || isUnread(cfg)) return { unread: `the mocha config of ${pkg.dir} is not a value lean reads` };
+  cfg = cfg && typeof cfg === 'object' ? cfg : {};
+  const u = unreadIn(cfg, ['spec', 'extension', 'ignore', 'recursive']); if (u) return { unread: `the mocha selection does not read: ${u}` };
+  const run = runFor(pkg, 'mocha'), cwd = run?.cwd ?? pkg.dir, flags = run?.flags ?? [];
+  const flag = (n) => { const i = flags.indexOf(n); return i >= 0 ? flags[i + 1] : null; };
+  const specs = run?.operands?.length ? run.operands : cfg.spec != null ? [].concat(cfg.spec) : ['./test'];
+  const exts = [].concat(cfg.extension ?? flag('--extension') ?? ['js', 'cjs', 'mjs']).map((e) => `.${String(e).replace(/^\./, '')}`);
+  const recursive = !!cfg.recursive || flags.includes('--recursive');
+  const ignore = [].concat(cfg.ignore ?? []).map((g) => globRe(cwd, String(g)));
+  const selects = (abs) => {
+    const p = posixOf(abs);
+    if (ignore.some((re) => re.test(p))) return false;
+    return specs.some((sp) => { if (/[*?{]/.test(sp)) return globRe(cwd, sp).test(p); const at = path.resolve(cwd, sp); if (at === path.resolve(abs)) return true; if (!isDir(at)) return false; const rel = path.relative(at, abs); return !rel.startsWith('..') && !path.isAbsolute(rel) && (recursive || !rel.includes(path.sep)) && exts.some((e) => abs.endsWith(e)); });
+  };
+  const roots = specs.map((sp) => { if (/[*?{]/.test(sp)) { const segs = sp.split('/'); const k = segs.findIndex((x) => /[*?{]/.test(x)); return path.resolve(cwd, segs.slice(0, k).join('/') || '.'); } const at = path.resolve(cwd, sp); return isDir(at) ? at : path.dirname(at); });
+  return { config: cf, selects, roots: [...new Set(roots)] };
+}
+// node:test: the test command's file or glob operands, else Node's own default names (DEFAULT_TEST: *.test.*, *-test.*,
+// *_test.*, test-*.*, test.*, a test/ folder's files), outside node_modules, from where the command runs. No command: no row
+function nodeTestSelectionOf(file, pkg) {
+  const run = runFor(pkg, 'node:test'); if (!run) return null;
+  const cwd = run.cwd, ops = run.operands ?? [];
+  const selects = ops.length ? (abs) => ops.some((op) => namesFile(op, cwd, 'node:test', abs)) : (abs) => { const rel = path.relative(cwd, abs); return !rel.startsWith('..') && !path.isAbsolute(rel) && !rel.split(path.sep).includes('node_modules') && DEFAULT_TEST['node:test'](rel.split(path.sep).join('/')); };
+  return { config: run.manifest, selects, roots: [cwd] };
+}
+// the rows: a runner here has its selection read; any other keeps the writer's place
+export const SELECTION = { jest: jestSelectionOf, vitest: vitestSelectionOf, mocha: mochaSelectionOf, 'node:test': nodeTestSelectionOf };
+export function testSelection(file) {
+  if (broken('test-placement')) return null;
+  const pkg = packageOf(file); const read = pkg && Object.hasOwn(SELECTION, pkg.runner) ? SELECTION[pkg.runner] : null;
+  if (!read) return null;
+  let sel; try { sel = read(file, pkg); } catch (e) { return { unread: `the ${pkg.runner} selection does not read (${String(e?.message ?? e).slice(0, 80)})` }; }
+  if (!sel || sel.unread) return sel;
+  // the folders holding a test the selection names, nearest the file first (the longest shared path, then the shallower)
+  const nearest = (abs) => {
+    const found = new Map(); let seen = 0;
+    const walk = (d) => { if (seen > SELECT_WALK) return; let es; try { es = fs.readdirSync(d, { withFileTypes: true }); } catch { return; } for (const e of es) { if (++seen > SELECT_WALK) return; const f = path.join(d, e.name); if (e.isDirectory()) { if (e.name !== 'node_modules' && !e.name.startsWith('.')) walk(f); } else if (/\.[cm]?[jt]sx?$/.test(e.name) && sel.selects(f) && !found.has(d)) found.set(d, f); } };
+    for (const r of sel.roots) walk(r);
+    const from = path.dirname(path.resolve(abs)).split(path.sep);
+    const shared = (d) => { const p = d.split(path.sep); let k = 0; while (k < p.length && k < from.length && p[k] === from[k]) k++; return k; };
+    return [...found].sort(([a], [b]) => shared(b) - shared(a) || a.split(path.sep).length - b.split(path.sep).length || (a < b ? -1 : 1)).map(([dir, example]) => ({ dir, example }));
+  };
+  return { ...sel, runner: pkg.runner, nearest };
+}
