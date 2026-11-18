@@ -1087,7 +1087,7 @@ const JEST_TEST_MATCH = ['**/__tests__/**/*.[jt]s?(x)', '**/?(*.)+(spec|test).[j
 // expression over an absolute path
 export function jestGlob(g) {
   let re = '', i = 0;
-  const alt = (end) => { let depth = 0, j = i; for (; j < g.length; j++) { if (g[j] === '(') depth++; else if (g[j] === ')') { if (!depth) break; depth--; } } return j; };
+  const alt = () => { let depth = 0, j = i + 2; for (; j < g.length; j++) { if (g[j] === '(') depth++; else if (g[j] === ')') { if (!depth) break; depth--; } } return j; };
   while (i < g.length) {
     const c = g[i];
     if ('?+*@!'.includes(c) && g[i + 1] === '(') { const j = alt(); const inner = jestGlob(g.slice(i + 2, j)).source.slice(1, -1).split('\\|').join('|'); re += c === '!' ? `(?!(?:${inner}))[^/]*` : `(?:${inner})${c === '?' ? '?' : c === '+' ? '+' : c === '*' ? '*' : ''}`; i = j + 1; continue; }

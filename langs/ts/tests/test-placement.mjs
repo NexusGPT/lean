@@ -45,6 +45,13 @@ else if (t) {
   console.log(`real jest: exit ${j.status} | ${said}`);
   ok(j.status === 0 && /Tests:\s+\d+ passed/.test(String(j.stderr)), `a real jest selects the written test and runs it (${said})`);
 }
+// jest's default testMatch, read as jest reads it: a test name beside the unit is selected, the unit's own file is not
+{
+  let g = null; try { ({ jestGlob: g } = await import('../exec/environment.mjs')); } catch { g = null; }
+  const dm = typeof g === 'function' ? ['**/__tests__/**/*.[jt]s?(x)', '**/?(*.)+(spec|test).[jt]s?(x)'].map((x) => g(x)) : [];
+  const sel = (f) => dm.some((re) => re.test(f));
+  ok(dm.length === 2 && sel('/r/src/limits.label.lean.test.ts') && sel('/r/src/__tests__/a.js') && sel('/r/x.spec.jsx') && !sel('/r/src/limits.ts') && !sel('/r/src/test.helpers.ts'), `jest's default testMatch selects test names and not the unit's own file (${dm.map((r) => r.source).join(' ; ')})`);
+}
 if (process.env.REAL_KEEP) console.log(`kept ${root}`); else fs.rmSync(root, { recursive: true, force: true });
 if (failed) { console.log(`test-placement: ${failed} of ${all} check(s) failed`); process.exit(1); }
 console.log(`test-placement: ${all} checks pass`);
