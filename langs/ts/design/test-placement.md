@@ -60,3 +60,34 @@ the repository would collect. jest keeps the refusal. The knowledge is in the ro
 Switch: LEAN_BREAK=selection-by-path. Test: tests/test-selection-by-path.mjs (vitest with an include of `*.eval.mjs`,
 node:test whose command names built output, jest with a testRegex): lean's own run, then the by-path run of the stored
 vitest install and of node. Red on a3b6ff497c: 5 of 6 checks failed (each refused); green: 8 of 8.
+
+## What the test command hands the runner (m-go-kinds, 18 Nov)
+
+Three readings, each a general rule; facts in /root/da-lanes/m-go-kinds/writer/FACTS.md.
+
+1. A wrapper's selection (LEAN_BREAK=wrapper-selection). A test script that runs `node <wrapper>` (a file whose text
+   names the runner) hands the runner the wrapper's selection, not the manifest's own key (react's key selects one file
+   that says "run the tests with the test script"). The one config file the wrapper's text names is read. A wrapper
+   whose text names none, or several (one picked at run time), gives no reading: "selection not read: ...". Unknown
+   never refuses: the test stays at lean's place, and the runner's own run decides. A refusal needs a selection lean
+   read in full that leaves the place out.
+2. Launchers (LAUNCHERS, LEAN_BREAK=runner-launchers). One row per launcher the 447's manifests name that starts one of
+   the runners: `react-scripts test` (jest, with Create React App's base config of roots `<rootDir>/src` and its two
+   testMatch globs, which the manifest's `jest` key extends; taken from its documentation, no install stored),
+   `borp` (node:test, its `-p` patterns the operands; with no pattern, "selection not read"), `ts-mocha` (mocha, its
+   positional specs). Counted in launchers.out: 7, 18 and 1 commands. Not rows: playwright test, tap and tui-test (their
+   own runners), vscode-test (mocha inside an editor host), a repository's own tool.
+3. The root of a selection (LEAN_BREAK=selection-root). Where each runner roots its patterns, by its own rule:
+
+| runner | patterns rooted at | lean before |
+|---|---|---|
+| jest | rootDir: the config file's folder (the package.json's for its key), or the config's rootDir | the same |
+| vitest | root: the folder the command runs in (process.cwd()), or the config's root; a project at its own config's folder | the config file's folder: fixed |
+| mocha | the folder the command runs in | the same |
+| node:test | the folder the command runs in | the same |
+
+   The vitest fixture runs the real vitest with its config in test/ from the package folder: it selects src/**.
+
+Test: tests/test-selection-reading.mjs (a wrapper naming one jest config; one naming two; react-scripts; borp; a vitest
+config in a sub-folder), lean's own run, and the real runner where one is stored (jest through the wrapper, node --test
+over borp's pattern, vitest). Red on a1f93ce74a: 8 of 8 failed; green 9 of 9; --break 8 of 8 failed.
