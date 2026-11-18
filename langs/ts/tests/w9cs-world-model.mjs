@@ -43,9 +43,13 @@ const rows = [
     const ok = r.verdict === 'NEW' && !!t && t.check?.failed === 0 && worldRows(r).some((x) => x.kind === 'bridge' && x.name === 'chrome' && x.at === 'load');
     return { ok, detail: `${r.verdict}: ${t ? `test, rows ${JSON.stringify(worldRows(r)).slice(0, 120)}` : reason(r).slice(0, 160)}` };
   }],
-  ['w9cs-world-loader', 'the ESM loader\'s __dirname is bound (the loader\'s own): sameFolder (world_wrapper) is NEW, refused by its kind (`names __filename`), never ASK(CommonJS wrapper)', (m) => {
-    const r = run('world_wrapper', 'sameFolder', m);
-    const ok = r.verdict === 'NEW' && /names __filename/.test(reason(r)) && worldRows(r).some((x) => x.kind === 'loader' && x.answer === 'repository');
+  // (m-merge-lean, 18 Nov) since 42f43a21bd (design/observed-in-runner.md, LEAN_BREAK=observed-in-runner) a unit no case of
+  // which the writer can restate is observed in the repository's runner on its drawn plain inputs: the value read from the
+  // runner's own __dirname is the runner's fact, so the refusal by kind (`names __filename`) is no longer needed (the lead's
+  // check, 18 Nov); before that rule this row expected the refusal
+  ['w9cs-world-loader', 'the ESM loader\'s __dirname is bound (the loader\'s own): sameFolder (world_wrapper) is NEW with a test observed in the runner, never ASK(CommonJS wrapper)', (m) => {
+    const r = run('world_wrapper', 'sameFolder', m); const t = proposed(r);
+    const ok = r.verdict === 'NEW' && !!t && !/names __filename/.test(reason(r)) && worldRows(r).some((x) => x.kind === 'loader' && x.answer === 'repository');
     return { ok, detail: `${r.verdict}: ${reason(r).slice(0, 160)}` };
   }],
   ['w9cs-world-trap', 'a host global named only through a trap (`process.platform`) is no reach stop: shellFor (world_host_trap) gets a test', (m) => {
