@@ -15,6 +15,7 @@
 //   NEW          a candidate-only unit loaded and ran; no equality claim
 //   REFUSE       a repository-owned local source link failed (kind: load)
 //   ASK          a side could not be loaded or run (the reason), or the unit is not found
+import { closedSpawn } from './closed-git.mjs'; // (m-go-kinds) lean's git in a checkout: the closed command
 import { selfPath, pathOfFrame, urlOfPath, pathOfUrl } from './file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import { realGraph } from './fakes/lib/installed.mjs'; // (lane m-hard-ask) the real graph's attempt
 import fs from 'node:fs';
@@ -2646,8 +2647,8 @@ let recordHeadCache = null;
 const leanHeadForRecords = () => {
   if (recordHeadCache) return recordHeadCache;
   const here = path.dirname(selfPath(import.meta.url));
-  const tracked = spawnSync('git', ['-C', here, 'ls-files', '--error-unmatch', 'run.mjs'], { encoding: 'utf8' });
-  const head = tracked.status === 0 ? spawnSync('git', ['-C', here, 'rev-parse', 'HEAD'], { encoding: 'utf8' }) : null;
+  const tracked = closedSpawn(['-C', here, 'ls-files', '--error-unmatch', 'run.mjs'], { encoding: 'utf8' });
+  const head = tracked.status === 0 ? closedSpawn(['-C', here, 'rev-parse', 'HEAD'], { encoding: 'utf8' }) : null;
   if (!head || head.status !== 0) console.error(`witness record head unavailable (${head ? `exit ${head.status}: ${head.stderr ?? head.error?.message}` : 'this copy of lean has no git history of its own'})`);
   return recordHeadCache = head && head.status === 0 ? head.stdout.trim() : 'unknown';
 };

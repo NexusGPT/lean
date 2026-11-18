@@ -23,6 +23,7 @@
 // inputs are known to take) is read from the head: the checkout's file for WORKTREE, else `git show <head>:.lean/values.json`.
 // Lane B draws its values first on every unit; the report names the file and its hash, each certificate carries the
 // hash, and the cache keys on it. Without a root file, each unit reads the nearest `.lean/values.json` above its file.
+import { closedSpawn } from './exec/closed-git.mjs'; // (m-go-kinds) lean's git in a checkout: the closed command
 import fs from 'node:fs';
 import { createRun, registerTask, startTask, commitArtifact, holdArtifact, atomicJSON, supervise, reconcileTasks, taskId, materializeSources } from './ci/supervise.mjs';
 import { budgetClock, groupOf } from './ci/group-clock.mjs';
@@ -116,7 +117,7 @@ const TEST_FILE = /(?:^|[/\\])__tests__(?:[/\\]|$)|\.(?:spec|test)\.[cm]?[jt]sx?
 const here = path.dirname(fileURLToPath(import.meta.url));
 // every git runs in the C locale, so a message never depends on the machine's language
 const GIT_ENV = { ...process.env, LC_ALL: 'C' };
-const git = (repo, args) => { const r = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8', maxBuffer: 1 << 28, env: GIT_ENV }); if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr.trim()}`); return r.stdout; };
+const git = (repo, args) => { const r = closedSpawn(['-C', repo, ...args], { encoding: 'utf8', maxBuffer: 1 << 28, env: GIT_ENV }); if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr.trim()}`); return r.stdout; };
 const CODE = /\.(ts|tsx|mts|cts)$/;
 const JS = /\.(js|jsx|mjs|cjs)$/;
 
@@ -178,8 +179,8 @@ export function unitKey({ parentText, candidateText, calleeSummaries, fileContex
 // or a folder inside some other repository that does not track this file) is 'unknown', named by the hash of its
 // sources, so a cached row is never reused across two different copies of lean
 function leanVersion() {
-  const tracked = spawnSync('git', ['-C', here, 'ls-files', '--error-unmatch', path.basename(fileURLToPath(import.meta.url))], { encoding: 'utf8', env: GIT_ENV });
-  const head = tracked.status === 0 ? spawnSync('git', ['-C', here, 'rev-parse', 'HEAD'], { encoding: 'utf8', env: GIT_ENV }) : null;
+  const tracked = closedSpawn(['-C', here, 'ls-files', '--error-unmatch', path.basename(fileURLToPath(import.meta.url))], { encoding: 'utf8', env: GIT_ENV });
+  const head = tracked.status === 0 ? closedSpawn(['-C', here, 'rev-parse', 'HEAD'], { encoding: 'utf8', env: GIT_ENV }) : null;
   if (head && head.status === 0) return head.stdout.trim();
   const files = []; const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) { const f = path.join(d, e.name); if (e.isDirectory()) { if (f !== path.join(here, 'tests')) walk(f); } else if (e.isFile()) files.push(f); } };
   walk(here);
@@ -478,7 +479,7 @@ function removedThroughCallers(rows, files, repo, base, head) {
   const elsewhere = new Map(); // name -> set of files naming it
   const grep = (rev) => {
     if (!grepNames.length) return;
-    const r = spawnSync('git', ['-C', repo, 'grep', '-I', '-o', '-w', '-F', ...grepNames.flatMap((n) => ['-e', n]), ...(rev === 'WORKTREE' ? [] : [rev]), '--', '.'], { encoding: 'utf8', maxBuffer: 1 << 28, env: GIT_ENV });
+    const r = closedSpawn(['-C', repo, 'grep', '-I', '-o', '-w', '-F', ...grepNames.flatMap((n) => ['-e', n]), ...(rev === 'WORKTREE' ? [] : [rev]), '--', '.'], { encoding: 'utf8', maxBuffer: 1 << 28, env: GIT_ENV });
     if (r.status !== 0 && r.status !== 1) { for (const n of grepNames) elsewhere.set(n, new Set(['(git grep failed)'])); return; }
     for (const line of r.stdout.split('\n')) {
       const parts = rev === 'WORKTREE' ? line.split(':') : line.slice(rev.length + 1).split(':');
@@ -530,7 +531,7 @@ function removedReferences(rows, files, repo, base, head) {
   const found = { base: new Map(), head: new Map() }, first = { base: new Map(), head: new Map() }; let failed = null, changedFiles;
   const grep = (rev, side) => {
     if (!names.length) return;
-    const r = spawnSync('git', ['-C', repo, 'grep', '-I', '-n', '-o', '-w', '-F', ...names.flatMap((n) => ['-e', n]), ...(rev === 'WORKTREE' ? [] : [rev]), '--', '.'], { encoding: 'utf8', maxBuffer: 1 << 28, env: GIT_ENV });
+    const r = closedSpawn(['-C', repo, 'grep', '-I', '-n', '-o', '-w', '-F', ...names.flatMap((n) => ['-e', n]), ...(rev === 'WORKTREE' ? [] : [rev]), '--', '.'], { encoding: 'utf8', maxBuffer: 1 << 28, env: GIT_ENV });
     if (r.status !== 0 && r.status !== 1) { failed = `git grep at ${rev} exited ${r.status}`; return; }
     for (const line of r.stdout.split('\n')) {
       const parts = rev === 'WORKTREE' ? line.split(':') : line.slice(rev.length + 1).split(':');
@@ -545,7 +546,7 @@ function removedReferences(rows, files, repo, base, head) {
     const entry = files.find((e) => e.file === r.file);
     let parentFile = null, headFile = null;
     try {
-      const parentText = entry?.baseFile ? fs.readFileSync(entry.baseFile, 'utf8') : (() => { const g = spawnSync('git', ['-C', repo, 'show', `${base}:${r.file}`], { encoding: 'utf8', maxBuffer: 1 << 28, env: GIT_ENV }); return g.status === 0 ? g.stdout : null; })(); // a deleted file's parent text from git
+      const parentText = entry?.baseFile ? fs.readFileSync(entry.baseFile, 'utf8') : (() => { const g = closedSpawn(['-C', repo, 'show', `${base}:${r.file}`], { encoding: 'utf8', maxBuffer: 1 << 28, env: GIT_ENV }); return g.status === 0 ? g.stdout : null; })(); // a deleted file's parent text from git
       if (parentText !== null) { const ps = read(r.file, parentText), own = w.file ? null : topLevelFunctions(ps).get(r.unit); const at = idents(ps, w.word); parentFile = w.file ? 0 : own ? at.filter((p) => p < own.node.getStart(ps) || p >= own.node.end).length : null; }
       if (entry?.headFile && !entry.deleted) headFile = idents(read(r.file, fs.readFileSync(entry.headFile, 'utf8')), w.word).length; else headFile = 0;
     } catch { parentFile = parentFile ?? null; }
@@ -553,7 +554,7 @@ function removedReferences(rows, files, repo, base, head) {
     const firstAt = (side, word) => { const f = [...(found[side].get(word) ?? [])].filter((x) => x !== r.file).sort()[0]; return f ? first[side].get(`${word}\0${f}`) ?? f : null; }; // the first place another file names it
     // the package whose public entry the file is (its manifest's main, module, types, bin or exports names it): a consumer
     // outside the repository may call what it exported, which no search of the repository sees
-    const entryOf = (() => { for (let d = path.dirname(r.file), i = 0; i < 40; i++) { const g = spawnSync('git', ['-C', repo, 'show', `${base}:${d === '.' ? '' : d + '/'}package.json`], { encoding: 'utf8', env: GIT_ENV }); if (g.status === 0) { let m = null; try { m = JSON.parse(g.stdout); } catch { m = null; } const rel = './' + path.relative(d, r.file).split(path.sep).join('/'); const vals = JSON.stringify([m?.main, m?.module, m?.types, m?.bin, m?.exports]); return m && (vals.includes(`"${rel}"`) || vals.includes(`"${rel.slice(2)}"`)) ? `${d === '.' ? '' : d + '/'}package.json` : null; } if (d === '.' || d === '') break; d = path.dirname(d); } return null; })();
+    const entryOf = (() => { for (let d = path.dirname(r.file), i = 0; i < 40; i++) { const g = closedSpawn(['-C', repo, 'show', `${base}:${d === '.' ? '' : d + '/'}package.json`], { encoding: 'utf8', env: GIT_ENV }); if (g.status === 0) { let m = null; try { m = JSON.parse(g.stdout); } catch { m = null; } const rel = './' + path.relative(d, r.file).split(path.sep).join('/'); const vals = JSON.stringify([m?.main, m?.module, m?.types, m?.bin, m?.exports]); return m && (vals.includes(`"${rel}"`) || vals.includes(`"${rel.slice(2)}"`)) ? `${d === '.' ? '' : d + '/'}package.json` : null; } if (d === '.' || d === '') break; d = path.dirname(d); } return null; })();
     const ofFile = !w.file && deleted(r) ? (() => { const st = stemOf(r.file), o = (side) => [...(found[side].get(st) ?? [])].filter((f) => f !== r.file).sort(); return { word: st, otherFiles: { base: o('base').slice(0, 20), head: o('head').slice(0, 20) }, counts: { base: o('base').length, head: o('head').length } }; })() : null;
     r.references = failed ? { word: w.word, unread: failed } : { word: w.word, of: w.file ? 'the file, by its stem' : 'the unit, by its name', parentFile, headFile, otherFiles: { base: others('base').slice(0, 20), head: others('head').slice(0, 20) }, counts: { base: others('base').length, head: others('head').length }, first: { base: firstAt('base', w.word), head: firstAt('head', w.word) }, ...(entryOf ? { publicEntry: entryOf } : {}), ...(ofFile ? { file: ofFile } : {}), limit: 'a textual search of each side: a name built at run time (a computed key, an eval) is not seen', search: 'git grep -I -w -F, every tracked text of each side' };
     if (!failed && !broken('removed-imports')) r.references.imports = importEdges(r, w, found, repo, base, head, changedFiles ??= changedSet(repo, base, head));
@@ -574,7 +575,7 @@ function removedReferences(rows, files, repo, base, head) {
 const IMPORT_CODE = new RegExp(`\\.(?:[cm]?[jt]sx?|${COMPONENT_EXTS.join('|')})$`); // (lane m-reach) code files: the code extensions and the component compilers' (COMPILERS)
 const IMPORT_MAX = 200; const ALIAS_HEADS = { starts: ['$', '@'], whole: ['~'] }; // (lane m-reach) the path parts an alias begins with (`$lib/x`, `@/x`, a scope, `~/x`): not a part of the file's own path
 function changedSet(repo, base, head) {
-  const g = spawnSync('git', ['-C', repo, 'diff', '--name-only', '--no-renames', base, head], { encoding: 'utf8', maxBuffer: 1 << 26, env: GIT_ENV });
+  const g = closedSpawn(['-C', repo, 'diff', '--name-only', '--no-renames', base, head], { encoding: 'utf8', maxBuffer: 1 << 26, env: GIT_ENV });
   return g.status === 0 ? new Set(g.stdout.split('\n').filter(Boolean)) : null;
 }
 function importEdges(r, w, found, repo, base, head, changed) {
@@ -636,14 +637,14 @@ function importEdges(r, w, found, repo, base, head, changed) {
     if (files.size > IMPORT_MAX) { out[side] = { unread: `${files.size} files name it, at most ${IMPORT_MAX} are read` }; continue; }
     const got = { importers: [], declares: [], importsOther: [], other: [], text: [] };
     for (const f of [...files].sort()) {
-      const g = spawnSync('git', ['-C', repo, 'show', `${rev}:${f}`], { encoding: 'utf8', maxBuffer: 1 << 28, env: GIT_ENV });
+      const g = closedSpawn(['-C', repo, 'show', `${rev}:${f}`], { encoding: 'utf8', maxBuffer: 1 << 28, env: GIT_ENV });
       const k = g.status === 0 ? classify(f, g.stdout) : 'other';
       got[k].push({ file: f, changed: changed.has(f) });
     }
     out[side] = got;
   }
   if (head && !files_deleted(r, repo, head)) {
-    const g = spawnSync('git', ['-C', repo, 'show', `${head}:${r.file}`], { encoding: 'utf8', maxBuffer: 1 << 28, env: GIT_ENV });
+    const g = closedSpawn(['-C', repo, 'show', `${head}:${r.file}`], { encoding: 'utf8', maxBuffer: 1 << 28, env: GIT_ENV });
     out.own = g.status === 0 ? classifyOwn(g.stdout) : 'other';
   } else out.own = 'deleted';
   return out;
@@ -661,7 +662,7 @@ function importEdges(r, w, found, repo, base, head, changed) {
   }
 }
 function files_deleted(r, repo, head) {
-  return spawnSync('git', ['-C', repo, 'cat-file', '-e', `${head}:${r.file}`], { env: GIT_ENV }).status !== 0;
+  return closedSpawn(['-C', repo, 'cat-file', '-e', `${head}:${r.file}`], { env: GIT_ENV }).status !== 0;
 }
 
 // (lane hs-cov-units, design/hs-cov-units.md rule C) a callback unit of a call the module's evaluation makes, present on
@@ -805,8 +806,8 @@ function changedFiles(opts, temps, ledger) {
     const abs = path.join(filesRoot ?? repo, rel);
     const readRef = (ref) => {
       // existence is the exit code of cat-file (the refs already passed git diff), never a parsed message
-      if (spawnSync('git', ['-C', repo, 'cat-file', '-e', `${ref}:${rel}`], { env: GIT_ENV }).status !== 0) return null;
-      const r = spawnSync('git', ['-C', repo, 'show', `${ref}:${rel}`], { maxBuffer: 1 << 28, env: GIT_ENV });
+      if (closedSpawn(['-C', repo, 'cat-file', '-e', `${ref}:${rel}`], { env: GIT_ENV }).status !== 0) return null;
+      const r = closedSpawn(['-C', repo, 'show', `${ref}:${rel}`], { maxBuffer: 1 << 28, env: GIT_ENV });
       if (r.status !== 0) throw new Error(String(r.stderr));
       return r.stdout;
     };
@@ -973,7 +974,7 @@ function componentReverts(ledger, rel, names) {
   const frame = ledger.files.find((f) => f.file === rel), src = frame ? ledger.sources.get(frame.id) : null;
   if (src?.old == null || src?.new == null) return {};
   const repo = ledger.root, ref = ledger.head;
-  const read = Object.assign((r) => { try { return ref === 'WORKTREE' ? fs.readFileSync(path.join(repo, r), 'utf8') : (() => { const x = spawnSync('git', ['-C', repo, 'cat-file', 'blob', `${ref}:${r}`], { maxBuffer: 1 << 28, env: GIT_ENV }); return x.status === 0 ? x.stdout.toString('utf8') : null; })(); } catch { return null; } }, { side: ref });
+  const read = Object.assign((r) => { try { return ref === 'WORKTREE' ? fs.readFileSync(path.join(repo, r), 'utf8') : (() => { const x = closedSpawn(['-C', repo, 'cat-file', 'blob', `${ref}:${r}`], { maxBuffer: 1 << 28, env: GIT_ENV }); return x.status === 0 ? x.stdout.toString('utf8') : null; })(); } catch { return null; } }, { side: ref });
   const out = {};
   for (const name of names) {
     const text = ownHunksText(ledger, rel, name, src.old, src.new);
@@ -1341,7 +1342,7 @@ async function prWorker(opts) {
   const { repo, base, head = 'WORKTREE', n = 100, seed = 1, deep = false, dafnySeconds = 30, project = true, scope = new Set(), adapters = null } = opts;
   const timeBudget = budgetValue(opts.timeBudget === undefined ? null : opts.timeBudget, '--time-budget');
   const unitBudget = budgetValue(opts.unitBudget === undefined ? null : opts.unitBudget, '--unit-budget', true);
-  useSandboxList(loadSandboxList(repo, base)); // lane B's sandbox is the list of the parent commit, never the working tree's (exec/sandbox-list.mjs)
+  useSandboxList(loadSandboxList(repo, base, { trusted: opts.trustSandboxList === true })); // (--trust-sandbox-list: the operator's word, default off) lane B's sandbox is the list of the parent commit, never the working tree's (exec/sandbox-list.mjs)
   setUnitSeconds(opts.unitSeconds ?? (timeBudget ? Math.min(timeBudget, UNIT_SECONDS) : UNIT_SECONDS)); // the per-unit bound (exec/run.mjs runPair): lane B of one unit ends there as ASK spin-bound; the run budget is checked before each unit, so a run ends within its budget plus one unit's bound and lane A
   const fairBound = unitSecondsValue(); // (the lead, design/fair-unit-time.md) the run's own per-unit bound, the most a fair share gives
   const started = performance.now();
@@ -2065,7 +2066,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
   if (!base) { console.error('usage: pr.mjs --repo <checkout> --base <ref> [--head <ref|WORKTREE>] [--scope f,Class.m,file.ts:f] [--units path::unit,unit] [--preview] [--out report.md] [--json report.json]'); process.exit(2); }
   const scope = new Set(parseUnitList(opt('--scope', '') || ''));
   const units = a.includes('--units') ? parseUnitList(opt('--units', '') || '') : null;
-  const rows = await prReport({ repo, base, head, units, n: Number(opt('--n', 100)), dafnySeconds: Number(opt('--dafny-seconds', 30)), project: a.includes('--no-project') ? false : opt('--project', true), scope, timeBudget: budgetValue(opt('--time-budget', null), '--time-budget'), unitBudget: budgetValue(opt('--unit-budget', null), '--unit-budget', true), unitJobs: opt('--unit-jobs', null) ?? undefined, unitSeconds: opt('--unit-seconds', null) ?? undefined, reuse: !a.includes('--fresh'), fresh: a.includes('--fresh'), cacheDir: opt('--cache-dir', null) ?? undefined, runsDir: opt('--runs-dir', null) ?? undefined, filesRoot: opt('--files-root', null), preview: a.includes('--preview'), adapters: opt('--adapters') ? JSON.parse(fs.readFileSync(opt('--adapters'), 'utf8')).adapters ?? null : null });
+  const rows = await prReport({ trustSandboxList: a.includes('--trust-sandbox-list'), repo, base, head, units, n: Number(opt('--n', 100)), dafnySeconds: Number(opt('--dafny-seconds', 30)), project: a.includes('--no-project') ? false : opt('--project', true), scope, timeBudget: budgetValue(opt('--time-budget', null), '--time-budget'), unitBudget: budgetValue(opt('--unit-budget', null), '--unit-budget', true), unitJobs: opt('--unit-jobs', null) ?? undefined, unitSeconds: opt('--unit-seconds', null) ?? undefined, reuse: !a.includes('--fresh'), fresh: a.includes('--fresh'), cacheDir: opt('--cache-dir', null) ?? undefined, runsDir: opt('--runs-dir', null) ?? undefined, filesRoot: opt('--files-root', null), preview: a.includes('--preview'), adapters: opt('--adapters') ? JSON.parse(fs.readFileSync(opt('--adapters'), 'utf8')).adapters ?? null : null });
   if (opt('--json')) atomicJSON(opt('--json'), a.includes('--preview') ? rows : reportJSON(rows));
   const md = a.includes('--preview') ? intakeMarkdown(rows) : reportMarkdown(rows, base, head);
   if (opt('--out')) { fs.writeFileSync(opt('--out'), md); console.log(`${rows.length} function(s) -> ${opt('--out')}`); } else console.log(md);

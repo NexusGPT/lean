@@ -22,6 +22,7 @@ import module from 'node:module';
 import { spawnSync } from 'node:child_process';
 import childProcess from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { closedSpawn } from './closed-git.mjs'; // (m-go-kinds) lean's git in a checkout: the closed command
 
 export const LIST_PATH = '.gate/sandbox.json';
 const PROCESS_LIST = ['real', 'hidden'];
@@ -72,18 +73,23 @@ export const defaultList = (reason = 'no parent commit given') => ({ list: copy(
 // { list, source } of a run whose parent commit is `commit` in the checkout `repo`: the file at that commit, never the
 // working tree; absent there, the default. A git error other than an absent file, a file that is not JSON or does not
 // match the schema throws
-export function loadSandboxList(repo, commit) {
+// `trusted` (m-go-kinds, "Trust"): the operator's word that this list may widen the sandbox (pr.mjs and check.mjs
+// --trust-sandbox-list, default off); never read from the repository or the environment
+export function loadSandboxList(repo, commit, { trusted = false } = {}) {
   if (!repo || !commit) return defaultList();
-  const r = spawnSync('git', ['-C', repo, 'show', `${commit}:${LIST_PATH}`], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0' } });
-  const sha = spawnSync('git', ['-C', repo, 'rev-parse', '--verify', `${commit}^{commit}`], { encoding: 'utf8' });
+  const r = closedSpawn(['-C', repo, 'show', `${commit}:${LIST_PATH}`], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0' } });
+  const sha = closedSpawn(['-C', repo, 'rev-parse', '--verify', `${commit}^{commit}`], { encoding: 'utf8' });
   const at = sha.status === 0 ? sha.stdout.trim() : String(commit);
   if (r.status !== 0) {
     if (/does not exist|exists on disk, but not in/.test(r.stderr)) return { list: copy(DEFAULT), source: { kind: 'default', path: LIST_PATH, commit: at, root: path.resolve(repo), reason: `${LIST_PATH} is not in commit ${at}` } };
     throw new Error(`git show ${commit}:${LIST_PATH} in ${repo} failed: ${(r.stderr || r.error?.message || `exit ${r.status}`).trim().slice(-300)}`);
   }
   let raw; try { raw = JSON.parse(r.stdout); } catch (e) { throw new Error(`${LIST_PATH} at ${at} is not JSON: ${e.message}`); }
-  const top = spawnSync('git', ['-C', repo, 'rev-parse', '--show-toplevel'], { encoding: 'utf8' });
-  return { list: validateList(raw), source: { kind: 'commit', path: LIST_PATH, commit: at, root: top.status === 0 ? top.stdout.trim() : path.resolve(repo), sha256: hashText(r.stdout) } };
+  const top = closedSpawn(['-C', repo, 'rev-parse', '--show-toplevel'], { encoding: 'utf8' });
+  // the checkout's git directories (its own and the common one), which no write may reach, trusted or not
+  const gd = closedSpawn(['-C', repo, 'rev-parse', '--absolute-git-dir', '--git-common-dir'], { encoding: 'utf8' });
+  const gitDirs = gd.status === 0 ? gd.stdout.split('\n').filter(Boolean).map((d) => path.resolve(repo, d)) : [path.join(path.resolve(repo), '.git')];
+  return { list: validateList(raw), source: { kind: 'commit', path: LIST_PATH, commit: at, root: top.status === 0 ? top.stdout.trim() : path.resolve(repo), sha256: hashText(r.stdout), trusted: trusted === true, gitDirs } };
 }
 const hashText = (t) => createHash('sha256').update(t).digest('hex');
 
@@ -183,11 +189,33 @@ const withReal = (p) => { try { const r = fs.realpathSync(p); return r === p ? [
 // `reads` and `writes` are today's sets (run.mjs workerReads, LEAN_LIBRARY_CASES); with the default list they come back
 // as they are, with no row
 export function applyList(loaded, reads, writes = []) {
-  const { list, source } = loaded;
+  let { list } = loaded; const { source } = loaded;
   if (source.kind !== 'commit') return { reads, writes, spawn: null, refused: [] };
   const root = source.root ?? process.cwd();
   const at = (p) => (path.isAbsolute(p) ? path.resolve(p) : path.resolve(root, p));
   const refused = [], row = (kind, name, rule) => refused.push({ kind, name, rule, row: `sandbox: refused ${kind} ${name} by ${rule}` });
+  // (m-go-kinds, design/sandbox-allow-list.md "Trust") a project's list narrows the sandbox on its own word (every deny,
+  // install.allow.lockfile false, process_list hidden); it widens it only when the operator trusts it
+  // (--trust-sandbox-list). Untrusted, each widening entry is not applied and is one row. Trusted or not, no write may
+  // reach the checkout's git directory, and none may lie outside the checkout and the operator's own folders (`writes`)
+  const untrusted = (kind, name) => refused.push({ kind, name, rule: 'not trusted', row: `sandbox: not applied, the list is not trusted: ${kind} ${name}` });
+  if (source.trusted !== true) {
+    for (const p of list.read.allow) untrusted('read', p);
+    for (const p of list.write.allow) untrusted('write', p);
+    for (const n of list.spawn.allow) untrusted('spawn', n);
+    for (const n of list.install.allow.packages ?? []) untrusted('install', n);
+    for (const n of list.install.allow.tools ?? []) untrusted('tools', n);
+    if (list.process_list === 'real') untrusted('process_list', 'real');
+    list = { ...list, read: { ...list.read, allow: [] }, write: { ...list.write, allow: [] }, spawn: { ...list.spawn, allow: [] },
+      install: { ...list.install, allow: { ...list.install.allow, packages: [], tools: [] } }, process_list: 'hidden' };
+  }
+  const gitDirs = (source.gitDirs ?? [path.join(root, '.git')]).map((d) => path.resolve(d));
+  const allowedWrite = (p0) => {
+    const p = at(p0);
+    if (gitDirs.some((g) => inside(p, g) || inside(g, p))) { row('write', p0, "the checkout's git directory"); return null; }
+    if (!inside(p, path.resolve(root)) && !writes.some((w) => inside(p, path.resolve(w)))) { row('write', p0, "outside the checkout and the operator's folders"); return null; }
+    return p;
+  };
   let r = [...reads, ...list.read.allow.map(at)];
   if (list.process_list === 'real' && process.platform === 'linux') r.push('/proc');
   // install: every package of every node_modules folder the run reads meets the rule; a refused one is not given
@@ -208,7 +236,7 @@ export function applyList(loaded, reads, writes = []) {
   const deny = [...readDeny, ...deniedPkgs].flatMap(withReal);
   r = subtractPaths([...new Set(r.flatMap(withReal))], deny);
   const writeDeny = list.write.deny.map(at);
-  let w = [...writes, ...list.write.allow.map(at)];
+  let w = [...writes, ...list.write.allow.map(allowedWrite).filter(Boolean)];
   for (const d of writeDeny) if (w.some((a) => inside(a, d) || inside(d, a))) row('write', d, 'write.deny');
   w = subtractPaths([...new Set(w)], writeDeny);
   const allow = [...list.spawn.allow, ...(list.process_list === 'real' ? ['ps'] : [])];

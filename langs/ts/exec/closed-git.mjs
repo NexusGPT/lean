@@ -1,0 +1,20 @@
+// (m-go-kinds, design/sandbox-allow-list.md "Trust") lean's own git: one closed command for every git lean runs in a
+// checkout (pr.mjs, convert.mjs, exec/run.mjs, exec/sandbox-list.mjs). A unit's code runs in that checkout's process
+// tree; where a project's list let it write there, a .git config, a hook or an attributes filter of its own must not run
+// when lean runs git after it. The settings are the checker's (harness/sidegit.py): no global or system configuration,
+// an empty HOME, fsmonitor off, an empty hooks folder, no credential helper, no prompt, https the only protocol, no
+// signature verified.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+
+let empty = null;
+const emptyDir = () => { if (!empty || !fs.existsSync(empty)) empty = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-git-empty-')); return empty; };
+export const CLOSED_CONFIG = ['core.fsmonitor=false', 'credential.helper=', 'protocol.allow=never', 'protocol.https.allow=always',
+  'submodule.recurse=false', 'log.showSignature=false', 'gpg.program=/bin/false'];
+export const closedArgs = () => [...CLOSED_CONFIG, `core.hooksPath=${emptyDir()}`].flatMap((c) => ['-c', c]);
+export const closedEnv = (base = process.env) => ({ ...base, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0',
+  GIT_CONFIG_COUNT: '0', GIT_CONFIG_PARAMETERS: '', GIT_ASKPASS: '/bin/false', SSH_ASKPASS: '/bin/false', HOME: emptyDir(), XDG_CONFIG_HOME: emptyDir() });
+// spawnSync('git', args, options) with the closed settings before `args` and the closed environment over options.env
+export const closedSpawn = (args, options = {}) => spawnSync('git', [...closedArgs(), ...args], { ...options, env: closedEnv(options.env ?? process.env) });

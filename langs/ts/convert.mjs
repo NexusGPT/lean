@@ -26,6 +26,7 @@
 // an unchanged caller through it, reverts that file; an ASK keeps the file only when the parent against itself asks
 // the same (the reason is lean's own, not the rewrite's), else reverts it. The report is a table per file: findings,
 // applied, left for a person, verdicts; the exit code is 1 when a WITNESS remains, else 0.
+import { closedSpawn } from './exec/closed-git.mjs'; // (m-go-kinds) lean's git in a checkout: the closed command
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -50,7 +51,7 @@ export async function loadTransforms() {
   return out;
 }
 
-const git = (repo, args) => { const r = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8', maxBuffer: 1 << 28 }); if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${(r.stderr || '').trim()}`); return r.stdout; };
+const git = (repo, args) => { const r = closedSpawn(['-C', repo, ...args], { encoding: 'utf8', maxBuffer: 1 << 28 }); if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${(r.stderr || '').trim()}`); return r.stdout; };
 
 function filesUnder(target) {
   const st = fs.statSync(target);
