@@ -47,3 +47,10 @@ differs in ...vue.ts" (the stored record's reading).
 `LEAN_BREAK=component-types-text`: no hunk classes, no own text, the whole emit read (ASK). `tests/component-types-text.mjs`
 (pair sfc_vue_types_text: a template edit beside an `import type` and a hoisted type alias; worktree and commits only):
 6 checks pass; red before the change and under `--break` (2 fail: the `(types)` row is ASK).
+
+## Removed (lane m-reach, 18 Nov)
+
+pr.mjs componentTypesText had no caller since the lead's merge of 15 Nov (the component's pseudo-units are read by
+componentReverts, design/component-own-text.md; an independent review found this reading unsound), and ci/ledger.mjs
+still computed `file.componentHunks` for it alone. Both and the switch `component-types-text` are removed; the note stays
+as the record of the rule. tests/component-types-text.mjs still runs its pair; its `--break` mode has no switch left.

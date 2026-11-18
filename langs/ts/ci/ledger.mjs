@@ -534,19 +534,6 @@ export function routeChanges(manifest) {
         edit.primary = { kind: 'unit', id: link.id, file: file.file, unit: DEFERRED_UNIT, side, start: 1, end: lines, deferred: syntax.reason };
       } else edit.primary = { kind: 'unassigned', reason: syntax.reason, parent: syntax.parent, side };
     }
-    // (lane p-components, design/component-types-text.md) the emitted diff's hunks by class, for pr.mjs to read a
-    // component's types unit by its own text, as a TypeScript file's: `types` when a side's change is the types unit's
-    // (routed there by the emitted diff, or met by an edit routed there by its own emitted spans) and holds a token,
-    // `comment` when every side holds none, else `code`. Every types hunk is put back: one that holds a unit's code too
-    // makes the reading differ (ASK), never erased
-    if (comps?.old && comps?.new && !broken('component-types-text')) {
-      const t = emittedTargets();
-      if (!t.equal) file.componentHunks = (t.hunks ?? []).map((h) => {
-        const sides = Object.entries(h.sides);
-        const met = sides.some(([side, x]) => x.kind !== 'comment' && expanded.some((e) => e.side === side && e.primary?.unit === TYPES_UNIT && e.offsets && e.offsets.start < x.at[1] && x.at[0] < e.offsets.end));
-        return { old: h.old, new: h.new, kind: met || sides.some(([, x]) => x.kind === 'types') ? 'types' : sides.every(([, x]) => x.kind === 'comment') ? 'comment' : 'code' };
-      });
-    }
   }
   manifest.reconciliation = reconcileEdits(manifest);
   return manifest;

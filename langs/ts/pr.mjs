@@ -881,24 +881,6 @@ function changedFiles(opts, temps, ledger) {
 // the parent's is put after the last statement (a member: before its class's `}`) when the head has none. Undefined
 // when no hunk of the unit is shared (ownHunksText's text stands); null when a declaration has no key (an expression
 // statement) or a side does not parse: the unit is read by its hunks, as before. LEAN_BREAK=hs-types-by-declaration
-// (lane p-components, design/component-types-text.md) A component's types unit by its own text: its sides here are
-// the emitted modules, and the ledger classed each hunk of their diff (ci/ledger.mjs componentHunks): code a unit or the
-// module's evaluation runs, a type (outside every unit, not evaluated), or comments alone. The types unit's text is the
-// head's emitted module with every type hunk put back to the parent's lines (a comment hunk stays the head's: it is no
-// unit's and the emit keeps comments); the typed reading then decides it as a TypeScript file's types unit: erased
-// exactly when that text emits the head's JavaScript. {} when the ledger routed nothing to the types unit or classed no
-// hunk (before: no own text, the whole emit read, ASK). LEAN_BREAK=component-types-text
-function componentTypesText(ledger, e, parent, head) {
-  const hunks = ledger.files.find((f) => f.file === e.file)?.componentHunks;
-  if (broken('component-types-text') || !hunks || !(e.units ?? []).some((u) => u.name === TYPES_UNIT)) return {};
-  const old = parent.split('\n'), out = head.split('\n');
-  // from the last hunk up, so each hunk's head lines are where the diff placed them
-  for (const h of [...hunks].filter((x) => x.kind === 'types').sort((a, b) => b.new[0] - a.new[0])) {
-    const at = h.new[1] ? h.new[0] - 1 : h.new[0]; // a pure insertion of the parent's lines goes after head line new[0]
-    out.splice(at, h.new[1], ...(h.old[1] ? old.slice(h.old[0] - 1, h.old[0] - 1 + h.old[1]) : []));
-  }
-  return { [TYPES_UNIT]: out.join('\n') };
-}
 function ownTypesText(ledger, rel, parent, head) {
   if (broken('hs-types-by-declaration') || parent == null || head == null) return undefined;
   const file = ledger.files.find((f) => f.file === rel);
@@ -1447,8 +1429,8 @@ async function prWorker(opts) {
       // (lane hs-load-rest) the types unit's, where a hunk it holds is shared with another unit's edits: by declaration (ownTypesText)
       const ownText = (name) => { const t = name === TYPES_UNIT ? ownTypesText(rows.ledger, e.file, parent, head) : undefined; return t === undefined || t === null ? ownHunksText(rows.ledger, e.file, name, parent, head) : t; };
       // (the lead, 15 Nov) a component's pseudo-units are read by their own hunks put back on the component's text and compiled
-      // (componentReverts, design/component-own-text.md). The emitted-hunk reading (componentTypesText, design/component-types-text.md)
-      // is not used: it marked a props type the compiler turns into a runtime prop as erased, with no row on the changed code
+      // (componentReverts, design/component-own-text.md). The emitted-hunk reading (design/component-types-text.md, removed
+      // 18 Nov) was not used: it marked a props type the compiler turns into a runtime prop as erased, with no row on the changed code
       // (verdict of an independent review on ba38e37224: unsound). LEAN_BREAK=component-own-text: no own text, as before both
       const reverts = e.component ? componentReverts(rows.ledger, e.file, (e.units ?? []).filter((u) => pseudo(u.name)).map((u) => u.name)) : Object.fromEntries((e.units ?? []).filter((u) => pseudo(u.name) || fields.has(u.name)).map((u) => [u.name, ownText(u.name)]).filter(([, t]) => t !== null));
       noteOwnTextHead(ownIsHead, e.file, reverts, head);
