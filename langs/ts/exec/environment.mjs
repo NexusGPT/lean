@@ -1166,7 +1166,7 @@ function vitestSelectionOf(file, pkg) {
   const exclude = (Array.isArray(test.exclude) ? test.exclude : VITEST_EXCLUDE).map((g) => jestGlob(String(g).replace(/^\.\//, '')));
   const filters = (runFor(pkg, pkg.runner)?.operands ?? []).map((f) => f.replace(/^\.\//, '')).filter(Boolean);
   const selects = (abs) => { if (!abs.startsWith(dir + path.sep)) return false; const rel = path.relative(dir, abs).split(path.sep).join('/'); return include.some((re) => re.test(rel)) && !exclude.some((re) => re.test(rel)) && (!filters.length || filters.some((f) => posixOf(abs).includes(f))); };
-  return { config: cf, selects, roots: [dir] };
+  return { config: cf, selects, roots: [dir], byPath: true }; // (selection-by-path) a run may name one file: include set to it, the config kept
 }
 // mocha: its spec (the config's, else the test command's operands, else ./test), a folder's files of its extensions (the
 // folder's own unless recursive), a glob's matches, none of its ignore globs; read from where the command runs
@@ -1195,7 +1195,7 @@ function mochaSelectionOf(file, pkg) {
     return specs.some((sp) => { if (/[*?{]/.test(sp)) return globRe(cwd, sp).test(p); const at = path.resolve(cwd, sp); if (at === path.resolve(abs)) return true; if (!isDir(at)) return false; const rel = path.relative(at, abs); return !rel.startsWith('..') && !path.isAbsolute(rel) && (recursive || !rel.includes(path.sep)) && exts.some((e) => abs.endsWith(e)); });
   };
   const roots = specs.map((sp) => { if (/[*?{]/.test(sp)) { const segs = sp.split('/'); const k = segs.findIndex((x) => /[*?{]/.test(x)); return path.resolve(cwd, segs.slice(0, k).join('/') || '.'); } const at = path.resolve(cwd, sp); return isDir(at) ? at : path.dirname(at); });
-  return { config: cf, selects, roots: [...new Set(roots)] };
+  return { config: cf, selects, roots: [...new Set(roots)], byPath: true }; // (selection-by-path) a file operand runs
 }
 // node:test: the test command's file or glob operands, else Node's own default names (DEFAULT_TEST: *.test.*, *-test.*,
 // *_test.*, test-*.*, test.*, a test/ folder's files), outside node_modules, from where the command runs. No command: no row
@@ -1203,9 +1203,12 @@ function nodeTestSelectionOf(file, pkg) {
   const run = runFor(pkg, 'node:test'); if (!run) return null;
   const cwd = run.cwd, ops = run.operands ?? [];
   const selects = ops.length ? (abs) => ops.some((op) => namesFile(op, cwd, 'node:test', abs)) : (abs) => { const rel = path.relative(cwd, abs); return !rel.startsWith('..') && !path.isAbsolute(rel) && !rel.split(path.sep).includes('node_modules') && DEFAULT_TEST['node:test'](rel.split(path.sep).join('/')); };
-  return { config: run.manifest, selects, roots: [cwd] };
+  return { config: run.manifest, selects, roots: [cwd], byPath: true }; // (selection-by-path) a file operand runs
 }
-// the rows: a runner here has its selection read; any other keeps the writer's place
+// the rows: a runner here has its selection read; any other keeps the writer's place. (m-go-kinds, selection-by-path)
+// A row's reading says `byPath` when the runner's run can name one file outside its selection and keep the package's
+// own config (vitest: include set to the file; mocha and node:test: a file operand); jest's cannot (its run by path
+// keeps only the paths its selection names), so its reading says nothing of it
 export const SELECTION = { jest: jestSelectionOf, vitest: vitestSelectionOf, mocha: mochaSelectionOf, 'node:test': nodeTestSelectionOf };
 export function testSelection(file) {
   if (broken('test-placement')) return null;

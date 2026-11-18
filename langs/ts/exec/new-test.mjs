@@ -371,6 +371,9 @@ function selectedPlace(place, dir, base, unit) {
     let imp = path.relative(d, path.join(dir, base)).split(path.sep).join('/'); if (!imp.startsWith('.')) imp = `./${imp}`;
     return { file: f, importFrom: imp, moved: dir, placement: { moved: { from: at, to: path.relative(dir, f), why: `the package's ${sel.runner} selection (${path.basename(sel.config ?? 'package.json')}) names no test at ${at}` } } };
   }
+  // (m-go-kinds, selection-by-path) a runner whose run names one file under the package's own config runs the test where
+  // lean took it; the record says it lies outside the selection. LEAN_BREAK=selection-by-path: refused, as before
+  if (sel.byPath && !broken('selection-by-path')) return { ...place, placement: { outside: `outside the package's ${sel.runner} selection (${path.basename(sel.config ?? 'package.json')}): it names no test at ${at}, and none of its selected test folders takes a lean test; the test stays at its place, and the ${sel.runner} run names it by path under the package's own config` } };
   return { ...place, refused: `the package's ${sel.runner} selection (${path.basename(sel.config ?? 'package.json')}) names no test at ${at}, and none of its selected test folders takes a lean test (or there is none): the repository's runner would find no test` };
 }
 // the record's text at its moved place: each relative specifier but the unit's, written from the unit's folder, is

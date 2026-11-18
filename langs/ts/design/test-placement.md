@@ -43,3 +43,20 @@ Follow-up (the lead's read): the module test names a refused place in the unit's
 instead of writing nothing. A record finds its place by the unit's folder (its candidate's) and the test's file name
 (`placings`), set by placeOf and read by withAbsent, so another unit placed in between cannot lend it its place.
 
+
+## By path (m-go-kinds, 18 Nov, selection-by-path)
+
+Why: on the odd half (lean a3b6ff497c, /root/fast/l17rec/b) the writer stopped on 75 units with "the package's runner would
+find no test". For vitest, mocha and node:test that refusal was stricter than the runner: the checker runs a proposed test
+by path (vitest: a config that imports the package's own and includes the one file; mocha and node:test: the file as an
+operand), under the package's own environment, transforms, setup and aliases. jest is the exception: its run by path keeps
+only the paths its selection names (@jest/core 29.7.0 SearchSource findTestsByPaths), which is the "No tests found" above.
+
+The rule: a selection reading says `byPath` when its runner's run can name one file and keep the package's config (vitest,
+mocha, node:test; not jest). Where no folder of selected tests takes a lean test, such a runner's test stays at lean's
+place, and the record says so (`placement.outside`): the test ran under the repository's own config, but it is not a test
+the repository would collect. jest keeps the refusal. The knowledge is in the rows' readings alone (no new constant).
+
+Switch: LEAN_BREAK=selection-by-path. Test: tests/test-selection-by-path.mjs (vitest with an include of `*.eval.mjs`,
+node:test whose command names built output, jest with a testRegex): lean's own run, then the by-path run of the stored
+vitest install and of node. Red on a3b6ff497c: 5 of 6 checks failed (each refused); green: 8 of 8.
