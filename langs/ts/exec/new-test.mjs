@@ -2193,11 +2193,17 @@ const pathMember = (k) => typeof k === 'string' && k.includes('.') && k.split('.
 // source of each export that holds them: an object of mock functions (`fn`) at the called names, nested by the path, every
 // other member of it read from `base(head)` (lean's handle of the export, where the stub has one), else absent.
 // A map head -> source; empty under LEAN_BREAK=hs-newunit-world3-nested
+// (lane m-merge-lean, design/extend-member.md) a member below an export that lean's handle stands for (`base`) is written on a
+// function target, as lean's own fake of the export is a callable fake: a class the unit's module graph extends or
+// constructs at load (`class ProjectNotFoundError extends NotFoundError`, NotFoundError a member whose static a case
+// drives) is a constructor with a prototype. Every other read is the object's, as before: its own keys (the mocks),
+// Object.prototype's names, and the handle's for the rest. LEAN_BREAK=extend-member: the plain object, as before
 function nestedMembers(called, fn, base = null, typed = false) {
   const tree = new Map(), out = new Map();
   if (broken('hs-newunit-world3-nested')) return out;
   for (const k of called) if (pathMember(k)) { let at = tree; const segs = k.split('.'); segs.forEach((g, i) => { if (!at.has(g)) at.set(g, { leaf: false, kids: new Map() }); const n = at.get(g); if (i === segs.length - 1) n.leaf = true; at = n.kids; }); }
-  const src = (n, b) => { const body = `{ ${[...n.kids].sort(([x], [y]) => (x < y ? -1 : 1)).map(([k, c]) => `${k}: ${c.kids.size ? src(c, b ? `${b}.${k}` : null) : fn}`).join(', ')} }`; return b ? `new Proxy(${body}, { get: (t${typed ? ': any' : ''}, k) => (k in t ? t[k] : (${b}${typed ? ' as any' : ''})[k]) })` : body; };
+  const src = (n, b) => { const body = `{ ${[...n.kids].sort(([x], [y]) => (x < y ? -1 : 1)).map(([k, c]) => `${k}: ${c.kids.size ? src(c, b ? `${b}.${k}` : null) : fn}`).join(', ')} }`; return b ? (broken('extend-member') ? `new Proxy(${body}, { get: (t${typed ? ': any' : ''}, k) => (k in t ? t[k] : (${b}${typed ? ' as any' : ''})[k]) })`
+    : `(() => { const o${typed ? ': any' : ''} = ${body}; return new Proxy(Object.assign(function () {}, o), { get: (t${typed ? ': any' : ''}, k) => (k === 'prototype' ? t[k] : k in o ? o[k] : (${b}${typed ? ' as any' : ''})[k]) }); })()`) : body; };
   for (const [head, n] of tree) out.set(head, src(n, base ? base(head) : null));
   return out;
 }
