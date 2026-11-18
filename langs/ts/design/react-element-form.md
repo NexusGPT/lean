@@ -58,3 +58,20 @@ Test: tests/react-reader.mjs, 9 checks.
 - The reading of a record that holds React's element.
 - In vitest and jest: card's record is read and its test passes in lean's model, and useDouble gets no plain stated call.
 - It is red on 313363a619 and red under both switches.
+
+## Children read one way (m-hard-ask, 18 Nov)
+
+tests/children-shapes.mjs holds a rule: every reader of an element's `children` reads it through kidsOf (patch.mjs).
+kidsOf reads nothing as no child, a list as the children, and any other value as one child.
+Two readers here read `children` raw.
+- elementForm read `v.children ?? []`. One child that is no list stayed one value, not a list.
+- ELEMENT_FORM took lean's form only when `children` was a list. Otherwise it read the element as a plain record.
+React's element read by ELEMENT_FORM always gives a list. So on one child the two sides of the assertion differed.
+Now both read `children` as kidsOf does.
+ELEMENT_FORM runs in the runner, where lean's modules are not loaded, so its text carries kidsOf's own source.
+No new switch: a switch would put the raw reader back, which the rule refuses.
+The switch `react-element-form` still turns the written test back to lean's form, as before.
+
+Test: tests/react-element-form.mjs, 3 more checks: one child that is no list reads as a one-element list in
+elementForm, in ELEMENT_FORM on lean's form, and in ELEMENT_FORM on React's element.
+The first is red on a3b6ff497c.

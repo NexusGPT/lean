@@ -23,6 +23,15 @@ try {
   const read = new Function(`return ${ELEMENT_FORM};`)()(real);
   const lean = { $el: 'tr', props: { className: 'row' }, children: [{ $el: { $component: 'Cell' }, props: { row: 1, col: 0, key: 0 }, children: [] }, { $el: { $component: 'Cell' }, props: { row: 1, col: 1, key: 1 }, children: [] }, '7', { $el: '', props: {}, children: ['x'] }] };
   ok(JSON.stringify(read) === JSON.stringify(elementForm(lean)), `React's element read into lean's form equals lean's tree with React's key (${JSON.stringify(read)} | ${JSON.stringify(elementForm(lean))})`);
+  // (m-hard-ask) children are read as kidsOf reads them (patch.mjs): one child that is no list is a one-element list, on
+  // lean's tree (elementForm), on lean's form read in the runner (ELEMENT_FORM: lean's runner model returns that form) and
+  // on React's element
+  const reading = new Function(`return ${ELEMENT_FORM};`)();
+  const oneLean = { $el: 'p', props: {}, children: { $el: 'b', props: {}, children: 'x' } };
+  const oneWant = JSON.stringify({ $el: 'p', props: {}, children: [{ $el: 'b', props: {}, children: ['x'] }] });
+  ok(JSON.stringify(elementForm(oneLean)) === oneWant, `one child read as a list by elementForm (${JSON.stringify(elementForm(oneLean))})`);
+  ok(JSON.stringify(reading(oneLean)) === oneWant, `one child of lean's form read as a list by ELEMENT_FORM (${JSON.stringify(reading(oneLean))})`);
+  ok(JSON.stringify(reading(el('p', null, { children: el('b', null, { children: 'x' }) }))) === oneWant, 'one child of React\'s element read as a list');
   ok(elementForm({ $el: { $provider: 'Ctx' }, props: {}, children: [] }) === null, 'a tag of lean\'s world (a provider) has no reading');
   // the writer, on a pull request
   git('init', '-q');
