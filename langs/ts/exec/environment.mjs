@@ -504,6 +504,10 @@ class Evaluator {
       if (c === 'require' && args.length === 1) { const s = evalNode(args[0]); return isUnread(s) ? s : importedValue(String(s), 'default'); }
       if (c === 'require.resolve' && args.length >= 1) { const s = evalNode(args[0]); if (isUnread(s)) return s; const f = String(s).startsWith('.') ? resolveConfigImport(dir, String(s)) : null; return f ?? (String(s).startsWith('.') ? this.note(`require.resolve('${s}') names no file`) : this.note(`require.resolve('${s}'): a package`)); }
       if (c && /^(?:path\.)?(?:resolve|join)$/.test(c) && (c.startsWith('path.') || (imports.get(c)?.spec === 'path' || imports.get(c)?.spec === 'node:path'))) { const v = argv(); const u = v.find(isUnread); if (u) return u; return (c.endsWith('resolve') ? path.resolve : path.join)(...v.map(String)); }
+      // (lane m-world-restate, design/m-world-test-root.md) path.dirname and path.normalize, pure of the text they are handed as
+      // resolve and join are: `resolve(dirname(fileURLToPath(import.meta.url)), '..')`, a config's own folder's parent.
+      // LEAN_BREAK=m-world-test-root: a call lean does not read, as before
+      if (c && /^(?:path\.)?(?:dirname|normalize)$/.test(c) && !broken('m-world-test-root') && (c.startsWith('path.') || (imports.get(c)?.spec === 'path' || imports.get(c)?.spec === 'node:path'))) { const v = argv(); const u = v.find(isUnread); if (u) return u; return (c.endsWith('dirname') ? path.dirname : path.normalize)(String(v[0])); }
       if (c === 'fileURLToPath' || c === 'url.fileURLToPath') { const v = evalNode(args[0]); if (isUnread(v)) return v; try { return path.resolve(new URL(String(v)).pathname); } catch { return this.note(`fileURLToPath(${String(v).slice(0, 40)})`); } }
       if (c === 'JSON.stringify' && args.length >= 1) { const v = evalNode(args[0]); return isUnread(v) ? v : JSON.stringify(v); }
       if (c === 'JSON.parse' && args.length === 1) { const v = evalNode(args[0]); if (isUnread(v)) return v; try { return JSON.parse(String(v)); } catch { return this.note('JSON.parse of a text that is not JSON'); } }
@@ -1159,8 +1163,12 @@ function vitestSelectionOf(file, pkg) {
     const p = projectFor(projects, path.resolve(file), cdir, ev);
     if (p) { const pc = p.inline ?? (p.config ? ev.module(p.config).default : null); if (typeof pc === 'function' || isUnread(pc)) return { unread: 'a vitest project that is not a value lean reads' }; const pb = vitestBlock(pc, file, ev, p.config ? path.dirname(p.config) : p.dir); test = { ...test, ...pb.test }; root = pb.root ?? root; base = p.config ? path.dirname(p.config) : p.dir; }
   }
-  const u = unreadIn(test, ['include', 'exclude', 'dir']) ?? unreadIn(root, ['root']); if (u) return { unread: `the vitest selection does not read: ${u}` };
-  const rootDir = typeof root?.root === 'string' ? path.resolve(base, root.root) : base;
+  // (lane m-world-restate, design/m-world-test-root.md) vitest's own project root, `test.root`, over Vite's `root`: a config
+  // kept in a sub-folder sets the package's root from its own place. LEAN_BREAK=m-world-test-root: Vite's `root` alone, as before
+  const testRoot = !broken('m-world-test-root') && test && Object.hasOwn(test, 'root');
+  const u = unreadIn(test, ['include', 'exclude', 'dir', ...(testRoot ? ['root'] : [])]) ?? unreadIn(root, ['root']); if (u) return { unread: `the vitest selection does not read: ${u}` };
+  const rootOf = testRoot && typeof test.root === 'string' ? test.root : root?.root;
+  const rootDir = typeof rootOf === 'string' ? path.resolve(base, rootOf) : base;
   const dir = typeof test.dir === 'string' ? path.resolve(rootDir, test.dir) : rootDir;
   const include = (Array.isArray(test.include) ? test.include : VITEST_INCLUDE).map((g) => jestGlob(String(g).replace(/^\.\//, '')));
   const exclude = (Array.isArray(test.exclude) ? test.exclude : VITEST_EXCLUDE).map((g) => jestGlob(String(g).replace(/^\.\//, '')));
