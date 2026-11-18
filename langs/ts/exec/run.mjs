@@ -2534,6 +2534,10 @@ function treeInstalls(file) {
   return out;
 }
 function workerReads(opts) {
+  // (m-hard-ask, design/component-source.md) a run of a component's emitted module (its text carries the component's own
+  // imports: components.mjs componentImportsLine) links the compiler's runtime real in every attempt, so it reads the
+  // install's link hops and tree installs as a second attempt does. LEAN_BREAK=component-source: only in a second attempt
+  const componentRun = !broken('component-source') && [opts.parent, opts.candidate].some((f) => { if (!f) return false; try { return fs.readFileSync(f, 'utf8').includes('/lean-component-imports-'); } catch { return false; } });
   const read = new Set([leanSources]);
   for (const f of [opts.parent, opts.candidate]) if (f) read.add(treeOf(f));
   // (lane hs-cov-load, design/hs-cov-load.md rule S) a run on lean's source snapshot (no `.git`: treeOf stops at the
@@ -2557,9 +2561,9 @@ function workerReads(opts) {
   const files = broken('hs-typed-world-reads') ? [] : [opts.parent, opts.candidate].filter(Boolean).map((f) => path.dirname(path.resolve(f)));
   for (const p of [...read, ...files]) {
     if (p === leanSources) continue;
-    for (let d = p; ; d = path.dirname(d)) { const nm = path.join(d, 'node_modules'); if (fs.existsSync(nm)) { read.add(nm); if (realGraph()) for (const hop of linkHops(nm)) read.add(hop); } if (path.dirname(d) === d) break; }
+    for (let d = p; ; d = path.dirname(d)) { const nm = path.join(d, 'node_modules'); if (fs.existsSync(nm)) { read.add(nm); if (realGraph() || componentRun) for (const hop of linkHops(nm)) read.add(hop); } if (path.dirname(d) === d) break; }
   }
-  if (realGraph()) for (const f of [opts.parent, opts.candidate]) if (f) for (const p of treeInstalls(f)) read.add(p);
+  if (realGraph() || componentRun) for (const f of [opts.parent, opts.candidate]) if (f) for (const p of treeInstalls(f)) read.add(p);
   const out = new Set();
   for (const p of read) { out.add(p); try { out.add(fs.realpathSync(p)); } catch { /* a path that does not exist reads nothing */ } }
   return [...out];

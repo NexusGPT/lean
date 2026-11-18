@@ -24,7 +24,9 @@ const hash = (v) => createHash('sha256').update(v).digest('hex');
 
 export const COMPILERS = [
   { ext: '.vue', name: 'vue', modules: ['vue/compiler-sfc', '@vue/compiler-sfc'], packageNames: ['vue', '@vue/compiler-sfc'], compile: compileVue },
-  { ext: '.svelte', name: 'svelte', modules: ['svelte/compiler'], packageNames: ['svelte'], compile: compileSvelte },
+  // (m-hard-ask, design/component-render.md) render: the compiler's public server entry, (component, { props }) -> the
+  // rendered text at `out`, from the major version `min` on; a component is tested through it, never by its compiled function
+  { ext: '.svelte', name: 'svelte', modules: ['svelte/compiler'], packageNames: ['svelte'], compile: compileSvelte, render: { module: 'svelte/server', name: 'render', out: 'body', min: 5 } },
 ];
 export const COMPONENT_FILE = new RegExp(`(?:${COMPILERS.map((c) => c.ext.replace('.', '\\.')).join('|')})$`, 'i');
 export const isComponent = (file) => !broken('hs-components') && COMPONENT_FILE.test(String(file ?? ''));
@@ -82,9 +84,25 @@ export function compileComponent(root, rel, text, read) {
   let out;
   try { out = { ...c.entry.compile(c, root, rel, text, read), compiler: { name: c.entry.name, version: c.version, own: c.own } }; }
   catch (e) { out = { reason: `component compile failed (${c.entry.name}${c.version ? ' ' + c.version : ''}): ${String(e.message).split('\n')[0].slice(0, 200)}` }; }
+  // (m-hard-ask, design/component-source.md) the component's own imports, as a last statement of its emitted module (a
+  // regular expression literal: a no-op; the loader drops comments): the loader reads them where it meets an import
+  // (exec/new-unit.mjs compilerOnly), in every copy of the module lean makes, a mutant's too
+  if (!broken('component-source') && c.entry.render && typeof out.code === 'string') out = { ...out, code: `${out.code}${out.code.endsWith('\n') ? '' : '\n'}${componentImportsLine(text)}\n` }; // (m-hard-ask) a compiler with a render entry only
+  // (m-hard-ask, design/component-render.md) the component rendered from its props through the row's public entry: an exported
+  // function of the emitted module (`__lean_rendered(props)`), lean's unit for the component's rendering. Appended after the
+  // last line, so no line of the emitted module moves. LEAN_BREAK=component-render: none
+  const rr = c.entry.render, major = Number(String(c.version ?? '').split('.')[0]);
+  const dn = typeof out.code === 'string' ? /export default function ([A-Za-z_$][\w$]*)\s*\(/.exec(out.code) : null;
+  if (!broken('component-render') && rr && dn && !(major < rr.min)) out = { ...out, code: `${out.code}import { ${rr.name} as __lean_render } from ${JSON.stringify(rr.module)};\nexport function ${RENDERED}(props) { return __lean_render(${dn[1]}, { props }).${rr.out}; }\n`, rendered: { ...rr, component: dn[1] } };
   compiled.set(key, out);
   return out;
 }
+export const RENDERED = '__lean_rendered'; // (m-hard-ask, design/component-render.md) the emitted module's rendering of its component
+export const renderEntryOf = (file) => { const e = entryOf(String(file ?? '').replace(/\.[cm]?[jt]sx?$/, '')); return e?.render ?? null; };
+export const RENDER_MODULES = new Set(COMPILERS.map((c) => c.render?.module).filter(Boolean));
+export const COMPONENT_IMPORTS = /\/lean-component-imports-([A-Za-z0-9_-]*)\//g;
+export const componentImportsLine = (text) => `/lean-component-imports-${Buffer.from(JSON.stringify([...new Set([...String(text).matchAll(/\b(?:from|import)\s*\(?\s*['"]([^'"\n]+)['"]/g)].map((x) => x[1]))])).toString('base64url')}/;`;
+export const componentImportsOf = (b64) => { try { const v = JSON.parse(Buffer.from(b64, 'base64url').toString('utf8')); return Array.isArray(v) ? v : null; } catch { return null; } };
 
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 // a source map's `mappings` (v3) as, per emitted line, [column, source line (1-based)] in column order

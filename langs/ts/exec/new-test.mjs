@@ -10,6 +10,7 @@ import { isBuiltin } from 'node:module';
 import { importsTarget } from './repo-map.mjs'; // (lane r3-hash-imports) a package.json imports specifier, as Node resolves it
 import path from 'node:path';
 import { broken } from '../break.mjs';
+import { isComponent, RENDERED, renderEntryOf } from '../components.mjs'; // (m-hard-ask, design/component-source.md)
 import { realGraph } from './fakes/lib/installed.mjs'; // (lane m-hard-ask) the real graph's attempt (design/new-unit-installed.md)
 import { memberStub, HOST_ROWS, freeNameAnswered } from './world.mjs'; // (lane w9cs) a member of a host global read or called: the member stub (design/w9cs-world-model.md); (lane w9es) the rows' stub kinds
 import { platformMember } from './fakes/web/platform.mjs'; // (lane hs-world-globals) a platform object's member typed a primitive
@@ -2051,6 +2052,17 @@ export function esmJestText(text, testFile) {
   if (/(?<![\w$.])require\s*\(/.test(t) || /^jest\.unstable_mockModule\(.*\{ virtual: true \}\);$/m.test(t)) return null; // a virtual module: jest resolves an ES import before any mock
   return t;
 }
+// (m-hard-ask, design/component-render.md) the test of a component's rendering: the component imported by its source, the
+// row's public render entry imported, the rendering a local of the same name (so the cases read as written), and the file
+// pinned to node by its own docblock: the runner compiles the component for the server there, the form lean ran
+export function renderedText(text, importFrom, entry, dialect) {
+  const imp = new RegExp(`^import \\{ ${RENDERED} \\} from (['"])${importFrom.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\1;$`, 'm');
+  if (!imp.test(text)) return text;
+  const lines = [`import { ${entry.name} as __lean_render } from ${JSON.stringify(entry.module)};`, `import __lean_component from '${importFrom}';`, `const ${RENDERED} = (props) => __lean_render(__lean_component, { props }).${entry.out};`];
+  let t = text.replace(imp, lines.join('\n'));
+  const pin = dialect === 'jest' ? '/** @jest-environment node */' : '/** @vitest-environment node */';
+  return /@(?:vitest|jest)-environment node\b/.test(t) ? t : `${pin}\n${t}`; // the environment header may pin it already
+}
 export function testText({ unit, binding, defaultExport, importFrom, dialect, cases, isAsync, stubs = null, script = false, title = unit, own = null, fresh = false, names = null, asserts = null }) { // `names` (lane hs-writer-route-fallback): each case's test name, in case order
   const d = DIALECT[dialect] ?? DIALECT.vitest;
   // (lane hs-newunit-world) the load's held globals set before the unit's module evaluates, first of the hoisted lines
@@ -3240,6 +3252,12 @@ export function observedText({ unit, binding, defaultExport = false, importFrom,
 async function writeRoute({ candidate, sourceName = null, unit, spec, declared = null, handedParams = null, nullable = false, cases: drawn = [], script = null, statements = null, lines = null, seed = 1, ms = 2000, options, load, project, specifiers = [], specifierKinds = null, heldGlobals = [], reading = null, drawCaller = null, drawMember = null, searchOwn = null, record: behaviourRecord = null }, pick = { route: null, through: null, other: null, attempt: 0 }) {
   // the unit as the repository's runner imports it: a top-level binding the module exports under its own name, or its default
   let exported = spec?.exported ?? null, binding = unit.includes('.') ? null : unit;
+  const componentSource = !broken('component-source') && !!sourceName && isComponent(String(sourceName).replace(/\.[cm]?[jt]sx?$/, ''));
+  // (m-hard-ask, design/component-render.md) a component's compiled function is called by its framework alone, with an
+  // internal renderer: a test calls it through the row's public render entry (the emitted module's RENDERED unit), never
+  // directly. LEAN_BREAK=component-render: the compiled function called as any function, as before
+  const renderEntry = componentSource && !broken('component-render') ? renderEntryOf(sourceName) : null;
+  if (renderEntry && exported === 'default') exported = false; // tested through its callers: the rendering (RENDERED) calls it
   // (lane hs-runner-manifest) the runner is read for the test lean writes (its place), so a manifest whose test command names
   // it by a glob names its runner; node:test's module mocks when that run's flags hold them and the test is an ES module
   const { runner, dir, run } = runnerOf(candidate, { testFile: placeOf(candidate, unit, null, broken('new-test-source-name') ? null : sourceName).file, sourceName });
@@ -3317,7 +3335,8 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     // calls are the cases and the test imports it under an export the proposal adds (needs.export: one `export ` per
     // declaration statement of the name); a unit the file cannot export that way (not a top-level declaration, a CommonJS
     // module) keeps the refusal. LEAN_BREAK=w9dq-export-test: the refusal stands, as before
-    if (through.refused && !broken('w9dq-export-test') && drawn.length) {
+    if (through.refused && renderEntry) return cover(`${through.refused}; a component's compiled function is called through its rendering alone`); // (m-hard-ask, design/component-render.md)
+    if (through.refused && !broken('w9dq-export-test') && drawn.length && !renderEntry) { // (m-hard-ask) a component's function has no call of its own to export
       const edits = exportEdits(reading, candidate, unit);
       if (edits.length) { needsExport = { name: unit, edits, tried: through.tried ?? [], refused: through.refused }; cases = drawn; }
     }
@@ -3497,7 +3516,10 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   // resolution names the file, and lean's own loader and the runner model resolve no extensionless `.mjs`; a TypeScript
   // unit keeps the bare name the runners resolve (bindingSpec rel does the same for a bound handle's module).
   // LEAN_BREAK=w9dn-js-import: a script alone keeps its extension, as before
-  if ((scripted || !broken('w9dn-js-import')) && /^\.[cm]?js$/.test(path.extname(candidate))) place.importFrom += path.extname(candidate);
+  // (m-hard-ask, design/component-source.md) a component's test imports the component by the file the repository holds
+  // (`./X.svelte`), which the runner's own plugin compiles; lean's emitted module (`./X.svelte.js`) is lean's file alone.
+  // LEAN_BREAK=component-source: the emitted module's name, as before
+  if (!componentSource && (scripted || !broken('w9dn-js-import')) && /^\.[cm]?js$/.test(path.extname(candidate))) place.importFrom += path.extname(candidate);
   const header = environmentHeader(candidate, place.file, dialect); // (lane hs-test-environment) the kind lean read the unit under, when the runner would not apply it at the test's place
   // the test's text for a set of cases: its stubs, (lane w9cq) the module bindings a bound handle names, imported from the
   // test's folder (and, for lean's runner model, whose copy of the test sits beside the unit, from the unit's folder)
@@ -3539,7 +3561,8 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
       let body = testText({ unit, binding, defaultExport: exported === 'default', importFrom: place.importFrom, dialect, cases: cs, isAsync, stubs, script: scripted, title, own, fresh, names, asserts });
       if (classImports.size) { const ls = body.split('\n'); ls.splice(1, 0, ...[...classImports].map(([at, m]) => `import { ${[...m].map(([local, name]) => `${name} as ${local}`).join(', ')} } from '${at}';`)); body = ls.join('\n'); } // (lane m-tail-proof) the classes the expectations name
       const unsetLines = broken('env-unset-at-load') ? '' : [...new Set(cs.flatMap((c) => c.envUnset ?? []))].sort().map((n) => `// ran with ${n} unset, as the repository's test configuration leaves it\n`).join(''); // (design/program-facts.md) the evidence names each variable read unset
-      const whole = (header ? `${header.line}\n` : '') + unsetLines + body, esm = dialect === 'jest' ? esmJestText(whole, place.file) : whole; // (m-hard-ask, design/jest-module-kind.md)
+      const whole0 = (header ? `${header.line}\n` : '') + unsetLines + body, whole = renderEntry ? renderedText(whole0, place.importFrom, renderEntry, dialect) : whole0; // (m-hard-ask, design/component-render.md)
+      const esm = dialect === 'jest' ? esmJestText(whole, place.file) : whole; // (m-hard-ask, design/jest-module-kind.md)
       if (esm === null) throw new Error(`no ES module form of the jest test: jest runs ${path.basename(place.file)} as an ES module (${jestModuleKind(place.file).why}) and the text needs require or a virtual module mock`); // (m-hard-ask, design/jest-module-kind.md)
       const text = untypedText(esm, place.file, dialect === 'jest' && tsJestAt(candidate)); // (lane hs-test-environment) the environment's docblock first; (lane p-runner-fail) untypedText
       return { text, stubs, respec, callers, isAsync, names: names.map((n) => `${title} > ${n}`), asserts, cases: cs, ...(() => { const got = new Set([...classImports.values()].flatMap((m) => [...m.values()])), unnamed = (scope?.unnamed ?? []).filter((n) => !got.has(n)).sort(); return unnamed.length || classImports.size ? { valueKinds: { imported: [...classImports].flatMap(([at, m]) => [...m.values()].map((n) => `${n} from ${at}`)).sort(), ...(unnamed.length ? { unnamed, why: "value's class not nameable from the test" } : {}) } } : {}; })(), /* a class named in one case and imported in another counts as imported */ location: scope && (scope.restated || scope.unplaced.length) ? { restated: scope.restated, ...(scope.unplaced.length ? { unplaced: scope.unplaced } : {}) } : null };
