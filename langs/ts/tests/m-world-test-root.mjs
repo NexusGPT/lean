@@ -6,7 +6,7 @@
 // the config's folder as the root, found no selected test under it, and the writer refused every test ("the package's
 // vitest selection names no test at ..."). Here: the selection names a test under the package's src, and the nearest
 // folder of selected tests is the unit's own.
-// The fixture sits under a folder whose name holds a space, as a checkout may: the config's `import.meta.url` is the
+// The fixture sits under a folder whose name holds `#` and a space, as a checkout may: the config's `import.meta.url` is the
 // path percent-encoded, as Node gives it, and read back decoded (LEAN_BREAK=m-world-config-url: the raw text, as before).
 //   node tests/m-world-test-root.mjs               the checks pass
 //   node tests/m-world-test-root.mjs --break       LEAN_BREAK=m-world-test-root: red, exit 1
@@ -16,7 +16,7 @@ const BREAK = process.argv.includes('--break') ? 'm-world-test-root' : process.a
 if (BREAK) process.env.LEAN_BREAK = [process.env.LEAN_BREAK, BREAK].filter(Boolean).join(',');
 const { testSelection } = await import('../exec/environment.mjs');
 let failed = 0, all = 0; const ok = (c, m) => { all++; if (!c) { failed++; console.log(`FAIL ${m}`); } };
-const top = fs.mkdtempSync(path.join(os.tmpdir(), 'm-world test-root-'));
+const top = fs.mkdtempSync(path.join(os.tmpdir(), 'm-world #test root-'));
 try {
   const put = (rel, t) => { const f = path.join(top, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, t); };
   put('package.json', JSON.stringify({ name: 'test-root', private: true, scripts: { test: 'vitest --config test/vitest.config.mjs' }, devDependencies: { vitest: '3' } }));

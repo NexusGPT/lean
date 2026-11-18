@@ -2,12 +2,13 @@
 // under node with the Test262 harness, inside lane B's built-in call recorder; each recorded call is checked against its
 // row of translate/library.json. This proves nothing (a finite corpus) and refutes a row the moment the engine disagrees
 // with it. Usage: node test262.mjs <test262 checkout> [--dirs a,b] [--out report.json]
+import { selfPath } from './file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { startRecording, stopRecording, checkRecords } from './transitions.mjs';
 
-const here = path.dirname(new URL(import.meta.url).pathname);
+const here = path.dirname(selfPath(import.meta.url));
 const args = process.argv.slice(2);
 const root = args.find((a) => !a.startsWith('--'));
 if (!root) { console.error('usage: test262.mjs <test262 checkout> [--dirs a,b] [--out report.json]'); process.exit(2); }

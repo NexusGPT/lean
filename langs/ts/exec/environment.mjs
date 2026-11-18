@@ -33,6 +33,7 @@
 //      package `imports` map). LEAN_BREAK=w9cy-environment-alias: the config's aliases are not read.
 //   4. every pair row and NEW row names the reading (`bound.environment`). LEAN_BREAK=w9cy-environment-record: none.
 // A file with no test configuration above it gets `{ runner: null, kind: 'node' }`: the sandbox's defaults as before.
+import { urlOfPath, pathOfUrl } from './file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import { fileURLToPath, pathToFileURL } from 'node:url'; // (lane m-world-restate) configUrl, configPath
 import fs from 'node:fs';
 import path from 'node:path';
@@ -380,8 +381,8 @@ const MAX_FILES = 12;
 // percent-encoded, a space `%20`, a `#` `%23`) and a file URL read back as Node's fileURLToPath does (decoded): a
 // checkout under a folder whose name holds such a character had its root read wrong (a `#` cut the URL at its fragment).
 // LEAN_BREAK=m-world-config-url: the text joined and the URL's raw pathname, as before
-const configUrl = (abs) => (broken('m-world-config-url') ? 'file://' + abs : pathToFileURL(abs).href);
-const configPath = (v) => (broken('m-world-config-url') ? path.resolve(new URL(v).pathname) : path.resolve(fileURLToPath(new URL(v))));
+const configUrl = (abs) => (broken('m-world-config-url') ? 'file://' + abs : urlOfPath(abs));
+const configPath = (v) => (broken('m-world-config-url') ? path.resolve(new URL(v).pathname) : path.resolve(pathOfUrl(new URL(v))));
 class Evaluator {
   constructor() { this.files = new Map(); this.unreads = []; }
   note(why) { if (this.unreads.length < 40 && !this.unreads.includes(why)) this.unreads.push(why); return unread(why); }

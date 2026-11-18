@@ -4,12 +4,13 @@
 // calls the trace records; the fixture states the expected call count and order (from the scenario's Jest test) or
 // `error` when React throws. The runtime mounts the component, renders until stable, settles effects until stable,
 // fires the listed clicks, and the recorded prints are compared. Usage: node react-trace.mjs [--dir <fixtures>] [--json]
+import { selfPath } from './file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import fs from 'node:fs';
 import path from 'node:path';
 import { Environment, render } from './fake.mjs';
 import { sandbox, pickUnit, commitRender, commitEffects, treeHandlers, RenderLoop } from './run.mjs';
 import { specOf } from './spec.mjs';
-const here = path.dirname(new URL(import.meta.url).pathname);
+const here = path.dirname(selfPath(import.meta.url));
 const args = process.argv.slice(2); const opt = (k, d) => (args.includes(k) ? args[args.indexOf(k) + 1] : d);
 const dir = path.resolve(opt('--dir', path.join(here, '../tests/fixtures/react-trace')));
 const results = [];

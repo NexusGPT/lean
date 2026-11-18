@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { selfPath } from '../exec/file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import { inlinePromiseStatementKind } from '../lower.mjs';
 // lean-ts lint, version 2: refuses any function outside the TypeScript subset (see langs/ts/subset.md).
 // Version 2 admits real idioms the translator can model: imports and module constants as externals,
@@ -35,7 +36,7 @@ import { broken } from '../break.mjs'; // the one --break convention (A6): LEAN_
 import { anyTypeFindings } from './any-type.mjs';
 // what a built-in call returns, from the library transition table (translate/library.json, its `result` fact, which lane B
 // checks on every run): `fresh` is a new object, `receiver` and `element-or-undefined` an object another name may reach
-const LIBRARY_RESULT = new Map(JSON.parse(fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), '../translate/library.json'), 'utf8')).operations.map((o) => [o.op, o.result]));
+const LIBRARY_RESULT = new Map(JSON.parse(fs.readFileSync(path.join(path.dirname(selfPath(import.meta.url)), '../translate/library.json'), 'utf8')).operations.map((o) => [o.op, o.result]));
 // the built-ins the table has no row for yet, by ECMA-262: a new array, record or iterator, or an object the caller may already hold
 const LIBRARY_RESULT_MORE = {
   'Array.prototype.flat': 'fresh', 'Array.prototype.flatMap': 'fresh', 'Array.prototype.toSpliced': 'fresh', 'Array.prototype.with': 'fresh',
@@ -2629,7 +2630,7 @@ export function agentReport(file, findings) {
   return lines.join('\n');
 }
 
-if (import.meta.url === `file://${process.argv[1]}` || path.resolve(process.argv[1] ?? '') === new URL(import.meta.url).pathname) {
+if (import.meta.url === `file://${process.argv[1]}` || path.resolve(process.argv[1] ?? '') === selfPath(import.meta.url)) {
   const args = process.argv.slice(2);
   // candidate-only admission is an execution reading, not admission to a proof
   if (args.includes('--candidate')) {
