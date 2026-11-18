@@ -20,6 +20,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
+import { guard } from './guard-state.mjs'; // (design/lib-outside-call.md)
+import { buildPlatformLib } from './fakes/web/platform.mjs';
 import crypto from 'node:crypto';
 import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
 import { cellsOf, cellMarks } from './cells.mjs'; // (lane hs-planted-reach) the program-set state of the unit's own module
@@ -1729,6 +1731,7 @@ function guardedCall(env, fn, ms) {
   if (!env.ctx) return fn();
   env.ctx.__leanCall = fn;
   const w = openWindow(env);
+  guard.depth++; // (design/lib-outside-call.md) a build of lean's own that this call reaches is not made here
   const t0 = Date.now(), u0 = cpuNow(), tr0 = runnerDebug ? env.trace?.length : undefined;
   // (lane m-speed, design/load-cpu-bound.md) vm's wall timeout is ms times the machine's load factor read at the call (at
   // an idle machine ms: a call that spins stops as soon as before); when it fires, the thread's CPU decides: at 0.9 of ms
@@ -1739,7 +1742,7 @@ function guardedCall(env, fn, ms) {
   const factor = cpuRule ? readLoadFactor() : null;
   try { const r = vm.runInContext('__leanCall()', env.ctx, { timeout: Math.max(1, cpuRule ? Math.round(ms * factor) : wallAllowance(ms)) }); if (cpuRule ? cpuSpentMs(u0) > ms : Date.now() - t0 > ms && cpuSpentMs(u0) > ms) { if (cpuRule) env.timeoutStop = { bound: 'call', ms, cpuMs: Math.round(cpuSpentMs(u0)) }; throw new CallTimeout(ms); } return r; } // past the bound both ways: a timeout, as on an idle machine
   catch (e) { if (e && e.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT') { if (cpuRule) { const c = cpuSpentMs(u0); env.timeoutStop = { bound: 'call', ms, cpuMs: Math.round(c), ...(c < 0.9 * ms ? { guard: true, wallMs: Date.now() - t0, loadFactor: Math.round(factor * 100) / 100 } : {}) }; } if (runnerDebug) debugSay(`call bound ${ms} ms: synchronous, wall ${Date.now() - t0} ms cpu ${Math.round(cpuSpentMs(u0))} ms; at ${stoppedAt(env)}; ${debugTrace(env, tr0)}`); throw new CallTimeout(ms); } throw e; }
-  finally { delete env.ctx.__leanCall; closeWindow(w); }
+  finally { guard.depth--; delete env.ctx.__leanCall; closeWindow(w); }
 }
 export { guardedCall }; // a PR-added test of a unit no parent holds runs under the same watchdog (new-tests.mjs)
 const callUnit = (env, fn) => { const w = openWindow(env); try { return fn(); } finally { closeWindow(w); } }; // an effect or a cleanup called directly: unit code, inside a window
@@ -3620,7 +3623,10 @@ async function runPairOnce(opts) {
     const d0 = boundNow();
     step('lane B', i); let sides = await mountSides(i);
     if (harnessAsk) return STOP;
-    let [oP, oC] = await observeBoth(sides, !treeDone);
+    guard.restartable++; let oP, oC; try { [oP, oC] = await observeBoth(sides, !treeDone); } finally { guard.restartable--; }
+    // (design/lib-outside-call.md) a call needed lean's lib checker before it was built: built now, outside any call, and the
+    // input runs once more on fresh environments; the first run's observation is dropped
+    if (guard.libWanted && !harnessAsk) { buildPlatformLib(); sides = await mountSides(i); if (!harnessAsk) [oP, oC] = await observeBoth(sides, !treeDone); }
     for (let x; !harnessAsk && (x = freeThrown(oP) ?? freeThrown(oC));) { runFree.add(x); sides = await mountSides(i); if (!harnessAsk) [oP, oC] = await observeBoth(sides, !treeDone); } // a name the host sets (sharedFreeReads): the input once more with it set
     drawCpu += boundNow() - d0; drawCount++; drawMax = Math.max(drawMax, boundNow() - d0); drawCost.set(i, Math.max(drawCost.get(i) ?? 0, boundNow() - d0)); // drawMax: the costliest input the draws ran (the gate past a witness, design/held-witness.md)
     if (harnessAsk) return STOP;
