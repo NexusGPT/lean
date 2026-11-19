@@ -13,7 +13,7 @@ import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'
 const here = path.dirname(fileURLToPath(import.meta.url)); const BREAK = process.argv.includes('--break');
 const breaks = BREAK ? ['built-output', 'kill-at', 'intake-named'] : [];
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-built-output-'));
-let failed = 0, all = 0;
+let failed = 0, all = 0; const groups = new Set(); // the process groups the test's runs lead
 const ok = (c, m) => { all++; if (!c) { failed++; console.log(`FAIL ${m}`); } };
 const git = (repo, args) => { const r = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_NAME: 'lean', GIT_AUTHOR_EMAIL: 'lean@localhost', GIT_COMMITTER_NAME: 'lean', GIT_COMMITTER_EMAIL: 'lean@localhost', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } }); if (r.status !== 0) throw new Error(r.stderr); return r.stdout.trim(); };
 // a bundle a minifier would write: n functions, joined on lines of about 2,000 characters
@@ -52,5 +52,24 @@ try {
   const named = (d.report?.rows ?? []).filter((x) => /the worker was in its [\w-]+ phase/.test(x.reason ?? ''));
   ok(named.length > 0, `(d) its rows name where the intake stood (${named.length} rows; e.g. ${String(named[0]?.reason ?? (d.report?.rows ?? [])[0]?.reason).slice(0, 160)})`);
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+// (lane m-test-orphans) no process this test started outlives it: a process whose command line names the test's folder
+// (pr.mjs, its ledger worker) or that sits in a process group the test made. Linux reads /proc; elsewhere ps
+const alive = () => {
+  const out = [];
+  if (fs.existsSync('/proc/self/stat')) {
+    for (const p of fs.readdirSync('/proc')) {
+      if (!/^\d+$/.test(p) || Number(p) === process.pid) continue;
+      let cmd = '', stat = ''; try { cmd = fs.readFileSync(`/proc/${p}/cmdline`, 'utf8'); stat = fs.readFileSync(`/proc/${p}/stat`, 'utf8'); } catch { continue; }
+      const f = stat.slice(stat.lastIndexOf(')') + 2).split(' '); if (f[0] === 'Z') continue; // a zombie holds no CPU and is its parent's to reap
+      if (cmd.includes(tmp) || groups.has(Number(f[2]))) out.push(`${p} ${cmd.replace(/\0/g, ' ').slice(0, 120)}`);
+    }
+  } else {
+    const r = spawnSync('ps', ['-A', '-o', 'pid=,pgid=,stat=,args='], { encoding: 'utf8', maxBuffer: 1 << 26 });
+    for (const l of (r.stdout ?? '').split('\n')) { const m = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(l); if (m && Number(m[1]) !== process.pid && !m[3].startsWith('Z') && (m[4].includes(tmp) || groups.has(Number(m[2])))) out.push(`${m[1]} ${m[4].slice(0, 120)}`); }
+  }
+  return out;
+};
+const left = alive();
+ok(left.length === 0, `no process the test started is alive at its end (${left.length}: ${left.slice(0, 3).join('; ')})`);
 if (failed) { console.log(`built-output: ${failed} of ${all} check(s) failed`); process.exit(1); }
 console.log(`built-output: ${all} checks pass`);
