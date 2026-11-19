@@ -8,6 +8,7 @@
 // command line's verdict guard does.
 import { runPairInProcess, crumbText, onCrumb, onHeld, absentOutsideReads, scrubEnv, takeAfterRunErrors } from './run.mjs';
 import { sendResult } from './reply.mjs';
+import { useTestGraph, takeTestGraph, testGraphStats } from './new-unit.mjs'; // (lane m-merge-lean, design/compiled-graph.md) the pair runs share the tests' graph
 scrubEnv(); // the platform's own additions (macOS: __CF_USER_TEXT_ENCODING) leave before any unit code loads
 
 absentOutsideReads(); // a path outside the trees this process may read does not exist for the run (run.mjs)
@@ -22,6 +23,7 @@ process.once('message', async (m) => {
   if (process.env.LEAN_WORKER_CRASH_TEST === 'rejection-before-run') { Promise.reject(new Error('the worker crash test: a rejection after the run')); await new Promise((r) => setTimeout(r, 50)); }
   onCrumb((c) => { if (!sent) process.send({ crumb: c }); });
   onHeld((h) => { if (!sent) process.send({ held: h }); }); // (lane m-speed, design/held-witness.md) what the run holds before an optional stage: a kill at the bound ends with it
+  useTestGraph(m.opts.testGraph); // the compiles of the tests' graph an earlier pair run of this parent made
   const result = await runPairInProcess(m.opts).catch((e) => ({ verdict: 'ASK', reason: `harness: ${crumbText()}: ${String(e && e.message || e).slice(0, 300)}` })); // an error that escapes the harness is ASK, never a crash
   // (design/worker-last-words.md) LEAN_WORKER_CRASH_TEST=late-rejection: a rejection nothing handles, after the run, as a
   // dangling promise of lean's own code makes one: the worker dies before its reply, for tests/worker-last-words.mjs
@@ -30,6 +32,7 @@ process.once('message', async (m) => {
   // the result names them: the unit keeps its verdict, its row says what escaped
   await new Promise((r) => setImmediate(r));
   const late = takeAfterRunErrors();
+  { const g = takeTestGraph(); if (!sent && (g.length || testGraphStats.taken)) process.send({ testGraph: g, testGraphStats: { ...testGraphStats } }); } // handed back before the verdict, never in it
   reply(late.length && result && typeof result === 'object' ? { ...result, bound: { ...(result.bound ?? {}), lateAfterRun: late } } : result);
 });
 process.on('beforeExit', () => { if (!sent) { process.channel?.ref(); reply({ verdict: 'ASK', reason: `harness: the run ended before a verdict; ${crumbText()}` }, true); } });
