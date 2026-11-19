@@ -29,6 +29,14 @@
 //                extension, as node's type stripping resolves no other). node:test and mocha load through node's own
 //                resolver (ERR_MODULE_NOT_FOUND on `./x`); a row without it (vitest, jest) resolves either form
 //                (environment.mjs wholeNames; the package's own tests decide over the row)
+//   freshProcess the runner starts each test FILE in a process of its own by default, so a test file's own top-level import
+//                of a module is that module's fresh load (exec/new-test.mjs writeModuleTest, its fresh-process form, for a
+//                runner with no module-reset call); `isolationOff`: the command flags that switch that isolation off. Only
+//                what the runner's own documentation says: node:test (Node's test runner docs, "Test runner execution
+//                model": with process isolation, the default, each matching file runs in its own child process;
+//                `--test-isolation=none`, before Node 23.6 `--experimental-test-isolation=none`, runs every file in the
+//                runner's one process). mocha runs every spec file in one process by its docs (serial mode; parallel
+//                mode reuses its workers), so it has no such column; nor do the browser runners (qunit, jasmine)
 // The order of the rows is the order the code meets them (a later row's globals override an earlier one's).
 export const RUNNER_TABLE = {
   vitest: {
@@ -41,7 +49,8 @@ export const RUNNER_TABLE = {
     mockObject: 'jest', mockApi: true, globalsModule: '@jest/globals', requireAfterMocks: true, mockFn: 'jest.fn()',
     actualModule: (spec) => `jest.requireActual(${spec})`, virtualMocks: true, globalObjectNames: true, linksByProperty: 'unless-esm-flag',
   },
-  'node:test': { skipFn: 'async (t) => {', skip: (note) => `t.skip(${note})`, builtinMock: true, mockFn: 'mock.fn()', plainRunner: true, loader: { bare: false, ts: 'own' } },
+  'node:test': { skipFn: 'async (t) => {', skip: (note) => `t.skip(${note})`, builtinMock: true, mockFn: 'mock.fn()', plainRunner: true, loader: { bare: false, ts: 'own' },
+    freshProcess: { isolationOff: ['--test-isolation=none', '--experimental-test-isolation=none'] } }, // (m-hard-ask, design/module-fresh-process.md)
   qunit: {
     packages: /^qunit$/, scriptWord: /(?<![\w@/-])qunit(?![\w-])/, pageScript: true,
     global: 'QUnit', blocks: { module: 'suite', test: 'test', only: 'test', skip: 'test', todo: 'test' },
