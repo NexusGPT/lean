@@ -23,7 +23,7 @@
 // inputs are known to take) is read from the head: the checkout's file for WORKTREE, else `git show <head>:.lean/values.json`.
 // Lane B draws its values first on every unit; the report names the file and its hash, each certificate carries the
 // hash, and the cache keys on it. Without a root file, each unit reads the nearest `.lean/values.json` above its file.
-import { closedSpawn } from './exec/closed-git.mjs'; // (m-go-kinds) lean's git in a checkout: the closed command
+import { closedSpawn, ownRepoSpawn } from './exec/closed-git.mjs'; // (m-go-kinds) lean's git in a checkout: the closed command
 import fs from 'node:fs';
 import { createRun, registerTask, startTask, commitArtifact, holdArtifact, atomicJSON, supervise, reconcileTasks, taskId, materializeSources } from './ci/supervise.mjs';
 import { budgetClock, groupOf } from './ci/group-clock.mjs';
@@ -179,8 +179,8 @@ export function unitKey({ parentText, candidateText, calleeSummaries, fileContex
 // or a folder inside some other repository that does not track this file) is 'unknown', named by the hash of its
 // sources, so a cached row is never reused across two different copies of lean
 function leanVersion() {
-  const tracked = closedSpawn(['-C', here, 'ls-files', '--error-unmatch', path.basename(fileURLToPath(import.meta.url))], { encoding: 'utf8', env: GIT_ENV });
-  const head = tracked.status === 0 ? closedSpawn(['-C', here, 'rev-parse', 'HEAD'], { encoding: 'utf8', env: GIT_ENV }) : null;
+  const tracked = ownRepoSpawn(here, ['ls-files', '--error-unmatch', path.basename(fileURLToPath(import.meta.url))], { encoding: 'utf8', env: GIT_ENV });
+  const head = tracked.status === 0 ? ownRepoSpawn(here, ['rev-parse', 'HEAD'], { encoding: 'utf8', env: GIT_ENV }) : null;
   if (head && head.status === 0) return head.stdout.trim();
   const files = []; const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) { const f = path.join(d, e.name); if (e.isDirectory()) { if (f !== path.join(here, 'tests')) walk(f); } else if (e.isFile()) files.push(f); } };
   walk(here);

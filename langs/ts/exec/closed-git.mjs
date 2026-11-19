@@ -19,3 +19,8 @@ export const closedEnv = (base = process.env) => ({ ...base, GIT_CONFIG_GLOBAL: 
   GIT_CONFIG_COUNT: '0', GIT_CONFIG_PARAMETERS: '', GIT_ASKPASS: '/bin/false', SSH_ASKPASS: '/bin/false', HOME: emptyDir(), XDG_CONFIG_HOME: emptyDir() });
 // spawnSync('git', args, options) with the closed settings before `args` and the closed environment over options.env
 export const closedSpawn = (args, options = {}) => spawnSync('git', [...closedArgs(), ...args], { ...options, env: closedEnv(options.env ?? process.env) });
+// (m-go-kinds) lean's OWN repository (its version and record head), never a checkout under check: the closed command
+// with safe.directory for that repository alone, in the command's scope. The secured install reads a lean copy owned by
+// root as the test user; the closed command drops the global configuration and with it any safe.directory entry
+const ownTop = (dir) => { for (let d = path.resolve(dir); ; d = path.dirname(d)) { if (fs.existsSync(path.join(d, '.git'))) return fs.realpathSync(d); if (path.dirname(d) === d) return path.resolve(dir); } };
+export const ownRepoSpawn = (dir, args, options = {}) => closedSpawn(['-c', `safe.directory=${ownTop(dir)}`, '-C', dir, ...args], options);

@@ -97,3 +97,17 @@ test("a populated gitlink folder runs no filter of its own under lean's git", as
   closedSpawn(['-C', outer, 'status', '--porcelain'], { encoding: 'utf8' });
   assert.equal(fs.existsSync(path.join(marks, 'clean-ran')), false, 'the gitlink folder ran its clean filter');
 });
+
+test("lean's own repository owned by another user: its head is read in the command's scope", async () => {
+  const own = path.join(work, 'ownrepo'); fs.mkdirSync(own);
+  spawnSync('git', ['-C', own, 'init', '-q']); fs.writeFileSync(path.join(own, 'f'), 'x');
+  spawnSync('git', ['-C', own, '-c', 'user.email=lean@local', '-c', 'user.name=lean', 'add', '-A']);
+  spawnSync('git', ['-C', own, '-c', 'user.email=lean@local', '-c', 'user.name=lean', 'commit', '-qm', 'x']);
+  const env = { ...process.env, GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' }; // git's own test switch: the repository is another user's
+  const m = await import('./closed-git.mjs');
+  const refused = m.closedSpawn(['-C', own, 'rev-parse', 'HEAD'], { encoding: 'utf8', env });
+  assert.notEqual(refused.status, 0, 'the control: the closed command refuses a repository of another owner');
+  assert.ok(m.ownRepoSpawn, "no command for lean's own repository");
+  const r = m.ownRepoSpawn(own, ['rev-parse', 'HEAD'], { encoding: 'utf8', env });
+  assert.equal(r.status, 0, r.stderr); assert.match(r.stdout.trim(), /^[0-9a-f]{40}$/);
+});
