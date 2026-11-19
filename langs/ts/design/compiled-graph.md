@@ -41,3 +41,23 @@ unit's whole result, timing aside, is equal with the switch off and on (tests/co
 ## Switch
 
 `LEAN_BREAK=compiled-graph`: each child compiles its graph itself, as before. Test: `tests/compiled-graph.mjs`.
+
+## The pair runs share the tests' graph (lane m-merge-lean, 19 Nov; tests/test-graph.mjs; LEAN_BREAK=test-graph)
+
+The walk above serves a new unit's child only. Lane B's observation (observed.mjs observeCalls, new-tests.mjs runTests)
+loads the PR's own test files through loadCandidate in each pair run's worker: the unit's run and each hunk pair's. A test
+config whose aliases, built from its own folder, map other workspace packages to their source makes that graph large. On
+cline#14206 updateLocalProvider, once 22ecb80295 reads such a config, it is 517 files, and each of the 5 workers compiled
+all of them again (2,277 compiles, 87 CPU s at load 18). There was no parent walk to read: the parent cannot resolve as
+the children do without reading the runner's aliases, which the walk above leaves out on purpose.
+
+So the graph is built by the children themselves. A worker hands back the compiles it made under a lookup:
+- keyed by this note's key, with the loader's options added (new-unit.mjs testKey);
+- each entry as the walk stores one (graphEntry).
+The parent (run.mjs runPair) keeps them and hands the file of them to the workers it forks after (opts.testGraph, read
+only, workerReads). A module of the same key is revived (graphRevive), not compiled. A facade and a probed file are never
+kept, as above.
+
+There is no walk: the file is written only once a worker has handed some back (run.mjs testGraphNow), so a unit whose
+observation loads no test file costs nothing. Workers that run at the same time share nothing; only the ones forked after
+a handed-back graph take from it.
