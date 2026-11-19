@@ -120,6 +120,9 @@ export function reconcileTasks(dir, failure = { state: 'lost-worker' }) {
   const expected = manifest.tasks.map(t => t.id);
   if (new Set(expected).size !== expected.length) throw new Error('duplicate task identity');
   const rows = [], tasks = [];
+  // (lane m-built-output, design/built-output.md) where a stopped worker's intake stood (pr.mjs noteProgress): named on the
+  // rows of the tasks it never began. LEAN_BREAK=intake-named: not named
+  let stood = ''; if (failure.state === 'timeout' && !broken('intake-named')) { try { const at = read(path.join(dir, 'progress.json')); stood = at?.phase && at.phase !== 'units' ? `; the worker was in its ${at.phase} phase${at.file ? `, reading ${at.file}` : ''}` : ''; } catch { stood = ''; } }
   for (const task of manifest.tasks) {
     let row, artifact, state = failure.state;
     const held = path.join(task.folder, 'held-row.json');
@@ -139,7 +142,7 @@ export function reconcileTasks(dir, failure = { state: 'lost-worker' }) {
       // flight at the stop (started, no receipt) was stopped (failed:timeout). Before, every unfinished task of a killed
       // worker read failed:timeout, the units it never began among them. LEAN_BREAK=hs-speed-unstarted: failed:<state>
       const unstarted = state === 'timeout' && failure.state === 'timeout' && !broken('hs-speed-unstarted') && attemptState(task) === 'planned';
-      row = { file: task.file, unit: task.unit, lines: task.lines, editIds: task.editIds ?? [], caller: task.caller ?? false, verdict: unstarted ? null : 'ASK', coverage: unstarted ? 'skipped:budget' : `failed:${state}`, reason: unstarted ? `not started: the worker was stopped${failure.reason ? ` (${failure.reason})` : ''}` : failure.reason && state === failure.state ? failure.reason : state, advice: [] };
+      row = { file: task.file, unit: task.unit, lines: task.lines, editIds: task.editIds ?? [], caller: task.caller ?? false, verdict: unstarted ? null : 'ASK', coverage: unstarted ? 'skipped:budget' : `failed:${state}`, reason: unstarted ? `not started: the worker was stopped${failure.reason ? ` (${failure.reason})` : ''}${stood}` : failure.reason && state === failure.state ? failure.reason : state, advice: [] };
       const output = path.join(task.folder, 'terminal-row.json'); atomicJSON(output, row);
       artifact = { path: output, sha256: hash(fs.readFileSync(output)) };
     }

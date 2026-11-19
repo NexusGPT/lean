@@ -6,6 +6,7 @@
 //
 //   node pr.mjs --repo <checkout> --base <ref> [--head <ref|WORKTREE>] [--preview] [--out report.md] [--json report.json]
 //               [--time-budget seconds] [--unit-budget n] [--unit-jobs n] [--unit-seconds s] [--reuse] [--fresh] [--cache-dir <dir>] [--runs-dir <dir>]
+//               [--kill-at seconds] (lane m-built-output: the second, on the budget's clock from pr.mjs's start, at which the caller kills the run)
 //               [--n 100] [--dafny-seconds 30] [--project <tsconfig>|--no-project] [--adapters scope.json] [--units path::unit,unit]
 //
 // `--units` checks only the listed changed units (and their callers), each `path::unit` or a bare name; the others get no row.
@@ -25,7 +26,8 @@
 // hash, and the cache keys on it. Without a root file, each unit reads the nearest `.lean/values.json` above its file.
 import fs from 'node:fs';
 import { createRun, registerTask, startTask, commitArtifact, holdArtifact, atomicJSON, supervise, reconcileTasks, taskId, materializeSources } from './ci/supervise.mjs';
-import { budgetClock, groupOf } from './ci/group-clock.mjs';
+import { budgetClock, groupOf, clockKind } from './ci/group-clock.mjs';
+const KILL_RESERVE = 30, KILL_RESERVE_PER_TASK = 0.03; // (lane m-built-output) seconds the run keeps before the caller's kill to stop its worker and write its report, and per task to reconcile
 import { buildChangeManifest, routeChanges, ledgerRows, ledgerMarkdown, sensitivePath, binaryBytes, DEFERRED_UNIT, ownHunksText } from './ci/ledger.mjs';
 import { broken } from './break.mjs'; import { RUNTIME_MESSAGES } from './exec/runtime-messages.mjs'; // (lane m-reach) the engine's own texts
 import { createRequire as createRequireForReal } from 'node:module';
@@ -148,7 +150,16 @@ function typedReadingApart(args) {
     return new Map(args.changes.map((c) => [c.rel, { equal: false, reason: why }]));
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
+// (lane m-built-output, design/built-output.md) the worker's progress: the phase it is in and the file it reads, written to
+// the run's folder (progress.json) at each step, so the rows of a run its supervisor stops name where the intake stood
+// (ci/supervise.mjs reconcileTasks). LEAN_BREAK=intake-named: no note, the rows as before
+let progressFile = null;
+export function noteProgress(at) {
+  if (!progressFile || broken('intake-named')) return;
+  try { fs.writeFileSync(progressFile, JSON.stringify(at)); } catch { /* a note never stops the run */ }
+}
 export function phase(name, inputs, fn) {
+  noteProgress({ phase: name });
   // (lane m-tail-proof, a measuring aid) LEAN_MEM_TRACE=<file>: each phase's end, with the process's memory and the parse registry
   if (process.env.LEAN_MEM_TRACE && !process.env.LEAN_PHASE_CLOCK) { const t = performance.now(); const note = () => { const m = process.memoryUsage(); fs.appendFileSync(process.env.LEAN_MEM_TRACE, JSON.stringify({ phase: name, ms: Math.round(performance.now() - t), s: Math.round(performance.now() / 1000), rss: m.rss, heapUsed: m.heapUsed, parses: parseStore(), ...livePrograms() }) + '\n'); }; let out; try { out = fn(); } catch (e) { note(); throw e; } if (out && typeof out.then === 'function') return out.finally(note); note(); return out; }
   if (!process.env.LEAN_PHASE_CLOCK) return fn();
@@ -796,6 +807,7 @@ function changedFiles(opts, temps, ledger) {
     const frame = ledger.files.find(f => f.file === rel);
     const entry = { file: rel, binary: frame.kind === 'binary' || (binary.has(rel) && !frame.nulText) }; // nulText: a source file git only guessed binary (ci/ledger.mjs)
     if (['submodule', 'symlink'].includes(frame.kind)) return entry;
+    if (frame.class === 'built-output') return { ...entry, built: true }; // (lane m-built-output) an artefact: not read, no units
     // (lane hs-components) a component the ledger compiled: its sides are the modules the repository's compiler emitted
     // (components.mjs), written beside the component as `<name><ext>`; a component the ledger could not compile, or one
     // that is test data, has no unit source
@@ -846,6 +858,7 @@ function changedFiles(opts, temps, ledger) {
   // a loader row by itself, and the others keep their reading (their lint, their cache key and their advice share it)
   const readings = pending.length ? phase('head-reading', pending.map(({ rel, text }) => [rel, hash(text)]), () => sharedReadings(pending.map(({ entry }) => entry.headFile), project)) : new Map();
   phase('lint', listed ? opts.units : null, () => { for (const { entry, rel, text, ranges } of pending) {
+    noteProgress({ phase: 'lint', file: rel }); // (lane m-built-output) what the worker reads, for a stopped run's rows
     const lap = process.env.LEAN_PHASE_CLOCK ? performance.now() : 0;
     try {
       const shared = readings.get(path.resolve(entry.headFile));
@@ -1243,6 +1256,19 @@ export async function prReport(opts) {
   // starts and its deadline is <ms> of wall, so the supervisor stops it with units finished, in flight and not begun
   const hang = /^hang-at:(.+):(\d+)$/.exec(process.env.LEAN_LEDGER_TEST_FAULT ?? '');
   if (hang) timeoutMs = Number(hang[2]);
+  // (lane m-built-output, design/built-output.md) --kill-at: the caller kills the run at that second of the budget's clock
+  // (the process group's CPU under LEAN_BUDGET_CLOCK=cpu, else the wall since pr.mjs began). The worker's deadline then
+  // falls a reserve before it (below), so the supervisor stops the worker and the run writes its rows and its report
+  // whatever phase the worker is in (a run killed in its intake by the caller left no report: set R's two bundle pull
+  // requests). LEAN_BREAK=kill-at: the deadline as before
+  if (opts.killAt != null && !broken('kill-at')) {
+    const cpuClock = clockKind('budget-clock-worker') === 'cpu';
+    // the reserve: KILL_RESERVE, and the reconciliation's own time, which grows with the tasks (measured: 6,000 tasks of a
+    // stopped run took 100 s of wall to reconcile and report, about 17 ms a task; 30 ms a task is kept)
+    const reserve = KILL_RESERVE + KILL_RESERVE_PER_TASK * taskMap.size;
+    const capMs = 1000 * (Number(opts.killAt) - reserve) - (cpuClock ? 0 : performance.now());
+    timeoutMs = Math.max(1000, Math.min(timeoutMs, capMs));
+  }
   let terminal;
   if ([...taskMap.values()].every(t => !t.lanes.length)) terminal = reconcileTasks(dir);
   else if (opts.preview) {
@@ -1295,6 +1321,7 @@ function repoRunRoot(repo) {
 async function ledgerWorker(optionsFile) {
   hostTasks.on = true; // (lane r3-ledger-late) this process holds the pull request's unit tasks
   const opts = JSON.parse(fs.readFileSync(optionsFile, 'utf8'));
+  if (opts._runDir) progressFile = path.join(opts._runDir, 'progress.json'); // (lane m-built-output) noteProgress
   opts.scope = new Set(opts.scope);
   const decidedFiles = new Set(opts.decidedFiles ?? []); // (design/file-run-equal.md) files the supervisor decided: no unit of them runs
   opts.decidedUnits = new Set(opts.decidedUnits ?? []); // and the units it decided in a file whose types unit the worker still reads
@@ -2065,7 +2092,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
   if (!base) { console.error('usage: pr.mjs --repo <checkout> --base <ref> [--head <ref|WORKTREE>] [--scope f,Class.m,file.ts:f] [--units path::unit,unit] [--preview] [--out report.md] [--json report.json]'); process.exit(2); }
   const scope = new Set(parseUnitList(opt('--scope', '') || ''));
   const units = a.includes('--units') ? parseUnitList(opt('--units', '') || '') : null;
-  const rows = await prReport({ repo, base, head, units, n: Number(opt('--n', 100)), dafnySeconds: Number(opt('--dafny-seconds', 30)), project: a.includes('--no-project') ? false : opt('--project', true), scope, timeBudget: budgetValue(opt('--time-budget', null), '--time-budget'), unitBudget: budgetValue(opt('--unit-budget', null), '--unit-budget', true), unitJobs: opt('--unit-jobs', null) ?? undefined, unitSeconds: opt('--unit-seconds', null) ?? undefined, reuse: !a.includes('--fresh'), fresh: a.includes('--fresh'), cacheDir: opt('--cache-dir', null) ?? undefined, runsDir: opt('--runs-dir', null) ?? undefined, filesRoot: opt('--files-root', null), preview: a.includes('--preview'), adapters: opt('--adapters') ? JSON.parse(fs.readFileSync(opt('--adapters'), 'utf8')).adapters ?? null : null });
+  const rows = await prReport({ repo, base, head, units, killAt: budgetValue(opt('--kill-at', null), '--kill-at'), n: Number(opt('--n', 100)), dafnySeconds: Number(opt('--dafny-seconds', 30)), project: a.includes('--no-project') ? false : opt('--project', true), scope, timeBudget: budgetValue(opt('--time-budget', null), '--time-budget'), unitBudget: budgetValue(opt('--unit-budget', null), '--unit-budget', true), unitJobs: opt('--unit-jobs', null) ?? undefined, unitSeconds: opt('--unit-seconds', null) ?? undefined, reuse: !a.includes('--fresh'), fresh: a.includes('--fresh'), cacheDir: opt('--cache-dir', null) ?? undefined, runsDir: opt('--runs-dir', null) ?? undefined, filesRoot: opt('--files-root', null), preview: a.includes('--preview'), adapters: opt('--adapters') ? JSON.parse(fs.readFileSync(opt('--adapters'), 'utf8')).adapters ?? null : null });
   if (opt('--json')) atomicJSON(opt('--json'), a.includes('--preview') ? rows : reportJSON(rows));
   const md = a.includes('--preview') ? intakeMarkdown(rows) : reportMarkdown(rows, base, head);
   if (opt('--out')) { fs.writeFileSync(opt('--out'), md); console.log(`${rows.length} function(s) -> ${opt('--out')}`); } else console.log(md);
