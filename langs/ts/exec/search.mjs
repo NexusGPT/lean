@@ -1848,6 +1848,52 @@ function changesRead(inputs, params, defs, lits, { maxDepth = 5, aware = true, l
   // found inert on the draws, before the way was open, is not inert for a meet. LEAN_BREAK=bit-tests: none
   const bitLeaves = aware && !broken('bit-tests') ? (lits.near?.bits ?? []) : [];
   const bitMoves = (v, s, at) => { if (!bitLeaves.length || (v !== null && typeof v === 'object' && !isHandle(v))) return; for (const t of bitLeaves) if ((t.param !== undefined && at.length === 1 && at[0] === t.param) || (t.key !== undefined && at.length > 1 && at.at(-1) === t.key)) for (const x of BIT_VALUES) if (!Object.is(v, x) && fits(s, x, defs)) out.push({ at, op: 'set', value: x, tier: MEET_TIER, meet: true, bits: true }); };
+  // (lane r3-leaf-values, design/leaf-member-switch.md) a union of records told apart by a tag: a key every record
+  // option declares as a literal, no literal in two options (`{ kind: 'None' } | { kind: 'RefValue'; loc?: ... }`). A
+  // value's own option is the one its tag names; a change may move the value to another option (a member switch): the
+  // record of that option, its tag set, the fields both options declare kept, each other required field given its
+  // first value, and only for a tag literal of the unit (a target condition's first). Without it a tag leaf takes only
+  // its own option's literal (leafValues), and a value that fits no option is walked as the FIRST option, so the only
+  // tag the search ever set was that option's. LEAN_BREAK=leaf-member-switch: none of this, as before
+  const switching = aware && !broken('leaf-member-switch');
+  const nearStrings = new Set(lits.near?.strings ?? []), unitStrings = new Set(lits.strings ?? []);
+  const tagOf = (opts) => {
+    const recs = opts.filter((o) => o && o.kind === 'record' && o.fields);
+    if (recs.length < 2) return null;
+    for (const key of Object.keys(recs[0].fields)) {
+      const byValue = new Map(); let ok = true;
+      for (const r of recs) {
+        const f = r.fields[key], ls = f && !f.optional && f.spec?.kind === 'literal' ? f.spec.values : null;
+        if (!ls || !ls.length || ls.some((x) => typeof x !== 'string' || byValue.has(x))) { ok = false; break; }
+        for (const x of ls) byValue.set(x, r);
+      }
+      if (ok) return { key, byValue };
+    }
+    return null;
+  };
+  const tierOfTag = (x) => (nearStrings.has(x) ? 0 : unitStrings.has(x) ? 1 : null);
+  // the record of option o for value v: the fields o declares that v holds and lean can copy, o's tag, each other
+  // required field its first value (elementOf); null when a required field has none
+  const switchedTo = (v, o, key, x) => {
+    const r = {};
+    for (const [k, f] of Object.entries(o.fields)) {
+      if (k === key) { r[k] = x; continue; }
+      if (isPlain(v) && Object.hasOwn(v, k)) { try { r[k] = copyOf(v[k]); continue; } catch { /* a function or a fake: drawn below */ } }
+      if (f.optional) continue;
+      const e = elementOf(f.spec); if (!e) return null; r[k] = e.value;
+    }
+    return r;
+  };
+  const memberSwitches = (v, s, at) => {
+    if (!switching || !isPlain(v)) return;
+    const opts = optionsOf(s, defs), tag = tagOf(opts); if (!tag) return;
+    for (const [x, o] of tag.byValue) {
+      if (Object.is(v[tag.key], x)) continue;
+      const tier = tierOfTag(x); if (tier === null) continue;
+      const r = switchedTo(v, o, tag.key, x);
+      if (r && fits(s, r, defs)) out.push({ at, op: 'set', value: r, tier, switched: true });
+    }
+  };
   const walk = (v, s, at, d, optional = false) => {
     if (d > maxDepth) return;
     note(at, v, s);
@@ -1885,7 +1931,9 @@ function changesRead(inputs, params, defs, lits, { maxDepth = 5, aware = true, l
       return;
     }
     if (!isPlain(v)) return;
-    const rec = opts.find((o) => o.kind === 'record' && fits(o, v, defs)) ?? opts.find((o) => o.kind === 'record');
+    const tagged = switching ? tagOf(opts) : null, own = tagged && typeof v[tagged.key] === 'string' ? tagged.byValue.get(v[tagged.key]) ?? null : null; // (lane r3-leaf-values) the option the value's tag names, when it fits none
+    const rec = opts.find((o) => o.kind === 'record' && fits(o, v, defs)) ?? own ?? opts.find((o) => o.kind === 'record');
+    memberSwitches(v, s, at);
     // (lane hs-guard-shapes) a key a target condition tests the object for owning (unitBranches `owns`): held, the
     // object loses it; absent, it takes it, holding the first value its declared field admits, else `true` (the test
     // reads no value), in the meets' tier
@@ -1925,6 +1973,18 @@ function changesRead(inputs, params, defs, lits, { maxDepth = 5, aware = true, l
   };
   params.forEach((p, i) => { if (i < inputs.length) walk(inputs[i], p.spec, [i], 0, p.optional); else { propose([i], undefined, p.spec, true); if (i === inputs.length) drawnHandle([i], p.spec); } }); // (lane hs-search-depth) an omitted parameter right after the given ones: a handle too
   for (const c of pairedChanges(pairs, keyed, defs)) out.push(c);
+  // (lane r3-leaf-values) a joint switch: the parameters whose declared type is a union of records with the same tag key,
+  // moved at once to the option a tag literal of a target condition names (`a.kind !== b.kind` returns early, then
+  // `case 'RefValue'`: one switch at a time leaves the tags unequal), in tier 0
+  if (switching) {
+    const tagged = params.map((p, i) => { const opts = i < inputs.length ? optionsOf(p.spec, defs) : []; const tag = tagOf(opts); return tag && isPlain(inputs[i]) ? { i, tag, s: p.spec } : null; }).filter(Boolean);
+    for (const x of nearStrings) {
+      const moved = tagged.filter((t) => t.tag.byValue.has(x) && !Object.is(inputs[t.i][t.tag.key], x)).map((t) => ({ t, r: switchedTo(inputs[t.i], t.tag.byValue.get(x), t.tag.key, x) })).filter(({ t, r }) => r && fits(t.s, r, defs));
+      if (moved.length < 2 || moved.length !== tagged.filter((t) => t.tag.key === moved[0].t.tag.key && t.tag.byValue.has(x)).length) continue;
+      const [first, ...rest] = moved;
+      out.push({ at: [first.t.i], op: 'set', value: first.r, also: rest.map(({ t, r }) => ({ at: [t.i], op: 'set', value: r })), tier: 0, switched: true, joint: true });
+    }
+  }
   // (lane hs-proposal-reach, design/hs-proposal-reach.md) a read site's proposals (hunk-proposals.mjs readSite) at the
   // places the run's reads of it took: a world change there (fake.mjs edited; a drive's argument place, run.mjs
   // driveEdits), READ_PLACES places per read at most; a value that is a list's length needs the list, none
