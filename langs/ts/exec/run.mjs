@@ -1363,7 +1363,7 @@ export function sandbox(env, root) {
     requestAnimationFrame: (fn) => env.arm('frame', fn, 16), requestIdleCallback: (fn) => env.arm('idle', fn, 1),
     clearTimeout: (id) => env.clearTimer(timerId(id), 'clearTimeout'), clearInterval: (id) => env.clearTimer(timerId(id), 'clearInterval'), clearImmediate: (id) => env.clearTimer(timerId(id), 'clearImmediate'), cancelAnimationFrame: (id) => env.clearTimer(id, 'cancelAnimationFrame'), cancelIdleCallback: (id) => env.clearTimer(id, 'cancelIdleCallback'), queueMicrotask: (fn) => Promise.resolve().then(fn),
     Math: Object.assign(Object.create(Math), { random: () => { const v = env.rng(); if (env.answers && !env.loading && !broken('new-test-world')) env.answers.push({ op: 'call', path: 'Math.random', args: [], shown: { returns: v } }); return v; } }), // (lane w9al) the draw is entered among the world's answers (fake.mjs answerOf), never on the trace
-    Buffer, JSON, Object, Array, String, Number, Boolean, Map, Set, WeakMap, WeakSet, Symbol, Promise, RegExp,
+    Buffer: bufferDoors(env), JSON, Object, Array, String, Number, Boolean, Map, Set, WeakMap, WeakSet, Symbol, Promise, RegExp,
     Error: programConstructor(Error), TypeError: programConstructor(TypeError), RangeError: programConstructor(RangeError), SyntaxError: programConstructor(SyntaxError), ReferenceError: programConstructor(ReferenceError), EvalError: programConstructor(EvalError), URIError: programConstructor(URIError), AggregateError: programConstructor(AggregateError), // an error the unit makes is program-built (fake.mjs programConstructor); one the engine raises is observed by its class alone
     parseInt, parseFloat, isNaN, isFinite, encodeURIComponent, decodeURIComponent, encodeURI, decodeURI, URL, URLSearchParams, TextEncoder, TextDecoder, BigInt, Reflect: metadataReflect(env), Proxy, structuredClone,
     globalThis: null, crypto: env.module('crypto'), performance: fakePerformance, React: react,
@@ -2641,6 +2641,20 @@ export function workerSandbox(opts) {
   if (applied.spawn?.allow.length) flags.push('--allow-child-process');
   return { flags, spawn: applied.spawn, entry: loaded.source.kind === 'commit' ? (spawned = []) => ({ list: loaded.source, process_list: loaded.list.process_list, refused: [...applied.refused, ...spawned] }) : null };
 }
+// (lane m-host-module-witness, design/zero-fill-memory.md) Memory a program did not write reads the same on both sides
+// and on every run: every process lean starts to run unit code starts with Node's --zero-fill-buffers, so Buffer.allocUnsafe,
+// Buffer.allocUnsafeSlow and the slices of Node's buffer pool read zeros, as a fresh page does (Node fills the
+// allocation, whatever door hands it out: the global Buffer, the `buffer` module, a pool slice). A typed array or an
+// ArrayBuffer is zero-filled by the language already. A stored witness (nodejs#65888 readFileSync) was the contents of
+// such a buffer passed into a traced call; the witness control drops it as noise and drops a true alloc-against-
+// allocUnsafe difference with it. LEAN_BREAK=zero-fill-memory: unwritten memory as Node hands it, as before
+export const memoryFlags = () => (broken('zero-fill-memory') ? [] : ['--zero-fill-buffers']);
+// the doors to unwritten memory, kept visible: a call to one is a request of the side's trace (`global:Buffer.<door>`,
+// its arguments), so an old side that zero-fills (Buffer.alloc) and a new side that takes unwritten memory differ by
+// that request once both read zeros. The global Buffer of lean's sandbox; the `buffer` module of the platform keeps
+// the zero fill and not the request
+const UNSAFE_DOORS = new Set(['allocUnsafe', 'allocUnsafeSlow']);
+export const bufferDoors = (env) => (broken('zero-fill-memory') ? Buffer : new Proxy(Buffer, { get(t, p, r) { const v = Reflect.get(t, p, r); return UNSAFE_DOORS.has(p) && typeof v === 'function' ? (...a) => { env.record('call', `global:Buffer.${p}`, a); return v.apply(t, a); } : v; } }));
 export const workerFlags = (opts) => workerFlagsFrom(workerSandbox(opts).flags);
 export function workerFlagsFrom(flags) {
   // the worker's heap: its share of the machine when the process that runs units in parallel states one
@@ -2652,7 +2666,7 @@ export function workerFlagsFrom(flags) {
   // harness's bound. An exhausted heap still aborts the process and loses the unit (ASK: the worker exited).
   const fromEnv = Number(process.env.LEAN_WORKER_HEAP_MB);
   const heapMb = fromEnv > 0 ? Math.floor(fromEnv) : Math.max(4096, Math.floor(os.totalmem() / 4 / 1048576));
-  return [...process.execArgv.filter((x) => !/^--(permission|allow-|max-old-space-size)/.test(x)), `--max-old-space-size=${heapMb}`, ...(runnerDebug && flags.includes('--permission') ? ['--allow-inspector', '--allow-worker'] : []), ...flags]; // (runner debug) the child profiles itself (runnerProfile)
+  return [...process.execArgv.filter((x) => !/^--(permission|allow-|max-old-space-size)/.test(x)), `--max-old-space-size=${heapMb}`, ...memoryFlags(), ...(runnerDebug && flags.includes('--permission') ? ['--allow-inspector', '--allow-worker'] : []), ...flags]; // (runner debug) the child profiles itself (runnerProfile)
 }
 // (design/worker-last-words.md) a dead worker's last words: from the last line that names an error (lean's own `lean: ...`
 // line, Node's `FATAL ERROR`, an `Error:`), at most 4 lines and 500 characters; the last 3 lines when none names one
