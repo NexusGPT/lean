@@ -1088,7 +1088,8 @@ function projectAliases(cfg) {
   let out = [];
   try {
     const read = ts.readConfigFile(cfg, ts.sys.readFile);
-    const o = read.config ? ts.parseJsonConfigFileContent(read.config, ts.sys, path.dirname(cfg), undefined, cfg).options : {};
+    // (the lead) only the options are read: the host lists no file, so no walk of the project's folder is made
+    const o = read.config ? ts.parseJsonConfigFileContent(read.config, { ...ts.sys, readDirectory: () => [] }, path.dirname(cfg), undefined, cfg).options : {};
     const base = o.pathsBasePath ?? o.baseUrl ?? path.dirname(cfg);
     const esc = (x) => x.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
     for (const [k, vs] of Object.entries(o.paths ?? {})) {
