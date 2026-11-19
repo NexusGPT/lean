@@ -27,3 +27,18 @@
 - One pr.mjs run of a two-commit repository: no lowering entry under the cache home, and no lean-* folder left in
   TMPDIR.
 - On b188cba465, 4 of 6 checks fail.
+
+## Two checks at once (lane m-tail-proof, 19 Nov)
+pr.mjs runs up to `--unit-jobs` check() calls at once in one process: its unit pool, pr.mjs line 1839, where each
+runner awaits check(). aead55c9b1 kept lane A's folders in ONE set for the module (check.mjs `madeTmp`). Each call's
+`finally` removed every folder in that set, so the first call to return also removed the folder of a call still
+waiting on its doubles reading or on Dafny. That call then read its folder again, and failed.
+tests/temp-race.mjs runs two calls at once in one process, the second started once the first has made its folder.
+- On d02a02b57f it fails by assertion: one call's verdict is `threw ENOENT … lean-check-…/theorem.dfy` where alone it
+  is PASS-bounded, and its folder is removed by the other call, about half a second before its own return.
+- Now the set is the CALL's: check() makes it and hands it to checkUnit, which adds the folders it makes. A nested call
+  (an enclosing unit's) is a call of its own, with its own set. Each call removes only its own folders; none is left.
+- The same shape, process-wide state set and removed per call, is pr.mjs prReport's LEAN_CACHE_DIR (pr.mjs lines
+  1214 to 1216). No caller runs two prReport calls at once today (the CLI, convert.mjs prove, the ci and exec tests all
+  await them one after the other). A caller that did would share the first call's lowering folder and lose it at that
+  call's end.
