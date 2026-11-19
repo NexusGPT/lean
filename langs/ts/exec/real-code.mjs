@@ -22,7 +22,7 @@ import { isBuiltin } from 'node:module';
 import { broken } from '../break.mjs';
 import { ts, resolveFrom, fileProjectOptions, workspacePaths } from '../common.mjs';
 import { repositoryModule } from './repo-map.mjs';
-import { environmentOf, aliasTarget as configAlias } from './environment.mjs';
+import { environmentOf, aliasFor as configAlias } from './environment.mjs';
 import { projectConfigOf } from '../project-config.mjs';
 
 const SOURCE = ['.ts', '.tsx', '.mts', '.cts'], CODE = ['.js', '.mjs', '.cjs', '.jsx'];
@@ -101,7 +101,7 @@ export function realCodeOf(spec, fromAbs, { reading, root = null } = {}) {
   // `paths` as its file writes them (lean's reading adds workspace paths of its own to the program's options: those are
   // not the repository's map, and the workspace step below reads the same packages by their manifests)
   let mapped = null;
-  try { mapped = spec.startsWith('#') ? repositoryModule(fromAbs, spec, inside, r) : (r ? configAlias(r, spec) : null) ?? ownPaths(fromAbs, spec); } catch { mapped = null; }
+  try { mapped = spec.startsWith('#') ? repositoryModule(fromAbs, spec, inside, r) : (r ? configAlias(r, spec, fromAbs) : null) ?? ownPaths(fromAbs, spec); } catch { mapped = null; }
   if (mapped?.file && inside(mapped.file)) { const c = codeOf(mapped.file); if (c && inside(c.file)) return { file: c.file, via: 'runner-map', declared: false }; }
   if (mapped?.reason) return { fake: true, reason: mapped.reason };
   const name = packageName(spec), declared = declaredAbove(fromAbs, name);

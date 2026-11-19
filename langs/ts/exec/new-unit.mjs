@@ -63,7 +63,7 @@ function evaluateBounded(mod, ms) {
   if (spent > ms) throw new BudgetError(`the load passed its CPU bound of ${ms} ms (${Math.round(spent)} ms of CPU)`);
   return p;
 }
-import { aliasTarget as configAlias, environmentRow, hostObjects, readsAs } from './environment.mjs'; // (lane w9cy) the environment the repository's own tests run in, read off its test configuration
+import { aliasFor as configAlias, environmentRow, hostObjects, readsAs } from './environment.mjs'; // (lane w9cy) the environment the repository's own tests run in, read off its test configuration
 import { asRunnerReads, noteGuards, notedGuards, resetNoted } from './entry-guard.mjs'; // (lane w9dl) the run-as-main guards of a module, read as the runner reads them
 import { statementMarks } from '../patch.mjs'; // (lane hs-writer-marks) the statement marks lane B's loader gives every file (run.mjs compileWithSites)
 import { noteSource } from './called.mjs';
@@ -308,7 +308,7 @@ function linkedSource(from, file) {
   }
 }
 function resolveModule(specifier, from, options) {
-  const aliased = activeReading ? configAlias(activeReading, specifier) : null;
+  const aliased = activeReading ? configAlias(activeReading, specifier, from) : null; // (lane m-world-restate-alias) by the importing file
   if (aliased?.file) return { file: aliased.file };
   // (lane w9dq) a virtual sibling (setVirtual: a mutant, the exported copy the self-check imports) resolves as a file beside
   // the candidate would: by its path, or its path with a source extension (the runner model's test imports it by name)

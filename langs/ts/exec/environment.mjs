@@ -1069,6 +1069,46 @@ export function aliasTarget(reading, spec) {
   }
   return null;
 }
+// (lane m-world-restate-alias, design/alias-by-importer.md) an alias is resolved by the file that imports it. A file of the
+// reading's own project (its nearest tsconfig is the one nearest the reading's package folder, or no tsconfig is above
+// it) takes the reading's aliases, the test configuration's, as before. A file of another project (a workspace
+// package's source the run reads) takes its own project's `paths` first: its nearest tsconfig with its extends chain as
+// the compiler reads it (ts.parseJsonConfigFileContent), each key an alias to its first target from the options' paths
+// base, kept only where that target lies inside the project's own folder (its own internal alias, `@/*` -> ./src/*,
+// which its own build resolves); a specifier none of them maps, an alias onto another package included, takes the
+// reading's aliases (the runner applies its aliases to every file it transforms: cline#13799's vscode test
+// configuration sends `@cline/core` and `zod` to stubs, which the sdk packages' tsconfig would send to their source). n8n#42216: a file of packages/core imports `@/constants`, core's src/constants.ts by core's tsconfig; the
+// cli unit's test configuration sent it to the cli's src/constants.ts, and the real attempt's load stopped at
+// "does not provide an export named 'PLACEHOLDER_EMPTY_EXECUTION_ID'" (8 units of 22, out/load-real-package.md).
+// LEAN_BREAK=alias-by-importer: the reading's aliases for every importing file, as before
+const projectAliasesOf = new Map(), nearestConfig = new Map();
+const configAbove = (dir) => { if (!nearestConfig.has(dir)) { let c = null; try { c = ts.findConfigFile(dir, ts.sys.fileExists, 'tsconfig.json') ?? null; } catch { c = null; } nearestConfig.set(dir, c ? path.resolve(c) : null); } return nearestConfig.get(dir); };
+function projectAliases(cfg) {
+  if (projectAliasesOf.has(cfg)) return projectAliasesOf.get(cfg);
+  let out = [];
+  try {
+    const read = ts.readConfigFile(cfg, ts.sys.readFile);
+    const o = read.config ? ts.parseJsonConfigFileContent(read.config, ts.sys, path.dirname(cfg), undefined, cfg).options : {};
+    const base = o.pathsBasePath ?? o.baseUrl ?? path.dirname(cfg);
+    const esc = (x) => x.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+    for (const [k, vs] of Object.entries(o.paths ?? {})) {
+      const t = Array.isArray(vs) ? vs.find((v) => typeof v === 'string') : null; if (!t) continue;
+      const i = k.indexOf('*');
+      const target = path.resolve(base, i < 0 ? t : t.replace('*', '$1')), rel = path.relative(path.dirname(cfg), target);
+      if (!broken('alias-own-target') && (rel.startsWith('..') || path.isAbsolute(rel))) continue; // an alias onto another package: the runner's. LEAN_BREAK=alias-own-target: every paths key, as the first rule
+      out.push({ key: i < 0 ? `^${esc(k)}$` : `^${esc(k.slice(0, i))}(.*)${esc(k.slice(i + 1))}$`, regex: true, target, from: `${path.relative(process.cwd(), cfg) || cfg} paths` });
+    }
+    out.sort((a, b) => b.key.length - a.key.length); // the compiler's longest prefix first
+  } catch { out = []; }
+  projectAliasesOf.set(cfg, out);
+  return out;
+}
+export function aliasFor(reading, spec, fromAbs) {
+  if (!reading || broken('alias-by-importer') || !fromAbs || !reading.dir) return aliasTarget(reading, spec);
+  const own = configAbove(path.dirname(path.resolve(fromAbs)));
+  if (!own || own === configAbove(path.resolve(reading.dir))) return aliasTarget(reading, spec);
+  return aliasTarget({ aliases: projectAliases(own), config: own }, spec) ?? aliasTarget(reading, spec);
+}
 // the row a record carries (`bound.environment`): the reading in brief, plus what the sandbox did with it
 export function environmentRow(reading, did = {}) {
   if (!reading || broken('w9cy-environment-record')) return null;
