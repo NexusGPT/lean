@@ -1074,8 +1074,10 @@ export function aliasTarget(reading, spec) {
 // it) takes the reading's aliases, the test configuration's, as before. A file of another project (a workspace
 // package's source the run reads) takes its own project's `paths` first: its nearest tsconfig with its extends chain as
 // the compiler reads it (ts.parseJsonConfigFileContent), each key an alias to its first target from the options' paths
-// base; a specifier none of them maps takes the reading's aliases (the runner applies its aliases to every file it
-// transforms). n8n#42216: a file of packages/core imports `@/constants`, core's src/constants.ts by core's tsconfig; the
+// base, kept only where that target lies inside the project's own folder (its own internal alias, `@/*` -> ./src/*,
+// which its own build resolves); a specifier none of them maps, an alias onto another package included, takes the
+// reading's aliases (the runner applies its aliases to every file it transforms: cline#13799's vscode test
+// configuration sends `@cline/core` and `zod` to stubs, which the sdk packages' tsconfig would send to their source). n8n#42216: a file of packages/core imports `@/constants`, core's src/constants.ts by core's tsconfig; the
 // cli unit's test configuration sent it to the cli's src/constants.ts, and the real attempt's load stopped at
 // "does not provide an export named 'PLACEHOLDER_EMPTY_EXECUTION_ID'" (8 units of 22, out/load-real-package.md).
 // LEAN_BREAK=alias-by-importer: the reading's aliases for every importing file, as before
@@ -1092,7 +1094,9 @@ function projectAliases(cfg) {
     for (const [k, vs] of Object.entries(o.paths ?? {})) {
       const t = Array.isArray(vs) ? vs.find((v) => typeof v === 'string') : null; if (!t) continue;
       const i = k.indexOf('*');
-      out.push({ key: i < 0 ? `^${esc(k)}$` : `^${esc(k.slice(0, i))}(.*)${esc(k.slice(i + 1))}$`, regex: true, target: path.resolve(base, i < 0 ? t : t.replace('*', '$1')), from: `${path.relative(process.cwd(), cfg) || cfg} paths` });
+      const target = path.resolve(base, i < 0 ? t : t.replace('*', '$1')), rel = path.relative(path.dirname(cfg), target);
+      if (!broken('alias-own-target') && (rel.startsWith('..') || path.isAbsolute(rel))) continue; // an alias onto another package: the runner's. LEAN_BREAK=alias-own-target: every paths key, as the first rule
+      out.push({ key: i < 0 ? `^${esc(k)}$` : `^${esc(k.slice(0, i))}(.*)${esc(k.slice(i + 1))}$`, regex: true, target, from: `${path.relative(process.cwd(), cfg) || cfg} paths` });
     }
     out.sort((a, b) => b.key.length - a.key.length); // the compiler's longest prefix first
   } catch { out = []; }

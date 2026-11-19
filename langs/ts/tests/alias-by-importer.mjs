@@ -8,6 +8,7 @@
 //   2 a's file:  '@/constants' -> a/src/constants.ts              (the control: the unit's own alias still holds)
 //   3 b's file:  '@test/x'     -> a's test-config alias          (b's tsconfig names no '@test': the run's alias holds)
 //   4 a file with no tsconfig above it, outside a: the reading's aliases, as before (said, not changed)
+//   6 b's file:  'c' (b's tsconfig maps it onto package c's source; a's test configuration onto a stub) -> the stub
 //   node tests/alias-by-importer.mjs                every check passes
 //   node tests/alias-by-importer.mjs --break        LEAN_BREAK=alias-by-importer: red, exit 1
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
@@ -25,10 +26,13 @@ try {
   w('pnpm-workspace.yaml', "packages:\n  - 'packages/*'\n");
   for (const p of ['a', 'b']) {
     w(`packages/${p}/package.json`, JSON.stringify({ name: p, version: '1.0.0', main: 'dist/index.js', scripts: p === 'a' ? { test: 'vitest' } : {}, devDependencies: p === 'a' ? { vitest: '*' } : {} }));
-    w(`packages/${p}/tsconfig.json`, JSON.stringify({ compilerOptions: { baseUrl: '.', paths: { '@/*': ['./src/*'] }, outDir: 'dist', rootDir: 'src' } }));
+    w(`packages/${p}/tsconfig.json`, JSON.stringify({ compilerOptions: { baseUrl: '.', paths: { '@/*': ['./src/*'], ...(p === 'b' ? { c: ['../c/src/index.ts'] } : {}) }, outDir: 'dist', rootDir: 'src' } }));
     w(`packages/${p}/src/constants.ts`, `export const OWNER = '${p}';\n`);
   }
-  w('packages/a/vitest.config.mjs', "import path from 'node:path';\nexport default { resolve: { alias: { '@test': path.resolve(__dirname, 'test'), '@': path.resolve(__dirname, 'src') } }, test: {} };\n");
+  w('packages/a/vitest.config.mjs', "import path from 'node:path';\nexport default { resolve: { alias: { '@test': path.resolve(__dirname, 'test'), c: path.resolve(__dirname, 'test/c-stub.ts'), '@': path.resolve(__dirname, 'src') } }, test: {} };\n");
+  w('packages/a/test/c-stub.ts', 'export const stub = true;\n');
+  w('packages/c/package.json', JSON.stringify({ name: 'c', version: '1.0.0', main: 'dist/index.js' }));
+  w('packages/c/src/index.ts', 'export const real = true;\n');
   w('packages/a/test/x.ts', 'export const x = 1;\n');
   const unit = w('packages/a/src/unit.ts', "import { OWNER } from '@/constants';\nimport { fromB } from 'b';\nexport const both = () => OWNER + fromB();\n");
   const bFile = w('packages/b/src/index.ts', "import { OWNER } from '@/constants';\nexport const fromB = () => OWNER;\n");
@@ -47,7 +51,9 @@ try {
     ok(r4?.file && path.resolve(r4.file) === aConst, `4 a file with no tsconfig above it takes the reading's aliases, as before (got ${r4?.file ?? JSON.stringify(r4)})`);
     const r5 = env.aliasFor(reading, '@/constants', bFile);
     ok(r5?.file && path.resolve(r5.file) === bConst, `5 aliasFor, the one place: b's '@/constants' reaches b's file (got ${r5?.file ?? JSON.stringify(r5)})`);
-  } else ok(false, '4-5 exec/environment.mjs exports no aliasFor');
+    const r6 = env.aliasFor(reading, 'c', bFile);
+    ok(r6?.file && path.resolve(r6.file) === path.join(top, 'packages/a/test/c-stub.ts'), `6 b's 'c', an alias onto another package, takes the runner's stand-in (got ${r6?.file ?? JSON.stringify(r6)})`);
+  } else ok(false, '4-6 exec/environment.mjs exports no aliasFor');
 } finally { fs.rmSync(top, { recursive: true, force: true }); }
 console.log(`${all - failed} of ${all} checks pass`);
 process.exit(failed ? 1 : 0);
