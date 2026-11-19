@@ -100,7 +100,7 @@ import { recordedOption } from './exec/recorded.mjs'; // (lane m-hard-survivors,
 import { certifyCorrespondence } from './rungs.mjs';
 import { lintFile } from './lint/lint.mjs';
 import { formatOp } from './patch.mjs';
-import { runPair, setUnitSeconds, UNIT_SECONDS, useUnitSlot, unitSecondsValue, hostTasks, takeTaskErrors } from './exec/run.mjs';
+import { runPair, setUnitSeconds, UNIT_SECONDS, useUnitSlot, unitSecondsValue, hostTasks, takeTaskErrors , memoryFlags } from './exec/run.mjs';
 import { openHunks, revertedHead, hunkWitness, pickWitness, HUNK_PAIRS, HUNK_PAIR_SHARE } from './exec/hunk-pairs.mjs'; // (lane hs-hunk-witness) a decision per hunk of a witnessed unit
 import { loadSandboxList, useSandboxList } from './exec/sandbox-list.mjs';
 import { callersOf, calleesOf, runEqualOf } from './exec/callees.mjs';
@@ -1280,7 +1280,7 @@ export async function prReport(opts) {
     try { await ledgerWorker(path.join(dir, 'options.json')); }
     catch (e) { failure = { state: 'crash', error: e.name }; console.error('lean preview worker: ' + String(e.message).slice(0, 300)); }
     terminal = reconcileTasks(dir, failure);
-  } else terminal = await supervise(dir, { command: process.execPath, args: [fileURLToPath(import.meta.url), '--ledger-worker', path.join(dir, 'options.json')], timeoutMs, budget: workerOpts._budget });
+  } else terminal = await supervise(dir, { command: process.execPath, args: [...memoryFlags(), fileURLToPath(import.meta.url), '--ledger-worker', path.join(dir, 'options.json')], timeoutMs, budget: workerOpts._budget });
   // The snapshot is a copy of git blobs named by options.json (repo, head); once every task is terminal it is only a
   // cache. Kept, it cost 11 GB over the 616 benchmark cases and filled the disk.
   fs.rmSync(path.join(dir, 'sources'), { recursive: true, force: true });
