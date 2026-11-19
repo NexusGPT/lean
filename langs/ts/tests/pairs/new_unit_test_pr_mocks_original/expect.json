@@ -1,0 +1,143 @@
+{
+ "why": "(lane m-mock-factory, design/mock-original.md) a pull request's test replaces a module with a factory that reads the module it replaces (vitest's `importOriginal` parameter, `vi.importActual`, jest's `jest.requireActual`): the runner hands the factory the module that import would load with no mock and links the factory's value. The model does the same: the original is what lean's loader links for that specifier without the mock (a repository file: the file itself; a builtin: Node's own pure members, the world's for the rest), the factory awaited under the test's bound. Not trusted: a factory that throws, one that never settles, one that asks the world itself. Before (LEAN_BREAK=mock-original), every such file was `not modelled` and its tests never ran.",
+ "candidateOnly": [
+  {
+   "file": "price.ts",
+   "unit": "gross",
+   "verdict": "NEW",
+   "tests": [
+    "__tests__/original-file.test.ts"
+   ],
+   "records": [
+    {
+     "kind": "new:pr-tests",
+     "files": [
+      {
+       "file": "original-file.test.ts",
+       "named": 1,
+       "reached": 1,
+       "passed": 1
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "file": "port.ts",
+   "unit": "readPort",
+   "verdict": "NEW",
+   "tests": [
+    "__tests__/original-builtin.test.ts"
+   ],
+   "records": [
+    {
+     "kind": "new:pr-tests",
+     "files": [
+      {
+       "file": "original-builtin.test.ts",
+       "named": 1,
+       "reached": 1,
+       "passed": 1
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "file": "price.ts",
+   "unit": "gross",
+   "verdict": "NEW",
+   "tests": [
+    "__tests__/import-actual.test.ts"
+   ],
+   "records": [
+    {
+     "kind": "new:pr-tests",
+     "files": [
+      {
+       "file": "import-actual.test.ts",
+       "named": 1,
+       "reached": 1,
+       "passed": 1
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "file": "price.ts",
+   "unit": "gross",
+   "verdict": "NEW",
+   "tests": [
+    "__tests__/require-actual.test.ts"
+   ],
+   "records": [
+    {
+     "kind": "new:pr-tests",
+     "files": [
+      {
+       "file": "require-actual.test.ts",
+       "named": 1,
+       "reached": 1,
+       "passed": 1
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "file": "price.ts",
+   "unit": "gross",
+   "verdict": "NEW",
+   "tests": [
+    "__tests__/throws.test.ts"
+   ],
+   "records": [
+    {
+     "kind": "new:coverage",
+     "phase": "test",
+     "reason": "not modelled: a module mock factory that throws (../tax: no tax table)"
+    }
+   ],
+   "absent": [
+    "new:test"
+   ]
+  },
+  {
+   "file": "price.ts",
+   "unit": "gross",
+   "verdict": "NEW",
+   "tests": [
+    "__tests__/never.test.ts"
+   ],
+   "records": [
+    {
+     "kind": "new:coverage",
+     "phase": "test",
+     "reason": "not modelled: a module mock factory that does not settle (../tax)"
+    }
+   ],
+   "absent": [
+    "new:test"
+   ]
+  },
+  {
+   "file": "price.ts",
+   "unit": "gross",
+   "verdict": "NEW",
+   "tests": [
+    "__tests__/world.test.ts"
+   ],
+   "records": [
+    {
+     "kind": "new:coverage",
+     "phase": "test",
+     "reason": "not modelled: a module mock factory that asks the world (../tax: "
+    }
+   ],
+   "absent": [
+    "new:test"
+   ]
+  }
+ ]
+}

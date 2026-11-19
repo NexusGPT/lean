@@ -1139,7 +1139,7 @@ async function loadCandidateMarked(file, env, options, ms, sources = new Map(), 
       const own = builtinItself(specifier) ? linkPure(specifier, () => value) : null, stated = new Set(Object.keys(value));
       const bound = own ? importedNames(referencing.leanSource, specifier).filter((n) => !stated.has(n) && pureMember(specifier, n)) : [];
       const keys0 = new Set(['default', ...stated, ...bound]);
-      const gaps = new Map(extra.unstated ? importedNames(referencing.leanSource, specifier).filter((n) => !keys0.has(n)).map((n) => [n, extra.unstated(specifier, n)]) : []); // (the lead, design/runner-surface.md) a bound name the stand-in does not state: its use states the gap
+      const gaps = new Map(extra.unstated ? importedNames(referencing.leanSource, specifier).filter((n) => !keys0.has(n)).map((n) => [n, extra.originalMember?.(specifier)?.(n) ?? extra.unstated(specifier, n)]) : []); // (the lead, design/runner-surface.md) a bound name the stand-in does not state: its use states the gap // (lane m-mock-factory) a mock holding the whole original it read: the original's name
       const keys = [...keys0, ...gaps.keys()];
       // (lane hs-newunit-world2, design/hs-newunit-world2.md) and through the mock's default (`net.isIP` of `import net from
       // 'node:net'`): a member pure on every call the mock does not state is Node's own there too, as the test's text reads the
@@ -1157,6 +1157,7 @@ async function loadCandidateMarked(file, env, options, ms, sources = new Map(), 
     if (resolved.file && activeSide && path.resolve(resolved.file) === activeSide.real) resolved = { ...resolved, file: activeSide.copy }; // (lane w9g11) a cycle back to the entry's module reads the entry's copy
     if (resolved.file && !assetModule(resolved.file)) {
       const dependency = moduleFor(resolved.file);
+      if (!inOriginal && originalFiles.has(path.resolve(resolved.file))) metUnmocked.add(path.resolve(resolved.file)); // (lane m-mock-factory) an importer the module mocks did not cover
       edges.push({ kind: 'missing named export', from: referencing.identifier, specifier, target: resolved.file, local: true, ...(dependency.leanCommonJs ? { commonjs: true } : {}) });
       return dependency;
     }
@@ -1231,7 +1232,30 @@ async function loadCandidateMarked(file, env, options, ms, sources = new Map(), 
   env.loadAnswers = broken('w9do-load-answers') ? null : [];
   env.loadCoercions = []; // (lane m-tail-proof, design/load-coercions.md) the handles this load coerced, with lean's primitive
   const retry = (name) => { g[name] = hostGlobal(name); cache.clear(); edges.length = 0; env.trace.length = traceMark; env.pending.length = pendingMark; if (env.loadAnswers) env.loadAnswers.length = 0; };
+  const originalFiles = new Set(), metUnmocked = new Set(); let inOriginal = false; // (lane m-mock-factory)
+  async function originalOf(specifier) {
+    const referencing = moduleFor(file);
+    let dep; inOriginal = true;
+    try { dep = await link(specifier, referencing); if (dep.status === 'unlinked') await dep.link(link); if (dep.status === 'linked') await evaluateBounded(dep, ms); }
+    finally { inOriginal = false; }
+    if (dep.status === 'errored') throw dep.error;
+    if (typeof dep.identifier === 'string' && path.isAbsolute(dep.identifier)) originalFiles.add(path.resolve(dep.identifier));
+    const ns = dep.namespace, value = {}, linked = itselfLinks.get(specifier) ?? null;
+    for (const k of Object.keys(ns)) value[k] = ns[k];
+    if (linked) { let names = []; try { names = Object.keys(createRequire(import.meta.url)(specifier)); } catch { names = []; } for (const k of names) if (!(k in value)) value[k] = linked.get(k); }
+    const member = (name) => { if (name in value) return value[name]; if (linked) return linked.get(name); if (!fakeNames.has(specifier)) return undefined; const was = env.linking; env.linking = !broken('w9dj-link-reads'); try { return env.module(specifier)?.[name]; } finally { env.linking = was; } };
+    return { value, member };
+  }
   env.loading = true; linkedUsed.clear();
+  // (lane m-mock-factory, design/mock-original.md) a test file's module mock factories that read the module they replace
+  // run here (extra.beforeLink: new-tests.mjs runPrFactories), before the file links and with the load's state in
+  // place, handed `original(specifier)`: what this load links for the specifier from the test file with no mock (the
+  // mocks are not in extra.modules yet), linked and evaluated as a dynamic import is. The value is a plain object of the
+  // module's names: a repository file's exports, an installed package's, a builtin's every name (Node's own pure
+  // members, the world's handle for the rest, linkPure), a faked package's the test binds; `member(name)` answers a
+  // name it lacks (a faked package's handle, a builtin's). The originals' files are kept apart (originals) from an
+  // importer that meets one of them unmocked (metUnmocked)
+  if (extra.beforeLink) await extra.beforeLink({ original: originalOf });
   let phase = 'link';
   try {
     for (let pass = 0; ; pass++) { // one pass per free name the world answers (FREE_PASSES at most), as run.mjs loadDefining
@@ -1265,6 +1289,7 @@ async function loadCandidateMarked(file, env, options, ms, sources = new Map(), 
     const slot = mod.namespace[mod.leanUnitSlot];
     const loadTrace = env.trace.slice(environmentMark); // (lane w9dj) the module's own load, past the environment's install
     const out = { exports: { ...mod.namespace, __lean_units: typeof slot === 'function' ? slot() : slot }, fakes: [...fakeNames], real: [...realNames], loadTrace, decorated: env.decorated ?? null, graph: [...cache.keys()], links, kinds, environmentEntries: environmentMark, runner, held: () => heldBindings(cache), modelled: loadTrace.filter((t) => env.fakeModels?.byPath.get(t.path)).map((t) => t.path), /* (lane w9cq) read off the models' memo of the load's own lookups: env.modelOf would make a model the load never made */ loadAnswers: env.loadAnswers ?? [], loadCoercions: env.loadCoercions ?? [], heldGlobals: [...heldGlobals], ...(body ? { body } : {}) };
+    out.originals = [...originalFiles]; out.metUnmocked = [...metUnmocked]; // (lane m-mock-factory)
     Object.defineProperty(out, 'repoModules', { value: () => [...cache].filter(([f]) => path.resolve(f) !== path.resolve(file) && !/[\\/]node_modules[\\/]/.test(f)), enumerable: false }); // (lane m-hard-ask, design/new-unit-installed.md) boundOutcome
     Object.defineProperty(out, 'unitText', { value: () => { for (const [f, m] of cache) if (path.resolve(f) === path.resolve(file)) return m.leanJs ?? null; return null; }, enumerable: false });
     if (mod.leanCallbacks) (env.callbackUnits ??= new Map()).set(out.exports, mod.leanCallbacks);
