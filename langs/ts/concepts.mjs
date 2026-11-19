@@ -5,7 +5,7 @@
 // function, an arrow const, a class method) records which syntax kinds and which semantic domains its body uses.
 // The report counts UNITS per kind and per domain, so that a concept's weight is the number of functions a faithful
 // reading of it would admit. Read-only.
-import { selfPath } from './exec/file-url.mjs'; // (lane m-world-restate, design/file-url.md)
+import { selfPath, isEntry } from './exec/file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import fs from 'node:fs';
 import path from 'node:path';
 import { ts } from './common.mjs';
@@ -187,7 +187,7 @@ export function concepts(root, opts = {}) {
   return { root, files, units, kinds: sortDesc(kinds), domains: sortDesc(domains) };
 }
 
-if (process.argv[1] && selfPath(import.meta.url) === path.resolve(process.argv[1])) {
+if (isEntry(import.meta.url)) {
   const a = process.argv.slice(2);
   const out = a.includes('--out') ? a[a.indexOf('--out') + 1] : null;
   const inst = a.includes('--instances') ? a[a.indexOf('--instances') + 1].split('|') : null;

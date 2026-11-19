@@ -1,3 +1,4 @@
+import { isEntry } from '../exec/file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import fs from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {ts,topLevelFunctions} from '../common.mjs';
@@ -7,7 +8,7 @@ export function occurrences(sf){const out=[],seen=new Set();function visit(n){if
 export function fieldOf(n){const p=n.parent;if(!p)return null;return Object.keys(p).find(k=>k!=='parent'&&(p[k]===n||Array.isArray(p[k])&&p[k].includes(n)))??null;}
 export function parse(source,c){return ts.createSourceFile('fixture.'+c.language.toLowerCase(),(c.goal==='module'?'export {};\n':'')+source,ts.ScriptTarget.Latest,true,ts.ScriptKind[c.language]);}
 export function listing(sf){return new Set([...topLevelFunctions(sf).values()].map(u=>u.fn));}
-if(process.argv[1]===fileURLToPath(import.meta.url)){
+if(isEntry(import.meta.url)){
 const schema=JSON.parse(fs.readFileSync(auditDir+'schema.json')), cells=[],fixtures=[],unresolved=[];
 for(const c of schema.candidates){
  const no=exclusion(c);if(no){cells.push({...c,feasible:false,reason:no});continue;}

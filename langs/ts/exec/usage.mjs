@@ -10,7 +10,7 @@
 // module constant, an enum member or a property of a constant object literal of the file. Nothing here is a claim
 // about the input: spec.mjs only uses the tree to choose which inputs to draw first.
 //   node usage.mjs <file.ts> --unit <name> [--no-project]   -> JSON on stdout
-import { selfPath } from './file-url.mjs'; // (lane m-world-restate, design/file-url.md)
+import { selfPath, isEntry } from './file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import { ts, loadProgram, topLevelFunctions } from '../common.mjs';
 import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
 import { conversionOf, flowsInto } from './conversions.mjs';
@@ -379,7 +379,7 @@ export function mergeUsage(a, b) {
   return out;
 }
 
-if (process.argv[1] && selfPath(import.meta.url) === (await import('node:path')).resolve(process.argv[1])) {
+if (isEntry(import.meta.url)) {
   const a = process.argv.slice(2);
   const { sf, checker } = loadProgram(a[0], { project: a.includes('--no-project') ? false : true });
   console.log(JSON.stringify(usage(sf, a[a.indexOf('--unit') + 1], checker), null, 1));

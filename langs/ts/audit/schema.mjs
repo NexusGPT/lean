@@ -1,5 +1,6 @@
 // Derive the finite structural obligation frame from compiler-owned declarations.
 // Assignability is only a candidate predicate, never a grammar-feasibility proof.
+import { isEntry } from '../exec/file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import {fileURLToPath} from 'node:url';
@@ -42,4 +43,4 @@ export function buildSchema(){
  for(const f of fields)for(const k of kinds)for(const m of modes){const cell={id:[k.kind,f.parent,f.field,m.language,m.goal].join('|'),kind:k.kind,typeOnly:k.typeOnly,parent:f.parent,field:f.field,...m};if(f.accepts.includes(k.kind))candidates.push(cell);else excluded.push({...cell,feasible:false,reason:'not assignable to schema field type'});}
  return {version:ts.version,base:'fea80f8',schema:file,sha256:crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex'),kinds,fields,candidates,excluded};
 }
-if(process.argv[1]===fileURLToPath(import.meta.url)){const s=buildSchema();fs.writeFileSync(auditDir+'schema.json',JSON.stringify(s,null,2)+'\n');console.log(JSON.stringify({version:s.version,kinds:s.kinds.length,fields:s.fields.length,candidates:s.candidates.length,structurallyInfeasible:s.excluded.length}));}
+if(isEntry(import.meta.url)){const s=buildSchema();fs.writeFileSync(auditDir+'schema.json',JSON.stringify(s,null,2)+'\n');console.log(JSON.stringify({version:s.version,kinds:s.kinds.length,fields:s.fields.length,candidates:s.candidates.length,structurallyInfeasible:s.excluded.length}));}

@@ -17,6 +17,7 @@
 //            appends the calls the test processes wrote to <calls.json> (lean-recorded-calls/v1, exec/recorded.mjs)
 // The runner's own part is the RUNNERS table below (how a setup file and the module's text reach it); everything else
 // names no runner.
+import { isEntry } from './file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -231,7 +232,7 @@ export function collect({ dir, side, out = null, tree = null, byUnit = null }) {
   return { side, calls: n, processes: runs.length, units: Object.keys(idx).length, modules: modules.size, dir: byUnit };
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isEntry(import.meta.url)) {
   const a = process.argv.slice(2), opt = (k, d = null) => (a.includes(k) ? a[a.indexOf(k) + 1] : d);
   const r = a[0] === 'attach' ? attach({ tree: opt('--tree'), tmp: opt('--tmp'), modules: String(opt('--modules', '')).split(',').filter(Boolean), cwd: opt('--cwd', '.'), baseConfig: opt('--base-config'), side: opt('--side'), runner: opt('--runner', 'vitest'), answers: a.includes('--answers') })
     : a[0] === 'plan' ? plan({ tree: opt('--tree'), tmp: opt('--tmp'), module: opt('--module'), unit: opt('--unit'), side: opt('--side'), tests: opt('--tests') ? opt('--tests').split(',') : null, baseConfig: opt('--base-config') })

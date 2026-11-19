@@ -24,6 +24,7 @@
 // inputs are known to take) is read from the head: the checkout's file for WORKTREE, else `git show <head>:.lean/values.json`.
 // Lane B draws its values first on every unit; the report names the file and its hash, each certificate carries the
 // hash, and the cache keys on it. Without a root file, each unit reads the nearest `.lean/values.json` above its file.
+import { isEntry } from './exec/file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import { closedSpawn, ownRepoSpawn } from './exec/closed-git.mjs'; // (m-go-kinds) lean's git in a checkout: the closed command
 import fs from 'node:fs';
 import { createRun, registerTask, startTask, commitArtifact, holdArtifact, atomicJSON, supervise, reconcileTasks, taskId, materializeSources } from './ci/supervise.mjs';
@@ -2081,7 +2082,7 @@ function newRecordText(x) {
   return x.reason ?? '';
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+if (isEntry(import.meta.url)) {
   if (process.argv[2] === '--ledger-worker') {
     await ledgerWorker(process.argv[3]);
   } else {

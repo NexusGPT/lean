@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { selfPath } from '../exec/file-url.mjs'; // (lane m-world-restate, design/file-url.md)
+import { selfPath, isEntry } from '../exec/file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import { inlinePromiseStatementKind } from '../lower.mjs';
 // lean-ts translate, version 2: turns the functions of a TypeScript file into Dafny, the shared core form.
 //
@@ -8404,7 +8404,7 @@ ${indentBlock(wrapLet(`var ${dn(x.text)}: ${T} := ${answer}.value;\n${step}`), 2
   return { main: [header, ...pre, main].join('\n\n') + '\n', prelude: null, opaque: opaqueByUnit };
 }
 
-const isMain = path.resolve(process.argv[1] ?? '') === selfPath(import.meta.url);
+const isMain = isEntry(import.meta.url);
 if (isMain) {
   const args = process.argv.slice(2);
   const opts = { real: false, requires: [], ensures: [], invariants: [], core: false, suffix: '', only: null, project: true, preludeOut: null, heap: false, heapUnits: null };

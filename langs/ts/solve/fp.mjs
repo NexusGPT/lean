@@ -15,7 +15,7 @@
 //
 // A second solver cross-checks when LEAN_FP_CROSS names one on PATH (`bitwuzla` or `cvc5`; neither is installed here):
 // a disagreement between a proof and a model is a 'finding'. The query file is kept beside the record (`query`).
-import { selfPath } from '../exec/file-url.mjs'; // (lane m-world-restate, design/file-url.md)
+import { selfPath, isEntry } from '../exec/file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -124,7 +124,7 @@ export async function solveUnit({ parent, candidate, unit, seconds = FP_SECONDS,
   return { ...rec, verdict: 'finding', reason: 'ENCODING FINDING: the solver found a difference the replay in Node does not show, with every operation encoded exactly', input: rp.args };
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(selfPath(import.meta.url))) {
+if (isEntry(import.meta.url)) {
   const a = process.argv.slice(2), opt = (k, d) => (a.includes(k) ? a[a.indexOf(k) + 1] : d);
   const res = await solveUnit({ parent: opt('--parent'), candidate: opt('--candidate'), unit: opt('--unit'), seconds: Number(opt('--seconds', FP_SECONDS)), project: a.includes('--project') ? opt('--project') : false });
   console.log(JSON.stringify(res, null, 1));

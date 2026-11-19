@@ -27,6 +27,7 @@
 // The gate reads every row of the report (function and intake rows, after --paths); --max-functions cuts the verdict
 // table and nothing else, so a blocking row past the cap still fails the job and still gets its annotation. The work
 // is bounded by --time-budget and --unit-budget, whose stop blocks.
+import { isEntry } from '../exec/file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -266,6 +267,6 @@ export async function main(argv, env = process.env, log = console.log, warn = co
   return stop || hits.length ? 1 : 0;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+if (isEntry(import.meta.url)) {
   process.exitCode = await main(process.argv.slice(2));
 }

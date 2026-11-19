@@ -3,7 +3,7 @@
 //   {kind:'number'|'string'|'boolean'|'bigint'|'null'|'undefined'|'literal'(values)|'array'(of)|'tuple'(items)
 //    |'record'(fields:{name:{spec,optional}})|'union'(options)|'opaque'|'function'(arity)|'set'(of)|'map'(key,value)|'date'|'regexp'}
 // Usage: node spec.mjs <file.ts> --unit <name> [--project <tsconfig>|--no-project]   -> JSON on stdout
-import { selfPath } from './file-url.mjs'; // (lane m-world-restate, design/file-url.md)
+import { selfPath, isEntry } from './file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import { ts, loadProgram, topLevelFunctions, unitNamed, primitiveBrand, installedDeclaration } from '../common.mjs';
 import { hookTable, hookRecordSpec } from '../hooks.mjs';
 import { usage, mergeUsage, newNode } from './usage.mjs';
@@ -1360,7 +1360,7 @@ export function changedTargets(cand, par, constOf) {
   return [...targets.values()].slice(0, 8);
 }
 
-if (process.argv[1] && selfPath(import.meta.url) === (await import('node:path')).resolve(process.argv[1])) {
+if (isEntry(import.meta.url)) {
   const a = process.argv.slice(2);
   const file = a[0]; const unit = a[a.indexOf('--unit') + 1];
   const project = a.includes('--no-project') ? false : a.includes('--project') ? a[a.indexOf('--project') + 1] : true;
