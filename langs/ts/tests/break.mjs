@@ -23,6 +23,7 @@
 export const MECHANISMS = {
   'step-cache-sweep': 'tests/stepcache.mjs sweepStepCache and its hit: no entry is removed when a run ends and a hit does not make its entry young, as before; tests/step-cache-sweep.mjs (lane m-merge-lean)',
   'temp-left': 'check.mjs check, exec/closed-git.mjs emptyDir, pr.mjs prReport: lane A\'s folder, the empty git folder and the run\'s lowering entries are left behind, as before; tests/temp-left.mjs (lane m-merge-lean)',
+  'leaf-member-switch': 'exec/search.mjs changesRead: no member switch of a tagged union, no joint switch, and a value that fits no option is walked as the first option, as before; tests/leaf-member-switch.mjs (lane m-merge-lean, r3-leaf-values)',
   'test-graph': 'exec/new-unit.mjs testStore, takeTestGraph; exec/run.mjs keepTestGraph, testGraphNow; exec/worker.mjs: each lane B pair worker compiles the PR tests\' graph itself, as before; tests/test-graph.mjs (lane m-merge-lean)',
   'selection-every-script': 'exec/environment.mjs testSelection, runsFor, anyRun: a package with several test scripts of one runner reads only the first script as its selection, as before; tests/selection-every-script.mjs (lane m-merge-lean)',
   'late-errors-kept': 'exec/run.mjs lateHook, takeAfterRunErrors, takeTaskErrors: every late error of a run is kept and written to stderr, however many, as before; tests/late-errors-kept.mjs (lane m-merge-lean)',
