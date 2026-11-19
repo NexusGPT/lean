@@ -448,8 +448,30 @@ export function staticCellsOf(sf) {
 // which answers the binding in the unit's own module and throws it again everywhere else. Only a module's own top-level
 // statements, never an exported one (the emit's exports keep their form), never an initialiser that is a function or a
 // class (its name is the binding's) or that awaits. Last of the transforms, so every mark inside the initialiser stays
+// (lane m-reach-list-export, design/list-export-init.md) a rewritten binding that the module exports later by a list
+// (`const M = make(); export { M }`, `export { M as N }`, `export { M as default }`) stays exported: TypeScript's CommonJS
+// emit hangs `exports.M = M` on the declaration it read, and the rewritten statements are new nodes it does not hang it
+// on, so every importer read undefined (a model, a router, an upload middleware made by a call and exported in a list).
+// After the binding's assignments the rewrite writes `exports.<name> = M` for each name the lists give it. A later
+// `export default M` is its own statement in the emit and kept as it was; a re-export (`export { M } from './m'`) names no
+// binding of this module. LEAN_BREAK=list-export-init: the rewrite as before, the listed bindings unexported
+const listedExports = (sf) => {
+  const out = new Map();
+  if (broken('list-export-init')) return out;
+  for (const st of sf.statements) {
+    if (!ts.isExportDeclaration(st) || st.moduleSpecifier || st.isTypeOnly || !st.exportClause || !ts.isNamedExports(st.exportClause)) continue;
+    for (const e of st.exportClause.elements) {
+      if (e.isTypeOnly) continue;
+      const local = (e.propertyName ?? e.name).text, as = e.name.text;
+      if (!out.has(local)) out.set(local, []);
+      out.get(local).push(as);
+    }
+  }
+  return out;
+};
 const initMarks = (file, stateName, errName) => (context) => {
   const f = context.factory;
+  let listed = new Map();
   const makesCall = (n) => { let hit = false; const w = (x) => { if (hit) return; if (ts.isFunctionLike(x) || ts.isClassLike(x)) return; if (ts.isAwaitExpression(x) || ts.isYieldExpression(x)) { hit = 'await'; return; } if (ts.isCallExpression(x) || ts.isNewExpression(x) || ts.isTaggedTemplateExpression(x)) hit = hit || true; ts.forEachChild(x, w); }; w(n); return hit === true; };
   const named = (e) => { let x = e; while (ts.isParenthesizedExpression(x) || ts.isAsExpression(x) || ts.isSatisfiesExpression?.(x) || ts.isTypeAssertionExpression(x) || ts.isNonNullExpression(x)) x = x.expression; return ts.isFunctionLike(x) || ts.isClassLike(x); };
   const wrap = (st) => {
@@ -468,9 +490,12 @@ const initMarks = (file, stateName, errName) => (context) => {
         f.createExpressionStatement(f.createAssignment(f.createIdentifier(d.name.text), f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(stateName), 'loadInit'), undefined, [f.createStringLiteral(file), f.createStringLiteral(d.name.text), f.createIdentifier(errName)]))),
       ], true)), undefined);
     });
-    return [decl, ...sets];
+    const exported = ds.flatMap((d) => (listed.get(d.name.text) ?? []).map((as) => f.createExpressionStatement(f.createAssignment(
+      /^[A-Za-z_$][\w$]*$/.test(as) ? f.createPropertyAccessExpression(f.createIdentifier('exports'), as) : f.createElementAccessExpression(f.createIdentifier('exports'), f.createStringLiteral(as)),
+      f.createIdentifier(d.name.text)))));
+    return [decl, ...sets, ...exported];
   };
-  return (sf) => (ts.isSourceFile(sf) ? f.updateSourceFile(sf, sf.statements.flatMap((st) => (ts.isVariableStatement(st) ? wrap(st) ?? [st] : [st]))) : sf);
+  return (sf) => { if (!ts.isSourceFile(sf)) return sf; listed = listedExports(sf); return f.updateSourceFile(sf, sf.statements.flatMap((st) => (ts.isVariableStatement(st) ? wrap(st) ?? [st] : [st]))); };
 };
 // (the lead, design/hs-meta-node.md) a script's `import.meta` under the loader's CommonJS emit, as a transform of the
 // tree and never an edit of the text: `import.meta.url` is the file's URL (`metaUrl`), any other `import.meta` an empty
