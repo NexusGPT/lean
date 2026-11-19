@@ -55,7 +55,10 @@ So the graph is built by the children themselves. A worker hands back the compil
 - keyed by this note's key, with the loader's options added (new-unit.mjs testKey);
 - each entry as the walk stores one (graphEntry).
 The parent (run.mjs runPair) keeps them and hands the file of them to the workers it forks after (opts.testGraph, read
-only, workerReads). A module of the same key is revived (graphRevive), not compiled. A facade and a probed file are never
+only, workerReads). A module of the same key is revived (graphRevive), not compiled.
+An entry is taken on the word of the worker
+that handed it back, and that worker ran the pull request's code. This adds no new trust: the parent already takes that
+same worker's word for its own verdict, by the same channel. A facade and a probed file are never
 kept, as above.
 
 There is no walk: the file is written only once a worker has handed some back (run.mjs testGraphNow), so a unit whose
