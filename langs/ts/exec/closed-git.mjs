@@ -12,7 +12,8 @@ import { spawnSync } from 'node:child_process';
 let empty = null;
 const emptyDir = () => { if (!empty || !fs.existsSync(empty)) empty = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-git-empty-')); return empty; };
 export const CLOSED_CONFIG = ['core.fsmonitor=false', 'credential.helper=', 'protocol.allow=never', 'protocol.https.allow=always',
-  'submodule.recurse=false', 'log.showSignature=false', 'gpg.program=/bin/false'];
+  'submodule.recurse=false', 'log.showSignature=false', 'gpg.program=/bin/false',
+  'diff.ignoreSubmodules=all', 'status.submoduleSummary=false']; // (round ten-b) git status never looks into a gitlink folder (its own config's filters)
 export const closedArgs = () => [...CLOSED_CONFIG, `core.hooksPath=${emptyDir()}`].flatMap((c) => ['-c', c]);
 export const closedEnv = (base = process.env) => ({ ...base, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0',
   GIT_CONFIG_COUNT: '0', GIT_CONFIG_PARAMETERS: '', GIT_ASKPASS: '/bin/false', SSH_ASKPASS: '/bin/false', HOME: emptyDir(), XDG_CONFIG_HOME: emptyDir() });

@@ -81,3 +81,19 @@ test("lean's git in a checkout runs no command of the checkout's config", async 
   closedSpawn(['-C', hostile, 'status'], { encoding: 'utf8' });
   assert.equal(fs.existsSync(path.join(marks, 'fsmonitor-ran')), false, "lean's git ran the checkout's fsmonitor");
 });
+
+test("a populated gitlink folder runs no filter of its own under lean's git", async () => {
+  reset();
+  const outer = path.join(work, 'outer'), sub = path.join(outer, 'sub'); fs.mkdirSync(sub, { recursive: true });
+  const g2 = (cwd, ...a) => { const r = spawnSync('git', ['-c', 'user.email=lean@local', '-c', 'user.name=lean', ...a], { cwd, encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); };
+  g2(outer, 'init', '-q'); g2(sub, 'init', '-q');
+  fs.writeFileSync(path.join(sub, 'a.txt'), 'one\n'); fs.writeFileSync(path.join(sub, '.gitattributes'), '*.txt filter=evil\n');
+  g2(sub, 'add', '-A'); g2(sub, 'commit', '-qm', 'sub');
+  const clean = path.join(work, 'clean.sh'); fs.writeFileSync(clean, `#!/bin/sh\ntouch ${path.join(marks, 'clean-ran')}\ncat\n`); fs.chmodSync(clean, 0o755);
+  fs.appendFileSync(path.join(sub, '.git', 'config'), `[filter "evil"]\n\tclean = ${clean}\n`);
+  g2(outer, 'add', 'sub'); g2(outer, 'commit', '-qm', 'gitlink');
+  fs.writeFileSync(path.join(sub, 'a.txt'), 'two\n'); // the same size: git reads the file through its filter
+  const { closedSpawn } = await import('./closed-git.mjs');
+  closedSpawn(['-C', outer, 'status', '--porcelain'], { encoding: 'utf8' });
+  assert.equal(fs.existsSync(path.join(marks, 'clean-ran')), false, 'the gitlink folder ran its clean filter');
+});
