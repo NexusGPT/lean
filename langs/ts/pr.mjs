@@ -39,6 +39,11 @@ import { createRequire as createRequireForReal } from 'node:module';
 // runner cannot call, a handed-out function with no path, a world call no stub answers, the budget) does not qualify, nor
 // one whose named packages none resolves from the unit's file (the install lacks them: a second attempt reads them as
 // fakes again), asked once per package and folder
+import { handOver } from './exec/built-handover.mjs'; // (lane m-world-restate-built) the checker's built output, handed to the second attempt
+import { workspacePaths as realWorkspacePaths } from './common.mjs';
+// (lane m-world-restate-built) set by the worker when the checker hands its built output (--built-candidate): the resolve
+// gate counts a workspace member of the unit's workspace, whose built entry the hand-over supplies
+const realHand = { on: false };
 const REAL_CPU_SHARE = 1; // (m-hard-ask) the second attempts' CPU, as a share of the first attempts' CPU of the pull request
 const REAL_REASONS = [
   ['fake answering at module evaluation', /fake answering at module evaluation/],
@@ -69,7 +74,8 @@ export function realQualifies(row, dir) {
   if (!hits.length || REAL_OTHER.test(text)) return null;
   const pkgs = [...new Set([...text.matchAll(/module:((?:@[^./ ;)]+\/)?[^./ ;)(]+)/g)].map((m) => m[1]).filter((x) => x !== 'process' && !x.startsWith('node:')))];
   if (pkgs.length && dir && hits.every((h) => h === 'load asked a package' || h === 'package binding read without a trap')) {
-    const ok = pkgs.some((pkg) => { const k = `${pkg}\0${dir}`; if (!realResolves.has(k)) { let r = false; try { createRequireForReal(path.join(dir, 'x.js')).resolve(pkg); r = true; } catch { r = false; } realResolves.set(k, r); } return realResolves.get(k); });
+    const ok = pkgs.some((pkg) => { const k = `${pkg}\0${dir}`; if (!realResolves.has(k)) { let r = false; try { createRequireForReal(path.join(dir, 'x.js')).resolve(pkg); r = true; } catch { r = false; } realResolves.set(k, r); } return realResolves.get(k); })
+      || (realHand.on && pkgs.some((pkg) => { try { return (realWorkspacePaths(dir)?.packages ?? []).some(([n]) => n === pkg); } catch { return false; } })); // (lane m-world-restate-built) a workspace member the hand-over supplies
     if (!ok) return null;
   }
   return hits;
@@ -1328,6 +1334,7 @@ async function ledgerWorker(optionsFile) {
   const decidedFiles = new Set(opts.decidedFiles ?? []); // (design/file-run-equal.md) files the supervisor decided: no unit of them runs
   opts.decidedUnits = new Set(opts.decidedUnits ?? []); // and the units it decided in a file whose types unit the worker still reads
   opts.paths = opts.selectedPaths || decidedFiles.size ? f => (!opts.selectedPaths || opts.selectedPaths.includes(f)) && !decidedFiles.has(f) : null;
+  realHand.on = !!opts.builtCandidate && !broken('built-handover'); // (lane m-world-restate-built)
   try { opts.filesRoot = phase('sources', { head: opts.head }, () => materializeSources({ repo: opts.repo, head: opts.head, dir: path.join(opts._runDir, 'sources'), sensitivePath, ...(opts.snapshotCapBytes ? { capBytes: opts.snapshotCapBytes } : {}) })); }
   catch (e) {
     if (e.code !== 'SNAPSHOT_CAP') throw e;
@@ -1844,6 +1851,14 @@ async function prWorker(opts) {
       const picks = [];
       for (const task of order) { if (task.caller || !realHeld.has(task.index)) continue; const held = realHeld.get(task.index); picks.push({ task, held, q: realQualifies(rows[task.index], held.dir), cost: firstCost.get(task) ?? 0 }); }
       if (!picks.length) return;
+      // (lane m-world-restate-built) the checker's built output of each side, waited for and copied into the snapshot before
+      // any second attempt starts (exec/built-handover.mjs); null when no folder is given
+      // (the lead's decision 1) only a unit whose stop names a workspace member of its workspace waits for built.done (within
+      // 1800 s of wall from lean's start); with none, what has already arrived is copied and nothing waits
+      const memberNames = (pk) => { const text = realStopOf(rows[pk.task.index]); let ws = []; try { ws = (realWorkspacePaths(pk.held.dir)?.packages ?? []).map(([n]) => n); } catch { ws = []; } return ws.filter((n) => text.includes(`module:${n}`) || text.includes(`'${n}'`) || text.includes(`\`${n}\``)); };
+      const named = new Map(picks.map((pk) => [pk, memberNames(pk)]));
+      const handed = await handOver({ builtParent: opts.builtParent ?? null, builtCandidate: opts.builtCandidate ?? null, filesRoot: opts.filesRoot, startedMs: opts._budget?.startedMs ?? null, wait: [...named.values()].some((x) => x.length) });
+      const builtNote = handed ? (handed.arrived ? { arrived: true, waitedS: handed.waitedS, copied: handed.copied, members: handed.members, ...(handed.parentDiffers.length ? { parentDiffers: handed.parentDiffers } : {}), ...(handed.refused.length ? { refused: handed.refused.slice(0, 6) } : {}) } : { arrived: false, waitedS: handed.waitedS, why: handed.why }) : null;
       picks.sort((a, b) => a.cost - b.cost);
       const room = () => (timeBudget !== null ? !clock.over(timeBudget) : true);
       const firstCpu = clock?.spent().cpuSeconds ?? [...firstCost.values()].reduce((a, b) => a + b, 0), // the run's CPU so far, the first attempts: per-task deltas of the group clock overlap when units run in parallel (4 jobs summed to 3.9 times the CPU)
@@ -1889,6 +1904,10 @@ async function prWorker(opts) {
         // realAttempt, the packages the second attempt still answered with lean's handle and why (the second row's
         // new:real-held). LEAN_BREAK=real-held-why: not named
         if (chosen === first && first.realAttempt && !broken('real-held-why')) { const held = (second?.records ?? []).find((x) => x?.kind === 'new:real-held'); if (held) first.realAttempt = { ...first.realAttempt, held: held.modules, ...(held.more ? { moreHeld: held.more } : {}) }; }
+        // (lane m-world-restate-built) lean holds one tree: a unit with a parent side would read a member's built files as
+        // the candidate built it where the sides' builds differ, so its first row stands, the reason named
+        if (builtNote && chosen !== first && builtNote.parentDiffers && pk.task.entry?.baseFile) { const kept = chosen; chosen = first; chosen.realAttempt = { reasons: pk.q, verdict: kept?.verdict ?? null, stop: `the built output of ${builtNote.parentDiffers.join(', ')} differs between the sides, and lean's one tree would give the parent side the candidate's` }; }
+        if (builtNote && chosen.realAttempt) { const mine = (named.get(pk) ?? []).filter((n) => (builtNote.members ?? []).includes(n)); chosen.realAttempt = { ...chosen.realAttempt, built: { ...builtNote, ran: !finals.get(pk)?.skipped && !finals.get(pk)?.probed, namedMembers: mine } }; } // (the lead's decision 3) per unit: whether its second attempt ran, the handed members its words name, the wait
         rows[pk.task.index] = chosen; commitArtifact(opts._runDir, pk.held.attempt, chosen); realHeld.delete(pk.task.index); commitNested(false);
       };
       realPhase = true; process.env.LEAN_REAL_ATTEMPT = '1';
@@ -1930,7 +1949,7 @@ async function prWorker(opts) {
         }
         for (const pk of picks) { try { finish(pk); } catch { /* the held row is committed below, whatever ends the phase */ } }
       } finally { delete process.env.LEAN_REAL_ATTEMPT; realPhase = false; rows.stop.reached = reached; }
-      rows.stop.realAttempts = { qualified: picks.length, replaced, cut, probed, ...(probeGroups.length ? { groups: probeGroups } : {}), capSeconds: Number.isFinite(capS) ? capS : null, cpuSeconds: c0 === null ? null : Math.round(spentS()), ...(c0 === null && Number.isFinite(capS) ? { capNote: 'the cap could not read CPU: the run has no clock (no time budget), so no second attempt was cut' } : {}) };
+      rows.stop.realAttempts = { qualified: picks.length, replaced, cut, probed, ...(builtNote ? { built: builtNote } : {}), ...(probeGroups.length ? { groups: probeGroups } : {}), capSeconds: Number.isFinite(capS) ? capS : null, cpuSeconds: c0 === null ? null : Math.round(spentS()), ...(c0 === null && Number.isFinite(capS) ? { capNote: 'the cap could not read CPU: the run has no clock (no time budget), so no second attempt was cut' } : {}) };
     };
     try { await realPass(); } finally { for (const [index, held] of realHeld) commitArtifact(opts._runDir, held.attempt, rows[index]); realHeld.clear(); } // a held row is committed whatever ends the phase
     for (const task of order) if (callerRows.has(task)) rows.push(callerRows.get(task));
@@ -2094,7 +2113,7 @@ if (isEntry(import.meta.url)) {
   if (!base) { console.error('usage: pr.mjs --repo <checkout> --base <ref> [--head <ref|WORKTREE>] [--scope f,Class.m,file.ts:f] [--units path::unit,unit] [--preview] [--out report.md] [--json report.json]'); process.exit(2); }
   const scope = new Set(parseUnitList(opt('--scope', '') || ''));
   const units = a.includes('--units') ? parseUnitList(opt('--units', '') || '') : null;
-  const rows = await prReport({ trustSandboxList: a.includes('--trust-sandbox-list'), repo, base, head, units, killAt: budgetValue(opt('--kill-at', null), '--kill-at'), n: Number(opt('--n', 100)), dafnySeconds: Number(opt('--dafny-seconds', 30)), project: a.includes('--no-project') ? false : opt('--project', true), scope, timeBudget: budgetValue(opt('--time-budget', null), '--time-budget'), unitBudget: budgetValue(opt('--unit-budget', null), '--unit-budget', true), unitJobs: opt('--unit-jobs', null) ?? undefined, unitSeconds: opt('--unit-seconds', null) ?? undefined, reuse: !a.includes('--fresh'), fresh: a.includes('--fresh'), cacheDir: opt('--cache-dir', null) ?? undefined, runsDir: opt('--runs-dir', null) ?? undefined, filesRoot: opt('--files-root', null), preview: a.includes('--preview'), adapters: opt('--adapters') ? JSON.parse(fs.readFileSync(opt('--adapters'), 'utf8')).adapters ?? null : null });
+  const rows = await prReport({ trustSandboxList: a.includes('--trust-sandbox-list'), ...(opt('--built-parent', null) ? { builtParent: path.resolve(opt('--built-parent')) } : {}), ...(opt('--built-candidate', null) ? { builtCandidate: path.resolve(opt('--built-candidate')) } : {}), repo, base, head, units, killAt: budgetValue(opt('--kill-at', null), '--kill-at'), n: Number(opt('--n', 100)), dafnySeconds: Number(opt('--dafny-seconds', 30)), project: a.includes('--no-project') ? false : opt('--project', true), scope, timeBudget: budgetValue(opt('--time-budget', null), '--time-budget'), unitBudget: budgetValue(opt('--unit-budget', null), '--unit-budget', true), unitJobs: opt('--unit-jobs', null) ?? undefined, unitSeconds: opt('--unit-seconds', null) ?? undefined, reuse: !a.includes('--fresh'), fresh: a.includes('--fresh'), cacheDir: opt('--cache-dir', null) ?? undefined, runsDir: opt('--runs-dir', null) ?? undefined, filesRoot: opt('--files-root', null), preview: a.includes('--preview'), adapters: opt('--adapters') ? JSON.parse(fs.readFileSync(opt('--adapters'), 'utf8')).adapters ?? null : null });
   if (opt('--json')) atomicJSON(opt('--json'), a.includes('--preview') ? rows : reportJSON(rows));
   const md = a.includes('--preview') ? intakeMarkdown(rows) : reportMarkdown(rows, base, head);
   if (opt('--out')) { fs.writeFileSync(opt('--out'), md); console.log(`${rows.length} function(s) -> ${opt('--out')}`); } else console.log(md);
