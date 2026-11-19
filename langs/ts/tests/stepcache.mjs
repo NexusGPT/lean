@@ -12,10 +12,16 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { z3Binary } from '../solve/z3.mjs';
+import { broken } from '../break.mjs'; // step-cache-sweep's switch
 import { dafnyWallCapMs } from './pool.mjs'; // `dafny --version` runs no solver: spawnSync's own timeout kills all it started
 
 export const CACHE_DIR = process.env.LEAN_STEP_CACHE_DIR || path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache'), 'lean', 'steps');
 export const stepCacheOn = process.env.LEAN_STEP_CACHE !== '0';
+// (lane m-merge-lean, design/step-cache-age.md) the bound: when a run of the suite ends (tests/run.mjs), an entry of
+// another producer that no run has read or written for this long is removed (sweepStepCache). 24 hours: the longest
+// suite run saved on machine 1 took 1543 s (about 26 minutes), so an entry a run still in progress may read again is
+// always younger than this; a lean that has not run for a day starts its steps again, never an old answer.
+export const STEP_CACHE_MAX_AGE_MS = 24 * 3600 * 1000;
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 const producers = new Map();
 // the sources that can change what a command answers, hashed once per process and per kind: 'exec' is lane B's runner
@@ -102,18 +108,53 @@ function lookup(cmd, args, { root, files = [], outs = [], env = null, normalise 
   if (env) for (const v of Object.values(env)) { if (typeof v === 'string' && fs.existsSync(v) && fs.statSync(v).isFile()) inputs.push([norm(v), sha(fs.readFileSync(v))]); } // a table or fixture named by the environment
   const kind = producerKind(cmd, args);
   const inherited = Object.fromEntries(PRODUCER_SWITCHES.filter((k) => process.env.LEAN_STEP_CACHE_INHERITED !== 'off' && process.env[k] !== undefined).map((k) => [k, process.env[k]])); // keyed only when set: a key without them is the key it was
-  const keyObj = { v: 2, cmd, args: args.map(norm), env: { ...answerEnv(), ...(env ?? {}) }, ...(Object.keys(inherited).length ? { inherited } : {}), inputs, kind, producer: kind === 'dafny' ? `${dafnyVersionString()} with ${z3Binary().version ?? z3Binary().source}` : producerHash(root, kind) }; // v2: outputs stored normalised
+  const keyObj = { v: 2, cmd, args: args.map(norm), env: { ...answerEnv(), ...(env ?? {}) }, ...(Object.keys(inherited).length ? { inherited } : {}), inputs, kind, producer: producerOf(root, kind) }; // v2: outputs stored normalised
   const key = sha(JSON.stringify(keyObj)), file = path.join(CACHE_DIR, key.slice(0, 2), key + '.json');
   const step = { norm, denorm, keyObj, key, file, outs };
   try {
     const e = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (e.key === key && e.digest === sha(JSON.stringify(e.outs)) && servable(e)) {
       for (const [rel, content] of Object.entries(e.outs)) { const p = outs.find((o) => norm(o) === rel); if (p) { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, denorm(content)); } }
+      if (!broken('step-cache-sweep')) { const now = new Date(); try { fs.utimesSync(file, now, now); } catch (err) { console.error(`step cache touch ${err.code ?? err.message}: ${file}`); } } // a hit makes its entry young (the bound counts from the last use)
       hits++; return { step, hit: { status: e.status, stdout: denorm(e.stdout), stderr: denorm(e.stderr), signal: null, cached: true } };
     }
   } catch (err) { if (err.code && err.code !== 'ENOENT') console.error(`step cache read ${err.code}: ${file}`); }
   return { step, hit: null };
 }
+// the producer a key holds for a kind of step: the Dafny and Z3 versions for a verification, else the hash of lean's sources
+const producerOf = (root, kind) => (kind === 'dafny' ? `${dafnyVersionString()} with ${z3Binary().version ?? z3Binary().source}` : producerHash(root, kind));
+// the bound, at a run's end: every entry no run has read or written for STEP_CACHE_MAX_AGE_MS is removed unless its
+// producer is this lean's own for its kind (an entry of the running producer is never removed, however old); an entry
+// stored before the bound records no producer and goes by age alone, as does a writer's temporary file (`.next`) left by
+// a killed process. A file the cache did not write is never touched. LEAN_BREAK=step-cache-sweep: nothing is removed
+// and a hit does not touch its entry, as before (tests/step-cache-sweep.mjs)
+const PRODUCER_HEAD = /^\{"producer":("(?:[^"\\]|\\.)*"),"kind":"([a-z]+)"/;
+export function sweepStepCache(root, now = Date.now()) {
+  if (!stepCacheOn || broken('step-cache-sweep')) return null;
+  const own = new Map(), ownOf = (kind) => { if (!own.has(kind)) own.set(kind, producerOf(root, kind)); return own.get(kind); };
+  const out = { removed: 0, bytes: 0, young: 0, own: 0 };
+  let dirs; try { dirs = fs.readdirSync(CACHE_DIR, { withFileTypes: true }); } catch (err) { if (err.code !== 'ENOENT') console.error(`step cache sweep ${err.code}: ${CACHE_DIR}`); return out; }
+  for (const d of dirs) {
+    if (!d.isDirectory() || !/^[0-9a-f]{2}$/.test(d.name)) continue;
+    const sub = path.join(CACHE_DIR, d.name);
+    let names; try { names = fs.readdirSync(sub); } catch (err) { console.error(`step cache sweep ${err.code}: ${sub}`); continue; }
+    for (const name of names) {
+      const temp = /^[0-9a-f]{64}\.json\.\d+\.\d+\.next$/.test(name);
+      if (!temp && !/^[0-9a-f]{64}\.json$/.test(name)) continue;
+      const f = path.join(sub, name); let st; try { st = fs.statSync(f); } catch { continue; } // removed meanwhile
+      if (!st.isFile()) continue;
+      if (now - st.mtimeMs < STEP_CACHE_MAX_AGE_MS) { out.young++; continue; }
+      if (!temp) {
+        let head = ''; try { const fd = fs.openSync(f, 'r'); try { const b = Buffer.alloc(4096); head = b.toString('utf8', 0, fs.readSync(fd, b, 0, 4096, 0)); } finally { fs.closeSync(fd); } } catch { continue; }
+        const m = PRODUCER_HEAD.exec(head);
+        if (m && JSON.parse(m[1]) === ownOf(m[2])) { out.own++; continue; }
+      }
+      try { fs.unlinkSync(f); out.removed++; out.bytes += st.size; } catch (err) { if (err.code !== 'ENOENT') console.error(`step cache sweep ${err.code}: ${f}`); }
+    }
+  }
+  return out;
+}
+export const sweepLine = (s) => `| STEP CACHE SWEEP | ${s ? `${s.removed} removed (${s.bytes} bytes): another producer's, unused for ${STEP_CACHE_MAX_AGE_MS / 3600000} h | ${s.own} older of this producer kept, ${s.young} younger kept` : 'off'} |`;
 let nextSeq = 0; // two commands of one process may store at once (the async runner): each writes its own temporary file
 function store({ norm, keyObj, key, file, outs }, r) {
   misses++;
@@ -125,7 +166,7 @@ function store({ norm, keyObj, key, file, outs }, r) {
     try {
       fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
       const next = `${file}.${process.pid}.${nextSeq++}.next`;
-      fs.writeFileSync(next, JSON.stringify({ key, cmd: keyObj.cmd, args: keyObj.args, status: r.status, stdout: norm(r.stdout ?? ''), stderr: norm(r.stderr ?? ''), outs: outContents, digest: sha(JSON.stringify(outContents)), date: new Date().toISOString() }), { mode: 0o600, flag: 'wx' });
+      fs.writeFileSync(next, JSON.stringify({ producer: keyObj.producer, kind: keyObj.kind, key, cmd: keyObj.cmd, args: keyObj.args, status: r.status, stdout: norm(r.stdout ?? ''), stderr: norm(r.stderr ?? ''), outs: outContents, digest: sha(JSON.stringify(outContents)), date: new Date().toISOString() }), { mode: 0o600, flag: 'wx' });
       fs.renameSync(next, file); stored++;
     } catch (err) { console.error(`step cache write ${err.code ?? err.message}: ${file}`); }
   }
