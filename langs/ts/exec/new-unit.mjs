@@ -776,6 +776,9 @@ function compileText(abs, src, options, lookup = null) {
   const graphKey = !probed ? compileKey(abs, src, marked, stateName) : null;
   const stored = graphKey && lookup ? lookup(graphKey, abs) : null;
   if (stored) return stored;
+  const tKey = graphKey && lookup && !broken('test-graph') ? testKey(graphKey, options) : null; // (lane m-merge-lean) the pair runs share the tests' graph
+  if (tKey && testStore?.has(tKey)) { testGraphStats.taken++; return graphRevive(testStore.get(tKey), abs); }
+  if (tKey) testGraphStats.compiled++;
   const names = [...new Set([...topLevelFunctions(sf).values()].map(u => u.className ?? u.name))].filter((name) => /^[A-Za-z_$][\w$]*$/.test(name)); // the module's own bindings: a callback or a literal member (`describe()#1`, `ops.add`) is reached through its holder, never by name
   const sites = [];
   const cb = plainEmit ? null : callbackCapture(sf, src); // (lane p-reach-load) the callback units' instances, captured as they are made
@@ -822,6 +825,7 @@ function compileText(abs, src, options, lookup = null) {
     'var __decorate = function (decorators, target, key, desc) { var c = arguments.length, r = c < 3 ? target : desc === null ? Object.getOwnPropertyDescriptor(target, key) : desc; for (var i = decorators.length - 1; i >= 0; i--) { var d = decorators[i]; if (d) { if (d.__isFake === true && typeof __lean_decorated === "function") __lean_decorated(d.__fakePath); try { c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key); } catch (e) { if (!(e && e.__isFake)) throw e; } } } return r; };');
   const compiled = { js, unitSlot, awaitFlag, commonjs, wrapper: !!wrapper, ...(cb ? { callbacks: { name: cb.name, units: cb.units } } : {}), sf: ts.createSourceFile(abs, js, ts.ScriptTarget.Latest, true), ...(marked ? { marks: { src, sites, stateName, ranKeys } } : {}) };
   Object.defineProperty(compiled, 'graph', { value: { key: graphKey, facade, sf }, enumerable: false }); // (lane m-speed) the parent's walk reads the key, the format and the parse
+  if (tKey && !facade && testFresh.length < TEST_GRAPH) testFresh.push([tKey, graphEntry(compiled)]); // (lane m-merge-lean) handed back to the parent
   return compiled;
 }
 // (lane m-speed, design/compiled-graph.md) the parent of a new unit's child (runNewInner) compiles the unit's module graph
@@ -835,6 +839,20 @@ function compileText(abs, src, options, lookup = null) {
 // compiled again and compared (graphStats.mismatches). LEAN_BREAK=compiled-graph: each child compiles its graph itself
 const GRAPH_FILES = 6000; // the modules a walk compiles at most
 export const graphStats = { taken: 0, compiled: 0, mismatches: 0 };
+// (lane m-merge-lean, design/compiled-graph.md "The pair runs share the tests' graph") lane B's observation loads the PR's own
+// test files through loadCandidate (observed.mjs observeCalls, new-tests.mjs runTests), in each pair run's worker: the unit's
+// run and each hunk pair's, five workers on cline#14206 updateLocalProvider. A test config whose aliases, built from its own
+// folder, map other workspace packages to their source makes that graph large (517 files), and each worker compiled every
+// file of it again (2,277 compiles, 87 CPU s, 18 s a worker). Now a worker hands back the compiles it made with a lookup
+// (testFresh: the graph's key and the loader's options, the entry as the compiled graph stores one) and its parent hands
+// the next workers the file of them (run.mjs runPair, opts.testGraph): a module of the same key is revived, not compiled.
+// Nothing is kept or written where no test file loads. LEAN_BREAK=test-graph: each worker compiles its tests' graph itself
+const TEST_GRAPH = 6000; // the entries a worker hands back at most, as GRAPH_FILES bounds the parent's walk
+let testStore = null; const testFresh = [];
+export const testGraphStats = { taken: 0, compiled: 0 };
+const testKey = (graphKey, options) => `${graphKey}:${createHash('sha256').update(JSON.stringify(options ?? null)).digest('hex').slice(0, 16)}`;
+export function useTestGraph(file) { testStore = null; if (!file || broken('test-graph')) return; try { testStore = new Map(JSON.parse(fs.readFileSync(file, 'utf8'))); } catch { testStore = null; } }
+export const takeTestGraph = () => testFresh.splice(0);
 const compileKey = (abs, src, marked, stateName) => createHash('sha256').update(JSON.stringify([path.resolve(abs), src, marked, stateName, breakList().sort()])).digest('hex');
 const graphEntry = (c) => ({ js: c.js, unitSlot: c.unitSlot, awaitFlag: c.awaitFlag, commonjs: c.commonjs, wrapper: c.wrapper, ...(c.callbacks ? { callbacks: c.callbacks } : {}), ...(c.marks ? { marks: { src: c.marks.src, sites: c.marks.sites.map((x) => ({ ...x, text: x.text })), stateName: c.marks.stateName, ranKeys: c.marks.ranKeys } } : {}) });
 function graphRevive(e, abs) {

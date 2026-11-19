@@ -21,6 +21,7 @@
 //
 // Mechanisms registered here, one line each, by the lane that owns them:
 export const MECHANISMS = {
+  'test-graph': 'exec/new-unit.mjs testStore, takeTestGraph; exec/run.mjs keepTestGraph, testGraphNow; exec/worker.mjs: each lane B pair worker compiles the PR tests\' graph itself, as before; tests/test-graph.mjs (lane m-merge-lean)',
   'selection-every-script': 'exec/environment.mjs testSelection, runsFor, anyRun: a package with several test scripts of one runner reads only the first script as its selection, as before; tests/selection-every-script.mjs (lane m-merge-lean)',
   'late-errors-kept': 'exec/run.mjs lateHook, takeAfterRunErrors, takeTaskErrors: every late error of a run is kept and written to stderr, however many, as before; tests/late-errors-kept.mjs (lane m-merge-lean)',
   'lib-outside-call': 'exec/fakes/web/platform.mjs libChecker, exec/run.mjs guardedCall and runInput: lean\'s lib checker is built in place when a unit\'s guarded call first needs it, under the vm\'s watchdog, as before; tests/lib-outside-call.mjs (lane m-merge-lean)',

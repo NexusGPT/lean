@@ -2556,6 +2556,25 @@ function treeInstalls(file) {
   treeInstallsMemo.set(root, out);
   return out;
 }
+// (lane m-merge-lean, design/compiled-graph.md "The pair runs share the tests' graph") what the pair workers of this process
+// handed back of the PR tests' graph they compiled (new-unit.mjs testFresh), keyed as the compiled graph is with the
+// loader's options: written to a file only once a worker handed some, and that file is read by the workers forked after
+// it. A unit whose observation loads no test file hands nothing, and nothing is written. LEAN_BREAK=test-graph: none kept
+const TEST_GRAPH_ENTRIES = 6000;
+const testGraph = new Map(); let testGraphFile = null, testGraphDir = null, testGraphDirty = false, testGraphFiles = 0;
+export const testGraphStats = { workers: [] };
+function keepTestGraph(m) {
+  testGraphStats.workers.push({ ...(m.testGraphStats ?? {}), handed: m.testGraph?.length ?? 0 });
+  for (const [k, e] of m.testGraph ?? []) if (!testGraph.has(k) && testGraph.size < TEST_GRAPH_ENTRIES) { testGraph.set(k, e); testGraphDirty = true; }
+}
+function testGraphNow() {
+  if (broken('test-graph') || !testGraph.size) return null;
+  if (testGraphDirty || !testGraphFile) {
+    if (!testGraphDir) { testGraphDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-test-graph-')); const dir = testGraphDir; process.once('exit', () => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* gone */ } }); } // removed when this process exits
+    testGraphFile = path.join(testGraphDir, `graph-${++testGraphFiles}.json`); fs.writeFileSync(testGraphFile, JSON.stringify([...testGraph])); testGraphDirty = false;
+  }
+  return testGraphFile;
+}
 function workerReads(opts) {
   // (m-hard-ask, design/component-source.md) a run of a component's emitted module (its text carries the component's own
   // imports: components.mjs componentImportsLine) links the compiler's runtime real in every attempt, so it reads the
@@ -2571,6 +2590,7 @@ function workerReads(opts) {
   if (!broken('hs-snapshot-reads')) for (const f of [opts.parent, opts.candidate]) if (f) { for (let d = path.dirname(path.resolve(f)); ; ) { if (fs.existsSync(path.join(d, '.git'))) break; if (fs.existsSync(path.join(d, '.lean-snapshot'))) { read.add(d); break; } const up = path.dirname(d); if (up === d) break; d = up; } }
   if (typeof opts.values === 'string') read.add(path.resolve(opts.values));
   if (typeof opts.walkStore === 'string') read.add(path.resolve(opts.walkStore)); // (lane m-speed, design/walk-store.md) the run's finished walks, read only
+  if (typeof opts.testGraph === 'string') read.add(path.resolve(opts.testGraph)); // (lane m-merge-lean) the tests' graph an earlier pair run handed back, read only
   if (typeof opts.compiledGraph === 'string') read.add(path.resolve(opts.compiledGraph)); // (lane m-speed, design/compiled-graph.md) the compiled graph the parent wrote, read only
   if (typeof opts.project === 'string') read.add(path.dirname(path.resolve(opts.project)));
   if (process.env.LEAN_LIBRARY_TABLE) read.add(path.resolve(process.env.LEAN_LIBRARY_TABLE));
@@ -2684,6 +2704,7 @@ export async function runPair(opts) {
   // types are a fact about this run on this machine (design/certificate-timing.md), so they go to the caller's timing
   // sink (check.mjs: certificate.timing.readingsB), never into the record; the record keeps the counts the inputs fix.
   // LEAN_BREAK=readings-seconds-record: the seconds in the record, as before (two runs differ at 0.2 against 0.3)
+  { const tg = testGraphNow(); if (tg) opts = { ...opts, testGraph: tg }; } // (lane m-merge-lean) the tests' graph this process's pair runs handed back
   const { unitSeconds, inProcess, timing = null, ...rest } = opts;
   const run = new Promise((resolve) => {
     let last = null, done = false;
@@ -2713,6 +2734,7 @@ export async function runPair(opts) {
       onUnavailable: () => { clearTimeout(timer); timer = setTimeout(() => killAt('wall-clock'), Math.max(0, allowance() * 1000 - (Date.now() - started))); } });
     child.on('message', (m) => {
       if (done) return; // (lane da-speed) a message read after the end re-armed the wall guard and held the process open
+      if (m && m.testGraph) { keepTestGraph(m); return; } // (lane m-merge-lean) the tests' graph the worker compiled, never part of the verdict
       if (m && m.held) { held = m.held; return; } // (lane m-speed, design/held-witness.md) the result the worker holds before an optional stage
       if (m && m.crumb) { last = m.crumb; const c = Number(m.crumb.contention) || 1, r = Number(m.crumb.reading) || 0; if (m.crumb.timedOut > timedOut || c !== contention || r > reading) { timedOut = Math.max(timedOut, m.crumb.timedOut || 0); contention = c; reading = Math.max(reading, r); const w = cpuWatched.get(child.pid); if (w) w.bound = allowance(); clearTimeout(timer); timer = wallGuard(); } return; }
       if (!m || !Object.hasOwn(m, 'result')) return;
