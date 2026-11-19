@@ -8,9 +8,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { broken } from '../break.mjs';
 
 let empty = null;
-const emptyDir = () => { if (!empty || !fs.existsSync(empty)) empty = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-git-empty-')); return empty; };
+// (lane m-merge-lean, design/temp-left.md) the empty folder goes when this process exits; before, every process left one
+// (2,516 on machine 1). LEAN_BREAK=temp-left: kept, as before
+const emptyDir = () => { if (!empty || !fs.existsSync(empty)) { empty = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-git-empty-')); const made = empty; if (!broken('temp-left')) process.once('exit', () => { try { fs.rmSync(made, { recursive: true, force: true }); } catch { /* gone or refused */ } }); } return empty; };
 export const CLOSED_CONFIG = ['core.fsmonitor=false', 'credential.helper=', 'protocol.allow=never', 'protocol.https.allow=always',
   'submodule.recurse=false', 'log.showSignature=false', 'gpg.program=/bin/false',
   'diff.ignoreSubmodules=all', 'status.submoduleSummary=false']; // (round ten-b) git status never looks into a gitlink folder (its own config's filters)

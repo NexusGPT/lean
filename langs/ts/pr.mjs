@@ -1206,6 +1206,16 @@ export function writeRefusals(rows, dir, opts = {}) {
 // names its cause. LEAN_BREAK=module-reason: lane A's fixed sentence alone, as before
 export const askReason = (lanes) => (lanes.A?.stage === 'module-unit' && lanes.B?.reason && !broken('module-reason') ? `${lanes.B.reason}; ${lanes.A.detail}` : lanes.A?.detail ?? lanes.B?.reason ?? null);
 export async function prReport(opts) {
+  // (lane m-merge-lean, design/temp-left.md) the run's lowering cache is its own (LEAN_CACHE_DIR, read by lower.mjs and
+  // inherited by the ledger worker), removed at the run's end: an entry's key holds the run's own paths (the snapshot
+  // under runs/<run>/sources, the side copies named with a pid), so no later run could ever read one, and the shared
+  // folder only grew (8 GB in six hours on a pass machine). A caller that names LEAN_CACHE_DIR keeps it.
+  // LEAN_BREAK=temp-left: the shared cache, as before
+  const ownLowering = !process.env.LEAN_CACHE_DIR && !broken('temp-left') ? fs.mkdtempSync(path.join(os.tmpdir(), 'lean-lowering-')) : null;
+  if (ownLowering) { process.env.LEAN_CACHE_DIR = ownLowering; process.once('exit', () => { try { fs.rmSync(ownLowering, { recursive: true, force: true }); } catch { /* gone */ } }); }
+  try { return await prReportRun(opts); } finally { if (ownLowering) { try { fs.rmSync(ownLowering, { recursive: true, force: true }); } catch { /* gone */ } if (process.env.LEAN_CACHE_DIR === ownLowering) delete process.env.LEAN_CACHE_DIR; } }
+}
+async function prReportRun(opts) {
   const ledger = routeChanges(buildChangeManifest(opts));
   const artifactRows = ledgerRows(ledger);
   const taskMap = new Map(), listed = unitFilter(opts.units);
