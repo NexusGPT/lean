@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { ts, dn, artifactName, loadProgram, topLevelFunctions, formatUnitList } from '../common.mjs';
 import { restsOf, restsClosure, provedLemma, commentAdapters, agreeCore, canonPartsOf, dafnyName } from '../check.mjs';
 import { restsOnFunctionText } from '../exec/fake.mjs';
-import { cachedRun, cachedRunAsync, stepCacheStats, CACHE_DIR } from './stepcache.mjs'; // the step cache: a command keyed by what it reads (design: the owner's rule, the tests run fast on merges)
+import { cachedRun, cachedRunAsync, stepCacheStats, CACHE_DIR, sweepStepCache, sweepLine } from './stepcache.mjs'; // the step cache: a command keyed by what it reads (design: the owner's rule, the tests run fast on merges)
 import { createPool, spawnCollect } from './pool.mjs';
 import { faithfulPlacement, checkWallCapMs } from '../check.mjs';
 import { solveUnit } from '../solve/fp.mjs';
@@ -468,6 +468,7 @@ if (PAIR_ONLY) {
   console.log(`| ${cols.map((c) => c.padEnd(widths[c])).join(' | ')} | res  | lsc accepts | detail`);
   for (const r of rows) console.log(`| ${cols.map((c) => String(r[c]).padEnd(widths[c])).join(' | ')} | ${r.ok ? 'PASS' : 'FAIL'} | ${r.lsc.padEnd(11)} | ${r.detail}`);
   const failed = rows.filter((r) => !r.ok).length;
+  console.log(sweepLine(sweepStepCache(root))); // the run's end: the step cache's bound (design/step-cache-age.md)
   console.log(`| TOTAL | ${rows.length} checks | ${failed === 0 ? 'ALL PASS' : `${failed} FAILED`} |`);
   fs.rmSync(tmp, { recursive: true, force: true });
   process.exit(failed === 0 ? 0 : 1);
@@ -1293,6 +1294,7 @@ rows.push(row('time', 'table', 'wall', true, `${Math.round((Date.now() - tableSt
 const failed = rows.filter((r) => !r.ok).length;
 const sc = stepCacheStats();
 console.log(`| STEP CACHE | ${sc.on ? `${sc.hits + childCache.hits} hits, ${sc.misses + childCache.misses} misses` : 'off'} | ${sc.dir} |`);
+console.log(sweepLine(sweepStepCache(root))); // the run's end: the step cache's bound (design/step-cache-age.md)
 console.log(`| WALL | ${Math.round((Date.now() - t0) / 1000)} s | JOBS ${JOBS} |`);
 console.log(`| TOTAL | ${rows.length} checks | ${failed === 0 ? 'ALL PASS' : `${failed} FAILED`} |`);
 fs.rmSync(tmp, { recursive: true, force: true });

@@ -217,14 +217,22 @@ export function checkWallCapMs(args) {
 // (lane w9ee, design/w9ee-installed-spin.md) the record names lean's own reading of the project's types for the unit:
 // the programs this process built for it, the files they parsed and the ones an earlier build of the process had
 // parsed already (common.mjs sharedParses), and their main thread's CPU; lane B's worker its own (readingsB)
+// (lane m-merge-lean, design/temp-left.md) lane A's folder (lean-check-*) goes when the check returns: nothing reads it after
+// (the certificate's lanes.A.dir is a name, never opened again). Before, every check left one in the system temp folder
+// (2,272 on machine 1). LEAN_BREAK=temp-left: kept, as before
+// (lane m-tail-proof, design/temp-left.md "Two checks at once") the folders belong to ONE call: `made` is this call's set,
+// handed to checkUnit, which adds the folders it makes. pr.mjs runs up to --unit-jobs check() calls at once in one process,
+// and one set for the module let the first call to return remove the folder of a call still waiting on its doubles
+// reading or Dafny (tests/temp-race.mjs: ENOENT on theorem.dfy). A nested call (an enclosing unit's) is a call of its own.
 export async function check(opts) {
   const p0 = { ...programReadings }, s0 = { ...parseCounts };
-  const result = await checkUnit(opts);
+  const made = new Set();
+  let result; try { result = await checkUnit(opts, made); } finally { if (!broken('temp-left')) for (const d of made) { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* gone or refused */ } made.delete(d); } }
   const t = result?.certificate?.timing;
   if (t && !t.readings) t.readings = { programs: programReadings.programs - p0.programs, files: programReadings.files - p0.files, parsed: programReadings.parsed - p0.parsed, shared: parseCounts.shared - s0.shared, cpuSeconds: Math.round(programReadings.cpuMs - p0.cpuMs) / 1000 };
   return result;
 }
-async function checkUnit(opts) {
+async function checkUnit(opts, made) {
   const owner = enclosingUnitName(opts.candidate, opts.unit);
   if (owner) {
     const result = await check({ ...opts, unit: owner });
@@ -318,7 +326,7 @@ async function checkUnit(opts) {
     return finish('PASS-proved', cert, {});
   }
   // ---- lane A ----
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-check-'));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-check-')); made.add(tmp); // (design/temp-left.md) removed when THIS check() call returns
   // the doubles reading (design/doubles.md): a number-bearing unit is read over IEEE-754 binary64 (SMT-LIB QF_FP, Z3),
   // and that reading decides its number result: unsat proves it, a replayed counterexample is a WITNESS, unknown leaves
   // it unproved. Under an adapter the claim is f_candidate(A(x)) == f_parent(x), not the raw same-input comparison
