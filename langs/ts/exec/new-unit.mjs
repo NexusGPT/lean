@@ -1,4 +1,5 @@
 // a unit without a parent is loaded and observed, never compared for equality
+import { isEntry } from './file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import fs from 'node:fs';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
@@ -3960,7 +3961,7 @@ export function runNewFile(opts) {
   return units.map((unit) => done.get(unit));
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === here) {
+if (isEntry(import.meta.url)) {
   scrubEnv(); absentOutsideReads(); runnerProfile();
   const opts = JSON.parse(process.argv[2]);
   if (!opts.batch) {

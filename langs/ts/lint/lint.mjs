@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { selfPath } from '../exec/file-url.mjs'; // (lane m-world-restate, design/file-url.md)
+import { selfPath, isEntry } from '../exec/file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import { inlinePromiseStatementKind } from '../lower.mjs';
 // lean-ts lint, version 2: refuses any function outside the TypeScript subset (see langs/ts/subset.md).
 // Version 2 admits real idioms the translator can model: imports and module constants as externals,
@@ -2630,7 +2630,7 @@ export function agentReport(file, findings) {
   return lines.join('\n');
 }
 
-if (import.meta.url === `file://${process.argv[1]}` || path.resolve(process.argv[1] ?? '') === selfPath(import.meta.url)) {
+if (isEntry(import.meta.url)) {
   const args = process.argv.slice(2);
   // candidate-only admission is an execution reading, not admission to a proof
   if (args.includes('--candidate')) {

@@ -43,3 +43,16 @@ writer (the written test states the folder), meta (lane B: a candidate computing
 it), frames (a thrown value's place), trace (a recorded call's caller). Red on a3b6ff497c (0 of 8); `--break <switch>`
 red for file-url-self, file-url-meta, file-url-frames. The config site: `node tests/m-world-test-root.mjs`, its fixture
 under a folder whose name holds `#` and a space.
+
+## The entry test (lane m-world-restate, 19 Nov)
+
+Node gives a module its real path (`import.meta.url`, symbolic links resolved) and the entry as typed (`process.argv[1]`).
+Every run-as-main test of lean compared the two as text, so lean started through a linked folder ran no main and exited 0
+with no rows: a silent empty result (found when a count's base tree was a link: 39 records `pr.mjs exit 0`, no rows).
+`isEntry(import.meta.url)` (exec/file-url.mjs) compares the real paths of both sides. It replaces the test in every entry
+that carries one: pr.mjs, check.mjs (both forms), exec/run.mjs, exec/new-unit.mjs, exec/spec.mjs, exec/finite.mjs,
+exec/usage.mjs, exec/mutate.mjs, exec/repr.mjs, exec/record-plan.mjs, lower.mjs, convert.mjs, solve/fp.mjs,
+translate/translate.mjs, census.mjs, census-env.mjs, concepts.mjs, reach-gap.mjs, toolcount.mjs, lint/lint.mjs,
+ci/comment.mjs, ci/pairs-repo.mjs, audit/schema.mjs, audit/fixtures.mjs. exec/worker.mjs carries none (it runs as a
+worker). LEAN_BREAK=entry-realpath. `node tests/entry-link.mjs`: pr.mjs, check.mjs and exec/run.mjs started through a link
+write their rows (0 of 3 on c013a03aac, each exit 0 with nothing written; 3 of 3 after; 0 of 3 under the break).

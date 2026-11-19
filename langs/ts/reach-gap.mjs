@@ -7,7 +7,7 @@
 // pr.mjs, the lint and the translator read; nothing here keeps a second list. --lean <checkout> reads that checkout's
 // listing instead (a before and after over the same walk). Syntax only: no program, no checker.
 // Read-only: nothing is written into a repository.
-import { selfPath } from './exec/file-url.mjs'; // (lane m-world-restate, design/file-url.md)
+import { selfPath, isEntry } from './exec/file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import fs from 'node:fs';
 import path from 'node:path';
 import { ts, topLevelFunctions as ownListing, callbackUnits } from './common.mjs';
@@ -141,7 +141,7 @@ export function gapReport(rows, lang) {
   return { table: lines.join('\n'), total };
 }
 
-if (process.argv[1] && selfPath(import.meta.url) === path.resolve(process.argv[1])) {
+if (isEntry(import.meta.url)) {
   const a = process.argv.slice(2);
   const opt = (k, d) => (a.includes(k) ? a[a.indexOf(k) + 1] : d);
   const valued = new Set(['--out', '--report', '--examples', '--roots', '--lean']);

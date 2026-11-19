@@ -13,6 +13,7 @@
 //   node toolcount.mjs --per-decided <N>     the entries per file decided (N files decided)
 // tests/toolcount.mjs holds the counts to toolcount-ceilings.json; an added entry is declared in toolcount-declared.json
 // ({kind, tool, name, reason}: one line of reason). LEAN_BREAK=toolcount: nothing counted.
+import { isEntry } from './exec/file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -108,7 +109,7 @@ export function count(root = here) {
   return res;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
+if (isEntry(import.meta.url)) {
   const got = count();
   const sum = (o) => Object.values(o).reduce((a, b) => a + b, 0);
   if (process.argv.includes('--ceilings')) {

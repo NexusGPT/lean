@@ -7,6 +7,7 @@
 //   node pairs-repo.mjs --out <empty dir> [--pairs a,b] [--pairs-root <dir>]
 //
 // It prints `base=<sha>` and `head=<sha>`, one per line, for a CI step's output file.
+import { isEntry } from '../exec/file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -49,7 +50,7 @@ export function pairsRepo({ out, pairs = null, pairsRoot = PAIRS }) {
   return { base: commit('parent'), head: commit('candidate'), pairs: names };
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+if (isEntry(import.meta.url)) {
   const a = process.argv.slice(2);
   const opt = (k, d) => (a.includes(k) ? a[a.indexOf(k) + 1] : d);
   if (!opt('--out')) { console.error('usage: pairs-repo.mjs --out <empty dir> [--pairs a,b] [--pairs-root <dir>]'); process.exit(2); }

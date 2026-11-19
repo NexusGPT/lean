@@ -26,6 +26,7 @@
 // an unchanged caller through it, reverts that file; an ASK keeps the file only when the parent against itself asks
 // the same (the reason is lean's own, not the rewrite's), else reverts it. The report is a table per file: findings,
 // applied, left for a person, verdicts; the exit code is 1 when a WITNESS remains, else 0.
+import { isEntry } from './exec/file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import { closedSpawn } from './exec/closed-git.mjs'; // (m-go-kinds) lean's git in a checkout: the closed command
 import fs from 'node:fs';
 import path from 'node:path';
@@ -309,7 +310,7 @@ function detail(results, repo) {
   return out.join('\n');
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+if (isEntry(import.meta.url)) {
   const a = process.argv.slice(2);
   const valued = new Set(['--project', '--n', '--dafny-seconds', '--cache-dir', '--out', '--json']);
   const opt = (k, d) => (a.includes(k) ? a[a.indexOf(k) + 1] : d);

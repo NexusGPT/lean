@@ -47,6 +47,7 @@
 // with `z3Path` the executable and `z3Source` saying where it came from (solve/z3.mjs: LEAN_Z3, else the one bundled
 // beside the dafny executable, else the `z3` on PATH, else null with the reason). That one Z3 is the one Dafny is given
 // (--solver-path) and the one the doubles reading runs, so the record names the binary that ran.
+import { isEntry } from './exec/file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -648,8 +649,8 @@ export function commentAdapters(file) {
 // a run that ends without a verdict, or a harness error that escapes a lane: ASK:harness, the phase named
 const harnessAsk = (reason, opts) => finish('ASK', { tool: 'lean-ts v3', unit: opts.unit, parent: { file: opts.parent, sha256: sha(opts.parent) }, candidate: { file: opts.candidate, sha256: sha(opts.candidate) }, lanes: { B: { verdict: 'ASK:harness', reason } } }, { reason });
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]) && process.argv[2] === '--translator') await translatorLoop(process.argv[3], Number(process.argv[4])); // (lane m-speed) the translator process (warmTranslate)
-else if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+if (isEntry(import.meta.url) && process.argv[2] === '--translator') await translatorLoop(process.argv[3], Number(process.argv[4])); // (lane m-speed) the translator process (warmTranslate)
+else if (isEntry(import.meta.url)) {
   const a = process.argv.slice(2);
   const opt = (k, d) => (a.includes(k) ? a[a.indexOf(k) + 1] : d);
   const files = { parent: opt('--parent'), candidate: opt('--candidate'), unit: opt('--unit') };

@@ -18,6 +18,7 @@
 //
 // Usage: node lower.mjs --audit [--json] [--md <file>]
 //        node lower.mjs <file.ts> [--no-project]        the record of each unit, as JSON
+import { isEntry } from './exec/file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import { broken } from './break.mjs'; // (lane m-speed) lint-routed-only's switch
 import { OPAQUE_CALLS, opaqueCallsForm } from './lint/opaque-calls.mjs'; // the rules an opaque site's refusal may name (the audit's site.rule)
 import fs from 'node:fs';
@@ -974,7 +975,7 @@ export function auditTable(sites) {
   return ['| site | kind | rule | reading | decided | message |', '| --- | --- | --- | --- | --- | --- |', ...rows].join('\n');
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isEntry(import.meta.url)) {
   const args = process.argv.slice(2);
   const file = args.find((a, i) => !a.startsWith('--') && !['--md'].includes(args[i - 1]));
   if (file && !args.includes('--audit')) { const rec = lowerFile(file, null, { project: !args.includes('--no-project') }); console.log(JSON.stringify(rec.units, null, 1)); process.exit(rec.units.some((u) => u.refusal) ? 1 : 0); }

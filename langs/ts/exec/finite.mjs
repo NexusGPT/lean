@@ -4,7 +4,7 @@
 // shortest click sequence; a closed exploration with no divergence is PASS-decided, with the state pairs visited; a
 // bound hit is ASK. Finiteness is read from the TypeScript types (useState type arguments or the widened initialiser,
 // the first parameter's record type); a function or element prop is one opaque input.
-import { selfPath } from './file-url.mjs'; // (lane m-world-restate, design/file-url.md)
+import { selfPath, isEntry } from './file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import vm from 'node:vm';
 import path from 'node:path';
 import { ts, loadProgram, topLevelFunctions } from '../common.mjs';
@@ -128,7 +128,7 @@ export async function exploreFinite({ files, roots, spec, unit, domain, seed = 1
   return { verdict: 'PASS-decided', pairs, assignments: domain.assignments.length, pathsRun, note: 'every click order from every prop assignment, at the element-tree layer, with effects and timers inside each step; a function or element prop is one opaque input' };
 }
 
-if (process.argv[1] && selfPath(import.meta.url) === path.resolve(process.argv[1])) {
+if (isEntry(import.meta.url)) {
   const a = process.argv.slice(2); const opt = (k, d) => (a.includes(k) ? a[a.indexOf(k) + 1] : d);
   const { specOf } = await import('./spec.mjs'); const rt = await import('./run.mjs');
   const parent = path.resolve(opt('--parent')), candidate = path.resolve(opt('--candidate')), unit = opt('--unit');
