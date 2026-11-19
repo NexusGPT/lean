@@ -1,0 +1,46 @@
+#!/usr/bin/env node
+// A changed import is reached only when what it binds is shown the same (lane m-merge-lean-import-bind,
+// out/import-bind/import-bind.md). Lane B's module unit (exec/run.mjs --unit "(module)") on three pairs of folders:
+//   moved   the import of `helper` moves from ./a to ./b, whose helper returns another value; `use`, unchanged, calls it:
+//           the module unit asks, naming `helper` and `use` (before: PASS-bounded, every target reached)
+//   same    the import's path text changes (./a to ./lib/../a), the file and its export are the same: PASS-bounded
+//   unused  a name is added that no unchanged line uses: PASS-bounded
+// Run: node langs/ts/tests/import-bind.mjs   (LEAN_BREAK=import-bind: red)
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+const lean = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-import-bind-'));
+let fail = 0;
+const check = (name, ok, detail) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}: ${detail}`); if (!ok) fail++; };
+const A = 'export function helper(x: number): number {\n  return x + 1;\n}\nexport function other(): number {\n  return 7;\n}\n';
+const B = 'export function helper(x: number): number {\n  return x + 2;\n}\n';
+const mod = (imp) => `${imp}\nexport const LIMIT = 3;\nexport function use(x: number): number {\n  return helper(x) * LIMIT;\n}\n`;
+const pairs = {
+  moved: [mod("import { helper } from './a';"), mod("import { helper } from './b';")],
+  same: [mod("import { helper } from './a';"), mod("import { helper } from './lib/../a';")],
+  unused: [mod("import { helper } from './a';"), mod("import { helper, other } from './a';")],
+};
+const run = (name) => {
+  const [p, c] = pairs[name], dir = path.join(tmp, name);
+  for (const [side, text] of [['parent', p], ['candidate', c]]) {
+    const d = path.join(dir, side); fs.mkdirSync(path.join(d, 'lib'), { recursive: true });
+    fs.writeFileSync(path.join(d, 'a.ts'), A); fs.writeFileSync(path.join(d, 'b.ts'), B); fs.writeFileSync(path.join(d, 'mod.ts'), text);
+  }
+  const out = path.join(dir, 'run.json');
+  const r = spawnSync(process.execPath, [path.join(lean, 'exec/run.mjs'), '--parent', path.join(dir, 'parent/mod.ts'), '--candidate', path.join(dir, 'candidate/mod.ts'), '--unit', '(module)', '--n', '30', '--no-project', '--out', out], { cwd: lean, env: process.env, encoding: 'utf8', maxBuffer: 1 << 26, timeout: 600000 });
+  fs.writeFileSync(path.join(dir, 'run.log'), `${r.stdout}\n${r.stderr}`);
+  try { return { exit: r.status, ...JSON.parse(fs.readFileSync(out, 'utf8')) }; } catch (e) { return { exit: r.status, verdict: null, reason: `no result: ${e.message}` }; }
+};
+const m = run('moved');
+check('moved: the module unit asks', m.verdict === 'ASK', `verdict ${m.verdict}: ${String(m.reason ?? '').slice(0, 220)}`);
+check('moved: its reason names the import, the name and the unit that uses it', /import at line 1 binds helper/.test(m.reason ?? '') && /\buse\b/.test(m.reason ?? ''), String(m.reason ?? '').slice(0, 220));
+const s = run('same');
+check('same: the same file and export stays PASS-bounded', s.verdict === 'PASS-bounded', `verdict ${s.verdict}: ${String(s.reason ?? '').slice(0, 160)}`);
+const u = run('unused');
+check('unused: a name no unchanged line uses stays PASS-bounded', u.verdict === 'PASS-bounded', `verdict ${u.verdict}: ${String(u.reason ?? '').slice(0, 160)}`);
+if (fail) console.log(`kept for reading: ${tmp}`); else fs.rmSync(tmp, { recursive: true, force: true });
+console.log(fail ? `import-bind: ${fail} check(s) failed` : 'import-bind: every check passes');
+process.exit(fail ? 1 : 0);

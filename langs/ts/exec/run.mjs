@@ -25,7 +25,8 @@ import vm from 'node:vm';
 import { guard as libGuard } from './guard-state.mjs'; // (design/lib-outside-call.md)
 import { buildPlatformLib } from './fakes/web/platform.mjs';
 import crypto from 'node:crypto';
-import { broken } from '../break.mjs'; import { RUNTIME_MESSAGES } from './runtime-messages.mjs'; // the one --break convention (A6; names in tests/break.mjs); (lane m-reach) the runtime-message table
+import { broken } from '../break.mjs';
+import { rebindings } from './import-bind.mjs'; // (lane m-merge-lean-import-bind) a changed import reached only when what it binds is shown the same import { RUNTIME_MESSAGES } from './runtime-messages.mjs'; // the one --break convention (A6; names in tests/break.mjs); (lane m-reach) the runtime-message table
 import { cellsOf, cellMarks } from './cells.mjs'; // (lane hs-planted-reach) the program-set state of the unit's own module
 import { createRequire } from 'node:module';
 import { fork, spawn, spawnSync, execFile } from 'node:child_process';
@@ -3172,6 +3173,15 @@ async function runModuleUnit(opts) {
   if (diffs.length) return { verdict: 'WITNESS', unit, witnesses: diffs, bound: { ...bound, sites: extra.summary(diffs, n, stopped) } };
   if (skipped.length) bound.skipped = { inputs: skipped.length, reason: 'both sides timed out on that input' };
   if (skipped.length >= n) return { verdict: 'ASK', unit, reason: `every input timed out (${skipped.length} of ${n})`, bound };
+  // (lane m-merge-lean-import-bind, out/import-bind/import-bind.md) a changed import is reached only when what it binds is
+  // shown the same on both sides: a function value is compared as a numbered handle and no function is called, so a
+  // name now bound to another function reads the same here. Else the module unit asks and names the units that use it.
+  // LEAN_BREAK=import-bind: PASS-bounded as before
+  if (!broken('import-bind')) {
+    let rb; try { rb = rebindings(parent, candidate, roots); } catch (e) { rb = [{ error: String(e?.message ?? e).slice(0, 160) }]; }
+    const open = rb.filter((x) => !x.same);
+    if (open.length) { const x = open[0]; bound.rebound = open; return { verdict: 'ASK', unit, reason: x.error ? `module unit: its changed imports could not be read (${x.error}); what they bind is not compared` : `module unit: the import at line ${x.line} binds ${x.name} to ${x.candidate} where the parent bound ${x.parent} (${x.why}); what it binds is not compared; the units that use it: ${x.users.join(', ') || 'none named'}${open.length > 1 ? `; ${open.length - 1} more name(s): ${open.slice(1, 6).map((y) => y.name).join(', ')}` : ''}`, bound }; }
+  }
   return { verdict: 'PASS-bounded', unit, bound };
 }
 

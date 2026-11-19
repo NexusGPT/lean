@@ -21,6 +21,7 @@
 //
 // Mechanisms registered here, one line each, by the lane that owns them:
 export const MECHANISMS = {
+  'import-bind': 'exec/run.mjs runModuleUnit, exec/import-bind.mjs: a changed import that binds a used name to another thing reads PASS-bounded, as before; tests/import-bind.mjs (lane m-merge-lean-import-bind)',
   'step-cache-sweep': 'tests/stepcache.mjs sweepStepCache and its hit: no entry is removed when a run ends and a hit does not make its entry young, as before; tests/step-cache-sweep.mjs (lane m-merge-lean)',
   'temp-left': 'check.mjs check, exec/closed-git.mjs emptyDir, pr.mjs prReport: lane A\'s folder, the empty git folder and the run\'s lowering entries are left behind, as before; tests/temp-left.mjs (lane m-merge-lean)',
   'test-graph': 'exec/new-unit.mjs testStore, takeTestGraph; exec/run.mjs keepTestGraph, testGraphNow; exec/worker.mjs: each lane B pair worker compiles the PR tests\' graph itself, as before; tests/test-graph.mjs (lane m-merge-lean)',
