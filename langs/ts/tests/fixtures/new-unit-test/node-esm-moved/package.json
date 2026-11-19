@@ -1,0 +1,1 @@
+{ "name": "lean-new-unit-test-node-esm-moved", "type": "module", "scripts": { "test": "node --test test/" } }

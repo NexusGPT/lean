@@ -26,7 +26,7 @@ import { Environment, render, enterWorld, renderedAs, roundTrip } from './fake.m
 import { sitesOf, mutate } from './mutate.mjs';
 import { setVirtual, callbackCalls, withDriveFns, handedDraws, requestsOf, exportKind, classExport, freshInput, resumeReach, pastLoad, loaderModel, withRunRecord } from './new-unit.mjs';
 import { ts, loadProgramOptions, pathsKeyMatches } from '../common.mjs';
-import { jestModuleKind, testSelection, launcherOf } from './environment.mjs'; import { runnerRow, runnersWith, mockRow } from './runner-table.mjs'; // (m-hard-ask, design/jest-module-kind.md); (lane m-reach) the runner dialect table
+import { jestModuleKind, testSelection, launcherOf, wholeNames } from './environment.mjs'; import { runnerRow, runnersWith, mockRow } from './runner-table.mjs'; // (m-hard-ask, design/jest-module-kind.md); (lane m-reach) the runner dialect table
 import { CLOCK_EPOCH } from './record.mjs';
 import { flowStripped } from './flow-syntax.mjs'; // (lane w9ea) a Flow file read as the loader reads it
 import { clockBound, cpuMs } from './cpu-clock.mjs'; // (lane w9cx) the mutant loop's bound is CPU time of the thread
@@ -1573,7 +1573,7 @@ export function handleStub(spec, names, called, D, typed, node = false, made = [
   // LEAN_BREAK=handle-protocols: no mark, as before
   const esMark = broken('handle-protocols') ? '' : ', __esModule: true';
   if (mockRow(D)?.virtualMocks && virtual && !broken('lacking-every-name')) return `${D}.mock(${JSON.stringify(spec)}, () => { ${handle}${forward ? ` ${forward}` : ''} const h = handle(); const m = ${m}; return new Proxy({ ...m, default: ${dflt}${esMark} }, { has: (t, k) => typeof k === 'string' || k in t, get: (t${t.any}, k) => (k in t ? t[k] : typeof k === 'string' && k !== '__esModule' ? ${typed ? '(h as any)' : 'h'}[k] : undefined) }); }, { virtual: true });`;
-  if (D === 'jest' || broken('hs-proposed-runs')) return `${D}.mock(${JSON.stringify(spec)}, () => { ${handle}${forward ? ` ${forward}` : ''} const h = handle(); const m = ${m}; return { ...m, default: ${dflt}${runnerRow(D)?.interop ? esMark : ''} }; }${virtual && D === 'jest' ? ', { virtual: true }' : ''});`;
+  if (D === 'jest' || broken('hs-proposed-runs')) return `${D}.mock(${JSON.stringify(spec)}, () => { ${handle}${forward ? ` ${forward}` : ''} const h = handle(); const m = ${m}; return { ...m, default: ${dflt}${mockRow(D)?.interop ? esMark : ''} }; }${virtual && D === 'jest' ? ', { virtual: true }' : ''});`;
   // (lane hs-proposed-runs) every other name of the package is the original's, and lean's handle where the original holds none
   // (the package not installed, not built): `in` answers every name, as vitest's own check of a mock's names reads it
   const rest = `new Proxy({ ...real, ...m, default: ${dfltOf('real')} }, { has: (t, k) => typeof k === 'string' || k in t, get: (t${t.any}, k) => (k in t ? t[k] : typeof k === 'string' ? ${typed ? '(h as any)' : 'h'}[k] : undefined) })`;
@@ -1605,9 +1605,9 @@ const dynamicImport = (line) => { const m = /^import (?:([A-Za-z_$][\w$]*)(?:, )
 // the import of a module binding a bound handle names, from the test's folder: the specifier the unit's file imports that
 // module under (an alias stays an alias), else the path from the test's folder; null for the unit's own module (imported
 // beside the unit). `at`: the folder the specifier is read from
-function bindingSpec(candidate, file, at, options) {
+function bindingSpec(candidate, file, at, options, whole = false) { // `whole` (m-reach, node-import-form): a TypeScript module by its whole file name
   if (path.resolve(file) === path.resolve(candidate)) return null;
-  const rel = (abs) => { let r = path.relative(at, abs).split(path.sep).join('/'); if (!r.startsWith('.')) r = `./${r}`; return /\.[cm]?js$/.test(abs) ? r : r.replace(/\.[cm]?[jt]sx?$/, '').replace(/\/index$/, ''); };
+  const rel = (abs) => { let r = path.relative(at, abs).split(path.sep).join('/'); if (!r.startsWith('.')) r = `./${r}`; return /\.[cm]?js$/.test(abs) || whole ? r : r.replace(/\.[cm]?[jt]sx?$/, '').replace(/\/index$/, ''); };
   let sf; try { sf = ts.createSourceFile(candidate, fs.readFileSync(candidate, 'utf8'), ts.ScriptTarget.Latest, true); } catch { sf = null; }
   for (const st of sf?.statements ?? []) {
     if (!ts.isImportDeclaration(st) || !ts.isStringLiteral(st.moduleSpecifier)) continue;
@@ -3387,6 +3387,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     drawn = steady;
     const at = placeOf(candidate, unit, runner, broken('new-test-source-name') ? null : sourceName);
     if (!broken('w9dn-js-import') && /^\.[cm]?js$/.test(path.extname(candidate))) at.importFrom += path.extname(candidate);
+    if (/^\.[cm]?tsx?$/.test(path.extname(candidate)) && !broken('node-import-form') && wholeNames(at.file, dialect)) at.importFrom += path.extname(candidate); // (m-reach, node-import-form) as writeNewTest's
     const got = observedText({ unit, binding, defaultExport: exported === 'default', importFrom: at.importFrom, dialect, cases: drawn, inRender: hookCaller(candidate, unit) && rendersAt(at.file), lacking: lackingOrHeld(candidate), typed: /\.[cm]?tsx?$/.test(at.file), globals: globalObjectLoads(candidate, at.file, dialect) }); // (lane p-runner-fail) a hook's caller is called inside a render; the packages the runner cannot resolve mocked
     if (!got) return null;
     return withAbsent(candidate, { kind: 'new:proposed-test', unit, file: path.relative(dir, at.file), runner: runner ?? 'unknown (vitest dialect)', dialect, cases: 1 /* the runner's count: one case holds every input */, closed: 0, usable: 0,
@@ -3598,6 +3599,14 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   // (`./X.svelte`), which the runner's own plugin compiles; lean's emitted module (`./X.svelte.js`) is lean's file alone.
   // LEAN_BREAK=component-source: the emitted module's name, as before
   if (!componentSource && (scripted || !broken('w9dn-js-import')) && /^\.[cm]?js$/.test(path.extname(candidate))) place.importFrom += path.extname(candidate);
+  // (m-reach, node-import-form) a TypeScript unit is imported by its whole file name (`./scale.ts`) where the runner loads
+  // the test through node's own resolver (runner-table.mjs `loader`; the package's own tests over the row:
+  // wholeNames): node resolves no extensionless relative specifier, and with type stripping it loads the `.ts` named.
+  // Before, the bare name (`./scale`), on which node's run of the test ended ERR_MODULE_NOT_FOUND. The modules a bound
+  // handle names are written the same way (bindingSpec `whole`), and the self-check loads the test as node does
+  // (runTests `exact`). LEAN_BREAK=node-import-form: the bare name, as before
+  const nodeWhole = !componentSource && /^\.[cm]?tsx?$/.test(path.extname(candidate)) && wholeNames(place.file, dialect);
+  if (nodeWhole && !broken('node-import-form')) place.importFrom += path.extname(candidate);
   const header = environmentHeader(candidate, place.file, dialect); // (lane hs-test-environment) the kind lean read the unit under, when the runner would not apply it at the test's place
   // the test's text for a set of cases: its stubs, (lane w9cq) the module bindings a bound handle names, imported from the
   // test's folder (and, for lean's runner model, whose copy of the test sits beside the unit, from the unit's folder)
@@ -3610,7 +3619,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     const heldImports = new Map(), respec = new Map();
     for (const c of cs) for (const b of c.bound?.values() ?? []) {
       if (!b.held) continue;
-      const at = bindingSpec(candidate, b.held.file, path.dirname(place.file), options), here = bindingSpec(candidate, b.held.file, path.dirname(path.resolve(candidate)), options);
+      const at = bindingSpec(candidate, b.held.file, path.dirname(place.file), options, nodeWhole && !broken('node-import-form')), here = bindingSpec(candidate, b.held.file, path.dirname(path.resolve(candidate)), options, nodeWhole && !broken('node-import-form'));
       const spec = at ?? place.importFrom; if (at && here && at !== here) respec.set(at, here);
       const set = heldImports.get(spec) ?? new Map(); heldImports.set(spec, set); set.set(b.expr, b.held.name);
     }
@@ -3658,11 +3667,11 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     // (lane w9dq) the test imports the unit under the export the proposal adds: the self-check runs against a virtual sibling
     // of the candidate holding that edit (its own imports resolve from the same folder, as a mutant's do)
     const checked = against ?? (needsExport ? exportedSibling(candidate, unit, needsExport.edits) : candidate);
-    let textAt = text.replaceAll(`'${place.importFrom}'`, `'./${path.basename(checked, (scripted || !broken('w9dn-js-import')) && path.extname(place.importFrom) ? '' : path.extname(candidate))}'`);
+    let textAt = text.replaceAll(`'${place.importFrom}'`, `'./${path.basename(checked, (scripted || !broken('w9dn-js-import') || /^\.[cm]?tsx?$/.test(path.extname(place.importFrom))) && path.extname(place.importFrom) ? '' : path.extname(candidate))}'`);
     for (const [at, here] of respec) textAt = textAt.replaceAll(`'${at}'`, `'${here}'`); // (lane w9cq) a bound binding's module, from the unit's folder
     const s = { files: 0, selected: 0, passed: 0, failed: 0, world: 0, notModelled: 0, unsettled: 0 }, bad = [], outcomes = [];
     for (const name of callers ? [...new Set(callers.map((c) => c.binding))] : [own ? binding : unit]) { // (lane w9bj) a member's tests name its class
-      const r = await timedStage('test-check', () => runTests({ candidate: path.resolve(checked), unit: name, testFiles: [virtual], texts: new Map([[virtual, textAt]]), ms, seed, load: plain ? (f, e, x) => load(f, e, { ...(x ?? {}), plain: true }) : load, graphWorld: () => [], options, mocks: true, runnerKind: dialect, reach: checked === candidate && !plain ? listed : null })); // (lane w9al) the test's own stubs run as the runner runs them; (lane w9cs3) its matchers as that runner reads them
+      const r = await timedStage('test-check', () => runTests({ candidate: path.resolve(checked), unit: name, testFiles: [virtual], texts: new Map([[virtual, textAt]]), ms, seed, load: plain ? (f, e, x) => load(f, e, { ...(x ?? {}), plain: true }) : load, graphWorld: () => [], options, mocks: true, runnerKind: dialect, exact: nodeWhole, reach: checked === candidate && !plain ? listed : null })); // (lane w9al) the test's own stubs run as the runner runs them; (lane w9cs3) its matchers as that runner reads them
       for (const k of Object.keys(s)) s[k] += r.summary[k] ?? 0;
       outcomes.push(...(r.outcomes ?? []));
       bad.push(...r.records.filter((x) => x.kind !== 'new:coverage' || x.phase !== 'test' || !/does not import/.test(String(x.reason))));

@@ -38,7 +38,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'; // (lane m-world-restat
 import fs from 'node:fs';
 import path from 'node:path';
 import { ts, workspaceEntry } from '../common.mjs';
-import { broken } from '../break.mjs'; import { runnersWith } from './runner-table.mjs'; // (lane m-reach) the runner dialect table
+import { broken } from '../break.mjs'; import { runnersWith, runnerRow } from './runner-table.mjs'; // (lane m-reach) the runner dialect table
 import { RENDERED } from '../components.mjs'; import { TEST_FILE_NAMES } from './conventions.mjs'; // (m-hard-ask, design/component-render.md); (lane m-reach) the conventions table
 import { findTests, optionsFor, walk } from './import-graph.mjs'; // (lane hs-env-kind) the import graph the observation reads: the test files that load a module
 
@@ -1305,4 +1305,27 @@ export function testSelection(file) {
     return [...found].sort(([a], [b]) => shared(b) - shared(a) || a.split(path.sep).length - b.split(path.sep).length || (a < b ? -1 : 1)).map(([dir, example]) => ({ dir, example }));
   };
   return { ...sel, runner: pkg.runner, nearest };
+}
+// ----- (m-reach, node-import-form) the runner's loader (runner-table.mjs `loader`) and the package's own form -----
+// A runner whose row says its loader finds no relative source without its extension (node:test and mocha load a test
+// through node's own resolver, where an ES module's relative specifier is the file's whole name) writes a TypeScript
+// source by its whole name, unless the package's own tests show otherwise: where most relative imports of the tests its
+// selection names nearest the file are bare names that resolve only with an extension added, the package runs its tests
+// under a loader that resolves them (`--import tsx`, ts-node), and the bare name is the package's form.
+const OWN_TESTS_READ = 8; // the nearest folders of the selection whose example test is read (design/constants.md)
+const OWN_RELATIVE = /^\s*(?:import\b[^'"\n]*?from\s*|\}\s*from\s*|import\s*|export\b[^'"\n]*?from\s*|(?:const|let|var)\b[^'"\n]*=\s*(?:await\s+)?(?:require|import)\s*\(\s*)(['"])(\.{1,2}\/[^'"\n]+)\1/gm;
+const wholeAt = new Map();
+// whether a test of `file` run by `runner` names a relative TypeScript source by its whole file name: the runner's row,
+// then the package's own tests' form (more bare names that resolve only with an extension than whole names: false)
+export function wholeNames(file, runner) {
+  const row = runnerRow(runner)?.loader; if (!row || row.bare || row.ts !== 'own') return false;
+  const key = `${runner}\0${path.dirname(path.resolve(file))}`; if (wholeAt.has(key)) return wholeAt.get(key);
+  const isFile = (p) => { try { return fs.statSync(p).isFile(); } catch { return false; } };
+  const withExt = (p) => { let names = []; try { names = fs.readdirSync(path.dirname(p)); } catch { names = []; } const b = path.basename(p); return names.some((n) => n.startsWith(`${b}.`) && /^\.[cm]?[jt]sx?$/.test(n.slice(b.length)) && isFile(path.join(path.dirname(p), n))); };
+  let sel = null; try { sel = testSelection(file); } catch { sel = null; }
+  let named = 0, bare = 0;
+  const examples = sel && !sel.unread && typeof sel.nearest === 'function' ? sel.nearest(file).slice(0, OWN_TESTS_READ).map((x) => x.example) : [];
+  for (const t of examples) for (const m of (text(t) ?? '').matchAll(OWN_RELATIVE)) { const at = path.resolve(path.dirname(t), m[2]); if (isFile(at)) named++; else if (withExt(at)) bare++; }
+  const whole = !(bare > named);
+  wholeAt.set(key, whole); return whole;
 }
