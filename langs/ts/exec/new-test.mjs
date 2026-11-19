@@ -644,9 +644,13 @@ export function writeModuleTest({ candidate, sourceName = null, exports = [], fa
   if (!keys.length) return cover('no test of the module: it exports nothing (a script: its import runs its work)');
   const place = placeOf(candidate, 'module', null, sourceName);
   if (place.refused) return { kind: 'new:coverage', phase: 'test', reason: place.refused }; // (m-hard-ask, design/test-placement.md) no place the package's runner selects: the reason named, as writeRoute names it
-  const { runner, dir } = runnerOf(candidate, { testFile: place.file, sourceName });
+  const { runner, dir, run } = runnerOf(candidate, { testFile: place.file, sourceName });
   const dialect = runner ?? 'vitest';
-  if (!runnerRow(dialect)?.mockApi) return cover(`no test of the module: its runner ${dialect} is not one the module test is written for (${runnersWith('mockApi').map(([n]) => n).join(', ')})`);
+  // (m-hard-ask, design/module-fresh-process.md) a runner with no module-reset call whose row says it starts each test file
+  // in a process of its own: the test file's own top-level import is the module's fresh load (moduleFreshText).
+  // LEAN_BREAK=module-fresh-process: no module test for such a runner, as before
+  if (!runnerRow(dialect)?.mockApi && runnerRow(dialect)?.freshProcess && !broken('module-fresh-process')) return moduleFreshText({ candidate, sourceName, keys, place, dialect, dir, run, runner, coerced, runHeld, cover });
+  if (!runnerRow(dialect)?.mockApi) return cover(`no test of the module: its runner ${dialect} is not one the module test is written for (${[...runnersWith('mockApi'), ...(broken('module-fresh-process') ? [] : runnersWith('freshProcess'))].map(([n]) => n).join(', ')})`);
   const base = path.basename(sourceName ?? candidate, path.extname(candidate));
   const header = environmentHeader(candidate, place.file, dialect);
   const title = `evaluates and exports ${keys.length > 6 ? `${keys.slice(0, 6).join(', ')} and ${keys.length - 6} more` : keys.join(', ')}`;
@@ -681,6 +685,40 @@ export function writeModuleTest({ candidate, sourceName = null, exports = [], fa
   return withAbsent(candidate, { kind: 'new:proposed-test', unit: '(module)', file: path.relative(dir, place.file).split(path.sep).join('/'), runner: runner ?? 'unknown (vitest dialect)', dialect, cases: 1, module: { exports: keys.length },
     ...(header ? { environment: { kind: header.kind, from: header.from } } : {}), ...(held.length ? { world: { globals: world.globals, packages: [...world.lacking.keys()].sort() } } : {}), text: typedText,
     claim: `a test of the module's evaluation: imported afresh${held.length ? ', with the world its load reads stated (the globals no runner value holds set to lean\'s handle, the packages the install lacks mocked)' : ''}, it loads with no throw and exports every key lean saw` });
+}
+
+// (m-hard-ask, design/module-fresh-process.md) the module test in its fresh-process form: a runner that starts each test file
+// in a process of its own (runner-table freshProcess: node:test) loads the module afresh at the test file's own top-level
+// import, under the repository's own command for the place (runnerOf's `run`: the script that names it, with its flags),
+// never a runner the checker supplies. It asserts what the reset form asserts: the module loaded with no throw (an import
+// that throws fails the file) and exports every key lean saw. Refused: a command whose flags switch the runner's file
+// isolation off (the row's isolationOff, in the command or the NODE_OPTIONS it sets), and a load that reads a world the
+// test would have to state (held globals, packages the install lacks): this form has no module mock to state it with.
+// The checks before it are the reset form's own (writeModuleTest: no process act, no throw on any seeded evaluation, a key
+// exported, a place the runner selects).
+function moduleFreshText({ candidate, sourceName, keys, place, dialect, dir, run, runner, coerced, runHeld, cover }) {
+  const row = runnerRow(dialect).freshProcess;
+  const words = [...(run?.flags ?? []), ...String(run?.command ?? '').split(/\s+/), ...String(process.env.NODE_OPTIONS ?? '').split(/\s+/)];
+  const off = words.find((w) => row.isolationOff.includes(w));
+  if (off) return cover(`no test of the module: the repository's ${dialect} command runs every test file in one process (${off}), so a test file's import is no fresh load of the module`);
+  const typed = /\.[cm]?tsx?$/.test(place.file), world = moduleLoadWorld(candidate);
+  world.globals = [...world.globals, ...globalObjectLoads(candidate, place.file, dialect).filter((n) => !world.globals.includes(n))];
+  for (const [spec, names] of world.held) if (!world.lacking.has(spec)) world.lacking.set(spec, names);
+  if (Array.isArray(runHeld) && !broken('run-held-standins')) world.lacking = runHeldWorld(runHeld, world.lacking, candidate);
+  if (world.globals.length || world.lacking.size) return cover(`no test of the module: its load reads a world a test would state (${[...world.globals, ...world.lacking.keys()].slice(0, 4).join(', ')}), and the ${dialect} form of the module test has no module mock to state it with`);
+  // the specifier node's own resolver loads (m-reach, node-import-form: the source's whole name where the package's tests name it so)
+  const importFrom = /^\.[cm]?tsx?$/.test(path.extname(candidate)) && !broken('node-import-form') && wholeNames(place.file, dialect) ? place.importFrom + path.extname(candidate) : place.importFrom;
+  const base = path.basename(sourceName ?? candidate, path.extname(candidate));
+  const header = environmentHeader(candidate, place.file, dialect);
+  const title = `evaluates and exports ${keys.length > 6 ? `${keys.slice(0, 6).join(', ')} and ${keys.length - 6} more` : keys.join(', ')}`;
+  const text = [...(header ? [header.line] : []), "import { describe, it } from 'node:test';", "import assert from 'node:assert';",
+    `// the module's fresh load: ${dialect} starts this file in a process of its own, so this import is the module's first`, `import * as m from '${importFrom}';`, '',
+    `describe(${JSON.stringify(`${base} (module)`)}, () => {`, `  it(${JSON.stringify(title)}, () => {`,
+    `    const keys = Object.keys(m);`, `    for (const k of ${JSON.stringify(keys)}) assert.ok(keys.includes(k), \`the module exports \${k}\`);`, '  });', '});', ''].join('\n');
+  const typedText = untypedText(text, place.file, false);
+  return withAbsent(candidate, { kind: 'new:proposed-test', unit: '(module)', file: path.relative(dir, place.file).split(path.sep).join('/'), runner: runner ?? dialect, dialect, cases: 1, module: { exports: keys.length, form: 'fresh-process' },
+    ...(header ? { environment: { kind: header.kind, from: header.from } } : {}), text: typedText,
+    claim: `a test of the module's evaluation, loaded in the repository's runner (${dialect}, a fresh process for the file): it loads with no throw and exports every key lean saw` });
 }
 
 // ----- (lane w9al) the world of a case: what lean answered the unit's requests, restated as stubs -----
