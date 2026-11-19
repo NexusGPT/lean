@@ -3015,6 +3015,140 @@ const trapUse = (n) => { const p = n.parent; return !!p && (instanceOfRight(n, p
 const memberName = (n) => { const p = n.parent; return !!p && ((ts.isPropertyAccessExpression(p) && p.name === n) || (ts.isPropertyAssignment(p) && p.name === n) || ts.isPropertyDeclaration(p) || ts.isMethodDeclaration(p) || ts.isPropertySignature(p) || ts.isMethodSignature(p) || ts.isImportSpecifier(p) || ts.isImportClause(p) || ts.isNamespaceImport(p) || ts.isExportSpecifier(p) || ts.isQualifiedName(p) || ts.isJsxAttribute(p) || ts.isBindingElement(p) && p.propertyName === n || ts.isLabeledStatement(p) || ts.isBreakOrContinueStatement(p)); };
 const bindsName = (n) => { const p = n.parent; return !!p && (ts.isVariableDeclaration(p) || ts.isParameter(p) || ts.isFunctionDeclaration(p) || ts.isClassDeclaration(p) || ts.isBindingElement(p) || ts.isFunctionExpression(p) || ts.isClassExpression(p) || ts.isEnumDeclaration(p) || ts.isEnumMember(p) || ts.isTypeAliasDeclaration(p) || ts.isInterfaceDeclaration(p) || ts.isTypeParameterDeclaration(p)) && p.name === n; };
 const inType = (n) => { for (let p = n.parent; p && !ts.isSourceFile(p); p = p.parent) { if (p.kind >= ts.SyntaxKind.FirstTypeNode && p.kind <= ts.SyntaxKind.LastTypeNode) return true; if (ts.isHeritageClause(p) && p.token === ts.SyntaxKind.ImplementsKeyword) return true; if (ts.isTypeAliasDeclaration(p) || ts.isInterfaceDeclaration(p)) return true; if (ts.isStatement(p) || ts.isClassElement(p)) return false; } return false; };
+// (lane m-world-restate, design/m-world-load-closed.md) a module constant's initialiser that reads nothing but literals,
+// the language's and the runtime's own values (globalKind 'intrinsic': Set, Uint8Array, Buffer, JSON; a member of a host
+// global its model does not answer: Math.floor, Date.UTC), names it binds itself (a parameter of a function it holds) and
+// other module constants of the program so made: the runner computes the same value at its own load, so the constant
+// holds no value of the world, whatever else the load asked. `'/'.charCodeAt(0)`, `new Set([SLASH])`, `new
+// Int32Array(new SharedArrayBuffer(4))`. Anything else (an import of a package or a builtin, a world global, a call of a
+// function of the program, a `let`) stays the world's, as before. LEAN_BREAK=m-world-load-closed: every initialiser that
+// runs at load is the world's, as before
+// (lane m-world-restate) an object a closed constant holds is closed only while no load-time code writes it: a top-level
+// statement, a static initialiser or a constant's initialiser of a module the load evaluates, and the bodies of the
+// program's functions such code calls, followed by name through the module's own declarations and its relative imports
+// (depth 4). A write is an assignment, a delete or a ++/-- through it, a method called on it (`TABLE.push(x)`), or the
+// object handed to a call. Matched by name across the files the graph loads: a name the files read for another binding
+// counts as a write too (it can only keep a binding the world's). LEAN_BREAK=m-world-load-closed-writes: no write is looked for
+const loadWrites = (files) => {
+  const names = new Set(), seenFn = new Set();
+  const nameOf = (e) => { while (e && (ts.isPropertyAccessExpression(e) || ts.isElementAccessExpression(e) || ts.isParenthesizedExpression(e) || ts.isNonNullExpression(e) || ts.isAsExpression(e))) e = e.expression; return e && ts.isIdentifier(e) ? e.text : null; };
+  const fnDecls = new Map(); // a function's name -> its bodies in the graph's files (by name: a call followed into any body so named)
+  for (const sf of files) for (const st of sf.statements) {
+    if (ts.isFunctionDeclaration(st) && st.name && st.body) (fnDecls.get(st.name.text) ?? fnDecls.set(st.name.text, []).get(st.name.text)).push(st.body);
+    if (ts.isVariableStatement(st)) for (const d of st.declarationList.declarations) if (ts.isIdentifier(d.name) && d.initializer && (ts.isArrowFunction(d.initializer) || ts.isFunctionExpression(d.initializer))) (fnDecls.get(d.name.text) ?? fnDecls.set(d.name.text, []).get(d.name.text)).push(d.initializer.body);
+  }
+  const visit = (n, depth, inFn) => { // inFn: inside a body a load-time call runs (its nested functions too: conservative)
+    if (!inFn && ts.isFunctionLike(n)) return;
+    if (ts.isBinaryExpression(n) && n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && n.operatorToken.kind <= ts.SyntaxKind.LastAssignment && !ts.isIdentifier(n.left)) { const m = nameOf(n.left); if (m) names.add(m); }
+    if (ts.isDeleteExpression(n)) { const m = nameOf(n.expression); if (m) names.add(m); }
+    if ((ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n)) && (n.operator === ts.SyntaxKind.PlusPlusToken || n.operator === ts.SyntaxKind.MinusMinusToken) && !ts.isIdentifier(n.operand)) { const m = nameOf(n.operand); if (m) names.add(m); }
+    if (ts.isCallExpression(n) || ts.isNewExpression(n)) {
+      if (ts.isCallExpression(n) && (ts.isPropertyAccessExpression(n.expression) || ts.isElementAccessExpression(n.expression))) { const m = nameOf(n.expression.expression); if (m) names.add(m); }
+      for (const a of n.arguments ?? []) { const m = nameOf(a); if (m) names.add(m); }
+      const callee = ts.isIdentifier(n.expression) ? n.expression.text : null;
+      if (callee && depth < 4 && !seenFn.has(callee)) { seenFn.add(callee); for (const body of fnDecls.get(callee) ?? []) visit(body, depth + 1, true); }
+    }
+    ts.forEachChild(n, (x) => visit(x, depth, inFn));
+  };
+  for (const sf of files) for (const st of sf.statements) {
+    if (ts.isFunctionDeclaration(st) || ts.isInterfaceDeclaration(st) || ts.isTypeAliasDeclaration(st) || ts.isImportDeclaration(st)) continue;
+    visit(st, 0, false);
+  }
+  return names;
+};
+// the program's source files the unit's module graph holds: the start file and every file its static imports and
+// re-exports reach, through the checker's own resolution (each a program source file, none of a package)
+const importGraphFiles = (checker, start) => {
+  const out = [], seen = new Set(), todo = [start];
+  while (todo.length && out.length < 2000) {
+    const f = todo.pop(); if (!f || seen.has(f)) continue; seen.add(f); out.push(f);
+    for (const st of f.statements) {
+      const spec = (ts.isImportDeclaration(st) || ts.isExportDeclaration(st)) && st.moduleSpecifier ? st.moduleSpecifier : null;
+      if (!spec) continue;
+      let sym; try { sym = checker.getSymbolAtLocation(spec); } catch { sym = undefined; }
+      const t = sym?.declarations?.find((d) => ts.isSourceFile(d)); if (t && sourceOf(t)) todo.push(t);
+    }
+  }
+  return out;
+};
+export const ASKS_ONLY = 'loading asked the world, restated by the stubs at load'; // (lane m-world-restate) the load's own requests, noted on their own account
+const loadClosedOf = (checker, loadFiles = () => []) => {
+  const memo = new Map();
+  let written = null;
+  const writtenAtLoad = (d) => { if (broken('m-world-load-closed-writes')) return false; written ??= loadWrites(loadFiles()); return ts.isIdentifier(d.name) && written.has(d.name.text); };
+  const closed = (node, depth = 0) => {
+    if (!node) return true;
+    if (broken('m-world-load-closed') || !checker || depth > 12) return false;
+    const lo = node.getStart(), hi = node.getEnd(), sf = node.getSourceFile();
+    let ok = true;
+    const w = (n) => {
+      if (!ok) return;
+      if (ts.isIdentifier(n) && !memberName(n) && !bindsName(n) && !inType(n) && !typeNode(n)) {
+        let sym; try { sym = checker.getSymbolAtLocation(n); } catch { sym = undefined; }
+        if (sym && (sym.flags & ts.SymbolFlags.Alias)) { try { sym = checker.getAliasedSymbol(sym); } catch { ok = false; return; } }
+        const d = sym?.valueDeclaration ?? sym?.declarations?.[0];
+        if (d && d.getSourceFile() === sf && d.getStart() >= lo && d.getEnd() <= hi) return; // a name the initialiser binds itself
+        if (!d || d.getSourceFile().isDeclarationFile) { // a global, as the runtime gives it
+          if (n.text === 'undefined' || globalKind(n.text) === 'intrinsic' || realmRead(n)) return;
+          ok = false; return;
+        }
+        if (!sourceOf(d.getSourceFile())) { ok = false; return; }
+        if (ts.isVariableDeclaration(d) && d.initializer && ts.isVariableDeclarationList(d.parent) && (d.parent.flags & ts.NodeFlags.Const) && ts.isVariableStatement(d.parent.parent) && ts.isSourceFile(d.parent.parent.parent)) {
+          if (!memo.has(d)) { memo.set(d, false); memo.set(d, closed(d.initializer, depth + 1) && !writtenAtLoad(d)); } // a cycle reads as open
+          if (!memo.get(d)) ok = false;
+          return;
+        }
+        // a function or a class of the program whose whole text is so made (its constructor, its fields, its methods): what
+        // it computes when the load calls or constructs it is the runner's too (`new Wtf8Decoder()`, `codeOf('/')`)
+        if ((ts.isFunctionDeclaration(d) || ts.isClassDeclaration(d)) && ts.isSourceFile(d.parent)) {
+          if (!memo.has(d)) { memo.set(d, false); memo.set(d, closed(d, depth + 1)); }
+          if (!memo.get(d)) ok = false;
+          return;
+        }
+        ok = false; return; // an import of a package or a builtin, a `let`, a member of another object: the world's, as before
+      }
+      ts.forEachChild(n, w);
+    };
+    w(node);
+    return ok;
+  };
+  // (lane m-world-restate) a `let` or `var` whose initialiser is closed and that no load-time code of its file assigns (an
+  // assignment inside a function runs when the function is called: the unit's own run, traced as any other; `let cache;
+  // function get() { return cache ??= new TextEncoder(); }`). A statement of the file's top level that assigns it keeps
+  // the binding the world's, as before
+  // (lane m-world-restate) a top-level statement that only registers a listener on the process (`process.on('exit',
+  // () => { for (const c of live) c.kill(); })`), with arguments so made: the registration asks the world nothing
+  // (processListener, lane w9ek) and the listener runs only when the process fires it, never in the unit's call
+  closed.listener = (st) => {
+    if (broken('m-world-load-closed') || !checker || !ts.isExpressionStatement(st)) return false;
+    const c = st.expression;
+    if (!ts.isCallExpression(c) || !ts.isPropertyAccessExpression(c.expression) || !ts.isIdentifier(c.expression.expression)) return false;
+    const path = `module:${c.expression.expression.text}.${c.expression.name.text}`;
+    if (!PROCESS_LISTENER.test(path)) return false;
+    let sym; try { sym = checker.getSymbolAtLocation(c.expression.expression); } catch { sym = undefined; }
+    const d = sym?.valueDeclaration ?? sym?.declarations?.[0];
+    if (d && !d.getSourceFile().isDeclarationFile) return false; // a binding of the program named `process`
+    return c.arguments.every((a) => closed(a));
+  };
+  closed.binding = (st) => {
+    if (broken('m-world-load-closed') || !checker) return false;
+    const decls = st.declarationList.declarations;
+    if (!decls.every((d) => ts.isIdentifier(d.name) && closed(d.initializer) && !writtenAtLoad(d))) return false; // an object load-time code writes stays the world's
+    if (st.declarationList.flags & ts.NodeFlags.Const) return true;
+    const syms = new Set(decls.map((d) => { try { return checker.getSymbolAtLocation(d.name); } catch { return undefined; } }).filter(Boolean));
+    let assigned = false;
+    const isTarget = (e) => { if (!ts.isIdentifier(e)) return false; let sy; try { sy = checker.getSymbolAtLocation(e); } catch { sy = undefined; } return !!sy && syms.has(sy); };
+    const w = (n) => {
+      if (assigned || ts.isFunctionLike(n) || (ts.isClassLike(n) && n !== st)) return;
+      if (ts.isBinaryExpression(n) && n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && n.operatorToken.kind <= ts.SyntaxKind.LastAssignment && isTarget(n.left)) { assigned = true; return; }
+      if ((ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n)) && (n.operator === ts.SyntaxKind.PlusPlusToken || n.operator === ts.SyntaxKind.MinusMinusToken) && isTarget(n.operand)) { assigned = true; return; }
+      ts.forEachChild(n, w);
+    };
+    for (const o of st.getSourceFile().statements) if (o !== st) w(o);
+    return !assigned;
+  };
+  return closed;
+};
 const runsAtLoad = (node) => { let hit = false; const w = (n) => { if (hit || ts.isFunctionLike(n) || ts.isClassLike(n) && n !== node) return; if (ts.isCallExpression(n) || ts.isNewExpression(n) || ts.isTaggedTemplateExpression(n) || ts.isAwaitExpression(n)) { hit = true; return; } ts.forEachChild(n, w); }; if (node) w(node); return hit; };
 // the top-level statement or class member a declaration belongs to: a root of reach.mjs
 function rootOf(d) {
@@ -3182,6 +3316,14 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
   const faked = new Set(loaded.fakes);
   const realLoaded = new Set(!realGraph() ? [] : loaded.real ?? []); // (design/new-unit-installed.md) packages the run read from the install
   const asked = loadReads(loaded, faked);
+  const loadClosed = loadClosedOf(checker, () => importGraphFiles(checker, start.getSourceFile())); // (lane m-world-restate) a module constant the runner computes the same
+  // (lane m-world-restate) a closed binding left unnoted: where a package's stub at load answers every request of the load
+  // (loadSpecs), those requests are noted once on their own account (ASKS_ONLY), so the test stubs the packages at load as
+  // it did when the stub hung on the binding's note; the entry refuses nothing (new-test.mjs worldOf passes it over where
+  // the runner writes no stub at load). Returns true: the caller leaves its own note out
+  let asksNoted = false;
+  const asksOnly = () => { if (!asksNoted && Array.isArray(loadSpecs) && loadSpecs.length) { asksNoted = true; note(`${ASKS_ONLY} (${loadText})`, loadSpecs); } return true; };
+  asksOnly.when = (f) => f() && asksOnly();
   // (lane w9cq) each entry with the packages a test stubs at load to answer it (null: no module stub answers it): what
   // loading asked is answered by every package loading asked, when each is a package the run linked by name; a package
   // binding read without a trap by the package it is (or, a module constant made from packages, the packages its file
@@ -3365,8 +3507,8 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
     if (beyond(o)) { queue.unshift(o); break; } walked.add(o); read.add(o.getSourceFile()); walking = o; // (lane w9ds) the owner a bound stopped at is the first a resumed walk reads
     const f = o.getSourceFile();
     if (asked.length && rootOf(o) === o && !unloaded(f)) { // (lane w9ex) an unloaded file's load-time code never ran under the unit: loading's requests reached none of it
-      if (ts.isVariableStatement(o) && (!(o.declarationList.flags & ts.NodeFlags.Const) || o.declarationList.declarations.some((d) => runsAtLoad(d.initializer)))) note(`a module binding the call reads was set at load, and loading asked the world (${at(o)}; ${loadText})`, loadSpecs);
-      if (ts.isClassDeclaration(o) && (o.heritageClauses?.some((h) => runsAtLoad(h)) || o.members.some((m) => ts.isPropertyDeclaration(m) && m.modifiers?.some((x) => x.kind === ts.SyntaxKind.StaticKeyword) && runsAtLoad(m.initializer)) || o.members.some((m) => ts.isClassStaticBlockDeclaration(m)))) note(`a class the call reaches runs code at load, and loading asked the world (${at(o)}; ${loadText})`, loadSpecs);
+      if (ts.isVariableStatement(o) && (!(o.declarationList.flags & ts.NodeFlags.Const) || o.declarationList.declarations.some((d) => runsAtLoad(d.initializer))) && !(loadClosed.binding(o) && asksOnly())) note(`a module binding the call reads was set at load, and loading asked the world (${at(o)}; ${loadText})`, loadSpecs);
+      if (ts.isClassDeclaration(o) && (o.heritageClauses?.some((h) => runsAtLoad(h)) || o.members.some((m) => ts.isPropertyDeclaration(m) && m.modifiers?.some((x) => x.kind === ts.SyntaxKind.StaticKeyword) && runsAtLoad(m.initializer)) || o.members.some((m) => ts.isClassStaticBlockDeclaration(m))) && !(asksOnly.when(() => !o.members.some((m) => ts.isClassStaticBlockDeclaration(m)) && (o.heritageClauses ?? []).every((h) => h.types.every((t) => loadClosed(t.expression))) && o.members.every((m) => !(ts.isPropertyDeclaration(m) && m.modifiers?.some((x) => x.kind === ts.SyntaxKind.StaticKeyword)) || loadClosed(m.initializer))))) note(`a class the call reaches runs code at load, and loading asked the world (${at(o)}; ${loadText})`, loadSpecs);
     }
     const w = (n) => {
       if (full()) return;
@@ -3426,6 +3568,7 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
     if (full()) break;
     if (unloaded(file)) break; // (lane w9ex) an unloaded file's top level never ran under the unit
     if (ts.isImportDeclaration(st) || ts.isExportDeclaration(st) || ts.isFunctionDeclaration(st) || ts.isVariableStatement(st) || ts.isClassDeclaration(st) || ts.isInterfaceDeclaration(st) || ts.isTypeAliasDeclaration(st) || ts.isEnumDeclaration(st) || ts.isModuleDeclaration(st) || ts.isEmptyStatement(st) || ts.isImportEqualsDeclaration(st) || (ts.isExportAssignment(st) && !runsAtLoad(st.expression))) continue;
+    if (loadClosed.listener(st) && asksOnly()) continue; // (lane m-world-restate) a process listener registered with arguments so made
     note(`a top-level statement of a file the call reaches runs at load, and loading asked the world (${at(st)}; ${loadText})`, loadSpecs);
   }
   expandBinds();
