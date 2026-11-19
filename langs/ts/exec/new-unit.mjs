@@ -1243,8 +1243,8 @@ async function loadCandidateMarked(file, env, options, ms, sources = new Map(), 
     const ns = dep.namespace, value = {}, linked = itselfLinks.get(specifier) ?? null;
     for (const k of Object.keys(ns)) value[k] = ns[k];
     if (linked) { let names = []; try { names = Object.keys(createRequire(import.meta.url)(specifier)); } catch { names = []; } for (const k of names) if (!(k in value)) value[k] = linked.get(k); }
-    const member = (name) => { if (name in value) return value[name]; if (linked) return linked.get(name); if (!fakeNames.has(specifier)) return undefined; const was = env.linking; env.linking = !broken('w9dj-link-reads'); try { return env.module(specifier)?.[name]; } finally { env.linking = was; } };
-    return { value, member };
+    const nameOf = (name) => { if (name in value) return value[name]; if (linked) return linked.get(name); if (!fakeNames.has(specifier)) return undefined; const was = env.linking; env.linking = !broken('w9dj-link-reads'); try { return env.module(specifier)?.[name]; } finally { env.linking = was; } };
+    return { value, member: nameOf }; // the local is not named `member`: that name is declared.mjs's import (no-hidden-imports)
   }
   env.loading = true; linkedUsed.clear();
   // (lane m-mock-factory, design/mock-original.md) a test file's module mock factories that read the module they replace

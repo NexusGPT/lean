@@ -848,7 +848,7 @@ export function prMocks(file, text, candidates, options) {
 function originalsRead(factory, own) {
   const out = new Set(factory.parameters.length && MOCK_ORIGINAL.parameter ? [own] : []);
   const w = (n) => {
-    if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && ts.isIdentifier(n.expression.expression) && ['vi', 'jest'].includes(n.expression.expression.text) && Object.hasOwn(MOCK_ORIGINAL.calls, n.expression.name.text)) {
+    if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && ts.isIdentifier(n.expression.expression) && mockRow(n.expression.expression.text) && Object.hasOwn(MOCK_ORIGINAL.calls, n.expression.name.text)) {
       const [a] = n.arguments;
       if (!a || !ts.isStringLiteralLike(a)) throw new Gap(`a module mock factory reading an original by a computed specifier (${own})`);
       out.add(a.text);
