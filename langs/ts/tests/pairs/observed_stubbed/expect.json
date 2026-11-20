@@ -1,5 +1,5 @@
 {
-  "why": "lane w9cz (exec/observed.mjs, exec/new-tests.mjs observe). total's parameter is of a type lean cannot read; the draws it shapes by usage never meet an item's quantity with the cart's bulk line, so the sides agree: PASS-bounded on the shared head. Its test stubs the world around the call (vi.mock of ./rates), a file the runner model does not run for the PR-test records; under the observation the file runs with its stubs, the call is recorded by value with the requests it made, and the replay on both sides runs under lean's world (rates.ts reads process.env, answered by the sandbox alike on both sides): the candidate's `>` for `>=` at the bulk line shows: WITNESS. LEAN_BREAK=w9cz-observed-stubs: the stubbing file is not modelled under the observation either, no call is observed, PASS-bounded; LEAN_BREAK=w9cz-observed: PASS-bounded.",
+  "why": "lane w9cz (exec/observed.mjs, exec/new-tests.mjs observe). total's parameter is of a type lean cannot read; the draws it shapes by usage never meet an item's quantity with the cart's bulk line, so the sides agree: PASS-bounded on the shared head. Its test stubs the world around the call (vi.mock of ./rates), a file the runner model does not run for the PR-test records; under the observation the file runs with its stubs, the call is recorded by value with the requests it made, and the replay on both sides runs under lean's world (rates.ts reads process.env, answered by the sandbox alike on both sides): the candidate's `>` for `>=` at the bulk line shows: WITNESS. LEAN_BREAK=w9cz-observed-stubs: the stubbing file is not modelled under the observation either, no call is observed, PASS-bounded; LEAN_BREAK=w9cz-observed: PASS-bounded. (lane m-hard-ask-break-lists) Without the observation the draws now meet the bulk line themselves: since 17b469b0c6 (hs-meet-callees) a comparison in a callee of the changed function is a meet site (bulk 1, an item of quantity 1), and since afc04ec052 (hs-fixture-inputs) the test file's own literals are draw options (bulk 3, items A x3 and B x1); each break row switches them off as well: PASS-bounded.",
   "laneBOnly": true,
   "scope": [],
   "equal": {},
@@ -8,23 +8,23 @@
   },
   "break": [
     {
-      "mechanism": "w9cz-observed",
+      "mechanism": "w9cz-observed,hs-meet-callees",
       "b": {
         "total": "PASS-bounded"
       }
     },
     {
-      "mechanism": "w9cz-observed-stubs",
+      "mechanism": "w9cz-observed-stubs,hs-meet-callees,hs-fixture-inputs",
       "b": {
         "total": "PASS-bounded"
       }
     }
   ],
   "bUnder": {
-    "LEAN_BREAK=w9cz-observed": {
+    "LEAN_BREAK=w9cz-observed+hs-meet-callees": {
       "total": "PASS-bounded"
     },
-    "LEAN_BREAK=w9cz-observed-stubs": {
+    "LEAN_BREAK=w9cz-observed-stubs+hs-meet-callees+hs-fixture-inputs": {
       "total": "PASS-bounded"
     }
   }
