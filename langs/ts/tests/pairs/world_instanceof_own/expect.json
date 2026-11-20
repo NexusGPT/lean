@@ -1,0 +1,9 @@
+{
+ "why": "(lane m-hard-ask-shape-gaps, near case) near case: instanceof of a class the program declares itself; its world answer is a handle with the class's prototype as before (no built-in row), so the rule must leave it as it is.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "use": "WITNESS"
+ }
+}

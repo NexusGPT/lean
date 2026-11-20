@@ -199,10 +199,11 @@ const protoAt = (env, path) => {
 };
 export function classAnswer(env, name) {
   if (typeof name === 'string' && name.endsWith('~own')) { const x = classAnswer(env, name.slice(0, -4)); return x && typeof x === 'object' ? ownInstance(env, x, name.slice(0, -4)) : null; }
+  let args = []; { const m = /^([A-Za-z_$][\w$]*):(\[.*\])$/.exec(name); if (m && !broken('builtin-instances')) { name = m[1]; try { const a = JSON.parse(m[2]); if (Array.isArray(a)) args = a; } catch { /* no arguments */ } } } // (lane m-hard-ask-shape-gaps) `cls:<name>:<arguments>`: a built-in constructed with the table's arguments
   let C = env.instanceClasses?.[name];
   if (typeof C !== 'function' && env.ctx && /^[A-Za-z_$][\w$]*$/.test(name)) { try { C = vm.runInContext(`typeof ${name} === 'function' ? ${name} : undefined`, env.ctx); } catch { C = undefined; } }
   if (typeof C !== 'function' || C.__isFake || !C.prototype || typeof C.prototype !== 'object') return null;
-  try { return nativeClass(C) ? Reflect.construct(C, []) : Object.create(C.prototype); } catch { return null; }
+  try { return nativeClass(C) ? Reflect.construct(C, args) : Object.create(C.prototype); } catch { return null; }
 }
 const WELL_KNOWN = new Set(Object.getOwnPropertyNames(Symbol).map((k) => Symbol[k]).filter((s) => typeof s === 'symbol')); // the language's own protocol keys, shared by every realm
 const worldKind = (v) => (v && (typeof v === 'object' || typeof v === 'function') && v.__isFake ? 'fake' : v === null ? 'null' : v === undefined ? 'undefined' : Array.isArray(v) ? 'list' : v === '' ? 'empty' : v === 0 ? 'zero' : v === false ? 'false' : v === true ? 'true' : 'other');
@@ -469,6 +470,20 @@ export class Environment {
     if (!isReading()) this.answered.push({ path: p, kind: worldKind(el) });
     (this.untyped ??= new Set()).add(p);
     return [el];
+  }
+  // (lane m-hard-ask-shape-gaps) the body text an outside call returns (an adapter's reply: fetch's row) is an answer of the
+  // world like any other: its path is listed (answered, untyped) and a recipe's edit at that path replaces the drawn text
+  // with the text the search chose (search.mjs replyChanges: the JSON texts the unit's reads of the parse shape). Only a
+  // text stands there: a body is text. The drawn text otherwise, as before. LEAN_BREAK=reply-body-moves: the drawn text
+  replyText(path, drawn) {
+    if (broken('reply-body-moves') || typeof path !== 'string') return drawn;
+    if (this.cache.has(path)) return this.cache.get(path);
+    let v = this.edited(path, drawn);
+    if (typeof v !== 'string') v = drawn;
+    this.cache.set(path, v);
+    if (!isReading()) this.answered.push({ path, kind: worldKind(v) });
+    (this.untyped ??= new Set()).add(path); (this.replyPaths ??= new Set()).add(path);
+    return v;
   }
   // the elements of the list a fake stands for: two, none past depth 8 (a fake tree is finite); on a full-world input
   // 1, 2 or 3 by its turn, so a unit that tells one element from several meets both

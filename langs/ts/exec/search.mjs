@@ -414,7 +414,7 @@ export function classChanges(answered, classes) {
     const { path: p } = answered[i];
     if (typeof p !== 'string' || p.startsWith('fault:')) continue;
     const k = pathKey(p);
-    for (const t of classes) if (t.key !== undefined && t.key === k && out.length < CLASS_PER_RUN && !out.some((c) => c.at[1] === p && c.value === `cls:${t.cls}`)) out.push({ at: ['world', p], op: 'world-kind', value: `cls:${t.cls}`, tier: MEET_TIER, guard: true });
+    for (const t of classes) if (t.key !== undefined && t.key === k && out.length < CLASS_PER_RUN && !out.some((c) => c.at[1] === p && c.value === `cls:${withArgs(t.cls)}`)) out.push({ at: ['world', p], op: 'world-kind', value: `cls:${withArgs(t.cls)}`, tier: MEET_TIER, guard: true });
   }
   return out;
 }
@@ -844,11 +844,37 @@ const declaredName = (sf, name) => { let s = DECLARED.get(sf); if (!s) { s = new
 // (spec.mjs jsonTextsOf), else '{}'. LEAN_BREAK=parser-texts: none, as before
 export const PARSERS = {
   url: { accepts: 'an absolute URL, as the address or as the base (new URL)', text: 'https://example.com/' },
-  json: { accepts: 'a JSON text (JSON.parse)', text: '{}' },
+  json: { accepts: 'a JSON text (JSON.parse; the json() of a reply body, the Fetch standard)', text: '{}' },
   date: { accepts: 'a date-time string (Date.parse, new Date of one argument)', text: '1970-01-02T00:00:00.000Z' },
   number: { accepts: 'a decimal numeral (Number, parseInt, parseFloat and the Number forms of the two)', text: '1' },
   regexp: { accepts: 'a pattern without a syntax error (new RegExp, RegExp)', text: 'lean' },
+  // (lane m-hard-ask-shape-gaps) the language's built-in classes a value is tested against by identity (`x.constructor === C`)
+  // or by `instanceof`: the instance the world answers is one the class constructs with the row's arguments (fake.mjs
+  // classAnswer `cls:<name>:<arguments>`), none when the row names none: a real one, as a handle with the class's prototype is not (its slots are missing: a method of the class throws)
+  Int8Array: { accepts: 'an instance of the class, four elements long', instance: true, args: [4] },
+  Uint8Array: { accepts: 'an instance of the class, four elements long', instance: true, args: [4] },
+  Uint8ClampedArray: { accepts: 'an instance of the class, four elements long', instance: true, args: [4] },
+  Int16Array: { accepts: 'an instance of the class, four elements long', instance: true, args: [4] },
+  Uint16Array: { accepts: 'an instance of the class, four elements long', instance: true, args: [4] },
+  Int32Array: { accepts: 'an instance of the class, four elements long', instance: true, args: [4] },
+  Uint32Array: { accepts: 'an instance of the class, four elements long', instance: true, args: [4] },
+  Float32Array: { accepts: 'an instance of the class, four elements long', instance: true, args: [4] },
+  Float64Array: { accepts: 'an instance of the class, four elements long', instance: true, args: [4] },
+  BigInt64Array: { accepts: 'an instance of the class, four elements long', instance: true, args: [4] },
+  BigUint64Array: { accepts: 'an instance of the class, four elements long', instance: true, args: [4] },
+  ArrayBuffer: { accepts: 'an instance of the class, four elements long', instance: true, args: [4] },
+  Map: { accepts: 'an instance of the class (constructed with no argument)', instance: true },
+  Set: { accepts: 'an instance of the class (constructed with no argument)', instance: true },
+  WeakMap: { accepts: 'an instance of the class (constructed with no argument)', instance: true },
+  WeakSet: { accepts: 'an instance of the class (constructed with no argument)', instance: true },
+  Date: { accepts: 'an instance of the class (constructed with no argument)', instance: true },
+  Array: { accepts: 'an instance of the class (constructed with no argument)', instance: true },
+  Object: { accepts: 'an instance of the class (constructed with no argument)', instance: true },
 };
+const builtinInstance = (name) => !broken('builtin-instances') && Object.hasOwn(PARSERS, name) && PARSERS[name].instance === true;
+// a class answer's name with the table row's arguments (`Uint16Array:[4]`, fake.mjs classAnswer), the bare name otherwise
+export const withArgs = (name) => (builtinInstance(name) && Array.isArray(PARSERS[name].args) ? `${name}:${JSON.stringify(PARSERS[name].args)}` : name);
+export const isNativeClass = (C) => { try { return typeof C === 'function' && /\{\s*\[native code\]\s*\}\s*$/.test(Function.prototype.toString.call(C)); } catch { return false; } };
 export function meetTable(sf, spans) {
   const out = [];
   const visit = (n) => {
@@ -901,6 +927,8 @@ export function meetTable(sf, spans) {
 // side stays in the draw. A bare name the file does not declare (`typeof window`) is never probed: wrapping it would
 // throw where `typeof` does not. One change per tested read and run, in the meets' tier and their budget.
 // LEAN_BREAK=typeof-kind-meets: none, as before
+      // (lane m-hard-ask-shape-gaps) `x.constructor === C` with C a built-in class of the table: x is probed (`state.mi`)
+      if (!broken('builtin-instances') && ts.isBinaryExpression(n) && MEET_OPS.has(n.operatorToken.kind)) for (const [a, b] of [[n.left, n.right], [n.right, n.left]]) { const c = unparen(a), C = unparen(b); if (c && ts.isPropertyAccessExpression(c) && ts.isIdentifier(c.name) && c.name.text === 'constructor' && !c.questionDotToken && C && ts.isIdentifier(C) && builtinInstance(C.text) && !declaredName(sf, C.text)) { const x = unparen(c.expression); if (x && !(ts.isIdentifier(x) && !declaredName(sf, x.text)) && !out.some((y) => y.key === keyOf(x))) out.push({ k: out.length, key: keyOf(x), kind: 'ctor', cls: C.text }); } }
       if (!broken('typeof-kind-meets')) {
         const kindAt = (x, tag) => { const e = unparen(x); if (!e || !KIND_TAGS.has(tag) || ts.isSpreadElement(e) || (ts.isIdentifier(e) && !declaredName(sf, e.text)) || out.some((y) => y.key === keyOf(e))) return; out.push({ k: out.length, key: keyOf(e), kind: 'kind', tag }); };
         if (ts.isBinaryExpression(n) && MEET_OPS.has(n.operatorToken.kind)) for (const [a, b] of [[n.left, n.right], [n.right, n.left]]) { const t = unparen(a), l = unparen(b); if (t && ts.isTypeOfExpression(t) && l && ts.isStringLiteralLike(l)) kindAt(t.expression, l.text); }
@@ -1112,6 +1140,7 @@ export function meetMarks(sites, abs, stateName) {
       if (e.kind === 'absorb' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('mz', e.k, n.left), n.operatorToken, call('mz', e.k, n.right));
       if (e.kind === 'flag' && ts.isBinaryExpression(n)) return call('fe', e.k, f.updateBinaryExpression(n, call('fl', e.k, n.left), n.operatorToken, call('fr', e.k, n.right))); // (p-reach-guards, design/flag-meets.md) a flag test: its operands, then its result
       if (e.kind === 'switch' && ts.isSwitchStatement(n)) { let c = 0; const clauses = n.caseBlock.clauses.map((cl) => (ts.isCaseClause(cl) && c++ < SWITCH_CASES ? f.updateCaseClause(cl, call('mc', e.k, cl.expression), cl.statements) : cl)); return f.updateSwitchStatement(n, call('ms', e.k, n.expression), f.updateCaseBlock(n.caseBlock, clauses)); } // (lane hs-planted-reach) a switch's discriminant held, each case's value recorded against it
+      if (e.kind === 'ctor') return f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(stateName), 'mi'), undefined, [f.createStringLiteral(abs), f.createNumericLiteral(e.k), n, f.createIdentifier(e.cls)]); // (lane m-hard-ask-shape-gaps) a constructor identity's receiver
       if (e.kind === 'kind') return f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(stateName), 'mq'), undefined, [f.createStringLiteral(abs), f.createNumericLiteral(e.k), n, f.createStringLiteral(e.tag)]); // (lane m-hard-ask-typeof-kind) a kind test's read
       if (e.kind === 'keyed' && ts.isElementAccessExpression(n)) return f.updateElementAccessExpression(n, call('mx', e.k, n.expression), call('m', e.k, n.argumentExpression)); // (q-unreached, design/keyed-reads.md) a table, then its key
       if (e.kind === 'loop') return call('mo', e.k, n); // (lane hs-meet-callees) a for-of's collection
@@ -1139,6 +1168,17 @@ export function kindMeetOf(v, tag) {
 export function parseMeetOf(v, parser, texts = null) {
   if (broken('parser-texts') || !isHandle(v) || !Object.hasOwn(PARSERS, parser)) return null;
   return { a: undefined, at: String(v.__fakePath), bs: [], parse: parser, ...(parser === 'json' && texts?.length ? { texts: texts.slice(0, 2) } : {}) };
+}
+// (lane m-hard-ask-shape-gaps) the moves of an outside reply's body (fake.mjs replyText: env.replyPaths): the JSON texts the
+// unit's own reads of a parse shape (spec.mjs jsonTextsOf, PARSERS json), else '{}', at most JSON_REPLY_TEXTS per body; a
+// body that took one is climbed once, as a record a kind test met is (its members are read first by its own run).
+// LEAN_BREAK=reply-body-moves: none
+const JSON_REPLY_TEXTS = 2;
+export function replyChanges(env) {
+  if (broken('reply-body-moves') || !env?.replyPaths?.size) return [];
+  const texts = (env.shapes?.jsonTexts?.length ? env.shapes.jsonTexts : [PARSERS.json.text]).slice(0, JSON_REPLY_TEXTS), out = [];
+  for (const p of env.replyPaths) { const now = env.cache.get(p); for (const t of texts) if (t !== now) out.push({ at: ['world', p], op: 'world', value: t, tier: MEET_TIER + 1, meet: true, climb: true }); }
+  return out;
 }
 // the world's answer a kind meet sets (fake.mjs kindSet: `rec`, `items`; the menu's own values for the rest)
 // a record or a list the world now answers holds members its own run reads first (a kind test or an equality on an
@@ -1219,6 +1259,12 @@ export const NEW_READ_DEPTH = 8;
 // draw made a handle, or an answer): the handle may be an object of that class, as the program's own test asks. The pair
 // names the handle's path and the class by its name; classMeetChanges makes the change `proto:<name>` at that path
 // (fake.mjs: the handle's prototype is the class's, every member it reads stays the world's answer)
+// (lane m-hard-ask-shape-gaps) a constructor identity's receiver (run.mjs siteState.mi): a handle that is no instance of the
+// table's built-in class C is met at its path with C (classMeetChanges: `cls:`, a real instance)
+export function ctorPairOf(held, C) {
+  if (!isHandle(held) || !isNativeClass(C) || !builtinInstance(C.name)) return null;
+  return { a: undefined, at: String(held.__fakePath), bs: [], cls: C.name, builtin: true };
+}
 export function classPairOf(held, C) {
   if (broken('m-reach-class-meets') || !isHandle(held) || typeof C !== 'function' || C.__isFake || !C.name || !/^[A-Za-z_$][\w$]*$/.test(C.name) || !C.prototype || typeof C.prototype !== 'object') return null;
   let is = false; try { is = held instanceof C; } catch { return null; }
@@ -1227,7 +1273,7 @@ export function classPairOf(held, C) {
 export function classMeetChanges(pairs) {
   if (broken('m-reach-class-meets') || !pairs?.length) return [];
   const out = [];
-  for (const m of pairs) if (m.cls && typeof m.at === 'string' && out.length < CLASS_PER_RUN && !out.some((c) => c.at[1] === m.at && c.value === `proto:${m.cls}`)) out.push({ at: ['world', m.at], op: 'world-kind', value: `proto:${m.cls}`, tier: MEET_TIER, meet: true });
+  for (const m of pairs) if (m.cls && typeof m.at === 'string' && out.length < CLASS_PER_RUN && !out.some((c) => c.at[1] === m.at && c.value === `proto:${m.cls}`)) out.push({ at: ['world', m.at], op: 'world-kind', value: m.builtin || builtinInstance(m.cls) ? `cls:${withArgs(m.cls)}` : `proto:${m.cls}`, tier: MEET_TIER, meet: true });
   return out;
 }
 export const SWITCH_CASES = 16; // (lane hs-planted-reach) a switch's cases recorded as meets at most
@@ -1905,7 +1951,7 @@ function changesRead(inputs, params, defs, lits, { maxDepth = 5, aware = true, l
   // recipe is applied (applyChange `instance`, the caller's maker: fake.mjs classAnswer), in the meets' tier. Only for a
   // caller that makes it on each side (`handles`). LEAN_BREAK=hs-planted-reach-instances: none
   const instanceTests = handles && aware && !broken('hs-planted-reach-instances') ? (lits.near?.classes ?? []).filter((t) => t.at) : [];
-  const instanceMoves = (v, s, at) => { if (!instanceTests.length) return; const opts = optionsOf(s, defs); if (!opts.some((o) => o.kind === 'opaque')) return; for (const t of instanceTests) if (JSON.stringify(t.at) === JSON.stringify(at)) { const is = !!v && typeof v === 'object' && !isHandle(v) && v.constructor?.name === t.cls; if (!is) out.push({ at, op: 'instance', cls: t.cls, tier: MEET_TIER, meet: true }); else if (!OWN_INSTANCES.has(v) && !broken('hs-reach-joint-own')) out.push({ at, op: 'instance', cls: `${t.cls}~own`, tier: MEET_TIER, meet: true, climb: true }); } }; // (lane hs-reach-joint) an instance the test passes: next, one whose methods the world answers (fake.mjs classAnswer `~own`)
+  const instanceMoves = (v, s, at) => { if (!instanceTests.length) return; const opts = optionsOf(s, defs); if (!opts.some((o) => o.kind === 'opaque')) return; for (const t of instanceTests) if (JSON.stringify(t.at) === JSON.stringify(at)) { const is = !!v && typeof v === 'object' && !isHandle(v) && v.constructor?.name === t.cls; if (!is) out.push({ at, op: 'instance', cls: withArgs(t.cls), tier: MEET_TIER, meet: true }); else if (!OWN_INSTANCES.has(v) && !broken('hs-reach-joint-own')) out.push({ at, op: 'instance', cls: `${t.cls}~own`, tier: MEET_TIER, meet: true, climb: true }); } }; // (lane hs-reach-joint) an instance the test passes: next, one whose methods the world answers (fake.mjs classAnswer `~own`)
   // (lane m-hard-ask, design/bit-tests.md) a leaf a flag test of a target condition reads (bitTests: the parameter, or a
   // member by its key) takes every bit (BIT_VALUES) where its type admits it, in the meets' tier and as a meet change, so
   // an input whose other leaves first open the way to the test (a class change, a compared member) still tries it: a leaf

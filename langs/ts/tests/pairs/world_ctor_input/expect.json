@@ -1,0 +1,17 @@
+{
+ "why": "(lane m-hard-ask-shape-gaps, red first) the same identity test on an argument's member: the class answer lean makes for it (an instance constructed with no argument) is empty, so the changed line runs with sides that agree; red on 83e82ed5b4 too.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "use": "WITNESS"
+ },
+ "break": [
+  {
+   "mechanism": "builtin-instances",
+   "b": {
+    "use": "PASS-bounded"
+   }
+  }
+ ]
+}

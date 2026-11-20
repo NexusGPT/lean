@@ -961,24 +961,28 @@ export function jsonTextsOf(u) {
   const sf = u?.body?.getSourceFile?.(); if (!sf) return [];
   const KIND = { string: 'x', number: 1, boolean: true, object: {} }, texts = [];
   const shapeOf = (call) => {
-    let p = call.parent; while (p && (ts.isParenthesizedExpression(p) || ts.isAsExpression(p) || ts.isNonNullExpression(p))) p = p.parent;
+    let p = call.parent; while (p && (ts.isParenthesizedExpression(p) || ts.isAsExpression(p) || ts.isNonNullExpression(p) || ts.isAwaitExpression(p))) p = p.parent;
     const target = p && ts.isVariableDeclaration(p) && ts.isIdentifier(p.name) ? p.name.text : p && ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(p.left) ? p.left.text : null;
     let fn = call.parent; while (fn && !ts.isFunctionLike(fn)) fn = fn.parent;
     if (!target || !fn) return null;
-    const shape = {}, of = (e) => (ts.isPropertyAccessExpression(e) && ts.isIdentifier(e.expression) && e.expression.text === target ? e.name.text : null);
+    // (lane m-hard-ask-shape-gaps) a member chain rooted at the parsed value (`v.a.b`, `v?.a?.b`): its keys, at most 4 deep
+    const chain = (e) => { const ks = []; while (e && (ts.isPropertyAccessExpression(e) || ts.isNonNullExpression(e) || ts.isParenthesizedExpression(e))) { if (ts.isPropertyAccessExpression(e)) ks.unshift(e.name.text); e = e.expression; } return e && ts.isIdentifier(e) && e.text === target && ks.length && ks.length <= 4 ? ks : null; };
+    const shape = {}, put = (ks, leaf) => { let o = shape; for (let i = 0; i < ks.length - 1; i++) { if (!o[ks[i]] || typeof o[ks[i]] !== 'object' || Array.isArray(o[ks[i]])) o[ks[i]] = {}; o = o[ks[i]]; } const k = ks.at(-1); if (!Object.hasOwn(o, k) || (leaf !== undefined && typeof o[k] === 'object' && o[k] !== null && !Object.keys(o[k]).length)) o[k] = leaf ?? (Object.hasOwn(o, k) ? o[k] : {}); };
     const visit = (n) => {
-      if (ts.isBinaryExpression(n) && [ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken].includes(n.operatorToken.kind)) for (const [a, b] of [[n.left, n.right], [n.right, n.left]]) if (ts.isTypeOfExpression(a) && ts.isStringLiteralLike(b) && Object.hasOwn(KIND, b.text)) { const k = of(a.expression); if (k && !Object.hasOwn(shape, k)) shape[k] = KIND[b.text]; }
-      if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === 'isArray' && ts.isIdentifier(n.expression.expression) && n.expression.expression.text === 'Array' && n.arguments[0]) { const k = of(n.arguments[0]); if (k && !Object.hasOwn(shape, k)) shape[k] = []; }
-      if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.InKeyword && ts.isStringLiteralLike(n.left) && ts.isIdentifier(n.right) && n.right.text === target && !Object.hasOwn(shape, n.left.text)) shape[n.left.text] = 'x';
-      if (ts.isPropertyAccessExpression(n) && ts.isPropertyAccessExpression(n.expression)) { const k = of(n.expression); if (k && !Object.hasOwn(shape, k)) shape[k] = {}; }
+      if (ts.isBinaryExpression(n) && [ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken].includes(n.operatorToken.kind)) for (const [a, b] of [[n.left, n.right], [n.right, n.left]]) if (ts.isTypeOfExpression(a) && ts.isStringLiteralLike(b) && Object.hasOwn(KIND, b.text)) { const ks = chain(a.expression); if (ks) put(ks, KIND[b.text]); }
+      if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === 'isArray' && ts.isIdentifier(n.expression.expression) && n.expression.expression.text === 'Array' && n.arguments[0]) { const ks = chain(n.arguments[0]); if (ks) put(ks, []); }
+      if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.InKeyword && ts.isStringLiteralLike(n.left) && ts.isIdentifier(n.right) && n.right.text === target) put([n.left.text], 'x');
+      if (ts.isPropertyAccessExpression(n) && !ts.isPropertyAccessExpression(n.parent)) { const ks = chain(n); if (ks && ks.length > 1) put(ks.slice(0, -1), undefined); }
       ts.forEachChild(n, visit);
     };
     visit(fn);
     return Object.keys(shape).length ? JSON.stringify(shape) : null;
   };
+  // the parses: JSON.parse(x), and (lane m-hard-ask-shape-gaps) the json() of an awaited reply body (PARSERS json)
+  const isParse = (n) => ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && ((ts.isIdentifier(n.expression.expression) && n.expression.expression.text === 'JSON' && n.expression.name.text === 'parse' && n.arguments.length) || (n.expression.name.text === 'json' && !n.arguments.length && ts.isAwaitExpression(n.parent) && !broken('reply-body-moves')));
   const walk = (n) => {
     if (texts.length >= JSON_SHAPED) return;
-    if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && ts.isIdentifier(n.expression.expression) && n.expression.expression.text === 'JSON' && n.expression.name.text === 'parse' && n.arguments.length) { const t = shapeOf(n); if (t && !texts.includes(t)) texts.push(t); }
+    if (isParse(n)) { const t = shapeOf(n); if (t && !texts.includes(t)) texts.push(t); }
     ts.forEachChild(n, walk);
   };
   walk(sf);
