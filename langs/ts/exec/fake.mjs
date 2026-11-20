@@ -470,6 +470,20 @@ export class Environment {
     (this.untyped ??= new Set()).add(p);
     return [el];
   }
+  // (lane m-hard-ask-shape-gaps) the body text an outside call returns (an adapter's reply: fetch's row) is an answer of the
+  // world like any other: its path is listed (answered, untyped) and a recipe's edit at that path replaces the drawn text
+  // with the text the search chose (search.mjs replyChanges: the JSON texts the unit's reads of the parse shape). Only a
+  // text stands there: a body is text. The drawn text otherwise, as before. LEAN_BREAK=reply-body-moves: the drawn text
+  replyText(path, drawn) {
+    if (broken('reply-body-moves') || typeof path !== 'string') return drawn;
+    if (this.cache.has(path)) return this.cache.get(path);
+    let v = this.edited(path, drawn);
+    if (typeof v !== 'string') v = drawn;
+    this.cache.set(path, v);
+    if (!isReading()) this.answered.push({ path, kind: worldKind(v) });
+    (this.untyped ??= new Set()).add(path); (this.replyPaths ??= new Set()).add(path);
+    return v;
+  }
   // the elements of the list a fake stands for: two, none past depth 8 (a fake tree is finite); on a full-world input
   // 1, 2 or 3 by its turn, so a unit that tells one element from several meets both
   listSize(path) { return depthOf(path) > 8 ? 0 : this.world ? 1 + (this.world.turn % 3) : 2; }

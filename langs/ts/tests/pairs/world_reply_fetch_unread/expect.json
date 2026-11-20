@@ -1,0 +1,9 @@
+{
+ "why": "(lane m-hard-ask-shape-gaps, near case) near case: a reply the unit never reads; the rule must leave it as it is.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "use": "WITNESS"
+ }
+}

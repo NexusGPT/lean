@@ -844,7 +844,7 @@ const declaredName = (sf, name) => { let s = DECLARED.get(sf); if (!s) { s = new
 // (spec.mjs jsonTextsOf), else '{}'. LEAN_BREAK=parser-texts: none, as before
 export const PARSERS = {
   url: { accepts: 'an absolute URL, as the address or as the base (new URL)', text: 'https://example.com/' },
-  json: { accepts: 'a JSON text (JSON.parse)', text: '{}' },
+  json: { accepts: 'a JSON text (JSON.parse; the json() of a reply body, the Fetch standard)', text: '{}' },
   date: { accepts: 'a date-time string (Date.parse, new Date of one argument)', text: '1970-01-02T00:00:00.000Z' },
   number: { accepts: 'a decimal numeral (Number, parseInt, parseFloat and the Number forms of the two)', text: '1' },
   regexp: { accepts: 'a pattern without a syntax error (new RegExp, RegExp)', text: 'lean' },
@@ -1139,6 +1139,17 @@ export function kindMeetOf(v, tag) {
 export function parseMeetOf(v, parser, texts = null) {
   if (broken('parser-texts') || !isHandle(v) || !Object.hasOwn(PARSERS, parser)) return null;
   return { a: undefined, at: String(v.__fakePath), bs: [], parse: parser, ...(parser === 'json' && texts?.length ? { texts: texts.slice(0, 2) } : {}) };
+}
+// (lane m-hard-ask-shape-gaps) the moves of an outside reply's body (fake.mjs replyText: env.replyPaths): the JSON texts the
+// unit's own reads of a parse shape (spec.mjs jsonTextsOf, PARSERS json), else '{}', at most JSON_REPLY_TEXTS per body; a
+// body that took one is climbed once, as a record a kind test met is (its members are read first by its own run).
+// LEAN_BREAK=reply-body-moves: none
+const JSON_REPLY_TEXTS = 2;
+export function replyChanges(env) {
+  if (broken('reply-body-moves') || !env?.replyPaths?.size) return [];
+  const texts = (env.shapes?.jsonTexts?.length ? env.shapes.jsonTexts : [PARSERS.json.text]).slice(0, JSON_REPLY_TEXTS), out = [];
+  for (const p of env.replyPaths) { const now = env.cache.get(p); for (const t of texts) if (t !== now) out.push({ at: ['world', p], op: 'world', value: t, tier: MEET_TIER + 1, meet: true, climb: true }); }
+  return out;
 }
 // the world's answer a kind meet sets (fake.mjs kindSet: `rec`, `items`; the menu's own values for the rest)
 // a record or a list the world now answers holds members its own run reads first (a kind test or an equality on an

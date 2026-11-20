@@ -94,7 +94,7 @@ Object.defineProperty(FetchResponse, 'name', { value: 'Response' });
 function drawRow(env, req, key) {
   const name = keyName(key);
   const status = STATUSES[(((env.seed >>> 0) + hashOf(key).readUInt32BE(0)) >>> 0) % STATUSES.length];
-  return { key, url: req.url, path: `response:${name}`, status, statusText: STATUS_TEXT[status] ?? '', nullBody: NULL_BODY.has(status), text: drawText(env, 'fetch:text', key) };
+  return { key, url: req.url, path: `response:${name}`, status, statusText: STATUS_TEXT[status] ?? '', nullBody: NULL_BODY.has(status), text: env.replyText(`response:${name}#text`, drawText(env, 'fetch:text', key)) }; // (lane m-hard-ask-shape-gaps) the body is a world answer (fake.mjs replyText)
 }
 
 export function fetchFake(env) {
