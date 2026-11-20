@@ -54,7 +54,7 @@ function sideOf(file, text, changed) {
   walk(sf);
   const units = [...topLevelFunctions(sf).entries()].map(([name, u]) => ({ name, from: lineOf(u.node.getStart(sf)), to: lineOf(u.node.end) }));
   const unchangedUses = (name) => [...(uses.get(name) ?? [])].filter((L) => !changed.has(L) && !(binds.get(name)?.line === L));
-  return { file, sf, binds, unchangedUses, units };
+  return { file, sf, binds, unchangedUses, units, changed };
 }
 const EXTS = ['', '.ts', '.tsx', '.mts', '.cts', '.d.ts', '.js', '.jsx', '.mjs', '.cjs'];
 function resolveRelative(from, spec) {
@@ -99,6 +99,51 @@ export function rebindings(parent, candidate, roots) {
     } else if (pb?.by === 'import' && cb?.by === 'import') why = 'another imported name';
     const users = [...new Set(usedC.map((L) => { const u = C.units.filter((x) => L >= x.from && L <= x.to).sort((a, b) => (a.to - a.from) - (b.to - b.from))[0]; return u ? u.name : '(the module\'s top level)'; }))];
     out.push({ name, line: (cb ?? pb).line, parent: ptx, candidate: ctx, same, why, users });
+  }
+  // (the extension) a local top-level name both sides bind with a run-time value whose own binding text the change
+  // rewrites, used by a line it left unchanged, in a value position, outside the declaration: nothing compares what the
+  // users now read (a function value is a handle, and the users are no units). A name that is a unit itself runs on both
+  // sides and is left out; so is a component file (.svelte, .vue), whose script's top-level names are each instance's.
+  // LEAN_BREAK=import-bind-local: none of this
+  if (!broken('import-bind-local') && !/\.(svelte|vue)$/.test(candidate)) {
+    const lp = localBindings(P.sf), lc = localBindings(C.sf);
+    const unitP = topLevelFunctions(P.sf), unitC = topLevelFunctions(C.sf);
+    const lineC = (pos) => C.sf.getLineAndCharacterOfPosition(pos).line + 1;
+    for (const [name, c] of lc) {
+      const p = lp.get(name);
+      if (!p || p.kind !== c.kind || p.text === c.text || unitP.has(name) || unitC.has(name)) continue;
+      const used = C.unchangedUses(name).filter((L) => !(L >= c.from && L <= c.to));
+      if (!used.length) continue;
+      const users = [...new Set(used.map((L) => { const u = C.units.filter((x) => L >= x.from && L <= x.to).sort((a, b) => (a.to - a.from) - (b.to - b.from))[0]; return u ? u.name : '(the module\'s top level)'; }))];
+      out.push({ name, line: c.from, parent: `${p.kind} ${p.text.slice(0, 80)}`, candidate: `${c.kind} ${c.text.slice(0, 80)}`, same: false, why: 'a local declaration rewritten', users });
+    }
+  }
+  return out;
+}
+// a file's top-level names bound with a run-time value, each with its own binding text: a variable's kind and initializer
+// (a destructured name: its element and the initializer), a class's name, heritage, decorators and static non-method
+// members (a method's, a constructor's and an accessor's body are units, an instance field is the constructor's), an
+// enum's text (a `const enum` is erased). A `declare` binds nothing at run time.
+function localBindings(sf) {
+  const lineOf = (p) => sf.getLineAndCharacterOfPosition(p).line + 1, norm = (s) => s.replace(/\s+/g, ' ').trim();
+  const out = new Map();
+  for (const st of sf.statements) {
+    if (st.modifiers?.some((m) => m.kind === ts.SyntaxKind.DeclareKeyword)) continue;
+    const span = { from: lineOf(st.getStart(sf)), to: lineOf(st.end) };
+    if (ts.isVariableStatement(st)) {
+      const kw = st.declarationList.flags & ts.NodeFlags.Const ? 'const' : st.declarationList.flags & ts.NodeFlags.Let ? 'let' : 'var';
+      for (const d of st.declarationList.declarations) {
+        if (requireOf(d.initializer)) continue; // a require: the import part's
+        const init = d.initializer ? norm(d.initializer.getText(sf)) : '';
+        if (ts.isIdentifier(d.name)) out.set(d.name.text, { kind: 'variable', text: `${kw} = ${init}`, ...span });
+        else for (const e of d.name.elements ?? []) if (e.name && ts.isIdentifier(e.name)) out.set(e.name.text, { kind: 'variable', text: `${kw} ${norm(e.getText(sf))} from ${init}`, ...span });
+      }
+    } else if (ts.isEnumDeclaration(st) && !st.modifiers?.some((m) => m.kind === ts.SyntaxKind.ConstKeyword)) out.set(st.name.text, { kind: 'enum', text: norm(st.getText(sf)), ...span });
+    else if (ts.isClassDeclaration(st) && st.name) {
+      const parts = [st.name.text, ...(st.heritageClauses ?? []).map((h) => norm(h.getText(sf))), ...(ts.getDecorators?.(st) ?? []).map((x) => norm(x.getText(sf)))];
+      for (const m of st.members) if (m.modifiers?.some((x) => x.kind === ts.SyntaxKind.StaticKeyword) && !ts.isMethodDeclaration(m) && !ts.isGetAccessor(m) && !ts.isSetAccessor(m)) parts.push(norm(m.getText(sf)));
+      out.set(st.name.text, { kind: 'class', text: parts.join(' | '), ...span });
+    }
   }
   return out;
 }

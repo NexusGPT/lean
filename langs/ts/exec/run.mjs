@@ -3180,7 +3180,7 @@ async function runModuleUnit(opts) {
   if (!broken('import-bind')) {
     let rb; try { rb = rebindings(parent, candidate, roots); } catch (e) { rb = [{ error: String(e?.message ?? e).slice(0, 160) }]; }
     const open = rb.filter((x) => !x.same);
-    if (open.length) { const x = open[0]; bound.rebound = open; return { verdict: 'ASK', unit, reason: x.error ? `module unit: its changed imports could not be read (${x.error}); what they bind is not compared` : `module unit: the import at line ${x.line} binds ${x.name} to ${x.candidate} where the parent bound ${x.parent} (${x.why}); what it binds is not compared; the units that use it: ${x.users.join(', ') || 'none named'}${open.length > 1 ? `; ${open.length - 1} more name(s): ${open.slice(1, 6).map((y) => y.name).join(', ')}` : ''}`, bound }; }
+    if (open.length) { const x = open[0]; bound.rebound = open; return { verdict: 'ASK', unit, reason: x.error ? `module unit: its changed imports could not be read (${x.error}); what they bind is not compared` : x.why === 'a local declaration rewritten' ? `module unit: the declaration at line ${x.line} rewrites ${x.name} (the parent: ${x.parent}; now: ${x.candidate}); what it binds is not compared; the units that use it: ${x.users.join(', ') || 'none named'}` : `module unit: the import at line ${x.line} binds ${x.name} to ${x.candidate} where the parent bound ${x.parent} (${x.why}); what it binds is not compared; the units that use it: ${x.users.join(', ') || 'none named'}${open.length > 1 ? `; ${open.length - 1} more name(s): ${open.slice(1, 6).map((y) => y.name).join(', ')}` : ''}`, bound }; }
   }
   return { verdict: 'PASS-bounded', unit, bound };
 }

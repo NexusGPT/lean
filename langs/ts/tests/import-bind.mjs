@@ -6,6 +6,8 @@
 //   same    the import's path text changes (./a to ./lib/../a), the file and its export are the same: PASS-bounded
 //   unused  a name is added that no unchanged line uses: PASS-bounded
 //   typeonly  an `import type` moves to another file, its name used only as a type: PASS-bounded (it binds no value)
+//   local   `const step = make(1)` becomes `make(2)`, an unchanged `use` calls it: the module unit asks, naming both
+//   localunit  the rewritten name is an arrow, a unit of its own that runs on both sides: PASS-bounded
 // Run: node langs/ts/tests/import-bind.mjs   (LEAN_BREAK=import-bind: red)
 import fs from 'node:fs';
 import os from 'node:os';
@@ -25,6 +27,11 @@ const pairs = {
   unused: [mod("import { helper } from './a';"), mod("import { helper, other } from './a';")],
   // a type-only import moves to another file: it binds nothing the run reads (the compiler erases it)
   typeonly: [`import { helper } from './a';\nimport type { Shape } from './a';\nexport function area(s: Shape): number {\n  return helper(s.x);\n}\n`, `import { helper } from './a';\nimport type { Shape } from './b';\nexport function area(s: Shape): number {\n  return helper(s.x);\n}\n`],
+  // a local top-level name whose own declaration the change rewrites, a function value no comparison reads, used by an
+  // unchanged function that is no unit
+  local: [`function make(k: number) {\n  return (x: number) => x + k;\n}\nconst step = make(1);\nexport function use(x: number): number {\n  return step(x);\n}\n`, `function make(k: number) {\n  return (x: number) => x + k;\n}\nconst step = make(2);\nexport function use(x: number): number {\n  return step(x);\n}\n`],
+  // the same name declared as an arrow: a unit of its own, which runs on both sides
+  localunit: [`const step = (x: number): number => x + 1;\nexport function use(x: number): number {\n  return step(x);\n}\n`, `const step = (x: number): number => x + 2;\nexport function use(x: number): number {\n  return step(x);\n}\n`],
 };
 const run = (name) => {
   const [p, c] = pairs[name], dir = path.join(tmp, name);
@@ -46,6 +53,10 @@ const u = run('unused');
 check('unused: a name no unchanged line uses stays PASS-bounded', u.verdict === 'PASS-bounded', `verdict ${u.verdict}: ${String(u.reason ?? '').slice(0, 160)}`);
 const t = run('typeonly');
 check('typeonly: a type-only import moved to another file stays PASS-bounded', t.verdict === 'PASS-bounded', `verdict ${t.verdict}: ${String(t.reason ?? '').slice(0, 200)}`);
+const l = run('local');
+check('local: a rewritten top-level value an unchanged function uses asks, naming it and its user', l.verdict === 'ASK' && /\bstep\b/.test(l.reason ?? '') && /\buse\b/.test(l.reason ?? ''), `verdict ${l.verdict}: ${String(l.reason ?? '').slice(0, 220)}`);
+const lu = run('localunit');
+check('localunit: a rewritten name that is a unit itself stays PASS-bounded', lu.verdict === 'PASS-bounded', `verdict ${lu.verdict}: ${String(lu.reason ?? '').slice(0, 200)}`);
 if (fail) console.log(`kept for reading: ${tmp}`); else fs.rmSync(tmp, { recursive: true, force: true });
 console.log(fail ? `import-bind: ${fail} check(s) failed` : 'import-bind: every check passes');
 process.exit(fail ? 1 : 0);
