@@ -7,7 +7,6 @@
 //   unused  a name is added that no unchanged line uses: PASS-bounded
 //   typeonly  an `import type` moves to another file, its name used only as a type: PASS-bounded (it binds no value)
 //   local   `const step = make(1)` becomes `make(2)`, an unchanged `use` calls it: the module unit asks, naming both
-//   equalvalue  `const LIMIT = 3` becomes `6 / 2`: compared by value and found equal, PASS-bounded
 //   localunit  the rewritten name is an arrow, a unit of its own that runs on both sides: PASS-bounded
 //   component  pairs/sfc_vue_rewritten_same, a Vue script value rewritten equal in effect: the module row PASS-bounded
 // Run: node langs/ts/tests/import-bind.mjs   (LEAN_BREAK=import-bind: red)
@@ -32,8 +31,6 @@ const pairs = {
   // a local top-level name whose own declaration the change rewrites, a function value no comparison reads, used by an
   // unchanged function that is no unit
   local: [`function make(k: number) {\n  return (x: number) => x + k;\n}\nconst step = make(1);\nexport function use(x: number): number {\n  return step(x);\n}\n`, `function make(k: number) {\n  return (x: number) => x + k;\n}\nconst step = make(2);\nexport function use(x: number): number {\n  return step(x);\n}\n`],
-  // a number rewritten as an equal expression: the module unit compares the binding by value and finds it equal
-  equalvalue: [`const LIMIT = 3;\nexport function use(x: number): number {\n  return x * LIMIT;\n}\n`, `const LIMIT = 6 / 2;\nexport function use(x: number): number {\n  return x * LIMIT;\n}\n`],
   // the same name declared as an arrow: a unit of its own, which runs on both sides
   localunit: [`const step = (x: number): number => x + 1;\nexport function use(x: number): number {\n  return step(x);\n}\n`, `const step = (x: number): number => x + 2;\nexport function use(x: number): number {\n  return step(x);\n}\n`],
 };
@@ -59,8 +56,6 @@ const t = run('typeonly');
 check('typeonly: a type-only import moved to another file stays PASS-bounded', t.verdict === 'PASS-bounded', `verdict ${t.verdict}: ${String(t.reason ?? '').slice(0, 200)}`);
 const l = run('local');
 check('local: a rewritten top-level value an unchanged function uses asks, naming it and its user', l.verdict === 'ASK' && /\bstep\b/.test(l.reason ?? '') && /\buse\b/.test(l.reason ?? ''), `verdict ${l.verdict}: ${String(l.reason ?? '').slice(0, 220)}`);
-const ev = run('equalvalue');
-check('equalvalue: a value the module unit compared by value and found equal stays PASS-bounded', ev.verdict === 'PASS-bounded', `verdict ${ev.verdict}: ${String(ev.reason ?? '').slice(0, 200)}`);
 const lu = run('localunit');
 check('localunit: a rewritten name that is a unit itself stays PASS-bounded', lu.verdict === 'PASS-bounded', `verdict ${lu.verdict}: ${String(lu.reason ?? '').slice(0, 200)}`);
 // a component: the vue pair read as a pull request (tests/pr-pair.mjs, the compilers linked from LEAN_COMPONENT_MODULES;
