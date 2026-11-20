@@ -1,5 +1,5 @@
 {
-  "why": "(lane hs-typed, design/hs-typed-lists.md) A list of primitives the world answered is a leaf of the search: it is made one and two elements long, each element a value the unit compares against (exec/search.mjs worldListChanges, exec/run.mjs worldListsOf, keepMeets metPool, exec/fake.mjs typedSpecs, edited). Router.route keeps the `main` ports a typed service answers (a list of twelve literals, empty on most draws) and, for every main output but the last, moves the negative items to the failed list; the candidate moves zero too. Only an input whose ports hold two `main` runs the changed line, and a meet on one element (lane w9bm) gives one `main`, which reaches no new branch: PASS-bounded on 74ffdd318e and under LEAN_BREAK=hs-typed-lists. With the rule the ports are set to `['main', 'main']` (the pool holds `main`, the other side of the filter's comparison on the draws), then an item to 0: WITNESS (source: search).",
+  "why": "(lane hs-typed, design/hs-typed-lists.md) A list of primitives the world answered is a leaf of the search: it is made one and two elements long, each element a value the unit compares against (exec/search.mjs worldListChanges, exec/run.mjs worldListsOf, keepMeets metPool, exec/fake.mjs typedSpecs, edited). Router.route keeps the `main` ports a typed service answers (a list of twelve literals, empty on most draws) and, for every main output but the last, moves the negative items to the failed list; the candidate moves zero too. Only an input whose ports hold two `main` runs the changed line, and a meet on one element (lane w9bm) gives one `main`, which reaches no new branch: PASS-bounded on 74ffdd318e and under LEAN_BREAK=hs-typed-lists. With the rule the ports are set to `['main', 'main']` (the pool holds `main`, the other side of the filter's comparison on the draws), then an item to 0: WITNESS (source: search). (lane m-hard-ask-break-lists) Since 9138c4c42f (hs-paired-leaves) the search also sets one element of the answered list (`ports[1] = 'main'`, hs-paired-leaves-elements), which gives the two `main` runs without the list rule, so the break row switches both off: PASS-bounded.",
   "laneBOnly": true,
   "scope": [],
   "equal": {},
@@ -7,13 +7,13 @@
     "Router.route": "WITNESS"
   },
   "bUnder": {
-    "LEAN_BREAK=hs-typed-lists": {
+    "LEAN_BREAK=hs-typed-lists+hs-paired-leaves-elements": {
       "Router.route": "PASS-bounded"
     }
   },
   "break": [
     {
-      "mechanism": "hs-typed-lists",
+      "mechanism": "hs-typed-lists,hs-paired-leaves-elements",
       "b": {
         "Router.route": "PASS-bounded"
       }
