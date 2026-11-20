@@ -1,0 +1,17 @@
+{
+ "why": "(lane m-hard-ask-shape-gaps, red first) a value of the world tested with instanceof of a built-in class, then a member of the instance read; the world answers a handle whose prototype is the class's, which is no instance of it.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "use": "WITNESS"
+ },
+ "break": [
+  {
+   "mechanism": "builtin-instances",
+   "b": {
+    "use": "PASS-bounded"
+   }
+  }
+ ]
+}

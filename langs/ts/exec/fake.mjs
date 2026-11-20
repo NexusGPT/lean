@@ -199,10 +199,11 @@ const protoAt = (env, path) => {
 };
 export function classAnswer(env, name) {
   if (typeof name === 'string' && name.endsWith('~own')) { const x = classAnswer(env, name.slice(0, -4)); return x && typeof x === 'object' ? ownInstance(env, x, name.slice(0, -4)) : null; }
+  let args = []; { const m = /^([A-Za-z_$][\w$]*):(\[.*\])$/.exec(name); if (m && !broken('builtin-instances')) { name = m[1]; try { const a = JSON.parse(m[2]); if (Array.isArray(a)) args = a; } catch { /* no arguments */ } } } // (lane m-hard-ask-shape-gaps) `cls:<name>:<arguments>`: a built-in constructed with the table's arguments
   let C = env.instanceClasses?.[name];
   if (typeof C !== 'function' && env.ctx && /^[A-Za-z_$][\w$]*$/.test(name)) { try { C = vm.runInContext(`typeof ${name} === 'function' ? ${name} : undefined`, env.ctx); } catch { C = undefined; } }
   if (typeof C !== 'function' || C.__isFake || !C.prototype || typeof C.prototype !== 'object') return null;
-  try { return nativeClass(C) ? Reflect.construct(C, []) : Object.create(C.prototype); } catch { return null; }
+  try { return nativeClass(C) ? Reflect.construct(C, args) : Object.create(C.prototype); } catch { return null; }
 }
 const WELL_KNOWN = new Set(Object.getOwnPropertyNames(Symbol).map((k) => Symbol[k]).filter((s) => typeof s === 'symbol')); // the language's own protocol keys, shared by every realm
 const worldKind = (v) => (v && (typeof v === 'object' || typeof v === 'function') && v.__isFake ? 'fake' : v === null ? 'null' : v === undefined ? 'undefined' : Array.isArray(v) ? 'list' : v === '' ? 'empty' : v === 0 ? 'zero' : v === false ? 'false' : v === true ? 'true' : 'other');
