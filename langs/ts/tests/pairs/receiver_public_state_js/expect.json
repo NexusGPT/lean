@@ -1,0 +1,24 @@
+{
+ "why": "(lane m-hard-ask-public-state, design/hs-public-state.md) The untyped case of receiver_public_state. Stack.items is a list the constructor builds (`this.items = []`, a list by the checker's inference) that any caller can write: the candidate's top reads the first item where the parent reads the last, and on odd draws the world answers the field with a list, so a list of two or more items shows it: WITNESS (PASS-bounded under the switch, the list empty on every draw). Stack.look is untouched: PASS-bounded. Store.state is built from a call typed any (JSON.parse): the reads refine it to a record or the varied answer, with null among its boundary values, which is no type the program states, so the field stays the constructor's object on every draw and the candidate's dropped null check (`this.state !== null`) reads no difference: PASS-bounded, where the world's null would be a witness on a state the constructor never leaves.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "Stack.top": "WITNESS",
+  "Stack.look": "PASS-bounded",
+  "Store.ready": "PASS-bounded"
+ },
+ "bUnder": {
+  "LEAN_BREAK=hs-public-state": {
+   "Stack.top": "PASS-bounded"
+  }
+ },
+ "break": [
+  {
+   "mechanism": "hs-public-state",
+   "b": {
+    "Stack.top": "PASS-bounded"
+   }
+  }
+ ]
+}
