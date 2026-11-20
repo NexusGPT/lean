@@ -1,7 +1,7 @@
 {
  "scope": [],
  "equal": {},
- "why": "lane hs-local-equal: n8n#42766~h1's shape. The unit holds a type assertion (lane A's translation refuses it) and the sides differ only in `isNaN(value.getTime())` against `Number.isNaN(value.getTime())`. `value` is a parameter declared unknown, narrowed by `instanceof Date`: a Date with an own getTime returning a string passes the guard (the bench's ledger's separating input), so the narrowed type is not true of the value and the getTime result takes every kind; on a non-empty string isNaN and Number.isNaN differ, and the local congruence refuses. Lane B drew no such Date (PASS-bounded) until lane hs-reach-joint: the instance move makes a Date whose methods the world answers (exec/fake.mjs classAnswer `~own`) and the search sets getTime's answer to a text (search.mjs conversionChanges): WITNESS; under LEAN_BREAK=hs-reach-joint-own PASS-bounded, as before. LEAN_BREAK=hs-local-equal-trust proves it (tests/hs-local-equal.mjs).",
+ "why": "lane hs-local-equal: n8n#42766~h1's shape. The unit holds a type assertion (lane A's translation refuses it) and the sides differ only in `isNaN(value.getTime())` against `Number.isNaN(value.getTime())`. `value` is a parameter declared unknown, narrowed by `instanceof Date`: a Date with an own getTime returning a string passes the guard (the bench's ledger's separating input), so the narrowed type is not true of the value and the getTime result takes every kind; on a non-empty string isNaN and Number.isNaN differ, and the local congruence refuses. Lane B drew no such Date (PASS-bounded) until lane hs-reach-joint: the instance move makes a Date whose methods the world answers (exec/fake.mjs classAnswer `~own`) and the search sets getTime's answer to a text (search.mjs conversionChanges): WITNESS; under LEAN_BREAK=hs-reach-joint-own PASS-bounded, as before, until the kind tests (c73128abc2, lane m-hard-ask-typeof-kind): the world answers getTime with a list of one world element (a kind change), isNaN reads it as NaN and Number.isNaN as no number, so the parent returns iso \"\" and the candidate goes on to toISOString: WITNESS under that switch too, the gap reached by another route (LEAN_BREAK=hs-reach-joint-own+typeof-kind-meets: PASS-bounded). LEAN_BREAK=hs-local-equal-trust proves it (tests/hs-local-equal.mjs).",
  "laneBOnly": true,
  "b": {
   "transferForm": "WITNESS"
@@ -13,7 +13,7 @@
  },
  "bUnder": {
   "LEAN_BREAK=hs-reach-joint-own": {
-   "transferForm": "PASS-bounded"
+   "transferForm": "WITNESS"
   }
  }
 }
