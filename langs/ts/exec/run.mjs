@@ -66,7 +66,7 @@ import { factMarks, factHook } from './callee-trace.mjs'; // the per-callee fact
 import { noteSource, testStandIns } from './called.mjs';
 import { readMarks } from './hunk-proposals.mjs';
 import { classPairOf, classMeetChanges } from './search.mjs'; // (lane m-reach) class meets
-import { searchPlan, branchMarks, valueMarks, meetMarks, MEET_TIER, meetHeld, meetReceiver, keyedHeld, meetPairOf, kindMeetOf, absorbPairOf, flagPairsOf, boundaryPairsOf, worldMeetChanges, worldListChanges, elementOf, fieldOf, unblockChanges, guardOffChanges, classChanges, conversionChanges, seenValue, outcomeOf, searchInputs, searchWorld, worldText, applyRecipe, changesOf, recipeText, changedLines, SEARCH_SHARE, REACH_CEILING, TURNS_CEILING, shapeRepairChanges } from './search.mjs';
+import { searchPlan, branchMarks, valueMarks, meetMarks, MEET_TIER, meetHeld, meetReceiver, keyedHeld, meetPairOf, kindMeetOf, parseMeetOf, absorbPairOf, flagPairsOf, boundaryPairsOf, worldMeetChanges, worldListChanges, elementOf, fieldOf, unblockChanges, guardOffChanges, classChanges, conversionChanges, seenValue, outcomeOf, searchInputs, searchWorld, worldText, applyRecipe, changesOf, recipeText, changedLines, SEARCH_SHARE, REACH_CEILING, TURNS_CEILING, shapeRepairChanges } from './search.mjs';
 import { keepDifference, WITNESS_SITES, WITNESS_SHARE } from './sites.mjs';
 import { clockBound, boundNow } from './cpu-clock.mjs'; // (lane w9cx) every bound inside a unit's run reads CPU time of the thread
 import { pairRecords, recordDraw, compareRecords, agreementReason } from './behaviour.mjs'; // (lane w9ct) one behaviour record per side, compared (design/w9ct-behaviour-records.md)
@@ -1368,9 +1368,12 @@ export function sandbox(env, root) {
   const epoch = CLOCK_EPOCH;
   const dateNow = (...args) => epoch + env.clock('Date.now', args);
   const own = new Map(); // a member the unit's code (a test's stub) sets on Date: kept on this side, never written through to the host's Date (lane w9al)
+  // (lane m-hard-ask-next-gates) a date text handed to the Date constructor or Date.parse is a parser's argument (parserGlobals below)
+  const parseSeenDate = (v) => { const S = env.siteState; if (broken('parser-texts') || !S?.meets || S.meets.length >= 64) return; const p = parseMeetOf(v, 'date', null); if (p && !S.meets.some((x) => x.parse === p.parse && x.at === p.at)) S.meets.push(p); };
+  const dateParse = (s) => { parseSeenDate(s); return Date.parse(s); };
   const FakeDate = new Proxy(Date, {
-    construct(t, args, newTarget) { return Reflect.construct(t, args.length ? args : [epoch + env.clock('Date', [], 'new')], newTarget); },
-    get(t, p) { return own.has(p) ? own.get(p) : p === 'now' ? dateNow : Reflect.get(t, p); },
+    construct(t, args, newTarget) { if (args.length === 1) parseSeenDate(args[0]); return Reflect.construct(t, args.length ? args : [epoch + env.clock('Date', [], 'new')], newTarget); },
+    get(t, p) { return own.has(p) ? own.get(p) : p === 'now' ? dateNow : p === 'parse' && !broken('parser-texts') ? dateParse : Reflect.get(t, p); },
     set(t, p, v) { own.set(p, v); return true; },
     defineProperty(t, p, d) { if (!Object.hasOwn(d, 'value')) return false; own.set(p, d.value); return true; },
     apply(t, receiver, args) { return new Date(epoch + env.clock('Date', args)).toString(); },
@@ -1387,19 +1390,33 @@ export function sandbox(env, root) {
   const performanceNow = (...args) => env.clock('performance.now', args) / 1000;
   const fakePerformance = new Proxy(env.module('performance'), { get(t, p) { return p === 'now' ? performanceNow : Reflect.get(t, p); } });
   if (env.environment === undefined) env.environment = null; // (lane w9co2) not read yet: the behavioural sets a browser kind holds wait for the reading (installEnvironment; exec/fakes/web/index.mjs)
+  // (lane m-hard-ask-next-gates) the built-in parsers as the sandbox's globals (search.mjs PARSERS): an argument handed to
+  // one is seen (parseMeetOf: a handle is met at its path, with the parser's texts) while the search records meets, at any
+  // depth of the program and in any of its files; the parser itself then runs as the platform's. LEAN_BREAK=parser-texts:
+  // the platform's own globals, as before
+  const parsing = !broken('parser-texts');
+  const parseSeen = (v, parser) => { const S = env.siteState; if (!parsing || !S?.meets || S.meets.length >= 64) return; const p = parseMeetOf(v, parser, env.shapes?.jsonTexts ?? null); if (p && !S.meets.some((x) => x.parse === p.parse && x.at === p.at)) S.meets.push(p); };
+  const pInt = (s, ...r) => { parseSeen(s, 'number'); return parseInt(s, ...r); }, pFloat = (s) => { parseSeen(s, 'number'); return parseFloat(s); };
+  const P = !parsing ? { JSON, Number, RegExp, parseInt, parseFloat } : {
+    JSON: new Proxy(JSON, { get(t, p) { return p === 'parse' ? (s, ...r) => { parseSeen(s, 'json'); return JSON.parse(s, ...r); } : Reflect.get(t, p); } }),
+    Number: new Proxy(Number, { apply(t, self, args) { if (args.length) parseSeen(args[0], 'number'); return Reflect.apply(t, self, args); }, get(t, p) { return p === 'parseInt' ? pInt : p === 'parseFloat' ? pFloat : Reflect.get(t, p); } }),
+    RegExp: new Proxy(RegExp, { construct(t, args, nt) { if (args.length) parseSeen(args[0], 'regexp'); return Reflect.construct(t, args, nt); }, apply(t, self, args) { if (args.length) parseSeen(args[0], 'regexp'); return Reflect.apply(t, self, args); } }),
+    parseInt: pInt, parseFloat: pFloat,
+  };
   const g = {
     console: env.module('console'), process: fakeProcess, fetch: env.fake('global:fetch'), Date: FakeDate,
     setTimeout: (fn, ms, ...a) => nodeTimer(env, env.arm('timeout', fn, ms, a), 'clearTimeout'), setInterval: (fn, ms, ...a) => nodeTimer(env, env.arm('interval', fn, ms, a), 'clearInterval'), setImmediate: (fn, ...a) => nodeTimer(env, env.arm('immediate', fn, 0, a), 'clearImmediate'),
     requestAnimationFrame: (fn) => env.arm('frame', fn, 16), requestIdleCallback: (fn) => env.arm('idle', fn, 1),
     clearTimeout: (id) => env.clearTimer(timerId(id), 'clearTimeout'), clearInterval: (id) => env.clearTimer(timerId(id), 'clearInterval'), clearImmediate: (id) => env.clearTimer(timerId(id), 'clearImmediate'), cancelAnimationFrame: (id) => env.clearTimer(id, 'cancelAnimationFrame'), cancelIdleCallback: (id) => env.clearTimer(id, 'cancelIdleCallback'), queueMicrotask: (fn) => Promise.resolve().then(fn),
     Math: Object.assign(Object.create(Math), { random: () => { const v = env.rng(); if (env.answers && !env.loading && !broken('new-test-world')) env.answers.push({ op: 'call', path: 'Math.random', args: [], shown: { returns: v } }); return v; } }), // (lane w9al) the draw is entered among the world's answers (fake.mjs answerOf), never on the trace
-    Buffer: bufferDoors(env), JSON, Object, Array, String, Number, Boolean, Map, Set, WeakMap, WeakSet, Symbol, Promise, RegExp,
+    Buffer: bufferDoors(env), JSON: P.JSON, Object, Array, String, Number: P.Number, Boolean, Map, Set, WeakMap, WeakSet, Symbol, Promise, RegExp: P.RegExp,
     Error: programConstructor(Error), TypeError: programConstructor(TypeError), RangeError: programConstructor(RangeError), SyntaxError: programConstructor(SyntaxError), ReferenceError: programConstructor(ReferenceError), EvalError: programConstructor(EvalError), URIError: programConstructor(URIError), AggregateError: programConstructor(AggregateError), // an error the unit makes is program-built (fake.mjs programConstructor); one the engine raises is observed by its class alone
-    parseInt, parseFloat, isNaN, isFinite, encodeURIComponent, decodeURIComponent, encodeURI, decodeURI, URL, URLSearchParams, TextEncoder, TextDecoder, BigInt, Reflect: metadataReflect(env), Proxy, structuredClone,
+    parseInt: P.parseInt, parseFloat: P.parseFloat, isNaN, isFinite, encodeURIComponent, decodeURIComponent, encodeURI, decodeURI, URL, URLSearchParams, TextEncoder, TextDecoder, BigInt, Reflect: metadataReflect(env), Proxy, structuredClone,
     globalThis: null, crypto: env.module('crypto'), performance: fakePerformance, React: react,
     ...platformEvents(performanceNow), // the WHATWG event classes (lane w9bb): Event, EventTarget, CustomEvent, DOMException
     ...behaviouralGlobals(env), // the behavioural fakes' globals (exec/fakes/): fetch as a table of requests, Request, Response, Headers, AbortController on the virtual clock, localStorage as a record; none under LEAN_FAKES=recording
   };
+  if (parsing && typeof g.URL === 'function') { const U = g.URL; g.URL = new Proxy(U, { construct(t, args, nt) { for (const a of args.slice(0, 2)) parseSeen(a, 'url'); return Reflect.construct(t, args, nt); } }); } // (lane m-hard-ask-next-gates) the URL the sandbox holds (the web fakes' host class or Node's), its address and base seen
   { const named = bridgeGlobal(env, g); g.globalThis = named; g.global = named; g.window = named; } // the global object by name: a member the host app sets and the sandbox does not (a preload bridge) is the bridge fake (exec/bridge.mjs, design/bridge-fake.md)
   // the loader's marks (leanMarks): a handler attribute's function value and a useState pair, each with its source position
   g.__lean_h = (pos, fn, file) => { if (typeof fn === 'function') (env.handlerPos ??= new WeakMap()).set(fn, { pos, file }); return fn; };

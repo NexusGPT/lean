@@ -835,6 +835,20 @@ const unparen = (e) => { while (e && ts.isParenthesizedExpression(e)) e = e.expr
 const KIND_TAGS = new Set(['object', 'string', 'number', 'boolean', 'undefined', 'list']);
 const DECLARED = new WeakMap();
 const declaredName = (sf, name) => { let s = DECLARED.get(sf); if (!s) { s = new Set(); const walk = (n) => { if ((ts.isParameter(n) || ts.isVariableDeclaration(n) || ts.isBindingElement(n) || ts.isFunctionDeclaration(n) || ts.isClassDeclaration(n) || ts.isEnumDeclaration(n) || ts.isImportSpecifier(n) || ts.isImportClause(n) || ts.isNamespaceImport(n) || ts.isImportEqualsDeclaration(n)) && n.name && ts.isIdentifier(n.name)) s.add(n.name.text); ts.forEachChild(n, walk); }; walk(sf); DECLARED.set(sf, s); } return s.has(name); };
+// (lane m-hard-ask-next-gates) the built-in parsers of the language and the platform, never a package: what each accepts
+// and one text it accepts. An answer of the world with no declared type is a handle, and a handle handed to a parser
+// throws (`new URL`: Invalid URL; JSON.parse: a SyntaxError) or reads NaN, so the code past the parse never runs. The
+// sandbox's own globals are the parsers here (run.mjs parserGlobals), so a parse at any depth of the program is seen:
+// a handle handed to one is met (parseMeetOf) and the world's answer at its path takes the parser's text
+// (worldMeetChanges), one value more at that meet. JSON's texts are the shapes the unit tests on the parsed value
+// (spec.mjs jsonTextsOf), else '{}'. LEAN_BREAK=parser-texts: none, as before
+export const PARSERS = {
+  url: { accepts: 'an absolute URL, as the address or as the base (new URL)', text: 'https://example.com/' },
+  json: { accepts: 'a JSON text (JSON.parse)', text: '{}' },
+  date: { accepts: 'a date-time string (Date.parse, new Date of one argument)', text: '1970-01-02T00:00:00.000Z' },
+  number: { accepts: 'a decimal numeral (Number, parseInt, parseFloat and the Number forms of the two)', text: '1' },
+  regexp: { accepts: 'a pattern without a syntax error (new RegExp, RegExp)', text: 'lean' },
+};
 export function meetTable(sf, spans) {
   const out = [];
   const visit = (n) => {
@@ -1120,6 +1134,12 @@ export function kindMeetOf(v, tag) {
   if (tag === 'list' ? Array.isArray(v) : typeof v === tag) return null;
   return { a: undefined, at: String(v.__fakePath), bs: [], kind: tag };
 }
+// (lane m-hard-ask-next-gates) a parser's argument (run.mjs parserGlobals): a handle there is met at its own path, with the
+// texts the parser accepts (PARSERS; for JSON the unit's own shapes first, spec.mjs jsonTextsOf)
+export function parseMeetOf(v, parser, texts = null) {
+  if (broken('parser-texts') || !isHandle(v) || !Object.hasOwn(PARSERS, parser)) return null;
+  return { a: undefined, at: String(v.__fakePath), bs: [], parse: parser, ...(parser === 'json' && texts?.length ? { texts: texts.slice(0, 2) } : {}) };
+}
 // the world's answer a kind meet sets (fake.mjs kindSet: `rec`, `items`; the menu's own values for the rest)
 // a record or a list the world now answers holds members its own run reads first (a kind test or an equality on an
 // element, the next conjunct of a filter): such a change is climbed once, whatever it reached, as an own-methods
@@ -1246,6 +1266,8 @@ function worldMeetRead(leaves, meets, varied = new Set(), parsed = null) {
   // very object on the other (fake.mjs answer `ref:<path>`): an element the argument, the argument an element
   const refTo = (p, r) => { if (varied.has(p) && p !== r && !out.some((c) => c.at[1] === p && c.value === `ref:${r}`)) out.push({ at: ['world', p], op: 'world-kind', value: `ref:${r}`, tier: MEET_TIER + 1, meet: true }); };
   for (const m of meets) if (m.refs) { for (const e of m.into) refTo(e, m.ref); for (const r of m.refs) refTo(m.at, r); }
+  // (lane m-hard-ask-next-gates) a parser's argument the world answered: the parser's text there
+  if (!broken('parser-texts')) for (const m of meets) if (m.parse && typeof m.at === 'string' && varied.has(m.at)) for (const t of m.texts ?? [PARSERS[m.parse].text]) { const value = `lit:${JSON.stringify(t)}`; if (!out.some((c) => c.at[1] === m.at && c.value === value)) out.push({ at: ['world', m.at], op: 'world-kind', value, tier: MEET_TIER + 1, meet: true }); }
   // (lane m-hard-ask-typeof-kind) a read a kind test met: the world's answer there of the kind the test names
   if (!broken('typeof-kind-meets')) for (const m of meets) if (m.kind && typeof m.at === 'string' && varied.has(m.at) && KIND_SETS[m.kind] !== undefined && !out.some((c) => c.at[1] === m.at && c.value === KIND_SETS[m.kind])) out.push({ at: ['world', m.at], op: 'world-kind', value: KIND_SETS[m.kind], tier: MEET_TIER + 1, meet: true, ...(KIND_CLIMBS.has(m.kind) ? { climb: true } : {}) });
   const parsedAt = parsed?.keys?.length && parsed.strings?.length && !broken('hs-member-search-parsed-world') ? new Set(parsed.keys) : null;

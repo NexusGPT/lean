@@ -1,0 +1,17 @@
+{
+ "why": "(lane m-hard-ask-next-gates, red first) cline#13974~h1's own gate reduced: a base address read from module state (a static instance's config) is handed to new URL, the changed line after it. The world answers the address as a handle, so new URL throws Invalid URL on every input on 1e70bffae3.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "use": "WITNESS"
+ },
+ "break": [
+  {
+   "mechanism": "parser-texts",
+   "b": {
+    "use": "PASS-bounded"
+   }
+  }
+ ]
+}

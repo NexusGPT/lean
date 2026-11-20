@@ -1,0 +1,17 @@
+{
+ "why": "(lane m-hard-ask-next-gates, red first) the JSON form of the parser table: a text the world answers is handed to JSON.parse inside a try whose catch returns early, then a member of the parsed value is tested for a string; on 1e70bffae3 the world's answer is a handle or a text of the untyped menu, so the changed line never runs.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "use": "WITNESS"
+ },
+ "break": [
+  {
+   "mechanism": "parser-texts",
+   "b": {
+    "use": "PASS-bounded"
+   }
+  }
+ ]
+}

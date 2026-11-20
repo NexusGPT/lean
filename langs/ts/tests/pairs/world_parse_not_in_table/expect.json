@@ -1,0 +1,9 @@
+{
+ "why": "(lane m-hard-ask-next-gates, near case) near case: a built-in parser the table does not hold (BigInt) on an answer of the world; the rule must leave it as lean reads it on 1e70bffae3. On 1e70bffae3 it reads WITNESS (out/gates/red-world_parse_not_in_table.log).",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "use": "WITNESS"
+ }
+}
