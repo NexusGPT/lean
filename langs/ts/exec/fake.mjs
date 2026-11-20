@@ -69,6 +69,7 @@ export function behaviouralGlobals(env) { return BEHAVIOURAL ? behavioural.globa
 import { libraryFake, libraryTypeFake } from './fakes/lib/index.mjs';
 import { callsMember, compiledSource, testStandIns } from './called.mjs';
 import { broken } from '../break.mjs';
+import { hostHolds } from './world.mjs'; // (lane m-hard-ask-world-holds) what a host member can hold
 import { runnerSurface } from './environment.mjs'; // (lane m-hard-survivors, design/runner-faults.md) a runner's own API never faults
 
 export class BudgetError extends Error {}
@@ -507,9 +508,16 @@ export class Environment {
   moduleState(path) {
     let v = this.fake(path);
     if (this.calledHere(path)) return v;
+    // (lane m-hard-ask-world-holds, design/world-holds.md) a member of a module lean could not load (the environment's
+    // module: run.mjs loadOrEnvironment, env.unloadable) has no known shape: its handle, which no set or edit moves, so a
+    // difference through it stays one lean cannot show (run.mjs unloadableOnly). LEAN_BREAK=world-holds: settable, as before
+    const held = !broken('world-holds');
+    if (held && this.unloadable?.size) for (const spec of this.unloadable.keys()) { const base = `module:${spec}`; if (path.startsWith(base) && (path.length === base.length || '.(#['.includes(path[base.length]))) return v; }
+    const handle = v;
     const set = this.worldSet?.get(path);
     if (set !== undefined) v = set === 'fake' || set.startsWith('proto:') ? v : set.startsWith('ref:') ? this.held(set.slice(4)) : set.startsWith('lit:') ? JSON.parse(set.slice(4)) : set.startsWith('num:') ? Number(set.slice(4)) : set.startsWith('cls:') ? classAnswer(this, set.slice(4)) : (WORLD_VALUES[set] ?? (() => v))();
     v = this.edited(path, v);
+    if (held && !hostHolds(path, v)) v = handle; // (lane m-hard-ask-world-holds) a value the host member cannot hold (an environment value null): the set does not stand
     this.cache.set(path, v);
     if (!isReading()) this.answered.push({ path, kind: worldKind(v) });
     (this.untyped ??= new Set()).add(path);

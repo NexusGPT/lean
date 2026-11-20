@@ -1,0 +1,11 @@
+{
+  "why": "(lane m-hard-ask-world-holds) The host rows console and crypto (exec/world.mjs HOST_ROWS): report writes another text to the console, a request on the trace (module:console.log): WITNESS. token's length moves by one after a read of the host's crypto: WITNESS. stamp reads the two hosts' own shapes, the same on both sides: PASS-bounded. Each is what lead/c22 gives; tests/host-rows.mjs holds the table's 20 rows.",
+  "laneBOnly": true,
+  "scope": [],
+  "equal": {},
+  "b": {
+    "report": "WITNESS",
+    "token": "WITNESS",
+    "stamp": "PASS-bounded"
+  }
+}
