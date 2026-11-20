@@ -21,6 +21,11 @@
 //
 // Mechanisms registered here, one line each, by the lane that owns them:
 export const MECHANISMS = {
+  'import-bind-compared': 'exec/run.mjs runModuleUnit: a rebound name the module unit compared by value and found equal is asked, as before; tests/import-bind.mjs equalvalue (lane m-merge-lean-import-bind)',
+  'import-bind-component-side': 'exec/import-bind.mjs componentSide: only the side file name is tested, as in cadf8e6b8d, so a component compiled to a sibling module is not left out; tests/import-bind.mjs component (lane m-merge-lean-import-bind)',
+  'import-bind-local': 'exec/import-bind.mjs: a local top-level name whose declaration the change rewrites, used by an unchanged line, reads PASS-bounded, as before; tests/import-bind.mjs local (lane m-merge-lean-import-bind)',
+  'import-bind-type-only': 'exec/import-bind.mjs: an `import type`, a `type` specifier and a use in a type position count as a binding and a use, as in b801981b2f; tests/import-bind.mjs typeonly (lane m-merge-lean-import-bind)',
+  'import-bind': 'exec/run.mjs runModuleUnit, exec/import-bind.mjs: a changed import that binds a used name to another thing reads PASS-bounded, as before; tests/import-bind.mjs (lane m-merge-lean-import-bind)',
   'step-cache-sweep': 'tests/stepcache.mjs sweepStepCache and its hit: no entry is removed when a run ends and a hit does not make its entry young, as before; tests/step-cache-sweep.mjs (lane m-merge-lean)',
   'temp-left': 'check.mjs check, exec/closed-git.mjs emptyDir, pr.mjs prReport: lane A\'s folder, the empty git folder and the run\'s lowering entries are left behind, as before; tests/temp-left.mjs (lane m-merge-lean)',
   'leaf-member-switch': 'exec/search.mjs changesRead: no member switch of a tagged union, no joint switch, and a value that fits no option is walked as the first option, as before; tests/leaf-member-switch.mjs (lane m-merge-lean, r3-leaf-values)',

@@ -1,0 +1,176 @@
+// (lane m-merge-lean-import-bind, out/import-bind/import-bind.md) a changed import is reached only when what it binds is
+// shown the same on both sides. rebindings(parent, candidate, roots): the local names whose top-level binding differs
+// between the two versions of a file (an import's module path and imported name, a `require`, a local declaration, or
+// absent; at least one side binding it by an import) and that a line the diff left unchanged uses, on either side; each
+// with `same` (both relative paths resolve to the same file under each side's root, the same imported name, and that
+// file's declaration exporting it has the same text on both sides), the import's line and the head's units that use the
+// name. The module unit (run.mjs runModuleUnit) asks on one that is not the same: it compares a function value as a
+// numbered handle and calls none, so nothing else compares what the name is bound to.
+import fs from 'node:fs';
+import path from 'node:path';
+import { ts, topLevelFunctions } from '../common.mjs';
+import { broken } from '../break.mjs';
+import { COMPONENT_FILE } from '../components.mjs';
+import { changedLines } from './search.mjs';
+
+const kindOf = (file) => (/\.tsx$/.test(file) ? ts.ScriptKind.TSX : /\.jsx$/.test(file) ? ts.ScriptKind.JSX : /\.(m|c)?js$/.test(file) ? ts.ScriptKind.JS : ts.ScriptKind.TS);
+const requireOf = (e) => {
+  let member = null;
+  if (e && ts.isPropertyAccessExpression(e)) { member = e.name.text; e = e.expression; }
+  return e && ts.isCallExpression(e) && ts.isIdentifier(e.expression) && e.expression.text === 'require' && e.arguments[0] && ts.isStringLiteralLike(e.arguments[0]) ? { spec: e.arguments[0].text, member } : null;
+};
+// (the type-only correction) an `import type`, a `type` specifier and a use in a type position bind and read no value at
+// run time: left out. LEAN_BREAK=import-bind-type-only: counted, as in b801981b2f
+let typeOnlyOut = true;
+function sideOf(file, text, changed) {
+  const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, kindOf(file));
+  const lineOf = (p) => sf.getLineAndCharacterOfPosition(p).line + 1;
+  const binds = new Map(); // name -> { text, spec, imported, line, by: 'import' | 'local' }
+  const put = (name, b) => binds.set(name, b);
+  for (const st of sf.statements) {
+    const line = lineOf(st.getStart(sf));
+    if (ts.isImportDeclaration(st) && ts.isStringLiteralLike(st.moduleSpecifier)) {
+      const spec = st.moduleSpecifier.text, c = st.importClause;
+      if (c?.isTypeOnly && typeOnlyOut) continue; // `import type`: erased, binds no value the run reads
+      if (c?.name) put(c.name.text, { text: `import default from ${spec}`, spec, imported: 'default', line, by: 'import' });
+      if (c?.namedBindings && ts.isNamespaceImport(c.namedBindings)) put(c.namedBindings.name.text, { text: `import * from ${spec}`, spec, imported: '*', line, by: 'import' });
+      if (c?.namedBindings && ts.isNamedImports(c.namedBindings)) for (const e of c.namedBindings.elements) { if (e.isTypeOnly && typeOnlyOut) continue; const imported = (e.propertyName ?? e.name).text; put(e.name.text, { text: `import ${imported} from ${spec}`, spec, imported, line, by: 'import' }); }
+    } else if (ts.isImportEqualsDeclaration(st) && st.isTypeOnly && typeOnlyOut) {
+      continue;
+    } else if (ts.isImportEqualsDeclaration(st)) {
+      put(st.name.text, { text: `import = ${st.moduleReference.getText(sf)}`, spec: null, imported: null, line, by: 'import' });
+    } else if (ts.isVariableStatement(st)) {
+      for (const d of st.declarationList.declarations) {
+        const r = requireOf(d.initializer);
+        const names = ts.isIdentifier(d.name) ? [[d.name.text, r?.member ?? '*']] : (d.name.elements ?? []).filter((e) => e.name && ts.isIdentifier(e.name)).map((e) => [e.name.text, e.propertyName ? e.propertyName.getText(sf) : e.name.text]);
+        for (const [name, imported] of names) put(name, r ? { text: `require ${imported} from ${r.spec}`, spec: r.spec, imported, line, by: 'import' } : { text: 'a local declaration', line, by: 'local' });
+      }
+    } else if ((ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st) || ts.isEnumDeclaration(st)) && st.name) put(st.name.text, { text: 'a local declaration', line, by: 'local' });
+  }
+  const uses = new Map(); // name -> lines that use it, outside the import that binds it
+  const skip = (n) => n.parent && (ts.isImportSpecifier(n.parent) || ts.isImportClause(n.parent) || ts.isNamespaceImport(n.parent) || ts.isImportEqualsDeclaration(n.parent) || (ts.isPropertyAccessExpression(n.parent) && n.parent.name === n) || (ts.isPropertyAssignment(n.parent) && n.parent.name === n) || (ts.isBindingElement(n.parent) && n.parent.propertyName === n));
+  // a use in a type position (a type annotation, an interface, a type alias, an `implements` clause) reads no value
+  const typePlace = (n) => typeOnlyOut && (ts.isTypeNode(n) || ts.isInterfaceDeclaration(n) || ts.isTypeAliasDeclaration(n) || (ts.isHeritageClause(n) && n.token === ts.SyntaxKind.ImplementsKeyword));
+  const walk = (n) => { if (typePlace(n)) return; if (ts.isIdentifier(n) && !skip(n)) { if (!uses.has(n.text)) uses.set(n.text, new Set()); uses.get(n.text).add(lineOf(n.getStart(sf))); } ts.forEachChild(n, walk); };
+  walk(sf);
+  const units = [...topLevelFunctions(sf).entries()].map(([name, u]) => ({ name, from: lineOf(u.node.getStart(sf)), to: lineOf(u.node.end) }));
+  const unchangedUses = (name) => [...(uses.get(name) ?? [])].filter((L) => !changed.has(L) && !(binds.get(name)?.line === L));
+  return { file, sf, binds, unchangedUses, units, changed };
+}
+const EXTS = ['', '.ts', '.tsx', '.mts', '.cts', '.d.ts', '.js', '.jsx', '.mjs', '.cjs'];
+function resolveRelative(from, spec) {
+  if (!spec || !/^\.\.?(\/|$)/.test(spec)) return null; // a package or an alias path: not resolved here
+  const base = path.resolve(path.dirname(from), spec), tries = [];
+  for (const e of EXTS) tries.push(base + e);
+  if (/\.(m|c)?js$/.test(base)) for (const e of ['.ts', '.tsx', '.mts', '.cts']) tries.push(base.replace(/\.(m|c)?js$/, e));
+  for (const e of EXTS.slice(1)) tries.push(path.join(base, 'index' + e));
+  return tries.find((f) => { try { return fs.statSync(f).isFile(); } catch { return false; } }) ?? null;
+}
+// the text of the top-level statement of `file` that exports `name` ('default' the default export), or null
+function exportText(file, name) {
+  let sf; try { sf = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, kindOf(file)); } catch { return null; }
+  const exported = (st) => st.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword);
+  const isDefault = (st) => st.modifiers?.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword);
+  for (const st of sf.statements) {
+    if (name === 'default' && (ts.isExportAssignment(st) || (exported(st) && isDefault(st)))) return st.getText(sf);
+    if (!exported(st) || isDefault(st)) continue;
+    if ((ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st) || ts.isEnumDeclaration(st) || ts.isInterfaceDeclaration(st) || ts.isTypeAliasDeclaration(st)) && st.name?.text === name) return st.getText(sf);
+    if (ts.isVariableStatement(st) && st.declarationList.declarations.some((d) => ts.isIdentifier(d.name) && d.name.text === name)) return st.getText(sf);
+  }
+  return null; // a re-export, an `export { x }` list, or no such export: not shown the same here
+}
+export function rebindings(parent, candidate, roots) {
+  typeOnlyOut = !broken('import-bind-type-only');
+  const pt = fs.readFileSync(parent, 'utf8'), ct = fs.readFileSync(candidate, 'utf8');
+  const ch = changedLines(pt, ct);
+  const P = sideOf(parent, pt, ch.parent), C = sideOf(candidate, ct, ch.candidate);
+  const out = [];
+  for (const name of new Set([...P.binds.keys(), ...C.binds.keys()])) {
+    const pb = P.binds.get(name), cb = C.binds.get(name);
+    const ptx = pb?.text ?? 'nothing', ctx = cb?.text ?? 'nothing';
+    if (ptx === ctx || (pb?.by !== 'import' && cb?.by !== 'import')) continue;
+    const usedP = P.unchangedUses(name), usedC = C.unchangedUses(name);
+    if (!usedP.length && !usedC.length) continue; // only names no unchanged line uses: added or removed
+    let same = false, why = 'not both an import of a relative path';
+    if (pb?.by === 'import' && cb?.by === 'import' && pb.imported && pb.imported === cb.imported) {
+      const fp = resolveRelative(parent, pb.spec), fc = resolveRelative(candidate, cb.spec);
+      if (!fp || !fc) why = 'a path not resolved to a file of the side';
+      else if (path.relative(roots.parent, fp) !== path.relative(roots.candidate, fc)) why = `another file (${path.relative(roots.parent, fp)} against ${path.relative(roots.candidate, fc)})`;
+      else { const a = exportText(fp, pb.imported), b = exportText(fc, cb.imported); same = a !== null && a === b; why = same ? 'the same file and export' : a === null || b === null ? 'its export not found as a declaration' : 'the export changed'; }
+    } else if (pb?.by === 'import' && cb?.by === 'import') why = 'another imported name';
+    const users = [...new Set(usedC.map((L) => { const u = C.units.filter((x) => L >= x.from && L <= x.to).sort((a, b) => (a.to - a.from) - (b.to - b.from))[0]; return u ? u.name : '(the module\'s top level)'; }))];
+    out.push({ name, line: (cb ?? pb).line, parent: ptx, candidate: ctx, same, why, users });
+  }
+  // (the extension) a local top-level name both sides bind with a run-time value whose own binding text the change
+  // rewrites, used by a line it left unchanged, in a value position, outside the declaration: nothing compares what the
+  // users now read (a function value is a handle, and the users are no units). A name that is a unit itself runs on both
+  // sides and is left out; so is a component file (.svelte, .vue), whose script's top-level names are each instance's.
+  // LEAN_BREAK=import-bind-local: none of this
+  if (!broken('import-bind-local') && !componentSide(candidate)) {
+    const lp = localBindings(P.sf), lc = localBindings(C.sf);
+    const unitP = topLevelFunctions(P.sf), unitC = topLevelFunctions(C.sf);
+    const lineC = (pos) => C.sf.getLineAndCharacterOfPosition(pos).line + 1;
+    for (const [name, c] of lc) {
+      const p = lp.get(name);
+      if (!p || p.kind !== c.kind || p.text === c.text || unitP.has(name) || unitC.has(name)) continue;
+      const used = C.unchangedUses(name).filter((L) => !(L >= c.from && L <= c.to));
+      if (!used.length) continue;
+      const users = [...new Set(used.map((L) => { const u = C.units.filter((x) => L >= x.from && L <= x.to).sort((a, b) => (a.to - a.from) - (b.to - b.from))[0]; return u ? u.name : '(the module\'s top level)'; }))];
+      out.push({ name, line: c.from, parent: `${p.kind} ${p.text.slice(0, 80)}`, candidate: `${c.kind} ${c.text.slice(0, 80)}`, same: false, why: 'a local declaration rewritten', users });
+    }
+  }
+  return out;
+}
+// (the compared part) whether the module unit compares a binding's value by value in full: plain data only (a primitive,
+// an array, an object of no class, a Date, a RegExp, each part plain), whose rendering (fake.mjs render) holds every part
+// of it. A function, a fake of the world, a Map or Set, and an instance of a class (a library's built object) are not:
+// the comparison holds a function as a numbered handle, and an instance by its own fields, never its methods or the
+// closures it was built with. The module runs in a realm of its own, so a plain object is one whose prototype's
+// prototype is null (the realm's Object.prototype), and a Date or RegExp is known by its tag; a getter is never run.
+export function plainData(v, d = 0, seen = new Set()) {
+  if (v === null || v === undefined) return true;
+  const t = typeof v;
+  if (t === 'number' || t === 'string' || t === 'boolean' || t === 'bigint') return true;
+  if (t !== 'object') return false; // a function, a symbol
+  let fake = false; try { fake = !!v.__isFake; } catch { return false; }
+  if (fake || d > 6 || seen.has(v)) return false;
+  seen.add(v);
+  if (Array.isArray(v)) return v.every((x) => plainData(x, d + 1, seen));
+  const tag = Object.prototype.toString.call(v);
+  if (tag === '[object Date]' || tag === '[object RegExp]') return true;
+  if (tag !== '[object Object]') return false; // a Map, a Set, a typed array, a promise: not compared whole here
+  const proto = Object.getPrototypeOf(v);
+  if (proto !== null && Object.getPrototypeOf(proto) !== null) return false; // an instance of a class
+  return Object.keys(v).every((k) => { const desc = Object.getOwnPropertyDescriptor(v, k); return !!desc && 'value' in desc && plainData(desc.value, d + 1, seen); });
+}
+// a component's side: the file itself, or the module its compiler emitted (its name the component's with the output
+// extension after it: pr.mjs `.lean_<side>_<pid>_<name>.vue.js`), tested against the compilers' own extensions.
+// LEAN_BREAK=import-bind-component-side: the name alone is tested, as in cadf8e6b8d (an emitted sibling never matched)
+const componentSide = (f) => COMPONENT_FILE.test(String(f)) || (!broken('import-bind-component-side') && COMPONENT_FILE.test(String(f).replace(/\.[cm]?[jt]sx?$/, '')));
+// a file's top-level names bound with a run-time value, each with its own binding text: a variable's kind and initializer
+// (a destructured name: its element and the initializer), a class's name, heritage, decorators and static non-method
+// members (a method's, a constructor's and an accessor's body are units, an instance field is the constructor's), an
+// enum's text (a `const enum` is erased). A `declare` binds nothing at run time.
+function localBindings(sf) {
+  const lineOf = (p) => sf.getLineAndCharacterOfPosition(p).line + 1, norm = (s) => s.replace(/\s+/g, ' ').trim();
+  const out = new Map();
+  for (const st of sf.statements) {
+    if (st.modifiers?.some((m) => m.kind === ts.SyntaxKind.DeclareKeyword)) continue;
+    const span = { from: lineOf(st.getStart(sf)), to: lineOf(st.end) };
+    if (ts.isVariableStatement(st)) {
+      const kw = st.declarationList.flags & ts.NodeFlags.Const ? 'const' : st.declarationList.flags & ts.NodeFlags.Let ? 'let' : 'var';
+      for (const d of st.declarationList.declarations) {
+        if (requireOf(d.initializer)) continue; // a require: the import part's
+        const init = d.initializer ? norm(d.initializer.getText(sf)) : '';
+        if (ts.isIdentifier(d.name)) out.set(d.name.text, { kind: 'variable', text: `${kw} = ${init}`, ...span });
+        else for (const e of d.name.elements ?? []) if (e.name && ts.isIdentifier(e.name)) out.set(e.name.text, { kind: 'variable', text: `${kw} ${norm(e.getText(sf))} from ${init}`, ...span });
+      }
+    } else if (ts.isEnumDeclaration(st) && !st.modifiers?.some((m) => m.kind === ts.SyntaxKind.ConstKeyword)) out.set(st.name.text, { kind: 'enum', text: norm(st.getText(sf)), ...span });
+    else if (ts.isClassDeclaration(st) && st.name) {
+      const parts = [st.name.text, ...(st.heritageClauses ?? []).map((h) => norm(h.getText(sf))), ...(ts.getDecorators?.(st) ?? []).map((x) => norm(x.getText(sf)))];
+      for (const m of st.members) if (m.modifiers?.some((x) => x.kind === ts.SyntaxKind.StaticKeyword) && !ts.isMethodDeclaration(m) && !ts.isGetAccessor(m) && !ts.isSetAccessor(m)) parts.push(norm(m.getText(sf)));
+      out.set(st.name.text, { kind: 'class', text: parts.join(' | '), ...span });
+    }
+  }
+  return out;
+}

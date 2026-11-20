@@ -25,7 +25,9 @@ import vm from 'node:vm';
 import { guard as libGuard } from './guard-state.mjs'; // (design/lib-outside-call.md)
 import { buildPlatformLib } from './fakes/web/platform.mjs';
 import crypto from 'node:crypto';
-import { broken } from '../break.mjs'; import { RUNTIME_MESSAGES } from './runtime-messages.mjs'; // the one --break convention (A6; names in tests/break.mjs); (lane m-reach) the runtime-message table
+import { broken } from '../break.mjs';
+import { rebindings, plainData } from './import-bind.mjs'; // (lane m-merge-lean-import-bind) a changed import reached only when what it binds is shown the same
+import { RUNTIME_MESSAGES } from './runtime-messages.mjs'; // the one --break convention (A6; names in tests/break.mjs); (lane m-reach) the runtime-message table
 import { cellsOf, cellMarks } from './cells.mjs'; // (lane hs-planted-reach) the program-set state of the unit's own module
 import { createRequire } from 'node:module';
 import { fork, spawn, spawnSync, execFile } from 'node:child_process';
@@ -2995,10 +2997,11 @@ async function observeModule(side, i, seed, ms, root) {
   const read = (get) => { try { return render(get()); } catch { return { $uninitialized: true }; } };
   const getters = bindings ? bindings() : {};
   const values = Object.fromEntries(Object.keys(getters).sort().map((k) => [k, read(getters[k])]));
+  const plainOf = Object.fromEntries(Object.keys(getters).map((k) => [k, (() => { try { return plainData(getters[k]()); } catch { return false; } })()])); // (lane m-merge-lean-import-bind) each binding compared by value in full, or not: never an observation (not enumerable)
   const exported = exportsObj && (typeof exportsObj === 'object' || typeof exportsObj === 'function') ? Object.fromEntries(Object.keys(exportsObj).filter((k) => !k.startsWith('__lean')).sort().map((k) => [k, read(() => exportsObj[k])])) : null;
   const statics = classStatics(getters, exportsObj, read);
   env.trace.length = trace.length; // a getter of an export (a re-export reads the other module) is the harness's read, never the module's request
-  return Object.defineProperties({ outcome, trace, pending, bindings: values, exports: exported, ...(statics ? { statics } : {}) }, { acts: { value: (env.machineActs ?? []).slice() }, marks: { value: marks }, held: { value: heldFrom(env, side.file).filter(([spec]) => askedAtLoad(trace, spec)) }, coerced: { value: env.loadCoercions.slice() } });
+  return Object.defineProperties({ outcome, trace, pending, bindings: values, exports: exported, ...(statics ? { statics } : {}) }, { acts: { value: (env.machineActs ?? []).slice() }, marks: { value: marks }, plain: { value: plainOf }, held: { value: heldFrom(env, side.file).filter(([spec]) => askedAtLoad(trace, spec)) }, coerced: { value: env.loadCoercions.slice() } });
 }
 // the statement of a side for the k-th record of a list the marks count (trace, pending): the last statement entered before it
 const markedStatement = (side, obs, list, k) => { let at = null; for (const m of obs.marks ?? []) if (m[list] <= k) at = m.index; else break; return side.statements.find((s) => s.index === at) ?? null; };
@@ -3170,12 +3173,14 @@ async function runModuleUnit(opts) {
   const diffs = [], skipped = [], extra = extraDraws(opts); let stopped = null;
   let changedOf = null; if (!broken('hs-reach-honest')) try { const ch = changedLines(fs.readFileSync(parent, 'utf8'), fs.readFileSync(candidate, 'utf8')); changedOf = { parent: moduleChanged(sides.parent, ch.parent), candidate: moduleChanged(sides.candidate, ch.candidate) }; } catch { changedOf = null; }
   const passed = { parent: new Set(), candidate: new Set() };
+  let comparedPlain = null; // (lane m-merge-lean-import-bind) the bindings both sides declare and hold as plain data on every observed input
   const reachRecord = () => { if (!changedOf) return; const all = [...changedOf.parent.map((x) => ['parent', x]), ...changedOf.candidate.map((x) => ['candidate', x])], hit = ([side, x]) => !x.nested && passed[side].has(x.index); bound.reach = { source: 'module marks', targets: all.length, reached: all.filter(hit).length, notReached: all.filter((t) => !hit(t)).map(([side, x]) => ({ side, line: x.line, ...(x.nested ? { nested: true } : {}) })), ...(broken('reach-completed') ? {} : { completed: all.filter(hit).map(([side, x]) => ({ side, line: x.line })) }) }; }; // (m-hard-ask) the completed ones named too
   for (let i = 0; i < n; i++) {
     if (extra.over(diffs)) break;
     step('module', i);
     const oP = await observeModule(sides.parent, i, seed, ms, roots.parent), oC = await observeModule(sides.candidate, i, seed, ms, roots.candidate);
     if (!oP.harness && !oC.harness) { for (const x of passedOf(oP)) passed.parent.add(x); for (const x of passedOf(oC)) passed.candidate.add(x); }
+    if (!oP.harness && !oC.harness) { const both = Object.keys(oP.plain ?? {}).filter((k) => oP.plain[k] && oC.plain?.[k] && Object.hasOwn(oP.bindings ?? {}, k) && Object.hasOwn(oC.bindings ?? {}, k)); comparedPlain = comparedPlain === null ? new Set(both) : new Set(both.filter((k) => comparedPlain.has(k))); }
     if (i === 0) bound.coldLoad = { parent: coldLoadOf(sides.parent), candidate: coldLoadOf(sides.candidate) }; // what the warm loads paid (ms, files), outside the bound
     if (oP.harness === 'timeout' && oC.harness === 'timeout') { skipped.push(i); continue; }
     if (oP.harness || oC.harness) { const reason = `input ${i}: ${oP.harness ? 'parent ' + oP.harness : 'candidate ' + oC.harness}`; if (extra.past) { stopped = reason; break; } return { verdict: 'ASK', unit, reason, bound }; } // past the first witness a harness stop ends the draws
@@ -3207,6 +3212,18 @@ async function runModuleUnit(opts) {
   if (diffs.length) return { verdict: 'WITNESS', unit, witnesses: diffs, bound: { ...bound, sites: extra.summary(diffs, n, stopped) } };
   if (skipped.length) bound.skipped = { inputs: skipped.length, reason: 'both sides timed out on that input' };
   if (skipped.length >= n) return { verdict: 'ASK', unit, reason: `every input timed out (${skipped.length} of ${n})`, bound };
+  // (lane m-merge-lean-import-bind, out/import-bind/import-bind.md) a changed import is reached only when what it binds is
+  // shown the same on both sides: a function value is compared as a numbered handle and no function is called, so a
+  // name now bound to another function reads the same here. Else the module unit asks and names the units that use it.
+  // LEAN_BREAK=import-bind: PASS-bounded as before
+  if (!broken('import-bind')) {
+    let rb; try { rb = rebindings(parent, candidate, roots); } catch (e) { rb = [{ error: String(e?.message ?? e).slice(0, 160) }]; }
+    // a rebound name the module unit compared by value on every input and found equal (it answers PASS-bounded here):
+    // lean holds the evidence nothing changed, so it is not asked. LEAN_BREAK=import-bind-compared: asked, as before
+    if (comparedPlain && !broken('import-bind-compared')) { const kept = rb.filter((x) => !x.error && comparedPlain.has(x.name)); if (kept.length) bound.reboundComparedEqual = kept.map((x) => x.name); rb = rb.filter((x) => x.error || !comparedPlain.has(x.name)); }
+    const open = rb.filter((x) => !x.same);
+    if (open.length) { const x = open[0]; bound.rebound = open; return { verdict: 'ASK', unit, reason: x.error ? `module unit: its changed imports could not be read (${x.error}); what they bind is not compared` : x.why === 'a local declaration rewritten' ? `module unit: the declaration at line ${x.line} rewrites ${x.name} (the parent: ${x.parent}; now: ${x.candidate}); what it binds is not compared; the units that use it: ${x.users.join(', ') || 'none named'}` : `module unit: the import at line ${x.line} binds ${x.name} to ${x.candidate} where the parent bound ${x.parent} (${x.why}); what it binds is not compared; the units that use it: ${x.users.join(', ') || 'none named'}${open.length > 1 ? `; ${open.length - 1} more name(s): ${open.slice(1, 6).map((y) => y.name).join(', ')}` : ''}`, bound }; }
+  }
   return { verdict: 'PASS-bounded', unit, bound };
 }
 
