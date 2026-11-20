@@ -1,0 +1,17 @@
+{
+ "why": "Lane m-merge-lean-import-bind: a Vue component's script rewrites `const factor = 2` as `4 / 2`, equal in effect; an unchanged handler and template line use it. Vue's compiler hoists the literal const to the emitted module's top level, where the module unit compares it by value and finds it equal: PASS-bounded, as on lead/c22. The import rule's local part leaves component files out (it tested the emitted sibling's name and missed them: ASK on cadf8e6b8d).",
+ "prOnly": true,
+ "pr": {
+  "link": {
+   "node_modules": "LEAN_COMPONENT_MODULES"
+  },
+  "rows": [
+   {
+    "file": "src/Scale.vue",
+    "unit": "(module)",
+    "verdict": "PASS-bounded"
+   }
+  ],
+  "artifacts": []
+ }
+}

@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ts, topLevelFunctions } from '../common.mjs';
 import { broken } from '../break.mjs';
+import { COMPONENT_FILE } from '../components.mjs';
 import { changedLines } from './search.mjs';
 
 const kindOf = (file) => (/\.tsx$/.test(file) ? ts.ScriptKind.TSX : /\.jsx$/.test(file) ? ts.ScriptKind.JSX : /\.(m|c)?js$/.test(file) ? ts.ScriptKind.JS : ts.ScriptKind.TS);
@@ -105,7 +106,7 @@ export function rebindings(parent, candidate, roots) {
   // users now read (a function value is a handle, and the users are no units). A name that is a unit itself runs on both
   // sides and is left out; so is a component file (.svelte, .vue), whose script's top-level names are each instance's.
   // LEAN_BREAK=import-bind-local: none of this
-  if (!broken('import-bind-local') && !/\.(svelte|vue)$/.test(candidate)) {
+  if (!broken('import-bind-local') && !componentSide(candidate)) {
     const lp = localBindings(P.sf), lc = localBindings(C.sf);
     const unitP = topLevelFunctions(P.sf), unitC = topLevelFunctions(C.sf);
     const lineC = (pos) => C.sf.getLineAndCharacterOfPosition(pos).line + 1;
@@ -120,6 +121,10 @@ export function rebindings(parent, candidate, roots) {
   }
   return out;
 }
+// a component's side: the file itself, or the module its compiler emitted (its name the component's with the output
+// extension after it: pr.mjs `.lean_<side>_<pid>_<name>.vue.js`), tested against the compilers' own extensions.
+// LEAN_BREAK=import-bind-component-side: the name alone is tested, as in cadf8e6b8d (an emitted sibling never matched)
+const componentSide = (f) => COMPONENT_FILE.test(String(f)) || (!broken('import-bind-component-side') && COMPONENT_FILE.test(String(f).replace(/\.[cm]?[jt]sx?$/, '')));
 // a file's top-level names bound with a run-time value, each with its own binding text: a variable's kind and initializer
 // (a destructured name: its element and the initializer), a class's name, heritage, decorators and static non-method
 // members (a method's, a constructor's and an accessor's body are units, an instance field is the constructor's), an

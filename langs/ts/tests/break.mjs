@@ -21,6 +21,7 @@
 //
 // Mechanisms registered here, one line each, by the lane that owns them:
 export const MECHANISMS = {
+  'import-bind-component-side': 'exec/import-bind.mjs componentSide: only the side file name is tested, as in cadf8e6b8d, so a component compiled to a sibling module is not left out; tests/import-bind.mjs component (lane m-merge-lean-import-bind)',
   'import-bind-local': 'exec/import-bind.mjs: a local top-level name whose declaration the change rewrites, used by an unchanged line, reads PASS-bounded, as before; tests/import-bind.mjs local (lane m-merge-lean-import-bind)',
   'import-bind-type-only': 'exec/import-bind.mjs: an `import type`, a `type` specifier and a use in a type position count as a binding and a use, as in b801981b2f; tests/import-bind.mjs typeonly (lane m-merge-lean-import-bind)',
   'import-bind': 'exec/run.mjs runModuleUnit, exec/import-bind.mjs: a changed import that binds a used name to another thing reads PASS-bounded, as before; tests/import-bind.mjs (lane m-merge-lean-import-bind)',

@@ -8,6 +8,7 @@
 //   typeonly  an `import type` moves to another file, its name used only as a type: PASS-bounded (it binds no value)
 //   local   `const step = make(1)` becomes `make(2)`, an unchanged `use` calls it: the module unit asks, naming both
 //   localunit  the rewritten name is an arrow, a unit of its own that runs on both sides: PASS-bounded
+//   component  pairs/sfc_vue_rewritten_same, a Vue script value rewritten equal in effect: the module row PASS-bounded
 // Run: node langs/ts/tests/import-bind.mjs   (LEAN_BREAK=import-bind: red)
 import fs from 'node:fs';
 import os from 'node:os';
@@ -57,6 +58,12 @@ const l = run('local');
 check('local: a rewritten top-level value an unchanged function uses asks, naming it and its user', l.verdict === 'ASK' && /\bstep\b/.test(l.reason ?? '') && /\buse\b/.test(l.reason ?? ''), `verdict ${l.verdict}: ${String(l.reason ?? '').slice(0, 220)}`);
 const lu = run('localunit');
 check('localunit: a rewritten name that is a unit itself stays PASS-bounded', lu.verdict === 'PASS-bounded', `verdict ${lu.verdict}: ${String(lu.reason ?? '').slice(0, 200)}`);
+// a component: the vue pair read as a pull request (tests/pr-pair.mjs, the compilers linked from LEAN_COMPONENT_MODULES;
+// unset, the check is red naming it)
+{ const { prPair } = await import('./pr-pair.mjs');
+  const res = await prPair(path.join(lean, 'tests/pairs/sfc_vue_rewritten_same'), { tmp });
+  const bad = res.filter((r) => !r.ok);
+  check('component: a Vue script value rewritten equal in effect stays PASS-bounded', res.length > 0 && !bad.length, bad.length ? bad.map((r) => `${r.check}: ${String(r.detail).slice(0, 200)}`).join(' | ') : `${res.length} check(s) of the pair pass`); }
 if (fail) console.log(`kept for reading: ${tmp}`); else fs.rmSync(tmp, { recursive: true, force: true });
 console.log(fail ? `import-bind: ${fail} check(s) failed` : 'import-bind: every check passes');
 process.exit(fail ? 1 : 0);
