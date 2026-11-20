@@ -1,0 +1,8 @@
+{
+ "why": "(lane m-merge-lean-weak-count, red first) a WeakMap or a WeakSet the render reads by the keys it reaches is whole only when those are all its entries. remember and seenHidden differ only under a key a closure holds (the module's hidden): on 0657fd4ab2 the map read by its reached keys was empty on both sides and the row a bounded pass, a same over what the render could not see; with the sandbox's count the map holds one entry the rendering does not reach, so it keeps the mark: ASK. rememberShown and seenShown hold the same shape with the key returned: the rendering reaches it, the entry differs: WITNESS. seenHidden differs in how many members its set holds (one against none on an input of 1), not only under an unreached key: the count is part of the value (`size`), so it is a WITNESS, as a set the code can test is. LEAN_BREAK=render-weak-keys: every map the mark, ASK",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": { "remember": "ASK", "rememberShown": "WITNESS", "seenHidden": "WITNESS", "seenShown": "WITNESS" },
+ "break": [ { "mechanism": "render-weak-keys", "b": { "remember": "ASK", "rememberShown": "ASK", "seenHidden": "ASK", "seenShown": "ASK" } } ]
+}

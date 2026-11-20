@@ -38,7 +38,7 @@ import { noteWorld, worldRows, mergeWorldRows, pathKind, globalKind, assetModule
 import { asRunnerReads } from './entry-guard.mjs'; // (lane w9dl) the run-as-main guards of a module, read as the runner reads them (design/w9dl-entry-guard.md)
 import { flowStripped, holdsJsx } from './flow-syntax.mjs'; // (lane w9ea) a JavaScript file's Flow annotations, read as TypeScript reads a JavaScript file (design/w9ea-loader-failures.md)
 import { ts, loadProgram, onProgramReading, programReadings, topLevelFunctions, unitNamed, aliasTarget, literalMemberUnits, enclosingUnitName, MODULE_UNIT, moduleStatements, fileClassFieldsDefine, literalMethod } from '../common.mjs';
-import { classAnswer, makeRng, Environment, JSON_TEXTS, render, renderTree, renderDrawn, resetUnreadable, renderStepped, noteUnreadable, unreadableKinds, programConstructor, programBuilt, BudgetError, promiseName, withSite, rememberFunctionSource, setRoots, bindRealm, ownFunction, resetEscapes, openEscapes, closeEscapes, escapeEntry, escapeKey, undecidedDrives, undrivenOf, pauseEscapes, resumeEscapes, canonHandles, sharedFirst, enterWorld, behaviouralGlobals, isTimeout, worldDeadline, FAULT_ENDED, FAULT_RATION } from './fake.mjs';
+import { classAnswer, makeRng, Environment, JSON_TEXTS, render, renderTree, renderDrawn, resetUnreadable, countWeak, renderStepped, noteUnreadable, unreadableKinds, programConstructor, programBuilt, BudgetError, promiseName, withSite, rememberFunctionSource, setRoots, bindRealm, ownFunction, resetEscapes, openEscapes, closeEscapes, escapeEntry, escapeKey, undecidedDrives, undrivenOf, pauseEscapes, resumeEscapes, canonHandles, sharedFirst, enterWorld, behaviouralGlobals, isTimeout, worldDeadline, FAULT_ENDED, FAULT_RATION } from './fake.mjs';
 import { specOf, findValues, readValues, argsFor, fits } from './spec.mjs';
 import { inputsFor, aliasInputs, knownInput, knownLength, walkLength, applyCallTemplate, signatureMap, parentDraws, mappedArgs } from './gen.mjs';
 import { standInShape } from './declared.mjs'; // (lane hs-search-depth) a handle change's shape, as gen.mjs draws a service
@@ -1410,13 +1410,27 @@ export function sandbox(env, root) {
     RegExp: new Proxy(RegExp, { construct(t, args, nt) { if (args.length) parseSeen(args[0], 'regexp'); return Reflect.construct(t, args, nt); }, apply(t, self, args) { if (args.length) parseSeen(args[0], 'regexp'); return Reflect.apply(t, self, args); } }),
     parseInt: pInt, parseFloat: pFloat,
   };
+  // (lane m-merge-lean-weak-count) the sandbox's own WeakMap and WeakSet count their live entries (fake.mjs weakCounts), so
+  // the render knows when one is whole; the platform's classes otherwise. LEAN_BREAK=render-weak-keys: the platform's own
+  const weakKinds = broken('render-weak-keys') ? { WeakMap, WeakSet } : {
+    WeakMap: class WeakMap extends globalThis.WeakMap {
+      constructor(entries) { super(); countWeak(this, 0); if (entries != null) for (const [k, v] of entries) this.set(k, v); }
+      set(k, v) { const fresh = !super.has(k); super.set(k, v); if (fresh) countWeak(this, 1); return this; }
+      delete(k) { const gone = super.delete(k); if (gone) countWeak(this, -1); return gone; }
+    },
+    WeakSet: class WeakSet extends globalThis.WeakSet {
+      constructor(values) { super(); countWeak(this, 0); if (values != null) for (const v of values) this.add(v); }
+      add(v) { const fresh = !super.has(v); super.add(v); if (fresh) countWeak(this, 1); return this; }
+      delete(v) { const gone = super.delete(v); if (gone) countWeak(this, -1); return gone; }
+    },
+  };
   const g = {
     console: env.module('console'), process: fakeProcess, fetch: env.fake('global:fetch'), Date: FakeDate,
     setTimeout: (fn, ms, ...a) => nodeTimer(env, env.arm('timeout', fn, ms, a), 'clearTimeout'), setInterval: (fn, ms, ...a) => nodeTimer(env, env.arm('interval', fn, ms, a), 'clearInterval'), setImmediate: (fn, ...a) => nodeTimer(env, env.arm('immediate', fn, 0, a), 'clearImmediate'),
     requestAnimationFrame: (fn) => env.arm('frame', fn, 16), requestIdleCallback: (fn) => env.arm('idle', fn, 1),
     clearTimeout: (id) => env.clearTimer(timerId(id), 'clearTimeout'), clearInterval: (id) => env.clearTimer(timerId(id), 'clearInterval'), clearImmediate: (id) => env.clearTimer(timerId(id), 'clearImmediate'), cancelAnimationFrame: (id) => env.clearTimer(id, 'cancelAnimationFrame'), cancelIdleCallback: (id) => env.clearTimer(id, 'cancelIdleCallback'), queueMicrotask: (fn) => Promise.resolve().then(fn),
     Math: Object.assign(Object.create(Math), { random: () => { const v = env.rng(); if (env.answers && !env.loading && !broken('new-test-world')) env.answers.push({ op: 'call', path: 'Math.random', args: [], shown: { returns: v } }); return v; } }), // (lane w9al) the draw is entered among the world's answers (fake.mjs answerOf), never on the trace
-    Buffer: bufferDoors(env), JSON: P.JSON, Object, Array, String, Number: P.Number, Boolean, Map, Set, WeakMap, WeakSet, Symbol, Promise, RegExp: P.RegExp,
+    Buffer: bufferDoors(env), JSON: P.JSON, Object, Array, String, Number: P.Number, Boolean, Map, Set, WeakMap: weakKinds.WeakMap, WeakSet: weakKinds.WeakSet, Symbol, Promise, RegExp: P.RegExp,
     Error: programConstructor(Error), TypeError: programConstructor(TypeError), RangeError: programConstructor(RangeError), SyntaxError: programConstructor(SyntaxError), ReferenceError: programConstructor(ReferenceError), EvalError: programConstructor(EvalError), URIError: programConstructor(URIError), AggregateError: programConstructor(AggregateError), // an error the unit makes is program-built (fake.mjs programConstructor); one the engine raises is observed by its class alone
     parseInt: P.parseInt, parseFloat: P.parseFloat, isNaN, isFinite, encodeURIComponent, decodeURIComponent, encodeURI, decodeURI, URL, URLSearchParams, TextEncoder, TextDecoder, BigInt, Reflect: metadataReflect(env), Proxy, structuredClone,
     globalThis: null, crypto: env.module('crypto'), performance: fakePerformance, React: react,

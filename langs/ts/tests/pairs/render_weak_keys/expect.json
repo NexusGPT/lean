@@ -1,0 +1,8 @@
+{
+ "why": "(lane m-merge-lean-render-whole, red first) a WeakMap the compared value holds a key of: its entry for that key is part of the value. On 95112e1c3c the WeakMap is the mark { $unreadable: 'WeakMap' }, so both units ask; read by the keys the same rendering reaches (WeakMap.prototype.has and get, which change nothing), the changed entry (tagged) is a WITNESS and the same entry written another way (taggedSame, whose map is reached before its key) is PASS-bounded. LEAN_BREAK=render-weak-keys: the mark, as before",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": { "tagged": "WITNESS", "taggedSame": "PASS-bounded" },
+ "break": [ { "mechanism": "render-weak-keys", "b": { "tagged": "ASK", "taggedSame": "ASK" } } ]
+}

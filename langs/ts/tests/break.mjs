@@ -22,6 +22,7 @@
 // Mechanisms registered here, one line each, by the lane that owns them:
 export const MECHANISMS = {
   'render-total': 'exec/fake.mjs render, exec/run.mjs: a RegExp by instanceof only, a buffer as {}, own properties by Object.keys only, no prototype data, no unreadable mark, and PASS-bounded whatever the render met, as before; tests/render-total.mjs (lane m-merge-lean-render-total)',
+  'render-weak-keys': 'exec/fake.mjs render, settleWeak, weakCounts; exec/run.mjs sandbox weakKinds: every WeakMap and WeakSet is the mark { $unreadable }, so no same is claimed over one and a changed entry under a key the compared value holds is no difference, as before; pairs render_weak_keys, render_weak_hidden (lane m-merge-lean-weak-count)',
   'render-getter-throws': 'exec/fake.mjs renderBody: a property whose getter throws is the mark { $unreadable }, so no same is claimed and a changed throw is no difference, as before; pair render_getter_value (lane m-merge-lean-render-whole)',
   'render-tagged-plain': 'exec/fake.mjs renderBody, labelOnly: a record whose tag is only its own Symbol.toStringTag (the JSON namespace) is read as a kind of internal slots, the mark, as before; pair render_tagged_plain (lane m-merge-lean-render-whole)',
   'render-stepped': 'exec/fake.mjs renderStepped, exec/run.mjs driveCall, exec/program.mjs: an iterator a drive returns or a command retains is rendered as the mark, so no same is claimed over a unit that returns one, as before; pair render_stepped_iterator (lane m-merge-lean-render-whole)',
