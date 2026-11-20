@@ -1,0 +1,24 @@
+{
+ "why": "(lane m-hard-ask-first-throw, red first) a new unit that calls a name the runtime does not give on every draw: the row names the first throw as a missing name.",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "stamp",
+   "verdict": "NEW",
+   "records": [
+    {
+     "kind": "new:draws",
+     "returned": 0,
+     "firstThrow": {
+      "by": "missing",
+      "name": "ReferenceError",
+      "site": {
+       "frame": "program",
+       "file": "candidate.ts"
+      }
+     }
+    }
+   ]
+  }
+ ]
+}

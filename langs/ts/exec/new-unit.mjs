@@ -1571,6 +1571,7 @@ async function runNewInner(opts) {
   const edges = Math.min(plan.length, Math.floor(n / 2)); // the edge inputs come first, at most half the inputs: the generator's draws keep the rest
   let faults = 0;
   const shapes = new Map(), fakes = new Set(), faultExamples = [];
+  const throwsSeen = []; // (lane m-hard-ask-first-throw) each draw's throw, read for new:draws firstThrow
   const book = recordBook();
   resetIdentityReads(); // (m-hard-ask) the runtime's identity this unit's run reads (fakes/process.mjs)
   resetQuietCoreReads(); // (m-hard-ask) the core-object members its load reads quietly (fake.mjs)
@@ -1633,7 +1634,7 @@ async function runNewInner(opts) {
     if (stopBy && observation.harness === 'timeout') observation.harness = stopBy.bound === 'call' ? `timeout (the call's CPU bound of ${stopBy.ms} ms: ${stopBy.cpuMs} ms of CPU)` : `timeout (the await's wall bound of ${stopBy.wallMs} ms${stopBy.unsettled ? ' with nothing armed to settle it' : ''}, the machine's load factor ${stopBy.loadFactor})`;
     if (observation.harness) { addInput(record, inputEntry(record, { i, family: step ? 'edge' : 'seeded', step, args: shown, admitted: 'unknown', observation, hits: env.siteState?.hits ?? null, asked: true })); return stop({ inputs: i, reason: `input ${i}: ${observation.harness}` }); }
     const threw = Object.hasOwn(observation.outcome, 'threw');
-    if (threw) { faults++; if (faultExamples.length < 3) faultExamples.push({ input: i, error: observation.outcome.threw }); }
+    if (threw) { faults++; if (faultExamples.length < 3) faultExamples.push({ input: i, error: observation.outcome.threw }); if (!broken('first-throw') && throwsSeen.length < 64) { try { throwsSeen.push(throwOf(observation.raw?.threw, abs, opts.testsRoot ?? path.dirname(abs))); } catch { /* a throw that refuses to be read */ } } }
     for (const [key, value] of env.cache) if (value && value.__isFake) fakes.add(key);
     // (lane hs-load-closers-2, design/hs-load-closers-2-call-links.md) a package the loader linked by name while the call ran
     // (the packages of a module the unit imports dynamically, linked when the import runs) is a package the run linked by
@@ -1807,7 +1808,9 @@ async function runNewInner(opts) {
   }
   // (lane hs-new-code, design/hs-new-code.md) what the draws did, as the row carries it to DA: a unit that threw on every
   // input it ran is never decided by a test of it (harness/da/outcomes.py). LEAN_BREAK=hs-new-draws: no record
-  if (!broken('hs-new-draws')) book.add({ kind: 'new:draws', drawn: n, refused: refused.length, faults, returned: Math.max(0, n - refused.length - faults), claim: `of ${n} drawn inputs, ${refused.length} skipped (the module's evaluation refused their world), ${faults} threw, the rest returned` }, 'draws');
+  const returnedDraws = Math.max(0, n - refused.length - faults);
+  const firstThrow = !broken('first-throw') && faults > 0 && returnedDraws === 0 && throwsSeen.length ? (({ kind, ...first }) => ({ ...first, same: throwsSeen.filter((t) => t.kind === kind).length, of: throwsSeen.length }))(throwsSeen[0]) : null; // (lane m-hard-ask-first-throw)
+  if (!broken('hs-new-draws')) book.add({ kind: 'new:draws', drawn: n, refused: refused.length, faults, returned: returnedDraws, ...(firstThrow ? { firstThrow } : {}), claim: `of ${n} drawn inputs, ${refused.length} skipped (the module's evaluation refused their world), ${faults} threw, the rest returned` }, 'draws');
   if (harnessStops) { bound.harnessStops = { inputs: harnessStops, first: harnessFirst }; book.add(coverage('draw', `${harnessStops} of ${n} inputs stopped by the harness's wall guard (the machine kept the call from a core, under its CPU bound): no observation (first, ${harnessFirst})`)); }
   if (refused.length) { bound.refusedWorlds = { inputs: refused.length, first: refused[0], reason: refusedReason }; book.add(coverage('load', `${refused.length} of ${n} inputs skipped: the module's evaluation refused their drawn world (first, input ${refused[0]}: ${refusedReason})`)); }
   { const rows = mergeWorldRows(worldAll); if (rows) book.add({ kind: 'new:world', rows: rows.sort((a, b) => b.n - a.n).slice(0, 48), claim: 'the world values this unit\'s inputs met, by provenance kind, name, when (load, run) and what lean answered; no claim about the unit' }, 'world'); } // (lane w9cs, design/w9cs-world-model.md rule 5)
@@ -1829,6 +1832,29 @@ async function runNewInner(opts) {
 // left armed (an interval's next turn, a loop's turn past the budget, a timer a throwing call left) with their instants:
 // the writer restates the firings with the runner's fake timers (new-test.mjs timerPlan). LEAN_BREAK=hs-writer-timers: none
 const timersFrom = new WeakMap();
+// (lane m-hard-ask-first-throw) the first throw of a new unit whose every draw threw, as its row carries it (new:draws
+// `firstThrow`): the message as thrown (an own data property, 200 characters at most), its class, its site (the first frame
+// outside lean's own files: `program` when it is the unit's own file, `loaded` when it is another file of the checkout the
+// unit loaded, `world` when no frame of the checkout holds it, a frame of lean's world or of the runtime), who raised it
+// (`world-fault`: a fault lean's world raised; `missing`: a name or a module the run does not give; `world-shape`: a member
+// of a value of the wrong shape, read or called; `program`: the code's own throw), and how many of the draws that threw
+// threw that same kind (`same` of `of`). Read from the draws already made; no run more. LEAN_BREAK=first-throw: no field
+const LEAN_OWN_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..') + path.sep; // lean's own code: its exec folder and the files beside it, never a folder of programs under it (tests/pairs)
+const leanOwn = (f) => f.startsWith(LEAN_OWN_DIR) && (f.startsWith(LEAN_OWN_DIR + 'exec' + path.sep) || !f.slice(LEAN_OWN_DIR.length).includes(path.sep));
+const ownData = (e, k) => { try { const d = e && (typeof e === 'object' || typeof e === 'function') ? Object.getOwnPropertyDescriptor(e, k) : null; return d && Object.hasOwn(d, 'value') && typeof d.value === 'string' ? d.value : null; } catch { return null; } };
+// the stack V8 keeps on the error: an own data property, or the engine's own accessor (a getter of native code, never one the program wrote)
+const ownStack = (e) => { const v = ownData(e, 'stack'); if (v !== null) return v; try { const d = e && typeof e === 'object' ? Object.getOwnPropertyDescriptor(e, 'stack') : null; if (d?.get && /\{\s*\[native code\]\s*\}\s*$/.test(Function.prototype.toString.call(d.get))) { const s = d.get.call(e); return typeof s === 'string' ? s : null; } } catch { /* a value that refuses */ } return null; };
+const protoName = (e) => { try { for (let p = e; p; p = Object.getPrototypeOf(p)) { const d = Object.getOwnPropertyDescriptor(p, 'name'); if (d && typeof d.value === 'string' && d.value) return d.value; } } catch { /* a value that refuses */ } return null; };
+export function throwOf(e, unitFile, root) {
+  const message = (ownData(e, 'message') ?? (typeof e === 'string' ? e : e === null || e === undefined ? String(e) : typeof e)).slice(0, 200);
+  const name = (e !== null && typeof e === 'object') || typeof e === 'function' ? protoName(e) ?? 'Object' : typeof e;
+  const frames = String(ownStack(e) ?? '').split('\n').slice(1).map((l) => /\(?((?:file:\/\/)?\/[^()\s]+?):(\d+):\d+\)?\s*$/.exec(l.trim())).filter(Boolean).map((m) => ({ file: m[1].replace(/^file:\/\//, ''), line: Number(m[2]) }));
+  const own = frames.find((f) => !leanOwn(f.file) && !f.file.startsWith('node:') && !/[\\/]node_modules[\\/]/.test(f.file));
+  const frame = !own ? 'world' : path.resolve(own.file) === path.resolve(unitFile) ? 'program' : 'loaded';
+  const site = own ? { file: root ? path.relative(root, own.file) : path.basename(own.file), emittedLine: own.line, frame } : { frame }; // emittedLine: the line of lean's compiled text of the file (its marks above), no source line: lean keeps no map
+  const by = /^fault: /.test(message) ? 'world-fault' : /is not defined|Cannot find module|does not provide an export|is not exported|Cannot resolve/.test(message) ? 'missing' : /Cannot read propert|Cannot set propert|is not a function|is not iterable|is not a constructor|Cannot convert|Cannot destructure|of undefined|of null/.test(message) ? 'world-shape' : 'program';
+  return { message, name, site, by, kind: `${by}:${name}:${message.replace(/\d+/g, 'N').replace(/(['"`]).*?\1/g, 'Q').slice(0, 80)}` };
+}
 async function observe(side, spec, args, ms) { const from = side.env?.timers?.now ?? 0; const o = await observeRun(side, spec, args, ms); if (o && typeof o === 'object') timersFrom.set(o, from); return o; }
 function timersOf(env, observation, requests) {
   if (broken('hs-writer-timers') || !env?.timers || !timersFrom.has(observation)) return null;
