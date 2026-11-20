@@ -1659,7 +1659,13 @@ function constructedReceiver(env, Cls, spec) {
     // (lane m-hard-ask-public-state, design/hs-public-state.md) a kept field a caller can write (instances.mjs `open`) is
     // the constructor's on even draws and the world's on odd ones (env.receiverDraw, set by mountSides; a caller that sets
     // no draw keeps every field, as before): a method whose result rests on what a caller put there runs on such state
-    if ((c.open ?? []).length && Number.isInteger(env.receiverDraw) && env.receiverDraw >= 0 && instanceInput(env.receiverDraw)) for (const k of c.open) keep.delete(k);
+    // Only a field whose type the receiver's spec reads (declared, or inferred from the constructor's own assignment:
+    // `this.items = []` is a list): an opaque one (`this.state = JSON.parse(...)`, any) would take the varied answer (null,
+    // '', a handle), a state the constructor never leaves and no typed caller builds, so it stays the constructor's
+    // (an opaque type the reads refined, `union(record, opaque)`, is still no stated type: its opaque option and its
+    // boundary values, null among them, are the varied answer's)
+    const typedField = (k) => { const m = spec.receiver?.members?.[k], t = m?.spec; return !!t && m.kind === 'field' && t.kind !== 'opaque' && !(t.kind === 'union' && (t.options ?? []).some((o) => o?.kind === 'opaque')); };
+    if ((c.open ?? []).length && Number.isInteger(env.receiverDraw) && env.receiverDraw >= 0 && instanceInput(env.receiverDraw)) for (const k of c.open) if (typedField(k)) keep.delete(k);
     for (const k of Reflect.ownKeys(inst)) if (typeof k === 'string' && !keep.has(k)) { try { delete inst[k]; } catch { /* a field the constructor froze */ } }
     return inst;
   } catch (e) { env.constructedRefusal = `the constructor threw: ${String(e && e.message).slice(0, 160)}`; return null; }

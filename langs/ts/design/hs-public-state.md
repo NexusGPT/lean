@@ -33,3 +33,22 @@ every field, as before.
 
 `LEAN_BREAK=hs-public-state`: `open` is empty, so every kept field is the constructor's on every draw, as before.
 `receiver_public_state` `Stack.top` reads PASS-bounded under the break and WITNESS without it.
+
+## What the draw gives an open field
+
+On an odd draw, the receiver answers a read of an open field from its spec, as it answers every other field (fake.mjs
+`member`). The draw depends on the field's type:
+
+- **A field with a type.** A value of that type is drawn (`typed`). The type is either declared (`items: number[]`
+  gives a list of numbers) or inferred by the checker from the constructor's own assignment in plain JavaScript
+  (`this.items = []` gives a list whose elements are the varied answer, and `this.cache = new Map()` gives a map).
+- **A field with no type to read.** This is a field typed any (`this.state = JSON.parse(...)`), including one that the
+  unit's reads refine into `union(record, opaque)`. Such a field is not answered by the world. It stays the
+  constructor's value on every draw. If the world answered it, it would take the varied answer (a handle, or null,
+  undefined, [], '', 0, false or true, with null among the refined boundary values): a state the constructor never
+  leaves and no typed caller builds. Pair `receiver_public_state_js` `Store.ready` shows this: it drops a null check,
+  and the result is PASS-bounded.
+
+An open field that the world answers is a request on the trace, like any field of a plain receiver. So a change in how
+many times a method reads such a field also shows as a difference, as `push_apply_refused` `Bag.addAll` states for the
+plain receiver.
