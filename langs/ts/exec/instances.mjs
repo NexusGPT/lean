@@ -191,6 +191,7 @@ export const instanceInput = (i) => i % 2 === 1;
 // construction keeps (every other field of the instance stays the world's), the bindings, what the unit reads of them,
 // and the constructor's declared parameters (`params`, filled by spec.mjs). LEAN_BREAK=hs-constructed-receiver: null
 export const CONSTRUCTED_BREAK = 'hs-constructed-receiver';
+export const PUBLIC_STATE_BREAK = 'hs-public-state'; // (lane m-hard-ask-public-state)
 const fnLike = (n) => ts.isFunctionDeclaration(n) || ts.isFunctionExpression(n) || ts.isArrowFunction(n) || ts.isMethodDeclaration(n) || ts.isConstructorDeclaration(n) || ts.isAccessor(n);
 const unwrapE = (e) => { while (e && (ts.isParenthesizedExpression(e) || ts.isNonNullExpression(e) || ts.isAsExpression(e) || ts.isTypeAssertionExpression(e) || ts.isSatisfiesExpression?.(e))) e = e.expression; return e; };
 const isAssignOp = (k) => k >= ts.SyntaxKind.FirstAssignment && k <= ts.SyntaxKind.LastAssignment;
@@ -290,5 +291,13 @@ export function constructedState(sf, cls, unitNode) {
     if (fn.body) walk(fn.body);
   }
   if (!reads.size) return null;
-  return { fields: fields.sort(), bindings: bindings.sort(), reads: [...reads].sort() };
+  // (lane m-hard-ask-public-state, design/hs-public-state.md) the kept fields a caller can write: a field declared with no
+  // private or protected modifier, or one only `this.f = ...` makes (no declaration, every JavaScript field). Any code
+  // holding the instance may set or fill such a field between the construction and the call, so its constructor's value
+  // is one state of many: the receiver keeps it on every other draw, and the world answers it on the others (run.mjs
+  // constructedReceiver). LEAN_BREAK=hs-public-state: none, every kept field the constructor's on every draw, as before
+  const declared = new Map(cls.members.filter((m) => ts.isPropertyDeclaration(m) && m.name && ts.isIdentifier(m.name)).map((m) => [m.name.text, m]));
+  const closed = (f) => !!declared.get(f)?.modifiers?.some((x) => x.kind === ts.SyntaxKind.PrivateKeyword || x.kind === ts.SyntaxKind.ProtectedKeyword);
+  const open = broken(PUBLIC_STATE_BREAK) ? [] : fields.filter((f) => !closed(f) && reads.has(`this.${f}`));
+  return { fields: fields.sort(), bindings: bindings.sort(), reads: [...reads].sort(), open: open.sort() };
 }

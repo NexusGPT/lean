@@ -1,0 +1,25 @@
+{
+ "why": "(lane m-hard-ask-public-state, design/hs-public-state.md) A constructed receiver (lane hs-constructed-receiver) keeps the fields its constructor alone builds. Stack.items is such a field that any caller can write (no modifier): the candidate's top reads the first item where the parent reads the last, which differs on any list of two or more items. Kept as the constructor built it, the list is empty on every draw, both read undefined, and the change reads PASS-bounded; with the field the world's on every other draw, a list of two items shows it: WITNESS. topSame is the untouched read: PASS-bounded either way. Ledger's list is private, so only its own methods fill it: no change here, and the rule leaves it to the constructor.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "Stack.top": "WITNESS",
+  "Stack.topSame": "PASS-bounded",
+  "Ledger.last": "PASS-bounded",
+  "Ledger.add": "PASS-bounded"
+ },
+ "bUnder": {
+  "LEAN_BREAK=hs-public-state": {
+   "Stack.top": "PASS-bounded"
+  }
+ },
+ "break": [
+  {
+   "mechanism": "hs-public-state",
+   "b": {
+    "Stack.top": "PASS-bounded"
+   }
+  }
+ ]
+}

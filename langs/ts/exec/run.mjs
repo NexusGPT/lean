@@ -1656,6 +1656,10 @@ function constructedReceiver(env, Cls, spec) {
     const inst = guardedCall(env, () => Reflect.construct(Cls, args), CONSTRUCT_MS);
     if (!inst || typeof inst !== 'object' || Object.getPrototypeOf(inst) !== Cls.prototype) { env.constructedRefusal = 'the constructor returned an object of another prototype'; return null; }
     const keep = new Set(c.fields ?? []);
+    // (lane m-hard-ask-public-state, design/hs-public-state.md) a kept field a caller can write (instances.mjs `open`) is
+    // the constructor's on even draws and the world's on odd ones (env.receiverDraw, set by mountSides; a caller that sets
+    // no draw keeps every field, as before): a method whose result rests on what a caller put there runs on such state
+    if ((c.open ?? []).length && Number.isInteger(env.receiverDraw) && env.receiverDraw >= 0 && instanceInput(env.receiverDraw)) for (const k of c.open) keep.delete(k);
     for (const k of Reflect.ownKeys(inst)) if (typeof k === 'string' && !keep.has(k)) { try { delete inst[k]; } catch { /* a field the constructor froze */ } }
     return inst;
   } catch (e) { env.constructedRefusal = `the constructor threw: ${String(e && e.message).slice(0, 160)}`; return null; }
@@ -3626,6 +3630,7 @@ async function runPairOnce(opts) {
       let exportsObj;
       mountedEnvs[name] = env; // (lane w9cp) the bound names what each side's loader took from the repository
       try { exportsObj = sandbox(env, roots[name]).load(file); } catch (e) { harnessAsk = `${name}: load failed: ${String(e && e.message).slice(0, 200)}`; if (!aside) console.error(`lean: ${name}: load failed (input ${i}): ${String(e && e.stack || e).split('\n').slice(0, 6).join(' | ').slice(0, 900)}`); break; } // (lane w9g34) the stack's head on stderr, where the record keeps its tail: a load that failed once in six runs of one tree (typescript-go#4030~h1, `Unexpected token '.'`) left only its message
+      env.receiverDraw = j; // (lane m-hard-ask-public-state) the draw a constructed receiver's open fields follow
       let u = pickUnit(exportsObj, spec, env);
       if (!u) { harnessAsk = env.callbackRefusal ?? `${name}: unit ${unit} not exported`; break; }
       env.instanceClasses = moduleClasses(exportsObj); standIns(env, env.ctx, env.instanceClasses, libGlobalNames(), (code) => vm.runInContext(code, env.ctx)); // the classes the unit's file tests against, and a stand-in for a host class the sandbox lacks (instances.mjs)
