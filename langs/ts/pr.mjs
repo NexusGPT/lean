@@ -330,7 +330,7 @@ const siteWhere = (where) => (where && where.at !== undefined ? { ...where, pare
 // a row and 558 MB over the run, and its report passed the length of a string. LEAN_BREAK=hs-speed-row-bound: whole
 export function certificateLaneB(b) {
   if (!b || !Array.isArray(b.witnesses) || broken('hs-speed-row-bound')) return b;
-  return { ...b, witnesses: b.witnesses.map((w) => ({ input: w.input, args: w.args, where: w.where, ...(w.through ? { through: w.through } : {}) })) };
+  return { ...b, witnesses: b.witnesses.map((w) => ({ input: w.input, args: w.args, ...(w.parentArgs ? { parentArgs: w.parentArgs } : {}), where: w.where, ...(w.through ? { through: w.through } : {}) })) };
 }
 export function siteWitnesses(witnesses) {
   const seen = new Set(), out = [];
@@ -1638,6 +1638,16 @@ async function prWorker(opts) {
       const rel = entry.file, headFile = entry.headFile, baseFile = entry.baseFile;
       let key = null, cacheFile = null;
       const save = (row) => {
+        // (design/drawn-apart.md) the two sides' outcomes compared while the signature map left a parameter unpaired on EACH
+        // side (the parent's drawn on its own, the candidate's taken by no parent one): one role may stand under a new name
+        // and type, each side on its own value: no input both sides ran on. A removal alone (every shared argument paired)
+        // stands. LEAN_BREAK=drawn-apart: as before
+        if (!caller && (row.verdict === 'WITNESS' || row.verdict === 'PASS-bounded') && !broken('drawn-apart')) {
+          const sig = row.certificate?.lanes?.B?.bound?.signature;
+          const apart = sig?.total ? (sig.parameters ?? []).filter((x) => x.drawn).map((x) => x.parent) : [];
+          const only = (sig?.candidateOnly ?? []).map((x) => String(x).split(/[:=]/)[0].replace(/^\.\.\./, '').trim()).filter(Boolean); // the candidate's parameters no parent one takes
+          if (apart.length && only.length) row = { ...row, verdict: 'ASK', reason: `the parent's ${apart.join(', ')} and the candidate's ${only.join(', ')} were drawn apart: no input both sides ran on`, drawnApart: { parent: apart, candidate: only, was: row.verdict } };
+        }
         if (row.certificate) row.certificate = { ...row.certificate, verdict: row.verdict };
         // the typed reading of the unit's file rides on every row of it: an importer whose emit the change altered is named even where the lanes decide
         if (row.certificate && !caller && typed.get(rel) && !row.certificate.typed) row.certificate.typed = typed.get(rel);
@@ -1781,7 +1791,7 @@ async function prWorker(opts) {
       try { res = await check({ parent: baseFile, candidate: headFile, unit: u.name, n, seed, deep, project, dafnySeconds, adapters, identity: rows.identity, values: valuesFile, witnesses: true, ...newUnitOpts(entry) }); }
       catch (e) { res = { verdict: 'ASK', certificate: basicCertificate({ B: { verdict: 'ASK:harness', reason: `harness: ${String(e.message).slice(0, 300)}` } }) }; }
       const lanes = res.certificate?.lanes ?? {};
-      const row = { file: rel, unit: u.name, lines: [u.start, u.end], verdict: res.verdict, coverage: coverageOf(res), certificate: res.certificate, laneB: lanes.B?.verdict ?? null, laneA: lanes.A?.verdict ?? null, witness: res.witness ? { ...(res.witness.record ? { record: res.witness.record } : {}), input: res.witness.input, args: res.witness.args, where: res.witness.where, ...(res.witness.through ? { through: res.witness.through } : {}), ...(Array.isArray(res.witness.patch) ? { patch: res.witness.patch, patchSummary: res.witness.patchSummary } : {}) } : null, ...(lanes.B?.verdict === 'WITNESS' ? { witnesses: siteWitnesses(res.witnesses ?? lanes.B.witnesses) } : {}), reason: res.verdict === 'PASS-bounded' && lanes.B?.reason ? [lanes.B.reason, lanes.A?.detail].filter(Boolean).join('; ') : askReason(lanes) ?? checkReason(res), advice: [], ...(lanes.B?.bound?.unreached ? { unreached: lanes.B.bound.unreached } : {}), ...(lanes.A?.adapter ? { adapter: lanes.A.adapter.theorem } : {}), ...(lanes.A?.restsOn?.length ? { restsOn: lanes.A.restsOn.map((x) => `${x.callee} ${x.verdict}`) } : {}), ...(res.certificate?.newUnit ? { records: res.certificate.newUnit.records } : {}), ...(lanes.A?.opaque?.steps?.length ? { opaque: lanes.A.opaque.steps.length } : {}) }; // opaque: the unit's opaque steps (design/w1a-opaque-mutation.md)
+      const row = { file: rel, unit: u.name, lines: [u.start, u.end], verdict: res.verdict, coverage: coverageOf(res), certificate: res.certificate, laneB: lanes.B?.verdict ?? null, laneA: lanes.A?.verdict ?? null, witness: res.witness ? { ...(res.witness.record ? { record: res.witness.record } : {}), input: res.witness.input, args: res.witness.args, ...(res.witness.parentArgs ? { parentArgs: res.witness.parentArgs } : {}), where: res.witness.where, ...(res.witness.through ? { through: res.witness.through } : {}), ...(Array.isArray(res.witness.patch) ? { patch: res.witness.patch, patchSummary: res.witness.patchSummary } : {}) } : null, ...(lanes.B?.verdict === 'WITNESS' ? { witnesses: siteWitnesses(res.witnesses ?? lanes.B.witnesses) } : {}), reason: res.verdict === 'PASS-bounded' && lanes.B?.reason ? [lanes.B.reason, lanes.A?.detail].filter(Boolean).join('; ') : askReason(lanes) ?? checkReason(res), advice: [], ...(lanes.B?.bound?.unreached ? { unreached: lanes.B.bound.unreached } : {}), ...(lanes.A?.adapter ? { adapter: lanes.A.adapter.theorem } : {}), ...(lanes.A?.restsOn?.length ? { restsOn: lanes.A.restsOn.map((x) => `${x.callee} ${x.verdict}`) } : {}), ...(res.certificate?.newUnit ? { records: res.certificate.newUnit.records } : {}), ...(lanes.A?.opaque?.steps?.length ? { opaque: lanes.A.opaque.steps.length } : {}) }; // opaque: the unit's opaque steps (design/w1a-opaque-mutation.md)
       if (res.verdict !== 'PASS-proved' && res.verdict !== 'WITNESS') {
         try { const f = adviceMemo.get(`${headFile}\0${u.start}\0${u.end}`) ?? lintFile(headFile, [[u.start, u.end]], entry.keyReading?.checker ? { loaded: entry.keyReading } : { project }); row.advice = f.slice(0, 8).map((x) => ({ line: x.line, rule: x.rule, msg: x.msg, do: x.advice })); } catch { /* none */ }
       }
