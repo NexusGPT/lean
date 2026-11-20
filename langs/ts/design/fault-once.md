@@ -31,3 +31,13 @@ from which a fault was withheld.
 
 Measured on the five bugs the 345 round moved: react#37778~h1 and ~h2 ASK (not decided), gemini-cli#27971~h1 WITNESS,
 n8n#41890~h3 WITNESS, svelte#18326~h3 WITNESS (logs/3610).
+
+## The note's read (lane m-hard-ask-fault-read)
+
+noteFaultEnd checks LEAN_BREAK=fault-once first, then reads the thrown value's message as an own data property only, in
+a try. A seeded fault is lean's own Error, so its message is a plain string. A unit's own error whose message getter
+throws (render_getter_throws: Unprintable) no longer escapes the search. LEAN_BREAK=fault-read restores the accessor
+read.
+
+Cost: under LEAN_BREAK=fault-once, the record's count of runs that ended on a seeded fault (bound.faultEnded) is not
+written, because the note returns before it counts.

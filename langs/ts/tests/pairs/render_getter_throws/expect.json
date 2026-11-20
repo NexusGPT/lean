@@ -1,5 +1,5 @@
 {
- "why": "Lane hs-render-requests. clamp throws an error whose `message` accessor throws; the edit moves the throw from a > 3 to a > 4, so on a = 4 one side throws and the other returns. Rendering the thrown error reads its message: the read must name the accessor's throw ($unreadable) and the pair decides WITNESS. Before, the accessor's throw escaped render inside the observation's own catch, the runner exited 1 (or the worker's loop drained when the accessor reached a fake and a seeded fault fired inside render), and the unit was ASK.",
+ "why": "Lane hs-render-requests. clamp throws an error whose `message` accessor throws; the edit moves the throw from a > 3 to a > 4, so on a = 4 one side throws and the other returns. Rendering the thrown error reads its message: the read must name the accessor's throw ($unreadable) and the pair decides WITNESS. Before, the accessor's throw escaped render inside the observation's own catch, the runner exited 1 (or the worker's loop drained when the accessor reached a fake and a seeded fault fired inside render), and the unit was ASK. (lane m-hard-ask-fault-read) fault-once's note of a run that ended on a seeded fault (exec/run.mjs noteFaultEnd) read the thrown value's message through its accessor, so clamp's Unprintable escaped the search there and the unit was ASK again (since 59a176a254); the note now reads an own data property only, and LEAN_BREAK=fault-read, the read as before, is ASK: the pair's second break row.",
  "laneBOnly": true,
  "scope": [],
  "equal": {},
@@ -9,6 +9,12 @@
  "break": [
   {
    "mechanism": "hs-render-requests",
+   "b": {
+    "clamp": "ASK"
+   }
+  },
+  {
+   "mechanism": "fault-read",
    "b": {
     "clamp": "ASK"
    }
