@@ -1,10 +1,10 @@
 {
  "scope": ["quote", "quote_typed", "per_seat"],
  "equal": {"quote": false, "quote_typed": false, "per_seat": true},
- "why": "A guard against a domain the types do not state (design/unreached-body.md). quote looks its plan up in a module table and throws on a plan the table does not hold; the plan is a string, so every drawn input throws at the guard on both sides and the candidate's change past the guard (a seat discount above five seats) is never sampled: lane B answers ASK, no input reached the body, with the count and the first throw, where it said a false-looking PASS-bounded before; lane A does not prove it (the change is real). quoteTyped is the same unit with the domain written in its type (a union of the table's keys): the drawn plans pass the guard and the change is a WITNESS. perSeat is untouched and its guard (seats <= 0) passes some drawn inputs: lane B is PASS-bounded with the count of inputs that reached the body, lane A proves it.",
- "b": {"quote": "ASK", "quoteTyped": "WITNESS", "perSeat": "PASS-bounded"},
+ "why": "A guard against a domain the types do not state (design/unreached-body.md). quote looks its plan up in a module table and throws on a plan the table does not hold; the plan is a string, so every drawn input throws at the guard on both sides; lane B's search now takes a key of the table the guard reads (plan \"basic\") and more than five seats, so the candidate's change past the guard (a seat discount above five seats) is reached and witnessed (\"basic\", 6: 60 against 54), where it answered ASK (no input reached the body) and before that a false-looking PASS-bounded; lane A does not prove it (the change is real). quoteTyped is the same unit with the domain written in its type (a union of the table's keys): the drawn plans pass the guard and the change is a WITNESS. perSeat is untouched and its guard (seats <= 0) passes some drawn inputs: lane B is PASS-bounded with the count of inputs that reached the body, lane A proves it.",
+ "b": {"quote": "WITNESS", "quoteTyped": "WITNESS", "perSeat": "PASS-bounded"},
  "check": {
-  "quote": {"verdict": "ASK", "laneA": "ASK:doubles-unknown", "reason": "no input reached the body: every one of the 30 inputs threw at a guard (first: Error: unknown plan)"},
+  "quote": {"verdict": "WITNESS"},
   "quoteTyped": {"verdict": "WITNESS"},
   "perSeat": {"verdict": "PASS-proved"}
  }
