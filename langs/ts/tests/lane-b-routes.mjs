@@ -25,7 +25,7 @@ const pairsDir = path.join(here, 'pairs');
 const argv = process.argv.slice(2);
 const opt = (k, d) => (argv.includes(k) ? argv[argv.indexOf(k) + 1] : d);
 const N = Number(opt('--n', 30)), SEED = 1, MS = 2000;
-const pairFile = (d, side) => (fs.existsSync(path.join(d, side + '.tsx')) ? path.join(d, side + '.tsx') : path.join(d, side + '.ts'));
+const pairFile = (d, side) => { for (const e of ['.tsx', '.ts', '.jsx', '.js', '.mjs']) if (fs.existsSync(path.join(d, side + e))) return path.join(d, side + e); return path.join(d, side + '.ts'); }; // a pair of JavaScript sides is a pair too (lane B reads .js)
 
 if (opt('--one', null)) {
   globalThis.__leanLateHooks = true; // run.mjs ends the process on an error that escapes a unit outside its runs: here such an error is the side's
@@ -33,7 +33,9 @@ if (opt('--one', null)) {
   const { sandbox, inputPlan, findRoot } = await import('../exec/run.mjs');
   const { Environment, render } = await import('../exec/fake.mjs');
   const { specOf, argsFor } = await import('../exec/spec.mjs');
-  const { inputsFor } = await import('../exec/gen.mjs');
+  const { inputsFor, mappedArgs, parentDraws } = await import('../exec/gen.mjs');
+  const { repositoryModule } = await import('../exec/repo-map.mjs');
+  const { environmentOf } = await import('../exec/environment.mjs');
   const { ts, topLevelFunctions, fileClassFieldsDefine } = await import('../common.mjs');
   const d = opt('--one'), exp = JSON.parse(fs.readFileSync(path.join(d, 'expect.json'), 'utf8'));
   const files = { parent: pairFile(d, 'parent'), candidate: pairFile(d, 'candidate') };
@@ -57,11 +59,17 @@ if (opt('--one', null)) {
       const names = []; for (const st of ts.createSourceFile(file, src, ts.ScriptTarget.Latest).statements) if ((ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st)) && st.name) names.push(st.name.text);
       const shim = `\n;module.exports.__lean_units = { ${names.map((n) => `${JSON.stringify(n)}: (typeof ${n} === 'undefined' ? undefined : ${n})`).join(', ')} };`;
       const mod = { exports: {} }; cache.set(file, mod);
-      const req = (s) => { if (s.startsWith('.')) { const r = resolve(file, s); if (r && r.startsWith(root) && !r.endsWith('.json')) return load(r); } if (s === 'react') return world.react; if (s === 'react/jsx-runtime' || s === 'react/jsx-dev-runtime') return world.jsxRuntime; return env.module(s); };
+      // a non-relative import: the repository's own map, as lane B's loader reads it (run.mjs: repositoryModule over the
+      // environment's reading), to a file of the tree; else lane B's fake of that name
+      const mapped = (s) => { if (s.startsWith('.')) return null; let reading = null; try { reading = environmentOf(file); } catch { reading = null; } let m = null; try { m = repositoryModule(file, s, (f) => !!f && f.startsWith(root), reading); } catch { m = null; } return m?.file && m.file.startsWith(root) && !/\.d\.[mc]?ts$/.test(m.file) && !m.file.endsWith('.json') ? m.file : null; };
+      const req = (s) => { if (s.startsWith('.')) { const r = resolve(file, s); if (r && r.startsWith(root) && !r.endsWith('.json')) return load(r); } if (s === 'react') return world.react; if (s === 'react/jsx-runtime' || s === 'react/jsx-dev-runtime') return world.jsxRuntime; const m = mapped(s); if (m) { try { return load(m); } catch { cache.delete(m); } } return env.module(s); }; // a mapped module whose top level cannot run here is the environment's module, as lane B's loadOrEnvironment reads it
       vm.compileFunction(js + shim, ['exports', 'require', 'module', '__filename', '__dirname'], { parsingContext: ctx, filename: file }).call(mod.exports, mod.exports, req, mod, file, path.dirname(file));
       return mod.exports;
     };
-    return { ctx, load };
+    // (4) the environment the repository's test configuration declares, as lane B installs it before the side's load
+    // both sides under one kind, the head's (the reading of the candidate's file, as lane B names both sides by the head)
+    const loadEntry = (file) => { try { world.environment(files.candidate); } catch { /* no reading: the plain sandbox */ } return load(file); };
+    return { ctx, load: loadEntry };
   };
   const timed =async (ctx, fn) => { // a synchronous call under the context's watchdog, an awaited one under a wall bound
     ctx.__routeCall = fn;
@@ -74,9 +82,30 @@ if (opt('--one', null)) {
     let unit = row;
     const held = (u) => inventory.parent.has(u) && inventory.candidate.has(u);
     if (!held(unit) && unit.includes('.')) { const at = unit.lastIndexOf('.'), g = `${unit.slice(0, at)}.get_${unit.slice(at + 1)}`; if (held(g)) unit = g; }
-    if (!held(unit)) { out.push({ row, skipped: 'not a unit of both sides (a new unit, a callback, a member of a literal, the module unit)' }); continue; }
+    // (3) the module unit: its route is the load itself, both sides on the same draw, their exports and the requests the
+    // load made of lane B's world compared
+    if (row === '(module)') {
+      const obs = {};
+      for (const side of ['parent', 'candidate']) {
+        const env = new Environment(SEED * 7919); let ex;
+        try { ex = plainLoader(env, findRoot(files[side])).load(files[side]); } catch (e) { obs[side] = { harness: `load: ${String(e.message).slice(0, 120)}` }; continue; }
+        await new Promise((r) => setImmediate(r));
+        const { __lean_units, ...exported } = ex ?? {};
+        obs[side] = { exports: render(exported), requests: (env.trace ?? []).map((t) => [t.op, t.path, render(t.args ?? null)]) };
+      }
+      if (obs.parent?.harness || obs.candidate?.harness) { out.push({ row, skipped: `the module's load: ${obs.parent?.harness ?? obs.candidate?.harness}` }); continue; }
+      out.push({ row, unit: row, driven: 1, ...(JSON.stringify(obs.parent) !== JSON.stringify(obs.candidate) ? { differs: { input: 'the load', parent: obs.parent, candidate: obs.candidate } } : {}) });
+      continue;
+    }
+    // (2) a callback unit through its enclosing exported function (`outer/xs.map()#0` through `outer`)
+    if (!held(unit) || inventory.candidate.get(unit)?.form === 'callback') {
+      const encl = unit.includes('/') ? unit.slice(0, unit.indexOf('/')) : null;
+      if (encl && held(encl) && !inventory.candidate.get(encl)?.form) { unit = encl; }
+      else { out.push({ row, skipped: !held(unit) ? 'not a unit of both sides (a new unit, a callback, a member of a literal)' : 'a callback the source never calls (no enclosing function of its file hands it on): no route' }); continue; }
+    }
     const u = inventory.candidate.get(unit);
-    if (u.form === 'callback' || (!u.cls && unit.includes('.'))) { out.push({ row, skipped: `a ${u.form ?? 'literal member'} unit: no call route of its own` }); continue; }
+    // (1) a member of an exported object literal: called through the object, `this` the object
+    const literal = !u.cls && unit.includes('.') ? unit.slice(0, unit.lastIndexOf('.')) : null;
     let plan; try { plan = inputPlan(files.parent, files.candidate, unit, { project, seed: SEED }); } catch (e) { out.push({ row, skipped: `spec: ${String(e.message).slice(0, 120)}` }); continue; }
     const { spec } = plan;
     let ctorSpec = null; if (spec.isMethod) { try { ctorSpec = specOf(files.candidate, `${spec.className}.constructor`, { project }); } catch { ctorSpec = null; } }
@@ -91,10 +120,13 @@ if (opt('--one', null)) {
         await new Promise((r) => setImmediate(r));
         const units = ex.__lean_units ?? {};
         try {
-          const inputs = plan.draw(i, env), args = argsFor(spec, inputs);
+          const inputs = plan.draw(i, env), args0 = argsFor(spec, inputs);
+          // the parent of a changed signature takes lane B's paired arguments (run.mjs: mappedArgs over parentDraws)
+          const args = side === 'parent' && plan.signature?.total ? mappedArgs(plan.signature, args0, parentDraws(plan.signature, SEED, i, env)) : args0;
           const member = spec.member ?? unit.split('.').pop();
           let call, inst = null, built = null;
-          if (!spec.isMethod) { const f = units[unit] ?? ex[unit]; call = () => (spec.thisParam ? f.call(args[0], ...args.slice(1)) : f(...args)); }
+          if (literal) { const o = literal.split('.').reduce((v, k) => (v == null ? v : v[k]), ex), m = unit.slice(literal.length + 1); call = () => o[m](...args); }
+          else if (!spec.isMethod) { const f = units[unit] ?? ex[unit]; call = () => (spec.thisParam ? f.call(args[0], ...args.slice(1)) : f(...args)); }
           else {
             const Cls = units[spec.className] ?? ex[spec.className];
             if (member === 'constructor') call = () => { inst = Reflect.construct(Cls, args); return inst; };
@@ -119,7 +151,7 @@ if (opt('--one', null)) {
     }
     const ctorRow = `${spec.className}.constructor`;
     if (constructorInputs && exp.b?.[ctorRow] === 'PASS-bounded' && !differs) differs = { input: `${constructorInputs} input(s)`, parent: `the instances ${ctorRow} built differ`, candidate: `while the row ${ctorRow} is PASS-bounded` };
-    out.push({ row, unit, driven, ...(constructorInputs ? { constructorInputs } : {}), ...(differs ? { differs } : {}), ...(undriven && !driven ? { skipped: `no input driven: input ${undriven.input}: ${undriven.why}` } : {}) });
+    out.push({ row, unit, ...(unit !== row ? { through: unit } : {}), driven, ...(constructorInputs ? { constructorInputs } : {}), ...(differs ? { differs } : {}), ...(undriven && !driven ? { skipped: `no input driven: input ${undriven.input}: ${undriven.why}` } : {}) });
   }
   process.stdout.write(JSON.stringify(out) + '\n');
   process.exit(0);
