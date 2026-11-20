@@ -1,0 +1,15 @@
+{
+ "why": "(lane m-hard-ask-first-throw, red first) near case: a new unit that returns on some draws: no first throw is named.",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "half",
+   "verdict": "NEW",
+   "records": [
+    {
+     "kind": "new:draws"
+    }
+   ]
+  }
+ ]
+}

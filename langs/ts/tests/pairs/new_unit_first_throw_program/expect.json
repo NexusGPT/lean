@@ -1,0 +1,25 @@
+{
+ "why": "(lane m-hard-ask-first-throw, red first) a new unit that throws its own error on every draw: the row names the first throw, raised by the program, at a frame of the unit's own file.",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "parseLimit",
+   "verdict": "NEW",
+   "records": [
+    {
+     "kind": "new:draws",
+     "returned": 0,
+     "firstThrow": {
+      "by": "program",
+      "name": "Error",
+      "message": "limits are not configurable here",
+      "site": {
+       "frame": "program",
+       "file": "candidate.ts"
+      }
+     }
+    }
+   ]
+  }
+ ]
+}
