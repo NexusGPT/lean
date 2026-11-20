@@ -947,6 +947,8 @@ async function adviceLabels(add) {
     // a module literal's member is named by the path code reaches it by; a same-named class keeps its own units (design/exported-units.md)
     ['unit-listing', scriptRow('runtime', 'unit-listing', 'a class and an exports-property literal sharing a name list two units, each refusal attributed to its own', [path.join(here, 'unit-listing.mjs')], lastLine)],
     // lane B's child reads the node_modules folders module resolution visits, a link out of the tree included (exec/run.mjs workerReads; design/microtask-worker.md)
+    // --list prints the setup rows without running a pair or a section: an unset link variable is one red row naming its pairs (tests/suite-list.mjs; lane m-hard-ask-component-setting)
+    ['suite-list', scriptRow('runtime', 'suite-list', 'run.mjs --list names an unset link variable once, with its pairs, and not when it names a folder', [path.join(here, 'suite-list.mjs')], lastLine)],
     ['linked-dependencies', scriptRow('runtime', 'linked-dependencies', 'a declaration behind a node_modules link out of the tree reaches the lane B child', [path.join(here, 'linked-dependencies.mjs')], lastLine)],
     // a finite exploration where every handler fire threw one same error on both sides is ASK naming it, never PASS-decided (exec/finite.mjs; design/microtask-worker.md)
     ['same-error', scriptRow('runtime', 'same-error', 'a component whose every handler threw the same sandbox error is ASK, not PASS-decided', [path.join(here, 'same-error.mjs')], lastLine)],
