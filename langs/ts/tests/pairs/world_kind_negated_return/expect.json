@@ -1,0 +1,17 @@
+{
+ "why": "(lane m-hard-ask-typeof-kind, red first) near case: the negated typeof test with an early return, a null check beside it, then a string test on a member; on candidate 23c the changed line never runs.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "use": "WITNESS"
+ },
+ "break": [
+  {
+   "mechanism": "typeof-kind-meets",
+   "b": {
+    "use": "PASS-bounded"
+   }
+  }
+ ]
+}

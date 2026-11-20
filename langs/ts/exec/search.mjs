@@ -831,6 +831,10 @@ const FROM_LOOKUPS = new Set(['includes', 'indexOf']); // (lane w9di) the start 
 const ABSORB_OPS = new Set([ts.SyntaxKind.AmpersandToken, ts.SyntaxKind.AsteriskToken]);
 const BOUND_OPS = new Set([ts.SyntaxKind.LessThanToken, ts.SyntaxKind.LessThanEqualsToken, ts.SyntaxKind.GreaterThanToken, ts.SyntaxKind.GreaterThanEqualsToken]);
 const unparen = (e) => { while (e && ts.isParenthesizedExpression(e)) e = e.expression; return e; };
+// (lane m-hard-ask-typeof-kind) the kinds a kind test names, and the names a file declares (a probed bare name must be one)
+const KIND_TAGS = new Set(['object', 'string', 'number', 'boolean', 'undefined', 'list']);
+const DECLARED = new WeakMap();
+const declaredName = (sf, name) => { let s = DECLARED.get(sf); if (!s) { s = new Set(); const walk = (n) => { if ((ts.isParameter(n) || ts.isVariableDeclaration(n) || ts.isBindingElement(n) || ts.isFunctionDeclaration(n) || ts.isClassDeclaration(n) || ts.isEnumDeclaration(n) || ts.isImportSpecifier(n) || ts.isImportClause(n) || ts.isNamespaceImport(n) || ts.isImportEqualsDeclaration(n)) && n.name && ts.isIdentifier(n.name)) s.add(n.name.text); ts.forEachChild(n, walk); }; walk(sf); DECLARED.set(sf, s); } return s.has(name); };
 export function meetTable(sf, spans) {
   const out = [];
   const visit = (n) => {
@@ -873,6 +877,21 @@ export function meetTable(sf, spans) {
       // equality's two sides are. SWITCH_CASES cases at most. LEAN_BREAK=hs-planted-reach-switch: none
       if (ts.isSwitchStatement(n) && !broken('hs-planted-reach-switch')) out.push({ k: out.length, key: keyOf(n), kind: 'switch' });
       // a lookup (compared.mjs lookupOf): the method form, and (lane hs-paired-leaves) the primordial form `StringPrototypeIndexOf(s, x)`
+// (lane m-hard-ask-typeof-kind) a kind test of a read in the unit's own text (`typeof x === 'object'`, `typeof x.id !==
+// 'string'`, `Array.isArray(x)`) is a comparison like any other: an answer of the world with no declared type is a callable
+// handle, so `typeof` says "function" and Array.isArray says false, and a unit that keeps only the plain records or only
+// a list keeps nothing lean gives. The read is probed (`state.mq`, run.mjs); a handle of another kind than the test names
+// is met (kindMeetOf), and the world's answer at its path may take a value of that kind (worldMeetChanges, KIND_SETS):
+// a plain record for "object" (its members answers of the world again, so a later kind test or equality on a member is
+// met in turn), a list of one element of the world for a list test, a string, a number, a boolean, undefined. The other
+// side stays in the draw. A bare name the file does not declare (`typeof window`) is never probed: wrapping it would
+// throw where `typeof` does not. One change per tested read and run, in the meets' tier and their budget.
+// LEAN_BREAK=typeof-kind-meets: none, as before
+      if (!broken('typeof-kind-meets')) {
+        const kindAt = (x, tag) => { const e = unparen(x); if (!e || !KIND_TAGS.has(tag) || ts.isSpreadElement(e) || (ts.isIdentifier(e) && !declaredName(sf, e.text)) || out.some((y) => y.key === keyOf(e))) return; out.push({ k: out.length, key: keyOf(e), kind: 'kind', tag }); };
+        if (ts.isBinaryExpression(n) && MEET_OPS.has(n.operatorToken.kind)) for (const [a, b] of [[n.left, n.right], [n.right, n.left]]) { const t = unparen(a), l = unparen(b); if (t && ts.isTypeOfExpression(t) && l && ts.isStringLiteralLike(l)) kindAt(t.expression, l.text); }
+        if (ts.isCallExpression(n) && n.arguments.length === 1 && ts.isPropertyAccessExpression(n.expression) && ts.isIdentifier(n.expression.expression) && n.expression.expression.text === 'Array' && n.expression.name.text === 'isArray') kindAt(n.arguments[0], 'list');
+      }
       const lk = ts.isCallExpression(n) ? lookupOf(n) : null;
       if (lk && MEET_LOOKUPS.has(lk.name) && (lk.rest.length === 0 || (lk.rest.length === 1 && FROM_LOOKUPS.has(lk.name) && !broken('w9di-text-meet')))) out.push({ k: out.length, key: keyOf(n), kind: 'lookup', ...(lk.primordial ? { primordial: lk.primordial } : {}) });
       if (ts.isElementAccessExpression(n) && keyedRead(n)) out.push({ k: out.length, key: keyOf(n), kind: 'keyed' });
@@ -1079,6 +1098,7 @@ export function meetMarks(sites, abs, stateName) {
       if (e.kind === 'absorb' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('mz', e.k, n.left), n.operatorToken, call('mz', e.k, n.right));
       if (e.kind === 'flag' && ts.isBinaryExpression(n)) return call('fe', e.k, f.updateBinaryExpression(n, call('fl', e.k, n.left), n.operatorToken, call('fr', e.k, n.right))); // (p-reach-guards, design/flag-meets.md) a flag test: its operands, then its result
       if (e.kind === 'switch' && ts.isSwitchStatement(n)) { let c = 0; const clauses = n.caseBlock.clauses.map((cl) => (ts.isCaseClause(cl) && c++ < SWITCH_CASES ? f.updateCaseClause(cl, call('mc', e.k, cl.expression), cl.statements) : cl)); return f.updateSwitchStatement(n, call('ms', e.k, n.expression), f.updateCaseBlock(n.caseBlock, clauses)); } // (lane hs-planted-reach) a switch's discriminant held, each case's value recorded against it
+      if (e.kind === 'kind') return f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(stateName), 'mq'), undefined, [f.createStringLiteral(abs), f.createNumericLiteral(e.k), n, f.createStringLiteral(e.tag)]); // (lane m-hard-ask-typeof-kind) a kind test's read
       if (e.kind === 'keyed' && ts.isElementAccessExpression(n)) return f.updateElementAccessExpression(n, call('mx', e.k, n.expression), call('m', e.k, n.argumentExpression)); // (q-unreached, design/keyed-reads.md) a table, then its key
       if (e.kind === 'loop') return call('mo', e.k, n); // (lane hs-meet-callees) a for-of's collection
       if (e.kind === 'held') return f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(stateName), 'mk'), undefined, [f.createStringLiteral(abs), f.createNumericLiteral(e.k), n, f.createStringLiteral(e.name)]); // (lane hs-meet-callees) an argument's receiver
@@ -1093,6 +1113,15 @@ export function meetMarks(sites, abs, stateName) {
 const meetPrimitive = (v) => v === null || v === undefined || ['string', 'number', 'boolean'].includes(typeof v);
 const MEET_KEYS = 3; // a collection's first primitive keys or elements a lookup's argument may take
 const isHandle = (x) => !!x && (typeof x === 'object' || typeof x === 'function') && x.__isFake === true;
+// (lane m-hard-ask-typeof-kind) a kind test's read (run.mjs siteState.mq): a handle of another kind than the test names is
+// met at its own path; a value lean did not make (a primitive, a list, a drawn record) has no path and no meet
+export function kindMeetOf(v, tag) {
+  if (broken('typeof-kind-meets') || !isHandle(v) || !KIND_TAGS.has(tag)) return null;
+  if (tag === 'list' ? Array.isArray(v) : typeof v === tag) return null;
+  return { a: undefined, at: String(v.__fakePath), bs: [], kind: tag };
+}
+// the world's answer a kind meet sets (fake.mjs kindSet: `rec`, `items`; the menu's own values for the rest)
+export const KIND_SETS = { object: 'rec', list: 'items', string: 'lit:"lean"', number: 'num:1', boolean: 'true', undefined: 'undefined' };
 export function meetPairOf(held, v) {
   if (held && held.none) return null; // (q-unreached, design/keyed-reads.md) a keyed read of no table
   if (held && held.keyed) { // (q-unreached, design/keyed-reads.md) a table's key: a primitive none of its own keys meets them (a number its keys that are numbers)
@@ -1209,6 +1238,8 @@ function worldMeetRead(leaves, meets, varied = new Set(), parsed = null) {
   // very object on the other (fake.mjs answer `ref:<path>`): an element the argument, the argument an element
   const refTo = (p, r) => { if (varied.has(p) && p !== r && !out.some((c) => c.at[1] === p && c.value === `ref:${r}`)) out.push({ at: ['world', p], op: 'world-kind', value: `ref:${r}`, tier: MEET_TIER + 1, meet: true }); };
   for (const m of meets) if (m.refs) { for (const e of m.into) refTo(e, m.ref); for (const r of m.refs) refTo(m.at, r); }
+  // (lane m-hard-ask-typeof-kind) a read a kind test met: the world's answer there of the kind the test names
+  if (!broken('typeof-kind-meets')) for (const m of meets) if (m.kind && typeof m.at === 'string' && varied.has(m.at) && KIND_SETS[m.kind] !== undefined && !out.some((c) => c.at[1] === m.at && c.value === KIND_SETS[m.kind])) out.push({ at: ['world', m.at], op: 'world-kind', value: KIND_SETS[m.kind], tier: MEET_TIER + 1, meet: true });
   const parsedAt = parsed?.keys?.length && parsed.strings?.length && !broken('hs-member-search-parsed-world') ? new Set(parsed.keys) : null;
   for (const { path: p, keys, value } of leaves) {
     const untyped = !keys.length && varied.has(p);
@@ -1239,6 +1270,9 @@ function worldListRead(lists, meets, pool, defs) {
     if (!xs.length) for (const m of meets) if (m.empty) add(m.a); // (lane hs-meet-callees) an empty list: first the arguments this run looked up in an empty collection
     for (const b of pool) add(b);
     for (const v of vals) for (const n of [1, 2]) out.push({ at: ['world', p, ...keys], op: 'world', value: Array(n).fill(v), tier: MEET_TIER + 1, meet: true });
+    // (lane m-hard-ask-typeof-kind) an empty list the untyped menu answered: one element that is an answer of the world
+    // (fake.mjs kindSet `items`), so a test the unit makes of its elements (a kind test, a member read) is met in turn
+    if (!xs.length && any && !keys.length && !broken('typeof-kind-meets')) out.push({ at: ['world', p], op: 'world-kind', value: 'items', tier: MEET_TIER + 1, meet: true });
   }
   return out;
 }
