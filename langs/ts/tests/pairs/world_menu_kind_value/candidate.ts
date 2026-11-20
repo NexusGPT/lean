@@ -2,5 +2,5 @@
 export async function use(api: any): Promise<number> {
   const body = (await api.fetch()).data;
   if (typeof body !== 'object' || body === null) return 0;
-  return Object.keys(body).length * 3 + F;
+  return Object.keys(body).length * 3 + 1;
 }
