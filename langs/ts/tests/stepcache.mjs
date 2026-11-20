@@ -131,12 +131,16 @@ export const NOT_ROW_SETTINGS = {
   LEAN_LIBRARY_CASES: 'a folder defects are written out to', LEAN_RECORD_OUT: 'the folder the recorder writes to, in the step\'s own env',
   LEAN_PR: 'the pull request number of a CI comment, no step', LEAN_WALK_SUPERVISOR: 'the supervisor\'s process id a census walk checks, no step',
   LEAN_CPU_BASELINE: 'measured once per suite run (the CPU rate); keyed, no entry would be read again; a result that hit a bound is not stored (UNSTABLE)',
-  PATH: 'where tools are found: Z3 is keyed by its version for a verification (producerOf); the node and git it finds are not keyed (open)',
+  PATH: 'where tools are found: Z3 is keyed by its version for a verification (producerOf), node by the version of the node the step runs (nodeVersionOf); git is read by pr.mjs, whose pull-request pairs run outside this cache (tests/pr-pair.mjs), and by exec/sandbox-list.mjs only for a repository and a commit, which no cached step passes',
   LEAN_CHECKS: 'a constant of common.mjs', LEAN_CODE: 'a constant of fake.mjs', LEAN_DIR: 'a constant of fake.mjs', LEAN_NAMES: 'a constant of new-test.mjs',
   LEAN_NUMBER_DTS: 'a constant of common.mjs', LEAN_TS_DIR: 'a constant of run.mjs', LEAN_HARNESS_WALL_GUARD: 'an error code of new-unit.mjs',
   LEAN_FAKE_PROBE: 'a name in a fake\'s own test', MODE: 'a name in a fake\'s own test', N: 'a name in a fake\'s own test',
   NAME: 'a name in a comment', K: 'a name in a comment', X: 'a name in a comment',
 };
+// (lane m-merge-lean-cache-key) the node a step runs: `node` as PATH finds it (its --version, once per process) or this
+// process's own; a node change can change rows. Under LEAN_STEP_CACHE_SETTINGS=off: not keyed, as before
+let pathNode = null;
+const nodeVersionOf = (cmd) => (process.env.LEAN_STEP_CACHE_SETTINGS === 'off' ? null : cmd === process.execPath ? process.version : cmd === 'node' ? (pathNode ??= (spawnSync('node', ['--version'], { encoding: 'utf8', timeout: 20000 }).stdout ?? '').trim() || 'node version unknown') : null);
 const settingsKeyed = () => (process.env.LEAN_STEP_CACHE_SETTINGS === 'off' ? {} : Object.fromEntries(ROW_SETTINGS.filter((k) => !PRODUCER_SWITCHES.includes(k) && process.env[k] !== undefined && process.env[k] !== '').sort().map((k) => [k, process.env[k]])));
 const answerEnv = () => Object.fromEntries(ANSWER_ENV.filter((k) => process.env[k] !== undefined).map((k) => [k, process.env[k]]));
 function lookup(cmd, args, { root, files = [], outs = [], env = null, normalise = [] }) {
@@ -146,7 +150,7 @@ function lookup(cmd, args, { root, files = [], outs = [], env = null, normalise 
   if (env) for (const v of Object.values(env)) { if (typeof v === 'string' && fs.existsSync(v) && fs.statSync(v).isFile()) inputs.push([norm(v), sha(fs.readFileSync(v))]); } // a table or fixture named by the environment
   const kind = producerKind(cmd, args);
   const inherited = Object.fromEntries(PRODUCER_SWITCHES.filter((k) => process.env.LEAN_STEP_CACHE_INHERITED !== 'off' && process.env[k] !== undefined).map((k) => [k, process.env[k]])); // keyed only when set: a key without them is the key it was
-  const keyObj = { v: 2, cmd, args: args.map(norm), env: { ...answerEnv(), ...(env ?? {}) }, ...(Object.keys(inherited).length ? { inherited } : {}), ...((st) => (Object.keys(st).length ? { settings: st } : {}))(settingsKeyed()), inputs, kind, producer: producerOf(root, kind) }; // v2: outputs stored normalised
+  const keyObj = { v: 2, cmd, args: args.map(norm), env: { ...answerEnv(), ...(env ?? {}) }, ...(Object.keys(inherited).length ? { inherited } : {}), ...((st) => (Object.keys(st).length ? { settings: st } : {}))(settingsKeyed()), ...((nv) => (nv ? { node: nv } : {}))(nodeVersionOf(cmd)), inputs, kind, producer: producerOf(root, kind) }; // v2: outputs stored normalised
   const key = sha(JSON.stringify(keyObj)), file = path.join(CACHE_DIR, key.slice(0, 2), key + '.json');
   const step = { norm, denorm, keyObj, key, file, outs };
   try {

@@ -35,6 +35,15 @@ SAMPLE.forEach(([k, v], i) => {
   const b = pairRun(dir, {}, path.join(tmp, `b-${i}.json`));
   check(`${k}=${v} then unset, one cache folder`, !!a.cache && !!b.cache && a.cache.stored > 0 && b.cache.hits === 0, `first stored ${a.cache?.stored ?? 'no result'}, second hits ${b.cache?.hits ?? 'no result'} (exit ${a.status}, ${b.status})`);
 });
+// 1b. the node a step runs: a node on PATH that reports another version (it runs the same node otherwise)
+{
+  const bin = path.join(tmp, 'bin'); fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, 'node'), `#!/bin/sh\nif [ "$1" = "--version" ]; then echo v0.0.0-other; exit 0; fi\nexec ${process.execPath} "$@"\n`, { mode: 0o755 });
+  const dir = path.join(tmp, 'cache-node');
+  const a = pairRun(dir, { PATH: `${bin}:${process.env.PATH}` }, path.join(tmp, 'a-node.json'));
+  const b = pairRun(dir, {}, path.join(tmp, 'b-node.json'));
+  check('another node on PATH then the usual one, one cache folder', !!a.cache && !!b.cache && a.cache.stored > 0 && b.cache.hits === 0, `first stored ${a.cache?.stored ?? 'no result'}, second hits ${b.cache?.hits ?? 'no result'} (exit ${a.status}, ${b.status})`);
+}
 // 2. the list
 let lists = null; try { lists = await import(path.join(here, 'stepcache.mjs')); } catch (e) { lists = null; }
 const row = new Set(lists?.ROW_SETTINGS ?? []), answer = new Set(lists?.ANSWER_SETTINGS ?? []), notRow = lists?.NOT_ROW_SETTINGS ?? {};
