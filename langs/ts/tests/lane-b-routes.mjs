@@ -66,7 +66,10 @@ if (opt('--one', null)) {
       vm.compileFunction(js + shim, ['exports', 'require', 'module', '__filename', '__dirname'], { parsingContext: ctx, filename: file }).call(mod.exports, mod.exports, req, mod, file, path.dirname(file));
       return mod.exports;
     };
-    return { ctx, load };
+    // (4) the environment the repository's test configuration declares, as lane B installs it before the side's load
+    // both sides under one kind, the head's (the reading of the candidate's file, as lane B names both sides by the head)
+    const loadEntry = (file) => { try { world.environment(files.candidate); } catch { /* no reading: the plain sandbox */ } return load(file); };
+    return { ctx, load: loadEntry };
   };
   const timed =async (ctx, fn) => { // a synchronous call under the context's watchdog, an awaited one under a wall bound
     ctx.__routeCall = fn;
@@ -79,9 +82,30 @@ if (opt('--one', null)) {
     let unit = row;
     const held = (u) => inventory.parent.has(u) && inventory.candidate.has(u);
     if (!held(unit) && unit.includes('.')) { const at = unit.lastIndexOf('.'), g = `${unit.slice(0, at)}.get_${unit.slice(at + 1)}`; if (held(g)) unit = g; }
-    if (!held(unit)) { out.push({ row, skipped: 'not a unit of both sides (a new unit, a callback, a member of a literal, the module unit)' }); continue; }
+    // (3) the module unit: its route is the load itself, both sides on the same draw, their exports and the requests the
+    // load made of lane B's world compared
+    if (row === '(module)') {
+      const obs = {};
+      for (const side of ['parent', 'candidate']) {
+        const env = new Environment(SEED * 7919); let ex;
+        try { ex = plainLoader(env, findRoot(files[side])).load(files[side]); } catch (e) { obs[side] = { harness: `load: ${String(e.message).slice(0, 120)}` }; continue; }
+        await new Promise((r) => setImmediate(r));
+        const { __lean_units, ...exported } = ex ?? {};
+        obs[side] = { exports: render(exported), requests: (env.trace ?? []).map((t) => [t.op, t.path, render(t.args ?? null)]) };
+      }
+      if (obs.parent?.harness || obs.candidate?.harness) { out.push({ row, skipped: `the module's load: ${obs.parent?.harness ?? obs.candidate?.harness}` }); continue; }
+      out.push({ row, unit: row, driven: 1, ...(JSON.stringify(obs.parent) !== JSON.stringify(obs.candidate) ? { differs: { input: 'the load', parent: obs.parent, candidate: obs.candidate } } : {}) });
+      continue;
+    }
+    // (2) a callback unit through its enclosing exported function (`outer/xs.map()#0` through `outer`)
+    if (!held(unit) || inventory.candidate.get(unit)?.form === 'callback') {
+      const encl = unit.includes('/') ? unit.slice(0, unit.indexOf('/')) : null;
+      if (encl && held(encl) && !inventory.candidate.get(encl)?.form) { unit = encl; }
+      else { out.push({ row, skipped: !held(unit) ? 'not a unit of both sides (a new unit, a callback, a member of a literal)' : 'a callback the source never calls (no enclosing function of its file hands it on): no route' }); continue; }
+    }
     const u = inventory.candidate.get(unit);
-    if (u.form === 'callback' || (!u.cls && unit.includes('.'))) { out.push({ row, skipped: `a ${u.form ?? 'literal member'} unit: no call route of its own` }); continue; }
+    // (1) a member of an exported object literal: called through the object, `this` the object
+    const literal = !u.cls && unit.includes('.') ? unit.slice(0, unit.lastIndexOf('.')) : null;
     let plan; try { plan = inputPlan(files.parent, files.candidate, unit, { project, seed: SEED }); } catch (e) { out.push({ row, skipped: `spec: ${String(e.message).slice(0, 120)}` }); continue; }
     const { spec } = plan;
     let ctorSpec = null; if (spec.isMethod) { try { ctorSpec = specOf(files.candidate, `${spec.className}.constructor`, { project }); } catch { ctorSpec = null; } }
@@ -101,7 +125,8 @@ if (opt('--one', null)) {
           const args = side === 'parent' && plan.signature?.total ? mappedArgs(plan.signature, args0, parentDraws(plan.signature, SEED, i, env)) : args0;
           const member = spec.member ?? unit.split('.').pop();
           let call, inst = null, built = null;
-          if (!spec.isMethod) { const f = units[unit] ?? ex[unit]; call = () => (spec.thisParam ? f.call(args[0], ...args.slice(1)) : f(...args)); }
+          if (literal) { const o = literal.split('.').reduce((v, k) => (v == null ? v : v[k]), ex), m = unit.slice(literal.length + 1); call = () => o[m](...args); }
+          else if (!spec.isMethod) { const f = units[unit] ?? ex[unit]; call = () => (spec.thisParam ? f.call(args[0], ...args.slice(1)) : f(...args)); }
           else {
             const Cls = units[spec.className] ?? ex[spec.className];
             if (member === 'constructor') call = () => { inst = Reflect.construct(Cls, args); return inst; };
@@ -126,7 +151,7 @@ if (opt('--one', null)) {
     }
     const ctorRow = `${spec.className}.constructor`;
     if (constructorInputs && exp.b?.[ctorRow] === 'PASS-bounded' && !differs) differs = { input: `${constructorInputs} input(s)`, parent: `the instances ${ctorRow} built differ`, candidate: `while the row ${ctorRow} is PASS-bounded` };
-    out.push({ row, unit, driven, ...(constructorInputs ? { constructorInputs } : {}), ...(differs ? { differs } : {}), ...(undriven && !driven ? { skipped: `no input driven: input ${undriven.input}: ${undriven.why}` } : {}) });
+    out.push({ row, unit, ...(unit !== row ? { through: unit } : {}), driven, ...(constructorInputs ? { constructorInputs } : {}), ...(differs ? { differs } : {}), ...(undriven && !driven ? { skipped: `no input driven: input ${undriven.input}: ${undriven.why}` } : {}) });
   }
   process.stdout.write(JSON.stringify(out) + '\n');
   process.exit(0);
