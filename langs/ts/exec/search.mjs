@@ -1121,6 +1121,10 @@ export function kindMeetOf(v, tag) {
   return { a: undefined, at: String(v.__fakePath), bs: [], kind: tag };
 }
 // the world's answer a kind meet sets (fake.mjs kindSet: `rec`, `items`; the menu's own values for the rest)
+// a record or a list the world now answers holds members its own run reads first (a kind test or an equality on an
+// element, the next conjunct of a filter): such a change is climbed once, whatever it reached, as an own-methods
+// instance is (searchInputs `climb`; REPEAT_CLIMBS bounds the idle ones)
+const KIND_CLIMBS = new Set(['object', 'list']);
 export const KIND_SETS = { object: 'rec', list: 'items', string: 'lit:"lean"', number: 'num:1', boolean: 'true', undefined: 'undefined' };
 export function meetPairOf(held, v) {
   if (held && held.none) return null; // (q-unreached, design/keyed-reads.md) a keyed read of no table
@@ -1239,7 +1243,7 @@ function worldMeetRead(leaves, meets, varied = new Set(), parsed = null) {
   const refTo = (p, r) => { if (varied.has(p) && p !== r && !out.some((c) => c.at[1] === p && c.value === `ref:${r}`)) out.push({ at: ['world', p], op: 'world-kind', value: `ref:${r}`, tier: MEET_TIER + 1, meet: true }); };
   for (const m of meets) if (m.refs) { for (const e of m.into) refTo(e, m.ref); for (const r of m.refs) refTo(m.at, r); }
   // (lane m-hard-ask-typeof-kind) a read a kind test met: the world's answer there of the kind the test names
-  if (!broken('typeof-kind-meets')) for (const m of meets) if (m.kind && typeof m.at === 'string' && varied.has(m.at) && KIND_SETS[m.kind] !== undefined && !out.some((c) => c.at[1] === m.at && c.value === KIND_SETS[m.kind])) out.push({ at: ['world', m.at], op: 'world-kind', value: KIND_SETS[m.kind], tier: MEET_TIER + 1, meet: true });
+  if (!broken('typeof-kind-meets')) for (const m of meets) if (m.kind && typeof m.at === 'string' && varied.has(m.at) && KIND_SETS[m.kind] !== undefined && !out.some((c) => c.at[1] === m.at && c.value === KIND_SETS[m.kind])) out.push({ at: ['world', m.at], op: 'world-kind', value: KIND_SETS[m.kind], tier: MEET_TIER + 1, meet: true, ...(KIND_CLIMBS.has(m.kind) ? { climb: true } : {}) });
   const parsedAt = parsed?.keys?.length && parsed.strings?.length && !broken('hs-member-search-parsed-world') ? new Set(parsed.keys) : null;
   for (const { path: p, keys, value } of leaves) {
     const untyped = !keys.length && varied.has(p);
@@ -1272,7 +1276,7 @@ function worldListRead(lists, meets, pool, defs) {
     for (const v of vals) for (const n of [1, 2]) out.push({ at: ['world', p, ...keys], op: 'world', value: Array(n).fill(v), tier: MEET_TIER + 1, meet: true });
     // (lane m-hard-ask-typeof-kind) an empty list the untyped menu answered: one element that is an answer of the world
     // (fake.mjs kindSet `items`), so a test the unit makes of its elements (a kind test, a member read) is met in turn
-    if (!xs.length && any && !keys.length && !broken('typeof-kind-meets')) out.push({ at: ['world', p], op: 'world-kind', value: 'items', tier: MEET_TIER + 1, meet: true });
+    if (!xs.length && any && !keys.length && !broken('typeof-kind-meets')) out.push({ at: ['world', p], op: 'world-kind', value: 'items', tier: MEET_TIER + 1, meet: true, climb: true });
   }
   return out;
 }
