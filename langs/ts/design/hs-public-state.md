@@ -52,3 +52,6 @@ On an odd draw, the receiver answers a read of an open field from its spec, as i
 An open field that the world answers is a request on the trace, like any field of a plain receiver. So a change in how
 many times a method reads such a field also shows as a difference, as `push_apply_refused` `Bag.addAll` states for the
 plain receiver.
+
+What this leaves unseen: a method that depends on an open field with no type to read (typed any) is still read on
+the constructor's state only, as before this lane.
