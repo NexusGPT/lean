@@ -58,8 +58,10 @@ const RESULT = {
   returns_class_instance: ['class A { v = 1 } return new A();', 'class A { v = 2 } return new A();', W],
   returns_instance_method: ['class A { m() { return 1; } } return new A();', 'class A { m() { return 2; } } return new A();', P], // the method is never called: the reach rule's (no input completes the line), not the render's
   returns_symbol: ["return Symbol('a');", "return Symbol('b');", W],
-  returns_generator: ['function* g() { yield 1; } return g();', 'function* g() { yield 2; } return g();', A, /iterator/],
-  returns_iterator: ['return [1][Symbol.iterator]();', 'return [2][Symbol.iterator]();', A, /iterator/],
+  // (lane m-merge-lean-render-whole) was ASK naming iterator: an iterator is now read by the steps lean takes (a drive's,
+  // a program's commands, and at a program's end on to its end, both sides alike), and these yield 1 against 2
+  returns_generator: ['function* g() { yield 1; } return g();', 'function* g() { yield 2; } return g();', W],
+  returns_iterator: ['return [1][Symbol.iterator]();', 'return [2][Symbol.iterator]();', W],
   returns_weakref: ['return new WeakRef({ a: 1 });', 'return new WeakRef({ a: 2 });', A, /WeakRef/],
   returns_proxy: ['return new Proxy({}, { get: () => 1 });', 'return new Proxy({}, { get: () => 2 });', W],
   returns_nan_vs_zero: ['return NaN;', 'return 0;', W],

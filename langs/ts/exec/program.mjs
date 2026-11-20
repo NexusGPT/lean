@@ -7,12 +7,15 @@
 // command runs on both sides and compares the two observations, and the first failing program is shrunk to a minimal
 // one. The certificate carries the program, the seed and the replay path, and the replay is run once more before the
 // WITNESS is reported. A clean run states the program and command counts (bound.environmentPrograms); never a proof.
-import { Environment, render, BudgetError, promiseName, openEscapes, closeEscapes, undecidedDrives, isTimeout } from './fake.mjs';
+import { Environment, render, renderStepped, noteUnreadable, BudgetError, promiseName, openEscapes, closeEscapes, undecidedDrives, isTimeout } from './fake.mjs';
+import { broken } from '../break.mjs';
 import { inputsFor } from './gen.mjs';
 import { ts, parseFile } from '../common.mjs';
 
 const fcPromise = import('../vendor/fast-check/lib/fast-check.js');
-const isGen = (v) => !!v && typeof v === 'object' && typeof v.next === 'function' && typeof v[Symbol.iterator] === 'function';
+// (lane m-merge-lean-render-whole) an async iterator too (an async generator): retained, its next() awaited as a command's
+// result is; LEAN_BREAK=render-stepped: a sync one only, as before
+const isGen = (v) => !!v && typeof v === 'object' && typeof v.next === 'function' && (typeof v[Symbol.iterator] === 'function' || (!broken('render-stepped') && typeof v[Symbol.asyncIterator] === 'function'));
 const retainable = (v) => typeof v === 'function' || isGen(v);
 const drain = async () => { await new Promise((r) => setImmediate(r)); await new Promise((r) => setImmediate(r)); }; // the shared event loop, twice: the continuations queued so far, and the ones they queue
 class Divergence extends Error { constructor(step, parent, candidate) { super(`divergence at ${step}`); this.step = step; this.parent = parent; this.candidate = candidate; } }
@@ -27,7 +30,7 @@ export async function runEnvironmentPrograms({ files, roots, spec, seed, ms, rt,
   const step = async (s, fn) => {
     const mark = s.env.trace.length; let outcome, named = null;
     openEscapes(s.env); // a command is an observation window: every function it shows is driven at its end (design/callbacks.md)
-    try { const thunk = fn(s); let v = rt.guardedCall(s.env, thunk, ms); named = promiseName(v); if (v && typeof v.then === 'function') v = await rt.awaitUnit(s.env, v, ms); outcome = { returned: render(v) }; if (named) outcome.promise = named; if (retainable(v)) { s.retained.push(v); outcome.retained = s.retained.length - 1; } }
+    try { const thunk = fn(s); let v = rt.guardedCall(s.env, thunk, ms); named = promiseName(v); if (v && typeof v.then === 'function') v = await rt.awaitUnit(s.env, v, ms); outcome = { returned: isGen(v) ? renderStepped(v) : render(v) }; if (named) outcome.promise = named; if (retainable(v)) { s.retained.push(v); outcome.retained = s.retained.length - 1; } }
     catch (e) { if (e instanceof BudgetError || isTimeout(e)) { closeEscapes(s.env); throw e; } outcome = { threw: render(e) }; if (named) outcome.promise = named; } // a returned world promise is named beside its settlement
     await new Promise((r) => setImmediate(r));
     const obs = { outcome, trace: s.env.trace.slice(mark), pending: s.env.pending.length };
@@ -41,7 +44,7 @@ export async function runEnvironmentPrograms({ files, roots, spec, seed, ms, rt,
   class Fire { constructor(j, idx) { this.j = j; this.idx = idx; } check(m) { return m.callables > 0; } async run(m, real) { const j = this.j % m.callables; await both(real, `fire(${j}, ${this.idx})`, (s) => { const { fn, path } = s.env.knownCallables[j]; const args = Array.from({ length: Math.min(fn.length, 2) }, (_, k) => s.env.fake(`${path}#fire${this.idx}.arg${k}`)); return () => fn(...args); }); sync(m, real); } toString() { return `fire(${this.j}, ${this.idx})`; } }
   class Tick { check(m) { return m.timers > 0; } async run(m, real) { const outs = []; for (const s of [real.parent, real.candidate]) { const mark = s.env.trace.length; await rt.runTimers(s.env, ms); outs.push({ trace: s.env.trace.slice(mark), pending: s.env.pending.length }); } if (JSON.stringify(outs[0]) !== JSON.stringify(outs[1])) throw new Divergence('tick', outs[0], outs[1]); sync(m, real); } toString() { return 'tick'; } }
   class Settle { check() { return true; } async run(m, real) { const sides = [real.parent, real.candidate]; const marks = sides.map((s) => s.env.trace.length); await drain(); const outs = sides.map((s, k) => ({ trace: s.env.trace.slice(marks[k]), pending: s.env.pending.length })); if (JSON.stringify(outs[0]) !== JSON.stringify(outs[1])) throw new Divergence('settle', outs[0], outs[1]); sync(m, real); } toString() { return 'settle'; } } // one drain of the shared loop, both marks taken before it: a drain is never one side's window
-  class Next { constructor(i, kind, v) { this.i = i; this.kind = kind; this.v = v; } check(m) { return m.generators.length > 0; } async run(m, real) { const i = m.generators[this.i % m.generators.length]; await both(real, `${this.kind}(${i}, ${this.v})`, (s) => { const g = s.retained[i]; return () => (this.kind === 'throw' ? g.throw(new Error(`thrown ${this.v}`)) : this.kind === 'return' ? g.return(this.v) : g.next(this.v)); }); sync(m, real); } toString() { return `${this.kind}(${this.i}, ${this.v})`; } }
+  class Next { constructor(i, kind, v) { this.i = i; this.kind = kind; this.v = v; } check(m) { return m.generators.length > 0; } async run(m, real) { const i = m.generators[this.i % m.generators.length]; const [p] = await both(real, `${this.kind}(${i}, ${this.v})`, (s) => { const g = s.retained[i]; return () => (this.kind === 'throw' ? g.throw(new Error(`thrown ${this.v}`)) : this.kind === 'return' ? g.return(this.v) : g.next(this.v)); }); if (p?.outcome && (Object.hasOwn(p.outcome, 'threw') || p.outcome.returned?.done === true)) (real.parent.doneGens ??= new Set()).add(i); sync(m, real); } toString() { return `${this.kind}(${this.i}, ${this.v})`; } }
   const arbs = [
     fc.nat({ max: 60 }).map((idx) => new Call(idx)),
     fc.tuple(fc.nat({ max: 7 }), fc.nat({ max: 60 })).map(([i, idx]) => new Invoke(i, idx)),
@@ -51,7 +54,25 @@ export async function runEnvironmentPrograms({ files, roots, spec, seed, ms, rt,
     fc.tuple(fc.nat({ max: 7 }), fc.constantFrom('next', 'throw', 'return'), fc.nat({ max: 9 })).map(([i, k, v]) => new Next(i, k, v)),
   ];
   const setup = async () => { const real = { parent: mount('parent'), candidate: mount('candidate') }; await startFrom([real.parent, real.candidate]); return { model: { retained: 0, callables: 0, timers: 0, generators: [], functions: [] }, real }; };
-  const propertyWith = (replayPath) => fc.asyncProperty(fc.commands(arbs, replayPath ? { maxCommands, replayPath } : { maxCommands }), async (cmds) => { await fc.asyncModelRun(setup, cmds); });
+  // (lane m-merge-lean-render-whole) when a program ends, lean holds the iterators its commands retained and nothing else
+  // does: each one no command ran to its end is stepped on, on both sides alike, up to DRAIN_STEPS; a step that differs
+  // is a divergence (the program's witness), and one still not done keeps the mark: what it yields after is unread
+  const DRAIN_STEPS = 8;
+  const drainRetained = async (real) => {
+    for (let i = 0; i < real.parent.retained.length; i++) {
+      const gp = real.parent.retained[i], gc = real.candidate.retained[i];
+      if (!isGen(gp) || real.parent.doneGens?.has(i)) continue;
+      let done = false;
+      for (let k = 0; k < DRAIN_STEPS && !done; k++) {
+        const one = async (s, g) => { let r; try { r = rt.guardedCall(s.env, () => g.next(), ms); if (r && typeof r.then === 'function') r = await rt.awaitUnit(s.env, r, ms); return { r, shown: { returned: render(r) } }; } catch (e) { if (e instanceof BudgetError || isTimeout(e)) throw e; return { r: { done: true }, shown: { threw: render(e) } }; } };
+        const p = await one(real.parent, gp), c = isGen(gc) ? await one(real.candidate, gc) : { r: { done: true }, shown: { returned: null } };
+        if (JSON.stringify(p.shown) !== JSON.stringify(c.shown)) throw new Divergence(`drain(${i}, ${k})`, p.shown, c.shown);
+        done = !p.r || p.r.done === true;
+      }
+      if (!done) noteUnreadable('an iterator not done at the bound');
+    }
+  };
+  const propertyWith = (replayPath) => fc.asyncProperty(fc.commands(arbs, replayPath ? { maxCommands, replayPath } : { maxCommands }), async (cmds) => { let real = null; await fc.asyncModelRun(async () => { const s = await setup(); real = s.real; return s; }, cmds); if (real && !broken('render-stepped')) await drainRetained(real); }); // (lane m-merge-lean-render-whole) a retained iterator no command ran to its end is read on (drainRetained)
   const property = propertyWith(null);
   let r;
   try { r = await fc.check(property, { seed, numRuns: runs }); }

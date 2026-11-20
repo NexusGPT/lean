@@ -1070,6 +1070,18 @@ export const resetUnreadable = () => unreadableSeen.clear();
 export const unreadableKinds = () => [...unreadableSeen].sort();
 const renderTotal = () => !broken('render-total');
 const unreadable = (kind, extra = {}) => { unreadableSeen.add(kind); return { $unreadable: kind, ...extra }; };
+export const noteUnreadable = (kind) => { unreadableSeen.add(kind); }; // a kind met outside a rendering (run.mjs driveCall)
+// (lane m-merge-lean-render-whole) three of those kinds read whole, each by a rule of its value kind and its own switch:
+// - a property whose getter throws (render-getter-throws): the throw is the property's value, `{ $throws: <thrown> }`
+// - a record whose tag is only its own label (render-tagged-plain): an own Symbol.toStringTag data property and a
+//   realm's Object.prototype (or none) as its prototype, as the JSON namespace: no internal slots, its properties and
+//   `$tag` are all of it
+// - an iterator lean itself steps (render-stepped): a drive's returned iterator (run.mjs driveCall), a command's
+//   retained one (program.mjs): its steps are its reading, so it is `{ $iterator: <kind> }` beside them; one not done
+//   when its steps end keeps the mark ('an iterator not done at the bound'), since what it yields after is unread
+let stepped = null; // the iterator renderStepped renders
+export function renderStepped(v) { if (broken('render-stepped')) return render(v); stepped = v; try { return render(v); } finally { stepped = null; } }
+const labelOnly = (v) => { try { const d = Object.getOwnPropertyDescriptor(v, Symbol.toStringTag), p = Object.getPrototypeOf(v); return !!d && 'value' in d && typeof d.value === 'string' && (p === null || Object.getPrototypeOf(p) === null); } catch { return false; } };
 const builtinPrototype = (p) => { try { const d = Object.getOwnPropertyDescriptor(p, 'constructor'); return !!d && typeof d.value === 'function' && /\{\s*\[native code\]\s*\}$/.test(Function.prototype.toString.call(d.value)); } catch { return true; } };
 const symbolKey = (k) => (Symbol.keyFor(k) !== undefined ? `@@for:${Symbol.keyFor(k)}` : `@@${k.description ?? ''}`);
 export function render(v, depth = 0, seen = new Set(), share = null) {
@@ -1178,7 +1190,8 @@ function renderBody(v, depth, seen, share) {
   if (Array.isArray(v)) return v.map((x) => render(x, depth + 1, seen, share));
   const tag = (() => { try { return Object.prototype.toString.call(v); } catch { return ''; } })();
   if (tag === '[object ArrayBuffer]' || tag === '[object SharedArrayBuffer]') { let bytes = null, all = null; try { all = new Uint8Array(v); bytes = v.byteLength <= 4096 ? Array.from(all) : null; } catch { bytes = null; } const shown = !renderTotal() ? {} : bytes ? { $buffer: tag.slice(8, -1), bytes } : all ? { $buffer: tag.slice(8, -1), length: v.byteLength, sha256: createHash('sha256').update(all).digest('hex') } : unreadable(tag.slice(8, -1)); return kindOf(shown, { kind: 'buffer', name: tag.slice(8, -1), length: v.byteLength, bytes }); } // (render-total) its bytes are its content: shown, by hash past 4096
-  if (BEHAVIOURAL) for (const r of behavioural.RENDERERS) { const out = r(v, (x) => render(x, depth + 1, seen, share)); if (out !== undefined) return out; } // a platform object whose state is in internal slots (a URL, a Headers, a Response): rendered by that state, never as `{}`
+  // (lane m-merge-lean-render-whole) the table reads in every fakes mode: under the recording proxy a URL was the mark
+  if (BEHAVIOURAL || (renderTotal() && !broken('render-platform-slots'))) for (const r of behavioural.RENDERERS) { const out = r(v, (x) => render(x, depth + 1, seen, share)); if (out !== undefined) return out; } // a platform object whose state is in internal slots (a URL, a Headers, a Response): rendered by that state, never as `{}`
   if (renderTotal() && tag === '[object RegExp]') { let text = null; try { text = RegExp.prototype.toString.call(v); } catch { return unreadable('RegExp'); } return { $regex: text, ...(roundTrip() && v.lastIndex ? { lastIndex: v.lastIndex } : {}) }; } // (render-total) by its tag: a literal of the unit's realm fails `instanceof RegExp` (the form below), and was `{}`
   if (v instanceof Date) return { $date: Number.isNaN(v.getTime()) ? 'invalid' : v.toISOString() };
   if (v instanceof Map) return { $map: [...v.entries()].map(([k, x]) => [render(k, depth + 1, seen, share), render(x, depth + 1, seen, share)]) };
@@ -1195,7 +1208,7 @@ function renderBody(v, depth, seen, share) {
       if (typeof k === 'string' && Object.prototype.propertyIsEnumerable.call(v, k)) continue;
       let d = null; try { d = Object.getOwnPropertyDescriptor(v, k); } catch { d = null; }
       if (!d) continue;
-      let x; try { x = 'value' in d ? render(d.value, depth + 1, seen, share) : d.get ? render(d.get.call(v), depth + 1, seen, share) : { $undefined: true }; } catch { x = unreadable('a property whose getter throws'); }
+      let x; try { if ('value' in d || !d.get) x = 'value' in d ? render(d.value, depth + 1, seen, share) : { $undefined: true }; else { let got, threw = null; try { got = d.get.call(v); } catch (e) { threw = { e }; } x = !threw ? render(got, depth + 1, seen, share) : broken('render-getter-throws') ? unreadable('a property whose getter throws') : { $throws: render(threw.e, depth + 1, seen, share) }; } } catch { x = unreadable('a property whose getter throws'); }
       if (typeof k === 'symbol') symbols[symbolKey(k)] = x; else hidden[k] = x;
     }
     if (Object.keys(hidden).length) out.$hidden = Object.fromEntries(Object.keys(hidden).sort().map((k) => [k, hidden[k]]));
@@ -1222,6 +1235,7 @@ function renderBody(v, depth, seen, share) {
   if (broken('value-kind-form')) return out;
   try {
     if (ArrayBuffer.isView(v) && !/DataView/.test(tag) && v.length <= 1000) { const own = Object.getPrototypeOf(v)?.constructor?.name; return kindOf(out, { kind: 'typed', name: tag.slice(8, -1), values: Array.from(v, (x) => render(x, depth + 1, seen, share)), ...(roundTrip() && typeof own === 'string' && own && own !== tag.slice(8, -1) ? { from: own } : {}) }); } // (lane r3-roundtrip) `from`: a subclass of the typed array (a Buffer), made by its own `from`
+    if (v === stepped && renderTotal()) return kindOf({ ...out, $iterator: tag.slice(8, -1) || 'iterator' }, { kind: 'iterator' }); // (render-stepped) its steps read it
     if (typeof dataAt(v, 'next') === 'function' && typeof dataAt(v, Symbol.iterator) === 'function') return kindOf(renderTotal() ? { ...out, ...unreadable('an iterator (reading it would advance it)') } : out, { kind: 'iterator' }); // read through descriptors: no getter of the program runs
     const proto = Object.getPrototypeOf(v);
     // (lane r3-roundtrip, design/value-round-trip.md) the prototype is part of the value: an object of no prototype is
@@ -1229,7 +1243,7 @@ function renderBody(v, depth, seen, share) {
     // a WeakMap) is restated by its constructor where one call does (a box by its primitive, a view by its bytes) and has
     // no source otherwise, never `{}`. LEAN_BREAK=value-round-trip: the plain form, as before
     if (roundTrip() && proto === null) return kindOf(out, { kind: 'no-prototype' });
-    if (roundTrip() && tag !== '[object Object]' && tag !== '[object Arguments]') { const sk = slotsKind(v, tag.slice(8, -1), depth, seen, share); if (!renderTotal() || tag === '[object Module]') return kindOf(out, sk); return kindOf(sk.kind === 'box' ? { ...out, $box: sk.value } : sk.kind === 'view' ? { ...out, $view: sk.bytes } : { ...out, ...unreadable(sk.name) }, sk); } // (render-total) a box by its primitive, a view by its bytes, a module namespace by its exports (its fields); any other kind of slots: a mark
+    if (roundTrip() && tag !== '[object Object]' && tag !== '[object Arguments]') { const sk = slotsKind(v, tag.slice(8, -1), depth, seen, share); if (!renderTotal() || tag === '[object Module]') return kindOf(out, sk); return kindOf(sk.kind === 'box' ? { ...out, $box: sk.value } : sk.kind === 'view' ? { ...out, $view: sk.bytes } : labelOnly(v) && !broken('render-tagged-plain') ? { ...out, $tag: sk.name } : { ...out, ...unreadable(sk.name) }, sk); } // (render-total) a box by its primitive, a view by its bytes, a module namespace by its exports (its fields); any other kind of slots: a mark
     if (proto && Object.getPrototypeOf(proto) !== null && typeof proto.constructor === 'function' && proto.constructor.name) return kindOf(out, { kind: 'instance', name: proto.constructor.name, ctor: proto.constructor });
   } catch { /* a value whose reading throws keeps its plain form */ }
   return out;

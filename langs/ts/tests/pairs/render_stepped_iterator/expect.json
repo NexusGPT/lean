@@ -1,0 +1,8 @@
+{
+ "why": "(lane m-merge-lean-render-whole, red first) an iterator a drive returns (an async or a sync generator): lean made the call, nothing else holds the result, and the drive steps it (run.mjs driveCall, DRIVE_STEPS): the steps are its reading. On 95112e1c3c the drive's returned value is rendered before the steps, as the mark, so every unit asks; rendered as { $iterator: <kind> } with its steps, changed yields (streamOf, countOf) are a WITNESS and the same yields written another way (streamSame) are PASS-bounded. An iterator not done when its steps end keeps the mark (longStream, longCount: their sides differ at the tenth yield only): ASK, never a same over what is unread. LEAN_BREAK=render-stepped: the mark, as before",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": { "streamOf": "WITNESS", "streamSame": "PASS-bounded", "countOf": "WITNESS", "longStream": "ASK", "longCount": "ASK" },
+ "break": [ { "mechanism": "render-stepped", "b": { "streamOf": "WITNESS", "streamSame": "ASK", "countOf": "WITNESS", "longStream": "ASK", "longCount": "ASK" } } ]
+}

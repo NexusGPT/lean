@@ -1,0 +1,8 @@
+{
+ "why": "(lane m-merge-lean-render-whole, red first) a property whose getter throws: the throw is the property's value (what the error is and its message). On 95112e1c3c it is the mark { $unreadable: 'a property whose getter throws' }, so both units ask; rendered as { $throws: <the thrown value> }, a changed message (guarded) is a WITNESS and the same message built another way (guardedSame) is PASS-bounded. LEAN_BREAK=render-getter-throws: the mark, as before",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": { "guarded": "WITNESS", "guardedSame": "PASS-bounded" },
+ "break": [ { "mechanism": "render-getter-throws", "b": { "guarded": "ASK", "guardedSame": "ASK" } } ]
+}
