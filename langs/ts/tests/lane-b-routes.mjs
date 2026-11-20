@@ -25,7 +25,7 @@ const pairsDir = path.join(here, 'pairs');
 const argv = process.argv.slice(2);
 const opt = (k, d) => (argv.includes(k) ? argv[argv.indexOf(k) + 1] : d);
 const N = Number(opt('--n', 30)), SEED = 1, MS = 2000;
-const pairFile = (d, side) => (fs.existsSync(path.join(d, side + '.tsx')) ? path.join(d, side + '.tsx') : path.join(d, side + '.ts'));
+const pairFile = (d, side) => { for (const e of ['.tsx', '.ts', '.jsx', '.js', '.mjs']) if (fs.existsSync(path.join(d, side + e))) return path.join(d, side + e); return path.join(d, side + '.ts'); }; // a pair of JavaScript sides is a pair too (lane B reads .js)
 
 if (opt('--one', null)) {
   globalThis.__leanLateHooks = true; // run.mjs ends the process on an error that escapes a unit outside its runs: here such an error is the side's
@@ -33,7 +33,9 @@ if (opt('--one', null)) {
   const { sandbox, inputPlan, findRoot } = await import('../exec/run.mjs');
   const { Environment, render } = await import('../exec/fake.mjs');
   const { specOf, argsFor } = await import('../exec/spec.mjs');
-  const { inputsFor } = await import('../exec/gen.mjs');
+  const { inputsFor, mappedArgs, parentDraws } = await import('../exec/gen.mjs');
+  const { repositoryModule } = await import('../exec/repo-map.mjs');
+  const { environmentOf } = await import('../exec/environment.mjs');
   const { ts, topLevelFunctions, fileClassFieldsDefine } = await import('../common.mjs');
   const d = opt('--one'), exp = JSON.parse(fs.readFileSync(path.join(d, 'expect.json'), 'utf8'));
   const files = { parent: pairFile(d, 'parent'), candidate: pairFile(d, 'candidate') };
@@ -57,7 +59,10 @@ if (opt('--one', null)) {
       const names = []; for (const st of ts.createSourceFile(file, src, ts.ScriptTarget.Latest).statements) if ((ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st)) && st.name) names.push(st.name.text);
       const shim = `\n;module.exports.__lean_units = { ${names.map((n) => `${JSON.stringify(n)}: (typeof ${n} === 'undefined' ? undefined : ${n})`).join(', ')} };`;
       const mod = { exports: {} }; cache.set(file, mod);
-      const req = (s) => { if (s.startsWith('.')) { const r = resolve(file, s); if (r && r.startsWith(root) && !r.endsWith('.json')) return load(r); } if (s === 'react') return world.react; if (s === 'react/jsx-runtime' || s === 'react/jsx-dev-runtime') return world.jsxRuntime; return env.module(s); };
+      // a non-relative import: the repository's own map, as lane B's loader reads it (run.mjs: repositoryModule over the
+      // environment's reading), to a file of the tree; else lane B's fake of that name
+      const mapped = (s) => { if (s.startsWith('.')) return null; let reading = null; try { reading = environmentOf(file); } catch { reading = null; } let m = null; try { m = repositoryModule(file, s, (f) => !!f && f.startsWith(root), reading); } catch { m = null; } return m?.file && m.file.startsWith(root) && !/\.d\.[mc]?ts$/.test(m.file) && !m.file.endsWith('.json') ? m.file : null; };
+      const req = (s) => { if (s.startsWith('.')) { const r = resolve(file, s); if (r && r.startsWith(root) && !r.endsWith('.json')) return load(r); } if (s === 'react') return world.react; if (s === 'react/jsx-runtime' || s === 'react/jsx-dev-runtime') return world.jsxRuntime; const m = mapped(s); if (m) { try { return load(m); } catch { cache.delete(m); } } return env.module(s); }; // a mapped module whose top level cannot run here is the environment's module, as lane B's loadOrEnvironment reads it
       vm.compileFunction(js + shim, ['exports', 'require', 'module', '__filename', '__dirname'], { parsingContext: ctx, filename: file }).call(mod.exports, mod.exports, req, mod, file, path.dirname(file));
       return mod.exports;
     };
@@ -91,7 +96,9 @@ if (opt('--one', null)) {
         await new Promise((r) => setImmediate(r));
         const units = ex.__lean_units ?? {};
         try {
-          const inputs = plan.draw(i, env), args = argsFor(spec, inputs);
+          const inputs = plan.draw(i, env), args0 = argsFor(spec, inputs);
+          // the parent of a changed signature takes lane B's paired arguments (run.mjs: mappedArgs over parentDraws)
+          const args = side === 'parent' && plan.signature?.total ? mappedArgs(plan.signature, args0, parentDraws(plan.signature, SEED, i, env)) : args0;
           const member = spec.member ?? unit.split('.').pop();
           let call, inst = null, built = null;
           if (!spec.isMethod) { const f = units[unit] ?? ex[unit]; call = () => (spec.thisParam ? f.call(args[0], ...args.slice(1)) : f(...args)); }
