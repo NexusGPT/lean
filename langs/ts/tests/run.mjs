@@ -110,12 +110,32 @@ const pairsDir = path.join(here, 'pairs');
 const huntA = new Map(); // pair name -> lane A's reading of each lemma, for the proof-hunt step
 const onlyPairs = process.env.LEAN_PAIRS ? new Set(process.env.LEAN_PAIRS.split(',').map((x) => x.trim()).filter(Boolean)) : null;
 const pairNames = fs.existsSync(pairsDir) ? fs.readdirSync(pairsDir).sort().filter((n) => !onlyPairs || onlyPairs.has(n)) : [];
+// (lane m-hard-ask-component-setting) the variables a pair's pull-request read links (expect.json pr.link, e.g.
+// LEAN_COMPONENT_MODULES) that are unset or name no folder: the whole suite names each once in a red `setup` row, and
+// those pairs skip their `pr link` row (LEAN_UNLINKED_NAMED, set by the suite for its pair children); a `--pair` run of
+// one such pair keeps its own red `pr link` row
+const unsetLinks = (exp) => Object.values(exp?.pr?.link ?? {}).filter((v) => !process.env[v] || !fs.existsSync(process.env[v]));
+let unlinkedNamed = process.env.LEAN_UNLINKED_NAMED === '1';
+// the setup rows: one red row per unset link variable, naming the pairs whose pull-request rows it keeps from running
+function setupRowsOf(names) {
+  const by = new Map();
+  for (const name of names) { let exp = null; try { exp = JSON.parse(fs.readFileSync(path.join(pairsDir, name, 'expect.json'), 'utf8')); } catch { continue; } for (const v of unsetLinks(exp)) by.set(v, [...(by.get(v) ?? []), name]); }
+  return [...by].map(([v, ns]) => row('setup', v, `the ${ns.length} pair(s) that link it are read as pull requests`, false, `${v} is unset or names no folder: their pr rows are not run: ${ns.join(', ')}`));
+}
+// --list: the setup rows, printed as the table prints a row, without running any pair or section; exit 0
+if (process.argv.includes('--list')) {
+  const rs = setupRowsOf(pairNames);
+  for (const r of rs) console.log(`| ${r.kind} | ${r.name} | ${r.check} | ${r.ok ? 'PASS' : 'FAIL'} | | ${r.detail}`);
+  console.log(`| LIST | ${pairNames.length} pair(s), ${rs.length} setup row(s), nothing run |`);
+  process.exit(0);
+}
 async function runPairStep(name, add = addChildRow) { // add: where its rows go (a `--pair` child's rows, or the pairs section when the pairs run in this process)
   const d = path.join(pairsDir, name);
   const exp = JSON.parse(fs.readFileSync(path.join(d, 'expect.json'), 'utf8'));
   const tmpd = path.join(tmp, `pair_${name}`); fs.mkdirSync(tmpd, { recursive: true });
   // the pair read as a pull request (tests/pr-pair.mjs): the rows and directive records pr.mjs gives between its two commits
-  if (exp.pr) {
+  if (exp.pr && unlinkedNamed && unsetLinks(exp).length) { if (exp.prOnly) return; } // named once by the suite's `setup` row
+  else if (exp.pr) {
     const { prPair } = await import('./pr-pair.mjs');
     for (const r of await prPair(d, { tmp: tmpd })) add('pair', name, r.check, r.ok, r.detail);
     if (exp.prOnly) return;
@@ -669,9 +689,10 @@ async function changedOnly(add) {
 }
 
 // ----- pairs: one child per pair on the pool, the rows replayed in pair order -----
-const spawnPair = (args, onSpawn) => new Promise((resolve) => { const c = spawn(process.execPath, args, { cwd: root, stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, LEAN_PAIRS: '' } }); if (c.pid !== undefined) onSpawn(c.pid); c.on('close', (code, signal) => resolve({ code, signal })); c.on('error', () => resolve({ code: null, signal: 'spawn-error' })); });
+const spawnPair = (args, onSpawn) => new Promise((resolve) => { const c = spawn(process.execPath, args, { cwd: root, stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, LEAN_PAIRS: '', ...(unlinkedNamed ? { LEAN_UNLINKED_NAMED: '1' } : {}) } }); if (c.pid !== undefined) onSpawn(c.pid); c.on('close', (code, signal) => resolve({ code, signal })); c.on('error', () => resolve({ code: null, signal: 'spawn-error' })); });
 async function pairs(add) {
   try {
+    { const rs = setupRowsOf(pairNames); for (const r of rs) add(r.kind, r.name, r.check, r.ok, r.detail); unlinkedNamed = rs.length > 0; }
     if (JOBS > 1 && pairNames.length > 1) {
       await Promise.all(pairNames.map((name) => { const result = path.join(tmp, `pair_${name}.result.json`); fs.rmSync(result, { force: true }); const job = pool.job(`pairs/${name}`, { group: 'pairs' }); return job.slots(job.weight, () => spawnPair([fileURLToPath(import.meta.url), '--pair', name, '--result', result, '--tmp', tmp], job.onSpawn)); }));
       for (const name of pairNames) {
@@ -926,6 +947,8 @@ async function adviceLabels(add) {
     // a module literal's member is named by the path code reaches it by; a same-named class keeps its own units (design/exported-units.md)
     ['unit-listing', scriptRow('runtime', 'unit-listing', 'a class and an exports-property literal sharing a name list two units, each refusal attributed to its own', [path.join(here, 'unit-listing.mjs')], lastLine)],
     // lane B's child reads the node_modules folders module resolution visits, a link out of the tree included (exec/run.mjs workerReads; design/microtask-worker.md)
+    // --list prints the setup rows without running a pair or a section: an unset link variable is one red row naming its pairs (tests/suite-list.mjs; lane m-hard-ask-component-setting)
+    ['suite-list', scriptRow('runtime', 'suite-list', 'run.mjs --list names an unset link variable once, with its pairs, and not when it names a folder', [path.join(here, 'suite-list.mjs')], lastLine)],
     ['linked-dependencies', scriptRow('runtime', 'linked-dependencies', 'a declaration behind a node_modules link out of the tree reaches the lane B child', [path.join(here, 'linked-dependencies.mjs')], lastLine)],
     // a finite exploration where every handler fire threw one same error on both sides is ASK naming it, never PASS-decided (exec/finite.mjs; design/microtask-worker.md)
     ['same-error', scriptRow('runtime', 'same-error', 'a component whose every handler threw the same sandbox error is ASK, not PASS-decided', [path.join(here, 'same-error.mjs')], lastLine)],
