@@ -336,6 +336,12 @@ export function worldLeavesOf(env, max = 400) {
     for (const k of Object.keys(v).slice(0, 24)) walk(p, [...keys, k], v[k], d + 1);
   };
   for (const [p, v] of env.cache) { if (typeof p !== 'string' || (p.startsWith('module:') && !p.includes('('))) continue; walk(p, [], v, 0); }
+  // (lane m-hard-ask-shape-gaps) a path the world answered with undefined (the untyped menu's undefined, a module cell no
+  // code has set) is a leaf too, after every other leaf so none of those is crowded out: a comparison of that read
+  // with a value the unit holds records a pair `{ a: undefined, bs: [value] }` (search.mjs meetPairOf), and without the
+  // leaf no answer takes the value (worldMeetChanges admits it only at a varied path, as for any untyped leaf).
+  // Only the answer itself, never an absent member inside a value. LEAN_BREAK=undefined-leaf: none, as before
+  if (!broken('undefined-leaf')) for (const [p, v] of env.cache) { if (out.length >= max) break; if (v === undefined && typeof p === 'string' && !(p.startsWith('module:') && !p.includes('('))) out.push({ path: p, keys: [], value: undefined }); }
   return out;
 }
 const isMapValue = (v) => { try { return Object.prototype.toString.call(v) === '[object Map]'; } catch { return false; } }; // a Map of any realm
