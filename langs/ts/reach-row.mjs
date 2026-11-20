@@ -19,7 +19,14 @@ export function reachOf(row, mapLine = null) {
   // (m-hard-ask) the statements an input completed, named as the ones not reached are (side, line through mapLine), capped
   // alike with a count of the rest. LEAN_BREAK=reach-completed: counts alone, as before
   const done = broken('reach-completed') || !Array.isArray(st.completed) ? null : st.completed.map((x) => ({ side: x.side, line: mapLine ? mapLine(x.side, x.line) : x.line }));
-  return { targets: Number(st.targets) || 0, reached: Number(st.reached) || 0, ...(done ? { completed: done.slice(0, LISTED) } : {}), ...(done && done.length > LISTED ? { moreCompleted: done.length - LISTED } : {}), ...(st.notReached ? { notReached: all.slice(0, LISTED) } : {}), ...(all.length > LISTED ? { moreNotReached: all.length - LISTED } : {}), ...(bound.unreached ? { noRun: true } : {}) };
+  // (lane m-reach-reach-agree, design/reach-agree.md) a changed statement that builds a function and completed, while no
+  // run called the function it built (exec/behaviour.mjs status 'built': its changed inner lines never ran), is no reached
+  // statement: the reach record took the building statement for the changed code. Each such statement leaves the count
+  // and is named among the ones not reached, by its first inner line. LEAN_BREAK=reach-built-inner: counted reached, as before
+  const built = broken('reach-built-inner') ? [] : (bound.behaviour?.statements ?? []).filter((x) => x && x.status === 'built');
+  const builtNot = built.map((x) => ({ side: x.side, line: mapLine ? mapLine(x.side, Array.isArray(x.inner) && x.inner.length ? (typeof x.inner[0] === 'object' ? x.inner[0].line : x.inner[0]) : x.line) : (Array.isArray(x.inner) && x.inner.length ? (typeof x.inner[0] === 'object' ? x.inner[0].line : x.inner[0]) : x.line), built: true }));
+  if (builtNot.length) all.push(...builtNot);
+  return { targets: Number(st.targets) || 0, reached: Math.max(0, (Number(st.reached) || 0) - builtNot.length), ...(builtNot.length ? { builtNotCalled: builtNot.length } : {}), ...(done ? { completed: done.slice(0, LISTED) } : {}), ...(done && done.length > LISTED ? { moreCompleted: done.length - LISTED } : {}), ...(st.notReached ? { notReached: all.slice(0, LISTED) } : {}), ...(all.length > LISTED ? { moreNotReached: all.length - LISTED } : {}), ...(bound.unreached ? (!broken('reach-norun-agree') && (Number(st.reached) || 0) > 0 ? { noRunDropped: `the changed statements' own probes completed ${Number(st.reached) || 0} of ${Number(st.targets) || 0} on an input; the exit record (no run ran the changed code) read the value sites' own evaluation (exec/run.mjs executedOf), which no run set: the probes are the record of the changed code` } : { noRun: true }) : {}) };
 }
 
 // reachRule(row, { component }): a PASS-bounded row whose reach record does not cover every changed statement is ASK
@@ -32,7 +39,19 @@ export function reachOf(row, mapLine = null) {
 // first form, hs-components-unreached): every PASS-bounded kept, the reach record kept.
 export function reachRule(row, { component = false } = {}) {
   const r = row.reach;
-  if (row.verdict !== 'PASS-bounded' || !r || broken('hs-reach-honest') || broken('hs-components-unreached')) return row;
+  if (broken('hs-reach-honest') || broken('hs-components-unreached')) return row;
+  // (lane m-reach-reach-agree) the exit record (bound.unreached, kept as noRun: no run, drawn or searched, ran the changed
+  // code) against a witness: the witness's two runs differ, so a run reached the change; the exit record came from the
+  // draws that left early and the row keeps the witness, saying so. LEAN_BREAK=reach-norun-agree: noRun kept, as before
+  if (row.verdict === 'WITNESS' && r?.noRun && !broken('reach-norun-agree')) { delete r.noRun; r.noRunDropped = 'a witness: its runs differ, so a run reached the changed code; the exit record named the draws that left before it'; return row; }
+  // (lane m-reach-reach-agree) a bounded PASS with no reach record says nothing of what its inputs ran: lean asks.
+  // A nested unit covered by its enclosing one is no decision of its own. LEAN_BREAK=reach-required: kept, as before
+  if (row.verdict === 'PASS-bounded' && !r && !row['covered-by'] && !broken('reach-required')) {
+    row.before = row.verdict; row.reachCase = 'no-record'; row.verdict = 'ASK';
+    row.reason = 'changed code the runs never reached: lane B left no reach record, so no run says the changed code ran' + (row.reason ? `; ${row.reason}` : '');
+    return row;
+  }
+  if (row.verdict !== 'PASS-bounded' || !r) return row;
   // (lane m-hard-ask, design/no-run-change.md) no changed statement and the unit's runtime text equal on both sides (its
   // own text, comments, whitespace and its `export` word dropped; check.mjs unitRunEqual): the change runs nothing of the
   // unit (a changed line outside its text, a separator after it, the export word), so no run is owed. The row is decided
@@ -46,7 +65,7 @@ export function reachRule(row, { component = false } = {}) {
   const lines = (r.notReached ?? []).map((x) => `${x.side} ${x.line}${x.nested ? ' (nested)' : ''}`).join(', ') + (r.moreNotReached ? ` and ${r.moreNotReached} more` : '');
   const why = r.measured === false ? `lane B made no count of the changed statements its inputs completed (${r.why})`
     : !(r.targets > 0) ? 'the change holds no statement lane B marks, so no run says it was evaluated'
-    : r.reached < r.targets ? `${r.reached} of ${r.targets} changed statement(s) completed on an input${lines ? `; not reached: ${lines}` : ''}`
+    : r.reached < r.targets ? `${r.reached} of ${r.targets} changed statement(s) completed on an input${lines ? `; not reached: ${lines}` : ''}${r.builtNotCalled ? ` (${r.builtNotCalled} of them build a function no run called)` : ''}`
     : null;
   if (!why) return row;
   // (m-hard-ask) the verdict before reachRule and which of its cases applied: `unmeasured` (lane B made no count),

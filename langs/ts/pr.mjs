@@ -1307,6 +1307,7 @@ async function prReportRun(opts) {
     if (c) mapRow(r, r.file, c, ledger.sources.get(f.id));
     const reach = !intakeRow(r) && reachOf(r, c ? (side, line) => (c[side === 'parent' ? 'old' : 'new'] ? componentLines(c[side === 'parent' ? 'old' : 'new'], line, line)[0] : line) : null); // (lane hs-reach-honest) the changed statements lane B's inputs reached, on the row (design/hs-reach-honest.md)
     if (reach) { r.reach = reach; reachRule(r, { component: !!c }); } // a bounded PASS that did not reach the whole change is ASK, components' rows as any
+    else if (!intakeRow(r) && r.verdict === 'PASS-bounded') reachRule(r, { component: !!c }); // (lane m-reach-reach-agree) a bounded PASS with no reach record: lean asks (reach-row.mjs reachRule)
   }
   rows.refusalsFile = writeRefusals(rows, dir, { repo: path.resolve(opts.repo) });
   atomicJSON(path.join(dir, 'report.json'), reportJSON(rows));
