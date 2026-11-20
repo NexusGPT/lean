@@ -116,6 +116,19 @@ const pairNames = fs.existsSync(pairsDir) ? fs.readdirSync(pairsDir).sort().filt
 // one such pair keeps its own red `pr link` row
 const unsetLinks = (exp) => Object.values(exp?.pr?.link ?? {}).filter((v) => !process.env[v] || !fs.existsSync(process.env[v]));
 let unlinkedNamed = process.env.LEAN_UNLINKED_NAMED === '1';
+// the setup rows: one red row per unset link variable, naming the pairs whose pull-request rows it keeps from running
+function setupRowsOf(names) {
+  const by = new Map();
+  for (const name of names) { let exp = null; try { exp = JSON.parse(fs.readFileSync(path.join(pairsDir, name, 'expect.json'), 'utf8')); } catch { continue; } for (const v of unsetLinks(exp)) by.set(v, [...(by.get(v) ?? []), name]); }
+  return [...by].map(([v, ns]) => row('setup', v, `the ${ns.length} pair(s) that link it are read as pull requests`, false, `${v} is unset or names no folder: their pr rows are not run: ${ns.join(', ')}`));
+}
+// --list: the setup rows, printed as the table prints a row, without running any pair or section; exit 0
+if (process.argv.includes('--list')) {
+  const rs = setupRowsOf(pairNames);
+  for (const r of rs) console.log(`| ${r.kind} | ${r.name} | ${r.check} | ${r.ok ? 'PASS' : 'FAIL'} | | ${r.detail}`);
+  console.log(`| LIST | ${pairNames.length} pair(s), ${rs.length} setup row(s), nothing run |`);
+  process.exit(0);
+}
 async function runPairStep(name, add = addChildRow) { // add: where its rows go (a `--pair` child's rows, or the pairs section when the pairs run in this process)
   const d = path.join(pairsDir, name);
   const exp = JSON.parse(fs.readFileSync(path.join(d, 'expect.json'), 'utf8'));
@@ -679,9 +692,7 @@ async function changedOnly(add) {
 const spawnPair = (args, onSpawn) => new Promise((resolve) => { const c = spawn(process.execPath, args, { cwd: root, stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, LEAN_PAIRS: '', ...(unlinkedNamed ? { LEAN_UNLINKED_NAMED: '1' } : {}) } }); if (c.pid !== undefined) onSpawn(c.pid); c.on('close', (code, signal) => resolve({ code, signal })); c.on('error', () => resolve({ code: null, signal: 'spawn-error' })); });
 async function pairs(add) {
   try {
-    { const by = new Map(); for (const name of pairNames) { let exp = null; try { exp = JSON.parse(fs.readFileSync(path.join(pairsDir, name, 'expect.json'), 'utf8')); } catch { continue; } for (const v of unsetLinks(exp)) by.set(v, [...(by.get(v) ?? []), name]); }
-      for (const [v, names] of by) add('setup', v, `the ${names.length} pair(s) that link it are read as pull requests`, false, `${v} is unset or names no folder: their pr rows are not run: ${names.join(', ')}`);
-      unlinkedNamed = by.size > 0; }
+    { const rs = setupRowsOf(pairNames); for (const r of rs) add(r.kind, r.name, r.check, r.ok, r.detail); unlinkedNamed = rs.length > 0; }
     if (JOBS > 1 && pairNames.length > 1) {
       await Promise.all(pairNames.map((name) => { const result = path.join(tmp, `pair_${name}.result.json`); fs.rmSync(result, { force: true }); const job = pool.job(`pairs/${name}`, { group: 'pairs' }); return job.slots(job.weight, () => spawnPair([fileURLToPath(import.meta.url), '--pair', name, '--result', result, '--tmp', tmp], job.onSpawn)); }));
       for (const name of pairNames) {
