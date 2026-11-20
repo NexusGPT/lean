@@ -1,0 +1,9 @@
+{
+ "why": "(lane m-hard-ask-next-gates, near case) near case: the second conjunct compares a member with another answer of the world, not with a value the unit holds; recorded as lean reads it, the rule changes nothing for it.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "use": "WITNESS"
+ }
+}

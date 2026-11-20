@@ -1355,7 +1355,8 @@ export function sandbox(env, root) {
   env.siteState.rr = (file, k, v) => { const S = env.siteState, key = `${file}:${k}`, held = S.boundHeld?.get(key), ops = S.boundOps?.get(key) ?? []; if (S.boundOps) S.boundOps.delete(key); if (held?.length && S.meets && S.meets.length < 64) { const l = held.pop(); for (const pair of boundaryPairsOf(l, v, ops)) if (!S.meets.some((x) => Object.is(x.a, pair.a) && x.bound && x.bs.every((b, i) => Object.is(b, pair.bs[i])))) S.meets.push(pair); } return v; };
   // (lane m-hard-ask-typeof-kind) a kind test's read (search.mjs meetMarks `kind`): a handle of another kind is met at its path (kindMeetOf); the value back unchanged
   env.siteState.mq = (file, k, v, tag) => { const S = env.siteState; if (S.meets && S.meets.length < 64) { const p = kindMeetOf(v, tag); if (p && !S.meets.some((x) => x.kind === p.kind && x.at === p.at)) S.meets.push(p); } return v; };
-  env.siteState.m = (file, k, v) => { const st = env.siteState.meetHeld?.get(`${file}:${k}`); const held = st?.pop(); if (held && env.siteState.meets && env.siteState.meets.length < 64) { const got = meetPairOf(held, v); for (const pair of !got ? [] : Array.isArray(got) ? got : [got]) if (!env.siteState.meets.some((x) => Object.is(x.a, pair.a) && x.at === pair.at && x.bs.length === pair.bs.length && x.bs.every((b, i) => Object.is(b, pair.bs[i])))) env.siteState.meets.push(pair); } return v; };
+  env.siteState.m = (file, k, v) => { if (env.siteState.meets && !broken('new-read-keep')) (env.siteState.metSites ??= new Set()).add(`${file}:${k}`); // (lane m-hard-ask-next-gates) the compare sites this run read
+    const st = env.siteState.meetHeld?.get(`${file}:${k}`); const held = st?.pop(); if (held && env.siteState.meets && env.siteState.meets.length < 64) { const got = meetPairOf(held, v); for (const pair of !got ? [] : Array.isArray(got) ? got : [got]) if (!env.siteState.meets.some((x) => Object.is(x.a, pair.a) && x.at === pair.at && x.bs.length === pair.bs.length && x.bs.every((b, i) => Object.is(b, pair.bs[i])))) env.siteState.meets.push(pair); } return v; };
   // (lane hs-proposal-reach, design/hs-proposal-reach.md) a read site of a hunk proposal (hunk-proposals.mjs readMarks): where
   // lean made the value the read took, while the search lists its changes: a handle's own path (a world answer, a member
   // of a handle an input holds), the drive argument's place when the read runs inside a drive under the driven function's
@@ -3541,12 +3542,16 @@ async function runPairOnce(opts) {
   // (lane m-reach, design/m-reach-repeat.md) the places a run reached: the probe outcomes it hit and where each function call
   // it made last stood, per side. The search reads a climb's novelty from them (search.mjs REPEAT_CLIMBS)
   const placesOf = (sides) => { const out = new Set(hitsOf(sides) ?? []); for (const [tag, s] of [['P', sides.parent], ['C', sides.candidate]]) for (const f of s.env.siteState.frames?.() ?? []) { const x = f?.site; if (x && x.file) out.add(`${tag}|${x.file}:${x.start}:${x.end}`); } return out; };
+  // (lane m-hard-ask-next-gates) a recipe one change further compared at a site the recipe it extends never compared at
+  const readSitesBy = new Map();
+  const newReadOf = (recipe) => { if (!recipe.changes.length || broken('new-read-keep')) return false; const now = readSitesBy.get(meetKey(recipe)), prev = readSitesBy.get(meetKey({ from: recipe.from, changes: recipe.changes.slice(0, -1) })); return !!now && !!prev && [...now].some((x) => !prev.has(x)); };
   const deeperOf = (recipe) => { if (!recipe.changes.length || broken('hs-meet-callees')) return false; const now = blockBy.get(meetKey(recipe)), prev = blockBy.get(meetKey({ from: recipe.from, changes: recipe.changes.slice(0, -1) })); return !!now && !!prev && now.ran > prev.ran; };
   // (lane hs-proposal-reach) the places the run's read sites took (siteState.pr), by the site's text: changesOf `reads`
   const readsBy = new Map();
   const keepReads = (recipe, sides) => { if (!sPlan || sPlan.error) return; const out = []; for (const s of [sides.parent, sides.candidate]) for (const r of s.env.siteState.reads ?? []) { const site = probes?.get(r.file)?.reads?.[r.k]; if (site && out.length < 16 && !out.some((x) => x.text === site.text && x.at === r.at)) out.push({ text: site.text, at: r.at }); } if (out.length) readsBy.set(meetKey(recipe), out); };
   const keepMeets = (recipe, sides) => {
     if (!sPlan || sPlan.error || broken('w9bm-meet')) return;
+    if (!broken('new-read-keep')) readSitesBy.set(meetKey(recipe), new Set([...(sides.parent.env.siteState.metSites ?? []), ...(sides.candidate.env.siteState.metSites ?? [])]));
     const pairs = []; for (const s of [sides.parent, sides.candidate]) for (const m of s.env.siteState.meets ?? []) if (!pairs.some((x) => Object.is(x.a, m.a) && x.at === m.at && x.cls === m.cls && JSON.stringify(x.bs) === JSON.stringify(m.bs))) pairs.push(m);
     const grows = broken('hs-meet-callees') ? [] : growsOf(sides.parent); // (lane hs-meet-callees) the input lists a for-of of a meet span ran over empty or absent
     if (pairs.length || grows.length) meetsBy.set(meetKey(recipe), { pairs, grows, absent: broken('hs-meet-callees') ? [] : absentMeetChanges(sides.parent, pairs), world: [...worldMeetChanges(worldLeavesOf(sides.parent.env), pairs, sides.parent.env.untyped ?? new Set(), sides.parent.env.shapes?.parsed ?? null), ...holdsChanges(sides.parent.env, pairs, ownOf(sides.parent))] }); // (lane hs-member-search) the parsed leaves of the world take the parser's strings too
@@ -3826,8 +3831,8 @@ async function runPairOnce(opts) {
       const a = await pairOf(recipe); if (!a) return { status: 'skip' };
       ran0(a.sides); noteRun(a.sides);
       const status = statusOf(a), hits = hitsOf(a.sides); if (unitTrace) traceRun(searchResume ? 't' : 's', hits, a.oP, a.oC, status);
-      keepMeets(recipe, a.sides); keepReads(recipe, a.sides); const further = keepBlock(recipe, a.sides, a.oP, a.oC), deeper = deeperOf(recipe), places = broken('m-reach-repeat') ? null : placesOf(a.sides);
-      if (status !== 'diff') return { status, hits, further, deeper, places };
+      keepMeets(recipe, a.sides); keepReads(recipe, a.sides); const further = keepBlock(recipe, a.sides, a.oP, a.oC), deeper = deeperOf(recipe), newRead = newReadOf(recipe), places = broken('m-reach-repeat') ? null : placesOf(a.sides);
+      if (status !== 'diff') return { status, hits, further, deeper, newRead, places };
       const b = await pairOf(recipe); // the replay: the same recipe on fresh environments must give the same two observations
       if (!b || JSON.stringify(b.oP) !== JSON.stringify(a.oP) || JSON.stringify(b.oC) !== JSON.stringify(a.oC)) { unconfirmed++; return { status: 'skip', hits }; }
       return { status, hits, ...a };

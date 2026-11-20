@@ -1,0 +1,17 @@
+{
+ "why": "(lane m-hard-ask-next-gates, red first) cline#14501~h2's next gate reduced: a filter of three conjuncts over nested members of one world record, each compared with a value the unit holds, the changed line behind a non-empty result. Meeting the first conjunct runs no new statement, so on 1e70bffae3 the search never keeps it and never meets the second.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "use": "WITNESS"
+ },
+ "break": [
+  {
+   "mechanism": "new-read-keep",
+   "b": {
+    "use": "PASS-bounded"
+   }
+  }
+ ]
+}

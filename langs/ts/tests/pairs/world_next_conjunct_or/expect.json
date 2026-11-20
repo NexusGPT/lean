@@ -1,0 +1,9 @@
+{
+ "why": "(lane m-hard-ask-next-gates, near case) near case: conjuncts joined by or; each side alone opens the filter, so the new rule must leave it as it is.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "use": "WITNESS"
+ }
+}

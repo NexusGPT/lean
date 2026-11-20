@@ -1191,6 +1191,10 @@ export const MEET_TIER = -1;
 // elements, so two repetitions let a climb answer each; past them the tries go to the other changes and entries.
 // LEAN_BREAK=m-reach-repeat: every such climb is made, as before
 export const REPEAT_CLIMBS = 2;
+// (lane m-hard-ask-next-gates) the keeps in a row by a new compared read alone (searchInputs): a filter or a guard chain of
+// up to this many equalities on one record is met a conjunct at a time; past it a chain that only grows its reads (a loop
+// that compares one more element each run) stops climbing. Each keep is one entry more on the stack, never a run more
+export const NEW_READ_DEPTH = 8;
 // (lane m-reach, design/m-reach-class-meets.md) a class test the run evaluated false on a handle of the world (an input the
 // draw made a handle, or an answer): the handle may be an object of that class, as the program's own test asks. The pair
 // names the handle's path and the class by its name; classMeetChanges makes the change `proto:<name>` at that path
@@ -2334,7 +2338,12 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
     if (shared) for (const h of r.hits ?? []) shared.seen.add(h);
     if (!moved) { const n = (e.still.get(o.leaf) ?? 0) + 1; e.still.set(o.leaf, n); if (n >= 2) e.inert.add(o.leaf); }
     const fresh = [...r.hits].filter((h) => T.has(h) && !reached.has(h));
-    if (!fresh.length && (o.c.unblock ? r.further : o.c.climb || (o.c.meet && r.deeper)) && keep) { const idle = r.places && e.places && ![...r.places].some((p) => !e.places.has(p)) && !broken('m-reach-repeat') ? (e.idle ?? 0) + 1 : 0; if (idle <= REPEAT_CLIMBS) stack.push({ recipe, base: hitKey(r.hits), hits: new Set(r.hits), ops: null, root: e.root, idle, places: r.places }); continue; } // (lane hs-reach-joint) a change marked `climb` (an own-methods instance: its methods' answers are leaves its own run first consumed) is climbed once, whatever it reached; (lane w9bm) an unblock change that took the run further is climbed: the gates past the answer that stopped it come next; (lane hs-meet-callees) so is a meet change that ran more statements than its entry (a gate past which the run had thrown, met: what is past it comes next; never a meet that returns early)
+    // (lane m-hard-ask-next-gates) a meet change after which the run compared at a site it had not compared at before (the
+    // first conjunct of a filter held, so the second was evaluated) is kept as one that ran more statements is: no new
+    // statement runs inside one expression, and the next conjunct's meet is only in the kept run. At most NEW_READ_DEPTH
+    // such keeps in a row from an entry. LEAN_BREAK=new-read-keep: none
+    const newRead = !!r.newRead && !r.deeper && !o.c.climb && (e.reads ?? 0) < NEW_READ_DEPTH && !broken('new-read-keep');
+    if (!fresh.length && (o.c.unblock ? r.further : o.c.climb || (o.c.meet && (r.deeper || newRead))) && keep) { const idle = r.places && e.places && ![...r.places].some((p) => !e.places.has(p)) && !broken('m-reach-repeat') ? (e.idle ?? 0) + 1 : 0; if (idle <= REPEAT_CLIMBS) stack.push({ recipe, base: hitKey(r.hits), hits: new Set(r.hits), ops: null, root: e.root, idle, places: r.places, reads: (e.reads ?? 0) + (newRead && o.c.meet ? 1 : 0) }); continue; } // (lane hs-reach-joint) a change marked `climb` (an own-methods instance: its methods' answers are leaves its own run first consumed) is climbed once, whatever it reached; (lane w9bm) an unblock change that took the run further is climbed: the gates past the answer that stopped it come next; (lane hs-meet-callees) so is a meet change that ran more statements than its entry (a gate past which the run had thrown, met: what is past it comes next; never a meet that returns early)
     if (fresh.length) {
       fresh.forEach((h) => reached.add(h)); gainedAt = tried; if (resumed) resumed.gainedAt = tried; if (turn) { turn.tries = 0; turn.t0 = clock.spent(); } // a start that completes new targets keeps its turn
       kept.push({ recipe: recipeText(recipe), reached: fresh });
