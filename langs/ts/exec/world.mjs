@@ -47,7 +47,8 @@ import { broken } from '../break.mjs';
 // construction and its call) lists the members the model answers; every other member (Math.PI, Math.floor, Date.UTC)
 // is the realm's own, handed on untouched (realmMember). A row without `answers` is the world's whole
 export const HOST_ROWS = {
-  process: { model: 'process', stub: 'member', holds: { env: 'text-or-absent' } }, // holds (lane m-hard-ask-world-holds): what a member's members can be; `env`: each environment value is text or absent console: { model: 'console', stub: 'output' }, crypto: { model: 'crypto', stub: 'member' },
+  // holds (lane m-hard-ask-world-holds): what a member's members can be; `env`: each environment value is text or absent
+  process: { model: 'process', stub: 'member', holds: { env: 'text-or-absent' } }, console: { model: 'console', stub: 'output' }, crypto: { model: 'crypto', stub: 'member' },
   performance: { model: 'clock', stub: 'member' }, Date: { model: 'clock', stub: 'clock', answers: ['now'] }, Math: { model: 'random', stub: 'random', answers: ['random'] },
   fetch: { model: 'network', stub: 'global' },
   setTimeout: { model: 'timer', stub: null }, setInterval: { model: 'timer', stub: null }, setImmediate: { model: 'timer', stub: null }, requestAnimationFrame: { model: 'timer', stub: null }, requestIdleCallback: { model: 'timer', stub: null }, queueMicrotask: { model: 'timer', stub: null },
