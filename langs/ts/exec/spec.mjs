@@ -829,7 +829,7 @@ export function specOf(file, unitName, opts = {}) {
   // with (compared.mjs writerMeets): the test writer's draws answer such a read with that value on some inputs (fake.mjs
   // answer). Not enumerable, as `declared` is. LEAN_BREAK=hs-writer-meets: none
   let meets = null; if (!broken('hs-writer-meets') && u.node) try { meets = writerMeets(u.node, checker); if (!meets.size) meets = null; } catch { meets = null; }
-  return Object.defineProperty(Object.defineProperty(Object.defineProperty(Object.defineProperty({ unit: unitName, shaped, ...(known ? { known } : {}), ...(changed && changed.length ? { changed } : {}), ...(timers ? { timers } : {}), isMethod: !!u.cls, thisParam: tsThis || !!jsThis, ...(freeThis ? { freeThis: true } : {}), className: u.className ?? null, isStatic: !!u.isStatic, accessor: u.accessor ?? null, member: u.method ?? null, isAsync: !!u.isAsync, params, returns, defs: usedDefs, literals: literals.slice(0, 40), strings: strings.slice(0, 40), regexes: regexes.slice(0, 12), ...(parsed && (parsed.keys.length || parsed.params.length) ? { parsed: { keys: parsed.keys, params: parsed.params, strings: DATE_STRINGS } } : {}), ...(paths ? { paths: { keys: paths.keys, params: jsThis ? paths.params.map((i) => i + 1) : paths.params, strings: PATH_STRINGS } } : {}), receiver, imports, ...(metadataReaders.length ? { metadataReaders } : {}), ...(branded ? { branded } : {}), ...(constructed ? { constructed } : {}) }, 'declared', { value: { params: declaredParams, returns, defs } }), 'handedParams', { value: handedParams }), 'proposed', { value: proposed }), 'meets', { value: meets }); // not enumerable: a spec's serialised form (records, caches) is unchanged
+  return Object.defineProperty(Object.defineProperty(Object.defineProperty(Object.defineProperty(Object.defineProperty({ unit: unitName, shaped, ...(known ? { known } : {}), ...(changed && changed.length ? { changed } : {}), ...(timers ? { timers } : {}), isMethod: !!u.cls, thisParam: tsThis || !!jsThis, ...(freeThis ? { freeThis: true } : {}), className: u.className ?? null, isStatic: !!u.isStatic, accessor: u.accessor ?? null, member: u.method ?? null, isAsync: !!u.isAsync, params, returns, defs: usedDefs, literals: literals.slice(0, 40), strings: strings.slice(0, 40), regexes: regexes.slice(0, 12), ...(parsed && (parsed.keys.length || parsed.params.length) ? { parsed: { keys: parsed.keys, params: parsed.params, strings: DATE_STRINGS } } : {}), ...(paths ? { paths: { keys: paths.keys, params: jsThis ? paths.params.map((i) => i + 1) : paths.params, strings: PATH_STRINGS } } : {}), receiver, imports, ...(metadataReaders.length ? { metadataReaders } : {}), ...(branded ? { branded } : {}), ...(constructed ? { constructed } : {}) }, 'declared', { value: { params: declaredParams, returns, defs } }), 'handedParams', { value: handedParams }), 'proposed', { value: proposed }), 'meets', { value: meets }), 'jsonTexts', { value: jsonTextsOf(u) }); // not enumerable: a spec's serialised form (records, caches) is unchanged
 }
 export const HANDED_CALL = Symbol('a call of the handed-out function'); // a step of a handedParams route
 
@@ -950,6 +950,40 @@ function admits(spec, v, optional, defs, d = 0) {
 // a signed zero), so a change of one conversion for another, or of its radix, meets an input that tells them apart.
 // LEAN_BREAK=converted-text: a converted leaf draws as before
 // (lane w9al) the strings the platform's URL parser admits that a URL-parsing unit meets (spec above): an origin, and a path with a query
+// (lane m-hard-ask-next-gates) the JSON texts a unit's own code shapes: for each JSON.parse of its file whose value a
+// name holds, the members the function then tests on that name, in the kind the test names (`typeof v.k === 'string'`,
+// `Array.isArray(v.k)`, `'k' in v`, a member read of `v.k`); JSON_SHAPED texts at most. The world's answer handed to
+// the parser takes them first (search.mjs PARSERS, parseMeetOf). Read from the unbuilt json-parse-shapes attempt.
+// LEAN_BREAK=parser-texts: none
+export const JSON_SHAPED = 2;
+export function jsonTextsOf(u) {
+  if (broken('parser-texts')) return [];
+  const sf = u?.body?.getSourceFile?.(); if (!sf) return [];
+  const KIND = { string: 'x', number: 1, boolean: true, object: {} }, texts = [];
+  const shapeOf = (call) => {
+    let p = call.parent; while (p && (ts.isParenthesizedExpression(p) || ts.isAsExpression(p) || ts.isNonNullExpression(p))) p = p.parent;
+    const target = p && ts.isVariableDeclaration(p) && ts.isIdentifier(p.name) ? p.name.text : p && ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(p.left) ? p.left.text : null;
+    let fn = call.parent; while (fn && !ts.isFunctionLike(fn)) fn = fn.parent;
+    if (!target || !fn) return null;
+    const shape = {}, of = (e) => (ts.isPropertyAccessExpression(e) && ts.isIdentifier(e.expression) && e.expression.text === target ? e.name.text : null);
+    const visit = (n) => {
+      if (ts.isBinaryExpression(n) && [ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken].includes(n.operatorToken.kind)) for (const [a, b] of [[n.left, n.right], [n.right, n.left]]) if (ts.isTypeOfExpression(a) && ts.isStringLiteralLike(b) && Object.hasOwn(KIND, b.text)) { const k = of(a.expression); if (k && !Object.hasOwn(shape, k)) shape[k] = KIND[b.text]; }
+      if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === 'isArray' && ts.isIdentifier(n.expression.expression) && n.expression.expression.text === 'Array' && n.arguments[0]) { const k = of(n.arguments[0]); if (k && !Object.hasOwn(shape, k)) shape[k] = []; }
+      if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.InKeyword && ts.isStringLiteralLike(n.left) && ts.isIdentifier(n.right) && n.right.text === target && !Object.hasOwn(shape, n.left.text)) shape[n.left.text] = 'x';
+      if (ts.isPropertyAccessExpression(n) && ts.isPropertyAccessExpression(n.expression)) { const k = of(n.expression); if (k && !Object.hasOwn(shape, k)) shape[k] = {}; }
+      ts.forEachChild(n, visit);
+    };
+    visit(fn);
+    return Object.keys(shape).length ? JSON.stringify(shape) : null;
+  };
+  const walk = (n) => {
+    if (texts.length >= JSON_SHAPED) return;
+    if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && ts.isIdentifier(n.expression.expression) && n.expression.expression.text === 'JSON' && n.expression.name.text === 'parse' && n.arguments.length) { const t = shapeOf(n); if (t && !texts.includes(t)) texts.push(t); }
+    ts.forEachChild(n, walk);
+  };
+  walk(sf);
+  return texts;
+}
 export const URL_STRINGS = ['https://example.com/', 'https://example.com/a/b?c=1'];
 // (lane w9em, design/w9em-send-draws.md) the strings a date parser meets: a day far in the past and one far in the future
 // (each stays on its side of every clock a test runs under: the real one, lean's CLOCK_EPOCH, a runner's fake timers),

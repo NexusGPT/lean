@@ -1,0 +1,9 @@
+{
+ "why": "(lane m-hard-ask-typeof-kind, red first) near case: the same shape test on a value WITH a declared type (a list of records with a string id); lean draws it from the type, so the build must leave it as it is on candidate 23c.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "use": "WITNESS"
+ }
+}

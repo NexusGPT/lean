@@ -831,6 +831,24 @@ const FROM_LOOKUPS = new Set(['includes', 'indexOf']); // (lane w9di) the start 
 const ABSORB_OPS = new Set([ts.SyntaxKind.AmpersandToken, ts.SyntaxKind.AsteriskToken]);
 const BOUND_OPS = new Set([ts.SyntaxKind.LessThanToken, ts.SyntaxKind.LessThanEqualsToken, ts.SyntaxKind.GreaterThanToken, ts.SyntaxKind.GreaterThanEqualsToken]);
 const unparen = (e) => { while (e && ts.isParenthesizedExpression(e)) e = e.expression; return e; };
+// (lane m-hard-ask-typeof-kind) the kinds a kind test names, and the names a file declares (a probed bare name must be one)
+const KIND_TAGS = new Set(['object', 'string', 'number', 'boolean', 'undefined', 'list']);
+const DECLARED = new WeakMap();
+const declaredName = (sf, name) => { let s = DECLARED.get(sf); if (!s) { s = new Set(); const walk = (n) => { if ((ts.isParameter(n) || ts.isVariableDeclaration(n) || ts.isBindingElement(n) || ts.isFunctionDeclaration(n) || ts.isClassDeclaration(n) || ts.isEnumDeclaration(n) || ts.isImportSpecifier(n) || ts.isImportClause(n) || ts.isNamespaceImport(n) || ts.isImportEqualsDeclaration(n)) && n.name && ts.isIdentifier(n.name)) s.add(n.name.text); ts.forEachChild(n, walk); }; walk(sf); DECLARED.set(sf, s); } return s.has(name); };
+// (lane m-hard-ask-next-gates) the built-in parsers of the language and the platform, never a package: what each accepts
+// and one text it accepts. An answer of the world with no declared type is a handle, and a handle handed to a parser
+// throws (`new URL`: Invalid URL; JSON.parse: a SyntaxError) or reads NaN, so the code past the parse never runs. The
+// sandbox's own globals are the parsers here (run.mjs parserGlobals), so a parse at any depth of the program is seen:
+// a handle handed to one is met (parseMeetOf) and the world's answer at its path takes the parser's text
+// (worldMeetChanges), one value more at that meet. JSON's texts are the shapes the unit tests on the parsed value
+// (spec.mjs jsonTextsOf), else '{}'. LEAN_BREAK=parser-texts: none, as before
+export const PARSERS = {
+  url: { accepts: 'an absolute URL, as the address or as the base (new URL)', text: 'https://example.com/' },
+  json: { accepts: 'a JSON text (JSON.parse)', text: '{}' },
+  date: { accepts: 'a date-time string (Date.parse, new Date of one argument)', text: '1970-01-02T00:00:00.000Z' },
+  number: { accepts: 'a decimal numeral (Number, parseInt, parseFloat and the Number forms of the two)', text: '1' },
+  regexp: { accepts: 'a pattern without a syntax error (new RegExp, RegExp)', text: 'lean' },
+};
 export function meetTable(sf, spans) {
   const out = [];
   const visit = (n) => {
@@ -873,6 +891,21 @@ export function meetTable(sf, spans) {
       // equality's two sides are. SWITCH_CASES cases at most. LEAN_BREAK=hs-planted-reach-switch: none
       if (ts.isSwitchStatement(n) && !broken('hs-planted-reach-switch')) out.push({ k: out.length, key: keyOf(n), kind: 'switch' });
       // a lookup (compared.mjs lookupOf): the method form, and (lane hs-paired-leaves) the primordial form `StringPrototypeIndexOf(s, x)`
+// (lane m-hard-ask-typeof-kind) a kind test of a read in the unit's own text (`typeof x === 'object'`, `typeof x.id !==
+// 'string'`, `Array.isArray(x)`) is a comparison like any other: an answer of the world with no declared type is a callable
+// handle, so `typeof` says "function" and Array.isArray says false, and a unit that keeps only the plain records or only
+// a list keeps nothing lean gives. The read is probed (`state.mq`, run.mjs); a handle of another kind than the test names
+// is met (kindMeetOf), and the world's answer at its path may take a value of that kind (worldMeetChanges, KIND_SETS):
+// a plain record for "object" (its members answers of the world again, so a later kind test or equality on a member is
+// met in turn), a list of one element of the world for a list test, a string, a number, a boolean, undefined. The other
+// side stays in the draw. A bare name the file does not declare (`typeof window`) is never probed: wrapping it would
+// throw where `typeof` does not. One change per tested read and run, in the meets' tier and their budget.
+// LEAN_BREAK=typeof-kind-meets: none, as before
+      if (!broken('typeof-kind-meets')) {
+        const kindAt = (x, tag) => { const e = unparen(x); if (!e || !KIND_TAGS.has(tag) || ts.isSpreadElement(e) || (ts.isIdentifier(e) && !declaredName(sf, e.text)) || out.some((y) => y.key === keyOf(e))) return; out.push({ k: out.length, key: keyOf(e), kind: 'kind', tag }); };
+        if (ts.isBinaryExpression(n) && MEET_OPS.has(n.operatorToken.kind)) for (const [a, b] of [[n.left, n.right], [n.right, n.left]]) { const t = unparen(a), l = unparen(b); if (t && ts.isTypeOfExpression(t) && l && ts.isStringLiteralLike(l)) kindAt(t.expression, l.text); }
+        if (ts.isCallExpression(n) && n.arguments.length === 1 && ts.isPropertyAccessExpression(n.expression) && ts.isIdentifier(n.expression.expression) && n.expression.expression.text === 'Array' && n.expression.name.text === 'isArray') kindAt(n.arguments[0], 'list');
+      }
       const lk = ts.isCallExpression(n) ? lookupOf(n) : null;
       if (lk && MEET_LOOKUPS.has(lk.name) && (lk.rest.length === 0 || (lk.rest.length === 1 && FROM_LOOKUPS.has(lk.name) && !broken('w9di-text-meet')))) out.push({ k: out.length, key: keyOf(n), kind: 'lookup', ...(lk.primordial ? { primordial: lk.primordial } : {}) });
       if (ts.isElementAccessExpression(n) && keyedRead(n)) out.push({ k: out.length, key: keyOf(n), kind: 'keyed' });
@@ -1079,6 +1112,7 @@ export function meetMarks(sites, abs, stateName) {
       if (e.kind === 'absorb' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('mz', e.k, n.left), n.operatorToken, call('mz', e.k, n.right));
       if (e.kind === 'flag' && ts.isBinaryExpression(n)) return call('fe', e.k, f.updateBinaryExpression(n, call('fl', e.k, n.left), n.operatorToken, call('fr', e.k, n.right))); // (p-reach-guards, design/flag-meets.md) a flag test: its operands, then its result
       if (e.kind === 'switch' && ts.isSwitchStatement(n)) { let c = 0; const clauses = n.caseBlock.clauses.map((cl) => (ts.isCaseClause(cl) && c++ < SWITCH_CASES ? f.updateCaseClause(cl, call('mc', e.k, cl.expression), cl.statements) : cl)); return f.updateSwitchStatement(n, call('ms', e.k, n.expression), f.updateCaseBlock(n.caseBlock, clauses)); } // (lane hs-planted-reach) a switch's discriminant held, each case's value recorded against it
+      if (e.kind === 'kind') return f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(stateName), 'mq'), undefined, [f.createStringLiteral(abs), f.createNumericLiteral(e.k), n, f.createStringLiteral(e.tag)]); // (lane m-hard-ask-typeof-kind) a kind test's read
       if (e.kind === 'keyed' && ts.isElementAccessExpression(n)) return f.updateElementAccessExpression(n, call('mx', e.k, n.expression), call('m', e.k, n.argumentExpression)); // (q-unreached, design/keyed-reads.md) a table, then its key
       if (e.kind === 'loop') return call('mo', e.k, n); // (lane hs-meet-callees) a for-of's collection
       if (e.kind === 'held') return f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(stateName), 'mk'), undefined, [f.createStringLiteral(abs), f.createNumericLiteral(e.k), n, f.createStringLiteral(e.name)]); // (lane hs-meet-callees) an argument's receiver
@@ -1093,6 +1127,25 @@ export function meetMarks(sites, abs, stateName) {
 const meetPrimitive = (v) => v === null || v === undefined || ['string', 'number', 'boolean'].includes(typeof v);
 const MEET_KEYS = 3; // a collection's first primitive keys or elements a lookup's argument may take
 const isHandle = (x) => !!x && (typeof x === 'object' || typeof x === 'function') && x.__isFake === true;
+// (lane m-hard-ask-typeof-kind) a kind test's read (run.mjs siteState.mq): a handle of another kind than the test names is
+// met at its own path; a value lean did not make (a primitive, a list, a drawn record) has no path and no meet
+export function kindMeetOf(v, tag) {
+  if (broken('typeof-kind-meets') || !isHandle(v) || !KIND_TAGS.has(tag)) return null;
+  if (tag === 'list' ? Array.isArray(v) : typeof v === tag) return null;
+  return { a: undefined, at: String(v.__fakePath), bs: [], kind: tag };
+}
+// (lane m-hard-ask-next-gates) a parser's argument (run.mjs parserGlobals): a handle there is met at its own path, with the
+// texts the parser accepts (PARSERS; for JSON the unit's own shapes first, spec.mjs jsonTextsOf)
+export function parseMeetOf(v, parser, texts = null) {
+  if (broken('parser-texts') || !isHandle(v) || !Object.hasOwn(PARSERS, parser)) return null;
+  return { a: undefined, at: String(v.__fakePath), bs: [], parse: parser, ...(parser === 'json' && texts?.length ? { texts: texts.slice(0, 2) } : {}) };
+}
+// the world's answer a kind meet sets (fake.mjs kindSet: `rec`, `items`; the menu's own values for the rest)
+// a record or a list the world now answers holds members its own run reads first (a kind test or an equality on an
+// element, the next conjunct of a filter): such a change is climbed once, whatever it reached, as an own-methods
+// instance is (searchInputs `climb`; REPEAT_CLIMBS bounds the idle ones)
+const KIND_CLIMBS = new Set(['object', 'list']);
+export const KIND_SETS = { object: 'rec', list: 'items', string: 'lit:"lean"', number: 'num:1', boolean: 'true', undefined: 'undefined' };
 export function meetPairOf(held, v) {
   if (held && held.none) return null; // (q-unreached, design/keyed-reads.md) a keyed read of no table
   if (held && held.keyed) { // (q-unreached, design/keyed-reads.md) a table's key: a primitive none of its own keys meets them (a number its keys that are numbers)
@@ -1158,6 +1211,10 @@ export const MEET_TIER = -1;
 // elements, so two repetitions let a climb answer each; past them the tries go to the other changes and entries.
 // LEAN_BREAK=m-reach-repeat: every such climb is made, as before
 export const REPEAT_CLIMBS = 2;
+// (lane m-hard-ask-next-gates) the keeps in a row by a new compared read alone (searchInputs): a filter or a guard chain of
+// up to this many equalities on one record is met a conjunct at a time; past it a chain that only grows its reads (a loop
+// that compares one more element each run) stops climbing. Each keep is one entry more on the stack, never a run more
+export const NEW_READ_DEPTH = 8;
 // (lane m-reach, design/m-reach-class-meets.md) a class test the run evaluated false on a handle of the world (an input the
 // draw made a handle, or an answer): the handle may be an object of that class, as the program's own test asks. The pair
 // names the handle's path and the class by its name; classMeetChanges makes the change `proto:<name>` at that path
@@ -1209,6 +1266,10 @@ function worldMeetRead(leaves, meets, varied = new Set(), parsed = null) {
   // very object on the other (fake.mjs answer `ref:<path>`): an element the argument, the argument an element
   const refTo = (p, r) => { if (varied.has(p) && p !== r && !out.some((c) => c.at[1] === p && c.value === `ref:${r}`)) out.push({ at: ['world', p], op: 'world-kind', value: `ref:${r}`, tier: MEET_TIER + 1, meet: true }); };
   for (const m of meets) if (m.refs) { for (const e of m.into) refTo(e, m.ref); for (const r of m.refs) refTo(m.at, r); }
+  // (lane m-hard-ask-next-gates) a parser's argument the world answered: the parser's text there
+  if (!broken('parser-texts')) for (const m of meets) if (m.parse && typeof m.at === 'string' && varied.has(m.at)) for (const t of m.texts ?? [PARSERS[m.parse].text]) { const value = `lit:${JSON.stringify(t)}`; if (!out.some((c) => c.at[1] === m.at && c.value === value)) out.push({ at: ['world', m.at], op: 'world-kind', value, tier: MEET_TIER + 1, meet: true }); }
+  // (lane m-hard-ask-typeof-kind) a read a kind test met: the world's answer there of the kind the test names
+  if (!broken('typeof-kind-meets')) for (const m of meets) if (m.kind && typeof m.at === 'string' && varied.has(m.at) && KIND_SETS[m.kind] !== undefined && !out.some((c) => c.at[1] === m.at && c.value === KIND_SETS[m.kind])) out.push({ at: ['world', m.at], op: 'world-kind', value: KIND_SETS[m.kind], tier: MEET_TIER + 1, meet: true, ...(KIND_CLIMBS.has(m.kind) ? { climb: true } : {}) });
   const parsedAt = parsed?.keys?.length && parsed.strings?.length && !broken('hs-member-search-parsed-world') ? new Set(parsed.keys) : null;
   for (const { path: p, keys, value } of leaves) {
     const untyped = !keys.length && varied.has(p);
@@ -1239,6 +1300,9 @@ function worldListRead(lists, meets, pool, defs) {
     if (!xs.length) for (const m of meets) if (m.empty) add(m.a); // (lane hs-meet-callees) an empty list: first the arguments this run looked up in an empty collection
     for (const b of pool) add(b);
     for (const v of vals) for (const n of [1, 2]) out.push({ at: ['world', p, ...keys], op: 'world', value: Array(n).fill(v), tier: MEET_TIER + 1, meet: true });
+    // (lane m-hard-ask-typeof-kind) an empty list the untyped menu answered: one element that is an answer of the world
+    // (fake.mjs kindSet `items`), so a test the unit makes of its elements (a kind test, a member read) is met in turn
+    if (!xs.length && any && !keys.length && !broken('typeof-kind-meets')) out.push({ at: ['world', p], op: 'world-kind', value: 'items', tier: MEET_TIER + 1, meet: true, climb: true });
   }
   return out;
 }
@@ -2296,7 +2360,12 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
     if (shared) for (const h of r.hits ?? []) shared.seen.add(h);
     if (!moved) { const n = (e.still.get(o.leaf) ?? 0) + 1; e.still.set(o.leaf, n); if (n >= 2) e.inert.add(o.leaf); }
     const fresh = [...r.hits].filter((h) => T.has(h) && !reached.has(h));
-    if (!fresh.length && (o.c.unblock ? r.further : o.c.climb || (o.c.meet && r.deeper)) && keep) { const idle = r.places && e.places && ![...r.places].some((p) => !e.places.has(p)) && !broken('m-reach-repeat') ? (e.idle ?? 0) + 1 : 0; if (idle <= REPEAT_CLIMBS) stack.push({ recipe, base: hitKey(r.hits), hits: new Set(r.hits), ops: null, root: e.root, idle, places: r.places }); continue; } // (lane hs-reach-joint) a change marked `climb` (an own-methods instance: its methods' answers are leaves its own run first consumed) is climbed once, whatever it reached; (lane w9bm) an unblock change that took the run further is climbed: the gates past the answer that stopped it come next; (lane hs-meet-callees) so is a meet change that ran more statements than its entry (a gate past which the run had thrown, met: what is past it comes next; never a meet that returns early)
+    // (lane m-hard-ask-next-gates) a meet change after which the run compared at a site it had not compared at before (the
+    // first conjunct of a filter held, so the second was evaluated) is kept as one that ran more statements is: no new
+    // statement runs inside one expression, and the next conjunct's meet is only in the kept run. At most NEW_READ_DEPTH
+    // such keeps in a row from an entry. LEAN_BREAK=new-read-keep: none
+    const newRead = !!r.newRead && !r.deeper && !o.c.climb && (e.reads ?? 0) < NEW_READ_DEPTH && !broken('new-read-keep');
+    if (!fresh.length && (o.c.unblock ? r.further : o.c.climb || (o.c.meet && (r.deeper || newRead))) && keep) { const idle = r.places && e.places && ![...r.places].some((p) => !e.places.has(p)) && !broken('m-reach-repeat') ? (e.idle ?? 0) + 1 : 0; if (idle <= REPEAT_CLIMBS) stack.push({ recipe, base: hitKey(r.hits), hits: new Set(r.hits), ops: null, root: e.root, idle, places: r.places, reads: (e.reads ?? 0) + (newRead && o.c.meet ? 1 : 0) }); continue; } // (lane hs-reach-joint) a change marked `climb` (an own-methods instance: its methods' answers are leaves its own run first consumed) is climbed once, whatever it reached; (lane w9bm) an unblock change that took the run further is climbed: the gates past the answer that stopped it come next; (lane hs-meet-callees) so is a meet change that ran more statements than its entry (a gate past which the run had thrown, met: what is past it comes next; never a meet that returns early)
     if (fresh.length) {
       fresh.forEach((h) => reached.add(h)); gainedAt = tried; if (resumed) resumed.gainedAt = tried; if (turn) { turn.tries = 0; turn.t0 = clock.spent(); } // a start that completes new targets keeps its turn
       kept.push({ recipe: recipeText(recipe), reached: fresh });

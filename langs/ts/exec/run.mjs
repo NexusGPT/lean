@@ -66,7 +66,7 @@ import { factMarks, factHook } from './callee-trace.mjs'; // the per-callee fact
 import { noteSource, testStandIns } from './called.mjs';
 import { readMarks } from './hunk-proposals.mjs';
 import { classPairOf, classMeetChanges } from './search.mjs'; // (lane m-reach) class meets
-import { searchPlan, branchMarks, valueMarks, meetMarks, MEET_TIER, meetHeld, meetReceiver, keyedHeld, meetPairOf, absorbPairOf, flagPairsOf, boundaryPairsOf, worldMeetChanges, worldListChanges, elementOf, fieldOf, unblockChanges, guardOffChanges, classChanges, conversionChanges, seenValue, outcomeOf, searchInputs, searchWorld, worldText, applyRecipe, changesOf, recipeText, changedLines, SEARCH_SHARE, REACH_CEILING, TURNS_CEILING, shapeRepairChanges } from './search.mjs';
+import { searchPlan, branchMarks, valueMarks, meetMarks, MEET_TIER, meetHeld, meetReceiver, keyedHeld, meetPairOf, kindMeetOf, parseMeetOf, absorbPairOf, flagPairsOf, boundaryPairsOf, worldMeetChanges, worldListChanges, elementOf, fieldOf, unblockChanges, guardOffChanges, classChanges, conversionChanges, seenValue, outcomeOf, searchInputs, searchWorld, worldText, applyRecipe, changesOf, recipeText, changedLines, SEARCH_SHARE, REACH_CEILING, TURNS_CEILING, shapeRepairChanges } from './search.mjs';
 import { keepDifference, WITNESS_SITES, WITNESS_SHARE } from './sites.mjs';
 import { clockBound, boundNow } from './cpu-clock.mjs'; // (lane w9cx) every bound inside a unit's run reads CPU time of the thread
 import { pairRecords, recordDraw, compareRecords, agreementReason } from './behaviour.mjs'; // (lane w9ct) one behaviour record per side, compared (design/w9ct-behaviour-records.md)
@@ -336,6 +336,12 @@ export function worldLeavesOf(env, max = 400) {
     for (const k of Object.keys(v).slice(0, 24)) walk(p, [...keys, k], v[k], d + 1);
   };
   for (const [p, v] of env.cache) { if (typeof p !== 'string' || (p.startsWith('module:') && !p.includes('('))) continue; walk(p, [], v, 0); }
+  // (lane m-hard-ask-shape-gaps) a path the world answered with undefined (the untyped menu's undefined, a module cell no
+  // code has set) is a leaf too, after every other leaf so none of those is crowded out: a comparison of that read
+  // with a value the unit holds records a pair `{ a: undefined, bs: [value] }` (search.mjs meetPairOf), and without the
+  // leaf no answer takes the value (worldMeetChanges admits it only at a varied path, as for any untyped leaf).
+  // Only the answer itself, never an absent member inside a value. LEAN_BREAK=undefined-leaf: none, as before
+  if (!broken('undefined-leaf')) for (const [p, v] of env.cache) { if (out.length >= max) break; if (v === undefined && typeof p === 'string' && !(p.startsWith('module:') && !p.includes('('))) out.push({ path: p, keys: [], value: undefined }); }
   return out;
 }
 const isMapValue = (v) => { try { return Object.prototype.toString.call(v) === '[object Map]'; } catch { return false; } }; // a Map of any realm
@@ -1353,7 +1359,10 @@ export function sandbox(env, root) {
   env.siteState.ro = (file, k, sign, v) => { if (env.siteState.meets) { const b = (env.siteState.boundOps ??= new Map()), key = `${file}:${k}`; if (!b.has(key)) b.set(key, []); const xs = b.get(key); if (xs.length < 8) xs.push({ v, sign }); } return v; };
   env.siteState.rl = (file, k, v) => { if (env.siteState.meets) { const key = `${file}:${k}`, st = (env.siteState.boundHeld ??= new Map()); if (!st.has(key)) st.set(key, []); st.get(key).push(v); } return v; };
   env.siteState.rr = (file, k, v) => { const S = env.siteState, key = `${file}:${k}`, held = S.boundHeld?.get(key), ops = S.boundOps?.get(key) ?? []; if (S.boundOps) S.boundOps.delete(key); if (held?.length && S.meets && S.meets.length < 64) { const l = held.pop(); for (const pair of boundaryPairsOf(l, v, ops)) if (!S.meets.some((x) => Object.is(x.a, pair.a) && x.bound && x.bs.every((b, i) => Object.is(b, pair.bs[i])))) S.meets.push(pair); } return v; };
-  env.siteState.m = (file, k, v) => { const st = env.siteState.meetHeld?.get(`${file}:${k}`); const held = st?.pop(); if (held && env.siteState.meets && env.siteState.meets.length < 64) { const got = meetPairOf(held, v); for (const pair of !got ? [] : Array.isArray(got) ? got : [got]) if (!env.siteState.meets.some((x) => Object.is(x.a, pair.a) && x.at === pair.at && x.bs.length === pair.bs.length && x.bs.every((b, i) => Object.is(b, pair.bs[i])))) env.siteState.meets.push(pair); } return v; };
+  // (lane m-hard-ask-typeof-kind) a kind test's read (search.mjs meetMarks `kind`): a handle of another kind is met at its path (kindMeetOf); the value back unchanged
+  env.siteState.mq = (file, k, v, tag) => { const S = env.siteState; if (S.meets && S.meets.length < 64) { const p = kindMeetOf(v, tag); if (p && !S.meets.some((x) => x.kind === p.kind && x.at === p.at)) S.meets.push(p); } return v; };
+  env.siteState.m = (file, k, v) => { if (env.siteState.meets && !broken('new-read-keep')) (env.siteState.metSites ??= new Set()).add(`${file}:${k}`); // (lane m-hard-ask-next-gates) the compare sites this run read
+    const st = env.siteState.meetHeld?.get(`${file}:${k}`); const held = st?.pop(); if (held && env.siteState.meets && env.siteState.meets.length < 64) { const got = meetPairOf(held, v); for (const pair of !got ? [] : Array.isArray(got) ? got : [got]) if (!env.siteState.meets.some((x) => Object.is(x.a, pair.a) && x.at === pair.at && x.bs.length === pair.bs.length && x.bs.every((b, i) => Object.is(b, pair.bs[i])))) env.siteState.meets.push(pair); } return v; };
   // (lane hs-proposal-reach, design/hs-proposal-reach.md) a read site of a hunk proposal (hunk-proposals.mjs readMarks): where
   // lean made the value the read took, while the search lists its changes: a handle's own path (a world answer, a member
   // of a handle an input holds), the drive argument's place when the read runs inside a drive under the driven function's
@@ -1365,9 +1374,12 @@ export function sandbox(env, root) {
   const epoch = CLOCK_EPOCH;
   const dateNow = (...args) => epoch + env.clock('Date.now', args);
   const own = new Map(); // a member the unit's code (a test's stub) sets on Date: kept on this side, never written through to the host's Date (lane w9al)
+  // (lane m-hard-ask-next-gates) a date text handed to the Date constructor or Date.parse is a parser's argument (parserGlobals below)
+  const parseSeenDate = (v) => { const S = env.siteState; if (broken('parser-texts') || !S?.meets || S.meets.length >= 64) return; const p = parseMeetOf(v, 'date', null); if (p && !S.meets.some((x) => x.parse === p.parse && x.at === p.at)) S.meets.push(p); };
+  const dateParse = (s) => { parseSeenDate(s); return Date.parse(s); };
   const FakeDate = new Proxy(Date, {
-    construct(t, args, newTarget) { return Reflect.construct(t, args.length ? args : [epoch + env.clock('Date', [], 'new')], newTarget); },
-    get(t, p) { return own.has(p) ? own.get(p) : p === 'now' ? dateNow : Reflect.get(t, p); },
+    construct(t, args, newTarget) { if (args.length === 1) parseSeenDate(args[0]); return Reflect.construct(t, args.length ? args : [epoch + env.clock('Date', [], 'new')], newTarget); },
+    get(t, p) { return own.has(p) ? own.get(p) : p === 'now' ? dateNow : p === 'parse' && !broken('parser-texts') ? dateParse : Reflect.get(t, p); },
     set(t, p, v) { own.set(p, v); return true; },
     defineProperty(t, p, d) { if (!Object.hasOwn(d, 'value')) return false; own.set(p, d.value); return true; },
     apply(t, receiver, args) { return new Date(epoch + env.clock('Date', args)).toString(); },
@@ -1384,19 +1396,33 @@ export function sandbox(env, root) {
   const performanceNow = (...args) => env.clock('performance.now', args) / 1000;
   const fakePerformance = new Proxy(env.module('performance'), { get(t, p) { return p === 'now' ? performanceNow : Reflect.get(t, p); } });
   if (env.environment === undefined) env.environment = null; // (lane w9co2) not read yet: the behavioural sets a browser kind holds wait for the reading (installEnvironment; exec/fakes/web/index.mjs)
+  // (lane m-hard-ask-next-gates) the built-in parsers as the sandbox's globals (search.mjs PARSERS): an argument handed to
+  // one is seen (parseMeetOf: a handle is met at its path, with the parser's texts) while the search records meets, at any
+  // depth of the program and in any of its files; the parser itself then runs as the platform's. LEAN_BREAK=parser-texts:
+  // the platform's own globals, as before
+  const parsing = !broken('parser-texts');
+  const parseSeen = (v, parser) => { const S = env.siteState; if (!parsing || !S?.meets || S.meets.length >= 64) return; const p = parseMeetOf(v, parser, env.shapes?.jsonTexts ?? null); if (p && !S.meets.some((x) => x.parse === p.parse && x.at === p.at)) S.meets.push(p); };
+  const pInt = (s, ...r) => { parseSeen(s, 'number'); return parseInt(s, ...r); }, pFloat = (s) => { parseSeen(s, 'number'); return parseFloat(s); };
+  const P = !parsing ? { JSON, Number, RegExp, parseInt, parseFloat } : {
+    JSON: new Proxy(JSON, { get(t, p) { return p === 'parse' ? (s, ...r) => { parseSeen(s, 'json'); return JSON.parse(s, ...r); } : Reflect.get(t, p); } }),
+    Number: new Proxy(Number, { apply(t, self, args) { if (args.length) parseSeen(args[0], 'number'); return Reflect.apply(t, self, args); }, get(t, p) { return p === 'parseInt' ? pInt : p === 'parseFloat' ? pFloat : Reflect.get(t, p); } }),
+    RegExp: new Proxy(RegExp, { construct(t, args, nt) { if (args.length) parseSeen(args[0], 'regexp'); return Reflect.construct(t, args, nt); }, apply(t, self, args) { if (args.length) parseSeen(args[0], 'regexp'); return Reflect.apply(t, self, args); } }),
+    parseInt: pInt, parseFloat: pFloat,
+  };
   const g = {
     console: env.module('console'), process: fakeProcess, fetch: env.fake('global:fetch'), Date: FakeDate,
     setTimeout: (fn, ms, ...a) => nodeTimer(env, env.arm('timeout', fn, ms, a), 'clearTimeout'), setInterval: (fn, ms, ...a) => nodeTimer(env, env.arm('interval', fn, ms, a), 'clearInterval'), setImmediate: (fn, ...a) => nodeTimer(env, env.arm('immediate', fn, 0, a), 'clearImmediate'),
     requestAnimationFrame: (fn) => env.arm('frame', fn, 16), requestIdleCallback: (fn) => env.arm('idle', fn, 1),
     clearTimeout: (id) => env.clearTimer(timerId(id), 'clearTimeout'), clearInterval: (id) => env.clearTimer(timerId(id), 'clearInterval'), clearImmediate: (id) => env.clearTimer(timerId(id), 'clearImmediate'), cancelAnimationFrame: (id) => env.clearTimer(id, 'cancelAnimationFrame'), cancelIdleCallback: (id) => env.clearTimer(id, 'cancelIdleCallback'), queueMicrotask: (fn) => Promise.resolve().then(fn),
     Math: Object.assign(Object.create(Math), { random: () => { const v = env.rng(); if (env.answers && !env.loading && !broken('new-test-world')) env.answers.push({ op: 'call', path: 'Math.random', args: [], shown: { returns: v } }); return v; } }), // (lane w9al) the draw is entered among the world's answers (fake.mjs answerOf), never on the trace
-    Buffer: bufferDoors(env), JSON, Object, Array, String, Number, Boolean, Map, Set, WeakMap, WeakSet, Symbol, Promise, RegExp,
+    Buffer: bufferDoors(env), JSON: P.JSON, Object, Array, String, Number: P.Number, Boolean, Map, Set, WeakMap, WeakSet, Symbol, Promise, RegExp: P.RegExp,
     Error: programConstructor(Error), TypeError: programConstructor(TypeError), RangeError: programConstructor(RangeError), SyntaxError: programConstructor(SyntaxError), ReferenceError: programConstructor(ReferenceError), EvalError: programConstructor(EvalError), URIError: programConstructor(URIError), AggregateError: programConstructor(AggregateError), // an error the unit makes is program-built (fake.mjs programConstructor); one the engine raises is observed by its class alone
-    parseInt, parseFloat, isNaN, isFinite, encodeURIComponent, decodeURIComponent, encodeURI, decodeURI, URL, URLSearchParams, TextEncoder, TextDecoder, BigInt, Reflect: metadataReflect(env), Proxy, structuredClone,
+    parseInt: P.parseInt, parseFloat: P.parseFloat, isNaN, isFinite, encodeURIComponent, decodeURIComponent, encodeURI, decodeURI, URL, URLSearchParams, TextEncoder, TextDecoder, BigInt, Reflect: metadataReflect(env), Proxy, structuredClone,
     globalThis: null, crypto: env.module('crypto'), performance: fakePerformance, React: react,
     ...platformEvents(performanceNow), // the WHATWG event classes (lane w9bb): Event, EventTarget, CustomEvent, DOMException
     ...behaviouralGlobals(env), // the behavioural fakes' globals (exec/fakes/): fetch as a table of requests, Request, Response, Headers, AbortController on the virtual clock, localStorage as a record; none under LEAN_FAKES=recording
   };
+  if (parsing && typeof g.URL === 'function') { const U = g.URL; g.URL = new Proxy(U, { construct(t, args, nt) { for (const a of args.slice(0, 2)) parseSeen(a, 'url'); return Reflect.construct(t, args, nt); } }); } // (lane m-hard-ask-next-gates) the URL the sandbox holds (the web fakes' host class or Node's), its address and base seen
   { const named = bridgeGlobal(env, g); g.globalThis = named; g.global = named; g.window = named; } // the global object by name: a member the host app sets and the sandbox does not (a preload bridge) is the bridge fake (exec/bridge.mjs, design/bridge-fake.md)
   // the loader's marks (leanMarks): a handler attribute's function value and a useState pair, each with its source position
   g.__lean_h = (pos, fn, file) => { if (typeof fn === 'function') (env.handlerPos ??= new WeakMap()).set(fn, { pos, file }); return fn; };
@@ -3542,12 +3568,16 @@ async function runPairOnce(opts) {
   // (lane m-reach, design/m-reach-repeat.md) the places a run reached: the probe outcomes it hit and where each function call
   // it made last stood, per side. The search reads a climb's novelty from them (search.mjs REPEAT_CLIMBS)
   const placesOf = (sides) => { const out = new Set(hitsOf(sides) ?? []); for (const [tag, s] of [['P', sides.parent], ['C', sides.candidate]]) for (const f of s.env.siteState.frames?.() ?? []) { const x = f?.site; if (x && x.file) out.add(`${tag}|${x.file}:${x.start}:${x.end}`); } return out; };
+  // (lane m-hard-ask-next-gates) a recipe one change further compared at a site the recipe it extends never compared at
+  const readSitesBy = new Map();
+  const newReadOf = (recipe) => { if (!recipe.changes.length || broken('new-read-keep')) return false; const now = readSitesBy.get(meetKey(recipe)), prev = readSitesBy.get(meetKey({ from: recipe.from, changes: recipe.changes.slice(0, -1) })); return !!now && !!prev && [...now].some((x) => !prev.has(x)); };
   const deeperOf = (recipe) => { if (!recipe.changes.length || broken('hs-meet-callees')) return false; const now = blockBy.get(meetKey(recipe)), prev = blockBy.get(meetKey({ from: recipe.from, changes: recipe.changes.slice(0, -1) })); return !!now && !!prev && now.ran > prev.ran; };
   // (lane hs-proposal-reach) the places the run's read sites took (siteState.pr), by the site's text: changesOf `reads`
   const readsBy = new Map();
   const keepReads = (recipe, sides) => { if (!sPlan || sPlan.error) return; const out = []; for (const s of [sides.parent, sides.candidate]) for (const r of s.env.siteState.reads ?? []) { const site = probes?.get(r.file)?.reads?.[r.k]; if (site && out.length < 16 && !out.some((x) => x.text === site.text && x.at === r.at)) out.push({ text: site.text, at: r.at }); } if (out.length) readsBy.set(meetKey(recipe), out); };
   const keepMeets = (recipe, sides) => {
     if (!sPlan || sPlan.error || broken('w9bm-meet')) return;
+    if (!broken('new-read-keep')) readSitesBy.set(meetKey(recipe), new Set([...(sides.parent.env.siteState.metSites ?? []), ...(sides.candidate.env.siteState.metSites ?? [])]));
     const pairs = []; for (const s of [sides.parent, sides.candidate]) for (const m of s.env.siteState.meets ?? []) if (!pairs.some((x) => Object.is(x.a, m.a) && x.at === m.at && x.cls === m.cls && JSON.stringify(x.bs) === JSON.stringify(m.bs))) pairs.push(m);
     const grows = broken('hs-meet-callees') ? [] : growsOf(sides.parent); // (lane hs-meet-callees) the input lists a for-of of a meet span ran over empty or absent
     if (pairs.length || grows.length) meetsBy.set(meetKey(recipe), { pairs, grows, absent: broken('hs-meet-callees') ? [] : absentMeetChanges(sides.parent, pairs), world: [...worldMeetChanges(worldLeavesOf(sides.parent.env), pairs, sides.parent.env.untyped ?? new Set(), sides.parent.env.shapes?.parsed ?? null), ...holdsChanges(sides.parent.env, pairs, ownOf(sides.parent))] }); // (lane hs-member-search) the parsed leaves of the world take the parser's strings too
@@ -3827,8 +3857,8 @@ async function runPairOnce(opts) {
       const a = await pairOf(recipe); if (!a) return { status: 'skip' };
       ran0(a.sides); noteRun(a.sides);
       const status = statusOf(a), hits = hitsOf(a.sides); if (unitTrace) traceRun(searchResume ? 't' : 's', hits, a.oP, a.oC, status);
-      keepMeets(recipe, a.sides); keepReads(recipe, a.sides); const further = keepBlock(recipe, a.sides, a.oP, a.oC), deeper = deeperOf(recipe), places = broken('m-reach-repeat') ? null : placesOf(a.sides);
-      if (status !== 'diff') return { status, hits, further, deeper, places };
+      keepMeets(recipe, a.sides); keepReads(recipe, a.sides); const further = keepBlock(recipe, a.sides, a.oP, a.oC), deeper = deeperOf(recipe), newRead = newReadOf(recipe), places = broken('m-reach-repeat') ? null : placesOf(a.sides);
+      if (status !== 'diff') return { status, hits, further, deeper, newRead, places };
       const b = await pairOf(recipe); // the replay: the same recipe on fresh environments must give the same two observations
       if (!b || JSON.stringify(b.oP) !== JSON.stringify(a.oP) || JSON.stringify(b.oC) !== JSON.stringify(a.oC)) { unconfirmed++; return { status: 'skip', hits }; }
       return { status, hits, ...a };

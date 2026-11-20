@@ -1,0 +1,17 @@
+{
+ "why": "(lane m-hard-ask-next-gates, near case) near case: the parser inside a try whose catch returns early; a world answer that is a handle throws there on 1e70bffae3, so the changed line never runs.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "use": "WITNESS"
+ },
+ "break": [
+  {
+   "mechanism": "parser-texts",
+   "b": {
+    "use": "PASS-bounded"
+   }
+  }
+ ]
+}

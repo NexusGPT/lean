@@ -156,6 +156,7 @@ export const WORLD_KINDS = ['fake', 'null', 'undefined', 'list', 'empty', 'zero'
 // (lane hs-state, design/hs-state-later-steps.md) the texts the platform's JSON parser admits: a unit that parses JSON
 // meets them among its strings, and a drawn read of a member it parses takes one (run.mjs parsedJsonKeys, drawn below)
 export const JSON_TEXTS = ['{}', '[]'];
+const KIND_SET_VALUES = new Set(['rec', 'items']); // (lane m-hard-ask-typeof-kind) the world-kind sets kindSet answers
 const MEET_SHARE = 0.5; // (lane hs-writer-meets) the share of the writer's draws a compared read meets its value on
 const WORLD_VALUES = { null: () => null, undefined: () => undefined, list: () => [], empty: () => '', zero: () => 0, false: () => false, true: () => true };
 // (lane hs-guard-shapes, design/hs-guard-shapes-class-answers.md) `cls:<name>`: the world answers a read with an instance
@@ -457,6 +458,18 @@ export class Environment {
     if (kind === 'string') return `s${h.readUInt16BE(4).toString(36)}`;
     return u > 0.5;
   }
+  // (lane m-hard-ask-typeof-kind) the world's answer a kind test met (search.mjs KIND_SETS): `rec` a plain record whose
+  // members are answers of the world (the handle a declared object type draws, fake `object`); `items` a list of one
+  // element, the world's answer at `<path>.0` (a handle unless the recipe sets that path too)
+  kindSet(path, set) {
+    if (set === 'rec') return this.fake(path, null, 'object');
+    const p = `${path}.0`, s = this.worldSet?.get(p);
+    if (s !== undefined && !KIND_SET_VALUES.has(s)) return [this.answer(p)];
+    const el = s !== undefined ? this.kindSet(p, s) : this.fake(p);
+    if (!isReading()) this.answered.push({ path: p, kind: worldKind(el) });
+    (this.untyped ??= new Set()).add(p);
+    return [el];
+  }
   // the elements of the list a fake stands for: two, none past depth 8 (a fake tree is finite); on a full-world input
   // 1, 2 or 3 by its turn, so a unit that tells one element from several meets both
   listSize(path) { return depthOf(path) > 8 ? 0 : this.world ? 1 + (this.world.turn % 3) : 2; }
@@ -478,7 +491,7 @@ export class Environment {
     const d = depthOf(path);
     let v;
     const set = d === 0 ? undefined : this.worldSet?.get(path); // a world recipe's answer: one of the same menu, on both sides alike
-    if (set !== undefined) v = set === 'fake' || set.startsWith('proto:') ? this.fake(path) : set.startsWith('ref:') ? this.held(set.slice(4)) : set.startsWith('lit:') ? JSON.parse(set.slice(4)) : set.startsWith('num:') ? Number(set.slice(4)) : set.startsWith('cls:') ? classAnswer(this, set.slice(4)) : WORLD_VALUES[set](); // `lit:<json>`: a literal a guard compares the read against (exec/compared.mjs), outside the menu; `num:<text>` a number JSON cannot hold (NaN, -0; exec/conversions.mjs)
+    if (set !== undefined) v = KIND_SET_VALUES.has(set) ? this.kindSet(path, set) : set === 'fake' || set.startsWith('proto:') ? this.fake(path) : set.startsWith('ref:') ? this.held(set.slice(4)) : set.startsWith('lit:') ? JSON.parse(set.slice(4)) : set.startsWith('num:') ? Number(set.slice(4)) : set.startsWith('cls:') ? classAnswer(this, set.slice(4)) : WORLD_VALUES[set](); // `lit:<json>`: a literal a guard compares the read against (exec/compared.mjs), outside the menu; `num:<text>` a number JSON cannot hold (NaN, -0; exec/conversions.mjs)
     else if (leaf) v = null;
     // (design/observed-members.md) a run made to vary the world (`handlesOnly`, new-unit.mjs's last varied run) answers
     // every request a handle: a concrete falsy answer that two draws gave alike by chance is a drawn handle there
@@ -515,7 +528,7 @@ export class Environment {
     if (held && this.unloadable?.size) for (const spec of this.unloadable.keys()) { const base = `module:${spec}`; if (path.startsWith(base) && (path.length === base.length || '.(#['.includes(path[base.length]))) return v; }
     const handle = v;
     const set = this.worldSet?.get(path);
-    if (set !== undefined) v = set === 'fake' || set.startsWith('proto:') ? v : set.startsWith('ref:') ? this.held(set.slice(4)) : set.startsWith('lit:') ? JSON.parse(set.slice(4)) : set.startsWith('num:') ? Number(set.slice(4)) : set.startsWith('cls:') ? classAnswer(this, set.slice(4)) : (WORLD_VALUES[set] ?? (() => v))();
+    if (set !== undefined) v = KIND_SET_VALUES.has(set) ? this.kindSet(path, set) : set === 'fake' || set.startsWith('proto:') ? v : set.startsWith('ref:') ? this.held(set.slice(4)) : set.startsWith('lit:') ? JSON.parse(set.slice(4)) : set.startsWith('num:') ? Number(set.slice(4)) : set.startsWith('cls:') ? classAnswer(this, set.slice(4)) : (WORLD_VALUES[set] ?? (() => v))();
     v = this.edited(path, v);
     if (held && !hostHolds(path, v)) v = handle; // (lane m-hard-ask-world-holds) a value the host member cannot hold (an environment value null): the set does not stand
     this.cache.set(path, v);
@@ -551,7 +564,7 @@ export class Environment {
     const kind = v === null || v === undefined ? null : typeof v, keeps = (x) => !kind || (x !== null && x !== undefined && typeof x === kind);
     const set = this.worldSet?.get(path);
     let x = v;
-    if (set !== undefined) { const y = set === 'fake' || set.startsWith('proto:') ? this.fake(path) : set.startsWith('lit:') ? JSON.parse(set.slice(4)) : set.startsWith('num:') ? Number(set.slice(4)) : set.startsWith('cls:') ? classAnswer(this, set.slice(4)) : WORLD_VALUES[set](); if (keeps(y)) x = y; }
+    if (set !== undefined) { const y = KIND_SET_VALUES.has(set) ? this.kindSet(path, set) : set === 'fake' || set.startsWith('proto:') ? this.fake(path) : set.startsWith('lit:') ? JSON.parse(set.slice(4)) : set.startsWith('num:') ? Number(set.slice(4)) : set.startsWith('cls:') ? classAnswer(this, set.slice(4)) : WORLD_VALUES[set](); if (keeps(y)) x = y; }
     const e = this.edited(path, x); if (keeps(e)) x = e;
     this.cache.set(path, x);
     if (!isReading()) this.answered.push({ path, kind: worldKind(x) });

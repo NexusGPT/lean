@@ -1,0 +1,17 @@
+{
+ "why": "(lane m-hard-ask-shape-gaps, red first) a read that holds undefined (a module cell no code has set yet) compared with a value the unit holds: undefined is no leaf of the world, so the comparison records a pair but no leaf takes the other side, and the changed line never runs on 679848bff3.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "use": "WITNESS"
+ },
+ "break": [
+  {
+   "mechanism": "undefined-leaf",
+   "b": {
+    "use": "PASS-bounded"
+   }
+  }
+ ]
+}
