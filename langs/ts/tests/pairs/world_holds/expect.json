@@ -1,0 +1,21 @@
+{
+  "why": "(lane m-hard-ask-world-holds, design/world-holds.md) A host environment value is text or absent (exec/world.mjs HOST_ROWS process `holds`). mode compares APP_MODE with another text: the search sets it to 'prod' (or 'production'), a text, and the outcomes part: WITNESS. level's default when LOG_LEVEL is absent moves from 'info' to 'warn': an absent value shows it: WITNESS. region is a refactor: `??` and a destructuring default agree on every text and on absent, and part only on null, which no environment value is: PASS-bounded. Each holds under the behavioural process fake and under the recording proxy (LEAN_FAKES=recording), where the world search answers the module's members (lane module-state-answers). Under LEAN_BREAK=world-holds with the recording proxy, the search sets REGION to null and region reads WITNESS on a state the host never has: the pair's break row.",
+  "laneBOnly": true,
+  "scope": [],
+  "equal": {},
+  "b": {
+    "mode": "WITNESS",
+    "level": "WITNESS",
+    "region": "PASS-bounded"
+  },
+  "bUnder": {
+    "LEAN_FAKES=recording": {
+      "mode": "WITNESS",
+      "level": "WITNESS",
+      "region": "PASS-bounded"
+    },
+    "LEAN_FAKES=recording,LEAN_BREAK=world-holds": {
+      "region": "WITNESS"
+    }
+  }
+}

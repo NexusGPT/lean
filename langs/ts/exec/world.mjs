@@ -47,7 +47,7 @@ import { broken } from '../break.mjs';
 // construction and its call) lists the members the model answers; every other member (Math.PI, Math.floor, Date.UTC)
 // is the realm's own, handed on untouched (realmMember). A row without `answers` is the world's whole
 export const HOST_ROWS = {
-  process: { model: 'process', stub: 'member' }, console: { model: 'console', stub: 'output' }, crypto: { model: 'crypto', stub: 'member' },
+  process: { model: 'process', stub: 'member', holds: { env: 'text-or-absent' } }, // holds (lane m-hard-ask-world-holds): what a member's members can be; `env`: each environment value is text or absent console: { model: 'console', stub: 'output' }, crypto: { model: 'crypto', stub: 'member' },
   performance: { model: 'clock', stub: 'member' }, Date: { model: 'clock', stub: 'clock', answers: ['now'] }, Math: { model: 'random', stub: 'random', answers: ['random'] },
   fetch: { model: 'network', stub: 'global' },
   setTimeout: { model: 'timer', stub: null }, setInterval: { model: 'timer', stub: null }, setImmediate: { model: 'timer', stub: null }, requestAnimationFrame: { model: 'timer', stub: null }, requestIdleCallback: { model: 'timer', stub: null }, queueMicrotask: { model: 'timer', stub: null },
@@ -55,6 +55,16 @@ export const HOST_ROWS = {
   AbortSignal: { model: 'timer', stub: null },
   window: { model: 'object', stub: null }, globalThis: { model: 'object', stub: null }, global: { model: 'object', stub: null }, self: { model: 'object', stub: null },
 };
+// (lane m-hard-ask-world-holds, design/world-holds.md) whether a world path's value is one its host row holds: a path
+// `module:<host>.<member>.<key>` (or `module:node:<host>[.default].<member>.<key>`) of a row with `holds[<member>]`
+// takes only such values (`text-or-absent`: a string or undefined); any other path holds anything (true)
+const HOLDS = { 'text-or-absent': (v) => typeof v === 'string' || v === undefined };
+export function hostHolds(p, v) {
+  const m = /^module:(?:node:)?([A-Za-z_$][\w$]*)(?:\.default)?\.([A-Za-z_$][\w$]*)\.([^.()#[\]]+)$/.exec(String(p));
+  if (!m || !Object.hasOwn(HOST_ROWS, m[1]) || !isBuiltin(m[1])) return true;
+  const kind = HOST_ROWS[m[1]].holds?.[m[2]];
+  return !kind || HOLDS[kind](v);
+}
 export const LOADER_NAMES = new Set(['__dirname', '__filename', 'require', 'module', 'exports']);
 export const TEST_RUNNER_NAMES = new Set(['describe', 'it', 'test', 'expect', 'jest', 'vi', 'beforeEach', 'afterEach', 'beforeAll', 'afterAll', 'suite', 'QUnit', 'mocha']);
 let intrinsicNames = null;
