@@ -1,0 +1,8 @@
+{
+ "why": "(lane m-merge-lean-render-whole, red first) an object whose tag comes from its own Symbol.toStringTag data property and whose prototype is a realm's Object.prototype (the JSON namespace; a record with its own label) keeps no state in internal slots: it is a plain record with a label. On 95112e1c3c its tag sends it to the slots kinds and it is the mark, so both units ask; rendered as its properties and { $tag }, a changed member (labelled) is a WITNESS and the same namespace held another way (codec) is PASS-bounded. LEAN_BREAK=render-tagged-plain: the mark, as before",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": { "labelled": "WITNESS", "codec": "PASS-bounded" },
+ "break": [ { "mechanism": "render-tagged-plain", "b": { "labelled": "WITNESS", "codec": "ASK" } } ]
+}
