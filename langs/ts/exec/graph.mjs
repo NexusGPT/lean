@@ -12,7 +12,7 @@
 // Leaves (primitives, fakes, functions, dates, regexes, errors, promises) render as before (fake.mjs render).
 // Nodes are plain records, arrays, Maps and Sets. A graph beyond the size budget is a budget error, so the harness
 // answers ASK rather than comparing a truncated picture.
-import { render, BudgetError } from './fake.mjs';
+import { render, BudgetError, renderingAll, noteReached } from './fake.mjs'; // (lane m-merge-lean-weak-count) the graph is one rendering session
 
 const MAX_OBJECTS = 4000;
 
@@ -36,6 +36,7 @@ export class Graph {
   constructor() { this.ids = new Map(); this.objects = []; this.anchors = 0; }
   // the name of a value in the serialisation: a ref for a node, a rendering for a leaf
   name(v) {
+    noteReached(v);
     if (!isNode(v)) return render(v);
     if (!this.ids.has(v)) {
       if (this.objects.length >= MAX_OBJECTS) throw new BudgetError(`more than ${MAX_OBJECTS} reachable objects`);
@@ -60,10 +61,11 @@ export class Graph {
     return names;
   }
   // before the call: the anchors are every object reachable from the arguments
-  before(args) { this.walk(args); this.anchors = this.objects.length; return this; }
+  before(args) { renderingAll(() => this.walk(args)); this.anchors = this.objects.length; return this; }
   // after the call: roots first (arguments, receiver fields, the outcome), then the anchors, so a detached pre-call
   // object is still serialised; fresh objects are named in order of first sight
-  after(args, receiverOwn, outcomeValue, hasOutcome) {
+  after(args, receiverOwn, outcomeValue, hasOutcome) { return renderingAll(() => this.afterAll(args, receiverOwn, outcomeValue, hasOutcome)); }
+  afterAll(args, receiverOwn, outcomeValue, hasOutcome) {
     const roots = this.walk(args);
     const own = {}; for (const k of Object.keys(receiverOwn ?? {})) own[k] = this.name(receiverOwn[k]);
     const outcome = hasOutcome ? this.name(outcomeValue) : null;

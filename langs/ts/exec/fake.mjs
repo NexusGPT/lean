@@ -1081,12 +1081,54 @@ export const noteUnreadable = (kind) => { unreadableSeen.add(kind); }; // a kind
 //   when its steps end keeps the mark ('an iterator not done at the bound'), since what it yields after is unread
 let stepped = null; // the iterator renderStepped renders
 export function renderStepped(v) { if (broken('render-stepped')) return render(v); stepped = v; try { return render(v); } finally { stepped = null; } }
+// (lane m-merge-lean-weak-count) a WeakMap or a WeakSet is read whole only when the render knows it is whole
+// (render-weak-keys). The sandbox's own WeakMap and WeakSet (exec/run.mjs sandbox) count their live entries here: a set
+// of a new key, an add of a new value, a delete that removed one. The render reads a counted one by the keys the same
+// rendering reaches (has and get change nothing): `{ $weakmap: [[key first-sight number, value]] }`, `{ $weakset:
+// [numbers] }`. When the entries it reached are all the map holds, that is its reading; when fewer (an entry under a
+// key a closure holds, or a key the collector took, which leaves the count high), the map keeps the mark, as does one
+// the sandbox did not make (no count). LEAN_BREAK=render-weak-keys: every WeakMap and WeakSet the mark, as before
+export const weakCounts = new WeakMap();
+export const countWeak = (m, d) => { weakCounts.set(m, (weakCounts.get(m) ?? 0) + d); };
+let walk = null; // the outermost render's reach: each object, function and fake it met, by first sight; the counted maps it met
+const weakPlace = (out, v, depth, set) => { const o = { ...out, [set ? '$weakset' : '$weakmap']: [], size: weakCounts.get(v) }; walk.weak.push({ map: v, o, depth, set, done: new Set() }); return o; };
+// a rendering made of many render calls (exec/graph.mjs names the heap's nodes itself and renders each leaf alone) is one
+// session: the objects it names are reached (noteReached), and the counted maps it met settle when it ends
+export function renderingAll(fn) {
+  if (walk !== null || !renderTotal() || broken('render-weak-keys')) return fn();
+  walk = { order: new Map(), weak: [] }; rendering++;
+  try { const r = fn(); if (walk.weak.length) settleWeak(new Set(), null); return r; } finally { rendering--; walk = null; }
+}
+export const noteReached = (v) => { if (walk && v !== null && (typeof v === 'object' || typeof v === 'function') && !walk.order.has(v)) walk.order.set(v, walk.order.size); };
+function settleWeak(seen, share) { // an entry's value may reach a key or a map more: again until a round adds nothing
+  for (let grew = true, rounds = 0; grew && rounds < 64; rounds++) {
+    grew = false;
+    for (let i = 0; i < walk.weak.length; i++) {
+      const w = walk.weak[i], has = w.set ? WeakSet.prototype.has : WeakMap.prototype.has;
+      for (const [k, at] of [...walk.order]) {
+        if (w.done.has(k)) continue; w.done.add(k);
+        let in_ = false; try { in_ = has.call(w.map, k); } catch { in_ = false; }
+        if (!in_) continue;
+        if (w.set) w.o.$weakset.push(at);
+        else { let x; try { x = render(WeakMap.prototype.get.call(w.map, k), w.depth + 1, seen, share); } catch { x = unreadable('WeakMap'); } w.o.$weakmap.push([at, x]); }
+        grew = true;
+      }
+    }
+  }
+  for (const w of walk.weak) {
+    const list = w.set ? w.o.$weakset : w.o.$weakmap;
+    list.sort((a, b) => (w.set ? a - b : a[0] - b[0]));
+    if (list.length !== weakCounts.get(w.map)) { const kind = w.set ? 'WeakSet' : 'WeakMap'; unreadableSeen.add(kind); w.o.$unreadable = kind; } // not all of it is reached: no same over it
+  }
+}
 const labelOnly = (v) => { try { const d = Object.getOwnPropertyDescriptor(v, Symbol.toStringTag), p = Object.getPrototypeOf(v); return !!d && 'value' in d && typeof d.value === 'string' && (p === null || Object.getPrototypeOf(p) === null); } catch { return false; } };
 const builtinPrototype = (p) => { try { const d = Object.getOwnPropertyDescriptor(p, 'constructor'); return !!d && typeof d.value === 'function' && /\{\s*\[native code\]\s*\}$/.test(Function.prototype.toString.call(d.value)); } catch { return true; } };
 const symbolKey = (k) => (Symbol.keyFor(k) !== undefined ? `@@for:${Symbol.keyFor(k)}` : `@@${k.description ?? ''}`);
 export function render(v, depth = 0, seen = new Set(), share = null) {
+  const outer = walk === null && renderTotal() && !broken('render-weak-keys');
+  if (outer) walk = { order: new Map(), weak: [] };
   rendering++;
-  try { return renderValue(v, depth, seen, share); } finally { rendering--; }
+  try { const r = renderValue(v, depth, seen, share); if (outer && walk.weak.length) settleWeak(seen, share); return r; } finally { rendering--; if (outer) walk = null; }
 }
 // (lane w9g34, design/w9g34-search-reads.md) the same rule for every reading lean itself does of a live value outside a
 // render. The search reads a draw to propose its changes (search.mjs changesOf compares a held value with a proposed one
@@ -1110,6 +1152,7 @@ function renderValue(v, depth, seen, share) {
     if (Symbol.keyFor(v) !== undefined) return { $symbol: v.description ?? null, for: true }; // (lane w9em) a registered symbol: `Symbol.for` of its key is the same symbol
     const at = drawnSymbols.get(v); return at === undefined ? { $symbol: v.description ?? null } : { $symbol: v.description ?? null, at }; // (lane w9em) a drawn one by where it was drawn
   }
+  if (walk && !walk.order.has(v)) walk.order.set(v, walk.order.size); // (render-weak-keys) by first sight
   if (t === 'function') return v.__isFake ? { $fake: v.__fakePath } : escapeHandle(v);
   if (v.__isFake) return { $fake: v.__fakePath };
   if (depth > 6) return { $deep: true };
@@ -1243,7 +1286,7 @@ function renderBody(v, depth, seen, share) {
     // a WeakMap) is restated by its constructor where one call does (a box by its primitive, a view by its bytes) and has
     // no source otherwise, never `{}`. LEAN_BREAK=value-round-trip: the plain form, as before
     if (roundTrip() && proto === null) return kindOf(out, { kind: 'no-prototype' });
-    if (roundTrip() && tag !== '[object Object]' && tag !== '[object Arguments]') { const sk = slotsKind(v, tag.slice(8, -1), depth, seen, share); if (!renderTotal() || tag === '[object Module]') return kindOf(out, sk); return kindOf(sk.kind === 'box' ? { ...out, $box: sk.value } : sk.kind === 'view' ? { ...out, $view: sk.bytes } : labelOnly(v) && !broken('render-tagged-plain') ? { ...out, $tag: sk.name } : { ...out, ...unreadable(sk.name) }, sk); } // (render-total) a box by its primitive, a view by its bytes, a module namespace by its exports (its fields); any other kind of slots: a mark
+    if (roundTrip() && tag !== '[object Object]' && tag !== '[object Arguments]') { const sk = slotsKind(v, tag.slice(8, -1), depth, seen, share); if (!renderTotal() || tag === '[object Module]') return kindOf(out, sk); return kindOf(sk.kind === 'box' ? { ...out, $box: sk.value } : sk.kind === 'view' ? { ...out, $view: sk.bytes } : (tag === '[object WeakMap]' || tag === '[object WeakSet]') && walk && weakCounts.has(v) ? weakPlace(out, v, depth, tag === '[object WeakSet]') : labelOnly(v) && !broken('render-tagged-plain') ? { ...out, $tag: sk.name } : { ...out, ...unreadable(sk.name) }, sk); } // (render-total) a box by its primitive, a view by its bytes, a module namespace by its exports (its fields); any other kind of slots: a mark
     if (proto && Object.getPrototypeOf(proto) !== null && typeof proto.constructor === 'function' && proto.constructor.name) return kindOf(out, { kind: 'instance', name: proto.constructor.name, ctor: proto.constructor });
   } catch { /* a value whose reading throws keeps its plain form */ }
   return out;

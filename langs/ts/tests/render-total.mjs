@@ -35,7 +35,9 @@ const MODULE = {
   func: ['(x: number) => x + 1', '(x: number) => x + 2', P], // a function value is a numbered handle: the local-name rule asks for it (off here)
   class_instance: ['new (class { v = 1 })()', 'new (class { v = 2 })()', W], getter: ['{ get a() { return 1; } }', '{ get a() { return 2; } }', W],
   nested_regexp: ['{ r: /^a$/ }', '{ r: /^b$/ }', W], array_of_regexp: ['[/^a$/]', '[/^b$/]', W],
-  weakmap: ['new WeakMap()', 'new WeakMap()', A, /WeakMap/],
+  // (lane m-merge-lean-weak-count) was ASK naming WeakMap: the render could not know the map was whole. The sandbox's
+  // WeakMap counts its entries now: none was written, the render reaches all of them (none), the map is whole
+  weakmap: ['new WeakMap()', 'new WeakMap()', P],
 };
 // a function's result: its body changes so that the result differs on every input (kinds-lead2.mjs)
 const RESULT = {
