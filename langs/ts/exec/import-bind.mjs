@@ -9,6 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ts, topLevelFunctions } from '../common.mjs';
+import { broken } from '../break.mjs';
 import { changedLines } from './search.mjs';
 
 const kindOf = (file) => (/\.tsx$/.test(file) ? ts.ScriptKind.TSX : /\.jsx$/.test(file) ? ts.ScriptKind.JSX : /\.(m|c)?js$/.test(file) ? ts.ScriptKind.JS : ts.ScriptKind.TS);
@@ -17,6 +18,9 @@ const requireOf = (e) => {
   if (e && ts.isPropertyAccessExpression(e)) { member = e.name.text; e = e.expression; }
   return e && ts.isCallExpression(e) && ts.isIdentifier(e.expression) && e.expression.text === 'require' && e.arguments[0] && ts.isStringLiteralLike(e.arguments[0]) ? { spec: e.arguments[0].text, member } : null;
 };
+// (the type-only correction) an `import type`, a `type` specifier and a use in a type position bind and read no value at
+// run time: left out. LEAN_BREAK=import-bind-type-only: counted, as in b801981b2f
+let typeOnlyOut = true;
 function sideOf(file, text, changed) {
   const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, kindOf(file));
   const lineOf = (p) => sf.getLineAndCharacterOfPosition(p).line + 1;
@@ -26,9 +30,12 @@ function sideOf(file, text, changed) {
     const line = lineOf(st.getStart(sf));
     if (ts.isImportDeclaration(st) && ts.isStringLiteralLike(st.moduleSpecifier)) {
       const spec = st.moduleSpecifier.text, c = st.importClause;
+      if (c?.isTypeOnly && typeOnlyOut) continue; // `import type`: erased, binds no value the run reads
       if (c?.name) put(c.name.text, { text: `import default from ${spec}`, spec, imported: 'default', line, by: 'import' });
       if (c?.namedBindings && ts.isNamespaceImport(c.namedBindings)) put(c.namedBindings.name.text, { text: `import * from ${spec}`, spec, imported: '*', line, by: 'import' });
-      if (c?.namedBindings && ts.isNamedImports(c.namedBindings)) for (const e of c.namedBindings.elements) { const imported = (e.propertyName ?? e.name).text; put(e.name.text, { text: `import ${imported} from ${spec}`, spec, imported, line, by: 'import' }); }
+      if (c?.namedBindings && ts.isNamedImports(c.namedBindings)) for (const e of c.namedBindings.elements) { if (e.isTypeOnly && typeOnlyOut) continue; const imported = (e.propertyName ?? e.name).text; put(e.name.text, { text: `import ${imported} from ${spec}`, spec, imported, line, by: 'import' }); }
+    } else if (ts.isImportEqualsDeclaration(st) && st.isTypeOnly && typeOnlyOut) {
+      continue;
     } else if (ts.isImportEqualsDeclaration(st)) {
       put(st.name.text, { text: `import = ${st.moduleReference.getText(sf)}`, spec: null, imported: null, line, by: 'import' });
     } else if (ts.isVariableStatement(st)) {
@@ -41,7 +48,9 @@ function sideOf(file, text, changed) {
   }
   const uses = new Map(); // name -> lines that use it, outside the import that binds it
   const skip = (n) => n.parent && (ts.isImportSpecifier(n.parent) || ts.isImportClause(n.parent) || ts.isNamespaceImport(n.parent) || ts.isImportEqualsDeclaration(n.parent) || (ts.isPropertyAccessExpression(n.parent) && n.parent.name === n) || (ts.isPropertyAssignment(n.parent) && n.parent.name === n) || (ts.isBindingElement(n.parent) && n.parent.propertyName === n));
-  const walk = (n) => { if (ts.isIdentifier(n) && !skip(n)) { if (!uses.has(n.text)) uses.set(n.text, new Set()); uses.get(n.text).add(lineOf(n.getStart(sf))); } ts.forEachChild(n, walk); };
+  // a use in a type position (a type annotation, an interface, a type alias, an `implements` clause) reads no value
+  const typePlace = (n) => typeOnlyOut && (ts.isTypeNode(n) || ts.isInterfaceDeclaration(n) || ts.isTypeAliasDeclaration(n) || (ts.isHeritageClause(n) && n.token === ts.SyntaxKind.ImplementsKeyword));
+  const walk = (n) => { if (typePlace(n)) return; if (ts.isIdentifier(n) && !skip(n)) { if (!uses.has(n.text)) uses.set(n.text, new Set()); uses.get(n.text).add(lineOf(n.getStart(sf))); } ts.forEachChild(n, walk); };
   walk(sf);
   const units = [...topLevelFunctions(sf).entries()].map(([name, u]) => ({ name, from: lineOf(u.node.getStart(sf)), to: lineOf(u.node.end) }));
   const unchangedUses = (name) => [...(uses.get(name) ?? [])].filter((L) => !changed.has(L) && !(binds.get(name)?.line === L));
@@ -70,6 +79,7 @@ function exportText(file, name) {
   return null; // a re-export, an `export { x }` list, or no such export: not shown the same here
 }
 export function rebindings(parent, candidate, roots) {
+  typeOnlyOut = !broken('import-bind-type-only');
   const pt = fs.readFileSync(parent, 'utf8'), ct = fs.readFileSync(candidate, 'utf8');
   const ch = changedLines(pt, ct);
   const P = sideOf(parent, pt, ch.parent), C = sideOf(candidate, ct, ch.candidate);

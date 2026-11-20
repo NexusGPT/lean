@@ -5,6 +5,7 @@
 //           the module unit asks, naming `helper` and `use` (before: PASS-bounded, every target reached)
 //   same    the import's path text changes (./a to ./lib/../a), the file and its export are the same: PASS-bounded
 //   unused  a name is added that no unchanged line uses: PASS-bounded
+//   typeonly  an `import type` moves to another file, its name used only as a type: PASS-bounded (it binds no value)
 // Run: node langs/ts/tests/import-bind.mjs   (LEAN_BREAK=import-bind: red)
 import fs from 'node:fs';
 import os from 'node:os';
@@ -15,13 +16,15 @@ const lean = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-import-bind-'));
 let fail = 0;
 const check = (name, ok, detail) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}: ${detail}`); if (!ok) fail++; };
-const A = 'export function helper(x: number): number {\n  return x + 1;\n}\nexport function other(): number {\n  return 7;\n}\n';
-const B = 'export function helper(x: number): number {\n  return x + 2;\n}\n';
+const A = 'export function helper(x: number): number {\n  return x + 1;\n}\nexport function other(): number {\n  return 7;\n}\nexport interface Shape {\n  x: number;\n}\n';
+const B = 'export function helper(x: number): number {\n  return x + 2;\n}\nexport interface Shape {\n  x: number;\n  y?: number;\n}\n';
 const mod = (imp) => `${imp}\nexport const LIMIT = 3;\nexport function use(x: number): number {\n  return helper(x) * LIMIT;\n}\n`;
 const pairs = {
   moved: [mod("import { helper } from './a';"), mod("import { helper } from './b';")],
   same: [mod("import { helper } from './a';"), mod("import { helper } from './lib/../a';")],
   unused: [mod("import { helper } from './a';"), mod("import { helper, other } from './a';")],
+  // a type-only import moves to another file: it binds nothing the run reads (the compiler erases it)
+  typeonly: [`import { helper } from './a';\nimport type { Shape } from './a';\nexport function area(s: Shape): number {\n  return helper(s.x);\n}\n`, `import { helper } from './a';\nimport type { Shape } from './b';\nexport function area(s: Shape): number {\n  return helper(s.x);\n}\n`],
 };
 const run = (name) => {
   const [p, c] = pairs[name], dir = path.join(tmp, name);
@@ -41,6 +44,8 @@ const s = run('same');
 check('same: the same file and export stays PASS-bounded', s.verdict === 'PASS-bounded', `verdict ${s.verdict}: ${String(s.reason ?? '').slice(0, 160)}`);
 const u = run('unused');
 check('unused: a name no unchanged line uses stays PASS-bounded', u.verdict === 'PASS-bounded', `verdict ${u.verdict}: ${String(u.reason ?? '').slice(0, 160)}`);
+const t = run('typeonly');
+check('typeonly: a type-only import moved to another file stays PASS-bounded', t.verdict === 'PASS-bounded', `verdict ${t.verdict}: ${String(t.reason ?? '').slice(0, 200)}`);
 if (fail) console.log(`kept for reading: ${tmp}`); else fs.rmSync(tmp, { recursive: true, force: true });
 console.log(fail ? `import-bind: ${fail} check(s) failed` : 'import-bind: every check passes');
 process.exit(fail ? 1 : 0);
