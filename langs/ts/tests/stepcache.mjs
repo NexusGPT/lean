@@ -133,7 +133,7 @@ export const NOT_ROW_SETTINGS = {
   LEAN_CPU_BASELINE: 'measured once per suite run (the CPU rate); keyed, no entry would be read again; a result that hit a bound is not stored (UNSTABLE)',
   PATH: 'where tools are found: Z3 is keyed by its version for a verification (producerOf), node by the version of the node the step runs (nodeVersionOf); git is read by pr.mjs, whose pull-request pairs run outside this cache (tests/pr-pair.mjs), and by exec/sandbox-list.mjs only for a repository and a commit, which no cached step passes',
   LEAN_CHECKS: 'a constant of common.mjs', LEAN_CODE: 'a constant of fake.mjs', LEAN_DIR: 'a constant of fake.mjs', LEAN_NAMES: 'a constant of new-test.mjs',
-  LEAN_NUMBER_DTS: 'a constant of common.mjs', LEAN_TS_DIR: 'a constant of run.mjs', LEAN_HARNESS_WALL_GUARD: 'an error code of new-unit.mjs',
+  LEAN_NUMBER_DTS: 'a constant of common.mjs', LEAN_TS_DIR: 'a constant of run.mjs', LEAN_OWN_DIR: 'a constant of new-unit.mjs', LEAN_HARNESS_WALL_GUARD: 'an error code of new-unit.mjs',
   LEAN_FAKE_PROBE: 'a name in a fake\'s own test', MODE: 'a name in a fake\'s own test', N: 'a name in a fake\'s own test',
   NAME: 'a name in a comment', K: 'a name in a comment', X: 'a name in a comment',
 };
