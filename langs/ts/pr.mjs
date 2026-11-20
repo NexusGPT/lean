@@ -1638,13 +1638,15 @@ async function prWorker(opts) {
       const rel = entry.file, headFile = entry.headFile, baseFile = entry.baseFile;
       let key = null, cacheFile = null;
       const save = (row) => {
-        // (design/drawn-apart.md) the two sides' outcomes compared while the parent ran on its own draw for a parameter (the
-        // signature map's `drawn`): no input both sides ran on, so neither a difference nor an agreement shows anything of
-        // the change. LEAN_BREAK=drawn-apart: as before
+        // (design/drawn-apart.md) the two sides' outcomes compared while the signature map left a parameter unpaired on EACH
+        // side (the parent's drawn on its own, the candidate's taken by no parent one): one role may stand under a new name
+        // and type, each side on its own value: no input both sides ran on. A removal alone (every shared argument paired)
+        // stands. LEAN_BREAK=drawn-apart: as before
         if (!caller && (row.verdict === 'WITNESS' || row.verdict === 'PASS-bounded') && !broken('drawn-apart')) {
           const sig = row.certificate?.lanes?.B?.bound?.signature;
           const apart = sig?.total ? (sig.parameters ?? []).filter((x) => x.drawn).map((x) => x.parent) : [];
-          if (apart.length) row = { ...row, verdict: 'ASK', reason: `the parent's parameter ${apart.join(', ')} was drawn apart: no input both sides ran on`, drawnApart: { parameters: apart, was: row.verdict } };
+          const only = (sig?.candidateOnly ?? []).map((x) => String(x).split(/[:=]/)[0].replace(/^\.\.\./, '').trim()).filter(Boolean); // the candidate's parameters no parent one takes
+          if (apart.length && only.length) row = { ...row, verdict: 'ASK', reason: `the parent's ${apart.join(', ')} and the candidate's ${only.join(', ')} were drawn apart: no input both sides ran on`, drawnApart: { parent: apart, candidate: only, was: row.verdict } };
         }
         if (row.certificate) row.certificate = { ...row.certificate, verdict: row.verdict };
         // the typed reading of the unit's file rides on every row of it: an importer whose emit the change altered is named even where the lanes decide

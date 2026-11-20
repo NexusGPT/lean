@@ -2,10 +2,11 @@
 // tests/drawn-apart.mjs (design/drawn-apart.md): a row that compares the two sides' outcomes while the parent ran on its
 // own draw for a parameter (exec/gen.mjs signatureMap from: null; run.mjs mappedArgs) reads ASK naming the parameter; the
 // witness keeps both inputs. Pairs (tests/fixtures/drawn-apart/*):
-//   removed-param  the change removes a parameter: drawn apart: ASK "the parent's parameter debug was drawn apart: ..."
-//   same-params    control, every parameter mapped: WITNESS as before
+//   renamed-retyped  a parameter renamed AND retyped: unpaired on both sides: ASK "the parent's mode and the candidate's kind were drawn apart: ..."
+//   removed-param    must stay: a parameter the change only removes (every shared argument paired): WITNESS as before
+//   same-params      control, every parameter mapped: WITNESS as before
 //   node tests/drawn-apart.mjs           each check green
-//   node tests/drawn-apart.mjs --break   with LEAN_BREAK=drawn-apart: removed-param red (its row as before)
+//   node tests/drawn-apart.mjs --break   with LEAN_BREAK=drawn-apart: renamed-retyped red (its row as before)
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { fileURLToPath } from 'node:url';
 import { prPair } from './pr-pair.mjs'; import { spawnSync } from 'node:child_process';
 const here = path.dirname(fileURLToPath(import.meta.url)); const BREAK = process.argv.includes('--break');
@@ -17,8 +18,8 @@ for (const name of fs.readdirSync(root).sort()) {
   const checks = await prPair(path.join(root, name), { tmp, env });
   for (const c of checks) { n++; if (!c.ok) bad++; console.log(`${c.ok ? 'ok  ' : 'FAIL'} ${name}: ${c.check}${c.ok ? '' : ' | ' + String(c.detail ?? '').slice(0, 300)}`); }
 }
-// the witness keeps both inputs: removed-param run as a repository, its row's witness holds parentArgs (the parent's own
-// arguments, with `debug`) beside args (the candidate's)
+// the witness keeps both inputs where the parent's arguments differ from the candidate's: removed-param run as a
+// repository, its row's witness holds parentArgs (the parent's own arguments, with `debug`) beside args (the candidate's)
 {
   const ENV = { ...process.env, LC_ALL: 'C', GIT_AUTHOR_NAME: 'lean', GIT_AUTHOR_EMAIL: 'lean@localhost', GIT_COMMITTER_NAME: 'lean', GIT_COMMITTER_EMAIL: 'lean@localhost', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', ...env };
   const repo = path.join(tmp, 'both-inputs'); fs.mkdirSync(repo); const git = (...a) => spawnSync('git', ['-C', repo, ...a], { env: ENV, encoding: 'utf8' });
