@@ -121,6 +121,28 @@ export function rebindings(parent, candidate, roots) {
   }
   return out;
 }
+// (the compared part) whether the module unit compares a binding's value by value in full: plain data only (a primitive,
+// an array, an object of no class, a Date, a RegExp, each part plain), whose rendering (fake.mjs render) holds every part
+// of it. A function, a fake of the world, a Map or Set, and an instance of a class (a library's built object) are not:
+// the comparison holds a function as a numbered handle, and an instance by its own fields, never its methods or the
+// closures it was built with. The module runs in a realm of its own, so a plain object is one whose prototype's
+// prototype is null (the realm's Object.prototype), and a Date or RegExp is known by its tag; a getter is never run.
+export function plainData(v, d = 0, seen = new Set()) {
+  if (v === null || v === undefined) return true;
+  const t = typeof v;
+  if (t === 'number' || t === 'string' || t === 'boolean' || t === 'bigint') return true;
+  if (t !== 'object') return false; // a function, a symbol
+  let fake = false; try { fake = !!v.__isFake; } catch { return false; }
+  if (fake || d > 6 || seen.has(v)) return false;
+  seen.add(v);
+  if (Array.isArray(v)) return v.every((x) => plainData(x, d + 1, seen));
+  const tag = Object.prototype.toString.call(v);
+  if (tag === '[object Date]' || tag === '[object RegExp]') return true;
+  if (tag !== '[object Object]') return false; // a Map, a Set, a typed array, a promise: not compared whole here
+  const proto = Object.getPrototypeOf(v);
+  if (proto !== null && Object.getPrototypeOf(proto) !== null) return false; // an instance of a class
+  return Object.keys(v).every((k) => { const desc = Object.getOwnPropertyDescriptor(v, k); return !!desc && 'value' in desc && plainData(desc.value, d + 1, seen); });
+}
 // a component's side: the file itself, or the module its compiler emitted (its name the component's with the output
 // extension after it: pr.mjs `.lean_<side>_<pid>_<name>.vue.js`), tested against the compilers' own extensions.
 // LEAN_BREAK=import-bind-component-side: the name alone is tested, as in cadf8e6b8d (an emitted sibling never matched)
