@@ -100,6 +100,44 @@ const PRODUCER_SWITCHES = ['LEAN_BREAK', 'LEAN_LIBRARY_FAKES', 'LEAN_WITHDRAW'];
 // the key, so a run with the input search (LEAN_SEARCH, exec/search.mjs) never replays one without it, nor one with the
 // world search off (LEAN_WORLD_SEARCH=0, exec/search.mjs searchWorld) one with it on
 const ANSWER_ENV = ['LEAN_SEARCH', 'LEAN_SEARCH_BREAK', 'LEAN_WORLD_SEARCH'];
+export const ANSWER_SETTINGS = ANSWER_ENV;
+// (lane m-merge-lean-cache-key) every other setting a step inherits that changes what it answers: in the key when it is
+// set and not empty (`settings`), so a key without them is the key it was. A run under LEAN_FAKES=recording stored
+// entries a run without it was served (fake_url's default rows were the recording proxy's). The one list a new setting
+// joins, or NOT_ROW_SETTINGS with its reason; tests/step-cache-settings.mjs fails on a setting name lean's producer
+// sources hold that is in neither. LEAN_STEP_CACHE_SETTINGS=off: the key as before (that test's --break)
+export const ROW_SETTINGS = [
+  ...PRODUCER_SWITCHES, // keyed as before, in `inherited`
+  // the modes of the run: the fakes, the network, the reach families, the world, the tiers and readings on or off
+  'LEAN_FAKES', 'LEAN_NET', 'LEAN_REACH', 'LEAN_WORLD', 'LEAN_CHANGED', 'LEAN_ADDED_SOURCES', 'LEAN_LATE_SKIP', 'LEAN_NEW_UNIT_OBSERVE',
+  'LEAN_WITNESS_KEEP_UNREPLAYABLE', 'LEAN_FAITHFUL_STRICT', 'LEAN_FP_CROSS', 'LEAN_PIN', 'LEAN_INSTALLED_PACKAGES', 'LEAN_RECORD_CPU',
+  'LEAN_COMPILED_GRAPH_VERIFY', 'LEAN_REAL_ATTEMPT', 'LEAN_PROVISIONAL_VARIANT', 'LEAN_CONFORMANCE', 'LEAN_PAIRS',
+  // the tables and stores a step reads by name
+  'LEAN_LIBRARY_TABLE', 'LEAN_DECORATOR_TABLE', 'LEAN_DECORATOR_FIXTURES', 'LEAN_RECORDED_CALLS', 'LEAN_READING_STORE', 'LEAN_Z3',
+  // the bounds and clocks
+  'LEAN_HEAP_WORK', 'LEAN_TYPED_CHECK_CHARS', 'LEAN_RECORD_MAX_FILE_BYTES', 'LEAN_REAL_CPU_SECONDS', 'LEAN_WORKER_HEAP_MB', 'LEAN_BUILT_WAIT_SECONDS', 'LEAN_BUDGET_CLOCK',
+  // the platform's own: the time zone, the locale, node's flags
+  'TZ', 'LC_ALL', 'LANG', 'NODE_OPTIONS',
+  // a fault a test injects
+  'LEAN_LEDGER_TEST_FAULT', 'LEAN_WORKER_CRASH_TEST', 'LEAN_TEST_INJECT', 'LEAN_HELD_TEST',
+];
+export const NOT_ROW_SETTINGS = {
+  LEAN_BREAK_TRACE: 'a file the consulted switches are written to', LEAN_MEM_TRACE: 'a memory measuring aid', LEAN_MEM_TRACE_EVERY: 'a memory measuring aid',
+  LEAN_MEM_PROBE: 'a memory measuring aid', LEAN_MEM_SNAPSHOT: 'a heap snapshot file', LEAN_PHASE_CLOCK: 'a phase timing aid', LEAN_UNIT_TRACE: 'a per-unit trace aid',
+  LEAN_UNIT_TRACE_DIR: 'the per-unit trace folder', LEAN_RUNNER_DEBUG: 'debug lines on stderr', LEAN_RUNNER_DEBUG_SECONDS: 'debug lines on stderr', LEAN_HUNK_DEBUG: 'debug lines on stderr',
+  LEAN_SEARCH_LOG: 'debug lines on stderr', LEAN_CONFORMANCE_DEBUG: 'debug lines on stderr',
+  LEAN_CACHE_DIR: 'where the lowering cache is (keyed by its own content)', LEAN_CACHE: 'the lowering cache on or off (keyed by its own content)',
+  XDG_CACHE_HOME: 'where the caches are', HOME: 'where the caches are; a member name in a comment of new-unit.mjs',
+  LEAN_LIBRARY_CASES: 'a folder defects are written out to', LEAN_RECORD_OUT: 'the folder the recorder writes to, in the step\'s own env',
+  LEAN_PR: 'the pull request number of a CI comment, no step', LEAN_WALK_SUPERVISOR: 'the supervisor\'s process id a census walk checks, no step',
+  LEAN_CPU_BASELINE: 'measured once per suite run (the CPU rate); keyed, no entry would be read again; a result that hit a bound is not stored (UNSTABLE)',
+  PATH: 'where tools are found: Z3 is keyed by its version for a verification (producerOf); the node and git it finds are not keyed (open)',
+  LEAN_CHECKS: 'a constant of common.mjs', LEAN_CODE: 'a constant of fake.mjs', LEAN_DIR: 'a constant of fake.mjs', LEAN_NAMES: 'a constant of new-test.mjs',
+  LEAN_NUMBER_DTS: 'a constant of common.mjs', LEAN_TS_DIR: 'a constant of run.mjs', LEAN_HARNESS_WALL_GUARD: 'an error code of new-unit.mjs',
+  LEAN_FAKE_PROBE: 'a name in a fake\'s own test', MODE: 'a name in a fake\'s own test', N: 'a name in a fake\'s own test',
+  NAME: 'a name in a comment', K: 'a name in a comment', X: 'a name in a comment',
+};
+const settingsKeyed = () => (process.env.LEAN_STEP_CACHE_SETTINGS === 'off' ? {} : Object.fromEntries(ROW_SETTINGS.filter((k) => !PRODUCER_SWITCHES.includes(k) && process.env[k] !== undefined && process.env[k] !== '').sort().map((k) => [k, process.env[k]])));
 const answerEnv = () => Object.fromEntries(ANSWER_ENV.filter((k) => process.env[k] !== undefined).map((k) => [k, process.env[k]]));
 function lookup(cmd, args, { root, files = [], outs = [], env = null, normalise = [] }) {
   const norm = (s) => normalise.reduce((t, [from, to]) => (from ? t.split(from).join(to) : t), String(s));
@@ -108,7 +146,7 @@ function lookup(cmd, args, { root, files = [], outs = [], env = null, normalise 
   if (env) for (const v of Object.values(env)) { if (typeof v === 'string' && fs.existsSync(v) && fs.statSync(v).isFile()) inputs.push([norm(v), sha(fs.readFileSync(v))]); } // a table or fixture named by the environment
   const kind = producerKind(cmd, args);
   const inherited = Object.fromEntries(PRODUCER_SWITCHES.filter((k) => process.env.LEAN_STEP_CACHE_INHERITED !== 'off' && process.env[k] !== undefined).map((k) => [k, process.env[k]])); // keyed only when set: a key without them is the key it was
-  const keyObj = { v: 2, cmd, args: args.map(norm), env: { ...answerEnv(), ...(env ?? {}) }, ...(Object.keys(inherited).length ? { inherited } : {}), inputs, kind, producer: producerOf(root, kind) }; // v2: outputs stored normalised
+  const keyObj = { v: 2, cmd, args: args.map(norm), env: { ...answerEnv(), ...(env ?? {}) }, ...(Object.keys(inherited).length ? { inherited } : {}), ...((st) => (Object.keys(st).length ? { settings: st } : {}))(settingsKeyed()), inputs, kind, producer: producerOf(root, kind) }; // v2: outputs stored normalised
   const key = sha(JSON.stringify(keyObj)), file = path.join(CACHE_DIR, key.slice(0, 2), key + '.json');
   const step = { norm, denorm, keyObj, key, file, outs };
   try {
