@@ -1,0 +1,1 @@
+{ "why": "the change removes `debug`: the parent's `debug` is drawn apart (the candidate takes none), so a difference lane B shows ran on two different inputs: ASK naming the parameter", "pr": { "rows": [ { "file": "index.ts", "unit": "label", "verdict": "ASK", "reason": "the parent's parameter debug was drawn apart: no input both sides ran on" } ] } }
