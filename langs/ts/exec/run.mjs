@@ -1087,7 +1087,7 @@ export const onCrumb = (f) => { crumbListener = f; };
 let heldListener = null;
 export const onHeld = (f) => { heldListener = f; };
 const tellHeld = (make) => { if (!heldListener || broken('held-witness')) return; try { heldListener(make()); } catch { /* a result the channel cannot carry is not held */ } };
-const tellCrumb = () => { if (crumbListener) crumbListener({ phase: crumb.phase, input: crumb.input, side: crumb.side, loading: crumb.loading, timedOut: crumb.timedOut, contention: crumb.contention, reading: crumb.reading, programs: crumb.programs }); };
+const tellCrumb = () => { if (crumbListener) crumbListener({ phase: crumb.phase, input: crumb.input, side: crumb.side, loading: crumb.loading, timedOut: crumb.timedOut, contention: crumb.contention, reading: crumb.reading, programs: crumb.programs, ...(crumb.seen ? { seen: crumb.seen } : {}) }); };
 onProgramReading((r) => { crumb.reading = r.cpuMs / 1000; crumb.programs = { built: r.programs, files: r.files, parsed: r.parsed }; tellCrumb(); }); // (lane w9ee) each program lean builds tells the process that holds the bound what it cost
 const callTimedOut = () => { crumb.timedOut++; tellCrumb(); }; // a call that hit its own bound: paid for by that bound, reported to the process that holds the unit's
 // the unit's CPU slowdown is sampled at its start and at every input (a short spin, about 10 ms): a thread moves between
@@ -2775,7 +2775,9 @@ export async function runPair(opts) {
     const readingSeconds = () => (broken('w9ee-reading-bound') ? 0 : reading);
     const allowance = () => seconds * contention + timedOut * callMs / 1000 + readingSeconds(); // the bound for an idle core, stretched by the unit's measured CPU slowdown, plus the budget of every call that hit its own, plus lean's own reading of the types
     let held = null; // (lane m-speed, design/held-witness.md) the result the worker handed before an optional stage
+    const testStop = process.env.LEAN_PHASE_KEEPS_TEST ?? ''; // (m-hard-ask) tests/phase-keeps.mjs's injected stop, off unless set
     const killAt = (why) => {
+      if (testStop === 'no-bound') return; // (m-hard-ask, tests/phase-keeps.mjs) the test's run with no bound: only the worker's own fits decide
       try { child.kill('SIGKILL'); } catch { /* already gone */ }
       const ask = ({ verdict: 'ASK', kind: 'spin-bound', unit: opts.unit, reason: `spin-bound: lane B passed its ${why} bound of ${seconds} s per unit (--unit-seconds${contention > 1 ? `, stretched ${contention.toFixed(2)} times by the measured CPU slowdown of a shared core` : ''}${timedOut ? `, plus ${timedOut} call(s) at their own ${callMs} ms bound` : ''}${readingSeconds() >= 0.5 ? `, plus ${Math.round(readingSeconds())} s of lean's own reading of the project's types` : ''}) after ${Math.round((Date.now() - started) / 1000)} s of wall time and ${Math.round(cpuSeen)} s of CPU time; the worker was killed at ${crumbOf(last)}`, bound: { unitSeconds: seconds, cpuSeconds: Math.round(cpuSeen), wallSeconds: Math.round((Date.now() - started) / 1000), killedAt: last, n: opts.n ?? 200, seed: opts.seed ?? 1, ms: opts.ms ?? 2000 } }); if (held && held.drawsOnly && !broken('phase-keeps')) { const cut = { phase: last?.phase ?? null, input: last?.input ?? null, bound: why, unitSeconds: seconds, cpuSeconds: Math.round(cpuSeen), wallSeconds: Math.round((Date.now() - started) / 1000), words: ask.reason }; end({ ...held, reason: `draws only: the later phase ${cut.phase ?? 'past the draws'} did not finish (lane B's ${why} bound of ${seconds} s per unit, after ${cut.cpuSeconds} s of CPU time)${held.reason ? `; ${held.reason}` : ''}`, bound: { ...(held.bound ?? {}), laterPhaseCut: cut } }); return; } if (held && !held.drawsOnly && !broken('held-witness')) { end({ ...held, bound: { ...(held.bound ?? {}), stoppedPastWitness: ask.reason } }); return; } end(ask);
     };
@@ -2787,6 +2789,10 @@ export async function runPair(opts) {
       if (done) return; // (lane da-speed) a message read after the end re-armed the wall guard and held the process open
       if (m && m.testGraph) { keepTestGraph(m); return; } // (lane m-merge-lean) the tests' graph the worker compiled, never part of the verdict
       if (m && m.held) { held = m.held.withdrawn ? null : m.held; return; } // (m-hard-ask, design/phase-keeps.md) a hold a later phase withdrew (it saw the sides differ) leaves nothing held // (lane m-speed, design/held-witness.md) the result the worker holds before an optional stage
+      // (m-hard-ask, tests/phase-keeps.mjs) the test's injected stop: the worker is ended as lane B's bound ends it (killAt),
+      // at the first crumb of a named phase (stop-at:<phase>) or once a later phase saw the two sides differ
+      // (stop-after-difference), so the phase of the kill is a fact of the run, never a number of seconds that fit
+      if (m && m.crumb && testStop && ((testStop === 'stop-after-difference' && m.crumb.seen) || testStop === `stop-at:${m.crumb.phase}`)) { last = m.crumb; killAt(`test stop (LEAN_PHASE_KEEPS_TEST=${testStop})`); return; }
       if (m && m.crumb) { last = m.crumb; const c = Number(m.crumb.contention) || 1, r = Number(m.crumb.reading) || 0; if (m.crumb.timedOut > timedOut || c !== contention || r > reading) { timedOut = Math.max(timedOut, m.crumb.timedOut || 0); contention = c; reading = Math.max(reading, r); const w = cpuWatched.get(child.pid); if (w) w.bound = allowance(); clearTimeout(timer); timer = wallGuard(); } return; }
       if (!m || !Object.hasOwn(m, 'result')) return;
       if (m.drained && guarded) { done = true; clearTimeout(timer); cpuWatch.stop(); Object.assign(crumb, { phase: last?.phase ?? crumb.phase, input: last?.input ?? null, loading: last?.loading ?? null }); return; } // the child's event loop drained before a verdict: the caller's loop drains as the in-process run's did, and its guard names what was pending
@@ -3510,7 +3516,9 @@ async function runPairOnce(opts) {
   // later phase's run whose sides differ (before its replay), withdraws it, so a kill after that reads ASK as before
   // LEAN_BREAK=phase-keeps-withdraw: a later run that differs leaves the hold standing (tests/phase-keeps.mjs: a kill before
   // that difference is replayed then reads draws only)
-  let drawsHeldOut = false; const withdrawDraws = () => { if (!drawsHeldOut || broken('phase-keeps-withdraw')) return; drawsHeldOut = false; tellHeld(() => ({ withdrawn: 'a later phase saw the two sides differ' })); };
+  // LEAN_PHASE_KEEPS_TEST=stop-after-difference: past the hold each such difference is told the parent too (crumb.seen), after
+  // the withdrawal, and the parent ends the worker there
+  let drawsHeldOut = false, pastDraws = false; const withdrawDraws = () => { if (drawsHeldOut && !broken('phase-keeps-withdraw')) { drawsHeldOut = false; tellHeld(() => ({ withdrawn: 'a later phase saw the two sides differ' })); } if (pastDraws && process.env.LEAN_PHASE_KEEPS_TEST === 'stop-after-difference') { crumb.seen = (crumb.seen ?? 0) + 1; tellCrumb(); } };
   const keepSite = (w, sameInput = false) => { withdrawDraws(); const atCap = keepDifference(diffs, w, sameInput, hunksLeft() ? holdSite : null); return atCap && !hunksLeft(); };
   // (lane hs-unit-cost, design/hs-unit-cost.md) what a search past a witness may still buy: a witness for a hunk of the
   // unit that has none. Once every hunk of the unit holds one, the input search and the unreached targets' turns end (the
@@ -3881,6 +3889,7 @@ async function runPairOnce(opts) {
   // differs, an unloadable module, a rendered unit, every input stopped at a guard (the draws' verdict is ASK: as before).
   // LEAN_BREAK=phase-keeps: nothing held, a kill past the draws reads ASK spin-bound, as before
   const holdDraws = () => {
+    pastDraws = true; // the draws are complete (the injected stop after a difference counts from here)
     if (broken('phase-keeps') || diffs.length || harnessAsk || loadDiffers || diffs.unloadable || sawJsx || (reached.body === 0 && reached.guard > 0)) return;
     const T = new Set(sPlan && !sPlan.error ? sPlan.targets ?? [] : []), got = new Set(drawHits.flatMap((x) => [...x.hits].filter((h) => T.has(h))));
     const search = sPlan && !sPlan.error ? { source: 'search', stop: 'draws only: the phases past the draws did not finish', targets: T.size, reachedByDraws: got.size, reached: got.size, tried: 0, ...(reach && sPlan.statements ? { statements: { targets: sPlan.statements.length, reachedByDraws: sPlan.statements.filter((t) => got.has(t)).length, reached: sPlan.statements.filter((t) => got.has(t)).length, notReached: notReachedOf(sPlan, (t) => got.has(t)), ...completedOf(sPlan, (t) => got.has(t)) } } : {}) } : null;

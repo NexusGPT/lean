@@ -52,10 +52,25 @@
   unit owed. The reach rule (reach-row.mjs) still applies to it: its reach record is the draws'.
 
 ## Checks
-- tests/phase-keeps.mjs, six checks: (a) at a 9 s bound the world phase does not start and lane B keeps the draws'
-  PASS-bounded; (b) with (a) off the world phase is cut and the row is the draws' PASS-bounded with bound.laterPhaseCut; a
-  unit killed during its draws stays ASK spin-bound; a difference on the draws stays a WITNESS; the withdrawal pair at
-  seed 4 (the input search differs, killed in its replay) and at seed 7 (a program differs, killed in its shrinking or
-  replay) read ASK, never draws only.
+- tests/phase-keeps.mjs, six checks, none depending on a number of seconds fitting. The worker is ended by the test's
+  injected stop, exec/run.mjs LEAN_PHASE_KEEPS_TEST (off unless set): `stop-at:<phase>` (the parent's killAt at the first
+  crumb of that phase, as lane B's bound ends it), `stop-after-difference` (killAt once a later phase saw the two sides
+  differ: the worker tells it as crumb.seen, after the withdrawal), `no-bound` (the parent never ends the worker).
+  1. (a) no-bound, 6 s: the draws leave less than two runs of their costliest draw below REACH_CEILING, a ratio a busy
+     machine does not change (it slows every draw alike), so the world phase does not start and lane B keeps the draws'
+     PASS-bounded;
+  2. (b) stop-at:world: the draws' PASS-bounded, draws only, bound.laterPhaseCut.phase world;
+  3. stop-at:lane B: ASK spin-bound, as before;
+  4. a difference on the draws: WITNESS;
+  5. and 6. stop-after-difference on the withdrawal pair at seed 4 (the input search differs) and seed 7 (a program
+     differs): ASK, never draws only.
 - `--break` (all three switches) or `--break=<switch>` (one) fails. tests/run.mjs runs the test and one --break row per
   switch (phase-keeps-world-break, phase-keeps-break, phase-keeps-withdraw-break); tests/break.mjs registers the three.
+
+## Why the first form of the test failed on a busy machine (the test, not the mechanism)
+- The first form placed each kill by seconds: draws of about 8.4 s of CPU under a 9 s bound. With the core's other
+  hyperthread busy (the suite at JOBS 31, or one spinner on the sibling of the test's core) the same draws cost more CPU
+  than the bound (the kill words name no stretch: the measured contention stayed 1), and the worker was killed in its draws (lane B,
+  input 10): ASK, the answer lean owes a unit killed before its draws are complete. The seed-4 withdrawal check's kill
+  landed in the search before its run differed: draws only, the answer owed when no difference was seen. Each answer is
+  the mechanism's right answer for where the kill landed; the test expected another phase.
