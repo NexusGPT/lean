@@ -6,6 +6,7 @@
 //                      With the rule the budget is 4 x 20 = 80 s and every unit has its turn, the stop record naming the
 //                      budget; with LEAN_BREAK=unit-budget the run stops at its budget with units unread.
 //   unit_budget_small  one unit the base holds: no budget field, the rows and the stop as with the rule removed.
+//   typed_share_many   a types file whose typed reading the base's share does not hold: with the rule it is read.
 // LEAN_UB_DUMP=<file>: the stop records and rows of each run, as JSON (for the compare with 0ddf4c395f).
 //   node tests/unit-budget.mjs      exit 0 when every check holds
 import fs from 'node:fs';
@@ -46,6 +47,15 @@ try {
   // the stop's readings of the machine (seconds, load, cores, the share they gave) differ between any two runs: left out
   const calm = (s) => s && Object.fromEntries(Object.entries(s).filter(([k]) => !['cpuSeconds', 'wallSeconds', 'load', 'cores', 'fairUnitSeconds'].includes(k)));
   check('small: the stop (its readings of the machine left out) and the rows equal the run with the rule removed', j(calm(small.stop)) === j(calm(smallOld.stop)) && j(small.rows) === j(smallOld.rows), `${j(calm(small.stop))} | ${j(calm(smallOld.stop))}`);
+  // (the typed reading's share) the typed reading runs before the units are listed: its share follows the budget the
+  // unit rule gives over the supervisor's tasks. typed_share_many: under the base share (1 s) the types file is not read;
+  // with the rule it is; with LEAN_BREAK=unit-budget it is not, as before
+  const SPENT = /the typed reading stopped at its share of the run's time budget/;
+  const typedNow = await run('typed_share_many'), typedOld = await run('typed_share_many', { LEAN_BREAK: 'unit-budget' });
+  const tNow = typedNow.rows.filter((r) => r.file === 'types.ts'), tOld = typedOld.rows.filter((r) => r.file === 'types.ts');
+  // with the switch the budget is never raised: the types unit is not read (its typed share spent) or not begun (the base spent)
+  check('typed share, rule removed: the types file is not decided', tOld.length && !tOld.some((r) => r.verdict === 'PASS-typed'), j(tOld.map((r) => r.reason)));
+  check('typed share: with the rule the types file is read', tNow.length && !tNow.some((r) => SPENT.test(String(r.reason))), j(tNow.map((r) => [r.unit, r.verdict, String(r.reason).slice(0, 80)])));
 } finally {
   if (process.env.LEAN_UB_DUMP) fs.writeFileSync(process.env.LEAN_UB_DUMP, JSON.stringify(dump, null, 1));
   fs.rmSync(tmp, { recursive: true, force: true });

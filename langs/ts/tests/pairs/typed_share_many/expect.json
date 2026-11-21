@@ -1,0 +1,5 @@
+{
+ "why": "(lane m-hard-survivors-unit-budget, design/unit-budget.md) a types file and two changed units under a base budget of 1 s, whose typed share (0.25 s) does not hold the typed reading, and a ceiling of 200 s: the budget the unit rule gives (3 tasks or more at the 20 s floor) gives the typed reading a share that holds it. tests/unit-budget.mjs reads the types row.",
+ "prOnly": true,
+ "pr": { "project": "tsconfig.json", "args": ["--time-budget", "1", "--time-budget-max", "200", "--unit-jobs", "1"], "rows": [] }
+}

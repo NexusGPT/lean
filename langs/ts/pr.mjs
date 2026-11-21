@@ -1275,7 +1275,7 @@ async function prReportRun(opts) {
   const decidedUnits = [];
   for (const task of taskMap.values()) { const why = fileDecided.get(task.file); if (why && task.lanes.length && !leftToTyped(task) && !(selectedPaths && !selectedPaths.includes(task.file))) { commitArtifact(dir, task.id, { file: task.file, unit: task.unit, lines: task.lines, editIds: task.editIds, verdict: 'PASS-typed', coverage: 'checked', decision: 'no-executable-change', laneA: null, laneB: null, reason: why, advice: [] }); decidedUnits.push(`${task.file}\n${task.unit}`); } }
   for (const task of taskMap.values()) if (fileDecided.has(task.file) && task.lanes.length && leftToTyped(task)) fileDecided.delete(task.file); // the worker reads that file's types unit
-  const workerOpts = { ...opts, repo: path.resolve(opts.repo), base: ledger.base, head: ledger.head,
+  const workerOpts = { ...opts, unitTasks: taskMap.size, repo: path.resolve(opts.repo), base: ledger.base, head: ledger.head, // unitTasks (lane m-hard-survivors-unit-budget): the count the typed reading's share follows
     runsDir: dir, cacheDir: path.resolve(opts.cacheDir ?? path.join(repoRunRoot(opts.repo), '.lean/cache')),
     scope: [...(opts.scope ?? [])], paths: undefined, selectedPaths, decidedFiles: [...fileDecided.keys()], decidedUnits, expectedLedgerId: ledger.id, _runDir: dir,
     // the whole-run budgets' group (ci/group-clock.mjs): this process's session or process group, and its start instant
@@ -1507,8 +1507,12 @@ async function prWorker(opts) {
       // (lane hs-new-code, design/hs-new-code.md) an added file's types unit: the head with the unit's own edits taken
       // out (ownEditsOut) against the head; its declarations emit no JavaScript exactly when every file that reads them emits the same
       .map((e) => { const head = fs.readFileSync(e.headFile, 'utf8'); return { rel: e.file, parent: null, head, units: [], reverts: { [TYPES_UNIT]: keptModuleForm(e.file, head, keptTypeNames(e.file, head, ownEditsOut(rows.ledger, e.file, TYPES_UNIT, head))) } }; })).map(flowTexts);
+    // (lane m-hard-survivors-unit-budget, design/unit-budget.md) the typed reading runs before the units are listed: its
+    // share is of the budget the unit-budget rule gives the run over the supervisor's tasks (each listed unit is one), the
+    // base where the rule gives nothing (a run the base holds, no ceiling handed, LEAN_BREAK=unit-budget), as before
+    const typedBudget = timeBudget === null ? null : (unitBudgetOf({ base: timeBudget, ceiling: opts.timeBudgetMax ?? null, units: Number(opts.unitTasks ?? 0), cpu: clock?.kind === 'cpu' })?.budget ?? timeBudget);
     const typed = !typedChanges.length ? new Map() : phase('typed', { parent: typedChanges.map((c) => [c.rel, c.parent === null ? null : hash(c.parent)]), head: typedChanges.map((c) => [c.rel, hash(c.head)]), units: typedChanges.map((c) => [c.rel, c.units]), wanted: [...wanted].sort() },
-      () => typedReadingApart({ root: opts.filesRoot ?? repo, project, changes: typedChanges, wanted, over: clock ? () => clock.over(timeBudget * TYPED_SHARE) : null, budget: clock ? { clock: { group: opts._budget?.group ?? groupOf(), startedMs: opts._budget?.startedMs ?? Math.round(performance.timeOrigin), wallStarted: started }, seconds: timeBudget * TYPED_SHARE } : null })); // (the lead) its share of the run's budget, on the budget's own clock
+      () => typedReadingApart({ root: opts.filesRoot ?? repo, project, changes: typedChanges, wanted, over: clock ? () => clock.over(typedBudget * TYPED_SHARE) : null, budget: clock ? { clock: { group: opts._budget?.group ?? groupOf(), startedMs: opts._budget?.startedMs ?? Math.round(performance.timeOrigin), wallStarted: started }, seconds: typedBudget * TYPED_SHARE } : null })); // (the lead) its share of the run's budget, on the budget's own clock
     // the directive comments a change adds or removes (lint/directives.mjs): rule records, never a unit's verdict
     const directiveFiles = files.filter((e) => !e.error && !e.binary && (e.baseFile || e.headFile));
     rows.directives = phase('directives', { parent: textsOf(directiveFiles.map((e) => e.baseFile)), head: textsOf(directiveFiles.map((e) => (e.deleted ? null : e.headFile))) }, () => directiveFiles.flatMap((e) => {

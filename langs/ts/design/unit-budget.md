@@ -33,3 +33,17 @@ room: under the ceiling a run of units x floor gets units x floor less its readi
 ## What it does not do
 
 It does not change the per-unit bound or the fair share's rule; it only gives the share more to divide.
+
+## The typed reading's share (the second commit of this lane)
+
+The typed reading takes TYPED_SHARE (0.25) of the run's budget, and it runs before the units are listed (pr.mjs, the
+`typed` phase), so the budget set from the units came too late for it: a pull request of many units ran its units on the
+raised budget and its types files on the base's share ("the typed reading stopped at its share of the run's time
+budget: this file was not read"). Now its share is of the budget the same rule gives over the supervisor's tasks (each
+listed unit is a task: `unitTasks`, the count unitBudgetTop reads), handed to the worker: unitBudgetOf over that count,
+else the base. A run whose units the base holds keeps the base's share and writes the record it wrote before.
+LEAN_BREAK=unit-budget turns both off together.
+
+Pair typed_share_many (tests/unit-budget.mjs): a types file and two changed units, --time-budget 1, --time-budget-max
+200. On e0de533a50 its types unit reads "the typed reading stopped at its share"; with the rule it is PASS-typed. The
+small pair's stop and rows equal e0de533a50's.
