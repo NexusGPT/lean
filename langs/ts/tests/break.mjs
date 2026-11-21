@@ -21,6 +21,7 @@
 //
 // Mechanisms registered here, one line each, by the lane that owns them:
 export const MECHANISMS = {
+  'parser-coerced': 'exec/fake.mjs coerced, search.mjs parseMeetCoerced, run.mjs parseSeen: a string a handle was coerced to is no parser meet, as before; tests/target-reach.mjs --break (lane m-merge-lean-parser-meet)',
   'render-total': 'exec/fake.mjs render, exec/run.mjs: a RegExp by instanceof only, a buffer as {}, own properties by Object.keys only, no prototype data, no unreadable mark, and PASS-bounded whatever the render met, as before; tests/render-total.mjs (lane m-merge-lean-render-total)',
   'render-weak-keys': 'exec/fake.mjs render, settleWeak, weakCounts; exec/run.mjs sandbox weakKinds: every WeakMap and WeakSet is the mark { $unreadable }, so no same is claimed over one and a changed entry under a key the compared value holds is no difference, as before; pairs render_weak_keys, render_weak_hidden (lane m-merge-lean-weak-count)',
   'render-getter-throws': 'exec/fake.mjs renderBody: a property whose getter throws is the mark { $unreadable }, so no same is claimed and a changed throw is no difference, as before; pair render_getter_value (lane m-merge-lean-render-whole)',

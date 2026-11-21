@@ -827,6 +827,7 @@ export function answerOf(env, { op, path, args = [] }, run) {
 // element yielded is a read of `path[i]` with its answer (an element read by index, `path.0`, is a member read already).
 // Entered in `env.answers` alone, never on the trace: a loop reading `length` per step and a forEach reading it once ask
 // the world the same, so the two sides' traces stay what they were. LEAN_BREAK=w9ec-list-reads: none is entered
+const COERCED_MIN = 3, COERCED_KEPT = 256; // a coerced text shorter than this is too common to tell whose it is; the texts kept a run
 const listed = (env) => env.answers && !env.loading && !broken('new-test-world') && !broken('w9ec-list-reads');
 function listShape(env, path, size) { if (listed(env)) env.answers.push({ op: 'list', path, size, ...driveTag(env) }); return size; }
 function listElement(env, path, v) { if (listed(env)) env.answers.push({ op: 'get', path, shown: { returns: render(v) }, ...driveTag(env) }); return v; }
@@ -836,6 +837,10 @@ function listElement(env, path, v) { if (listed(env)) env.answers.push({ op: 'ge
 // the two sides are compared by. The writer restates the handle as that primitive (new-test.mjs inputsOf `$coerce`).
 // LEAN_BREAK=hs-coerced-handles-record: no record, as before
 function coerced(env, path, via, v) {
+  // (m-merge-lean, design/parser-coerced.md) the text a handle gave when coerced to a string, by its path, so a built-in
+  // parser handed a string that holds it can be met at that path (run.mjs parseSeen, search.mjs parseMeetCoerced).
+  // LEAN_BREAK=parser-coerced: none kept
+  if (typeof v === 'string' && v.length >= COERCED_MIN && !broken('parser-coerced')) { const m = (env.coercedTexts ??= new Map()); if (m.size < COERCED_KEPT || m.has(v)) { const s = m.get(v) ?? new Set(); s.add(path); m.set(v, s); } }
   if (QUIET_PATHS.size && [...QUIET_PATHS].some((q) => path === q || path.startsWith(`${q}.`) || path.startsWith(`${q}(`) || path.startsWith(`${q}[`))) env.record('get', `${path}[Symbol.${via === 'toPrimitive' ? 'toPrimitive' : via}]`); // (m-hard-ask, the lead's (iii)) a coercion of a member read quietly is a use
   if (env.answers && !env.loading && !broken('new-test-world') && !broken('hs-coerced-handles-record')) env.answers.push({ op: 'coerce', path, via, shown: { returns: v }, ...driveTag(env) });
   // (lane m-tail-proof, design/load-coercions.md) a handle coerced while a module loads: the primitive lean answered, by the

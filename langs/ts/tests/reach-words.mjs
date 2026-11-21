@@ -25,7 +25,7 @@ const rows = await rowsOf('rw_pr');
 { const r = at(rows, 'index.ts', 'label'), w = r?.reach?.words;
   ok(typeof w?.search?.stop === 'string' && typeof w.search.tried === 'number' && typeof w.world?.stop === 'string' && typeof w.world.shut === 'string', 'a world branch after another completed statement: the search\'s stop and tries, the world search ran and climbed nothing (no infected start)', JSON.stringify(w)); }
 { const r = at(rows, 'index.ts', 'endpoint'), w = r?.reach?.words;
-  ok(w?.search?.stop === 'every unreached target had its turn' && Array.isArray(w.search.turns) && w.search.turns.length > 0 && w.search.turns.every((t) => t.reached === false && t.tried > 0), 'the coerced parser: every unreached target had its turn, each turn named not reached', JSON.stringify(w)); }
+  ok(w?.search?.stop === 'every unreached target had its turn' && Array.isArray(w.search.turns) && w.search.turns.length > 0 && w.search.turns.every((t) => t.reached === false && t.tried > 0), 'a target no honest move reaches (the parsed URL against the module\'s own object): every unreached target had its turn, each turn named not reached', JSON.stringify(w)); }
 { const r = at(rows, 'banner.tsx', 'Banner'), w = r?.reach?.words;
   ok(w?.world?.ran === false && w.world.why === 'a rendered unit' && typeof w.search?.stop === 'string', 'a rendered unit: the world search did not run, by its shut-out', JSON.stringify(w)); }
 { const r = at(rows, 'fresh.ts', 'double'), w = r?.reach?.words;

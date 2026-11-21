@@ -30,11 +30,14 @@ const TABLE = {
   url_coerced_template: ['endpoint', 'reached', 'a world answer made a string (a template) before a built-in parser'],
   url_coerced_control: ['endpoint', 'unreached', 'the parsed URL equal to the module\'s own URL object'],
 };
+// --break: every row under LEAN_BREAK=parser-coerced (design/parser-coerced.md); the two coerced rows then fail, so the run
+// exits 1: the suite's break row asks for that
+const BREAK = process.argv.includes('--break');
 const tmp = fs.mkdtempSync(path.join(process.env.LEAN_TEST_TMP ?? os.tmpdir(), 'target-reach-'));
 let failed = 0;
 for (const [name, [unit, want, gate, miss = null]] of Object.entries(TABLE)) {
   const d = path.join(root, name), ext = fs.existsSync(path.join(d, 'parent.tsx')) ? 'tsx' : 'ts', out = path.join(tmp, `${name}.json`);
-  const r = spawnSync(process.execPath, [path.join(here, '../exec/run.mjs'), '--parent', path.join(d, `parent.${ext}`), '--candidate', path.join(d, `candidate.${ext}`), '--unit', unit, '--n', '30', '--seed', '1', '--no-project', '--out', out], { encoding: 'utf8', maxBuffer: 1 << 26 });
+  const r = spawnSync(process.execPath, [path.join(here, '../exec/run.mjs'), '--parent', path.join(d, `parent.${ext}`), '--candidate', path.join(d, `candidate.${ext}`), '--unit', unit, '--n', '30', '--seed', '1', '--no-project', '--out', out], { encoding: 'utf8', maxBuffer: 1 << 26, env: { ...process.env, ...(BREAK ? { LEAN_BREAK: [process.env.LEAN_BREAK, 'parser-coerced'].filter(Boolean).join(',') } : {}) } });
   let got = null; try { got = JSON.parse(fs.readFileSync(out, 'utf8')); } catch { /* no result */ }
   const st = got?.bound?.search?.statements, s = got?.bound?.search;
   const missing = st?.notReached ?? null;

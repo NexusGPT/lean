@@ -1175,6 +1175,19 @@ export function parseMeetOf(v, parser, texts = null) {
   if (broken('parser-texts') || !isHandle(v) || !Object.hasOwn(PARSERS, parser)) return null;
   return { a: undefined, at: String(v.__fakePath), bs: [], parse: parser, ...(parser === 'json' && texts?.length ? { texts: texts.slice(0, 2) } : {}) };
 }
+// (m-merge-lean, design/parser-coerced.md) a parser's argument that is a string, not a handle: when it holds the text a
+// handle gave on its coercion to a string (fake.mjs coerced: String(x), a template, '' + x), and that text is one
+// handle's alone, the meet is at that handle's path with the parser's first accepted text: the world's answer there
+// becomes the parser's text, and the string the unit builds from it is parsed again. Two handles' texts in it, or one
+// text two handles gave: lean cannot tell whose it is, no meet. One text a meet. LEAN_BREAK=parser-coerced: none
+export function parseMeetCoerced(v, parser, coercedTexts, texts = null) {
+  if (broken('parser-coerced') || broken('parser-texts') || typeof v !== 'string' || !coercedTexts?.size || !Object.hasOwn(PARSERS, parser)) return null;
+  const paths = new Set(); let shared = false;
+  for (const [t, ps] of coercedTexts) if (v.includes(t)) { if (ps.size > 1) shared = true; for (const p of ps) paths.add(p); }
+  if (shared || paths.size !== 1) return null;
+  const first = parser === 'json' && texts?.length ? texts[0] : PARSERS[parser].text;
+  return { a: undefined, at: [...paths][0], bs: [], parse: parser, coerced: true, texts: [first] };
+}
 // (lane m-hard-ask-shape-gaps) the moves of an outside reply's body (fake.mjs replyText: env.replyPaths): the JSON texts the
 // unit's own reads of a parse shape (spec.mjs jsonTextsOf, PARSERS json), else '{}', at most JSON_REPLY_TEXTS per body; a
 // body that took one is climbed once, as a record a kind test met is (its members are read first by its own run).
