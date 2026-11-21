@@ -1,0 +1,5 @@
+{
+ "why": "(lane m-hard-survivors-unit-budget) one unit under a base budget that holds it: the record is the one 0ddf4c395f writes, no budget field",
+ "prOnly": true,
+ "pr": { "args": ["--time-budget", "30", "--time-budget-max", "200", "--unit-jobs", "1"], "rows": [ { "file": "index.ts", "unit": "twice", "verdict": "PASS-proved" } ] }
+}

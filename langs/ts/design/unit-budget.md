@@ -1,0 +1,35 @@
+# unit-budget: lean sets its own run budget from its units
+
+Lane m-hard-survivors-unit-budget, from candidate 23c (0ddf4c395f). Switch: `LEAN_BREAK=unit-budget`.
+Test: `tests/unit-budget.mjs`, pairs `unit_budget_many`, `unit_budget_small`.
+
+## The gap
+
+The checker's limit for a pull request is set before lean has read it. A pull request never run before has no stored
+count of its units, so the checker can only hand the flat limit: a run of more units than the base budget holds at the
+fair floor stops at its budget with units unread ("stop at unit k of N").
+
+## The rule (pr.mjs unitBudgetOf, unitBudgetTop)
+
+The checker hands two numbers: `--time-budget` (the base) and `--time-budget-max` (the ceiling). Once the units are
+listed (the stop record is made), the run's budget becomes `min(ceiling, max(base, units x floor))`. The floor is the
+share fairUnitSeconds never gives under: FAIR_FLOOR wall seconds, x CPU_PER_WALL on the CPU clock. A run whose units the
+base holds keeps the base and writes no new field: its record is the one this lean wrote before. A raised budget is named
+in the stop record, `stop.budget`: base, ceiling, units, floorSeconds, need, ran (the budget it ran with), holds (the units
+it holds at the floor), fits (false when the ceiling holds fewer units than there are). Without `--time-budget-max` the rule
+does nothing (an older checker).
+
+The supervisor's deadline for the worker follows the same rule over the supervisor's own tasks (each listed unit is a
+task, so their number bounds the worker's units): a run of few units keeps today's deadline.
+
+## The reading time
+
+Lean measures it at the moment it sets the budget and prints it on stderr (`lean unit-budget: ... the reading took N s of
+it`). It is not in the sum and not in the record: the budget then is a function of the units, the base and the ceiling
+alone, so two runs of the same pull request write the same `stop.budget`. What the reading costs comes out of the units'
+room: under the ceiling a run of units x floor gets units x floor less its reading; the checker's margin before the kill
+(BUDGET_MARGIN_S) covers the time after the budget, not the reading.
+
+## What it does not do
+
+It does not change the per-unit bound or the fair share's rule; it only gives the share more to divide.

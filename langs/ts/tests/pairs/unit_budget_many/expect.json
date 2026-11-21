@@ -1,0 +1,5 @@
+{
+ "why": "(lane m-hard-survivors-unit-budget, design/unit-budget.md) four changed units under a base budget of 15 s, which holds none of them at the floor of 20 s, and a ceiling of 200 s: today the run stops at its budget with units unread; with the budget set from the units (4 x 20 = 80 s) every unit has its turn. tests/unit-budget.mjs reads the stop record.",
+ "prOnly": true,
+ "pr": { "args": ["--time-budget", "15", "--time-budget-max", "200", "--unit-jobs", "1"], "rows": [] }
+}
