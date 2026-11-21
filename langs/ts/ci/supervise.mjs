@@ -212,7 +212,11 @@ export async function supervise(dir, { command, args, timeoutMs, env = process.e
         if (s.cpu === null) { clear(); process.stderr.write('lean: the CPU reading of the process group failed; the worker deadline is wall-clock from here\n'); wallTimer(Math.max(0, timeoutMs - (Date.now() - t0))); return; }
         if (s.cpu >= deadlineS) return stop('cpu', spent('worker-timeout'));
         if (s.cpu - anchor.cpu >= STALL_CPU_S) anchor = { cpu: s.cpu, at: Date.now() };
-        else if (Date.now() - anchor.at >= stallS * 1000 && declaredWait(dir)) anchor = { cpu: s.cpu, at: Date.now() }; // (lane m-hard-ask-declared-wait) a wait the worker declares is no stall, up to its own bound
+        // (lane m-hard-ask-declared-wait) a wait the worker declares is no stall, up to its own bound. (the lead, 21 Nov) the
+        // clock stops at EVERY poll the declaration holds, read at that poll: moved only once a whole window had passed, the
+        // anchor stayed where the wait put it, and a wait that ended between two such polls was judged with its own seconds
+        // and the first of the work after it (tests/declared-wait-order.mjs). LEAN_BREAK=declared-wait-poll: as before
+        else if ((broken('declared-wait-poll') ? Date.now() - anchor.at >= stallS * 1000 : true) && declaredWait(dir)) anchor = { cpu: s.cpu, at: Date.now() };
         else if (Date.now() - anchor.at >= stallS * 1000) stop('stall', (r, at) => `worker-stalled (cpu ${Math.round(r.cpu - anchor.cpu)} s in ${Math.round((Date.now() - anchor.at) / 1000)} s of wall, under ${STALL_CPU_S} s; cpu ${Math.round(r.cpu)} s of ${Math.round(deadlineS)}, wall ${Math.round(r.wall)} s, load ${Math.round(at.load)} on ${at.cores} cores)`);
       }, Math.min(CPU_POLL_MS, stallS * 1000)));
       timers.push(setTimeout(() => stop('far-wall', spent(`worker-timeout by the far wall guard, ${FAR_GUARD} times the deadline`)), Math.min(2 ** 31 - 1, timeoutMs * FAR_GUARD))); // a longer delay would fire at once (Node's timer limit)
