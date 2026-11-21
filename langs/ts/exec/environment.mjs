@@ -1370,3 +1370,44 @@ export function wholeNames(file, runner) {
   const whole = !(bare > named);
   wholeAt.set(key, whole); return whole;
 }
+
+// ----- (lane m-hard-survivors-writer-faults, design/node-module-type.md) the module type node's own loader reads -----
+// Node reads a `.ts`, `.tsx`, `.js` or `.jsx` file by the "type" of the nearest package.json, and where that field says
+// "commonjs" outright it reads the file as CommonJS with no syntax detection (Node's documentation, "Determining module
+// system"). A unit written in module syntax (an import or an export the run keeps) in such a package loads in no test node
+// runs: an ES test cannot import its named exports ("does not provide an export named"), and a CommonJS test cannot require
+// it ("Failed to load the ES module"). The rule speaks only for a runner whose row loads through node's own loader (the
+// `loader` column: ts `own`), and only where the package's own tests show no way: a test its selection names near the file
+// means the package runs its tests under something that loads them, and the rule says nothing. Returns the reason a writer
+// gives for writing no test, or null. LEAN_BREAK=node-module-type: null, as before
+// read at each call: ts comes through an import cycle and is not bound while this module first evaluates
+const keptExports = () => new Set([ts.SyntaxKind.FunctionDeclaration, ts.SyntaxKind.ClassDeclaration, ts.SyntaxKind.VariableStatement, ts.SyntaxKind.EnumDeclaration, ts.SyntaxKind.ModuleDeclaration]);
+const SCRIPT_KIND = { '.ts': 'TS', '.tsx': 'TSX', '.js': 'JS', '.jsx': 'JSX' };
+function keptModuleSyntax(file, src) {
+  const sf = ts.createSourceFile(String(file), src, ts.ScriptTarget.Latest, false, ts.ScriptKind[SCRIPT_KIND[path.extname(String(file))]]);
+  const KEPT_EXPORT = keptExports();
+  return sf.statements.some((s) => {
+    if (ts.isImportDeclaration(s)) return !s.importClause?.isTypeOnly;
+    if (ts.isExportDeclaration(s)) return !s.isTypeOnly;
+    if (ts.isExportAssignment(s)) return !s.isExportEquals;
+    const flags = KEPT_EXPORT.has(s.kind) ? ts.getCombinedModifierFlags(s) : 0;
+    return !!(flags & ts.ModifierFlags.Export) && !(flags & ts.ModifierFlags.Ambient); // `export declare` is erased
+  });
+}
+export function nodeTypeRefusal(file, runner) {
+  if (broken('node-module-type')) return null;
+  const row = runnerRow(runner)?.loader; if (!row || row.bare || row.ts !== 'own') return null;
+  const ext = path.extname(String(file)); if (!(ext in SCRIPT_KIND)) return null;
+  let d = path.dirname(path.resolve(file)), manifest = null;
+  for (;;) { const p = path.join(d, 'package.json'); if (fs.existsSync(p)) { manifest = p; break; } const up = path.dirname(d); if (up === d) break; d = up; }
+  if (!manifest) return null;
+  let type; try { type = JSON.parse(fs.readFileSync(manifest, 'utf8'))?.type; } catch { return null; }
+  if (type !== 'commonjs') return null;
+  const src = text(file); if (src == null) return null;
+  let kept = false; try { kept = keptModuleSyntax(file, src); } catch { return null; }
+  if (!kept) return null;
+  let sel = null; try { sel = testSelection(file); } catch { sel = null; }
+  if (sel && !sel.unread && typeof sel.nearest === 'function' && sel.nearest(file).length) return null;
+  const at = path.relative(path.dirname(path.resolve(file)), manifest).split(path.sep).join('/');
+  return `the ${runner} runner loads a test through node's own loader, and the nearest package.json (${at}) declares "type": "commonjs": node reads the unit's ${ext} file as CommonJS, but the file is written in module syntax (import/export), so no test form loads it (an ES test cannot import its named exports, a CommonJS test cannot require it), and the package has no own test that shows another loader`;
+}

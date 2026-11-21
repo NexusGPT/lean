@@ -26,7 +26,7 @@ import { Environment, render, enterWorld, renderedAs, roundTrip } from './fake.m
 import { sitesOf, mutate } from './mutate.mjs';
 import { setVirtual, callbackCalls, withDriveFns, handedDraws, requestsOf, exportKind, classExport, freshInput, resumeReach, pastLoad, loaderModel, withRunRecord } from './new-unit.mjs';
 import { ts, loadProgramOptions, pathsKeyMatches } from '../common.mjs';
-import { jestModuleKind, testSelection, launcherOf, wholeNames } from './environment.mjs'; import { runnerRow, runnersWith, mockRow } from './runner-table.mjs'; // (m-hard-ask, design/jest-module-kind.md); (lane m-reach) the runner dialect table
+import { jestModuleKind, testSelection, launcherOf, wholeNames, nodeTypeRefusal } from './environment.mjs'; import { runnerRow, runnersWith, mockRow } from './runner-table.mjs'; // (m-hard-ask, design/jest-module-kind.md); (lane m-reach) the runner dialect table
 import { CLOCK_EPOCH } from './record.mjs';
 import { flowStripped } from './flow-syntax.mjs'; // (lane w9ea) a Flow file read as the loader reads it
 import { clockBound, cpuMs } from './cpu-clock.mjs'; // (lane w9cx) the mutant loop's bound is CPU time of the thread
@@ -701,6 +701,7 @@ function moduleFreshText({ candidate, sourceName, keys, place, dialect, dir, run
   const words = [...(run?.flags ?? []), ...String(run?.command ?? '').split(/\s+/), ...String(process.env.NODE_OPTIONS ?? '').split(/\s+/)];
   const off = words.find((w) => row.isolationOff.includes(w));
   if (off) return cover(`no test of the module: the repository's ${dialect} command runs every test file in one process (${off}), so a test file's import is no fresh load of the module`);
+  { const typeRefused = nodeTypeRefusal(candidate, dialect); if (typeRefused) return cover(`no test of the module: ${typeRefused}`); } // (lane m-hard-survivors-writer-faults, design/node-module-type.md)
   const typed = /\.[cm]?tsx?$/.test(place.file), world = moduleLoadWorld(candidate);
   world.globals = [...world.globals, ...globalObjectLoads(candidate, place.file, dialect).filter((n) => !world.globals.includes(n))];
   for (const [spec, names] of world.held) if (!world.lacking.has(spec)) world.lacking.set(spec, names);
@@ -3423,6 +3424,8 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     // dropped for such a read (0: none read one); under LEAN_BREAK=observed-stable `clockRead`, whether any case read one
     const clockNote = broken('observed-stable') ? { clockRead: drawn.some(unstable) } : { clockDropped: drawn.length - steady.length };
     drawn = steady;
+    const typeRefused = nodeTypeRefusal(candidate, dialect); // (lane m-hard-survivors-writer-faults, design/node-module-type.md)
+    if (typeRefused) return { ...refusal, reason: `${refusal.reason}; no observed test: ${typeRefused}` };
     const at = placeOf(candidate, unit, runner, broken('new-test-source-name') ? null : sourceName);
     if (!broken('w9dn-js-import') && /^\.[cm]?js$/.test(path.extname(candidate))) at.importFrom += path.extname(candidate);
     if (/^\.[cm]?tsx?$/.test(path.extname(candidate)) && !broken('node-import-form') && wholeNames(at.file, dialect)) at.importFrom += path.extname(candidate); // (m-reach, node-import-form) as writeNewTest's
@@ -3627,6 +3630,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   if (!binding) return cover(`the unit ${unit} is a member (a class method or a property): the runner cannot call it by name (needs a stub)`);
   const place = placeOf(candidate, unit, runner, broken('new-test-source-name') ? null : sourceName); // LEAN_BREAK=new-test-source-name: named after the file lean read
   if (place.refused) return cover(place.refused); // (m-hard-ask, design/test-placement.md)
+  { const typeRefused = nodeTypeRefusal(candidate, dialect); if (typeRefused) return cover(typeRefused); } // (lane m-hard-survivors-writer-faults, design/node-module-type.md)
   // (lane w9bg) a JavaScript script is imported by its file name with its extension (Node's ESM resolves no other); a
   // TypeScript one without, as the unit's own binding is
   // (lane w9dn) a JavaScript unit is imported with its extension whatever its kind (a script, a function, a member): an ESM
