@@ -1634,6 +1634,12 @@ async function prWorker(opts) {
     // order's place, below), so the rows do not depend on which worker ended first. LEAN_BREAK=da-speed-unit-pool: one
     // unit after another, as before
     const callerRows = new Map();
+    const injectedCuts = new Map(); // the injected cut's turns, by unit (tests/draws-pass.mjs)
+    // (lane m-hard-survivors-unit-budget, design/draws-pass.md) a row lane B's bound ended: held (its artifact not committed)
+    // until the second pass has run, then committed once as it stands; drawsPhase: a save of the second pass commits nothing
+    const CUT_AT = /^spin-bound:[\s\S]*killed at (?:lane B|module|world|environment programs|races|observed|sequences|programs)\b/;
+    const drawsHeld = new Map(); let drawsPhase = false;
+    let drawsShare = null; // (lane m-hard-survivors-unit-budget, design/draws-pass.md) the bound a unit of the second pass is handed
     let realPhase = false; const realSeconds = new Map(); const firstCost = new Map(), realHeld = new Map(); // (m-hard-ask, real on demand) the second-attempt phase, and each task's first-attempt CPU seconds
     // (lane hs-worker-memory) a measuring aid: LEAN_MEM_TRACE=<file>, one JSON line every 20 saved rows (LEAN_MEM_TRACE_EVERY): the worker's memory and
     // the sizes of what it keeps between units (the parse registry, the readings, the rows)
@@ -1684,6 +1690,9 @@ async function prWorker(opts) {
       const rel = entry.file, headFile = entry.headFile, baseFile = entry.baseFile;
       let key = null, cacheFile = null;
       const save = (row) => {
+        // the injected cut of tests/draws-pass.mjs (LEAN_LEDGER_TEST_FAULT=cut-at:<unit>:<k>): the named unit's first k turns
+        // end as lane B's bound ends a unit (a count, never a time), so the second pass can be shown on any machine
+        { const m = /^cut-at:(.+):(\d+)$/.exec(process.env.LEAN_LEDGER_TEST_FAULT ?? ''); if (m && m[1] === u.name && !caller) { injectedCuts.set(u.name, (injectedCuts.get(u.name) ?? 0) + 1); if (injectedCuts.get(u.name) <= Number(m[2])) Object.assign(row, { verdict: 'ASK', laneB: 'ASK', coverage: 'failed:spin-bound', reason: `spin-bound: lane B passed its CPU-time bound of ${Math.round(unitSecondsValue() * 10) / 10} s per unit (the injected cut of tests/draws-pass.mjs); the worker was killed at lane B (input 0)` }); } }
         // (design/drawn-apart.md) the two sides' outcomes compared while the signature map left a parameter unpaired on EACH
         // side (the parent's drawn on its own, the candidate's taken by no parent one): one role may stand under a new name
         // and type, each side on its own value: no input both sides ran on. A removal alone (every shared argument paired)
@@ -1714,6 +1723,8 @@ async function prWorker(opts) {
         // (m-hard-ask, real on demand) a first row that qualifies for a second attempt is held, as a hunk pass holds its
         // rows, and committed once its second attempt ends; a second attempt's row is kept aside for the choice
         if (realPhase) realSeconds.set(index, row);
+        else if (drawsPhase) { /* the second pass: committed by its caller, once */ }
+        else if (!caller && !broken('draws-pass') && timeBudget !== null && CUT_AT.test(String(row.reason ?? ''))) { drawsHeld.set(index, attempt); holdArtifact(opts._runDir, attempt, row); }
         else if (!caller && !broken('new-unit-installed') && realQualifies(row, path.dirname(path.join(opts.filesRoot ?? repo, rel)))) { const dir = path.dirname(path.join(opts.filesRoot ?? repo, rel)); realHeld.set(index, { attempt, dir }); holdArtifact(opts._runDir, attempt, { ...row, realAttempt: { reasons: realQualifies(row, dir), stop: 'the worker ended before the second attempt did' } }); }
         else commitArtifact(opts._runDir, attempt, row);
         memTrace();
@@ -1739,7 +1750,7 @@ async function prWorker(opts) {
         else if (timeBudget !== null && opts.unitSeconds == null && !broken('fair-unit-time') && !clock.over(timeBudget)) {
           const sp = clock.spent(), cpu = clock.kind === 'cpu' && sp.cpuSeconds !== null;
           const fair = fairUnitSeconds({ left: timeBudget - (cpu ? sp.cpuSeconds : sp.wallSeconds), unitsLeft: rows.stop.total - rows.stop.reached, bound: fairBound, cpu, jobs: unitJobs(opts.unitJobs) });
-          setUnitSeconds(fair); if (fair < fairBound) rows.stop.fairUnitSeconds = Math.min(rows.stop.fairUnitSeconds ?? fairBound, Math.round(fair));
+          setUnitSeconds(drawsShare ?? fair); if (drawsShare === null && fair < fairBound) rows.stop.fairUnitSeconds = Math.min(rows.stop.fairUnitSeconds ?? fairBound, Math.round(fair));
           if (cpu && !broken('verdict-first')) unitShareNow = Math.max(0, timeBudget - sp.cpuSeconds) / Math.max(1, rows.stop.total - rows.stop.reached); // (verdict-first) CPU seconds
         }
         else if (timeBudget !== null && clock.over(timeBudget)) rows.stop.reason = clock.stopReason('time-budget', timeBudget);
@@ -2010,7 +2021,47 @@ async function prWorker(opts) {
       } finally { delete process.env.LEAN_REAL_ATTEMPT; realPhase = false; rows.stop.reached = reached; }
       rows.stop.realAttempts = { qualified: picks.length, replaced, cut, probed, ...(builtNote ? { built: builtNote } : {}), ...(probeGroups.length ? { groups: probeGroups } : {}), capSeconds: Number.isFinite(capS) ? capS : null, cpuSeconds: c0 === null ? null : Math.round(spentS()), ...(c0 === null && Number.isFinite(capS) ? { capNote: 'the cap could not read CPU: the run has no clock (no time budget), so no second attempt was cut' } : {}) };
     };
+    // (lane m-hard-survivors-unit-budget, design/draws-pass.md) the second pass: the fair share stays the first pass's (every
+    // unit has its turn); once every unit has had its turn, a unit lane B's bound ended (spin-bound, killed during its draws
+    // or in a later phase) runs again, in the first pass's order, with an even share of what the run's budget has left
+    // among the units still to go (never above the run's own per-unit bound, never past the budget: the budget is the one
+    // the run has, nothing is raised for it), and only where that share is more than the bound it was ended at. Its new row
+    // stands, decided or cut again, and names both passes (row.drawsPass); the run names the pass (stop.drawsPass). A run
+    // with no such unit writes nothing; one with no budget left says so. LEAN_BREAK=draws-pass: no second pass
+    const drawsPass = async () => {
+      if (broken('draws-pass') || timeBudget === null || !clock) return;
+      const picks = order.filter((t) => !t.caller && rows[t.index] && CUT_AT.test(String(rows[t.index].reason ?? '')));
+      console.error(`lean draws-pass: ${picks.length} unit(s) ended at their bound, of ${order.length}; the run's stop ${rows.stop.reason}; rows that read spin-bound: ${rows.filter((r) => /^spin-bound:/.test(String(r?.reason ?? ''))).length}`); // stderr only, never the record
+      if (!picks.length) return;
+      if (rows.stop.reason !== 'none') { rows.stop.drawsPass = { cut: picks.length, ran: 0, notRun: picks.length, skipped: `the run stopped (${String(rows.stop.reason).slice(0, 80)}) before every unit had its turn: no budget left` }; return; }
+      const cpu = clock.kind === 'cpu' && clock.spent().cpuSeconds !== null;
+      const leftNow = () => { const sp = clock.spent(); return timeBudget - (cpu ? sp.cpuSeconds : sp.wallSeconds); };
+      const record = { cut: picks.length, budgetLeftSeconds: Math.round(leftNow()), ran: 0, decided: 0, cutAgain: 0, notRun: 0, order: 'the first pass\'s' };
+      if (leftNow() <= 0) { rows.stop.drawsPass = { ...record, notRun: picks.length, skipped: 'no budget left after every unit had its first turn' }; return; }
+      const reached = rows.stop.reached, heldBefore = heldRows.length;
+      drawsPhase = true;
+      try {
+        for (let i = 0; i < picks.length; i++) {
+          const t = picks[i], first = rows[t.index];
+          const firstBound = Number((/bound of ([\d.]+) s/.exec(String(first.reason)) ?? [])[1] ?? NaN);
+          const share = Math.min(fairBound, Math.max(0, leftNow()) / ((picks.length - i) * (cpu ? CPU_PER_WALL : 1)));
+          if (leftNow() <= 0 || !(share > firstBound)) { record.notRun++; first.drawsPass = { firstBoundSeconds: firstBound, skipped: leftNow() <= 0 ? 'the budget ran out before its turn' : `its share of what is left (${Math.round(share)} s) is no more than its first bound` }; continue; }
+          drawsShare = share; record.ran++;
+          try { await runTask(t); } finally { drawsShare = null; }
+          const second = rows[t.index];
+          const again = CUT_AT.test(String(second?.reason ?? ''));
+          if (again) record.cutAgain++; else record.decided++;
+          if (second) second.drawsPass = { firstBoundSeconds: firstBound, secondSeconds: Math.round(share * 10) / 10, firstReason: String(first.reason).slice(0, 200), cutAgain: again };
+        }
+      } finally {
+        rows.stop.reached = reached;
+        heldRows.splice(0, heldBefore); await hunkPass(); // a WITNESS of the second pass with an open hunk: its hunk pairs, then saved
+        drawsPhase = false;
+        rows.stop.drawsPass = record;
+      }
+    };
     try { await realPass(); } finally { for (const [index, held] of realHeld) commitArtifact(opts._runDir, held.attempt, rows[index]); realHeld.clear(); } // a held row is committed whatever ends the phase
+    try { await drawsPass(); } finally { drawsPhase = false; for (const [index, attempt] of drawsHeld) commitArtifact(opts._runDir, attempt, rows[index]); drawsHeld.clear(); } // (lane m-hard-survivors-unit-budget, design/draws-pass.md) after the real attempts, from what the budget leaves; each held row committed once
     for (const task of order) if (callerRows.has(task)) rows.push(callerRows.get(task));
   } finally { for (const t of temps) { try { fs.rmSync(t, { force: true }); } catch { /* Gone. */ } } }
   // Nested rows retain their own intake/refusal record, but never run a lane or produce an independent verdict.

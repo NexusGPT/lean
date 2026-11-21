@@ -1,0 +1,5 @@
+{
+ "why": "(lane m-hard-survivors-unit-budget, design/draws-pass.md) four changed units; tests/draws-pass.mjs ends the first turn(s) of unit a by the injected cut (LEAN_LEDGER_TEST_FAULT=cut-at:a:<k>), as lane B ends a unit at its bound: a count, never a time. A wall budget of 1 s, which the first pass spends: no second pass.",
+ "prOnly": true,
+ "pr": { "args": ["--time-budget", "1", "--unit-jobs", "1"], "rows": [] }
+}
