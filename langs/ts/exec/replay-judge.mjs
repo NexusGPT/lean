@@ -2,12 +2,10 @@
 // (exec/replay-witness.mjs) and the list entry (exec/replay-batch.mjs). `once(vary, field)` runs the witness's drawn
 // input on both versions through lane B (opts.replay) and returns lane B's result. The answer is one of three words:
 // repeats, does not repeat, cannot be replayed, with its reason; never a guess.
-import { MODULE_UNIT } from '../common.mjs';
 const text = (v) => JSON.stringify(v);
 export const RESULTS = { repeats: 0, 'does not repeat': 1, 'cannot be replayed': 3 };
 export async function judgeWitness({ unit, w, once }) {
   const out = (result, why, extra = {}) => ({ result, why, ...extra });
-  if (unit === MODULE_UNIT) return out('cannot be replayed', 'a module unit: its evaluation is run by another path of lane B (run.mjs runModuleUnit), which this replay does not enter');
   if (!w || typeof w !== 'object') return out('cannot be replayed', 'no witness');
   if (!Number.isInteger(w.input)) return out('cannot be replayed', `the witness's input is not a drawn one (${text(w.input).slice(0, 160)}): a search's or the world's changes are kept only as text in its record, and a program run is not a call`);
   // the recorded difference: both full results, or (a row keeps only the difference) its where: the field, the path at it
@@ -15,8 +13,9 @@ export async function judgeWitness({ unit, w, once }) {
   const full = !!(w.parent && w.candidate), wh = w.where && typeof w.where.field === 'string' && 'parent' in w.where && 'candidate' in w.where ? w.where : null;
   if (!full && !wh) return out('cannot be replayed', 'the witness holds no recorded result of each side and no recorded difference (where)');
   const diffOf = (d) => (d ? text({ field: d.field, at: d.at ?? '', parent: d.parent, candidate: d.candidate }) : null);
-  // the way two results differ: each differing field (fieldDifferences) with each side's value at it
-  const sameWay = (r) => text((r.differences ?? []).map((d) => ({ field: d.field, parent: r.parent?.[d.field] ?? null, candidate: r.candidate?.[d.field] ?? null })));
+  // the way two results differ: every field of the two results whose values differ, with each side's value at it (all of
+  // them: fieldDifferences keeps one a line, and a second field the same line makes differ must move with it too)
+  const sameWay = (r) => { const p = r.parent ?? {}, c = r.candidate ?? {}; return text([...new Set([...Object.keys(p), ...Object.keys(c)])].sort().filter((k) => text(p[k]) !== text(c[k])).map((k) => ({ field: k, parent: p[k] ?? null, candidate: c[k] ?? null }))); };
   const field = full ? null : wh.field;
   const r = await once(false, field);
   if (r?.verdict !== 'REPLAY') return out('cannot be replayed', `lane B did not reach the replay: ${r?.verdict ?? 'no result'}${r?.reason ? ': ' + String(r.reason).slice(0, 200) : ''}`);
