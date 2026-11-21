@@ -1154,6 +1154,48 @@ export function jestModuleKind(file) {
   return { kind: 'commonjs', why: `${ext || 'no extension'}: not an ES module extension of the config` };
 }
 
+// (lane m-hard-survivors-writer-faults, design/jest-test-form.md) the form a written jest test file must take. jestModuleKind
+// says which module kind jest gives the file; a CommonJS file was then written in the new syntax all the same, on the
+// assumption that a transform turns it into CommonJS. That holds only where a transform runs: under the pinned jest, in a
+// CommonJS package with no transform configured, the file fails to load ("Must use import to load ES Module ... could not be
+// executed as CommonJS"). The form, first match:
+//   esm      jestModuleKind says ES module (esmJestText, as before)
+//   import   the file is not a plain script (.ts, .tsx, .jsx, .mts, .cts: the runner runs it only through a transform)
+//   the witness: the package's own tests its selection names nearest the file, plain scripts: import when more of them use
+//            an import statement, require when more use require and no import
+//   import   the config's `transform` holds a pattern that takes the file, or the row's defaultCompiler (a babel
+//            configuration file on the way up, or its manifest key) applies, or the config does not read
+//   require  a CommonJS file with none of these: nothing compiles the new syntax, so the test is written as CommonJS
+// { form: 'esm' | 'import' | 'require', why }. LEAN_BREAK=jest-test-form: the form of jestModuleKind alone, as before
+const ES_STATEMENT = /^[ \t]*(?:import[ \t]+(?:[\w$*{][^'"\n]*?[ \t]+from[ \t]*)?['"][^'"\n]+['"]|export[ \t]+(?:default|const|let|var|function|class|\{|\*))/m;
+const REQUIRE_CALL = /(?<![\w$.])require[ \t]*\([ \t]*['"]/;
+export function jestTestForm(testFile) {
+  const k = jestModuleKind(testFile);
+  if (k.kind === 'esm') return { form: 'esm', why: k.why };
+  if (broken('jest-test-form')) return { form: 'import', why: 'not read (jest-test-form off)' };
+  const ext = path.extname(String(testFile));
+  if (ext !== '.js' && ext !== '.cjs') return { form: 'import', why: `${ext || 'no extension'}: the runner runs such a file only through a transform` };
+  let sel = null; try { sel = testSelection(testFile); } catch { sel = null; }
+  const examples = sel && !sel.unread && typeof sel.nearest === 'function' ? sel.nearest(testFile).slice(0, OWN_TESTS_READ).map((x) => x.example).filter((t) => /\.c?js$/.test(t)) : [];
+  let imp = 0, req = 0;
+  for (const t of examples) { const s = text(t) ?? ''; if (ES_STATEMENT.test(s)) imp++; else if (REQUIRE_CALL.test(s)) req++; }
+  if (imp || req) return imp >= req ? { form: 'import', why: `the package's own tests nearest the file use import (${imp} of ${imp + req} read)` } : { form: 'require', why: `the package's own tests nearest the file use require (${req} of ${imp + req} read)` };
+  const row = runnersWith('defaultCompiler')[0]?.[1]?.defaultCompiler; // the row's column: { files, manifestKey }
+  if (!row) return { form: 'import', why: 'no default transform in the dialect table' };
+  let reading = null; try { reading = environmentOf(path.resolve(testFile), { text: '' }); } catch { reading = null; }
+  if (!reading || (reading.unread ?? []).some((u) => /transform/.test(String(u)))) return { form: 'import', why: 'the runner configuration does not read: kept' };
+  const abs = path.resolve(testFile);
+  const takes = (reading.transform ?? []).find((p) => { try { return new RegExp(p).test(abs); } catch { return false; } });
+  if (takes) return { form: 'import', why: `the config's transform ${takes} takes the file` };
+  for (const d of ancestors(testFile)) {
+    const f = row.files.find((n) => isFile(path.join(d, n)));
+    if (f) return { form: 'import', why: `${path.relative(path.dirname(abs), path.join(d, f)) || f} applies (the default transform compiles the file)` };
+    const m = path.join(d, 'package.json');
+    if (isFile(m)) { let key; try { key = JSON.parse(fs.readFileSync(m, 'utf8'))?.[row.manifestKey]; } catch { key = undefined; } if (key !== undefined) return { form: 'import', why: `${path.relative(path.dirname(abs), m)} holds "${row.manifestKey}" (the default transform compiles the file)` }; }
+  }
+  return { form: 'require', why: `a CommonJS test file (${k.why}) that nothing compiles: no transform of the config takes it, no ${row.files.join(', ')} applies, no "${row.manifestKey}" key in a manifest on the way up, and no own test shows the form` };
+}
+
 // ----- (m-hard-ask, design/test-placement.md) where the package's own runner selects a test -----
 // A runner runs a test file only when its own selection names it. One reading per runner row (SELECTION), each from the
 // repository's own config and test command, each answering { runner, config, selects(abs), roots } or { unread: why }

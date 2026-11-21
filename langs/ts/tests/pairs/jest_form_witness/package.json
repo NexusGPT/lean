@@ -1,0 +1,1 @@
+{"name":"lean-jest-form-witness","scripts":{"test":"jest"},"devDependencies":{"jest":"^30.0.0"},"jest":{"transform":{"\\.js$":"<rootDir>/strip-esm.cjs"}}}

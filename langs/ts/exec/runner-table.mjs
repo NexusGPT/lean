@@ -17,6 +17,11 @@
 //   globalsModule  the module a written test imports the runner's API from
 //   requireAfterMocks  the module test loads the module by `require` after its mocks (a static import would load it first)
 //   actualModule the expression of a module's own value inside a mock (`jest.requireActual(spec)`)
+//   defaultCompiler  with no `transform` of its config taking a file, the runner's default transform compiles the new module
+//                syntax (import/export) only where one of `files` applies on the way up, or the nearest manifest holds
+//                `manifestKey` (jest's docs, "Using Babel": babel-jest transforms when a babel configuration exists);
+//                with neither, a CommonJS test file runs as written (environment.mjs jestTestForm; lane
+//                m-hard-survivors-writer-faults, design/jest-test-form.md)
 //   virtualMocks a mock of a module the runner cannot resolve is a virtual module
 //   mockFn       a mock function's expression; builtinMock: the runner's mocks come from its own module (`mock.fn()`)
 //   hoistedCall  the mock API's call that runs before the file's imports (`vi.hoisted`)
@@ -48,6 +53,7 @@ export const RUNNER_TABLE = {
     interop: true, esmFlag: '--experimental-vm-modules', mockCall: 'jest.mock(', esmMockCall: 'jest.unstable_mockModule(',
     mockObject: 'jest', mockApi: true, globalsModule: '@jest/globals', requireAfterMocks: true, mockFn: 'jest.fn()',
     actualModule: (spec) => `jest.requireActual(${spec})`, virtualMocks: true, globalObjectNames: true, linksByProperty: 'unless-esm-flag',
+    defaultCompiler: { files: ['babel.config.js', 'babel.config.cjs', 'babel.config.mjs', 'babel.config.cts', 'babel.config.json', '.babelrc', '.babelrc.js', '.babelrc.cjs', '.babelrc.mjs', '.babelrc.json'], manifestKey: 'babel' },
   },
   'node:test': { skipFn: 'async (t) => {', skip: (note) => `t.skip(${note})`, builtinMock: true, mockFn: 'mock.fn()', plainRunner: true, loader: { bare: false, ts: 'own' },
     freshProcess: { isolationOff: ['--test-isolation=none', '--experimental-test-isolation=none'] } }, // (m-hard-ask, design/module-fresh-process.md)

@@ -1,0 +1,5 @@
+{
+ "why": "(lane m-hard-survivors-writer-faults, design/jest-test-form.md) a new unit of a CommonJS jest package (witness): the written test takes the module form jest gives its file",
+ "prOnly": true,
+ "pr": { "rows": [ { "file": "src/sample.js", "unit": "label", "verdict": "NEW" } ] }
+}

@@ -26,7 +26,7 @@ import { Environment, render, enterWorld, renderedAs, roundTrip } from './fake.m
 import { sitesOf, mutate } from './mutate.mjs';
 import { setVirtual, callbackCalls, withDriveFns, handedDraws, requestsOf, exportKind, classExport, freshInput, resumeReach, pastLoad, loaderModel, withRunRecord } from './new-unit.mjs';
 import { ts, loadProgramOptions, pathsKeyMatches } from '../common.mjs';
-import { jestModuleKind, testSelection, launcherOf, wholeNames, nodeTypeRefusal } from './environment.mjs'; import { runnerRow, runnersWith, mockRow } from './runner-table.mjs'; // (m-hard-ask, design/jest-module-kind.md); (lane m-reach) the runner dialect table
+import { jestModuleKind, jestTestForm, testSelection, launcherOf, wholeNames, nodeTypeRefusal } from './environment.mjs'; import { runnerRow, runnersWith, mockRow } from './runner-table.mjs'; // (m-hard-ask, design/jest-module-kind.md); (lane m-reach) the runner dialect table
 import { CLOCK_EPOCH } from './record.mjs';
 import { flowStripped } from './flow-syntax.mjs'; // (lane w9ea) a Flow file read as the loader reads it
 import { clockBound, cpuMs } from './cpu-clock.mjs'; // (lane w9cx) the mutant loop's bound is CPU time of the thread
@@ -2141,7 +2141,33 @@ const mocksFirst = (stubs) => !broken('mocks-first') && !!stubs && !stubs.mocks 
 // reason is the caller's). A CommonJS file keeps its text. LEAN_BREAK=jest-module-kind: the text as before
 const STATIC_IMPORT = /^import (?:\* as ([A-Za-z_$][\w$]*)|([A-Za-z_$][\w$]*)|\{ ([^}]*) \}|([A-Za-z_$][\w$]*), \{ ([^}]*) \}) from ("[^"]*"|'[^']*');$/;
 const RUNNER_SPECS = new Set(['"@jest/globals"', "'@jest/globals'"]); const ESM_ROW = runnersWith('esmFlag')[0][1], ESM_VIRTUAL = new RegExp('^' + ESM_ROW.esmMockCall.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '.*\\{ virtual: true \\}\\);$', 'm'); // (lane m-reach) the row whose runner runs a file as an ES module under a flag; its virtual ES mock
+// (lane m-hard-survivors-writer-faults, design/jest-test-form.md) a jest test file that must be CommonJS (environment.mjs
+// jestTestForm `require`: nothing compiles the new syntax): each static import becomes a require of the same specifier (a
+// namespace the module, a default through the module's own default where it says __esModule, names destructured), the
+// runner's API first where its import stood, the other modules after the last module mock (no transform hoists a mock in
+// such a file); a text that still holds an import or export statement has no CommonJS form: null, no test
+export function cjsJestText(text) {
+  const named = (list) => list.split(',').map((x) => x.trim()).filter(Boolean).map((x) => x.replace(/^([\w$]+) as ([\w$]+)$/, '$1: $2'));
+  const out = [], late = []; let runnerAt = -1, firstAt = -1;
+  for (const l of text.split('\n')) {
+    const m = STATIC_IMPORT.exec(l), side = /^import ("[^"]*"|'[^']*');$/.exec(l);
+    if (!m && !side) { out.push(l); continue; }
+    if (firstAt < 0) firstAt = out.length;
+    if (side) { late.push(`require(${side[1]});`); continue; }
+    const req = `require(${m[6]})`, ls = [];
+    if (m[1]) ls.push(`const ${m[1]} = ${req};`);
+    if (m[2] || m[4]) ls.push(`const ${m[2] || m[4]} = ((mod) => (mod && mod.__esModule ? mod.default : mod))(${req});`);
+    if (m[3] ?? m[5]) ls.push(`const { ${named(m[3] ?? m[5]).join(', ')} } = ${req};`);
+    if (RUNNER_SPECS.has(m[6])) { runnerAt = out.length; out.push(...ls); } else late.push(...ls);
+  }
+  if (out.some((l) => /^[ \t]*(?:import[ \t]+[\w$*{'"]|export[ \t]+)/.test(l))) return null;
+  let at = -1; out.forEach((l, i) => { if (l.startsWith(ESM_ROW.mockCall) || /^\(\(\) => \{ .*\}\)\(\);$/.test(l)) at = i; });
+  if (at < 0) at = runnerAt >= 0 ? runnerAt + 1 : firstAt >= 0 ? firstAt : 0; else at += 1;
+  out.splice(at, 0, ...late);
+  return out.join('\n');
+}
 export function esmJestText(text, testFile) {
+  if (!broken('jest-module-kind') && jestTestForm(testFile).form === 'require') return cjsJestText(text); // (lane m-hard-survivors-writer-faults, design/jest-test-form.md)
   if (broken('jest-module-kind') || jestModuleKind(testFile).kind !== 'esm') return text;
   const lines = text.split('\n'), out = [], late = [];
   const named = (list) => list.split(',').map((x) => x.trim()).filter(Boolean).map((x) => x.replace(/^([\w$]+) as ([\w$]+)$/, '$1: $2'));
@@ -3431,8 +3457,10 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     if (/^\.[cm]?tsx?$/.test(path.extname(candidate)) && !broken('node-import-form') && wholeNames(at.file, dialect)) at.importFrom += path.extname(candidate); // (m-reach, node-import-form) as writeNewTest's
     const got = observedText({ unit, binding, defaultExport: exported === 'default', importFrom: at.importFrom, dialect, cases: drawn, inRender: hookCaller(candidate, unit) && rendersAt(at.file), lacking: lackingOrHeld(candidate), typed: /\.[cm]?tsx?$/.test(at.file), globals: globalObjectLoads(candidate, at.file, dialect) }); // (lane p-runner-fail) a hook's caller is called inside a render; the packages the runner cannot resolve mocked
     if (!got) return null;
+    const observedForm = dialect === 'jest' && !broken('jest-module-kind') && jestTestForm(at.file).form === 'require' ? cjsJestText(got.text) : got.text; // (lane m-hard-survivors-writer-faults, design/jest-test-form.md)
+    if (observedForm === null) return { ...refusal, reason: `${refusal.reason}; no observed test: ${jestTestForm(at.file).why}, and its text keeps an import or export statement` };
     return withAbsent(candidate, { kind: 'new:proposed-test', unit, file: path.relative(dir, at.file), runner: runner ?? 'unknown (vitest dialect)', dialect, cases: 1 /* the runner's count: one case holds every input */, closed: 0, usable: 0,
-      observed: { inputs: got.cases, drawn: drawn.length, ...clockNote, instead: String(refusal?.reason ?? '').slice(0, 400), ...(got.packages ? { packages: got.packages } : {}), ...(got.members ? { members: got.members } : {}) }, ...noteOf(), world: { asked: 0, stubs: 0, calls: 0, surfaces: [] }, text: untypedText(got.text, at.file, dialect === 'jest' && tsJestAt(candidate)) }); // (lane p-runner-fail) untypedText
+      observed: { inputs: got.cases, drawn: drawn.length, ...clockNote, instead: String(refusal?.reason ?? '').slice(0, 400), ...(got.packages ? { packages: got.packages } : {}), ...(got.members ? { members: got.members } : {}) }, ...noteOf(), world: { asked: 0, stubs: 0, calls: 0, surfaces: [] }, text: untypedText(observedForm, at.file, dialect === 'jest' && tsJestAt(candidate)) }); // (lane p-runner-fail) untypedText
   };
   const at = (t) => lines?.[t] ?? t;
   // (lane w9bg, design/w9bg-scripts.md) a unit of a script (a module that exports nothing, new-unit.mjs isScript): its
@@ -3692,7 +3720,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
       const unsetLines = broken('env-unset-at-load') ? '' : [...new Set(cs.flatMap((c) => c.envUnset ?? []))].sort().map((n) => `// ran with ${n} unset, as the repository's test configuration leaves it\n`).join(''); // (design/program-facts.md) the evidence names each variable read unset
       const whole0 = (header ? `${header.line}\n` : '') + unsetLines + body, whole = renderEntry ? renderedText(whole0, place.importFrom, renderEntry, dialect) : whole0; // (m-hard-ask, design/component-render.md)
       const esm = dialect === 'jest' ? esmJestText(whole, place.file) : whole; // (m-hard-ask, design/jest-module-kind.md)
-      if (esm === null) throw new Error(`no ES module form of the jest test: jest runs ${path.basename(place.file)} as an ES module (${jestModuleKind(place.file).why}) and the text needs require or a virtual module mock`); // (m-hard-ask, design/jest-module-kind.md)
+      if (esm === null) throw new Error(jestTestForm(place.file).form === 'require' ? `no CommonJS form of the jest test: ${jestTestForm(place.file).why}, and the text keeps an import or export statement` : `no ES module form of the jest test: jest runs ${path.basename(place.file)} as an ES module (${jestModuleKind(place.file).why}) and the text needs require or a virtual module mock`); // (m-hard-ask, design/jest-module-kind.md)
       const text = untypedText(esm, place.file, dialect === 'jest' && tsJestAt(candidate)); // (lane hs-test-environment) the environment's docblock first; (lane p-runner-fail) untypedText
       return { text, stubs, respec, callers, isAsync, names: names.map((n) => `${title} > ${n}`), asserts, cases: cs, ...(() => { const got = new Set([...classImports.values()].flatMap((m) => [...m.values()])), unnamed = (scope?.unnamed ?? []).filter((n) => !got.has(n)).sort(); return unnamed.length || classImports.size ? { valueKinds: { imported: [...classImports].flatMap(([at, m]) => [...m.values()].map((n) => `${n} from ${at}`)).sort(), ...(unnamed.length ? { unnamed, why: "value's class not nameable from the test" } : {}) } } : {}; })(), /* a class named in one case and imported in another counts as imported */ location: scope && (scope.restated || scope.unplaced.length) ? { restated: scope.restated, ...(scope.unplaced.length ? { unplaced: scope.unplaced } : {}) } : null };
     });
