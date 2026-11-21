@@ -5,7 +5,7 @@
 // An unchanged caller of a changed function gets a row too when lane B finds a WITNESS through that callee.
 //
 //   node pr.mjs --repo <checkout> --base <ref> [--head <ref|WORKTREE>] [--preview] [--out report.md] [--json report.json]
-//               [--time-budget seconds] [--unit-budget n] [--unit-jobs n] [--unit-seconds s] [--reuse] [--fresh] [--cache-dir <dir>] [--runs-dir <dir>]
+//               [--time-budget seconds] [--time-budget-max seconds] [--unit-budget n] [--unit-jobs n] [--unit-seconds s] [--reuse] [--fresh] [--cache-dir <dir>] [--runs-dir <dir>]
 //               [--kill-at seconds] (lane m-built-output: the second, on the budget's clock from pr.mjs's start, at which the caller kills the run)
 //               [--n 100] [--dafny-seconds 30] [--project <tsconfig>|--no-project] [--adapters scope.json] [--units path::unit,unit]
 //
@@ -1130,6 +1130,26 @@ export function unitSlotOf() {
   const slot = { take, give, most: 0, away: async (p) => { slot.most = Math.max(slot.most, ++out); give(); try { return await p; } finally { out--; await take(); } } };
   return slot;
 }
+// (lane m-hard-survivors-unit-budget, design/unit-budget.md) the run's budget set from its units: the checker hands the
+// base budget (--time-budget) and the ceiling (--time-budget-max). Once the units are listed the run takes
+// min(ceiling, max(base, units x the floor)), the floor being what fairUnitSeconds never goes under (FAIR_FLOOR wall
+// seconds, x CPU_PER_WALL on the CPU clock). A run whose units the base holds keeps it, and its record is as before
+// (null here: no field written). A raised budget is named in the stop record: base, ceiling, units, floor, the budget,
+// the units it holds at the floor, whether every unit fits. The reading time is not in the sum: it is a measurement,
+// and a record two runs compare holds none (it goes to stderr). LEAN_BREAK=unit-budget: the base, as before
+export function unitBudgetOf({ base, ceiling, units, cpu }) {
+  if (broken('unit-budget') || base === null || base === undefined || ceiling === null || ceiling === undefined) return null;
+  const floor = FAIR_FLOOR * (cpu ? CPU_PER_WALL : 1), need = units * floor, top = Math.max(base, ceiling);
+  const budget = Math.min(top, Math.max(base, need));
+  if (budget === base) return null;
+  return { budget, record: { base, ceiling, units, floorSeconds: floor, need, ran: budget, holds: Math.floor(budget / floor), fits: need <= budget } };
+}
+// the supervisor's deadline follows the budget the worker will set: the same rule over the supervisor's tasks (every unit
+// the worker lists is one of them, so their number bounds the worker's), the clock the run's own (LEAN_BUDGET_CLOCK)
+export function unitBudgetTop(opts, tasks) {
+  const set = unitBudgetOf({ base: Number(opts.timeBudget), ceiling: opts.timeBudgetMax == null ? null : Number(opts.timeBudgetMax), units: tasks, cpu: process.env.LEAN_BUDGET_CLOCK === 'cpu' });
+  return set ? set.budget : Number(opts.timeBudget);
+}
 export function budgetValue(value, flag, integer = false) {
   if (value === null) return null;
   const n = Number(value);
@@ -1273,7 +1293,8 @@ async function prReportRun(opts) {
   // killed at 1,411 s of CPU (1,200 + 120 + 30 + 60) while its pool ran, and every unit it had not finished read failed:timeout.
   // LEAN_BREAK=hs-speed-pool-deadline: room for one unit, as before
   const inFlight = broken('da-speed-unit-pool') || broken('hs-speed-pool-deadline') ? 1 : unitJobs(opts.unitJobs);
-  let timeoutMs = Math.max(1000, 1000 * (opts.timeBudget == null ? taskMap.size * (unitSeconds + dafnySeconds + 30) + 60 : Number(opts.timeBudget) + inFlight * (unitSeconds + dafnySeconds) + 60));
+  const budgetTop = opts.timeBudget == null ? null : unitBudgetTop(opts, taskMap.size); // (lane m-hard-survivors-unit-budget) the budget the worker sets itself, at most: its tasks bound its units
+  let timeoutMs = Math.max(1000, 1000 * (opts.timeBudget == null ? taskMap.size * (unitSeconds + dafnySeconds + 30) + 60 : Number(budgetTop) + inFlight * (unitSeconds + dafnySeconds) + 60));
   // the injected stop of tests/hs-speed-units.mjs: LEAN_LEDGER_TEST_FAULT=hang-at:<unit>:<ms>, the worker hangs as that unit
   // starts and its deadline is <ms> of wall, so the supervisor stops it with units finished, in flight and not begun
   const hang = /^hang-at:(.+):(\d+)$/.exec(process.env.LEAN_LEDGER_TEST_FAULT ?? '');
@@ -1390,7 +1411,7 @@ export function wholeFilesFirst(tasks, free = () => false) {
 
 async function prWorker(opts) {
   const { repo, base, head = 'WORKTREE', n = 100, seed = 1, deep = false, dafnySeconds = 30, project = true, scope = new Set(), adapters = null } = opts;
-  const timeBudget = budgetValue(opts.timeBudget === undefined ? null : opts.timeBudget, '--time-budget');
+  let timeBudget = budgetValue(opts.timeBudget === undefined ? null : opts.timeBudget, '--time-budget'); // (lane m-hard-survivors-unit-budget) set again once the units are listed
   const unitBudget = budgetValue(opts.unitBudget === undefined ? null : opts.unitBudget, '--unit-budget', true);
   useSandboxList(loadSandboxList(repo, base, { trusted: opts.trustSandboxList === true })); // (--trust-sandbox-list: the operator's word, default off) lane B's sandbox is the list of the parent commit, never the working tree's (exec/sandbox-list.mjs)
   setUnitSeconds(opts.unitSeconds ?? (timeBudget ? Math.min(timeBudget, UNIT_SECONDS) : UNIT_SECONDS)); // the per-unit bound (exec/run.mjs runPair): lane B of one unit ends there as ASK spin-bound; the run budget is checked before each unit, so a run ends within its budget plus one unit's bound and lane A
@@ -1569,6 +1590,8 @@ async function prWorker(opts) {
     if (toolVersions) rows.identity = runIdentity({ base: git(repo, ['rev-parse', base]).trim(), head: head === 'WORKTREE' ? head : git(repo, ['rev-parse', head]).trim(),
       unitSet: [...new Map([...selected.map(({ unit }) => ({ file: unit.file, unit: unit.name })), ...order.map(({ entry, u }) => ({ file: entry.file, unit: u.name }))].map((u) => [JSON.stringify(u), u])).values()], ...toolVersions });
     rows.stop = { reason: 'none', reached: 0, total: order.length, ...(recordedHere.recordedError ? { recorded: recordedHere.recordedError } : {}) }; // (lane r3-prrecorded) a calls file that does not parse is named, never read as no calls
+    { const set = unitBudgetOf({ base: timeBudget, ceiling: opts.timeBudgetMax ?? null, units: order.length, cpu: clock?.kind === 'cpu' }); // (lane m-hard-survivors-unit-budget, design/unit-budget.md)
+      if (set) { rows.stop.budget = set.record; timeBudget = set.budget; console.error(`lean unit-budget: ${order.length} unit(s), the budget ${set.budget} s of base ${set.record.base} s and ceiling ${set.record.ceiling} s; the reading took ${(() => { const sp = clock ? clock.spent() : null; return sp ? Math.round(sp.cpuSeconds ?? sp.wallSeconds ?? 0) : '?'; })()} s of it (measured here, kept out of the record)`); } }
     // the parent side is read once as well: one program per tsconfig over the materialised base files the run reads
     const baseFiles = [...new Set(order.map(({ entry }) => entry.baseFile).filter(Boolean))];
     // (lane m-speed, design/readings-released.md) the head readings are let go before the base reading builds: their keys and
@@ -2144,7 +2167,7 @@ if (isEntry(import.meta.url)) {
   if (!base) { console.error('usage: pr.mjs --repo <checkout> --base <ref> [--head <ref|WORKTREE>] [--scope f,Class.m,file.ts:f] [--units path::unit,unit] [--preview] [--out report.md] [--json report.json]'); process.exit(2); }
   const scope = new Set(parseUnitList(opt('--scope', '') || ''));
   const units = a.includes('--units') ? parseUnitList(opt('--units', '') || '') : null;
-  const rows = await prReport({ trustSandboxList: a.includes('--trust-sandbox-list'), ...(opt('--built-parent', null) ? { builtParent: path.resolve(opt('--built-parent')) } : {}), ...(opt('--built-candidate', null) ? { builtCandidate: path.resolve(opt('--built-candidate')) } : {}), repo, base, head, units, killAt: budgetValue(opt('--kill-at', null), '--kill-at'), n: Number(opt('--n', 100)), dafnySeconds: Number(opt('--dafny-seconds', 30)), project: a.includes('--no-project') ? false : opt('--project', true), scope, timeBudget: budgetValue(opt('--time-budget', null), '--time-budget'), unitBudget: budgetValue(opt('--unit-budget', null), '--unit-budget', true), unitJobs: opt('--unit-jobs', null) ?? undefined, unitSeconds: opt('--unit-seconds', null) ?? undefined, reuse: !a.includes('--fresh'), fresh: a.includes('--fresh'), cacheDir: opt('--cache-dir', null) ?? undefined, runsDir: opt('--runs-dir', null) ?? undefined, filesRoot: opt('--files-root', null), preview: a.includes('--preview'), adapters: opt('--adapters') ? JSON.parse(fs.readFileSync(opt('--adapters'), 'utf8')).adapters ?? null : null });
+  const rows = await prReport({ trustSandboxList: a.includes('--trust-sandbox-list'), ...(opt('--built-parent', null) ? { builtParent: path.resolve(opt('--built-parent')) } : {}), ...(opt('--built-candidate', null) ? { builtCandidate: path.resolve(opt('--built-candidate')) } : {}), repo, base, head, units, killAt: budgetValue(opt('--kill-at', null), '--kill-at'), n: Number(opt('--n', 100)), dafnySeconds: Number(opt('--dafny-seconds', 30)), project: a.includes('--no-project') ? false : opt('--project', true), scope, timeBudget: budgetValue(opt('--time-budget', null), '--time-budget'), timeBudgetMax: budgetValue(opt('--time-budget-max', null), '--time-budget-max'), unitBudget: budgetValue(opt('--unit-budget', null), '--unit-budget', true), unitJobs: opt('--unit-jobs', null) ?? undefined, unitSeconds: opt('--unit-seconds', null) ?? undefined, reuse: !a.includes('--fresh'), fresh: a.includes('--fresh'), cacheDir: opt('--cache-dir', null) ?? undefined, runsDir: opt('--runs-dir', null) ?? undefined, filesRoot: opt('--files-root', null), preview: a.includes('--preview'), adapters: opt('--adapters') ? JSON.parse(fs.readFileSync(opt('--adapters'), 'utf8')).adapters ?? null : null });
   if (opt('--json')) atomicJSON(opt('--json'), a.includes('--preview') ? rows : reportJSON(rows));
   const md = a.includes('--preview') ? intakeMarkdown(rows) : reportMarkdown(rows, base, head);
   if (opt('--out')) { fs.writeFileSync(opt('--out'), md); console.log(`${rows.length} function(s) -> ${opt('--out')}`); } else console.log(md);
