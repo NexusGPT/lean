@@ -1827,6 +1827,20 @@ function guardedCall(env, fn, ms) {
   catch (e) { if (e && e.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT') { if (cpuRule) { const c = cpuSpentMs(u0); env.timeoutStop = { bound: 'call', ms, cpuMs: Math.round(c), ...(c < 0.9 * ms ? { guard: true, wallMs: Date.now() - t0, loadFactor: Math.round(factor * 100) / 100 } : {}) }; } if (runnerDebug) debugSay(`call bound ${ms} ms: synchronous, wall ${Date.now() - t0} ms cpu ${Math.round(cpuSpentMs(u0))} ms; at ${stoppedAt(env)}; ${debugTrace(env, tr0)}`); throw new CallTimeout(ms); } throw e; }
   finally { libGuard.depth--; delete env.ctx.__leanCall; closeWindow(w); }
 }
+// (design/clock-cuts.md) which bound cut a timed-out observation, from the notes the bounds leave (guardedCall's
+// env.timeoutStop, withTimeout's worldDeadline.stop, the world's refusal past its deadline); never read for a verdict
+const cutKind = (env, o, ws0) => {
+  if (/the world answered nothing past/.test(String(o.at ?? ''))) return 'world deadline';
+  const ws = worldDeadline.stop !== ws0 ? worldDeadline.stop : null;
+  if (ws && ws.bound === 'await') return ws.unsettled ? 'await, unsettled' : 'await';
+  const cs = env?.timeoutStop;
+  if (cs && cs.bound === 'call') return cs.guard ? 'call, starved' : 'call';
+  return 'unknown';
+};
+const clockCutsRecord = (cuts, ran) => {
+  const byBound = {}; for (const c of cuts) for (const k of [c.parent, c.candidate]) if (k) byBound[k] = (byBound[k] ?? 0) + 1;
+  return { inputs: cuts.length, bothSides: cuts.filter((c) => c.parent && c.candidate).length, oneSide: cuts.filter((c) => !(c.parent && c.candidate)).length, byBound, ran, first: cuts.slice(0, 5) };
+};
 export { guardedCall }; // a PR-added test of a unit no parent holds runs under the same watchdog (new-tests.mjs)
 const callUnit = (env, fn) => { const w = openWindow(env); try { return fn(); } finally { closeWindow(w); } }; // an effect or a cleanup called directly: unit code, inside a window
 async function withTimeout(p, ms) {
@@ -2120,7 +2134,8 @@ export const takeTaskErrors = () => [...hostTasks.errors.splice(0), ...notKept('
 const lateHook = (kind) => (e) => { if (runsInFlight > 0) { if (keepLate(lateErrors, 'during')) lateErrors.push(String(e && e.message || e)); return; } if (hostTasks.on && !broken('ledger-late')) { const m = `${kind} while the worker held the pull request's units: ${e && e.stack ? String(e.stack).split('\n').slice(0, 3).join(' | ') : String(e)}`.slice(0, 400); if (keepLate(hostTasks.errors, 'tasks')) { hostTasks.errors.push(m); process.stderr.write(`lean: ${m} (kept for the next row)\n`); } return; } if (unitsRan > 0 && !broken('late-after-run')) { const m = `${kind} after the unit's run: ${e && e.stack ? String(e.stack).split('\n').slice(0, 3).join(' | ') : String(e)}`.slice(0, 400); if (keepLate(afterRunErrors, 'after')) { afterRunErrors.push(m); process.stderr.write(`lean: ${m} (kept as the unit's late error)\n`); } return; } process.stderr.write(`lean: ${kind} outside a unit run: ${e && e.stack ? e.stack : String(e)}\n`); process.exit(1); }; // outside a run the error is the importing script's own: printed, exit 1, never swallowed
 if (!globalThis.__leanLateHooks) { globalThis.__leanLateHooks = true; process.on('unhandledRejection', lateHook('unhandled rejection')); process.on('uncaughtException', lateHook('uncaught exception')); }
 export async function observe(side, spec, args, ms) {
-  try { return await observeWindow(side, spec, args, ms); }
+  const ws0 = worldDeadline.stop; // (design/clock-cuts.md) the await bound's note before this observation: a later one is its own
+  try { const o = await observeWindow(side, spec, args, ms); if (o && o.harness === 'timeout' && !broken('clock-cuts')) Object.defineProperty(o, 'cutBy', { value: cutKind(side.env, o, ws0), enumerable: false }); return o; }
   finally { if (side.env?.escapes?.window) closeEscapes(side.env); } // a run that stopped before its drives closes its window
 }
 // the module's own state (SEMANTICS.md observation item 2): a binding of the unit's file keeps what a call wrote into it
@@ -3640,7 +3655,7 @@ async function runPairOnce(opts) {
   const diffs = [], records = []; // records: the unit's built-in calls of the library table, checked against it at the end
   const bridgeSeen = { calls: new Set(), callbacks: new Set() }; // the bridge calls the fake for an unset global answered on the parent's mounts, and the callbacks it fired, by path (exec/bridge.mjs)
   const states = []; // every state lane B reached: the input as drawn and, for a rendered unit, the tree it rendered (bound.states)
-  let harnessAsk = null, loadDiffers = null, sawJsx = false, timeoutAt = null; const skipped = [], oneSided = [], escaped = [], budgetSkipped = []; // budgetSkipped (design/budget-input.md): inputs both sides stopped at the environment's count // escaped (design/escaped-input.md): the inputs lean's own observation failed on // timeoutAt: where the first timed-out input stood (stoppedAt)
+  let harnessAsk = null, loadDiffers = null, sawJsx = false, timeoutAt = null; const skipped = [], oneSided = [], escaped = [], budgetSkipped = [], clockCuts = []; // budgetSkipped (design/budget-input.md): inputs both sides stopped at the environment's count // escaped (design/escaped-input.md): the inputs lean's own observation failed on // timeoutAt: where the first timed-out input stood (stoppedAt)
   const reached = { body: 0, guard: 0 }; let firstGuard = null; // per input: whether the call got past its guards (atGuard), the bound's count
   const knownRun = spec.known ? { inputs: 0, body: 0 } : null; // the inputs of the known phase (the project's listed values) and how many of them reached the body
   let recorderRetries = 0; // inputs re-run without the recorder after a harness stop under it (its wrapper deepens the stack and costs a little time); the verdict never depends on the recorder
@@ -3794,7 +3809,7 @@ async function runPairOnce(opts) {
     if (treeDone) return null;
     if (sides.parent.sawJsx || sides.candidate.sawJsx) sawJsx = true;
     if (oP.impure || oC.impure) return { verdict: 'REFUSE', kind: 'render-impure', unit, side: oP.impure ? 'parent' : 'candidate', input: i, ...drawnOf(sides), renders: (oP.impure ?? oC.impure), reason: `render-impure: the ${oP.impure ? 'parent' : 'candidate'} renders two different trees or request traces from the same state (Rules of React: a render is pure)`, bound: { n, seed, ms } };
-    if (oP.harness === 'timeout' || oC.harness === 'timeout') { skipped.push(i); timeoutAt ??= (oP.harness === 'timeout' ? oP.at : oC.at) ?? null; if (oP.harness !== oC.harness) oneSided.push({ input: i, side: oP.harness ? 'parent' : 'candidate' }); return null; } // a side did not return within the limit (an unbounded loop, often on an aliased input): a timeout proves nothing, so the input is skipped; the other inputs still run, a witness among them counts, and no witness is ASK when only one side timed out
+    if (oP.harness === 'timeout' || oC.harness === 'timeout') { clockCuts.push({ input: i, parent: oP.harness === 'timeout' ? oP.cutBy ?? 'unknown' : null, candidate: oC.harness === 'timeout' ? oC.cutBy ?? 'unknown' : null }); skipped.push(i); timeoutAt ??= (oP.harness === 'timeout' ? oP.at : oC.at) ?? null; if (oP.harness !== oC.harness) oneSided.push({ input: i, side: oP.harness ? 'parent' : 'candidate' }); return null; } // a side did not return within the limit (an unbounded loop, often on an aliased input): a timeout proves nothing, so the input is skipped; the other inputs still run, a witness among them counts, and no witness is ASK when only one side timed out
     if (oP.harness === 'stack overflow' && oC.harness === 'stack overflow') { skipped.push(i); return null; } // both sides exhausted the call stack on this input, with and without the recorder: the input proves nothing
     if ((oP.harness === 'stack overflow' && !oC.harness) || (oC.harness === 'stack overflow' && !oP.harness)) { // one side recursed past the stack where the other returned: the thrown RangeError is that side's outcome (SEMANTICS item 1), observed on the same stack without the recorder
       const side = oP.harness ? 'parent' : 'candidate';
@@ -4180,6 +4195,7 @@ async function runPairOnce(opts) {
   if (escaped.length) bound.escaped = { inputs: escaped.length, first: escaped[0], reason: 'an error escaped lean\'s own observation of that input (not the unit\'s outcome): the input proves nothing' };
   if (escaped.length && !diffs.length && escaped.length + skipped.length >= n + k) return { verdict: 'ASK', reason: `harness: pending: ${escaped[0].phase} (input ${escaped[0].input}): ${escaped[0].error}; every other input was skipped`, unit, bound, ran: 0 };
   if (budgetSkipped.length) bound.budgetSkipped = { inputs: budgetSkipped.length, first: budgetSkipped[0], reason: 'both sides stopped at the environment\'s count of operations on that input: the input proves nothing' };
+  if (!broken('clock-cuts')) bound.clockCuts = clockCutsRecord(clockCuts, drawCount); // (design/clock-cuts.md) the inputs a clock cut, with the inputs the draws ran
   if (skipped.length) bound.skipped = { inputs: skipped.length, oneSided: oneSided.length, reason: 'a side timed out on that input (an unbounded loop), both sides exhausted the call stack, or both stopped at the environment\'s count (budgetSkipped); the input proves nothing', ...(timeoutAt ? { at: timeoutAt } : {}) };
   const where = timeoutAt ? `; first: ${timeoutAt}` : ''; // the statement it ran or awaited at and the world call before it (lane w9ab)
   if (!diffs.length && oneSided.length) return { verdict: 'ASK', reason: `one side timed out on ${oneSided.length} input(s) (first: input ${oneSided[0].input}, ${oneSided[0].side})${where}; the other inputs showed no difference`, unit, bound, ran: n - skipped.length };
