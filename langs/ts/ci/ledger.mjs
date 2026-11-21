@@ -1,6 +1,7 @@
 // The version-control frame exists before parsing or unit admission. No source text is persisted.
 import fs from 'node:fs';
 import { ts, topLevelFunctions, MODULE_UNIT, TYPES_UNIT, sourceText, implicitConstructorUnit } from '../common.mjs';
+import { jsxTextChar } from '../exec/flow-syntax.mjs'; // (lane m-hard-ask-flow-file-level) what the units' reading counts as no failure
 import path from 'node:path';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
@@ -349,7 +350,10 @@ export function routeChanges(manifest) {
     if (!manifest.components?.get(file.id) && /\.[cm]?[jt]sx?$/.test(file.file) && !broken('unparsed-data')) {
       // structural: the parser had to invent or skip a token ("';' expected", "Expression expected", an unexpected token or
       // character); a recoverable check of a token it read whole (a legacy octal, a strict-mode word) is no such failure
-      const structural = (sf) => (sf?.parseDiagnostics ?? []).filter((d) => PARSER_STRUCTURAL_CODES.has(d.code)); // (lane m-reach, design/runtime-message-table.md) by the parser's codes, not its English words
+      // (lane m-hard-ask-flow-file-level) a `>` or a `}` in JSX text ("Did you mean `{'>'}`") is no such failure: TypeScript
+      // reads it as the child's text and the tree is whole, and the units' reading (exec/flow-syntax.mjs rule F1) counts it as
+      // none, so a file it alone marks is code, its units run. LEAN_BREAK=unparsed-jsx-text: a failure, as before
+      const structural = (sf) => (sf?.parseDiagnostics ?? []).filter((d) => PARSER_STRUCTURAL_CODES.has(d.code) && (broken('unparsed-jsx-text') || !jsxTextChar(d))); // (lane m-reach, design/runtime-message-table.md) by the parser's codes, not its English words
       const sides = ['old', 'new'].filter((s) => manifest.sources.get(file.id)?.[s] != null), bad = sides.filter((s) => structural(readings[s]).length);
       if (sides.length && bad.length === sides.length) {
         const sf = readings[bad[bad.length - 1]], d = structural(sf)[0];
