@@ -51,3 +51,38 @@ is set.
 ## Test
 
 tests/witness-replay.mjs.
+
+## The row that keeps only its difference (80e4c56a0b)
+
+A drawn witness whose row keeps no full results is judged by its `where`: the field, the path at it, and each side's
+value. The replay gives its own difference at that field, with its sides as every witness gets them (firstDifference,
+then observedSides). A module unit is named as not replayed.
+
+## Many witnesses in one process (the list entry)
+
+    node exec/replay-batch.mjs --list <items.jsonl> [--item-seconds 60] [--call-seconds 3600]
+
+Each line of the list file is `{ parent, candidate, unit, witness | witnessFile, project?, seed?, n?, ms? }`. `witness`
+is a row or a witness, as the single entry takes it.
+
+One child process, exec/replay-batch-worker.mjs, runs under the union of the reads every item's run needs, which is what
+run.mjs workerSandbox gives for one run. It judges the items in order with the single entry's judgement
+(exec/replay-judge.mjs). Each replay is a run of lane B in that process (runPair inProcess with opts.replay), so the
+types the process read serve every item that shares them.
+
+Output is one JSON line per item, in the order given, with the three words, the item's own CPU seconds and the CPU lean
+spent reading types during it. A final line `{ done: true, items, answered, results, readingSeconds, cpuSeconds,
+wallSeconds, processes }` ends it.
+
+Bounds:
+- An item past `--item-seconds` of the child's CPU, or three times that of wall, ends the child. That item answers
+  `cannot be replayed` with the bound, and a new child takes the items after it.
+- Past `--call-seconds` of wall, every item not yet answered answers `cannot be replayed` with the call's bound.
+- A child that exits during an item: that item answers `cannot be replayed`.
+
+So every item gets a line. Exit code 0 means every item has its line; 2 is a usage error. A caller that finds an item
+without a line counts it as `cannot be replayed`.
+
+Isolation: each replay mounts fresh environments (mountSides), so no item sees another's module state, fakes, clock,
+random stream or world answers. tests/witness-replay-batch.mjs checks this with two units of one module: the first
+writes a binding the second reads. It also checks the clock and random cases inside a list.
