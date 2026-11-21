@@ -6,6 +6,9 @@
 //                      With the rule the budget is 4 x 20 = 80 s and every unit has its turn, the stop record naming the
 //                      budget; with LEAN_BREAK=unit-budget the run stops at its budget with units unread.
 //   unit_budget_small  one unit the base holds: no budget field, the rows and the stop as with the rule removed.
+//   typed_share_many   a types file whose typed reading the base's share does not hold: with the rule it is read.
+//   unit_budget_callers two changed units and forty unchanged callers: never stopped by the supervisor, every unit counted.
+// --breaks: with LEAN_BREAK=unit-budget, the pairs the rule decides turn red (exit 0 when they do): the suite's break row.
 // LEAN_UB_DUMP=<file>: the stop records and rows of each run, as JSON (for the compare with 0ddf4c395f).
 //   node tests/unit-budget.mjs      exit 0 when every check holds
 import fs from 'node:fs';
@@ -28,6 +31,15 @@ async function run(pair, env = {}) {
   return { pairChecks, stop, rows };
 }
 const j = (x) => JSON.stringify(x);
+if (process.argv.includes('--breaks')) {
+  // the suite's break row: with LEAN_BREAK=unit-budget the pairs the rule decides are red (a run that stops with units
+  // unread; a types file its share does not read)
+  const many = await run('unit_budget_many', { LEAN_BREAK: 'unit-budget' }), typedB = await run('typed_share_many', { LEAN_BREAK: 'unit-budget' });
+  const red = [!!many.stop && many.stop.reached < many.stop.total, !typedB.rows.filter((r) => r.file === 'types.ts').some((r) => r.verdict === 'PASS-typed')];
+  fs.rmSync(tmp, { recursive: true, force: true });
+  console.log(`unit-budget --breaks: unit-budget turns ${red.filter(Boolean).length} of 2 pairs red`);
+  process.exit(red.every(Boolean) ? 0 : 1);
+}
 try {
   // the arithmetic, alone
   check('a run the base holds keeps it (no budget record)', unitBudgetOf({ base: 30, ceiling: 200, units: 1, cpu: false }) === null);
@@ -46,6 +58,25 @@ try {
   // the stop's readings of the machine (seconds, load, cores, the share they gave) differ between any two runs: left out
   const calm = (s) => s && Object.fromEntries(Object.entries(s).filter(([k]) => !['cpuSeconds', 'wallSeconds', 'load', 'cores', 'fairUnitSeconds'].includes(k)));
   check('small: the stop (its readings of the machine left out) and the rows equal the run with the rule removed', j(calm(small.stop)) === j(calm(smallOld.stop)) && j(small.rows) === j(smallOld.rows), `${j(calm(small.stop))} | ${j(calm(smallOld.stop))}`);
+  // (the typed reading's share) the typed reading runs before the units are listed: its share follows the budget the
+  // unit rule gives over the supervisor's tasks. typed_share_many: under the base share (1 s) the types file is not read;
+  // with the rule it is; with LEAN_BREAK=unit-budget it is not, as before
+  const SPENT = /the typed reading stopped at its share of the run's time budget/;
+  const typedNow = await run('typed_share_many'), typedOld = await run('typed_share_many', { LEAN_BREAK: 'unit-budget' });
+  const tNow = typedNow.rows.filter((r) => r.file === 'types.ts'), tOld = typedOld.rows.filter((r) => r.file === 'types.ts');
+  // with the switch the budget is never raised: the types unit is not read (its typed share spent) or not begun (the base spent)
+  check('typed share, rule removed: the types file is not decided', tOld.length && !tOld.some((r) => r.verdict === 'PASS-typed'), j(tOld.map((r) => r.reason)));
+  check('typed share: with the rule the types file is read (PASS-typed)', tNow.length && tNow.some((r) => r.verdict === 'PASS-typed') && !tNow.some((r) => SPENT.test(String(r.reason))), j(tNow.map((r) => [r.unit, r.verdict, String(r.reason).slice(0, 80)])));
+  // (one count, the deadline at the ceiling) unit_budget_callers: two changed units and forty unchanged callers that get rows.
+  // The supervisor counts its tasks (the two), the worker lists forty-two: the run must end by its own budget or finish,
+  // never at the supervisor's deadline, its stop counting every unit and naming the budget set from the deciding units
+  const callers = await run('unit_budget_callers');
+  check('callers: the run is not stopped by the supervisor (no worker-timeout)', callers.stop && !/^worker-timeout/.test(String(callers.stop.reason)), j(callers.stop));
+  check('callers: the stop counts every unit the worker listed (42)', callers.stop?.total === 42 && typeof callers.stop?.reached === 'number', j([callers.stop?.reached, callers.stop?.total]));
+  check('callers: the budget is set from the deciding units (2), once', callers.stop?.budget?.units === 2, j(callers.stop?.budget));
+  // a worker its supervisor stops (the injected hang at the first unit) leaves reached, total and the budget in the stop
+  const hung = await run('unit_budget_many', { LEAN_LEDGER_TEST_FAULT: 'hang-at:a:60000' });
+  check('a stopped worker: the stop keeps reached, total and the budget', /^worker-timeout|timeout/.test(String(hung.stop?.reason)) && hung.stop?.total === 4 && hung.stop?.reached === 1 && hung.stop?.budget?.units === 4, j(hung.stop));
 } finally {
   if (process.env.LEAN_UB_DUMP) fs.writeFileSync(process.env.LEAN_UB_DUMP, JSON.stringify(dump, null, 1));
   fs.rmSync(tmp, { recursive: true, force: true });

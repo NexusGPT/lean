@@ -1144,11 +1144,12 @@ export function unitBudgetOf({ base, ceiling, units, cpu }) {
   if (budget === base) return null;
   return { budget, record: { base, ceiling, units, floorSeconds: floor, need, ran: budget, holds: Math.floor(budget / floor), fits: need <= budget } };
 }
-// the supervisor's deadline follows the budget the worker will set: the same rule over the supervisor's tasks (every unit
-// the worker lists is one of them, so their number bounds the worker's), the clock the run's own (LEAN_BUDGET_CLOCK)
-export function unitBudgetTop(opts, tasks) {
-  const set = unitBudgetOf({ base: Number(opts.timeBudget), ceiling: opts.timeBudgetMax == null ? null : Number(opts.timeBudgetMax), units: tasks, cpu: process.env.LEAN_BUDGET_CLOCK === 'cpu' });
-  return set ? set.budget : Number(opts.timeBudget);
+// the supervisor's deadline is never under the budget the worker can set: with a ceiling handed, the ceiling (the checker
+// kills at it, and --kill-at says so). The supervisor's own tasks are no bound of the worker's units: the callers that get
+// a row are listed by the worker alone (a pull request of 47 units whose supervisor counted under 21 was killed at the
+// base's deadline). LEAN_BREAK=unit-budget: the base, as before
+export function unitBudgetTop(opts) {
+  return broken('unit-budget') || opts.timeBudgetMax == null ? Number(opts.timeBudget) : Math.max(Number(opts.timeBudget), Number(opts.timeBudgetMax));
 }
 export function budgetValue(value, flag, integer = false) {
   if (value === null) return null;
@@ -1293,7 +1294,7 @@ async function prReportRun(opts) {
   // killed at 1,411 s of CPU (1,200 + 120 + 30 + 60) while its pool ran, and every unit it had not finished read failed:timeout.
   // LEAN_BREAK=hs-speed-pool-deadline: room for one unit, as before
   const inFlight = broken('da-speed-unit-pool') || broken('hs-speed-pool-deadline') ? 1 : unitJobs(opts.unitJobs);
-  const budgetTop = opts.timeBudget == null ? null : unitBudgetTop(opts, taskMap.size); // (lane m-hard-survivors-unit-budget) the budget the worker sets itself, at most: its tasks bound its units
+  const budgetTop = opts.timeBudget == null ? null : unitBudgetTop(opts); // (lane m-hard-survivors-unit-budget) the most the worker's budget can be: the ceiling
   let timeoutMs = Math.max(1000, 1000 * (opts.timeBudget == null ? taskMap.size * (unitSeconds + dafnySeconds + 30) + 60 : Number(budgetTop) + inFlight * (unitSeconds + dafnySeconds) + 60));
   // the injected stop of tests/hs-speed-units.mjs: LEAN_LEDGER_TEST_FAULT=hang-at:<unit>:<ms>, the worker hangs as that unit
   // starts and its deadline is <ms> of wall, so the supervisor stops it with units finished, in flight and not begun
@@ -1352,7 +1353,9 @@ function workerStop(dir, opts) {
   let exit; try { exit = JSON.parse(fs.readFileSync(path.join(dir, 'worker-exit.json'), 'utf8')); } catch { return undefined; }
   if (exit.state !== 'timeout') return undefined;
   const { reason = 'worker-timeout', clock = 'wall', guard = 'wall', cpuSeconds = null, wallSeconds = null, load = null, cores = null } = exit;
-  return { reason, clock, guard, cpuSeconds, wallSeconds, load, cores };
+  // (lane m-hard-survivors-unit-budget) what the worker had reached, its total and its budget, from its own note
+  let kept = {}; if (!broken('unit-budget')) { try { const s = JSON.parse(fs.readFileSync(path.join(dir, 'stop-progress.json'), 'utf8')); kept = { reached: s.reached, total: s.total, ...(s.budget ? { budget: s.budget } : {}) }; } catch { kept = {}; } }
+  return { ...kept, reason, clock, guard, cpuSeconds, wallSeconds, load, cores };
 }
 
 // Owner checkouts are never a destination, even when no explicit results directory was supplied.
@@ -1421,6 +1424,9 @@ async function prWorker(opts) {
   // the CPU seconds of pr.mjs's whole process group since pr.mjs began (LEAN_BREAK=budget-clock-cpu: the wall, as before)
   const clock = timeBudget === null ? null : budgetClock('budget-clock-cpu', { group: opts._budget?.group ?? groupOf(), startedMs: opts._budget?.startedMs ?? Math.round(performance.timeOrigin), wallStarted: started });
   const rows = [], temps = [];
+  // (lane m-hard-survivors-unit-budget) the stop as it stands, beside the run (stop-progress.json): a worker its supervisor
+  // stops leaves reached, total and the budget for the supervisor's stop record. LEAN_BREAK=unit-budget: none, as before
+  const noteStop = () => { if (broken('unit-budget') || !opts._runDir || !rows.stop) return; try { fs.writeFileSync(path.join(opts._runDir, 'stop-progress.json'), JSON.stringify(rows.stop)); } catch { /* a note never stops the run */ } };
   const changed = [], callers = [], heap = [];
   // (lane hs-speed-units, design/hs-speed-units.md) a nested row is committed as soon as its enclosing unit's row holds
   // its verdict, not after the last unit: a worker its supervisor stops keeps the nested rows of every unit it finished
@@ -1511,6 +1517,15 @@ async function prWorker(opts) {
       // (lane hs-new-code, design/hs-new-code.md) an added file's types unit: the head with the unit's own edits taken
       // out (ownEditsOut) against the head; its declarations emit no JavaScript exactly when every file that reads them emits the same
       .map((e) => { const head = fs.readFileSync(e.headFile, 'utf8'); return { rel: e.file, parent: null, head, units: [], reverts: { [TYPES_UNIT]: keptModuleForm(e.file, head, keptTypeNames(e.file, head, ownEditsOut(rows.ledger, e.file, TYPES_UNIT, head))) } }; })).map(flowTexts);
+    // (lane m-hard-survivors-unit-budget, design/unit-budget.md) the run's budget is set ONCE, here, before the typed reading
+    // (whose share is then of it): from the worker's own count of its deciding units, the changed units the intake lists
+    // (the units whose own rows decide a file). The callers that get a row run after them, on what is left: they get no
+    // floor of their own, though a caller's WITNESS can decide its callee's file (the checker's changed-through-caller,
+    // da/outcomes.py seen_through_callers): design/unit-budget.md counts what that leaves out. LEAN_BREAK=unit-budget: the
+    // base, as before
+    const decidingUnits = opts.preview ? 0 : selected.filter((x) => !x.unit.enclosingUnit && (x.decision === 'check' || x.decision === 'refused')).length;
+    const unitSet = timeBudget === null || opts.preview ? null : unitBudgetOf({ base: timeBudget, ceiling: opts.timeBudgetMax ?? null, units: decidingUnits, cpu: clock?.kind === 'cpu' });
+    if (unitSet) { timeBudget = unitSet.budget; const sp = clock ? clock.spent() : null; console.error(`lean unit-budget: ${decidingUnits} deciding unit(s), the budget ${unitSet.budget} s of base ${unitSet.record.base} s and ceiling ${unitSet.record.ceiling} s; ${sp ? Math.round(sp.cpuSeconds ?? sp.wallSeconds ?? 0) : '?'} s spent before it (measured, kept out of the record)`); }
     const typed = !typedChanges.length ? new Map() : phase('typed', { parent: typedChanges.map((c) => [c.rel, c.parent === null ? null : hash(c.parent)]), head: typedChanges.map((c) => [c.rel, hash(c.head)]), units: typedChanges.map((c) => [c.rel, c.units]), wanted: [...wanted].sort() },
       () => typedReadingApart({ root: opts.filesRoot ?? repo, project, changes: typedChanges, wanted, over: clock ? () => clock.over(timeBudget * TYPED_SHARE) : null, budget: clock ? { clock: { group: opts._budget?.group ?? groupOf(), startedMs: opts._budget?.startedMs ?? Math.round(performance.timeOrigin), wallStarted: started }, seconds: timeBudget * TYPED_SHARE } : null })); // (the lead) its share of the run's budget, on the budget's own clock
     // the directive comments a change adds or removes (lint/directives.mjs): rule records, never a unit's verdict
@@ -1590,8 +1605,8 @@ async function prWorker(opts) {
     if (toolVersions) rows.identity = runIdentity({ base: git(repo, ['rev-parse', base]).trim(), head: head === 'WORKTREE' ? head : git(repo, ['rev-parse', head]).trim(),
       unitSet: [...new Map([...selected.map(({ unit }) => ({ file: unit.file, unit: unit.name })), ...order.map(({ entry, u }) => ({ file: entry.file, unit: u.name }))].map((u) => [JSON.stringify(u), u])).values()], ...toolVersions });
     rows.stop = { reason: 'none', reached: 0, total: order.length, ...(recordedHere.recordedError ? { recorded: recordedHere.recordedError } : {}) }; // (lane r3-prrecorded) a calls file that does not parse is named, never read as no calls
-    { const set = unitBudgetOf({ base: timeBudget, ceiling: opts.timeBudgetMax ?? null, units: order.length, cpu: clock?.kind === 'cpu' }); // (lane m-hard-survivors-unit-budget, design/unit-budget.md)
-      if (set) { rows.stop.budget = set.record; timeBudget = set.budget; console.error(`lean unit-budget: ${order.length} unit(s), the budget ${set.budget} s of base ${set.record.base} s and ceiling ${set.record.ceiling} s; the reading took ${(() => { const sp = clock ? clock.spent() : null; return sp ? Math.round(sp.cpuSeconds ?? sp.wallSeconds ?? 0) : '?'; })()} s of it (measured here, kept out of the record)`); } }
+    if (unitSet) rows.stop.budget = unitSet.record; // (lane m-hard-survivors-unit-budget) the budget set before the typed reading, named
+    noteStop();
     // the parent side is read once as well: one program per tsconfig over the materialised base files the run reads
     const baseFiles = [...new Set(order.map(({ entry }) => entry.baseFile).filter(Boolean))];
     // (lane m-speed, design/readings-released.md) the head readings are let go before the base reading builds: their keys and
@@ -1740,7 +1755,7 @@ async function prWorker(opts) {
         save({ file: rel, unit: u.name, lines: [u.start, u.end], coverage: 'skipped:budget', verdict: null, reason: `stop at unit ${rows.stop.reached + 1} of ${rows.stop.total}`, advice: [], ...(caller ? { caller: true } : {}) });
         return;
       }
-      rows.stop.reached++;
+      rows.stop.reached++; noteStop();
       if (process.env.LEAN_LEDGER_TEST_FAULT === `hang-at:${u.name}:${/:(\d+)$/.exec(process.env.LEAN_LEDGER_TEST_FAULT)?.[1]}`) await new Promise(() => setInterval(() => {}, 1000)); // the injected stop (prReport)
       const basicCertificate = (lanes = {}) => ({ tool: 'lean-ts v3', identity: rows.identity, unit: u.name,
         parent: { file: baseFile, sha256: baseFile ? fileHash(baseFile).slice(0, 16) : null },
