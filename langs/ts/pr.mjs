@@ -1646,6 +1646,8 @@ async function prWorker(opts) {
       const rel = entry.file, headFile = entry.headFile, baseFile = entry.baseFile;
       let key = null, cacheFile = null;
       const save = (row) => {
+        // (design/clock-cuts.md) the inputs a clock cut in lane B's draws, the row's own key (never its words)
+        { const cc = row.certificate?.lanes?.B?.bound?.clockCuts; if (cc && !broken('clock-cuts')) row = { ...row, clockCuts: cc }; }
         // (design/drawn-apart.md) the two sides' outcomes compared while the signature map left a parameter unpaired on EACH
         // side (the parent's drawn on its own, the candidate's taken by no parent one): one role may stand under a new name
         // and type, each side on its own value: no input both sides ran on. A removal alone (every shared argument paired)
