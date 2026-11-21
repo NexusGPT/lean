@@ -1154,6 +1154,48 @@ export function jestModuleKind(file) {
   return { kind: 'commonjs', why: `${ext || 'no extension'}: not an ES module extension of the config` };
 }
 
+// (lane m-hard-survivors-writer-faults, design/jest-test-form.md) the form a written jest test file must take. jestModuleKind
+// says which module kind jest gives the file; a CommonJS file was then written in the new syntax all the same, on the
+// assumption that a transform turns it into CommonJS. That holds only where a transform runs: under the pinned jest, in a
+// CommonJS package with no transform configured, the file fails to load ("Must use import to load ES Module ... could not be
+// executed as CommonJS"). The form, first match:
+//   esm      jestModuleKind says ES module (esmJestText, as before)
+//   import   the file is not a plain script (.ts, .tsx, .jsx, .mts, .cts: the runner runs it only through a transform)
+//   the witness: the package's own tests its selection names nearest the file, plain scripts: import when more of them use
+//            an import statement, require when more use require and no import
+//   import   the config's `transform` holds a pattern that takes the file, or the row's defaultCompiler (a babel
+//            configuration file on the way up, or its manifest key) applies, or the config does not read
+//   require  a CommonJS file with none of these: nothing compiles the new syntax, so the test is written as CommonJS
+// { form: 'esm' | 'import' | 'require', cjs (true for require), why }. LEAN_BREAK=jest-test-form: the form of jestModuleKind alone, as before
+const ES_STATEMENT = /^[ \t]*(?:import[ \t]+(?:[\w$*{][^'"\n]*?[ \t]+from[ \t]*)?['"][^'"\n]+['"]|export[ \t]+(?:default|const|let|var|function|class|\{|\*))/m;
+const REQUIRE_CALL = /(?<![\w$.])require[ \t]*\([ \t]*['"]/;
+export function jestTestForm(testFile) {
+  const k = jestModuleKind(testFile);
+  if (k.kind === 'esm') return { form: 'esm', why: k.why };
+  if (broken('jest-test-form')) return { form: 'import', why: 'not read (jest-test-form off)' };
+  const ext = path.extname(String(testFile));
+  if (ext !== '.js' && ext !== '.cjs') return { form: 'import', why: `${ext || 'no extension'}: the runner runs such a file only through a transform` };
+  let sel = null; try { sel = testSelection(testFile); } catch { sel = null; }
+  const examples = sel && !sel.unread && typeof sel.nearest === 'function' ? sel.nearest(testFile).slice(0, OWN_TESTS_READ).map((x) => x.example).filter((t) => /\.c?js$/.test(t)) : [];
+  let imp = 0, req = 0;
+  for (const t of examples) { const s = text(t) ?? ''; if (ES_STATEMENT.test(s)) imp++; else if (REQUIRE_CALL.test(s)) req++; }
+  if (imp || req) return imp >= req ? { form: 'import', why: `the package's own tests nearest the file use import (${imp} of ${imp + req} read)` } : { form: 'require', cjs: true, why: `the package's own tests nearest the file use require (${req} of ${imp + req} read)` };
+  const row = runnersWith('defaultCompiler')[0]?.[1]?.defaultCompiler; // the row's column: { files, manifestKey }
+  if (!row) return { form: 'import', why: 'no default transform in the dialect table' };
+  let reading = null; try { reading = environmentOf(path.resolve(testFile), { text: '' }); } catch { reading = null; }
+  if (!reading || (reading.unread ?? []).some((u) => /transform/.test(String(u)))) return { form: 'import', why: 'the runner configuration does not read: kept' };
+  const abs = path.resolve(testFile);
+  const takes = (reading.transform ?? []).find((p) => { try { return new RegExp(p).test(abs); } catch { return false; } });
+  if (takes) return { form: 'import', why: `the config's transform ${takes} takes the file` };
+  for (const d of ancestors(testFile)) {
+    const f = row.files.find((n) => isFile(path.join(d, n)));
+    if (f) return { form: 'import', why: `${path.relative(path.dirname(abs), path.join(d, f)) || f} applies (the default transform compiles the file)` };
+    const m = path.join(d, 'package.json');
+    if (isFile(m)) { let key; try { key = JSON.parse(fs.readFileSync(m, 'utf8'))?.[row.manifestKey]; } catch { key = undefined; } if (key !== undefined) return { form: 'import', why: `${path.relative(path.dirname(abs), m)} holds "${row.manifestKey}" (the default transform compiles the file)` }; }
+  }
+  return { form: 'require', cjs: true, why: `a CommonJS test file (${k.why}) that nothing compiles: no transform of the config takes it, no ${row.files.join(', ')} applies, no "${row.manifestKey}" key in a manifest on the way up, and no own test shows the form` };
+}
+
 // ----- (m-hard-ask, design/test-placement.md) where the package's own runner selects a test -----
 // A runner runs a test file only when its own selection names it. One reading per runner row (SELECTION), each from the
 // repository's own config and test command, each answering { runner, config, selects(abs), roots } or { unread: why }
@@ -1369,4 +1411,44 @@ export function wholeNames(file, runner) {
   for (const t of examples) for (const m of (text(t) ?? '').matchAll(OWN_RELATIVE)) { const at = path.resolve(path.dirname(t), m[2]); if (isFile(at)) named++; else if (withExt(at)) bare++; }
   const whole = !(bare > named);
   wholeAt.set(key, whole); return whole;
+}
+
+// ----- (lane m-hard-survivors-writer-faults, design/node-module-type.md) the module type node's own loader reads -----
+// Node reads a `.ts`, `.tsx`, `.js` or `.jsx` file by the "type" of the nearest package.json, and where that field says
+// "commonjs" outright it reads the file as CommonJS with no syntax detection (Node's documentation, "Determining module
+// system"). A unit written in module syntax (an import or an export the run keeps) in such a package loads in no test node
+// runs: an ES test cannot import its named exports ("does not provide an export named"), and a CommonJS test cannot require
+// it ("Failed to load the ES module"). The rule speaks only for a runner whose row loads through node's own loader (the
+// `loader` column: ts `own`), and only where the package's own tests show no way: a test its selection names near the file
+// means the package runs its tests under something that loads them, and the rule says nothing. Returns the reason a writer
+// gives for writing no test, or null. LEAN_BREAK=node-module-type: null, as before
+// read at each call: ts comes through an import cycle and is not bound while this module first evaluates
+const keptExports = () => new Set([ts.SyntaxKind.FunctionDeclaration, ts.SyntaxKind.ClassDeclaration, ts.SyntaxKind.VariableStatement, ts.SyntaxKind.EnumDeclaration, ts.SyntaxKind.ModuleDeclaration]);
+function keptModuleSyntax(file, src) {
+  const sf = ts.createSourceFile(String(file), src, ts.ScriptTarget.Latest, false, ts.getScriptKindFromFileName(String(file))); // TypeScript's own reading of the name
+  const KEPT_EXPORT = keptExports();
+  return sf.statements.some((s) => {
+    if (ts.isImportDeclaration(s)) return !s.importClause?.isTypeOnly;
+    if (ts.isExportDeclaration(s)) return !s.isTypeOnly;
+    if (ts.isExportAssignment(s)) return !s.isExportEquals;
+    const flags = KEPT_EXPORT.has(s.kind) ? ts.getCombinedModifierFlags(s) : 0;
+    return !!(flags & ts.ModifierFlags.Export) && !(flags & ts.ModifierFlags.Ambient); // `export declare` is erased
+  });
+}
+export function nodeTypeRefusal(file, runner) {
+  if (broken('node-module-type')) return null;
+  const row = runnerRow(runner)?.loader; if (!row || row.bare || row.ts !== 'own') return null;
+  const ext = path.extname(String(file)); if (!/^\.[jt]sx?$/.test(ext)) return null; // the extensions whose module kind the package's type decides
+  let d = path.dirname(path.resolve(file)), manifest = null;
+  for (;;) { const p = path.join(d, 'package.json'); if (fs.existsSync(p)) { manifest = p; break; } const up = path.dirname(d); if (up === d) break; d = up; }
+  if (!manifest) return null;
+  let type; try { type = JSON.parse(fs.readFileSync(manifest, 'utf8'))?.type; } catch { return null; }
+  if (type !== 'commonjs') return null;
+  const src = text(file); if (src == null) return null;
+  let kept = false; try { kept = keptModuleSyntax(file, src); } catch { return null; }
+  if (!kept) return null;
+  let sel = null; try { sel = testSelection(file); } catch { sel = null; }
+  if (sel && !sel.unread && typeof sel.nearest === 'function' && sel.nearest(file).length) return null;
+  const at = path.relative(path.dirname(path.resolve(file)), manifest).split(path.sep).join('/');
+  return `the ${runner} runner loads a test through node's own loader, and the nearest package.json (${at}) declares "type": "commonjs": node reads the unit's ${ext} file as CommonJS, but the file is written in module syntax (import/export), so no test form loads it (an ES test cannot import its named exports, a CommonJS test cannot require it), and the package has no own test that shows another loader`;
 }

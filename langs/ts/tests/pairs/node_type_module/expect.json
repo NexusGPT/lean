@@ -1,0 +1,5 @@
+{
+ "why": "(lane m-hard-survivors-writer-faults) a new unit of a package whose test runner loads tests through node own loader; the package type module",
+ "prOnly": true,
+ "pr": { "project": "tsconfig.json", "rows": [ { "file": "calc.ts", "unit": "add", "verdict": "NEW" } ] }
+}

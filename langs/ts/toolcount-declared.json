@@ -77,6 +77,12 @@
    "tool": "node globals",
    "name": "exec/import-bind.mjs requireOf",
    "reason": "import-bind: a CommonJS import read as syntax (a call of the identifier require with a string), never the runtime global"
+  },
+  {
+   "kind": "constants",
+   "tool": "babel/ts-node/tsx",
+   "name": "exec/runner-table.mjs RUNNER_TABLE.jest.defaultCompiler",
+   "reason": "jest-test-form (lane m-hard-survivors-writer-faults): the default transform's configuration files, read to know whether a CommonJS test may be written in import syntax (design/jest-test-form.md)"
   }
  ]
 }
