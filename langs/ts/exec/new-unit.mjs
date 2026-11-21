@@ -1624,8 +1624,15 @@ async function runNewInner(opts) {
     handedDraws(env, spec.handedParams, { standIns: true });
     if (!broken('new-test-world')) env.answers = []; // (lane w9al) the world's answers to this call, its drives' included, in request order (fake.mjs answerOf)
     env.timeoutStop = null; worldDeadline.stop = null; // (lane m-speed, design/load-cpu-bound.md) which bound stops this input, if one does
+    // (m-hard-ask, design/new-unit-starts.md) the draw's own meets (the pairs its gates compared and did not meet: a keyed
+    // read whose table holds keys the id does not name), recorded as a member's draw records them (drawMeets), so the
+    // reach search starts from a draw whose run recorded one and lists them first. LEAN_BREAK=new-unit-meet-starts: none
+    // only the unit's keyed reads and lookups (the key a drawn table holds): a compare's meet stays the search's own
+    const ownMeets = broken('new-unit-meet-starts') ? null : drawMeets(); if (ownMeets) { ownMeets.arm(env); env.siteState.meetOnly = new Set(newProbes.entry.meets.filter((m) => m.kind === 'keyed' || m.kind === 'lookup').map((m) => `${newProbes.abs}:${m.k}`)); }
     const observation = await observe({ env, unit: picked }, spec, inputs, ms);
     const answers = env.answers ?? []; env.answers = null;
+    if (ownMeets) { env.siteState.meetOnly = null; ownMeets.keep({ from: i, changes: [] }, env, Object.hasOwn(observation.outcome, 'threw'), answers); }
+    const withMeets = (w) => { if (ownMeets) Object.defineProperty(w, 'meets', { value: ownMeets.of({ from: i, changes: [] }), enumerable: false }); return w; };
     // (lane m-speed, design/load-cpu-bound.md) a stop by the call's wall guard under its CPU bound is the harness's: no
     // observation of the code, the input skipped and counted (as an input the load refused), the draws go on; any other
     // timeout names the bound that stopped it (the call's CPU or the await's scaled wall). LEAN_BREAK=load-cpu-bound: as before
@@ -1668,11 +1675,11 @@ async function runNewInner(opts) {
     if (world.length) {
       if (only) reach.standIn.world++; else reach.world++; for (const w of world.slice(0, 3)) reach.worldOps.set(w, (reach.worldOps.get(w) ?? 0) + 1);
       if (broken('new-test-cases')) continue;
-      const c = caseOf(); if (c) cases.push(withRunRecord({ ...c, ...(only ? { standIn: true } : {}) }, c));
+      const c = caseOf(); if (c) cases.push(withMeets(withRunRecord({ ...c, ...(only ? { standIn: true } : {}) }, c)));
       continue;
     }
     if (only) reach.standIn.closed++; else reach.closed++;
-    if (!broken('new-test-cases')) { const c = caseOf(); cases.push(withRunRecord({ ...c, ...(only ? { standIn: true } : {}) }, c)); } // (lane w9cb) the head's case record (callCase), w9av's stand-in mark on it
+    if (!broken('new-test-cases')) { const c = caseOf(); cases.push(withMeets(withRunRecord({ ...c, ...(only ? { standIn: true } : {}) }, c))); } // (lane w9cb) the head's case record (callCase), w9av's stand-in mark on it
     if (only) continue; // (lane w9av) a stand-in's call is no fact
     const named = { input: i, args: shown, ...(step ? { edge: declared.params[step.param]?.name ?? `arg${step.param}` } : {}) };
     const wide = declared.params.some((p, k) => p.spec?.all && !(p.optional && inputs[k] === undefined)); // admitted only because a parameter's type is any or unknown, which admit every value: a validator's own rejection reads so
@@ -2090,6 +2097,7 @@ function ownSearch({ abs, spec, decl, declared, edgeSteps, seed, n, ms, options,
       return { targets: [...missed, ...b.targets.map((t) => `C:${t}`)], literals: { ...b.literals, loops: b.loops } };
     },
     further: (recipe) => meets.further(recipe),
+    startMeets: (from, mt) => meets.start(from, mt), // (m-hard-ask, design/new-unit-starts.md) a drawn case's own meets, its search's first changes
     async changes(recipe, literals, { blocks = false } = {}) {
       if (blocks && !recipe.changes.length && !meets.known(recipe) && !broken('hs-writer-reach')) { meets.blockOnly = true; try { await this.run(recipe); } finally { meets.blockOnly = false; } } // (lane hs-writer-reach) a start's own run: what it consumed of the world and whether it threw (its unblock moves), no meets
       const env = Environment.writer(seed, recipe.from); env.shapes = spec;

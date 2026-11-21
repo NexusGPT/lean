@@ -3006,7 +3006,11 @@ async function reachSearch({ searchOwn, listed, usable, cases, admit, seed }) {
   // gate's pair that did not meet, a world leaf a meet or a parser sets: memberCases) starts it, its meets its first
   // changes. Every start takes its turn (searchInputs `turns`)
   const paths = new Map(), member = !!searchOwn.member, met = (c) => !!(c.meets?.pairs?.length || c.meets?.world?.length);
-  for (const c of cases) if (!callAsks(c) && !c.via && (!c.receiver || member) && !c.script) { const hits = hitsOf(c); const k = [...hits].sort().join(','); const p = paths.get(k) ?? { input: member ? c.i : c.draw ?? c.i, hits, n: 0 }; p.n++; if (member && met(c) && !p.meets) { p.input = c.i; p.meets = c.meets; } paths.set(k, p); }
+  // (m-hard-ask, design/new-unit-starts.md) not a member's search alone: every unit's search starts, among the draws that
+  // took one path, from the first whose run recorded a meet (a keyed read whose table holds keys the id does not name),
+  // its meets its first changes (searchOwn.startMeets). LEAN_BREAK=new-unit-meet-starts: a member's search only, as before
+  const meetStarts = member || (!broken('new-unit-meet-starts') && !!searchOwn.startMeets);
+  for (const c of cases) if (!callAsks(c) && !c.via && (!c.receiver || member) && !c.script) { const hits = hitsOf(c); const k = [...hits].sort().join(','); const p = paths.get(k) ?? { input: member ? c.i : c.draw ?? c.i, hits, n: 0 }; p.n++; if (meetStarts && met(c) && !p.meets) { p.input = member ? c.i : c.draw ?? c.i; p.meets = c.meets; } paths.set(k, p); }
   if (searchOwn.startMeets) for (const p of paths.values()) if (p.meets) searchOwn.startMeets(p.input, p.meets);
   const start = [...paths.values()].sort((a, b) => a.n - b.n || a.input - b.input).map(({ input, hits, meets }) => ({ input, hits, ...(meets ? { meets: true } : {}) }));
   let r = await searchInputs({ seed, targets: plan.targets, start, run, changes: (recipe) => searchOwn.changes(recipe, plan.literals, { blocks: true }), maxInputs: searchOwn.maxInputs, maxMs: searchOwn.ms, turns: !broken('hs-member-search-turns') });
