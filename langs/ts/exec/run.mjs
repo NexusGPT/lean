@@ -3597,7 +3597,9 @@ async function runPairOnce(opts) {
   const holdSite = (w) => { const id = w.where?.hunk?.id; return id !== undefined && id !== null && !witnessedHunks().has(id); };
   // (m-hard-ask, design/phase-keeps.md) the draws-only hold (holdDraws below) stands only while no run differs: a site kept, or a
   // later phase's run whose sides differ (before its replay), withdraws it, so a kill after that reads ASK as before
-  let drawsHeldOut = false; const withdrawDraws = () => { if (!drawsHeldOut) return; drawsHeldOut = false; tellHeld(() => ({ withdrawn: 'a later phase saw the two sides differ' })); };
+  // LEAN_BREAK=phase-keeps-withdraw: a later run that differs leaves the hold standing (tests/phase-keeps.mjs: a kill before
+  // that difference is replayed then reads draws only)
+  let drawsHeldOut = false; const withdrawDraws = () => { if (!drawsHeldOut || broken('phase-keeps-withdraw')) return; drawsHeldOut = false; tellHeld(() => ({ withdrawn: 'a later phase saw the two sides differ' })); };
   const keepSite = (w, sameInput = false) => { withdrawDraws(); const atCap = keepDifference(diffs, w, sameInput, hunksLeft() ? holdSite : null); return atCap && !hunksLeft(); };
   // (lane hs-unit-cost, design/hs-unit-cost.md) what a search past a witness may still buy: a witness for a hunk of the
   // unit that has none. Once every hunk of the unit holds one, the input search and the unreached targets' turns end (the
@@ -3992,7 +3994,8 @@ async function runPairOnce(opts) {
   // no difference, so before any later phase the parent is handed the draws' own verdict, a bounded PASS marked draws only
   // (bound.held.drawsOnly) with the draws' reach record (bound.search, stop 'draws only') and the records compared on the
   // draws. A kill at lane B's bound past this point ends with it and bound.laterPhaseCut (the phase, the bound, the
-  // seconds); a later phase whose run differs withdraws it first (withdrawDraws). Not held: a stop, a load that
+  // seconds); a later phase whose run differs withdraws it first (withdrawDraws; the programs and the races through
+  // rt.onDiffer, before their shrinking and replay). Not held: a stop, a load that
   // differs, an unloadable module, a rendered unit, every input stopped at a guard (the draws' verdict is ASK: as before).
   // LEAN_BREAK=phase-keeps: nothing held, a kill past the draws reads ASK spin-bound, as before
   const holdDraws = () => {
@@ -4372,12 +4375,12 @@ async function runPairOnce(opts) {
   if (!spec.isMethod && !sawJsx && !harnessAsk && !diffs.length) { // environment programs with retained handles (program.mjs): what the environment may do later with what the unit handed it
     const { runEnvironmentPrograms } = await import('./program.mjs'); step('environment programs');
     let r = null;
-    try { r = await recording(records, () => runEnvironmentPrograms({ files: { parent, candidate }, roots, spec, seed, ms, rt: sideRt({ sandbox, pickUnit, guardedCall, awaitUnit, runTimers, driveWindow }) })); } catch (e) { if (e instanceof BudgetError) r = { verdict: 'ASK', reason: `budget: ${e.message}` }; else throw e; }
+    try { r = await recording(records, () => runEnvironmentPrograms({ files: { parent, candidate }, roots, spec, seed, ms, rt: sideRt({ sandbox, pickUnit, guardedCall, awaitUnit, runTimers, driveWindow, onDiffer: withdrawDraws }) })); } catch (e) { if (e instanceof BudgetError) r = { verdict: 'ASK', reason: `budget: ${e.message}` }; else throw e; }
     if (r) {
       bound.environmentPrograms = { runs: r.runs ?? 0, maxCommands: r.maxCommands ?? 6, seed: r.seed ?? seed, commands: 'call, invoke, fire, tick, settle, next, throw, return', observation: 'the outcome, the requests since the previous command, the pending count; never the graph' };
       if (r.verdict === 'ASK') bound.environmentPrograms.ask = r.reason;
       if (r.verdict === 'WITNESS') return { verdict: 'WITNESS', unit, witnesses: [{ input: 'environment program', program: r.program, step: r.step, seed: r.seed, path: r.path, replayPath: r.replayPath, replayed: r.replayed, parent: r.parent, candidate: r.candidate, where: { field: 'program', step: r.step } }], bound, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } };
-      if (spec.isAsync) { const { runFreeRaces } = await import('./program.mjs'); const rr = await racesOf(() => runFreeRaces({ files: { parent, candidate }, roots, spec, seed, ms, project, rt: sideRt({ sandbox, pickUnit, guardedCall, awaitUnit }) })); if (rr?.verdict === 'WITNESS') return raceWitness(rr); if (rr?.undecided) return { verdict: 'ASK', reason: rr.reason, unit, bound }; }
+      if (spec.isAsync) { const { runFreeRaces } = await import('./program.mjs'); const rr = await racesOf(() => runFreeRaces({ files: { parent, candidate }, roots, spec, seed, ms, project, rt: sideRt({ sandbox, pickUnit, guardedCall, awaitUnit, onDiffer: withdrawDraws }) })); if (rr?.verdict === 'WITNESS') return raceWitness(rr); if (rr?.undecided) return { verdict: 'ASK', reason: rr.reason, unit, bound }; }
     }
   }
   if (harnessAsk) return { verdict: 'ASK', reason: harnessAsk, unit, bound, ran: diffs.length };

@@ -31,16 +31,31 @@
 - LEAN_BREAK=phase-keeps: nothing is held; a kill past the draws reads ASK spin-bound.
 
 ## A same-on-inputs is never kept over a difference a later phase found
-- A later phase's run whose two sides differ withdraws the hold at once, before its replay (withdrawDraws in the input
-  search's and the world search's run, and in keepSite for any kept site). The parent then holds nothing and a kill
+- A later phase's run whose two sides differ withdraws the hold at once, before its replay: withdrawDraws in the input
+  search's and the world search's run, and in keepSite for any kept site. The parent then holds nothing, and a kill
   reads ASK, as before. A witness the later phase keeps is handed by the held-witness rule at the next stage.
-- A phase that compares outside lane B's runs (the environment programs, program.mjs) cannot withdraw before it
-  returns; its WITNESS returns at once, and a kill inside its own replay leaves the row marked draws only.
-- So a kept row always says "draws only": the checker's word for it is the draws' word, a bounded PASS on the drawn
-  inputs alone, never a full same over the phases the unit owes. A reader keys on bound.laterPhaseCut (or
-  bound.held.drawsOnly).
+- The environment programs and the races (exec/program.mjs) withdraw through rt.onDiffer at each divergence, before
+  fast-check's shrinking and the replay. A program that finds a difference reruns many programs before it returns. A kill
+  in that window, before the withdrawal was built, left "draws only" over a difference a program had found: a hidden
+  difference. Measured on the withdrawal pair at seed 7: no lane B run differs (its trace has no run with status diff),
+  a program does, and the kill lands in the programs phase.
+- A difference that is not confirmed later (the replay differs) has withdrawn the hold all the same: the row reads ASK
+  at a kill, the conservative side.
+- LEAN_BREAK=phase-keeps-withdraw: no withdrawal; a kill before the replay reads draws only.
+
+## The checker's reading of such a row
+- The keys: bound.laterPhaseCut (present only on a kept draws-only row: phase, input, bound, unitSeconds, cpuSeconds,
+  wallSeconds, words) and bound.held.drawsOnly === true. The reason starts "draws only: the later phase <phase> did not
+  finish".
+- The word: "same on the drawn inputs; a later search did not finish". It is never counted as a full same: it is lane
+  B's bounded PASS on the draws alone, without the input search, the world search, the late phase or the programs the
+  unit owed. The reach rule (reach-row.mjs) still applies to it: its reach record is the draws'.
 
 ## Checks
-- tests/phase-keeps.mjs: (a) at a 9 s bound the world phase does not start and lane B keeps the draws' PASS-bounded;
-  (b) with (a) off the world phase is cut and the row is the draws' PASS-bounded with bound.laterPhaseCut; a unit
-  killed during its draws stays ASK spin-bound; a difference on the draws stays a WITNESS. `--break` fails (a) and (b).
+- tests/phase-keeps.mjs, six checks: (a) at a 9 s bound the world phase does not start and lane B keeps the draws'
+  PASS-bounded; (b) with (a) off the world phase is cut and the row is the draws' PASS-bounded with bound.laterPhaseCut; a
+  unit killed during its draws stays ASK spin-bound; a difference on the draws stays a WITNESS; the withdrawal pair at
+  seed 4 (the input search differs, killed in its replay) and at seed 7 (a program differs, killed in its shrinking or
+  replay) read ASK, never draws only.
+- `--break` (all three switches) or `--break=<switch>` (one) fails. tests/run.mjs runs the test and one --break row per
+  switch (phase-keeps-world-break, phase-keeps-break, phase-keeps-withdraw-break); tests/break.mjs registers the three.
