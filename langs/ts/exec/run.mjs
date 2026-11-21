@@ -2777,7 +2777,7 @@ export async function runPair(opts) {
     let held = null; // (lane m-speed, design/held-witness.md) the result the worker handed before an optional stage
     const killAt = (why) => {
       try { child.kill('SIGKILL'); } catch { /* already gone */ }
-      const ask = ({ verdict: 'ASK', kind: 'spin-bound', unit: opts.unit, reason: `spin-bound: lane B passed its ${why} bound of ${seconds} s per unit (--unit-seconds${contention > 1 ? `, stretched ${contention.toFixed(2)} times by the measured CPU slowdown of a shared core` : ''}${timedOut ? `, plus ${timedOut} call(s) at their own ${callMs} ms bound` : ''}${readingSeconds() >= 0.5 ? `, plus ${Math.round(readingSeconds())} s of lean's own reading of the project's types` : ''}) after ${Math.round((Date.now() - started) / 1000)} s of wall time and ${Math.round(cpuSeen)} s of CPU time; the worker was killed at ${crumbOf(last)}`, bound: { unitSeconds: seconds, cpuSeconds: Math.round(cpuSeen), wallSeconds: Math.round((Date.now() - started) / 1000), killedAt: last, n: opts.n ?? 200, seed: opts.seed ?? 1, ms: opts.ms ?? 2000 } }); if (held && !broken('held-witness')) { end({ ...held, bound: { ...(held.bound ?? {}), stoppedPastWitness: ask.reason } }); return; } end(ask);
+      const ask = ({ verdict: 'ASK', kind: 'spin-bound', unit: opts.unit, reason: `spin-bound: lane B passed its ${why} bound of ${seconds} s per unit (--unit-seconds${contention > 1 ? `, stretched ${contention.toFixed(2)} times by the measured CPU slowdown of a shared core` : ''}${timedOut ? `, plus ${timedOut} call(s) at their own ${callMs} ms bound` : ''}${readingSeconds() >= 0.5 ? `, plus ${Math.round(readingSeconds())} s of lean's own reading of the project's types` : ''}) after ${Math.round((Date.now() - started) / 1000)} s of wall time and ${Math.round(cpuSeen)} s of CPU time; the worker was killed at ${crumbOf(last)}`, bound: { unitSeconds: seconds, cpuSeconds: Math.round(cpuSeen), wallSeconds: Math.round((Date.now() - started) / 1000), killedAt: last, n: opts.n ?? 200, seed: opts.seed ?? 1, ms: opts.ms ?? 2000 } }); if (held && held.drawsOnly && !broken('phase-keeps')) { const cut = { phase: last?.phase ?? null, input: last?.input ?? null, bound: why, unitSeconds: seconds, cpuSeconds: Math.round(cpuSeen), wallSeconds: Math.round((Date.now() - started) / 1000), words: ask.reason }; end({ ...held, reason: `draws only: the later phase ${cut.phase ?? 'past the draws'} did not finish (lane B's ${why} bound of ${seconds} s per unit, after ${cut.cpuSeconds} s of CPU time)${held.reason ? `; ${held.reason}` : ''}`, bound: { ...(held.bound ?? {}), laterPhaseCut: cut } }); return; } if (held && !held.drawsOnly && !broken('held-witness')) { end({ ...held, bound: { ...(held.bound ?? {}), stoppedPastWitness: ask.reason } }); return; } end(ask);
     };
     const wallGuard = () => setTimeout(() => killAt(psUnavailable ? 'wall-clock' : `far wall-clock guard (${FAR_GUARD} times the CPU-time)`), Math.max(0, allowance() * 1000 * (psUnavailable ? 1 : FAR_GUARD) - (Date.now() - started)));
     let timer = wallGuard();
@@ -2786,7 +2786,7 @@ export async function runPair(opts) {
     child.on('message', (m) => {
       if (done) return; // (lane da-speed) a message read after the end re-armed the wall guard and held the process open
       if (m && m.testGraph) { keepTestGraph(m); return; } // (lane m-merge-lean) the tests' graph the worker compiled, never part of the verdict
-      if (m && m.held) { held = m.held; return; } // (lane m-speed, design/held-witness.md) the result the worker holds before an optional stage
+      if (m && m.held) { held = m.held.withdrawn ? null : m.held; return; } // (m-hard-ask, design/phase-keeps.md) a hold a later phase withdrew (it saw the sides differ) leaves nothing held // (lane m-speed, design/held-witness.md) the result the worker holds before an optional stage
       if (m && m.crumb) { last = m.crumb; const c = Number(m.crumb.contention) || 1, r = Number(m.crumb.reading) || 0; if (m.crumb.timedOut > timedOut || c !== contention || r > reading) { timedOut = Math.max(timedOut, m.crumb.timedOut || 0); contention = c; reading = Math.max(reading, r); const w = cpuWatched.get(child.pid); if (w) w.bound = allowance(); clearTimeout(timer); timer = wallGuard(); } return; }
       if (!m || !Object.hasOwn(m, 'result')) return;
       if (m.drained && guarded) { done = true; clearTimeout(timer); cpuWatch.stop(); Object.assign(crumb, { phase: last?.phase ?? crumb.phase, input: last?.input ?? null, loading: last?.loading ?? null }); return; } // the child's event loop drained before a verdict: the caller's loop drains as the in-process run's did, and its guard names what was pending
@@ -3506,7 +3506,10 @@ async function runPairOnce(opts) {
   // break, stops at the cap as before. LEAN_BREAK=w9ey-hunk-sites: the cap ends lane B whatever the hunks
   const hunksLeft = () => !!hunkPlan && !broken('w9ey-hunk-sites') && !broken('hunk-objective') && unwitnessedHunks().length > 0;
   const holdSite = (w) => { const id = w.where?.hunk?.id; return id !== undefined && id !== null && !witnessedHunks().has(id); };
-  const keepSite = (w, sameInput = false) => { const atCap = keepDifference(diffs, w, sameInput, hunksLeft() ? holdSite : null); return atCap && !hunksLeft(); };
+  // (m-hard-ask, design/phase-keeps.md) the draws-only hold (holdDraws below) stands only while no run differs: a site kept, or a
+  // later phase's run whose sides differ (before its replay), withdraws it, so a kill after that reads ASK as before
+  let drawsHeldOut = false; const withdrawDraws = () => { if (!drawsHeldOut) return; drawsHeldOut = false; tellHeld(() => ({ withdrawn: 'a later phase saw the two sides differ' })); };
+  const keepSite = (w, sameInput = false) => { withdrawDraws(); const atCap = keepDifference(diffs, w, sameInput, hunksLeft() ? holdSite : null); return atCap && !hunksLeft(); };
   // (lane hs-unit-cost, design/hs-unit-cost.md) what a search past a witness may still buy: a witness for a hunk of the
   // unit that has none. Once every hunk of the unit holds one, the input search and the unreached targets' turns end (the
   // world search and the hunk sequences already ran only for such hunks); the draws past the witness keep their own bound
@@ -3826,6 +3829,7 @@ async function runPairOnce(opts) {
       const status = statusOf(a), hits = hitsOf(a.sides); if (unitTrace) traceRun(searchResume ? 't' : 's', hits, a.oP, a.oC, status);
       keepMeets(recipe, a.sides); keepReads(recipe, a.sides); const further = keepBlock(recipe, a.sides, a.oP, a.oC), deeper = deeperOf(recipe), places = broken('m-reach-repeat') ? null : placesOf(a.sides);
       if (status !== 'diff') return { status, hits, further, deeper, places };
+      withdrawDraws(); // (m-hard-ask, phase-keeps) the sides differ: the draws-only hold no longer speaks for the unit
       const b = await pairOf(recipe); // the replay: the same recipe on fresh environments must give the same two observations
       if (!b || JSON.stringify(b.oP) !== JSON.stringify(a.oP) || JSON.stringify(b.oC) !== JSON.stringify(a.oC)) { unconfirmed++; return { status: 'skip', hits }; }
       return { status, hits, ...a };
@@ -3866,6 +3870,22 @@ async function runPairOnce(opts) {
   // LEAN_HELD_TEST=spin-after-hold (tests/held-witness.mjs): past the hand-over the worker spins, so the parent's bound kills it
   const boundSoFar = () => { try { return { ...bound }; } catch { return { n, seed, ms }; } }; // the unit's bound object is declared past the searches: before it, the held result names what it has
   const holdNow = (stage) => { if (diffs.length && process.env.LEAN_HELD_TEST === 'spin-after-hold' && heldListener) { tellHeld(() => JSON.parse(JSON.stringify({ verdict: 'WITNESS', unit, witnesses: diffs, bound: { ...boundSoFar(), held: { before: stage } } }))); return new Promise(() => setTimeout(() => { for (;;) { /* the test's spin, once the hand-over has left */ } }, 200)); } if (diffs.length) tellHeld(() => JSON.parse(JSON.stringify({ verdict: 'WITNESS', unit, witnesses: diffs.map((d) => ({ ...d, ...(d.control ? {} : { control: 'not run: the unit\'s bound stopped the run first' }) })), ...(boundSoFar().hunks ? { hunks: boundSoFar().hunks } : {}), bound: { ...boundSoFar(), held: { before: stage } }, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } }))); };
+  // (m-hard-ask, design/phase-keeps.md) a later phase never costs an earlier phase its result: the draws are complete and found
+  // no difference, so before any later phase the parent is handed the draws' own verdict, a bounded PASS marked draws only
+  // (bound.held.drawsOnly) with the draws' reach record (bound.search, stop 'draws only') and the records compared on the
+  // draws. A kill at lane B's bound past this point ends with it and bound.laterPhaseCut (the phase, the bound, the
+  // seconds); a later phase whose run differs withdraws it first (withdrawDraws). Not held: a stop, a load that
+  // differs, an unloadable module, a rendered unit, every input stopped at a guard (the draws' verdict is ASK: as before).
+  // LEAN_BREAK=phase-keeps: nothing held, a kill past the draws reads ASK spin-bound, as before
+  const holdDraws = () => {
+    if (broken('phase-keeps') || diffs.length || harnessAsk || loadDiffers || diffs.unloadable || sawJsx || (reached.body === 0 && reached.guard > 0)) return;
+    const T = new Set(sPlan && !sPlan.error ? sPlan.targets ?? [] : []), got = new Set(drawHits.flatMap((x) => [...x.hits].filter((h) => T.has(h))));
+    const search = sPlan && !sPlan.error ? { source: 'search', stop: 'draws only: the phases past the draws did not finish', targets: T.size, reachedByDraws: got.size, reached: got.size, tried: 0, ...(reach && sPlan.statements ? { statements: { targets: sPlan.statements.length, reachedByDraws: sPlan.statements.filter((t) => got.has(t)).length, reached: sPlan.statements.filter((t) => got.has(t)).length, notReached: notReachedOf(sPlan, (t) => got.has(t)), ...completedOf(sPlan, (t) => got.has(t)) } } : {}) } : null;
+    const behaviour = behaviourRecords ? compareRecords(behaviourRecords, { searched: false, unreached: null, exit: null }) : null, agreement = behaviour ? agreementReason(behaviour) : null;
+    drawsHeldOut = true;
+    tellHeld(() => JSON.parse(JSON.stringify({ verdict: 'PASS-bounded', unit, drawsOnly: true, ...(agreement ? { reason: agreement } : {}), bound: { n, seed, ms, reached, ...(search ? { search } : {}), ...(behaviour ? { behaviour } : {}), held: { before: 'the phases past the draws', drawsOnly: true } }, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } })));
+  };
+  holdDraws();
   await holdNow('the input search past the witness');
   if (sPlan && !sPlan.error && (!diffs.length || reach) && searchLeft() && !extra.full && shareFits(searchMs) && !harnessAsk && searchJsx) await inputSearch(drawHits, sPlan.targets, searchMs);
   else if (sPlan) { const T = new Set(sPlan.targets ?? []), got = new Set(drawHits.flatMap((x) => [...x.hits].filter((h) => T.has(h)))); searchSummary = { source: 'search', stop: sPlan.error ? `plan: ${sPlan.error}` : diffs.length && !reach ? 'the draws differ' : harnessAsk ? 'harness stop' : !searchJsx ? 'rendered unit' : extra.full ? `${WITNESS_SITES} sites held` : !searchLeft() ? 'every hunk witnessed' : 'no time left past the witness', targets: T.size, reachedByDraws: got.size, reached: got.size, tried: 0, ...(reach && sPlan.statements ? { statements: { targets: sPlan.statements.length, reachedByDraws: sPlan.statements.filter((t) => got.has(t)).length, reached: sPlan.statements.filter((t) => got.has(t)).length, notReached: notReachedOf(sPlan, (t) => got.has(t)), ...completedOf(sPlan, (t) => got.has(t)) } } : {}) }; } // not searched: the branches the draws reached, for the before/after count
@@ -3882,7 +3902,14 @@ async function runPairOnce(opts) {
   const goalHunks = diffs.length && hunkPlan && !broken('hunk-objective') ? new Set(unwitnessedHunks()) : null;
   const worldMs = unitMs / 4, worldLeft = unitMs * REACH_CEILING - (boundNow() - unitStart); // (the lead, integration) the same clock as unitStart: CPU time (lane w9cx); with Date.now() here the world search past a witness never ran
   await holdNow('the world search past the witness');
-  if (wPlan && !harnessAsk && !sawJsx && worldStarts.length && (!diffs.length || (goalHunks && goalHunks.size && !extra.full && shareFits(worldLeft)))) { // (lane w9fd) two draws' worth left, past a witness
+  // (m-hard-ask, design/phase-keeps.md) the world phase is held to what is left of the unit's bound before it starts and
+  // while it runs, whatever the draws found: it starts only when what is left of REACH_CEILING holds two runs of the
+  // costliest draw (the fit past a witness, now for every unit), and its clock is the least of its quarter and that
+  // left. A world phase this stops before it starts is named in bound.world. LEAN_BREAK=phase-keeps-world: without a
+  // witness the world phase starts whatever is left and runs its quarter, as before
+  const keepsWorld = !broken('phase-keeps-world'), worldFits = (left) => Math.min(left, unitMsAll * REACH_CEILING - boundNow()) > 2 * Math.max(meanDraw, drawMax);
+  if (keepsWorld && wPlan && !harnessAsk && !sawJsx && worldStarts.length && !diffs.length && !worldFits(worldLeft)) worldSummary = { source: 'world', starts: worldStarts.length, tried: 0, stop: `not started: the unit's bound leaves ${Math.max(0, Math.round(Math.min(worldLeft, unitMsAll * REACH_CEILING - boundNow()) / 100) / 10)} s of CPU before its ceiling, under two runs of the costliest draw (${Math.round(Math.max(meanDraw, drawMax) / 100) / 10} s each)` };
+  if (wPlan && !harnessAsk && !sawJsx && worldStarts.length && (!diffs.length ? !keepsWorld || worldFits(worldLeft) : (goalHunks && goalHunks.size && !extra.full && shareFits(worldLeft)))) { // (lane w9fd) two draws' worth left, past a witness
     let unconfirmed = 0;
     const pairOf = async (recipe, world) => { step('world', recipe.from); const sides = await mountSides(recipe.from, recipe, world); if (harnessAsk) { harnessAsk = null; return null; } const [oP, oC] = await observeBoth(sides, false); return searchFree({ sides, oP, oC }, () => mountSides(recipe.from, recipe, world)); };
     const statusOf = ({ sides, oP, oC }) => { if (oP.harness || oC.harness || oP.impure || oC.impure) return 'skip'; if (JSON.stringify(oP) === JSON.stringify(oC)) return 'equal'; return undecidedDrives(oP, oC) || unloadableOnly(oP, oC, sides) ? 'equal' : 'diff'; };
@@ -3891,6 +3918,7 @@ async function runPairOnce(opts) {
       const ex = ran0(a.sides); noteRun(a.sides); const view = goalHunks ? viewOf(a.sides) : null;
       const status = statusOf(a); if (unitTrace) traceRun('w', probes ? hitsOf(a.sides) : null, a.oP, a.oC, status); const seen = { answered: answeredOf(a.sides), ran: ranOf(a.sides), threw: threwOf(a.oP, a.oC), executed: goalHunks ? executedIn(view, goalHunks) : ex, ...(goalHunks ? infectionIn(view, goalHunks) : infectionOf(a.sides)), guide: guideRunOf(a.sides) };
       if (status !== 'diff') return { status, ...seen };
+      withdrawDraws(); // (m-hard-ask, phase-keeps) the sides differ: the draws-only hold no longer speaks for the unit
       const b = await pairOf(recipe, world); // the replay
       if (!b || JSON.stringify(b.oP) !== JSON.stringify(a.oP) || JSON.stringify(b.oC) !== JSON.stringify(a.oC)) { unconfirmed++; return { status: 'skip', ...seen }; }
       return { status, ...seen, ...a };
@@ -3909,7 +3937,7 @@ async function runPairOnce(opts) {
       for (const h of witnessedHunks()) goalHunks.delete(h);
       return goalHunks.size === 0;
     } : null;
-    const r = await searchWorld({ seed, starts, run, changes, maxInputs: n, maxMs: goalHunks ? Math.min(worldMs, worldLeft) : worldMs, conversions: wPlan.conversions, onDiff });
+    const r = await searchWorld({ seed, starts, run, changes, maxInputs: n, maxMs: goalHunks || keepsWorld ? Math.min(worldMs, worldLeft) : worldMs, conversions: wPlan.conversions, onDiff });
     const { witness, recipe, world, ...rest } = r;
     worldSummary = { ...rest, unconfirmed, values: wPlan.values, ...(goalHunks ? { goals: hunks.length - witnessedHunks().size } : {}) };
     if (witness && !onDiff) { // with onDiff the divergence was kept there
