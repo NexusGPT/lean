@@ -142,10 +142,10 @@ export async function prPair(dir, { tmp, env = {}, worktree = true } = {}) {
         const sided = ws.every((w) => w.where?.parent !== undefined && w.where?.candidate !== undefined && w.input !== undefined);
         results.push({ check: `pr${label} ${name(want)} hunk-pair witnesses at hunk(s) ${want.pairHunks.join(', ') || 'none'}`, ok: J(held) === J(want.pairHunks) && sided, detail: `${held.join(', ') || 'none'}; pairs ${JSON.stringify(got?.hunkPairs ?? null).slice(0, 300)}` });
       }
-      if (want.causeHunks !== undefined) { // design/every-cause.md: each of these hunks (by its first candidate line) is named by a witness of the row, as its hunk or among its causes
-        const named = new Set([got?.witness, ...(got?.witnesses ?? [])].filter(Boolean).flatMap((w) => [w.where?.hunk, ...(w.where?.causes ?? [])]).filter(Boolean).map((h) => h.lines?.candidate?.[0] ?? null));
+      if (want.causeHunks !== undefined) { // design/every-cause.md: each of these hunks (by its first candidate line) is named among the causes of a witness of the row (where.causes), not as a witness's own hunk
+        const named = new Set([got?.witness, ...(got?.witnesses ?? [])].filter(Boolean).flatMap((w) => w.where?.causes ?? []).filter(Boolean).map((h) => h.lines?.candidate?.[0] ?? null));
         const missing = want.causeHunks.filter((l) => !named.has(l));
-        results.push({ check: `pr${label} ${name(want)} a witness names hunk(s) ${want.causeHunks.join(', ')} as its hunk or a cause`, ok: !missing.length, detail: `named ${[...named].join(', ') || 'none'}${missing.length ? `; missing ${missing.join(', ')}` : ''}` });
+        results.push({ check: `pr${label} ${name(want)} a witness names hunk(s) ${want.causeHunks.join(', ')} as a cause`, ok: !missing.length, detail: `named ${[...named].join(', ') || 'none'}${missing.length ? `; missing ${missing.join(', ')}` : ''}` });
       }
       if (want.records !== undefined) { // design/hs-new-code.md: for each record wanted, a record of the row holding each of its fields with that value
         // (lane hs-newunit-world) `textHas` / `textLacks`: strings the record's text holds / does not hold, the rest by value
