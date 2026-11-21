@@ -3028,9 +3028,10 @@ function classStatics(getters, exportsObj, read) {
   if (exportsObj && (typeof exportsObj === 'object' || typeof exportsObj === 'function')) for (const k of Object.keys(exportsObj).filter((x) => !x.startsWith('__lean')).sort()) if (!Object.hasOwn(out, k)) take(k, () => exportsObj[k]);
   return Object.keys(out).length ? out : null;
 }
-async function observeModule(side, i, seed, ms, root) {
+async function observeModule(side, i, seed, ms, root, vary = false) {
   await warmCompile(side, root); // the import graph compiled once, outside this input's bound
-  const env = new Environment(seed * 7919 + i); env.wholeLoad = true; // (design/load-trace-guard.md) the observation is the load: the load's own count guard
+  const env = new Environment(seed * 7919 + i); env.wholeLoad = true;
+  if (vary) { env.replaySalt = 0x2d1f5a5a; env.replayRng = makeRng(((seed * 7919 + i) ^ 0x2d1f5a5a) >>> 0); } // (design/witness-replay.md) the replay's clock and Math.random moved // (design/load-trace-guard.md) the observation is the load: the load's own count guard
   env.loadCoercions = []; // (lane m-tail-proof, design/load-coercions.md) the handles the load coerced, with lean's primitive
   const box = sandbox(env, root);
   const marks = []; let bindings = null;
@@ -3228,6 +3229,15 @@ async function runModuleUnit(opts) {
   setRoots(sideLocations(parent, candidate, roots));
   const sides = { parent: moduleSideOf(parent), candidate: moduleSideOf(candidate) };
   const bound = { n, seed, ms, observation: 'the module\'s evaluation: its outcome, the requests in init order, the work it armed (never fired), its exports by key, the bindings both sides declare', inputs: 'input i seeds the environment (the clock, random); while a module loads the world answers with handles', statements: { parent: sides.parent.statements.length, candidate: sides.candidate.statements.length } };
+  // (design/witness-replay.md) one recorded evaluation on both versions, once: no loop, no control, no record
+  if (opts.replay && Number.isInteger(opts.replay.input)) {
+    const i = opts.replay.input, vary = !!opts.replay.vary;
+    const oP = await observeModule(sides.parent, i, seed, ms, roots.parent, vary), oC = await observeModule(sides.candidate, i, seed, ms, roots.candidate, vary);
+    if (oP.harness || oC.harness) return { verdict: 'REPLAY', unit, replay: { input: i, harness: `${oP.harness ? 'parent ' + oP.harness : 'candidate ' + oC.harness}` } };
+    const cP = comparable(oP, oC), cC = comparable(oC, oP), same = JSON.stringify(cP) === JSON.stringify(cC);
+    const rw = { parent: cP, candidate: cC, where: same ? null : moduleDifference(sides, oP, oC, cP, cC) }; if (rw.where) observedSides(rw);
+    return { verdict: 'REPLAY', unit, replay: { input: i, args: [], parent: cP, candidate: cC, harness: null, differences: rw.where ? [rw.where] : [], ...(opts.replay.field ? { atField: rw.where && rw.where.field === opts.replay.field ? rw.where : null } : {}) } };
+  }
   const diffs = [], skipped = [], extra = extraDraws(opts); let stopped = null;
   let changedOf = null; if (!broken('hs-reach-honest')) try { const ch = changedLines(fs.readFileSync(parent, 'utf8'), fs.readFileSync(candidate, 'utf8')); changedOf = { parent: moduleChanged(sides.parent, ch.parent), candidate: moduleChanged(sides.candidate, ch.candidate) }; } catch { changedOf = null; }
   const passed = { parent: new Set(), candidate: new Set() };
