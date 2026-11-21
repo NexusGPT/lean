@@ -253,7 +253,7 @@ export class Environment {
   }
   // clock answers advance with the seeded history and are recorded beside port requests
   clock(path, args = [], op = 'call') {
-    { const s = this.drawSeed; if (this.clockSeed !== s) { this.clockSeed = s; this.clockRng = makeRng(s ^ 0x636c6f63); } } // (lane w9ff) the clock's stream follows the draw seed: the load's while loading, the input's after
+    { const s = this.drawSeed; if (this.clockSeed !== s) { this.clockSeed = s; this.clockRng = makeRng(this.replaySalt ? (s ^ 0x636c6f63 ^ this.replaySalt) : s ^ 0x636c6f63); } } // (lane w9ff) the clock's stream follows the draw seed: the load's while loading, the input's after
     const step = this.clockHeld ? (this.clockHeld.drawn.length ? this.clockHeld.drawn.shift() : this.clockHeld.spare()) : this.clockRng(); // (lane hs-render-pure) the purity check's second render reads the instants the first read (clockMark)
     this.clockDrawn?.push(step);
     this.clockMillis = (this.clockMillis ?? (this.drawSeed >>> 0) % 1000000) + 1 + Math.floor(step * 17);
