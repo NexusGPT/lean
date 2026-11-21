@@ -111,6 +111,16 @@ export function holdArtifact(dir, id, row) {
   if (!task) throw new Error('hold for unregistered task');
   atomicJSON(path.join(task.folder, 'held-row.json'), row);
 }
+// (lane m-hard-ask-declared-wait) a held row's second attempt that never ran says why, in a word of its own: it waited for
+// the built output (the worker's progress at its end), the worker was ended (the guard's own words), or the worker ended
+// otherwise (its state). LEAN_BREAK=held-why: the held row's words alone, as before
+function heldWhy(row, failure, dir) {
+  if (broken('held-why') || !row?.realAttempt) return row;
+  let at = null; try { at = read(path.join(dir, 'progress.json')); } catch { at = null; }
+  const guard = failure.reason ?? (failure.state === 'timeout' ? 'the worker\'s deadline' : `the worker's state ${failure.state}`);
+  const why = at?.phase === WAIT_PHASE ? `waited for the built output: the worker was ended while it waited (${guard})` : failure.state === 'timeout' ? `the worker was ended (${guard})` : `the worker ended (${guard})`;
+  return { ...row, realAttempt: { ...row.realAttempt, stop: `${row.realAttempt.stop ?? 'the worker ended before the second attempt did'}: ${why}`, why: at?.phase === WAIT_PHASE ? 'waited for the built output' : failure.state === 'timeout' ? 'the worker was ended' : 'the worker ended' } };
+}
 const attemptState = (task) => { try { return read(path.join(task.folder, 'attempt.json')).state; } catch { return null; } };
 export function reconcileTasks(dir, failure = { state: 'lost-worker' }) {
   if (fs.existsSync(path.join(dir, 'terminal.json'))) return read(path.join(dir, 'terminal.json'));
@@ -126,7 +136,7 @@ export function reconcileTasks(dir, failure = { state: 'lost-worker' }) {
   for (const task of manifest.tasks) {
     let row, artifact, state = failure.state;
     const held = path.join(task.folder, 'held-row.json');
-    if (!broken('real-held-rows') && !fs.existsSync(path.join(task.folder, 'completion.json')) && fs.existsSync(held)) { try { commitArtifact(dir, task.id, read(held)); } catch { /* the failure row below */ } } // (m-hard-ask) a held first row
+    if (!broken('real-held-rows') && !fs.existsSync(path.join(task.folder, 'completion.json')) && fs.existsSync(held)) { try { commitArtifact(dir, task.id, heldWhy(read(held), failure, dir)); } catch { /* the failure row below */ } } // (m-hard-ask) a held first row
     try {
       const completion = read(path.join(task.folder, 'completion.json'));
       const target = path.join(task.folder, 'row.json');
@@ -167,6 +177,13 @@ export function reconcileTasks(dir, failure = { state: 'lost-worker' }) {
 // not advance by STALL_CPU_S in stallSeconds of wall (stalled: no budget it could reach would stop it). The outcome
 // names the clock and the guard: `worker-timeout (cpu 2900 s of 2900, wall 1950 s, load 131 on 32 cores)`.
 // LEAN_BREAK=budget-clock-worker: the wall timer alone, as before.
+// (lane m-hard-ask-declared-wait, design/built-handover.md) a wait the worker declares in its progress (pr.mjs noteProgress:
+// phase 'waiting for the built output', `until` its own bound as an instant): the stall guard's clock does not run during it,
+// up to that bound; past it the guard reads the group as before. The CPU deadline and the far wall guard are unchanged.
+// The two rules of lean (the hand-over's wait of BUILT_WAIT_SECONDS from the start, the stall of STALL_S idle) no longer
+// contradict each other. LEAN_BREAK=declared-wait: the stall guard ends a declared wait as any other idle group
+export const WAIT_PHASE = 'waiting for the built output';
+function declaredWait(dir) { if (broken('declared-wait')) return false; try { const p = read(path.join(dir, 'progress.json')); return p?.phase === WAIT_PHASE && Number.isFinite(p.until) && p.until > Date.now(); } catch { return false; } }
 export async function supervise(dir, { command, args, timeoutMs, env = process.env, cwd = dir, budget = null }) {
   const stdout = fs.openSync(path.join(dir, 'worker.stdout.log'), 'wx'), stderr = fs.openSync(path.join(dir, 'worker.stderr.log'), 'wx');
   let child, timedOut = false, stopped = null;
@@ -195,6 +212,7 @@ export async function supervise(dir, { command, args, timeoutMs, env = process.e
         if (s.cpu === null) { clear(); process.stderr.write('lean: the CPU reading of the process group failed; the worker deadline is wall-clock from here\n'); wallTimer(Math.max(0, timeoutMs - (Date.now() - t0))); return; }
         if (s.cpu >= deadlineS) return stop('cpu', spent('worker-timeout'));
         if (s.cpu - anchor.cpu >= STALL_CPU_S) anchor = { cpu: s.cpu, at: Date.now() };
+        else if (Date.now() - anchor.at >= stallS * 1000 && declaredWait(dir)) anchor = { cpu: s.cpu, at: Date.now() }; // (lane m-hard-ask-declared-wait) a wait the worker declares is no stall, up to its own bound
         else if (Date.now() - anchor.at >= stallS * 1000) stop('stall', (r, at) => `worker-stalled (cpu ${Math.round(r.cpu - anchor.cpu)} s in ${Math.round((Date.now() - anchor.at) / 1000)} s of wall, under ${STALL_CPU_S} s; cpu ${Math.round(r.cpu)} s of ${Math.round(deadlineS)}, wall ${Math.round(r.wall)} s, load ${Math.round(at.load)} on ${at.cores} cores)`);
       }, Math.min(CPU_POLL_MS, stallS * 1000)));
       timers.push(setTimeout(() => stop('far-wall', spent(`worker-timeout by the far wall guard, ${FAR_GUARD} times the deadline`)), Math.min(2 ** 31 - 1, timeoutMs * FAR_GUARD))); // a longer delay would fire at once (Node's timer limit)

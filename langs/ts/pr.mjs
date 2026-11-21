@@ -27,7 +27,7 @@
 import { isEntry } from './exec/file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import { closedSpawn, ownRepoSpawn } from './exec/closed-git.mjs'; // (m-go-kinds) lean's git in a checkout: the closed command
 import fs from 'node:fs';
-import { createRun, registerTask, startTask, commitArtifact, holdArtifact, atomicJSON, supervise, reconcileTasks, taskId, materializeSources } from './ci/supervise.mjs';
+import { createRun, registerTask, startTask, commitArtifact, holdArtifact, atomicJSON, supervise, reconcileTasks, taskId, materializeSources, WAIT_PHASE } from './ci/supervise.mjs';
 import { budgetClock, groupOf, clockKind } from './ci/group-clock.mjs';
 const KILL_RESERVE = 30, KILL_RESERVE_PER_TASK = 0.03; // (lane m-built-output) seconds the run keeps before the caller's kill to stop its worker and write its report, and per task to reconcile
 import { buildChangeManifest, routeChanges, ledgerRows, ledgerMarkdown, sensitivePath, binaryBytes, DEFERRED_UNIT, ownHunksText } from './ci/ledger.mjs';
@@ -39,7 +39,7 @@ import { createRequire as createRequireForReal } from 'node:module';
 // runner cannot call, a handed-out function with no path, a world call no stub answers, the budget) does not qualify, nor
 // one whose named packages none resolves from the unit's file (the install lacks them: a second attempt reads them as
 // fakes again), asked once per package and folder
-import { handOver } from './exec/built-handover.mjs'; // (lane m-world-restate-built) the checker's built output, handed to the second attempt
+import { handOver, BUILT_WAIT_SECONDS } from './exec/built-handover.mjs'; // (lane m-world-restate-built) the checker's built output, handed to the second attempt
 import { workspacePaths as realWorkspacePaths } from './common.mjs';
 // (lane m-world-restate-built) set by the worker when the checker hands its built output (--built-candidate): the resolve
 // gate counts a workspace member of the unit's workspace, whose built entry the hand-over supplies
@@ -1879,7 +1879,10 @@ async function prWorker(opts) {
       // 1800 s of wall from lean's start); with none, what has already arrived is copied and nothing waits
       const memberNames = (pk) => { const text = realStopOf(rows[pk.task.index]); let ws = []; try { ws = (realWorkspacePaths(pk.held.dir)?.packages ?? []).map(([n]) => n); } catch { ws = []; } return ws.filter((n) => text.includes(`module:${n}`) || text.includes(`'${n}'`) || text.includes(`\`${n}\``)); };
       const named = new Map(picks.map((pk) => [pk, memberNames(pk)]));
+      const waits = [...named.values()].some((x) => x.length) && (opts.builtParent || opts.builtCandidate) && !broken('built-handover');
+      if (waits && !broken('declared-wait')) noteProgress({ phase: WAIT_PHASE, until: (opts._budget?.startedMs ?? Date.now()) + Number(process.env.LEAN_BUILT_WAIT_SECONDS ?? BUILT_WAIT_SECONDS) * 1000 }); // (lane m-hard-ask-declared-wait) the supervisor's stall clock pauses until then
       const handed = await handOver({ builtParent: opts.builtParent ?? null, builtCandidate: opts.builtCandidate ?? null, filesRoot: opts.filesRoot, startedMs: opts._budget?.startedMs ?? null, wait: [...named.values()].some((x) => x.length) });
+      if (waits && !broken('declared-wait')) noteProgress({ phase: 'second attempts' });
       const builtNote = handed ? (handed.arrived ? { arrived: true, waitedS: handed.waitedS, copied: handed.copied, members: handed.members, ...(handed.parentDiffers.length ? { parentDiffers: handed.parentDiffers } : {}), ...(handed.refused.length ? { refused: handed.refused.slice(0, 6) } : {}) } : { arrived: false, waitedS: handed.waitedS, why: handed.why }) : null;
       picks.sort((a, b) => a.cost - b.cost);
       const room = () => (timeBudget !== null ? !clock.over(timeBudget) : true);
