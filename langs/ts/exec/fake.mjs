@@ -1244,7 +1244,13 @@ function renderBody(v, depth, seen, share) {
   if (typeof v.then === 'function') { const n = promiseNames.get(v); return n ? { $promise: n.label, settled: Object.hasOwn(n, 'reason') ? { rejected: render(n.reason, depth + 1, seen, share) } : render(n.value, depth + 1, seen, share) } : { $promise: true }; } // a promise the world or the input made is named by its creation; one the unit made is anonymous
   const out = {};
   for (const k of Object.keys(v).sort()) { const x = render(v[k], depth + 1, seen, share); if (k === '__proto__' && roundTrip()) Object.defineProperty(out, k, { value: x, enumerable: true, writable: true, configurable: true }); else out[k] = x; } // (lane r3-roundtrip) an own `__proto__` key is a field, never the rendered object's prototype
-  if (renderTotal()) { // (render-total) the own properties Object.keys leaves out: not enumerable, or keyed by a symbol
+  // (lane m-hard-ask-site-not-compared) a plain object of lean's own realm is the harness's record (a trace event, an
+  // outcome, a site), never a value the unit made (the unit runs in its own vm realm, its literals of that realm's
+  // Object.prototype): its properties that are not enumerable are lean's bookkeeping (the call site's line and text,
+  // `withSite`; a completion's site), kept out of the comparison by that very mark before render-total. They are not
+  // shown. LEAN_BREAK=render-own-bookkeeping: shown, as render-total first made it
+  const harnessRecord = Object.getPrototypeOf(v) === Object.prototype && !broken('render-own-bookkeeping');
+  if (renderTotal() && !harnessRecord) { // (render-total) the own properties Object.keys leaves out: not enumerable, or keyed by a symbol
     const hidden = {}, symbols = {};
     let keys = []; try { keys = Reflect.ownKeys(v); } catch { keys = []; }
     for (const k of keys) {
