@@ -28,7 +28,7 @@ import { isEntry } from './exec/file-url.mjs'; // (lane m-world-restate, design/
 import { closedSpawn, ownRepoSpawn } from './exec/closed-git.mjs'; // (m-go-kinds) lean's git in a checkout: the closed command
 import fs from 'node:fs';
 import { createRun, registerTask, startTask, commitArtifact, holdArtifact, atomicJSON, supervise, reconcileTasks, taskId, materializeSources } from './ci/supervise.mjs';
-import { budgetClock, groupOf, clockKind } from './ci/group-clock.mjs';
+import { budgetClock, groupOf, clockKind, noteTurn } from './ci/group-clock.mjs';
 const KILL_RESERVE = 30, KILL_RESERVE_PER_TASK = 0.03; // (lane m-built-output) seconds the run keeps before the caller's kill to stop its worker and write its report, and per task to reconcile
 import { buildChangeManifest, routeChanges, ledgerRows, ledgerMarkdown, sensitivePath, binaryBytes, DEFERRED_UNIT, ownHunksText } from './ci/ledger.mjs';
 import { broken } from './break.mjs'; import { RUNTIME_MESSAGES } from './exec/runtime-messages.mjs'; // (lane m-reach) the engine's own texts
@@ -1748,7 +1748,7 @@ async function prWorker(opts) {
         save({ file: rel, unit: u.name, lines: [u.start, u.end], coverage: 'skipped:budget', verdict: null, reason: `stop at unit ${rows.stop.reached + 1} of ${rows.stop.total}`, advice: [], ...(caller ? { caller: true } : {}) });
         return;
       }
-      rows.stop.reached++; noteStop();
+      rows.stop.reached++; noteTurn(); noteStop(); // noteTurn: the counted test clock's turn (LEAN_TEST_CLOCK), nothing otherwise
       if (process.env.LEAN_LEDGER_TEST_FAULT === `hang-at:${u.name}:${/:(\d+)$/.exec(process.env.LEAN_LEDGER_TEST_FAULT)?.[1]}`) await new Promise(() => setInterval(() => {}, 1000)); // the injected stop (prReport)
       const basicCertificate = (lanes = {}) => ({ tool: 'lean-ts v3', identity: rows.identity, unit: u.name,
         parent: { file: baseFile, sha256: baseFile ? fileHash(baseFile).slice(0, 16) : null },
