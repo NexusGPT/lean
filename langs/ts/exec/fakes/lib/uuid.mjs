@@ -10,7 +10,7 @@ import { requireVendored, overrideRequire, manifestOf } from './load.mjs';
 function seededBytes(env, n) {
   const k = (env.uuidDraws = (env.uuidDraws ?? 0) + 1);
   const out = [];
-  for (let i = 0; out.length < n; i++) out.push(...createHash('sha256').update(`${env.seed}:uuid:${k}:${i}`).digest());
+  for (let i = 0; out.length < n; i++) out.push(...createHash('sha256').update(`${env.seed}:${env.replaySalt ? `moved:${env.replaySalt}:` : ''}uuid:${k}:${i}`).digest());
   return out.slice(0, n);
 }
 const hex = (b) => b.map((x) => x.toString(16).padStart(2, '0')).join('');

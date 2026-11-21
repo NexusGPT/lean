@@ -16,7 +16,7 @@
 import nodePath from 'node:path';
 import realFs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { drawOf, drawnString, nodeError, worldPromise, nodeCallback, listOf, methodOf, entries, worldError, bytesOf } from './common.mjs';
+import { drawOf, drawnString, nodeError, worldPromise, nodeCallback, listOf, methodOf, entries, worldError, bytesOf, chanceTag } from './common.mjs';
 import { resolveIn } from './path.mjs';
 import { broken } from '../../break.mjs'; import { ROOT_MARKERS } from '../conventions.mjs';
 
@@ -242,7 +242,7 @@ export function fsModel(env) {
       if (typeof a[0] !== 'string' && !Buffer.isBuffer(a[0])) throw worldError(TypeError, `The "prefix" argument must be of type string. Received ${a[0] === null ? 'null' : typeof a[0]}`, { code: 'ERR_INVALID_ARG_TYPE' });
       const prefix = shown(a[0]), ABC = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
       for (let k = 0; ; k++) {
-        const tail = [...bytesOf(env, `fs:mkdtemp:${prefix}:${t.temps = (t.temps ?? 0) + 1}`, 6)].map((b) => ABC[b % ABC.length]).join('');
+        const tail = [...bytesOf(env, chanceTag(env, `fs:mkdtemp:${prefix}:${t.temps = (t.temps ?? 0) + 1}`), 6)].map((b) => ABC[b % ABC.length]).join('');
         const name = prefix + tail, p = pathArg(name), e = t.walk(p);
         if (e) throw nodeError(e, 'mkdtemp', `${prefix}XXXXXX`);
         if (t.nodes.has(p) && t.nodes.get(p).kind !== 'absent' && k < 8) continue; // a path the run holds: libuv draws again (an untouched one is no draw: the name is new)

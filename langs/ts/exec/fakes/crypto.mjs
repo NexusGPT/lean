@@ -3,11 +3,11 @@
 // timingSafeEqual, hash), so a digest is the digest Node computes. The objects a hash returns are Node's: their
 // update/digest are the unit's own computation on a value, not requests to the world.
 import nodeCrypto from 'node:crypto';
-import { bytesOf, entries, worldError, nodeCallback } from './common.mjs';
+import { bytesOf, entries, worldError, nodeCallback, chanceTag } from './common.mjs';
 
 export function cryptoModel(env) {
   let draws = 0; // the order of random draws in this run: the k-th draw is fixed by the seed and k
-  const next = (n) => bytesOf(env, `crypto:${++draws}`, n);
+  const next = (n) => bytesOf(env, chanceTag(env, `crypto:${++draws}`), n);
   const uuid = () => { const b = next(16); b[6] = (b[6] & 0x0f) | 0x40; b[8] = (b[8] & 0x3f) | 0x80; const h = b.toString('hex'); return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`; };
   const randomInt = (a) => {
     const cb = typeof a[a.length - 1] === 'function' ? a[a.length - 1] : null; const r = cb ? a.slice(0, -1) : a;
