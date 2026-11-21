@@ -2362,12 +2362,13 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
     const turn = leaves.length ? Math.floor(rng() * leaves.length) : 0;
     const rank = new Map(leaves.map((l, i) => [l, (i - turn + leaves.length) % leaves.length]));
     const nth = new Map(); // a change's place among its leaf's changes of the same tier
-    const placed = all.map((c, i) => { const k = `${c.tier}|${JSON.stringify(c.at)}`; const m = nth.get(k) ?? 0; nth.set(k, m + 1); return { c, i, m: c.op === 'only' ? -1 : m, leaf: JSON.stringify(c.at) }; }); // (lane w9bf) a for-in key kept alone goes first in its tier: it chooses the branch the loop takes, a leaf's value moves within one
+    const kindOf = (c) => (c.meet ? (c.once ? 'kind' : `meet:${c.op}`) : 'value'), kn = new Map(); // (m-hard-ask, idle-moves) a change's place among the changes of its kind in its tier
+    const placed = all.map((c, i) => { const k = `${c.tier}|${JSON.stringify(c.at)}`; const m = nth.get(k) ?? 0; nth.set(k, m + 1); const kk = `${c.tier}|${kindOf(c)}`, km = kn.get(kk) ?? 0; kn.set(kk, km + 1); return { c, i, m: c.op === 'only' ? -1 : m, km: c.op === 'only' ? -1 : km, leaf: JSON.stringify(c.at) }; }); // (lane w9bf) a for-in key kept alone goes first in its tier: it chooses the branch the loop takes, a leaf's value moves within one
     if (!broken('read-chain-order') && GUARD_CHAINS.size) { // (lane m-hard-survivors, design/read-chain-order.md) the guards at the entry's frontier: a target not reached whose other outcome the entry's run took
       const front = [...T].filter((t) => !reached.has(t) && other(t) && e.hits?.has?.(other(t)) && GUARD_CHAINS.has(t)), chains = front.flatMap((t) => GUARD_CHAINS.get(t));
       for (const x of placed) { const r = chains.length ? chainMatch(placeSteps(x.c.at), chains) : { m: 0, whole: false }; x.whole = r.whole && r.m > 0 ? 0 : 1; x.cm = r.m; }
     }
-    return placed.sort((a, b) => (a.whole ?? 1) - (b.whole ?? 1) || a.c.tier - b.c.tier || (b.cm ?? 0) - (a.cm ?? 0) || a.m - b.m || rank.get(a.leaf) - rank.get(b.leaf) || a.i - b.i).map((x) => ({ c: x.c, leaf: x.leaf, done: false }));
+    return placed.sort((a, b) => (a.whole ?? 1) - (b.whole ?? 1) || a.c.tier - b.c.tier || (b.cm ?? 0) - (a.cm ?? 0) || (idlePart('kinds') ? a.km - b.km : 0) || a.m - b.m || rank.get(a.leaf) - rank.get(b.leaf) || a.i - b.i).map((x) => ({ c: x.c, leaf: x.leaf, done: false }));
   };
   // a leaf whose changes moved no branch outcome of the entry (every probe, either side) twice is inert: its other changes
   // wait until every live leaf's are tried
@@ -2382,6 +2383,15 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
   // start's kind changes climbed in every order fill the stack above the other starts. Each is climbed once a start.
   // LEAN_BREAK=kind-climb-once: every such climb is made, as before
   const climbedOnce = new Set();
+  // (m-hard-ask, design/idle-moves.md) an IDLE move: its run reads equal, completes no target branch it had not, reaches no
+  // new compared site (further, newRead) and hits no branch outcome no input hit before. An idle move is never a base to
+  // climb from (idle-moves-climb); the same change idle once from a start is not tried again from that start's other
+  // entries (idle-moves-once: per start, since a change's effect depends on the start's drawn values); a kept climb that
+  // reached no new compared site waits below every start not opened yet (idle-moves-breadth); within a tier the kinds of
+  // change (each meet's operation, the kind meets, a plain value) take their turns (idle-moves-kinds).
+  // LEAN_BREAK=idle-moves: none of it, as before; LEAN_BREAK=idle-moves-<part>: that part alone off
+  const idleOn = !broken('idle-moves'), idlePart = (p) => idleOn && !broken(`idle-moves-${p}`), idleSeen = new Set(), idleKey = (c, e) => `${e.root}>${JSON.stringify(c.at)}|${c.op}|${changeTexts(c)}`; // the same change from the same start
+  let idleSkipped = 0, idleTries = 0;
   const pick = (e) => { let fallback = null; for (const o of e.ops) { if (o.done || !spare(o) || (only && !o.c.proposal)) continue; if (!e.inert.has(o.leaf) || o.c.meet || o.c.unblock || o.c.proposal) return o; fallback ??= o; } return fallback; };
   // with onDiff (design/w9i-reach.md) a leaf found inert on one input is inert on every entry (inert: twice no probe
   // outcome that no input hit before), and when the top entry has live changes no more, the next entry down with a live
@@ -2407,10 +2417,11 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
     if (!o) { stack.pop(); continue; }
     o.done = true;
     if (o.c.proposal) { usedProposal.set(proposalKey(o.c), (usedProposal.get(proposalKey(o.c)) ?? 0) + 1); proposalsTried++; if (proposalRuns.length < 16) proposalRuns.push(`${e.recipe.from}:${[...e.recipe.changes, o.c].map(changeText).join(';')}`); }
+    if (idlePart('once') && !o.c.proposal && idleSeen.has(idleKey(o.c, e))) { idleSkipped++; continue; } // (m-hard-ask, idle-moves) this site and value was idle once already
     const recipe = extend(e.recipe, o.c);
     const key = recipeKey(recipe); if (seen.has(key)) continue; seen.add(key);
     const r = await run(recipe); tried++; if (turn) turn.tries++;
-    if (SEARCH_LOG) process.stderr.write(`lean search-try ${JSON.stringify({ n: tried, from: recipe.from, changes: recipe.changes.map(changeTexts), status: r.status, fresh: [...(r.hits ?? [])].filter((h) => T.has(h) && !reached.has(h)), further: !!r.further, deeper: !!r.deeper })}\n`); // LEAN_SEARCH_LOG=1: each try of the input search on stderr (a debug aid, no verdict reads it)
+    if (SEARCH_LOG) process.stderr.write(`lean search-try ${JSON.stringify({ n: tried, from: recipe.from, changes: recipe.changes.map(changeTexts), status: r.status, fresh: [...(r.hits ?? [])].filter((h) => T.has(h) && !reached.has(h)), further: !!r.further, deeper: !!r.deeper, ...(r.newRead ? { newRead: true } : {}), root: e.root })}\n`); // LEAN_SEARCH_LOG=1: each try of the input search on stderr (a debug aid, no verdict reads it)
     if (r.status === 'skip') continue;
     if (r.status === 'diff' && !onDiff) { for (const h of r.hits) if (T.has(h)) reached.add(h); return summary('divergence', { witness: r, recipe, ...proposalsOf(o.c) }); } // the witness's branches count as reached
     if (r.status === 'diff') { divergences++; const held = await onDiff(r, recipe); if (held) { for (const h of r.hits) if (T.has(h)) reached.add(h); return summary(typeof held === 'string' ? held : 'sites held', proposalsOf(o.c)); } } // (lane hs-unit-cost) onDiff may name the stop: past a witness, 'every hunk witnessed'
@@ -2424,7 +2435,9 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
     // such keeps in a row from an entry. LEAN_BREAK=new-read-keep: none
     const newRead = !!r.newRead && !r.deeper && !o.c.climb && (e.reads ?? 0) < NEW_READ_DEPTH && !broken('new-read-keep');
     const onceKey = o.c.once && !broken('kind-climb-once') ? `${e.root}|${JSON.stringify(o.c.at)}|${o.c.value}` : null, climbOnce = !onceKey || !climbedOnce.has(onceKey); // (lane m-hard-ask-kind-climb-once) a kind change is climbed once per start and leaf; past that it is tried, not climbed
-    if (!fresh.length && (o.c.unblock ? r.further : (o.c.climb && climbOnce) || (o.c.meet && (r.deeper || newRead))) && keep) { if (onceKey && o.c.climb) climbedOnce.add(onceKey); const idle = r.places && e.places && ![...r.places].some((p) => !e.places.has(p)) && !broken('m-reach-repeat') ? (e.idle ?? 0) + 1 : 0; if (idle <= REPEAT_CLIMBS) stack.push({ recipe, base: hitKey(r.hits), hits: new Set(r.hits), ops: null, root: e.root, idle, places: r.places, reads: (e.reads ?? 0) + (newRead && o.c.meet ? 1 : 0) }); continue; } // (lane hs-reach-joint) a change marked `climb` (an own-methods instance: its methods' answers are leaves its own run first consumed) is climbed once, whatever it reached; (lane w9bm) an unblock change that took the run further is climbed: the gates past the answer that stopped it come next; (lane hs-meet-callees) so is a meet change that ran more statements than its entry (a gate past which the run had thrown, met: what is past it comes next; never a meet that returns early)
+    const idle = idleOn && r.status === 'equal' && !fresh.length && !r.further && !r.newRead && !moved; // (m-hard-ask, idle-moves)
+    if (idle && !o.c.proposal) { idleSeen.add(idleKey(o.c, e)); idleTries++; }
+    if (!(idle && idlePart('climb')) && !fresh.length && (o.c.unblock ? r.further : (o.c.climb && climbOnce) || (o.c.meet && (r.deeper || newRead))) && keep) { if (onceKey && o.c.climb) climbedOnce.add(onceKey); const idle = r.places && e.places && ![...r.places].some((p) => !e.places.has(p)) && !broken('m-reach-repeat') ? (e.idle ?? 0) + 1 : 0; if (idle <= REPEAT_CLIMBS) { const x = { recipe, base: hitKey(r.hits), hits: new Set(r.hits), ops: null, root: e.root, idle, places: r.places, reads: (e.reads ?? 0) + (newRead && o.c.meet ? 1 : 0) }; const below = idlePart('breadth') && !r.further && !r.newRead ? stack.findIndex((y) => !y.ops && !y.recipe.changes.length) : -1; if (below >= 0) stack.splice(below, 0, x); else stack.push(x); } /* (m-hard-ask, idle-moves) a climb waits below every start not opened yet */ continue; } // (lane hs-reach-joint) a change marked `climb` (an own-methods instance: its methods' answers are leaves its own run first consumed) is climbed once, whatever it reached; (lane w9bm) an unblock change that took the run further is climbed: the gates past the answer that stopped it come next; (lane hs-meet-callees) so is a meet change that ran more statements than its entry (a gate past which the run had thrown, met: what is past it comes next; never a meet that returns early)
     if (fresh.length) {
       fresh.forEach((h) => reached.add(h)); gainedAt = tried; if (resumed) resumed.gainedAt = tried; if (turn) { turn.tries = 0; turn.t0 = clock.spent(); } // a start that completes new targets keeps its turn
       kept.push({ recipe: recipeText(recipe), reached: fresh });
