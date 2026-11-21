@@ -1068,11 +1068,10 @@ export const isRendering = () => (rendering > 0 && !broken('hs-render-requests')
 const unreadableSeen = new Set();
 export const resetUnreadable = () => { unreadableSeen.clear(); iteratorBoundSeen.length = 0; };
 // (lane m-hard-ask-driven-iterator) an iterator lean itself stepped on both sides, every step read equal, and not done
-// when its steps ended: no refusal (lean's same is bounded by nature, 30 inputs of an endless space), but the row keeps
-// what was not read: where it was stepped and how many steps (run.mjs `bound.iterators`). LEAN_BREAK=driven-iterator-same:
-// the mark 'an iterator not done at the bound', as before
+// when its steps ended: lean knows this call's observation is incomplete, so no same is claimed (the mark 'an iterator
+// not done at the bound'), and the row keeps why: where it was stepped and how many steps (run.mjs `bound.iterators`)
 const iteratorBoundSeen = [];
-export const noteIteratorBound = (where, steps) => { if (broken('driven-iterator-same')) unreadableSeen.add('an iterator not done at the bound'); else iteratorBoundSeen.push({ where, steps }); };
+export const noteIteratorBound = (where, steps) => { unreadableSeen.add('an iterator not done at the bound'); iteratorBoundSeen.push({ where, steps }); };
 export const iteratorBounds = () => iteratorBoundSeen.slice();
 export const unreadableKinds = () => [...unreadableSeen].sort();
 const renderTotal = () => !broken('render-total');

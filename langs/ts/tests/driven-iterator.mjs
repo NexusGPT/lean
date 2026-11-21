@@ -1,7 +1,8 @@
-// Lane m-hard-ask-driven-iterator: an iterator lean steps is read by its steps; one not done when its steps end reads
-// the bounded same and the result keeps the bound (`bound.iterators`: how many runs were not done, the steps read,
-// where), and its reason says "same on the first N steps". Through exec/run.mjs (lane B, the pair's own call):
-//  - env_programs countTo (its drawn n go up to 2^53 - 1): PASS-bounded, bound.iterators with notDone > 0
+// Lane m-hard-ask-driven-iterator: an iterator lean steps (the unit's own result too) is read by its steps; one that ends
+// within them with every step equal reads same; one not done when its steps end asks (no same over what is unread),
+// and the result keeps why (`bound.iterators`: how many runs were not done, the steps read, where), its reason saying
+// "every step read was equal". Through exec/run.mjs (lane B, the pair's own call):
+//  - env_programs countTo (its drawn n go up to 2^53 - 1) and iterator_bounded_same long: ASK, bound.iterators kept
 //  - iterator_bounded_same short (ends within the steps): PASS-bounded, no bound.iterators
 //  - iterator_bounded_same differs (a step differs): WITNESS; held (never stepped by lean): ASK, the iterator mark
 // --break: the mechanism broken (the checks fail).
@@ -21,11 +22,11 @@ const run = (pair, unit) => {
   spawnSync(process.execPath, [path.join(here, '../exec/run.mjs'), '--parent', path.join(d, 'parent.ts'), '--candidate', path.join(d, 'candidate.ts'), '--unit', unit, '--n', '30', '--no-project', '--out', out], { env, encoding: 'utf8' });
   try { return JSON.parse(fs.readFileSync(out, 'utf8')); } catch { return {}; }
 };
-{
-  const r = run('env_programs', 'countTo'), it = r.bound?.iterators;
-  ok(r.verdict === 'PASS-bounded', `countTo: PASS-bounded (got ${r.verdict}: ${String(r.reason).slice(0, 120)})`);
-  ok(!!it && it.notDone > 0 && it.steps > 0 && Array.isArray(it.where) && it.where.length > 0, `countTo: bound.iterators keeps the bound (got ${JSON.stringify(it)})`);
-  ok(/same on the first \d+ steps/.test(String(r.reason)), `countTo: the reason names the steps read (got ${String(r.reason).slice(0, 160)})`);
+for (const [pair, unit] of [['env_programs', 'countTo'], ['iterator_bounded_same', 'long']]) {
+  const r = run(pair, unit), it = r.bound?.iterators;
+  ok(r.verdict === 'ASK' && (r.unreadable ?? []).includes('an iterator not done at the bound'), `${unit}: ASK on 'an iterator not done at the bound' (got ${r.verdict}: ${String(r.reason).slice(0, 120)})`);
+  ok(!!it && it.notDone > 0 && it.steps > 0 && Array.isArray(it.where) && it.where.length > 0, `${unit}: bound.iterators keeps the steps read (got ${JSON.stringify(it)})`);
+  ok(/every step read was equal \(the first \d+ steps/.test(String(r.reason)), `${unit}: the reason says the steps read were equal (got ${String(r.reason).slice(0, 200)})`);
 }
 {
   const r = run('iterator_bounded_same', 'short');
