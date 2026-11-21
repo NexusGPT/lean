@@ -1259,7 +1259,9 @@ async function prReportRun(opts) {
     runsDir: dir, cacheDir: path.resolve(opts.cacheDir ?? path.join(repoRunRoot(opts.repo), '.lean/cache')),
     scope: [...(opts.scope ?? [])], paths: undefined, selectedPaths, decidedFiles: [...fileDecided.keys()], decidedUnits, expectedLedgerId: ledger.id, _runDir: dir,
     // the whole-run budgets' group (ci/group-clock.mjs): this process's session or process group, and its start instant
-    _budget: { group: groupOf(), startedMs: Math.round(performance.timeOrigin) } };
+    // (lane m-hard-ask-declared-wait) LEAN_STALL_SECONDS, a test-only option: the supervisor's stall window (budget.stallSeconds,
+    // ci/supervise.mjs; STALL_S unset), so a test scales the window down (tests/declared-wait-pr.mjs)
+    _budget: { group: groupOf(), startedMs: Math.round(performance.timeOrigin), ...(Number(process.env.LEAN_STALL_SECONDS) > 0 ? { stallSeconds: Number(process.env.LEAN_STALL_SECONDS) } : {}) } };
   atomicJSON(path.join(dir, 'options.json'), workerOpts);
   const unitSeconds = Number(opts.unitSeconds ?? UNIT_SECONDS), dafnySeconds = Number(opts.dafnySeconds ?? 30);
   // the worker's deadline: wall time, or CPU time of the group under LEAN_BUDGET_CLOCK=cpu (ci/supervise.mjs, lane w9bk).
