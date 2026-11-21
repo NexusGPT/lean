@@ -1183,7 +1183,8 @@ export function replyChanges(env) {
 // the world's answer a kind meet sets (fake.mjs kindSet: `rec`, `items`; the menu's own values for the rest)
 // a record or a list the world now answers holds members its own run reads first (a kind test or an equality on an
 // element, the next conjunct of a filter): such a change is climbed once, whatever it reached, as an own-methods
-// instance is (searchInputs `climb`; REPEAT_CLIMBS bounds the idle ones)
+// instance is (searchInputs `climb`; REPEAT_CLIMBS bounds the idle ones). (lane m-hard-ask-kind-climb-once) once per start and
+// leaf (`once`, searchInputs climbedOnce): its run reads new places (the members), so REPEAT_CLIMBS never bounds it
 const KIND_CLIMBS = new Set(['object', 'list']);
 export const KIND_SETS = { object: 'rec', list: 'items', string: 'lit:"lean"', number: 'num:1', boolean: 'true', undefined: 'undefined' };
 export function meetPairOf(held, v) {
@@ -1315,7 +1316,7 @@ function worldMeetRead(leaves, meets, varied = new Set(), parsed = null) {
   // (lane m-hard-ask-next-gates) a parser's argument the world answered: the parser's text there
   if (!broken('parser-texts')) for (const m of meets) if (m.parse && typeof m.at === 'string' && varied.has(m.at)) for (const t of m.texts ?? [PARSERS[m.parse].text]) { const value = `lit:${JSON.stringify(t)}`; if (!out.some((c) => c.at[1] === m.at && c.value === value)) out.push({ at: ['world', m.at], op: 'world-kind', value, tier: MEET_TIER + 1, meet: true }); }
   // (lane m-hard-ask-typeof-kind) a read a kind test met: the world's answer there of the kind the test names
-  if (!broken('typeof-kind-meets')) for (const m of meets) if (m.kind && typeof m.at === 'string' && varied.has(m.at) && KIND_SETS[m.kind] !== undefined && !out.some((c) => c.at[1] === m.at && c.value === KIND_SETS[m.kind])) out.push({ at: ['world', m.at], op: 'world-kind', value: KIND_SETS[m.kind], tier: MEET_TIER + 1, meet: true, ...(KIND_CLIMBS.has(m.kind) ? { climb: true } : {}) });
+  if (!broken('typeof-kind-meets')) for (const m of meets) if (m.kind && typeof m.at === 'string' && varied.has(m.at) && KIND_SETS[m.kind] !== undefined && !out.some((c) => c.at[1] === m.at && c.value === KIND_SETS[m.kind])) out.push({ at: ['world', m.at], op: 'world-kind', value: KIND_SETS[m.kind], tier: MEET_TIER + 1, meet: true, ...(KIND_CLIMBS.has(m.kind) ? { climb: true, once: true } : {}) });
   const parsedAt = parsed?.keys?.length && parsed.strings?.length && !broken('hs-member-search-parsed-world') ? new Set(parsed.keys) : null;
   for (const { path: p, keys, value } of leaves) {
     const untyped = !keys.length && varied.has(p);
@@ -1348,7 +1349,7 @@ function worldListRead(lists, meets, pool, defs) {
     for (const v of vals) for (const n of [1, 2]) out.push({ at: ['world', p, ...keys], op: 'world', value: Array(n).fill(v), tier: MEET_TIER + 1, meet: true });
     // (lane m-hard-ask-typeof-kind) an empty list the untyped menu answered: one element that is an answer of the world
     // (fake.mjs kindSet `items`), so a test the unit makes of its elements (a kind test, a member read) is met in turn
-    if (!xs.length && any && !keys.length && !broken('typeof-kind-meets')) out.push({ at: ['world', p], op: 'world-kind', value: 'items', tier: MEET_TIER + 1, meet: true, climb: true });
+    if (!xs.length && any && !keys.length && !broken('typeof-kind-meets')) out.push({ at: ['world', p], op: 'world-kind', value: 'items', tier: MEET_TIER + 1, meet: true, climb: true, once: true });
   }
   return out;
 }
@@ -2370,6 +2371,11 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
   const hosts = (e) => !only || (proposing && proposed.some((p) => ranHunk(e, { proposal: p }))); // past every target, an entry no proposal's hunk ran is not opened
   const proposalKey = (c) => `${JSON.stringify(c.at)}|${c.op}|${broken('operand-boundary-draws') ? changeText(c) : changeTexts(c)}`; // (lane m-hard-survivors, design/operand-boundary-draws.md) a change that sets several places (`also`) is its own proposal on each set of places
   const spare = (o) => !o.c.proposal || (usedProposal.get(proposalKey(o.c)) ?? 0) < PROPOSAL_INPUTS;
+  // (lane m-hard-ask-kind-climb-once) the kind changes climbed, by start, leaf and value: a kind change to a record or a
+  // list reads new places on every run (its members), so the idle bound (REPEAT_CLIMBS) never stops its climbs, and a
+  // start's kind changes climbed in every order fill the stack above the other starts. Each is climbed once a start.
+  // LEAN_BREAK=kind-climb-once: every such climb is made, as before
+  const climbedOnce = new Set();
   const pick = (e) => { let fallback = null; for (const o of e.ops) { if (o.done || !spare(o) || (only && !o.c.proposal)) continue; if (!e.inert.has(o.leaf) || o.c.meet || o.c.unblock || o.c.proposal) return o; fallback ??= o; } return fallback; };
   // with onDiff (design/w9i-reach.md) a leaf found inert on one input is inert on every entry (inert: twice no probe
   // outcome that no input hit before), and when the top entry has live changes no more, the next entry down with a live
@@ -2411,7 +2417,8 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
     // statement runs inside one expression, and the next conjunct's meet is only in the kept run. At most NEW_READ_DEPTH
     // such keeps in a row from an entry. LEAN_BREAK=new-read-keep: none
     const newRead = !!r.newRead && !r.deeper && !o.c.climb && (e.reads ?? 0) < NEW_READ_DEPTH && !broken('new-read-keep');
-    if (!fresh.length && (o.c.unblock ? r.further : o.c.climb || (o.c.meet && (r.deeper || newRead))) && keep) { const idle = r.places && e.places && ![...r.places].some((p) => !e.places.has(p)) && !broken('m-reach-repeat') ? (e.idle ?? 0) + 1 : 0; if (idle <= REPEAT_CLIMBS) stack.push({ recipe, base: hitKey(r.hits), hits: new Set(r.hits), ops: null, root: e.root, idle, places: r.places, reads: (e.reads ?? 0) + (newRead && o.c.meet ? 1 : 0) }); continue; } // (lane hs-reach-joint) a change marked `climb` (an own-methods instance: its methods' answers are leaves its own run first consumed) is climbed once, whatever it reached; (lane w9bm) an unblock change that took the run further is climbed: the gates past the answer that stopped it come next; (lane hs-meet-callees) so is a meet change that ran more statements than its entry (a gate past which the run had thrown, met: what is past it comes next; never a meet that returns early)
+    const onceKey = o.c.once && !broken('kind-climb-once') ? `${e.root}|${JSON.stringify(o.c.at)}|${o.c.value}` : null, climbOnce = !onceKey || !climbedOnce.has(onceKey); // (lane m-hard-ask-kind-climb-once) a kind change is climbed once per start and leaf; past that it is tried, not climbed
+    if (!fresh.length && (o.c.unblock ? r.further : (o.c.climb && climbOnce) || (o.c.meet && (r.deeper || newRead))) && keep) { if (onceKey && o.c.climb) climbedOnce.add(onceKey); const idle = r.places && e.places && ![...r.places].some((p) => !e.places.has(p)) && !broken('m-reach-repeat') ? (e.idle ?? 0) + 1 : 0; if (idle <= REPEAT_CLIMBS) stack.push({ recipe, base: hitKey(r.hits), hits: new Set(r.hits), ops: null, root: e.root, idle, places: r.places, reads: (e.reads ?? 0) + (newRead && o.c.meet ? 1 : 0) }); continue; } // (lane hs-reach-joint) a change marked `climb` (an own-methods instance: its methods' answers are leaves its own run first consumed) is climbed once, whatever it reached; (lane w9bm) an unblock change that took the run further is climbed: the gates past the answer that stopped it come next; (lane hs-meet-callees) so is a meet change that ran more statements than its entry (a gate past which the run had thrown, met: what is past it comes next; never a meet that returns early)
     if (fresh.length) {
       fresh.forEach((h) => reached.add(h)); gainedAt = tried; if (resumed) resumed.gainedAt = tried; if (turn) { turn.tries = 0; turn.t0 = clock.spent(); } // a start that completes new targets keeps its turn
       kept.push({ recipe: recipeText(recipe), reached: fresh });
