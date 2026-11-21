@@ -59,8 +59,11 @@ export function testIntake() {
     // the two units a full run would check end the preview as a terminal row, `skipped:preview` (never a non-terminal `pending`)
     assert.equal(intake.filter((r) => r.coverage === 'skipped:preview').length, 3);
     // the removed unit names the deletion edits of the change ledger that route to it
-    const { editIds: goneEdits, ...goneRow } = intake.find((r) => r.file === 'gone.ts');
+    const { editIds: goneEdits, references: goneRefs, ...goneRow } = intake.find((r) => r.file === 'gone.ts');
     assert.ok(Array.isArray(goneEdits) && goneEdits.length > 0, 'the removed unit carries its edit identities');
+    // (be61f999c4, design/removed-references.md) a removed unit no comparison holds carries what names it on either side:
+    // here nothing does (no file of either side holds the word, no first place, no other file)
+    assert.deepEqual([goneRefs?.word, goneRefs?.counts, goneRefs?.first, goneRefs?.otherFiles], ['gone', { base: 0, head: 0 }, { base: null, head: null }, { base: [], head: [] }], `the removed unit's references: ${JSON.stringify(goneRefs).slice(0, 300)}`);
     assert.deepEqual(goneRow, { file: 'gone.ts', unit: 'gone', lines: [1, 1], coverage: 'removed', decision: 'removed', verdict: null, reason: 'present at the parent, absent at the head', advice: [] });
     assert.equal(fs.readFileSync(audit, 'utf8'), '', 'no lane process, sandbox, or secret read');
     assert.ok(!preview.stdout.includes('## Verdicts') && preview.stdout.includes('| coverage | decision | reason |'));
