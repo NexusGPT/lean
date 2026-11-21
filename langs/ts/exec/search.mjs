@@ -2430,7 +2430,12 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
     if (!o) { stack.pop(); continue; }
     o.done = true;
     if (o.c.proposal) { usedProposal.set(proposalKey(o.c), (usedProposal.get(proposalKey(o.c)) ?? 0) + 1); proposalsTried++; if (proposalRuns.length < 16) proposalRuns.push(`${e.recipe.from}:${[...e.recipe.changes, o.c].map(changeText).join(';')}`); }
-    if (idlePart('once') && !o.c.proposal && idleSeen.has(idleKey(o.c, e))) { idleSkipped++; continue; } // (m-hard-ask, idle-moves) this site and value was idle once already
+    // (m-merge-lean, design/idle-moves.md) an unblock change (a stopping answer set to a handle, a seeded fault taken back) is
+    // not skipped as idle once: the answer it sets is the one the entry's own earlier changes made the run reach, so from a
+    // deeper entry of the same start the same change goes further (a chain of calls, each past the last).
+    // LEAN_BREAK=idle-moves-once-unblock: unblock changes are skipped as any other, as on 5fbad880d2
+    const onceOff = (c) => !!c.unblock && !broken('idle-moves-once-unblock');
+    if (idlePart('once') && !o.c.proposal && !onceOff(o.c) && idleSeen.has(idleKey(o.c, e))) { idleSkipped++; continue; } // (m-hard-ask, idle-moves) this site and value was idle once already
     const recipe = extend(e.recipe, o.c);
     const key = recipeKey(recipe); if (seen.has(key)) continue; seen.add(key);
     const r = await run(recipe); tried++; if (turn) turn.tries++;
@@ -2449,7 +2454,7 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
     const newRead = !!r.newRead && !r.deeper && !o.c.climb && (e.reads ?? 0) < NEW_READ_DEPTH && !broken('new-read-keep');
     const onceKey = o.c.once && !broken('kind-climb-once') ? `${e.root}|${JSON.stringify(o.c.at)}|${o.c.value}` : null, climbOnce = !onceKey || !climbedOnce.has(onceKey); // (lane m-hard-ask-kind-climb-once) a kind change is climbed once per start and leaf; past that it is tried, not climbed
     const idle = idleOn && r.status === 'equal' && !fresh.length && !r.further && !r.newRead && !moved; // (m-hard-ask, idle-moves)
-    if (idle && !o.c.proposal) { idleSeen.add(idleKey(o.c, e)); idleTries++; }
+    if (idle && !o.c.proposal) { if (!onceOff(o.c)) idleSeen.add(idleKey(o.c, e)); idleTries++; }
     if (!(idle && idlePart('climb')) && !fresh.length && (o.c.unblock ? r.further : (o.c.climb && climbOnce) || (o.c.meet && (r.deeper || newRead))) && keep) { if (onceKey && o.c.climb) climbedOnce.add(onceKey); const idle = r.places && e.places && ![...r.places].some((p) => !e.places.has(p)) && !broken('m-reach-repeat') ? (e.idle ?? 0) + 1 : 0; if (idle <= REPEAT_CLIMBS) { const x = { recipe, base: hitKey(r.hits), hits: new Set(r.hits), ops: null, root: e.root, idle, places: r.places, reads: (e.reads ?? 0) + (newRead && o.c.meet ? 1 : 0) }; const below = idlePart('breadth') && !r.further && !r.newRead ? stack.findIndex((y) => !y.ops && !y.recipe.changes.length) : -1; if (below >= 0) stack.splice(below, 0, x); else stack.push(x); } /* (m-hard-ask, idle-moves) a climb waits below every start not opened yet */ continue; } // (lane hs-reach-joint) a change marked `climb` (an own-methods instance: its methods' answers are leaves its own run first consumed) is climbed once, whatever it reached; (lane w9bm) an unblock change that took the run further is climbed: the gates past the answer that stopped it come next; (lane hs-meet-callees) so is a meet change that ran more statements than its entry (a gate past which the run had thrown, met: what is past it comes next; never a meet that returns early)
     if (fresh.length) {
       fresh.forEach((h) => reached.add(h)); gainedAt = tried; if (resumed) resumed.gainedAt = tried; if (turn) { turn.tries = 0; turn.t0 = clock.spent(); } // a start that completes new targets keeps its turn

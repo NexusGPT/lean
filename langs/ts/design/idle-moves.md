@@ -19,6 +19,10 @@
   not opened yet. A climb with a new compared site, and an input that completes a new target, stay on top. Applied to
   every climb it brought the pair to 55 tries but raised the next-conjunct pairs' tries 2 to 14 times.
 - idle-moves-kinds: within a tier the kinds of change (each meet's operation, the kind meets, a plain value) take turns.
+- (m-merge-lean, candidate 34) idle-moves-once leaves the unblock changes out. The answer such a change sets is the one
+  the entry's own earlier changes made the run reach, so the same change from a deeper entry of one start goes further:
+  pair new_unit_test_unblock_reach, a chain of calls each past the last. The writer's test completed 2 of 4 statements with
+  the part on, and 4 of 4 with unblock changes left out. LEAN_BREAK=idle-moves-once-unblock: as on 5fbad880d2.
 - LEAN_BREAK=idle-moves: none of it, as before.
 
 ## Checks
