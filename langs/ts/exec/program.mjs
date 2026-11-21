@@ -7,7 +7,7 @@
 // command runs on both sides and compares the two observations, and the first failing program is shrunk to a minimal
 // one. The certificate carries the program, the seed and the replay path, and the replay is run once more before the
 // WITNESS is reported. A clean run states the program and command counts (bound.environmentPrograms); never a proof.
-import { Environment, render, renderStepped, noteUnreadable, BudgetError, promiseName, openEscapes, closeEscapes, undecidedDrives, isTimeout } from './fake.mjs';
+import { Environment, render, renderStepped, noteUnreadable, noteIteratorBound, BudgetError, promiseName, openEscapes, closeEscapes, undecidedDrives, isTimeout } from './fake.mjs';
 import { broken } from '../break.mjs';
 import { inputsFor } from './gen.mjs';
 import { ts, parseFile } from '../common.mjs';
@@ -69,7 +69,7 @@ export async function runEnvironmentPrograms({ files, roots, spec, seed, ms, rt,
         if (JSON.stringify(p.shown) !== JSON.stringify(c.shown)) throw new Divergence(`drain(${i}, ${k})`, p.shown, c.shown);
         done = !p.r || p.r.done === true;
       }
-      if (!done) noteUnreadable('an iterator not done at the bound');
+      if (!done) noteIteratorBound('an environment program', DRAIN_STEPS);
     }
   };
   const propertyWith = (replayPath) => fc.asyncProperty(fc.commands(arbs, replayPath ? { maxCommands, replayPath } : { maxCommands }), async (cmds) => { let real = null; await fc.asyncModelRun(async () => { const s = await setup(); real = s.real; return s; }, cmds); if (real && !broken('render-stepped')) await drainRetained(real); }); // (lane m-merge-lean-render-whole) a retained iterator no command ran to its end is read on (drainRetained)

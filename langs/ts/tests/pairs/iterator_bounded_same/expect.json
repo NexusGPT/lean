@@ -1,0 +1,9 @@
+{
+  "why": "(lane m-hard-ask-driven-iterator) An iterator lean steps is read by its steps. short's generator ends within the steps on both sides, every step equal: PASS-bounded, with no iterator bound kept. differs yields the first n squares against twice each index: a step differs within the bound, WITNESS. held hands a map's key iterator to a sink, never stepped by lean: render-total refuses a same over it (an iterator, reading it would advance it), ASK. On 3893b264cb short is ASK (the unit's returned generator was never stepped, so it was refused); under LEAN_BREAK=driven-iterator-same ASK again.",
+  "laneBOnly": true,
+  "scope": [],
+  "equal": {},
+  "b": { "short": "PASS-bounded", "differs": "WITNESS", "held": "ASK" },
+  "bUnder": { "LEAN_BREAK=driven-iterator-same": { "short": "ASK" } },
+  "break": [ { "mechanism": "driven-iterator-same", "b": { "short": "ASK" } } ]
+}
