@@ -5,6 +5,9 @@ import { programBuilt, namePromise, worldFunction } from '../fake.mjs';
 // a number in [0, 1) fixed by the seed and a tag: the same question has the same answer on both sides, in any order
 export const drawOf = (env, tag) => createHash('sha256').update(`${env.drawSeed ?? env.seed}:fake:${tag}`).digest().readUInt32BE(0) / 4294967296;
 // `n` bytes fixed by the seed and a tag
+// (design/witness-replay.md) a source of chance's tag: as it is, or moved for the replay whose clock and random streams
+// are moved (env.replaySalt, set only there), so its draws come from another stream on both sides alike
+export const chanceTag = (env, tag) => (env && env.replaySalt ? `moved:${env.replaySalt}:${tag}` : tag);
 export function bytesOf(env, tag, n) {
   const out = Buffer.alloc(n); let filled = 0, block = 0;
   while (filled < n) { const h = createHash('sha256').update(`${env.drawSeed ?? env.seed}:fake:${tag}:${block++}`).digest(); filled += h.copy(out, filled, 0, Math.min(h.length, n - filled)); }
