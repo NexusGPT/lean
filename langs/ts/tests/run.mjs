@@ -881,6 +881,10 @@ async function adviceLabels(add) {
     // column, the reference test; with its mechanism removed (--break, LEAN_BREAK=opaque-drop-read) the test must go red
     ['opaque-unit', scriptRow('runtime', 'opaque-unit', 'the opaque step helper', [path.join(here, 'opaque-unit.mjs')], lastLine)],
     ['opaque-unit-break', async (R, add) => { const r = await R.run('node', [path.join(here, 'opaque-unit.mjs'), '--break']); add('runtime', 'opaque-unit --break', 'red without the mechanism', r.status !== 0, (r.stdout + r.stderr).trim().split('\n')[0]); }],
+    // the count of tool names in lean's own source (tests/toolcount.mjs: the ratchet on toolcount-ceilings.json and
+    // toolcount-declared.json), run by no row before 21 Nov; with its counter off (--break, LEAN_BREAK=toolcount) it must go red
+    ['toolcount', scriptRow('runtime', 'toolcount', 'no tool count passes its ceiling unless declared', [path.join(here, 'toolcount.mjs')], lastLine)],
+    ['toolcount-break', async (R, add) => { const r = await R.run('node', [path.join(here, 'toolcount.mjs'), '--break']); add('runtime', 'toolcount --break', 'red without the counter', r.status !== 0, (r.stdout + r.stderr).trim().split('\n').pop()); }],
     ['render-handed', scriptRow('runtime', 'render-handed', 'world writes to handed objects in the purity check', [path.join(here, 'render-handed.mjs')], lastLine)],
     // lean's own reading of a live value is no request of the unit's (design/w9g34-search-reads.md); red with the mechanism off
     ['w9g34-search-reads', scriptRow('runtime', 'w9g34-search-reads', "the search's reading of a draw leaves no request, no answer and no fault", [path.join(here, 'w9g34-search-reads.mjs')], lastLine)],
