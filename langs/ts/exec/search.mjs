@@ -287,8 +287,14 @@ export function unitBranches(sf, unit, table, changed, reach = [], guards = fals
     if (!inUnit(e.start, e.end)) continue;
     const own = touches(e.cond, changed);
     if (own && e.mode !== 'enter') owned.push(e.k);
-    for (const [o, arms] of Object.entries(e.arms)) { if (own || arms.some((r) => touches(r, changed))) targets.push(`${e.k}${o}`); const hit = arms.find((r) => touches(r, changed)); if (hit) { let L = hit[0]; while (L <= hit[1] && !changed.has(L)) L++; armTargets.push([`${e.k}${o}`, L]); } }
+    for (const [o, arms] of Object.entries(e.arms)) { if (own || arms.some((r) => touches(r, changed))) targets.push(`${e.k}${o}`); const hit = arms.find((r) => touches(r, changed)); if (hit) { let L = hit[0]; while (L <= hit[1] && !changed.has(L)) L++; armTargets.push([`${e.k}${o}`, L, hit]); } }
   }
+  // (lane m-hard-ask-flow-file-level) a changed line is reached through the innermost arm that holds it: an outer outcome
+  // whose arm holds a nested condition before the line (`if (tier) { if (vip) { ...changed } }`) does not run it, so a
+  // draw that took the outer outcome alone is no draw that completed it (design/w9i-reach.md rule 6, pair reach_lead).
+  // LEAN_BREAK=arm-innermost: every arm that holds the line, as before
+  if (!broken('arm-innermost')) { const inner = armTargets.filter(([, L, r]) => !armTargets.some(([, M, q]) => M === L && q !== r && q[0] >= r[0] && q[1] <= r[1] && (q[1] - q[0]) < (r[1] - r[0]))); armTargets.length = 0; armTargets.push(...inner); }
+  for (const x of armTargets) x.length = 2;
   if (guards) { // the conditions inside a target's condition (an operand of its && or ||, a ?? in it) are targets too: the steps toward it (design/w9i-reach.md)
     const conds = table.filter((e) => targets.some((t) => t.startsWith(`${e.k}`) && Number(t.slice(0, -1)) === e.k)).map((e) => [e.cs, e.ce]);
     for (const e of table) if (inUnit(e.start, e.end) && conds.some(([a, b]) => e.start >= a && e.end <= b)) for (const o of Object.keys(e.arms)) if (!targets.includes(`${e.k}${o}`)) targets.push(`${e.k}${o}`);
