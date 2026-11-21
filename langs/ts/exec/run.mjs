@@ -2725,6 +2725,19 @@ export function absentOutsideReads() {
 // the sandbox of one run under the project's list (sandbox-list.mjs, design/sandbox-allow-list.md): today's reads and
 // writes less what the list refuses, plus what it allows; a program only when the list allows one (the permission model's
 // switch is all or nothing, so the names are held in the child by guardSpawn). The default list leaves the flags as they were
+// (design/witness-replay.md) a search or world witness's recipe as data: the change objects and the world's answers,
+// kept when every value is plain data and the whole is at most RECIPE_BYTES (the stored text of the 447's search
+// witnesses: median 109 bytes, the largest 4,059); else the reason it is not kept
+export const RECIPE_BYTES = 4096;
+export function recipeDataOf(recipe, world) {
+  let why = null;
+  const plain = (v, depth = 0) => { if (why) return; if (depth > 40) { why = 'nested deeper than 40'; return; } if (v === undefined) { why = 'an undefined value'; return; } if (v === null || ['string', 'boolean'].includes(typeof v)) return; if (typeof v === 'number') { if (!Number.isFinite(v)) why = 'a number JSON cannot hold'; return; } if (typeof v !== 'object') { why = `a ${typeof v} value`; return; } if (v.__isFake) { why = 'a fake of the world'; return; } if (Object.getPrototypeOf(v) !== Object.prototype && !Array.isArray(v)) { why = 'an object that is not plain'; return; } for (const x of Object.values(v)) plain(x, depth + 1); };
+  const data = { recipe: { from: recipe?.from, changes: recipe?.changes ?? [] }, world: world ?? null };
+  plain(data);
+  if (why) return { omitted: `the recipe holds ${why}` };
+  const bytes = JSON.stringify(data).length;
+  return bytes > RECIPE_BYTES ? { omitted: `the recipe as data is ${bytes} bytes, over the bound of ${RECIPE_BYTES}` } : data;
+}
 export function workerSandbox(opts) {
   const loaded = opts.sandboxList ?? currentSandboxList();
   const cases = process.env.LEAN_LIBRARY_CASES ? path.resolve(process.env.LEAN_LIBRARY_CASES) : null;
@@ -3794,11 +3807,26 @@ async function runPairOnce(opts) {
   const observeSide = async (sides, name) => { crumb.side = name; tellCrumb(); captureActive(sides[name].env, true); try { return await observe(sides[name], spec, sides[name].inputs, ms); } finally { captureActive(sides[name].env, false); } }; // the side being observed joins the breadcrumb
   const observeBoth = (sides, record) => (record ? recording(records, async () => [await observeSide(sides, 'parent'), await observeSide(sides, 'candidate')]) : (async () => [await observeSide(sides, 'parent'), await observeSide(sides, 'candidate')])());
   // (design/witness-replay.md) one recorded drawn input on both versions, once: no draw, no search, no record
-  if (opts.replay && Number.isInteger(opts.replay.input)) {
-    const i = opts.replay.input; harnessAsk = null;
-    const sides = await mountSides(i);
+  if (opts.replay && Array.isArray(opts.replay.program)) { // (design/witness-replay.md) one recorded program, both versions, once
+    let pr; try { const { runPrograms } = await import("./programs.mjs"); pr = await runPrograms({ files: { parent, candidate }, roots, spec, seed, ms, project, recordHead: opts.recordHead, rt: { sandbox, observe, guardedCall, firstDifference }, replay: { program: opts.replay.program, vary: !!opts.replay.vary } }); } catch (e) { return { verdict: 'REPLAY', unit, replay: { harness: `the program's replay threw: ${String(e?.message ?? e).slice(0, 200)}` } }; }
+    const x = pr?.replayed; if (!x) return { verdict: 'REPLAY', unit, replay: { harness: 'the unit runs no program (no class, or no method on both sides)' } };
+    if (x.harness) return { verdict: 'REPLAY', unit, replay: { harness: String(x.harness).slice(0, 300) } };
+    const args = (x.steps ?? []).map((c) => c.args);
+    if (x.agreed) return { verdict: 'REPLAY', unit, replay: { args, parent: { agreed: true }, candidate: { agreed: true }, harness: null, differences: [] } };
+    const rw = { parent: x.parent, candidate: x.candidate, where: { ...(x.where ?? {}), command: x.diverged, method: x.steps?.[x.diverged]?.method } };
+    observedSides(rw); // its sides, as every witness's where gets them
+    return { verdict: 'REPLAY', unit, replay: { args, parent: x.parent, candidate: x.candidate, harness: null, differences: fieldDifferences(x.parent, x.candidate), ...(opts.replay.field ? { atField: rw.where } : {}) } };
+  }
+  if (opts.replay && (Number.isInteger(opts.replay.input) || opts.replay.recipe)) {
+    const rr = opts.replay.recipe ?? null, i = rr ? rr.from : opts.replay.input; harnessAsk = null;
+    const sides = rr ? await mountSides(i, rr, opts.replay.world ?? null) : await mountSides(i);
     if (harnessAsk) return { verdict: 'REPLAY', unit, replay: { input: i, harness: String(harnessAsk).slice(0, 300) } };
     const [oP, oC] = await observeBoth(sides, false);
+    // a recipe whose world change names a place this replay never asked (on either side) no longer applies to it
+    if (rr) { const asked = (s) => new Set([...s.env.cache.keys(), ...s.env.answered.map((x) => x.path)]), ap = asked(sides.parent), ac = asked(sides.candidate);
+      const places = [...(rr.changes ?? []).filter((c) => (c.op === 'world' || c.op === 'world-kind') && Array.isArray(c.at)).map((c) => String(c.at[1])), ...((opts.replay.world ?? []).map((x) => String(x[0])))];
+      const never = places.filter((q) => !ap.has(q) && !ac.has(q));
+      if (never.length) return { verdict: 'REPLAY', unit, replay: { input: i, harness: `the recipe's world change at ${never[0]} was never asked on this replay: the recipe no longer applies` } }; }
     return { verdict: 'REPLAY', unit, replay: { input: i, args: sides.parent.drawn, parent: oP, candidate: oC, harness: harnessAsk ? String(harnessAsk).slice(0, 300) : (oP.harness || oC.harness ? `${oP.harness ? 'parent ' + oP.harness : 'candidate ' + oC.harness}` : null), differences: fieldDifferences(oP, oC), ...(opts.replay.field ? { atField: (() => { const rw = { parent: oP, candidate: oC, where: firstDifference(oP, oC, opts.replay.field) }; if (rw.where) observedSides(rw); return rw.where; })() } : {}) /* the difference at that field with its sides, as every witness gets them (observedSides) */ } };
   }
   // retained state: for a class unit, programs of method calls on one constructed instance per side run first (programs.mjs); a divergence in a program that calls this unit is its WITNESS, one elsewhere rides in the certificate for the unit it names
@@ -3923,7 +3951,7 @@ async function runPairOnce(opts) {
     const changes = async (recipe) => { const sides = await mountSides(recipe.from, recipe); if (harnessAsk) { harnessAsk = null; return null; } const mt = meetsBy.get(meetKey(recipe)), bl = blockBy.get(meetKey(recipe)), ls = listsBy.get(meetKey(recipe)); const out = [...unblockChanges(bl?.answered ?? [], !!bl?.threw, bl?.deref ?? null), ...ownDerefChanges(bl?.ownNull), ...guardOffChanges(sPlan.guardsOff, bl?.hits, !!bl?.threw, spec.params, spec.defs ?? {}), ...classChanges(bl?.answered ?? [], sPlan.literals.near?.classes), ...conversionChanges(bl?.answered ?? [], sPlan.conversions), ...shapeRepairChanges(sides.parent.inputs, bl?.shape ?? null), ...(mt?.absent ?? []), ...(mt?.world ?? []), ...classMeetChanges(mt?.pairs ?? []), ...(ls ? worldListChanges(ls, mt?.pairs ?? [], metPool, spec.defs ?? {}) : []), ...changesOf(sides.parent.inputs, spec.params, spec.defs, sPlan.literals, { aware: !/\bvalues\b/.test(process.env.LEAN_SEARCH_BREAK ?? ''), lists: reach, meets: mt?.pairs ?? null, grows: mt?.grows ?? null, handles: true, reads: readsBy.get(meetKey(recipe)) ?? null })]; return out; }; // (lane w9bm) a recipe's meets first: the world changes, then each input leaf's // LEAN_SEARCH_BREAK: tests/search-inputs.mjs --break removes a mechanism (values: the literal and boundary values; keep: the kept inputs)
     const onDiff = reach ? async (r, recipe) => { // a divergence the search found: a site per differing field, as a draw's (keepDifference)
       const base = { input: { source: 'search', ...recipeText(recipe) }, ...drawnOf(r.sides), parent: r.oP, candidate: r.oC, source: 'search', replayed: true, reached: reachedOf(r.hits) };
-      replayOf.set(JSON.stringify(base.input), { recipe, world: null });
+      replayOf.set(JSON.stringify(base.input), { recipe, world: null }); if (!broken('witness-recipe-data')) base.recipeData = recipeDataOf(recipe, null);
       if (base.record) base.record.search = recipeText(recipe); // the record's input is draw `from` with these changes, not the plain draw
       const wheres = fieldDifferences(r.oP, r.oC), at = await attributionFor(r.sides, { i: recipe.from, recipe, oC: r.oC }, wheres);
       if (wheres.some((where, j) => keepSite(at({ ...base, where: { ...where, source: 'search' } }), j > 0))) { extra.full = true; return true; }
@@ -3945,7 +3973,7 @@ async function runPairOnce(opts) {
       if (witness) {
         const w = { input: { source: 'search', ...recipeText(recipe) }, ...drawnOf(witness.sides), parent: witness.oP, candidate: witness.oC, where: { ...firstDifference(witness.oP, witness.oC), source: 'search' }, source: 'search', replayed: true };
         if (w.record) w.record.search = recipeText(recipe); // the record's input is draw `from` with these changes, not the plain draw
-        replayOf.set(JSON.stringify(w.input), { recipe, world: null });
+        replayOf.set(JSON.stringify(w.input), { recipe, world: null }); if (!broken('witness-recipe-data')) w.recipeData = recipeDataOf(recipe, null);
         diffs.push((await attributionFor(witness.sides, { i: recipe.from, recipe, oC: witness.oC }, [w.where]))(w));
       }
     };
@@ -3993,7 +4021,7 @@ async function runPairOnce(opts) {
     const onDiff = goalHunks ? async (r, recipe, world) => { // a divergence past a witness: a site per differing field, as a draw's; it ends the search when a goal hunk is witnessed and no goal is left, or when the run holds enough sites
       // only a difference at a goal hunk is a site to hold here: a hunk with a witness has it, and its further sites would
       // spend the sites' cap (WITNESS_SITES) the search past a witness must not end on
-      const base = witnessOf(r, recipe, world); replayOf.set(JSON.stringify(base.input), { recipe, world }); const wheres = fieldDifferences(r.oP, r.oC), at = await attributionFor(r.sides, { i: recipe.from, recipe, world, oC: r.oC }, wheres);
+      const base = witnessOf(r, recipe, world); replayOf.set(JSON.stringify(base.input), { recipe, world }); if (!broken('witness-recipe-data')) base.recipeData = recipeDataOf(recipe, world); const wheres = fieldDifferences(r.oP, r.oC), at = await attributionFor(r.sides, { i: recipe.from, recipe, world, oC: r.oC }, wheres);
       const marked = wheres.map((where) => at({ ...base, where: { ...where, source: 'world' } })), goal = marked.filter((w) => goalHunks.has(w.where.hunk?.id));
       if (goal.some((w, j) => keepSite(w, j > 0))) { extra.full = true; return true; }
       for (const h of witnessedHunks()) goalHunks.delete(h);
@@ -4003,7 +4031,7 @@ async function runPairOnce(opts) {
     const { witness, recipe, world, ...rest } = r;
     worldSummary = { ...rest, unconfirmed, values: wPlan.values, ...(goalHunks ? { goals: hunks.length - witnessedHunks().size } : {}) };
     if (witness && !onDiff) { // with onDiff the divergence was kept there
-      const w = witnessOf(witness, recipe, world); w.where = { ...firstDifference(witness.oP, witness.oC), source: 'world' }; replayOf.set(JSON.stringify(w.input), { recipe, world });
+      const w = witnessOf(witness, recipe, world); w.where = { ...firstDifference(witness.oP, witness.oC), source: 'world' }; replayOf.set(JSON.stringify(w.input), { recipe, world }); if (!broken('witness-recipe-data')) w.recipeData = recipeDataOf(recipe, world);
       diffs.push((await attributionFor(witness.sides, { i: recipe.from, recipe, world, oC: witness.oC }, [w.where]))(w));
     }
   }
@@ -4238,7 +4266,7 @@ async function runPairOnce(opts) {
     if (programRun.verdict === 'WITNESS') {
       const mine = programRun.program.some((c) => c.method === member);
       bound.programs.divergence = { method: programRun.divergence.method, commands: programRun.program.length, program: programRun.program, mine };
-      if (mine) return { verdict: 'WITNESS', unit, witnesses: [{ ...(programRun.control ? { control: programRun.control } : {}), record: programRun.record, input: `program ${programRun.programIndex}`, program: programRun.program, args: programRun.program.map((c) => c.args), parent: programRun.divergence.parent, candidate: programRun.divergence.candidate, where: { ...programRun.divergence.where, command: programRun.divergence.command, method: programRun.divergence.method } }, ...diffs], bound, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } };
+      if (mine) return { verdict: 'WITNESS', unit, witnesses: [{ ...(programRun.control ? { control: programRun.control } : {}), record: programRun.record, input: `program ${programRun.programIndex}`, program: programRun.program, ...(programRun.programData ? { programData: programRun.programData } : {}), args: programRun.program.map((c) => c.args), parent: programRun.divergence.parent, candidate: programRun.divergence.candidate, where: { ...programRun.divergence.where, command: programRun.divergence.command, method: programRun.divergence.method } }, ...diffs], bound, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } };
     }
   }
   // races (design/schedules.md): an async unit called twice, the second call arriving while the first is pending, every

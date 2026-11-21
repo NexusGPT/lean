@@ -18,7 +18,7 @@ import { broken } from '../break.mjs';
 // Past its share the stage stops between commands (or between the commands' specs it reads first, one per method of
 // the class: a class of a hundred handlers spends minutes there), PASS-bounded with the programs and commands it ran and
 // the share named (stop); the draws then run. LEAN_BREAK=programs-share: no share, the stage runs to its own end.
-export async function runPrograms({ files, roots, spec, seed, ms, rt, project, recordHead, programs = 12, maxLen = 5, maxCpuMs = Infinity, cpuMs = () => { const c = process.cpuUsage(); return (c.user + c.system) / 1000; } }) {
+export async function runPrograms({ files, roots, spec, seed, ms, rt, project, recordHead, programs = 12, maxLen = 5, maxCpuMs = Infinity, replay = null, cpuMs = () => { const c = process.cpuUsage(); return (c.user + c.system) / 1000; } }) {
   const cpu0 = cpuMs(), spent = () => cpuMs() - cpu0;
   const share = `the stage's share of the unit's CPU bound, ${Math.round(maxCpuMs / 1000)} s, was spent`;
   const className = spec.className;
@@ -52,6 +52,7 @@ export async function runPrograms({ files, roots, spec, seed, ms, rt, project, r
     const sides = {}, seen = { parent: [], candidate: [] }; // seen: each side's observations, command by command (the witness control)
     for (const name of ['parent', 'candidate']) {
       const env = new Environment(seed * 7919 + 4242); env.shapes = spec;
+      if (replay?.vary) { env.replaySalt = 0x2d1f5a5a; env.replayRng = makeRng(((seed * 7919 + 4242) ^ 0x2d1f5a5a) >>> 0); } // (design/witness-replay.md) the replay's clock and Math.random moved
       if (program.some((c) => c.later)) env.quietFaults = true; // (lane hs-state) a later step reads what a completed unit left: no seeded fault ends the unit early (the drawn programs and the draws keep theirs)
       let exportsObj;
       try { exportsObj = rt.sandbox(env, roots[name]).load(files[name]); } catch (e) { return { harness: `${name}: load failed: ${String(e && e.message).slice(0, 160)}` }; }
@@ -93,6 +94,14 @@ export async function runPrograms({ files, roots, spec, seed, ms, rt, project, r
     return { steps, record: witnessRecord({ seed, leanHead: recordHead ?? 'unknown', input: null, sides, invocation: { kind: 'program', className } }) };
   };
   let commands = 0, ran = 0;
+  // (design/witness-replay.md) the replay of one recorded program: run once on fresh instances of both versions, no draw,
+  // no shrink, no control; its diverging command's two observations, or its steps when the two runs agree
+  if (replay && Array.isArray(replay.program)) {
+    { const k = replay.program.findIndex((c) => !c || typeof c.method !== 'string' || !cmds.includes(c.method)); if (k >= 0) return { replayed: { harness: `command ${k} of the recorded program names ${String(replay.program[k]?.method)}, which is no command of the class on both sides: the program no longer applies` } }; }
+    const r = await run(replay.program.map((c) => ({ ...c })));
+    if (r.harness || r.cut || r.built) return { replayed: { harness: r.harness ?? (r.cut ? 'the stage share was spent' : 'the two constructions build different instances') } };
+    return { replayed: r.diverged === undefined ? { steps: r.steps, agreed: true } : { steps: r.steps, diverged: r.diverged, parent: r.parent, candidate: r.candidate, where: r.where } };
+  }
   // (lane hs-state) the later steps: after the drawn programs, which end at the unit, one program per later step of
   // the unit's state, [unit, reader] (laterSteps): what the unit left in a field (a stored deferred it settles later, a
   // record a later method looks up) shows only when a method that reads it runs after it, handed the key the unit
@@ -123,7 +132,7 @@ export async function runPrograms({ files, roots, spec, seed, ms, rt, project, r
         control = { state: 'clean' };
       }
     } // greedy deletion: a command whose removal keeps a divergence was not needed
-    return { verdict: 'WITNESS', ...(control ? { control } : {}), record: last.record, program: last.steps, divergence: { command: last.diverged, method: last.steps[last.diverged].method, where: last.where, parent: last.parent, candidate: last.candidate }, seed, programIndex: p, programs: ran, commands, methods: cmds, ...(p >= programs ? { laterStep: true } : {}) };
+    return { verdict: 'WITNESS', ...(control ? { control } : {}), record: last.record, ...(broken('witness-recipe-data') ? {} : { programData: program.map((c) => ({ ...c })) }), program: last.steps, divergence: { command: last.diverged, method: last.steps[last.diverged].method, where: last.where, parent: last.parent, candidate: last.candidate }, seed, programIndex: p, programs: ran, commands, methods: cmds, ...(p >= programs ? { laterStep: true } : {}) };
   }
   return { verdict: 'PASS-bounded', programs: ran, commands, methods: cmds, ...(later.length ? { later: later.length } : {}) };
 }

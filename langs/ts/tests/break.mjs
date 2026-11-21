@@ -1093,6 +1093,7 @@ export const MECHANISMS = {
   'kill-at': 'pr.mjs --kill-at: the worker deadline ignores the caller\'s kill, so a run killed in its intake writes no report and no row (lane m-built-output, design/built-output.md; tests/built-output.mjs)',
   'intake-named': 'pr.mjs noteProgress, ci/supervise.mjs reconcileTasks: the rows of a stopped run do not name the phase and the file the worker was reading (lane m-built-output, design/built-output.md; tests/built-output.mjs)',
   'clock-cuts': 'exec/run.mjs and pr.mjs: no record of the inputs a clock cut (bound.clockCuts and the row key clockCuts), as at 97c1a9fb3e (design/clock-cuts.md)',
+  'witness-recipe-data': 'exec/run.mjs: a search or world witness keeps no recipeData (its recipe as data), as at 43a6834feb (design/witness-replay.md)',
   'drawn-apart': 'pr.mjs save: a WITNESS or PASS-bounded row whose parent ran on its own draw for a parameter (gen.mjs signatureMap drawn) stands as lane B gave it, and the witness keeps no parentArgs (run.mjs), as at b1a7dea8b7 (design/drawn-apart.md)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
