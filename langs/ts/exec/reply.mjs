@@ -10,7 +10,7 @@
 import { broken } from '../break.mjs';
 
 const tooLong = (e) => e instanceof RangeError && /string length/i.test(String(e.message));
-export const witnessForm = (w) => (w && typeof w === 'object' ? { input: w.input, args: w.args, where: w.where, ...(w.through ? { through: w.through } : {}), ...(Array.isArray(w.patch) ? { patch: w.patch, patchSummary: w.patchSummary } : {}) } : w);
+export const witnessForm = (w) => (w && typeof w === 'object' ? { input: w.input, args: w.args, where: w.where, ...(w.recipeData ? { recipeData: w.recipeData } : {}), ...(w.programData ? { programData: w.programData } : {}), ...(w.through ? { through: w.through } : {}), ...(Array.isArray(w.patch) ? { patch: w.patch, patchSummary: w.patchSummary } : {}) } : w);
 export function formsPastFirst(result) {
   if (!Array.isArray(result?.witnesses) || result.witnesses.length < 2) return null;
   const n = result.witnesses.length - 1;

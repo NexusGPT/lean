@@ -18,7 +18,7 @@ process.once('message', async (m) => {
     const c0 = cpu(), r0 = programReadings.cpuMs, w0 = Date.now();
     let line;
     try {
-      const once = async (vary, field) => runPair({ inProcess: true, recordHead: 'replay', parent: it.parent, candidate: it.candidate, unit: it.unit, seed: it.seed, n: it.n, ms: it.ms, project: it.project, replay: { input: it.witness?.input, vary, ...(field ? { field } : {}) } });
+      const once = async (vary, field, rd) => runPair({ inProcess: true, recordHead: 'replay', parent: it.parent, candidate: it.candidate, unit: it.unit, seed: it.seed, n: it.n, ms: it.ms, project: it.project, replay: { input: it.witness?.input, vary, ...(field ? { field } : {}), ...(rd ?? {}) } });
       line = await judgeWitness({ unit: it.unit, w: it.witness, once });
     } catch (e) { line = { result: 'cannot be replayed', why: `the replay threw: ${String(e?.message ?? e).slice(0, 300)}` }; }
     process.send({ item: it.k, line: { ...line, cpuSeconds: Math.round((cpu() - c0) * 100) / 100, readingSeconds: Math.round(programReadings.cpuMs - r0) / 1000, wallSeconds: Math.round((Date.now() - w0) / 10) / 100 } });

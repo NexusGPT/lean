@@ -30,7 +30,7 @@ const unitSeconds = opt('--unit-seconds', undefined);
 const ticks = () => { try { const f = fs.readFileSync('/proc/self/stat', 'utf8').split(') ')[1].split(' '); return (Number(f[13]) + Number(f[14]) + Number(f[11]) + Number(f[12])) / 100; } catch { return null; } }; // own and waited-for children's CPU seconds (Linux)
 const t0 = ticks(), w0 = Date.now();
 try {
-  const once = async (vary, field) => runPair({ parent: path.resolve(parent), candidate: path.resolve(candidate), unit, seed, n, ms, project, ...(unitSeconds ? { unitSeconds } : {}), replay: { input: w.input, vary, ...(field ? { field } : {}) } });
+  const once = async (vary, field, rd) => runPair({ parent: path.resolve(parent), candidate: path.resolve(candidate), unit, seed, n, ms, project, ...(unitSeconds ? { unitSeconds } : {}), replay: { input: w.input, vary, ...(field ? { field } : {}), ...(rd ?? {}) } });
   const { result, why, ...extra } = await judgeWitness({ unit, w, once });
   const t1 = ticks();
   console.log(JSON.stringify({ unit, input: w?.input ?? null, result, why, seed, n, ...extra, cpuSeconds: t0 === null || t1 === null ? null : Math.round((t1 - t0) * 100) / 100, wallSeconds: Math.round((Date.now() - w0) / 10) / 100 }));
