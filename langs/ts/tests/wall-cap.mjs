@@ -84,8 +84,10 @@ fi
 if [ "$1" = "--version" ]; then echo "4.0.0-fake"; fi
 exit 0
 `, { mode: 0o700 });
-fs.writeFileSync(path.join(dir, 'parent.ts'), 'export function flip(b: boolean): boolean { return !b; }\n');
-fs.writeFileSync(path.join(dir, 'candidate.ts'), 'export function flip(b: boolean): boolean { return b ? false : true; }\n');
+// (the lead's word, 21 Nov) a unit local congruence cannot prove (a loop against another loop), so lane A reaches the prover
+// and the 2 s cap ends it; `!b` against `b ? false : true` is proved by local congruence before any prover runs
+fs.writeFileSync(path.join(dir, 'parent.ts'), 'export function flip(n: number): number { let s = 0; for (let i = 0; i < n; i++) { s = s + 2; } return s; }\n');
+fs.writeFileSync(path.join(dir, 'candidate.ts'), 'export function flip(n: number): number { let s = 0; let i = 0; while (i < n) { s = s + 2; i = i + 1; } return s; }\n');
 const out = path.join(dir, 'check.json');
 const checkMjs = path.join(path.dirname(fileURLToPath(import.meta.url)), '../check.mjs');
 let seen = null; // when the fake's pids appeared: the cap fires 2 s after

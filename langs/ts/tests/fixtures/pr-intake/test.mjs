@@ -25,13 +25,16 @@ export function testIntake() {
     const want = {
       // non-unit edits come from the change ledger: artifact rows by kind or class, unassigned rows by named reason
       '.env': 'artifact:secret-path', 'image.bin': 'artifact:binary', 'inside.ts': 'checked',
-      'loader.ts': 'failed:loader', 'plain.js': 'refused:untyped-js', 'refused.ts': 'refused:dynamic-eval', // code built from a string at run time: outside every static reading, so the fixture's refusal does not move as lean reads more (it was `var`, read since lane w9cn2)
+      'loader.ts': 'checked', 'plain.js': 'refused:untyped-js', 'refused.ts': 'refused:dynamic-eval', // code built from a string at run time: outside every static reading, so the fixture's refusal does not move as lean reads more (it was `var`, read since lane w9cn2)
       'gone.ts': 'removed', 'added.ts': 'checked',
     };
     console.log('JSON rows: ' + JSON.stringify(rows.map(({ file, unit, coverage }) => ({ file, unit, coverage }))));
     assert.equal(rows.length, 8, 'every changed fixture unit has a row, including .env, the deleted gone.ts and the added added.ts');
     assert.deepEqual(Object.fromEntries(rows.map((r) => [r.file, r.coverage])), want);
-    assert.equal(new Set(rows.map((r) => r.coverage)).size, 7); // added.ts and inside.ts are both checked
+    assert.equal(new Set(rows.map((r) => r.coverage)).size, 6); // added.ts, inside.ts and loader.ts are checked
+    // (the lead's word, 21 Nov) loader.ts's module throws at evaluation (JSON.parse of an invalid text) and lane B still
+    // runs its unit on both sides: its change (x + 1 to x + 2) is a witness, where the row once read failed:loader
+    { const loader = rows.find((r) => r.file === 'loader.ts'); assert.deepEqual([loader.unit, loader.verdict, loader.coverage], ['loader', 'WITNESS', 'checked']); }
     // a file the parent does not have: its top-level statements are its module unit's (common.mjs MODULE_UNIT), never an
     // unassigned row; lane B evaluates it alone, as a function the parent does not hold is run: NEW, no equality claim
     const added = rows.find((r) => r.file === 'added.ts');

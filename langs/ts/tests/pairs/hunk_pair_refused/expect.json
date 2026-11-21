@@ -1,12 +1,12 @@
 {
- "why": "Lane hs-hunk-witness (design/hs-hunk-witness.md). hunk_pair_masked's two hunks (the price at line 8, the bulk fee's bound at line 13, both flowing into the returned total) in a unit the lint refuses (`this: unknown` in a free function, rule this-param): pr.mjs runs its lane B in the refused branch (runPair, coverage refused:this-param), the branch svelte#17728~h1's unit takes. The hunk pass holds that row too: the fee's hunk pair witnesses an order of ten at hunk 13. Before the fix of the same lane only the checked branch was held and this row had no hunk-pair witness (measured: bench run fb-hs-hunk-witness-cb8e71419f-222113, 17728's row refused:this with no pair). LEAN_BREAK=hs-hunk-witness: pairHunks [] (red).",
+ "why": "Lane hs-hunk-witness (design/hs-hunk-witness.md). hunk_pair_masked's two hunks (the price at line 8, the bulk fee's bound at line 13, both flowing into the returned total) in a unit the lint refuses (`this: unknown` in a free function, rule this-param): pr.mjs runs its lane B in the refused branch (runPair, coverage refused:this-param), the branch svelte#17728~h1's unit takes. The hunk pass holds that row too: the fee's hunk pair witnesses an order of ten at hunk 13. Before the fix of the same lane only the checked branch was held and this row had no hunk-pair witness (measured: bench run fb-hs-hunk-witness-cb8e71419f-222113, 17728's row refused:this with no pair). LEAN_BREAK=hs-hunk-witness: pairHunks [] (red). The fee's hunk (the lead's word, 21 Nov): since every-cause (79f0181168, design/every-cause.md) the difference names every hunk that causes it, so the fee's hunk 13 is named in where.causes of the price's witness and is witnessed by that rule; no hunk is left open for the hunk-pair step (pairs null). The row asserts that hunk 13 is named as a cause (causeHunks), as pairHunks asserted its hunk-pair witness before.",
  "laneBOnly": true,
  "scope": [],
  "equal": {},
  "b": { "total": "WITNESS" },
  "pr": {
   "rows": [
-   { "file": "index.ts", "unit": "total", "verdict": "WITNESS", "coverage": "refused:this-param", "pairHunks": [13] }
+   { "file": "index.ts", "unit": "total", "verdict": "WITNESS", "coverage": "refused:this-param", "causeHunks": [13] }
   ]
  }
 }
