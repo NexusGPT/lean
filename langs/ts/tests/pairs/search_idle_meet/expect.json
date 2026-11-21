@@ -1,0 +1,16 @@
+{
+ "why": "(m-hard-ask, design/idle-moves.md, red first) a hard-set case the adopted lean finds and candidates 26 and 27 lose, reduced: a Map handed in, the changed line in a catch reached only after the lookup finds an entry, so the id must equal a key a drawn Map holds (a collection meet, from draw 5 at seed 3), crowded by typeof and list tests on an untyped options object and nested-record kind tests on two other parameters. The kind meets spent the search's tries on one start's kind changes that read equal and completed no target: the witness at try 167 on candidate 30, 63 on candidate 23c. With the idle-move rule it comes at try 71, within the stated 80; under LEAN_BREAK=idle-moves at 167.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "resolveBinding": "WITNESS"
+ },
+ "bSeed": 3,
+ "bTries": {
+  "resolveBinding": {
+   "max": 80,
+   "break": "idle-moves"
+  }
+ }
+}

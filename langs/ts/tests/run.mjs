@@ -263,8 +263,10 @@ async function runPairStep(name, add = addChildRow) { // add: where its rows go 
   }
   }
   // lane B on the same pair
+  // (m-hard-ask, design/idle-moves.md) `bSeed` in expect.json: lane B's seed for every lane B run of the pair (default 1)
+  const seedArgs = Number.isInteger(exp.bSeed) ? ['--seed', String(exp.bSeed)] : [];
   for (const [unit, want] of Object.entries(exp.b ?? {})) {
-    const r = crun('node', [path.join(here, '../exec/run.mjs'), '--parent', pairFile(d, 'parent'), '--candidate', pairFile(d, 'candidate'), ...(exp.parentAs ? ['--parent-as', path.join(d, exp.parentAs)] : []), '--unit', unit, '--n', '30', ...projectArgs, '--out', path.join(tmpd, `b_${artifactName(unit)}.json`)], { files: pairFolderFiles(d), outs: [path.join(tmpd, `b_${artifactName(unit)}.json`)] });
+    const r = crun('node', [path.join(here, '../exec/run.mjs'), '--parent', pairFile(d, 'parent'), '--candidate', pairFile(d, 'candidate'), ...(exp.parentAs ? ['--parent-as', path.join(d, exp.parentAs)] : []), '--unit', unit, '--n', '30', ...seedArgs, ...projectArgs, '--out', path.join(tmpd, `b_${artifactName(unit)}.json`)], { files: pairFolderFiles(d), outs: [path.join(tmpd, `b_${artifactName(unit)}.json`)] });
     let got = 'no result';
     try { got = JSON.parse(fs.readFileSync(path.join(tmpd, `b_${artifactName(unit)}.json`), 'utf8')).verdict; } catch { /* keep */ }
     add('pair', name, `lane B ${unit} ${want}`, got === want, got);
@@ -277,9 +279,21 @@ async function runPairStep(name, add = addChildRow) { // add: where its rows go 
     const env = Object.fromEntries(vars.split(',').map((kv) => [kv.slice(0, kv.indexOf('=')), kv.slice(kv.indexOf('=') + 1)]));
     for (const [unit, want] of Object.entries(units)) {
       const out = path.join(tmpd, `bunder_${artifactName(vars)}_${artifactName(unit)}.json`);
-      crun('node', [path.join(here, '../exec/run.mjs'), '--parent', pairFile(d, 'parent'), '--candidate', pairFile(d, 'candidate'), ...(exp.parentAs ? ['--parent-as', path.join(d, exp.parentAs)] : []), '--unit', unit, '--n', '30', ...projectArgs, '--out', out], { files: pairFolderFiles(d), outs: [out], env });
+      crun('node', [path.join(here, '../exec/run.mjs'), '--parent', pairFile(d, 'parent'), '--candidate', pairFile(d, 'candidate'), ...(exp.parentAs ? ['--parent-as', path.join(d, exp.parentAs)] : []), '--unit', unit, '--n', '30', ...seedArgs, ...projectArgs, '--out', out], { files: pairFolderFiles(d), outs: [out], env });
       let got = 'no result'; try { got = JSON.parse(fs.readFileSync(out, 'utf8')).verdict; } catch { /* keep */ }
       add('pair', name, `lane B ${unit} under ${vars}: ${want}`, got === want, got);
+    }
+  }
+  // (m-hard-ask, design/idle-moves.md) `bTries` in expect.json: `{ unit: { max, break } }`: the input search finds the
+  // unit's witness within `max` tries (bound.search.tried, the search's own count: no machine's speed in it), and with the
+  // mechanism `break` switched off it does not (more tries, or no witness by the search)
+  for (const [unit, { max, break: mech }] of Object.entries(exp.bTries ?? {})) {
+    for (const off of [false, ...(mech ? [true] : [])]) {
+      const out = path.join(tmpd, `btries_${off ? 'off_' : ''}${artifactName(unit)}.json`);
+      crun('node', [path.join(here, '../exec/run.mjs'), '--parent', pairFile(d, 'parent'), '--candidate', pairFile(d, 'candidate'), ...(exp.parentAs ? ['--parent-as', path.join(d, exp.parentAs)] : []), '--unit', unit, '--n', '30', ...seedArgs, ...projectArgs, '--out', out], { files: pairFolderFiles(d), outs: [out], env: off ? { LEAN_BREAK: [process.env.LEAN_BREAK, mech].filter(Boolean).join(',') } : null });
+      let r = null; try { r = JSON.parse(fs.readFileSync(out, 'utf8')); } catch { /* keep */ }
+      const tried = r?.bound?.search?.tried ?? null, bySearch = r?.verdict === 'WITNESS' && (r.witnesses ?? []).some((w) => w?.input?.source === 'search'), within = bySearch && Number.isInteger(tried) && tried <= max;
+      add('pair', name, off ? `lane B ${unit}: without ${mech} the search does not find the witness within ${max} tries` : `lane B ${unit}: the search finds the witness within ${max} tries`, off ? !within : within, `${r?.verdict ?? 'no result'}; search tried ${tried}${bySearch ? ', witness by the search' : ''}`);
     }
   }
   // lane B under the network-denied mode (LEAN_NET=deny, design/sandbox-boundary.md): the verdict, and the record's
