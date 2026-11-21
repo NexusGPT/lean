@@ -25,13 +25,16 @@ export function testIntake() {
     const want = {
       // non-unit edits come from the change ledger: artifact rows by kind or class, unassigned rows by named reason
       '.env': 'artifact:secret-path', 'image.bin': 'artifact:binary', 'inside.ts': 'checked',
-      'loader.ts': 'failed:loader', 'plain.js': 'refused:untyped-js', 'refused.ts': 'refused:dynamic-eval', // code built from a string at run time: outside every static reading, so the fixture's refusal does not move as lean reads more (it was `var`, read since lane w9cn2)
+      'loader.ts': 'checked', 'plain.js': 'refused:untyped-js', 'refused.ts': 'refused:dynamic-eval', // code built from a string at run time: outside every static reading, so the fixture's refusal does not move as lean reads more (it was `var`, read since lane w9cn2)
       'gone.ts': 'removed', 'added.ts': 'checked',
     };
     console.log('JSON rows: ' + JSON.stringify(rows.map(({ file, unit, coverage }) => ({ file, unit, coverage }))));
     assert.equal(rows.length, 8, 'every changed fixture unit has a row, including .env, the deleted gone.ts and the added added.ts');
     assert.deepEqual(Object.fromEntries(rows.map((r) => [r.file, r.coverage])), want);
-    assert.equal(new Set(rows.map((r) => r.coverage)).size, 7); // added.ts and inside.ts are both checked
+    assert.equal(new Set(rows.map((r) => r.coverage)).size, 6); // added.ts, inside.ts and loader.ts are checked
+    // (the lead's word, 21 Nov) loader.ts's module throws at evaluation (JSON.parse of an invalid text) and lane B still
+    // runs its unit on both sides: its change (x + 1 to x + 2) is a witness, where the row once read failed:loader
+    { const loader = rows.find((r) => r.file === 'loader.ts'); assert.deepEqual([loader.unit, loader.verdict, loader.coverage], ['loader', 'WITNESS', 'checked']); }
     // a file the parent does not have: its top-level statements are its module unit's (common.mjs MODULE_UNIT), never an
     // unassigned row; lane B evaluates it alone, as a function the parent does not hold is run: NEW, no equality claim
     const added = rows.find((r) => r.file === 'added.ts');
@@ -56,8 +59,11 @@ export function testIntake() {
     // the two units a full run would check end the preview as a terminal row, `skipped:preview` (never a non-terminal `pending`)
     assert.equal(intake.filter((r) => r.coverage === 'skipped:preview').length, 3);
     // the removed unit names the deletion edits of the change ledger that route to it
-    const { editIds: goneEdits, ...goneRow } = intake.find((r) => r.file === 'gone.ts');
+    const { editIds: goneEdits, references: goneRefs, ...goneRow } = intake.find((r) => r.file === 'gone.ts');
     assert.ok(Array.isArray(goneEdits) && goneEdits.length > 0, 'the removed unit carries its edit identities');
+    // (be61f999c4, design/removed-references.md) a removed unit no comparison holds carries what names it on either side:
+    // here nothing does (no file of either side holds the word, no first place, no other file)
+    assert.deepEqual([goneRefs?.word, goneRefs?.counts, goneRefs?.first, goneRefs?.otherFiles], ['gone', { base: 0, head: 0 }, { base: null, head: null }, { base: [], head: [] }], `the removed unit's references: ${JSON.stringify(goneRefs).slice(0, 300)}`);
     assert.deepEqual(goneRow, { file: 'gone.ts', unit: 'gone', lines: [1, 1], coverage: 'removed', decision: 'removed', verdict: null, reason: 'present at the parent, absent at the head', advice: [] });
     assert.equal(fs.readFileSync(audit, 'utf8'), '', 'no lane process, sandbox, or secret read');
     assert.ok(!preview.stdout.includes('## Verdicts') && preview.stdout.includes('| coverage | decision | reason |'));

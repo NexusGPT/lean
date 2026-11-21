@@ -38,7 +38,7 @@ import { noteWorld, worldRows, mergeWorldRows, pathKind, globalKind, assetModule
 import { asRunnerReads } from './entry-guard.mjs'; // (lane w9dl) the run-as-main guards of a module, read as the runner reads them (design/w9dl-entry-guard.md)
 import { flowStripped, holdsJsx } from './flow-syntax.mjs'; // (lane w9ea) a JavaScript file's Flow annotations, read as TypeScript reads a JavaScript file (design/w9ea-loader-failures.md)
 import { ts, loadProgram, onProgramReading, programReadings, topLevelFunctions, unitNamed, aliasTarget, literalMemberUnits, enclosingUnitName, MODULE_UNIT, moduleStatements, fileClassFieldsDefine, literalMethod } from '../common.mjs';
-import { classAnswer, makeRng, Environment, JSON_TEXTS, render, renderTree, renderDrawn, resetUnreadable, countWeak, renderStepped, noteUnreadable, unreadableKinds, programConstructor, programBuilt, BudgetError, promiseName, withSite, rememberFunctionSource, setRoots, bindRealm, ownFunction, resetEscapes, openEscapes, closeEscapes, escapeEntry, escapeKey, undecidedDrives, undrivenOf, pauseEscapes, resumeEscapes, canonHandles, sharedFirst, enterWorld, behaviouralGlobals, isTimeout, worldDeadline, FAULT_ENDED, FAULT_RATION } from './fake.mjs';
+import { classAnswer, makeRng, Environment, JSON_TEXTS, render, renderTree, renderDrawn, resetUnreadable, countWeak, renderStepped, noteUnreadable, noteIteratorBound, iteratorBounds, markStepped, unreadableKinds, programConstructor, programBuilt, BudgetError, promiseName, withSite, rememberFunctionSource, setRoots, bindRealm, ownFunction, resetEscapes, openEscapes, closeEscapes, escapeEntry, escapeKey, undecidedDrives, undrivenOf, pauseEscapes, resumeEscapes, canonHandles, sharedFirst, enterWorld, behaviouralGlobals, isTimeout, worldDeadline, FAULT_ENDED, FAULT_RATION } from './fake.mjs';
 import { specOf, findValues, readValues, argsFor, fits } from './spec.mjs';
 import { inputsFor, aliasInputs, knownInput, knownLength, walkLength, applyCallTemplate, signatureMap, parentDraws, mappedArgs } from './gen.mjs';
 import { standInShape } from './declared.mjs'; // (lane hs-search-depth) a handle change's shape, as gen.mjs draws a service
@@ -1877,7 +1877,7 @@ async function driveCall(env, thunk, ms) { // one call of a drive: returned or t
   if (v && typeof v.then === 'function') v = await awaitUnit(env, v, ms);
   const out = { returned: isIterator(v) ? renderStepped(v) : render(v) }; if (named) out.promise = named; // (lane m-merge-lean-render-whole) an iterator it returns is read by the steps below (fake.mjs renderStepped)
   Object.defineProperty(out, 'raw', { value: v }); // the value itself, not copied into a record (new-unit.mjs handedDraws reads it)
-  if (isIterator(v)) { const steps = []; let finished = false; for (let i = 0; i < DRIVE_STEPS; i++) { let r = guardedCall(env, () => v.next(), ms); if (r && typeof r.then === 'function') r = await awaitUnit(env, r, ms); steps.push(render(r)); if (!r || r.done) { finished = !!r && r.done === true; break; } } out.steps = steps; if (!finished && !broken('render-stepped')) noteUnreadable('an iterator not done at the bound'); } // (lane m-merge-lean-render-whole) what it yields past the bound is unread: no same is claimed
+  if (isIterator(v)) { const steps = []; let finished = false; for (let i = 0; i < DRIVE_STEPS; i++) { let r = guardedCall(env, () => v.next(), ms); if (r && typeof r.then === 'function') r = await awaitUnit(env, r, ms); steps.push(render(r)); if (!r || r.done) { finished = !!r && r.done === true; break; } } out.steps = steps; if (!finished && !broken('render-stepped')) noteIteratorBound('a drive', DRIVE_STEPS); } // (lane m-merge-lean-render-whole) what it yields past the bound is unread: no same is claimed
   return out;
 }
 // The omitted forms of a drive (design/w9af-omitted-args.md): a caller leaves a trailing parameter out (its default
@@ -2238,7 +2238,9 @@ async function observeWindow(side, spec, args, ms) {
     if (env.timers.queue.length) await runTimers(env, ms, 50, env.timerPerm ? { perm: env.timerPerm } : {}); // every timer the call armed, once, in due order; what they ask of the environment lands in the trace; on a timer-order input (gen.mjs, repr.mjs) the ties at one instant in another legal order
     if (side.nextInputs && env.react && !isJsxValue(outcomeValue) && (env.hookSlots?.length || env.effectSlots?.length) && !broken('w9du-hook-rerender')) await rerenderHook(env, unit, side.nextInputs(), ms); // (lane w9du) a hook renders again on its caller's next arguments
     if (isJsxValue(outcomeValue)) side.sawJsx = true; // the unit rendered: the certificate names the front-end layer of this observation
-    outcome = { returned: isJsxValue(outcomeValue) ? renderTree(outcomeValue) : render(outcomeValue) };
+    const steppedOut = !isJsxValue(outcomeValue) && isIterator(outcomeValue) && !broken('driven-iterator-same'); // (lane m-hard-ask-driven-iterator) an iterator the unit returns is stepped here, as a drive's is: its steps are its reading
+    outcome = { returned: isJsxValue(outcomeValue) ? renderTree(outcomeValue) : steppedOut ? renderStepped(outcomeValue) : render(outcomeValue) };
+    if (steppedOut) { const steps = []; let finished = false; for (let i = 0; i < DRIVE_STEPS * 2; i++) { let r; try { r = guardedCall(env, () => outcomeValue.next(), ms); if (r && typeof r.then === 'function') r = await awaitUnit(env, r, ms); } catch (e) { if (e instanceof BudgetError || isTimeout(e)) throw e; steps.push({ threw: render(e) }); finished = true; break; } steps.push(render(r)); if (!r || r.done) { finished = !!r && r.done === true; break; } } outcome.steps = steps; markStepped(outcomeValue); if (!finished) noteIteratorBound("the unit's result", DRIVE_STEPS * 2); }
     if (returnedPromise) outcome.promise = returnedPromise;
   } catch (e) {
     if (e && isTimeout(e)) { callTimedOut(); return { harness: 'timeout', at: `timed out at ${stoppedAt(env)}` }; }
@@ -3553,7 +3555,12 @@ async function runPairOnce(opts) {
     };
   };
   const hunkMark = (id, how) => ({ id, lines: allHunks[id].lines, ...(allHunks[id].before.parent || allHunks[id].before.candidate ? { before: allHunks[id].before } : {}), ...(allHunks[id].unit ? {} : { unit: false }), by: how }); // a witness's `where.hunk`
-  const witnessedHunks = () => new Set(diffs.flatMap((w) => [w.where?.hunk?.id, ...(w.where?.causes ?? []).map((c) => c.id)]).filter((x) => x !== undefined && x !== null)); // (the lead) every cause of a difference is a witnessed hunk
+  // (lane m-hard-ask-flow-file-level) a witness one of whose sides holds no record at its difference (a drive the other
+  // side never made: its run threw before, at a world fault only its own extra call met) is a witness of the unit, kept,
+  // but no witness OF a hunk: the hunk's own search goes on (pair hs_host2_hunk_sequences: the drive witness after
+  // fault-once hid hunk 11's re-render witness). LEAN_BREAK=one-sided-hunk: it witnesses its hunk, as before
+  const twoSided = (w) => broken('one-sided-hunk') || !(w.where && 'parent' in w.where && 'candidate' in w.where) || (w.where.parent != null && w.where.candidate != null);
+  const witnessedHunks = () => new Set(diffs.filter(twoSided).flatMap((w) => [w.where?.hunk?.id, ...(w.where?.causes ?? []).map((c) => c.id)]).filter((x) => x !== undefined && x !== null)); // (the lead) every cause of a difference is a witnessed hunk
   const unwitnessedHunks = () => { const won = witnessedHunks(); return hunks.map((h) => h.id).filter((id) => !won.has(id)); };
   // (lane w9ey, design/w9ey-hunk-sites.md) the sites' cap (WITNESS_SITES, sites.mjs) ends lane B only when every hunk of
   // the unit has a witness: a unit's first hunk may differ on every input at many sites and fill the cap before any
@@ -4345,7 +4352,8 @@ async function runPairOnce(opts) {
   // no input got past a guard: the inputs drawn from the types all fell outside the domain the unit accepts (a table, a
   // check the types do not state), so the bounded run sampled the refusal only and says nothing about the body
   if (reached.body === 0 && reached.guard > 0) return { verdict: 'ASK', unreached: true, reason: `no input reached the body: every one of the ${reached.guard} inputs threw at a guard (first: ${thrownText(firstGuard)})`, unit, bound, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } };
-  { const un = broken('render-total') ? [] : unreadableKinds(); if (un.length) return { verdict: 'ASK', unit, reason: `what lane B compares holds ${un.join(', ')}, which lean cannot read without changing it: no same is claimed`, unreadable: un, bound, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } }; } // (lane m-merge-lean-render-total) no PASS-bounded while the render met a kind it cannot show
+  { const ib = iteratorBounds(); if (ib.length) bound.iterators = { notDone: ib.length, steps: Math.min(...ib.map((x) => x.steps)), where: [...new Set(ib.map((x) => x.where))].sort(), read: 'every step read was equal on both sides; what an iterator yields past its steps is not read, so no same is claimed' }; } // (lane m-hard-ask-driven-iterator) the row keeps the bound
+  { const un = broken('render-total') ? [] : unreadableKinds(); if (un.length) return { verdict: 'ASK', unit, reason: `what lane B compares holds ${un.join(', ')}, which lean cannot read without changing it: no same is claimed${bound.iterators ? `; every step read was equal (the first ${bound.iterators.steps} steps of ${bound.iterators.notDone} iterator run(s) not done, ${bound.iterators.where.join(', ')})` : ''}`, unreadable: un, bound, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } }; } // (lane m-merge-lean-render-total) no PASS-bounded while the render met a kind it cannot show
   const agreement = agreementReason(bound.behaviour); // (lane w9ct) the records agree on the inputs that complete the changed statements, or no input completes one and why
   return { verdict: 'PASS-bounded', unit, ...(agreement ? { reason: agreement } : {}), bound, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } };
 }

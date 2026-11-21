@@ -1,16 +1,16 @@
 {
  "scope": [],
  "equal": {},
- "why": "Lane B's environment programs (program.mjs on fast-check's model-based commands, vendored): a returned or handed-over function renders by its source, so a candidate that changes the closure's text is a one-call witness; these candidates change only the captured state. makeCounter's closure starts at 1 instead of 0: one call agrees, the program call, invoke shows it. subscribe's handler doubles from the second event with a limit of 2 instead of 1: the single call's one invocation agrees, the environment's first invocation happens as the handler is handed over, so the program call, fire shows it. countTo yields the same values by another loop: twelve programs agree, PASS-bounded. Lane A refuses every unit here by design (a closure that changes a captured cell, a push on a parameter array), so the pair checks lane B alone (laneBOnly). Since design/callbacks.md the call's own observation drives every function the unit hands out, three calls each: makeCounter's returned closure and subscribe's handler differ on those drives, so both are a WITNESS of the first rung and the environment programs do not run for them; countTo keeps the programs' clean run.",
+ "why": "Lane B's environment programs (program.mjs on fast-check's model-based commands, vendored): a returned or handed-over function renders by its source, so a candidate that changes the closure's text is a one-call witness; these candidates change only the captured state. makeCounter's closure starts at 1 instead of 0: one call agrees, the program call, invoke shows it. subscribe's handler doubles from the second event with a limit of 2 instead of 1: the single call's one invocation agrees, the environment's first invocation happens as the handler is handed over, so the program call, fire shows it. countTo yields the same values by another loop: twelve programs agree, PASS-bounded. Lane A refuses every unit here by design (a closure that changes a captured cell, a push on a parameter array), so the pair checks lane B alone (laneBOnly). Since design/callbacks.md the call's own observation drives every function the unit hands out, three calls each: makeCounter's returned closure and subscribe's handler differ on those drives, so both are a WITNESS of the first rung and the environment programs do not run for them; countTo keeps the programs' clean run. countTo: ASK (the lead's decision, 21 Nov), lane B and the environment programs: lean steps the returned generator on both sides and every step it reads is equal, but on 14 of 30 drawn inputs (n of 420, 385, 100, 824, 10^9, 2^53 - 1, Infinity) the generator is not done at the bound of 8 steps, and what it yields past them is not read: no same is claimed over an observation lean knows is incomplete; the row keeps the steps read (bound.iterators).",
  "heap": false,
  "b": {
   "makeCounter": "WITNESS",
   "subscribe": "WITNESS",
-  "countTo": "PASS-bounded"
+  "countTo": "ASK"
  },
  "envPrograms": {
   "countTo": {
-   "verdict": "PASS-bounded"
+   "verdict": "ASK"
   }
  },
  "laneBOnly": true

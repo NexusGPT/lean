@@ -1648,6 +1648,7 @@ async function prWorker(opts) {
       const save = (row) => {
         // (design/clock-cuts.md) the inputs a clock cut in lane B's draws, the row's own key (never its words)
         { const cc = row.certificate?.lanes?.B?.bound?.clockCuts; if (cc && !broken('clock-cuts')) row = { ...row, clockCuts: cc }; }
+        const its = row.certificate?.lanes?.B?.bound?.iterators; if (its && !row.iterators) row.iterators = its; // (lane m-hard-ask-driven-iterator) the steps lean read of an iterator not done at its bound, kept on every row whose lane B met one
         // (design/drawn-apart.md) the two sides' outcomes compared while the signature map left a parameter unpaired on EACH
         // side (the parent's drawn on its own, the candidate's taken by no parent one): one role may stand under a new name
         // and type, each side on its own value: no input both sides ran on. A removal alone (every shared argument paired)

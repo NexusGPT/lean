@@ -31,7 +31,9 @@ assert.equal(chk.json.certificate.lanes.B.verdict, 'ASK:harness'); assert.ok(chk
 
 const budget = lean('exec/run.mjs', 'budget', 'readSettings', []);
 assert.equal(budget.status, 2, budget.text); assert.equal(budget.json?.verdict, 'ASK');
-assert.match(budget.json.reason, /^input \d+: budget: a fake path longer than 400 characters/);
+// (the lead's word, 21 Nov) the stop is met at load now (no typed input outgrows the budget as it is counted since
+// 7921c8a272: the generator stops at depth 9, a step counts at most 32 characters): its own words, whatever the route
+assert.match(budget.json.reason, /a fake path longer than 400 characters \(unbounded recursion through the environment\)/);
 
 for (const [name, unit] of [['wide', 'firstSetting'], ['nested', 'firstIsSet'], ['alias', 'scaled']]) {
   const r = lean('exec/run.mjs', name, unit, ['--n', '20']);

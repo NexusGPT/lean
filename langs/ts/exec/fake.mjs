@@ -1066,7 +1066,13 @@ export const isRendering = () => (rendering > 0 && !broken('hs-render-requests')
 // for the unit's run: exec/run.mjs claims no same while one was met (the row asks, naming the kinds). A mark is equal to
 // itself in the rendering, so it never reads as a difference: a false difference is no more allowed than a false same.
 const unreadableSeen = new Set();
-export const resetUnreadable = () => unreadableSeen.clear();
+export const resetUnreadable = () => { unreadableSeen.clear(); iteratorBoundSeen.length = 0; };
+// (lane m-hard-ask-driven-iterator) an iterator lean itself stepped on both sides, every step read equal, and not done
+// when its steps ended: lean knows this call's observation is incomplete, so no same is claimed (the mark 'an iterator
+// not done at the bound'), and the row keeps why: where it was stepped and how many steps (run.mjs `bound.iterators`)
+const iteratorBoundSeen = [];
+export const noteIteratorBound = (where, steps) => { unreadableSeen.add('an iterator not done at the bound'); iteratorBoundSeen.push({ where, steps }); };
+export const iteratorBounds = () => iteratorBoundSeen.slice();
 export const unreadableKinds = () => [...unreadableSeen].sort();
 const renderTotal = () => !broken('render-total');
 const unreadable = (kind, extra = {}) => { unreadableSeen.add(kind); return { $unreadable: kind, ...extra }; };
@@ -1081,6 +1087,10 @@ export const noteUnreadable = (kind) => { unreadableSeen.add(kind); }; // a kind
 //   when its steps end keeps the mark ('an iterator not done at the bound'), since what it yields after is unread
 let stepped = null; // the iterator renderStepped renders
 export function renderStepped(v) { if (broken('render-stepped')) return render(v); stepped = v; try { return render(v); } finally { stepped = null; } }
+// (lane m-hard-ask-driven-iterator) an iterator the unit returned that lean stepped (run.mjs, its steps in the outcome): every
+// later rendering of it (the heap graph's outcome root) is the stepped one's, `{ $iterator }`, as renderStepped's is
+const steppedByLean = new WeakSet();
+export const markStepped = (v) => { if (v && typeof v === 'object') steppedByLean.add(v); };
 // (lane m-merge-lean-weak-count) a WeakMap or a WeakSet is read whole only when the render knows it is whole
 // (render-weak-keys). The sandbox's own WeakMap and WeakSet (exec/run.mjs sandbox) count their live entries here: a set
 // of a new key, an add of a new value, a delete that removed one. The render reads a counted one by the keys the same
@@ -1284,7 +1294,7 @@ function renderBody(v, depth, seen, share) {
   if (broken('value-kind-form')) return out;
   try {
     if (ArrayBuffer.isView(v) && !/DataView/.test(tag) && v.length <= 1000) { const own = Object.getPrototypeOf(v)?.constructor?.name; return kindOf(out, { kind: 'typed', name: tag.slice(8, -1), values: Array.from(v, (x) => render(x, depth + 1, seen, share)), ...(roundTrip() && typeof own === 'string' && own && own !== tag.slice(8, -1) ? { from: own } : {}) }); } // (lane r3-roundtrip) `from`: a subclass of the typed array (a Buffer), made by its own `from`
-    if (v === stepped && renderTotal()) return kindOf({ ...out, $iterator: tag.slice(8, -1) || 'iterator' }, { kind: 'iterator' }); // (render-stepped) its steps read it
+    if ((v === stepped || steppedByLean.has(v)) && renderTotal()) return kindOf({ ...out, $iterator: tag.slice(8, -1) || 'iterator' }, { kind: 'iterator' }); // (render-stepped) its steps read it
     if (typeof dataAt(v, 'next') === 'function' && typeof dataAt(v, Symbol.iterator) === 'function') return kindOf(renderTotal() ? { ...out, ...unreadable('an iterator (reading it would advance it)') } : out, { kind: 'iterator' }); // read through descriptors: no getter of the program runs
     const proto = Object.getPrototypeOf(v);
     // (lane r3-roundtrip, design/value-round-trip.md) the prototype is part of the value: an object of no prototype is

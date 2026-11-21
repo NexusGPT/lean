@@ -297,7 +297,7 @@ function regionAt(sf, text, p) {
 // it as the child's text. No failure of the reading: it never stops the Flow reading of the places after it.
 // LEAN_BREAK=hs-flow-jsx-text: a failure as any other, as before
 const JSX_TEXT_CHAR = new Set([1381, 1382]);
-const jsxTextChar = (d) => JSX_TEXT_CHAR.has(d.code) && !broken('hs-flow-jsx-text');
+export const jsxTextChar = (d) => JSX_TEXT_CHAR.has(d.code) && !broken('hs-flow-jsx-text'); // (lane m-hard-ask-flow-file-level) the ledger's file-level parse reads it so too (ci/ledger.mjs structural)
 
 // the text TypeScript's parser reads whole, Flow's annotations blanked; the text itself when it parses whole already or
 // cannot be made whole. LEAN_BREAK=w9ea-flow: never blanked, as before

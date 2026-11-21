@@ -6,7 +6,7 @@
 // other file but expect.json is on both. `pr.project` names the pair's tsconfig (copied with the rest; pr.mjs finds it),
 // else the run is --no-project.
 //
-//   pr: { project?, rows: [{ file, unit, verdict?, notVerdict?, coverage?, reason?, coveredBy? (the row's covered-by, null for none), sites?, siteLines?, siteHunks?, pairHunks?, leadLine?, siteReach?, sides?, records?, reach? }], absent: [{ file, unit }],
+//   pr: { project?, rows: [{ file, unit, verdict?, notVerdict?, coverage?, reason?, coveredBy? (the row's covered-by, null for none), sites?, siteLines?, siteHunks?, pairHunks?, causeHunks?, leadLine?, siteReach?, sides?, records?, reach? }], absent: [{ file, unit }],
 //         directives: [{ file, directive, change, line?, suppresses?: [code], exposes?: [code] }] (exactly these),
 //         unassigned: false (no row of the ledger is unassigned:*, an inert comment row excepted),
 //         artifacts: [{ file, coverage }] (the run's artifact:<kind> rows are exactly these, by file and coverage),
@@ -141,6 +141,11 @@ export async function prPair(dir, { tmp, env = {}, worktree = true } = {}) {
         const ws = (got?.witnesses ?? []).filter((w) => w.where?.hunk?.pair === 'hunk'), held = ws.map((w) => w.where.hunk.lines?.candidate?.[0] ?? w.where.hunk.before?.candidate ?? null), J = (v) => JSON.stringify([...v].sort((a, b) => a - b));
         const sided = ws.every((w) => w.where?.parent !== undefined && w.where?.candidate !== undefined && w.input !== undefined);
         results.push({ check: `pr${label} ${name(want)} hunk-pair witnesses at hunk(s) ${want.pairHunks.join(', ') || 'none'}`, ok: J(held) === J(want.pairHunks) && sided, detail: `${held.join(', ') || 'none'}; pairs ${JSON.stringify(got?.hunkPairs ?? null).slice(0, 300)}` });
+      }
+      if (want.causeHunks !== undefined) { // design/every-cause.md: each of these hunks (by its first candidate line) is named among the causes of a witness of the row (where.causes), not as a witness's own hunk
+        const named = new Set([got?.witness, ...(got?.witnesses ?? [])].filter(Boolean).flatMap((w) => w.where?.causes ?? []).filter(Boolean).map((h) => h.lines?.candidate?.[0] ?? null));
+        const missing = want.causeHunks.filter((l) => !named.has(l));
+        results.push({ check: `pr${label} ${name(want)} a witness names hunk(s) ${want.causeHunks.join(', ')} as a cause`, ok: !missing.length, detail: `named ${[...named].join(', ') || 'none'}${missing.length ? `; missing ${missing.join(', ')}` : ''}` });
       }
       if (want.records !== undefined) { // design/hs-new-code.md: for each record wanted, a record of the row holding each of its fields with that value
         // (lane hs-newunit-world) `textHas` / `textLacks`: strings the record's text holds / does not hold, the rest by value

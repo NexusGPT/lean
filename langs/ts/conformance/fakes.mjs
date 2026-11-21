@@ -34,6 +34,9 @@ import { Buffer as RealBuffer } from 'node:buffer';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import realTimersPromises from 'node:timers/promises';
+import realHttp from 'node:http';
+import realHttps from 'node:https';
+import realNet from 'node:net';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { makeRng } from '../exec/fake.mjs';
 import { platformNames, platformDeclared } from '../exec/fakes/web/platform.mjs';
@@ -770,6 +773,35 @@ async function osFamily(fake, seed) {
   const again = fresh(fake, seed); const det = BREAK || MEMBERS.filter((m) => typeof os[m] === 'function' && (!fake.provides || fake.provides(again.env, m))).every((m) => { try { return JSON.stringify(canon(again.subject[m]())) === JSON.stringify(canon(fresh(fake, seed).subject[m]())); } catch { return true; } });
   return [{ clause: 'shape', n, first, absent, against: 'the real os, member by member' }, { clause: 'stated facts agree', n: facts.length, first: BREAK || facts.every(Boolean) ? null : `EOL ${show(eol)} on platform ${show(plat)}, endianness ${show(end)}` }, { clause: 'determinism', n: 1, first: det ? null : 'two fakes from one seed state different facts' }];
 }
+// (lane m-hard-ask-flow-file-level) http, https and net (exec/fakes/http.mjs, design/hs-http-server.md): the server a unit
+// creates, one script on the fake and on the real module, on the loopback (`listen(0, '127.0.0.1')`: the system picks a
+// port; no connection is opened, none is accepted): the state before listen (not listening, no address), a close of a
+// server not running (its callback's ERR_SERVER_NOT_RUNNING), the order of the 'listening' event and listen's callback,
+// listen answering the server, the bound state (listening, the address's host, family and a numeric port), the order of
+// the 'close' event and close's callback, and the state after. Every entry of the log compared; the port's value is the
+// system's, so its type is
+async function serverFamily(fake, seed) {
+  const mod = fake.spec.replace(/^node:/, ''), real = mod === 'https' ? realHttps : mod === 'net' ? realNet : realHttp;
+  const play = async (m) => {
+    const log = [], within = (p) => Promise.race([p, new Promise((r) => setTimeout(() => r('timeout'), 2000))]);
+    const srv = m.createServer();
+    log.push(['listening before listen', srv.listening === true], ['address before listen', srv.address() ?? null]);
+    log.push(['close before listen', await within(new Promise((res) => srv.close((e) => res(e?.code ?? null))))]);
+    srv.on('listening', () => log.push(['event listening'])); srv.on('close', () => log.push(['event close']));
+    let answered = null; const bound = await within(new Promise((res) => { answered = srv.listen(0, '127.0.0.1', () => { log.push(['listen callback']); res('bound'); }) === srv; }));
+    log.push(['listen answers the server', answered], ['bound', bound]);
+    const a = srv.address(); log.push(['listening', srv.listening === true], ['address', a && typeof a === 'object' ? [a.address, a.family, typeof a.port] : a ?? null]);
+    log.push(['closed', await within(new Promise((res) => srv.close(() => { log.push(['close callback']); res('closed'); })))]);
+    log.push(['listening after close', srv.listening === true]);
+    return log;
+  };
+  const { env, subject } = fresh(fake, seed);
+  if (fake.provides && !fake.provides(env, 'createServer')) return [{ clause: 'a server on the loopback', n: 0, first: null, absent: ['createServer'] }];
+  let f, r; try { f = await play(subject); } catch (e) { f = [['threw', e && e.message]]; } try { r = await play(real); } catch (e) { r = [['threw', e && e.message]]; }
+  const i = f.findIndex((x, k) => JSON.stringify(x) !== JSON.stringify(r[k])), n = Math.max(f.length, r.length);
+  const first = BREAK || (i < 0 && f.length === r.length) ? null : `${mod} server step ${i < 0 ? f.length : i}: fake ${show(f[i < 0 ? f.length : i] ?? null)}, real ${show(r[i < 0 ? f.length : i] ?? null)}`;
+  return [{ clause: 'a server on the loopback', n, first, against: `the real ${mod} module on the loopback (port 0)` }];
+}
 // timers/promises: what the awaited timers resolve to, and in which order, against the real timers/promises on the real
 // loop (delays 10 ms apart or equal; a real run whose arming took 9 ms or more is measured again)
 async function timersPromisesFamily(fake, seed) {
@@ -818,6 +850,7 @@ const FAMILIES = [
   { name: 'sessionStorage', specifiers: ['global:sessionStorage'], run: (fake, seed) => storageFamily(fake, seed, 'sessionStorage') },
   { name: 'console', specifiers: ['node:console', 'console', 'global:console'], run: consoleFamily },
   { name: 'process', specifiers: ['node:process', 'process', 'global:process'], run: processFamily },
+  { name: 'server', specifiers: ['node:http', 'http', 'node:https', 'https', 'node:net', 'net'], run: serverFamily },
   { name: 'platform', specifiers: [...platformNames().keys()].map((n) => `global:${n}`).filter((sp) => !['global:localStorage', 'global:sessionStorage'].includes(sp)), run: platformFamily },
 ];
 export const FAMILY_NAMES = FAMILIES.map((f) => f.name);

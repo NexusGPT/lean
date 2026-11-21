@@ -1,5 +1,5 @@
 {
- "why": "(lane w9ct, design/w9ct-behaviour-records.md) a unit no parent holds gets its behaviour record beside its test: `route` has a statement no drawn input completes (line 10, behind `code === PREFIX + '-debug'`, a string built from a module constant no draw spells): the writer's bar (reach all) keeps the test back and its coverage record names the gap with its reason, the condition at line 9 never true, where it said only `missed: lines 10`, and the certificate's newUnit.behaviour carries the statements' status; `sign` has no gap and every planted mutant told apart; `shout` computes `hint` on line 25, which feeds no assertion: every case completes the line and no mutant planted there is told apart, so the record names it unseparated (a change there this test would repeat). Red on ba9f05c29a: no record names a line. LEAN_BREAK=behaviour-gaps: no gap, no unseparated line (tests/w9ct-behaviour-records.mjs). `register` builds an arrow it hands to a module list no input calls: the statement completes on every input, and the record names the arrow's line as a gap (status built), where a completed statement alone read as reached (immich#32498~h3's shape: an object literal of handlers).",
+ "why": "(lane w9ct, design/w9ct-behaviour-records.md) a unit no parent holds gets its behaviour record beside its test: `route` has a statement no drawn input completes (line 10, behind `code === PREFIX + '-debug'`, a string built from a module constant no draw spells): the writer's bar (reach all) keeps the test back and its coverage record names the gap with its reason, the condition at line 9 never true, where it said only `missed: lines 10`, and the certificate's newUnit.behaviour carries the statements' status; `sign` has no gap and every planted mutant told apart; `shout` computes `hint` on line 25, which feeds no assertion: every case completes the line and no mutant planted there is told apart, so the record names it unseparated (a change there this test would repeat). Red on ba9f05c29a: no record names a line. LEAN_BREAK=behaviour-gaps: no gap, no unseparated line (tests/w9ct-behaviour-records.mjs). `register` builds an arrow it hands to a module list no input calls: the statement completes on every input, and the record names the arrow's line as a gap (status built), where a completed statement alone read as reached (immich#32498~h3's shape: an object literal of handlers). route (the lead's word, 21 Nov): since w9et (05107d7493, the statement bar is what lean reached) a statement no input completes no longer keeps the test back: route's test is proposed, and line 10 stands beside it, unreached, with the gap's own reason (the condition at line 9 never took its true branch): the row asserts both.",
  "candidateOnly": [
   {
    "file": "candidate.ts",
@@ -7,11 +7,12 @@
    "verdict": "NEW",
    "records": [
     {
-     "kind": "new:coverage",
-     "phase": "test",
-     "reason": "below the bar",
+     "kind": "new:proposed-test",
      "statements": {
       "listed": 6,
+      "unreached": [
+       10
+      ],
       "gaps": [
        {
         "side": "candidate",
@@ -22,9 +23,6 @@
       "unseparated": []
      }
     }
-   ],
-   "absent": [
-    "new:proposed-test"
    ]
   },
   {
