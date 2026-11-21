@@ -42,6 +42,9 @@ export function reachWords(row) {
   const bound = row?.certificate?.lanes?.B?.bound, newUnit = !!row?.certificate?.newUnit;
   if (!bound || typeof bound !== 'object') return null;
   const words = { search: searchWords(bound.search), world: worldWords(bound.world, bound, newUnit) };
+  // (design/phase-keeps.md) a kill at lane B's bound past the draws: the phase it cut, the input it was on, the bound that
+  // ended it (bound.laterPhaseCut); the draws' result is the row's, and the words say which phase did not finish
+  const pc = bound.laterPhaseCut; if (pc && typeof pc === 'object') words.cut = { phase: cut(pc.phase), input: pc.input ?? null, bound: cut(pc.bound) };
   if (newUnit) {
     const recs = Array.isArray(row.records) ? row.records : row.certificate.newUnit.records ?? [];
     const t = recs.find((x) => x && x.kind === 'new:proposed-test' && x.search);

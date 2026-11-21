@@ -33,6 +33,10 @@ const rows = await rowsOf('rw_pr');
 const heavy = await rowsOf('rw_heavy_one');
 { const r = at(heavy, 'index.ts', 'endpoints'), s = r?.reach?.words?.search;
   ok(['time bound', 'wall guard', 'no time left for a turn'].includes(s?.stop) && (s.moreTurns ?? 0) > 0, 'one unit heavy by its count of changed statements: the search stops on its time, with targets left untried', JSON.stringify(s)); }
+// the phase-keeps cut (design/phase-keeps.md): the record shape exec/run.mjs writes past the draws, read by the words
+{ const { reachWords } = await import('../reach-row.mjs');
+  const w = reachWords({ certificate: { lanes: { B: { bound: { search: { source: 'search', stop: 'draws only: the phases past the draws did not finish', tried: 0 }, laterPhaseCut: { phase: 'world', input: 3, bound: 'cpu', unitSeconds: 20, cpuSeconds: 21, wallSeconds: 22, words: 'spin-bound' } } } } } });
+  ok(w?.cut?.phase === 'world' && w.cut.input === 3 && w.cut.bound === 'cpu' && /draws only/.test(w.search.stop), 'a later phase cut at lane B\'s bound: the words name the phase, its input and the bound', JSON.stringify(w)); }
 const off = await rowsOf('rw_pr', { LEAN_BREAK: 'reach-words' });
 ok(rows.length > 0 && off.length === rows.length && off.every((r) => !r.reach?.words) && off.every((r) => at(rows, r.file, r.unit)?.verdict === r.verdict), 'LEAN_BREAK=reach-words: no row carries words, every verdict the same', JSON.stringify(off.map((r) => [r.unit, r.verdict, !!r.reach?.words])));
 console.log(failed ? `${failed} FAILED` : 'all passed');

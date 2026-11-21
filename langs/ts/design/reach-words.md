@@ -18,6 +18,9 @@ record. Nothing else changes: no verdict, coverage, reason or try reads the word
 - `writer` (a new unit only): the test writer's reach search, from the new:proposed-test record's `search` (the same
   words, plus the statements it aimed at and how many it completed). `{ ran: false }` when no such record holds one.
 
+- `cut` (the candidate 30 line, design/phase-keeps.md): when lane B's bound killed the worker past the draws, the
+  phase it cut, the input it was on and the bound (bound.laterPhaseCut).
+
 Strings are cut at 120 characters. A row grows by about 100 to 400 bytes.
 
 ## Reading it
