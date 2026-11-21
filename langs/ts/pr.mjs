@@ -1515,8 +1515,10 @@ async function prWorker(opts) {
       .map((e) => { const head = fs.readFileSync(e.headFile, 'utf8'); return { rel: e.file, parent: null, head, units: [], reverts: { [TYPES_UNIT]: keptModuleForm(e.file, head, keptTypeNames(e.file, head, ownEditsOut(rows.ledger, e.file, TYPES_UNIT, head))) } }; })).map(flowTexts);
     // (lane m-hard-survivors-unit-budget, design/unit-budget.md) the run's budget is set ONCE, here, before the typed reading
     // (whose share is then of it): from the worker's own count of its deciding units, the changed units the intake lists
-    // (the units whose rows decide a file; the callers that get a row run after them, on what is left, and decide nothing
-    // of their own). LEAN_BREAK=unit-budget: the base, as before
+    // (the units whose own rows decide a file). The callers that get a row run after them, on what is left: they get no
+    // floor of their own, though a caller's WITNESS can decide its callee's file (the checker's changed-through-caller,
+    // da/outcomes.py seen_through_callers): design/unit-budget.md counts what that leaves out. LEAN_BREAK=unit-budget: the
+    // base, as before
     const decidingUnits = opts.preview ? 0 : selected.filter((x) => !x.unit.enclosingUnit && (x.decision === 'check' || x.decision === 'refused')).length;
     const unitSet = timeBudget === null || opts.preview ? null : unitBudgetOf({ base: timeBudget, ceiling: opts.timeBudgetMax ?? null, units: decidingUnits, cpu: clock?.kind === 'cpu' });
     if (unitSet) { timeBudget = unitSet.budget; const sp = clock ? clock.spent() : null; console.error(`lean unit-budget: ${decidingUnits} deciding unit(s), the budget ${unitSet.budget} s of base ${unitSet.record.base} s and ceiling ${unitSet.record.ceiling} s; ${sp ? Math.round(sp.cpuSeconds ?? sp.wallSeconds ?? 0) : '?'} s spent before it (measured, kept out of the record)`); }

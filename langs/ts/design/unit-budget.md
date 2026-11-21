@@ -61,9 +61,14 @@ the typed share's count, which was the supervisor's.
   one number known before the worker starts.
 - One count: the budget is set ONCE, before the typed reading, from the worker's own count of its deciding units (the
   changed units the intake lists: check or refused, not nested). The typed reading's share is of that budget. The
-  callers that get a row run after the changed units on what is left: they decide nothing of their own (the checker
-  reads no caller row as a file's piece), so the floor is owed to the deciding units. The stop record's budget names
-  that count.
+  callers that get a row run after the changed units on what is left: the floor is owed to the changed units only. A
+  caller CAN decide a file: the checker reads a caller's WITNESS as its callee's file changed (da/outcomes.py
+  seen_through_callers, the word changed-through-caller; instruments_lean.py keeps a caller row when it is a WITNESS).
+  What the count leaves out, counted on the restart's records (adopted lean 0ddf4c395f, 274 pull requests,
+  records-21nov-all2): 478 caller rows not reached for the budget, in 23 pull requests; 242 of them in a file whose own
+  unit row is open; 56 such callee files, 18 of them open in the attest for lean's reasons only. Those 18 are the most a
+  floor for callers could give there (each only if its callers reach a WITNESS). The stop record's budget names the
+  count of changed units.
 - A stopped worker: the worker keeps its stop beside the run (stop-progress.json, at the stop's making and at each unit),
   and the supervisor's stop record of a worker it stops carries reached, total and the budget from it.
 - LEAN_BREAK=unit-budget turns all of it off: the base, the base's deadline, no note.
