@@ -164,7 +164,9 @@ function typedReadingApart(args) {
 let progressFile = null;
 export function noteProgress(at) {
   if (!progressFile || broken('intake-named')) return;
-  try { fs.writeFileSync(progressFile, JSON.stringify(at)); } catch { /* a note never stops the run */ }
+  // (the lead, 21 Nov) one atomic write (a file beside it, renamed over): the supervisor reads it at any instant (a declared
+  // wait, ci/supervise.mjs declaredWait) and never a file half written
+  try { fs.writeFileSync(progressFile + '.part', JSON.stringify(at)); fs.renameSync(progressFile + '.part', progressFile); } catch { /* a note never stops the run */ }
 }
 export function phase(name, inputs, fn) {
   noteProgress({ phase: name });
