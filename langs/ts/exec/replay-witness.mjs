@@ -15,6 +15,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { runPair } from './run.mjs';
+import { MODULE_UNIT } from '../common.mjs';
 
 const a = process.argv.slice(2);
 const opt = (k, d) => (a.includes(k) ? a[a.indexOf(k) + 1] : d);
@@ -34,22 +35,29 @@ const done = (result, why, extra = {}) => {
   process.exit(result === 'repeats' ? 0 : result === 'does not repeat' ? 1 : 3);
 };
 if (!parent || !candidate || !unit) { console.log(JSON.stringify({ error: '--parent, --candidate and --unit are required' })); process.exit(2); }
+if (unit === MODULE_UNIT) done('cannot be replayed', 'a module unit: its evaluation is run by another path of lane B (run.mjs runModuleUnit), which this replay does not enter');
 if (!Number.isInteger(w.input)) done('cannot be replayed', `the witness's input is not a drawn one (${text(w.input).slice(0, 160)}): a search's or the world's changes are kept only as text in its record, and a program run is not a call`);
-if (!w.parent || !w.candidate) done('cannot be replayed', 'the witness holds no recorded result of each side');
+// the recorded difference: both full results, or (a row keeps only the difference) its where: the field, the path at it
+// and each side's value there, as lane B's firstDifference wrote them
+const full = !!(w.parent && w.candidate), wh = w.where && typeof w.where.field === 'string' && 'parent' in w.where && 'candidate' in w.where ? w.where : null;
+if (!full && !wh) done('cannot be replayed', 'the witness holds no recorded result of each side and no recorded difference (where)');
+const diffOf = (d) => (d ? text({ field: d.field, at: d.at ?? '', parent: d.parent, candidate: d.candidate }) : null);
 // the way two results differ: each differing field (fieldDifferences) with each side's value at it
 const sameWay = (r) => text((r.differences ?? []).map((d) => ({ field: d.field, parent: r.parent?.[d.field] ?? null, candidate: r.candidate?.[d.field] ?? null })));
 try {
-  const once = async (vary) => runPair({ parent: path.resolve(parent), candidate: path.resolve(candidate), unit, seed, n, ms, project, ...(unitSeconds ? { unitSeconds } : {}), replay: { input: w.input, vary } });
+  const once = async (vary) => runPair({ parent: path.resolve(parent), candidate: path.resolve(candidate), unit, seed, n, ms, project, ...(unitSeconds ? { unitSeconds } : {}), replay: { input: w.input, vary, ...(full ? {} : { field: wh.field }) } });
   const r = await once(false);
   if (r?.verdict !== 'REPLAY') done('cannot be replayed', `lane B did not reach the replay: ${r?.verdict ?? 'no result'}${r?.reason ? ': ' + String(r.reason).slice(0, 200) : ''}`);
   const x = r.replay;
   if (x.harness) done('cannot be replayed', `the replay stopped in the harness: ${x.harness}`);
   if (text(x.args) !== text(w.args)) done('cannot be replayed', 'the input drawn again is not the recorded one (other arguments): the run that made the witness drew under another plan (n, observed calls or lean head)', { args: x.args });
   if (text(x.parent) === text(x.candidate)) done('does not repeat', 'the recorded input gives the two versions equal results');
-  if (text(x.parent) !== text(w.parent) || text(x.candidate) !== text(w.candidate)) done('does not repeat', `the recorded input gives other results than the witness (${text(x.parent) !== text(w.parent) ? 'parent' : ''}${text(x.parent) !== text(w.parent) && text(x.candidate) !== text(w.candidate) ? ' and ' : ''}${text(x.candidate) !== text(w.candidate) ? 'candidate' : ''})`);
+  if (!full && diffOf(x.atField) !== diffOf(wh)) done('does not repeat', `the recorded input gives another difference at ${wh.field} than the witness's`);
+  if (full && (text(x.parent) !== text(w.parent) || text(x.candidate) !== text(w.candidate))) done('does not repeat', `the recorded input gives other results than the witness (${text(x.parent) !== text(w.parent) ? 'parent' : ''}${text(x.parent) !== text(w.parent) && text(x.candidate) !== text(w.candidate) ? ' and ' : ''}${text(x.candidate) !== text(w.candidate) ? 'candidate' : ''})`);
   const v = (await once(true))?.replay;
   if (!v || v.harness) done('cannot be replayed', `the replay with the clock and the random source moved stopped: ${v?.harness ?? 'no result'}`);
   if (text(v.parent) === text(v.candidate)) done('does not repeat', 'with the clock and the random source moved, the two versions give equal results: the difference follows the clock or the random source');
-  if (sameWay(v) !== sameWay(x)) done('does not repeat', 'with the clock and the random source moved, the two versions differ in another way: the difference follows the clock or the random source', { fields: (x.differences ?? []).map((d) => d.field), movedFields: (v.differences ?? []).map((d) => d.field) });
-  done('repeats', 'the recorded input gives both recorded results, and with the clock and the random source moved the two results differ in the same fields with the same values', { fields: (x.differences ?? []).map((d) => d.field) });
+  if (!full && diffOf(v.atField) !== diffOf(wh)) done('does not repeat', 'with the clock and the random source moved, the two versions differ in another way at the recorded field: the difference follows the clock or the random source');
+  if (full && sameWay(v) !== sameWay(x)) done('does not repeat', 'with the clock and the random source moved, the two versions differ in another way: the difference follows the clock or the random source', { fields: (x.differences ?? []).map((d) => d.field), movedFields: (v.differences ?? []).map((d) => d.field) });
+  done('repeats', !full ? 'the recorded input gives the recorded difference (where), and with the clock and the random source moved it gives it again' : 'the recorded input gives both recorded results, and with the clock and the random source moved the two results differ in the same fields with the same values', { fields: (x.differences ?? []).map((d) => d.field), judged: full ? 'both results' : 'where' });
 } catch (e) { console.log(JSON.stringify({ unit, error: String(e?.stack ?? e).slice(0, 400) })); process.exit(2); }

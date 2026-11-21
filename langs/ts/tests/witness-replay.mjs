@@ -6,6 +6,8 @@
 //   search      the known witness with its input set to a search recipe: cannot be replayed (never guessed)
 //   other-args  the known witness with its arguments changed: cannot be replayed (the draw does not give them)
 //   normal      a normal run of each pair (no opts.replay) keeps its verdict: WITNESS, as lane B gives it
+//   where-*     the same witnesses as a row keeps them when it drops the two full results (args, input, where):
+//               known repeats, random does not repeat, other arguments cannot be replayed
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { spawnSync } from 'node:child_process'; import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const { runPair } = await import('../exec/run.mjs');
@@ -29,7 +31,7 @@ const cases = [
   ['random', ['number', 'n'], ['number', 'n + Math.random()'], 'does not repeat'],
   ['clock', ['string', 'String(n)'], ['string', 'String(n) + Date.now()'], 'does not repeat'],
 ];
-let known = null, knownDir = null;
+let known = null, knownDir = null; const whereOnly = (w) => { const { parent, candidate, ...rest } = w; return rest; };
 for (const [name, p, c, want] of cases) {
   const d = pair(name, p, c);
   const res = await runPair({ parent: path.join(d, 'parent.ts'), candidate: path.join(d, 'candidate.ts'), unit: 'f', n: 30, seed: 1, project: false });
@@ -38,12 +40,15 @@ for (const [name, p, c, want] of cases) {
   const w = res.witnesses[0]; if (name === 'known') { known = w; knownDir = d; }
   const j = replay(d, { witness: w, bound: res.bound });
   check(j?.result === want, `${name}: ${want} (${JSON.stringify(j).slice(0, 300)})`);
+  if (name !== 'clock') { const k = replay(d, { witness: whereOnly(w), bound: res.bound }); check(k?.result === want && k?.judged !== 'both results', `where-${name}: ${want} from the recorded difference alone (${JSON.stringify(k).slice(0, 300)})`); }
 }
 if (known) {
   const s = replay(knownDir, { ...known, input: { source: 'search', from: known.input, changes: ['arg0 := 7'] } });
   check(s?.result === 'cannot be replayed' && /not a drawn one/.test(s?.why ?? ''), `search: cannot be replayed (${JSON.stringify(s).slice(0, 240)})`);
   const o = replay(knownDir, { ...known, args: [123456789] });
   check(o?.result === 'cannot be replayed' && /not the recorded one/.test(o?.why ?? ''), `other-args: cannot be replayed (${JSON.stringify(o).slice(0, 240)})`);
+  const ow = replay(knownDir, { ...whereOnly(known), args: [123456789] });
+  check(ow?.result === 'cannot be replayed' && /not the recorded one/.test(ow?.why ?? ''), `where-other-args: cannot be replayed (${JSON.stringify(ow).slice(0, 240)})`);
 } else check(false, 'search and other-args: no known witness to start from');
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`witness-replay: ${n - bad} of ${n} checks pass`);
