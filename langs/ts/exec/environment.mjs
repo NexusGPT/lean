@@ -1166,7 +1166,7 @@ export function jestModuleKind(file) {
 //   import   the config's `transform` holds a pattern that takes the file, or the row's defaultCompiler (a babel
 //            configuration file on the way up, or its manifest key) applies, or the config does not read
 //   require  a CommonJS file with none of these: nothing compiles the new syntax, so the test is written as CommonJS
-// { form: 'esm' | 'import' | 'require', why }. LEAN_BREAK=jest-test-form: the form of jestModuleKind alone, as before
+// { form: 'esm' | 'import' | 'require', cjs (true for require), why }. LEAN_BREAK=jest-test-form: the form of jestModuleKind alone, as before
 const ES_STATEMENT = /^[ \t]*(?:import[ \t]+(?:[\w$*{][^'"\n]*?[ \t]+from[ \t]*)?['"][^'"\n]+['"]|export[ \t]+(?:default|const|let|var|function|class|\{|\*))/m;
 const REQUIRE_CALL = /(?<![\w$.])require[ \t]*\([ \t]*['"]/;
 export function jestTestForm(testFile) {
@@ -1179,7 +1179,7 @@ export function jestTestForm(testFile) {
   const examples = sel && !sel.unread && typeof sel.nearest === 'function' ? sel.nearest(testFile).slice(0, OWN_TESTS_READ).map((x) => x.example).filter((t) => /\.c?js$/.test(t)) : [];
   let imp = 0, req = 0;
   for (const t of examples) { const s = text(t) ?? ''; if (ES_STATEMENT.test(s)) imp++; else if (REQUIRE_CALL.test(s)) req++; }
-  if (imp || req) return imp >= req ? { form: 'import', why: `the package's own tests nearest the file use import (${imp} of ${imp + req} read)` } : { form: 'require', why: `the package's own tests nearest the file use require (${req} of ${imp + req} read)` };
+  if (imp || req) return imp >= req ? { form: 'import', why: `the package's own tests nearest the file use import (${imp} of ${imp + req} read)` } : { form: 'require', cjs: true, why: `the package's own tests nearest the file use require (${req} of ${imp + req} read)` };
   const row = runnersWith('defaultCompiler')[0]?.[1]?.defaultCompiler; // the row's column: { files, manifestKey }
   if (!row) return { form: 'import', why: 'no default transform in the dialect table' };
   let reading = null; try { reading = environmentOf(path.resolve(testFile), { text: '' }); } catch { reading = null; }
@@ -1193,7 +1193,7 @@ export function jestTestForm(testFile) {
     const m = path.join(d, 'package.json');
     if (isFile(m)) { let key; try { key = JSON.parse(fs.readFileSync(m, 'utf8'))?.[row.manifestKey]; } catch { key = undefined; } if (key !== undefined) return { form: 'import', why: `${path.relative(path.dirname(abs), m)} holds "${row.manifestKey}" (the default transform compiles the file)` }; }
   }
-  return { form: 'require', why: `a CommonJS test file (${k.why}) that nothing compiles: no transform of the config takes it, no ${row.files.join(', ')} applies, no "${row.manifestKey}" key in a manifest on the way up, and no own test shows the form` };
+  return { form: 'require', cjs: true, why: `a CommonJS test file (${k.why}) that nothing compiles: no transform of the config takes it, no ${row.files.join(', ')} applies, no "${row.manifestKey}" key in a manifest on the way up, and no own test shows the form` };
 }
 
 // ----- (m-hard-ask, design/test-placement.md) where the package's own runner selects a test -----
@@ -1424,9 +1424,8 @@ export function wholeNames(file, runner) {
 // gives for writing no test, or null. LEAN_BREAK=node-module-type: null, as before
 // read at each call: ts comes through an import cycle and is not bound while this module first evaluates
 const keptExports = () => new Set([ts.SyntaxKind.FunctionDeclaration, ts.SyntaxKind.ClassDeclaration, ts.SyntaxKind.VariableStatement, ts.SyntaxKind.EnumDeclaration, ts.SyntaxKind.ModuleDeclaration]);
-const SCRIPT_KIND = { '.ts': 'TS', '.tsx': 'TSX', '.js': 'JS', '.jsx': 'JSX' };
 function keptModuleSyntax(file, src) {
-  const sf = ts.createSourceFile(String(file), src, ts.ScriptTarget.Latest, false, ts.ScriptKind[SCRIPT_KIND[path.extname(String(file))]]);
+  const sf = ts.createSourceFile(String(file), src, ts.ScriptTarget.Latest, false, ts.getScriptKindFromFileName(String(file))); // TypeScript's own reading of the name
   const KEPT_EXPORT = keptExports();
   return sf.statements.some((s) => {
     if (ts.isImportDeclaration(s)) return !s.importClause?.isTypeOnly;
@@ -1439,7 +1438,7 @@ function keptModuleSyntax(file, src) {
 export function nodeTypeRefusal(file, runner) {
   if (broken('node-module-type')) return null;
   const row = runnerRow(runner)?.loader; if (!row || row.bare || row.ts !== 'own') return null;
-  const ext = path.extname(String(file)); if (!(ext in SCRIPT_KIND)) return null;
+  const ext = path.extname(String(file)); if (!/^\.[jt]sx?$/.test(ext)) return null; // the extensions whose module kind the package's type decides
   let d = path.dirname(path.resolve(file)), manifest = null;
   for (;;) { const p = path.join(d, 'package.json'); if (fs.existsSync(p)) { manifest = p; break; } const up = path.dirname(d); if (up === d) break; d = up; }
   if (!manifest) return null;

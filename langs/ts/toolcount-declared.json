@@ -59,6 +59,12 @@
    "tool": "babel/ts-node/tsx",
    "name": "exec/environment.mjs LAUNCHERS",
    "reason": "runner-launchers: one row per launcher the 447's manifests name (react-scripts test: jest with its base config; borp: node:test over its patterns; ts-mocha: mocha), the runner it starts and where its selection comes from"
+  },
+  {
+   "kind": "constants",
+   "tool": "babel/ts-node/tsx",
+   "name": "exec/runner-table.mjs RUNNER_TABLE.jest.defaultCompiler",
+   "reason": "jest-test-form (lane m-hard-survivors-writer-faults): the default transform's configuration files, read to know whether a CommonJS test may be written in import syntax (design/jest-test-form.md)"
   }
  ]
 }
