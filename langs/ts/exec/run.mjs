@@ -4252,6 +4252,7 @@ async function runPairOnce(opts) {
   if (hunkSequences.ran) bound.hunkSequences = hunkSequences; // (lane hs-host2) the sequences past the draws' witnesses: per input the paths walked and the hunks witnessed
   if (behaviourRecords) bound.behaviour = compareRecords(behaviourRecords, { searched: !!searchSummary && searchSummary.tried > 0, unreached: searchSummary?.unreached ?? null, exit: bound.unreached?.exit ?? null }); // (lane w9ct) the changed statements' status (agree, witnessed, unreached) and the gaps named
   if (worldSummary) bound.world = worldSummary;
+  else if (!broken('reach-words')) { const why = !wPlan ? 'off: no world plan' : harnessAsk ? 'a harness stop' : sawJsx ? 'a rendered unit' : !worldStarts.length ? 'no world start' : diffs.length ? 'a witness: past it, only for hunks with no witness and the time to share' : 'not run'; bound.worldNot = why; } // (m-merge-lean, design/reach-words.md) why the world search did not run, for the reach record's words
   { const rows = repositoryRows(Object.values(mountedEnvs)); if (rows) bound.repository = rows; } // (lane w9cp) each global and mapped module the loader took from the repository, or the reason it faked one
   { const rows = environmentRows(Object.values(mountedEnvs)); if (rows) bound.environment = rows; } // (lane w9cy) the environment the sides ran under: the runner, its config, the kind, the setup files loaded, the globals and aliases taken from it
   if (diffs.length) bound.sites = extra.summary(diffs, n + k + (additive ? lateInputs.ran : 0), harnessAsk);

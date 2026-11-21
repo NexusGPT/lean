@@ -10,7 +10,51 @@ import { broken } from './break.mjs';
 
 const LISTED = 24; // the lines not reached a row names; the rest counted
 
+// (m-merge-lean, design/reach-words.md) the reach record says why a changed statement stayed unreached: the searches'
+// own words, read from lane B's bound (and, for a new unit, from the test writer's search record), never a new decision.
+// `words`: { search: { stop, tried, kept, resumed?, turns? (per target its tries, whether it was reached, its last stop,
+// the unreached first, capped) } | { ran: false }, world: { stop, tried, starts, infected, climbed, pastExit, shut? } |
+// { ran: false, why }, writer? (a new unit's) }. No verdict, coverage, reason or try reads it. LEAN_BREAK=reach-words:
+// no words, as before
+const WORDS_TURNS = 6, WORDS_TEXT = 120;
+const cut = (x) => (x === undefined || x === null ? null : String(x).slice(0, WORDS_TEXT));
+function turnsOf(list) {
+  const by = new Map();
+  for (const t of Array.isArray(list) ? list : []) {
+    if (!t || t.target === undefined) continue;
+    const k = String(t.target), x = by.get(k) ?? { target: k, tried: 0, reached: false, stop: null };
+    x.tried += Number(t.tried) || 0; x.reached = x.reached || !!t.reached; x.stop = cut(t.stop) ?? x.stop; by.set(k, x);
+  }
+  return [...by.values()].sort((a, b) => Number(a.reached) - Number(b.reached));
+}
+function searchWords(s) {
+  if (!s || typeof s !== 'object') return { ran: false };
+  const turns = turnsOf(s.resumed?.turns ?? s.turns);
+  return { stop: cut(s.stop), tried: Number(s.tried) || 0, kept: typeof s.kept === 'number' ? s.kept : Array.isArray(s.kept) ? s.kept.length : 0, ...(s.resumed ? { ...(s.resumed.stop ? { resumed: cut(s.resumed.stop) } : {}), resumedTried: Number(s.resumed.tried) || 0 } : {}), ...(turns.length ? { turns: turns.slice(0, WORDS_TURNS) } : {}), ...(turns.length > WORDS_TURNS ? { moreTurns: turns.length - WORDS_TURNS } : {}) };
+}
+function worldWords(w, bound, newUnit) {
+  if (newUnit) return { ran: false, why: 'a new unit: the world search compares two sides' };
+  if (!w || typeof w !== 'object') return { ran: false, why: cut(bound?.worldNot) ?? 'no world record' };
+  const infected = (Number(w.infectedByDraws) || 0) + (Number(w.infectedByChange) || 0), past = w.pastExit ? Number(w.pastExit.climbs) || 0 : 0;
+  return { stop: cut(w.stop), tried: Number(w.tried) || 0, starts: Number(w.starts) || 0, infected, climbed: Number(w.climbed) || 0, pastExit: past, ...(w.pastExit ? { reachedChange: Number(w.pastExit.reachedChange) || 0 } : {}), ...(!infected && !w.pastExit && Number(w.starts) > 0 ? { shut: 'no infected start, and a draw ran the change: no climb' } : {}) };
+}
+export function reachWords(row) {
+  const bound = row?.certificate?.lanes?.B?.bound, newUnit = !!row?.certificate?.newUnit;
+  if (!bound || typeof bound !== 'object') return null;
+  const words = { search: searchWords(bound.search), world: worldWords(bound.world, bound, newUnit) };
+  if (newUnit) {
+    const recs = Array.isArray(row.records) ? row.records : row.certificate.newUnit.records ?? [];
+    const t = recs.find((x) => x && x.kind === 'new:proposed-test' && x.search);
+    words.writer = t ? { ...searchWords(t.search), ...(typeof t.search.statements === 'number' ? { statements: t.search.statements, completed: Number(t.search.completed) || 0 } : {}) } : { ran: false };
+  }
+  return words;
+}
 export function reachOf(row, mapLine = null) {
+  const r = reachCore(row, mapLine);
+  if (r && !broken('reach-words')) { const w = reachWords(row); if (w) r.words = w; }
+  return r;
+}
+function reachCore(row, mapLine = null) {
   const B = row?.certificate?.lanes?.B, bound = B?.bound;
   if (!bound || typeof bound !== 'object') return null;
   const st = bound.search?.statements ?? bound.reach; // the search's count, or the module unit's (exec/run.mjs runModuleUnit)
