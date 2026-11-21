@@ -3540,7 +3540,12 @@ async function runPairOnce(opts) {
     };
   };
   const hunkMark = (id, how) => ({ id, lines: allHunks[id].lines, ...(allHunks[id].before.parent || allHunks[id].before.candidate ? { before: allHunks[id].before } : {}), ...(allHunks[id].unit ? {} : { unit: false }), by: how }); // a witness's `where.hunk`
-  const witnessedHunks = () => new Set(diffs.flatMap((w) => [w.where?.hunk?.id, ...(w.where?.causes ?? []).map((c) => c.id)]).filter((x) => x !== undefined && x !== null)); // (the lead) every cause of a difference is a witnessed hunk
+  // (lane m-hard-ask-flow-file-level) a witness one of whose sides holds no record at its difference (a drive the other
+  // side never made: its run threw before, at a world fault only its own extra call met) is a witness of the unit, kept,
+  // but no witness OF a hunk: the hunk's own search goes on (pair hs_host2_hunk_sequences: the drive witness after
+  // fault-once hid hunk 11's re-render witness). LEAN_BREAK=one-sided-hunk: it witnesses its hunk, as before
+  const twoSided = (w) => broken('one-sided-hunk') || !(w.where && 'parent' in w.where && 'candidate' in w.where) || (w.where.parent != null && w.where.candidate != null);
+  const witnessedHunks = () => new Set(diffs.filter(twoSided).flatMap((w) => [w.where?.hunk?.id, ...(w.where?.causes ?? []).map((c) => c.id)]).filter((x) => x !== undefined && x !== null)); // (the lead) every cause of a difference is a witnessed hunk
   const unwitnessedHunks = () => { const won = witnessedHunks(); return hunks.map((h) => h.id).filter((id) => !won.has(id)); };
   // (lane w9ey, design/w9ey-hunk-sites.md) the sites' cap (WITNESS_SITES, sites.mjs) ends lane B only when every hunk of
   // the unit has a witness: a unit's first hunk may differ on every input at many sites and fill the cap before any
