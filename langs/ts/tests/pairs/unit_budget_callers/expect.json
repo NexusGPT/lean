@@ -1,0 +1,5 @@
+{
+ "why": "(lane m-hard-survivors-unit-budget, design/unit-budget.md) two changed units and forty unchanged callers of them that get rows: the supervisor counts the two, the worker lists forty-two. --time-budget 15, --time-budget-max 400. tests/unit-budget.mjs reads the stop: never a worker-timeout, every unit counted.",
+ "prOnly": true,
+ "pr": { "args": ["--time-budget", "15", "--time-budget-max", "400", "--unit-jobs", "1"], "rows": [] }
+}
