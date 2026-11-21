@@ -59,6 +59,24 @@
    "tool": "babel/ts-node/tsx",
    "name": "exec/environment.mjs LAUNCHERS",
    "reason": "runner-launchers: one row per launcher the 447's manifests name (react-scripts test: jest with its base config; borp: node:test over its patterns; ts-mocha: mocha), the runner it starts and where its selection comes from"
+  },
+  {
+   "kind": "constants",
+   "tool": "babel/ts-node/tsx",
+   "name": "exec/import-bind.mjs EXTS",
+   "reason": "import-bind: the file extensions a relative specifier resolves to (as exec/new-test.mjs EXTS): '.tsx' is a file kind, no tool"
+  },
+  {
+   "kind": "constants",
+   "tool": "react",
+   "name": "exec/import-bind.mjs EXTS",
+   "reason": "import-bind: the file extensions a relative specifier resolves to (as exec/new-test.mjs EXTS): '.jsx' is a file kind, no tool"
+  },
+  {
+   "kind": "inline",
+   "tool": "node globals",
+   "name": "exec/import-bind.mjs requireOf",
+   "reason": "import-bind: a CommonJS import read as syntax (a call of the identifier require with a string), never the runtime global"
   }
  ]
 }
