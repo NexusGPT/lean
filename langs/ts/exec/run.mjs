@@ -63,7 +63,7 @@ const OBSERVED_SHARE = 0.25; // the share of the unit's CPU bound the observatio
 import { changeInHanded, quietInput } from './drives.mjs'; // (lane w9bf) a change inside a function the unit hands out
 import { netMode, netFlags, denyNetwork, networkDenied, deniedAttempts, sandboxEntry } from './net-deny.mjs';
 import { currentSandboxList, applyList, guardSpawn, spawnRefusals } from './sandbox-list.mjs';
-import { factMarks, factHook } from './callee-trace.mjs'; // the per-callee fact's record: every call site of the pair's files (lane w8e, callee-facts.mjs)
+import { factMarks, factHook, notCallable } from './callee-trace.mjs'; // the per-callee fact's record: every call site of the pair's files (lane w8e, callee-facts.mjs)
 import { noteSource, testStandIns } from './called.mjs';
 import { readMarks } from './hunk-proposals.mjs';
 import { classPairOf, classMeetChanges } from './search.mjs'; // (lane m-reach) class meets
@@ -534,6 +534,14 @@ const metaMarks = (metaUrl) => (context) => {
   };
   return (sf) => ts.visitNode(sf, visit);
 };
+// (lane m-hard-survivors-read-parity, design/read-parity.md) the unit file's emit as the loader makes it for a file of the
+// pair under check (its call sites marked), for tests/read-parity.mjs: the compiled module text and the names its wrapper
+// takes. The fact-file set is the run's own and is put back
+export function compileUnitForTest(src, abs) {
+  const was = factFiles; factFiles = new Set([...was, abs]);
+  try { const c = compileWithSites(src, abs, abs); return { js: c.js, sites: c.sites, stateName: c.stateName, callbackName: c.callbackName, globalName: c.globalName }; }
+  finally { factFiles = was; }
+}
 function compileWithSites(src, tsName, abs, metaUrl = null) {
   const define = fileClassFieldsDefine(abs, fieldsProject);
   const probe = probes?.get(abs) ?? (probes && calleeProbes?.get(abs)) ?? null;
@@ -1327,6 +1335,7 @@ export function sandbox(env, root) {
   const changedRuns = () => { const s = env.siteState.current?.site, q = s?.file ? probes?.get(s.file) : null; if (q) changedOpen = !!q.changedStatements?.length && q.changedStatements.some(([a, b]) => s.start >= a && s.start <= b); return changedOpen; };
   env.catchMove = () => { const s = env.siteState.current?.site, p = s?.file ? probes?.get(s.file) : null; return (!!p?.catchTries?.length && p.catchTries.some(([a, b]) => s.start >= a && s.start <= b)) || changedRuns(); }; // (lane w9eo) the running statement lies in a try block whose catch holds a change (search.mjs catchTries)
   env.siteState.f = factHook(env); // a marked call site (callee-trace.mjs): recorded when env.factLog is set, else the call as written
+  env.siteState.nf = notCallable; // (lane m-hard-survivors-read-parity) a marked call whose callee is no function: the engine's TypeError, no second read
   env.siteState.b = (file, k, v) => { const hits = env.siteState.hits, p = hits && probes?.get(file); if (p) { const key = p.keys.b[k]; hits.add(outcomeOf(p.table[k], v) === 'T' ? key.T : key.F); if (key.s) { hits.add(key.s); noteHunks(env, p.reachHunks?.[key.sid], 'statement'); } } return v; }; // a branch probe (search.mjs): the outcome is recorded while the unit runs, the value goes back unchanged; a branch that is a changed statement's point also records that statement
   env.siteState.r = (file, id, v) => { const hits = env.siteState.hits, p = hits && probes?.get(file); if (p) { hits.add(p.keys.r[id]); noteHunks(env, p.reachHunks?.[id], 'statement'); } return v; }; // a changed statement's probe (search.mjs reachTable): its point was evaluated
   // a meet probe (search.mjs meetMarks, lane w9bm): the left value (a lookup's receiver) held, then the right (the
