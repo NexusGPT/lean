@@ -1,0 +1,9 @@
+{
+ "why": "(m-hard-ask, design/import-bind.md) the control: a rename of an outside package's export (experimentalTranscribe to transcribe). Not the moved-function rule: lean cannot read the package's two exports (it fakes outside packages), so whether they are one function is unknown; the module unit asks, before and after.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "(module)": "ASK"
+ }
+}

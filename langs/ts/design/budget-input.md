@@ -44,3 +44,12 @@ bound is raised.
 `LEAN_BREAK=budget-input`. Test: `tests/budget-input.mjs` (a unit that makes 30,000 fetch requests on every odd n and differs on negative n: input 0
 completes, input 1 stops; lane B WITNESS with the odd inputs named in `bound.budgetSkipped`; ASK `input 1: parent
 budget` under `--break` and on the commit before).
+
+## Every budget stop (lane m-hard-ask, 22 Nov)
+- exec/budget-stops.mjs names every budget stop lean raises (12; tests/budget-stops.mjs finds each `new BudgetError(` of exec/
+  in it). BUDGET_STOP reads the table; the rule is as before: both sides stopped by a budget stop on that input, and at least
+  one input completed on both sides. LEAN_BREAK=budget-stops: the first two stops only.
+- bound.budgetSkipped = { inputs, first, byStop: { <stop>: n }, compared, drawn, reason }. A same-verdict with skipped inputs
+  says "compared on K of N inputs (S skipped: both sides stopped at lean's budget: <stops>)".
+- A callback the world drives that overflows the stack is also driven later by lean: when that drive overflows too, the unit
+  asks by callback-undriven (pair budget_stop_callback): the skip is counted, the verdict is the other rule's.

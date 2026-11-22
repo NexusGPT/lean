@@ -79,6 +79,30 @@ function exportText(file, name) {
   }
   return null; // a re-export, an `export { x }` list, or no such export: not shown the same here
 }
+// (lane m-hard-ask-budget-stops, design/import-bind.md) the moved function: one side declares a name in the file, the other
+// imports it from a relative module. A declaration's text as lean compares an unchanged unit's (callees.mjs unitText: the
+// printer's text without comments, every run of whitespace one space), its `export`/`export default` left out, so a local
+// declaration and the same declaration exported elsewhere read alike. null when the file or the declaration is not found.
+const declPrinter = ts.createPrinter({ removeComments: true, newLine: ts.NewLineKind.LineFeed });
+const declText = (sf, st) => declPrinter.printNode(ts.EmitHint.Unspecified, st, sf).replace(/\s+/g, ' ').trim().replace(/^export (default )?/, '');
+function declOf(sf, name, exportedOnly) {
+  const exported = (st) => st.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword);
+  for (const st of sf.statements) {
+    if (exportedOnly ? !exported(st) : exported(st)) continue;
+    if ((ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st) || ts.isEnumDeclaration(st)) && st.name?.text === name) return declText(sf, st);
+    if (ts.isVariableStatement(st) && st.declarationList.declarations.length === 1 && ts.isIdentifier(st.declarationList.declarations[0].name) && st.declarationList.declarations[0].name.text === name) return declText(sf, st);
+  }
+  return null;
+}
+function movedText(localSf, name, importer, spec, imported) {
+  if (imported !== name) return { same: false, why: 'moved under another name' };
+  const f = resolveRelative(importer, spec);
+  if (!f) return { same: false, why: 'a path not resolved to a file of the side' };
+  let sf; try { sf = ts.createSourceFile(f, fs.readFileSync(f, 'utf8'), ts.ScriptTarget.Latest, true, kindOf(f)); } catch { return { same: false, why: 'the imported file not read' }; }
+  const a = declOf(localSf, name, false), b = declOf(sf, name, true);
+  if (a === null || b === null) return { same: false, why: 'its declaration not found on one side' };
+  return a === b ? { same: true, why: 'moved: the same declaration text in the imported file' } : { same: false, why: 'moved, its declaration text changed' };
+}
 export function rebindings(parent, candidate, roots) {
   typeOnlyOut = !broken('import-bind-type-only');
   const pt = fs.readFileSync(parent, 'utf8'), ct = fs.readFileSync(candidate, 'utf8');
@@ -98,6 +122,8 @@ export function rebindings(parent, candidate, roots) {
       else if (path.relative(roots.parent, fp) !== path.relative(roots.candidate, fc)) why = `another file (${path.relative(roots.parent, fp)} against ${path.relative(roots.candidate, fc)})`;
       else { const a = exportText(fp, pb.imported), b = exportText(fc, cb.imported); same = a !== null && a === b; why = same ? 'the same file and export' : a === null || b === null ? 'its export not found as a declaration' : 'the export changed'; }
     } else if (pb?.by === 'import' && cb?.by === 'import') why = 'another imported name';
+    else if (!broken('import-bind-moved') && pb?.by === 'local' && cb?.by === 'import' && cb.spec) ({ same, why } = movedText(P.sf, name, candidate, cb.spec, cb.imported)); // (m-hard-ask) moved out of the file
+    else if (!broken('import-bind-moved') && pb?.by === 'import' && cb?.by === 'local' && pb.spec) ({ same, why } = movedText(C.sf, name, parent, pb.spec, pb.imported)); // (m-hard-ask) moved into the file
     const users = [...new Set(usedC.map((L) => { const u = C.units.filter((x) => L >= x.from && L <= x.to).sort((a, b) => (a.to - a.from) - (b.to - b.from))[0]; return u ? u.name : '(the module\'s top level)'; }))];
     out.push({ name, line: (cb ?? pb).line, parent: ptx, candidate: ctx, same, why, users });
   }
