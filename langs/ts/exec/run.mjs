@@ -16,6 +16,7 @@
 //   REFUSE       a repository-owned local source link failed (kind: load)
 //   ASK          a side could not be loaded or run (the reason), or the unit is not found
 import { closedSpawn, ownRepoSpawn } from './closed-git.mjs'; // (m-go-kinds) lean's git in a checkout: the closed command
+import { oneArgumentAsk, oneArgumentWords } from './one-argument.mjs'; // (design/one-argument.md) the decision from the row key
 import { types as utilTypes } from 'node:util'; // (lane m-hard-survivors-class-identity) the brand check of a Map
 import { selfPath, pathOfFrame, urlOfPath, pathOfUrl, isEntry } from './file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import { realGraph } from './fakes/lib/installed.mjs'; // (lane m-hard-ask) the real graph's attempt
@@ -3329,7 +3330,7 @@ async function runModuleUnit(opts) {
   if (diffs.length) return { verdict: 'WITNESS', unit, witnesses: diffs, bound: { ...bound, sites: extra.summary(diffs, n, stopped) } };
   if (skipped.length) bound.skipped = { inputs: skipped.length, reason: 'both sides timed out on that input' };
   if (skipped.length >= n) return { verdict: 'ASK', unit, reason: `every input timed out (${skipped.length} of ${n})`, bound };
-  if (!broken('one-argument') && modArg.drawn > 0 && modArg.compared === 0) return { verdict: 'ASK', unit, reason: `one argument: every input was dropped (${modArg.dropped} of ${modArg.drawn}): the two sides could not be handed one world (${Object.entries(modArg.byCause).map(([c, x]) => `${c}: ${x}`).join('; ')})`, bound };
+  { const ask = broken('one-argument') ? null : oneArgumentAsk(modArg, false, 'world'); if (ask) return { ...ask, unit, bound }; }
   // (lane m-merge-lean-import-bind, out/import-bind/import-bind.md) a changed import is reached only when what it binds is
   // shown the same on both sides: a function value is compared as a numbered handle and no function is called, so a
   // name now bound to another function reads the same here. Else the module unit asks and names the units that use it.
@@ -3340,7 +3341,7 @@ async function runModuleUnit(opts) {
     if (open.length) { const x = open[0]; bound.rebound = open; return { verdict: 'ASK', unit, reason: x.error ? `module unit: its changed imports could not be read (${x.error}); what they bind is not compared` : x.why === 'a local declaration rewritten' ? `module unit: the declaration at line ${x.line} rewrites ${x.name} (the parent: ${x.parent}; now: ${x.candidate}); what it binds is not compared; the units that use it: ${x.users.join(', ') || 'none named'}` : `module unit: the import at line ${x.line} binds ${x.name} to ${x.candidate} where the parent bound ${x.parent} (${x.why}); what it binds is not compared; the units that use it: ${x.users.join(', ') || 'none named'}${open.length > 1 ? `; ${open.length - 1} more name(s): ${open.slice(1, 6).map((y) => y.name).join(', ')}` : ''}`, bound }; }
   }
   { const un = broken('render-total') ? [] : unreadableKinds(); if (un.length) return { verdict: 'ASK', unit, reason: `module unit: what it compares holds ${un.join(', ')}, which lean cannot read without changing it: no same is claimed`, unreadable: un, bound }; } // (lane m-merge-lean-render-total)
-  return { verdict: 'PASS-bounded', unit, bound };
+  { const w = broken('one-argument') ? null : oneArgumentWords(modArg); return { verdict: 'PASS-bounded', unit, ...(w ? { reason: w } : {}), bound }; }
 }
 
 // the module unit of a file the parent does not have (an added file): its evaluation alone, as a function the parent does
@@ -4350,7 +4351,7 @@ async function runPairOnce(opts) {
   if (skipped.length) bound.skipped = { inputs: skipped.length, oneSided: oneSided.length, reason: 'a side timed out on that input (an unbounded loop), both sides exhausted the call stack, or both stopped at the environment\'s count (budgetSkipped); the input proves nothing', ...(timeoutAt ? { at: timeoutAt } : {}) };
   const where = timeoutAt ? `; first: ${timeoutAt}` : ''; // the statement it ran or awaited at and the world call before it (lane w9ab)
   if (!diffs.length && oneSided.length) return { verdict: 'ASK', reason: `one side timed out on ${oneSided.length} input(s) (first: input ${oneSided[0].input}, ${oneSided[0].side})${where}; the other inputs showed no difference`, unit, bound, ran: n - skipped.length };
-  if (!broken('one-argument') && !diffs.length && sameArg.drawn > 0 && sameArg.compared === 0) return { verdict: 'ASK', reason: `one argument: every input was dropped (${sameArg.dropped} of ${sameArg.drawn}): the two sides could not be handed one argument (${Object.entries(sameArg.byCause).map(([c, x]) => `${c}: ${x}`).join('; ')})`, unit, bound };
+  { const ask = broken('one-argument') ? null : oneArgumentAsk(sameArg, diffs.length > 0); if (ask) return { ...ask, unit, bound }; }
   if (skipped.length && skipped.length >= n + k + (additive ? lateInputs.ran : 0) - (harnessAsk ? 1 : 0) && !diffs.length) return { verdict: 'ASK', reason: `every input timed out (${skipped.length} of ${n + k + (additive ? lateInputs.ran : 0)})${where}`, unit, bound };
   const handlerRun = sawJsx ? { models: { parent: descriptorsOf(parent, unit, { project }), candidate: descriptorsOf(candidate, unit, { project }) }, stats: newHandlerStats() } : null; // the descriptors of the unit's handlers, read once per side, applied at every fire of the sequences and the finite lane
   if (sawJsx) bound.frontEnd = { ...FRONT_END_OBSERVATION, components: componentsText(deepMode.depth), notObserved: 'committed DOM, computed styles, layout, pixels, accessibility tree, re-renders after a state change' }; // a rendered unit: the layer this verdict holds at, and the layers it says nothing about
@@ -4491,7 +4492,8 @@ async function runPairOnce(opts) {
   { const ib = iteratorBounds(); if (ib.length) bound.iterators = { notDone: ib.length, steps: Math.min(...ib.map((x) => x.steps)), where: [...new Set(ib.map((x) => x.where))].sort(), read: 'every step read was equal on both sides; what an iterator yields past its steps is not read, so no same is claimed' }; } // (lane m-hard-ask-driven-iterator) the row keeps the bound
   { const un = broken('render-total') ? [] : unreadableKinds(); if (un.length) return { verdict: 'ASK', unit, reason: `what lane B compares holds ${un.join(', ')}, which lean cannot read without changing it: no same is claimed${bound.iterators ? `; every step read was equal (the first ${bound.iterators.steps} steps of ${bound.iterators.notDone} iterator run(s) not done, ${bound.iterators.where.join(', ')})` : ''}`, unreadable: un, bound, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } }; } // (lane m-merge-lean-render-total) no PASS-bounded while the render met a kind it cannot show
   const agreement = agreementReason(bound.behaviour); // (lane w9ct) the records agree on the inputs that complete the changed statements, or no input completes one and why
-  return { verdict: 'PASS-bounded', unit, ...(agreement ? { reason: agreement } : {}), bound, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } };
+  const sameWords = broken('one-argument') ? null : oneArgumentWords(sameArg), passReason = [agreement, sameWords].filter(Boolean).join('; ') || null; // (design/one-argument.md) the words say the number compared
+  return { verdict: 'PASS-bounded', unit, ...(passReason ? { reason: passReason } : {}), bound, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } };
 }
 // the sides differ only in requests to a same-package module whose load failed (sandbox: the alias fallback): with those
 // requests removed from both traces everything else is equal (outcome, heap, receiver, pending, the other requests);

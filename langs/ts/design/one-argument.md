@@ -29,10 +29,12 @@ for a module unit `world menu differs by side`, `world answer differs on a path 
 count only the inputs run ("the records agree on the N input(s)" counts compared inputs).
 
 **A drop never decides.** A unit whose every input was dropped reads ASK: `one argument: every input was dropped (D of
-N): the two sides could not be handed one argument (<cause>: <inputs>; ...)`. No floor below that: lane B has none today
-(its only count of this kind is "every input timed out"): the lead rules on a floor. Untested: no pair of lean today has
-every input dropped (the instance draw touches the odd inputs only, a meet change the search inputs only), so that
-branch is exercised by no pair.
+N): the two sides could not be handed one argument (<cause>: <inputs>; ...)`. No floor below that (the lead's ruling: a floor is chosen
+later from the row key's counts on real records, with the clock cuts' completed-both count). A same-verdict of a unit
+with dropped inputs says the number compared: `one argument: compared on C of N inputs; D dropped on both sides
+(<cause>: <inputs>)`. The decision is exec/one-argument.mjs (oneArgumentAsk, oneArgumentWords); no pair of lean today has
+every input dropped (the instance draw touches the odd inputs only, a meet change the search inputs only), so
+tests/one-argument-decision.mjs calls it with stand-in counts.
 
 **The measuring aid** `LEAN_MEASURE_RECIPES=<file>` (an operator's measuring aid): it changes no verdict (with it on, the
 220 rows of the 112 pr pairs that can be matched to a run without it, at 71a108bf93, kept their verdict and lane B
