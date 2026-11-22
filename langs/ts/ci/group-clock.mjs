@@ -111,7 +111,25 @@ export function spentWords(what, { cpu, wall, budget, load, cores }) {
 }
 
 // the budget clock of one mechanism: wall as before, or the group's CPU. `over(seconds)` reads it; `spent()` is the record
+// (lane m-hard-survivors-unit-budget, a test seam as the injected cut is) LEAN_TEST_CLOCK=before:<P>,turn:<S>: the budget
+// clock counts instead of reading the machine: P seconds before the first unit (the readings: they count against the
+// units' floors, as on a real run) and S seconds for each unit turn begun (pr.mjs noteTurn). Its record says so
+// (clock 'turns'); it takes the wall clock's paths. tests/unit-budget.mjs and tests/draws-pass.mjs read their reds and
+// greens by these counts, whatever the machine's speed or load. The typed child reads the same P (no turn has begun when
+// it runs). Unset: the clock as before. The supervisor's deadline (ci/supervise.mjs) stays the real one
+let testTurns = 0;
+export function noteTurn() { testTurns++; }
+export function testClockOf(env = process.env) {
+  const m = /^before:(\d+),turn:(\d+)$/.exec(env.LEAN_TEST_CLOCK ?? '');
+  return m ? { before: Number(m[1]), turn: Number(m[2]) } : null;
+}
 export function budgetClock(mechanism, { group = null, startedMs = Date.now(), wallStarted = performance.now() } = {}) {
+  const counted = testClockOf();
+  if (counted) {
+    const now = () => counted.before + counted.turn * testTurns;
+    return { get kind() { return 'wall'; }, over: (seconds) => now() >= seconds, stopReason: (what) => what,
+      spent: () => ({ clock: 'turns', cpuSeconds: null, wallSeconds: now(), ...loadNow() }) };
+  }
   let kind = clockKind(mechanism), clock = kind === 'cpu' ? new GroupClock(group, { startedMs }) : null, said = false;
   const fallBack = () => { if (!said) { said = true; process.stderr.write('lean: no CPU reading of the process group; the run budget is wall-clock on this host\n'); } kind = 'wall'; clock = null; };
   if (clock && clock.sample(true).cpu === null) fallBack();
