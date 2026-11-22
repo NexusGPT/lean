@@ -1,0 +1,9 @@
+{
+ "why": "(m-hard-ask, design/budget-input.md) both sides stop at lean's budget 'stack overflow inside a callback' on the inputs above 40 (the world's first call of the handed-out callback). With every budget stop in one table those inputs are skipped and counted (bound.budgetSkipped.byStop; tests/budget-stops.mjs reads it). The unit still asks, by another rule: lean drives the handed-out callback later and that drive overflows too (callback-undriven). On f0bfe4dd4b it asked at the first such input, by the budget stop.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "f": "ASK"
+ }
+}

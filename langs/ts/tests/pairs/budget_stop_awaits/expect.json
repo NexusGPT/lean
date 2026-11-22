@@ -1,0 +1,17 @@
+{
+ "why": "(m-hard-ask, design/budget-input.md) both sides stop at lean's budget 'more than N timer instants passed while the unit awaited' on the inputs above 40. On f0bfe4dd4b: ASK at the first such input; with the table: those inputs are skipped and counted, PASS-bounded on the others. Under LEAN_BREAK=budget-stops: ASK again.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "g": "PASS-bounded"
+ },
+ "break": [
+  {
+   "mechanism": "budget-stops",
+   "b": {
+    "g": "ASK"
+   }
+  }
+ ]
+}
