@@ -21,6 +21,8 @@ import { solveUnit } from '../solve/fp.mjs';
 import { dafnyVerifyArgs } from '../exec/dafny-args.mjs'; // the one bound and the one Z3 (solve/z3.mjs) of every `dafny verify`: the Z3 the certificate names is the one the suite's Dafny runs
 import { topLevelFunctions as unitsOfFile, loadProgram as loadForUnits } from '../common.mjs';
 import { breakRows } from './break.mjs';
+import { JOINED, EXPECTED_RED } from './suite-files.mjs'; // (lane m-merge-lean, 22 Nov) every test file the rows below do not start, and the files expected red
+const SUITE_TABLE = JSON.parse(fs.readFileSync(new URL('./suite-table.json', import.meta.url), 'utf8')); // their findings (tests/suite-whole.mjs keeps it whole)
 import { recordsMatch } from './records-match.mjs'; // (lane r3-observed-two-form) a new unit's records, either form
 import { opaqueGrade } from '../lint/lint.mjs'; import { opaqueCallsForm } from '../lint/opaque-calls.mjs'; // the opaque column: a graded rule's escape is named with its grade // the one --break convention (amendment A6)
 import { opaqueLines } from '../translate/opaque.mjs'; // the opaque steps a translation lists (design/w1a-opaque-mutation.md)
@@ -1088,6 +1090,14 @@ async function adviceLabels(add) {
     ['z3-pinned', scriptRow('runtime', 'z3-pinned', 'the doubles reading and Dafny run the one Z3 the certificate names (solve/z3.mjs), by default and under LEAN_Z3', [path.join(here, 'z3-pinned.mjs')], lastLine)],
     // one entry point: bin/lean check | lint | pr | census, arguments and exit codes passed through; the README quickstart through it
     ['bin-lean', scriptRow('runtime', 'bin-lean', 'bin/lean check reproduces the README quickstart; lint, pr and census dispatched with their exit codes', [path.join(here, 'bin-lean.mjs')], lastLine)],
+    // (lane m-merge-lean, the lead's word of 22 Nov) the suite starts every test file of lean or names it
+    // (tests/suite-whole.mjs): each file of tests/suite-files.mjs JOINED alone, green by its exit 0; each EXPECTED_RED
+    // file alone, green while it is red by its finding (tests/suite-table.json `expected`), red when it turns green
+    ...JOINED.map((rel) => [`file ${rel}`, scriptRow('runtime', `file ${rel}`, 'a test file of lean, run alone: exit 0 (tests/suite-files.mjs)', [path.join(here, '..', rel)], lastLine)]),
+    ...EXPECTED_RED.map((rel) => [`expected-red ${rel}`, async (R, add) => {
+      const e = SUITE_TABLE.expected?.[rel] ?? {}, r = await R.run('node', [path.join(here, '..', rel)]);
+      add('expected-red', rel, `red by its finding (since ${e.since}): ${String(e.finding ?? '').slice(0, 120)}`, r.status !== 0, r.status !== 0 ? `red as expected: ${lastLine(r).slice(0, 160)}` : 'TURNED GREEN: take it out of tests/suite-table.json expected, named in a commit');
+    }]),
   ].map(([key, go]) => ({ key: `runtime/${key}`, go }));
   // Every selected pair's parent, the self-pair fixtures, and an optional challenge
   // manifest (LEAN_SELF_PAIR_SAMPLE) run against themselves. No model or proof lane. Its own workers take WIDE slots.
@@ -1416,6 +1426,6 @@ const sc = stepCacheStats();
 console.log(`| STEP CACHE | ${sc.on ? `${sc.hits + childCache.hits} hits, ${sc.misses + childCache.misses} misses` : 'off'} | ${sc.dir} |`);
 console.log(sweepLine(sweepStepCache(root))); // the run's end: the step cache's bound (design/step-cache-age.md)
 console.log(`| WALL | ${Math.round((Date.now() - t0) / 1000)} s | JOBS ${JOBS} |`);
-console.log(`| TOTAL | ${rows.length} checks | ${failed === 0 ? 'ALL PASS' : `${failed} FAILED`} |`);
+console.log(`| TOTAL | ${rows.length} checks | ${failed === 0 ? 'ALL PASS' : `${failed} FAILED`} | ${rows.filter((r) => r.kind === 'expected-red').length} expected red (tests/suite-table.json: each passes while red by its finding) |`);
 fs.rmSync(tmp, { recursive: true, force: true });
 process.exit(failed === 0 ? 0 : 1);

@@ -1,0 +1,64 @@
+{
+ "version": 1,
+ "what": "lean's test files the suite does not start as plain rows (tests/suite-whole.mjs keeps this table whole): `named`, each with a reason of the closed list `reasons`; and `expected`, files the suite starts and expects red, each with its finding and the commit since which it is red (the lead's rulings of 22 Nov). A test file in neither is started by tests/suite-files.mjs.",
+ "reasons": {
+  "real-runner": "starts a real test runner (vitest, jest) from an install outside the sandbox",
+  "repository-install": "loads a repository install's packages (an oracle tree) outside the sandbox",
+  "checker-sandbox": "runs through the checker's sandbox with checker steps",
+  "tool": "a tool, not a test: it takes arguments or writes files for an author and states no pass or fail of its own",
+  "time-measure": "a measure of time: its red or green is seconds"
+ },
+ "named": {
+  "tests/calls-own-case.mjs": "real-runner",
+  "tests/component-source.mjs": "repository-install",
+  "tests/fake-throws.mjs": "real-runner",
+  "tests/hash-imports.mjs": "real-runner",
+  "tests/hooks-in-render.mjs": "repository-install",
+  "tests/jest-module-kind.mjs": "real-runner",
+  "tests/lacking-every-name.mjs": "real-runner",
+  "tests/laneb-sweep.mjs": "tool",
+  "tests/measure-weights.mjs": "tool",
+  "tests/mocks-first.mjs": "real-runner",
+  "tests/no-observation.mjs": "real-runner",
+  "tests/real-recorder.mjs": "checker-sandbox",
+  "tests/test-placement.mjs": "real-runner",
+  "tests/test-selection-by-path.mjs": "real-runner",
+  "tests/test-selection-reading.mjs": "real-runner",
+  "tests/untyped-text.mjs": "real-runner",
+  "tests/w1d-opaque-fraction.mjs": "tool"
+ },
+ "expected": {
+  "tests/ci/refusals.test.mjs": {
+   "finding": "three fixture rows not dated (loader.ts loads and gives a WITNESS, plain.js refused untyped-js, refused.ts named dynamic-eval): open",
+   "since": "1241401158"
+  },
+  "tests/observed-two-form.mjs": {
+   "finding": "the no-real-act rule counts any builtin call lean answered with a stand-in at load as an act: a debug-log call takes the observed test away",
+   "since": "5403dfb244"
+  },
+  "tests/throw-shape-repair.mjs": {
+   "finding": "the repair decides nothing: outside the declared type its move is refused (no word in the record), inside it the draws reach the line alone (out/sw/r1/finding-row1.txt)",
+   "since": "d4d23765b9"
+  },
+  "tests/verdict-first.mjs": {
+   "finding": "a new unit with a long loop: its first call runs past the per-call CPU bound (2000 ms) since its draws record their meets; the unit loses its verdict",
+   "since": "58f925b71f"
+  },
+  "tests/w9ab-world-calls.mjs": {
+   "finding": "a module that throws its own error when an environment value is absent, drawn absent under one seed: asked at module evaluation",
+   "since": "64289bfa12"
+  },
+  "tests/w9cx-cpu-bounds.mjs": {
+   "finding": "the count of tries moves with the machine load (204 alone, 174 beside two spinning processes): the processor share ends the search before the input bound",
+   "since": "a691db0643"
+  },
+  "tests/w9dt-stall-bound.mjs": {
+   "finding": "a chain of 16 guards is no longer climbed to its end: lean stops at guard 7 (input bound, 40 tries)",
+   "since": "b7a13653bf"
+  },
+  "tests/w9ey-hunk-sites.mjs": {
+   "finding": "past the cap a hunk holds a second witness (by reversion beside by site) while the rule keeps a hunk's first only",
+   "since": "e38e763879"
+  }
+ }
+}
