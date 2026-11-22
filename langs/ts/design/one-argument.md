@@ -18,7 +18,8 @@ Where the two recipes differ (recipeCause, moduleCause), the input is DROPPED ON
 arguments and decides nothing. The drawn-apart parameter keeps today's ASK (design/drawn-apart.md): its inputs run and
 are counted apart.
 
-**The row key** `certificate.lanes.B.bound.sameArgument`:
+**The row key** `certificate.lanes.B.bound.sameArgument`, copied by pr.mjs onto the row as its own key `sameArgument` (as
+the clock cuts' `clockCuts`; test tests/same-argument-row.mjs):
 `{ drawn, compared, dropped, byCause: { <cause>: <inputs> }, drawnApart }`. `drawn`: every distinct input mounted on both
 sides (the draws and the searches' changes; an input mounted again is counted once); `compared`: those run on both;
 `dropped`: those dropped, by cause; `drawnApart`: compared inputs with a parameter drawn apart. The causes, in the order
