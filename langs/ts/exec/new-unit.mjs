@@ -1,5 +1,7 @@
 // a unit without a parent is loaded and observed, never compared for equality
 import { closedFlags } from './closed-host.mjs'; // (m-hard-ask, design/host-closed.md)
+import { realmDirty } from './realm-guard.mjs';
+import { realmResult, realmRefused } from './run.mjs'; // (m-hard-ask, design/realm-guard.md)
 import { isEntry } from './file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import fs from 'node:fs';
 import os from 'node:os';
@@ -4046,7 +4048,7 @@ if (isEntry(import.meta.url)) {
   scrubEnv(); absentOutsideReads(); runnerProfile();
   const opts = JSON.parse(process.argv[2]);
   if (!opts.batch) {
-    const r = await inUnitRun(() => runNew(opts)); // the run is the unit's: its late errors are records (run.mjs inUnitRun)
+    const r = realmRefused(opts) ?? realmResult(await inUnitRun(() => runNew(opts))); // (m-hard-ask) the realm's account; the run is the unit's: its late errors are records (run.mjs inUnitRun)
     // (lane r3-late, design/late-after-run.md) an error that escapes after the run is the unit's, named in its result; the
     // child prints its result and ends as it would have (LEAN_WORKER_CRASH_TEST=late-rejection: one such rejection, as
     // exec/worker.mjs makes it)
@@ -4057,7 +4059,7 @@ if (isEntry(import.meta.url)) {
   }
   else {
     let loaded = null; try { loaded = loadProgram(opts.candidate, { project: opts.project ?? true }); } catch { /* each unit says so */ }
-    for (const unit of opts.units) { let r; try { r = await inUnitRun(() => runNew({ ...opts, unit, units: undefined, batch: undefined, ...(loaded ? { loaded } : {}) })); } catch (e) { r = { candidateOnly: true, unit, file: opts.candidate, verdict: 'ASK', reason: `harness: ${String(e?.message ?? e).slice(0, 200)}`, records: [{ kind: 'new:coverage', phase: 'harness', reason: String(e?.message ?? e).slice(0, 200) }] }; } process.stdout.write(JSON.stringify({ ...r, unit }) + '\n'); }
+    for (const unit of opts.units) { if (realmDirty()) break; /* (m-hard-ask, design/realm-guard.md) a changed child runs no further unit: the parent resumes the rest in a fresh child */ let r; try { r = realmRefused({ unit }) ?? realmResult(await inUnitRun(() => runNew({ ...opts, unit, units: undefined, batch: undefined, ...(loaded ? { loaded } : {}) }))); } catch (e) { r = { candidateOnly: true, unit, file: opts.candidate, verdict: 'ASK', reason: `harness: ${String(e?.message ?? e).slice(0, 200)}`, records: [{ kind: 'new:coverage', phase: 'harness', reason: String(e?.message ?? e).slice(0, 200) }] }; } process.stdout.write(JSON.stringify({ ...r, unit }) + '\n'); }
   }
 }
 

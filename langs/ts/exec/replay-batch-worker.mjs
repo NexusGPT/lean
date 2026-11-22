@@ -9,6 +9,7 @@
 import { runPair, absentOutsideReads, scrubEnv } from './run.mjs';
 import { programReadings } from '../common.mjs';
 import { judgeWitness } from './replay-judge.mjs';
+import { realmDirty } from './realm-guard.mjs'; // (m-hard-ask, design/realm-guard.md)
 import { threwLine } from './replay-threw.mjs'; // (m-hard-ask) the throw's first frames inside lean
 scrubEnv();
 absentOutsideReads();
@@ -22,6 +23,7 @@ process.once('message', async (m) => {
       const once = async (vary, field, rd) => runPair({ inProcess: true, recordHead: 'replay', parent: it.parent, candidate: it.candidate, unit: it.unit, seed: it.seed, n: it.n, ms: it.ms, project: it.project, replay: { input: it.witness?.input, vary, ...(field ? { field } : {}), ...(rd ?? {}) } });
       line = await judgeWitness({ unit: it.unit, w: it.witness, once });
     } catch (e) { line = { result: 'cannot be replayed', why: threwLine(e) }; }
+    if (realmDirty()) { process.send({ item: it.k, line: { ...line, cpuSeconds: Math.round((cpu() - c0) * 100) / 100, readingSeconds: Math.round(programReadings.cpuMs - r0) / 1000, wallSeconds: Math.round((Date.now() - w0) / 10) / 100 } }, () => process.exit(0)); return; } // (m-hard-ask, design/realm-guard.md) a changed child ends after its item
     process.send({ item: it.k, line: { ...line, cpuSeconds: Math.round((cpu() - c0) * 100) / 100, readingSeconds: Math.round(programReadings.cpuMs - r0) / 1000, wallSeconds: Math.round((Date.now() - w0) / 10) / 100 } });
   }
   process.send({ done: true, readingSeconds: Math.round(programReadings.cpuMs) / 1000, programs: programReadings.programs, cpuSeconds: Math.round(cpu() * 100) / 100 }, () => process.exit(0));
