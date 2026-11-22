@@ -41,6 +41,11 @@ witness formed, to the named file; a lane B worker under the permission model ca
 on stderr as `lean recipe <json>` and the parent that reads the worker's stderr appends it and keeps it out of its own
 stderr.
 
+**The standing check** (tests/pr-pair.mjs, at no cost): every pr pair the suite runs (tests/pairs through tests/run.mjs,
+the fixtures' pairs through their own tests) checks the rows it already made: each row with the key `sameArgument`
+dropped no input and drew none apart, or its pair is in tests/one-argument.known.json with its reason (the two
+drawn-apart fixtures). tests/one-argument-suite.mjs is a TOOL with no suite row (13 min 28 s for the 129 pr pairs with
+the measuring aid on): the per-input recipes and causes of every pair.
+
 **Switch.** `LEAN_BREAK=one-argument`: every input runs as before, no row key. Tests: tests/one-argument.mjs (pairs h,
-real, nothing), tests/one-argument-suite.mjs (the standing count over the suite's pr pairs, named list
-tests/one-argument.known.json).
+real, nothing), tests/same-argument-row.mjs (the row's key), the check above.
