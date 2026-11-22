@@ -120,10 +120,13 @@ export const ROW_SETTINGS = [
   'TZ', 'LC_ALL', 'LANG', 'NODE_OPTIONS',
   // a fault a test injects
   'LEAN_LEDGER_TEST_FAULT', 'LEAN_WORKER_CRASH_TEST', 'LEAN_TEST_INJECT', 'LEAN_HELD_TEST',
+  // (22 Nov) the injected clocks and stops of the tests: the counted test clock (ci/group-clock.mjs), the injected cut
+  // (exec/run.mjs injectedCut), the injected phase stop (exec/run.mjs), the supervisor's stall window (pr.mjs)
+  'LEAN_TEST_CLOCK', 'LEAN_TEST_CLOCK_CUT', 'LEAN_PHASE_KEEPS_TEST', 'LEAN_STALL_SECONDS',
 ];
 export const NOT_ROW_SETTINGS = {
   LEAN_BREAK_TRACE: 'a file the consulted switches are written to', LEAN_MEM_TRACE: 'a memory measuring aid', LEAN_MEM_TRACE_EVERY: 'a memory measuring aid',
-  LEAN_MEM_PROBE: 'a memory measuring aid', LEAN_MEM_SNAPSHOT: 'a heap snapshot file', LEAN_PHASE_CLOCK: 'a phase timing aid', LEAN_UNIT_TRACE: 'a per-unit trace aid',
+  LEAN_MEASURE_RECIPES: 'a measuring aid: each input\'s argument recipes appended to a file (design/one-argument.md: it changes no verdict)', LEAN_MEM_PROBE: 'a memory measuring aid', LEAN_MEM_SNAPSHOT: 'a heap snapshot file', LEAN_PHASE_CLOCK: 'a phase timing aid', LEAN_UNIT_TRACE: 'a per-unit trace aid',
   LEAN_UNIT_TRACE_DIR: 'the per-unit trace folder', LEAN_RUNNER_DEBUG: 'debug lines on stderr', LEAN_RUNNER_DEBUG_SECONDS: 'debug lines on stderr', LEAN_HUNK_DEBUG: 'debug lines on stderr',
   LEAN_SEARCH_LOG: 'debug lines on stderr', LEAN_CONFORMANCE_DEBUG: 'debug lines on stderr',
   LEAN_CACHE_DIR: 'where the lowering cache is (keyed by its own content)', LEAN_CACHE: 'the lowering cache on or off (keyed by its own content)',
