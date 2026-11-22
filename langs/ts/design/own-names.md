@@ -31,3 +31,5 @@ rep4) 7 of the 19 witnesses that did not repeat were this, in one test file.
 - Pairs: own_names_stack_call (PASS-bounded; WITNESS under the switch), own_names_stack_return (PASS-bounded, the
   render's own case), own_names_real_path (WITNESS: the control of the mapping).
 - tests/own-names.mjs (suite rows own-names and own-names-break).
+- tests/own-names-key.mjs (suite rows own-names-key and own-names-key-break): the request key site alone, counted in one
+  process. The pair own_names_stack_call catches the fetch's failure (ca62fc7703), so no pair shows this site any more.
