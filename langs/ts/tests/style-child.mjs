@@ -5,7 +5,9 @@
 //   1. a nested scss block with a `@use` of the side's own file compiles (the child), and THIS process still refuses code
 //      made from a string after it (the flag stays on the process that runs code under check)
 //   2. a `@use` of a stylesheet outside the side's tree: not followed, the reason says so
-//   3. a `@use` of a package in an install folder (node_modules inside the tree): not followed
+//   3. a `@use` of a package's stylesheet in an install folder of the side (node_modules inside the tree, and a package
+//      linked to a store folder outside it, as a linked install holds it): FOLLOWED, read by the parent as text, as the
+//      side importer did before the closed host (the lead's correction of 22 Nov moved it from not followed)
 //   4. `meta.load-css` of a stylesheet outside the tree: not followed
 //   5. a call of a function no stylesheet defines (`probe(1)`): plain CSS text out, no code run (the child is handed no
 //      custom function and no importer of the repository)
@@ -31,6 +33,8 @@ fs.mkdirSync(path.join(root, 'node_modules', 'kit'), { recursive: true });
 fs.symlinkSync(path.join(modules, 'vue'), path.join(root, 'node_modules', 'vue'));
 fs.symlinkSync(path.join(modules, 'sass'), path.join(root, 'node_modules', 'sass')); // as a pair links its install: the compiler resolves from the component's folder too
 fs.writeFileSync(path.join(root, 'node_modules', 'kit', '_x.scss'), '.kit { color: red; }\n');
+fs.mkdirSync(path.join(tmp, 'store', 'lib'), { recursive: true }); fs.writeFileSync(path.join(tmp, 'store', 'lib', '_y.scss'), '.lib { color: teal; }\n');
+fs.symlinkSync(path.join(tmp, 'store', 'lib'), path.join(root, 'node_modules', 'lib')); // a linked install: its real folder is outside the tree
 fs.writeFileSync(path.join(outside, '_far.scss'), '.far { color: blue; }\n');
 const side = { 'src/_tokens.scss': '$gap: 4px;\n' };
 const read = (rel) => (Object.hasOwn(side, rel) ? side[rel] : null);
@@ -46,7 +50,8 @@ const run = (scss) => componentStyles(root, 'src/Panel.vue', vue(scss), read);
 }
 if (!BREAK) {
   { const x = run(`@use '../../outside/far';\n.panel { color: red; }`); check(!x.css && /not followed/.test(x.reason ?? ''), `2. outside the tree: ${x.reason?.slice(0, 160)}`); }
-  { const x = run(`@use 'kit/x';\n.panel { color: red; }`); check(!x.css && /not followed/.test(x.reason ?? ''), `3. an install folder: ${x.reason?.slice(0, 160)}`); }
+  { const x = run(`@use 'kit/x';\n.panel { color: red; }`); check(!!x.css && /\.kit/.test(x.css), `3. an install folder: ${x.css ? x.css.replace(/\s+/g, ' ').slice(0, 90) : x.reason?.slice(0, 160)}`); }
+  { const x = run(`@use 'lib/y';\n.panel { color: red; }`); check(!!x.css && /\.lib/.test(x.css), `3. a linked install (real folder outside the tree): ${x.css ? x.css.replace(/\s+/g, ' ').slice(0, 90) : x.reason?.slice(0, 160)}`); }
   { const x = run(`@use 'sass:meta';\n.panel { @include meta.load-css('../../outside/far'); }`); check(!x.css && /not followed/.test(x.reason ?? ''), `4. load-css outside the tree: ${x.reason?.slice(0, 160)}`); }
   { const x = run(`.panel { width: probe(1); }`); check(!!x.css && /probe\(1\)/.test(x.css), `5. an undefined function stays text: ${x.css ? x.css.replace(/\s+/g, ' ').slice(0, 90) : x.reason}`); }
   { process.env.LEAN_STYLE_TEST_FAULT = 'spin'; const x = run(`.panel { color: green; }`); delete process.env.LEAN_STYLE_TEST_FAULT; check(!x.css && /processor bound/.test(x.reason ?? ''), `6. a spinning child: ${x.reason?.slice(0, 160)}`); }

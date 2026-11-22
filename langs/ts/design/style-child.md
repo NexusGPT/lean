@@ -25,9 +25,13 @@ exec/style-child.mjs, started by components.mjs styleChildRun.
 - Every load the compile asks for is answered by the parent:
   - The child's importer reads only `resolved` and `files`. A load not answered yet ends the run with `need: { from, url }`.
   - The parent resolves it with the side importer (the side's own files, the project's module map).
-  - A stylesheet inside the side's tree is handed on as TEXT. One that leaves the tree (a path outside it, a package in an
-    install folder) is NOT followed, and the reason says `component style import not followed: <url> leaves the side's own
-    tree`.
+  - The parent reads EXACTLY what the side importer followed before the closed host, no wider (the lead's correction of
+    22 Nov), and hands it on as TEXT: a stylesheet file (.scss, .sass, .css; never a script, a configuration or a
+    package's code) inside the side's tree, or a package's stylesheet in an install folder of the side (found as the side
+    importer finds a bare load: the package folder an install holds, a link followed to its real folder). The child
+    reads nothing of the repository and nothing of an install.
+  - Anything else (a relative or absolute load out of the tree) is NOT followed, and the reason says `component style
+    import not followed: <url> leaves the side's own tree and its install folders`.
   - The child then starts again with the answer, at most STYLE_ROUNDS (64) loads.
 - Bounds:
   - processor time, read from the system (`/proc/<pid>/stat`) every STYLE_POLL_MS; the child is killed past STYLE_CPU_MS
@@ -46,7 +50,7 @@ exec/style-child.mjs, started by components.mjs styleChildRun.
 | A custom function (sass `functions`: a JavaScript function a stylesheet calls) | The child hands the compiler no `functions` option. Its input is JSON, which cannot hold a function. A call of a function no stylesheet defines stays CSS text. | tests/style-child.mjs 5 |
 | An importer hook (sass `importer`/`importers`) | The child's only importer is its own, over the parent's answers. The repository's importers, and the side importer itself, are never handed to the child. | 1, 2, 3 |
 | The compiler's own file-system loads | Every stylesheet is named by a URL of lean's own scheme (`lean-side:`), never a `file:` URL, so the compiler resolves no load against the disk (a `file:` entry URL makes sass read relative loads from the disk itself); the permission mode refuses the side's tree anyway. | 1, 2 |
-| `meta.load-css` and `@use`/`@forward`/`@import` of a far file | Answered by the parent; a file outside the side's tree or in an install folder is not followed. | 2, 3, 4 |
+| `meta.load-css` and `@use`/`@forward`/`@import` of a far file | Answered by the parent; a file outside the side's tree and its install folders is not followed; a package's stylesheet in an install folder is read by the parent as text. | 2, 3, 4 |
 | A source map hook | `sourceMap: false`, no map option. | none needed: no option |
 | A logger of the repository | None is handed; the compiler's silent logger when it has one. | none needed: no option |
 | The compiler's own code made from a string | Runs inside the child only, which reads no file of the repository and runs none. | 1 (the parent still refuses code from a string) |

@@ -401,6 +401,25 @@ function styleChildRun(input) {
     try { return JSON.parse(out); } catch { const err = fs.readFileSync(errF, 'utf8').trim().split('\n').pop() ?? ''; return { reason: `component style: the stylesheet child ended with no answer${err ? ': ' + err.slice(0, 200) : ''}` }; }
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 }
+// (the lead's correction of 22 Nov) what the parent reads for the child: EXACTLY what the side importer followed before the
+// closed host, no wider. A stylesheet file (by the extensions the compiler loads, never a script, a configuration or a
+// package's code) inside the side's own tree, or a package's stylesheet in an install folder of the side, found as the
+// side importer finds a bare load (packagePath: the package folder an install holds, walking up from the loading file,
+// a link followed to its real folder). Anything else (a relative load out of the tree, an absolute path elsewhere) is not
+// followed. The parent reads the text and hands it as data: the child reads nothing of the repository or of an install.
+const STYLE_FILE = /\.(?:scss|sass|css)$/i;
+function followed(base, from, url, abs) {
+  if (!STYLE_FILE.test(abs)) return false;
+  const rel = path.relative(base, abs);
+  if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) return true; // the side's tree, its install folders inside it too
+  if (/^\.{0,2}\//.test(url) || url.startsWith('file:')) return false; // a relative or absolute load out of the tree
+  const name = url.replace(STYLE_PACKAGE_PREFIX, ''), segs = name.split('/'), n = name.startsWith('@') ? 2 : 1;
+  if (segs.length <= n) return false;
+  const pkg = packagePath(base, path.dirname(from), segs.slice(0, n).join('/'));
+  if (!pkg) return false;
+  const inPkg = path.relative(pkg, abs);
+  return !!inPkg && !inPkg.startsWith('..') && !path.isAbsolute(inPkg); // a file of the package an install folder of the side holds
+}
 // the module the style compile is handed for `sass` in the closed host: its compileString runs the child and answers the
 // child's loads from the side (sideImporter), the side's own tree only
 function childSass(root, read, filename) {
@@ -419,8 +438,8 @@ function childSass(root, read, filename) {
         const { from, url } = r.need, key = r.need.key;
         let u = null; try { u = imp.canonicalize(url, { containingUrl: pathToFileURL(from) }); } catch { u = null; }
         if (!u) { resolved[key] = null; continue; }
-        const abs = fileURLToPath(u), rel = path.relative(base, abs);
-        if (!rel || rel.startsWith('..') || path.isAbsolute(rel) || rel.split(path.sep).includes('node_modules')) throw reason(`component style import not followed: \`${url}\` leaves the side's own tree`);
+        const abs = fileURLToPath(u);
+        if (!followed(base, from, url, abs)) throw reason(`component style import not followed: \`${url}\` leaves the side's own tree and its install folders`);
         const t = imp.load(u);
         if (!t) { resolved[key] = null; continue; }
         files[abs] = t.contents; resolved[key] = abs;
