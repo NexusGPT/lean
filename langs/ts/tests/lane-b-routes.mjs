@@ -30,8 +30,8 @@ const pairFile = (d, side) => { for (const e of ['.tsx', '.ts', '.jsx', '.js', '
 if (opt('--one', null)) {
   globalThis.__leanLateHooks = true; // run.mjs ends the process on an error that escapes a unit outside its runs: here such an error is the side's
   process.on('unhandledRejection', () => {}); process.on('uncaughtException', () => {});
-  const { sandbox, inputPlan, findRoot } = await import('../exec/run.mjs');
-  const { Environment, render } = await import('../exec/fake.mjs');
+  const { sandbox, inputPlan, findRoot, sideLocations } = await import('../exec/run.mjs');
+  const { Environment, render, setRoots } = await import('../exec/fake.mjs');
   const { specOf, argsFor } = await import('../exec/spec.mjs');
   const { inputsFor, mappedArgs, parentDraws } = await import('../exec/gen.mjs');
   const { repositoryModule } = await import('../exec/repo-map.mjs');
@@ -39,6 +39,7 @@ if (opt('--one', null)) {
   const { ts, topLevelFunctions, fileClassFieldsDefine } = await import('../common.mjs');
   const d = opt('--one'), exp = JSON.parse(fs.readFileSync(path.join(d, 'expect.json'), 'utf8'));
   const files = { parent: pairFile(d, 'parent'), candidate: pairFile(d, 'candidate') };
+  setRoots(sideLocations(files.parent, files.candidate, { parent: findRoot(files.parent), candidate: findRoot(files.candidate) })); // (m-hard-ask, design/own-names.md) the roots lane B sets for the pair (run.mjs runPairInFlight): the two sides' own files go by one name, as on lane B's route
   const project = !(exp.project === false);
   const inventory = Object.fromEntries(Object.entries(files).map(([k, f]) => [k, topLevelFunctions(ts.createSourceFile(f, fs.readFileSync(f, 'utf8'), ts.ScriptTarget.Latest, true))]));
   const out = [];
