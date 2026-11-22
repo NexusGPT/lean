@@ -83,6 +83,18 @@
    "tool": "babel/ts-node/tsx",
    "name": "exec/runner-table.mjs RUNNER_TABLE.jest.defaultCompiler",
    "reason": "jest-test-form (lane m-hard-survivors-writer-faults): the default transform's configuration files, read to know whether a CommonJS test may be written in import syntax (design/jest-test-form.md)"
+  },
+  {
+   "kind": "constants",
+   "tool": "node globals",
+   "name": "exec/load-builtins.mjs LOAD_BUILTIN_VALUES.process",
+   "reason": "load-builtin-answers: the host global whose pure value calls a module may make at load are restated by the written test (design/load-builtin-answers.md)"
+  },
+  {
+   "kind": "constants",
+   "tool": "node globals",
+   "name": "exec/load-builtins.mjs HOST_GLOBAL_SPECS",
+   "reason": "load-builtin-answers: the host global whose pure value calls a module may make at load are restated by the written test (design/load-builtin-answers.md)"
   }
  ]
 }

@@ -33,7 +33,7 @@ import { CLOCK_EPOCH } from './record.mjs'; // (lane p-load-world) the epoch lea
 import { writeNewTest, stubbedByName, stageClock, setUnitShare, OBSERVED_INPUTS } from './new-test.mjs'; // (lane hs-newcode-load) stubbedByName: the writer's table of globals a test stubs by name, read by the reach walk (STUB_NAMES)
 import { netMode, denyNetwork, networkDenied, sandboxEntry } from './net-deny.mjs';
 import { artifactClass } from '../ci/ledger.mjs'; // (lane p-reach-load) a file is a test only when its module scope registers cases
-import { broken, breakList } from '../break.mjs'; import { holdHostState, restoreHostState, ownValue } from './host-state.mjs'; ownValue('process.env.LEAN_INSTALLED_PACKAGES', '1', 'exec/new-unit.mjs installedReal'); import { RUNTIME_MESSAGES } from './runtime-messages.mjs'; import { runnerRow, linksByProperty, ASSERT_API } from './runner-table.mjs'; import { TEST_FILE_NAMES, EMIT_HELPERS } from './conventions.mjs'; // the one --break convention (A6; names in tests/break.mjs); (lane m-reach) the runtime-message table
+import { broken, breakList } from '../break.mjs'; import { loadBuiltinOf, HOST_GLOBAL_SPECS } from './load-builtins.mjs'; import { holdHostState, restoreHostState, ownValue } from './host-state.mjs'; ownValue('process.env.LEAN_INSTALLED_PACKAGES', '1', 'exec/new-unit.mjs installedReal'); import { RUNTIME_MESSAGES } from './runtime-messages.mjs'; import { runnerRow, linksByProperty, ASSERT_API } from './runner-table.mjs'; import { TEST_FILE_NAMES, EMIT_HELPERS } from './conventions.mjs'; // the one --break convention (A6; names in tests/break.mjs); (lane m-reach) the runtime-message table
 import { makeReach } from '../reach.mjs'; // the code a unit's run executes (unitWorld)
 import { beginRecord, addInput, inputEntry, addStop } from './behaviour.mjs'; // (lane w9ct) the behaviour record both paths write (design/w9ct-behaviour-records.md)
 import { projectConfigOf } from '../project-config.mjs'; // the tsconfig that covers a file (lane w9cr)
@@ -3047,6 +3047,22 @@ function loadReads(loaded, faked, heritage = null) {
 // (lane w9cs) a module whose model is quiet (path: a function of its arguments alone, exec/fakes) taints nothing: a
 // constant made from it is the program's own value. The loader's own names (`__dirname`, `__filename`: the file's place,
 // lean's own) taint the constants made from them, each named by its kind (`tainted.kinds`)
+// (m-merge-lean, design/load-builtin-answers.md) syntax alone: the identifier is the callee of a builtin value call of the
+// counted table (exec/load-builtins.mjs), bound by an import of the file (`homedir()` from a named import, `os.homedir()`
+// from a namespace or default import). LEAN_BREAK=load-builtin-answers: none
+function builtinCallOf(n, sf) {
+  if (broken('load-builtin-answers')) return false;
+  const called = (e) => !!e.parent && ts.isCallExpression(e.parent) && e.parent.expression === e;
+  const member = ts.isPropertyAccessExpression(n.parent) && n.parent.expression === n && ts.isIdentifier(n.parent.name) && called(n.parent) ? n.parent.name.text : null;
+  for (const st of sf.statements) {
+    if (!ts.isImportDeclaration(st) || !ts.isStringLiteralLike(st.moduleSpecifier) || !st.importClause || st.importClause.isTypeOnly) continue;
+    const spec = st.moduleSpecifier.text, c = st.importClause, nb = c.namedBindings;
+    if (nb && ts.isNamedImports(nb)) for (const el of nb.elements) if (el.name.text === n.text && called(n)) return !!loadBuiltinOf(`module:${spec}.${(el.propertyName ?? el.name).text}`);
+    if (member && ((c.name && c.name.text === n.text) || (nb && ts.isNamespaceImport(nb) && nb.name.text === n.text))) return !!loadBuiltinOf(`module:${spec}.${member}`);
+    if (c.name?.text === n.text || (nb && ts.isNamespaceImport(nb) && nb.name.text === n.text) || (nb && ts.isNamedImports(nb) && nb.elements.some((el) => el.name.text === n.text))) return false; // bound by an import: no host global
+  }
+  return !!member && HOST_GLOBAL_SPECS.has(n.text) && !!loadBuiltinOf(`module:${n.text}.${member}`); // a host global's member, free in the file
+}
 function taintedNames(sf, faked, worldName = null) { // worldName(identifier) -> the kind of a world global it names free (unitWorld), or null
   const tainted = new Set(); const kinds = new Map(), specs = new Map(); tainted.kinds = kinds; tainted.specs = specs; // (lane w9ev) specs: each tainted name's own package (the import that binds it, or the one its initialiser mentions)
   const add = (name, kind, spec = null) => { tainted.add(name); if (!kinds.has(name)) kinds.set(name, kind); if (spec && !specs.has(name)) specs.set(name, spec); };
@@ -3067,7 +3083,7 @@ function taintedNames(sf, faked, worldName = null) { // worldName(identifier) ->
   // `document.title`: platformRead) is a read the load's answers restate (loadAsk): a constant made from such reads alone is
   // of its own kind (RESTATED), answered by the load's stubs, never a world value the stubs miss; any other world name wins
   let restated = false;
-  const mentions = (node) => { let hit = null; hitSpec = null; restated = false; const w = (n) => { if (hit || ts.isFunctionLike(n) || ts.isClassLike(n) || typeNode(n)) return; if (ts.isIdentifier(n) && tainted.has(n.text) && !memberName(n)) { if (kinds.get(n.text) === RESTATED) restated = true; else { hit = kinds.get(n.text) ?? 'package'; hitSpec = specs.get(n.text) ?? null; } } else if (loaderName(n)) hit = 'loader'; else if (worldName && ts.isIdentifier(n) && !memberName(n) && !bindsName(n) && !envRead(n)) { const k = worldName(n); if (k && platformRead(n)) restated = true; else if (k && !realmRead(n)) hit = k; else ts.forEachChild(n, w); } else ts.forEachChild(n, w); }; if (node) w(node); return hit ?? (restated ? RESTATED : null); };
+  const mentions = (node) => { let hit = null; hitSpec = null; restated = false; const w = (n) => { if (hit || ts.isFunctionLike(n) || ts.isClassLike(n) || typeNode(n)) return; if (ts.isIdentifier(n) && !memberName(n) && builtinCallOf(n, sf)) { restated = true; return; } /* (m-merge-lean, design/load-builtin-answers.md) a builtin value call the test restates */ if (ts.isIdentifier(n) && tainted.has(n.text) && !memberName(n)) { if (kinds.get(n.text) === RESTATED) restated = true; else { hit = kinds.get(n.text) ?? 'package'; hitSpec = specs.get(n.text) ?? null; } } else if (loaderName(n)) hit = 'loader'; else if (worldName && ts.isIdentifier(n) && !memberName(n) && !bindsName(n) && !envRead(n)) { const k = worldName(n); if (k && platformRead(n)) restated = true; else if (k && !realmRead(n)) hit = k; else ts.forEachChild(n, w); } else ts.forEachChild(n, w); }; if (node) w(node); return hit ?? (restated ? RESTATED : null); };
   for (let grew = true; grew;) { grew = false; for (const st of sf.statements) if (ts.isVariableStatement(st)) for (const d of st.declarationList.declarations) if (ts.isIdentifier(d.name) && !tainted.has(d.name.text)) { const k = mentions(d.initializer); if (k) { add(d.name.text, k, hitSpec); grew = true; } } }
   return tainted;
 }
@@ -3175,6 +3191,23 @@ const loadClosedOf = (checker, loadFiles = () => []) => {
   const memo = new Map();
   let written = null;
   const writtenAtLoad = (d) => { if (broken('m-world-load-closed-writes')) return false; written ??= loadWrites(loadFiles()); return ts.isIdentifier(d.name) && written.has(d.name.text); };
+  // (m-merge-lean, design/load-builtin-answers.md) a name that is the callee of a builtin value call of the counted table
+  // (exec/load-builtins.mjs): an import of the builtin called by its member's name (`homedir()`), the builtin's namespace
+  // read for that member and called (`os.homedir()`), or a host global's member called (`process.cwd()`). The written test
+  // restates the call's answer before it imports the unit (new-test.mjs stubsOf), so the value is the runner's too.
+  // LEAN_BREAK=load-builtin-answers: the world's, as before
+  const restatedBuiltinCall = (n, sym) => {
+    if (broken('load-builtin-answers')) return false;
+    const called = (e) => ts.isCallExpression(e.parent) && e.parent.expression === e;
+    const decl = sym && (sym.flags & ts.SymbolFlags.Alias) ? sym.declarations?.[0] : null;
+    let imp = decl; while (imp && !ts.isImportDeclaration(imp)) imp = imp.parent;
+    const spec = imp && ts.isStringLiteral(imp.moduleSpecifier) ? imp.moduleSpecifier.text : null;
+    if (spec && ts.isImportSpecifier(decl) && called(n)) return !!loadBuiltinOf(`module:${spec}.${(decl.propertyName ?? decl.name).text}`);
+    const member = ts.isPropertyAccessExpression(n.parent) && n.parent.expression === n && ts.isIdentifier(n.parent.name) && called(n.parent) ? n.parent.name.text : null;
+    if (spec && member && (ts.isNamespaceImport(decl) || ts.isImportClause(decl))) return !!loadBuiltinOf(`module:${spec}.${member}`);
+    if (!decl && member && HOST_GLOBAL_SPECS.has(n.text)) return !!loadBuiltinOf(`module:${n.text}.${member}`);
+    return false;
+  };
   const closed = (node, depth = 0) => {
     if (!node) return true;
     if (broken('m-world-load-closed') || !checker || depth > 12) return false;
@@ -3184,6 +3217,7 @@ const loadClosedOf = (checker, loadFiles = () => []) => {
       if (!ok) return;
       if (ts.isIdentifier(n) && !memberName(n) && !bindsName(n) && !inType(n) && !typeNode(n)) {
         let sym; try { sym = checker.getSymbolAtLocation(n); } catch { sym = undefined; }
+        if (restatedBuiltinCall(n, sym)) return; // (m-merge-lean, design/load-builtin-answers.md) a builtin value call the test restates before the import
         if (sym && (sym.flags & ts.SymbolFlags.Alias)) { try { sym = checker.getAliasedSymbol(sym); } catch { ok = false; return; } }
         const d = sym?.valueDeclaration ?? sym?.declarations?.[0];
         if (d && d.getSourceFile() === sf && d.getStart() >= lo && d.getEnd() <= hi) return; // a name the initialiser binds itself
@@ -3806,6 +3840,15 @@ function loadAsk(loaded, faked) {
     const spec = modelled.has(p) ? null : [...faked].filter((f) => p === `module:${f}` || p.startsWith(`module:${f}.`)).sort((a, b) => b.length - a.length)[0];
     if (!spec) { // a behavioural fake answered it (a file read, the process), or no module the run linked did: a value no handle stub restates, unless the test restates the read
       const g = heldNavigation(t, held); if (g) { globals.add(g); return; } // (lane p-load-world) a global the load held a handle for: the preamble's handle
+      // (m-merge-lean, design/load-builtin-answers.md) a builtin value call of the counted table (exec/load-builtins.mjs) the
+      // load made: its read before the call is no question, and the call is an answer when each of its calls at load has
+      // its model's plain value. LEAN_BREAK=load-builtin-answers: a closer, as before
+      const lb = broken('load-builtin-answers') ? null : loadBuiltinOf(p);
+      if (lb && op === 'get' && trace.slice(k + 1).some((b) => b.op === 'call' && b.path === p)) return;
+      if (lb && op === 'call') {
+        const shown = (loaded.loadAnswers ?? []).filter((a) => a.op === 'call' && a.path === p).map((a) => a.shown?.returns), n = trace.filter((b) => b.op === 'call' && b.path === p).length;
+        if (shown.length === n && shown.every((v) => plainValue(v))) { answers.set(`builtin:${p}`, { kind: 'builtin', spec: lb.spec, member: lb.member, values: shown }); return; }
+      }
       const r = restated(t, k);
       if (!r) closed.add(`${op} ${p}`); else if (!r.nav) answers.set(r.kind === 'env' ? `env:${r.name}` : `member:${r.global}.${r.member}`, r);
       return;

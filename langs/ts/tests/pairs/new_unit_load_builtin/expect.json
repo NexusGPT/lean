@@ -1,0 +1,19 @@
+{
+ "why": "(m-merge-lean, design/load-builtin-answers.md, red first) a new unit whose module reads a node builtin's value at load (the home folder) into a constant, and returns a value built from it. The load stubs closed at the builtin's call, so no test was written; the builtin's answer at load is now restated before the import, and the written test passes asserting the value built from it.",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "configPath",
+   "verdict": "NEW",
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  }
+ ]
+}

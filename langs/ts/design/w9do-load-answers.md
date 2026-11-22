@@ -31,7 +31,8 @@ The closer is the environment, not the package.
    - `loadAsk` reads the whole load trace. It returns the packages (`specs`), the closing requests (`closed`, each
      `op path` once) and the restated answers (`answers`).
    - The entry text keeps its first request and appends the list:
-     `(settings.ts:2; loading: get module:process.env; the load stubs are closed by: call module:node:os.homedir)`.
+     `(settings.ts:2; loading: get module:process.env; the load stubs are closed by: call module:node:os.cpus)`.
+     Since design/load-builtin-answers.md the home folder's call at load (`os.homedir()`) is restated, not a closer.
    - The load's requests are not the only closers. A reach entry no stub at load answers (a builtin binding read
      without a trap, a dynamic import) closes them too. So does a walk its bounds stopped (w9cq's `REACH_OWNERS`, or
      a file the walk had not read, named). `closedBy` lists all three kinds whenever an entry of the reach rests on
