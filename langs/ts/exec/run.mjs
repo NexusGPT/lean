@@ -3273,20 +3273,27 @@ async function runModuleUnit(opts) {
   const diffs = [], skipped = [], extra = extraDraws(opts); let stopped = null;
   let changedOf = null; if (!broken('hs-reach-honest')) try { const ch = changedLines(fs.readFileSync(parent, 'utf8'), fs.readFileSync(candidate, 'utf8')); changedOf = { parent: moduleChanged(sides.parent, ch.parent), candidate: moduleChanged(sides.candidate, ch.candidate) }; } catch { changedOf = null; }
   const passed = { parent: new Set(), candidate: new Set() };
+  // (m-hard-ask, design/clock-cuts.md) a module unit's inputs a clock cut, as the drawn path keeps them (bound.clockCuts):
+  // each input one side or both timed out on, by side and bound; the inputs run and the inputs completed on both sides.
+  // LEAN_BREAK=clock-cuts: no record, as before
+  const moduleCuts = []; let ranModule = 0, completedModule = 0;
   const reachRecord = () => { if (!changedOf) return; const all = [...changedOf.parent.map((x) => ['parent', x]), ...changedOf.candidate.map((x) => ['candidate', x])], hit = ([side, x]) => !x.nested && passed[side].has(x.index); bound.reach = { source: 'module marks', targets: all.length, reached: all.filter(hit).length, notReached: all.filter((t) => !hit(t)).map(([side, x]) => ({ side, line: x.line, ...(x.nested ? { nested: true } : {}) })), ...(broken('reach-completed') ? {} : { completed: all.filter(hit).map(([side, x]) => ({ side, line: x.line })) }) }; }; // (m-hard-ask) the completed ones named too
   for (let i = 0; i < n; i++) {
     if (extra.over(diffs)) break;
     step('module', i);
-    const oP = await observeModule(sides.parent, i, seed, ms, roots.parent), oC = await observeModule(sides.candidate, i, seed, ms, roots.candidate);
-    if (!oP.harness && !oC.harness) { for (const x of passedOf(oP)) passed.parent.add(x); for (const x of passedOf(oC)) passed.candidate.add(x); }
+    const oP = injectedCut('parent', i) ?? await observeModule(sides.parent, i, seed, ms, roots.parent), oC = injectedCut('candidate', i) ?? await observeModule(sides.candidate, i, seed, ms, roots.candidate); // (m-hard-ask, clock-cuts on module units) the tests' injected cut first
+    ranModule++;
+    if (oP.harness === 'timeout' || oC.harness === 'timeout') moduleCuts.push({ input: i, parent: oP.harness === 'timeout' ? oP.cutBy ?? 'unknown' : null, candidate: oC.harness === 'timeout' ? oC.cutBy ?? 'unknown' : null });
+    if (!oP.harness && !oC.harness) { completedModule++; for (const x of passedOf(oP)) passed.parent.add(x); for (const x of passedOf(oC)) passed.candidate.add(x); }
     if (i === 0) bound.coldLoad = { parent: coldLoadOf(sides.parent), candidate: coldLoadOf(sides.candidate) }; // what the warm loads paid (ms, files), outside the bound
     if (oP.harness === 'timeout' && oC.harness === 'timeout') { skipped.push(i); continue; }
-    if (oP.harness || oC.harness) { const reason = `input ${i}: ${oP.harness ? 'parent ' + oP.harness : 'candidate ' + oC.harness}`; if (extra.past) { stopped = reason; break; } return { verdict: 'ASK', unit, reason, bound }; } // past the first witness a harness stop ends the draws
+    if (oP.harness || oC.harness) { const reason = `input ${i}: ${oP.harness ? 'parent ' + oP.harness : 'candidate ' + oC.harness}`; if (extra.past) { stopped = reason; break; } if (!broken('clock-cuts')) bound.clockCuts = clockCutsRecord(moduleCuts, ranModule, completedModule); return { verdict: 'ASK', unit, reason, bound }; } // past the first witness a harness stop ends the draws
     const cP = comparable(oP, oC), cC = comparable(oC, oP);
     if (JSON.stringify(cP) === JSON.stringify(cC)) continue;
     if (keepDifference(diffs, { input: i, args: [], parent: cP, candidate: cC, where: moduleDifference(sides, oP, oC, cP, cC) })) { extra.full = true; break; }
   }
   reachRecord();
+  if (!broken('clock-cuts')) bound.clockCuts = clockCutsRecord(moduleCuts, ranModule, completedModule); // (m-hard-ask) every return below keeps it on the bound
   // (lane m-speed, design/witness-control.md) the module unit's witnesses get the same control as the drawn path's: each
   // witnessing input's evaluation is run twice more on each version; a version whose two evaluations differ differs from
   // itself (state carried between loads), and that witness is dropped; a replay that cannot run is named inconclusive and
