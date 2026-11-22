@@ -1,0 +1,17 @@
+{
+ "why": "(m-hard-ask, design/own-names.md) two identical sides: a callee of the world throws and the unit hands the error's stack to fetch. The stack names the file each side ran from (parent.ts, candidate.ts: lean's own two names), and the fetch fake records its request shape without the render, so on 9690d4aa67 the two traces differed in those names alone: WITNESS with a clean control. Every trace entry's arguments now go through leanNamesOut (the render's own function): PASS-bounded. Under LEAN_BREAK=own-names-trace: WITNESS again.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "f": "PASS-bounded"
+ },
+ "break": [
+  {
+   "mechanism": "own-names-trace",
+   "b": {
+    "f": "WITNESS"
+   }
+  }
+ ]
+}

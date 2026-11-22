@@ -18,7 +18,8 @@
 // headers in the standard's order, the body text, and the request's mode, credentials, cache and redirect. A request
 // that is not a valid Request rejects with the TypeError the standard raises; an aborted signal rejects with its
 // reason; on the world's fault draw (one call in twelve, fake.mjs faultDraw) the network fails, a rejected TypeError.
-import { render, namePromise, programBuilt, answerOf } from '../../fake.mjs';
+import { render, namePromise, programBuilt, answerOf, leanNamesOut } from '../../fake.mjs';
+import { broken } from '../../../break.mjs';
 import { HostHeaders, headerEntries } from './headers.mjs';
 import { keyName, drawText, hashOf } from './draw.mjs';
 
@@ -76,7 +77,10 @@ Object.defineProperty(Response, 'name', { value: 'Response' });
 
 // the request as the trace shows it: what the server receives
 export const requestShape = (req) => ({ method: req.method, url: req.url, headers: headerEntries(req.headers), body: bodies.get(req) ?? null, mode: req.mode, credentials: req.credentials, cache: req.cache, redirect: req.redirect });
-export const requestKey = (req) => JSON.stringify([req.method, req.url, bodies.get(req) ?? null]);
+// (lane m-hard-ask-own-names) the key the world answers a request by (its row, its seeded fault) reads lean's own names
+// made one (fake.mjs leanNamesOut), as the trace does: a body that names the file each side ran from is one request on both
+// sides. LEAN_BREAK=own-names-trace: the body as given, as before
+export const requestKey = (req) => JSON.stringify([req.method, req.url, broken('own-names-trace') ? bodies.get(req) ?? null : leanNamesOut(bodies.get(req) ?? null)]);
 
 // a response the world answered: a row of the table
 const rows = new WeakMap(); // response -> { env, row }

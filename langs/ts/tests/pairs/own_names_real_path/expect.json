@@ -1,0 +1,9 @@
+{
+ "why": "(m-hard-ask, design/own-names.md) the control of the mapping: the two sides hand fetch a path string of their own that differs ('/srv/data/parent.ts' against '/srv/data/candidate.ts'). It names no file lean loaded (the mapping takes only the exact directories and unit files of this pair), so it stays a difference: WITNESS before and after.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "f": "WITNESS"
+ }
+}

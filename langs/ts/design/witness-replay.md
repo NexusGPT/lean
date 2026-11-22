@@ -86,3 +86,11 @@ without a line counts it as `cannot be replayed`.
 Isolation: each replay mounts fresh environments (mountSides), so no item sees another's module state, fakes, clock,
 random stream or world answers. tests/witness-replay-batch.mjs checks this with two units of one module: the first
 writes a binding the second reads. It also checks the clock and random cases inside a list.
+
+## A replay that throws, a witness with no input (m-hard-ask, 22 Nov)
+- The list entry's child answers a throw with its message and the first frames of its stack that lie inside lean
+  (exec/replay-threw.mjs threwLine: at most 3 frames, 600 characters; lean's own names made one, lean's folder as
+  `<lean>`). In the replay run of 22 Nov (rep4) one witness answered `the replay threw: Cannot read properties of undefined
+  (reading '0')` with no place, so its cause could not be read.
+- The judge answers a witness with no input `cannot be replayed: the witness holds no input`; it threw before.
+- Switches replay-threw-frames and replay-no-input; tests/replay-throw.mjs.

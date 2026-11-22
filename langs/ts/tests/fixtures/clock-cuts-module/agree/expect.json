@@ -1,0 +1,1 @@
+{"why": "a changed top-level statement both sides evaluate alike: the (module) row keeps an empty clock-cut record; the test injects a cut (LEAN_TEST_CLOCK_CUT) and reads the module row", "pr": {"rows": [{"file": "index.ts", "unit": "(module)"}]}}

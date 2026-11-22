@@ -1,0 +1,9 @@
+{
+ "why": "(m-hard-ask, design/own-names.md) the control of own_names_stack_call: two identical sides return the error's stack; the render already made the two names one on 9690d4aa67: PASS-bounded before and after.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "f": "PASS-bounded"
+ }
+}

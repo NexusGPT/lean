@@ -53,3 +53,9 @@ tests/clock-cuts.mjs, pair tests/fixtures/clock-cuts/both-timeout: both sides sp
 - Not kept: an input the load refused (its count is the new unit's `new:draws` refused, lane B's `bound.skipped`), the
   search's own stop (the reach words, design/reach-words.md).
 - LEAN_BREAK=clock-cuts-all: the first form. tests/clock-cuts-injected.mjs: six checks, every one a count; `--break` red.
+
+## Module units (m-hard-ask, 22 Nov)
+The module unit's draws (exec/run.mjs runModuleUnit) keep the same record: each input one side or both timed out on, by side
+and bound (`unknown` when the evaluation names none), the inputs run and the inputs completed on both sides. It is on the
+bound before every return past the draws, and on a harness stop's ASK. On the reach run's records (rep3) 47 of the 75
+PASS-bounded rows were module units with no record. tests/clock-cuts-module.mjs reads it by an injected cut.
