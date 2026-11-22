@@ -3053,15 +3053,15 @@ function loadReads(loaded, faked, heritage = null) {
 function builtinCallOf(n, sf) {
   if (broken('load-builtin-answers')) return false;
   const called = (e) => !!e.parent && ts.isCallExpression(e.parent) && e.parent.expression === e;
-  const member = ts.isPropertyAccessExpression(n.parent) && n.parent.expression === n && ts.isIdentifier(n.parent.name) && called(n.parent) ? n.parent.name.text : null;
+  const calledMember = ts.isPropertyAccessExpression(n.parent) && n.parent.expression === n && ts.isIdentifier(n.parent.name) && called(n.parent) ? n.parent.name.text : null;
   for (const st of sf.statements) {
     if (!ts.isImportDeclaration(st) || !ts.isStringLiteralLike(st.moduleSpecifier) || !st.importClause || st.importClause.isTypeOnly) continue;
     const spec = st.moduleSpecifier.text, c = st.importClause, nb = c.namedBindings;
     if (nb && ts.isNamedImports(nb)) for (const el of nb.elements) if (el.name.text === n.text && called(n)) return !!loadBuiltinOf(`module:${spec}.${(el.propertyName ?? el.name).text}`);
-    if (member && ((c.name && c.name.text === n.text) || (nb && ts.isNamespaceImport(nb) && nb.name.text === n.text))) return !!loadBuiltinOf(`module:${spec}.${member}`);
+    if (calledMember && ((c.name && c.name.text === n.text) || (nb && ts.isNamespaceImport(nb) && nb.name.text === n.text))) return !!loadBuiltinOf(`module:${spec}.${calledMember}`);
     if (c.name?.text === n.text || (nb && ts.isNamespaceImport(nb) && nb.name.text === n.text) || (nb && ts.isNamedImports(nb) && nb.elements.some((el) => el.name.text === n.text))) return false; // bound by an import: no host global
   }
-  return !!member && HOST_GLOBAL_SPECS.has(n.text) && !!loadBuiltinOf(`module:${n.text}.${member}`); // a host global's member, free in the file
+  return !!calledMember && HOST_GLOBAL_SPECS.has(n.text) && !!loadBuiltinOf(`module:${n.text}.${calledMember}`); // a host global's calledMember, free in the file
 }
 function taintedNames(sf, faked, worldName = null) { // worldName(identifier) -> the kind of a world global it names free (unitWorld), or null
   const tainted = new Set(); const kinds = new Map(), specs = new Map(); tainted.kinds = kinds; tainted.specs = specs; // (lane w9ev) specs: each tainted name's own package (the import that binds it, or the one its initialiser mentions)
@@ -3203,9 +3203,9 @@ const loadClosedOf = (checker, loadFiles = () => []) => {
     let imp = decl; while (imp && !ts.isImportDeclaration(imp)) imp = imp.parent;
     const spec = imp && ts.isStringLiteral(imp.moduleSpecifier) ? imp.moduleSpecifier.text : null;
     if (spec && ts.isImportSpecifier(decl) && called(n)) return !!loadBuiltinOf(`module:${spec}.${(decl.propertyName ?? decl.name).text}`);
-    const member = ts.isPropertyAccessExpression(n.parent) && n.parent.expression === n && ts.isIdentifier(n.parent.name) && called(n.parent) ? n.parent.name.text : null;
-    if (spec && member && (ts.isNamespaceImport(decl) || ts.isImportClause(decl))) return !!loadBuiltinOf(`module:${spec}.${member}`);
-    if (!decl && member && HOST_GLOBAL_SPECS.has(n.text)) return !!loadBuiltinOf(`module:${n.text}.${member}`);
+    const calledMember = ts.isPropertyAccessExpression(n.parent) && n.parent.expression === n && ts.isIdentifier(n.parent.name) && called(n.parent) ? n.parent.name.text : null;
+    if (spec && calledMember && (ts.isNamespaceImport(decl) || ts.isImportClause(decl))) return !!loadBuiltinOf(`module:${spec}.${calledMember}`);
+    if (!decl && calledMember && HOST_GLOBAL_SPECS.has(n.text)) return !!loadBuiltinOf(`module:${n.text}.${calledMember}`);
     return false;
   };
   const closed = (node, depth = 0) => {
