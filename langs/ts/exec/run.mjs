@@ -26,6 +26,7 @@ import { guard as libGuard } from './guard-state.mjs'; // (design/lib-outside-ca
 import { buildPlatformLib } from './fakes/web/platform.mjs';
 import crypto from 'node:crypto';
 import { broken } from '../break.mjs';
+import { holdHostState, restoreHostState } from './host-state.mjs'; // (lane m-hard-survivors-guard-restore)
 import { rebindings } from './import-bind.mjs'; // (lane m-merge-lean-import-bind) a changed import reached only when what it binds is shown the same
 import { RUNTIME_MESSAGES } from './runtime-messages.mjs'; // the one --break convention (A6; names in tests/break.mjs); (lane m-reach) the runtime-message table
 import { cellsOf, cellMarks } from './cells.mjs'; // (lane hs-planted-reach) the program-set state of the unit's own module
@@ -1813,6 +1814,7 @@ class CallTimeout extends Error { constructor(ms) { super(`__timeout__`); this.m
 function guardedCall(env, fn, ms) {
   if (!env.ctx) return fn();
   env.ctx.__leanCall = fn;
+  const held = holdHostState(); // (lane m-hard-survivors-guard-restore, design/guard-host-state.md) a stop by the timeout runs no `finally` inside the call: the host state lean's windows set is put back below
   const w = openWindow(env);
   libGuard.depth++; // (design/lib-outside-call.md) a build of lean's own that this call reaches is not made here
   const t0 = Date.now(), u0 = cpuNow(), tr0 = runnerDebug ? env.trace?.length : undefined;
@@ -1825,7 +1827,7 @@ function guardedCall(env, fn, ms) {
   const factor = cpuRule ? readLoadFactor() : null;
   try { const r = vm.runInContext('__leanCall()', env.ctx, { timeout: Math.max(1, cpuRule ? Math.round(ms * factor) : wallAllowance(ms)) }); if (cpuRule ? cpuSpentMs(u0) > ms : Date.now() - t0 > ms && cpuSpentMs(u0) > ms) { if (cpuRule) env.timeoutStop = { bound: 'call', ms, cpuMs: Math.round(cpuSpentMs(u0)) }; throw new CallTimeout(ms); } return r; } // past the bound both ways: a timeout, as on an idle machine
   catch (e) { if (e && e.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT') { if (cpuRule) { const c = cpuSpentMs(u0); env.timeoutStop = { bound: 'call', ms, cpuMs: Math.round(c), ...(c < 0.9 * ms ? { guard: true, wallMs: Date.now() - t0, loadFactor: Math.round(factor * 100) / 100 } : {}) }; } if (runnerDebug) debugSay(`call bound ${ms} ms: synchronous, wall ${Date.now() - t0} ms cpu ${Math.round(cpuSpentMs(u0))} ms; at ${stoppedAt(env)}; ${debugTrace(env, tr0)}`); throw new CallTimeout(ms); } throw e; }
-  finally { libGuard.depth--; delete env.ctx.__leanCall; closeWindow(w); }
+  finally { restoreHostState(held); libGuard.depth--; delete env.ctx.__leanCall; closeWindow(w); }
 }
 // (design/clock-cuts.md) which bound cut a timed-out observation, from the notes the bounds leave (guardedCall's
 // env.timeoutStop, withTimeout's worldDeadline.stop, the world's refusal past its deadline); never read for a verdict
