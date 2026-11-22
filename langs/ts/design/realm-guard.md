@@ -32,6 +32,10 @@ No record said so. Until the program's names are the context's own classes (the 
 - A member that cannot be taken away (not configurable) is a change the run keeps: ASK. A replaced or removed member, or
   a frozen, sealed or non-extensible holder, is not taken back: ASK, as before.
 - Each input's module is loaded afresh (mountSides), so a load-time addition is in place for its own input's run.
+- A FOUND DIFFERENCE STANDS (the lead's ruling 2 of 22 Nov): a WITNESS whose sides only ADDED members (nothing replaced,
+  removed or frozen) was shown with each side run from the true state, its exact replay through the same guards: it
+  stands, the key naming what each side added. A SAME answer whose additions differ stays ASK. An addition seen only at
+  the unit's end (made outside the per-input guards) is unattributed and reads ASK. LEAN_BREAK=realm-witness-stands: ASK.
 - The verdict:
   - a member replaced or removed, its attributes changed, or a holder frozen, sealed or made non-extensible, by either
     side or an unattributed phase: ASK, kind host-realm-changed, its words naming the path;

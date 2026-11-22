@@ -2934,7 +2934,12 @@ export function realmResult(r) {
   const hr = realmEnd(); if (!hr || !r || typeof r !== 'object') return r;
   const bound = { ...(r.bound && typeof r.bound === 'object' ? r.bound : {}), hostRealm: hr.key };
   // a unit already ASK (another rule's word, the witness control's "differs from itself") keeps its words, the key beside
-  return hr.ask && r.verdict !== 'ASK' ? { ...r, verdict: 'ASK', kind: 'host-realm-changed', reason: hr.words, hostRealm: hr.key, bound } : { ...r, hostRealm: hr.key, bound };
+  // (the lead's ruling 2 of 22 Nov) a WITNESS whose sides only ADDED members (nothing replaced, removed or frozen: each
+  // addition taken away at its input's end, so each side ran each input from the true state, its exact replay too: the
+  // same guards) stands: the difference was shown on the same realm state; the key names what each side added. A SAME
+  // answer with additions that differ stays ASK. LEAN_BREAK=realm-witness-stands: ASK, as before the ruling
+  const keep = r.verdict === 'ASK' || (r.verdict === 'WITNESS' && !hr.worst && !broken('realm-witness-stands'));
+  return hr.ask && !keep ? { ...r, verdict: 'ASK', kind: 'host-realm-changed', reason: hr.words, hostRealm: hr.key, bound } : { ...r, hostRealm: hr.key, bound };
 }
 export const realmRefused = (opts) => { const pre = realmStart(); return pre ? { verdict: 'ASK', kind: 'host-realm-changed', unit: opts.unit, reason: `host realm changed before this unit: ${pre} change(s) an earlier unit of this process made to builtins of lean's own realm; no unit runs in a changed realm`, bound: { hostRealm: { changes: [], total: pre, verdict: 'ASK: the realm was changed before the unit' } } } : null; };
 export async function runPairInProcess(opts) { { const refused = realmRefused(opts); if (refused) return refused; } runsInFlight++; let r = null; traceStart(); try { r = realmResult(await runPairInFlight(opts)); if (r && typeof r === 'object' && !RUN_SETTINGS.hostRealmClosed && settingsOn()) { r.hostRealmOpen = true; if (r.bound && typeof r.bound === 'object') r.bound.hostRealmOpen = true; } return r; } /* (m-hard-ask, design/run-settings.md) a unit run where the host realm is open says so */ catch (e) { const hr = realmEnd(); if (hr && hr.ask) return (r = { verdict: 'ASK', kind: 'host-realm-changed', unit: opts.unit, reason: hr.words + "; lean's own code then failed: " + String(e && e.message || e).slice(0, 160), hostRealm: hr.key, bound: { hostRealm: hr.key } }); throw e; } /* (m-hard-ask, design/realm-guard.md) a run that broke lean's own code after its realm was changed says so */ finally { runsInFlight--; unitsRan++; traceEnd(opts.unit, r?.verdict ?? null); } } // a unit run in flight: the late hooks record what escapes it

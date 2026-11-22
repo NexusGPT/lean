@@ -2,7 +2,9 @@
 // tests/realm-guard.mjs (m-hard-ask, design/realm-guard.md): a unit whose run changes a builtin of lean's own realm (a class or
 // object the context is handed) reads ASK (kind host-realm-changed); members added alike by both sides keep the verdict,
 // with the key. Each pair through check.mjs (fixtures/realm-guard), the option passed as the checker passes it. Counted:
-//   1. i-plain, i-swap: one version polyfills Array.prototype.last: ASK naming it (on ccbbe4f541: PASS-bounded)
+//   1. i-plain, i-swap: one version polyfills Array.prototype.last: WITNESS, each side run from the true state (the lead's
+//      ruling 2 of 22 Nov moved it from ASK), its key naming the addition (on ccbbe4f541: PASS-bounded)
+//   1b. add-same: one version adds a member nothing reads, the same answer on both sides: ASK naming it
 //   2. iii-same: two identical sides freeze the prototypes: ASK (on ccbbe4f541: a false WITNESS)
 //   3. b1: Array.prototype.includes replaced: ASK (on ccbbe4f541: PASS-bounded, every switch off)
 //   4. ii-map, ii-split: a method lean's own code uses replaced: ASK naming it (on ccbbe4f541: a harness ASK)
@@ -26,7 +28,8 @@ const run = (pair, unit) => {
   return { exit: r.status, verdict: d?.verdict ?? null, kind: d?.kind ?? null, reason: String(d?.reason ?? ''), key: d?.hostRealm ?? d?.certificate?.lanes?.B?.bound?.hostRealm ?? null };
 };
 const asked = (x, path) => x.verdict === 'ASK' && x.kind === 'host-realm-changed' && x.reason.includes(path);
-for (const p of ['i-plain', 'i-swap']) { const x = run(p, 'f'); check(asked(x, 'Array.prototype.last'), `1. ${p}: ${x.verdict} ${x.kind ?? ''} ${x.reason.slice(0, 140)}`); }
+for (const p of ['i-plain', 'i-swap']) { const x = run(p, 'f'); check(x.verdict === 'WITNESS' && !!x.key && JSON.stringify(x.key).includes('Array.prototype.last'), `1. ${p}: ${x.verdict}, key ${x.key ? JSON.stringify(x.key).slice(0, 140) : 'none'}`); }
+{ const x = run('add-same', 'g'); check(asked(x, 'Array.prototype.unread'), `1b. add-same: ${x.verdict} ${x.kind ?? ''} ${x.reason.slice(0, 140)}`); }
 { const x = run('iii-same', 'g'); check(asked(x, 'prototype'), `2. iii-same: ${x.verdict} ${x.kind ?? ''} ${x.reason.slice(0, 140)}`); }
 { const x = run('b1', 'rate'); check(asked(x, 'Array.prototype.includes'), `3. b1: ${x.verdict} ${x.kind ?? ''} ${x.reason.slice(0, 140)}`); }
 { const x = run('ii-map', 'g'); check(asked(x, 'Array.prototype.map'), `4. ii-map: ${x.verdict} ${x.kind ?? ''} ${x.reason.slice(0, 140)}`); }
