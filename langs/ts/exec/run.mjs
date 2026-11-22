@@ -2098,6 +2098,11 @@ function outerUse(sf) {
     else if (ts.isDeleteExpression(n)) { const b = base(n.expression); if (b) writes.add(b); }
     else if ((ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n)) && (n.operator === ts.SyntaxKind.PlusPlusToken || n.operator === ts.SyntaxKind.MinusMinusToken)) { const b = base(n.operand); if (b) writes.add(b); }
     else if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && WRITING_MEMBERS.has(n.expression.name.text)) { const b = base(n.expression.expression); if (b) writes.add(b); }
+    // (lane m-hard-survivors-redrive-fix, design/read-parity.md) the call mark reads a callee into a temporary before it
+    // calls it (`typeof (_b = _a.push) === "function" ? __lean_site.f(pos, _a, _b, fn) : __lean_site.nf("listeners.push", fn)`):
+    // the read of a writing member held for a call is that call's write. Before read-parity the mark's fallback repeated
+    // the call as written (`_a.push(fn)`), and only that text made a listen a writer. LEAN_BREAK=redrive-marked-writes: as before
+    if (!broken('redrive-marked-writes') && ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(n.left) && ts.isPropertyAccessExpression(n.right) && WRITING_MEMBERS.has(n.right.name.text)) { const b = base(n.right.expression); if (b) writes.add(b); }
     if (ts.isIdentifier(n)) { const p = n.parent; const member = p && ((ts.isPropertyAccessExpression(p) && p.name === n) || (ts.isPropertyAssignment(p) && p.name === n) || (ts.isMethodDeclaration(p) && p.name === n) || ts.isPropertySignature?.(p)); if (!member) used.push(n.text); } // a member's name is no binding
     ts.forEachChild(n, visit);
   };
