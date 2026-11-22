@@ -59,7 +59,7 @@ import { stylesLayer, projectConfig } from './styles.mjs';
 import { contextRow } from '../hooks.mjs';
 import { bridgeGlobal, bridgeCounts, isBridgeName, libGlobalNames, typeofGlobals } from './bridge.mjs';
 import { classShim, moduleClasses, standIns, instanceTestsOf, giveInstances, instanceInput, bothSidesTests, otherSideClasses } from './instances.mjs';
-import { measuring, sideRecipe, compareRecipes, witnessLine, takeRecipeLines } from './recipe-measure.mjs'; // (lane m-hard-survivors-one-argument) LEAN_MEASURE_RECIPES: a measure only // the instance draws (design/w9bf-reach-limits.md)
+import { measuring, sideRecipe, compareRecipes, witnessLine, takeRecipeLines, moduleRecipe, compareModule } from './recipe-measure.mjs'; // (lane m-hard-survivors-one-argument) LEAN_MEASURE_RECIPES: a measure only // the instance draws (design/w9bf-reach-limits.md)
 import { recordedOf, recordedSource } from './recorded.mjs'; // (lane r3-replay, design/recorded-replay.md) the calls the repository's runner recorded, handed by the checker
 import { observeCalls, reviveCall, fillReceiver, admittedForm, revive } from './observed.mjs'; // (lane w9cz) observed calls: the repository's tests' calls of the unit as its first inputs (design/w9cz-inputs-from-observation.md)
 const OBSERVED_SHARE = 0.25; // the share of the unit's CPU bound the observation of its tests may take (observed.mjs)
@@ -3104,7 +3104,7 @@ async function observeModule(side, i, seed, ms, root, vary = false) {
   const exported = exportsObj && (typeof exportsObj === 'object' || typeof exportsObj === 'function') ? Object.fromEntries(Object.keys(exportsObj).filter((k) => !k.startsWith('__lean')).sort().map((k) => [k, read(() => exportsObj[k])])) : null;
   const statics = classStatics(getters, exportsObj, read);
   env.trace.length = trace.length; // a getter of an export (a re-export reads the other module) is the harness's read, never the module's request
-  return Object.defineProperties({ outcome, trace, pending, bindings: values, exports: exported, ...(statics ? { statics } : {}) }, { acts: { value: (env.machineActs ?? []).slice() }, marks: { value: marks }, held: { value: heldFrom(env, side.file).filter(([spec]) => askedAtLoad(trace, spec)) }, coerced: { value: env.loadCoercions.slice() } });
+  return Object.defineProperties({ outcome, trace, pending, bindings: values, exports: exported, ...(statics ? { statics } : {}) }, { recipe: { value: measuring() ? moduleRecipe(env) : null }, acts: { value: (env.machineActs ?? []).slice() }, marks: { value: marks }, held: { value: heldFrom(env, side.file).filter(([spec]) => askedAtLoad(trace, spec)) }, coerced: { value: env.loadCoercions.slice() } });
 }
 // the statement of a side for the k-th record of a list the marks count (trace, pending): the last statement entered before it
 const markedStatement = (side, obs, list, k) => { let at = null; for (const m of obs.marks ?? []) if (m[list] <= k) at = m.index; else break; return side.statements.find((s) => s.index === at) ?? null; };
@@ -3293,10 +3293,12 @@ async function runModuleUnit(opts) {
     const oP = await observeModule(sides.parent, i, seed, ms, roots.parent), oC = await observeModule(sides.candidate, i, seed, ms, roots.candidate);
     if (!oP.harness && !oC.harness) { for (const x of passedOf(oP)) passed.parent.add(x); for (const x of passedOf(oC)) passed.candidate.add(x); }
     if (i === 0) bound.coldLoad = { parent: coldLoadOf(sides.parent), candidate: coldLoadOf(sides.candidate) }; // what the warm loads paid (ms, files), outside the bound
+    if (measuring() && oP.recipe && oC.recipe) compareModule({ parentFile: parent, unit, i, j: i, recipe: false, observed: false }, oP.recipe, oC.recipe);
     if (oP.harness === 'timeout' && oC.harness === 'timeout') { skipped.push(i); continue; }
     if (oP.harness || oC.harness) { const reason = `input ${i}: ${oP.harness ? 'parent ' + oP.harness : 'candidate ' + oC.harness}`; if (extra.past) { stopped = reason; break; } return { verdict: 'ASK', unit, reason, bound }; } // past the first witness a harness stop ends the draws
     const cP = comparable(oP, oC), cC = comparable(oC, oP);
     if (JSON.stringify(cP) === JSON.stringify(cC)) continue;
+    if (measuring()) witnessLine({ parentFile: parent, unit, input: i });
     if (keepDifference(diffs, { input: i, args: [], parent: cP, candidate: cC, where: moduleDifference(sides, oP, oC, cP, cC) })) { extra.full = true; break; }
   }
   reachRecord();

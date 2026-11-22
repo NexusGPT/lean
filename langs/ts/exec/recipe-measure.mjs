@@ -72,3 +72,21 @@ function firstDiff(a, b, at) {
   return { at, parent: JSON.stringify(a)?.slice(0, 160), candidate: JSON.stringify(b)?.slice(0, 160) };
 }
 export const witnessLine = (meta) => out({ kind: 'witness', ...meta });
+// (step 1) a module unit's input is the world: each side's answers by path (the handles and values the load was answered
+// with, first 256 paths) and the menu's digest; two sides differ only on a path both read, or by the menu
+export function moduleRecipe(env) {
+  const answers = {}; let k = 0;
+  try { for (const [p, v] of env.cache ?? []) { if (k++ >= 256) break; answers[p] = shapeOf(v); } } catch { answers['(unreadable)'] = true; }
+  return { answers, world: env.worldSet ? digest([...env.worldSet.entries()].map(([a, x]) => [a, String(x)])) : null };
+}
+export function moduleCause(P, C) {
+  if (P.world !== C.world) return { cause: 'world menu differs by side', detail: null };
+  const both = Object.keys(P.answers).filter((p) => Object.hasOwn(C.answers, p));
+  const at = both.find((p) => JSON.stringify(P.answers[p]) !== JSON.stringify(C.answers[p]));
+  return at ? { cause: 'world answer differs on a path both sides read', detail: { at, parent: JSON.stringify(P.answers[at]).slice(0, 160), candidate: JSON.stringify(C.answers[at]).slice(0, 160) } } : null;
+}
+export function compareModule(meta, P, C) {
+  const d = moduleCause(P, C);
+  out({ kind: 'input', ...meta, module: true, same: !d, cause: d?.cause ?? null, detail: d?.detail ?? null, paths: { parent: Object.keys(P.answers).length, candidate: Object.keys(C.answers).length } });
+  return d;
+}
