@@ -116,7 +116,7 @@
 //                     environment variable read at load is set as lean answered it before the test imports the unit inside
 //                     its first hook (endpoint.ts endpoint, beside a package stubbed at load: cline#13857's shape)
 //   w9do-load-reasons exec/new-unit.mjs loadNamed + exec/new-test.mjs loadClosers: a refusal names every request that
-//                     closed the load stubs (home.ts dataFile: `call module:node:os.homedir`, behind another entry)
+//                     closed the load stubs (cores.ts workerCount: `call module:node:os.cpus`, behind another entry)
 // (lane w9cs3, design/w9cs3-writer-world.md) the writer under the repository's runner (pairs new_unit_test_runner_surface,
 // new_unit_test_world_stubs):
 //   new-test-runner-surface exec/new-test.mjs runnerSurfaceOf/pastRunner/runnerDrives: the runner's modules and its declared
@@ -712,9 +712,9 @@ const checks = [
     const ok = loadOk(t, '@acme/flags') && /^  beforeAll\(async \(\) => \{$/m.test(text) && /\(\{ endpoint \} = await import\('\.\/endpoint'\)\);/.test(text) && !/^import \{ endpoint \}/m.test(text) && /process\.env\.ACME_PORT/.test(text) && t.world.surfaces.includes('load:env:ACME_PORT') && t.world.surfaces.includes('load:env:ACME_HOST');
     return { ok, detail: t ? `cases ${t.cases}, check ${JSON.stringify(t.check)}, surfaces ${JSON.stringify(t.world.surfaces)}` : coverageTest(r)?.reason ?? reachReason(r) ?? 'no record' };
   }],
-  ['w9do-load-reasons', 'a constant os.homedir() set at load, read behind another reach entry: the refusal names the call that closed the load stubs (home.ts dataFile)', (m) => {
-    const r = onAnswers('dataFile', 'home.ts', m); const c = coverageTest(r), v = refusedOrObserved(r, /the load stubs are closed by: call module:node:os\.homedir/);
-    const ok = v.ok && (proposed(r) || (c?.surfaces ?? []).some((x) => x.includes('the load stubs are closed by: call module:node:os.homedir'))); // the refusal form also names the surface in its surfaces list
+  ['w9do-load-reasons', 'a constant os.cpus() set at load, read behind another reach entry: the refusal names the call that closed the load stubs (cores.ts workerCount)', (m) => {
+    const r = onAnswers('workerCount', 'cores.ts', m); const c = coverageTest(r), v = refusedOrObserved(r, /the load stubs are closed by: call module:node:os\.cpus/);
+    const ok = v.ok && (proposed(r) || (c?.surfaces ?? []).some((x) => x.includes('the load stubs are closed by: call module:node:os.cpus'))); // the refusal form also names the surface in its surfaces list
     return { ok, detail: v.text };
   }],
   // (lane w9dn) a JavaScript unit is imported with its extension
