@@ -2,6 +2,7 @@
 // the two tables of exec/host-state.mjs: HOST_HELD (a window a guard's stop can leave open: the guards put it back) or
 // HOST_NOT_HELD (set for good, or only outside a guarded call, each with its reason). The search: every assignment or
 // delete whose target's root is a host object of lean's process (Error, globalThis, global, process, console, Date, Math,
+// and a defineProperty, defineProperties or setPrototypeOf, by Object or Reflect, whose first argument is one), (
 // Symbol, Object, Array, Function, Reflect, Promise), in lean's own code under exec/ and in common.mjs, check.mjs and
 // typed.mjs, test files and exec/host-state.mjs (the table itself) left out, the text inside quotes and template strings
 // left out (code lean writes for a program or a test is not its own process's state). Red when a target is in neither
@@ -39,9 +40,12 @@ function codeOnly(text) {
 }
 const RX = /(?<![\w$.])(delete\s+)?((?:Error|globalThis|global|process|console|Date|Math|Symbol|Object|Array|Function|Reflect|Promise)(?:\s*\.\s*[A-Za-z_$][\w$]*)+)\s*(?:=(?![=>])|\+\+|--|\+=)/g;
 const found = new Map();
+// (lane m-hard-survivors-class-identity) a write by defineProperty, defineProperties or setPrototypeOf on a host object
+const RX_DEF = /(?<![\w$.])(?:Object|Reflect)\s*\.\s*(defineProperty|defineProperties|setPrototypeOf)\s*\(\s*((?:Error|globalThis|global|process|console|Date|Math|Symbol|Object|Array|Function|Reflect|Promise|String|Number|Boolean|RegExp|Map|Set)(?:\s*\.\s*[A-Za-z_$][\w$]*)*)(?=\s*[,)])\s*(?:,\s*([^,)]+))?/g;
 for (const rel of files) {
   const lines = codeOnly(fs.readFileSync(path.join(root, rel), 'utf8')).split('\n');
   lines.forEach((l, k) => { for (const m of l.matchAll(RX)) { const name = m[2].replace(/\s+/g, ''); (found.get(name) ?? found.set(name, []).get(name)).push(`${rel}:${k + 1}`); } });
+  lines.forEach((l, k) => { for (const m of l.matchAll(RX_DEF)) { const target = m[2].replace(/\s+/g, ''), key = (m[3] ?? '').trim().replace(/\s+/g, ''); const name = m[1] === 'setPrototypeOf' ? `${target} (its prototype)` : m[1] === 'defineProperties' ? `${target} (defineProperties)` : `${target}[${key}]`; (found.get(name) ?? found.set(name, []).get(name)).push(`${rel}:${k + 1}`); } });
 }
 const held = new Set(HOST_HELD.map((s) => s.name)), notHeld = new Set(HOST_NOT_HELD.map((s) => s.name));
 const checks = [];

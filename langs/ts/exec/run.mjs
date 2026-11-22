@@ -16,6 +16,7 @@
 //   REFUSE       a repository-owned local source link failed (kind: load)
 //   ASK          a side could not be loaded or run (the reason), or the unit is not found
 import { closedSpawn, ownRepoSpawn } from './closed-git.mjs'; // (m-go-kinds) lean's git in a checkout: the closed command
+import { types as utilTypes } from 'node:util'; // (lane m-hard-survivors-class-identity) the brand check of a Map
 import { selfPath, pathOfFrame, urlOfPath, pathOfUrl, isEntry } from './file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import { realGraph } from './fakes/lib/installed.mjs'; // (lane m-hard-ask) the real graph's attempt
 import fs from 'node:fs';
@@ -26,6 +27,7 @@ import { guard as libGuard } from './guard-state.mjs'; // (design/lib-outside-ca
 import { buildPlatformLib } from './fakes/web/platform.mjs';
 import crypto from 'node:crypto';
 import { broken } from '../break.mjs';
+import { joinRealms } from './realm-join.mjs'; // (lane m-hard-survivors-class-identity)
 import { holdHostState, restoreHostState, setStageSource, resetHostNotes, takeHostNotes } from './host-state.mjs'; // (lane m-hard-survivors-guard-restore, m-hard-survivors-host-truth)
 import { rebindings } from './import-bind.mjs'; // (lane m-merge-lean-import-bind) a changed import reached only when what it binds is shown the same
 import { RUNTIME_MESSAGES } from './runtime-messages.mjs'; // the one --break convention (A6; names in tests/break.mjs); (lane m-reach) the runtime-message table
@@ -56,14 +58,14 @@ import { decoratorTable } from '../decorators.mjs';
 import { stylesLayer, projectConfig } from './styles.mjs';
 import { contextRow } from '../hooks.mjs';
 import { bridgeGlobal, bridgeCounts, isBridgeName, libGlobalNames, typeofGlobals } from './bridge.mjs';
-import { classShim, moduleClasses, standIns, instanceTestsOf, giveInstances, instanceInput } from './instances.mjs'; // the instance draws (design/w9bf-reach-limits.md)
+import { classShim, moduleClasses, standIns, instanceTestsOf, giveInstances, instanceInput, bothSidesTests, otherSideClasses } from './instances.mjs'; // the instance draws (design/w9bf-reach-limits.md)
 import { recordedOf, recordedSource } from './recorded.mjs'; // (lane r3-replay, design/recorded-replay.md) the calls the repository's runner recorded, handed by the checker
 import { observeCalls, reviveCall, fillReceiver, admittedForm, revive } from './observed.mjs'; // (lane w9cz) observed calls: the repository's tests' calls of the unit as its first inputs (design/w9cz-inputs-from-observation.md)
 const OBSERVED_SHARE = 0.25; // the share of the unit's CPU bound the observation of its tests may take (observed.mjs)
 import { changeInHanded, quietInput } from './drives.mjs'; // (lane w9bf) a change inside a function the unit hands out
 import { netMode, netFlags, denyNetwork, networkDenied, deniedAttempts, sandboxEntry } from './net-deny.mjs';
 import { currentSandboxList, applyList, guardSpawn, spawnRefusals } from './sandbox-list.mjs';
-import { factMarks, factHook } from './callee-trace.mjs'; // the per-callee fact's record: every call site of the pair's files (lane w8e, callee-facts.mjs)
+import { factMarks, factHook, notCallableIn } from './callee-trace.mjs'; // the per-callee fact's record: every call site of the pair's files (lane w8e, callee-facts.mjs)
 import { noteSource, testStandIns } from './called.mjs';
 import { readMarks } from './hunk-proposals.mjs';
 import { classPairOf, classMeetChanges } from './search.mjs'; // (lane m-reach) class meets
@@ -311,7 +313,7 @@ export function holdsChanges(env, pairs, own = null) {
     if (!v || typeof v !== 'object' || v.__isFake || d > 3 || ++visited > HOLDS_WALK || out.length >= HOLDS_PER_RUN) return;
     const tag = Object.prototype.toString.call(v);
     if (tag === '[object Set]' || tag === '[object Map]' || tag === '[object WeakMap]' || tag === '[object WeakSet]' || Array.isArray(v)) found(p, keys, v);
-    if (tag === '[object Map]') { let n = 0; for (const [k, x] of Map.prototype.entries.call(v)) { if (n++ >= 8) break; if (k === null || ['string', 'number', 'boolean'].includes(typeof k)) walk(p, [...keys, { map: k }], x, d + 1); } return; }
+    if (tag === '[object Map]' && (broken('snapshot-brand') || utilTypes.isMap(v))) { let n = 0; for (const [k, x] of Map.prototype.entries.call(v)) { if (n++ >= 8) break; if (k === null || ['string', 'number', 'boolean'].includes(typeof k)) walk(p, [...keys, { map: k }], x, d + 1); } return; }
     if (Array.isArray(v)) { v.slice(0, 8).forEach((x, i) => walk(p, [...keys, i], x, d + 1)); return; }
     if (tag === '[object Set]' || !isPlainValue(v)) return;
     for (const k of Object.keys(v).slice(0, 24)) walk(p, [...keys, k], v[k], d + 1);
@@ -534,6 +536,14 @@ const metaMarks = (metaUrl) => (context) => {
   };
   return (sf) => ts.visitNode(sf, visit);
 };
+// (lane m-hard-survivors-read-parity, design/read-parity.md) the unit file's emit as the loader makes it for a file of the
+// pair under check (its call sites marked), for tests/read-parity.mjs: the compiled module text and the names its wrapper
+// takes. The fact-file set is the run's own and is put back
+export function compileUnitForTest(src, abs) {
+  const was = factFiles; factFiles = new Set([...was, abs]);
+  try { const c = compileWithSites(src, abs, abs); return { js: c.js, sites: c.sites, stateName: c.stateName, callbackName: c.callbackName, globalName: c.globalName }; }
+  finally { factFiles = was; }
+}
 function compileWithSites(src, tsName, abs, metaUrl = null) {
   const define = fileClassFieldsDefine(abs, fieldsProject);
   const probe = probes?.get(abs) ?? (probes && calleeProbes?.get(abs)) ?? null;
@@ -1327,6 +1337,7 @@ export function sandbox(env, root) {
   const changedRuns = () => { const s = env.siteState.current?.site, q = s?.file ? probes?.get(s.file) : null; if (q) changedOpen = !!q.changedStatements?.length && q.changedStatements.some(([a, b]) => s.start >= a && s.start <= b); return changedOpen; };
   env.catchMove = () => { const s = env.siteState.current?.site, p = s?.file ? probes?.get(s.file) : null; return (!!p?.catchTries?.length && p.catchTries.some(([a, b]) => s.start >= a && s.start <= b)) || changedRuns(); }; // (lane w9eo) the running statement lies in a try block whose catch holds a change (search.mjs catchTries)
   env.siteState.f = factHook(env); // a marked call site (callee-trace.mjs): recorded when env.factLog is set, else the call as written
+  env.siteState.nf = (text) => notCallableIn(env.ctx)(text); // (lane m-hard-survivors-read-parity) a marked call whose callee is no function: the engine's TypeError of the program's realm, no second read
   env.siteState.b = (file, k, v) => { const hits = env.siteState.hits, p = hits && probes?.get(file); if (p) { const key = p.keys.b[k]; hits.add(outcomeOf(p.table[k], v) === 'T' ? key.T : key.F); if (key.s) { hits.add(key.s); noteHunks(env, p.reachHunks?.[key.sid], 'statement'); } } return v; }; // a branch probe (search.mjs): the outcome is recorded while the unit runs, the value goes back unchanged; a branch that is a changed statement's point also records that statement
   env.siteState.r = (file, id, v) => { const hits = env.siteState.hits, p = hits && probes?.get(file); if (p) { hits.add(p.keys.r[id]); noteHunks(env, p.reachHunks?.[id], 'statement'); } return v; }; // a changed statement's probe (search.mjs reachTable): its point was evaluated
   // a meet probe (search.mjs meetMarks, lane w9bm): the left value (a lookup's receiver) held, then the right (the
@@ -1447,6 +1458,7 @@ export function sandbox(env, root) {
   g.__lean_s = (pos, pair, file) => { const i = Array.isArray(pair) && typeof pair[1] === 'function' ? env.setterIndex?.get(pair[1]) : undefined; if (i !== undefined) { const holder = env.hookFrame ?? env; (holder.statePos ??= new Map()).set(`${file}:${pos}`, i); } return pair; };
   const ctx = vm.createContext(g);
   env.realm = vm.runInContext('({ Array: [].constructor, Object: ({}).constructor })', ctx);
+  env.realmJoined = joinRealms(ctx); // (lane m-hard-survivors-class-identity, design/class-identity.md) the instance test of a class name answers for both realms
   if (!broken('allocation-bound')) { const once = !broken('allocation-guard-once'); if (once) guardHostBuiltins(); g.__leanAllocationOnce = once; g.__leanAllocationStop = once ? allocationStop : (what, n) => { throw new BudgetError(`an allocation of ${n} by ${what}, past the bound of ${ALLOCATION_BOUND}`); }; vm.runInContext(ALLOCATION_GUARD, ctx); } // (design/allocation-bound.md)
   bindRealm(vm.runInContext('Function.prototype', ctx), env); // a function this side's code made is this side's: its handle is numbered on this environment (fake.mjs escapeHandle) // the context's own intrinsics: an array literal in the unit uses them, not the host's Array; patched while a recording window is open
   env.ctx = ctx; // a unit call runs under this context's watchdog (guardedCall): a synchronous loop that never ends is a timeout, never a hang or a native crash
@@ -3763,6 +3775,7 @@ async function runPairOnce(opts) {
     const member = spec.member ?? spec.unit.split('.')[1];
     return { self, call: (drawn) => (spec.accessor === 'get' ? self[member] : spec.accessor === 'set' ? ((self[member] = argsFor(spec, drawn)[0]), undefined) : self[member](...argsFor(spec, drawn))) };
   };
+  const testsOfSide = {}; // (build B) each side's own instance tests, read at its load: the other side gives them too
   const mountSides = async (i, recipe = null, world = null, files = [['parent', parent], ['candidate', candidate]], aside = false) => { // files, aside (design/w9cw-hunk-witnesses.md): a side mounted aside (the candidate with one hunk reverted) records no fact // a fresh environment per side for input i, the unit picked, the inputs drawn; a search recipe's changes applied to the drawn input (search.mjs)
     const sides = {};
     const j = drawnIndex(i); // (lane w9cz) the drawn index; an observed input (j < 0) is seeded past the drawn ones
@@ -3811,7 +3824,9 @@ async function runPairOnce(opts) {
           }
         }
       } catch (e) { if (e instanceof BudgetError) { harnessAsk = `input ${i}: budget: ${e.message}`; break; } throw e; }
-      if (j >= 0 && instanceInput(j)) giveInstances(env, inputs, instanceTestsOf(unitFunctionOf(exportsObj, spec)), (t, f) => `instance#arg${t.param}.${[...t.path, f].join('.')}`); // a parameter the unit tests with instanceof: an instance of the class on every other input (instances.mjs)
+      const ownTests = instanceTestsOf(unitFunctionOf(exportsObj, spec)); if (!aside) testsOfSide[name] = ownTests;
+      if (j >= 0 && instanceInput(j)) otherSideClasses(env, exportsObj, testsOfSide[name === 'parent' ? 'candidate' : 'parent']);
+      if (j >= 0 && instanceInput(j)) giveInstances(env, inputs, bothSidesTests(ownTests, testsOfSide[name === 'parent' ? 'candidate' : 'parent']), (t, f) => `instance#arg${t.param}.${[...t.path, f].join('.')}`); // a parameter the unit tests with instanceof: an instance of the class on every other input (instances.mjs)
       // `fits` is spec.mjs's: whether a value is one of its declared type. The share test of the searches past a witness is
       // `shareFits` (lane w9fd); while it was named `fits` too, it hid this one in runPair, and every search change ran
       // whatever type it left (type_tests hasKey: WITNESS on { kind: 'a', right: 100 }, a value of neither union member)
@@ -4063,7 +4078,7 @@ async function runPairOnce(opts) {
   // left. A world phase this stops before it starts is named in bound.world. LEAN_BREAK=phase-keeps-world: without a
   // witness the world phase starts whatever is left and runs its quarter, as before
   const keepsWorld = !broken('phase-keeps-world'), worldFits = (left) => Math.min(left, unitMsAll * REACH_CEILING - boundNow()) > 2 * Math.max(meanDraw, drawMax);
-  if (keepsWorld && wPlan && !harnessAsk && !sawJsx && worldStarts.length && !diffs.length && !worldFits(worldLeft)) worldSummary = { source: 'world', starts: worldStarts.length, tried: 0, stop: `not started: the unit's bound leaves ${Math.max(0, Math.round(Math.min(worldLeft, unitMsAll * REACH_CEILING - boundNow()) / 100) / 10)} s of CPU before its ceiling, under two runs of the costliest draw (${Math.round(Math.max(meanDraw, drawMax) / 100) / 10} s each)` };
+  if (keepsWorld && wPlan && !harnessAsk && !sawJsx && worldStarts.length && !diffs.length && !worldFits(worldLeft)) worldSummary = { source: 'world', notStarted: true, starts: worldStarts.length, tried: 0, stop: `not started: the unit's bound leaves ${Math.max(0, Math.round(Math.min(worldLeft, unitMsAll * REACH_CEILING - boundNow()) / 100) / 10)} s of CPU before its ceiling, under two runs of the costliest draw (${Math.round(Math.max(meanDraw, drawMax) / 100) / 10} s each)` };
   if (wPlan && !harnessAsk && !sawJsx && worldStarts.length && (!diffs.length ? !keepsWorld || worldFits(worldLeft) : (goalHunks && goalHunks.size && !extra.full && shareFits(worldLeft)))) { // (lane w9fd) two draws' worth left, past a witness
     let unconfirmed = 0;
     const pairOf = async (recipe, world) => { step('world', recipe.from); const sides = await mountSides(recipe.from, recipe, world); if (harnessAsk) { harnessAsk = null; return null; } const [oP, oC] = await observeBoth(sides, false); return searchFree({ sides, oP, oC }, () => mountSides(recipe.from, recipe, world)); };

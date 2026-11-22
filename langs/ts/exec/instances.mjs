@@ -147,6 +147,46 @@ function slottedInstance(C, drawn) {
   if (isPlainObject(drawn)) for (const k of Object.keys(drawn)) { try { Object.defineProperty(v, k, { value: drawn[k], writable: true, enumerable: true, configurable: true }); } catch { /* a field the instance refuses */ } }
   return v;
 }
+// (lane m-hard-survivors-class-identity, design/class-identity.md, build B) an instance of a BUILTIN class whose values hold
+// engine state the prototype alone gives none of (an array's length, an error's data, a function's call, and the slotted
+// kinds above) is a real value made by the class's own maker, with the drawn content: a drawn value that already is one of
+// the class is kept as drawn; an array gets the drawn elements, a Map or a Set the drawn iterable, a Date the drawn number
+// or string, an error the drawn string as its message, a Promise the drawn value resolved. Before, an Array, an error class and Function were made objects
+// of their prototype (`{ length: 0 }` for a drawn `[347]`). A class of the program keeps the way above. Null for no
+// builtin. LEAN_BREAK=builtin-draw: as before
+const contentArgs = (N, drawn) => {
+  if (N === Array || N.name === 'Array') return [];
+  if (/^(Map|Set|WeakMap|WeakSet)$/.test(N.name)) return drawn != null && typeof drawn === 'object' && typeof drawn[Symbol.iterator] === 'function' ? [drawn] : [];
+  if (N.name === 'Date') return typeof drawn === 'number' || typeof drawn === 'string' ? [drawn] : [];
+  if (/Error$/.test(N.name)) return typeof drawn === 'string' ? [drawn] : [];
+  if (N.name === 'Promise') return [(resolve) => resolve(drawn)];
+  return [];
+};
+function realInstance(C, drawn) {
+  if (broken('builtin-draw')) return null;
+  try { if (drawn !== null && (typeof drawn === 'object' || typeof drawn === 'function') && !drawn.__isFake && drawn instanceof C) return drawn; } catch { /* a class whose instance test throws */ }
+  let N = C; for (let i = 0; N && i < 32 && !nativeCode(N); i++) { try { N = Object.getPrototypeOf(N); } catch { return null; } }
+  if (typeof N !== 'function' || N === Function.prototype || N === Object || N.name === 'Object') return null;
+  let v; try { v = Reflect.construct(N, contentArgs(N, drawn), C); } catch { try { v = Reflect.construct(N, [], C); } catch { return null; } }
+  if (!v || (typeof v !== 'object' && typeof v !== 'function')) return null;
+  const isArr = Array.isArray(v);
+  if (!(isArr || utilTypes.isNativeError(v) || typeof v === 'function' || SLOT_TYPES.some((k) => utilTypes[k](v)))) return null;
+  if (isArr && Array.isArray(drawn)) for (let i = 0; i < drawn.length && i < 256; i++) v[i] = drawn[i];
+  if (isPlainObject(drawn)) for (const k of Object.keys(drawn)) { try { Object.defineProperty(v, k, { value: drawn[k], writable: true, enumerable: true, configurable: true }); } catch { /* a field the instance refuses */ } }
+  return v;
+}
+// (build B) the tests of both sides, each once: one input is one argument on both sides, whichever side tests it
+// a class only the other side's tests name: this side's module export of that name, kept beside the shim's classes (the
+// shim names only this file's own instanceof operands); a class this side neither tests nor exports stays unmade here
+export function otherSideClasses(env, exportsObj, other) {
+  if (broken('builtin-draw') || !Array.isArray(other)) return;
+  for (const t of other) { if (classFor(env, t.cls)) continue; let v; try { v = exportsObj?.[t.cls]; } catch { v = undefined; } if (typeof v === 'function' && v.prototype && typeof v.prototype === 'object' && !v.__isFake) env.instanceClasses = { ...(env.instanceClasses ?? {}), [t.cls]: v }; }
+}
+export function bothSidesTests(own, other) {
+  if (broken('builtin-draw') || !Array.isArray(other) || !other.length) return own;
+  const key = (t) => `${t.param}|${t.path.join('.')}|${t.cls}`, seen = new Set(own.map(key));
+  return [...own, ...other.filter((t) => !seen.has(key(t)))];
+}
 export function giveInstances(env, args, tests, at) {
   if (broken(INSTANCE_BREAK) || !tests.length || !Array.isArray(args)) return false;
   let any = false;
@@ -158,9 +198,9 @@ export function giveInstances(env, args, tests, at) {
     if (!ok) continue;
     const drawn = holder[key];
     try {
-      const v = slottedInstance(C, drawn) ?? (isPlainObject(drawn) ? drawn : {});
+      const real = realInstance(C, drawn), v = real ?? slottedInstance(C, drawn) ?? (isPlainObject(drawn) ? drawn : {});
       if (Object.getPrototypeOf(v) !== C.prototype) Object.setPrototypeOf(v, C.prototype);
-      for (const f of t.reads) if (!Object.prototype.hasOwnProperty.call(v, f)) { const d = fill(env, at(t, f), (t.calls ?? []).includes(f)); Object.defineProperty(v, f, { value: d, writable: true, enumerable: true, configurable: true }); }
+      for (const f of t.reads) if (!Object.prototype.hasOwnProperty.call(v, f) && !(real && f in v)) { /* (build B) a real builtin keeps its class's members */ const d = fill(env, at(t, f), (t.calls ?? []).includes(f)); Object.defineProperty(v, f, { value: d, writable: true, enumerable: true, configurable: true }); }
       holder[key] = v; any = true;
     } catch { /* a class whose prototype refuses (a frozen chain) */ }
   }

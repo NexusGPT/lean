@@ -17,6 +17,7 @@
 // asks nothing of the unit or the world: the run is the same with or without it.
 import { selfPath } from './file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import { types } from 'node:util';
+import vm from 'node:vm';
 import { ts } from '../common.mjs';
 import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
 
@@ -94,19 +95,53 @@ export function factCall(env, pos, receiver, fn, args) {
 // the hook the sandbox hands the compiled file as `__lean_site.f` (exec/run.mjs sandbox): defined here so that a built-in
 // called through it still names the unit's file as its caller (transitions.mjs callerFile skips this file's frames)
 export const factHook = (env) => (pos, receiver, fn, ...args) => factCall(env, pos, receiver, fn, args);
+// (lane m-hard-survivors-read-parity, design/read-parity.md) a marked call whose callee is no function: the engine's
+// TypeError, its text the call's own callee as the program wrote it, raised after the arguments were evaluated (they are
+// this function's arguments), never a second read of the callee
+// (lane m-hard-survivors-read-parity, the realm) the error is the one the engine throws where the PROGRAM runs: its
+// context's own intrinsic TypeError, never the host's (the realm of this module), so `e instanceof TypeError`, its
+// constructor and its prototype read in the program's code are those of an error the engine raised there. The intrinsic
+// is taken once per context from an error the engine raises in it (`null()`), read with the host's own functions, so no
+// binding the program rebinds can change it. LEAN_BREAK=not-callable-realm: the host's TypeError
+const intrinsicTypeErrors = new WeakMap();
+function typeErrorOf(ctx) {
+  if (!ctx || broken('not-callable-realm')) return TypeError;
+  if (intrinsicTypeErrors.has(ctx)) return intrinsicTypeErrors.get(ctx);
+  let C = TypeError;
+  try { vm.runInContext('null()', ctx); } catch (e) { const proto = Object.getPrototypeOf(e), d = proto ? Reflect.getOwnPropertyDescriptor(proto, 'constructor') : null; if (d && typeof d.value === 'function' && d.value.prototype === proto) C = d.value; }
+  intrinsicTypeErrors.set(ctx, C);
+  return C;
+}
+export const notCallableIn = (ctx) => (text) => { const C = typeErrorOf(ctx); throw new C(`${text} is not a function`); };
+export const notCallable = notCallableIn(null); // no context: the host's realm is the program's
+// the callee's text in the error: a chain of names and members is the program's text as the engine prints it (`a.b.c`);
+// a call inside the chain prints its arguments as `(...)`, as the engine does; any other callee (an element access, a
+// parenthesised expression, a literal) is the callee's own source text, the same rule on both sides of a compare
+export function calleeText(node, sf) {
+  const t = (n) => {
+    if (ts.isIdentifier(n)) return n.text;
+    if (n.kind === ts.SyntaxKind.ThisKeyword) return 'this';
+    if (ts.isPropertyAccessExpression(n) && ts.isIdentifier(n.name)) { const o = t(n.expression); return o === null ? null : `${o}.${n.name.text}`; }
+    if (ts.isCallExpression(n)) { const o = t(n.expression); return o === null ? null : `${o}(...)`; }
+    return null;
+  };
+  return t(node) ?? node.getText(sf);
+}
 export const TRACE_FILE = selfPath(import.meta.url);
 
 // The loader's mark of the unit's file (exec/run.mjs compileWithSites): `f(a)` becomes
-// `typeof f === "function" ? S.f(pos, void 0, f, a) : f(a)` and `o.m(a)` becomes
-// `(t = o, typeof (g = t.m) === "function" ? S.f(pos, t, g, a) : t.m(a))`: the callee, the receiver and the arguments are
-// evaluated once and in their order; a callee that is no function is called as written, so its TypeError is the
-// engine's own. pos is the call's start in the source (the position callee-facts.mjs confirmedFacts reads). Not marked: an
+// `(g = f, typeof g === "function" ? S.f(pos, void 0, g, a) : S.nf("f", a))` and `o.m(a)` becomes
+// `(t = o, typeof (g = t.m) === "function" ? S.f(pos, t, g, a) : S.nf("o.m", a))`: the callee, the receiver and the
+// arguments are evaluated once and in their order; a callee that is no function raises the engine's TypeError with the
+// program's own text (S.nf, notCallable), never a second read of it (lane m-hard-survivors-read-parity: the fallback
+// called the member as written, which read it again and named lean's temporary; LEAN_BREAK=read-parity: as before). pos is the call's start in the source (the position callee-facts.mjs confirmedFacts reads). Not marked: an
 // optional call, a call of super, require, eval or import, an element access callee, a private name, and a call whose
 // arguments hold a function, class or object method written inline (the fallback repeats the arguments' text, and the
 // loader counts the file's functions; such a call is never a fact's call, callee-facts.mjs factCallee)
 export const factMarks = (stateName) => (context) => {
   const f = context.factory;
   const inlineFn = (n) => { let hit = false; const w = (x) => { if (hit) return; if (ts.isFunctionLike(x) || ts.isClassLike(x)) { hit = true; return; } ts.forEachChild(x, w); }; w(n); return hit; };
+  const parity = !broken('read-parity');
   return (sf) => {
     const base = ts.getOriginalNode(sf); // the parsed file: earlier marks may have updated sf
     const visit = (node) => {
@@ -118,9 +153,16 @@ export const factMarks = (stateName) => (context) => {
       if (o.arguments.some(inlineFn)) return v;
       const pos = f.createNumericLiteral(ts.skipTrivia(base.text, o.pos));
       const S = f.createPropertyAccessExpression(f.createIdentifier(stateName), 'f');
+      const NF = f.createPropertyAccessExpression(f.createIdentifier(stateName), 'nf');
+      const text = () => f.createStringLiteral(calleeText(o.expression, base));
       const isFn = (x) => f.createStrictEquality(f.createTypeOfExpression(x), f.createStringLiteral('function'));
       if (ts.isIdentifier(callee)) {
         if (['require', 'eval', 'import', 'arguments'].includes(callee.text) || callee.text.startsWith('__lean')) return v;
+        if (parity) {
+          const g = f.createTempVariable(context.hoistVariableDeclaration);
+          return f.createParenthesizedExpression(f.createCommaListExpression([f.createAssignment(g, callee),
+            f.createConditionalExpression(isFn(g), undefined, f.createCallExpression(S, undefined, [pos, f.createVoidZero(), g, ...v.arguments]), undefined, f.createCallExpression(NF, undefined, [text(), ...v.arguments]))]));
+        }
         return f.createParenthesizedExpression(f.createConditionalExpression(isFn(callee), undefined, f.createCallExpression(S, undefined, [pos, f.createVoidZero(), callee, ...v.arguments]), undefined, v));
       }
       if (ts.isPropertyAccessExpression(callee) && !ts.isPrivateIdentifier(callee.name) && callee.expression.kind !== ts.SyntaxKind.SuperKeyword && !(callee.flags & ts.NodeFlags.OptionalChain)) {
@@ -128,7 +170,7 @@ export const factMarks = (stateName) => (context) => {
         const read = f.createPropertyAccessExpression(t, callee.name);
         return f.createParenthesizedExpression(f.createCommaListExpression([
           f.createAssignment(t, callee.expression),
-          f.createConditionalExpression(isFn(f.createParenthesizedExpression(f.createAssignment(g, read))), undefined, f.createCallExpression(S, undefined, [pos, t, g, ...v.arguments]), undefined, f.createCallExpression(f.createPropertyAccessExpression(t, callee.name), undefined, v.arguments)),
+          f.createConditionalExpression(isFn(f.createParenthesizedExpression(f.createAssignment(g, read))), undefined, f.createCallExpression(S, undefined, [pos, t, g, ...v.arguments]), undefined, parity ? f.createCallExpression(NF, undefined, [text(), ...v.arguments]) : f.createCallExpression(f.createPropertyAccessExpression(t, callee.name), undefined, v.arguments)),
         ]));
       }
       return v;

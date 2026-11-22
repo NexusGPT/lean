@@ -10,6 +10,7 @@
 // left, or at its bounds (inputs tried, wall time). A divergence counts only after a second run on fresh environments
 // gives the same two observations.
 import path from 'node:path';
+import { types as utilTypes } from 'node:util'; // (lane m-hard-survivors-class-identity) the brand check of a Map or a Set
 import { ts, topLevelFunctions, sourceText, unitNamed } from '../common.mjs';
 import { makeRng, reading, objectMeetOf, OWN_INSTANCES } from './fake.mjs';
 import { elementDraw } from './gen.mjs';
@@ -1288,7 +1289,12 @@ export function ctorPairOf(held, C) {
 export function classPairOf(held, C) {
   if (broken('m-reach-class-meets') || !isHandle(held) || typeof C !== 'function' || C.__isFake || !C.name || !/^[A-Za-z_$][\w$]*$/.test(C.name) || !C.prototype || typeof C.prototype !== 'object') return null;
   let is = false; try { is = held instanceof C; } catch { return null; }
-  return is ? null : { a: undefined, at: String(held.__fakePath), bs: [], cls: C.name };
+  if (is) return null;
+  // (lane m-hard-survivors-class-identity, build B) a builtin class its own maker makes a value of (RegExp, Promise, an
+  // error class, a wrapper, Function) is met by a real value (classMeetChanges `cls:`), never by a handle of its
+  // prototype, which holds no engine state; a class of the program keeps `proto:`
+  let made = false; if (!broken('builtin-draw') && isNativeClass(C)) { try { const v = Reflect.construct(C, C.name === 'Promise' ? [(r) => r(undefined)] : []); made = !!v && (typeof v === 'object' || typeof v === 'function'); } catch { made = false; } }
+  return { a: undefined, at: String(held.__fakePath), bs: [], cls: C.name, ...(made ? { builtin: true } : {}) };
 }
 export function classMeetChanges(pairs) {
   if (broken('m-reach-class-meets') || !pairs?.length) return [];
@@ -1490,7 +1496,9 @@ export function flagPairsOf(l, r, result, all = null) {
 export function meetHeld(v) {
   if (v && typeof v === 'object' && !v.__isFake) {
     const tag = Object.prototype.toString.call(v);
-    if (tag === '[object Map]' || tag === '[object Set]') { // the built-in methods read the internal slots, whatever realm made the collection; no code of the program runs
+    // (lane m-hard-survivors-class-identity, build A) only a real Map or Set (a Map's prototype holds the tag and no data: its keys
+    // called on it threw into the program's comparison); LEAN_BREAK=snapshot-brand: by the tag alone, as before
+    if ((tag === '[object Map]' && (broken('snapshot-brand') || utilTypes.isMap(v))) || (tag === '[object Set]' && (broken('snapshot-brand') || utilTypes.isSet(v)))) { // the built-in methods read the internal slots, whatever realm made the collection; no code of the program runs
       const keys = []; for (const k of (tag === '[object Map]' ? Map.prototype.keys.call(v) : Set.prototype.values.call(v))) { keys.push(k); if (keys.length >= 16) break; }
       return { collection: true, keys, obj: v, has: (x) => (tag === '[object Map]' ? Map.prototype.has.call(v, x) : Set.prototype.has.call(v, x)) };
     }
