@@ -1486,7 +1486,16 @@ async function prWorker(opts) {
     // this run's module: lean's run reads a snapshot copy whose path is not the repository's
     const relOf = (f) => String(f ?? '').split(path.sep).join('/').replace(/^\.\//, '');
     const recordedFor = (entry) => (Array.isArray(recordedHere.recordedCalls) ? { recordedCalls: recordedHere.recordedCalls.filter((c) => c.file && relOf(c.file) === relOf(entry.file)).map((c) => ({ ...c, file: null })) } : recordedHere);
-    const newUnitOpts = (entry) => ({ ...recordedFor(entry), ...(prTests.length ? { tests: prTests, testsRoot: opts.filesRoot ?? repo, candidateAlias: atCheckout(entry) } : {}), ...sourceName(entry), ...(unitShareNow !== null ? { shareSeconds: unitShareNow } : {}), ...(walkStore ? { walkStore } : {}) });
+    // (lane m-hard-survivors-both-unresolved, design/both-unresolved.md) the old version for the new-unit loader: the base
+    // commit's file list (written once, a temporary sibling in the sources root as the parent texts are: the sandboxed worker
+    // reads there), the sources root, each changed file's parent text (null: added)
+    let oldTreeList;
+    const oldTree = () => {
+      if (broken('both-unresolved')) return null;
+      if (oldTreeList === undefined) { try { const f = path.join(opts.filesRoot ?? repo, `.lean_oldtree_${process.pid}.txt`); if (fs.existsSync(f)) throw new Error('Temporary source already exists'); fs.writeFileSync(f, git(repo, ['ls-tree', '-r', '--name-only', base])); temps.push(f); oldTreeList = f; } catch { oldTreeList = null; } }
+      return oldTreeList ? { list: oldTreeList, root: opts.filesRoot ?? repo, changed: Object.fromEntries(files.map((e) => [e.file, e.baseFile ?? null])) } : null;
+    };
+    const newUnitOpts = (entry) => ({ ...(oldTree() ? { oldTree: oldTree() } : {}), ...recordedFor(entry), ...(prTests.length ? { tests: prTests, testsRoot: opts.filesRoot ?? repo, candidateAlias: atCheckout(entry) } : {}), ...sourceName(entry), ...(unitShareNow !== null ? { shareSeconds: unitShareNow } : {}), ...(walkStore ? { walkStore } : {}) });
     // the typed reading (typed.mjs): per changed file read on both sides, whether every file its types can reach emits
     // byte-equal JavaScript; such a file's rows are PASS-typed before any lane runs. A preview runs no reading.
     const unitRoutes = rows.ledger.edits.filter(e => e.primary.kind === 'unit');

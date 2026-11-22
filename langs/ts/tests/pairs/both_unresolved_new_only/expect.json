@@ -1,0 +1,14 @@
+{
+ "why": "(lane m-hard-survivors-both-unresolved, the control) only the new version imports `core/extra`, which nothing resolves: the import is the change's own, so it stays the refusal it is (REFUSE: Cannot find module), with the rule and without it.",
+ "prOnly": true,
+ "pr": {
+  "project": "tsconfig.json",
+  "rows": [
+   {
+    "file": "lib/tool.ts",
+    "unit": "twice",
+    "verdict": "REFUSE"
+   }
+  ]
+ }
+}

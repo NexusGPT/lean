@@ -1,0 +1,14 @@
+{
+ "why": "(lane m-hard-survivors-both-unresolved, the control) both versions of lib/tool.ts import `core/extra`, but the old tree holds lib/core/extra.ts and the change deletes it: only the new version cannot resolve it, the change's own break, so `twice` stays REFUSE (Cannot find module), with the rule and without it.",
+ "prOnly": true,
+ "pr": {
+  "project": "tsconfig.json",
+  "rows": [
+   {
+    "file": "lib/tool.ts",
+    "unit": "twice",
+    "verdict": "REFUSE"
+   }
+  ]
+ }
+}
