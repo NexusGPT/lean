@@ -17,7 +17,8 @@
 //   ASK          a side could not be loaded or run (the reason), or the unit is not found
 import { closedSpawn, ownRepoSpawn } from './closed-git.mjs'; // (m-go-kinds) lean's git in a checkout: the closed command
 import { selfPath, pathOfFrame, urlOfPath, pathOfUrl, isEntry } from './file-url.mjs';
-import { startClosed, closedFlags } from './closed-host.mjs'; // (m-hard-ask, design/host-closed.md) // (lane m-world-restate, design/file-url.md)
+import { startClosed, closedFlags } from './closed-host.mjs'; // (m-hard-ask, design/host-closed.md)
+import { RUN_SETTINGS, settingsOn } from './run-settings.mjs'; // (m-hard-ask, design/run-settings.md) // (lane m-world-restate, design/file-url.md)
 import { realGraph } from './fakes/lib/installed.mjs'; // (lane m-hard-ask) the real graph's attempt
 import fs from 'node:fs';
 import os from 'node:os';
@@ -2901,7 +2902,7 @@ export async function runPair(opts) {
 // before, the child's late hooks took it for lean's own and exited 1 (`candidate runner exited 1: `, n8n#41805's
 // recover, whose swapped await left the recovery promise unawaited). LEAN_BREAK=w9bb-runner-late-errors: not counted
 export async function inUnitRun(f) { const on = !broken('w9bb-runner-late-errors'); if (on) runsInFlight++; try { return await f(); } finally { if (on) runsInFlight--; unitsRan++; } }
-export async function runPairInProcess(opts) { runsInFlight++; let r = null; traceStart(); try { return r = await runPairInFlight(opts); } finally { runsInFlight--; unitsRan++; traceEnd(opts.unit, r?.verdict ?? null); } } // a unit run in flight: the late hooks record what escapes it
+export async function runPairInProcess(opts) { runsInFlight++; let r = null; traceStart(); try { r = await runPairInFlight(opts); if (r && typeof r === 'object' && !RUN_SETTINGS.hostRealmClosed && settingsOn()) { r.hostRealmOpen = true; if (r.bound && typeof r.bound === 'object') r.bound.hostRealmOpen = true; } return r; } /* (m-hard-ask, design/run-settings.md) a unit run where the host realm is open says so */ finally { runsInFlight--; unitsRan++; traceEnd(opts.unit, r?.verdict ?? null); } } // a unit run in flight: the late hooks record what escapes it
 async function runPairInFlight(opts) {
   readLoadFactor();
   realPaths.clear(); relatives.clear(); // (lane hs-unit-load) the loader's disk answers are one unit run's
