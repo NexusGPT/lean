@@ -30,3 +30,11 @@ tests/read-parity-pair.mjs: the moved call is no WITNESS with the rule; a progra
 and a call whose arguments hold an inline function stay as written (the engine's own read and text).
 
 **Switch.** `LEAN_BREAK=read-parity`: the fallback as before.
+
+**What the mark's text told another reader (lane m-hard-survivors-redrive-fix).** capturesOf (exec/run.mjs outerUse, the
+hs-state redrive, design/hs-state-later-steps.md) finds a handed-out function's writes in its emitted text: a call
+`X.push(...)`, `X.splice(...)`. The old fallback repeated the call as written (`_a.push(fn)`), and that never-run text
+alone made a listen and its unsubscribe writers of `listeners`. With the fallback `S.nf("listeners.push", fn)` no writer
+was found and tests/pairs/hs_state_redrive lost its WITNESS (candidate 40). Now the read of a writing member the mark holds
+for its call (`(_b = _a.push)`) counts as that call's write; the emit is unchanged, so every read-parity form keeps its
+result. LEAN_BREAK=redrive-marked-writes: as before.
