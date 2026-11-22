@@ -51,5 +51,10 @@ check('every host state lean sets is in a table (HOST_HELD or HOST_NOT_HELD)', u
 const stale = [...held, ...notHeld].filter((n) => !found.has(n));
 check('every row of the tables is found by the search (no stale row)', stale.length === 0, stale.join(', '));
 check('every held state can be read and put back', HOST_HELD.every((s) => typeof s.get === 'function' && typeof s.set === 'function'));
+// (lane m-hard-survivors-host-truth) the true values are read when exec/host-state.mjs loads: every module whose window the
+// table names imports it statically, so ESM evaluates it before that module's body, before any of its windows can open
+const windowFiles = [...new Set(HOST_HELD.flatMap((s) => s.windows ?? []).map((w) => w.split(' ')[0]))].sort();
+const notFirst = windowFiles.filter((f) => !/(?:^|;)\s*import\s[^;]*from\s+['"]\.\/host-state\.mjs['"]/m.test(fs.readFileSync(path.join(root, f), 'utf8')));
+check('every module with a window imports exec/host-state.mjs (the true values are read before its windows)', windowFiles.length > 0 && notFirst.length === 0, `${windowFiles.join(', ')}${notFirst.length ? ' | missing: ' + notFirst.join(', ') : ''}`);
 console.log(`host-windows: ${found.size} host states set at ${[...found.values()].reduce((a, v) => a + v.length, 0)} places in ${files.length} files; held ${held.size}, not held ${notHeld.size}; ${checks.filter(Boolean).length} of ${checks.length} checks hold`);
 process.exit(checks.every(Boolean) ? 0 : 1);

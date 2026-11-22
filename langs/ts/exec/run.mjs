@@ -26,7 +26,7 @@ import { guard as libGuard } from './guard-state.mjs'; // (design/lib-outside-ca
 import { buildPlatformLib } from './fakes/web/platform.mjs';
 import crypto from 'node:crypto';
 import { broken } from '../break.mjs';
-import { holdHostState, restoreHostState } from './host-state.mjs'; // (lane m-hard-survivors-guard-restore)
+import { holdHostState, restoreHostState, setStageSource, resetHostNotes, takeHostNotes } from './host-state.mjs'; // (lane m-hard-survivors-guard-restore, m-hard-survivors-host-truth)
 import { rebindings } from './import-bind.mjs'; // (lane m-merge-lean-import-bind) a changed import reached only when what it binds is shown the same
 import { RUNTIME_MESSAGES } from './runtime-messages.mjs'; // the one --break convention (A6; names in tests/break.mjs); (lane m-reach) the runtime-message table
 import { cellsOf, cellMarks } from './cells.mjs'; // (lane hs-planted-reach) the program-set state of the unit's own module
@@ -1110,6 +1110,7 @@ const traceStart = () => { if (!unitTrace) return; const now = boundNow(); Objec
 const tracePhase = (phase) => { if (!unitTrace) return; const now = boundNow(); unitTrace.phases[unitTrace.phase] = (unitTrace.phases[unitTrace.phase] ?? 0) + now - unitTrace.at; unitTrace.phase = phase; unitTrace.at = now; };
 const traceRun = (kind, hits, oP, oC, status) => { if (!unitTrace || unitTrace.runs.length >= 20000) return; const st = unitTrace.statements, tg = unitTrace.targets; let s = 0, g = 0; for (const h of hits ?? []) { if (unitTrace.seen.has(h)) continue; if (st?.has(h)) { s++; unitTrace.seen.add(h); } else if (tg?.has(h)) { g++; unitTrace.seen.add(h); } } const k = JSON.stringify([oP ?? null, oC ?? null]); const o = unitTrace.shapes.has(k) ? 0 : (unitTrace.shapes.add(k), 1); unitTrace.runs.push([kind, Math.round(boundNow() - unitTrace.t0), s, g, o, status === 'diff' ? 1 : 0]); };
 const traceEnd = (unit, verdict) => { if (!unitTrace) return; tracePhase('end'); console.error(`lean unit-trace ${JSON.stringify({ unit, verdict, cpuMs: Math.round(boundNow() - unitTrace.t0), before: Math.round(unitTrace.t0), statements: unitTrace.statements?.size ?? null, targets: unitTrace.targets ? unitTrace.targets.size + (unitTrace.statements?.size ?? 0) : null, phases: Object.fromEntries(Object.entries(unitTrace.phases).map(([k, v]) => [k, Math.round(v)])), runs: unitTrace.runs })}`); };
+setStageSource(() => crumb.phase ?? null); // (lane m-hard-survivors-host-truth) the stage a host note names: the one the worker's step names
 const step = (phase, input = null) => { tracePhase(phase); crumb.phase = phase; crumb.input = input; crumb.side = null; if (input !== null) sampleContention(); tellCrumb(); };
 export const crumbText = () => `pending: ${crumb.phase}${crumb.input !== null ? ` (input ${crumb.input})` : ''}${crumb.loading ? `, loading ${crumb.loading}` : ''}${crumb.escaped ? `; an error escaped the harness: ${crumb.escaped}` : ''}`;
 // a run never ends without a verdict: when the event loop drains while the verdict is still owed (a promise nobody
@@ -3371,6 +3372,7 @@ function moduleRecord(n, faults, faultExamples, shapes, exportKeys) {
 }
 
 async function runPairOnce(opts) {
+  resetHostNotes(); // (lane m-hard-survivors-host-truth) the notes are this unit's
   resetUnreadable(); // (lane m-merge-lean-render-total) the kinds this unit's run meets that the render cannot show
   probes = null; calleeProbes = null; // the branch probes are this unit's, set below when its search runs
   if (opts.unit === MODULE_UNIT) return runModuleUnit(opts);
@@ -4302,6 +4304,7 @@ async function runPairOnce(opts) {
   if (escaped.length) bound.escaped = { inputs: escaped.length, first: escaped[0], reason: 'an error escaped lean\'s own observation of that input (not the unit\'s outcome): the input proves nothing' };
   if (escaped.length && !diffs.length && escaped.length + skipped.length >= n + k) return { verdict: 'ASK', reason: `harness: pending: ${escaped[0].phase} (input ${escaped[0].input}): ${escaped[0].error}; every other input was skipped`, unit, bound, ran: 0 };
   if (budgetSkipped.length) bound.budgetSkipped = { inputs: budgetSkipped.length, first: budgetSkipped[0], reason: 'both sides stopped at the environment\'s count of operations on that input: the input proves nothing' };
+  { const hn = takeHostNotes(); if (hn.length && !broken('host-truth')) bound.hostNotes = hn; } // (lane m-hard-survivors-host-truth, design/host-truth.md) each held value a guard found changed at its start: its state, stage, owner, count
   if (!broken('clock-cuts')) bound.clockCuts = clockCutsRecord(clockCuts, drawCount, states.length); // (design/clock-cuts.md) the inputs a clock cut, with the inputs the draws ran
   if (skipped.length) bound.skipped = { inputs: skipped.length, oneSided: oneSided.length, reason: 'a side timed out on that input (an unbounded loop), both sides exhausted the call stack, or both stopped at the environment\'s count (budgetSkipped); the input proves nothing', ...(timeoutAt ? { at: timeoutAt } : {}) };
   const where = timeoutAt ? `; first: ${timeoutAt}` : ''; // the statement it ran or awaited at and the world call before it (lane w9ab)

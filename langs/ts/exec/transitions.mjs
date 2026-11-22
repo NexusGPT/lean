@@ -6,6 +6,7 @@
 // itself, so the harness's own arrays are unaffected while the window is open.
 import { selfPath, pathOfFrame } from './file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import { broken } from '../break.mjs';
+import { ownValue } from './host-state.mjs'; // (lane m-hard-survivors-host-truth) imported before any window of this module can open
 const ORIGINALS = [];
 let inside = false; // the recorder's own bookkeeping (the keep filter, the snapshots) may call a patched method: such a call passes through, never recorded, never recursed into
 const ids = new WeakMap(); let nextId = 1;
@@ -52,7 +53,8 @@ const FRAME = /\((.*?):\d+:\d+\)\s*$|at (\S+?):\d+:\d+\s*$/; // `at fn (file:lin
 // a window is open). LEAN_BREAK=hs-unit-short-trace: the whole trace formatted at every call, as before
 export const traceCounts = { sites: 0, text: 0 }; // the traces read, by form (tests/hs-unit-load.mjs)
 const fileOfLine = (line) => { const m = FRAME.exec(line); if (!m) return null; const f = m[1] ?? m[2]; const file = f && f.startsWith('file://') ? (broken('file-url-frames') ? f.slice(7) : pathOfFrame(f)) : f; return file && file !== '<anonymous>' && !file.startsWith('node:') && file !== TRACE_FILE ? file : null; };
-const asSites = (_, sites) => sites;
+const asSites = ownValue('Error.prepareStackTrace', (_, sites) => sites, 'exec/transitions.mjs callerFile'); // (lane m-hard-survivors-host-truth) lean's own, by identity
+ownValue('Error.stackTraceLimit', 10, 'exec/transitions.mjs callerFile');
 const NODE_PREPARE = Error.prepareStackTrace; // node's own formatter, set before any code of lean's runs
 let sitesOn = true; // read off the break list once per window (startRecording), never per call
 const callerFile = (skip) => {

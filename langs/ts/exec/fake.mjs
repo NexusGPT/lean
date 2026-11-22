@@ -68,7 +68,7 @@ export function behaviouralFake(env, specifier) { return BEHAVIOURAL ? behaviour
 export function behaviouralGlobals(env) { return BEHAVIOURAL ? behavioural.globalsOf(env) : {}; }
 import { libraryFake, libraryTypeFake } from './fakes/lib/index.mjs';
 import { callsMember, compiledSource, testStandIns } from './called.mjs';
-import { broken } from '../break.mjs';
+import { broken } from '../break.mjs'; import { ownValue } from './host-state.mjs'; // (lane m-hard-survivors-host-truth) imported before any window of this module can open
 import { hostHolds } from './world.mjs'; // (lane m-hard-ask-world-holds) what a host member can hold
 import { runnerSurface } from './environment.mjs'; // (lane m-hard-survivors, design/runner-faults.md) a runner's own API never faults
 
@@ -778,10 +778,16 @@ const OWN_CODE = ['exec', 'vendor', 'translate'].map((d) => path.join(LEAN_CODE,
 // the injected stop of tests/guard-host-state.mjs (LEAN_LEDGER_TEST_FAULT=spin-in:caller-file): the window spins once open, so a
 // guard's timeout surely ends the call inside it, read once when the module loads
 const SPIN_IN_CALLER_FILE = process.env.LEAN_LEDGER_TEST_FAULT === 'spin-in:caller-file';
+// (lane m-hard-survivors-host-truth) the window's two values, lean's own, registered by identity
+const FRAMES_HOOK = ownValue('Error.prepareStackTrace', (_, fs) => fs, 'exec/fake.mjs callerFile');
+ownValue('Error.stackTraceLimit', 40, 'exec/fake.mjs callerFile');
+// the injected leak of tests/host-truth.mjs (LEAN_LEDGER_TEST_FAULT=leak-at-load): the window's hook set when this module
+// loads, outside any guard, and never put back (the path a guard's own hold cannot see)
+if (process.env.LEAN_LEDGER_TEST_FAULT === 'leak-at-load') Error.prepareStackTrace = FRAMES_HOOK;
 export function callerFile() {
   const limit = Error.stackTraceLimit, prepare = Error.prepareStackTrace;
   let frames = [];
-  try { Error.stackTraceLimit = 40; Error.prepareStackTrace = (_, fs) => fs; if (SPIN_IN_CALLER_FILE) for (;;) { /* the injected stop's target */ } frames = new Error().stack; } catch { frames = []; } finally { Error.stackTraceLimit = limit; Error.prepareStackTrace = prepare; }
+  try { Error.stackTraceLimit = 40; Error.prepareStackTrace = FRAMES_HOOK; if (SPIN_IN_CALLER_FILE) for (;;) { /* the injected stop's target */ } frames = new Error().stack; } catch { frames = []; } finally { Error.stackTraceLimit = limit; Error.prepareStackTrace = prepare; }
   for (const f of Array.isArray(frames) ? frames : []) { let n = null; try { n = f.getFileName(); } catch { n = null; } if (!n || !path.isAbsolute(n) || OWN_CODE.some((d) => n.startsWith(d))) continue; return n; }
   return null;
 }
