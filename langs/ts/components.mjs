@@ -18,6 +18,10 @@ import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { broken } from './break.mjs';
+import { spawn, spawnSync } from 'node:child_process';
+import os from 'node:os';
+import { hostRealmClosed } from './exec/closed-host.mjs';
+import { netMode, netFlags } from './exec/net-deny.mjs';
 
 const require = createRequire(import.meta.url);
 const hash = (v) => createHash('sha256').update(v).digest('hex');
@@ -309,7 +313,11 @@ function vueStyles(c, root, rel, text, read) {
   for (const s of descriptor.styles ?? []) {
     if (s.src) throw Object.assign(new Error('src'), { styleReason: 'component style from another file (src)' });
     let load = null;
-    if (s.lang && s.lang !== 'css') {
+    // (lane m-hard-ask, design/style-child.md) a scss or sass block in a process that makes no code from text (the closed
+    // host): the compiler runs in the stylesheet child, the one process started without that flag, on data only
+    const child = /^s[ac]ss$/.test(s.lang ?? '') && hostRealmClosed() && !broken('style-child');
+    if (child) load = { name: 'sass', module: childSass(root, read, filename) };
+    if (s.lang && s.lang !== 'css' && !child) {
       const names = PREPROCESSORS[s.lang] ?? [s.lang];
       // as the build resolves it: from the component's folder, else from the build tool's own package (Vite loads a
       // preprocessor from the project root and falls back to its own location: a package that declares none uses the one
@@ -319,12 +327,107 @@ function vueStyles(c, root, rel, text, read) {
       if (!load) throw Object.assign(new Error('pre'), { styleReason: `component style preprocessor not installed: ${names.join(' or ')} does not resolve from ${path.dirname(rel) || '.'}` });
     }
     const r = sfc.compileStyle({ source: s.content, filename, id: 'data-v-lean', scoped: !!s.scoped, isProd: true, preprocessLang: s.lang,
-      preprocessOptions: /^s[ac]ss$/.test(s.lang ?? '') ? { importer: sideImporter(root, read), importers: [sideImporter(root, read)] } : undefined,
+      preprocessOptions: /^s[ac]ss$/.test(s.lang ?? '') && !child ? { importer: sideImporter(root, read), importers: [sideImporter(root, read)] } : undefined,
       preprocessCustomRequire: (id) => (load && (id === 'sass' || id === s.lang || id === load.name) ? load.module : require(id)) });
-    if (r.errors?.length) throw new Error(String(r.errors[0].message ?? r.errors[0]));
+    if (r.errors?.length) { const e0 = r.errors[0]; throw Object.assign(new Error(String(e0?.message ?? e0)), e0?.styleReason ? { styleReason: e0.styleReason } : {}); }
     out.push(r.code);
   }
   return out.join('\n');
+}
+// (lane m-hard-ask, design/style-child.md, the lead's ruling of 22 Nov) THE STYLESHEET CHILD. The scss compiler makes code
+// from a string while it loads (its compiled Dart runtime's exception class), which the closed host refuses; the flag stays
+// on every process that runs code under check, so the compile runs in a child started without it and with every other
+// limit lean gives its workers: Node's permission mode reading lean's own tree and the compiler's folders only (no file of
+// the repository: the stylesheets are handed as text), no write, no child process, no worker, the network as LEAN_NET says.
+// - The compiler is loaded from LEAN_COMPONENT_MODULES only; unset, the block's reason says so.
+// - The child's input and output are data (exec/style-child.mjs). Each load the compile asks for is answered here, by the
+//   side importer below (the side's own files, the project's module map): a stylesheet inside the side's tree is handed
+//   as text; one that leaves the tree (a path outside it, an install folder) is not followed and the reason says so; the
+//   child then starts again with the answer (at most STYLE_ROUNDS loads).
+// - Bounds: the child's processor time (read from the system at each STYLE_POLL_MS, killed past STYLE_CPU_MS; a wall
+//   guard of FAR_GUARD times that) and its output's size (STYLE_OUTPUT_MAX bytes). A kill or an error is the block's reason.
+// - A preview compiles no stylesheet, so it starts no child (its audit stands). LEAN_BREAK=style-child: the compile in this
+//   process, as before (it fails under the closed host: component style ASK).
+// LEAN_STYLE_TEST_FAULT=spin (a test's injection): the child spins and the bound is STYLE_TEST_CPU_MS of processor time.
+export const STYLE_CPU_MS = 20000, STYLE_TEST_CPU_MS = 300, STYLE_OUTPUT_MAX = 8 * 1024 * 1024, STYLE_ROUNDS = 64, STYLE_POLL_MS = 20, STYLE_FAR_GUARD = 10;
+const STYLE_CHILD = fileURLToPath(new URL('./exec/style-child.mjs', import.meta.url)), LEAN_TS = path.dirname(fileURLToPath(import.meta.url));
+// the folders the child may read: lean's own tree, the compiler folder and the real folders its packages link to
+function styleReads(modules) {
+  const out = [LEAN_TS, path.resolve(modules)];
+  try { out.push(fs.realpathSync(modules)); } catch { /* as named */ }
+  try {
+    const real = fs.realpathSync(path.join(modules, 'sass')), at = real.indexOf(`${path.sep}.pnpm${path.sep}`);
+    out.push(at >= 0 ? real.slice(0, at + 6) : path.dirname(real));
+  } catch { /* the child says the compiler does not load */ }
+  return [...new Set(out)];
+}
+// the processor time of a child and whether it ended (a zombie: this process reaps it only after this synchronous wait),
+// read from the system (/proc on Linux); null where there is no such reading
+const procOf = (pid) => {
+  let t; try { t = fs.readFileSync(`/proc/${pid}/stat`, 'utf8'); } catch { return null; }
+  const rest = t.slice(t.lastIndexOf(')') + 2).split(' ');
+  return { ended: rest[0] === 'Z' || rest[0] === 'X', cpuMs: (Number(rest[11]) + Number(rest[12])) * 10 };
+};
+function styleChildRun(input) {
+  const spin = process.env.LEAN_STYLE_TEST_FAULT === 'spin', bound = spin ? STYLE_TEST_CPU_MS : STYLE_CPU_MS;
+  const flags = ['--permission', ...styleReads(input.compiler).map((p) => `--allow-fs-read=${p}`), ...netFlags(netMode())];
+  const env = { LEAN_NET: netMode(), ...(spin ? { LEAN_STYLE_TEST_FAULT: 'spin' } : {}) };
+  const text = JSON.stringify(input);
+  if (!fs.existsSync('/proc/self/stat')) { // no processor reading here: the output bound and the wall guard only
+    const r = spawnSync(process.execPath, [...flags, STYLE_CHILD], { input: text, env, encoding: 'utf8', maxBuffer: STYLE_OUTPUT_MAX, timeout: bound * STYLE_FAR_GUARD, killSignal: 'SIGKILL' });
+    if (r.error || r.signal) return { reason: `component style: the stylesheet child stopped (${r.error?.code ?? r.signal})` };
+    try { return JSON.parse(r.stdout); } catch { return { reason: `component style: the stylesheet child ended with no answer: ${String(r.stderr).trim().split('\n').pop()?.slice(0, 200) ?? ''}` }; }
+  }
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-style-'));
+  try {
+    const inF = path.join(tmp, 'in.json'), outF = path.join(tmp, 'out.json'), errF = path.join(tmp, 'err.txt');
+    fs.writeFileSync(inF, text);
+    const fin = fs.openSync(inF, 'r'), fout = fs.openSync(outF, 'w'), ferr = fs.openSync(errF, 'w');
+    let child;
+    try { child = spawn(process.execPath, [...flags, STYLE_CHILD], { stdio: [fin, fout, ferr], env }); } finally { fs.closeSync(fin); fs.closeSync(fout); fs.closeSync(ferr); }
+    const cell = new Int32Array(new SharedArrayBuffer(4)), started = Date.now();
+    let stop = null;
+    for (;;) {
+      Atomics.wait(cell, 0, 0, STYLE_POLL_MS);
+      const p = procOf(child.pid);
+      if (!p || p.ended) break;
+      if (p.cpuMs > bound) stop = `its processor bound (${bound} ms)`;
+      else if (fs.statSync(outF).size > STYLE_OUTPUT_MAX) stop = `its output bound (${STYLE_OUTPUT_MAX} bytes)`;
+      else if (Date.now() - started > bound * STYLE_FAR_GUARD) stop = 'its wall guard';
+      if (stop) { try { process.kill(child.pid, 'SIGKILL'); } catch { /* gone */ } break; }
+    }
+    if (stop) return { reason: `component style: the stylesheet child was stopped at ${stop}` };
+    const out = fs.readFileSync(outF, 'utf8');
+    try { return JSON.parse(out); } catch { const err = fs.readFileSync(errF, 'utf8').trim().split('\n').pop() ?? ''; return { reason: `component style: the stylesheet child ended with no answer${err ? ': ' + err.slice(0, 200) : ''}` }; }
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+}
+// the module the style compile is handed for `sass` in the closed host: its compileString runs the child and answers the
+// child's loads from the side (sideImporter), the side's own tree only
+function childSass(root, read, filename) {
+  const reason = (r) => Object.assign(new Error(r), { styleReason: r });
+  return {
+    compileString(data, opts = {}) {
+      const modules = process.env.LEAN_COMPONENT_MODULES;
+      if (!modules) throw reason('component style: no compiler folder for the stylesheet child (LEAN_COMPONENT_MODULES is unset)');
+      const imp = sideImporter(root, read), base = path.resolve(root), files = Object.create(null), resolved = Object.create(null);
+      const syntax = opts.indentedSyntax || opts.syntax === 'indented' ? 'indented' : 'scss';
+      for (let round = 0; round <= STYLE_ROUNDS; round++) {
+        const r = styleChildRun({ compiler: modules, syntax, filename, data: String(data), files, resolved });
+        if (r.reason) throw reason(r.reason);
+        if (r.ok) return { css: r.css, loadedUrls: (r.loaded ?? []).map((f) => pathToFileURL(f)) };
+        if (!r.need) throw reason(`component style compile failed: ${r.error}`);
+        const { from, url } = r.need, key = r.need.key;
+        let u = null; try { u = imp.canonicalize(url, { containingUrl: pathToFileURL(from) }); } catch { u = null; }
+        if (!u) { resolved[key] = null; continue; }
+        const abs = fileURLToPath(u), rel = path.relative(base, abs);
+        if (!rel || rel.startsWith('..') || path.isAbsolute(rel) || rel.split(path.sep).includes('node_modules')) throw reason(`component style import not followed: \`${url}\` leaves the side's own tree`);
+        const t = imp.load(u);
+        if (!t) { resolved[key] = null; continue; }
+        files[abs] = t.contents; resolved[key] = abs;
+      }
+      throw reason(`component style: more than ${STYLE_ROUNDS} loads`);
+    },
+  };
 }
 // a sass importer reading the side's own files: a relative load against the file that loads it, as sass resolves one
 // (`x` -> x.scss, _x.scss, x.sass, x.css, x/index.scss, x/_index.scss); a path under an install is read from the disk
