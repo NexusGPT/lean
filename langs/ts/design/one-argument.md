@@ -65,3 +65,13 @@ on each side by the same name; it is then compared like every other input. Per r
 Found by the lead's suite on candidate 41: tests/pairs/type_tests subclassTest (`x instanceof Derived` against `false`,
 Derived declared in both modules, not exported) read PASS-bounded on 15 of 30 inputs (the 15 instance inputs dropped);
 with Derived read back on both sides the instance inputs are compared: WITNESS. LEAN_BREAK=one-argument-same-step: as before.
+
+**The guard (the lead's ruling of 22 Nov, replacing "every input was dropped").** An input that still cannot be handed
+alike is dropped on both sides, and a unit with ONE such drop and no difference shown asks: `one argument: D of N inputs
+could not be handed to both sides (<cause>: <inputs>)`. The dropped inputs are not a random part of the draws: they are
+the inputs on which the two sides read their argument differently, where a behaviour difference lives; a same-verdict
+that stands on the rest is a false same. A same-verdict needs zero drops, so the drops leave the floor of inputs really
+compared (COMPARED_FLOOR); the clock cuts stay with it. Counted before the build on this head (rule 1 in): no suite pair
+whose files test a class has a drop (30 pairs, 5,452 inputs measured); tests/one-argument.mjs pair h (a class only the
+parent declares) and tests/one-argument-decision.mjs move to the rule by the lead's word. LEAN_BREAK=one-argument-guard:
+ASK only when every input was dropped, as before.
