@@ -203,6 +203,7 @@ export function classAnswer(env, name) {
   let C = env.instanceClasses?.[name];
   if (typeof C !== 'function' && env.ctx && /^[A-Za-z_$][\w$]*$/.test(name)) { try { C = vm.runInContext(`typeof ${name} === 'function' ? ${name} : undefined`, env.ctx); } catch { C = undefined; } }
   if (typeof C !== 'function' || C.__isFake || !C.prototype || typeof C.prototype !== 'object') return null;
+  if (!broken('builtin-draw') && nativeClass(C) && C.name === 'Promise' && !args.length) args = [(r) => r(undefined)]; // (build B) a Promise's maker takes an executor
   try { return nativeClass(C) ? Reflect.construct(C, args) : Object.create(C.prototype); } catch { return null; }
 }
 const WELL_KNOWN = new Set(Object.getOwnPropertyNames(Symbol).map((k) => Symbol[k]).filter((s) => typeof s === 'symbol')); // the language's own protocol keys, shared by every realm

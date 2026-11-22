@@ -43,4 +43,27 @@ host's own has taken before any window): a Map's prototype holds the tag and no 
 threw "incompatible receiver" into the program's own comparison. The snapshot records a value it cannot read as
 unreadable, in its own words. `LEAN_BREAK=snapshot-brand`; test tests/snapshot-brand.mjs.
 
+**Build B, a draw for an instance test of a builtin class is a real value of that class.** The count, from the code
+(lean 88982f091c). Two draws make a value of a class for an instance test:
+- the instance draw (exec/instances.mjs giveInstances, on the odd inputs, run.mjs): a class whose chain reaches a slotted
+  builtin (Map, Set, WeakMap, WeakSet, Date, RegExp, a typed array, ArrayBuffer, SharedArrayBuffer, DataView, a boxed
+  primitive) was made real by that builtin, empty (lane w9ep); every other class was an object of its prototype: Array,
+  Promise (its maker refused no executor), the error classes, Function, Object, and each class of the program. Of these,
+  Array, Promise, the error classes and Function hold engine state.
+- the class meet (search.mjs classMeetChanges): a builtin with an instance row in the parse table (the typed arrays,
+  ArrayBuffer, Map, Set, WeakMap, WeakSet, Date, Array, Object) is met by a real value (`cls:`); every other class by a
+  handle of the world with the class's prototype (`proto:`): RegExp, Promise, the error classes, Function, the wrapper
+  classes, DataView, SharedArrayBuffer among the builtins. One recipe for both sides: no divergence. Repaired: such a builtin is met by a real value (`cls:`, classPairOf
+  checks its own maker makes one; a Promise gets an executor); a class of the program keeps `proto:`.
+- the divergence: each side gave the instances of its own function's tests (run.mjs, the instance draw), so on one
+  input a side that tests `a instanceof Array` ran on `{ length: 0 }` and a side that tests `Array.isArray(a)` on the
+  drawn `[347]` (pair c: WITNESS on two arguments).
+The repair (instances.mjs realInstance, bothSidesTests, otherSideClasses): for a builtin the instance is made by the
+class's own maker in the program's realm with the drawn content (a drawn value already of the class kept as drawn; an
+array the drawn elements, a Map or a Set the drawn iterable, a Date the drawn number or string, an error the drawn string
+as message, a Promise the drawn value resolved); a class of the program keeps its way. Each side gives the instances of
+BOTH sides' tests; a class only the other side tests is looked up in this side's module exports. Left open: a class the
+other side tests that this side neither tests nor exports is still made on one side only. `LEAN_BREAK=builtin-draw`;
+test tests/builtin-draw.mjs (pair c, one-arg, promise: no WITNESS; apart and the program-class control: WITNESS).
+
 **Switch.** `LEAN_BREAK=class-identity`: as before.

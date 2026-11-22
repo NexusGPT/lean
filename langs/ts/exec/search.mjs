@@ -1289,7 +1289,12 @@ export function ctorPairOf(held, C) {
 export function classPairOf(held, C) {
   if (broken('m-reach-class-meets') || !isHandle(held) || typeof C !== 'function' || C.__isFake || !C.name || !/^[A-Za-z_$][\w$]*$/.test(C.name) || !C.prototype || typeof C.prototype !== 'object') return null;
   let is = false; try { is = held instanceof C; } catch { return null; }
-  return is ? null : { a: undefined, at: String(held.__fakePath), bs: [], cls: C.name };
+  if (is) return null;
+  // (lane m-hard-survivors-class-identity, build B) a builtin class its own maker makes a value of (RegExp, Promise, an
+  // error class, a wrapper, Function) is met by a real value (classMeetChanges `cls:`), never by a handle of its
+  // prototype, which holds no engine state; a class of the program keeps `proto:`
+  let made = false; if (!broken('builtin-draw') && isNativeClass(C)) { try { const v = Reflect.construct(C, C.name === 'Promise' ? [(r) => r(undefined)] : []); made = !!v && (typeof v === 'object' || typeof v === 'function'); } catch { made = false; } }
+  return { a: undefined, at: String(held.__fakePath), bs: [], cls: C.name, ...(made ? { builtin: true } : {}) };
 }
 export function classMeetChanges(pairs) {
   if (broken('m-reach-class-meets') || !pairs?.length) return [];
