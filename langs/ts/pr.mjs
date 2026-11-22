@@ -1162,8 +1162,11 @@ export function budgetValue(value, flag, integer = false) {
   return n;
 }
 
+// (m-hard-ask, design/run-settings.md) a row no save() marked (a ledger row: made by the process that writes the report)
+// takes that process's mark; a row save() marked keeps its own
+const markedRows = (rows) => { const mk = settingsMark(); return mk ? rows.map((r) => (r && typeof r === 'object' && !r.settingsMark ? { ...r, settingsMark: mk } : r)) : rows; };
 export function reportJSON(rows) {
-  return { identity: rows.identity, ...(settingsOn() ? { settings: RUN_SETTINGS } : {}), ...(rows.leanVersion ? { leanVersion: rows.leanVersion } : {}), ...(listedValues(rows) ? { values: listedValues(rows) } : {}), ...(rows.valuesNearest?.length ? { valuesNearest: rows.valuesNearest } : {}), rows, ...(rows.directives?.length ? { directives: rows.directives } : {}), order: rows.order, stop: rows.stop, ledger: rows.ledger, reconciliation: rows.reconciliation, terminalFile: rows.terminalFile, runDir: rows.runDir, callersChecked: rows.callersChecked, ...(rows.linted !== undefined ? { linted: rows.linted } : {}) };
+  return { identity: rows.identity, ...(settingsOn() ? { settings: RUN_SETTINGS } : {}), ...(rows.leanVersion ? { leanVersion: rows.leanVersion } : {}), ...(listedValues(rows) ? { values: listedValues(rows) } : {}), ...(rows.valuesNearest?.length ? { valuesNearest: rows.valuesNearest } : {}), rows: markedRows(rows), ...(rows.directives?.length ? { directives: rows.directives } : {}), order: rows.order, stop: rows.stop, ledger: rows.ledger, reconciliation: rows.reconciliation, terminalFile: rows.terminalFile, runDir: rows.runDir, callersChecked: rows.callersChecked, ...(rows.linted !== undefined ? { linted: rows.linted } : {}) };
 }
 
 export function stopNote(stop) {

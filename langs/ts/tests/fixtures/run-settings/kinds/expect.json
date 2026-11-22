@@ -1,0 +1,1 @@
+{"why": "design/run-settings.md: a pull request with a row of each kind pr.mjs saves; tests/run-settings.mjs reads every row of its report", "pr": {"rows": [{"file": "f.ts", "unit": "scaled"}]}}

@@ -8,6 +8,7 @@
 //   3. check.mjs (as an entry) under the same name: its output's settings.testOnly names it and settingsMark.testOnly too;
 //      with none: no settingsMark
 //   4. lane B run in THIS process (runPair inProcess; this test's own process is open): the result says hostRealmOpen
+//   5. the row kinds (fixtures/run-settings/kinds): under the name every row is marked, with none no row is
 // `node tests/run-settings.mjs` passes; `--break` (LEAN_BREAK=run-settings) must fail.
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { spawnSync } from 'node:child_process'; import { fileURLToPath } from 'node:url';
 import { prPair } from './pr-pair.mjs';
@@ -30,6 +31,19 @@ async function report(cut) {
   check(rows.length > 0 && rows.every((x) => (x.settingsMark?.testOnly ?? []).includes(NAME)), `1. pr under ${NAME}: ${rows.filter((x) => (x.settingsMark?.testOnly ?? []).includes(NAME)).length} of ${rows.length} row(s) carry the mark`); }
 { const r = await report(null), s = r?.settings, rows = r?.rows ?? [];
   check(!!s && Object.keys(s.testOnly ?? { x: 1 }).length === 0 && rows.length > 0 && rows.every((x) => !x.settingsMark), `2. pr with no test-only name: testOnly ${JSON.stringify(s?.testOnly ?? null)}, ${rows.filter((x) => x.settingsMark).length} of ${rows.length} row(s) marked`); }
+// 5. every row kind under a test-only name (fixtures/run-settings/kinds: a checked function, a module unit, an added file's new
+//    unit and module unit, a ledger row of a comment edit): each row carries settingsMark; with no test-only name none does
+async function kinds(cut) {
+  const own = path.join(tmp, `kinds-${++seq}`); fs.mkdirSync(own, { recursive: true });
+  await prPair(path.join(here, 'fixtures', 'run-settings', 'kinds'), { tmp: own, env: { LEAN_W1F_KEEP: '1', LEAN_NET: 'deny', [NAME]: cut ?? '', ...(brk ? { LEAN_BREAK: brk } : {}) } });
+  const rep = fs.readdirSync(own).map((d) => path.join(own, d, 'report.json')).find((f) => fs.existsSync(f));
+  return rep ? JSON.parse(fs.readFileSync(rep, 'utf8')).rows ?? [] : [];
+}
+{ const rows = await kinds('both:5:call'), kindOf = (x) => x.unit === '(module)' ? (x.verdict === 'NEW' ? 'new module unit' : 'module unit') : String(x.coverage ?? '').startsWith('unassigned:') ? 'ledger row' : x.verdict === 'NEW' || x.file === 'a.ts' ? 'new unit' : 'function';
+  const ks = [...new Set(rows.map(kindOf))].sort(), unmarked = rows.filter((x) => !(x.settingsMark?.testOnly ?? []).includes(NAME));
+  check(rows.length >= 5 && ks.length >= 5 && unmarked.length === 0, `5. every row kind under ${NAME}: ${rows.length - unmarked.length} of ${rows.length} rows marked, kinds ${ks.join(', ')}${unmarked.length ? '; unmarked: ' + unmarked.map((x) => `${x.file} ${x.unit}`).join(', ') : ''}`);
+  const none = await kinds(null);
+  check(none.length >= 5 && none.every((x) => !x.settingsMark), `5. with no test-only name: ${none.filter((x) => x.settingsMark).length} of ${none.length} rows marked`); }
 const P = path.join(here, 'fixtures', 'host-closed', 'victim');
 const checkRun = (cut) => {
   const out = path.join(tmp, `check-${++seq}.json`);
