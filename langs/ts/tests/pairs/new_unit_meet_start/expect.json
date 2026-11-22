@@ -1,0 +1,6 @@
+{
+ "why": "(m-hard-ask, design/new-unit-starts.md, red first) a new unit whose every draw throws: it looks a job's steps up by its id in a drawn table, and the id names no key (the first draw's table is empty; draw 21's holds k0..k2). A plain unit's draws recorded no meets, so the writer's reach search started from draw 0 alone, with no key to meet: 2 tries, 3 of 5 statements. Now each draw records its meets and the search starts from the first draw whose run met a gate, its keyed meet first (the id set to k0): 5 of 5 statements, the written test passing. LEAN_BREAK=new-unit-meet-starts: 3 of 5, as before.",
+ "candidateOnly": [
+  { "file": "candidate.ts", "unit": "averageSteps", "verdict": "NEW", "records": [{ "kind": "new:proposed-test", "statements": { "listed": 5, "reached": 5, "missed": [] }, "check": { "failed": 0, "world": 0 } }] }
+ ]
+}
