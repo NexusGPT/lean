@@ -1096,7 +1096,8 @@ async function adviceLabels(add) {
     // (lane m-merge-lean, the lead's word of 22 Nov) the suite starts every test file of lean or names it
     // (tests/suite-whole.mjs): each file of tests/suite-files.mjs JOINED alone, green by its exit 0; each EXPECTED_RED
     // file alone, green while it is red by its finding (tests/suite-table.json `expected`), red when it turns green
-    ...JOINED.map((rel) => [`file ${rel}`, scriptRow('runtime', `file ${rel}`, 'a test file of lean, run alone: exit 0 (tests/suite-files.mjs)', [path.join(here, '..', rel)], lastLine)]),
+    // a red row names its check: the file's first 3 FAIL (or ✖) lines, 200 characters each, beside its last line
+    ...JOINED.map((rel) => [`file ${rel}`, scriptRow('runtime', `file ${rel}`, 'a test file of lean, run alone: exit 0 (tests/suite-files.mjs)', [path.join(here, '..', rel)], (r) => r.status === 0 ? lastLine(r) : [...`${r.stdout}\n${r.stderr}`.split('\n').filter((l) => /^\s*(FAIL|✖|not ok)\b/.test(l)).slice(0, 3).map((l) => l.trim().slice(0, 200)), lastLine(r)].join(' || '))]),
     ...EXPECTED_RED.map((rel) => [`expected-red ${rel}`, async (R, add) => {
       const e = SUITE_TABLE.expected?.[rel] ?? {}, r = await R.run('node', [path.join(here, '..', rel)]);
       add('expected-red', rel, `red by its finding (since ${e.since}): ${String(e.finding ?? '').slice(0, 120)}`, r.status !== 0, r.status !== 0 ? `red as expected: ${lastLine(r).slice(0, 160)}` : 'TURNED GREEN: take it out of tests/suite-table.json expected, named in a commit');
