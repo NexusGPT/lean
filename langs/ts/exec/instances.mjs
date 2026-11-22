@@ -22,10 +22,19 @@ const isInstanceOf = (n) => ts.isBinaryExpression(n) && n.operatorToken.kind ===
 // every class operand of an `instanceof` in a module's emitted text, as the shim reads it back
 export function classOperands(text) {
   const out = new Set();
-  if (!text.includes('instanceof')) return [];
+  // (lane m-hard-survivors-one-argument-fix, design/one-argument.md "the same step on both sides") every class the module
+  // declares at its top level is read back too: a class only the OTHER side tests with instanceof (its module declares it,
+  // this side never tests it) is found here by the same name, so the instance draw makes it on both sides.
+  // LEAN_BREAK=one-argument-same-step: the module's own instanceof operands alone, as before
+  const declared = !broken('one-argument-same-step') && /\bclass\b/.test(text);
+  if (!text.includes('instanceof') && !declared) return [];
   const sf = ts.createSourceFile('m.js', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   const walk = (n) => { if (isInstanceOf(n)) { const t = operandText(n.right); if (t && t.length < 200) out.add(t); } ts.forEachChild(n, walk); };
   walk(sf);
+  if (declared) for (const s of sf.statements) {
+    if (ts.isClassDeclaration(s) && s.name) out.add(s.name.text);
+    else if (ts.isVariableStatement(s)) for (const d of s.declarationList.declarations) if (ts.isIdentifier(d.name) && d.initializer && ts.isClassExpression(d.initializer)) out.add(d.name.text);
+  }
   return [...out].slice(0, 64);
 }
 // the module's values of those operands, read at the end of its evaluation (each read alone: an absent name is undefined)

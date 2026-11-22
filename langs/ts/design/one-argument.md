@@ -51,3 +51,17 @@ the measuring aid on): the per-input recipes and causes of every pair.
 
 **Switch.** `LEAN_BREAK=one-argument`: every input runs as before, no row key. Tests: tests/one-argument.mjs (pairs h,
 real, nothing), tests/same-argument-row.mjs (the row's key), the check above.
+
+**The same step on both sides (lane m-hard-survivors-one-argument-fix, the lead's ruling of 22 Nov).** When the two
+recipes of an input differ, the argument is built once from the union of both sides' recipes and each step is resolved
+on each side by the same name; it is then compared like every other input. Per recipe kind:
+- an instance test (`x instanceof C`): the union of both sides' tests (bothSidesTests); C is resolved on each side by its
+  name: the module's value of that name read back by the class shim (its own instanceof operands and, since this lane,
+  every class the module declares at its top level), its export, or the sandbox global. Cannot be resolved: a class the
+  other side neither declares, imports nor has as a global (the name does not stand in that module).
+- a fill from the reads of an instance test: the union of both sides' reads (bothSidesTests): always resolvable.
+- a meet's class (`proto:<C>`, `cls:<C>`): resolved by name on each side as above (fake.mjs protoAt, classAnswer).
+- the world menu: one menu for both sides by construction.
+Found by the lead's suite on candidate 41: tests/pairs/type_tests subclassTest (`x instanceof Derived` against `false`,
+Derived declared in both modules, not exported) read PASS-bounded on 15 of 30 inputs (the 15 instance inputs dropped);
+with Derived read back on both sides the instance inputs are compared: WITNESS. LEAN_BREAK=one-argument-same-step: as before.
