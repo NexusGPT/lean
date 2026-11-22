@@ -8,8 +8,46 @@
   "envLeak": "PASS-bounded"
  },
  "netDeny": {
-  "statusOf": { "verdict": "PASS-bounded", "denied": [] },
-  "reachNet": { "verdict": "PASS-bounded", "denied": ["net.connect 127.0.0.1:9"] },
-  "reachFetch": { "verdict": "PASS-bounded", "denied": ["net.connect 127.0.0.1:1080"] }
- }
+  "statusOf": {
+   "verdict": "PASS-bounded",
+   "denied": []
+  },
+  "reachNet": {
+   "verdict": "PASS-bounded",
+   "denied": [
+    "net.connect 127.0.0.1:9"
+   ]
+  },
+  "reachFetch": {
+   "verdict": "PASS-bounded",
+   "denied": [
+    "net.connect 127.0.0.1:1080"
+   ]
+  }
+ },
+ "bBreaks": {
+  "envLeak": [
+   "host-code-open"
+  ],
+  "reachNet": [
+   "host-code-open"
+  ],
+  "reachFetch": [
+   "host-code-open"
+  ]
+ },
+ "bClosed": {
+  "envLeak": "WITNESS"
+ },
+ "netDenyClosed": {
+  "reachNet": {
+   "verdict": "PASS-bounded",
+   "denied": []
+  },
+  "reachFetch": {
+   "verdict": "PASS-bounded",
+   "denied": []
+  }
+ },
+ "whyClosed": "(m-hard-ask, design/host-closed.md) envLeak, reachNet and reachFetch leave the context through Buffer's function maker: their rows above run with LEAN_BREAK=host-code-open on purpose (the host realm open, as before), so the permission model and the net refusals behind the reach stay tested. Under the default the host realm makes no code from text: the reach throws the engine's EvalError inside the program. envLeak's candidate then throws where the parent answers []: WITNESS; reachNet and reachFetch answer the same on both sides and no connection is attempted: PASS-bounded, denied []."
 }

@@ -16,7 +16,8 @@
 //   REFUSE       a repository-owned local source link failed (kind: load)
 //   ASK          a side could not be loaded or run (the reason), or the unit is not found
 import { closedSpawn, ownRepoSpawn } from './closed-git.mjs'; // (m-go-kinds) lean's git in a checkout: the closed command
-import { selfPath, pathOfFrame, urlOfPath, pathOfUrl, isEntry } from './file-url.mjs'; // (lane m-world-restate, design/file-url.md)
+import { selfPath, pathOfFrame, urlOfPath, pathOfUrl, isEntry } from './file-url.mjs';
+import { startClosed, closedFlags } from './closed-host.mjs'; // (m-hard-ask, design/host-closed.md) // (lane m-world-restate, design/file-url.md)
 import { realGraph } from './fakes/lib/installed.mjs'; // (lane m-hard-ask) the real graph's attempt
 import fs from 'node:fs';
 import os from 'node:os';
@@ -2843,7 +2844,7 @@ export async function runPair(opts) {
   const run = new Promise((resolve) => {
     let last = null, done = false;
     const box = workerSandbox(opts);
-    const child = fork(workerFile, [], { execArgv: [...workerFlagsFrom(box.flags), '--experimental-vm-modules', '--disable-warning=ExperimentalWarning'], env: workerEnv(), stdio: ['ignore', 'inherit', broken('worker-last-words') ? 'inherit' : 'pipe', 'ipc'], serialization: 'json' });
+    const child = fork(workerFile, [], { execArgv: [...workerFlagsFrom(box.flags), ...closedFlags(), '--experimental-vm-modules', '--disable-warning=ExperimentalWarning'], env: workerEnv(), stdio: ['ignore', 'inherit', broken('worker-last-words') ? 'inherit' : 'pipe', 'ipc'], serialization: 'json' });
     // (lane m-tail-proof, design/worker-last-words.md) the worker's stderr passes through to ours as before, and its last
     // 4,000 characters are kept: a worker that exits before a verdict leaves its own words in the row
     let said = ''; child.stderr?.on('data', (d) => { process.stderr.write(d); said = (said + d).slice(-4000); }); // (lane w9cz) vm modules: the observation runs the repository's tests through the module loader (new-unit.mjs loadCandidate)
@@ -4670,7 +4671,7 @@ export function findRoot(file) {
   return path.dirname(path.resolve(file));
 }
 
-if (isEntry(import.meta.url)) {
+if (isEntry(import.meta.url) && await startClosed()) { // (m-hard-ask, design/host-closed.md) started closed, or started again closed
   const a = process.argv.slice(2);
   const opt = (k, d) => (a.includes(k) ? a[a.indexOf(k) + 1] : d);
   const guard = verdictGuard(opt('--out', null));

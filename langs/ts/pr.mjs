@@ -24,6 +24,7 @@
 // inputs are known to take) is read from the head: the checkout's file for WORKTREE, else `git show <head>:.lean/values.json`.
 // Lane B draws its values first on every unit; the report names the file and its hash, each certificate carries the
 // hash, and the cache keys on it. Without a root file, each unit reads the nearest `.lean/values.json` above its file.
+import { startClosed, closedFlags } from './exec/closed-host.mjs'; // (m-hard-ask, design/host-closed.md)
 import { isEntry } from './exec/file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import { closedSpawn, ownRepoSpawn } from './exec/closed-git.mjs'; // (m-go-kinds) lean's git in a checkout: the closed command
 import fs from 'node:fs';
@@ -1322,7 +1323,7 @@ async function prReportRun(opts) {
     try { await ledgerWorker(path.join(dir, 'options.json')); }
     catch (e) { failure = { state: 'crash', error: e.name }; console.error('lean preview worker: ' + String(e.message).slice(0, 300)); }
     terminal = reconcileTasks(dir, failure);
-  } else terminal = await supervise(dir, { command: process.execPath, args: [...memoryFlags(), fileURLToPath(import.meta.url), '--ledger-worker', path.join(dir, 'options.json')], timeoutMs, budget: workerOpts._budget });
+  } else terminal = await supervise(dir, { command: process.execPath, args: [...memoryFlags(), ...closedFlags(), fileURLToPath(import.meta.url), '--ledger-worker', path.join(dir, 'options.json')], timeoutMs, budget: workerOpts._budget });
   // The snapshot is a copy of git blobs named by options.json (repo, head); once every task is terminal it is only a
   // cache. Kept, it cost 11 GB over the 616 benchmark cases and filled the disk.
   fs.rmSync(path.join(dir, 'sources'), { recursive: true, force: true });
@@ -2231,7 +2232,7 @@ function newRecordText(x) {
   return x.reason ?? '';
 }
 
-if (isEntry(import.meta.url)) {
+if (isEntry(import.meta.url) && await startClosed()) { // (m-hard-ask, design/host-closed.md) started closed, or started again closed
   if (process.argv[2] === '--ledger-worker') {
     await ledgerWorker(process.argv[3]);
   } else {

@@ -15,8 +15,10 @@
 // The judgement is exec/replay-judge.mjs, shared with the list entry exec/replay-batch.mjs.
 import fs from 'node:fs';
 import path from 'node:path';
-import { runPair } from './run.mjs';
-import { judgeWitness, witnessOf, RESULTS } from './replay-judge.mjs';
+import { startClosed } from './closed-host.mjs'; // (m-hard-ask, design/host-closed.md) the first stage: nothing heavy before the test
+await startClosed();
+const { runPair } = await import('./run.mjs');
+const { judgeWitness, witnessOf, RESULTS } = await import('./replay-judge.mjs');
 
 const a = process.argv.slice(2);
 const opt = (k, d) => (a.includes(k) ? a[a.indexOf(k) + 1] : d);

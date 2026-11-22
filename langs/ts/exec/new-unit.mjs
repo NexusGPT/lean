@@ -1,4 +1,5 @@
 // a unit without a parent is loaded and observed, never compared for equality
+import { closedFlags } from './closed-host.mjs'; // (m-hard-ask, design/host-closed.md)
 import { isEntry } from './file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import fs from 'node:fs';
 import os from 'node:os';
@@ -4030,7 +4031,7 @@ export function runNewFile(opts) {
   // a child that dies (out of memory on a drawn size, past its bound) is resumed past the unit it was running: that unit
   // is harness coverage with the child's end, the units after it run in a fresh child
   for (let left = units.filter((u) => !done.has(u)); left.length; left = units.filter((u) => !done.has(u))) {
-    const child = spawnSync(process.execPath, [...workerFlagsFrom(box.flags), '--experimental-vm-modules', here, JSON.stringify({ ...opts, units: left, sandboxList: undefined, batch: true, ...(box.spawn ? { sandboxSpawn: box.spawn } : {}) })], { encoding: 'utf8', env: workerEnv(), timeout: seconds * 1000, maxBuffer: 64 * 1024 * 1024 });
+    const child = spawnSync(process.execPath, [...workerFlagsFrom(box.flags), ...closedFlags(), '--experimental-vm-modules', here, JSON.stringify({ ...opts, units: left, sandboxList: undefined, batch: true, ...(box.spawn ? { sandboxSpawn: box.spawn } : {}) })], { encoding: 'utf8', env: workerEnv(), timeout: seconds * 1000, maxBuffer: 64 * 1024 * 1024 });
     for (const line of (child.stdout ?? '').split('\n')) { if (!line.trim()) continue; try { const r = JSON.parse(line); if (r && r.unit && left.includes(r.unit)) done.set(r.unit, r); } catch { /* a line the stop cut */ } }
     const next = left.find((u) => !done.has(u));
     if (!next) break;
