@@ -20,7 +20,7 @@ import { oneArgumentAsk, oneArgumentWords } from './one-argument.mjs'; // (desig
 import { types as utilTypes } from 'node:util'; // (lane m-hard-survivors-class-identity) the brand check of a Map
 import { selfPath, pathOfFrame, urlOfPath, pathOfUrl, isEntry } from './file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import { startClosed, closedFlags } from './closed-host.mjs'; // (m-hard-ask, design/host-closed.md)
-import { realmStart, realmGuard, realmEnd, realmRebase } from './realm-guard.mjs'; // (m-hard-ask, design/realm-guard.md) taken before any code under check runs
+import { realmStart, realmGuard, realmEnd, realmRebase, realmChangedNow } from './realm-guard.mjs'; // (m-hard-ask, design/realm-guard.md) taken before any code under check runs
 import { RUN_SETTINGS, settingsOn } from './run-settings.mjs'; // (m-hard-ask, design/run-settings.md) // (lane m-world-restate, design/file-url.md)
 import { realGraph } from './fakes/lib/installed.mjs'; // (lane m-hard-ask) the real graph's attempt
 import fs from 'node:fs';
@@ -3361,7 +3361,7 @@ async function runModuleUnit(opts) {
   if (diffs.length) return { verdict: 'WITNESS', unit, witnesses: diffs, bound: { ...bound, sites: extra.summary(diffs, n, stopped) } };
   if (skipped.length) bound.skipped = { inputs: skipped.length, reason: 'both sides timed out on that input' };
   if (skipped.length >= n) return { verdict: 'ASK', unit, reason: `every input timed out (${skipped.length} of ${n})`, bound };
-  { const ask = broken('one-argument') ? null : oneArgumentAsk(modArg, false, 'world', !broken('one-argument-guard')); if (ask) return { ...ask, unit, bound }; }
+  { const ask = broken('one-argument') ? null : (realmChangedNow() && !broken('one-argument-after-realm') ? null : oneArgumentAsk(modArg, false, 'world', !broken('one-argument-guard'))); /* (design/one-argument.md) the realm detector's answer first */ if (ask) return { ...ask, unit, bound }; }
   // (lane m-merge-lean-import-bind, out/import-bind/import-bind.md) a changed import is reached only when what it binds is
   // shown the same on both sides: a function value is compared as a numbered handle and no function is called, so a
   // name now bound to another function reads the same here. Else the module unit asks and names the units that use it.
@@ -4390,7 +4390,7 @@ async function runPairOnce(opts) {
   if (skipped.length) bound.skipped = { inputs: skipped.length, oneSided: oneSided.length, reason: 'a side timed out on that input (an unbounded loop), both sides exhausted the call stack, or both stopped at the environment\'s count (budgetSkipped); the input proves nothing', ...(timeoutAt ? { at: timeoutAt } : {}) };
   const where = timeoutAt ? `; first: ${timeoutAt}` : ''; // the statement it ran or awaited at and the world call before it (lane w9ab)
   if (!diffs.length && oneSided.length) return { verdict: 'ASK', reason: `one side timed out on ${oneSided.length} input(s) (first: input ${oneSided[0].input}, ${oneSided[0].side})${where}; the other inputs showed no difference`, unit, bound, ran: n - skipped.length };
-  { const ask = broken('one-argument') ? null : oneArgumentAsk(sameArg, diffs.length > 0, 'argument', !broken('one-argument-guard')); if (ask) return { ...ask, unit, bound }; }
+  { const ask = broken('one-argument') ? null : (realmChangedNow() && !broken('one-argument-after-realm') ? null : oneArgumentAsk(sameArg, diffs.length > 0, 'argument', !broken('one-argument-guard'))); /* (design/one-argument.md) the realm detector's answer first */ if (ask) return { ...ask, unit, bound }; }
   if (skipped.length && skipped.length >= n + k + (additive ? lateInputs.ran : 0) - (harnessAsk ? 1 : 0) && !diffs.length) return { verdict: 'ASK', reason: `every input timed out (${skipped.length} of ${n + k + (additive ? lateInputs.ran : 0)})${where}`, unit, bound };
   const handlerRun = sawJsx ? { models: { parent: descriptorsOf(parent, unit, { project }), candidate: descriptorsOf(candidate, unit, { project }) }, stats: newHandlerStats() } : null; // the descriptors of the unit's handlers, read once per side, applied at every fire of the sequences and the finite lane
   if (sawJsx) bound.frontEnd = { ...FRONT_END_OBSERVATION, components: componentsText(deepMode.depth), notObserved: 'committed DOM, computed styles, layout, pixels, accessibility tree, re-renders after a state change' }; // a rendered unit: the layer this verdict holds at, and the layers it says nothing about

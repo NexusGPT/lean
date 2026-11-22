@@ -75,3 +75,12 @@ compared (COMPARED_FLOOR); the clock cuts stay with it. Counted before the build
 whose files test a class has a drop (30 pairs, 5,452 inputs measured); tests/one-argument.mjs pair h (a class only the
 parent declares) and tests/one-argument-decision.mjs move to the rule by the lead's word. LEAN_BREAK=one-argument-guard:
 ASK only when every input was dropped, as before.
+
+**After the realm detector (the lead's rule of 22 Nov: not this lane's to change).** A member replaced, removed or frozen
+on a builtin by a side reads ASK host-realm-changed (design/realm-guard.md), whatever difference the inputs show and
+whatever the guard says. The guard's ASK came first on tests/realm-guard.mjs ii-map: the candidate replaces
+Array.prototype.map at load, lean's own comparison then reads through the replaced map (one input's recipes differ, 29
+compared, no difference seen), the guard asked "1 of 30 inputs could not be handed to both sides", realmResult keeps a unit
+already ASK in its own words, and the run's top verdict became another lane's WITNESS. Now the guard says nothing when a
+guard of the detector already saw a change in this unit (realm-guard.mjs realmChangedNow, read only): the detector's ASK is
+the unit's answer. LEAN_BREAK=one-argument-after-realm: the guard first, as before.
