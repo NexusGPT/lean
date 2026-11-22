@@ -2239,7 +2239,7 @@ function newRecordText(x) {
   return x.reason ?? '';
 }
 
-if (isEntry(import.meta.url) && await startClosed()) { // (m-hard-ask, design/host-closed.md) started closed, or started again closed
+if (isEntry(import.meta.url) && await startClosed({ runsCode: !process.argv.slice(2).includes('--preview') })) { // (m-hard-ask, design/host-closed.md) started closed, or started again closed
   if (process.argv[2] === '--ledger-worker') {
     await ledgerWorker(process.argv[3]);
   } else {
