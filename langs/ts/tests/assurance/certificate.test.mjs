@@ -64,8 +64,26 @@ test('certificate: the tools record holds the Node version, the Dafny version te
 test('certificate: words given beside the files never reach the verdict or the certificate', () => {
   assert.ok(!fs.readFileSync(out, 'utf8').includes(words), 'the words are in the verdict file');
   assert.ok(!text.includes(words), 'the words are on the output');
-  const top = ['verdict', 'reason', 'witness', 'certificate'];
+  // (22 Nov) the run says its settings (bef0d3a86d; check.mjs writes res.settings and res.settingsMark from
+  // exec/run-settings.mjs): both fields are checked by kind below, any other key fails
+  const top = ['verdict', 'reason', 'witness', 'certificate', 'settings', 'settingsMark'];
   for (const k of Object.keys(res)) assert.ok(top.includes(k), `unexpected verdict field ${k}`);
+  const names = JSON.parse(fs.readFileSync(path.join(lean, 'exec/env-names.json'), 'utf8')).names;
+  const ofClass = (cls, verdictOnly = false) => new Set(Object.keys(names).filter((k) => names[k].class === cls && (!verdictOnly || names[k].changesVerdict)));
+  const CLASS = { switches: ofClass('switch'), testOnly: ofClass('testOnly'), operator: ofClass('operator', true) };
+  if (res.settings !== undefined) {
+    for (const [k, v] of Object.entries(res.settings)) {
+      if (k === 'readAt') assert.equal(v, 'the process start (exec/run-settings.mjs loaded)', 'settings.readAt is its one text');
+      else if (k === 'hostRealmClosed') assert.equal(typeof v, 'boolean', 'settings.hostRealmClosed is a boolean');
+      else if (CLASS[k]) for (const [n, x] of Object.entries(v)) assert.ok(CLASS[k].has(n) && typeof x === 'string', `settings.${k}.${n}: not a name of its class with its value`);
+      else assert.fail(`settings.${k}: a key the run's settings do not hold`);
+    }
+  }
+  if (res.settingsMark !== undefined) for (const [k, v] of Object.entries(res.settingsMark)) {
+    if (k === 'testOnly') assert.ok(Array.isArray(v) && v.every((n) => CLASS.testOnly.has(n)), 'settingsMark.testOnly: test-only names');
+    else if (k === 'hostRealmOpen') assert.equal(v, true, 'settingsMark.hostRealmOpen is true when present');
+    else assert.fail(`settingsMark.${k}: a key the mark does not hold`);
+  }
   const fields = ['tool', 'tools', 'identity', 'unit', 'parent', 'candidate', 'lanes', 'unitTextEqual', 'observation', 'layers', 'library', 'adapter', 'timing'];
   for (const k of Object.keys(res.certificate)) assert.ok(fields.includes(k), `unexpected certificate field ${k}`);
   // (22 Nov) every timing value is a number of seconds, or a reading record (readingsB, readings: since b975efda85 the
