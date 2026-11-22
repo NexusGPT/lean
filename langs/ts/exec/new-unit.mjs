@@ -1676,7 +1676,7 @@ async function runNewInner(opts) {
     const ownMeets = broken('new-unit-meet-starts') ? null : drawMeets(); if (ownMeets) { ownMeets.arm(env); env.siteState.meetOnly = new Set(newProbes.entry.meets.filter((m) => m.kind === 'keyed' || m.kind === 'lookup').map((m) => `${newProbes.abs}:${m.k}`)); }
     const observation = injectedCut('candidate', i) ?? await observe({ env, unit: picked }, spec, inputs, ms); // (m-hard-ask) the tests' injected cut first
     const answers = env.answers ?? []; env.answers = null;
-    if (ownMeets) { env.siteState.meetOnly = null; ownMeets.keep({ from: i, changes: [] }, env, Object.hasOwn(observation.outcome, 'threw'), answers); }
+    if (ownMeets) { env.siteState.meetOnly = null; ownMeets.keep({ from: i, changes: [] }, env, !!observation.outcome && Object.hasOwn(observation.outcome, 'threw'), answers); } // (m-merge-lean, candidate 37) a harness stop (a clock cut) carries no outcome
     const withMeets = (w) => { if (ownMeets) Object.defineProperty(w, 'meets', { value: ownMeets.of({ from: i, changes: [] }), enumerable: false }); return w; };
     // (lane m-speed, design/load-cpu-bound.md) a stop by the call's wall guard under its CPU bound is the harness's: no
     // observation of the code, the input skipped and counted (as an input the load refused), the draws go on; any other
