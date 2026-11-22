@@ -64,8 +64,8 @@ const checkRun = (cut) => {
   const probe = `const m = await import(${JSON.stringify(new URL('../exec/run-settings.mjs', import.meta.url).href)}); console.log(JSON.stringify({ rec: Object.keys(m.RUN_SETTINGS.testOnly), mark: m.settingsMark()?.testOnly ?? [] }));`;
   const wrong = [];
   for (const [k, v] of testOnly) {
-    const env = { ...process.env }; for (const [j] of testOnly) delete env[j]; env[k] = '1'; if (brk) env.LEAN_BREAK = brk;
-    const r = spawnSync(process.execPath, ['--disallow-code-generation-from-strings', '--input-type=module', '-e', probe], { encoding: 'utf8', env, cwd: ts });
+    const env = { ...process.env }; for (const [j] of testOnly) delete env[j]; env[k] = path.join(tmp, `value-${k}`); // a path in the test's own folder: a name whose value is a file to write (a trace) writes there if (brk) env.LEAN_BREAK = brk;
+    const r = spawnSync(process.execPath, ['--disallow-code-generation-from-strings', '--input-type=module', '-e', probe], { encoding: 'utf8', env, cwd: tmp });
     let d = null; try { d = JSON.parse(String(r.stdout).trim().split('\n').pop()); } catch { d = null; }
     const inRec = !!d?.rec.includes(k), inMark = !!d?.mark.includes(k);
     if (!d || (v.changesVerdict ? !(inRec && inMark) : (inRec || inMark))) wrong.push(`${k} (${v.changesVerdict ? 'yes' : 'no'}: record ${inRec}, mark ${inMark})`);
