@@ -1,0 +1,266 @@
+{
+ "version": 1,
+ "what": "every environment name lean's code reads (exec/, the entries, ci/, solve/, translate/ and the rest of langs/ts; tests, fixtures, vendor, design and node_modules left out), each with its class: switch (a mechanism's word), testOnly (a test's injection or a debugging aid), operator (a setting of the run); changesVerdict: it can change a verdict or a row's words (the reading of 22 Nov, out/env/env-table.tsv). exec/run-settings.mjs records every switch and testOnly name present and every operator name with changesVerdict; tests/env-names.mjs checks this file against the code.",
+ "names": {
+  "LEAN_ADDED_SOURCES": {
+   "class": "switch",
+   "changesVerdict": true
+  },
+  "LEAN_BREAK": {
+   "class": "switch",
+   "changesVerdict": true
+  },
+  "LEAN_BREAK_TRACE": {
+   "class": "testOnly",
+   "changesVerdict": false
+  },
+  "LEAN_BUILT_WAIT_SECONDS": {
+   "class": "operator",
+   "changesVerdict": true
+  },
+  "LEAN_CACHE": {
+   "class": "switch",
+   "changesVerdict": false
+  },
+  "LEAN_CACHE_DIR": {
+   "class": "operator",
+   "changesVerdict": false
+  },
+  "LEAN_CHANGED": {
+   "class": "switch",
+   "changesVerdict": true
+  },
+  "LEAN_COMPILED_GRAPH_VERIFY": {
+   "class": "switch",
+   "changesVerdict": false
+  },
+  "LEAN_CPU_BASELINE": {
+   "class": "operator",
+   "changesVerdict": true
+  },
+  "LEAN_DECORATOR_FIXTURES": {
+   "class": "testOnly",
+   "changesVerdict": true
+  },
+  "LEAN_DECORATOR_TABLE": {
+   "class": "testOnly",
+   "changesVerdict": true
+  },
+  "LEAN_FAITHFUL_STRICT": {
+   "class": "switch",
+   "changesVerdict": true
+  },
+  "LEAN_FAKES": {
+   "class": "switch",
+   "changesVerdict": true
+  },
+  "LEAN_FP_CROSS": {
+   "class": "switch",
+   "changesVerdict": true
+  },
+  "LEAN_HEAP_WORK": {
+   "class": "operator",
+   "changesVerdict": true
+  },
+  "LEAN_HELD_TEST": {
+   "class": "testOnly",
+   "changesVerdict": true
+  },
+  "LEAN_HUNK_DEBUG": {
+   "class": "testOnly",
+   "changesVerdict": false
+  },
+  "LEAN_INSTALLED_PACKAGES": {
+   "class": "switch",
+   "changesVerdict": true
+  },
+  "LEAN_LATE_SKIP": {
+   "class": "switch",
+   "changesVerdict": true
+  },
+  "LEAN_LEDGER_TEST_FAULT": {
+   "class": "testOnly",
+   "changesVerdict": true
+  },
+  "LEAN_LIBRARY_CASES": {
+   "class": "testOnly",
+   "changesVerdict": false
+  },
+  "LEAN_LIBRARY_FAKES": {
+   "class": "switch",
+   "changesVerdict": true
+  },
+  "LEAN_LIBRARY_TABLE": {
+   "class": "operator",
+   "changesVerdict": true
+  },
+  "LEAN_MEM_PROBE": {
+   "class": "testOnly",
+   "changesVerdict": false
+  },
+  "LEAN_MEM_SNAPSHOT": {
+   "class": "testOnly",
+   "changesVerdict": false
+  },
+  "LEAN_MEM_TRACE": {
+   "class": "testOnly",
+   "changesVerdict": false
+  },
+  "LEAN_MEM_TRACE_EVERY": {
+   "class": "testOnly",
+   "changesVerdict": false
+  },
+  "LEAN_NET": {
+   "class": "switch",
+   "changesVerdict": true
+  },
+  "LEAN_NEW_UNIT_OBSERVE": {
+   "class": "switch",
+   "changesVerdict": true
+  },
+  "LEAN_PHASE_CLOCK": {
+   "class": "testOnly",
+   "changesVerdict": false
+  },
+  "LEAN_PHASE_KEEPS_TEST": {
+   "class": "testOnly",
+   "changesVerdict": true
+  },
+  "LEAN_PIN": {
+   "class": "switch",
+   "changesVerdict": true
+  },
+  "LEAN_PR": {
+   "class": "operator",
+   "changesVerdict": false
+  },
+  "LEAN_PROVISIONAL_VARIANT": {
+   "class": "switch",
+   "changesVerdict": true
+  },
+  "LEAN_REACH": {
+   "class": "switch",
+   "changesVerdict": true
+  },
+  "LEAN_READING_STORE": {
+   "class": "operator",
+   "changesVerdict": true
+  },
+  "LEAN_REAL_ATTEMPT": {
+   "class": "switch",
+   "changesVerdict": true
+  },
+  "LEAN_REAL_CPU_SECONDS": {
+   "class": "operator",
+   "changesVerdict": true
+  },
+  "LEAN_RECORDED_CALLS": {
+   "class": "operator",
+   "changesVerdict": true
+  },
+  "LEAN_RECORD_CPU": {
+   "class": "testOnly",
+   "changesVerdict": true
+  },
+  "LEAN_RECORD_MAX_FILE_BYTES": {
+   "class": "operator",
+   "changesVerdict": true
+  },
+  "LEAN_RUNNER_DEBUG": {
+   "class": "testOnly",
+   "changesVerdict": false
+  },
+  "LEAN_RUNNER_DEBUG_SECONDS": {
+   "class": "testOnly",
+   "changesVerdict": false
+  },
+  "LEAN_SEARCH": {
+   "class": "switch",
+   "changesVerdict": true
+  },
+  "LEAN_SEARCH_BREAK": {
+   "class": "switch",
+   "changesVerdict": true
+  },
+  "LEAN_SEARCH_LOG": {
+   "class": "testOnly",
+   "changesVerdict": false
+  },
+  "LEAN_STALL_SECONDS": {
+   "class": "operator",
+   "changesVerdict": true
+  },
+  "LEAN_TEST_CLOCK": {
+   "class": "testOnly",
+   "changesVerdict": true
+  },
+  "LEAN_TEST_CLOCK_CUT": {
+   "class": "testOnly",
+   "changesVerdict": true
+  },
+  "LEAN_TEST_INJECT": {
+   "class": "testOnly",
+   "changesVerdict": true
+  },
+  "LEAN_TYPED_CHECK_CHARS": {
+   "class": "operator",
+   "changesVerdict": true
+  },
+  "LEAN_UNIT_TRACE": {
+   "class": "testOnly",
+   "changesVerdict": false
+  },
+  "LEAN_UNIT_TRACE_DIR": {
+   "class": "testOnly",
+   "changesVerdict": false
+  },
+  "LEAN_WALK_SUPERVISOR": {
+   "class": "operator",
+   "changesVerdict": false
+  },
+  "LEAN_WITHDRAW": {
+   "class": "switch",
+   "changesVerdict": true
+  },
+  "LEAN_WITNESS_KEEP_UNREPLAYABLE": {
+   "class": "switch",
+   "changesVerdict": true
+  },
+  "LEAN_WORKER_CRASH_TEST": {
+   "class": "testOnly",
+   "changesVerdict": true
+  },
+  "LEAN_WORKER_HEAP_MB": {
+   "class": "operator",
+   "changesVerdict": true
+  },
+  "LEAN_WORLD": {
+   "class": "switch",
+   "changesVerdict": true
+  },
+  "LEAN_WORLD_SEARCH": {
+   "class": "switch",
+   "changesVerdict": true
+  },
+  "LEAN_Z3": {
+   "class": "operator",
+   "changesVerdict": true
+  },
+  "NODE_OPTIONS": {
+   "class": "operator",
+   "changesVerdict": true
+  },
+  "PATH": {
+   "class": "operator",
+   "changesVerdict": true
+  },
+  "TZ": {
+   "class": "operator",
+   "changesVerdict": false
+  },
+  "XDG_CACHE_HOME": {
+   "class": "operator",
+   "changesVerdict": false
+  }
+ }
+}

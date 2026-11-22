@@ -49,3 +49,8 @@ netDenyClosed keys, the second escape.ts entry, and tests/host-closed-sandbox.mj
 ## Tests
 - tests/host-closed.mjs (rows host-closed, host-closed-break).
 - tests/host-closed-sandbox.mjs --trust and --list (rows host-closed-sandbox-trust, -list, -break).
+
+## The entries' first stage (the lead's word of 22 Nov)
+Accepted as built: check.mjs, pr.mjs and exec/run.mjs test the option as their entry block's first statement, after their
+static imports load. An open first stage costs about 0.3 s and 85 MB and runs no code under check. The checker passes the
+option itself (built on the checker by another lane), so its runs meet no second start.

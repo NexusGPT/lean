@@ -21,3 +21,8 @@ LEAN_BREAK=run-settings: no record and no mark.
 
 ## Tests
 tests/run-settings.mjs (rows run-settings, run-settings-break).
+
+## The names file (m-hard-ask, 22 Nov)
+exec/env-names.json: { version, what, names: { NAME: { class: switch | testOnly | operator, changesVerdict: bool } } }, read by
+exec/run-settings.mjs and by the checker (no need to read lean's code). tests/env-names.mjs keeps it whole against a search of the
+code: every name read is in it, every name in it is read.
