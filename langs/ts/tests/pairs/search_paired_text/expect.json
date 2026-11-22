@@ -1,5 +1,5 @@
 {
-  "why": "(lane hs-paired-leaves, design/hs-paired-leaves.md) A relation a target condition expresses between two reads of the input, here the primordial lookup `StringPrototypeIndexOf(e.text, e.heading)` behind the truth test `e.heading &&`, is met by ONE change that sets both leaves (exec/search.mjs readRelations, changesOf `pairs`; exec/compared.mjs lookupOf reads the primordial form as `e.text.indexOf(e.heading)`). bodyOf drops a heading its text repeats and keeps the text up to its first '#'; `|| -1` against `?? -1` differs only when the text starts with a non-empty heading that holds the '#'. No single field's change reaches a branch the draws did not, and the meets read no primordial lookup: PASS-bounded on 91923aeb13, under LEAN_BREAK=hs-paired-leaves and under LEAN_BREAK=hs-paired-leaves-primordials. With the rule the search sets `text := '##'` and `heading := '#'` in one change: WITNESS (source: search).",
+  "why": "(lane hs-paired-leaves, design/hs-paired-leaves.md) A relation a target condition expresses between two reads of the input, here the primordial lookup `StringPrototypeIndexOf(e.text, e.heading)` behind the truth test `e.heading &&`, is met by ONE change that sets both leaves (exec/search.mjs readRelations, changesOf `pairs`; exec/compared.mjs lookupOf reads the primordial form as `e.text.indexOf(e.heading)`). bodyOf drops a heading its text repeats and keeps the text up to its first '#'; `|| -1` against `?? -1` differs only when the text starts with a non-empty heading that holds the '#'. No single field's change reaches a branch the draws did not, and the meets read no primordial lookup: PASS-bounded on 91923aeb13, under LEAN_BREAK=hs-paired-leaves and under LEAN_BREAK=hs-paired-leaves-primordials. With the rule the search sets `text := '##'` and `heading := '#'` in one change: WITNESS (source: search). (m-merge-lean, candidate 35) Since the idle-move rule (design/idle-moves.md) a single change also reaches the difference: draw 3 holds heading '#', a literal of the unit, and its text set to '#x' (a neighbour of that literal) differs at try 93. No reshaping removes that path while the paired move keeps its: the paired move's texts are the unit's own lookup literals, and the draws take the same literals (shapes with the rule built from a char code or held outside the unit leave the paired move without its text: PASS-bounded with the rule too; a two-character rule is reached by one change as well). So the control is the search's own count: with the paired move the witness comes at try 2, within 10; without it not within 10 (try 93, by the idle-move rule's one change). With both the paired move and the idle-move climb switched off, PASS-bounded (150 tries).",
   "laneBOnly": true,
   "scope": [],
   "equal": {},
@@ -8,7 +8,7 @@
   },
   "bUnder": {
     "LEAN_BREAK=hs-paired-leaves": {
-      "bodyOf": "PASS-bounded"
+      "bodyOf": "WITNESS"
     },
     "LEAN_BREAK=hs-paired-leaves-primordials": {
       "bodyOf": "PASS-bounded"
@@ -16,7 +16,7 @@
   },
   "break": [
     {
-      "mechanism": "hs-paired-leaves",
+      "mechanism": "hs-paired-leaves,idle-moves-climb",
       "b": {
         "bodyOf": "PASS-bounded"
       }
@@ -27,5 +27,11 @@
         "bodyOf": "PASS-bounded"
       }
     }
-  ]
+  ],
+  "bTries": {
+    "bodyOf": {
+      "max": 10,
+      "break": "hs-paired-leaves"
+    }
+  }
 }
