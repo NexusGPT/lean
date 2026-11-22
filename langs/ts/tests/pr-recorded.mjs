@@ -32,7 +32,10 @@ try {
   };
   const a = pr(path.join(dir, 'calls.json'), ['--scope', 'headerValue'], 'scope');
   const row = a.r?.rows?.find((x) => x.unit === 'headerValue');
-  say(row?.verdict === 'IN-SCOPE' && Number.isInteger(row?.witness?.input), 'in-scope: the declared-in-scope run gets the recorded calls', `${row?.verdict ?? 'no row'}, witness input ${row?.witness?.input ?? null}`);
+  // (22 Nov) since 9e448e265c the search may find the witness before the recorded call runs: the run reads, replays and
+  // admits the recorded call (bound.observed), the witness's source aside
+  const obs = row?.certificate?.lanes?.B?.bound?.observed ?? null, first = obs?.inputs?.[0] ?? null;
+  say(row?.verdict === 'IN-SCOPE' && obs?.replayed === 1 && obs?.found?.recorded === 1 && Number.isInteger(first?.input) && first?.admitted === true, 'in-scope: the declared-in-scope run gets the recorded calls', `${row?.verdict ?? 'no row'}, observed ${JSON.stringify(obs && { replayed: obs.replayed, recorded: obs.found?.recorded, first })}`);
   const b = pr(path.join(dir, 'broken.json'), [], 'broken');
   const stop = b.r?.stop ?? {};
   say(typeof stop.recorded === 'string' && /do not parse/.test(stop.recorded) && /recorded calls/.test(b.md.split('\n')[0]), 'unreadable: a calls file that does not parse is named in the stop and the summary', `stop.recorded ${JSON.stringify(stop.recorded ?? null).slice(0, 120)}; first line ${JSON.stringify(b.md.split('\n')[0].slice(0, 160))}`);
