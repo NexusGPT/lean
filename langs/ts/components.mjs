@@ -45,7 +45,16 @@ const compilers = new Map();
 // LEAN_BREAK=hs-side-read: every side read from the folder.
 export const diskRead = (root) => Object.assign((rel) => { try { return fs.readFileSync(path.join(path.resolve(root), rel), 'utf8'); } catch { return null; } }, { side: 'WORKTREE' });
 const readOf = (root, read) => (read && !broken('hs-side-read') ? read : diskRead(root));
+// (the lead's ruling of 22 Nov, design/host-closed.md "a preview loads nothing of the repository") a preview starts no closed
+// second process (exec/closed-host.mjs startClosed runsCode false), so it loads NO code of the repository or its install:
+// this is the one place lean resolves a component compiler from the repository (a style preprocessor too, through it), and
+// in a preview it refuses and says so; the component file's edits name the reason, no unit of it is listed.
+// LEAN_BREAK=preview-loads-nothing: the compiler resolved and loaded in a preview too, as before
+let previewOnly = false;
+export function previewLoadsNothing(on = true) { previewOnly = !!on && !broken('preview-loads-nothing'); }
+export const PREVIEW_REASON = 'a preview loads no compiler of the repository: the component file is read as text, its units are not listed before a run';
 export function compilerFor(root, rel, read) {
+  if (previewOnly) return { reason: PREVIEW_REASON };
   const entry = entryOf(rel);
   if (!entry) return { reason: 'no compiler entry' };
   read = readOf(root, read);

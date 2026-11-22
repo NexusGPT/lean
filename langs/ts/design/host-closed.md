@@ -54,3 +54,25 @@ netDenyClosed keys, the second escape.ts entry, and tests/host-closed-sandbox.mj
 Accepted as built: check.mjs, pr.mjs and exec/run.mjs test the option as their entry block's first statement, after their
 static imports load. An open first stage costs about 0.3 s and 85 MB and runs no code under check. The checker passes the
 option itself (built on the checker by another lane), so its runs meet no second start.
+
+## A preview loads nothing of the repository (the lead's ruling of 22 Nov)
+A preview (pr.mjs --preview) starts no closed second process (startClosed runsCode false: its audit,
+tests/fixtures/pr-intake/preview-audit.mjs, refuses any process a preview starts). It may stay open only because it loads
+NO code of the repository or its install. The one place lean resolves and loads such code in a preview's path is
+components.mjs compilerFor (a component file's compiler from the component's own folder, and through it a style
+preprocessor): in a preview it refuses (previewLoadsNothing, set by pr.mjs prReportRun) with the reason "a preview loads no
+compiler of the repository: the component file is read as text, its units are not listed before a run". The preview loses
+the listing of a component file's units before the run; nothing reads those rows but the preview's own report (the checker
+starts no preview). LEAN_BREAK=preview-loads-nothing: as before. Test: tests/preview-loads-nothing.mjs (a stand-in
+compiler in the stand-in repository's install writes a marker when loaded: none in a preview; in a normal run it is loaded
+by pr.mjs's own process, closed).
+
+| Process of a normal run | What it loads of the repository or its install | Closed |
+|---|---|---|
+| pr.mjs (the entry, started again closed by startClosed) | the component compiler (manifest, ledger), a style preprocessor in-process only when the host is open | yes |
+| the ledger worker (pr.mjs --ledger-worker, started with closedFlags) | the component compiler (the manifest built again) | yes |
+| lane B's worker (exec/run.mjs fork, closedFlags, permission mode) | the code under check, its imports | yes |
+| the new-file child (exec/new-unit.mjs, closedFlags) | the code under check | yes |
+| the replay batch (exec/replay-batch.mjs fork, closedFlags) | the code under check | yes |
+| check.mjs (startClosed) | the code under check (in-process units) | yes |
+| the stylesheet child (exec/style-child.mjs) | the stylesheet compiler from LEAN_COMPONENT_MODULES only; the side's stylesheets as text handed by its parent | no: the only one |

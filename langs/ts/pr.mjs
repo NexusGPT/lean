@@ -91,7 +91,7 @@ function realDecidesMore(first, second) {
   if (first.verdict === 'ASK' && second.verdict && second.verdict !== 'ASK') return true;
   return false;
 }
-import { mapRow, componentLines, compileComponent, COMPONENT_INFIX, COMPONENT_EXTS } from './components.mjs'; // (lane hs-components) a component's rows on its own lines
+import { mapRow, componentLines, compileComponent, COMPONENT_INFIX, COMPONENT_EXTS, previewLoadsNothing } from './components.mjs'; // (lane hs-components) a component's rows on its own lines
 import { reachOf, reachRule } from './reach-row.mjs'; // (lane hs-reach-honest) the changed statements a bounded PASS reached
 import path from 'node:path';
 import os from 'node:os';
@@ -1250,6 +1250,7 @@ export async function prReport(opts) {
   try { return await prReportRun(opts); } finally { if (ownLowering) { try { fs.rmSync(ownLowering, { recursive: true, force: true }); } catch { /* gone */ } if (process.env.LEAN_CACHE_DIR === ownLowering) delete process.env.LEAN_CACHE_DIR; } }
 }
 async function prReportRun(opts) {
+  if (opts.preview) previewLoadsNothing(true); // (design/host-closed.md) a preview, open by design, loads nothing of the repository
   const ledger = routeChanges(buildChangeManifest(opts));
   const artifactRows = ledgerRows(ledger);
   const taskMap = new Map(), listed = unitFilter(opts.units);
