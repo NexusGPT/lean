@@ -26,6 +26,7 @@ import { guard as libGuard } from './guard-state.mjs'; // (design/lib-outside-ca
 import { buildPlatformLib } from './fakes/web/platform.mjs';
 import crypto from 'node:crypto';
 import { broken } from '../break.mjs';
+import { joinRealms } from './realm-join.mjs'; // (lane m-hard-survivors-class-identity)
 import { holdHostState, restoreHostState, setStageSource, resetHostNotes, takeHostNotes } from './host-state.mjs'; // (lane m-hard-survivors-guard-restore, m-hard-survivors-host-truth)
 import { rebindings } from './import-bind.mjs'; // (lane m-merge-lean-import-bind) a changed import reached only when what it binds is shown the same
 import { RUNTIME_MESSAGES } from './runtime-messages.mjs'; // the one --break convention (A6; names in tests/break.mjs); (lane m-reach) the runtime-message table
@@ -1456,6 +1457,7 @@ export function sandbox(env, root) {
   g.__lean_s = (pos, pair, file) => { const i = Array.isArray(pair) && typeof pair[1] === 'function' ? env.setterIndex?.get(pair[1]) : undefined; if (i !== undefined) { const holder = env.hookFrame ?? env; (holder.statePos ??= new Map()).set(`${file}:${pos}`, i); } return pair; };
   const ctx = vm.createContext(g);
   env.realm = vm.runInContext('({ Array: [].constructor, Object: ({}).constructor })', ctx);
+  env.realmJoined = joinRealms(ctx); // (lane m-hard-survivors-class-identity, design/class-identity.md) the instance test of a class name answers for both realms
   if (!broken('allocation-bound')) { const once = !broken('allocation-guard-once'); if (once) guardHostBuiltins(); g.__leanAllocationOnce = once; g.__leanAllocationStop = once ? allocationStop : (what, n) => { throw new BudgetError(`an allocation of ${n} by ${what}, past the bound of ${ALLOCATION_BOUND}`); }; vm.runInContext(ALLOCATION_GUARD, ctx); } // (design/allocation-bound.md)
   bindRealm(vm.runInContext('Function.prototype', ctx), env); // a function this side's code made is this side's: its handle is numbered on this environment (fake.mjs escapeHandle) // the context's own intrinsics: an array literal in the unit uses them, not the host's Array; patched while a recording window is open
   env.ctx = ctx; // a unit call runs under this context's watchdog (guardedCall): a synchronous loop that never ends is a timeout, never a hang or a native crash
