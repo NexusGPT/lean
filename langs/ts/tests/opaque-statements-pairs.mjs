@@ -13,15 +13,21 @@
 // boundary): a change elsewhere in it is not proved. A rule whose sites the translator reads whole-unit already
 // (number-special, unary-coercion, division, param-form) has `same` (proved), `escapes` and `caller` (a same-file caller,
 // opaque too) instead.
-//   node tests/opaque-statements-pairs.mjs            write every pair (lane B expectations from `b` in each spec)
-//   node tests/opaque-statements-pairs.mjs <rule>     write one
+//   node tests/opaque-statements-pairs.mjs                  write every pair into a temporary folder of its own (printed)
+//   node tests/opaque-statements-pairs.mjs <rule>           write one there
+//   node tests/opaque-statements-pairs.mjs --write [<rule>]  write tests/pairs/opaque_* in the tree (an author's act: the
+//                                                            committed expect.json of a pair may carry a later ruling
+//                                                            the specs below do not hold; compare before committing)
+// A run never writes into the tree without --write (tests/opaque-pairs-clean.mjs). LEAN_OPAQUE_PAIRS_STOP=<n> ends a run
+// after its n-th pair (an injected stop, for that check).
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const pairs = path.join(here, 'pairs');
+let pairs = path.join(here, 'pairs'); // the folder the pairs are written in: the tree's only under --write (below)
 const mutate = path.join(here, '../exec/mutate.mjs');
 
 // lane B's expected verdict per unit kind, unless a spec says otherwise
@@ -166,6 +172,9 @@ function write(spec) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const only = process.argv[2];
-  for (const spec of SPECS) if (!only || spec.rule === only) console.log(write(spec));
+  const args = process.argv.slice(2), toTree = args.includes('--write'), only = args.find((a) => a !== '--write');
+  if (!toTree) pairs = fs.mkdtempSync(path.join(os.tmpdir(), 'opaque-pairs-'));
+  console.log(`opaque pairs written in ${pairs}`);
+  const stop = Number(process.env.LEAN_OPAQUE_PAIRS_STOP ?? 0); let n = 0;
+  for (const spec of SPECS) if (!only || spec.rule === only) { console.log(write(spec)); if (stop && ++n >= stop) { console.error(`stopped after ${n} pair(s) (LEAN_OPAQUE_PAIRS_STOP)`); process.exit(3); } }
 }
