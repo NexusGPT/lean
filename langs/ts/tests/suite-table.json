@@ -17,15 +17,19 @@
   "tests/jest-module-kind.mjs": "real-runner",
   "tests/lacking-every-name.mjs": "real-runner",
   "tests/laneb-sweep.mjs": "tool",
+  "tests/load-cpu-bound.mjs": "time-measure",
   "tests/measure-weights.mjs": "tool",
   "tests/mocks-first.mjs": "real-runner",
   "tests/no-observation.mjs": "real-runner",
+  "tests/observed-share.mjs": "time-measure",
   "tests/real-recorder.mjs": "checker-sandbox",
   "tests/test-placement.mjs": "real-runner",
   "tests/test-selection-by-path.mjs": "real-runner",
   "tests/test-selection-reading.mjs": "real-runner",
+  "tests/time-measures.mjs": "tool",
   "tests/untyped-text.mjs": "real-runner",
-  "tests/w1d-opaque-fraction.mjs": "tool"
+  "tests/w1d-opaque-fraction.mjs": "tool",
+  "tests/w9ee-installed-spin.mjs": "time-measure"
  },
  "expected": {
   "tests/ci/refusals.test.mjs": {
