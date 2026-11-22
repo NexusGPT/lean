@@ -720,6 +720,7 @@ export class Environment {
         if (model?.call) { // a behavioural fake answers from its state (exec/fakes): the call is recorded as every call is; a call that can fail still faults on its seeded draw, as the model's own failure (a rejected promise, an error handed to the callback)
           const k = (env.calls.get(path) ?? 0) + 1; env.calls.set(path, k);
           if (!model.pure && !env.loading && env.cbDepth === 0 && env.faultDraw(`${path}()#${k}`)) { env.record('fault', path, []); const error = new Error(`fault: ${path}`); programBuilt.add(error); if (model.onFault) return model.onFault(error, args, k, path); throw error; }
+          if (env.loading && env.loadAnswers && model.pure && !broken('load-builtin-answers')) { const v = model.call(declaredArgs(model.params, args), thisArg, k, path, entry); env.loadAnswers.push({ op: 'call', path, shown: { returns: render(v) } }); return v; } // (m-merge-lean, design/load-builtin-answers.md) a pure model's answer at load, for the test that restates it
           return model.call(declaredArgs(model.params, args), thisArg, k, path, entry); // `entry` (lane hs-http-server): the writer's record, where a model names the functions it ran
         }
         if (!model?.quiet) standIn(env, path); // (lane r3-no-real-act) no model answers it: the stand-in is lean's, the act is unknown

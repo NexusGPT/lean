@@ -10,6 +10,7 @@ import { isBuiltin } from 'node:module';
 import { importsTarget } from './repo-map.mjs'; // (lane r3-hash-imports) a package.json imports specifier, as Node resolves it
 import path from 'node:path';
 import { broken } from '../break.mjs';
+import { HOST_GLOBAL_SPECS } from './load-builtins.mjs'; // (m-merge-lean, design/load-builtin-answers.md)
 import { kidsOf } from '../patch.mjs'; // (m-hard-ask) an element's children read one way (tests/children-shapes.mjs)
 import { isComponent, RENDERED, renderEntryOf } from '../components.mjs'; import { RENDER_RUNTIMES, HOOK_MODULES, hookNamed } from './render-runtimes.mjs'; // (m-hard-ask, design/component-source.md); (lane m-reach) the render-runtime table
 import { realGraph } from './fakes/lib/installed.mjs'; // (lane m-hard-ask) the real graph's attempt (design/new-unit-installed.md)
@@ -1874,7 +1875,18 @@ export function stubsOf(kept, dialect, imported = new Map(), { typed = false, li
     // (lane p-load-world, design/load-clock.md) the one instant the load read of the clock: the runner's fake Date set to it
     // before the import, the real clock back once the unit has loaded. LEAN_BREAK=load-clock: never an answer (loadAsk)
     for (const a of atLoad.filter((x) => x.kind === 'clock')) { set.push(`${D}.useFakeTimers(${D === 'vi' ? "{ toFake: ['Date'] }" : ''});`, `${D}.setSystemTime(${a.value});`); undo.push(`${D}.useRealTimers();`); }
-    for (const a of atLoad) out.surfaces.add(a.kind === 'env' ? `load:env:${a.name}` : a.kind === 'clock' ? 'load:clock' : `load:${a.global}.${a.member}`);
+    // (m-merge-lean, design/load-builtin-answers.md) a builtin value call the load made (the counted table, exec/load-builtins.mjs):
+    // the builtin's member answers the values lean's model gave at load, one a call in order, and a call past them fails
+    // the test loudly; the builtin's own member is back once the unit has loaded. LEAN_BREAK=load-builtin-answers: none
+    atLoad.filter((x) => x.kind === 'builtin').forEach((a, i) => {
+      const own = `loadBuiltin${i}Own`, before = `loadBuiltin${i}Before`, left = `loadBuiltin${i}Answers`, key = JSON.stringify(a.member), any = typed ? ': any' : '';
+      set.push(HOST_GLOBAL_SPECS.has(a.spec) ? `const ${own}${any} = globalThis[${JSON.stringify(a.spec)}];` : `const ${own}${any} = await import(${JSON.stringify(a.spec)}).then((m${any}) => m.default ?? m);`,
+        `const ${before} = ${own}[${key}];`, `const ${left} = [${a.values.map(answerSource).join(', ')}];`,
+        `${own}[${key}] = (...args${typed ? ': unknown[]' : ''}) => { if (!${left}.length) throw new Error(${JSON.stringify(`lean restated ${a.spec}.${a.member}() for the ${a.values.length} call(s) the unit's load made; this call is not one of them`)}); return ${left}.shift(); };`);
+      if (!HOST_GLOBAL_SPECS.has(a.spec)) set.push(`(await import("node:module")).syncBuiltinESMExports();`);
+      undo.push(`${own}[${key}] = ${before};`, ...(HOST_GLOBAL_SPECS.has(a.spec) ? [] : ['(await import("node:module")).syncBuiltinESMExports();']));
+    });
+    for (const a of atLoad) out.surfaces.add(a.kind === 'env' ? `load:env:${a.name}` : a.kind === 'clock' ? 'load:clock' : a.kind === 'builtin' ? `load:builtin:${a.spec}.${a.member}` : `load:${a.global}.${a.member}`);
     out.load = { set, undo, typed, held: [] }; out.stubs += atLoad.length;
   }
   for (const [spec, members] of modules) {
