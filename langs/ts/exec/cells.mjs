@@ -59,6 +59,23 @@ export function cellsOf(sf) {
   return [...assigned].filter((x) => !out.has(x)).sort();
 }
 
+// (m-hard-ask, design/cell-writes.md) cellWrites(sf): per cell, the values the module's own code writes to it with a plain
+// `=`, as the search's world values: a literal its own (`lit:` and its JSON: true, false, a number, a string, null), a
+// value the code computes (`fake`: a handle of the world, truthy). A compound write (`+=`, `++`) gives no value: the
+// meets set a counter. A value no code of the module writes is never one. LEAN_BREAK=cell-writes: none
+export function cellWrites(sf) {
+  if (broken('cell-writes')) return new Map();
+  const cells = new Set(cellsOf(sf)), out = new Map();
+  if (!cells.size) return out;
+  const lit = (e) => { while (e && (ts.isParenthesizedExpression(e) || ts.isAsExpression(e))) e = e.expression; if (!e) return null; if (e.kind === ts.SyntaxKind.TrueKeyword) return 'lit:true'; if (e.kind === ts.SyntaxKind.FalseKeyword) return 'lit:false'; if (e.kind === ts.SyntaxKind.NullKeyword) return 'lit:null'; if (ts.isNumericLiteral(e)) return `lit:${Number(e.text)}`; if (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(e.operand)) return `lit:${-Number(e.operand.text)}`; if (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) return `lit:${JSON.stringify(e.text)}`; if (ts.isIdentifier(e) && e.text === 'undefined') return null; return 'fake'; };
+  const walk = (n, inFn) => {
+    if (inFn && ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(n.left) && cells.has(n.left.text)) { const v = lit(n.right); if (v) (out.get(n.left.text) ?? out.set(n.left.text, new Set()).get(n.left.text)).add(v); }
+    ts.forEachChild(n, (c) => walk(c, inFn || ts.isFunctionLike(n)));
+  };
+  walk(sf, false);
+  return out;
+}
+
 // an identifier in a place that is no read of the binding: a member's name, a declaration's name, a label, a key
 const notRead = (n) => {
   const p = n.parent;
