@@ -2,6 +2,7 @@
 // (exec/replay-witness.mjs) and the list entry (exec/replay-batch.mjs). `once(vary, field, recipeData)` runs the witness's drawn
 // input on both versions through lane B (opts.replay) and returns lane B's result. The answer is one of three words:
 // repeats, does not repeat, cannot be replayed, with its reason; never a guess.
+import { broken } from '../break.mjs';
 const text = (v) => JSON.stringify(v);
 export const RESULTS = { repeats: 0, 'does not repeat': 1, 'cannot be replayed': 3 };
 export async function judgeWitness({ unit, w, once }) {
@@ -10,6 +11,9 @@ export async function judgeWitness({ unit, w, once }) {
   // a search's or the world's witness is replayed from its recipe kept as data (recipeData: the change objects and the
   // world's answers); one kept only as text, or a program run, is not
   const isProgram = typeof w.input === 'string' && /^program \d+$/.test(w.input);
+  // (lane m-hard-ask-own-names) a witness with no input (a row that is no witness, a record without one) is answered, never
+  // thrown at: text(undefined) is no string. LEAN_BREAK=replay-no-input: read on, as before
+  if (w.input === undefined && !broken('replay-no-input')) return out('cannot be replayed', 'the witness holds no input');
   const rd = Number.isInteger(w.input) ? null : isProgram ? (Array.isArray(w.programData) ? { program: w.programData } : null) : (w.recipeData && w.recipeData.recipe ? { recipe: w.recipeData.recipe, world: w.recipeData.world ?? null } : null);
   if (!Number.isInteger(w.input) && !rd) return out('cannot be replayed', w.recipeData?.omitted ? `the witness's recipe was not kept as data: ${w.recipeData.omitted}` : isProgram ? `the program witness keeps its program only as steps of rendered arguments (no programData)` : `the witness's input is not a drawn one (${text(w.input).slice(0, 160)}): its changes are kept only as text in its record (no recipeData)`);
   // the recorded difference: both full results, or (a row keeps only the difference) its where: the field, the path at it
