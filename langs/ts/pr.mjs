@@ -24,6 +24,8 @@
 // inputs are known to take) is read from the head: the checkout's file for WORKTREE, else `git show <head>:.lean/values.json`.
 // Lane B draws its values first on every unit; the report names the file and its hash, each certificate carries the
 // hash, and the cache keys on it. Without a root file, each unit reads the nearest `.lean/values.json` above its file.
+import { startClosed, closedFlags } from './exec/closed-host.mjs'; // (m-hard-ask, design/host-closed.md)
+import { RUN_SETTINGS, settingsMark, settingsOn } from './exec/run-settings.mjs'; // (m-hard-ask, design/run-settings.md)
 import { isEntry } from './exec/file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import { closedSpawn, ownRepoSpawn } from './exec/closed-git.mjs'; // (m-go-kinds) lean's git in a checkout: the closed command
 import fs from 'node:fs';
@@ -1160,8 +1162,11 @@ export function budgetValue(value, flag, integer = false) {
   return n;
 }
 
+// (m-hard-ask, design/run-settings.md) a row no save() marked (a ledger row: made by the process that writes the report)
+// takes that process's mark; a row save() marked keeps its own
+const markedRows = (rows) => { const mk = settingsMark(); return mk ? rows.map((r) => (r && typeof r === 'object' && !r.settingsMark ? { ...r, settingsMark: mk } : r)) : rows; };
 export function reportJSON(rows) {
-  return { identity: rows.identity, ...(rows.leanVersion ? { leanVersion: rows.leanVersion } : {}), ...(listedValues(rows) ? { values: listedValues(rows) } : {}), ...(rows.valuesNearest?.length ? { valuesNearest: rows.valuesNearest } : {}), rows, ...(rows.directives?.length ? { directives: rows.directives } : {}), order: rows.order, stop: rows.stop, ledger: rows.ledger, reconciliation: rows.reconciliation, terminalFile: rows.terminalFile, runDir: rows.runDir, callersChecked: rows.callersChecked, ...(rows.linted !== undefined ? { linted: rows.linted } : {}) };
+  return { identity: rows.identity, ...(settingsOn() ? { settings: RUN_SETTINGS } : {}), ...(rows.leanVersion ? { leanVersion: rows.leanVersion } : {}), ...(listedValues(rows) ? { values: listedValues(rows) } : {}), ...(rows.valuesNearest?.length ? { valuesNearest: rows.valuesNearest } : {}), rows: markedRows(rows), ...(rows.directives?.length ? { directives: rows.directives } : {}), order: rows.order, stop: rows.stop, ledger: rows.ledger, reconciliation: rows.reconciliation, terminalFile: rows.terminalFile, runDir: rows.runDir, callersChecked: rows.callersChecked, ...(rows.linted !== undefined ? { linted: rows.linted } : {}) };
 }
 
 export function stopNote(stop) {
@@ -1322,7 +1327,7 @@ async function prReportRun(opts) {
     try { await ledgerWorker(path.join(dir, 'options.json')); }
     catch (e) { failure = { state: 'crash', error: e.name }; console.error('lean preview worker: ' + String(e.message).slice(0, 300)); }
     terminal = reconcileTasks(dir, failure);
-  } else terminal = await supervise(dir, { command: process.execPath, args: [...memoryFlags(), fileURLToPath(import.meta.url), '--ledger-worker', path.join(dir, 'options.json')], timeoutMs, budget: workerOpts._budget });
+  } else terminal = await supervise(dir, { command: process.execPath, args: [...memoryFlags(), ...closedFlags(), fileURLToPath(import.meta.url), '--ledger-worker', path.join(dir, 'options.json')], timeoutMs, budget: workerOpts._budget });
   // The snapshot is a copy of git blobs named by options.json (repo, head); once every task is terminal it is only a
   // cache. Kept, it cost 11 GB over the 616 benchmark cases and filled the disk.
   fs.rmSync(path.join(dir, 'sources'), { recursive: true, force: true });
@@ -1708,6 +1713,7 @@ async function prWorker(opts) {
         { const m = /^cut-at:(.+):(\d+)$/.exec(process.env.LEAN_LEDGER_TEST_FAULT ?? ''); if (m && m[1] === u.name && !caller) { injectedCuts.set(u.name, (injectedCuts.get(u.name) ?? 0) + 1); if (injectedCuts.get(u.name) <= Number(m[2])) Object.assign(row, { verdict: 'ASK', laneB: 'ASK', coverage: 'failed:spin-bound', reason: `spin-bound: lane B passed its CPU-time bound of ${Math.round(unitSecondsValue() * 10) / 10} s per unit (the injected cut of tests/draws-pass.mjs); the worker was killed at lane B (input 0)` }); } }
         // (design/clock-cuts.md) the inputs a clock cut in lane B's draws, the row's own key (never its words)
         { const cc = row.certificate?.lanes?.B?.bound?.clockCuts; if (cc && !broken('clock-cuts')) row = { ...row, clockCuts: cc }; }
+        { const mk = settingsMark(!!row.certificate?.lanes?.B?.bound?.hostRealmOpen); if (mk) row = { ...row, settingsMark: mk }; } // (m-hard-ask, design/run-settings.md) a row made where a test-only name is present or the host realm is open
         { const hn = row.certificate?.lanes?.B?.bound?.hostNotes; if (hn?.length && !broken('host-truth')) row = { ...row, hostNotes: hn }; } // (lane m-hard-survivors-host-truth) a held host value found changed at a guard's start
         const its = row.certificate?.lanes?.B?.bound?.iterators; if (its && !row.iterators) row.iterators = its; // (lane m-hard-ask-driven-iterator) the steps lean read of an iterator not done at its bound, kept on every row whose lane B met one
         // (design/drawn-apart.md) the two sides' outcomes compared while the signature map left a parameter unpaired on EACH
@@ -2231,7 +2237,7 @@ function newRecordText(x) {
   return x.reason ?? '';
 }
 
-if (isEntry(import.meta.url)) {
+if (isEntry(import.meta.url) && await startClosed()) { // (m-hard-ask, design/host-closed.md) started closed, or started again closed
   if (process.argv[2] === '--ledger-worker') {
     await ledgerWorker(process.argv[3]);
   } else {

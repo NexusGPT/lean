@@ -19,6 +19,7 @@
 // Defaults: --item-seconds 60 (one item is one input run twice on both sides, each call bounded at ms by lane B; 60 s
 // is half a unit's own bound of 120 s), --call-seconds 3600 (the largest pull request of the 447 holds 75 drawn witness
 // rows: at about 2 s each, well under an hour).
+import { closedFlags } from './closed-host.mjs'; // (m-hard-ask, design/host-closed.md)
 import fs from 'node:fs';
 import path from 'node:path';
 import { fork } from 'node:child_process';
@@ -47,7 +48,7 @@ const answer = (k, line) => { if (lines[k]) return; const it = items[k]; lines[k
 const procCpu = (pid) => { try { const f = fs.readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ')[1].split(' '); return (Number(f[11]) + Number(f[12])) / 100; } catch { return null; } };
 const runChild = (rest) => new Promise((resolve) => {
   processes++;
-  const child = fork(workerFile, [], { execArgv: [...workerFlagsFrom(flags), '--experimental-vm-modules', '--disable-warning=ExperimentalWarning'], env: workerEnv(), stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
+  const child = fork(workerFile, [], { execArgv: [...workerFlagsFrom(flags), ...closedFlags(), '--experimental-vm-modules', '--disable-warning=ExperimentalWarning'], env: workerEnv(), stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
   let cur = null, c0 = 0, t0 = 0, ended = false, lastCpu = 0;
   const end = (why) => { if (ended) return; ended = true; clearInterval(watch); try { child.kill('SIGKILL'); } catch { /* gone */ } childCpu += lastCpu; resolve(why); };
   const watch = setInterval(() => {

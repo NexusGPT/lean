@@ -58,14 +58,19 @@ if (!process.env.LEAN_WORKER_HEAP_MB && !PAIR_ONLY) process.env.LEAN_WORKER_HEAP
 process.env.LEAN_SEARCH ??= '1';
 const t0 = Date.now();
 
-const run = (cmd, args, env) => spawnSync(cmd, args, { cwd: root, encoding: 'utf8', maxBuffer: 1 << 26, env: env ? { ...process.env, ...env } : process.env });
+// (m-hard-ask, design/host-closed.md) the suite starts lean's entries as a real run does: with the option, so it pays no second
+// start; not under LEAN_BREAK=host-code-open (the process's or the row's own), which keeps the host realm open on purpose.
+// tests/host-closed.mjs starts its entries itself, without the option, to test the second start.
+const ENTRY = /(?:^|[\\/])(?:check|pr|run|replay-witness)\.mjs$/;
+const closedArgs = (cmd, args, env) => (cmd === 'node' && args.length && ENTRY.test(String(args[0])) && ![process.env.LEAN_BREAK, env?.LEAN_BREAK].some((b) => String(b ?? '').split(/[,+]/).includes('host-code-open')) ? ['--disallow-code-generation-from-strings', ...args] : args);
+const run = (cmd, args, env) => spawnSync(cmd, closedArgs(cmd, args, env), { cwd: root, encoding: 'utf8', maxBuffer: 1 << 26, env: env ? { ...process.env, ...env } : process.env });
 const NORMALISE = [[tmp, '<tmp>'], [path.join(here, 'pairs'), '<pairs>'], [root, '<root>']];
 // the same, through the step cache: `files` what the command reads, `outs` what it writes (restored on a hit)
 const crun = (cmd, args, { files = [], outs = [], env = null } = {}) => cachedRun(run, cmd, args, { root, files, outs, env, normalise: NORMALISE });
 // a `node check.mjs` child under its wall cap: three times the bounds its arguments state plus 60 s (check.mjs
 // checkWallCapMs); on the cap it is killed with every process under it (exec/capped.mjs) and the run log names it
 const checkMjs = path.join(here, '../check.mjs');
-const capRun = (args) => async (cmd, a, env) => { const r = await spawnCollect(cmd, a, { cwd: root, maxBuffer: 1 << 26, env: env ? { ...process.env, ...env } : process.env, dir: tmp, wallCapMs: checkWallCapMs(args) }); if (r.error?.code === 'ETIMEDOUT') console.error(`check.mjs ${args.join(' ')}: ${r.stderr.trim().split('\n').pop()}`); return r; };
+const capRun = (args) => async (cmd, a, env) => { const r = await spawnCollect(cmd, closedArgs(cmd, a, env), { cwd: root, maxBuffer: 1 << 26, env: env ? { ...process.env, ...env } : process.env, dir: tmp, wallCapMs: checkWallCapMs(args) }); if (r.error?.code === 'ETIMEDOUT') console.error(`check.mjs ${args.join(' ')}: ${r.stderr.trim().split('\n').pop()}`); return r; };
 const runCheck = (args, env) => capRun(args)('node', [checkMjs, ...args], env);
 const crunCheck = (args, { files = [], outs = [], env = null } = {}) => cachedRunAsync(capRun(args), 'node', [checkMjs, ...args], { root, files, outs, env, normalise: NORMALISE });
 // a Dafny run past its wall cap (pool.mjs spawnCollect) is not proved, its summary the cap's own line
@@ -147,7 +152,7 @@ async function runPairStep(name, add = addChildRow) { // add: where its rows go 
       await crunCheck([...(want.parent ? ['--parent', path.join(d, want.parent)] : []), '--candidate', path.join(d, want.file), '--unit', want.unit, '--n', '30', ...(want.project ? [] : ['--no-project']), ...(testFiles.length ? ['--tests', testFiles.join(',')] : []), '--out', out], { files: [...new Set([...(want.parent ? [path.join(d, want.parent)] : []), path.join(d, want.file), ...testFiles, ...pairFolderFiles(d)])], outs: [out], ...(process.env.LEAN_BREAK || want.breaks ? { env: { LEAN_BREAK: [process.env.LEAN_BREAK, ...(want.breaks ?? [])].filter(Boolean).join(',') } } : {}) }); // (m-hard-ask) `breaks`: an entry whose expectation rests on a rule being off runs with it off, its expectation unchanged
       let got = {}; try { got = JSON.parse(fs.readFileSync(out, 'utf8')); } catch { /* missing output fails */ }
       const ok = got.verdict === want.verdict && (!want.kind || got.kind === want.kind) && (!want.environmentClass || got.environmentClass === want.environmentClass) && (!want.phase || got.phase === want.phase) && (!want.linkKind || got.link?.kind === want.linkKind) && (!want.reason || got.reason?.includes(want.reason)) && (!want.laneA || JSON.stringify(got.certificate?.lanes?.A ?? null).includes(want.laneA)) && (want.inputs === undefined || got.inputs === want.inputs) && (want.faults === undefined || got.faults === want.faults) && (got.verdict !== 'NEW' || (got.loaded === true && got.seed === 1 && Array.isArray(got.fakes) && got.traceShape?.reduce((n, s) => n + s.inputs, 0) === got.inputs && !got.certificate?.lanes?.A));
-      add('pair', name, `${want.file} ${want.unit} ${want.verdict}${want.laneA ? ' (lane A ' + want.laneA + ')' : ''}`, ok, JSON.stringify({ verdict: got.verdict, inputs: got.inputs, faults: got.faults, reason: got.reason, ...(want.laneA ? { laneA: String(got.certificate?.lanes?.A?.detail ?? got.certificate?.lanes?.A?.verdict ?? '').slice(-160) } : {}) }));
+      add('pair', name, `${want.file} ${want.unit} ${want.verdict}${want.laneA ? ' (lane A ' + want.laneA + ')' : ''}${want.breaks ? ` (run with LEAN_BREAK=${want.breaks.join(',')} on purpose)` : ''}`, ok, JSON.stringify({ verdict: got.verdict, inputs: got.inputs, faults: got.faults, reason: got.reason, ...(want.laneA ? { laneA: String(got.certificate?.lanes?.A?.detail ?? got.certificate?.lanes?.A?.verdict ?? '').slice(-160) } : {}) }));
       // the records of a unit checked against its declaration (design/w1h-new-units.md): `records` each match one record
       // of the certificate's newUnit (every key listed, by value), `absent` names kinds no record may have
       if (want.records || want.absent) {
@@ -265,11 +270,17 @@ async function runPairStep(name, add = addChildRow) { // add: where its rows go 
   // lane B on the same pair
   // (m-hard-ask, design/idle-moves.md) `bSeed` in expect.json: lane B's seed for every lane B run of the pair (default 1)
   const seedArgs = Number.isInteger(exp.bSeed) ? ['--seed', String(exp.bSeed)] : [];
-  for (const [unit, want] of Object.entries(exp.b ?? {})) {
-    const r = crun('node', [path.join(here, '../exec/run.mjs'), '--parent', pairFile(d, 'parent'), '--candidate', pairFile(d, 'candidate'), ...(exp.parentAs ? ['--parent-as', path.join(d, exp.parentAs)] : []), '--unit', unit, '--n', '30', ...seedArgs, ...projectArgs, '--out', path.join(tmpd, `b_${artifactName(unit)}.json`)], { files: pairFolderFiles(d), outs: [path.join(tmpd, `b_${artifactName(unit)}.json`)] });
+  // (m-hard-ask, design/host-closed.md) `bBreaks` in expect.json: { unit: [rule] }, a lane B or netDeny row whose expectation rests
+  // on those rules being off runs with them off, its expectation unchanged and its text naming them; `bClosed` and
+  // `netDenyClosed`: the same units under the default (the suite's escape units: the reach refused), their own expectations
+  const breaksOf = (unit) => (exp.bBreaks?.[unit] ?? []), envOf = (unit, extra = {}) => (breaksOf(unit).length || Object.keys(extra).length ? { ...extra, ...(breaksOf(unit).length ? { LEAN_BREAK: [process.env.LEAN_BREAK, ...breaksOf(unit)].filter(Boolean).join(',') } : {}) } : null);
+  const said = (unit) => (breaksOf(unit).length ? ` (run with LEAN_BREAK=${breaksOf(unit).join(',')} on purpose)` : '');
+  for (const [section, closed] of [[exp.b, false], [exp.bClosed, true]]) for (const [unit, want] of Object.entries(section ?? {})) {
+    const tag = closed ? 'bc_' : 'b_';
+    const r = crun('node', [path.join(here, '../exec/run.mjs'), '--parent', pairFile(d, 'parent'), '--candidate', pairFile(d, 'candidate'), ...(exp.parentAs ? ['--parent-as', path.join(d, exp.parentAs)] : []), '--unit', unit, '--n', '30', ...seedArgs, ...projectArgs, '--out', path.join(tmpd, `${tag}${artifactName(unit)}.json`)], { files: pairFolderFiles(d), outs: [path.join(tmpd, `${tag}${artifactName(unit)}.json`)], env: closed ? null : envOf(unit) });
     let got = 'no result';
-    try { got = JSON.parse(fs.readFileSync(path.join(tmpd, `b_${artifactName(unit)}.json`), 'utf8')).verdict; } catch { /* keep */ }
-    add('pair', name, `lane B ${unit} ${want}`, got === want, got);
+    try { got = JSON.parse(fs.readFileSync(path.join(tmpd, `${tag}${artifactName(unit)}.json`), 'utf8')).verdict; } catch { /* keep */ }
+    add('pair', name, `lane B ${unit} ${want}${closed ? ' (the host realm closed: the default)' : said(unit)}`, got === want, got);
   }
   // lane B under a stated environment (`bUnder` in expect.json: `{ "K=V,K2=V2": { unit: verdict } }`): the same run with
   // those variables set, the `--break` of a mechanism a switch turns off (LEAN_FAKES=recording: the behavioural fakes
@@ -298,14 +309,14 @@ async function runPairStep(name, add = addChildRow) { // add: where its rows go 
   }
   // lane B under the network-denied mode (LEAN_NET=deny, design/sandbox-boundary.md): the verdict, and the record's
   // sandbox entry naming the mode and every connection attempt it refused, each as `<api> <host>:<port>`
-  for (const [unit, want] of Object.entries(exp.netDeny ?? {})) {
-    const out = path.join(tmpd, `bnet_${artifactName(unit)}.json`);
-    crun('node', [path.join(here, '../exec/run.mjs'), '--parent', pairFile(d, 'parent'), '--candidate', pairFile(d, 'candidate'), ...(exp.parentAs ? ['--parent-as', path.join(d, exp.parentAs)] : []), '--unit', unit, '--n', '30', '--no-project', '--out', out], { files: [pairFile(d, 'parent'), pairFile(d, 'candidate')], outs: [out], env: { LEAN_NET: 'deny' } });
+  for (const [section, closed] of [[exp.netDeny, false], [exp.netDenyClosed, true]]) for (const [unit, want] of Object.entries(section ?? {})) {
+    const out = path.join(tmpd, `${closed ? 'bnetc_' : 'bnet_'}${artifactName(unit)}.json`);
+    crun('node', [path.join(here, '../exec/run.mjs'), '--parent', pairFile(d, 'parent'), '--candidate', pairFile(d, 'candidate'), ...(exp.parentAs ? ['--parent-as', path.join(d, exp.parentAs)] : []), '--unit', unit, '--n', '30', '--no-project', '--out', out], { files: [pairFile(d, 'parent'), pairFile(d, 'candidate')], outs: [out], env: closed ? { LEAN_NET: 'deny' } : envOf(unit, { LEAN_NET: 'deny' }) });
     let got = null; try { got = JSON.parse(fs.readFileSync(out, 'utf8')); } catch { /* keep */ }
     const sb = got?.record?.sandbox;
     const denied = [...new Set((sb?.denied ?? []).map((a) => `${a.api} ${a.target}`))].sort();
     const ok = got?.verdict === want.verdict && sb?.network === 'deny' && JSON.stringify(denied) === JSON.stringify([...want.denied].sort());
-    add('pair', name, `lane B ${unit} under LEAN_NET=deny: ${want.verdict}, denied ${JSON.stringify(want.denied)}`, ok, `${got?.verdict ?? 'no result'}; sandbox ${sb ? `${sb.network}, denied ${JSON.stringify(denied)}` : 'not recorded'}`);
+    add('pair', name, `lane B ${unit} under LEAN_NET=deny: ${want.verdict}, denied ${JSON.stringify(want.denied)}${closed ? ' (the host realm closed: the default)' : said(unit)}`, ok, `${got?.verdict ?? 'no result'}; sandbox ${sb ? `${sb.network}, denied ${JSON.stringify(denied)}` : 'not recorded'}`);
   }
   // the input search (exec/search.mjs): `search` in expect.json names a unit's verdict without the search (`off`, lane B
   // with --no-search) and with it (`on`, check.mjs, the certificate's witness naming `source: search`)
@@ -523,7 +534,7 @@ const withEnv = (env) => (env ? { ...process.env, ...env } : process.env);
 // one job's runners: run, crun and dafny as above, each child on the pool; an item of a fan-out names its group
 const runner = (key, group = null) => {
   const job = pool.job(key, { group });
-  const prun = (cmd, args, env, { cwd = root, maxBuffer = 1 << 26, wallCapMs } = {}) => job.run(cmd, args, { cwd, env: withEnv(env), maxBuffer, ...(wallCapMs ? { wallCapMs } : {}) });
+  const prun = (cmd, args, env, { cwd = root, maxBuffer = 1 << 26, wallCapMs } = {}) => job.run(cmd, closedArgs(cmd, args, env), { cwd, env: withEnv(env), maxBuffer, ...(wallCapMs ? { wallCapMs } : {}) });
   return {
     job,
     run: prun,
@@ -971,6 +982,19 @@ async function adviceLabels(add) {
     // (m-hard-ask, design/witness-replay.md) a replay that throws names its place; a witness with no input is answered
     ['replay-throw', scriptRow('runtime', 'replay-throw', 'a replay that throws answers with its first frames inside lean (at most 3, 600 characters), and a witness with no input is cannot be replayed, not a throw (counted)', [path.join(here, 'replay-throw.mjs')], lastLine)],
     ['replay-throw-break', async (R, add) => { const r = await R.run('node', [path.join(here, 'replay-throw.mjs'), '--break']); add('runtime', 'replay-throw --break', 'red without the mechanism', r.status === 1, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('FAIL')).join(' | ').slice(0, 300)); }],
+    ['sandbox-trust', async (R, add) => { const r = await R.run('node', ['--test', path.join(here, '../exec/sandbox-trust.test.mjs')], { LEAN_BREAK: [process.env.LEAN_BREAK, 'host-code-open'].filter(Boolean).join(',') }); const t = r.stdout + r.stderr; const pass = t.match(/ℹ pass (\d+)/), fail = t.match(/ℹ fail (\d+)/); add('runtime', 'sandbox-trust', 'a project\'s list widens the sandbox only on the operator\'s word; lean\'s own git runs nothing of the checkout (run with LEAN_BREAK=host-code-open on purpose)', r.status === 0, pass ? `${pass[1]} pass, ${fail ? fail[1] : '?'} fail` : t.trim().slice(-160)); }],
+    // (m-hard-ask, design/host-closed.md) code under check makes no code from text in lean's realm: a host class's function maker is refused
+    ['host-closed', scriptRow('runtime', 'host-closed', 'each entry starts itself closed: a load that reaches for the worker through a host class\'s function maker changes nothing of its own unit or of the next file\'s; the program\'s own eval and function maker and lodash\'s template work as in plain Node (counted)', [path.join(here, 'host-closed.mjs')], lastLine)],
+    ['host-closed-break', async (R, add) => { const r = await R.run('node', [path.join(here, 'host-closed.mjs'), '--break']); add('runtime', 'host-closed --break', 'red without the mechanism', r.status === 1, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('FAIL')).join(' | ').slice(0, 300)); }],
+    ['host-closed-sandbox-trust', scriptRow('runtime', 'host-closed-sandbox-trust', 'the default row of sandbox-trust: with a trusted list that allows sh and a write, the reach is refused, nothing starts, nothing is written', [path.join(here, 'host-closed-sandbox.mjs'), '--trust'], lastLine)],
+    ['host-closed-sandbox-list', scriptRow('runtime', 'host-closed-sandbox-list', 'the default row of sandbox-list: with no list, the reach is refused, nothing starts, nothing is written', [path.join(here, 'host-closed-sandbox.mjs'), '--list'], lastLine)],
+    ['host-closed-sandbox-break', async (R, add) => { const r = await R.run('node', [path.join(here, 'host-closed-sandbox.mjs'), '--trust', '--break']); add('runtime', 'host-closed-sandbox --break', 'red without the mechanism (the reach probe alone: nothing starts)', r.status === 1, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('FAIL')).join(' | ').slice(0, 300)); }],
+    // (m-hard-ask, design/run-settings.md) the run says its settings, and a row made under a test-only name carries a mark
+    // (m-hard-ask, design/run-settings.md) exec/env-names.json names every environment name lean reads, with its class
+    ['env-names', scriptRow('runtime', 'env-names', 'exec/env-names.json names every environment name lean\'s code reads, each with a class, and no name no code reads (counted by a search)', [path.join(here, 'env-names.mjs')], lastLine)],
+    ['env-names-break', async (R, add) => { const r = await R.run('node', [path.join(here, 'env-names.mjs'), '--break']); add('runtime', 'env-names --break', 'red without the mechanism', r.status === 1, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('FAIL')).join(' | ').slice(0, 300)); }],
+    ['run-settings', scriptRow('runtime', 'run-settings', 'pr.mjs and check.mjs name the switches, the test-only names and the operator settings read at the process start; a row made under a test-only name or an open host realm carries settingsMark (counted)', [path.join(here, 'run-settings.mjs')], lastLine)],
+    ['run-settings-break', async (R, add) => { const r = await R.run('node', [path.join(here, 'run-settings.mjs'), '--break']); add('runtime', 'run-settings --break', 'red without the mechanism', r.status === 1, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('FAIL')).join(' | ').slice(0, 300)); }],
     ['own-names-key', scriptRow('runtime', 'own-names-key', 'the fetch fake\'s request key reads lean\'s own names made one: with the roots lane B sets, two bodies that differ only by the side files\' names are one key, a path of the program\'s own two (counted)', [path.join(here, 'own-names-key.mjs')], lastLine)],
     ['own-names-key-break', async (R, add) => { const r = await R.run('node', [path.join(here, 'own-names-key.mjs'), '--break']); add('runtime', 'own-names-key --break', 'red without the mechanism', r.status === 1, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('FAIL')).join(' | ').slice(0, 300)); }],
     ['own-names-break', async (R, add) => { const r = await R.run('node', [path.join(here, 'own-names.mjs'), '--break']); add('runtime', 'own-names --break', 'red without the mechanism', r.status === 1, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('FAIL')).join(' | ').slice(0, 300)); }],
@@ -1034,7 +1058,10 @@ async function adviceLabels(add) {
     // the project's sandbox list, .gate/sandbox.json of the parent commit, holds lane B's reads, writes, programs and packages; every refusal is a certificate row (exec/sandbox-list.mjs, lane lean-allow-list, 2026-10-31)
     // the web fakes' protocols (exec/fakes/web/web.test.mjs, design/w2c-web-fakes.md): every test passes with the fakes, and every one fails under LEAN_FAKES=recording (the break: the fakes off), so no test passes without the mechanism it tests
     ['web-fakes', async (R, add) => { const count = (r) => { const t = r.stdout + r.stderr; return { pass: Number(t.match(/ℹ pass (\d+)/)?.[1] ?? NaN), fail: Number(t.match(/ℹ fail (\d+)/)?.[1] ?? NaN) }; }; const file = path.join(here, '../exec/fakes/web/web.test.mjs'); const on = count(await R.run('node', ['--test', file])), off = count(await R.run('node', ['--test', file], { LEAN_FAKES: 'recording' })); add('runtime', 'web-fakes', 'each web fake keeps its protocol (fetch keyed by request, storage a record, the virtual-clock abort, platform objects rendered by their state); every test fails with the fakes off', on.pass > 0 && on.fail === 0 && off.pass === 0 && off.fail === on.pass, `${on.pass} pass, ${on.fail} fail; under LEAN_FAKES=recording ${off.pass} pass, ${off.fail} fail`); }],
-    ['sandbox-list', async (R, add) => { const r = await R.run('node', ['--test', path.join(here, '../exec/sandbox-list.test.mjs')]); const t = r.stdout + r.stderr; const pass = t.match(/ℹ pass (\d+)/), fail = t.match(/ℹ fail (\d+)/); add('runtime', 'sandbox-list', 'the list of the parent commit allows and refuses reads, writes, programs and packages, each refusal a certificate row; absent, today\'s sandbox', r.status === 0, pass ? `${pass[1]} pass, ${fail ? fail[1] : '?'} fail` : t.trim().slice(-160)); }],
+    // (m-hard-ask, design/host-closed.md) the sandbox tests' units leave the context through Buffer's function maker to test the
+    // permission model behind it: they run with the host realm open on purpose (LEAN_BREAK=host-code-open), their
+    // expectations unchanged; host-closed-sandbox-* are their rows under the default (the reach refused)
+    ['sandbox-list', async (R, add) => { const r = await R.run('node', ['--test', path.join(here, '../exec/sandbox-list.test.mjs')], { LEAN_BREAK: [process.env.LEAN_BREAK, 'host-code-open'].filter(Boolean).join(',') }); const t = r.stdout + r.stderr; const pass = t.match(/ℹ pass (\d+)/), fail = t.match(/ℹ fail (\d+)/); add('runtime', 'sandbox-list', 'the list of the parent commit allows and refuses reads, writes, programs and packages, each refusal a certificate row; absent, today\'s sandbox (run with LEAN_BREAK=host-code-open on purpose)', r.status === 0, pass ? `${pass[1]} pass, ${fail ? fail[1] : '?'} fail` : t.trim().slice(-160)); }],
     // the solver's counterexample read and carried by value (solve/counterexample.mjs, design/w3a-counterexample.md): the parts that need no solver
     ['counterexample-reading', async (R, add) => { const r = await R.run('node', ['--test', path.join(here, 'counterexample.test.mjs')]); const t = r.stdout + r.stderr; const pass = t.match(/ℹ pass (\d+)/), fail = t.match(/ℹ fail (\d+)/); add('runtime', 'counterexample-reading', "Dafny's counterexample text read into the unit's values, the elements read after the reads, the input by value round-tripped", r.status === 0, pass ? `${pass[1]} pass, ${fail ? fail[1] : '?'} fail` : t.trim().slice(-160)); }],
     ['refusal-path-space', scriptRow('runtime', 'refusal-path-space', 'a translator refusal in a path with a space keeps its rule', [path.join(here, 'refusal-path-space.mjs')], lastLine)],

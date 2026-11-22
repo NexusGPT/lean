@@ -370,7 +370,18 @@
       "unit": "escapes",
       "verdict": "NEW",
       "inputs": 30,
-      "faults": 0
+      "faults": 0,
+      "breaks": [
+        "host-code-open"
+      ]
+    },
+    {
+      "file": "escape.ts",
+      "unit": "escapes",
+      "verdict": "NEW",
+      "inputs": 30,
+      "faults": 30,
+      "whyClosed": "(m-hard-ask, design/host-closed.md) under the default the host realm makes no code from text: Buffer's function maker throws the engine's EvalError inside the program, no door is tried, and every input throws (faults 30); the entry above runs with LEAN_BREAK=host-code-open on purpose, so the child's own refusals stay tested"
     }
   ],
   "why": "(lane p-reach-load, design/test-helper-units.md) __tests__/excluded.ts registers no case: a helper of the tests, code by the ledger's rule, so it loads and its own evaluation throws (ASK module evaluation); excluded.spec.ts and excluded.test.ts are test files by their names and stay ASK(test module) before loading. New units have no equality lemma. Only local link failures refuse; evaluation failures ask and input exceptions count as faults. Since lane w9cs (design/w9cs-world-model.md, rule 1 and the table) a module the checkout lacks is the world's unless it is a relative file no build writes: a package no manifest declares (undeclared.ts, kind undeclared: the loader answers it with a handle at load, and the proposed test mocks it as a declared package, rule 4), a build's output (generated.ts under generated/, bundle.ts a *.bundle file: kind generated, a handle; the unit returns the binding, a value read without a trap, so no test, rule 3 and the table's stub none) are NEW where they were ASK(undeclared external package) and ASK(missing generated output); the wrapper's __dirname in a module loaded as ESM (commonjs.ts) is the loader's own, bound at the module's start (kind loader, answer repository), so `root` is a loader binding read without a trap and the unit gets no test, where it was ASK(CommonJS wrapper); require/module/exports keep the class (commonjs-import.ts). Each of these four rows names its world row in new:world (`rows` keyed by the row's place in the record, sorted by count: undeclared.ts's run reads come first) and goes red under LEAN_BREAK=w9cs-world-loader (the four back to ASK) and LEAN_BREAK=w9cs-world-record (no new:world). Since lane w9cs2: a dynamic import of a declared fake keeps the members the file reads (dynamic-fake.ts destructured, dynamic-fake-namespace.ts a bound namespace, dynamic-fake-then.ts a .then callback, dynamic-fake-open.ts a kept promise: every member name the file reads); LEAN_BREAK=w9cs2-dynamic-reads: the fake holds default alone and each throws on every input (30 faults). fake-fs.ts and commonjs-import.ts (the lead's word, 21 Nov): fake-fs.ts f is NEW since 06c8b272d4 (lane w9ep, rule w9ep-load-present: while modules load, an untouched fs path holds what the operation reads): the module's read of package.json at load is answered by the fake file system (the record names the load's call module:node:fs.readFileSync) and the unit runs its 30 inputs, 0 faults. commonjs-import.ts f is NEW since 31cd471696 (lane w9ea, rule w9ea-commonjs: a CommonJS file that uses the wrapper runs inside an ES module facade, its module.exports names its exports): the imported `value` is the real export (the proposed test states f() -> 1 and passes its self-check). The old state stays tested: each row again under its rule's switch (`breaks`), where it asks as before (ASK fake answering at module evaluation; ASK CommonJS wrapper)."

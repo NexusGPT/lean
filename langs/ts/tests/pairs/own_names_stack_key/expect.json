@@ -1,0 +1,17 @@
+{
+ "why": "(m-hard-ask, design/own-names.md) the first form of own_names_stack_call: two identical sides hand a callee's error stack to fetch and do NOT catch the fetch's failure, so the outcome follows the world's answer to the request, keyed by the body (the fetch fake's requestKey). With lean's own names made one in the key, both sides get the same answer: PASS-bounded, in lane B and in tests/lane-b-routes.mjs (which sets the roots as lane B does). Under LEAN_BREAK=own-names-trace the key holds each side's own file name and the sides differ: WITNESS.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "f": "PASS-bounded"
+ },
+ "break": [
+  {
+   "mechanism": "own-names-trace",
+   "b": {
+    "f": "WITNESS"
+   }
+  }
+ ]
+}

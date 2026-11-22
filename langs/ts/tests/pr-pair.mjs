@@ -66,7 +66,9 @@ export function pairRepo(dir, repo) {
   return { base: commit('parent'), head: commit('candidate') };
 }
 
-export async function prPair(dir, { tmp, env = {}, worktree = true } = {}) {
+// (m-hard-ask, design/host-closed.md) pr.mjs is started with the option, as a real run starts it, unless `secondStart` (a test of
+// the entry's own second start) or LEAN_BREAK=host-code-open (the host realm open on purpose)
+export async function prPair(dir, { tmp, env = {}, worktree = true, secondStart = false } = {}) {
   const exp = JSON.parse(fs.readFileSync(path.join(dir, 'expect.json'), 'utf8')).pr;
   if (!exp) return [];
   const work = path.join(tmp, `pr_${path.basename(dir)}${worktree ? '' : '_commits'}${env.LEAN_BREAK ? '_break_' + env.LEAN_BREAK : ''}`);
@@ -93,7 +95,8 @@ export async function prPair(dir, { tmp, env = {}, worktree = true } = {}) {
   }
   const runPr = async (tag, extra = []) => {
     const out = path.join(work, `report${tag}.json`);
-    const r = await spawnCollect(process.execPath, [prTool, '--repo', repo, '--base', base, '--head', head, '--json', out, '--out', path.join(work, `report${tag}.md`),
+    const open = secondStart || [process.env.LEAN_BREAK, env.LEAN_BREAK].some((b) => String(b ?? '').split(/[,+]/).includes('host-code-open'));
+    const r = await spawnCollect(process.execPath, [...(open ? [] : ['--disallow-code-generation-from-strings']), prTool, '--repo', repo, '--base', base, '--head', head, '--json', out, '--out', path.join(work, `report${tag}.md`),
       '--runs-dir', path.join(work, 'runs'), '--cache-dir', path.join(work, 'cache'), '--fresh', '--n', '30', '--dafny-seconds', '30', ...(exp.project ? [] : ['--no-project']), ...extra],
     { cwd: work, env: { ...process.env, ...env }, maxBuffer: 1 << 26, dir: work });
     let report = null; try { report = JSON.parse(fs.readFileSync(out, 'utf8')); } catch { /* the rows below fail */ }

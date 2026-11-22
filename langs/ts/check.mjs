@@ -47,6 +47,8 @@
 // with `z3Path` the executable and `z3Source` saying where it came from (solve/z3.mjs: LEAN_Z3, else the one bundled
 // beside the dafny executable, else the `z3` on PATH, else null with the reason). That one Z3 is the one Dafny is given
 // (--solver-path) and the one the doubles reading runs, so the record names the binary that ran.
+import { startClosed } from './exec/closed-host.mjs'; // (m-hard-ask, design/host-closed.md)
+import { RUN_SETTINGS, settingsMark, settingsOn } from './exec/run-settings.mjs'; // (m-hard-ask, design/run-settings.md)
 import { isEntry } from './exec/file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import fs from 'node:fs';
 import os from 'node:os';
@@ -658,7 +660,7 @@ export function commentAdapters(file) {
 const harnessAsk = (reason, opts) => finish('ASK', { tool: 'lean-ts v3', unit: opts.unit, parent: { file: opts.parent, sha256: sha(opts.parent) }, candidate: { file: opts.candidate, sha256: sha(opts.candidate) }, lanes: { B: { verdict: 'ASK:harness', reason } } }, { reason });
 
 if (isEntry(import.meta.url) && process.argv[2] === '--translator') await translatorLoop(process.argv[3], Number(process.argv[4])); // (lane m-speed) the translator process (warmTranslate)
-else if (isEntry(import.meta.url)) {
+else if (isEntry(import.meta.url) && await startClosed()) { // (m-hard-ask, design/host-closed.md) started closed, or started again closed
   const a = process.argv.slice(2);
   const opt = (k, d) => (a.includes(k) ? a[a.indexOf(k) + 1] : d);
   const files = { parent: opt('--parent'), candidate: opt('--candidate'), unit: opt('--unit') };
@@ -666,6 +668,7 @@ else if (isEntry(import.meta.url)) {
   if (opt('--sandbox-base', null)) useSandboxList(loadSandboxList(treeOf(files.candidate), opt('--sandbox-base'), { trusted: a.includes('--trust-sandbox-list') })); // (m-go-kinds) the operator's word, default off
   const res = await check({ ...(recordedOption(opt('--recorded', null) || undefined) ?? {}) /* (lane r3-replay) --recorded <file> or LEAN_RECORDED_CALLS: the calls the repository's runner recorded, read here (recorded.mjs) */, ...(opt('--walk-store', null) ? { walkStore: path.resolve(opt('--walk-store', null)) } : {}), parent: opt('--parent'), candidate: opt('--candidate'), unit: opt('--unit'), parentAs: opt('--parent-as', null), candidateAs: opt('--candidate-as', null), n: Number(opt('--n', 200)), seed: Number(opt('--seed', 1)), project: a.includes('--no-project') ? false : opt('--project', true), dafnySeconds: Number(opt('--dafny-seconds', 60)), dafnyWallSeconds: opt('--dafny-wall-seconds', null) === null ? null : Number(opt('--dafny-wall-seconds')), scope: opt('--scope', null), values: valuesOpt(opt('--values', undefined)), ...(opt('--tests', null) ? { tests: opt('--tests').split(',').filter(Boolean) } : {}), ...(opt('--source-name', null) ? { sourceName: opt('--source-name') } : {}), unitSeconds: opt('--unit-seconds', undefined), fpSeconds: Number(opt('--fp-seconds', FP_SECONDS)), deep: deepDepth((a.find((x) => x === '--deep' || x.startsWith('--deep=')) ?? '--deep=0') === '--deep' ? 1 : (a.find((x) => x.startsWith('--deep=')) ?? '--deep=0').slice(7)) }).catch((e) => harnessAsk(`harness: ${crumbText()}: ${String(e && e.message || e).slice(0, 300)}`, files));
   guard.settle();
+  if (settingsOn() && res && typeof res === 'object') { res.settings = RUN_SETTINGS; const mk = settingsMark(!!res.certificate?.lanes?.B?.bound?.hostRealmOpen); if (mk) res.settingsMark = mk; } // (m-hard-ask, design/run-settings.md)
   const out = opt('--out', null);
   const text = JSON.stringify(res, null, 1);
   if (out) { fs.writeFileSync(out, text); console.log(`${res.verdict} -> ${out}`); } else console.log(text);
