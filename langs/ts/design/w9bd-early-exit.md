@@ -139,3 +139,5 @@ ROW_KEYS must list `unreached` for the instance file to keep it (told to the lea
     `executed`; the input search's runs count toward it; `bound.unreached`.
 - `pr.mjs`: the row's `unreached`.
 - `tests/break.mjs`: the three names.
+
+(22 Nov) With fault-once on (59a176a254) a seeded fault is drawn once per call site, so the take-back (the exit climb, the fault starts of hs-reach-state.md) acts only on a run that ended at a seeded fault at a site no earlier run passed; tests/w9bd-early-exit.mjs checks it with fault-once held off. Count on candidate 40's pull-request pair rows (359 rows, out/rw/c40 of m-merge-lean): 1 row with bound.world.faultStarts >= 1, 0 rows whose witness takes a fault back; the other pairs' rows were not counted (no stored records).

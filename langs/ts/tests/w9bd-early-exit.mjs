@@ -66,24 +66,35 @@ const runUnit = (unit, brk, tag) => {
   ok(off.verdict === 'PASS-bounded', `onKey: PASS-bounded when a called member draws from the menu (${off.verdict})`);
 }
 
-// 3. labels: every input rejects at a seeded fault before the change
+// 3. labels: every input rejects at a seeded fault before the change. (22 Nov, the lead's word) Since 59a176a254 (fault-once:
+// a seeded fault that ended a run is drawn once per call site) a later draw passes every faulting site and reaches the
+// change; the take-back is tested where it is needed, with fault-once held off (FO). Today's label with every switch on
+// is checked beside it (3b).
+const FO = ['fault-once'];
 {
-  const on = runUnit('labels', [], 'on'), w = on.witnesses?.[0];
+  const on = runUnit('labels', FO, 'on'), w = on.witnesses?.[0];
   const takesFault = (i) => (i?.world ?? []).some((x) => x.startsWith('fault:')) || (i?.changes ?? []).some((x) => x.startsWith('world fault:')); // the world search's answer, or the reach search's unblock change (w9bm)
   ok(on.verdict === 'WITNESS' && w?.replayed === true && takesFault(w?.input), `labels: WITNESS from a run that takes a fault back (${on.verdict}, ${JSON.stringify(w?.input ?? null)})`);
-  const again = runUnit('labels', [], 'on2');
+  const again = runUnit('labels', FO, 'on2');
   ok(JSON.stringify(again) === JSON.stringify(on), 'two runs equal');
-  const climb = runUnit('labels', ['w9bm-unblock'], 'climb'), wc = climb.witnesses?.[0];
+  const climb = runUnit('labels', [...FO, 'w9bm-unblock'], 'climb'), wc = climb.witnesses?.[0];
   ok(climb.verdict === 'WITNESS' && wc?.input?.source === 'world' && wc.replayed === true && (wc.input.world ?? []).some((x) => x.startsWith('fault:')), `labels: WITNESS from an exit climb that takes a fault back, the unblock changes off (${climb.verdict}, ${JSON.stringify(wc?.input ?? null)})`);
-  ok(climb.bound?.world?.pastExit?.climbs >= 1, `the world summary names the exit climbs (${JSON.stringify(climb.bound?.world?.pastExit ?? null)})`);
-  const off = runUnit('labels', ['search-past-exit', 'w9bm-unblock'], 'off');
+  // (22 Nov) since 9430825cd9 a start that ended at a seeded fault is run once with it taken back before the climbs
+  // (bound.world.faultStarts): the witness may be that run's, with no exit climb
+  ok(climb.bound?.world?.pastExit?.climbs >= 1 || climb.bound?.world?.faultStarts >= 1, `the world summary names how the fault was taken back: an exit climb or a fault start (${JSON.stringify({ pastExit: climb.bound?.world?.pastExit ?? null, faultStarts: climb.bound?.world?.faultStarts ?? null })})`);
+  const off = runUnit('labels', [...FO, 'search-past-exit', 'w9bm-unblock'], 'off');
   ok(off.verdict === 'PASS-bounded', `labels: PASS-bounded without the exit climbs and the unblock changes (${off.verdict})`);
   // 4. the record
   const u = off.bound?.unreached;
   ok(u && u.statement?.line === 25 && u.exit?.kind === 'throw' && u.exit.by === 'fault' && /^fault:module:host-i18n\.i18n\.translate/.test(u.exit.world ?? '') && u.exit.inputs === u.exit.of && u.exit.of > 0, `the row says the edit never ran, and where every draw left (${JSON.stringify(u ?? null)})`);
   ok(!on.bound?.unreached && !climb.bound?.unreached, 'a run that ran the change carries no unreached record');
-  const silent = runUnit('labels', ['search-past-exit', 'w9bm-unblock', 'unreached-edit'], 'silent');
+  const silent = runUnit('labels', [...FO, 'search-past-exit', 'w9bm-unblock', 'unreached-edit'], 'silent');
   ok(!silent.bound?.unreached, 'under unreached-edit: no record');
+}
+// 3b. the same fixture with every switch on (fault-once on): WITNESS from a plain draw, the input search tried nothing
+{
+  const today = runUnit('labels', [], 'today'), w = today.witnesses?.[0], sr = today.bound?.search ?? {};
+  ok(today.verdict === 'WITNESS' && Number.isInteger(w?.input) && !sr.tried, `labels with fault-once on: WITNESS from a plain draw, no search (${today.verdict}, input ${JSON.stringify(w?.input ?? null)}, search tried ${sr.tried ?? 0})`);
 }
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`w9bd-early-exit: ${checks} checks pass${BREAK ? ' (--break: expected to fail)' : ''}`);
