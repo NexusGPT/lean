@@ -65,7 +65,7 @@ export const SPECS = [
     why: '`&` on BigInt values' },
   { rule: 'mixed-types', params: 'x: number | { o: number }, y: number', ret: 'boolean',
     pre: ['const t = y + 1;'], construct: 'const same = t === x;', retStmt: 'return same;',
-    inside: ['t === x', 't !== x'], b: { upstream: 'PASS-bounded' }, upstream: ['y + 1', 'y + 2'],
+    inside: ['t === x', 't !== x'], upstream: ['y + 1', 'y + 2'], upstreamWhy: ", and lane B witnesses it (x = 1, y = 0: `1 === 1` against `2 === 1`, true against false)", // (696e0d18f1, 20 Nov) lane B witnesses the upstream change: WITNESS, the default
     why: '`===` between a primitive-or-record union and a value that is not a literal' },
   { rule: 'destructuring', params: 'xs: number[]', ret: 'number',
     pre: ['const i = xs.length - 1;', 'let n = 0;'], construct: 'try { n = i + xs.length; } catch ({ message }: any) { n = -1; }', retStmt: 'return n;',
@@ -86,7 +86,7 @@ export const SPECS = [
     why: '`Math.max` of a list that may be empty (-Infinity)' },
   { rule: 'collection-iterator', boundary: true, params: 'm: Map<string, number>, k: number, sink: (n: number, it: Iterable<string>) => void', ret: 'number',
     pre: ['const t = k + 1;', 'const u = k * 2;'], construct: 'sink(u + 1, m.keys());', retStmt: 'return t;',
-    inside: ['u + 1', 'u * 3'], upstream: ['k * 2', 'k * 3'],
+    inside: ['u + 1', 'u * 3'], upstream: ['k * 2', 'k * 3'], b: { outside: 'ASK' }, whyTail: " Lane B outside: ASK (the lead's decision, 21 Nov). The iterator m.keys() handed to sink is only held, never stepped by lean, and render-total refuses a same over a value it cannot read without advancing (`an iterator (reading it would advance it)`). The PASS-bounded expected before rested on rendering every iterator as {}: right here only because both sides pass the same iterator, which lean cannot see without advancing it; two iterators of different contents were {} against {} too.", // (3893b264cb, the lead's decision, 21 Nov)
     escapes: { params: 'm: Map<string, number>, k: number', ret: 'number', body: ['const it = m.keys();', 'return [...it].length + k;'], change: ['return [...it].length + k;', 'return k + [...it].length;'] },
     why: 'a Map iterator passed on: its first read uses it up' },
   // the translator reads these sites whole-unit (the numeric boundary, subset.md "Numeric special boundary")
@@ -163,7 +163,7 @@ function write(spec) {
       candidate += fn('escapes', e.params, e.ret, e.body.map((l) => (l === e.change[0] ? e.change[1] : l)));
       unit('escapes', false, B.escapes);
     }
-    expect.why = `The opacity ladder (design/w1b-opaque-statements.md), rule ${spec.rule}: ${spec.why}, which the model does not read, so the statement \`${spec.construct}\` is one opaque step: an uninterpreted transition keyed by its text and the same-file definitions it names, reading every local it mentions, writing every local it assigns. outside: the step unchanged and the return bound to a local, proved modulo the step. inside: \`${spec.inside[1]}\` for \`${spec.inside[0]}\` is another text, another symbol, not proved; lane B finds the difference. ${index !== null ? `planted: exec/mutate.mjs's site ${index} inside the step, not proved, lane B WITNESS.` : `planted: none (${spec.noPlanted}); the unit is the parent's, unchanged.`} upstream: \`${spec.upstream[1]}\` for \`${spec.upstream[0]}\` changes a value only the step reads; the step takes it, so nothing is proved (LEAN_BREAK=opaque-drop-read drops that read and this unit proves falsely: the pair's break row).${spec.boundary ? ' The construct can make a value outside the model (a boundary rule), so the step is confined to the world: escapes uses the value after it, its unit is one opaque function (the value boundary), and a reordered return there is not proved.' : ''}`;
+    expect.why = `The opacity ladder (design/w1b-opaque-statements.md), rule ${spec.rule}: ${spec.why}, which the model does not read, so the statement \`${spec.construct}\` is one opaque step: an uninterpreted transition keyed by its text and the same-file definitions it names, reading every local it mentions, writing every local it assigns. outside: the step unchanged and the return bound to a local, proved modulo the step. inside: \`${spec.inside[1]}\` for \`${spec.inside[0]}\` is another text, another symbol, not proved; lane B finds the difference. ${index !== null ? `planted: exec/mutate.mjs's site ${index} inside the step, not proved, lane B WITNESS.` : `planted: none (${spec.noPlanted}); the unit is the parent's, unchanged.`} upstream: \`${spec.upstream[1]}\` for \`${spec.upstream[0]}\` changes a value only the step reads; the step takes it, so nothing is proved${spec.upstreamWhy ?? ''} (LEAN_BREAK=opaque-drop-read drops that read and this unit proves falsely: the pair's break row).${spec.boundary ? ' The construct can make a value outside the model (a boundary rule), so the step is confined to the world: escapes uses the value after it, its unit is one opaque function (the value boundary), and a reordered return there is not proved.' : ''}${spec.whyTail ?? ''}`;
   }
   fs.writeFileSync(path.join(dir, 'parent.ts'), parent);
   fs.writeFileSync(path.join(dir, 'candidate.ts'), candidate);

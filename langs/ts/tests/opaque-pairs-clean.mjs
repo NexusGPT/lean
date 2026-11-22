@@ -6,6 +6,7 @@
 //   1. stopped in the middle: LEAN_OPAQUE_PAIRS_STOP=2 ends the run after its second pair (an injected stop, a count);
 //   2. a normal end.
 // Each must leave the tree as it was and write its pairs in its own folder (the folder holds the pairs it wrote).
+//   3. a normal run's pairs equal the committed tests/pairs/opaque_* byte for byte (so a --write leaves them clean).
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -26,6 +27,22 @@ for (const [what, env, stopped] of [['a run stopped after its second pair', { LE
   const written = root && fs.existsSync(root) ? fs.readdirSync(root).filter((d) => d.startsWith('opaque_')).length : 0;
   if (root && path.basename(root).startsWith('opaque-pairs-') && path.dirname(root) === path.resolve(os.tmpdir())) fs.rmSync(root, { recursive: true }); // the folder this run made, after its count
   check(`${what}: its pairs are in its own folder (${stopped ? '2' : 'every spec'})`, !!root && !root.startsWith(path.join(here, 'pairs')) && written === (stopped ? 2 : written) && written > 0 && (stopped ? r.status !== 0 : r.status === 0), `folder ${root ?? 'not printed'}, ${written} pair(s), exit ${r.status}: ${String(r.stderr).trim().split('\n').pop()}`);
+}
+// 3. what the generator writes is the committed pairs, byte for byte: a `--write` would leave tests/pairs/opaque_* clean
+{
+  const r = spawnSync(process.execPath, [gen], { encoding: 'utf8' });
+  const root = (String(r.stdout).match(/^opaque pairs written in (.+)$/m) ?? [])[1];
+  const differ = [];
+  let files = 0;
+  for (const d of root && fs.existsSync(root) ? fs.readdirSync(root).filter((x) => x.startsWith('opaque_')) : []) {
+    for (const f of fs.readdirSync(path.join(root, d))) {
+      files++;
+      const committed = path.join(here, 'pairs', d, f);
+      if (!fs.existsSync(committed) || fs.readFileSync(committed, 'utf8') !== fs.readFileSync(path.join(root, d, f), 'utf8')) differ.push(`${d}/${f}`);
+    }
+  }
+  if (root && path.basename(root).startsWith('opaque-pairs-') && path.dirname(root) === path.resolve(os.tmpdir())) fs.rmSync(root, { recursive: true });
+  check(`the generator's pairs equal the committed tests/pairs/opaque_* byte for byte (${files} files)`, r.status === 0 && files > 0 && differ.length === 0, `exit ${r.status}, ${files} file(s), differing: ${differ.join(', ') || 'none'}`);
 }
 console.log(`opaque-pairs-clean: ${bad ? `${bad} FAILED` : 'all pass'}`);
 process.exit(bad ? 1 : 0);
