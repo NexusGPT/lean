@@ -7,6 +7,10 @@
 //   draws_pass_heavy, cut-at:a:2  with it: `a` is cut again; its row says so; the stop counts 1 run, 1 cut again.
 //   draws_pass_broke, cut-at:a:1  --time-budget 1: the run stops at its budget with units left: no second pass, said so.
 //   unit_budget_small             no unit is cut: the stop and the rows are those of the run with the rule removed.
+// Every run is on the counted clock (ci/group-clock.mjs LEAN_TEST_CLOCK=before:2,turn:10: 2 s before the first unit, 10 s
+// a turn), never the machine's seconds: draws_pass_heavy's 200 leaves 158 after its four turns (the second share, at
+// most the bound of 120, is over the first bound of 49.5); draws_pass_broke's 1 is spent before the first unit (2). Each
+// run's stop must say clock 'turns'.
 //   node tests/draws-pass.mjs      exit 0 when every check holds
 import fs from 'node:fs';
 import os from 'node:os';
@@ -21,7 +25,7 @@ const check = (name, ok, detail) => { checks.push({ name, ok: !!ok }); console.l
 let seq = 0;
 async function run(pair, env = {}) {
   const own = path.join(tmp, `run-${++seq}`); fs.mkdirSync(own, { recursive: true });
-  await prPair(path.join(here, 'pairs', pair), { tmp: own, env: { ...env, LEAN_W1F_KEEP: '1' } });
+  await prPair(path.join(here, 'pairs', pair), { tmp: own, env: { ...COUNTED, ...env, LEAN_W1F_KEEP: '1' } });
   const work = path.join(own, `pr_${pair}${env.LEAN_BREAK ? '_break_' + env.LEAN_BREAK : ''}`);
   let report = null; try { report = JSON.parse(fs.readFileSync(path.join(work, 'report.json'), 'utf8')); } catch { report = null; }
   const rows = (report?.rows ?? []).map((r) => ({ file: r.file, unit: r.unit, verdict: r.verdict, coverage: r.coverage, reason: r.reason ?? null, drawsPass: r.drawsPass ?? null }));
@@ -29,6 +33,7 @@ async function run(pair, env = {}) {
   return { stop: report?.stop ?? null, rows };
 }
 const j = (x) => JSON.stringify(x);
+const COUNTED = { LEAN_TEST_CLOCK: 'before:2,turn:10' };
 const cut = (r) => /^spin-bound:[\s\S]*killed at/.test(String(r?.reason ?? ''));
 const calm = (s) => s && Object.fromEntries(Object.entries(s).filter(([k]) => !['cpuSeconds', 'wallSeconds', 'load', 'cores', 'fairUnitSeconds'].includes(k)));
 try {
@@ -47,6 +52,7 @@ try {
   const broke = await run('draws_pass_broke', once);
   check('no budget left: no second pass, and the stop says so', broke.stop?.drawsPass && broke.stop.drawsPass.ran === 0 && /no budget left/.test(String(broke.stop.drawsPass.skipped)), j(broke.stop?.drawsPass) + ' | ' + j(calm(broke.stop)));
   const small = await run('unit_budget_small'), smallOld = await run('unit_budget_small', { LEAN_BREAK: 'draws-pass' });
+  check('every run is on the counted clock', [old, now, again, broke, small, smallOld].every((r) => r.stop?.clock === 'turns'), j([old, now, again, broke, small, smallOld].map((r) => r.stop?.clock)));
   check('no cut unit: the stop and the rows equal the run with the rule removed', j(calm(small.stop)) === j(calm(smallOld.stop)) && j(small.rows) === j(smallOld.rows) && !('drawsPass' in (small.stop ?? {})), `${j(calm(small.stop))} | ${j(calm(smallOld.stop))}`);
 } finally {
   if (process.env.LEAN_DP_DUMP) fs.writeFileSync(process.env.LEAN_DP_DUMP, JSON.stringify(dump, null, 1));
