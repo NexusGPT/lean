@@ -38,3 +38,18 @@ LEAN_BREAK=clock-cuts: no key, as at 97c1a9fb3e.
 ## Test
 
 tests/clock-cuts.mjs, pair tests/fixtures/clock-cuts/both-timeout: both sides spin on the drawn input 0.
+
+## Second form (m-hard-ask, 22 Nov, from 20d227c51c)
+
+- `bound.clockCuts` (the row's key) keeps beside its counts `cut`: every input a clock cut in the draws' order, its
+  place (`input`), the bound on each side, null for a side that ran (at most 64, then `moreCut`); and `completedBoth`,
+  the inputs both sides observed in full.
+- A kill at lane B's bound: `clockCuts.killed = { bound, phase, input, side }`, on the spin-bound ASK row and on a row
+  the draws kept (draws only, design/phase-keeps.md).
+- A new unit's draws (exec/new-unit.mjs runNew): each input a clock cut, the candidate side alone (a stop by the call's
+  wall guard under its CPU bound is `call, starved`), in the new unit's `bound.clockCuts`.
+- The tests' injected cut: LEAN_TEST_CLOCK_CUT=<parent|candidate|both>:<input>[:<bound>] observes that side of that
+  input as cut (a timed-out observation, its bound named), with no time spent and no call counted at its bound.
+- Not kept: an input the load refused (its count is the new unit's `new:draws` refused, lane B's `bound.skipped`), the
+  search's own stop (the reach words, design/reach-words.md).
+- LEAN_BREAK=clock-cuts-all: the first form. tests/clock-cuts-injected.mjs: six checks, every one a count; `--break` red.

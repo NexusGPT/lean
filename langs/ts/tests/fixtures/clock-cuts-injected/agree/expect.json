@@ -1,0 +1,1 @@
+{ "why": "a unit both sides agree on: with no cut its row keeps an empty record; the test injects a cut of one input on one side (LEAN_TEST_CLOCK_CUT) and reads the row", "pr": { "rows": [ { "file": "index.ts", "unit": "scaled" } ] } }
