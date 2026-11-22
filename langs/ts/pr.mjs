@@ -1714,6 +1714,7 @@ async function prWorker(opts) {
         // (design/clock-cuts.md) the inputs a clock cut in lane B's draws, the row's own key (never its words)
         { const cc = row.certificate?.lanes?.B?.bound?.clockCuts; if (cc && !broken('clock-cuts')) row = { ...row, clockCuts: cc }; }
         { const mk = settingsMark(!!row.certificate?.lanes?.B?.bound?.hostRealmOpen); if (mk) row = { ...row, settingsMark: mk }; } // (m-hard-ask, design/run-settings.md) a row made where a test-only name is present or the host realm is open
+        { const sa = row.certificate?.lanes?.B?.bound?.sameArgument; if (sa && !broken('one-argument')) row = { ...row, sameArgument: sa }; } // (design/one-argument.md) the inputs lane B drew, compared and dropped: the row's own key (never its words)
         { const hn = row.certificate?.lanes?.B?.bound?.hostNotes; if (hn?.length && !broken('host-truth')) row = { ...row, hostNotes: hn }; } // (lane m-hard-survivors-host-truth) a held host value found changed at a guard's start
         const its = row.certificate?.lanes?.B?.bound?.iterators; if (its && !row.iterators) row.iterators = its; // (lane m-hard-ask-driven-iterator) the steps lean read of an iterator not done at its bound, kept on every row whose lane B met one
         // (design/drawn-apart.md) the two sides' outcomes compared while the signature map left a parameter unpaired on EACH

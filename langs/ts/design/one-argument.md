@@ -1,0 +1,53 @@
+# One input is one argument on both sides (lane m-hard-survivors-one-argument)
+
+**The fault.** Lane B runs the two versions of a unit on one input and reads a difference as a witness. When lean hands
+the two sides different arguments for that input, a difference shows nothing of the change: it is a false difference by
+construction. Build B (tests/builtin-draw.mjs) closed one way: each side made instances from its own tests alone. One way
+stayed open: a class only one side tests, which the other side neither tests nor exports, is made on one side only
+(pair h: 15 of 30 inputs differ, a false WITNESS).
+
+**The rule.** Each side's ARGUMENT RECIPE is read before the program runs (exec/recipe-measure.mjs sideRecipe):
+- the shape of the handed arguments (each object's class and own keys, a handle by its path);
+- the instance tests given (the union of both sides' tests, exec/instances.mjs bothSidesTests; a test both sides make fills
+  the union of both sides' reads) and whether this side made each class;
+- the world-kind changes of a search recipe and whether this side resolves their class;
+- the parent's own draw where a parameter is drawn apart;
+- the world menu's digest.
+For a module unit the input is the world: each side's answers by path (moduleRecipe), compared on the paths both read.
+Where the two recipes differ (recipeCause, moduleCause), the input is DROPPED ON BOTH SIDES: it is never run as two
+arguments and decides nothing. The drawn-apart parameter keeps today's ASK (design/drawn-apart.md): its inputs run and
+are counted apart.
+
+**The row key** `certificate.lanes.B.bound.sameArgument`, copied by pr.mjs onto the row as its own key `sameArgument` (as
+the clock cuts' `clockCuts`; test tests/same-argument-row.mjs):
+`{ drawn, compared, dropped, byCause: { <cause>: <inputs> }, drawnApart }`. `drawn`: every distinct input mounted on both
+sides (the draws and the searches' changes; an input mounted again is counted once); `compared`: those run on both;
+`dropped`: those dropped, by cause; `drawnApart`: compared inputs with a parameter drawn apart. The causes, in the order
+they are tried: `instance draw of a class one side cannot make`, `fill made from one side's own reads`, `draw shaped by
+comparisons (a meet class one side cannot resolve)`, `world menu differs by side`, `other: the handed values differ`;
+for a module unit `world menu differs by side`, `world answer differs on a path both sides read`. The verdict's words
+count only the inputs run ("the records agree on the N input(s)" counts compared inputs).
+
+**A drop never decides.** A unit whose every input was dropped reads ASK: `one argument: every input was dropped (D of
+N): the two sides could not be handed one argument (<cause>: <inputs>; ...)`. No floor below that (the lead's ruling: a floor is chosen
+later from the row key's counts on real records, with the clock cuts' completed-both count). A same-verdict of a unit
+with dropped inputs says the number compared: `one argument: compared on C of N inputs; D dropped on both sides
+(<cause>: <inputs>)`. The decision is exec/one-argument.mjs (oneArgumentAsk, oneArgumentWords); no pair of lean today has
+every input dropped (the instance draw touches the odd inputs only, a meet change the search inputs only), so
+tests/one-argument-decision.mjs calls it with stand-in counts.
+
+**The measuring aid** `LEAN_MEASURE_RECIPES=<file>` (an operator's measuring aid): it changes no verdict (with it on, the
+220 rows of the 112 pr pairs that can be matched to a run without it, at 71a108bf93, kept their verdict and lane B
+verdict: 0 differ). It appends one JSON line per lane B input (both recipes, and the cause where they differ) and one per
+witness formed, to the named file; a lane B worker under the permission model cannot write there, so it says each line
+on stderr as `lean recipe <json>` and the parent that reads the worker's stderr appends it and keeps it out of its own
+stderr.
+
+**The standing check** (tests/pr-pair.mjs, at no cost): every pr pair the suite runs (tests/pairs through tests/run.mjs,
+the fixtures' pairs through their own tests) checks the rows it already made: each row with the key `sameArgument`
+dropped no input and drew none apart, or its pair is in tests/one-argument.known.json with its reason (the two
+drawn-apart fixtures). tests/one-argument-suite.mjs is a TOOL with no suite row (13 min 28 s for the 129 pr pairs with
+the measuring aid on): the per-input recipes and causes of every pair.
+
+**Switch.** `LEAN_BREAK=one-argument`: every input runs as before, no row key. Tests: tests/one-argument.mjs (pairs h,
+real, nothing), tests/same-argument-row.mjs (the row's key), the check above.

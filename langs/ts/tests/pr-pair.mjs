@@ -167,6 +167,15 @@ export async function prPair(dir, { tmp, env = {}, worktree = true, secondStart 
   };
   const rows = report.rows ?? [];
   rowChecks(rows, exp);
+  // (lane m-hard-survivors-one-argument, design/one-argument.md) the standing check, on the rows this run already made:
+  // every row with the key sameArgument dropped no input and drew none apart, or the pair is named with its reason
+  { const keyed = rows.filter((x) => x.sameArgument && typeof x.sameArgument === 'object');
+    if (keyed.length) {
+      const rel = path.relative(path.join(here, '..'), dir).split(path.sep).join('/');
+      let named = false; try { named = JSON.parse(fs.readFileSync(path.join(here, 'one-argument.known.json'), 'utf8')).some((x) => x.pair === rel); } catch { named = false; }
+      const apart = keyed.filter((x) => x.sameArgument.dropped > 0 || x.sameArgument.drawnApart > 0);
+      results.push({ check: `pr one argument: ${keyed.length} row(s) with sameArgument, none dropped an input or drew one apart${named ? ' (the pair is named in tests/one-argument.known.json)' : ''}`, ok: !apart.length || named, detail: apart.map((x) => `${x.file} ${x.unit}: dropped ${x.sameArgument.dropped}, drawn apart ${x.sameArgument.drawnApart} of ${x.sameArgument.drawn}`).join('; ').slice(0, 300) || 'none' });
+    } }
   for (const [i, run] of (exp.units ?? []).entries()) {
     const label = ` --units ${run.units}`;
     const got = await runPr(`_units${i}`, ['--units', run.units]);
