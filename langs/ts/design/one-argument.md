@@ -84,3 +84,11 @@ compared, no difference seen), the guard asked "1 of 30 inputs could not be hand
 already ASK in its own words, and the run's top verdict became another lane's WITNESS. Now the guard says nothing when a
 guard of the detector already saw a change in this unit (realm-guard.mjs realmChangedNow, read only): the detector's ASK is
 the unit's answer. LEAN_BREAK=one-argument-after-realm: the guard first, as before.
+
+**The shape decides (rule 1 on the recipe's own comparison).** An instance test's bookkeeping ("made" on one side, not on
+the other) is no different argument when the handed values' shape (each object's class and own keys) is the same on both
+sides. Found by the lead: tests/pairs/lane_b_reach nullPrototype (`a instanceof Object`, both sides handed `{ x: 1 }`) had
+15 of 73 inputs dropped for that bookkeeping alone (PASS-bounded "compared on 58 of 73" on d8fe83ee2b and 8ed4fdbe07; ASK
+under the guard of 83a4a02b18). A meet's class and the world menu are still compared first (a handle's prototype is no part
+of its shape); then the shape decides; the instance and fill sources only name the cause of a shape that differs.
+LEAN_BREAK=one-argument-shape-decides: the sources first, as before.
