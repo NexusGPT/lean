@@ -2,7 +2,8 @@
 // tests/env-names.mjs (m-hard-ask, design/run-settings.md): exec/env-names.json names every environment name lean's code reads,
 // each with a class, and no name that no code reads. Counted, by a search of langs/ts (tests, conformance, fixtures,
 // vendor, design and node_modules left out; comment lines left out): process.env.NAME, process.env['NAME'],
-// process.env[CONST] with CONST a string constant of the same file, and env.LEAN_NAME (an environment object lean hands on).
+// process.env[CONST] or env[CONST] (an environment object lean hands on) with CONST a string constant of the same file, and
+// env.LEAN_NAME.
 //   1. every name the code reads is in the file;  2. every name in the file is read by the code;  3. every class is one of
 //   switch, testOnly, operator, and changesVerdict a boolean;  4. exec/run-settings.mjs's three lists come from the file.
 // `node tests/env-names.mjs` passes; `--break` reads the file without its last name (a name missing): red.
@@ -12,7 +13,7 @@ const BREAK = process.argv.includes('--break');
 const file = JSON.parse(fs.readFileSync(path.join(ts, 'exec', 'env-names.json'), 'utf8')).names;
 if (BREAK) delete file[Object.keys(file).sort().at(-1)];
 const SKIP = new Set(['tests', 'conformance', 'fixtures', 'vendor', 'design', 'node_modules', '.git']);
-const DOT = /process\.env\.([A-Z][A-Z0-9_]+)/g, BR = /process\.env\[\s*['"]([A-Z][A-Z0-9_]+)['"]\s*\]/g, IDX = /process\.env\[\s*([A-Za-z_][A-Za-z0-9_]*)\s*\]/g, ENVOBJ = /\benv\.(LEAN_[A-Z0-9_]+)/g;
+const DOT = /process\.env\.([A-Z][A-Z0-9_]+)/g, BR = /process\.env\[\s*['"]([A-Z][A-Z0-9_]+)['"]\s*\]/g, IDX = /\b(?:process\.)?env\[\s*([A-Za-z_][A-Za-z0-9_]*)\s*\]/g, ENVOBJ = /\benv\.(LEAN_[A-Z0-9_]+)/g;
 const CONST = /(?:export\s+)?const\s+([A-Z_][A-Z0-9_]*)\s*=\s*['"]([A-Z][A-Z0-9_]+)['"]/g;
 const read = new Map();
 const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { if (SKIP.has(e.name)) continue; const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (e.name.endsWith('.mjs') && !e.name.endsWith('.test.mjs')) scan(p); } };
