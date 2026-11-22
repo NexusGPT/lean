@@ -1355,13 +1355,32 @@ export function sandbox(env, root) {
   env.siteState.cf = (file, name) => !env.loading && !cellSeen.has(`${file}\0${name}`);
   env.siteState.ca = (file, name, v) => { cellSeen.add(`${file}\0${name}`); return env.cell(`cell:${path.relative(root || path.dirname(file), nameOf(file))}.${name}`, v); };
   env.siteState.cw = (file, name) => { if (!env.loading) cellSeen.add(`${file}\0${name}`); };
-  env.siteState.ml = (file, k, v) => { if (env.siteState.meets) { const key = `${file}:${k}`; const st = (env.siteState.meetHeld ??= new Map()); if (!st.has(key)) st.set(key, []); st.get(key).push(meetHeld(v)); } return v; };
+  // (m-hard-ask, design/new-unit-starts.md "per site", the repair of 22 Nov) while a new unit's draw records its meets
+  // (meetOnly: its keyed reads and lookups only), a site outside that set holds nothing at all, and a site in it holds at
+  // most SITE_MEET_HOLDS values in one call: what one call records is bounded per site, never by the passes of a loop
+  // (tests/verdict-first.mjs: a loop of 1,000,000 passes held a value at each compare on each pass, about two million
+  // holds, and its first call ran past the call's CPU bound). The site's key string is made once per site (siteKey).
+  // meetHolds counts the holds of the call (the record's bound.meetHolds). LEAN_BREAK=meet-site-bound: as before
+  // Each site has one record (siteOf: its key, whether the draw's meetOnly holds it, its holds in this call, stamped by
+  // the call S.meetCall), so a pass of a loop does one lookup and builds nothing.
+  const siteBound = !broken('meet-site-bound');
+  const holdOn = (S, r) => {
+    if (S.meetOnly && siteBound) {
+      if (r.onlyOf !== S.meetOnly) { r.onlyOf = S.meetOnly; r.only = S.meetOnly.has(r.key); }
+      if (!r.only) return false;
+      if (r.call !== S.meetCall) { r.call = S.meetCall; r.tries = 0; }
+      if (r.tries >= SITE_MEET_HOLDS) return false;
+      r.tries++;
+    }
+    S.meetHolds = (S.meetHolds ?? 0) + 1; return true;
+  };
+  env.siteState.ml = (file, k, v) => { const S = env.siteState; if (S.meets) { const r = siteOf(file, k); if (!holdOn(S, r)) return v; const st = (S.meetHeld ??= new Map()); if (!st.has(r.key)) st.set(r.key, []); st.get(r.key).push(meetHeld(v)); } return v; };
   // (lane hs-planted-reach, design/hs-planted-reach.md) a switch (search.mjs meetTable 'switch'): the discriminant held
   // (`ms`), each case's value it is compared with recorded against it (`mc`) as an equality's right side is; both back unchanged
-  env.siteState.ms = (file, k, v) => { if (env.siteState.meets) (env.siteState.switchHeld ??= new Map()).set(`${file}:${k}`, meetHeld(v)); return v; };
-  env.siteState.mc = (file, k, v) => { const held = env.siteState.switchHeld?.get(`${file}:${k}`), ms = env.siteState.meets; if (held && ms && ms.length < 64) { const got = meetPairOf(held, v); for (const pair of !got ? [] : Array.isArray(got) ? got : [got]) if (!ms.some((x) => Object.is(x.a, pair.a) && x.at === pair.at && x.bs.length === pair.bs.length && x.bs.every((b, i) => Object.is(b, pair.bs[i])))) ms.push(pair); } return v; };
-  env.siteState.mx = (file, k, v) => { if (env.siteState.meets) { const key = `${file}:${k}`; const st = (env.siteState.meetHeld ??= new Map()); if (!st.has(key)) st.set(key, []); st.get(key).push(keyedHeld(v)); } return v; }; // (q-unreached, design/keyed-reads.md) a keyed read's table (search.mjs meetTable 'keyed')
-  env.siteState.mt = (file, k, v) => { if (env.siteState.meets) { const key = `${file}:${k}`; const st = (env.siteState.meetHeld ??= new Map()); if (!st.has(key)) st.set(key, []); st.get(key).push(meetReceiver(v)); } return v; }; // a lookup's receiver (search.mjs meetReceiver, lane w9di): a string is held as text
+  env.siteState.ms = (file, k, v) => { const S = env.siteState; if (S.meets) { const r = siteOf(file, k); if (holdOn(S, r)) (S.switchHeld ??= new Map()).set(r.key, meetHeld(v)); } return v; };
+  env.siteState.mc = (file, k, v) => { const held = env.siteState.switchHeld?.get(siteOf(file, k).key), ms = env.siteState.meets; if (held && ms && ms.length < 64) { const got = meetPairOf(held, v); for (const pair of !got ? [] : Array.isArray(got) ? got : [got]) if (!ms.some((x) => Object.is(x.a, pair.a) && x.at === pair.at && x.bs.length === pair.bs.length && x.bs.every((b, i) => Object.is(b, pair.bs[i])))) ms.push(pair); } return v; };
+  env.siteState.mx = (file, k, v) => { const S = env.siteState; if (S.meets) { const r = siteOf(file, k); if (!holdOn(S, r)) return v; const st = (S.meetHeld ??= new Map()); if (!st.has(r.key)) st.set(r.key, []); st.get(r.key).push(keyedHeld(v)); } return v; }; // (q-unreached, design/keyed-reads.md) a keyed read's table (search.mjs meetTable 'keyed')
+  env.siteState.mt = (file, k, v) => { const S = env.siteState; if (S.meets) { const r = siteOf(file, k); if (!holdOn(S, r)) return v; const st = (S.meetHeld ??= new Map()); if (!st.has(r.key)) st.set(r.key, []); st.get(r.key).push(meetReceiver(v)); } return v; }; // a lookup's receiver (search.mjs meetReceiver, lane w9di): a string is held as text
   env.siteState.mi = (file, k, v, C) => { const ms = env.siteState.meets; if (ms && ms.length < 64) { const pair = ctorPairOf(v, C); if (pair && !ms.some((x) => x.cls === pair.cls && x.at === pair.at)) ms.push(pair); } return v; }; // (lane m-hard-ask-shape-gaps) a constructor identity's receiver, back unchanged
   env.siteState.mr = (file, k, v, C) => { const ms = env.siteState.meets; if (ms && ms.length < 64) { const pair = classPairOf(v, C); if (pair && !ms.some((x) => x.cls === pair.cls && x.at === pair.at)) ms.push(pair); } }; // (lane m-reach, design/m-reach-class-meets.md) a class test's two sides
   env.siteState.mz = (file, k, v) => { const ms = env.siteState.meets; if (ms && ms.length < 64) { const pair = absorbPairOf(v); if (pair && !ms.some((x) => Object.is(x.a, pair.a) && x.at === pair.at && x.bs.length === 1 && x.bs[0] === 0)) ms.push(pair); } return v; }; // an operand of a flag or product compared with 0 (search.mjs meetTable 'absorb')
@@ -1380,8 +1399,10 @@ export function sandbox(env, root) {
   env.siteState.rr = (file, k, v) => { const S = env.siteState, key = `${file}:${k}`, held = S.boundHeld?.get(key), ops = S.boundOps?.get(key) ?? []; if (S.boundOps) S.boundOps.delete(key); if (held?.length && S.meets && !S.meetOnly && S.meets.length < 64) { const l = held.pop(); for (const pair of boundaryPairsOf(l, v, ops)) if (!S.meets.some((x) => Object.is(x.a, pair.a) && x.bound && x.bs.every((b, i) => Object.is(b, pair.bs[i])))) S.meets.push(pair); } return v; };
   // (lane m-hard-ask-typeof-kind) a kind test's read (search.mjs meetMarks `kind`): a handle of another kind is met at its path (kindMeetOf); the value back unchanged
   env.siteState.mq = (file, k, v, tag) => { const S = env.siteState; if (S.meets && !S.meetOnly && S.meets.length < 64) { const p = kindMeetOf(v, tag); if (p && !S.meets.some((x) => x.kind === p.kind && x.at === p.at)) S.meets.push(p); } return v; };
-  env.siteState.m = (file, k, v) => { if (env.siteState.meets && !broken('new-read-keep')) (env.siteState.metSites ??= new Set()).add(`${file}:${k}`); // (lane m-hard-ask-next-gates) the compare sites this run read
-    const st = env.siteState.meetHeld?.get(`${file}:${k}`); const held = st?.pop(); if (held && env.siteState.meets && (!env.siteState.meetOnly || env.siteState.meetOnly.has(`${file}:${k}`)) && env.siteState.meets.length < 64) { // (m-hard-ask, design/new-unit-starts.md) a new unit's draw records only its keyed reads' and lookups' meets (meetOnly)
+  env.siteState.m = (file, k, v) => { const S0 = env.siteState; if (!S0.meets) return v; const r = siteOf(file, k);
+    if (S0.meetOnly && siteBound && r.onlyOf === S0.meetOnly && !r.only) { if (r.metCall !== S0.meetCall) { r.metCall = S0.meetCall; if (!broken('new-read-keep')) (S0.metSites ??= new Set()).add(r.key); } return v; } // a site the draw does not record: read once per call, nothing held to pop
+    if (!broken('new-read-keep')) (env.siteState.metSites ??= new Set()).add(r.key); // (lane m-hard-ask-next-gates) the compare sites this run read
+    const st = env.siteState.meetHeld?.get(r.key); const held = st?.pop(); if (held && env.siteState.meets && (!env.siteState.meetOnly || env.siteState.meetOnly.has(`${file}:${k}`)) && env.siteState.meets.length < 64) { // (m-hard-ask, design/new-unit-starts.md) a new unit's draw records only its keyed reads' and lookups' meets (meetOnly)
       const got = meetPairOf(held, v); for (const pair of !got ? [] : Array.isArray(got) ? got : [got]) if (!env.siteState.meets.some((x) => Object.is(x.a, pair.a) && x.at === pair.at && x.bs.length === pair.bs.length && x.bs.every((b, i) => Object.is(b, pair.bs[i])))) env.siteState.meets.push(pair); } return v; };
   // (lane hs-proposal-reach, design/hs-proposal-reach.md) a read site of a hunk proposal (hunk-proposals.mjs readMarks): where
   // lean made the value the read took, while the search lists its changes: a handle's own path (a world answer, a member
@@ -1827,6 +1848,11 @@ export function pickUnit(exportsObj, spec, env) {
   return { call: (args) => { holdOwn(); handOwn(); return spec.accessor === 'get' ? self[member] : spec.accessor === 'set' ? (self[member] = args[0], undefined) : routeCall(env, Cls, member, args, spec, (a) => method.apply(self, argsFor(spec, a))); }, receiver: self }; // a handler runs through the guards and pipes its listed decorators registered
 }
 
+// (m-hard-ask, design/new-unit-starts.md) the most values one site holds in one call of a new unit's draw, and the key
+// string of a site made once (a loop's passes reuse it, no string built per pass)
+export const SITE_MEET_HOLDS = 16;
+const siteRecords = new Map();
+function siteOf(file, k) { let at = siteRecords.get(file); if (!at) siteRecords.set(file, at = new Map()); let r = at.get(k); if (r === undefined) at.set(k, r = { key: `${file}:${k}`, onlyOf: null, only: false, call: null, tries: 0, metCall: null }); return r; }
 // a synchronous call under the vm's watchdog: JavaScript cannot be preempted, so an unbounded loop (an input aliased
 // into the array it grows, a mutant that breaks a bound) is interrupted by the isolate and reported as a timeout
 class CallTimeout extends Error { constructor(ms) { super(`__timeout__`); this.ms = ms; } }

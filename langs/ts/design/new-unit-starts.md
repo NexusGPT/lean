@@ -23,6 +23,22 @@
   compare's meet stays the search's own, as before.
 - LEAN_BREAK=new-unit-meet-starts: none of it, as before.
 
+## Per site (the repair of 22 Nov)
+- What one call records is bounded per SITE, never by the passes of a loop. Before: while a draw recorded its meets, every
+  meet probe held a value on every pass (run.mjs ml/mx/mt/ms: a fresh held value and a site key string built each pass),
+  even at the sites meetOnly then dropped. A new unit with a loop of 1,000,000 passes and two compares (tests/verdict-first.mjs
+  `heavy`) held about two million values in its first call and ran past the call's CPU bound: ASK failed:timeout, 0 draws
+  (since 58f925b71f; candidate 39 included).
+- Now (exec/run.mjs holdOn): while meetOnly is set, a site outside it holds nothing, and a site in it holds at most
+  SITE_MEET_HOLDS (16) values in one call; the site key string is made once per site (siteKey). The record's
+  bound.meetHolds = { draws, max, total } counts the holds.
+- What the search loses: a keyed read or lookup in a loop records the meets of its first 16 passes in a call. A key that
+  meets only on a later pass of the same call is not recorded there; the search still starts from the first draw whose
+  run met one, and the meets of a site repeat across passes when the table does not change (the pairs are deduplicated
+  anyway). A compare's meet was never a draw's start (meetOnly): nothing lost there.
+- LEAN_BREAK=meet-site-bound: a hold on every pass, as before. Tests: tests/meet-site-bound.mjs (by counts),
+  tests/verdict-first.mjs.
+
 ## Not now, what each would need (three lines each)
 - A typed callback's answer as a search leaf (k4): the answers of an input function the writer stubs (env.answers, op
   call) listed as world leaves of the run, so worldMeetChanges and the parser's own text (shapes.parsed) take them, and a
