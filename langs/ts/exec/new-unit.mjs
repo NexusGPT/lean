@@ -307,6 +307,37 @@ function linkedSource(from, file) {
     if (path.dirname(dir) === dir) return false;
   }
 }
+// (lane m-hard-survivors-both-unresolved, design/both-unresolved.md) the old version of the code, as the new-unit loader
+// sees it: runNew sets it from opts.oldTree (pr.mjs: the base commit's file list, the run's sources root, each changed
+// file's parent text, null for an added one). A module the loader cannot resolve, an alias (a tsconfig `paths` entry onto
+// a source path) that names a file the tree does not hold, is the environment's when NEITHER version resolves it: the old
+// version of the importing file imports the same specifier, and no path the resolution looked for is a file of the old
+// tree. It is then answered as the world's modules are (a handle whose answers lean draws), named on the row
+// (new:both-unresolved). One the old tree holds (the change deletes it), one only the new version imports, and a relative
+// path stay the refusal they are: the change's own break. LEAN_BREAK=both-unresolved: never set, as before
+let oldSide = null;
+const bothSeen = new Map();
+function oldSideOf(o) {
+  if (!o || broken('both-unresolved')) return null;
+  try { return { root: path.resolve(o.root), paths: new Set(fs.readFileSync(o.list, 'utf8').split('\n').filter(Boolean)), changed: o.changed ?? {} }; } catch { return null; }
+}
+function bothUnresolved(specifier, from, options) {
+  if (!oldSide) return null;
+  const inOld = (f) => { const r = path.relative(oldSide.root, path.resolve(f)); return r && !r.startsWith('..') && !path.isAbsolute(r) ? r.split(path.sep).join('/') : null; };
+  const named = (r) => { const m = /^(.*?)\.lean_head_\d+_([^/]+)$/.exec(r); return m ? m[1] + m[2] : r; }; // pr.mjs reads a changed file from its temporary head copy
+  const at = inOld(from); if (!at) return null;
+  const rel = named(at);
+  let oldText = null;
+  if (Object.hasOwn(oldSide.changed, rel)) { if (!oldSide.changed[rel]) return null; try { oldText = fs.readFileSync(oldSide.changed[rel], 'utf8'); } catch { return null; } } // an added file is the change's own
+  else if (oldSide.paths.has(rel)) { try { oldText = fs.readFileSync(from, 'utf8'); } catch { return null; } } // an unchanged file: the same text on both
+  if (oldText === null) return null;
+  const literal = new RegExp(`(['"\`])${specifier.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\1`);
+  if (!literal.test(oldText)) return null; // only the new version imports it
+  let looked = [];
+  try { looked = (resolveFrom(specifier, from, options).failedLookupLocations ?? []).map(inOld).filter(Boolean); } catch { looked = []; }
+  if (!looked.length || looked.some((r) => oldSide.paths.has(r))) return null; // the old tree holds what the new one lacks
+  return { specifier, from: rel, looked: looked.length };
+}
 function resolveModule(specifier, from, options) {
   const aliased = activeReading ? configAlias(activeReading, specifier, from) : null; // (lane m-world-restate-alias) by the importing file
   if (aliased?.file) return { file: aliased.file };
@@ -383,7 +414,10 @@ function resolveModule(specifier, from, options) {
     const environmentClass = !['MODULE_NOT_FOUND', 'ERR_MODULE_NOT_FOUND'].includes(error.code) ? 'module resolution' : generatedOutput(specifier) || ignored || found?.resolvedFileName.match(/\.d\.[cm]?ts$/) ? 'missing generated output' : assetModule(specifier) ? 'build asset' : !local ? 'undeclared external package' : null;
     // (lane w9cs) the kind of the module the checkout lacks (world.mjs lackingKind): every kind but `missing` is the
     // world's, which the loader answers with a handle (link below) as it answers a declared package
-    const worldKind = environmentClass === 'module resolution' ? null : found?.resolvedFileName.match(/\.d\.[cm]?ts$/) || ignored ? 'generated' : lackingKind(specifier, { aliasTarget: aliasTargets(specifier, options)[0] ?? null, local });
+    let worldKind = environmentClass === 'module resolution' ? null : found?.resolvedFileName.match(/\.d\.[cm]?ts$/) || ignored ? 'generated' : lackingKind(specifier, { aliasTarget: aliasTargets(specifier, options)[0] ?? null, local });
+    // (lane m-hard-survivors-both-unresolved) an alias onto a source path neither version's tree holds: the environment's
+    const both = worldKind === 'missing' && local && !specifier.startsWith('.') && !path.isAbsolute(specifier) ? bothUnresolved(specifier, from, options) : null;
+    if (both) { worldKind = 'both-unresolved'; bothSeen.set(specifier, both); }
     throw new LoadFailure(error, { phase: 'link', environmentClass, worldKind, link: { kind: 'unresolved source', from, specifier, local } });
   }
 }
@@ -1458,6 +1492,7 @@ function realHeldRecord() {
 }
 export async function runNew(opts) {
   lastEnvironment = null; resetNoted(); realHeldSeen.clear();
+  oldSide = oldSideOf(opts.oldTree); bothSeen.clear(); // (lane m-hard-survivors-both-unresolved)
   setUnitShare(opts.shareSeconds ?? null); walkStoreDir = walkStoreOn() && typeof opts.walkStore === 'string' ? opts.walkStore : null; walkRegistry.length = 0; walkStats = { taken: 0, kept: 0 }; // (lane m-speed, design/verdict-first.md) the unit's CPU share, its mutants bounded by what is left of it
   if (stageClock.on) { stageClock.take(); stageClock.enter('start'); }
   const r = await runNewInner(opts);
@@ -1466,6 +1501,9 @@ export async function runNew(opts) {
   // (lane w9cy) the row names the environment the unit ran under (exec/environment.mjs environmentRow): the runner, its
   // config, the kind, the setup files loaded, the globals and aliases taken from it; a child's row carries its own
   if (realGraph() && !broken('real-held-why') && realHeldSeen.size && r && typeof r === 'object') r.records = [...(r.records ?? []), realHeldRecord()];
+  // (lane m-hard-survivors-both-unresolved) the modules neither version resolves, each the environment's
+  if (bothSeen.size && r && typeof r === 'object') r.records = [...(r.records ?? []), { kind: 'new:both-unresolved', modules: [...bothSeen.values()],
+    claim: 'neither version of the code resolves these modules (the old version of the importing file imports the same specifier, and no path the resolution looked for is a file of the old tree): each is the environment\'s, a handle whose answers lean draws, never the module\'s own code' }];
   if (lastEnvironment && r && typeof r === 'object' && !r.records?.some((x) => x?.kind === 'new:environment')) { const row = environmentRow(lastEnvironment.reading, { ...lastEnvironment.did, entryGuards: notedGuards() }); /* (lane w9dl) the guards of every load of the run */ if (row) { r.records = [...(r.records ?? []), { kind: 'new:environment', environment: row }]; if (r.bound && typeof r.bound === 'object') r.bound.environment = row; } }
   return r;
 }

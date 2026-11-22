@@ -1,0 +1,14 @@
+{
+ "why": "(lane m-hard-survivors-both-unresolved, design/both-unresolved.md) both versions of lib/tool.ts import `core/extra`, which the project's `paths` map to ./lib/core/extra, a file neither tree holds; the change adds `twice`, which reads only `keep`. The new-unit loader links the new version alone: before the rule the unresolved alias refused the load (REFUSE: Cannot find module); with it the module neither version resolves is the environment's (lean's handle, named on the row's records) and `twice` runs: NEW. LEAN_BREAK=both-unresolved: REFUSE, as before.",
+ "prOnly": true,
+ "pr": {
+  "project": "tsconfig.json",
+  "rows": [
+   {
+    "file": "lib/tool.ts",
+    "unit": "twice",
+    "verdict": "NEW"
+   }
+  ]
+ }
+}
